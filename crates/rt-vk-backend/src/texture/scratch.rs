@@ -36,10 +36,22 @@ unsafe impl Send for Scratch {}
 
 static SCRATCH: Mutex<Option<Box<Scratch>>> = Mutex::new(None);
 
+/// Which passes without a depth buffer get one.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// Those seen to go wrong: into one image of [`FORMATS`].
+    Seen,
+    /// Every one with a colour target (`DM_VK_SCRATCH_DEPTH=2`).
+    All,
+}
+
 /// Whether `pass`, which has no depth buffer, is one of those the driver can get wrong.
-fn wanted(pass: &PnVkbPass) -> bool {
-    [pass.ncolor, pass.layers, pass.samples, pass.df, pass.sf] == [1, 1, 1, 0, 0]
-        && FORMATS.contains(&pass.cf[0])
+fn wanted(pass: &PnVkbPass, scope: Scope) -> bool {
+    [pass.layers, pass.samples, pass.df, pass.sf] == [1, 1, 0, 0]
+        && match scope {
+            Scope::Seen => pass.ncolor == 1 && FORMATS.contains(&pass.cf[0]),
+            Scope::All => pass.cf.iter().any(|f| *f != 0),
+        }
 }
 
 /// The size of an image for a pass of `pass` pixels where there is one of `have`, None = that one will do. In steps, or a
@@ -180,11 +192,13 @@ impl Tex {
         kept.as_ref().map_or(null(), |x| from_ref(&x.at).cast())
     }
 
-    /// Whether the passes the driver can get wrong get one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's default).
-    fn has_scratch_depth(&self) -> bool {
+    /// The passes that get one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's default); `None`: no pass does.
+    fn scratch_scope(&self) -> Option<Scope> {
         match self.live().map_or(-1, |l| l.scratch_depth.load(Relaxed)) {
-            set @ 0.. => set != 0,
-            _ => self.dev.scratch_depth,
+            0 => None,
+            2 => Some(Scope::All),
+            1.. => Some(Scope::Seen),
+            _ => self.dev.scratch_depth.then_some(Scope::Seen),
         }
     }
 }
@@ -194,10 +208,9 @@ impl Tex {
 pub(crate) fn key_ahead(key: PnVkbKey) -> PnVkbKey {
     let Some(tex) = tex() else { return key };
     let key = with_depth_of(key, |f| tex.image_features(f));
-    if tex.has_scratch_depth() {
-        with_scratch(key)
-    } else {
-        key
+    match tex.scratch_scope() {
+        Some(scope) => with_scratch(key, scope),
+        None => key,
     }
 }
 
@@ -208,7 +221,7 @@ fn with_depth_of(mut key: PnVkbKey, mut features: impl FnMut(i32) -> u32) -> PnV
     key
 }
 
-fn with_scratch(mut key: PnVkbKey) -> PnVkbKey {
+fn with_scratch(mut key: PnVkbKey, scope: Scope) -> PnVkbKey {
     let pass = PnVkbPass {
         cf: key.cfmt,
         ncolor: key.ncolor.into(),
@@ -218,7 +231,7 @@ fn with_scratch(mut key: PnVkbKey) -> PnVkbKey {
         sf: key.sfmt,
         ..Default::default()
     };
-    if wanted(&pass) {
+    if wanted(&pass, scope) {
         key.dfmt = FORMAT_D16 as u32;
     }
     key
@@ -241,10 +254,10 @@ pub unsafe extern "C" fn pn_vkb_scratch_depth(
     // SAFETY: as documented.
     let pass = unsafe { &mut *pass };
     pass.scratch = 0;
-    let Some(t) = tex().filter(|_| depth.is_null() && !keep && wanted(pass)) else {
+    let Some(t) = tex().filter(|_| depth.is_null() && !keep) else {
         return depth;
     };
-    if !t.has_scratch_depth() {
+    if !t.scratch_scope().is_some_and(|scope| wanted(pass, scope)) {
         return depth;
     }
     let at = t.scratch_depth([pass.full_w, pass.full_h], cmd);
@@ -268,7 +281,7 @@ mod tests {
         };
         for format in FORMATS {
             lone.cf[0] = format;
-            assert!(wanted(&lone), "{format}");
+            assert!(wanted(&lone, Scope::Seen), "{format}");
         }
         let others: [fn(&mut PnVkbPass); 6] = [
             |p| p.cf[0] = 97, // R16G16B16A16F
@@ -281,8 +294,16 @@ mod tests {
         for change in others {
             let mut other = lone;
             change(&mut other);
-            assert!(!wanted(&other), "{other:?}");
+            assert!(!wanted(&other, Scope::Seen), "{other:?}");
         }
+        // every pass with a colour target: the format and the number of targets do not matter, the rest does
+        for (i, change) in others.into_iter().enumerate() {
+            let mut other = lone;
+            change(&mut other);
+            assert_eq!(wanted(&other, Scope::All), i < 2, "{other:?}");
+        }
+        lone.cf = [0; 8];
+        assert!(!wanted(&lone, Scope::All), "no colour target");
     }
 
     #[test]
@@ -294,15 +315,16 @@ mod tests {
         };
         for format in FORMATS {
             key.cfmt[0] = format;
-            let made = with_scratch(key);
+            let made = with_scratch(key, Scope::Seen);
             assert_eq!((made.dfmt, made.cfmt), (FORMAT_D16 as u32, key.cfmt));
         }
         for own in [126, 124] {
             key.dfmt = own;
-            assert_eq!(with_scratch(key), key, "its own depth buffer");
+            assert_eq!(with_scratch(key, Scope::Seen), key, "its own depth buffer");
         }
         (key.dfmt, key.cfmt[0]) = (0, 97);
-        assert_eq!(with_scratch(key), key, "another colour format");
+        assert_eq!(with_scratch(key, Scope::Seen), key, "another colour format");
+        assert_eq!(with_scratch(key, Scope::All).dfmt, FORMAT_D16 as u32);
     }
 
     #[test]
