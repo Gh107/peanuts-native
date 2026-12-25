@@ -17,6 +17,17 @@ class Busy(unittest.TestCase):
         self.assertIn('row[0].view.setEnabled(false);', delete, 'and takes no second tap')
         self.assertIn('box.row(row[0].view);', free)
 
+    def test_free_up_space_keeps_what_the_nup_lacks(self):
+        free = self.src[self.src.index('static void freeUpSpace('):self.src.index('static void error(')]
+        self.assertNotIn('t.originals', free, 'only the dumps whose whole content is in the .nup (Reimport.holds)')
+        self.assertIn('new LibraryScanner(a).spare(f, t.base.file) && f.delete()', free, 'read again just before the delete')
+        scanner = (SRC.parent / 'LibraryScanner.java').read_text(encoding='utf-8')
+        self.assertIn('if (Reimport.holds(parts(sources, t.base.file), parts(sources, s.file))) t.spare.add(s);', scanner)
+        self.assertIn('Reimport.program(s.titleId, n)', scanner, 'a multi-program application: every program of the file')
+        jni = (SRC.parents[7] / 'engine/peanuts/import/nximport_jni.c').read_text(encoding='utf-8')
+        self.assertIn('info[i].programs)', jni, 'the probe tells which')
+        self.assertIn('if (s.byName) return Collections.emptyList();', scanner, 'a file known by its name only may hold anything')
+
     def test_firmware_copy_counts(self):
         copy = self.src[self.src.index('private static void pickedFirmwareZip('):self.src.index('private static String displayName(')]
         self.assertIn('long size = sizeOf(a, u);', copy)

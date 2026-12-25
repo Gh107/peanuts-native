@@ -8,6 +8,7 @@ import android.util.Log;
 import dev.peanuts.app.DumpLayout;
 import dev.peanuts.app.Game;
 import dev.peanuts.app.Profile;
+import dev.peanuts.build.Reimport;
 import dev.peanuts.PeanutsPrefs;
 
 import org.json.JSONArray;
@@ -61,7 +62,7 @@ final class LibraryScanner {
      *  the one the shipped shader tables were made for (expect a slower first build: a full shader scan); RECOMMENDED: the version Build is tuned for;
      *  UNKNOWN: no profile, or the reflective read of its builds failed (never blocks Build; the sheet just has nothing extra to say) */
     enum VersionState { NOT_IN_APP, FILE_GONE, UNSUPPORTED, SUPPORTED_OTHER, RECOMMENDED, UNKNOWN }
-    private static final String PROBE_CACHE_VER = "|v2";   // bump when probe output changes so older cached entries re-probe once after an update
+    private static final String PROBE_CACHE_VER = "|v3";   // bump when probe output changes so older cached entries re-probe once after an update
     private static final Pattern HEX16 = Pattern.compile("(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])");
     private static final Set<String> EXT = new HashSet<>(Arrays.asList(".nsp", ".xci", ".nsz", ".xcz", ".nup"));   // .nsz / .xcz: compressed with nsz (issue #149)
 
@@ -75,6 +76,8 @@ final class LibraryScanner {
          *  a dump), and of a compressed file what unpacking (solid) and checking (block) it takes */
         long size = -1, unpack, check;
         boolean plainNsp;   // A plaintext NSP verified by the package reader.
+        int programs;       // an NSP/XCI's base or update: its program indices, bit n for program n (nximport.h)
+        boolean byName;     // the file could not be read: its name's title ID, and what else it holds is not known
         boolean isNup() { return plainNsp || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
         boolean canReimport() { return !plainNsp && isNup() && file.isFile(); }
         boolean isDump() { return file.isDirectory(); }
@@ -97,6 +100,8 @@ final class LibraryScanner {
         /** The original base dumps (NSP/XCI) of a game whose base is a .nup made from them: the game no longer needs them to play or rebuild, only to take a
          *  later update (an update's patch reads the base NCA's raw bytes, which the .nup does not keep). Settings › Library › Free up space offers them */
         final List<Source> originals = new ArrayList<>();
+        /** Those of them whose whole content is in the .nup: only these may be deleted ({@link Reimport#holds}) */
+        final List<Source> spare = new ArrayList<>();
         Status status = Status.BUILD;
         VersionState versionState = VersionState.UNKNOWN;
         boolean unfinished;   // a direct game whose import was stopped part way (NspDirect.unfinished): it has a pack, and is built again before it plays
@@ -215,7 +220,10 @@ final class LibraryScanner {
         for (Source s : sources) {   // a .nup base: the NSPs/XCIs of the same title it was made from (see Title.originals)
             if (s.kind != BASE || !s.needsImport() || !s.file.isFile()) continue;
             Title t = titles.get(s.appId);
-            if (t != null && t.base != null && t.base.isNup() && !t.base.plainNsp && t.base.titleId.equals(s.titleId)) t.originals.add(s);
+            if (t != null && t.base != null && t.base.isNup() && !t.base.plainNsp && t.base.titleId.equals(s.titleId)) {
+                t.originals.add(s);
+                if (Reimport.holds(parts(sources, t.base.file), parts(sources, s.file))) t.spare.add(s);
+            }
         }
         for (Source s : sources) {
             if (s.kind == BASE) continue;
@@ -234,6 +242,22 @@ final class LibraryScanner {
         }
         return titles;
     }
+
+    /** What these sources say a file holds; nothing when it could not be read */
+    private static List<Reimport.Part> parts(List<Source> sources, File f) {
+        List<Reimport.Part> out = new ArrayList<>();
+        for (Source s : sources) {
+            if (!s.file.equals(f)) continue;
+            if (s.byName) return Collections.emptyList();
+            out.add(new Reimport.Part(s.kind, s.titleId, s.version, f));
+            for (int n = 1; n < 16; n++)   // the application's other programs, which a .nup holds as packages of title ID + n
+                if ((s.programs >> n & 1) != 0) out.add(new Reimport.Part(s.kind, Reimport.program(s.titleId, n), s.version, f));
+        }
+        return out;
+    }
+
+    /** Title.spare's check with both files read again, for just before the delete (off the main thread) */
+    boolean spare(File original, File nup) { return Reimport.holds(parts(probe(nup), nup), parts(probe(original), original)); }
 
     /** The pack for a title: upstream's list when it has the game ready, else a pack.tsv in <home>/<ID>-work/<any>/ or <home's parent>/<ID>-work/<any>/, else the build folder's own pack when it is complete */
     private File packOf(Title t, List<Upstream.Entry> list) {
@@ -461,7 +485,7 @@ final class LibraryScanner {
                 String app = o.optString("app_id", "").toUpperCase(Locale.ROOT);
                 if (!app.matches("[0-9A-F]{16}")) app = baseOf(id, kind);
                 Source s = new Source(f, kind, id, app, o.optLong("version", 0), o.optString("name"), o.optString("publisher"));
-                s.size = o.optLong("size", -1); s.unpack = o.optLong("unpack", 0); s.check = o.optLong("check", 0);
+                s.size = o.optLong("size", -1); s.unpack = o.optLong("unpack", 0); s.check = o.optLong("check", 0); s.programs = o.optInt("programs", 0);
                 out.add(s);
             }
         }
@@ -470,7 +494,9 @@ final class LibraryScanner {
             if (m.find()) {
                 String id = m.group(1).toUpperCase(Locale.ROOT);
                 int kind = id.endsWith("000") ? BASE : id.endsWith("800") ? UPDATE : DLC;
-                out.add(new Source(f, kind, id, baseOf(id, kind), 0, "", ""));
+                Source named = new Source(f, kind, id, baseOf(id, kind), 0, "", "");
+                named.byName = true;
+                out.add(named);
             }
         }
         collection(out);
@@ -500,7 +526,7 @@ final class LibraryScanner {
                 it.remove();
                 for (String g : games) {
                     Source m = new Source(s.file, s.kind, s.kind == BASE ? g : s.titleId, g, s.version, s.kind == DLC ? s.name : "", s.publisher);   // a base's or update's name is the collection's: the card takes the game's (its profile's)
-                    m.size = s.size; m.unpack = s.unpack; m.check = s.check;
+                    m.size = s.size; m.unpack = s.unpack; m.check = s.check; m.byName = s.byName;
                     add.add(m);
                 }
             }

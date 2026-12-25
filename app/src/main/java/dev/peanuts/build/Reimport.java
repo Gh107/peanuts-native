@@ -113,6 +113,24 @@ public final class Reimport {
         return p;
     }
 
+    /**
+     * Whether a .nup holds everything a dump file does (Free up space: only then may the file go). A cartridge dump can hold a second game, an update or
+     * add-on content that this .nup was not made with, or a second program an older import left out. An update or
+     * add-on content of a newer version stands for an older one. Nothing known of either: false
+     */
+    public static boolean holds(List<Part> inside, List<Part> dump) {
+        for (Part d : dump) {
+            boolean in = false;
+            for (Part i : inside) in |= i.kind == d.kind && i.titleId.equals(d.titleId) && (d.kind == BASE || i.version >= d.version)
+                    || d.kind == BASE && i.kind == UPDATE && !d.titleId.endsWith("0") && i.titleId.equals(program(d.titleId, 0x800));   // another program's update that holds all of it
+            if (!in) return false;
+        }
+        return !dump.isEmpty();
+    }
+
+    /** The title ID of program n (1-15) of a base or update; n 0x800: a base program's update */
+    public static String program(String titleId, int n) { return String.format(Locale.ROOT, "%016X", Long.parseUnsignedLong(titleId, 16) + n); }
+
     /** The question before anything is done: what is deleted, what is kept, what was found */
     public static String confirm(Plan p, String name) {
         return "This makes the .nup of " + name + " again from your game files, with the DLC found now, then builds the game again. It takes about 25 minutes, in the background.\n\n"

@@ -67,6 +67,12 @@ public final class ReimportTest {
                 }
                 break;
             }
+            case "holds": {   // holds <part>...: a part without a file is inside the .nup, the others are the dump's
+                List<Reimport.Part> inside = new ArrayList<>(), dump = new ArrayList<>();
+                for (int i = 1; i < a.length; i++) { Reimport.Part p = part(a[i]); (p.file == null ? inside : dump).add(p); }
+                System.out.println(Reimport.holds(inside, dump));
+                break;
+            }
             case "size": System.out.println(Reimport.size(Long.parseLong(a[1]))); break;
             default: throw new IllegalArgumentException(a[0]);
         }
@@ -112,6 +118,28 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.java('relax', 'retry', 'addon_not_imported', 0, 0), 'false false')   # the cause alone offers nothing
         self.assertEqual(self.java('relax', 'none', '', 0, 0), 'false false')
         self.assertEqual(self.java('relax', 'update', '', 0, 0), 'false false')
+
+    # ---- which dump Free up space may delete ----
+
+    def test_a_dump_goes_only_with_all_it_holds_in_the_nup(self):
+        base, update, dlc = '0100000000010000', '0100000000010800', '0100000000011001'
+        nup = [f'b,{base},0,-', f'u,{update},131072,-', f'd,{dlc},65536,-']
+        dump = [f'b,{base},0,g.xci']
+        for more, want in (([], 'true'),
+                           ([f'u,{update},131072,g.xci', f'd,{dlc},65536,g.xci'], 'true'),
+                           ([f'u,{update},65536,g.xci'], 'true'),               # an older update than the .nup's
+                           ([f'u,{update},196608,g.xci'], 'false'),             # a newer one
+                           (['d,0100000000011002,0,g.xci'], 'false'),           # a DLC the .nup lacks
+                           (['b,0100000000020000,0,g.xci'], 'false'),           # a second game
+                           (['u,0100000000020800,0,g.xci'], 'false')):          # another game's update
+            self.assertEqual(self.java('holds', *nup, *dump, *more), want, more)
+        # a second program (title ID + 1): in the .nup as its base, or as an update that holds all of it
+        second = [*dump, 'b,0100000000010001,0,g.xci']
+        self.assertEqual(self.java('holds', *nup, *second), 'false', 'a .nup of an older import, which took program 0 only')
+        self.assertEqual(self.java('holds', *nup, 'b,0100000000010001,0,-', *second), 'true')
+        self.assertEqual(self.java('holds', *nup, 'u,0100000000010801,131072,-', *second), 'true')
+        self.assertEqual(self.java('holds', *nup), 'false', 'a dump that could not be read')
+        self.assertEqual(self.java('holds', *dump), 'false', 'a .nup that could not be read')
 
     # ---- the pack's note ----
 

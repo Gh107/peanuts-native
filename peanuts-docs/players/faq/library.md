@@ -323,7 +323,8 @@ version each one builds. Settings › About › **Games** lists every game with 
 
 - Settings › Library › **Free up space** lists the original NSP and XCI files of games already built into a `.nup`. Each one
   is deleted only after its own question (**Delete the original dump?**). The game keeps playing from its build, with its
-  saves and its cover. Keep the original if you will add a later game update: an update can only be applied to the original.
+  saves and its cover. A file that also holds another game, an update or a DLC that is not in the `.nup` is not listed.
+  Keep the original if you will add a later game update: an update can only be applied to the original.
 - Settings › Library › **Storage** finds leftovers and old files the app no longer needs and removes the ones you tick. Saves
   are never listed.
 - A game imported with an update by version 0.1.6 or older: **Import again** makes its `.nup` smaller, see

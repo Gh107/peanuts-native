@@ -703,9 +703,9 @@ public final class LibrarySettings {
     }
 
     /**
-     * Settings › Library › Free up space: the original NSP/XCI of every game already built into a .nup (LibraryScanner.Title.originals), which the game no
+     * Settings › Library › Free up space: the original NSP/XCI of every game already built into a .nup (LibraryScanner.Title.spare), which the game no
      * longer needs to play or to rebuild. Deleted one by one after a confirmation that says what is lost: a later game update needs the original again (its
-     * patch reads the base NCA's raw bytes, which the .nup does not keep). Only a READY title whose .nup is there and not empty, and only plain files. Before an
+     * patch reads the base NCA's raw bytes, which the .nup does not keep). Only a READY title whose .nup is there and not empty, and only plain files with nothing in them that the .nup lacks. Before an
      * original goes, the game's icon is made sure of with the .nup (LibraryScanner.icon: inside it, else the PNG beside it), as the original may be its last source.
      */
     static void freeUpSpace(Activity a) {
@@ -716,16 +716,16 @@ public final class LibrarySettings {
         java.util.List<LibraryScanner.Title> ready = new java.util.ArrayList<>();
         for (LibraryScanner.Title t : Library.titlesNow()) {
             if (t.status != LibraryScanner.Status.READY || t.base == null || !t.base.isNup() || !t.base.file.isFile() || t.base.file.length() == 0) continue;
-            for (LibraryScanner.Source s : t.originals) {
+            for (LibraryScanner.Source s : t.spare) {
                 if (s.file.isFile() && !protectedDirect.contains(dev.peanuts.build.NspDirect.canon(s.file))) { ready.add(t); break; }
             }
         }
         Sheet.Body box = new Sheet.Body(a);
         AlertDialog[] d = new AlertDialog[1];
-        if (ready.isEmpty()) box.text("Nothing to free: no built game still has its original game files in your folders (or the library is still scanning).");
+        if (ready.isEmpty()) box.text("Nothing to free: no built game has an original game file in your folders that its .nup holds completely (or the library is still scanning).");
         else box.text("These games are built, so they play and rebuild without their original dump. Keep the original if you will add a later game update: an update can only be applied to the original.");
         for (LibraryScanner.Title t : ready) {
-            for (LibraryScanner.Source s : t.originals) {
+            for (LibraryScanner.Source s : t.spare) {
                 if (!s.file.isFile() || protectedDirect.contains(dev.peanuts.build.NspDirect.canon(s.file))) continue;
                 File f = s.file;
                 String size = String.format(java.util.Locale.ROOT, "%.1f GB", f.length() / 1e9);
@@ -739,10 +739,10 @@ public final class LibrarySettings {
                             row[0].view.setAlpha(0.6f);
                             new Thread(() -> {
                             LibraryScanner.icon(a, t);   // the icon with the .nup first, while its source is still there (a .nup made before issue #158 carries none)
-                            boolean ok = f.isFile() && t.base.file.isFile() && t.base.file.length() > 0 && f.delete();   // the built copy checked again just before
+                            boolean ok = f.isFile() && t.base.file.isFile() && t.base.file.length() > 0 && new LibraryScanner(a).spare(f, t.base.file) && f.delete();   // both files checked again just before
                             UI.post(() -> {
                                 if (a.isFinishing() || a.isDestroyed()) return;
-                                Toasts.makeText(a, ok ? "Deleted " + f.getName() + ", " + size + " freed" : "Could not delete " + f.getName(), Toast.LENGTH_LONG).show();
+                                Toasts.makeText(a, ok ? "Deleted " + f.getName() + ", " + size + " freed" : f.getName() + " was not deleted: it could not be, or it holds something the .nup lacks", Toast.LENGTH_LONG).show();
                                 if (d[0] != null) d[0].dismiss();
                                 Library.rescan(a);
                             });
