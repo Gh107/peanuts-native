@@ -23,6 +23,7 @@
 //!   `hle_movie_av1.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
+//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
@@ -48,6 +49,7 @@ pub mod movie_stream;
 pub mod pads;
 mod rows;
 pub mod save_notice;
+pub mod single_joy;
 pub mod swkbd;
 pub mod udp_local;
 pub mod ue_malloc;

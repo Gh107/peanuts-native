@@ -1152,6 +1152,10 @@ typedef struct PnPads {
      * The game has set its supported styles, or read a controller without: until then no npad has a style.
      */
     bool styles_set;
+    /**
+     * The styles the game supports (SetSupportedNpadStyleSet).
+     */
+    uint32_t supported;
 } PnPads;
 
 /**
@@ -1167,6 +1171,20 @@ typedef struct PnPadRead {
      */
     int32_t axes[4];
 } PnPadRead;
+
+/**
+ * nn::hid::NpadFullKeyState / Handheld / JoyDual / JoyLeft / JoyRight: one layout (0x28).
+ */
+typedef struct PnNpadState {
+    int64_t sampling;
+    uint64_t buttons;
+    int32_t lx;
+    int32_t ly;
+    int32_t rx;
+    int32_t ry;
+    uint32_t attributes;
+    uint32_t _pad;
+} PnNpadState;
 
 /**
  * The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left), negative when the
@@ -2142,6 +2160,26 @@ struct PnPadRead pn_hz_pad_merge(uint64_t buttons,
                                  uint32_t n);
 
 /**
+ * Completes the state of a connected controller the game finds with `style`: `state` holds the sticks, `buttons` are what is
+ * pressed. A single Joy-Con's are turned into its own; `hold` is the NpadJoyHoldType the game set, 0 upright, 1 sideways.
+ *
+ * # Safety
+ *
+ * `state` must point to a writable state.
+ */
+void pn_hz_pad_publish(struct PnNpadState *state,
+                       uint32_t style,
+                       uint32_t hold,
+                       uint64_t buttons);
+
+/**
+ * How many vibration handles a game that has room for `room` gets of a controller of this style: a single Joy-Con has one
+ * motor, every other controller two.
+ */
+int32_t pn_hz_pad_motors(uint32_t style,
+                         int32_t room);
+
+/**
  * The launcher says whom to tell; NULL for nobody.
  */
 void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
@@ -2150,6 +2188,12 @@ void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
  * Tells the launcher, if it asked for it; whether it did.
  */
 bool pn_hz_save_failed(int err);
+
+/**
+ * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1
+ * in such a game, in handheld mode too.
+ */
+uint32_t pn_hz_single_joy_style(uint32_t supported);
 
 /**
  * Reads the layout off the code of the SDK's SetInitialText, SetTextCheckCallback and SetTextCheckCallback with user data, each

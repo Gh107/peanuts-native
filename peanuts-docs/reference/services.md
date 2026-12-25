@@ -460,6 +460,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the host now signals it once when it is bound for a connected controller, and again when a player's controller connects or goes away.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md) (SDK 8.2.0).
 
+### Games that support only single Joy-Cons
+
+- **Symptom:** "SL" and "SR" prompts that no button answers. The log has `hid supported controller styles 0x18`.
+- **Cause:** the host reported a full controller whatever styles the game supports, and no button was SL or SR.
+- **Fix:** when a game supports the left or right Joy-Con and no other style, every controller is a single Joy-Con there, the right one if the game takes it (`crates/rt-horizon/src/single_joy.rs`). Held sideways (`SetNpadJoyHoldType`), L and R are SL and SR, ZL and ZR are the Joy-Con's own R and ZR (L and ZL on the left one), A, B, X and Y keep their places, and the left stick is its stick. Plus and Minus are the one it has. Player 1 is on No1, in handheld mode too. The d-pad and the right stick do nothing in a sideways game, as a Joy-Con has neither, and motion is not turned for the sideways hold. The style events fire when a game changes its supported styles between the two kinds.
+- **Check:** `cargo test -p rt-horizon single_joy`.
+- **Found on:** Super Mario Party 1.0.0 (SDK 4.5.0).
+
 ### Accidental HOME button presses
 
 - **Symptom:** the game aborts with Result `0x58cca` in `hid::IsUnintendedHomeButtonInputProtectionEnabled` before the controller instructions.
