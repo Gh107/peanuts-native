@@ -363,6 +363,7 @@ public final class DefaultSaves {
         // a game that runs stops the change before anything is copied
         for (Map.Entry<String, String> e : ids.entrySet()) {
             File src = placeFor(a, from, e.getKey());
+            if (to != null && SavesFolder.insidePart(new File(to), src)) { r.stop = "This folder is inside " + label(e) + "'s save. Pick another folder. " + NOT_CHANGED; return r; }
             if (SaveStore.inUse(src)) { r.stop = label(e) + " is running, or a backup or restore of its save is: stop it first. " + NOT_CHANGED; return r; }
         }
         for (Map.Entry<String, String> e : ids.entrySet()) {
