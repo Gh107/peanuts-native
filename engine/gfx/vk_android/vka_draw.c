@@ -295,7 +295,7 @@ static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut;   // classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
     uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf, scratch;
-    uint8_t c_load, c_dc; vka_img *catt[8];              // PEANUTS(upstream-candidate): loaded colour targets & image-only DONT_CARE stores
+    uint8_t c_load, c_dc, emptied; vka_img *catt[8];     // emptied: slots whose view another slot has (pn_vkb_targets_once); PEANUTS(upstream-candidate): loaded colour targets & image-only DONT_CARE stores
     vka_img *cim[8]; uint32_t clv[8], cl0[8], cnl_ci[8]; int nci;   // the colour attachments (DM_VK_NANSCAN); PEANUTS: cnl_ci for subregion BC alias sync
     vka_img *dim;                                        // the depth / stencil attachment (vka_gbar_pass_end_imgs)
     int bc_full; uint32_t bc_x0, bc_y0, bc_x1, bc_y1;   // PEANUTS: union of draw write rects in this pass for BC alias sync
@@ -912,9 +912,9 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (!g_pass_keep) return 1;
         int fits = same_targets && rp_area_fits(sc, has_sc, d, rt, has_rt);
         if (fits) {
-            if (!R.c_dc && !rw_img) return 1;
+            if (!R.c_dc && !rw_img && !R.emptied) return 1;
             rmask = draw_rast_colors(sh, d);
-            if (pn_rg_keeps_color_store(R.c_load, R.c_dc, rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
+            if (!(R.emptied & rmask) && pn_rg_keeps_color_store(R.c_load, R.c_dc, rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
         }
         g_ub_draw_end = !d->tf_on;   // (with transform feedback on, its captures are copied at the pass end: the older updates go first)
         vka_rp_end_why(!same_targets ? PN_RG_END_TARGETS : !fits ? PN_RG_END_AREA : PN_RG_END_COLOR_STORE);
@@ -976,6 +976,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + (f.srgb != 0));   // PEANUTS: texture readback: the write noted on the next line is a colour target's, through a view of this format (once a companion has asked: vka_readback.inc)
         vka_img_color_written_nobc(im, lv);   // PEANUTS: BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
+    R.emptied = pn_vkb_targets_once((uint64_t *)&ca[0].imageView, sizeof ca[0], (uint32_t *)R.cf, (uint32_t)n, draw_rast_colors(sh, d), (PnVkbClear *)PC.c, (uint32_t)PC.n);
     R.ncolor = (uint32_t)n;
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
     if (has_rt && rt->depth) {
@@ -3466,7 +3467,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         (((uint64_t)DM_GAME_DEPTH_SPLIT_AFTER != 0 && sh[1]->key == (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER) || d16_pass_end(sh[1]->key)))
         vka_rp_end_why(PN_RG_END_TITLE_QUIRK);
 }
-
 int dm_sdk_ounce(void);
 static int g_nvn2 = -1;
 void vka_set_nvn2(int on) { g_nvn2 = on != 0; }

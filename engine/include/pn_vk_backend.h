@@ -5872,6 +5872,24 @@ uint32_t pn_vkb_draw_texture(const struct PnVkbTargets *t,
                              bool conditional);
 
 /**
+ * Leaves each view of the `n` colour slots in one of them, and the others empty (view and format 0): the shader's outputs
+ * keep their places. The queued clears of an emptied slot go to the one that keeps the view, in their order. `writes`: the
+ * slots the draw that opens the pass writes. Returns the emptied slots; a draw that writes one needs a new pass.
+ *
+ * # Safety
+ *
+ * `views` points to the first of `n` image views, at most 8, which lie `stride` bytes apart; `formats` has `n` formats and
+ * `clears` has `waiting` clears.
+ */
+uint8_t pn_vkb_targets_once(uint64_t *views,
+                            size_t stride,
+                            uint32_t *formats,
+                            uint32_t n,
+                            uint8_t writes,
+                            struct PnVkbClear *clears,
+                            uint32_t waiting);
+
+/**
  * The replay begins to record a submission of `frame`: its first one counts.
  */
 void pn_vkb_frame_begins(uint64_t frame);

@@ -1896,6 +1896,15 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 
 - **Found on:** [Digimon Story Cyber Sleuth: Complete Edition](../../games/010014E00DB56000/README.md): the USM movies' H.264 is decoded through the SDK's movie library (the host's decoder) into NV12 buffers (3,110,400 bytes a 1920x1080 frame); the game uploads the planes into a `GL_RED` and a `GL_RG` texture (two `glTexSubImage2D` a frame) and converts YUV in its own shader (in `main`, `SamplerY` / `SamplerUV`).
 
+### Repeated colour attachments lose a draw on a tiled GPU
+
+- **Symptom:** in Breath of the Wild, the room in Maka Rah goes dark near a torch and Cryonis pillars in Kaya Wan disappear for a frame. The HUD stays visible.
+- **Cause:** the first 1600×900 pass binds one image view in colour slots 1 and 2, and another in 3 and 4. The draw writes 1 and 3. A tiler loads and stores each slot on its own, so the unwritten copies can end up over the new contents.
+- **Fix:** general: `pn_vkb_targets_once` (`crates/rt-vk-backend/src/exec/targets_once.rs`) attaches each repeated view once, in the slot the draw writes, or the first when it writes none, and leaves the other slots empty. Their queued clears go to the slot that keeps the view, in order. A draw that writes an emptied slot opens a new pass. A view the draw writes through several slots stays in all of them.
+- **Measured (upstream #3646, AYN Thor, Turnip 27.0.0-R2):** Maka Rah went dark both times the fix was switched off and lit up both times it was switched on; Kaya Wan had 31 and 24 abrupt drops in two sweeps without it and none in two with it. Not run again here.
+- **Check:** `cargo test -p rt-vk-backend targets_once`.
+- **Found on:** Breath of the Wild 1.9.0 ([#3557](https://github.com/igawa6/peanuts-native/issues/3557), [#1376](https://github.com/igawa6/peanuts-native/issues/1376)); fix by Filip722 ([#3646](https://github.com/igawa6/peanuts-native/pull/3646)).
+
 ### Image stores into an attachment of their own pass
 
 - **Symptom:** an image-only fragment draw's writes disappear from the subresource also bound as its color attachment when the pass ends; other image layers retain their writes.
