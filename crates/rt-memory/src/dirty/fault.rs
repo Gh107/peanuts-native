@@ -433,12 +433,14 @@ impl Range {
     ///
     /// The range may end and begin again as another pool's while a fault is in here, and `last` be of neither: it is cut at the pages
     /// there are.
-    pub fn release(&self, first: usize, last: usize, count: Option<&AtomicU64>) {
+    ///
+    /// False: a page of them could not be made writable.
+    pub fn release(&self, first: usize, last: usize, count: Option<&AtomicU64>) -> bool {
         let Some(most) = self.pages().state.len().checked_sub(1) else {
-            return;
+            return true;
         };
         let last = last.min(most);
-        let mut run = None;
+        let (mut run, mut all) = (None, true);
         for page in first..=last.wrapping_add(1) {
             let mut state = if page <= last { self.state(page) } else { NONE };
             if state == PROTECTED {
@@ -451,16 +453,18 @@ impl Range {
                 }
             }
             if let Some(start) = run.take() {
-                self.release_run(start..page, count);
+                all &= self.release_run(start..page, count);
             }
             if state == BUSY {
-                self.release_page(page, count);
+                all &= self.release_page(page, count);
             }
         }
+        all
     }
 
-    fn release_run(&self, run: Span<usize>, count: Option<&AtomicU64>) {
-        let mut released = run.len();
+    fn release_run(&self, run: Span<usize>, count: Option<&AtomicU64>) -> bool {
+        let pages = run.len();
+        let mut released = pages;
         if !self.make_writable(run.clone()) {
             // Linux changes a protection map by map, so a part may be writable now: page by page, each with the state it ends up in.
             released = 0;
@@ -475,11 +479,21 @@ impl Range {
         if let Some(count) = count {
             count.fetch_add(released as u64, SeqCst);
         }
+        released == pages
     }
 
-    /// The run of protected pages around `first..=last`, at most [`FAULT_RUN`] more each way.
-    fn run_around(&self, first: usize, last: usize) -> (usize, usize) {
-        let most = FAULT_RUN.load(Relaxed);
+    /// Releases all the protected pages that lie together with `page`, which could not be made writable alone: a change inside a
+    /// map splits it, and at the process's limit of maps (`vm.max_map_count`) that fails. The whole run is a map of its own or ends
+    /// at a writable one that it joins, so it takes no new map. Pages nobody wrote are uploaded once more for it.
+    ///
+    /// shortcut: the run ends with the range; where the map goes on in a protected neighbour, its end still splits.
+    fn release_whole_run(&self, page: usize, count: Option<&AtomicU64>) {
+        let (first, last) = self.run_around(page, page, usize::MAX);
+        self.release(first, last, count);
+    }
+
+    /// The run of protected pages around `first..=last`, at most `most` more each way.
+    fn run_around(&self, first: usize, last: usize, most: usize) -> (usize, usize) {
         let pages = self.page_of(self.end());
         let (mut from, mut to) = (first, last);
         while from > 0 && first - from < most && self.state(from - 1) == PROTECTED {
@@ -508,13 +522,16 @@ pub(super) fn on_write_fault(at: usize, pc: u64, lr: u64) -> bool {
         let protected = range.state(page) == PROTECTED;
         if protected {
             let (first, last) = range.blocks(at, at.wrapping_add(1));
-            let (first, last) = range.run_around(first, last);
+            let (first, last) = range.run_around(first, last, FAULT_RUN.load(Relaxed));
             range.release(first, last, Some(&FAULTED));
             if pc != 0 && SITES_ON.load(Relaxed) {
                 note_site(pc, lr, last.wrapping_sub(first).wrapping_add(1));
             }
         }
-        // Where the run could not be released, the page alone is tried.
+        // Where the run could not be released, the page alone is tried, then all that is protected around it.
+        if range.state(page) == PROTECTED && !range.release_page(page, Some(&FAULTED)) {
+            range.release_whole_run(page, Some(&FAULTED));
+        }
         if !range.release_page(page, Some(&FAULTED)) {
             refused |= range.state(page) != NONE;
         } else if protected {
@@ -534,6 +551,12 @@ pub(super) fn before_host_write(at: usize, len: usize) {
     }
     over(at, end, |range| {
         let (first, last) = range.blocks(at.max(range.base()), end.min(range.end()));
-        range.release(first, last, Some(&PREPARED));
+        if !range.release(first, last, Some(&PREPARED)) {
+            for page in first..=last {
+                if range.state(page) == PROTECTED {
+                    range.release_whole_run(page, Some(&PREPARED));
+                }
+            }
+        }
     });
 }

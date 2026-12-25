@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! With real pages and a real fault handler. The tests share the tracker, as the process's threads do; each has pools of its own.
 
-use super::fault::{Site, errno, note_site};
+use super::fault::{FAULT_RUN, Site, errno, note_site};
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::ptr;
@@ -27,6 +27,8 @@ enum Fail {
     Whole,
     /// Changes the first page, then fails, as Linux may.
     Partly,
+    /// Fails strictly inside `[from, to)`, as Linux does where a map would have to split and the process has no map left.
+    Inside(usize, usize),
 }
 
 type Before = Box<dyn FnOnce()>;
@@ -48,7 +50,11 @@ pub(super) unsafe fn mprotect(at: *mut c_void, len: usize, protection: c_int) ->
     }
     // SAFETY: the caller's contract.
     unsafe {
-        if fail == Fail::Nothing || protection != of {
+        let inside = |from, to| at.addr() > from && at.addr() + len < to;
+        if fail == Fail::Nothing
+            || protection != of
+            || matches!(fail, Fail::Inside(from, to) if !inside(from, to))
+        {
             return libc::mprotect(at, len, protection);
         }
         if fail == Fail::Partly && len > page() {
@@ -341,6 +347,24 @@ fn pages_whose_release_failed_stay_protected() {
     release(1);
     assert!(m.writable(1) && m.since(1, 1, stamp));
     assert_eq!(m.states(), [PROTECTED, NONE, PROTECTED, PROTECTED]);
+}
+
+#[test]
+fn a_page_whose_map_cannot_be_split_is_released_with_all_around_it() {
+    let pages = 2 * FAULT_RUN.load(Relaxed) + 9;
+    let m = Memory::pool(pages);
+    let no_map_left = Fail::Inside(m.page(0).addr(), m.page(pages).addr());
+    let stamp = m.protect(0, pages);
+    failing(no_map_left, RW, || {
+        assert!(pn_mem_dirty_fault(m.page(pages / 2), 0, 0), "not a crash");
+    });
+    assert!(m.writable(pages / 2) && m.since(pages / 2, 1, stamp));
+    assert_eq!(m.states(), vec![NONE; pages]);
+    let stamp = m.protect(0, pages);
+    failing(no_map_left, RW, || {
+        pn_mem_dirty_before_write(m.page(pages / 2), 16);
+    });
+    assert!(m.writable(pages / 2) && m.since(pages / 2, 1, stamp));
 }
 
 #[test]
