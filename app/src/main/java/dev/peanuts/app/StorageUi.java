@@ -73,8 +73,9 @@ final class StorageUi {
             StorageScan.Roots r = roots(app, games);
             List<StorageScan.Item> items = StorageScan.scan(r, listed(games), BuildConfig.NX_DMSH_VK_CHAIN, Updater.pending());
             a.runOnUiThread(() -> {
+                if (gone(a)) return;
                 wait.dismiss();
-                if (!gone(a)) show(a, r, games, items);
+                show(a, r, games, items);
             });
         }, "nxstorage-scan").start();
     }
@@ -141,13 +142,17 @@ final class StorageUi {
             String why = busy(a, Game.load(a));   // something may have started while the list showed
             if (why != null) { a.error(why); return; }
             AlertDialog wait = new dev.peanuts.ui.Sheet(a).setMessage("Removing…").setCancelable(false).show();
+            Context app = a.getApplicationContext();
             new Thread(() -> {
                 StorageScan.Result res = StorageScan.delete(r, l);
                 a.runOnUiThread(() -> {
-                    wait.dismiss();
-                    if (gone(a)) return;
-                    a.refresh();
                     String done = StorageScan.bytes(res.freed) + " freed.";
+                    if (gone(a)) {
+                        dev.peanuts.ui.Toasts.makeText(app, done + (res.problems.isEmpty() ? "" : " Not everything was removed."), android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    wait.dismiss();
+                    a.refresh();
                     if (res.problems.isEmpty()) new dev.peanuts.ui.Sheet(a).setMessage(done).setPositiveButton("OK", null).show();
                     else Ui.explain(a, "Not everything was removed", done, String.join("\n", res.problems)).setPositiveButton("OK", null).show();
                 });

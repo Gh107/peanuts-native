@@ -122,6 +122,7 @@ public final class PackUi {
                 throw new IOException("the zip needs " + SaveStore.size(need) + ", and " + dir + " has " + SaveStore.size(dir.getUsableSpace()) + " free");
             return PackZip.export(pack, dir);
         }, (r, err) -> {
+            if (Ui.gone(a)) { note(a, err != null ? "No pack was exported: " + err : "Pack exported: " + r); return; }
             if (err != null) { a.error("No pack was exported: " + err + "\n\nThe pack in " + pack + " was only read."); return; }
             File z = (File) r;
             new dev.peanuts.ui.Sheet(a).setTitle("Pack exported").setMessage(z + "\n\n" + SaveStore.size(z.length()) + ", checked against the pack file by file. Import pack… on another "
@@ -154,6 +155,7 @@ public final class PackUi {
             return target;
         }, (r, err) -> {
             if (err != null) {
+                if (Ui.gone(a)) { note(a, "Pack not imported: " + err); return; }
                 int cut = err.indexOf("\n\n");   // a build check's sentence, then the build IDs
                 Ui.explain(a, "Pack not imported", PrepareText.capital(cut > 0 ? err.substring(0, cut) : err) + (err.endsWith(".") ? "" : ".") + " Nothing was changed.",
                         (cut > 0 ? err.substring(cut + 2) + "\n" : "") + "Pack folder: " + target).setPositiveButton("OK", null).show();
@@ -163,6 +165,7 @@ public final class PackUi {
             Folders.pickedPack(a, g.titleId, null);   // the card plays the imported pack; a picked folder would win over it at the next Add game
             if (old != null && old.equals(Prefs.folder(a, "pack"))) Prefs.folder(a, "pack", null);
             Folders.setPack(a, g.titleId, target);
+            if (Ui.gone(a)) { note(a, "Pack imported"); return; }
             String lp = Pack.libraryProblem(target, g.titleId);
             String shaders = lp == null ? "It has this app's shader library (" + BuildConfig.NX_DMSH_VK_CHAIN + "): ready to play."
                     : Pack.playableLibrary(target, g.titleId) != null || Pack.legacyLibrary(target, g.titleId) != null
@@ -173,7 +176,10 @@ public final class PackUi {
     }
 
     interface Work { Object run() throws IOException; }
-    interface Done { void done(Object result, String error); }
+    interface Done { void done(Object result, String error); }   // also on a screen that is gone (Ui.gone)
+
+    /** The result where no dialog can open any more */
+    private static void note(MainActivity a, String s) { dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), s, Toast.LENGTH_LONG).show(); }
 
     private static void run(MainActivity a, Game g, String wait, Work work, Done done) {
         if (!take(g.titleId)) return;
@@ -186,7 +192,7 @@ public final class PackUi {
             Object fr = r;
             a.runOnUiThread(() -> {
                 give(g.titleId);
-                w.dismiss();
+                if (!Ui.gone(a)) w.dismiss();
                 done.done(fr, fe);
             });
         }, "nx-pack-zip").start();

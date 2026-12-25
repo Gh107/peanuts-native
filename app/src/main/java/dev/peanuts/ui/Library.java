@@ -1301,7 +1301,7 @@ public final class Library {
             } finally {
                 UI.post(() -> {
                     UI.removeCallbacks(show);
-                    if (wait.isShowing()) wait.dismiss();
+                    if (!dev.peanuts.app.Ui.gone(a) && wait.isShowing()) wait.dismiss();
                     for (Map.Entry<String, Boolean> e : read.entrySet()) if (!packsBuilt.contains(e.getKey())) packFits.put(e.getKey(), e.getValue());   // Home's offer knows them too
                     if (buildAllRun != run) return;   // cancelled (a check started after a Cancel is another one's)
                     if (a.isFinishing() || a.isDestroyed()) buildAllRun = null;

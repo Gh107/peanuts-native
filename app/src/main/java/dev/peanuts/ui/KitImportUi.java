@@ -78,7 +78,7 @@ public final class KitImportUi {
                         return;
                     }
                     if (PnkStore.isPnkArchive(staged)) {
-                        a.runOnUiThread(() -> KitFile.take(a, u, then, KitImportUi::end));   // a .pnk under another name
+                        a.runOnUiThread(() -> { if (dev.peanuts.app.Ui.gone(a)) end(); else KitFile.take(a, u, then, KitImportUi::end); });   // a .pnk under another name
                         return;
                     }
                     try (InputStream in = new FileInputStream(staged)) {

@@ -48,6 +48,12 @@ public final class Ui {
     static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
     static int col(Context c, int res) { return c.getColor(res); }
 
+    /**
+     * The screen went away, also when it was only made anew (dark mode, a fold, the font size). What ends off the main thread asks this first: the wait dialog
+     * of such a screen went with it, and closing it or opening another there ends the app. isShowing() does not tell: it stays true
+     */
+    public static boolean gone(Activity a) { return a.isFinishing() || a.isDestroyed(); }
+
     static GradientDrawable round(int fill, float radiusPx, int stroke, int strokePx) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);

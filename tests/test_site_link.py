@@ -79,7 +79,7 @@ class Wiring(unittest.TestCase):
                       'an unlinked one links, then the sheet opens for the same draft')
         self.assertIn('"Link this user to peanuts-native.dev to send reports. It takes one sign-in."', send)
         self.assertIn('static void link(Activity a, String uid, String intro, Runnable done)', link)
-        self.assertIn('UI.post(() -> { d.dismiss(); done.run();', link, 'done runs only when the token came')
+        self.assertIn('UI.post(() -> { if (!Ui.gone(a)) d.dismiss(); done.run();', link, 'done runs only when the token came')
         self.assertNotIn('Link this user to peanuts-native.dev first', main, 'no dead end in Send log')
         for f in ('SiteReports.java', 'ExitWatch.java', 'MainActivity.java'):
             self.assertNotIn('SiteSend.sheet(', read(APP / f), f + ' opens Send report through SiteSend.open')

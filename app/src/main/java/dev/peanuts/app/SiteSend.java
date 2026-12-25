@@ -297,7 +297,7 @@ public final class SiteSend {
                         .append(size > PREVIEW ? " (" + dev.peanuts.build.BuildLogBundle.size(Math.min(size, SiteRules.LOG_UNPACKED_MAX)) + " at most; its end is shown here):\n\n" : ":\n\n")
                         .append(text.isEmpty() ? "(empty)" : text);
             }
-            a.runOnUiThread(() -> { if (!a.isFinishing()) new dev.peanuts.ui.Sheet(a).setTitle("What is sent").setMessage(t.toString()).setPositiveButton("OK", null).show(); });
+            a.runOnUiThread(() -> { if (!Ui.gone(a)) new dev.peanuts.ui.Sheet(a).setTitle("What is sent").setMessage(t.toString()).setPositiveButton("OK", null).show(); });
         }, "site-preview").start();
     }
 }

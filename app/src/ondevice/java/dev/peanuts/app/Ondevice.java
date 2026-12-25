@@ -688,6 +688,11 @@ public final class Ondevice {
         }
 
         void checked(Found f, boolean start, File packOverride, boolean again, boolean card) {
+            if (Ui.gone(a)) {   // the screen made anew during the check: its card goes on, no dialog can open on the old one
+                if (panel != null && !Ui.gone(panel.a)) panel.checked(f, start, packOverride, again, card);
+                else if (!card) dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), "The screen changed meanwhile. Start the build again.", android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             DumpCheck.Result r = f.r;
             if (!r.ok()) {
                 if (card) return;
@@ -968,6 +973,12 @@ public final class Ondevice {
                     Job.deleteTree(j.splitScan(a));   // the split's kept scan results, in the app's own storage
                     j.deleteResults(a);   // the shaders step's results, in the app's own storage
                     h.post(() -> {
+                        if (Ui.gone(a)) {   // Home belongs to the new screen
+                            Job.remember(a, null);
+                            job = null;
+                            dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), "Deleted. Your game files and saves are untouched.", android.widget.Toast.LENGTH_LONG).show();
+                            return;
+                        }
                         wait.dismiss();
                         Job.remember(a, null);
                         job(null);

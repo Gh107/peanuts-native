@@ -266,7 +266,9 @@ final class SiteLink {
                     boolean gone = revoked;
                     UI.post(() -> {
                         done.run();
-                        if (!gone && !a.isFinishing()) new dev.peanuts.ui.Sheet(a).setTitle("Unlinked on this phone").setMessage("peanuts-native.dev could not be reached, so the link "
+                        if (gone) return;
+                        if (Ui.gone(a)) note(a, "Unlinked on this phone only. Revoke its token on your account page at peanuts-native.dev.");
+                        else new dev.peanuts.ui.Sheet(a).setTitle("Unlinked on this phone").setMessage("peanuts-native.dev could not be reached, so the link "
                                 + "still exists there. To end it, sign in at peanuts-native.dev and revoke this phone's token on your account page.").setPositiveButton("OK", null).show();
                     });
                 }, "site-unlink").start()).show();
@@ -298,16 +300,26 @@ final class SiteLink {
                     byte[] body = SiteRules.json(proof).getBytes(StandardCharsets.UTF_8);
                     SiteApi.Reply at = api.call("POST", "/api/v1/device/attest", null, null, body, "application/json", null);
                     if (at.code != 200) { forget(a, uid); err = SiteRules.selfRefused(proof.containsKey("self"), at.code, at.error()) ? SiteRules.SELF_REFUSED : why(at); }
-                    else { UI.post(() -> { wait.dismiss(); code(a, uid, s, intro, done); }); return; }
+                    else { UI.post(() -> {
+                        if (Ui.gone(a)) { note(a, "Not linked: the screen changed meanwhile. Tap Link again."); return; }
+                        wait.dismiss();
+                        code(a, uid, s, intro, done);
+                    }); return; }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "link: " + e.getClass().getSimpleName());
                 err = SiteRules.linkFailed(e);
             }
             String msg = err;
-            UI.post(() -> { wait.dismiss(); new dev.peanuts.ui.Sheet(a).setTitle("Link").setMessage(msg).setPositiveButton("OK", null).show(); });
+            UI.post(() -> {
+                if (Ui.gone(a)) { note(a, msg); return; }
+                wait.dismiss();
+                new dev.peanuts.ui.Sheet(a).setTitle("Link").setMessage(msg).setPositiveButton("OK", null).show();
+            });
         }, "site-link").start();
     }
+
+    private static void note(Activity a, String s) { dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), s, android.widget.Toast.LENGTH_LONG).show(); }
 
     /**
      * A new key for the user with the site's nonce as its attestation challenge (TEE; StrongBox is slower and adds nothing here), and its chain for /device/attest.
@@ -373,7 +385,7 @@ final class SiteLink {
                         refresh(a, uid);
                         try { syncDevice(a, uid, true); } catch (IOException e) { Log.w(TAG, "device profile: " + e.getClass().getSimpleName()); }
                         SiteUpload.kick(a);   // reports that waited for a link
-                        UI.post(() -> { d.dismiss(); done.run(); dev.peanuts.ui.Toasts.makeText(a, rowText(a, uid), android.widget.Toast.LENGTH_LONG).show(); });
+                        UI.post(() -> { if (!Ui.gone(a)) d.dismiss(); done.run(); note(a, rowText(a, uid)); });
                         return;
                     }
                     err = why(t);

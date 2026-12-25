@@ -202,7 +202,7 @@ public final class MiiActivity extends Activity {
             try (java.io.InputStream in = getContentResolver().openInputStream(u)) { f = in == null ? null : MiiImport.read(in); }
             catch (IOException | RuntimeException e) { f = null; }
             MiiImport.Found found = f;
-            runOnUiThread(() -> { if (!isFinishing()) offer(found, file); });
+            runOnUiThread(() -> { if (!dev.peanuts.app.Ui.gone(this)) offer(found, file); });
         }, "mii-import").start();
     }
 

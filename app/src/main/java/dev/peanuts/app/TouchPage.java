@@ -469,6 +469,7 @@ public final class TouchPage extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing()) return;
                 if (ok) { prefs().edit().putString(EditorBackdrop.PREF, EditorBackdrop.OWN).commit(); refresh(); }
+                else if (isDestroyed()) dev.peanuts.ui.Toasts.makeText(getApplicationContext(), "Not a picture. Nothing was changed.", android.widget.Toast.LENGTH_LONG).show();
                 else new dev.peanuts.ui.Sheet(this).setTitle("Not a picture").setMessage("Nothing was changed. Pick a picture, for example a screenshot.").setPositiveButton("OK", null).show();
             });
         }, "backdrop").start();

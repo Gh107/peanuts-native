@@ -1167,7 +1167,7 @@ public final class MainActivity extends Activity {
             } else if (!game.getPath().equals(g.gameDir)) PickedNup.forget(this, game);   // a picked file of another game: not kept
             String fe = err;
             runOnUiThread(() -> {
-                if (isFinishing()) return;
+                if (Ui.gone(this)) { dev.peanuts.ui.Toasts.makeText(getApplicationContext(), fe != null ? fe : g.name + " now uses " + game.getName() + ".", Toast.LENGTH_LONG).show(); return; }
                 if (fe != null) { error(fe); return; }
                 dev.peanuts.ui.Toasts.makeText(this, g.name + " now uses " + game.getName() + ".", Toast.LENGTH_LONG).show();
                 refresh();
@@ -1186,7 +1186,7 @@ public final class MainActivity extends Activity {
             String fe = err;
             boolean fs = streamed;
             runOnUiThread(() -> {
-                if (isFinishing()) return;
+                if (Ui.gone(this)) { dev.peanuts.ui.Toasts.makeText(getApplicationContext(), ff == null ? "Cannot use this file: " + fe : "The screen changed meanwhile. Pick the file again.", Toast.LENGTH_LONG).show(); return; }
                 if (ff == null) {
                     relinkFor = null;
                     AlertDialog.Builder b = Ui.explain(this, "Cannot use this file", fe, u.toString()).setNegativeButton("OK", null);
@@ -1348,7 +1348,10 @@ public final class MainActivity extends Activity {
                 }
             }
             boolean one = single && out.size() == 1;   // a collection picked alone sums up its games as several do
-            runOnUiThread(() -> { if (!isFinishing()) added(out, one); });
+            runOnUiThread(() -> {
+                if (Ui.gone(this)) dev.peanuts.ui.Toasts.makeText(getApplicationContext(), "Nothing was added: the screen changed meanwhile. Add the game again.", Toast.LENGTH_LONG).show();
+                else added(out, one);
+            });
         }, "nx-add-game").start();
     }
 

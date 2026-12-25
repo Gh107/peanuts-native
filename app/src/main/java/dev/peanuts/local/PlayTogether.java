@@ -369,7 +369,7 @@ public final class PlayTogether {
             new Thread(() -> {
                 boolean ok = RoomBrowser.reachable(r.host, r.port);
                 UI.post(() -> {
-                    if (!p.d.isShowing()) return;
+                    if (dev.peanuts.app.Ui.gone(a) || !p.d.isShowing()) return;
                     p.busy(false);
                     RoomCode.Endpoint to = RoomCode.address(r.host + ":" + r.port);
                     if (ok && to != null) start(a, p, g, to, p::close);
@@ -388,7 +388,7 @@ public final class PlayTogether {
         new Thread(() -> {
             boolean reached = RoomBrowser.reachable(to.host(), to.port);
             UI.post(() -> {
-                if (a.isFinishing() || !p.d.isShowing()) return;
+                if (dev.peanuts.app.Ui.gone(a) || !p.d.isShowing()) return;
                 p.busy(false);
                 if (reached) { room(a, g, list, RoomsView.find(list, to.host(), to.port), true, to, closeJoin); return; }
                 AlertDialog q = new dev.peanuts.ui.Sheet(a).setTitle("Couldn't reach the room").setMessage(LocalText.REACH)
@@ -461,7 +461,7 @@ public final class PlayTogether {
         new Thread(() -> {
             try { LocalStart.modsForecast(a, g.titleId, g.gameDir.getPath(), g.packDir.getPath()); } catch (RuntimeException e) { android.util.Log.w(LocalStart.TAG, "mods: " + e); }
             UI.post(() -> {
-                if (a.isFinishing()) return;
+                if (dev.peanuts.app.Ui.gone(a)) return;
                 p.busy(false);
                 if (!LocalStart.arm(a, g.titleId, join)) {
                     AlertDialog d = new dev.peanuts.ui.Sheet(a).setTitle("The game was not started")

@@ -286,7 +286,7 @@ public final class Folders {
             if (x.titleId.equals(id)) list.set(i, new Game(x.titleId, x.name, x.gameDir, pack.getPath()));
         }
         Game.save(a, list);
-        a.refresh();
+        if (!Ui.gone(a)) a.refresh();   // Home belongs to the new screen then
     }
 
     /** Pick a pack folder for whichever game it holds (Prepare's "Pick another pack folder"), not for the game the dialog showed last */

@@ -54,7 +54,8 @@ public final class FrontendLaunch extends Activity {
             Game g = ferr == null ? ready(game, fid) : null;
             runOnUiThread(() -> {
                 if (isFinishing()) return;
-                if (ferr != null) fail(ferr);
+                if (ferr != null && isDestroyed()) dev.peanuts.ui.Toasts.makeText(getApplicationContext(), ferr, Toast.LENGTH_LONG).show();
+                else if (ferr != null) fail(ferr);
                 else if (g != null) play(g);
                 else home(game);
             });

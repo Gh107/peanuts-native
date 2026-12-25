@@ -429,9 +429,9 @@ public final class Updater {   // public: a build that only another version of t
             catch (Throwable e) { err = why(e, u.release.source.name); Log.w(TAG, "download of " + u.apk.url + " failed: " + err); }
             final File got = f; final String fail = err;
             UI.post(() -> {
-                if (d.isShowing()) d.dismiss();
+                if (!gone(a) && d.isShowing()) d.dismiss();
                 if (cancel[0]) return;
-                if (gone(a)) return;
+                if (gone(a)) { dev.peanuts.ui.Toasts.makeText(app, "Update not installed: " + (fail != null ? fail : "the screen changed meanwhile. Start it again."), Toast.LENGTH_LONG).show(); return; }
                 if (fail != null) { msg(a, "Update not installed", fail); return; }
                 install(a, got);
             });
