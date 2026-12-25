@@ -1583,7 +1583,7 @@ public final class Kits {
         catch (IOException e) { return false; }
     }
 
-    private static byte[] readAll(InputStream in) throws IOException { return readAll(in, Long.MAX_VALUE); }
+    static byte[] readAll(InputStream in) throws IOException { return readAll(in, Long.MAX_VALUE); }
 
     /** The stream's bytes, or null when there are more than max */
     private static byte[] readAll(InputStream in, long max) throws IOException {

@@ -858,6 +858,7 @@ static uint8_t *module_mmap(const char *name, size_t len, int nro) {   // the ne
 #include "../include/pn_memory.h"   // what the rows mean, and how they are checked and written: crates/rt-memory (code_plan.rs, aspect_plan.rs)
 static void option_apply_patches(module_t *m) {
     if (strcmp(m->name, "main") || m->nro) return;
+    if (pn_mem_code_words(DM_GAME_CODE_WORDS, m->build_id, m->base, m->text_end)) plat_icache_invalidate(m->base, m->text_end);   // the profile's code_word rows
     const char *spec = pn_env_get("DM_OPTION_PATCHES");
     if (!spec || !*spec) return;
     int n = pn_mem_option_patch(spec, m->build_id, m->base, m->text_end);

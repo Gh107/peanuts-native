@@ -53,7 +53,7 @@ typedef struct {
     char args[256];
     char env[256];
     char fastboot_env[256];
-    char devtools[256];
+    char code_words[256];
     char romfs_subst[512];
     uint32_t mem_map_limit;
     uint32_t present_display;

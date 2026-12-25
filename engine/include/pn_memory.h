@@ -1454,6 +1454,18 @@ int32_t pn_mem_option_patch(const char *spec,
                             uint64_t text_end);
 
 /**
+ * Writes a profile's `code_word` rows, as [`pn_mem_option_patch`] writes an option's. The game must start in any case: where
+ * no row is for `build`, or a word is not the expected one, nothing is written and the log says so. The count written.
+ *
+ * # Safety
+ * As for [`pn_mem_option_patch`].
+ */
+int32_t pn_mem_code_words(const char *spec,
+                          const char *build,
+                          uint8_t *image,
+                          uint64_t text_end);
+
+/**
  * Before the first pool.
  *
  * # Safety

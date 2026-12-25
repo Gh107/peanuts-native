@@ -45,11 +45,12 @@ public final class GenericProfile {
         boolean pnkInstalled = PnkStore.installedMeta(c, titleId) != null;
         File profile;
         if (own != null) {
-            profile = install(new ByteArrayInputStream(own), new File(dir, titleId + ".mod.profile.bin"), 0);
+            profile = install(new ByteArrayInputStream(appWords(c, titleId, own)), new File(dir, titleId + ".mod.profile.bin"), 0);
         } else if (kept) {   // a remote build's own, from its build kit (a fix of the play files replaces it)
             profile = Kits.kept(packDir, Kits.PROFILE);
             byte[] was = Files.readAllBytes(profile.toPath()), now = asHost(c, titleId, was);
-            if (now != null && now != was) profile = install(new ByteArrayInputStream(now), new File(dir, titleId + ".mod.profile.bin"), 0);
+            byte[] play = now == null ? was : appWords(c, titleId, now);
+            if (play != was) profile = install(new ByteArrayInputStream(play), new File(dir, titleId + ".mod.profile.bin"), 0);
         } else if (kit != null) {
             profile = kit[0];
         } else {
@@ -95,6 +96,21 @@ public final class GenericProfile {
         boolean apps = apps(c, titleId, packDir);
         android.util.Log.i("PeanutsKits", titleId + ": the pack's profile is of another app version, " + (apps ? "the app's own plays" : now != null ? "brought to this one's form" : "it cannot be read") + " (" + file + ")");
         return apps ? null : now;
+    }
+
+    /**
+     * A pack's profile with the app's own code_word rows of the game: a fix there reaches every pack, whatever kit or app version it was built with. The host writes
+     * a row only where the game's code is the one the row names, so a mod that changed the place keeps it. profile itself when they are the same or the app lacks the game
+     */
+    private static byte[] appWords(Context c, String titleId, byte[] profile) throws IOException {
+        if (profile.length != ProfileForm.SIZE) return profile;
+        byte[] app;
+        try (InputStream in = c.getAssets().open("profiles/" + titleId + ".profile.bin")) { app = Kits.readAll(in); }
+        catch (FileNotFoundException e) { return profile; }
+        if (app.length != ProfileForm.SIZE) return profile;
+        byte[] out = profile.clone();
+        System.arraycopy(app, ProfileForm.WORDS, out, ProfileForm.WORDS, ProfileForm.WORDS_SIZE);
+        return java.util.Arrays.equals(out, profile) ? profile : out;
     }
 
     /** Whether the app has a profile of the game that can stand in for the pack's: not for a build with mods, whose own names the modules the mods add */

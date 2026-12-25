@@ -174,6 +174,22 @@ class FpsModes(unittest.TestCase):
         self.assertIn('requires fps_modes including 120', out)
 
 
+class CodeWords(unittest.TestCase):   # code_word rows: written at every start, so each names a registered main, a place and both words
+    B = 'c55f6b8aefa54324c8e3debe0912c57c'
+    BASE = 'build\tv1\t1.0\tmain=' + B + '\n'
+
+    def test_rows(self):
+        row = f'code_word\t{self.B}\t0x100\ta5000012\t25008052\n'
+        self.assertEqual(header(self.BASE + row), (0, ''))
+        for rows, msg in ((row.replace(self.B, '0' * 32), 'code_word takes'), (row.replace('0x100', '0x102'), 'code_word takes'),
+                          (row.replace('a5000012', '25008052'), 'code_word takes'), (row + row, 'repeats a main code word'),
+                          (''.join(row.replace('0x100', f'0x{n}00') for n in range(1, 6)), 'at most 4 rows')):
+            with self.subTest(rows=rows):
+                rc, out = header(self.BASE + rows)
+                self.assertNotEqual(rc, 0)
+                self.assertIn(msg, out)
+
+
 class OptionGroups(unittest.TestCase):   # option_group rows and group=<name> (one radio choice); a shared code word only inside one group
     B = 'c55f6b8aefa54324c8e3debe0912c57c'
     BASE = 'build\tv1\t1.0\tmain=' + B + '\n' + 'option_group\tdraw\tDraw distance\tHow far detail reaches.\n'

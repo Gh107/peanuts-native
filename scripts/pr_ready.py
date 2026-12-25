@@ -136,7 +136,7 @@ IOS_ONLY_KEYS = {'pad_layout', 'pso_mtl4', 'pso_gpu', 'present_snap', 'enc_threa
 # fallback keys for synthetic repos without games/README.md or games/game.py; live runs also read both at <head>
 KNOWN_GAME_KEYS = {
     'alloc_big_align', 'android_builds', 'android_window', 'app_category', 'app_pool', 'aspect', 'aspect_plan',
-    'avc_low_latency', 'build', 'capture_keys', 'centroid_input', 'cheats', 'core_preempt', 'd16_pass_end', 'depth_mode', 'devtools',
+    'avc_low_latency', 'build', 'capture_keys', 'centroid_input', 'cheats', 'code_word', 'core_preempt', 'd16_pass_end', 'depth_mode', 'devtools',
     'dlss_standin', 'drs_ctl', 'fastboot_env', 'fps_decouple', 'fps_hold', 'fps_limit', 'fps_limit_max',
     'fps_limit_min', 'fps_limit_present', 'fps_memory', 'fps_modes', 'fps_owned_default', 'fps_plan', 'fps_plan_120', 'fps_step_elapsed',
     'fps_steps', 'fps_target', 'fpslocker', 'fpslocker_plan', 'game_args', 'game_env', 'gpu_timestamps', 'graphics_scale', 'ipa',

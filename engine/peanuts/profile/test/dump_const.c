@@ -22,7 +22,7 @@ int main(void) {
     printf("args=%s\n", DM_GAME_ARGS);
     printf("env=%s\n", DM_GAME_ENV);
     printf("fastboot_env=%s\n", DM_GAME_FASTBOOT_ENV);
-    printf("devtools=%s\n", DM_GAME_DEVTOOLS);
+    printf("code_words=%s\n", DM_GAME_CODE_WORDS);
     printf("mem_map_limit=%d\n", (int)DM_GAME_MEM_MAP_LIMIT);
     printf("stdalloc_cap=%llu\n", (unsigned long long)DM_GAME_STDALLOC_CAP);
     printf("present_display=%d\n", (int)DM_GAME_PRESENT_DISPLAY);

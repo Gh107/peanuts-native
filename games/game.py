@@ -472,6 +472,14 @@ def header(g):
         option_words.setdefault(site, []).append((r[0], r[3]))   # PEANUTS
     if len(option_sites) > 128:
         sys.exit(f'{g.id}: option_patch: at most 128 code words')
+    # PEANUTS: words the loader writes into main at every start, where the game's version and the old word are the ones named (loader.c, rt-memory code_plan.rs), else nothing
+    code_words = []
+    for r in g.values('code_word'):
+        if len(r) != 4 or r[0] not in mains or not re.fullmatch(r'0x[0-9a-f]+', r[1]) or int(r[1], 16) % 4 or not all(re.fullmatch(r'[0-9a-f]{8}', x) for x in r[2:]) or r[2] == r[3]:
+            sys.exit(f'{g.id}: code_word takes <registered main build> <aligned 0xoffset> <expected LE word> <replacement LE word>: {r}')
+        if (r[0], int(r[1], 16)) in option_sites or any(w.startswith(f'{r[0]},m{r[1]},') for w in code_words): sys.exit(f'{g.id}: code_word repeats a main code word: {r}')
+        code_words.append(f'{r[0]},m{r[1]},{r[2]},{r[3]}')
+    if len(';'.join(code_words)) > 255: sys.exit(f'{g.id}: code_word: at most 4 rows')   # profile_rt.h code_words
     # Shaders whose subgroup operations run as subgroups of one invocation on Qualcomm's own driver even where the device has them (rt-pso module/chain.rs one_lane_forced;
     # a workaround, Android): one key per row
     sol = []
@@ -528,7 +536,7 @@ def header(g):
          f'#define DM_GAME_ARGS {q(g.get("game_args", ""))}',   # game arguments when the command line gives none (main.c; Octopath Traveler 0: Unreal's -SwitchVirtualAddressSpaceSize=)
          f'#define DM_GAME_ENV {q(g.get("game_env", ""))}',   # KEY=VALUE pairs getenv answers (hle_os.c; Absolum: .NET's DOTNET_GCRegionRange)
          f'#define DM_GAME_FASTBOOT_ENV {q(g.get("fastboot_env", ""))}',   # KEY=VALUE host switches DM_FASTBOOT=1 sets for a test run (main.c fastboot_apply; the environment and env.txt win)
-         f'#define DM_GAME_DEVTOOLS {q(g.get("devtools", ""))}',   # the dev tools' build and code offsets for this game (probe.c devrow: DM_TELEPORT, DM_POSE_SET / _GET)
+         f'#define DM_GAME_CODE_WORDS {q(";".join(code_words))}',   # PEANUTS: code_word rows (loader.c)
          f'#define DM_GAME_MEM_MAP_LIMIT {int(mml == "on")}',
          f'#define DM_GAME_STDALLOC_CAP {int(g.get("stdalloc_cap", "0"), 0):#x}ull',   # StandardAllocator's address space with virtual address memory (hle_svc.c); 0 = what the alias region has room for
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',

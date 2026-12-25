@@ -852,6 +852,10 @@ public final class PnkImporterJvmTest {
         check(PnkStore.gameTsvProblem(2, ("title_id\t0x" + idB + "\nname\tBeta, the kit's\nfps_steps\t 0 0x10 1 2 0x20 \ngpu_timestamps\tsegment\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null,
                 "tier 2: an fps_steps row equal to the base's passes, and other keys change freely");
         check(PnkStore.gameTsvProblem(2, "name\tBeta\n".getBytes(StandardCharsets.UTF_8), baseBytes, idB) != null, "tier 2: dropping the base's fps_steps row is a change too");
+        byte[] worded = (baseTsv + "code_word\t00112233445566778899aabbccddeeff\t0x10\t00000001\t00000002\n").getBytes(StandardCharsets.UTF_8);
+        check(PnkStore.gameTsvProblem(2, baseBytes, worded, idB) == null, "tier 2: a kit from before the app's code_word rows passes, a start takes them from the app");
+        check(PnkStore.gameTsvProblem(2, worded, worded, idB) == null, "tier 2: the same code_word rows pass");
+        check(PnkStore.gameTsvProblem(2, worded, baseBytes, idB) != null, "tier 2: a code_word row the app lacks is refused");
         check(PnkStore.gameTsvProblem(0, (baseTsv + "window_fn\t0 0x100 0x200 1280 720\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null, "a signed kit may change them");
         check(PnkStore.gameTsvProblem(0, "title_id\t0100000000010000\n".getBytes(StandardCharsets.UTF_8), null, idB) != null, "a game.tsv of another game is refused");
         check(PnkStore.gameTsvProblem(0, new byte[] {(byte) 0xff, 'a'}, null, idB) != null, "a game.tsv that is not UTF-8 is refused");

@@ -17,11 +17,14 @@ final class ProfileForm {
     /** The first bytes that say which form a profile has */
     static final int HEAD = 8;
     static final int SIZE = 8888;
+    /** Where the code_word rows are, and their size */
+    static final int WORDS = 1192, WORDS_SIZE = 256;
     /**
      * {schema, the schema it can become, the offsets of the 32 bit fields that mean something else since}, which become 0, not set.
-     * core-0.1.6: present_snap is tail_release now, and sb_gw is tail_declared_sizes
+     * core-0.1.6: devtools is code_words now (a text: its first bytes 0 make it empty), present_snap is tail_release, and sb_gw is tail_declared_sizes.
+     * The second step is from the test versions before core-0.1.7
      */
-    static final long[][] STEPS = {{1019511622L, 2534698773L, 2024, 8620}};
+    static final long[][] STEPS = {{1019511622L, 3957267764L, 1192, 2024, 8620}, {2534698773L, 3957267764L, 1192}};
 
     /** The profile in the form host (the head of a profile the host reads), itself when it has it; null when it cannot be brought there */
     static byte[] as(byte[] profile, byte[] host) {

@@ -29,6 +29,15 @@ mem_alias	0x10000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 
+# ---- Threads ----
+# PEANUTS: a new game crashed in the first mode choice (README.md, "Threads"): two threads of core 0 took the same block from a heap without a lock. Horizon never runs two threads
+# of a core at once, the host does. The heap's create function (sead::ExpHeap) takes "with a lock" as its last argument, 0 for 21 of the game's 24 heaps: and w5, w5, #1 -> mov w5, #1
+code_word	b424be150a8e7d78701cbe7a439d9ebf	0x951150	a5000012	25008052
+# With the lock, two functions would run the destructors of a heap's objects while they hold it, and one that waits for a thread which needs the heap would wait for good:
+# freeAll (main+0x9519e0) and the heap's own destructor (main+0x954f60). They go on without it there, as today: tbnz w8, #0 -> nop
+code_word	b424be150a8e7d78701cbe7a439d9ebf	0x9519fc	68000037	1f2003d5
+code_word	b424be150a8e7d78701cbe7a439d9ebf	0x954f78	68000037	1f2003d5
+
 # ---- Shader split ----
 shader_groups	/ObjectData/=objectdata /StageData/=stagedata /SoundData/=sounddata /LayoutData/=layoutdata /LocalizedData/=localizeddata /EventData/=eventdata /MovieData/=moviedata /SystemData/=systemdata /ShaderData/=shaderdata /EffectData/=effectdata
 shader_note	Super Mario Odyssey shaders

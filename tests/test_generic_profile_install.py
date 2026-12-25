@@ -40,8 +40,10 @@ changed no such step can exist: then say in the release notes that these games h
         def built(macro, value):
             gen.gamepy.header = lambda g: re.sub(rf'(#define DM_GAME_{macro}) \S+', rf'\1 {value}', header(g))
             return gen.build_profile_bytes(game)
-        at = [next(i for i, (x, y) in enumerate(zip(built(m, 0), built(m, 1))) if x != y) for m in ('TAIL_RELEASE', 'TAIL_DECLARED_SIZES')]
+        at = [next(i for i, (x, y) in enumerate(zip(built(m, a), built(m, b))) if x != y)
+              for m, a, b in (('CODE_WORDS', '""', '"x"'), ('TAIL_RELEASE', 0, 1), ('TAIL_DECLARED_SIZES', 0, 1))]
         self.assertEqual(step[0][2:], at)
+        self.assertIn(f'WORDS = {at[0]}, WORDS_SIZE = {dict(gen.LAYOUT)["code_words"][5:-1]};', form)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
@@ -200,14 +202,30 @@ public class Check {
         for (int i = 0; i < release.length; i++) release[i] = (byte) (i * 7 + 1);
         java.nio.ByteBuffer head = java.nio.ByteBuffer.wrap(release).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         head.putInt(0, 0x504e5052).putInt(4, 1019511622);
-        c.profile = java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x504e5052).putInt((int) 2534698773L).put((byte) 3).array();
+        c.profile = java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x504e5052).putInt((int) 3957267764L).put((byte) 3).array();
         byte[] want = release.clone();
-        java.nio.ByteBuffer.wrap(want).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, (int) 2534698773L).putInt(2024, 0).putInt(8620, 0);
+        java.nio.ByteBuffer.wrap(want).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, (int) 3957267764L).putInt(1192, 0).putInt(2024, 0).putInt(8620, 0);
         Files.write(override, release);
         assert GenericProfile.outdated(c, "kitgame", pack.toFile()) == null;
         assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "kitgame", pack.toFile()).get(0))), want) && Arrays.equals(Files.readAllBytes(override), release);
         c.pm.lastUpdateTime++;   // (a built-in game with a kit: the app's own, the newer one)
         assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        // a pack made by this app version plays with its own profile, but with the app's code_word rows: a fix of the app reaches it, whatever kit made it
+        byte[] small = c.profile, app = new byte[8888], packs = new byte[8888];
+        for (byte[] b : new byte[][] {app, packs}) java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x504e5052).putInt((int) 3957267764L);
+        Arrays.fill(app, 1192, 1192 + 200, (byte) 'w');
+        packs[1192] = 'k'; packs[1191] = 5; packs[1448] = 6; packs[8887] = 7;
+        c.profile = app;
+        c.pm.lastUpdateTime++;
+        Files.write(override, packs);
+        byte[] played = Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)));
+        assert Arrays.equals(Arrays.copyOfRange(played, 1192, 1448), Arrays.copyOfRange(app, 1192, 1448));
+        System.arraycopy(packs, 1192, played, 1192, 256);
+        assert Arrays.equals(played, packs) && Arrays.equals(Files.readAllBytes(override), packs);
+        assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "kitgame", pack.toFile()).get(0))), packs) : "a game the app lacks: the pack's own rows";
+        c.profile = small;
+        c.pm.lastUpdateTime++;
+        Files.write(override, release);
         // a build with a .pnk kit leaves nothing of an unsigned kit the game was built with before: its record would go on to stop every start
         Path rebuilt = Path.of("rebuilt"), keptBefore = Files.createDirectories(rebuilt.resolve(dev.peanuts.build.Kits.PACK_KIT));
         Files.write(keptBefore.resolve(dev.peanuts.build.Kits.RECORD), "title_id\\ttitle\\nunsigned\\t1\\n".getBytes());

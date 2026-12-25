@@ -29,7 +29,7 @@ static int has_nul(const char *s, size_t n) { for (size_t i = 0; i < n; i++) if 
 
 static const char *check_strings(const dm_game_profile_t *p) {
     if (!has_nul(p->id, sizeof p->id) || !has_nul(p->name, sizeof p->name) || !has_nul(p->romfs_marker, sizeof p->romfs_marker) || !has_nul(p->args, sizeof p->args) ||
-        !has_nul(p->env, sizeof p->env) || !has_nul(p->fastboot_env, sizeof p->fastboot_env) || !has_nul(p->devtools, sizeof p->devtools) ||
+        !has_nul(p->env, sizeof p->env) || !has_nul(p->fastboot_env, sizeof p->fastboot_env) || !has_nul(p->code_words, sizeof p->code_words) ||
         !has_nul(p->romfs_subst, sizeof p->romfs_subst) || !has_nul(p->ue_fps_cvar, sizeof p->ue_fps_cvar))
         return "profile: a scalar string field has no NUL terminator (corrupt profile.bin)";
     for (unsigned i = 0; i < DM_PROFILE_MODULES_CAP; i++) if (!has_nul(p->modules[i], sizeof p->modules[i])) return "profile: a modules[] entry has no NUL terminator";

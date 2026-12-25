@@ -40,7 +40,7 @@
 #define DM_GAME_ARGS (g_profile.args)
 #define DM_GAME_ENV (g_profile.env)
 #define DM_GAME_FASTBOOT_ENV (g_profile.fastboot_env)
-#define DM_GAME_DEVTOOLS (g_profile.devtools)
+#define DM_GAME_CODE_WORDS (g_profile.code_words)
 #define DM_GAME_MEM_MAP_LIMIT (g_profile.mem_map_limit)
 #define DM_GAME_STDALLOC_CAP (g_profile.stdalloc_cap)
 #define DM_GAME_PRESENT_DISPLAY (g_profile.present_display)

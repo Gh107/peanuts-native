@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Code words a profile has the loader write into a game's main module before its code is sealed (`loader.c`): the
-//! reviewed frame rate plans (`DM_FPSLOCKER_PLAN`) and the words of a player's options (`DM_OPTION_PATCHES`).
+//! reviewed frame rate plans (`DM_FPSLOCKER_PLAN`), the words of a player's options (`DM_OPTION_PATCHES`) and the ones
+//! written at every start (`code_word` rows).
 //!
 //! A spec is rows `<main build, 32 hex>,<site>,<expected word>,<operation>` with `;` between them:
 //!
@@ -15,6 +16,7 @@
 //!
 //! Every row is checked for its form, also those of another build. Every word is checked before the first is written.
 
+use rt_config::log::log;
 use std::ffi::{CStr, c_char};
 
 /// Rows of one build (NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS 1.70's frame-skip plan has 283).
@@ -403,6 +405,40 @@ pub unsafe extern "C" fn pn_mem_option_patch(
     }
 }
 
+/// Writes a profile's `code_word` rows, as [`pn_mem_option_patch`] writes an option's. The game must start in any case: where
+/// no row is for `build`, or a word is not the expected one, nothing is written and the log says so. The count written.
+///
+/// # Safety
+/// As for [`pn_mem_option_patch`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_code_words(
+    spec: *const c_char,
+    build: *const c_char,
+    image: *mut u8,
+    text_end: u64,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let (n, rows) = unsafe {
+        (
+            pn_mem_option_patch(spec, build, image, text_end),
+            bytes(spec),
+        )
+    };
+    match n {
+        1.. => log(format_args!(
+            "main: {n} code words of the profile written (code_word)"
+        )),
+        0 if rows.is_empty() => {}
+        0 => log(format_args!(
+            "main: the profile's code words are for another version of the game: nothing written"
+        )),
+        _ => log(format_args!(
+            "[RED] main: the profile's code words do not fit this code ({n}): nothing written"
+        )),
+    }
+    n.max(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,5 +660,31 @@ mod tests {
         assert_eq!(m.option(&rows, BID, 0x4000), 2);
         assert_eq!((m.get(0x100), m.get(0x110)), (5, 6));
         assert_eq!(m.option(&["m0x100"], BID, 0x4000), MALFORMED);
+    }
+
+    #[test]
+    fn a_profiles_words_change_nothing_where_they_do_not_fit() {
+        let mut m = Memory::new();
+        let rows = spec(&["m0x100,33008052,05000000", "m0x110,01000000,06000000"]);
+        let mut write = |m: &mut Memory, build: &str| {
+            let build = CString::new(build).unwrap();
+            // SAFETY: C strings, and memory of 0xc000 bytes.
+            unsafe { pn_mem_code_words(rows.as_ptr(), build.as_ptr(), m.0.as_mut_ptr(), 0x4000) }
+        };
+        let before = m.0;
+        // another update of the game
+        assert_eq!(write(&mut m, "ffeeddccbbaa99887766554433221100"), 0);
+        assert!(m.0 == before);
+        // the same build with another word at one place
+        m.put(0x110, 7);
+        let other = m.0;
+        assert_eq!(write(&mut m, BID), 0);
+        assert!(m.0 == other);
+        m.put(0x110, 1);
+        assert_eq!(write(&mut m, BID), 2);
+        assert_eq!((m.get(0x100), m.get(0x110)), (5, 6));
+        // a second time the old words are gone
+        assert_eq!(write(&mut m, BID), 0);
+        assert_eq!((m.get(0x100), m.get(0x110)), (5, 6));
     }
 }
