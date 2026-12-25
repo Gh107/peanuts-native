@@ -140,9 +140,9 @@ static bool pn_sched_yield_moved(PnYieldSites *s, bool same_run, uint64_t sig, u
 // ---- the comparison ----
 #define BOTH(old, new) do { W = &wo; old; W = &wn; new; } while (0)
 static long nf, steps;
-enum { SLEEP, EARLY_SLEEP, NOT_IDLE, MOVED, PACED, SHORTENED, HELD, LEARNED, FORGOT, POLL_LONG, SPIN_YIELD, SPIN_SLEEP, COUNTS_WAITING, REPORT, BACK, N_SEEN };
+enum { SLEEP, EARLY_SLEEP, NOT_IDLE, MOVED, PACED, SHORTENED, HELD, LEARNED, FORGOT, POLL_LONG, SPIN_YIELD, SPIN_SLEEP, COUNTS_WAITING, REPORT, BACK, WIDE_LEARN, N_SEEN };
 static const char *names[] = {"a back-off sleep", "an early one", "a busy peer at 50 µs", "a yield that moved on", "a paced wait", "a shortened sleep", "a sleep held back at the deadline",
-    "a learned period", "a period forgotten", "a lengthened timed wait", "a spin wait's sched_yield", "a spin wait's sleep", "a thread that counts as waiting", "a report", "a clock value that is earlier"};
+    "a learned period", "a period forgotten", "a lengthened timed wait", "a spin wait's sched_yield", "a spin wait's sleep", "a thread that counts as waiting", "a report", "a clock value that is earlier", "a period learned within a poll over three places"};
 static uint64_t seen[N_SEEN];
 static int same(void) {
     const PnYieldWait *w = &me_.ywait; const old_thr_t *o = &old_me;
@@ -212,7 +212,7 @@ static void limiter(void) {
     }
 }
 static void stretch(void) {
-    unsigned kind = (unsigned)R(9), n = 200 + (unsigned)R(600), places = 1 + (unsigned)R(6); uint64_t base = R(5), gap = R(4) ? R(9000) : 19900 + R(200);
+    unsigned kind = (unsigned)R(10), n = 200 + (unsigned)R(600), places = 1 + (unsigned)R(6); uint64_t base = R(5), gap = R(4) ? R(9000) : 19900 + R(200);
     for (unsigned i = 0; i < n; i++) {
         if (!R(40)) peer();
         if (!R(150)) svc();
@@ -225,6 +225,16 @@ static void stretch(void) {
         case 5: poll1(30, !R(300)); work(R(500)); yield1(base, 0); break;   // Hyrule Warriors' loop
         case 6: yield1(base, 0); break;
         case 7: svc(); yield1(base, 0); work(998000 + R(1000)); yield1(base, 0); break;   // waits of about 1 ms, the shortest that is learned
+        case 8: {   // three places, then one of them for over 1 ms, then another: the run goes on, and that wait is learned from
+            static const int at[] = {0, 1, 2, 0};
+            svc();
+            for (int k = 0; k < 4; k++) yield1(base + (uint64_t)at[k], 0);
+            for (int k = 0; k < 1100; k++) yield1(base + 2, 0);
+            uint64_t end = old_me.lw_end;
+            yield1(base, 0);
+            seen[WIDE_LEARN] += old_me.lw_end != end && old_me.yrun_t0 != old_me.yrun_t0_y;
+            i += 50; break;
+        }
         default: switch (R(4)) { case 0: yield1(R(3), 0); break; case 1: spin1(base); break; case 2: poll1(R(3) ? 500 : -1, !R(20)); break; default: spin1(base); yield1(base, 0); } }
     }
 }

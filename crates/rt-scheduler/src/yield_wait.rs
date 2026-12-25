@@ -984,6 +984,26 @@ mod tests {
     }
 
     #[test]
+    fn a_limiter_that_begins_as_a_poll_over_three_places_is_learned() {
+        let mut t = Thread::new(RULES, false);
+        let mut end = t.now;
+        for frame in 0..20 {
+            t.now += 2_000_000;
+            t.svc += 1;
+            for x19 in [1, 2, 3, 1] {
+                t.yields(x19);
+            }
+            let deadline = end + 16_680_000;
+            while t.now < deadline {
+                t.yields(3);
+            }
+            end = t.now;
+            assert!(frame < 8 || end - deadline <= 5_000, "frame {frame}");
+        }
+        assert!(!t.paced.is_empty());
+    }
+
+    #[test]
     fn the_log_tells_a_count_from_a_wait() {
         let mut t = Thread::new(RULES, false);
         let mut tell = |x19: fn(u64) -> u64| {
