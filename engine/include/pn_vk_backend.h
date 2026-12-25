@@ -21,6 +21,27 @@ extern uint32_t g_diag;
 extern int g_vattr_clear;
 
 /**
+ * Number of NVN shader stages tracked by the replay (`VKA_NSTAGE`).
+ */
+#define PN_VKB_REUSE_STAGES 8
+
+/**
+ * Ways per stage (small LRU to survive alternating materials/shadows).
+ */
+#define PN_VKB_REUSE_WAYS 4
+
+/**
+ * Payload kind stored in [`PnVkbDescEntry`].
+ */
+#define PN_VKB_DESC_BUF 0
+
+#define PN_VKB_DESC_IMG 1
+
+#define PN_VKB_DESC_TBV 2
+
+#define PN_VKB_DESC_NONE 3
+
+/**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
  */
 #define PN_VKB_DIAG_SB_PEEK 1
@@ -847,6 +868,118 @@ typedef struct PnVkbEffects PnVkbEffects;
  * The present thread's steps and their Vulkan objects, each made at its first use and kept.
  */
 typedef struct PnVkbPresent PnVkbPresent;
+
+/**
+ * Cache key for one shader stage.
+ *
+ * The C caller populates the shader, binding-stamp, buffer-epoch, pass, submission, and draw-state
+ * fields; `pn_vkb_bind_reuse_lookup` / `pn_vkb_bind_reuse_store` fill `image_epoch`, `reg_epoch`,
+ * and `samp_epoch` directly from the Rust atomics so C makes no extra FFI calls per stage.
+ */
+typedef struct PnVkbStageKey {
+    uint64_t shader_key;
+    uint64_t s_ssbo;
+    uint64_t s_tex;
+    uint64_t s_push;
+    uint64_t image_epoch;
+    uint64_t reg_epoch;
+    uint64_t samp_epoch;
+    uint64_t mem_seg_gen;
+    uint64_t mem_sparse_gen;
+    uint64_t gw_seq;
+    uint64_t trk_epoch;
+    uint64_t ub_flush_epoch;
+    uint64_t submission_id;
+    uint64_t pass_id;
+    uint32_t draw_flags;
+    uint32_t alpha_ref_bits;
+    uint32_t base_instance;
+    uint32_t samples;
+    uint32_t pool_flags;
+    uint32_t res_count;
+} PnVkbStageKey;
+
+/**
+ * Snapshot of one walked `vka_res` entry (`vka_bind.h`). Layout matches C `vka_res` exactly.
+ */
+typedef struct PnVkbStageRes {
+    uint8_t what;
+    uint8_t desc;
+    uint8_t flags;
+    uint8_t dim;
+    uint16_t binding;
+    uint16_t elem;
+    int16_t bank;
+    int32_t tid;
+    int32_t sid;
+    uint64_t addr;
+    uint64_t size;
+} PnVkbStageRes;
+
+/**
+ * Packed representation of one `VkWriteDescriptorSet` and its referenced info payload.
+ */
+typedef struct PnVkbDescEntry {
+    /**
+     * `VkBuffer` (buf), `VkSampler` (img), or `VkBufferView` (tbv).
+     */
+    uint64_t a;
+    /**
+     * `offset` (buf), `VkImageView` (img), or `0` (tbv).
+     */
+    uint64_t b;
+    /**
+     * `range` (buf), `VkImageLayout` (img), or `0` (tbv).
+     */
+    uint64_t c;
+    uint16_t binding;
+    uint16_t elem;
+    uint16_t desc_type;
+    /**
+     * One of `PN_VKB_DESC_*`.
+     */
+    uint8_t kind;
+    /**
+     * `DMSH_VK_DIM_*` shape for `set_no_nulls`.
+     */
+    uint8_t dim;
+} PnVkbDescEntry;
+
+/**
+ * Matches `VkDescriptorImageInfo` (`vulkan_core.h`).
+ */
+typedef struct PnVkbVkImgInfo {
+    uint64_t sampler;
+    uint64_t image_view;
+    uint32_t image_layout;
+    uint32_t _pad;
+} PnVkbVkImgInfo;
+
+/**
+ * Matches `VkDescriptorBufferInfo` (`vulkan_core.h`).
+ */
+typedef struct PnVkbVkBufInfo {
+    uint64_t buffer;
+    uint64_t offset;
+    uint64_t range;
+} PnVkbVkBufInfo;
+
+/**
+ * Matches `VkWriteDescriptorSet` (`vulkan_core.h`, 64-bit platforms).
+ */
+typedef struct PnVkbVkWrite {
+    uint32_t s_type;
+    uint32_t _pad;
+    uint64_t p_next;
+    uint64_t dst_set;
+    uint32_t dst_binding;
+    uint32_t dst_array_element;
+    uint32_t descriptor_count;
+    uint32_t descriptor_type;
+    const struct PnVkbVkImgInfo *p_image_info;
+    const struct PnVkbVkBufInfo *p_buffer_info;
+    const uint64_t *p_texel_buffer_view;
+} PnVkbVkWrite;
 
 /**
  * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
@@ -4714,6 +4847,166 @@ extern "C" {
  * The textures' images. Under the cache's lock, but for its atomics.
  */
 extern PnTexCache pn_vkb_tex_cache;
+
+/**
+ * Resets the stage descriptor reuse cache and push state at the start of a submission.
+ *
+ * # Safety
+ * Called on the recording thread only.
+ */
+void pn_vkb_bind_reuse_reset(void);
+
+/**
+ * Invalidates last-pushed descriptor state (`-1` = both, `0` = graphics, `1` = compute).
+ *
+ * # Safety
+ * Called on the recording thread only.
+ */
+void pn_vkb_bind_reuse_invalidate_push(int32_t which);
+
+/**
+ * Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, deferred UB, compute, etc.).
+ *
+ * # Safety
+ * Called on the recording thread only.
+ */
+void pn_vkb_bind_reuse_note_bypass(void);
+
+/**
+ * Looks up cached descriptor entries for `stage`.
+ *
+ * # Safety
+ * Called on the recording thread only; pointers must be valid for their declared lengths.
+ */
+bool pn_vkb_bind_reuse_lookup(bool enabled,
+                              uint32_t stage,
+                              const struct PnVkbStageKey *key,
+                              const struct PnVkbStageRes *res,
+                              uint32_t res_count,
+                              struct PnVkbDescEntry *out_entries,
+                              uint32_t out_cap,
+                              uint32_t *out_count,
+                              uint64_t *out_gen);
+
+/**
+ * Stores built descriptor entries for `stage` and returns its generation ID.
+ *
+ * # Safety
+ * Called on the recording thread only; pointers must be valid for their declared lengths.
+ */
+uint64_t pn_vkb_bind_reuse_store(uint32_t stage,
+                                 const struct PnVkbStageKey *key,
+                                 const struct PnVkbStageRes *res,
+                                 uint32_t res_count,
+                                 const struct PnVkbDescEntry *entries,
+                                 uint32_t entry_count);
+
+/**
+ * O(1) push-skip check before `pn_vkb_push_diff`.
+ *
+ * # Safety
+ * Called on the recording thread only; `gens` must hold `n_gens` entries.
+ */
+bool pn_vkb_push_fast_check(bool compute, uint64_t layout, const uint64_t *gens, uint32_t n_gens);
+
+/**
+ * Records `(layout, gens)` after a push when all active stages hit the cache.
+ *
+ * # Safety
+ * Called on the recording thread only; `gens` must hold `n_gens` entries.
+ */
+void pn_vkb_push_fast_record(bool compute, uint64_t layout, const uint64_t *gens, uint32_t n_gens);
+
+/**
+ * Compares descriptor entries against the last push for `compute`.
+ *
+ * Returns `1` (identical, skip), `2` (delta push), or `0` (full push).
+ *
+ * # Safety
+ * Called on the recording thread only; pointers must be valid for their declared lengths.
+ */
+int32_t pn_vkb_push_diff(bool compute,
+                         uint64_t layout,
+                         const struct PnVkbDescEntry *entries,
+                         uint32_t count,
+                         bool delta_enabled,
+                         uint32_t *out_changed_idx,
+                         uint32_t out_changed_cap,
+                         uint32_t *out_changed_count);
+
+/**
+ * Writes `[skip_all, push_all, delta_w, delta_all, skip_win, push_win]` and zeroes window counts.
+ *
+ * # Safety
+ * Called on the recording thread only; `out` must point to 6 `u64`s.
+ */
+void pn_vkb_push_counters(uint64_t *out);
+
+/**
+ * Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
+ *
+ * # Safety
+ * Called on the recording thread only; buffers must be valid for `cap` entries from index `start`.
+ */
+bool pn_vkb_bind_reuse_lookup_vk(bool enabled,
+                                 uint32_t stage,
+                                 const struct PnVkbStageKey *key,
+                                 const struct PnVkbStageRes *res,
+                                 uint32_t res_count,
+                                 uint32_t start,
+                                 uint32_t cap,
+                                 struct PnVkbVkWrite *w_arr,
+                                 struct PnVkbVkBufInfo *bi_arr,
+                                 struct PnVkbVkImgInfo *ii_arr,
+                                 uint64_t *bv_arr,
+                                 uint8_t *dim_arr,
+                                 struct PnVkbDescEntry *entries_buf,
+                                 uint32_t *out_count,
+                                 uint64_t *out_gen);
+
+/**
+ * Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.
+ *
+ * Returns `0` when the stage contains volatile/side-effecting resources and must not be cached.
+ *
+ * # Safety
+ * Called on the recording thread only; buffers must be valid for `start..end`.
+ */
+uint64_t pn_vkb_bind_reuse_store_vk(uint32_t stage,
+                                    const struct PnVkbStageKey *key,
+                                    const struct PnVkbStageRes *res,
+                                    uint32_t res_count,
+                                    uint32_t start,
+                                    uint32_t end,
+                                    const struct PnVkbVkWrite *w_arr,
+                                    const uint8_t *dim_arr,
+                                    struct PnVkbDescEntry *entries_buf);
+
+/**
+ * Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.
+ *
+ * # Safety
+ * Called on the recording thread only; buffers must be valid for `count` descriptors.
+ */
+int32_t pn_vkb_push_diff_vk(bool compute,
+                            uint64_t layout,
+                            bool prepacked,
+                            uint32_t count,
+                            bool delta_enabled,
+                            const struct PnVkbVkWrite *w_arr,
+                            const uint8_t *dim_arr,
+                            struct PnVkbDescEntry *entries_buf,
+                            uint32_t *idx_buf,
+                            struct PnVkbVkWrite *out_dw,
+                            uint32_t *out_dwn);
+
+/**
+ * Formats bind-reuse hit/miss/bypass/evict/fast-push counters into `buf` (NUL-terminated).
+ *
+ * # Safety
+ * Called on the recording thread only; `buf` must have `cap` writable bytes.
+ */
+void pn_vkb_bind_reuse_stats(char *buf, size_t cap);
 
 /**
  * Hands over the replay's callbacks. The first call counts; null is ignored.

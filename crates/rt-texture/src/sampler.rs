@@ -173,6 +173,12 @@ pub fn plan(s: &PnTexSampler, l: &SamplerLimits) -> SamplerPlan {
 /// How often each ID was registered: what was found for an ID holds while its number stays.
 static VERSIONS: [AtomicU32; PN_TEX_SAMPLER_IDS] =
     [const { AtomicU32::new(0) }; PN_TEX_SAMPLER_IDS];
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic epoch bumped whenever any sampler entry is updated.
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
+}
 
 pub fn versions() -> &'static [AtomicU32; PN_TEX_SAMPLER_IDS] {
     &VERSIONS
@@ -233,6 +239,7 @@ impl SamplerTable {
             self.dirty.push(id);
         }
         VERSIONS[at].fetch_add(1, Ordering::Release);
+        EPOCH.fetch_add(1, Ordering::Release);
     }
 
     /// The parameters kept for `id`, all zero for one below the table's length that was never registered.

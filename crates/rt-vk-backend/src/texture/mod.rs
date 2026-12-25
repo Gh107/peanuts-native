@@ -42,6 +42,7 @@ pub use first_use::*;
 pub use follow::*;
 pub use formats::*;
 pub use images::*;
+pub(crate) use lifetime::image_epoch;
 pub use lifetime::*;
 pub use limit::*;
 pub(crate) use pool::tail_begins;

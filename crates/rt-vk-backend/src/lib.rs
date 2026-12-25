@@ -12,6 +12,7 @@
 //! modules. [`framegen`] runs LSFG 4 between two game frames, and [`present`] draws a frame into its swapchain image where a blit does not do. [`texture`] makes the textures' Vulkan objects and records their copies and compute passes; every other Vulkan
 //! command the replay records itself. It reaches this crate through `engine/include/pn_vk_backend.h`.
 
+pub mod bind_reuse;
 pub mod diag;
 pub mod driver_env;
 pub mod dynamic;

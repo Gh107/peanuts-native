@@ -227,9 +227,11 @@ static int g_tbs_on; static uint64_t g_tbs_sub = 1;   // PEANUTS: static texel b
 // PEANUTS: track placed guest memory ranges read/written by GPU work since the last full barrier so ub_flush() can elide its pre-copy WAR barrier when untouched.
 static PnRgUbTracker g_ub_trk;   // (crates/rt-rendergraph ubtrk.rs; its mode is DM_VK_UB_PREBAR_ELIDE, set at each submission's begin)
 static _Atomic(VkCommandBuffer) g_ub_trk_cb;
+static uint64_t g_ub_trk_epoch = 1, g_ub_flush_epoch = 1;
 static void ub_trk_reset_local(void) { pn_rg_ubtrk_reset(&g_ub_trk); }
 void vka_ub_trk_clear(VkCommandBuffer cb) {
-    if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire)) ub_trk_reset_local();
+    if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire))
+        ub_trk_reset_local(), g_ub_trk_epoch++;
 }
 void vka_ub_trk_mark_all(void) { pn_rg_ubtrk_mark_all(&g_ub_trk); }
 static uint32_t g_draw_caps;   // the PN_VKB_DRAW_* that are the device's or the submission's
@@ -381,6 +383,7 @@ void vka_ub_flush(void) {
         vka_disp_settle(g_cb);
         if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
         ub_flush();
+        g_ub_flush_epoch++;
     }
 }   // PEANUTS: flush outside-pass deferred UBs
 // Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their
@@ -1460,7 +1463,12 @@ static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS:
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp, g_dm_use;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) for (int w = 0; w < DM_WAYS; w++) g_dm[st][b][w].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1); }
+static void drv_memo_reset(void) {
+    for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) for (int w = 0; w < DM_WAYS; w++) g_dm[st][b][w].valid = 0;
+    g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0;
+    g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1);
+    pn_vkb_bind_reuse_reset();
+}
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
@@ -2172,70 +2180,28 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
 // Writes set 0 from the walk (walk_all, just before) and binds it (and set 1 for shaders that read the pools). c0: where the compute stage's c0 went (an indirect dispatch copies its counts there)
 // The last set 0 per bind point, pushed or bound as a set, as the words that decide it (layout, each write's binding, type and count, each descriptor's info): a draw whose writes are the same skips its push, or its set's allocation,
 // update and bind. Set 0 stays bound across draws and pipeline binds while the layout stays the same (Vulkan's pipeline layout compatibility); a new command buffer or another pass's set bound in its place forgets it (vka_dyn_invalidate)
-static struct { uint64_t *w; size_t n, cap; } g_pd[2];
-static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
-// The replay statistics' line: driver segments bound again (DM_VK_DRV_MEMO) and pushes skipped since the last line
+_Static_assert(sizeof(PnVkbStageRes) == sizeof(vka_res) && offsetof(PnVkbStageRes, tid) == offsetof(vka_res, tid) && offsetof(PnVkbStageRes, addr) == offsetof(vka_res, addr), "PnVkbStageRes matches vka_res");
+_Static_assert(sizeof(PnVkbVkWrite) == sizeof(VkWriteDescriptorSet) && offsetof(PnVkbVkWrite, p_buffer_info) == offsetof(VkWriteDescriptorSet, pBufferInfo) && offsetof(PnVkbVkWrite, p_image_info) == offsetof(VkWriteDescriptorSet, pImageInfo) && offsetof(PnVkbVkWrite, p_texel_buffer_view) == offsetof(VkWriteDescriptorSet, pTexelBufferView), "PnVkbVkWrite matches Vulkan");
+_Static_assert(sizeof(PnVkbVkBufInfo) == sizeof(VkDescriptorBufferInfo) && sizeof(PnVkbVkImgInfo) == sizeof(VkDescriptorImageInfo) && VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET == 35, "Vk info structs match Rust");
+_Static_assert(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER == 4 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7 && DMSH_VK_BF_RW == 1, "desc constants match Rust");
+static PnVkbDescEntry g_we[VKA_DESC_MAX];
+static uint32_t g_dw_idx[VKA_DESC_MAX], g_dwn, g_bs_fbl;
+static VkWriteDescriptorSet g_dw[VKA_DESC_MAX];
+static uint64_t g_bs_gens[VKA_NSTAGE];
+static int g_bs_fast;
 void vka_drv_memo_stats(char *b, size_t n) {
-    uint64_t c[8] = {g_dm_hit, g_dm_miss, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all, atomic_load_explicit(&vka_desc_lock_calls, memory_order_relaxed), atomic_load_explicit(&vka_desc_lock_waits, memory_order_relaxed)};
+    uint64_t pc[6]; pn_vkb_push_counters(pc);
+    uint64_t c[8] = {g_dm_hit, g_dm_miss, pc[0], pc[1], pc[2], pc[3], atomic_load_explicit(&vka_desc_lock_calls, memory_order_relaxed), atomic_load_explicit(&vka_desc_lock_waits, memory_order_relaxed)};
     pn_rg_format_drv_memo_stats(c, vka_desc_lock_on != 0, b, n);
+    size_t len = strlen(b);
+    if (len + 4 < n) { b[len++] = ';'; b[len++] = ' '; b[len] = 0; pn_vkb_bind_reuse_stats(b + len, n - len); }
     pn_hal_push_storage_stats(b, n);
 }
-static VkWriteDescriptorSet g_dw[VKA_DESC_MAX] /* PEANUTS */; static uint32_t g_dwn;   // the writes that changed (push_same returns 2)
-static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
-    // PEANUTS begin: single-pass push descriptor dedup and delta comparison (upstream-candidate)
-    int c = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
-    size_t need = 2 + (size_t)g_w.n * 4;
-    int pd = DRAW_LIVE_I32(push_delta, -1);
+static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout, int prepacked) {
+    int c = bp == VK_PIPELINE_BIND_POINT_COMPUTE, pd = DRAW_LIVE_I32(push_delta, -1);
     int delta = pd >= 0 ? pd : vka_hal_defaults()->push_delta;
-    // Single-pass fast path when layout and descriptor count match the previous push: compare and update g_pd[c].w in place.
-    if (g_pd[c].n == need && g_pd[c].w[0] == (uint64_t)layout && g_pd[c].w[1] == g_w.n) {
-        int same_meta = 1;
-        g_dwn = 0;
-        for (uint32_t i = 0; i < g_w.n; i++) {
-            const VkWriteDescriptorSet *w = &g_w.w[i];
-            if (w->descriptorCount != 1) return (g_pd[c].n = 0), 0;
-            uint64_t w0 = (uint64_t)w->dstBinding | (uint64_t)w->dstArrayElement << 16 | (uint64_t)w->descriptorType << 32 | (uint64_t)w->descriptorCount << 48;
-            uint64_t w1, w2, w3;
-            if (w->pBufferInfo) { w1 = (uint64_t)w->pBufferInfo->buffer; w2 = w->pBufferInfo->offset; w3 = w->pBufferInfo->range; }
-            else if (w->pImageInfo) { w1 = (uint64_t)w->pImageInfo->sampler; w2 = (uint64_t)w->pImageInfo->imageView; w3 = w->pImageInfo->imageLayout; }
-            else if (w->pTexelBufferView) { w1 = (uint64_t)*w->pTexelBufferView; w2 = 0; w3 = 0; }
-            else { w1 = 1; w2 = 1; w3 = 1; }
-            uint64_t *a = g_pd[c].w + 2 + 4 * (size_t)i;
-            if (a[0] != w0) {
-                same_meta = 0;
-                a[0] = w0; a[1] = w1; a[2] = w2; a[3] = w3;
-            } else if (a[1] != w1 || a[2] != w2 || a[3] != w3) {
-                a[1] = w1; a[2] = w2; a[3] = w3;
-                if (same_meta) g_dw[g_dwn++] = *w;
-            }
-        }
-        if (same_meta && g_dwn == 0) { g_pd_skip++; g_pd_skip_all++; return 1; }
-        g_pd_push++; g_pd_push_all++;
-        if (same_meta && delta && g_dwn > 0) { g_pd_delta_w += g_dwn; g_pd_delta_all += g_w.n; return 2; }
-        g_dwn = 0;
-        return 0;
-    }
-    if (need > g_pd[c].cap) {
-        size_t nc = need * 2;
-        uint64_t *nw = realloc(g_pd[c].w, nc * sizeof *nw);
-        if (!nw) { g_pd[c].n = 0; return 0; }
-        g_pd[c].w = nw; g_pd[c].cap = nc;
-    }
-    uint64_t *dst = g_pd[c].w;
-    dst[0] = (uint64_t)layout; dst[1] = g_w.n;
-    for (uint32_t i = 0; i < g_w.n; i++) {
-        const VkWriteDescriptorSet *w = &g_w.w[i];
-        if (w->descriptorCount != 1) return (g_pd[c].n = 0), 0;
-        uint64_t *a = dst + 2 + 4 * (size_t)i;
-        a[0] = (uint64_t)w->dstBinding | (uint64_t)w->dstArrayElement << 16 | (uint64_t)w->descriptorType << 32 | (uint64_t)w->descriptorCount << 48;
-        if (w->pBufferInfo) { a[1] = (uint64_t)w->pBufferInfo->buffer; a[2] = w->pBufferInfo->offset; a[3] = w->pBufferInfo->range; }
-        else if (w->pImageInfo) { a[1] = (uint64_t)w->pImageInfo->sampler; a[2] = (uint64_t)w->pImageInfo->imageView; a[3] = w->pImageInfo->imageLayout; }
-        else if (w->pTexelBufferView) { a[1] = (uint64_t)*w->pTexelBufferView; a[2] = 0; a[3] = 0; }
-        else { a[1] = 1; a[2] = 1; a[3] = 1; }
-    }
-    g_pd[c].n = need; g_dwn = 0; g_pd_push++; g_pd_push_all++;
-    // PEANUTS end
-    return 0;
+    return pn_vkb_push_diff_vk(c != 0, (uint64_t)(uintptr_t)layout, prepacked != 0, g_w.n, delta != 0,
+        (const PnVkbVkWrite *)g_w.w, g_w.dim, g_we, g_dw_idx, (PnVkbVkWrite *)g_dw, &g_dwn);
 }
 // A set written with vkUpdateDescriptorSets (a layout with more descriptors than maxPushDescriptors) gets no null descriptor: an unbound image takes a placeholder (the
 // 1x1 zero images of a device without null descriptors, placeholder()), an unbound buffer the zero or sink span. Null descriptors are valid there with robustness2's
@@ -2260,13 +2226,18 @@ static void set_no_nulls(void) {
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
     uint64_t t2_ = g_prof ? cntvct() : 0;
-    if (lay->push) { int ps = g_w.n ? push_same(bp, lay->layout) : 1;
-                     if (ps == 0) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_w.n, g_w.w);
-                     else if (ps == 2) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_dwn, g_dw); }
-    else {
+    if (lay->push) {
+        if (g_bs_fast && g_w.n && pn_vkb_push_fast_check(0, (uint64_t)(uintptr_t)lay->layout, g_bs_gens, VKA_NSTAGE)) {}
+        else {
+            int ps = g_w.n ? push_same(bp, lay->layout, g_bs_fast) : 1;
+            if (ps == 0) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_w.n, g_w.w);
+            else if (ps == 2) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_dwn, g_dw);
+            if (g_bs_fast && g_w.n) pn_vkb_push_fast_record(0, (uint64_t)(uintptr_t)lay->layout, g_bs_gens, VKA_NSTAGE);
+        }
+    } else {
         set_no_nulls();
-        if (push_same(bp, lay->layout) != 1) {   // 1: the set bound last holds these writes
-            VkDescriptorSet set = set_alloc(lay->set0); if (!set) return (g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0), 0;
+        if (push_same(bp, lay->layout, 0) != 1) {   // 1: the set bound last holds these writes
+            VkDescriptorSet set = set_alloc(lay->set0); if (!set) return pn_vkb_bind_reuse_invalidate_push(bp == VK_PIPELINE_BIND_POINT_COMPUTE), 0;
             for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
             vka_enc_update_bind_set(g_cb, bp, lay->layout, set, g_w.n, g_w.w);
         }
@@ -2282,17 +2253,46 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
 }
 static void memu_bind_arena(void);
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
-    g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_retire_fence();   // PEANUTS
+    g_w.n = 0;
+    g_bs_frame = vka_frame();
+    g_bs_fence = vka_retire_fence();
+    g_bs_fbl = 0;
+    g_bs_fast = 0;
+    memset(g_bs_gens, 0, sizeof g_bs_gens);
     int any_pool = 0;
-    uint64_t t1_ = g_prof ? cntvct() : 0;
+    int reuse_on = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 1)
+        && !g_diag && !g_rtl_pass && !g_tbuf_disp && !UB.q.n && !vka_rs_on() && !vka_nan_on();
+    if (!reuse_on) pn_vkb_bind_reuse_note_bypass();
+    int all_cached = reuse_on && !(sh[2] && sh[2]->gs_fx > 0) && !(sh[0] && sh[0]->memu == 2);
+    int has_null = V.null_desc && !(vka_hal_get()->quirks & PN_QUIRK_NO_NULL_DESCRIPTOR);
+    vka_gmem_gen_t mg = reuse_on ? vka_gmem_gen() : (vka_gmem_gen_t){0, 0};
+    uint64_t gw = reuse_on ? vka_tex_gw_seq() : 0, t1_ = g_prof ? cntvct() : 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; if (!s) continue;
-        if (st == 1 && d->rast_discard) continue;   // no fragments: its stage's records are not read (the layout keeps them unwritten: partially bound is not needed for push descriptors)
+        if (st == 1 && d->rast_discard) continue;
         int n = g_wk.n[st];
         if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) VRED("shader %016llx: %s; skipped", (unsigned long long)s->key, g_wk.why[st]); return 0; }
-        any_pool |= g_wk.pool[st] & VKA_POOL_READS;   // PEANUTS: not the dynamic handle arrays' bit
-        if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
+        any_pool |= g_wk.pool[st] & VKA_POOL_READS;
+        if (reuse_on && st != 5) {
+            uint32_t alpha_on = st == 1 && (s->e->flags & DMSH_VK_F_ALPHA_TEST) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS;
+            uint32_t aref = 0, cnt = 0; if (alpha_on) memcpy(&aref, &d->alpha_ref, 4);
+            PnVkbStageKey sk = {.shader_key = s->key, .s_ssbo = d->s_ssbo[st], .s_tex = d->s_tex[st], .s_push = d->s_push,
+                .mem_seg_gen = mg.seg, .mem_sparse_gen = mg.sparse, .gw_seq = gw, .trk_epoch = g_ub_trk_epoch, .ub_flush_epoch = g_ub_flush_epoch,
+                .submission_id = g_tbc_sub, .pass_id = R.on ? vka_n_rp : 0, .draw_flags = (uint32_t)has_null | (alpha_on << 1),
+                .alpha_ref_bits = aref, .base_instance = d->b.base_instance, .samples = d->b.samples, .pool_flags = (uint32_t)g_wk.pool[st], .res_count = (uint32_t)n};
+            if (pn_vkb_bind_reuse_lookup_vk(true, (uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, g_w.n, VKA_DESC_MAX,
+                (PnVkbVkWrite *)g_w.w, (PnVkbVkBufInfo *)g_w.bi, (PnVkbVkImgInfo *)g_w.ii, (uint64_t *)g_w.bv, g_w.dim, g_we, &cnt, &g_bs_gens[st])) {
+                g_w.n += cnt; continue;
+            }
+            uint32_t start = g_w.n;
+            if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], NULL)) return 0;
+            uint32_t fbl_st = vka_tex_fb_loop_take(); g_bs_fbl |= fbl_st;
+            uint64_t g = fbl_st ? 0 : pn_vkb_bind_reuse_store_vk((uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, start, g_w.n, (const PnVkbVkWrite *)g_w.w, g_w.dim, g_we);
+            if (g) g_bs_gens[st] = g;
+            else all_cached = 0;
+        } else if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
     }
+    g_bs_fast = all_cached;
     if (g_prof) g_ps[1] += cntvct() - t1_;
     if (sh[2] && sh[2]->gs_fx > 0 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {   // the claim words, zeroed (vka_spv_gs_claim); bound also when the draw takes no claim (the layout has them)
         if (g_w.n == VKA_DESC_MAX) { VRED_ONCE("more than %d descriptors in one draw", (int)VKA_DESC_MAX); return 0; }   // PEANUTS: VKA_DESC_MAX
@@ -2704,7 +2704,7 @@ static void fbl_pass_begin(void) { DY.fbl = ~0u; }   // PEANUTS: feedback loops:
 static void ds_forget(void) {
     pn_vkb_dyn_forget_depth(&DY);
 }
-void vka_dyn_invalidate(void) { DY.valid = 0; VX.valid = 0; IB.valid = 0; g_pd[0].n = g_pd[1].n = 0; }
+void vka_dyn_invalidate(void) { DY.valid = 0; VX.valid = 0; IB.valid = 0; pn_vkb_bind_reuse_invalidate_push(-1); }
 #define PT(i) do { if (g_prof) { uint64_t t_ = cntvct(); if ((i) > 0 && g_pt_ph == (i) - 1) g_pt[(i) > 0 ? (i) - 1 : 0] += t_ - g_pt_last; g_pt_last = t_; g_pt_ph = (i); } } while (0)
 typedef PnVkbDrawTimes dprof;
 static void dprof_take(dprof *last, dprof *d) {   // the timed draws since the reader's last reading
@@ -2721,9 +2721,9 @@ static double tick_us(void) { return 1e6 / 1e9; }   // cntvct() counts nanosecon
 void vka_draw_prof(char *b, size_t n, double draws) {
     static dprof last; dprof d; dprof_take(&last, &d);
     if (!g_prof_all || draws <= 0 || !d.n) { if (n) b[0] = 0; return; }
-    PnVkbDrawProfile p = {.times = d, .tick_us = tick_us(), .pushes_skipped = g_pd_skip, .pushes = g_pd_push};
+    uint64_t pc[6]; pn_vkb_push_counters(pc);
+    PnVkbDrawProfile p = {.times = d, .tick_us = tick_us(), .pushes_skipped = pc[4], .pushes = pc[5]};
     pn_vkb_draw_profile(&p, b, n);
-    g_pd_skip = g_pd_push = 0;
 }
 // The pace line's view of the draw path (vka_perf.c pace_tick, on the recording thread): the timed draws' mean per draw (us) and by phase, and the shortcuts' shares.
 // *all_ms: the time of every draw since the last call, timed or not
@@ -3300,7 +3300,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (V.fb_loop || l6) vka_tex_fb_loop_take();   // PEANUTS: feedback loops: from this draw's views only
     if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL)) { g_skipped++; return; }
     PT(6);
-    uint32_t fbl_seen = (V.fb_loop || l6) ? vka_tex_fb_loop_take() : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
+    uint32_t fbl_seen = (V.fb_loop || l6) ? (g_bs_fbl | vka_tex_fb_loop_take()) : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
     if (fbl_seen && l6) { pn_vkb_proof_refuse(); l6 = 0; }
     // Vertex buffers, viewport, scissor, rasterizer, depth and stencil
     vka_gmem_gen_t gen = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
@@ -3604,7 +3604,7 @@ static int nf_pass(VkPipeline pipe, VkImageView src, VkImageLayout ls, VkImageVi
         vk.vkUpdateDescriptorSets(V.dev, 2, wr, 0, NULL);
         vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 1, &set, 0, NULL);
     }
-    g_pd[1].n = 0;   // the dispatches' last push is no longer bound (another layout disturbs set 0): the next dispatch pushes again (push_same)
+    pn_vkb_bind_reuse_invalidate_push(1);   // the dispatches' last push is no longer bound (another layout disturbs set 0): the next dispatch pushes again (push_same)
     vk.vkCmdPushConstants(g_cb, g_nf.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 72, pc);
     vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, 1);
     return 1;

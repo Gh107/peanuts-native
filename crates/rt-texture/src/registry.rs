@@ -216,6 +216,12 @@ unsafe impl Sync for Empty {}
 
 static VERSIONS: [AtomicU32; PN_TEX_GPU_IDS] = [const { AtomicU32::new(0) }; PN_TEX_GPU_IDS];
 static BUFFERS: [AtomicBool; PN_TEX_GPU_IDS] = [const { AtomicBool::new(false) }; PN_TEX_GPU_IDS];
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic epoch bumped whenever any texture registry entry is updated.
+pub fn epoch() -> u64 {
+    EPOCH.load(Acquire)
+}
 
 /// How often each ID below [`PN_TEX_GPU_IDS`] was registered: what was found for an ID holds while its number stays.
 pub fn versions() -> &'static [AtomicU32; PN_TEX_GPU_IDS] {
@@ -238,6 +244,7 @@ pub fn registered(id: i32, r: &PnTexReg) {
     if let (Some(buffer), Some(version)) = (BUFFERS.get(id as usize), VERSIONS.get(id as usize)) {
         buffer.store(r.target() == target::BUFFER, Release);
         version.fetch_add(1, Release);
+        EPOCH.fetch_add(1, Release);
     }
 }
 

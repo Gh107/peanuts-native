@@ -22,7 +22,21 @@ use rt_texture::views::pn_tex_linger_keep;
 use rt_texture::{PnTexHoldsFn, pn_tex_own_release};
 use std::ffi::{c_int, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
+
+/// Monotonic epoch bumped whenever any texture image is created, replaced, dropped, evicted, or has its views changed.
+static IMAGE_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn image_epoch() -> u64 {
+    IMAGE_EPOCH.load(Acquire)
+}
+
+pub(crate) fn bump_image_epoch() {
+    IMAGE_EPOCH.fetch_add(1, Release);
+}
 
 /// The textures' images. Under the cache's lock, but for its atomics.
 #[unsafe(no_mangle)]
@@ -252,6 +266,7 @@ pub unsafe extern "C" fn pn_vkb_tex_image_destroy(im: *mut c_void) {
     if let Some(t) = tex() {
         // SAFETY: the caller's contract.
         unsafe { t.destroy(im.cast()) };
+        bump_image_epoch();
     }
 }
 
@@ -271,6 +286,7 @@ pub unsafe extern "C" fn pn_vkb_tex_image_take(im: *mut PnTexImg, n: *mut PnTexI
         t.let_go(im, n);
         t.slots_lose(im);
     }
+    bump_image_epoch();
 }
 
 /// As [`pn_vkb_tex_image_take`], for an image whose whole content the CPU has and what is being recorded uploads. A slot of
@@ -285,7 +301,7 @@ pub unsafe extern "C" fn pn_vkb_tex_image_take_late(im: *mut PnTexImg, n: *mut P
         return 0;
     };
     // SAFETY: the caller's contract.
-    unsafe {
+    let n = unsafe {
         t.take(im, n);
         let (waits, goes) = slots_wait(im, n, t.last_fence());
         if let Some(old) = goes {
@@ -295,7 +311,9 @@ pub unsafe extern "C" fn pn_vkb_tex_image_take_late(im: *mut PnTexImg, n: *mut P
             t.slots_lose(im);
         }
         pn_vkb_reg_again(im)
-    }
+    };
+    bump_image_epoch();
+    n
 }
 
 /// One more reference to `im` for a user outside the recording thread, who uses it now.
@@ -337,6 +355,7 @@ pub unsafe extern "C" fn pn_vkb_tex_unref(im: *mut PnTexImg) {
     if let Some(t) = tex() {
         // SAFETY: the caller's contract.
         unsafe { t.unref(cache(), im) };
+        bump_image_epoch();
     }
 }
 
@@ -349,6 +368,7 @@ pub unsafe extern "C" fn pn_vkb_tex_evict(im: *mut PnTexImg) {
     if let Some(t) = tex() {
         // SAFETY: the caller's contract.
         unsafe { t.give_up(cache(), im) };
+        bump_image_epoch();
     }
 }
 
@@ -400,6 +420,7 @@ pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
         }
         // also when every image is held: the recording memo does not ask whether a registration's pool is there
         (*c).views_change();
+        bump_image_epoch();
         if n != 0 {
             t.log(format!(
                 "finalized pool {}: evicted {n} images ({:.1} MiB freed)",
@@ -449,6 +470,7 @@ pub unsafe extern "C" fn pn_vkb_tex_end(
             .as_ref()
             .map_or(null_mut(), |e| e.im);
         pn_tex_map_del_stamped(&raw mut (*c).images, &raw const (*c).epochs, serial);
+        bump_image_epoch();
         pn_tex_map_del(&raw mut (*c).early, serial);
         pn_tex_map_del(&raw mut (*c).early_followed, serial);
         let Some(image) = im.as_ref() else {

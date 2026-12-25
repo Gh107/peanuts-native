@@ -1524,7 +1524,11 @@ pub unsafe extern "C" fn pn_vkb_tex_image_new(
     // SAFETY: as documented.
     let (a, bytes) = unsafe { (&*a, &mut *bytes) };
     *bytes = PnVkbNewImageBytes::default();
-    tex().map_or(null_mut(), |t| t.new_image(a, bytes))
+    let im = tex().map_or(null_mut(), |t| t.new_image(a, bytes));
+    if !im.is_null() {
+        super::lifetime::bump_image_epoch();
+    }
+    im
 }
 
 /// Whether the texture `t` of format `f` sees its storage through the live image `im`. `learn`: a pair of formats that

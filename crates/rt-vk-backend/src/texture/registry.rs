@@ -338,6 +338,7 @@ pub extern "C" fn pn_vkb_reg_pool_went(id: c_int) -> bool {
 /// The caller holds the cache's lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_reg_again(im: *const PnTexImg) -> u32 {
+    super::lifetime::bump_image_epoch();
     let mut n = 0;
     // SAFETY: the caller's contract, here and below.
     for (id, r) in unsafe { registry() }.registered() {

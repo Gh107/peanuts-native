@@ -1438,6 +1438,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_TF_PASS", "2"),
         ("DM_VK_DEPTH_OFF_OP", "0"),
         ("DM_VK_DEPTH_EQ_RELAX", "1"),
+        ("DM_VK_BIND_REUSE", "0"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());

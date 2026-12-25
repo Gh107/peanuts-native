@@ -1,0 +1,1464 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Stage-level descriptor reuse cache and push-descriptor diff state for the Vulkan replay.
+//!
+//! Each graphics stage keeps a small 4-way LRU table keyed by the shader key, binding stamps,
+//! buffer/image/registry/sampler epochs, pass ID, submission ID, pool flags, draw flags, and the
+//! exact walked resource list. A hit restores the stage's packed descriptor write entries without
+//! re-running `stage_writes`. When every active stage of a push-descriptor draw hits and the
+//! `(layout, stage_entry_gens)` tuple matches the previous push, `sets_push` skips both
+//! `push_diff` and `vkCmdPushDescriptorSetKHR` in O(1).
+//!
+//! Only the single recording thread calls the `extern "C"` entry points, matching `g_w` and
+//! `g_pd` in `vka_draw.c`.
+
+use std::cell::UnsafeCell;
+use std::ffi::c_char;
+
+/// Vulkan descriptor constants verified against `vulkan_core.h` and `vka_bind.h` via `_Static_assert`.
+const VK_STYPE_WRITE_DESC: u32 = 35;
+const VK_DESC_UNIFORM_TEXEL_BUFFER: u8 = 4;
+const VK_DESC_STORAGE_TEXEL_BUFFER: u8 = 5;
+const VK_DESC_STORAGE_BUFFER: u8 = 7;
+const VKA_R_BUF: u8 = 1;
+const VKA_R_TEX: u8 = 5;
+const VKA_R_IMG: u8 = 6;
+const VKA_R_TBUF: u8 = 7;
+const VKA_R_GMEM_MAP: u8 = 8;
+const VKA_R_GMEM_LOG: u8 = 9;
+const VKA_R_SHARED_SPILL: u8 = 10;
+const DMSH_VK_BF_RW: u8 = 1;
+
+/// Matches `VkDescriptorBufferInfo` (`vulkan_core.h`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbVkBufInfo {
+    pub buffer: u64,
+    pub offset: u64,
+    pub range: u64,
+}
+
+/// Matches `VkDescriptorImageInfo` (`vulkan_core.h`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbVkImgInfo {
+    pub sampler: u64,
+    pub image_view: u64,
+    pub image_layout: u32,
+    pub _pad: u32,
+}
+
+/// Matches `VkWriteDescriptorSet` (`vulkan_core.h`, 64-bit platforms).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnVkbVkWrite {
+    pub s_type: u32,
+    pub _pad: u32,
+    pub p_next: u64,
+    pub dst_set: u64,
+    pub dst_binding: u32,
+    pub dst_array_element: u32,
+    pub descriptor_count: u32,
+    pub descriptor_type: u32,
+    pub p_image_info: *const PnVkbVkImgInfo,
+    pub p_buffer_info: *const PnVkbVkBufInfo,
+    pub p_texel_buffer_view: *const u64,
+}
+
+/// Returns `true` when every walked resource in a stage is safe to cache across draws.
+///
+/// Rejects raw global memory maps/logs, shared-memory spill buffers, texel buffers, writable
+/// storage buffers (which record GPU-write tracking and shadow copy-backs per draw), and buffer
+/// textures read/written as images.
+pub fn is_stage_cacheable(res: &[PnVkbStageRes], is_buffer_tex: impl Fn(i32) -> bool) -> bool {
+    for r in res {
+        if matches!(
+            r.what,
+            VKA_R_GMEM_MAP | VKA_R_GMEM_LOG | VKA_R_SHARED_SPILL | VKA_R_TBUF
+        ) {
+            return false;
+        }
+        if matches!(
+            r.desc,
+            VK_DESC_UNIFORM_TEXEL_BUFFER | VK_DESC_STORAGE_TEXEL_BUFFER
+        ) {
+            return false;
+        }
+        if r.what == VKA_R_BUF && r.desc == VK_DESC_STORAGE_BUFFER && (r.flags & DMSH_VK_BF_RW) != 0
+        {
+            return false;
+        }
+        if matches!(r.what, VKA_R_TEX | VKA_R_IMG) && r.tid > 0 && is_buffer_tex(r.tid) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Packs one `VkWriteDescriptorSet` (and the payload its pointer references) into a [`PnVkbDescEntry`].
+///
+/// # Safety
+/// Pointer fields on `w` must be null or valid for reads.
+unsafe fn pack_one_vk(w: &PnVkbVkWrite, dim: u8) -> PnVkbDescEntry {
+    // SAFETY: caller contract.
+    unsafe {
+        let mut e = PnVkbDescEntry {
+            binding: w.dst_binding as u16,
+            elem: w.dst_array_element as u16,
+            desc_type: w.descriptor_type as u16,
+            dim,
+            ..Default::default()
+        };
+        if let Some(bi) = w.p_buffer_info.as_ref() {
+            e.kind = PN_VKB_DESC_BUF;
+            e.a = bi.buffer;
+            e.b = bi.offset;
+            e.c = bi.range;
+        } else if let Some(ii) = w.p_image_info.as_ref() {
+            e.kind = PN_VKB_DESC_IMG;
+            e.a = ii.sampler;
+            e.b = ii.image_view;
+            e.c = u64::from(ii.image_layout);
+        } else if let Some(bv) = w.p_texel_buffer_view.as_ref() {
+            e.kind = PN_VKB_DESC_TBV;
+            e.a = *bv;
+        } else {
+            e.kind = PN_VKB_DESC_NONE;
+        }
+        e
+    }
+}
+
+/// Writes `entries` directly into the replay's `g_w` arrays starting at index `start`.
+///
+/// # Safety
+/// All arrays must be valid for indices `start .. start + entries.len()`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn unpack_to_vk(
+    entries: &[PnVkbDescEntry],
+    start: usize,
+    w_arr: *mut PnVkbVkWrite,
+    bi_arr: *mut PnVkbVkBufInfo,
+    ii_arr: *mut PnVkbVkImgInfo,
+    bv_arr: *mut u64,
+    dim_arr: *mut u8,
+) {
+    // SAFETY: caller contract.
+    unsafe {
+        for (off, e) in entries.iter().enumerate() {
+            let i = start + off;
+            *dim_arr.add(i) = e.dim;
+            let mut w = PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: u32::from(e.binding),
+                dst_array_element: u32::from(e.elem),
+                descriptor_count: 1,
+                descriptor_type: u32::from(e.desc_type),
+                p_image_info: std::ptr::null(),
+                p_buffer_info: std::ptr::null(),
+                p_texel_buffer_view: std::ptr::null(),
+            };
+            match e.kind {
+                PN_VKB_DESC_BUF => {
+                    let p = bi_arr.add(i);
+                    *p = PnVkbVkBufInfo {
+                        buffer: e.a,
+                        offset: e.b,
+                        range: e.c,
+                    };
+                    w.p_buffer_info = p;
+                }
+                PN_VKB_DESC_IMG => {
+                    let p = ii_arr.add(i);
+                    *p = PnVkbVkImgInfo {
+                        sampler: e.a,
+                        image_view: e.b,
+                        image_layout: e.c as u32,
+                        _pad: 0,
+                    };
+                    w.p_image_info = p;
+                }
+                PN_VKB_DESC_TBV => {
+                    let p = bv_arr.add(i);
+                    *p = e.a;
+                    w.p_texel_buffer_view = p;
+                }
+                _ => {}
+            }
+            *w_arr.add(i) = w;
+        }
+    }
+}
+
+/// Number of NVN shader stages tracked by the replay (`VKA_NSTAGE`).
+pub const PN_VKB_REUSE_STAGES: usize = 8;
+/// Ways per stage (small LRU to survive alternating materials/shadows).
+pub const PN_VKB_REUSE_WAYS: usize = 4;
+
+/// Payload kind stored in [`PnVkbDescEntry`].
+pub const PN_VKB_DESC_BUF: u8 = 0;
+pub const PN_VKB_DESC_IMG: u8 = 1;
+pub const PN_VKB_DESC_TBV: u8 = 2;
+pub const PN_VKB_DESC_NONE: u8 = 3;
+
+/// Packed representation of one `VkWriteDescriptorSet` and its referenced info payload.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbDescEntry {
+    /// `VkBuffer` (buf), `VkSampler` (img), or `VkBufferView` (tbv).
+    pub a: u64,
+    /// `offset` (buf), `VkImageView` (img), or `0` (tbv).
+    pub b: u64,
+    /// `range` (buf), `VkImageLayout` (img), or `0` (tbv).
+    pub c: u64,
+    pub binding: u16,
+    pub elem: u16,
+    pub desc_type: u16,
+    /// One of `PN_VKB_DESC_*`.
+    pub kind: u8,
+    /// `DMSH_VK_DIM_*` shape for `set_no_nulls`.
+    pub dim: u8,
+}
+
+impl PnVkbDescEntry {
+    #[inline]
+    fn meta_word(&self) -> u64 {
+        u64::from(self.binding)
+            | (u64::from(self.elem) << 16)
+            | (u64::from(self.desc_type) << 32)
+            | (1u64 << 48)
+    }
+
+    #[inline]
+    fn payload_words(&self) -> [u64; 3] {
+        if self.kind == PN_VKB_DESC_NONE {
+            [1, 1, 1]
+        } else {
+            [self.a, self.b, self.c]
+        }
+    }
+}
+
+/// Snapshot of one walked `vka_res` entry (`vka_bind.h`). Layout matches C `vka_res` exactly.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbStageRes {
+    pub what: u8,
+    pub desc: u8,
+    pub flags: u8,
+    pub dim: u8,
+    pub binding: u16,
+    pub elem: u16,
+    pub bank: i16,
+    pub tid: i32,
+    pub sid: i32,
+    pub addr: u64,
+    pub size: u64,
+}
+
+/// Cache key for one shader stage.
+///
+/// The C caller populates the shader, binding-stamp, buffer-epoch, pass, submission, and draw-state
+/// fields; `pn_vkb_bind_reuse_lookup` / `pn_vkb_bind_reuse_store` fill `image_epoch`, `reg_epoch`,
+/// and `samp_epoch` directly from the Rust atomics so C makes no extra FFI calls per stage.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbStageKey {
+    pub shader_key: u64,
+    pub s_ssbo: u64,
+    pub s_tex: u64,
+    pub s_push: u64,
+    pub image_epoch: u64,
+    pub reg_epoch: u64,
+    pub samp_epoch: u64,
+    pub mem_seg_gen: u64,
+    pub mem_sparse_gen: u64,
+    pub gw_seq: u64,
+    pub trk_epoch: u64,
+    pub ub_flush_epoch: u64,
+    pub submission_id: u64,
+    pub pass_id: u64,
+    pub draw_flags: u32,
+    pub alpha_ref_bits: u32,
+    pub base_instance: u32,
+    pub samples: u32,
+    pub pool_flags: u32,
+    pub res_count: u32,
+}
+
+#[derive(Default)]
+struct StageSlot {
+    valid: bool,
+    entry_gen: u64,
+    last_use: u64,
+    key: PnVkbStageKey,
+    res: Vec<PnVkbStageRes>,
+    entries: Vec<PnVkbDescEntry>,
+}
+
+#[derive(Default)]
+struct PushState {
+    layout: u64,
+    count: usize,
+    words: Vec<[u64; 4]>,
+    fast_valid: bool,
+    fast_layout: u64,
+    fast_gens: [u64; PN_VKB_REUSE_STAGES],
+}
+
+impl PushState {
+    fn invalidate(&mut self) {
+        self.count = 0;
+        self.fast_valid = false;
+    }
+
+    fn clear_fast(&mut self) {
+        self.fast_valid = false;
+    }
+}
+
+/// Statistics snapshot for logging and tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BindReuseStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub bypass: u64,
+    pub evicts: u64,
+    pub fast_push_skips: u64,
+    pub push_skip_all: u64,
+    pub push_push_all: u64,
+    pub push_delta_w: u64,
+    pub push_delta_all: u64,
+    pub push_skip_win: u64,
+    pub push_push_win: u64,
+}
+
+/// Per-stage descriptor reuse cache paired with last-pushed descriptor state.
+pub struct BindReuseCache {
+    stages: [[StageSlot; PN_VKB_REUSE_WAYS]; PN_VKB_REUSE_STAGES],
+    push: [PushState; 2],
+    tick: u64,
+    next_gen: u64,
+    stats: BindReuseStats,
+}
+
+impl Default for BindReuseCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BindReuseCache {
+    pub const fn new() -> Self {
+        const EMPTY_SLOT: StageSlot = StageSlot {
+            valid: false,
+            entry_gen: 0,
+            last_use: 0,
+            key: PnVkbStageKey {
+                shader_key: 0,
+                s_ssbo: 0,
+                s_tex: 0,
+                s_push: 0,
+                image_epoch: 0,
+                reg_epoch: 0,
+                samp_epoch: 0,
+                mem_seg_gen: 0,
+                mem_sparse_gen: 0,
+                gw_seq: 0,
+                trk_epoch: 0,
+                ub_flush_epoch: 0,
+                submission_id: 0,
+                pass_id: 0,
+                draw_flags: 0,
+                alpha_ref_bits: 0,
+                base_instance: 0,
+                samples: 0,
+                pool_flags: 0,
+                res_count: 0,
+            },
+            res: Vec::new(),
+            entries: Vec::new(),
+        };
+        const EMPTY_STAGE: [StageSlot; PN_VKB_REUSE_WAYS] = [EMPTY_SLOT; PN_VKB_REUSE_WAYS];
+        const EMPTY_PUSH: PushState = PushState {
+            layout: 0,
+            count: 0,
+            words: Vec::new(),
+            fast_valid: false,
+            fast_layout: 0,
+            fast_gens: [0; PN_VKB_REUSE_STAGES],
+        };
+        Self {
+            stages: [EMPTY_STAGE; PN_VKB_REUSE_STAGES],
+            push: [EMPTY_PUSH; 2],
+            tick: 0,
+            next_gen: 1,
+            stats: BindReuseStats {
+                hits: 0,
+                misses: 0,
+                bypass: 0,
+                evicts: 0,
+                fast_push_skips: 0,
+                push_skip_all: 0,
+                push_push_all: 0,
+                push_delta_w: 0,
+                push_delta_all: 0,
+                push_skip_win: 0,
+                push_push_win: 0,
+            },
+        }
+    }
+
+    /// Invalidates all stage cache entries and push-descriptor fast-skip state (submission reset).
+    pub fn reset(&mut self) {
+        for stage in &mut self.stages {
+            for slot in stage {
+                slot.valid = false;
+                slot.entry_gen = 0;
+            }
+        }
+        self.invalidate_push(-1);
+    }
+
+    /// Invalidates last-pushed descriptor state (`-1` = both, `0` = graphics, `1` = compute).
+    pub fn invalidate_push(&mut self, which: i32) {
+        if which < 0 || which == 0 {
+            self.push[0].invalidate();
+        }
+        if which < 0 || which == 1 {
+            self.push[1].invalidate();
+        }
+    }
+
+    pub fn note_bypass(&mut self) {
+        self.stats.bypass += 1;
+    }
+
+    pub fn stats(&self) -> BindReuseStats {
+        self.stats
+    }
+
+    /// Looks up `stage` by exact `key` and `res` list. When `enabled` is `false`, records a bypass
+    /// and returns `None`.
+    pub fn lookup(
+        &mut self,
+        enabled: bool,
+        stage: usize,
+        key: &PnVkbStageKey,
+        res: &[PnVkbStageRes],
+        out: &mut [PnVkbDescEntry],
+    ) -> Option<(usize, u64)> {
+        if !enabled || stage >= PN_VKB_REUSE_STAGES {
+            self.stats.bypass += 1;
+            return None;
+        }
+        for slot in &mut self.stages[stage] {
+            if slot.valid && slot.key == *key && slot.res.as_slice() == res {
+                let n = slot.entries.len();
+                if n > out.len() {
+                    self.stats.misses += 1;
+                    return None;
+                }
+                out[..n].copy_from_slice(&slot.entries);
+                self.tick += 1;
+                slot.last_use = self.tick;
+                self.stats.hits += 1;
+                return Some((n, slot.entry_gen));
+            }
+        }
+        self.stats.misses += 1;
+        None
+    }
+
+    /// Inserts or replaces a stage entry using 4-way LRU replacement and returns its entry generation.
+    pub fn store(
+        &mut self,
+        stage: usize,
+        key: &PnVkbStageKey,
+        res: &[PnVkbStageRes],
+        entries: &[PnVkbDescEntry],
+    ) -> u64 {
+        if stage >= PN_VKB_REUSE_STAGES {
+            return 0;
+        }
+        let slots = &mut self.stages[stage];
+        let mut victim = 0;
+        let mut oldest = u64::MAX;
+        let mut found_match = false;
+        for (i, slot) in slots.iter().enumerate() {
+            if slot.valid && slot.key == *key && slot.res.as_slice() == res {
+                victim = i;
+                found_match = true;
+                break;
+            }
+            if !slot.valid {
+                victim = i;
+                found_match = true;
+                break;
+            }
+            if slot.last_use < oldest {
+                oldest = slot.last_use;
+                victim = i;
+            }
+        }
+        if !found_match && slots[victim].valid {
+            self.stats.evicts += 1;
+        }
+        self.tick += 1;
+        let entry_gen = self.next_gen;
+        self.next_gen = self.next_gen.wrapping_add(1).max(1);
+        let slot = &mut slots[victim];
+        slot.valid = true;
+        slot.entry_gen = entry_gen;
+        slot.last_use = self.tick;
+        slot.key = *key;
+        slot.res.clear();
+        slot.res.extend_from_slice(res);
+        slot.entries.clear();
+        slot.entries.extend_from_slice(entries);
+        entry_gen
+    }
+
+    /// O(1) push-skip check before `push_diff`: succeeds when `layout` and every stage's entry
+    /// generation match the last pushed draw on the same bind point.
+    pub fn push_fast_check(&mut self, compute: bool, layout: u64, gens: &[u64]) -> bool {
+        let p = &mut self.push[usize::from(compute)];
+        if !p.fast_valid || p.count == 0 || p.fast_layout != layout {
+            return false;
+        }
+        if gens.len() != PN_VKB_REUSE_STAGES || p.fast_gens != gens {
+            return false;
+        }
+        self.stats.fast_push_skips += 1;
+        self.stats.push_skip_all += 1;
+        self.stats.push_skip_win += 1;
+        true
+    }
+
+    /// Records `(layout, gens)` as the currently bound push descriptor state.
+    pub fn push_fast_record(&mut self, compute: bool, layout: u64, gens: &[u64]) {
+        let p = &mut self.push[usize::from(compute)];
+        if gens.len() == PN_VKB_REUSE_STAGES && p.count > 0 && p.layout == layout {
+            p.fast_layout = layout;
+            p.fast_gens.copy_from_slice(gens);
+            p.fast_valid = true;
+        } else {
+            p.fast_valid = false;
+        }
+    }
+
+    /// Compares `entries` against the last pushed descriptors for `compute`.
+    ///
+    /// Returns:
+    /// - `1` when identical (skip the push/update)
+    /// - `2` when metadata matches and only `out_changed[..n]` changed (delta push)
+    /// - `0` when a full push is required
+    pub fn push_diff(
+        &mut self,
+        compute: bool,
+        layout: u64,
+        entries: &[PnVkbDescEntry],
+        delta_enabled: bool,
+        out_changed: &mut [u32],
+    ) -> (i32, usize) {
+        let p = &mut self.push[usize::from(compute)];
+        p.clear_fast();
+        let n = entries.len();
+        if p.count == n && p.layout == layout && p.words.len() >= n {
+            let mut same_meta = true;
+            let mut changed = 0usize;
+            for (i, e) in entries.iter().enumerate() {
+                let w0 = e.meta_word();
+                let [w1, w2, w3] = e.payload_words();
+                let prev = &mut p.words[i];
+                if prev[0] != w0 {
+                    same_meta = false;
+                    *prev = [w0, w1, w2, w3];
+                } else if prev[1] != w1 || prev[2] != w2 || prev[3] != w3 {
+                    prev[1] = w1;
+                    prev[2] = w2;
+                    prev[3] = w3;
+                    if same_meta && changed < out_changed.len() {
+                        out_changed[changed] = i as u32;
+                        changed += 1;
+                    } else {
+                        same_meta = false;
+                    }
+                }
+            }
+            if same_meta && changed == 0 {
+                self.stats.push_skip_all += 1;
+                self.stats.push_skip_win += 1;
+                return (1, 0);
+            }
+            self.stats.push_push_all += 1;
+            self.stats.push_push_win += 1;
+            if same_meta && delta_enabled && changed > 0 {
+                self.stats.push_delta_w += changed as u64;
+                self.stats.push_delta_all += n as u64;
+                return (2, changed);
+            }
+            return (0, 0);
+        }
+        if p.words.len() < n {
+            p.words.resize(n, [0; 4]);
+        }
+        p.layout = layout;
+        p.count = n;
+        for (dst, e) in p.words[..n].iter_mut().zip(entries.iter()) {
+            let [w1, w2, w3] = e.payload_words();
+            *dst = [e.meta_word(), w1, w2, w3];
+        }
+        self.stats.push_push_all += 1;
+        self.stats.push_push_win += 1;
+        (0, 0)
+    }
+
+    pub fn take_push_counters(&mut self) -> [u64; 6] {
+        let out = [
+            self.stats.push_skip_all,
+            self.stats.push_push_all,
+            self.stats.push_delta_w,
+            self.stats.push_delta_all,
+            self.stats.push_skip_win,
+            self.stats.push_push_win,
+        ];
+        self.stats.push_skip_win = 0;
+        self.stats.push_push_win = 0;
+        out
+    }
+
+    pub fn format_stats(&self) -> String {
+        let s = self.stats;
+        let total = s.hits + s.misses;
+        let pct = if total > 0 {
+            (s.hits as f64 * 100.0) / total as f64
+        } else {
+            0.0
+        };
+        format!(
+            "bind reuse: {} hits / {} misses ({pct:.1}%), {} bypass, {} evicts, {} fast-push skips",
+            s.hits, s.misses, s.bypass, s.evicts, s.fast_push_skips
+        )
+    }
+}
+
+struct GlobalCache(UnsafeCell<BindReuseCache>);
+
+// SAFETY: only the recording thread calls the `extern "C"` bind-reuse entry points.
+unsafe impl Sync for GlobalCache {}
+
+static CACHE: GlobalCache = GlobalCache(UnsafeCell::new(BindReuseCache::new()));
+
+#[inline]
+unsafe fn cache<'a>() -> &'a mut BindReuseCache {
+    // SAFETY: single recording thread.
+    unsafe { &mut *CACHE.0.get() }
+}
+
+#[inline]
+fn fill_host_epochs(key: &mut PnVkbStageKey) {
+    key.image_epoch = crate::texture::image_epoch();
+    key.reg_epoch = rt_texture::registry::epoch();
+    key.samp_epoch = rt_texture::sampler::epoch();
+}
+
+/// Resets the stage descriptor reuse cache and push state at the start of a submission.
+///
+/// # Safety
+/// Called on the recording thread only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_reset() {
+    // SAFETY: single recording thread.
+    unsafe { cache() }.reset();
+}
+
+/// Invalidates last-pushed descriptor state (`-1` = both, `0` = graphics, `1` = compute).
+///
+/// # Safety
+/// Called on the recording thread only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_invalidate_push(which: i32) {
+    // SAFETY: single recording thread.
+    unsafe { cache() }.invalidate_push(which);
+}
+
+/// Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, deferred UB, compute, etc.).
+///
+/// # Safety
+/// Called on the recording thread only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_note_bypass() {
+    // SAFETY: single recording thread.
+    unsafe { cache() }.note_bypass();
+}
+
+/// Looks up cached descriptor entries for `stage`.
+///
+/// # Safety
+/// Called on the recording thread only; pointers must be valid for their declared lengths.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup(
+    enabled: bool,
+    stage: u32,
+    key: *const PnVkbStageKey,
+    res: *const PnVkbStageRes,
+    res_count: u32,
+    out_entries: *mut PnVkbDescEntry,
+    out_cap: u32,
+    out_count: *mut u32,
+    out_gen: *mut u64,
+) -> bool {
+    if key.is_null() || out_count.is_null() || out_gen.is_null() {
+        return false;
+    }
+    if (res_count > 0 && res.is_null()) || (out_cap > 0 && out_entries.is_null()) {
+        return false;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let mut k = *key;
+        fill_host_epochs(&mut k);
+        let rslice = if res_count > 0 {
+            std::slice::from_raw_parts(res, res_count as usize)
+        } else {
+            &[]
+        };
+        let oslice = if out_cap > 0 {
+            std::slice::from_raw_parts_mut(out_entries, out_cap as usize)
+        } else {
+            &mut []
+        };
+        if let Some((n, entry_gen)) = cache().lookup(enabled, stage as usize, &k, rslice, oslice) {
+            *out_count = n as u32;
+            *out_gen = entry_gen;
+            true
+        } else {
+            *out_count = 0;
+            *out_gen = 0;
+            false
+        }
+    }
+}
+
+/// Stores built descriptor entries for `stage` and returns its generation ID.
+///
+/// # Safety
+/// Called on the recording thread only; pointers must be valid for their declared lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_store(
+    stage: u32,
+    key: *const PnVkbStageKey,
+    res: *const PnVkbStageRes,
+    res_count: u32,
+    entries: *const PnVkbDescEntry,
+    entry_count: u32,
+) -> u64 {
+    if key.is_null() || (res_count > 0 && res.is_null()) || (entry_count > 0 && entries.is_null()) {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let mut k = *key;
+        fill_host_epochs(&mut k);
+        let rslice = if res_count > 0 {
+            std::slice::from_raw_parts(res, res_count as usize)
+        } else {
+            &[]
+        };
+        let eslice = if entry_count > 0 {
+            std::slice::from_raw_parts(entries, entry_count as usize)
+        } else {
+            &[]
+        };
+        cache().store(stage as usize, &k, rslice, eslice)
+    }
+}
+
+/// O(1) push-skip check before `pn_vkb_push_diff`.
+///
+/// # Safety
+/// Called on the recording thread only; `gens` must hold `n_gens` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_push_fast_check(
+    compute: bool,
+    layout: u64,
+    gens: *const u64,
+    n_gens: u32,
+) -> bool {
+    if gens.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let gslice = unsafe { std::slice::from_raw_parts(gens, n_gens as usize) };
+    // SAFETY: single recording thread.
+    unsafe { cache() }.push_fast_check(compute, layout, gslice)
+}
+
+/// Records `(layout, gens)` after a push when all active stages hit the cache.
+///
+/// # Safety
+/// Called on the recording thread only; `gens` must hold `n_gens` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_push_fast_record(
+    compute: bool,
+    layout: u64,
+    gens: *const u64,
+    n_gens: u32,
+) {
+    if gens.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let gslice = unsafe { std::slice::from_raw_parts(gens, n_gens as usize) };
+    // SAFETY: single recording thread.
+    unsafe { cache() }.push_fast_record(compute, layout, gslice);
+}
+
+/// Compares descriptor entries against the last push for `compute`.
+///
+/// Returns `1` (identical, skip), `2` (delta push), or `0` (full push).
+///
+/// # Safety
+/// Called on the recording thread only; pointers must be valid for their declared lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_push_diff(
+    compute: bool,
+    layout: u64,
+    entries: *const PnVkbDescEntry,
+    count: u32,
+    delta_enabled: bool,
+    out_changed_idx: *mut u32,
+    out_changed_cap: u32,
+    out_changed_count: *mut u32,
+) -> i32 {
+    if (count > 0 && entries.is_null())
+        || (out_changed_cap > 0 && out_changed_idx.is_null())
+        || out_changed_count.is_null()
+    {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let eslice = if count > 0 {
+            std::slice::from_raw_parts(entries, count as usize)
+        } else {
+            &[]
+        };
+        let oslice = if out_changed_cap > 0 {
+            std::slice::from_raw_parts_mut(out_changed_idx, out_changed_cap as usize)
+        } else {
+            &mut []
+        };
+        let (rc, changed) = cache().push_diff(compute, layout, eslice, delta_enabled, oslice);
+        *out_changed_count = changed as u32;
+        rc
+    }
+}
+
+/// Writes `[skip_all, push_all, delta_w, delta_all, skip_win, push_win]` and zeroes window counts.
+///
+/// # Safety
+/// Called on the recording thread only; `out` must point to 6 `u64`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_push_counters(out: *mut u64) {
+    if out.is_null() {
+        return;
+    }
+    // SAFETY: caller contract and single recording thread.
+    unsafe {
+        let vals = cache().take_push_counters();
+        std::ptr::copy_nonoverlapping(vals.as_ptr(), out, 6);
+    }
+}
+
+/// Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
+///
+/// # Safety
+/// Called on the recording thread only; buffers must be valid for `cap` entries from index `start`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup_vk(
+    enabled: bool,
+    stage: u32,
+    key: *const PnVkbStageKey,
+    res: *const PnVkbStageRes,
+    res_count: u32,
+    start: u32,
+    cap: u32,
+    w_arr: *mut PnVkbVkWrite,
+    bi_arr: *mut PnVkbVkBufInfo,
+    ii_arr: *mut PnVkbVkImgInfo,
+    bv_arr: *mut u64,
+    dim_arr: *mut u8,
+    entries_buf: *mut PnVkbDescEntry,
+    out_count: *mut u32,
+    out_gen: *mut u64,
+) -> bool {
+    let ok = unsafe {
+        pn_vkb_bind_reuse_lookup(
+            enabled,
+            stage,
+            key,
+            res,
+            res_count,
+            entries_buf.add(start as usize),
+            cap.saturating_sub(start),
+            out_count,
+            out_gen,
+        )
+    };
+    if ok {
+        // SAFETY: `lookup` guarantees `*out_count <= cap - start`.
+        unsafe {
+            let n = *out_count as usize;
+            let es = std::slice::from_raw_parts(entries_buf.add(start as usize), n);
+            unpack_to_vk(es, start as usize, w_arr, bi_arr, ii_arr, bv_arr, dim_arr);
+        }
+    }
+    ok
+}
+
+/// Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.
+///
+/// Returns `0` when the stage contains volatile/side-effecting resources and must not be cached.
+///
+/// # Safety
+/// Called on the recording thread only; buffers must be valid for `start..end`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
+    stage: u32,
+    key: *const PnVkbStageKey,
+    res: *const PnVkbStageRes,
+    res_count: u32,
+    start: u32,
+    end: u32,
+    w_arr: *const PnVkbVkWrite,
+    dim_arr: *const u8,
+    entries_buf: *mut PnVkbDescEntry,
+) -> u64 {
+    if key.is_null() || end < start || (res_count > 0 && res.is_null()) {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let rslice = if res_count > 0 {
+            std::slice::from_raw_parts(res, res_count as usize)
+        } else {
+            &[]
+        };
+        if !is_stage_cacheable(rslice, |tid| crate::texture::pn_vkb_reg_is_buffer(tid)) {
+            return 0;
+        }
+        let s = start as usize;
+        let e = end as usize;
+        let n = e - s;
+        for i in s..e {
+            *entries_buf.add(i) = pack_one_vk(&*w_arr.add(i), *dim_arr.add(i));
+        }
+        pn_vkb_bind_reuse_store(stage, key, res, res_count, entries_buf.add(s), n as u32)
+    }
+}
+
+/// Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.
+///
+/// # Safety
+/// Called on the recording thread only; buffers must be valid for `count` descriptors.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_vkb_push_diff_vk(
+    compute: bool,
+    layout: u64,
+    prepacked: bool,
+    count: u32,
+    delta_enabled: bool,
+    w_arr: *const PnVkbVkWrite,
+    dim_arr: *const u8,
+    entries_buf: *mut PnVkbDescEntry,
+    idx_buf: *mut u32,
+    out_dw: *mut PnVkbVkWrite,
+    out_dwn: *mut u32,
+) -> i32 {
+    if out_dwn.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let n = count as usize;
+        for i in 0..n {
+            let w = &*w_arr.add(i);
+            if w.descriptor_count != 1 {
+                cache().invalidate_push(i32::from(compute));
+                *out_dwn = 0;
+                return 0;
+            }
+            if !prepacked {
+                *entries_buf.add(i) = pack_one_vk(w, *dim_arr.add(i));
+            }
+        }
+        let rc = pn_vkb_push_diff(
+            compute,
+            layout,
+            entries_buf,
+            count,
+            delta_enabled,
+            idx_buf,
+            count,
+            out_dwn,
+        );
+        if rc == 2 {
+            let changed = *out_dwn as usize;
+            for i in 0..changed {
+                let idx = *idx_buf.add(i) as usize;
+                *out_dw.add(i) = *w_arr.add(idx);
+            }
+        } else {
+            *out_dwn = 0;
+        }
+        rc
+    }
+}
+
+/// Formats bind-reuse hit/miss/bypass/evict/fast-push counters into `buf` (NUL-terminated).
+///
+/// # Safety
+/// Called on the recording thread only; `buf` must have `cap` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_stats(buf: *mut c_char, cap: usize) {
+    if buf.is_null() || cap == 0 {
+        return;
+    }
+    // SAFETY: single recording thread.
+    let s = unsafe { cache() }.format_stats();
+    let bytes = s.as_bytes();
+    let n = bytes.len().min(cap - 1);
+    // SAFETY: caller contract.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), n);
+        *buf.add(n) = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_key(shader_key: u64) -> PnVkbStageKey {
+        PnVkbStageKey {
+            shader_key,
+            s_ssbo: 1,
+            s_tex: 2,
+            s_push: 3,
+            image_epoch: 10,
+            reg_epoch: 20,
+            samp_epoch: 30,
+            mem_seg_gen: 40,
+            mem_sparse_gen: 50,
+            gw_seq: 60,
+            trk_epoch: 70,
+            ub_flush_epoch: 80,
+            submission_id: 1,
+            pass_id: 5,
+            draw_flags: 0x1,
+            alpha_ref_bits: 0,
+            base_instance: 0,
+            samples: 1,
+            pool_flags: 0,
+            res_count: 2,
+        }
+    }
+
+    fn sample_res() -> [PnVkbStageRes; 2] {
+        [
+            PnVkbStageRes {
+                what: 1, // BUF
+                desc: 6, // UBO
+                binding: 0,
+                addr: 0x1000,
+                size: 0x100,
+                ..Default::default()
+            },
+            PnVkbStageRes {
+                what: 5, // TEX
+                desc: 1, // COMBINED_IMAGE_SAMPLER
+                dim: 1,
+                binding: 16,
+                tid: 42,
+                sid: 7,
+                ..Default::default()
+            },
+        ]
+    }
+
+    fn sample_entries(tag: u64) -> [PnVkbDescEntry; 2] {
+        [
+            PnVkbDescEntry {
+                a: 0xaaa0 + tag,
+                b: 0x100,
+                c: 0x100,
+                binding: 0,
+                elem: 0,
+                desc_type: 6,
+                kind: PN_VKB_DESC_BUF,
+                dim: 0,
+            },
+            PnVkbDescEntry {
+                a: 0xbbb0 + tag,
+                b: 0xccc0 + tag,
+                c: 1,
+                binding: 16,
+                elem: 0,
+                desc_type: 1,
+                kind: PN_VKB_DESC_IMG,
+                dim: 1,
+            },
+        ]
+    }
+
+    #[test]
+    fn hit_on_repeated_draw_with_identical_key() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0x1111);
+        let r = sample_res();
+        let e = sample_entries(1);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+        let g = c.store(0, &k, &r, &e);
+        assert!(g > 0);
+
+        let hit = c.lookup(true, 0, &k, &r, &mut out).expect("must hit");
+        assert_eq!(hit, (2, g));
+        assert_eq!(&out[..2], &e);
+        assert_eq!(c.stats().hits, 1);
+        assert_eq!(c.stats().misses, 1);
+    }
+
+    #[test]
+    fn shader_switch_invalidates_only_changed_stage() {
+        let mut c = BindReuseCache::new();
+        let r = sample_res();
+        let vs_k = sample_key(0x1000);
+        let fs_k = sample_key(0x2000);
+        let vs_e = sample_entries(1);
+        let fs_e = sample_entries(2);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        c.store(0, &vs_k, &r, &vs_e);
+        c.store(1, &fs_k, &r, &fs_e);
+
+        // VS stays the same -> hit; FS switches shader -> miss.
+        let fs_k2 = sample_key(0x3000);
+        assert!(c.lookup(true, 0, &vs_k, &r, &mut out).is_some());
+        assert_eq!(&out[..2], &vs_e);
+        assert!(c.lookup(true, 1, &fs_k2, &r, &mut out).is_none());
+        assert_eq!(c.stats().hits, 1);
+        assert_eq!(c.stats().misses, 1);
+    }
+
+    #[test]
+    fn bind_gen_and_ubo_res_bumps_invalidate() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0x1234);
+        let r = sample_res();
+        let e = sample_entries(1);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        c.store(0, &k, &r, &e);
+
+        // SSBO stamp bump
+        let mut k_ssbo = k;
+        k_ssbo.s_ssbo += 1;
+        assert!(c.lookup(true, 0, &k_ssbo, &r, &mut out).is_none());
+
+        // Tex/samp/img stamp bump
+        let mut k_tex = k;
+        k_tex.s_tex += 1;
+        assert!(c.lookup(true, 0, &k_tex, &r, &mut out).is_none());
+
+        // Push constant stamp bump
+        let mut k_push = k;
+        k_push.s_push += 1;
+        assert!(c.lookup(true, 0, &k_push, &r, &mut out).is_none());
+
+        // UBO address change inside walked res list (e.g. UBO bind or UBO-resident handle change)
+        let mut r_ubo = r;
+        r_ubo[0].addr += 0x100;
+        assert!(c.lookup(true, 0, &k, &r_ubo, &mut out).is_none());
+
+        // Texture ID change inside walked res list (e.g. TEX_UBO handle updated in guest RAM)
+        let mut r_tid = r;
+        r_tid[1].tid = 99;
+        assert!(c.lookup(true, 0, &k, &r_tid, &mut out).is_none());
+
+        // Original still hits.
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_some());
+    }
+
+    #[test]
+    fn image_and_buffer_epoch_bumps_invalidate() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0x5555);
+        let r = sample_res();
+        let e = sample_entries(3);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        c.store(1, &k, &r, &e);
+
+        let bumps: [fn(&mut PnVkbStageKey); 12] = [
+            |k| k.image_epoch += 1,
+            |k| k.reg_epoch += 1,
+            |k| k.samp_epoch += 1,
+            |k| k.mem_seg_gen += 1,
+            |k| k.mem_sparse_gen += 1,
+            |k| k.gw_seq += 1,
+            |k| k.trk_epoch += 1,
+            |k| k.pass_id += 1,
+            |k| k.draw_flags ^= 2,
+            |k| k.alpha_ref_bits = 0x3f00_0000,
+            |k| k.pool_flags |= 1,
+            |k| k.samples = 4,
+        ];
+        for bump in bumps {
+            let mut k2 = k;
+            bump(&mut k2);
+            assert!(c.lookup(true, 1, &k2, &r, &mut out).is_none());
+        }
+        assert!(c.lookup(true, 1, &k, &r, &mut out).is_some());
+    }
+
+    #[test]
+    fn deferred_ub_and_submission_reset_invalidate() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0x7777);
+        let r = sample_res();
+        let e = sample_entries(4);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        c.store(0, &k, &r, &e);
+
+        let mut k_ub = k;
+        k_ub.ub_flush_epoch += 1;
+        assert!(c.lookup(true, 0, &k_ub, &r, &mut out).is_none());
+
+        let mut k_sub = k;
+        k_sub.submission_id += 1;
+        assert!(c.lookup(true, 0, &k_sub, &r, &mut out).is_none());
+
+        c.reset();
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+    }
+
+    #[test]
+    fn disabled_switch_bypasses_cache() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0x8888);
+        let r = sample_res();
+        let e = sample_entries(5);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        c.store(0, &k, &r, &e);
+        assert!(c.lookup(false, 0, &k, &r, &mut out).is_none());
+        assert_eq!(c.stats().hits, 0);
+        assert_eq!(c.stats().bypass, 1);
+    }
+
+    #[test]
+    fn lru_evicts_oldest_way() {
+        let mut c = BindReuseCache::new();
+        let r = sample_res();
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        let keys: [PnVkbStageKey; 5] = std::array::from_fn(|i| sample_key(0x9000 + i as u64));
+        for (i, k) in keys[..4].iter().enumerate() {
+            c.store(0, k, &r, &sample_entries(i as u64));
+        }
+        // Touch key 0 so key 1 becomes the oldest.
+        assert!(c.lookup(true, 0, &keys[0], &r, &mut out).is_some());
+        c.store(0, &keys[4], &r, &sample_entries(4));
+        assert_eq!(c.stats().evicts, 1);
+        assert!(c.lookup(true, 0, &keys[0], &r, &mut out).is_some());
+        assert!(c.lookup(true, 0, &keys[1], &r, &mut out).is_none());
+        assert!(c.lookup(true, 0, &keys[4], &r, &mut out).is_some());
+    }
+
+    #[test]
+    fn push_diff_and_fast_skip_semantics() {
+        let mut c = BindReuseCache::new();
+        let e0 = sample_entries(1);
+        let mut e1 = e0;
+        e1[1].b += 0x10;
+        let mut idx = [0u32; 4];
+
+        assert_eq!(c.push_diff(false, 0x100, &e0, true, &mut idx), (0, 0));
+        assert_eq!(c.push_diff(false, 0x100, &e0, true, &mut idx), (1, 0));
+        assert_eq!(c.push_diff(false, 0x100, &e1, true, &mut idx), (2, 1));
+        assert_eq!(idx[0], 1);
+        assert_eq!(c.push_diff(false, 0x100, &e0, false, &mut idx), (0, 0));
+
+        // O(1) fast push skip after recording gens
+        let gens = [11, 22, 0, 0, 0, 0, 0, 0];
+        c.push_fast_record(false, 0x100, &gens);
+        assert!(c.push_fast_check(false, 0x100, &gens));
+        assert!(!c.push_fast_check(false, 0x200, &gens));
+        let mut gens2 = gens;
+        gens2[1] = 23;
+        assert!(!c.push_fast_check(false, 0x100, &gens2));
+
+        // Invalidate push clears fast skip
+        c.invalidate_push(0);
+        assert!(!c.push_fast_check(false, 0x100, &gens));
+        assert_eq!(c.stats().fast_push_skips, 1);
+    }
+
+    #[test]
+    fn stats_formatting_includes_all_counters() {
+        let mut c = BindReuseCache::new();
+        let k = sample_key(0xabcd);
+        let r = sample_res();
+        let e = sample_entries(1);
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+        let g = c.store(0, &k, &r, &e);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_some());
+        assert!(c.lookup(false, 0, &k, &r, &mut out).is_none());
+
+        let mut idx = [0u32; 4];
+        c.push_diff(false, 0x55, &e, true, &mut idx);
+        let gens = [g, 0, 0, 0, 0, 0, 0, 0];
+        c.push_fast_record(false, 0x55, &gens);
+        assert!(c.push_fast_check(false, 0x55, &gens));
+
+        let line = c.format_stats();
+        assert_eq!(
+            line,
+            "bind reuse: 1 hits / 1 misses (50.0%), 1 bypass, 0 evicts, 1 fast-push skips"
+        );
+    }
+
+    #[test]
+    fn stage_cacheable_rejects_volatile_resources() {
+        let ok = sample_res();
+        assert!(is_stage_cacheable(&ok, |_| false));
+        assert!(!is_stage_cacheable(&ok, |tid| tid == 42));
+
+        let mut rw_ssbo = ok;
+        rw_ssbo[0].desc = VK_DESC_STORAGE_BUFFER;
+        rw_ssbo[0].flags = DMSH_VK_BF_RW;
+        assert!(!is_stage_cacheable(&rw_ssbo, |_| false));
+
+        // Read-only SSBO stays cacheable.
+        rw_ssbo[0].flags = 0;
+        assert!(is_stage_cacheable(&rw_ssbo, |_| false));
+
+        for wh in [
+            VKA_R_GMEM_MAP,
+            VKA_R_GMEM_LOG,
+            VKA_R_SHARED_SPILL,
+            VKA_R_TBUF,
+        ] {
+            let mut r = ok;
+            r[0].what = wh;
+            assert!(!is_stage_cacheable(&r, |_| false));
+        }
+        for dt in [VK_DESC_UNIFORM_TEXEL_BUFFER, VK_DESC_STORAGE_TEXEL_BUFFER] {
+            let mut r = ok;
+            r[0].desc = dt;
+            assert!(!is_stage_cacheable(&r, |_| false));
+        }
+    }
+
+    #[test]
+    fn vk_pack_and_unpack_round_trip() {
+        let bi = PnVkbVkBufInfo {
+            buffer: 0x1234,
+            offset: 0x100,
+            range: 0x200,
+        };
+        let ii = PnVkbVkImgInfo {
+            sampler: 0x5678,
+            image_view: 0x9abc,
+            image_layout: 1,
+            _pad: 0,
+        };
+        let bv = 0xdef0u64;
+        let writes = [
+            PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: 2,
+                dst_array_element: 1,
+                descriptor_count: 1,
+                descriptor_type: 6,
+                p_image_info: std::ptr::null(),
+                p_buffer_info: &bi,
+                p_texel_buffer_view: std::ptr::null(),
+            },
+            PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: 5,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 1,
+                p_image_info: &ii,
+                p_buffer_info: std::ptr::null(),
+                p_texel_buffer_view: std::ptr::null(),
+            },
+            PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: 8,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 4,
+                p_image_info: std::ptr::null(),
+                p_buffer_info: std::ptr::null(),
+                p_texel_buffer_view: &bv,
+            },
+        ];
+        let packed = [
+            unsafe { pack_one_vk(&writes[0], 0) },
+            unsafe { pack_one_vk(&writes[1], 1) },
+            unsafe { pack_one_vk(&writes[2], 3) },
+        ];
+        let mut ow = [writes[0]; 3];
+        let mut obi = [PnVkbVkBufInfo::default(); 3];
+        let mut oii = [PnVkbVkImgInfo::default(); 3];
+        let mut obv = [0u64; 3];
+        let mut odim = [0u8; 3];
+        unsafe {
+            unpack_to_vk(
+                &packed,
+                0,
+                ow.as_mut_ptr(),
+                obi.as_mut_ptr(),
+                oii.as_mut_ptr(),
+                obv.as_mut_ptr(),
+                odim.as_mut_ptr(),
+            );
+        }
+        assert_eq!(obi[0], bi);
+        assert_eq!(oii[1], ii);
+        assert_eq!(obv[2], bv);
+        assert_eq!(odim, [0, 1, 3]);
+        assert_eq!(ow[0].p_buffer_info, &obi[0]);
+        assert_eq!(ow[1].p_image_info, &oii[1]);
+        assert_eq!(ow[2].p_texel_buffer_view, &obv[2]);
+        assert_eq!(ow[0].dst_binding, 2);
+        assert_eq!(ow[1].dst_binding, 5);
+        assert_eq!(ow[2].dst_binding, 8);
+    }
+}
