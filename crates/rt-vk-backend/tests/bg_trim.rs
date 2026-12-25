@@ -199,7 +199,8 @@ fn register_id(id: c_int, serial: u64) {
 
 fn live_ptrs() -> Vec<*mut PnTexImg> {
     // SAFETY: single-threaded test inspection.
-    unsafe { (*(&raw const pn_vkb_tex_cache)).live().to_vec() }
+    let cache = &raw const pn_vkb_tex_cache;
+    unsafe { (*cache).live().to_vec() }
 }
 
 #[test]
