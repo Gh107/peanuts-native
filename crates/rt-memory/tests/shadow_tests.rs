@@ -488,6 +488,7 @@ fn a_release_sees_every_use_it_does_not_refuse() {
     let _one = PROCESS_TABLE.lock().unwrap();
     pn_mem_sh_reset();
     let (made, released) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+    let first_used = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|t| {
         let uses = t.spawn(|| {
             let mut newest = Vec::new();
@@ -499,6 +500,9 @@ fn a_release_sees_every_use_it_does_not_refuse() {
                     if used {
                         // (now the note knows the submission; the first answer is the one that counts)
                         pn_mem_sh_use(VIEW_1, *fence);
+                        if round % 2 == 0 && *fence == first + 1 {
+                            first_used.store(true, std::sync::atomic::Ordering::Release);
+                        }
                     }
                     used
                 };
@@ -511,11 +515,18 @@ fn a_release_sees_every_use_it_does_not_refuse() {
         for round in 0..3000u64 {
             pn_mem_sh_view(VIEW_1, IMG_A);
             made.wait();
+            // Even rounds guarantee the note is populated before release races against further uses.
+            if round % 2 == 0 {
+                while !first_used.load(std::sync::atomic::Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            }
             for _ in 0..round % 60 * 20 {
                 std::hint::spin_loop();
             }
             at.push(pn_mem_sh_release(IMG_A, round << 20, 0));
             released.wait();
+            first_used.store(false, std::sync::atomic::Ordering::Relaxed);
             pn_mem_sh_destroyed(IMG_A, u64::MAX);
         }
         let newest = uses.join().unwrap();
