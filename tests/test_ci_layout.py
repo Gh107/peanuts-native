@@ -13,7 +13,7 @@ import rust_core_gate as gate  # noqa: E402
 
 class CiLayout(unittest.TestCase):
     def test_each_group_is_run_by_one_workflow(self):
-        for group, wf in (("rust", "rust-core.yml"), ("guards", "policy.yml")):
+        for group, wf in (("rust", "rust-core.yml"), ("parity", "rust-core.yml"), ("guards", "policy.yml")):
             runs = [p.name for p in WF.glob("*.yml") if re.search(rf"^(?!\s*#).*rust_core_gate\.py --ci {group}\b", p.read_text(encoding="utf-8"), re.M)]
             self.assertEqual(runs, [wf], f"--ci {group}")
 
@@ -21,11 +21,9 @@ class CiLayout(unittest.TestCase):
         self.assertRegex((WF / "peanuts.yml").read_text(encoding="utf-8"), r"(?m)^\s*run: python scripts/run_tool_tests\.py")
 
     def test_no_test_module_in_two_lists(self):
-        g, u = set(gate.GUARD_TEST_MODULES), set(gate.UNITTEST_MODULES)
-        self.assertEqual(g & u, set())
-        self.assertEqual(len(g), len(gate.GUARD_TEST_MODULES))
-        self.assertEqual(len(u), len(gate.UNITTEST_MODULES))
-        for m in g | u:
+        modules = [*gate.GUARD_TEST_MODULES, *gate.UNITTEST_MODULES, *gate.PARITY_MODULES]
+        self.assertEqual(len(set(modules)), len(modules))
+        for m in modules:
             self.assertTrue((REPO / m).is_file(), m)
 
     def test_workflows_call_no_guard_script_themselves(self):

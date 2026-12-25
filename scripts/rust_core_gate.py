@@ -76,9 +76,6 @@ UNITTEST_MODULES = [
     "tests/test_hal_rt_migration.py",
     "tests/test_rust_libs_mandatory.py",
     "tests/test_pso_c_shader.py",
-    "tests/test_vk_backend_c_pipeline.py",
-    "tests/test_vk_backend_c_state.py",
-    "tests/test_nvn_old_c.py",
     "tests/test_skipwarn_old_c.py",
     "tests/test_nanscan_old_c.py",
     "tests/test_capture_old_c.py",
@@ -99,6 +96,12 @@ UNITTEST_MODULES = [
     "packer/tests/test_android_stop_paths.py",
     "packer/tests/test_env_switches.py",
     "packer/tests/test_vk_present_deadline.py",
+]
+# The comparisons with the old C that take minutes each: a job of their own in CI (--ci parity)
+PARITY_MODULES = [
+    "tests/test_vk_backend_c_state.py",
+    "tests/test_vk_backend_c_pipeline.py",
+    "tests/test_nvn_old_c.py",
 ]
 
 LF_CHECK_ROOTS = [
@@ -392,6 +395,7 @@ def steps(py: str, cargo_flags: list[str], args: argparse.Namespace) -> list[tup
         ("rust", "Rust workspace clippy (-D warnings)", ["cargo", "clippy", *cargo_flags, "--all-targets", "--", "-D", "warnings"]),
         ("rust", "Rust dependencies vendorable (no binaries, licences, size)", [py, "scripts/check_rust_vendor.py"]),
         ("rust", "Rust core Python & JVM unit tests", [py, "-m", "unittest", "-v", *UNITTEST_MODULES]),
+        ("parity", "Rust against the C it replaced", [py, "-m", "unittest", "-v", *PARITY_MODULES]),
     ]
     if args.check_publish:
         out.append(("guards", f"Publish hygiene ({args.check_publish}..HEAD)", [resolve_sh(), "scripts/check-publish.sh", args.check_publish]))
@@ -401,7 +405,7 @@ def steps(py: str, cargo_flags: list[str], args: argparse.Namespace) -> list[tup
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Peanuts Native Rust core quality gates.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo commands")
-    parser.add_argument("--ci", choices=["rust", "guards"], action="append",
+    parser.add_argument("--ci", choices=["rust", "parity", "guards"], action="append",
                         help="run only these step groups, every step even after a failure (CI's split; default: all, stop at the first failure)")
     parser.add_argument("--check-publish", metavar="BASE_REF", help="Also run scripts/check-publish.sh against BASE_REF")
     parser.add_argument("--base", help="the commit to compare with (a pull request's base, a push's before)")

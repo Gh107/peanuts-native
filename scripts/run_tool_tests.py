@@ -23,11 +23,11 @@ KINDS = {"windows-path", "os-fork", "missing-tool", "real"}
 TIMEOUT_S = 15 * 60
 
 sys.path.insert(0, str(REPO / "scripts"))
-from rust_core_gate import GUARD_TEST_MODULES, UNITTEST_MODULES  # noqa: E402
+from rust_core_gate import GUARD_TEST_MODULES, PARITY_MODULES, UNITTEST_MODULES  # noqa: E402
 
 
 def tool_modules() -> list[str]:
-    elsewhere = set(GUARD_TEST_MODULES) | set(UNITTEST_MODULES)
+    elsewhere = set(GUARD_TEST_MODULES) | set(UNITTEST_MODULES) | set(PARITY_MODULES)
     return [m for m in (f"tests/{p.name}" for p in sorted((REPO / "tests").glob("test_*.py"))) if m not in elsewhere]
 
 
