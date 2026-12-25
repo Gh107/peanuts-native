@@ -1487,6 +1487,15 @@ bool pn_hz_cheat_value_word(const uint32_t *ins,
                             size_t k);
 
 /**
+ * nn::hid::GetSixAxisSensorHandle for a `ConsoleSixAxisSensorHandle`.
+ *
+ * # Safety
+ *
+ * `out` must point to a writable handle (4 bytes).
+ */
+void pn_hz_console_six_axis_handle(uint32_t *out);
+
+/**
  * Makes an eventfd: its descriptor, or -1 when all are open.
  */
 int32_t pn_hz_efd_open(struct PnEventFds *table, uint64_t count, int32_t flags);
