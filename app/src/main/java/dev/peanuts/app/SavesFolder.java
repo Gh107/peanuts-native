@@ -174,8 +174,7 @@ final class SavesFolder {
     static void copySave(File from, File to, boolean keepThere) throws IOException {
         try (SaveStore.Lock lf = SaveStore.lock(from); SaveStore.Lock lt = SaveStore.lock(to)) {
             if (insidePart(to, from)) throw new IOException(to + " is inside the save itself. Pick another folder");
-            if (keepThere) SaveStore.recoverLocked(to);   // the game's own place: a restore stopped there is finished, as its start would
-            else if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);
+            if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);   // also with keepThere: its folder is gone, and finishing it would make half a save
             SaveStore.recoverLocked(from);
             Map<File, File> parts = new java.util.LinkedHashMap<>();
             for (Map.Entry<String, File> u : UserSaveDirs.others(from).entrySet()) {
