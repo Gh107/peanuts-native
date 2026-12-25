@@ -1,24 +1,8 @@
-// The controller applet's join screen (nn::hid::ShowControllerSupport), pure so tests/t_hid.c checks it without controllers: the game's ControllerSupportArg and the rules by
-// which controllers become its players. The front end draws the screen and feeds it the controllers' L, R, A and B (input_android.c).
-//
-// ControllerSupportArg, 0x430 bytes, as the SDK's ShowControllerSupportCore pushes it to the applet (Orbitals' SDK 21.4.2 sdk+0x73ec00; SetDefault sdk+0x73f250 and
-// SetExplainText sdk+0x73f040 give the fields): +0 player count min (s8, default 0), +1 max (s8, 4), +2 take over the connection (1), +3 left justify (1), +4 permit dual
-// Joy-Con (1), +5 single mode (0), +6 identification colour on (0), +7 eight colours of 4 bytes (R, G, B, A), +0x27 explain text on (0), +0x28 eight texts of 0x81 bytes (UTF-8,
-// 0x80 and a NUL). The result is { playerCount, selectedId, code }: code 0 OK, 2 → 2202-3102, anything else → canceled (2202-3101).
-//
-// The rules, as the console's applet: the players are numbered in the order the controllers press L and R together (held at once, in either order): the first is player 1.
-// With take over, the controllers already on players the game reads start on them provisionally (left justify: numbered from player 1 without gaps; without it they keep
-// their numbers), so A keeps them as they are; the first L + R clears them and the numbering starts again from that controller. A on a joined controller ends it once at least
-// min (and at least one) controllers have joined; B cancels it only from player 1's controller (on a console the others cannot), and so does the front end (Back, the screen's
-// Cancel). A controller that disconnects leaves its slot (left justify: the ones after it move up). Single mode is one player. The joined controllers become the players at
-// the end; the others are not connected.
-// One change from the console (pad_join_keep): a taken-over player 1 that was just used (it chose the mode that opened the screen) stays player 1 at the first L + R of
-// another controller, which joins after it: a friend handed a controller joins as player 2 at once, and player 1 does not press L + R again. Not for one player.
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/pad_join.h as it was in C. compare_pad_join.c checks crates/rt-horizon/src/pad_join.rs against it.
 #pragma once
-#include <stdint.h>
-#include <string.h>
-#include "dm_input.h"
-
+#include "old_pad_slots.h"
+enum { DM_BTN_A = 1u << 0, DM_BTN_B = 1u << 1, DM_BTN_L = 1u << 6, DM_BTN_R = 1u << 7 };   // engine/host/dm_input.h
 typedef struct {
     int min, max, take_over, left_justify, permit_dual, single, color_on, text_on;
     uint8_t color[DM_PLAYERS][4];

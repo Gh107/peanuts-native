@@ -350,9 +350,9 @@ $(B)/t_account: t_account.c ../hle_account.c ../hle.h ../dm.h ../../include/pn_h
 # On Linux built as if for Android, with t_hid_stubs.c for what hle_hid.c names in files it does not link (-Wno-format: hle_hid.c prints uint64_t with %llx)
 HID_LINUX = $(if $(filter Linux,$(shell uname -s)),$(ASIF) -Wno-format)
 HID_LINUX_SRC = $(if $(filter Linux,$(shell uname -s)),t_hid_stubs.c -lpthread -lm)
-$(B)/t_hid: t_hid.c t_hid_stubs.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.c ../hle_haptics.h ../pad_slots.h ../pad_join.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_hid: t_hid.c t_hid_stubs.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.c ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(HID_LINUX) -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(HID_LINUX_SRC) $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.c ../hle_haptics.h ../pad_slots.h ../pad_join.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
+$(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.c ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c ../hle_haptics.c $(call RT_LINK,horizon)
 $(B)/t_haptics: t_haptics.c ../hle_haptics.c ../hle_haptics.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c ../hle_haptics.c -lm

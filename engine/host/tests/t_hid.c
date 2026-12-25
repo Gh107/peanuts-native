@@ -1,4 +1,4 @@
-// Players and controllers (GitHub issue #74): the Mac front end's slot assignment (pad_slots.h) and the npads hle_hid.c reports for each player, docked and handheld, with the
+// Players and controllers (GitHub issue #74): the Mac front end's slot assignment (pad_slots.rs) and the npads hle_hid.c reports for each player, docked and handheld, with the
 // game's supported npad ids; no controller, window or guest exists in this test (the hid take-overs are called directly, events are recorded by the stubs)
 #include <time.h>
 #include <unistd.h>
@@ -16,7 +16,6 @@ static int hid_usleep(useconds_t usec);
 #include "../hle_hid.c"
 #undef clock_gettime
 #undef usleep
-#include "../pad_slots.h"
 
 static int checks, fails, g_mode = 1, g_signals;
 static void *g_signalled;
@@ -60,36 +59,36 @@ static int32_t lx_of(uint32_t id) { NpadState s; fill(&s, id, STYLE_FULLKEY); re
 static void ids(const uint32_t *v, uint64_t n) { h_hid_SetIds(v, n); }
 
 static void t_slots(void) {
-    pad_slots s; memset(&s, 0, sizeof s);
+    PnPadSlots s; memset(&s, 0, sizeof s);
     static char a, b, c, d, b2, kbd;   // controllers stand in as distinct addresses
-    CHECK(pad_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "the first controller is player 1");
-    CHECK(pad_slot_take(&s, &b, "DualSense Wireless Controller") == 1, "the second controller is player 2");
-    CHECK(pad_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "taking again keeps the slot");
-    CHECK(pad_slot_mask(&s) == 0x3, "two slots held");
-    CHECK(pad_slot_free(&s, &b) == 1 && pad_slot_of(&s, &b) < 0, "a disconnected controller frees its slot");
-    CHECK(pad_slot_take(&s, &c, "Pro Controller") == 2, "another controller does not take the slot kept for the one that went away");
-    CHECK(pad_slot_take(&s, &b2, "DualSense Wireless Controller") == 1, "the same controller reconnected gets its player back");
-    CHECK(pad_slot_free(&s, &a) == 0, "player 1's controller goes away");
-    CHECK(pad_slot_take(&s, &d, "8BitDo") == 0, "a new controller fills player 1 first");
-    CHECK(pad_slot_free(&s, &d) == 0 && pad_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "player 1's slot goes back to its name before any other");
+    CHECK(pn_hz_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "the first controller is player 1");
+    CHECK(pn_hz_slot_take(&s, &b, "DualSense Wireless Controller") == 1, "the second controller is player 2");
+    CHECK(pn_hz_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "taking again keeps the slot");
+    CHECK(pn_hz_slot_mask(&s) == 0x3, "two slots held");
+    CHECK(pn_hz_slot_free(&s, &b) == 1 && pn_hz_slot_of(&s, &b) < 0, "a disconnected controller frees its slot");
+    CHECK(pn_hz_slot_take(&s, &c, "Pro Controller") == 2, "another controller does not take the slot kept for the one that went away");
+    CHECK(pn_hz_slot_take(&s, &b2, "DualSense Wireless Controller") == 1, "the same controller reconnected gets its player back");
+    CHECK(pn_hz_slot_free(&s, &a) == 0, "player 1's controller goes away");
+    CHECK(pn_hz_slot_take(&s, &d, "8BitDo") == 0, "a new controller fills player 1 first");
+    CHECK(pn_hz_slot_free(&s, &d) == 0 && pn_hz_slot_take(&s, &a, "Xbox Wireless Controller") == 0, "player 1's slot goes back to its name before any other");
     static char many[DM_PLAYERS];
-    for (int i = 0; i < DM_PLAYERS - 3; i++) CHECK(pad_slot_take(&s, &many[i], "Pro Controller") == 3 + i, "the lowest unused slot");
-    CHECK(pad_slot_mask(&s) == (1u << DM_PLAYERS) - 1, "every slot held");
-    CHECK(pad_slot_take(&s, &many[DM_PLAYERS - 3], "Pro Controller") == -1, "a ninth controller gets no player");
-    CHECK(pad_slot_take(&s, NULL, "x") == -1 && pad_slot_free(&s, NULL) == -1, "no owner, no slot");
+    for (int i = 0; i < DM_PLAYERS - 3; i++) CHECK(pn_hz_slot_take(&s, &many[i], "Pro Controller") == 3 + i, "the lowest unused slot");
+    CHECK(pn_hz_slot_mask(&s) == (1u << DM_PLAYERS) - 1, "every slot held");
+    CHECK(pn_hz_slot_take(&s, &many[DM_PLAYERS - 3], "Pro Controller") == -1, "a ninth controller gets no player");
+    CHECK(pn_hz_slot_take(&s, NULL, "x") == -1 && pn_hz_slot_free(&s, NULL) == -1, "no owner, no slot");
     memset(&s, 0, sizeof s);   // DM_KBD_PLAYER=own: the keyboard holds player 1 for good
-    CHECK(pad_slot_take(&s, &kbd, "keyboard") == 0 && pad_slot_take(&s, &a, "Xbox Wireless Controller") == 1, "with the keyboard on its own the first controller is player 2");
+    CHECK(pn_hz_slot_take(&s, &kbd, "keyboard") == 0 && pn_hz_slot_take(&s, &a, "Xbox Wireless Controller") == 1, "with the keyboard on its own the first controller is player 2");
 
-    // pad_slot_first: a controller chosen as player 1 trades slots with player 1's holder (the Android launcher: a real controller before a system input device)
+    // pn_hz_slot_first: a controller chosen as player 1 trades slots with player 1's holder (the Android launcher: a real controller before a system input device)
     memset(&s, 0, sizeof s); int moved;
-    CHECK(pad_slot_take(&s, &a, "uinput-xiaomi") == 0 && pad_slot_take(&s, &b, "GameSir-X3 Pro") == 1, "a system device took player 1 first");
-    CHECK(pad_slot_first(&s, &b, "GameSir-X3 Pro", &moved) == 0 && moved == 1, "the controller becomes player 1, the other moves to its slot");
-    CHECK(pad_slot_of(&s, &b) == 0 && pad_slot_of(&s, &a) == 1 && !strcmp(s.last[0], "GameSir-X3 Pro") && !strcmp(s.last[1], "uinput-xiaomi"), "owners and names traded");
-    CHECK(pad_slot_first(&s, &b, "GameSir-X3 Pro", &moved) == 0 && moved == -1 && pad_slot_of(&s, &a) == 1, "player 1 already: nothing moves");
-    CHECK(pad_slot_first(&s, &c, "Pro Controller", &moved) == 0 && moved == 2 && pad_slot_of(&s, &b) == 2 && pad_slot_mask(&s) == 0x7, "a new controller made player 1: the old holder takes its new slot");
+    CHECK(pn_hz_slot_take(&s, &a, "uinput-xiaomi") == 0 && pn_hz_slot_take(&s, &b, "GameSir-X3 Pro") == 1, "a system device took player 1 first");
+    CHECK(pn_hz_slot_first(&s, &b, "GameSir-X3 Pro", &moved) == 0 && moved == 1, "the controller becomes player 1, the other moves to its slot");
+    CHECK(pn_hz_slot_of(&s, &b) == 0 && pn_hz_slot_of(&s, &a) == 1 && !strcmp(s.last[0], "GameSir-X3 Pro") && !strcmp(s.last[1], "uinput-xiaomi"), "owners and names traded");
+    CHECK(pn_hz_slot_first(&s, &b, "GameSir-X3 Pro", &moved) == 0 && moved == -1 && pn_hz_slot_of(&s, &a) == 1, "player 1 already: nothing moves");
+    CHECK(pn_hz_slot_first(&s, &c, "Pro Controller", &moved) == 0 && moved == 2 && pn_hz_slot_of(&s, &b) == 2 && pn_hz_slot_mask(&s) == 0x7, "a new controller made player 1: the old holder takes its new slot");
     memset(&s, 0, sizeof s);
-    CHECK(pad_slot_first(&s, &a, "x", &moved) == 0 && moved == -1, "player 1 free: taken, nothing moves");
-    CHECK(pad_slot_first(&s, NULL, "x", &moved) == -1, "no owner, no slot");
+    CHECK(pn_hz_slot_first(&s, &a, "x", &moved) == 0 && moved == -1, "player 1 free: taken, nothing moves");
+    CHECK(pn_hz_slot_first(&s, NULL, "x", &moved) == -1, "no owner, no slot");
 }
 
 static void t_npads(void) {
@@ -192,84 +191,84 @@ static void t_npads(void) {
     CHECK(info[0] == 2 && info[1] == NPAD_HANDHELD, "handheld: the applet selects the handheld controller");
 }
 
-// Controllers on players the game does not read move to free ones it reads (pad_slot_fill, dm_pad_usable and its callback; the Android front end's fill), in the order they press
+// Controllers on players the game does not read move to free ones it reads (pn_hz_slot_fill, dm_pad_usable and its callback; the Android front end's fill), in the order they press
 // a button, as a Switch's controller applet takes them. Orbitals (two players, {No1, No2}): an Xbox controller paired during play was device 12 on player 2, came back as device
 // 13 on player 3 before device 12 went, and the controller applet then counted one player for ever (2202-3101 at every co-op start)
-static pad_slots fs; static int fill_calls;
+static PnPadSlots fs; static int fill_calls;
 static void test_fill(void) {   // the front end's callback, as input_android.c fill(NULL)
     fill_calls++; int from, to;
-    while ((to = pad_slot_fill(&fs, dm_pad_usable(), NULL, &from)) >= 0) dm_pad_players(pad_slot_mask(&fs));
+    while ((to = pn_hz_slot_fill(&fs, dm_pad_usable(), NULL, &from)) >= 0) dm_pad_players(pn_hz_slot_mask(&fs));
 }
 static void t_fill(void) {
-    pad_slots s; memset(&s, 0, sizeof s); int from;
+    PnPadSlots s; memset(&s, 0, sizeof s); int from;
     static char a, b, c, d, e;
-    CHECK(pad_slot_take(&s, &a, "Odin Controller") == 0 && pad_slot_take(&s, &b, "Xbox Wireless Controller") == 1, "players 1 and 2");
-    CHECK(pad_slot_take(&s, &c, "Xbox Wireless Controller") == 2 && pad_slot_free(&s, &b) == 1, "the controller back as a new device on player 3, then the old device goes");
-    CHECK(pad_slot_fill(&s, 0x7, NULL, &from) == -1 && from == -1, "a game that reads player 3: nothing moves");
-    CHECK(pad_slot_fill(&s, 0x3, &a, &from) == -1, "only a controller on a player the game does not read moves");
-    pad_slot_press(&s, &c, 5);
-    CHECK(pad_slot_fill(&s, 0x3, &c, &from) == 1 && from == 2 && pad_slot_of(&s, &c) == 1 && pad_slot_mask(&s) == 0x3, "a game for two: player 3's controller presses and is player 2");
+    CHECK(pn_hz_slot_take(&s, &a, "Odin Controller") == 0 && pn_hz_slot_take(&s, &b, "Xbox Wireless Controller") == 1, "players 1 and 2");
+    CHECK(pn_hz_slot_take(&s, &c, "Xbox Wireless Controller") == 2 && pn_hz_slot_free(&s, &b) == 1, "the controller back as a new device on player 3, then the old device goes");
+    CHECK(pn_hz_slot_fill(&s, 0x7, NULL, &from) == -1 && from == -1, "a game that reads player 3: nothing moves");
+    CHECK(pn_hz_slot_fill(&s, 0x3, &a, &from) == -1, "only a controller on a player the game does not read moves");
+    pn_hz_slot_press(&s, &c, 5);
+    CHECK(pn_hz_slot_fill(&s, 0x3, &c, &from) == 1 && from == 2 && pn_hz_slot_of(&s, &c) == 1 && pn_hz_slot_mask(&s) == 0x3, "a game for two: player 3's controller presses and is player 2");
     CHECK(!strcmp(s.last[1], "Xbox Wireless Controller") && !s.last[2][0] && s.pressed[1] == 5 && !s.pressed[2], "its name and press time go with it");
-    CHECK(pad_slot_fill(&s, 0x3, NULL, &from) == -1, "nothing more to move");
-    CHECK(pad_slot_take(&s, &d, "Pro Controller") == 2 && pad_slot_fill(&s, 0x3, NULL, &from) == -1 && pad_slot_of(&s, &d) == 2, "no free player the game reads: it stays unused");
+    CHECK(pn_hz_slot_fill(&s, 0x3, NULL, &from) == -1, "nothing more to move");
+    CHECK(pn_hz_slot_take(&s, &d, "Pro Controller") == 2 && pn_hz_slot_fill(&s, 0x3, NULL, &from) == -1 && pn_hz_slot_of(&s, &d) == 2, "no free player the game reads: it stays unused");
 
     // Three controllers for two players: whoever presses gets the free player, not the lowest slot
-    CHECK(pad_slot_take(&s, &e, "8BitDo") == 3 && pad_slot_free(&s, &c) == 1, "players 3 and 4 unused, player 2 freed");
-    pad_slot_press(&s, &d, 10); pad_slot_press(&s, &e, 20);
-    CHECK(pad_slot_fill(&s, 0x3, &e, &from) == 1 && from == 3 && pad_slot_of(&s, &e) == 1 && pad_slot_of(&s, &d) == 2, "player 4 presses: it is player 2, player 3 stays unused");
-    CHECK(pad_slot_free(&s, &e) == 1 && pad_slot_take(&s, &e, "8BitDo") == 1, "it reconnects: its player kept");
-    CHECK(pad_slot_free(&s, &e) == 1 && pad_slot_take(&s, &c, "DualSense") == 3, "another controller connects past the kept player");
-    pad_slot_press(&s, &c, 30);
-    CHECK(pad_slot_fill(&s, 0x3, NULL, &from) == 1 && from == 3 && pad_slot_of(&s, &c) == 1, "the applet: the one that pressed last moves first");
+    CHECK(pn_hz_slot_take(&s, &e, "8BitDo") == 3 && pn_hz_slot_free(&s, &c) == 1, "players 3 and 4 unused, player 2 freed");
+    pn_hz_slot_press(&s, &d, 10); pn_hz_slot_press(&s, &e, 20);
+    CHECK(pn_hz_slot_fill(&s, 0x3, &e, &from) == 1 && from == 3 && pn_hz_slot_of(&s, &e) == 1 && pn_hz_slot_of(&s, &d) == 2, "player 4 presses: it is player 2, player 3 stays unused");
+    CHECK(pn_hz_slot_free(&s, &e) == 1 && pn_hz_slot_take(&s, &e, "8BitDo") == 1, "it reconnects: its player kept");
+    CHECK(pn_hz_slot_free(&s, &e) == 1 && pn_hz_slot_take(&s, &c, "DualSense") == 3, "another controller connects past the kept player");
+    pn_hz_slot_press(&s, &c, 30);
+    CHECK(pn_hz_slot_fill(&s, 0x3, NULL, &from) == 1 && from == 3 && pn_hz_slot_of(&s, &c) == 1, "the applet: the one that pressed last moves first");
     memset(&s, 0, sizeof s);
-    pad_slot_take(&s, &a, "a"); pad_slot_take(&s, &b, "b"); pad_slot_take(&s, &c, "c"); pad_slot_free(&s, &a);
-    CHECK(pad_slot_fill(&s, 0x1, NULL, &from) == 0 && from == 1, "none pressed: the lowest slot moves");
+    pn_hz_slot_take(&s, &a, "a"); pn_hz_slot_take(&s, &b, "b"); pn_hz_slot_take(&s, &c, "c"); pn_hz_slot_free(&s, &a);
+    CHECK(pn_hz_slot_fill(&s, 0x1, NULL, &from) == 0 && from == 1, "none pressed: the lowest slot moves");
 
-    // pad_slot_back: the same controller listed again as a new device before the old one went (Super Mario Bros. Wonder's log: device 18 on player 2, device 19 on player 3,
+    // pn_hz_slot_back: the same controller listed again as a new device before the old one went (Super Mario Bros. Wonder's log: device 18 on player 2, device 19 on player 3,
     // device 18 removed; Wonder reads players 1-4, so player 3 was read and nothing else moved it, and the game asked for three players)
     static char x18, x19, other; uint64_t since[DM_PLAYERS] = {0};
     memset(&s, 0, sizeof s);
-    pad_slot_take(&s, &a, "Odin Controller"); since[0] = 1;
-    pad_slot_take(&s, &x18, "Xbox Wireless Controller"); since[1] = 100;
-    CHECK(pad_slot_take(&s, &x19, "Xbox Wireless Controller") == 2, "the new device takes player 3");
+    pn_hz_slot_take(&s, &a, "Odin Controller"); since[0] = 1;
+    pn_hz_slot_take(&s, &x18, "Xbox Wireless Controller"); since[1] = 100;
+    CHECK(pn_hz_slot_take(&s, &x19, "Xbox Wireless Controller") == 2, "the new device takes player 3");
     since[2] = 150;
-    CHECK(pad_slot_free(&s, &x18) == 1 && pad_slot_back(&s, 1, since, 200, 3000) == 2 && pad_slot_of(&s, &x19) == 1 && !s.owner[2] && since[1] == 150,
+    CHECK(pn_hz_slot_free(&s, &x18) == 1 && pn_hz_slot_back(&s, 1, since, 200, 3000) == 2 && pn_hz_slot_of(&s, &x19) == 1 && !s.owner[2] && since[1] == 150,
           "the old device goes: the new one takes player 2 back");
     CHECK(!s.last[2][0] && !strcmp(s.last[1], "Xbox Wireless Controller"), "its name goes with it");
-    pad_slot_take(&s, &other, "Xbox Wireless Controller"); since[2] = 300;
-    CHECK(pad_slot_free(&s, &x19) == 1 && pad_slot_back(&s, 1, since, 5000, 3000) == -1 && pad_slot_of(&s, &other) == 2, "one that connected long before stays: another controller of that model");
-    pad_slot_take(&s, &x19, "8BitDo"); since[1] = 6000;
-    CHECK(pad_slot_free(&s, &a) == 0 && pad_slot_back(&s, 0, since, 6100, 3000) == -1, "another name never takes it");
+    pn_hz_slot_take(&s, &other, "Xbox Wireless Controller"); since[2] = 300;
+    CHECK(pn_hz_slot_free(&s, &x19) == 1 && pn_hz_slot_back(&s, 1, since, 5000, 3000) == -1 && pn_hz_slot_of(&s, &other) == 2, "one that connected long before stays: another controller of that model");
+    pn_hz_slot_take(&s, &x19, "8BitDo"); since[1] = 6000;
+    CHECK(pn_hz_slot_free(&s, &a) == 0 && pn_hz_slot_back(&s, 0, since, 6100, 3000) == -1, "another name never takes it");
 
-    // pad_slot_swap: the game's SwapNpadAssignment (Super Mario Bros. Wonder: the controller that presses L + R at its title is swapped onto player 1)
+    // pn_hz_slot_swap: the game's SwapNpadAssignment (Super Mario Bros. Wonder: the controller that presses L + R at its title is swapped onto player 1)
     memset(&s, 0, sizeof s);
-    pad_slot_take(&s, &a, "Odin Controller"); pad_slot_take(&s, &x19, "Xbox Wireless Controller"); pad_slot_press(&s, &x19, 9);
-    pad_slot_swap(&s, 0, 1);
-    CHECK(pad_slot_of(&s, &x19) == 0 && pad_slot_of(&s, &a) == 1 && !strcmp(s.last[0], "Xbox Wireless Controller") && s.pressed[0] == 9 && !s.pressed[1], "the two trade players, names and presses");
-    pad_slot_swap(&s, 1, 3);
-    CHECK(pad_slot_of(&s, &a) == 3 && !s.owner[1] && !strcmp(s.last[1], ""), "a swap with an empty player moves the controller there");
+    pn_hz_slot_take(&s, &a, "Odin Controller"); pn_hz_slot_take(&s, &x19, "Xbox Wireless Controller"); pn_hz_slot_press(&s, &x19, 9);
+    pn_hz_slot_swap(&s, 0, 1);
+    CHECK(pn_hz_slot_of(&s, &x19) == 0 && pn_hz_slot_of(&s, &a) == 1 && !strcmp(s.last[0], "Xbox Wireless Controller") && s.pressed[0] == 9 && !s.pressed[1], "the two trade players, names and presses");
+    pn_hz_slot_swap(&s, 1, 3);
+    CHECK(pn_hz_slot_of(&s, &a) == 3 && !s.owner[1] && !strcmp(s.last[1], ""), "a swap with an empty player moves the controller there");
 
     // Through hle_hid.c: the supported npads and the controller applet call the front end's callback before the applet counts
     g_mode = 1; memset(&fs, 0, sizeof fs); fill_calls = 0;
     ids((const uint32_t[]){0, 1, 2, 3, 4, 5, 6, 7, NPAD_HANDHELD}, 9);
     dm_pad_usable_callback(test_fill);
-    pad_slot_take(&fs, &a, "Odin Controller"); pad_slot_take(&fs, &b, "Xbox Wireless Controller"); pad_slot_take(&fs, &c, "Xbox Wireless Controller");
-    pad_slot_free(&fs, &b); dm_pad_players(pad_slot_mask(&fs));
+    pn_hz_slot_take(&fs, &a, "Odin Controller"); pn_hz_slot_take(&fs, &b, "Xbox Wireless Controller"); pn_hz_slot_take(&fs, &c, "Xbox Wireless Controller");
+    pn_hz_slot_free(&fs, &b); dm_pad_players(pn_hz_slot_mask(&fs));
     CHECK(dm_pad_usable() == 0xff, "every npad supported: every player read");
     ids((const uint32_t[]){0, 1}, 2);
     CHECK(dm_pad_usable() == 0x3 && fill_calls == 1, "a game for two reads players 1 and 2; the front end is told");
-    CHECK(pad_slot_of(&fs, &c) == 1 && h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "the controller on player 3 is player 2 now");
-    pad_slot_free(&fs, &c);
-    CHECK(pad_slot_take(&fs, &d, "Pro Controller") == 2, "another controller passes player 2, kept for the one that went");
-    dm_pad_players(pad_slot_mask(&fs));   // a front end that did not fill at once
+    CHECK(pn_hz_slot_of(&fs, &c) == 1 && h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "the controller on player 3 is player 2 now");
+    pn_hz_slot_free(&fs, &c);
+    CHECK(pn_hz_slot_take(&fs, &d, "Pro Controller") == 2, "another controller passes player 2, kept for the one that went");
+    dm_pad_players(pn_hz_slot_mask(&fs));   // a front end that did not fill at once
     int32_t info[2]; int8_t arg[8] = {2, 2};
-    CHECK(h_hid_ShowCtrl(info, arg) == RES_OK && info[0] == 2 && fill_calls == 2 && pad_slot_of(&fs, &d) == 1, "the controller applet assigns the unused controller first: two players, OK");
+    CHECK(h_hid_ShowCtrl(info, arg) == RES_OK && info[0] == 2 && fill_calls == 2 && pn_hz_slot_of(&fs, &d) == 1, "the controller applet assigns the unused controller first: two players, OK");
     ids((const uint32_t[]){0, NPAD_HANDHELD}, 2);
     CHECK(dm_pad_usable() == 0xff, "a one-player game: nothing to move (further controllers feed player 1)");
     dm_pad_usable_callback(NULL); dm_pad_players(1); memset(&fs, 0, sizeof fs);
 }
 
-// The controller applet's join screen (pad_join.h): the argument as the SDK lays it out (SetDefault, SetExplainText), and the console's rules: L + R joins, A on a joined
+// The controller applet's join screen (pad_join.rs): the argument as the SDK lays it out (SetDefault, SetExplainText), and the console's rules: L + R joins, A on a joined
 // controller ends it once enough joined, B cancels, take over and left justify, a controller that goes away
 // SwapNpadAssignment and DisconnectNpad reach the front end with players (player 1 on the connected npad: No1 docked, Handheld in handheld mode)
 static int assign_op = -1, assign_a = -1, assign_b = -1, assign_calls;
@@ -304,104 +303,104 @@ static void t_assign(void) {
     dm_pad_assign_callback(NULL); g_mode = 1; dm_pad_players(1);
 }
 static void t_join(void) {
-    ctrl_arg a; uint8_t b[CTRL_ARG_SIZE]; memset(b, 0, sizeof b);
-    ctrl_arg_parse(&a, NULL);
+    PnJoinArg a; uint8_t b[PN_JOIN_ARG_SIZE]; memset(b, 0, sizeof b);
+    a = pn_hz_join_arg(NULL);
     CHECK(a.min == 0 && a.max == 4 && a.take_over && a.left_justify && a.permit_dual && !a.single && !a.color_on && !a.text_on, "no argument: SetDefault's values");
     b[0] = 2; b[1] = 2; b[2] = 1; b[3] = 1; b[6] = 1; b[7 + 4] = 0x12; b[7 + 4 + 3] = 0xff; b[0x27] = 1;
     memcpy(b + 0x28 + 1 * 0x81, "Omura", 5); memset(b + 0x28 + 7 * 0x81, 'x', 0x81);
-    ctrl_arg_parse(&a, b);
+    a = pn_hz_join_arg(b);
     CHECK(a.min == 2 && a.max == 2 && a.color_on && a.color[1][0] == 0x12 && a.color[1][3] == 0xff && a.text_on, "Orbitals' Play Local: two players, colours and texts on");
     CHECK(!strcmp(a.text[1], "Omura") && !a.text[0][0] && strlen(a.text[7]) == 0x80, "texts at 0x28 + player * 0x81, cut to 0x80 bytes");
 
     static char odin, xbox, pro;
     const void *held[DM_PLAYERS] = {&odin, NULL, &xbox};   // the Xbox controller on player 3, which the game does not read
-    pad_join j; pad_join_start(&j, &a, held, 0x3);
-    CHECK(j.player[0] == &odin && !j.player[1] && pad_join_count(&j) == 1 && j.provisional, "take over: player 1's controller starts on it provisionally, the one on a player the game does not read does not");
-    CHECK(pad_join_key(&j, &odin, DM_BTN_A, 1) == -1 && !j.done, "A with one of two: nothing");
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_L, 1) == -1 && pad_join_key(&j, &xbox, DM_BTN_A, 1) == -1 && !j.done, "L alone does not join; A of a controller not joined does nothing");
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_R, 1) == 0 && j.player[0] == &xbox && !j.player[1] && !j.provisional, "the first L + R: that controller is player 1, the taken-over ones are cleared");
-    CHECK(pad_join_key(&j, &pro, DM_BTN_B, 1) == -1 && pad_join_key(&j, &odin, DM_BTN_B, 1) == -1 && !j.done, "B from a controller that is not player 1 does nothing");
-    pad_join_key(&j, &odin, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &odin, DM_BTN_R, 1) == 1 && j.player[1] == &odin, "the next L + R is player 2");
-    CHECK(pad_join_key(&j, &pro, DM_BTN_R, 1) == -1 && pad_join_key(&j, &pro, DM_BTN_L, 1) == -1 && pad_join_count(&j) == 2, "a third controller: every player taken");
-    pad_join_key(&j, &xbox, DM_BTN_L, 0); pad_join_key(&j, &xbox, DM_BTN_R, 0); pad_join_key(&j, &xbox, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_R, 1) == -1 && j.player[0] == &xbox, "L + R again on a joined controller: nothing");
-    CHECK(pad_join_key(&j, &odin, DM_BTN_A, 1) == -1 && j.done == 1, "A on a joined controller with two of two: OK");
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_B, 1) == -1 && j.done == 1, "nothing changes once it ended");
+    PnPadJoin j; pn_hz_join_start(&j, &a, held, 0x3);
+    CHECK(j.player[0] == &odin && !j.player[1] && pn_hz_join_count(&j) == 1 && j.provisional, "take over: player 1's controller starts on it provisionally, the one on a player the game does not read does not");
+    CHECK(pn_hz_join_key(&j, &odin, DM_BTN_A, 1) == -1 && !j.done, "A with one of two: nothing");
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_L, 1) == -1 && pn_hz_join_key(&j, &xbox, DM_BTN_A, 1) == -1 && !j.done, "L alone does not join; A of a controller not joined does nothing");
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_R, 1) == 0 && j.player[0] == &xbox && !j.player[1] && !j.provisional, "the first L + R: that controller is player 1, the taken-over ones are cleared");
+    CHECK(pn_hz_join_key(&j, &pro, DM_BTN_B, 1) == -1 && pn_hz_join_key(&j, &odin, DM_BTN_B, 1) == -1 && !j.done, "B from a controller that is not player 1 does nothing");
+    pn_hz_join_key(&j, &odin, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &odin, DM_BTN_R, 1) == 1 && j.player[1] == &odin, "the next L + R is player 2");
+    CHECK(pn_hz_join_key(&j, &pro, DM_BTN_R, 1) == -1 && pn_hz_join_key(&j, &pro, DM_BTN_L, 1) == -1 && pn_hz_join_count(&j) == 2, "a third controller: every player taken");
+    pn_hz_join_key(&j, &xbox, DM_BTN_L, 0); pn_hz_join_key(&j, &xbox, DM_BTN_R, 0); pn_hz_join_key(&j, &xbox, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_R, 1) == -1 && j.player[0] == &xbox, "L + R again on a joined controller: nothing");
+    CHECK(pn_hz_join_key(&j, &odin, DM_BTN_A, 1) == -1 && j.done == 1, "A on a joined controller with two of two: OK");
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_B, 1) == -1 && j.done == 1, "nothing changes once it ended");
 
     const void *two[DM_PLAYERS] = {&odin, &xbox};
-    pad_join_start(&j, &a, two, 0x3);
-    CHECK(pad_join_count(&j) == 2 && pad_join_key(&j, &odin, DM_BTN_A, 1) == -1 && j.done == 1, "nobody presses L + R: A keeps the taken-over players");
-    pad_join_start(&j, &a, two, 0x3);
-    pad_join_key(&j, &xbox, DM_BTN_B, 1);
+    pn_hz_join_start(&j, &a, two, 0x3);
+    CHECK(pn_hz_join_count(&j) == 2 && pn_hz_join_key(&j, &odin, DM_BTN_A, 1) == -1 && j.done == 1, "nobody presses L + R: A keeps the taken-over players");
+    pn_hz_join_start(&j, &a, two, 0x3);
+    pn_hz_join_key(&j, &xbox, DM_BTN_B, 1);
     CHECK(!j.done, "B from player 2 does not cancel");
-    pad_join_key(&j, &odin, DM_BTN_B, 1);
+    pn_hz_join_key(&j, &odin, DM_BTN_B, 1);
     CHECK(j.done == -1, "B from player 1 cancels");
 
-    // Player 1 just used stays (pad_join_keep): the handheld's own controls in someone's hands, a friend's controller joins after it
-    b[1] = 4; ctrl_arg_parse(&a, b);   // 2 to 4, take over
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &odin);
+    // Player 1 just used stays (pn_hz_join_keep): the handheld's own controls in someone's hands, a friend's controller joins after it
+    b[1] = 4; a = pn_hz_join_arg(b);   // 2 to 4, take over
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &odin);
     CHECK(j.keep == &odin, "kept: the taken-over player 1");
-    pad_join_key(&j, &xbox, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_R, 1) == 1 && j.player[0] == &odin && j.player[1] == &xbox && !j.player[2] && !j.provisional,
+    pn_hz_join_key(&j, &xbox, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_R, 1) == 1 && j.player[0] == &odin && j.player[1] == &xbox && !j.player[2] && !j.provisional,
           "a friend's first L + R: player 2 at once, player 1 stays");
-    pad_join_key(&j, &pro, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &pro, DM_BTN_R, 1) == 2 && pad_join_key(&j, &xbox, DM_BTN_A, 1) == -1 && j.done == 1 && pad_join_count(&j) == 3, "the next is player 3; A ends it");
+    pn_hz_join_key(&j, &pro, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &pro, DM_BTN_R, 1) == 2 && pn_hz_join_key(&j, &xbox, DM_BTN_A, 1) == -1 && j.done == 1 && pn_hz_join_count(&j) == 3, "the next is player 3; A ends it");
     const void *three[DM_PLAYERS] = {&odin, &xbox, &pro};
-    pad_join_start(&j, &a, three, 0xf); pad_join_keep(&j, &odin);
-    pad_join_key(&j, &pro, DM_BTN_R, 1);
-    CHECK(pad_join_key(&j, &pro, DM_BTN_L, 1) == 1 && j.player[0] == &odin && j.player[1] == &pro && !j.player[2], "the other taken-over ones are cleared: they press L + R again");
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &odin);
-    pad_join_key(&j, &odin, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &odin, DM_BTN_R, 1) == 0 && j.player[0] == &odin && !j.player[1] && !j.provisional, "the kept player 1's own L + R: player 1, once");
-    pad_join_key(&j, &odin, DM_BTN_L, 0); pad_join_key(&j, &odin, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &odin, DM_BTN_R, 1) == -1 && pad_join_count(&j) == 1, "and again: nothing, no second place");
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &xbox);
+    pn_hz_join_start(&j, &a, three, 0xf); pn_hz_join_keep(&j, &odin);
+    pn_hz_join_key(&j, &pro, DM_BTN_R, 1);
+    CHECK(pn_hz_join_key(&j, &pro, DM_BTN_L, 1) == 1 && j.player[0] == &odin && j.player[1] == &pro && !j.player[2], "the other taken-over ones are cleared: they press L + R again");
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &odin);
+    pn_hz_join_key(&j, &odin, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &odin, DM_BTN_R, 1) == 0 && j.player[0] == &odin && !j.player[1] && !j.provisional, "the kept player 1's own L + R: player 1, once");
+    pn_hz_join_key(&j, &odin, DM_BTN_L, 0); pn_hz_join_key(&j, &odin, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &odin, DM_BTN_R, 1) == -1 && pn_hz_join_count(&j) == 1, "and again: nothing, no second place");
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &xbox);
     CHECK(!j.keep, "only player 1 is kept");
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &odin); pad_join_gone(&j, &odin);
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &odin); pn_hz_join_gone(&j, &odin);
     CHECK(!j.keep && j.player[0] == &xbox, "the kept one goes: nothing is kept, player 2 moves up");
-    pad_join_key(&j, &pro, DM_BTN_L, 1); pad_join_key(&j, &pro, DM_BTN_R, 1);
+    pn_hz_join_key(&j, &pro, DM_BTN_L, 1); pn_hz_join_key(&j, &pro, DM_BTN_R, 1);
     CHECK(j.player[0] == &pro && !j.player[1], "then the first L + R starts again as on the console");
-    b[1] = 1; ctrl_arg_parse(&a, b);   // one player
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &odin);
-    pad_join_key(&j, &xbox, DM_BTN_L, 1); pad_join_key(&j, &xbox, DM_BTN_R, 1);
+    b[1] = 1; a = pn_hz_join_arg(b);   // one player
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &odin);
+    pn_hz_join_key(&j, &xbox, DM_BTN_L, 1); pn_hz_join_key(&j, &xbox, DM_BTN_R, 1);
     CHECK(j.player[0] == &xbox && !j.keep, "one player: nothing kept, the one that presses L + R plays");
 
-    // The on-screen controls by the screen's button (pad_join_first): player 1 when it is open or over the taken-over players
+    // The on-screen controls by the screen's button (pn_hz_join_first): player 1 when it is open or over the taken-over players
     static char touch;
-    b[1] = 4; ctrl_arg_parse(&a, b);
-    pad_join_start(&j, &a, NULL, 0xf);
-    CHECK(pad_join_first_free(&j, &touch) && pad_join_first(&j, &touch) == 0 && j.player[0] == &touch, "player 1 open: the on-screen controls take it");
-    CHECK(!pad_join_first_free(&j, &touch) && pad_join_first(&j, &touch) == -1, "not twice");
-    pad_join_key(&j, &xbox, DM_BTN_L, 1);
-    CHECK(pad_join_key(&j, &xbox, DM_BTN_R, 1) == 1 && j.player[0] == &touch, "a friend's controller joins as player 2");
-    pad_join_start(&j, &a, two, 0xf); pad_join_keep(&j, &odin);
-    CHECK(pad_join_first(&j, &touch) == 0 && j.player[0] == &touch && !j.player[1] && !j.provisional && !j.keep, "over the taken-over players: they are cleared");
-    pad_join_key(&j, &odin, DM_BTN_L, 1); pad_join_key(&j, &odin, DM_BTN_R, 1);
-    CHECK(j.player[1] == &odin && !pad_join_first_free(&j, &pro), "the controller joins after it; player 1 is taken for good");
+    b[1] = 4; a = pn_hz_join_arg(b);
+    pn_hz_join_start(&j, &a, NULL, 0xf);
+    CHECK(pn_hz_join_first_free(&j, &touch) && pn_hz_join_first(&j, &touch) && j.player[0] == &touch, "player 1 open: the on-screen controls take it");
+    CHECK(!pn_hz_join_first_free(&j, &touch) && !pn_hz_join_first(&j, &touch), "not twice");
+    pn_hz_join_key(&j, &xbox, DM_BTN_L, 1);
+    CHECK(pn_hz_join_key(&j, &xbox, DM_BTN_R, 1) == 1 && j.player[0] == &touch, "a friend's controller joins as player 2");
+    pn_hz_join_start(&j, &a, two, 0xf); pn_hz_join_keep(&j, &odin);
+    CHECK(pn_hz_join_first(&j, &touch) && j.player[0] == &touch && !j.player[1] && !j.provisional && !j.keep, "over the taken-over players: they are cleared");
+    pn_hz_join_key(&j, &odin, DM_BTN_L, 1); pn_hz_join_key(&j, &odin, DM_BTN_R, 1);
+    CHECK(j.player[1] == &odin && !pn_hz_join_first_free(&j, &pro), "the controller joins after it; player 1 is taken for good");
 
-    b[2] = 0; b[1] = 4; b[0] = 1; ctrl_arg_parse(&a, b);   // no take over: everyone joins again
-    pad_join_start(&j, &a, held, 0xff);
-    CHECK(pad_join_count(&j) == 0, "no take over: nobody starts joined");
-    pad_join_key(&j, &xbox, DM_BTN_R, 1); pad_join_key(&j, &xbox, DM_BTN_L, 1);
-    pad_join_key(&j, &odin, DM_BTN_L, 1); pad_join_key(&j, &odin, DM_BTN_R, 1);
+    b[2] = 0; b[1] = 4; b[0] = 1; a = pn_hz_join_arg(b);   // no take over: everyone joins again
+    pn_hz_join_start(&j, &a, held, 0xff);
+    CHECK(pn_hz_join_count(&j) == 0, "no take over: nobody starts joined");
+    pn_hz_join_key(&j, &xbox, DM_BTN_R, 1); pn_hz_join_key(&j, &xbox, DM_BTN_L, 1);
+    pn_hz_join_key(&j, &odin, DM_BTN_L, 1); pn_hz_join_key(&j, &odin, DM_BTN_R, 1);
     CHECK(j.player[0] == &xbox && j.player[1] == &odin, "players in the order they press L + R");
-    pad_join_gone(&j, &xbox);
+    pn_hz_join_gone(&j, &xbox);
     CHECK(j.player[0] == &odin && !j.player[1], "left justify: player 1 went, player 2 moves up");
-    pad_join_finish(&j);
+    pn_hz_join_finish(&j);
     CHECK(j.done == 1, "the screen's OK with one of 1..4");
 
-    b[3] = 0; b[2] = 1; ctrl_arg_parse(&a, b);   // take over without left justify: they keep their numbers
+    b[3] = 0; b[2] = 1; a = pn_hz_join_arg(b);   // take over without left justify: they keep their numbers
     const void *gap[DM_PLAYERS] = {NULL, NULL, &xbox};
-    pad_join_start(&j, &a, gap, 0xff);
+    pn_hz_join_start(&j, &a, gap, 0xff);
     CHECK(j.player[2] == &xbox && !j.player[0], "without left justify a controller keeps its number");
-    pad_join_finish(&j);
+    pn_hz_join_finish(&j);
     CHECK(j.done == 1, "OK with one player");
-    pad_join_start(&j, &a, NULL, 0xff); pad_join_finish(&j);
+    pn_hz_join_start(&j, &a, NULL, 0xff); pn_hz_join_finish(&j);
     CHECK(!j.done, "OK needs at least one player");
 
-    b[5] = 1; ctrl_arg_parse(&a, b);   // single mode: one player
-    pad_join_start(&j, &a, held, 0xff);
+    b[5] = 1; a = pn_hz_join_arg(b);   // single mode: one player
+    pn_hz_join_start(&j, &a, held, 0xff);
     CHECK(j.max == 1 && j.player[0] == &odin && !j.player[1], "single mode: one player");
 
     // short ControllerSupportArg (color_on=0, text_on=0) before a guard page must not read past 0x28 bytes
@@ -413,7 +412,7 @@ static void t_join(void) {
         uint8_t *short_b = gp + ps - 0x28;
         memset(short_b, 0, 0x28);
         short_b[0] = 1; short_b[1] = 2; short_b[2] = 1; short_b[3] = 1;
-        ctrl_arg_parse(&a, short_b);
+        a = pn_hz_join_arg(short_b);
         CHECK(a.min == 1 && a.max == 2 && !a.color_on && !a.text_on, "short ControllerSupportArg with color_on=0, text_on=0 stays within 0x28 bytes");
         munmap(gp, (size_t)ps * 2);
     }

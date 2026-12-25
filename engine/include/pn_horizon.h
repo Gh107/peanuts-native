@@ -200,6 +200,35 @@
 #define PN_MII_SHAPE_FILE 85515
 
 /**
+ * The bytes of a game's ControllerSupportArg.
+ */
+#define PN_JOIN_ARG_SIZE 1072
+
+/**
+ * A player's explain text, with its NUL.
+ */
+#define PN_JOIN_TEXT 129
+
+/**
+ * The controllers whose L and R the screen follows at once.
+ */
+#define PN_JOIN_KEYS 16
+
+/**
+ * [`PnPadJoin::done`].
+ */
+#define PN_JOIN_OPEN 0
+
+#define PN_JOIN_OK 1
+
+#define PN_JOIN_CANCELED -1
+
+/**
+ * A controller's name in a slot, with its NUL.
+ */
+#define PN_PAD_NAME 64
+
+/**
  * The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
  */
 #define PN_PAD_PLAYERS 8
@@ -1113,6 +1142,90 @@ typedef struct PnMotion {
      */
     bool primed;
 } PnMotion;
+
+/**
+ * The game's request.
+ */
+typedef struct PnJoinArg {
+    int32_t min;
+    int32_t max;
+    bool take_over;
+    bool left_justify;
+    bool permit_dual;
+    bool single;
+    bool color_on;
+    bool text_on;
+    /**
+     * R, G, B, A of each player; zero without `color_on`.
+     */
+    uint8_t color[PN_PAD_PLAYERS][4];
+    /**
+     * Each player's text, NUL-terminated; empty without `text_on`.
+     */
+    char text[PN_PAD_PLAYERS][PN_JOIN_TEXT];
+} PnJoinArg;
+
+/**
+ * Whether one controller holds L and R.
+ */
+typedef struct PnJoinKeys {
+    /**
+     * The controller, NULL: this place is free.
+     */
+    const void *owner;
+    bool l;
+    bool r;
+} PnJoinKeys;
+
+/**
+ * The join screen. [`pn_hz_join_start`] sets all of it.
+ */
+typedef struct PnPadJoin {
+    struct PnJoinArg arg;
+    /**
+     * The most players: 1 to `PN_PAD_PLAYERS`, 1 in single mode.
+     */
+    int32_t max;
+    /**
+     * The fewest: 0 to `max`.
+     */
+    int32_t min;
+    /**
+     * The controller joined on each player, NULL: open.
+     */
+    const void *player[PN_PAD_PLAYERS];
+    struct PnJoinKeys keys[PN_JOIN_KEYS];
+    /**
+     * `PN_JOIN_OPEN`, `PN_JOIN_OK` or `PN_JOIN_CANCELED`.
+     */
+    int32_t done;
+    /**
+     * The players are the taken-over ones until the first L + R.
+     */
+    bool provisional;
+    /**
+     * The taken-over player 1 that stays at that L + R ([`pn_hz_join_keep`]), NULL: none.
+     */
+    const void *keep;
+} PnPadJoin;
+
+/**
+ * The players' controllers. All zero: none has been connected.
+ */
+typedef struct PnPadSlots {
+    /**
+     * The controller on each slot, NULL: free.
+     */
+    const void *owner[PN_PAD_PLAYERS];
+    /**
+     * The name of each slot's last holder, cut to fit; empty: never held.
+     */
+    char last[PN_PAD_PLAYERS][PN_PAD_NAME];
+    /**
+     * The time of each slot's last button press, 0: none since it connected.
+     */
+    uint64_t pressed[PN_PAD_PLAYERS];
+} PnPadSlots;
 
 /**
  * What the game finds on one npad.
@@ -2046,6 +2159,160 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             uint32_t sequence,
                             int64_t granule,
                             bool first);
+
+/**
+ * Reads the game's argument, or SetDefault's values for NULL. The colours and the texts are read only when they are on: an older SDK's
+ * argument is shorter.
+ *
+ * # Safety
+ *
+ * `b` must be NULL or point to the argument: 0x28 bytes, and `PN_JOIN_ARG_SIZE` when the texts are on (its byte 0x27).
+ */
+struct PnJoinArg pn_hz_join_arg(const uint8_t *b);
+
+/**
+ * Opens the screen. `held`: the controller on each player before it (NULL: nobody on any); `usable`: the players the game reads
+ * (dm_pad_usable).
+ *
+ * # Safety
+ *
+ * `join` must be writable; what it held does not matter. `held` must be NULL or point to `PN_PAD_PLAYERS` controllers.
+ */
+void pn_hz_join_start(struct PnPadJoin *join,
+                      const struct PnJoinArg *arg,
+                      const void *const *held,
+                      uint32_t usable);
+
+/**
+ * How many controllers have joined.
+ */
+int32_t pn_hz_join_count(const struct PnPadJoin *join);
+
+/**
+ * Whether enough have joined to end it.
+ */
+bool pn_hz_join_can_end(const struct PnPadJoin *join);
+
+/**
+ * A on a joined controller, or the screen's own OK (a touch): ends it when enough have joined.
+ */
+void pn_hz_join_finish(struct PnPadJoin *join);
+
+/**
+ * `owner` stays player 1 at the first L + R of another controller, when it is the taken-over player 1 and the game wants more than one
+ * player (the front end: it was just used).
+ */
+void pn_hz_join_keep(struct PnPadJoin *join,
+                     const void *owner);
+
+/**
+ * A controller's L, R, A or B (`DM_BTN_*`) going down or up. The player a controller joined on, else -1.
+ */
+int32_t pn_hz_join_key(struct PnPadJoin *join,
+                       const void *owner,
+                       uint64_t button,
+                       bool down);
+
+/**
+ * Whether the screen's own button can give `owner` (the on-screen controls) player 1: when it is open, or over the taken-over players,
+ * who press L + R to join after it.
+ */
+bool pn_hz_join_first_free(const struct PnPadJoin *join,
+                           const void *owner);
+
+/**
+ * Gives `owner` player 1 by the screen's own button. Whether it did.
+ */
+bool pn_hz_join_first(struct PnPadJoin *join, const void *owner);
+
+/**
+ * A controller disconnected.
+ */
+void pn_hz_join_gone(struct PnPadJoin *join, const void *owner);
+
+/**
+ * Back, or the screen's Cancel.
+ */
+void pn_hz_join_cancel(struct PnPadJoin *join);
+
+/**
+ * The slot of a controller, -1 for none.
+ */
+int32_t pn_hz_slot_of(const struct PnPadSlots *slots, const void *owner);
+
+/**
+ * Bit p: slot p is held.
+ */
+uint32_t pn_hz_slot_mask(const struct PnPadSlots *slots);
+
+/**
+ * Gives a controller a slot, or tells the one it has; -1 with every slot held.
+ *
+ * # Safety
+ *
+ * `name` must be NULL or a C string.
+ */
+int32_t pn_hz_slot_take(struct PnPadSlots *slots, const void *owner, const char *name);
+
+/**
+ * A controller went away: the slot it had, -1 for none. Its name stays there.
+ */
+int32_t pn_hz_slot_free(struct PnPadSlots *slots, const void *owner);
+
+/**
+ * A button press of the controller at time `t` (any clock that only goes forward), which [`pn_hz_slot_fill`] picks by.
+ */
+void pn_hz_slot_press(struct PnPadSlots *slots,
+                      const void *owner,
+                      uint64_t t);
+
+/**
+ * Makes a controller player 1 (the launcher's choice, PadOrder.java): it takes a slot if it has none, then trades it with player 1's
+ * holder, names and press times included. 0, or -1 with every slot held; `moved_from` gets the slot the old holder went to, -1 for
+ * none moved.
+ *
+ * # Safety
+ *
+ * `name` must be NULL or a C string.
+ */
+int32_t pn_hz_slot_first(struct PnPadSlots *slots,
+                         const void *owner,
+                         const char *name,
+                         int32_t *moved_from);
+
+/**
+ * A controller on a slot the game does not read (its bit in `usable` is 0) moves to the lowest free one it reads: `only` that
+ * controller, or with NULL the one that pressed a button last, of equal ones the lowest. A Switch gives players in the order the
+ * controllers connect; Android gives a slot as devices come and go (an Xbox controller paired during play was device 12 on player 2,
+ * then device 13 on player 3, then device 12 went), and a two-player game (Orbitals) never reads player 3. The slot it went to, -1:
+ * nothing moved; `from` gets the slot it left, -1 for none.
+ */
+int32_t pn_hz_slot_fill(struct PnPadSlots *slots,
+                        uint32_t usable,
+                        const void *only,
+                        int32_t *from);
+
+/**
+ * The slot a controller just left ([`pn_hz_slot_free`]) goes to the controller with the same name on a higher slot that connected less
+ * than `window` ago (`since`: when each slot's holder connected, on the caller's clock), as the same controller come back. Android lists
+ * a Bluetooth controller again as a new device while the old one is still there (an Xbox controller: device 18 on player 2, device 19 on
+ * player 3, then device 18 went), and its descriptor does not tell them apart: a controller without a unique id gets a new one while the
+ * old device is listed. The slot it came from, -1 for none; `since` moves with it.
+ *
+ * # Safety
+ *
+ * `since` must point to `PN_PAD_PLAYERS` times that nothing else uses during the call.
+ */
+int32_t pn_hz_slot_back(struct PnPadSlots *slots,
+                        int32_t slot,
+                        uint64_t *since,
+                        uint64_t now,
+                        uint64_t window);
+
+/**
+ * The holders of two slots trade places (either may be empty), with their names and press times.
+ */
+void pn_hz_slot_swap(struct PnPadSlots *slots, int32_t a, int32_t b);
 
 /**
  * What the game finds on npad `id`.

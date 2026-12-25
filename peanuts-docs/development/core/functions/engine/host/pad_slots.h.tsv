@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	pad_slot_back			moved	crates/rt-horizon/src/pad_slots.rs::back	crates/rt-horizon/src/pad_slots.rs::a_device_listed_again_takes_its_player_back	
+function	pad_slot_fill			moved	crates/rt-horizon/src/pad_slots.rs::fill	crates/rt-horizon/src/pad_slots.rs::the_last_press_moves_to_a_player_the_game_reads	
+function	pad_slot_first			moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_first	crates/rt-horizon/src/pad_slots.rs::the_first_controller_trades_places	
+function	pad_slot_free			moved	crates/rt-horizon/src/pad_slots.rs::release	crates/rt-horizon/src/pad_slots.rs::slots_are_given_in_order	
+function	pad_slot_mask			moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_mask	crates/rt-horizon/src/pad_slots.rs::a_controller_that_comes_back_gets_its_player	
+function	pad_slot_of			moved	crates/rt-horizon/src/pad_slots.rs::of	crates/rt-horizon/src/pad_slots.rs::two_players_swap	
+function	pad_slot_press			moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_press	crates/rt-horizon/src/pad_slots.rs::the_last_press_moves_to_a_player_the_game_reads	
+function	pad_slot_swap			moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_swap	crates/rt-horizon/src/pad_slots.rs::two_players_swap	
+function	pad_slot_take			moved	crates/rt-horizon/src/pad_slots.rs::take	crates/rt-horizon/src/pad_slots.rs::slots_are_given_in_order	
+branch	if (a < 0 || b < 0 || a >= DM_PLAYERS || b >= DM_PLAYERS || a == b)	pad_slot_swap		moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_swap	crates/rt-horizon/src/pad_slots.rs::two_players_swap	
+branch	if (p < 0 || p >= DM_PLAYERS || s->owner[p] || !s->last[p][0])	pad_slot_back		moved	crates/rt-horizon/src/pad_slots.rs::pn_hz_slot_back	crates/rt-horizon/src/pad_slots.rs::a_device_listed_again_takes_its_player_back	

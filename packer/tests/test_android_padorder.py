@@ -1,5 +1,5 @@
 """Which gamepad is player 1 on Android (PadOrder.java with app/src/jvmtest's PadOrderJvmTest; issues #42, #62): an external controller before a phone's own
-gamepad-like device, which gets a player only from its input; the in-game panel's Player 1 choice. The host's side, pad_slot_first, is checked in engine/host/tests/t_hid.c.
+gamepad-like device, which gets a player only from its input; the in-game panel's Player 1 choice. The host's side, pn_hz_slot_first, is checked in engine/host/tests/t_hid.c.
 The JVM part is skipped without a JDK."""
 import shutil
 import subprocess

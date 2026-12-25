@@ -6,7 +6,7 @@
 // Vibration follows the player assignments through hle_haptics.c. Mouse and keyboard: not connected; the controller applet reports the connected players with player 1 selected.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_horizon.h"   // pn_hz_pad_* (pads.rs), pn_hz_keys_* (keys.rs), pn_hz_motion_* (motion.rs), pn_hz_console_six_axis_handle (console_six_axis.rs)
+#include "../include/pn_horizon.h"   // pn_hz_pad_* (pads.rs), pn_hz_keys_* (keys.rs), pn_hz_motion_* (motion.rs), pn_hz_console_six_axis_handle (console_six_axis.rs), pn_hz_join_arg (pad_join.rs)
 #include "../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include "hle_haptics.h"
 #include "front.h"
@@ -14,7 +14,6 @@
 #include <unistd.h>
 #include <limits.h>
 #include <math.h>
-#include "pad_join.h"
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
 enum { STYLE_FULLKEY = 1u << 0, STYLE_HANDHELD = 1u << 1, STYLE_JOYDUAL = 1u << 2, STYLE_JOYLEFT = 1u << 3, STYLE_JOYRIGHT = 1u << 4 };
 enum { ATTR_CONNECTED = 1u << 0, ATTR_WIRED = 1u << 1, ATTR_LEFT_CONN = 1u << 2, ATTR_LEFT_WIRED = 1u << 3, ATTR_RIGHT_CONN = 1u << 4, ATTR_RIGHT_WIRED = 1u << 5 };
@@ -374,7 +373,7 @@ static void players_script(int p, char *keys) {
     dm_pad_set_player(p, st.btn, st.lx, st.ly, st.rx, st.ry); usleep((useconds_t)(st.hold * 1e6)); dm_pad_set_player(p, 0, 0, 0, 0, 0);
 }
 // The players the game reads (bit p: player p + 1's npad is supported; all of them in a one-player game, where further controllers feed player 1), for the front end's
-// pad_slot_fill. The front end's callback moves its controllers on players the game does not read to free ones it reads: when the supported npads change and when the
+// pn_hz_slot_fill. The front end's callback moves its controllers on players the game does not read to free ones it reads: when the supported npads change and when the
 // controller applet opens (on a Switch the applet is where controllers are assigned to players)
 uint32_t dm_pad_usable(void) { return pn_hz_pad_usable(atomic_load(&g_ids_supported)); }
 static void (*_Atomic g_usable_fn)(void);
@@ -626,7 +625,7 @@ HLE_FORCE("_ZN2nn3hid18SwapNpadAssignmentERKjS2_", "swap the controllers of two 
 // L/R assignment mode: Joy-Con pairs re-pair by L + R (and a single Joy-Con by SL + SR); the host has no Joy-Con, so it only notes it
 HLE_FORCE("_ZN2nn3hid21StartLrAssignmentModeEv", "L/R assignment mode (Joy-Con pairing by L + R); the host has no Joy-Con and only logs it", void, h_hid_LrStart, void) { LOG("hid: the game starts L/R assignment mode"); }
 HLE_FORCE("_ZN2nn3hid20StopLrAssignmentModeEv", "L/R assignment mode (Joy-Con pairing by L + R); the host has no Joy-Con and only logs it", void, h_hid_LrStop, void) { LOG("hid: the game stops L/R assignment mode"); }
-// Controller applet (system UI). ControllerSupportResultInfo = { int playerCount; uint32_t selectedId; }; ControllerSupportArg (pad_join.h) starts with { int8 playerCountMin,
+// Controller applet (system UI). ControllerSupportResultInfo = { int playerCount; uint32_t selectedId; }; ControllerSupportArg (crates/rt-horizon/src/pad_join.rs) starts with { int8 playerCountMin,
 // playerCountMax }. The SDK's ShowControllerSupportCore (Mario Kart 8 Deluxe 4.0.0 sdk+0x24eeb0) turns the applet's result into 0 success, 2 → 2202-3102, anything else →
 // ResultControllerSupportCanceled (2202-3101).
 // With a front end that has a join screen (Android's launcher, front_controller_support), the applet is that screen, as on a console: the controllers join by L + R, A ends it
@@ -637,7 +636,7 @@ HLE_FORCE("_ZN2nn3hid20StopLrAssignmentModeEv", "L/R assignment mode (Joy-Con pa
 #define RES_CTRL_CANCELED (202u | 3101u << 9)
 __attribute__((weak)) int front_controller_support(const void *arg, int *count) { (void)arg; (void)count; return -2; }
 static Result ctrl_support(int32_t *info, const int8_t *arg) {
-    ctrl_arg a; ctrl_arg_parse(&a, (const uint8_t *)arg);
+    PnJoinArg a = pn_hz_join_arg((const uint8_t *)arg);
     // the applet a game opens right after the launcher changed the operation mode. The mode moves player 1's controller between No1 and Handheld, the game
     // sees its controller go and asks for controllers again (The Legend of Zelda: Link's Awakening, a second after each change in the in-game panel: the join screen
     // came up every time, "1 to 1 players, 1 already joined"). Nothing changed about who plays, so the first applet within 5 s of the change is answered with the players
