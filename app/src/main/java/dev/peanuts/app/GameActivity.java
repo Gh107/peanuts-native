@@ -2071,6 +2071,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (e.getAction() == KeyEvent.ACTION_UP && (e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A || e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_START)) unpause();
             return true;
         }
+        // Android repeats a held button. For a controller the game let go that is no new press: releaseGameInput may have told the host that the button came up, and
+        // the repeat after it would connect the controller again
+        if (down && e.getRepeatCount() > 0 && input && gamepad(e.getSource()) && padKey(k) && Native.devicePlayer(e.getDeviceId()) < 0) return true;
         // Back from the phone and keyboard keys stay with the launcher: the host takes only pad buttons
         // A device without a player gets one from its first pad key (PadOrder.active: a phone's own gamepad-like device that never sends one takes none)
         PadOrder.Pad usb = usbPads == null ? null : usbPads.pad(e.getDeviceId());   // a controller Peanuts reads over USB (UsbPad): no Android device

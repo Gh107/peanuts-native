@@ -14,6 +14,13 @@ TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/PadPanelJvmTest.java'
 
 
 class Wiring(unittest.TestCase):
+    def test_a_repeat_connects_no_controller(self):
+        # focus lost: releaseGameInput tells the host that the held button came up; Android's repeats of it after that are no new press (input_android.c nxhost_input_key)
+        act = (REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
+        keys = act[act.index('@Override public boolean dispatchKeyEvent(KeyEvent e) {'):]
+        rule = keys.index('if (down && e.getRepeatCount() > 0 && input && gamepad(e.getSource()) && padKey(k) && Native.devicePlayer(e.getDeviceId()) < 0) return true;')
+        self.assertLess(rule, keys.index('Native.key(e.getDeviceId()'), 'before the host sees it')
+
     def test_activity(self):
         t = (JAVA / 'GameActivity.java').read_text()
         self.assertIn('InGamePanel.key(this, combo,', t)   # every pad key goes through the combination first  # through InGamePanel.key (Home held)
