@@ -510,10 +510,11 @@ static void state(void) {
 }
 #ifdef NEW
 // A GPU-written image whose texture object the game's memory no longer holds, unused for longer than the sweep of the dead images waits: it stays while a texture ID of a pool that is alive
-// names a copy of the object, unless a newer image over the same storage was used
+// names a copy of the object, unless a newer image over the same storage was used or the system is short of memory
 static int orphans(void) {
-    enum { KEPT, NEVER_REGISTERED, CLEARED, POOL_GONE, NEWER_IMAGE, CASES };
-    static const char *names[CASES] = {"registered in a live pool", "never registered", "its texture ID cleared", "its pool finalized", "registered, with a newer image over its storage"};
+    enum { KEPT, NEVER_REGISTERED, CLEARED, POOL_GONE, NEWER_IMAGE, PRESSED, WARNED, LOW, CASES };
+    static const char *names[CASES] = {"registered in a live pool", "never registered", "its texture ID cleared", "its pool finalized", "registered, with a newer image over its storage", "registered, the system stalls on memory",
+                                       "registered, a memory warning of the system's, no stall time to be read", "registered, little memory available, no stall time to be read"};
     int wrong = 0;
     seed = 1, atomic_store(&live.img_dead, 1), atomic_store(&live.img_psi_enabled, 1);
     setup();
@@ -525,6 +526,7 @@ static int orphans(void) {
         vka_img *im = made_for(x);
         uint64_t serial = x->serial;
         im->gpu_owned = 1;
+        if (im->par) abort();   // (a level of another image: nothing the sweep looks at)
         if (c != NEVER_REGISTERED) treg(10 + c, x, NULL, 0);
         if (c == CLEARED) treg(10 + c, NULL, NULL, 0);
         memset(x, 0, sizeof *x);   // the game reuses the object's memory, without a Finalize
@@ -540,14 +542,17 @@ static int orphans(void) {
         for (int k = 0; k < 4; k++) {   // (no drop of the finalized pool: only the registration tells)
             frame += PN_TEX_TL_GPU_FRAMES;
             if (c == POOL_GONE) pool_gen[0]++;
-            pthread_mutex_lock(&g_tmu); prune(false); pthread_mutex_unlock(&g_tmu);
+            g_tc.budget.state.pressed = c == PRESSED;
+            memory_now.some = memory_now.full = -1, memory_now.available = c == LOW ? 1ull << 30 : 4ull << 30;
+            pthread_mutex_lock(&g_tmu); prune(c == WARNED && !k); pthread_mutex_unlock(&g_tmu);
             if (c == POOL_GONE) pool_gen[0]--;
         }
         int alive = 0;
         for (int i = 0; i < g_nlive; i++) alive |= g_live[i]->serial == serial;
         printf("%s: %s\n", names[c], alive ? "kept" : "evicted");
         wrong += alive != (c == KEPT);
-        if (c == KEPT) treg(10 + c, NULL, NULL, 0);
+        treg(10 + c, NULL, NULL, 0);
+        pool_gen[0] = 0, vka_tex_drop_pool(&pools[0]), pool_gen[0] = ++pool_gens;   // (none of its images is left for the next case)
     }
     return wrong != 0;
 }

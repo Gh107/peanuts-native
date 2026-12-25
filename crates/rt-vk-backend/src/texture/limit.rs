@@ -299,8 +299,14 @@ impl Tex {
     /// draws its targets at a new size over the same memory (1530x861, 1361x766, ...), so every size made an image, and the old ones
     /// stayed until the GPU ran out of memory (issue #1499). `DM_VK_IMG_DEAD=0`: only counted.
     ///
-    /// Returns how many images `mark_registered` marked, if it had to be asked.
-    unsafe fn sweep_dead(&self, c: *mut PnTexCache, frame: u64, urgent: bool) -> Option<usize> {
+    /// `warned`: the system asks for memory. Returns how many images `mark_registered` marked, if it had to be asked.
+    unsafe fn sweep_dead(
+        &self,
+        c: *mut PnTexCache,
+        frame: u64,
+        urgent: bool,
+        warned: bool,
+    ) -> Option<usize> {
         let host = &self.host.limit;
         // SAFETY: the cache, here to the end.
         let b = unsafe { &raw mut (*c).budget };
@@ -314,11 +320,18 @@ impl Tex {
         let switch = self.live().map_or(-1, |l| l.img_dead.load(Relaxed));
         let mut on = self.gated(switch, PnEpochGateId::VkImgDead);
         let mut short = false;
+        // SAFETY: a plain query, and the cache.
+        let (available, pressed) = unsafe {
+            let available = (host.available_mb)();
+            // (the stall time alone does not do: not every phone lets the app read it, and `pressed` is then never set)
+            (
+                available,
+                (*b).state.pressed || (1..1536).contains(&available),
+            )
+        };
         if switch < 0 && !on {
             // SAFETY: the cache, and plain queries.
             unsafe {
-                let available = (host.available_mb)();
-                let pressed = (*b).state.pressed || (1..1536).contains(&available);
                 let cap = (host.cap)(u64::from(available) << 20, pressed.into());
                 let budget = u64::from((host.budget_mb)()) << 20;
                 let cap = match (cap, budget) {
@@ -358,8 +371,9 @@ impl Tex {
                 (newer, !newer && self.texture_gone(c, im.serial))
             };
             let (last, size) = (im.last_frame, im.bytes);
-            // the walk over the pools' textures is made once, at the first image whose object is gone
-            let registered = gone && {
+            // the walk over the pools' textures is made once, at the first image whose object is gone. When the system is short of
+            // memory they go as before: Android would close the game next. The cache over its own limit is no such reason
+            let registered = gone && !pressed && !warned && {
                 // SAFETY: the lock is held; it writes the images' `pool_frame`, and `im` is not used after it.
                 unsafe {
                     marked.get_or_insert_with(|| self.mark_registered(frame));
@@ -466,16 +480,16 @@ impl Tex {
     }
 
     /// Brings the images under their limit: least recently used first, uploadable before GPU-written ones.
-    unsafe fn prune(&self, c: *mut PnTexCache, urgent: bool) {
+    unsafe fn prune(&self, c: *mut PnTexCache, warned: bool) {
         let host = &self.host.limit;
         let frame = self.frame();
         if frame == 0 {
             return;
         }
         // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
-        let urgent = unsafe { self.feed(c, frame) } || urgent;
+        let urgent = unsafe { self.feed(c, frame) } || warned;
         // SAFETY: as above.
-        let marked = unsafe { self.sweep_dead(c, frame, urgent) };
+        let marked = unsafe { self.sweep_dead(c, frame, urgent, warned) };
         let cfg = self.limit_cfg();
         // SAFETY: as above.
         unsafe { self.measure(c, &cfg, frame, urgent) };
