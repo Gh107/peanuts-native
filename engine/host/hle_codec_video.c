@@ -426,7 +426,7 @@ static Result cv_dec_fin(void *t) {
     cv_dec *d = cv_of(t); if (!d) return 0;
     if (d->th_ok) {   // the decode thread ends first: a packet it is decoding gives its pictures up, queued ones are dropped
         pthread_mutex_lock(&d->mu); cv_qwait(d); d->quit = 1; pthread_cond_broadcast(&d->qcv); pthread_mutex_unlock(&d->mu);
-        pthread_join(d->th, NULL);   // (th_ok stays set: the last stats line still names the decode thread)
+        dm_host_thread_join(d->th, NULL);   // (th_ok stays set: the last stats line still names the decode thread)
     }
     pthread_mutex_lock(&g_cv_mu); g_cv[d->id - 1] = NULL; pthread_mutex_lock(&d->mu); if (cv_stat_on()) cv_stat_flush(d, now_ns(), " (the last, at Finalize)"); pthread_mutex_unlock(&d->mu); pthread_mutex_unlock(&g_cv_mu);   // no sync handle lookup is still inside
     if (d->codec != CV_H264 && d->codec != CV_AV1 && d->vpx_ok) vpx_codec_destroy(&d->vpx);

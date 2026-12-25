@@ -484,7 +484,9 @@ static void *md_worker(void *arg) {
 static void md_job(mdec_t *d, int job) {
     dm_host_mutex_lock(&d->wmu);
     d->job = job; pthread_cond_broadcast(&d->wcv);
+    dm_host_work++;   // a guest caller (Stop, a destructor) gives its core free meanwhile, as in dm_host_thread_join
     while (d->job != MDJ_NONE) pthread_cond_wait(&d->wcv, &d->wmu);
+    dm_host_work--;
     pthread_mutex_unlock(&d->wmu);
 }
 // The SDK queues a video packet and returns: its codec thread decodes it and signals each result once the hardware has finished it. The host decoded inside the call that
@@ -495,8 +497,7 @@ static void md_job(mdec_t *d, int job) {
 // once (the pump thread is not a guest thread, and SignalEvent is guest code); Stop, Flush and the destructor drop one still pending there, and Stop takes the deferred queue's
 // lock, so none is delivered after Stop. Open: 2 runs in 12 still crashed on one Mac (none in 30 on another), both after GetOutputBuffer, which in texture mode still writes
 // the whole frame on the caller (md_out_tex) where the SDK starts a GPU copy and returns (peanuts-docs/reference/movies.md). Audio decoders decode on the caller and signal at once:
-// their players feed one packet per signal and a packet decodes quickly
-// nxnative 75c1a8cf
+// their players feed one packet per signal and a packet decodes quickly (nxnative 75c1a8cf)
 static void md_pump_ev(mdec_t *d, int ev) { if (MD_AUDIO(d)) md_event(d, ev); else md_defer_at(d, ev, now_ns()); }
 static void md_pump(mdec_t *d);
 static void *md_pump_thread(void *arg) {
@@ -644,9 +645,8 @@ HLE_FORCE("_ZN5movie7DecoderC1ENS_11DecoderTypeENS_19DecoderOutputFormatE", "mov
 static void md_free(void **self) {
     mdec_t *d = md_of(self); if (!d) return;
     // The pump thread first, before its pending signals are dropped, the decoder thread is told to quit and any buffer is freed: a pump still running queues signals for
-    // this decoder (md_defer_at), and one queued after the drop would reach the deferred thread after free(d)
-    // nxnative 75c1a8cf
-    if (d->pk_on) { pthread_mutex_lock(&d->pkm); d->pk_quit = 1; pthread_cond_signal(&d->pkc); pthread_mutex_unlock(&d->pkm); pthread_join(d->pk, NULL); }
+    // this decoder (md_defer_at), and one queued after the drop would reach the deferred thread after free(d) (nxnative 75c1a8cf)
+    if (d->pk_on) { pthread_mutex_lock(&d->pkm); d->pk_quit = 1; pthread_cond_signal(&d->pkc); pthread_mutex_unlock(&d->pkm); dm_host_thread_join(d->pk, NULL); }
     md_defer_drop(d);
     if (!MD_AUDIO(d)) atomic_store_explicit(&g_movie_pic_ns, 0, memory_order_relaxed);
     self[1] = NULL;
@@ -654,7 +654,7 @@ static void md_free(void **self) {
         (unsigned long long)d->dec_n, d->dec_n ? d->dec_ns / 1e6 / d->dec_n : 0.0, d->dec_max / 1e6);
     if (d->avc_ahead) LOG("[movie] decoder %p: %lu H.264 pictures handed out with no packet waiting", (void *)self, d->avc_ahead);
     dm_host_lock(&d->dmu); md_job(d, MDJ_QUIT); pthread_mutex_unlock(&d->dmu);
-    pthread_join(d->wk, NULL);
+    dm_host_thread_join(d->wk, NULL);
     for (int i = 0; i < MD_NIN; i++) free(d->in[i]);
     for (int k = 0; k < MD_NOUT; k++) free(d->out[k].frm);
     free(d->bgra); free(d->vhdr[0]); free(d->vhdr[1]); free(d->hold);

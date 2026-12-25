@@ -78,6 +78,10 @@ Guest threads, their synchronization and how the host schedules them. Each entry
   unbounded Apple audio-unit construction deadlock. The preemption regression
   gates a native helper, verifies that a same-core signaller returns while the
   peer joins it, then checks completion, the join result and nested host work.
+  The movie and codec decoders' threads are joined the same way, and the wait
+  for a decoder's job (`md_job` in `hle_movie.c`: a Stop or a destructor waits
+  there for MediaCodec to end a stream) counts as host work too: other guest
+  threads of that core run meanwhile.
 - **Scope:** these are cooperative thread-SVC handoffs, not a complete asynchronous guest scheduler. The optional `core_preempt` profile key (`DM_CORE_PREEMPT=0` / `1` overrides it) additionally checks already-runnable peers after every thread SVC; it defaults off. Historically that broader policy moved [Super Mario Bros. Wonder](../../games/010015100B514000/README.md)'s first frame from 0.6 s to 2.9 s by waiting for busy decompression threads. Wake-triggered handoffs apply with either setting.
 
 ### Guest main-thread handoff polling during frame pacing
