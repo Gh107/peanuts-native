@@ -217,6 +217,9 @@ int dm_program_return(int index) {
     h_oe_ExecProgram(index, NULL, 0);
     return 0;
 }
+// the console's crash report after an application error, switched through am's proxy (never created here: the SDK's own code read a null pointer at the start of a game that calls it)
+HLE_FORCE("_ZN2nn2oe17EnableCrashReportEv", "system crash report switch; the host writes its own log", void, h_oe_EnableCrashReport, void) {}
+HLE_FORCE("_ZN2nn2oe18DisableCrashReportEv", "system crash report switch; the host writes its own log", void, h_oe_DisableCrashReport, void) {}
 HLE_FORCE("_ZN2nn2oe16DisableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_DisableRec, void) {}
 // Silence the game's sound in system video captures (through am; FINAL FANTASY RESONANCE imports both): the host records nothing
 HLE_FORCE("_ZN2nn2oe13MuteRecordingEv", "mute the sound of system video recording; the host has no system recording", void, h_oe_MuteRec, void) {}
@@ -233,6 +236,14 @@ HLE_FORCE("_ZN2nn2oe29BeginAutoSleepDisabledSectionEv", "open an auto-sleep disa
 HLE_FORCE("_ZN2nn2oe27EndAutoSleepDisabledSectionEv", "close an auto-sleep disabled section (through am)", void, h_oe_NoSleepEnd, void) { if (g_nosleep > 0) g_nosleep--; }
 HLE_FORCE("_ZN2nn2oe19IsAutoSleepDisabledEv", "whether an auto-sleep disabled section is open", unsigned, h_oe_NoSleepQ, void) { return g_nosleep > 0; }
 HLE_FORCE("_ZN2nn2oe37IsUserInactivityDetectionTimeExtendedEv", "whether the application requested an inactivity extension", unsigned, h_oe_InactivityExtQ, void) { return g_inactivity_mode != 0; }
+// Super Smash Bros. Ultimate (build 21450C647B8C5940): the Sound Test scene (Vault > Sounds) switches the handheld screen's backlight for "listen with the screen off" and sets how the TV's power follows
+// the console, all through am. With oe::Initialize taken over there is no applet proxy: the SDK's own SwitchLcdBacklightOn read through 0 at sdk+0x32daa0 as the scene was built. The host never turns the screen off
+HLE_FORCE("_ZN2nn2oe20SwitchLcdBacklightOnEv", "handheld screen backlight on (through am); the host never turns the screen off", void, h_oe_LcdOn, void) {}
+HLE_FORCE("_ZN2nn2oe21SwitchLcdBacklightOffEv", "handheld screen backlight off (through am); the host never turns the screen off", void, h_oe_LcdOff, void) {}
+HLE_FORCE("_ZN2nn2oe27SetTvPowerStateMatchingModeENS0_24TvPowerStateMatchingModeE", "whether the TV's power follows the console's (through am); the host has no TV link", void, h_oe_TvPowerMatch, int mode) { (void)mode; }
+HLE_FORCE_BIG("_ZN2nn2oe28RequestToRelaunchApplicationEv", "the game asks the system to start it again (through am): the host has no relaunch, the call is logged and ignored", void, h_oe_Relaunch, void) {
+    static int once; if (!once++) LOG("[RED] oe: RequestToRelaunchApplication called: ignored (the host does not start the game again)");
+}
 // Hyrule Warriors: Age of Calamity (SDK 9.6.0, main+0x8d1238): the copyright frame buffer, an overlay the system draws only into screenshots and recordings. The SDK hands the buffer to am as transfer memory
 // (svcCreateTransferMemory, then a null applet proxy). The host has no system capture, so it keeps nothing
 HLE_FORCE("_ZN2nn2oe30InitializeCopyrightFrameBufferEPvm", "copyright overlay buffer (for screenshots / recording, through am); the host has no system screenshot", void, h_oe_CopyrightInit, void *buf, size_t n) { (void)buf; (void)n; }
@@ -322,7 +333,7 @@ HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resol
 }
 HLE_FORCE_BIG("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: signalled when the operation mode changes",   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
           void, h_oe_DefResEv, void *ev) {
-    hle_bind_system_event(ev, 0);
+    hle_bind_system_event(ev, 1);   // Horizon's event is EventClearMode_AutoClear: TryWaitSystemEvent consumes the signal without a separate ClearSystemEvent
     int n = atomic_load(&g_defres_n);
     for (int i = 0; i < n; i++) if (g_defres_ev[i] == ev) return;
     if (n < DEFRES_EV) { g_defres_ev[n] = ev; atomic_store(&g_defres_n, n + 1); }

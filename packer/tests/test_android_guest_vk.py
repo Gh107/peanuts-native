@@ -64,6 +64,23 @@ int main(void) {
     assert(!strcmp(props[1].extensionName, "VK_NN_vi_surface") && props[1].specVersion == 1);
     assert(!strcmp(android_extension_name(props[1].extensionName), "VK_KHR_android_surface"));
     assert(android_extension_name(props[0].extensionName) == props[0].extensionName);
+    VkApplicationInfo app_out;
+    const VkApplicationInfo *app = guest_instance_app_info(NULL, VK_API_VERSION_1_3, &app_out);
+    assert(app == &app_out && app->sType == VK_STRUCTURE_TYPE_APPLICATION_INFO && app->pNext == NULL);
+    assert(app->pApplicationName == NULL && app->apiVersion == VK_API_VERSION_1_1);
+    VkApplicationInfo a0 = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "KH1", .applicationVersion = 7, .pEngineName = "eng", .engineVersion = 3, .apiVersion = 0};
+    app = guest_instance_app_info(&a0, VK_API_VERSION_1_4, &app_out);
+    assert(app == &app_out && app->apiVersion == VK_API_VERSION_1_1);
+    assert(!strcmp(app->pApplicationName, "KH1") && app->applicationVersion == 7 && !strcmp(app->pEngineName, "eng") && app->engineVersion == 3);
+    VkApplicationInfo a10 = a0; a10.apiVersion = VK_MAKE_API_VERSION(0, 1, 0, 299);
+    app = guest_instance_app_info(&a10, VK_API_VERSION_1_1, &app_out);
+    assert(app == &app_out && app->apiVersion == VK_API_VERSION_1_1);
+    VkApplicationInfo a11 = a0; a11.apiVersion = VK_API_VERSION_1_1;
+    assert(guest_instance_app_info(&a11, VK_API_VERSION_1_4, &app_out) == &a11);
+    VkApplicationInfo a12 = a0; a12.apiVersion = VK_API_VERSION_1_2;
+    assert(guest_instance_app_info(&a12, VK_API_VERSION_1_4, &app_out) == &a12);
+    assert(guest_instance_app_info(NULL, VK_API_VERSION_1_0, &app_out) == NULL);
+    assert(guest_instance_app_info(&a10, VK_API_VERSION_1_0, &app_out) == &a10);
     return 0;
 }
 '''
@@ -154,6 +171,19 @@ int main(void) {
         self.assertIn('s->turn++ % s->n', acquire)
         self.assertIn('s->real_of[i] = j;', acquire)
         self.assertIn('j = s->real_of[i]', body('static VkResult guest_vkQueuePresentKHR('))
+
+    def test_instance_api_version_floor(self):
+        # Android 17's libvulkan.so dereferences NULL in vkGetPhysicalDeviceSurfaceFormatsKHR when a Vulkan 1.0 instance runs on Mesa/Turnip.
+        src = (Path(__file__).resolve().parents[2] / 'engine/gfx/vk_android/vka_guest.c').read_text()
+        def body(head):
+            b = src[src.index(head):]
+            return b[:b.index('\n}\n')]
+        open_fn = body('static void open_loader(void) {')
+        self.assertIn('gipa(NULL, "vkEnumerateInstanceVersion")', open_fn)
+        self.assertLess(open_fn.index('if (!gipa || !create_instance'), open_fn.index('gipa(NULL, "vkEnumerateInstanceVersion")'))
+        create_fn = body('static VkResult create(')
+        self.assertIn('guest_instance_app_info(in->pApplicationInfo, loader_api, &app)', create_fn)
+        self.assertIn('enumerate_instance_version(&loader_api) != VK_SUCCESS', create_fn)
 
 
 if __name__ == '__main__':

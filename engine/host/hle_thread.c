@@ -977,7 +977,7 @@ static void ctx_fill(const thr_t *t, hz_ctx_t *o) {   // holding G, t is stopped
 // DM_HITCH_DUMP=<ms>[:<s>] (diagnostic): when no frame has been presented for <ms>, from <s> seconds after the start on, log every guest thread once per stall: priority, core and
 // mask, what it waits on, its last SVC and call site, and where it is (pc, lr and the frame-pointer chain: up to 8 guest frames, the host frames above them; x0-x2 and x19-x25
 // when it runs guest code), read with the thread suspended for a moment. At most 24 stalls per run. It found Breath of the Wild's job queue poll (patch_nso.py "Spin waits")
-_Atomic uint64_t dm_present_ns;   // nvn_mtl.m present_enqueue (every graphics API): when the last present was made (host monotonic ns)
+_Atomic uint64_t dm_present_ns;   // vka_present.c, after vkQueuePresentKHR: when the last present was made (host monotonic ns)
 typedef struct {   // what one dump line needs, copied under G so that a thread that exits meanwhile is not read
     uint32_t handle, svc; int prio, core, rs, sleeping, host_work, wkind;
     uint64_t mask, waddr, wkey, lr;

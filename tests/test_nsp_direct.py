@@ -60,6 +60,32 @@ def _make_npdm(tid_int):
     return bytes(buf)
 
 
+class NspResolveImportPathTests(unittest.TestCase):
+    def test_nsp_resolve_imports_nsp_romfs_without_engine_peanuts_on_sys_path(self):
+        # Regression: after dm/peanuts/ moved to engine/peanuts/, _nsp_resolve() kept looking in
+        # ../peanuts, so on-device `split` died with ModuleNotFoundError: No module named 'nsp_romfs'.
+        # This module inserts engine/peanuts into sys.path above, so probe romfs.py in a clean process.
+        code = '''
+import importlib.util, os, sys
+repo = os.getcwd()
+engine = os.path.join(repo, "engine", "peanuts")
+sys.path = [p for p in sys.path if os.path.abspath(p or os.getcwd()) != engine]
+spec = importlib.util.spec_from_file_location("romfs_under_test", os.path.join(repo, "packer", "romfs.py"))
+romfs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(romfs)
+assert not any(os.path.abspath(p or os.getcwd()) == engine for p in sys.path), sys.path
+try:
+    romfs._nsp_resolve("nsp-direct.tsv:romfs")
+except FileNotFoundError:
+    pass
+assert "nsp_romfs" in sys.modules, "_nsp_resolve() did not import nsp_romfs"
+assert os.path.abspath(sys.modules["nsp_romfs"].__file__) == os.path.join(engine, "nsp_romfs.py")
+'''
+        env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+        r = subprocess.run([sys.executable, '-c', code], cwd=REPO, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class ManifestAndPackDumpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='nsp_direct_py_')

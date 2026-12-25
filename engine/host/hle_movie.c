@@ -24,6 +24,10 @@
 #undef C
 #undef R
 
+// Every take-over in this file runs on the big host stack (hle_bigstack.c), as in hle_fs.c: a player may call its decoder from a thread with a 4 KB stack (The Binding of Isaac's
+// ending movies), and one log line needs more than is left of it
+#undef HLE_FORCE
+#define HLE_FORCE HLE_FORCE_BIG
 
 
 // ---------- Decoder ----------
@@ -996,7 +1000,8 @@ static int md_rel(mdec_t *d, int i) {
     MD_TRACE(d, 13, "release output index %d%s (%d packets queued%s)", i, held ? "" : ": not held by the client, nothing to release", queued, drain ? ", H.264 pictures draining" : "");
     // An H.264 drain waits for a free slot too: AI: THE SOMNIUM FILES (Unity 2017.4) held all 16 video slots when its logo movie's end-of-stream packet came, the drain stopped
     // with no packet queued, the last pictures and the end-of-stream flag never came out, and the game waited for the movie's end for good
-    if (held && (queued || drain)) md_pump_async(d); // nxnative 75c1a8cf (video decoder on its own thread)
+    // a picture can become ready after the last packet without an end-of-stream flag. On release, let md_pump take it without flushing.
+    if (held && (queued || drain || d->type == MD_TYPE_AVC)) md_pump_async(d); // nxnative 75c1a8cf (video decoder on its own thread)
     return held;
 }
 HLE_FORCE("_ZN5movie7Decoder24ReleaseOutputBufferIndexEi", "movie decoder: release an output index (decodes queued packets again)", int, h_movie_RelOut, void **self, int i) {

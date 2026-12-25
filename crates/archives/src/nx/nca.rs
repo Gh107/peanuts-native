@@ -416,8 +416,9 @@ impl Nca {
         })
     }
 
-    /// Makes `base`'s section `base_sec` the base game's RomFS that patch section `sec` (BKTR) relocates into: its relocation and subsection tables
-    pub fn set_base(&mut self, sec: usize, base: Nca, base_sec: usize) -> Result<()> {
+    /// Makes `base`, an NCA and its section, the base game's RomFS that patch section `sec` (BKTR) relocates into: its relocation and subsection tables.
+    /// None: a base without a RomFS (Batman: Arkham Knight's 7 MB base, only ExeFS and a logo), so the update must carry every byte itself
+    pub fn set_base(&mut self, sec: usize, base: Option<(Nca, usize)>) -> Result<()> {
         let s = self.sec(sec)?.clone();
         if s.crypt_type != CRYPT_BKTR {
             return Err(NxError(format!(
@@ -439,18 +440,54 @@ impl Nca {
                 self.id
             )));
         }
+        // a code-only update can map the entire RomFS to the base, with no patch data or subsection entries
+        let base_only = roff == 0 && ssize == 0 && u32le(fh, 0x138) == 0;
         let lim = 0x4000..=(256u64 << 20);
         if !lim.contains(&rsize)
-            || !lim.contains(&ssize)
+            || !(base_only || lim.contains(&ssize))
             || roff.checked_add(rsize) != Some(soff)
             || soff.checked_add(ssize).is_none_or(|e| e > s.size)
         {
             return Err(NxError(format!("{}: BKTR tables out of bounds", self.id)));
         }
-        let (mut rb, mut sb) = (vec![0u8; rsize as usize], vec![0u8; ssize as usize]);
+        let mut rb = vec![0u8; rsize as usize];
         self.plain_read(sec, roff, &mut rb)?;
-        self.plain_read(sec, soff, &mut sb)?;
         let r = self.relocs(&rb, "relocation block")?;
+        if base.is_none() && r.iter().any(|x| x.patch == 0 && x.end > x.virt) {
+            return Err(NxError(format!(
+                "{}: the update reads parts of the base game's RomFS, and the base has no RomFS: the base is not the one this update was made for",
+                self.id
+            )));
+        }
+        let s = if base_only {
+            if r.is_empty() {
+                return Err(NxError(format!("{}: empty relocation block", self.id)));
+            }
+            if r.iter().any(|x| x.patch != 0) {
+                return Err(NxError(format!(
+                    "{}: patch data without a subsection table",
+                    self.id
+                )));
+            }
+            Vec::new()
+        } else {
+            self.subsecs(sec, (roff, soff, ssize), ctr_low, s.size)?
+        };
+        self.sections[sec].as_mut().unwrap().bktr = Some(Bktr { r, s });
+        self.base = base.map(|(n, base_sec)| (sec, Box::new(n), base_sec));
+        Ok(())
+    }
+
+    /// A patch section's subsection table (`ssize` bytes at `soff`, after the relocation table at `roff`)
+    fn subsecs(
+        &self,
+        sec: usize,
+        (roff, soff, ssize): (u64, u64, u64),
+        ctr_low: u32,
+        size: u64,
+    ) -> Result<Vec<Subsec>> {
+        let mut sb = vec![0u8; ssize as usize];
+        self.plain_read(sec, soff, &mut sb)?;
         let n = maps_raw::count(&sb, 0x3FF);
         if n == Err(Bad::Root) {
             return Err(NxError(format!("{}: bad subsection block", self.id)));
@@ -464,10 +501,8 @@ impl Nca {
         }
         let n = n.map_err(|_| NxError(format!("{}: bad subsection bucket", self.id)))?;
         let mut subs = vec![Subsec::default(); n + 1];
-        maps_raw::subsecs(&sb, &mut subs, data_end, ctr_low, s.size);
-        self.sections[sec].as_mut().unwrap().bktr = Some(Bktr { r, s: subs });
-        self.base = Some((sec, Box::new(base), base_sec));
-        Ok(())
+        maps_raw::subsecs(&sb, &mut subs, data_end, ctr_low, size);
+        Ok(subs)
     }
 
     /// Loads a compressed section's table (CompressionInfo @0x178: table offset and size from the data level, BucketTree header @0x188); a section
@@ -679,14 +714,13 @@ impl Nca {
     /// A patch section: each relocation's range from the base's raw section bytes or from the patch's own data (its subsection's counter)
     fn bktr_read(&self, sec: usize, mut off: u64, mut buf: &mut [u8]) -> Result<()> {
         let s = self.sec(sec)?;
-        let (Some(b), Some((_, base, base_sec))) =
-            (&s.bktr, self.base.as_ref().filter(|x| x.0 == sec))
-        else {
-            return Err(NxError(format!(
+        let no_base = || {
+            NxError(format!(
                 "{}: patch section {sec} has no base (the base game's NSP/XCI is needed)",
                 self.id
-            )));
+            ))
         };
+        let b = s.bktr.as_ref().ok_or_else(no_base)?;
         while !buf.is_empty() {
             let r = find_by_start(&b.r, off, |x| x.virt)
                 .filter(|r| off < r.end)
@@ -703,6 +737,8 @@ impl Nca {
                 .ok_or_else(|| NxError(format!("{}: relocation out of range", self.id)))?;
             let (part, rest) = buf.split_at_mut(k);
             if r.patch == 0 {
+                let base = self.base.as_ref().filter(|x| x.0 == sec);
+                let (_, base, base_sec) = base.ok_or_else(no_base)?;
                 base.read_raw(*base_sec, phys, part)?; // the base's raw bytes: its compression is the patched image's to undo
             } else {
                 let key = self.key()?;

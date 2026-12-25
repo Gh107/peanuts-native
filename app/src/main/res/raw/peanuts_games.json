@@ -1,6 +1,6 @@
 {
   "about": "Written by scripts/games_catalog.py from release/release-titles.txt, games/<title ID>/game.tsv and release/games.tsv. Do not edit by hand.",
-  "app_version": "0.2.2.1",
+  "app_version": "0.2.3",
   "readme_order": [
     "01006BB00C6F0000",
     "01008CF01BAAC000",
@@ -1265,7 +1265,7 @@
       ],
       "readme_update": "1.0.4",
       "package": "v262144",
-      "companion": false,
+      "companion": true,
       "since": "0.1.10",
       "contributors": [],
       "aka": [],
@@ -1413,7 +1413,7 @@
       ],
       "readme_update": "1.2.0",
       "package": "v262144",
-      "companion": false,
+      "companion": true,
       "since": "0.1.9",
       "contributors": [
         "shamonj03"
@@ -3504,7 +3504,7 @@
       ],
       "readme_update": "1.0.45861, 2.0.59001, 3.0.60151",
       "package": "v983040",
-      "companion": false,
+      "companion": true,
       "since": "0.1.9",
       "contributors": [
         "Alliance-Sky"

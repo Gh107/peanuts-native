@@ -1245,7 +1245,7 @@ public final class BuildService extends Service {
      * network. A kit that is not downloaded now is tried again by that game's own build (stepKit), which says why when it fails too
      */
     private void prefetchKits(BuildQueue q) {
-        if (!Kits.remote()) return;
+        if (!Kits.remote() || PnkFeedClient.feedAllowed(this)) return;   // the signed .pnk kits come one with each build
         java.util.List<String> ids = new java.util.ArrayList<>();
         for (BuildQueue.Item it : q.waiting()) ids.add(it.titleId());
         if (ids.size() < 2) return;   // one game: its own build gets its kit
@@ -1258,26 +1258,32 @@ public final class BuildService extends Service {
     /** A remote APK carries no shader tables: the game's build kit comes first (Kits), so a missing one stops the build in seconds, before anything is imported */
     private void stepKit(BuildRequest r) throws IOException {
         if (!Kits.remote()) return;
-        boolean hasPnk = PnkStore.installedMeta(this, r.titleId) != null;
-        if (hasPnk && !Kits.manifest(this).containsKey(r.titleId)) {
-            log("build kit: " + r.titleId + " is not in the remote manifest; the installed .pnk kit builds the game");
-        } else {
-            progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit");
-            try {
-                Kits.fetch(this, r.titleId, name, (done, total) -> progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit, " + BuildLogBundle.size(done) + " of " + BuildLogBundle.size(total)), this::log);
-            } catch (IOException e) {   // an installed .pnk kit is the game's build kit when the releases have none (PnkStore.placeForPack, in the packer)
-                if (!hasPnk) throw e;
-                log("build kit: none downloaded (" + e.getMessage() + "): the installed .pnk kit of " + r.titleId + " builds the game");
-            }
-        }
+        progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit");
+        Kits.Progress shown = (done, total) -> progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit, " + BuildLogBundle.size(done) + " of " + BuildLogBundle.size(total));
+        if (!signedKit(r.titleId, shown)) Kits.fetch(this, r.titleId, name, shown, this::log);
         // the kits of the game's other programs (Kits.programs), now, while downloads are allowed: program n's build runs after this one in the packer's
         // process, which asks no one. One that cannot be had now is logged; that program's build gets it then, or says why it cannot
         for (String id : Kits.programs(this, r.titleId)) {
-            if (PnkStore.installedMeta(this, id) != null) { log("build kit: program " + id + ": its installed .pnk kit"); continue; }
+            if (signedKit(id, (done, total) -> { })) continue;
             String program = name + " (program " + (Long.parseUnsignedLong(id, 16) & 0xF) + ", " + id + ")";
             try { Kits.fetch(this, id, program, (done, total) -> { }, this::log); }
             catch (IOException e) { log("build kit: " + program + ": not downloaded now: " + e.getMessage()); }
         }
+    }
+
+    /** Whether the game's .pnk kit builds it: the one in place, else the feed's newest signed one, brought now when the player allowed downloads */
+    private boolean signedKit(String id, Kits.Progress shown) {
+        if (PnkStore.installedMeta(this, id) == null && PnkFeedClient.feedAllowed(this) && !Kits.isUnsigned(this, id)) {   // (a kit file the player chose stays)
+            try {
+                dev.peanuts.ui.KitWork.get(this, id, new PnkFeedClient.Progress() {
+                    @Override public void at(long done, long total) { shown.at(done, total); }
+                    @Override public boolean stopped() { return cancelled; }
+                });
+            } catch (Exception | LinkageError e) { log("build kit: the signed .pnk kit of " + id + " did not come: " + e); }
+        }
+        PnkStore.InstalledKit k = PnkStore.installedMeta(this, id);
+        if (k != null) log("build kit: the .pnk kit " + k.version + " builds " + id);
+        return k != null;
     }
 
     private void stepCompanion(BuildRequest r, File pack) throws IOException {

@@ -832,12 +832,7 @@ fn compute(
     if only_try && (!host.c.cache_control || too_large) {
         return out;
     }
-    let binds = match e.bind_count {
-        0 => &[][..],
-        // SAFETY: the shader's binding records.
-        n => unsafe { std::slice::from_raw_parts(cs.shader.binds.cast::<Bind>(), n.into()) },
-    };
-    let spills = binds.iter().any(|b| b.kind == SHARED_SPILL);
+    let spills = cs.binds().iter().any(|b| b.kind == SHARED_SPILL);
     let pin = PinnedSize {
         size: cs.pin(),
         ..Default::default()

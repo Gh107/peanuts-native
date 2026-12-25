@@ -314,7 +314,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(s.count('PortInstall.convert('), 1)
         self.assertIn('confirm((x, w) -> convert(m, of))', s, 'a conversion only after its question')
         self.assertIn('ModsSection.convertAsk(', read(APP / 'src/main/java/dev/peanuts/app/MainActivity.java'), 'Play asks before it starts such a mod')
-        self.assertIn('else if (dev.peanuts.build.ModKits.fetches()) card.addView(KitsUi.modRow(a));', read(JAVA / 'ui/LibrarySettings.java'))
+        self.assertIn('if (dev.peanuts.build.ModKits.fetches()) card.addView(KitsUi.modRow(a));', read(JAVA / 'ui/LibrarySettings.java'))
         self.assertIn('r("Mod kits", "kit")', read(JAVA / 'ui/SettingsSections.java'))
 
 

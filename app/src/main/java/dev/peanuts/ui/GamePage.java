@@ -523,7 +523,7 @@ public final class GamePage {
         }
         b.setText(entry.fromFile ? "Signed kit" : entry.impact == dev.peanuts.build.PnkFeedClient.UpdateImpact.FRESH_INSTALL
                 ? "Get kit"
-                : KitsUi.pnkIsPlayOnly(entry) ? "Update kit" : "Update kit (rebuild)");
+                : KitsUi.pnkIsPlayOnly(entry) || entry.impact == dev.peanuts.build.PnkFeedClient.UpdateImpact.UPDATE ? "Update kit" : "Update kit (rebuild)");
         b.setContentDescription(KitsUi.pnkImpactDetail(entry));
         b.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> KitsUi.downloadPnkUpdate(a, entry, f.again)));
         b.setVisibility(View.VISIBLE);

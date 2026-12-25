@@ -48,6 +48,13 @@ class Extract(unittest.TestCase):
     def run_main(self, *args):
         with contextlib.redirect_stdout(io.StringIO()): ne.main([str(a) for a in args])
 
+    def test_other_program_has_its_own_folder(self):
+        for kind, root in ((ne.nup.BASE, 'base'), (ne.nup.UPDATE, 'updates/65536')):
+            package = ne.nup.Package(0, int(TITLE, 16) + 2, 0, 0, 0, 65536, kind, 0)
+            self.assertEqual(ne.target(package), Path(root) / 'program/2')
+            package.own = 2   # a file containing just that program
+            self.assertEqual(ne.target(package), Path(root))
+
     def test_round_trip(self):
         out = Path(self.tmp.name) / 'out-all'
         self.run_main(self.nup, out)

@@ -106,6 +106,19 @@ int main(void) {
     CHECK(!h_fs_IsMounted("scratch"), "Unmount releases the scratch disk name");
     CHECK(h_fs_MountRamDisk("scratch", NULL, 0) == RES_OK, "remount the same scratch disk name");
     CHECK(h_fs_GetEntryType(&kind, "scratch:/marker") != RES_OK, "the remounted disk is empty");
+    CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a directory with one file");
+    CHECK(h_fs_DeleteDir("scratch:/dir") == RES_DIR_NOT_EMPTY, "DeleteDirectory of a directory with entries answers DirectoryNotEmpty");
+    CHECK(h_fs_DeleteFile("scratch:/dir/entry") == RES_OK && h_fs_DeleteDir("scratch:/dir") == RES_OK, "and deletes it once it is empty");
+    // the root of a mount: emptied, and still there to write to
+    static const char *const roots[] = {"scratch:/", "scratch://", "scratch:/."};
+    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
+        CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a file in a directory of the root");
+        CHECK(h_fs_DeleteDir(roots[i]) == RES_DIR_NOT_EMPTY, "DeleteDirectory of a root with entries answers DirectoryNotEmpty");
+        CHECK(h_fs_DeleteDirRec(roots[i]) == RES_OK && h_fs_GetEntryType(&kind, "scratch:/dir") != RES_OK, "DeleteDirectoryRecursively empties a root");
+        CHECK(h_fs_DeleteDir(roots[i]) == RES_OK, "DeleteDirectory of an empty root succeeds");
+        CHECK(h_fs_RenameDir(roots[i], "scratch:/moved") != RES_OK, "a root is not renamed");
+        CHECK(h_fs_CreateFile("scratch:/marker", 8) == RES_OK && h_fs_CleanDirRec(roots[i]) == RES_OK && h_fs_GetEntryType(&kind, "scratch:/marker") != RES_OK, "it takes files after that, and CleanDirectoryRecursively empties it");
+    }
     h_fs_Unmount("scratch");
     CHECK(!rmdir(ramdisks), "Unmount removes the scratch disk and the game's temporary storage holds none");
     unsetenv("DM_TEMP");

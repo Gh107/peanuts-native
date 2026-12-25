@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	6d9106f0a9c2a06d99839a9b40ef5d703f377bb9682886c9cfee9e0f348095f3
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-07	0.2.0	f56aa7d3d4cbd008b1fda7df1e1b754fd82973d0017946ea1dc90fc512998a11
 changed	The app now keeps the start from hanging for every Unity 2018 game, so this kit no longer carries its own fix. A phone check that the start no longer hangs with the general rule is still to do.	igawa6
 version	1.0.0	2026-11-25	0.1.8	adabb8f656da888c0c07cc85e31b36b46ba7525755676fe4e8cbb96c3de0e395

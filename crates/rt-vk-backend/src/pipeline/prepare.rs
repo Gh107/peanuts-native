@@ -31,7 +31,7 @@ use rt_pso::module::host::Few;
 use rt_pso::played::pn_played_advise_drop;
 use rt_pso::prep_guard::*;
 use rt_pso::programs::Program;
-use rt_pso::pso_gate::pn_pso_prep_low_mem;
+use rt_pso::pso_gate::{PN_PSO_GATE_MAPS_BUDGET_PCT, pn_pso_prep_low_mem, prep_maps_full};
 use rt_pso::shard_idx;
 use std::ffi::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -745,6 +745,16 @@ fn keep_within(
             log(&format!(
                 "preparing shaders: budget stop at program {low} (MemAvailable {} MiB < {} MiB, RssAnon {held} MiB)",
                 input.avail_mb, d.stop_floor_mb
+            ));
+        }
+        return;
+    }
+    // a large library's modules can use up the maps while GiBs are free, and then the driver's own allocations fail
+    let (maps, most) = step.host.c.gate.maps();
+    if prep_maps_full(maps.into(), most.into()) {
+        if !step.low_memory.swap(true, SeqCst) {
+            log(&format!(
+                "preparing shaders: {maps} of {most} memory maps, over the budget of {PN_PSO_GATE_MAPS_BUDGET_PCT} %: stopped at program {low}; the rest is prepared at the next start"
             ));
         }
         return;

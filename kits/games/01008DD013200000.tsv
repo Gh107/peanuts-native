@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.4	2026-12-24	0.2.3	48dbe96271f0dcffe9bc2090726260dd2c6cf22d60052e6e9bb51e628221c191
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.3	2026-12-11	0.2.1	d5357ac35c696d8f1b25037e19efc93e0f43c3e109d2ea8cfe103ce87e1dc603
 fixed	The game should now start on Qualcomm's driver and no longer crash now and then at the start.	ltkien0105	1212,1213,2690
 version	1.0.2	2026-12-10	0.2.0	902ea8f049f14799bb6d3fb4affe822b123ba0a46163e0d9b5c4091d64f3211a

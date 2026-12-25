@@ -145,7 +145,7 @@ class Overlays(unittest.TestCase):
         with redirect_stdout(io.StringIO()): romfs_rows.main(['romfs_rows.py', 'diff', str(prof / 'rows/romfs.tsv'), str(self.romfs), str(self.d / 'mod'), 'Bcsv/A.bcsv'])
         self.g = G(prof, [('variant', '60', 'main', '60fps'), ('variant_romfs', '60', 'rows/romfs.tsv')])
         self.out = self.d / 'pack'; (self.out / '60').mkdir(parents=True)
-        (self.out / '60/main.patched.bin').write_bytes(b'x'); (self.out / '60/main.android.key').write_text('k variant=60\n')
+        (self.out / '60/main.patched.bin').write_bytes(b'x'); (self.out / '60/main.fixups.tsv').write_text('layout\n'); (self.out / '60/main.android.key').write_text('k variant=60\n')
 
     def run_(self, ids):
         buf = io.StringIO()
@@ -168,9 +168,11 @@ class Overlays(unittest.TestCase):
         self.assertFalse((self.out / '60/romfs-orig').exists(), 'nor its originals')
 
     def test_an_unfinished_rewrite_is_not_listed(self):
-        (self.out / '60/main.android.key').unlink()
-        r, log = self.run_({'main': 'aa' * 16})
-        self.assertEqual(r, []); self.assertIn('no rewritten main', log)
+        for f in ('main.fixups.tsv', 'main.android.key'):   # its layout too: the host cannot start without it (#2080)
+            (self.out / '60' / f).unlink()
+            r, log = self.run_({'main': 'aa' * 16})
+            self.assertEqual(r, []); self.assertIn('no rewritten main', log)
+            (self.out / '60' / f).write_text('back\n')
 
     def test_a_variant_without_game_data(self):
         self.g = G(self.g.dir, [('variant', '60', 'main', '60fps')])

@@ -46,7 +46,8 @@ def swap_code():
     (ENOTDIR), which bionic's and glibc's take, so on the Mac swap_rm_tree removes a file itself"""
     s = PLAT.read_text()
     a = s.index('static int swap_rm_cb'); b = s.index('// Linux keeps an application')
-    code = s[a:b]   # plat_rename_swap included (#485)
+    helper = s.index('static struct dirent *save_next(')
+    code = s[helper:s.index('\n}', helper) + 2] + '\n' + s[a:b]   # plat_rename_swap included (#485)
     assert 'RENAME_EXCHANGE */' not in code, 'a commit keeps the save folder itself (#485): no directory exchange'
     code = 'int plat_rename_swap(const char *a, const char *b);\n' + code
     rm = 'static int swap_rm_tree(const char *p) { return nftw(p, swap_rm_cb, 16, FTW_DEPTH | FTW_PHYS); }'
@@ -258,11 +259,11 @@ class HostSwap(unittest.TestCase):
         refuse while a .pend1 / .pend2 is still there (a clone of the half-updated folder would lose files at the next commit)"""
         src = (Path(__file__).resolve().parents[2] / 'engine/host/hle_fs.c').read_text()
         a = src.index('static int save_journal_pending'); fn = src[a:src.index('\n}\n', a) + 3]
-        self.assertEqual(src.count('save_journal_pending('), 4, 'the helper and its three users: reclone, dm_fs_clone_committed, the commit')
+        self.assertEqual(src.count('save_journal_pending('), 5, 'the helper and its four users: mount, reclone, dm_fs_clone_committed, the commit')
         a = src.index('int dm_fs_clone_committed'); self.assertIn('save_journal_pending(dir)', src[a:src.index('\n}\n', a)])
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            (d / 't.c').write_text('#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n#include <string.h>\n'
+            (d / 't.c').write_text('#include <errno.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n#include <string.h>\n'
                 'static int stuck; void plat_swap_recover(const char *dir) { char m[1300]; if (stuck) return; snprintf(m, sizeof m, "%s.pend1", dir); unlink(m); snprintf(m, sizeof m, "%s.pend2", dir); unlink(m); }\n'
                 + fn + 'int main(int c, char **v) { stuck = atoi(v[2]); return save_journal_pending(v[1]); }\n')
             subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / 't'), str(d / 't.c')], check=True, capture_output=True, text=True)
@@ -325,6 +326,7 @@ int main(int argc, char **argv) {
         if (plat_clone_changed(argv[2], argv[3], neu)) return 1;
         int r = plat_rename_swap(neu, argv[3]); if (!r) swap_rm_tree(neu); return r == -2 ? 2 : r ? 1 : 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "recover")) { plat_swap_recover(argv[2]); return 0; }
     if (argc == 4 && !strcmp(argv[1], "update")) return plat_update_tree(argv[2], argv[3]) ? 1 : 0;
     return 3;
 }
@@ -377,6 +379,65 @@ class HostDelta(unittest.TestCase):
 
     def run_delta(self, *a):
         return subprocess.run([str(self.d / 'delta'), *map(str, a)], capture_output=True, text=True)
+
+    def test_directory_error_does_not_finish_commit(self):
+        fault = """
+static DIR *fail_reads;
+static DIR *fault_open(const char *p) {
+    DIR *d = opendir(p);
+    if (getenv("FAIL_DIR") && !strcmp(p, getenv("FAIL_DIR"))) fail_reads = d;
+    return d;
+}
+static struct dirent *fault_read(DIR *d) {
+    if (d == fail_reads) { errno = EIO; return NULL; }
+    return readdir(d);
+}
+static ssize_t fault_marker(int fd, void *p, size_t n) {
+    if (getenv("FAIL_MARKER")) { errno = EIO; return -1; }
+    return read(fd, p, n);
+}
+static int fault_lstat(const char *p, struct stat *st) {
+    if (getenv("FAIL_LSTAT") && !strcmp(p, getenv("FAIL_LSTAT"))) { errno = EIO; return -1; }
+    return lstat(p, st);
+}
+#define lstat fault_lstat
+#define read fault_marker
+#define opendir fault_open
+#define readdir fault_read
+"""
+        (self.d / 'fault.c').write_text(DELTA_HARNESS % (fault + delta_code()))
+        subprocess.run(['cc', '-std=gnu11', '-o', str(self.d / 'fault'), str(self.d / 'fault.c')], check=True)
+        s, w = self.save_and_work()
+        (w / 'slot0.bin').write_text('new')
+        staged = Path(str(s) + '.new')
+        marker = Path(str(s) + '.pend2')
+        for folder, status in ((w, 1), (staged, 2)):
+            r = subprocess.run([str(self.d / 'fault'), 'commit', str(w), str(s)],
+                               env=dict(os.environ, FAIL_DIR=str(folder)), capture_output=True, text=True)
+            self.assertEqual(r.returncode, status, r.stdout + r.stderr)
+            self.assertEqual((s / 'slot0.bin').read_text(), 'old')
+            self.assertFalse(Path(str(s) + '.pend1').exists())
+            self.assertEqual(marker.exists(), status == 2)
+            if status == 1:
+                if staged.exists(): shutil.rmtree(staged)
+            else:
+                self.assertEqual((staged / 'slot0.bin').read_text(), 'new')
+
+        recover = [str(self.d / 'fault'), 'recover', str(s)]
+        subprocess.run(recover, env=dict(os.environ, FAIL_MARKER='1'), check=True)
+        self.assertTrue(marker.exists())
+        self.assertEqual((staged / 'slot0.bin').read_text(), 'new')
+        subprocess.run(recover, check=True)
+        self.assertEqual((s / 'slot0.bin').read_text(), 'new')
+        self.assertFalse(marker.exists() or staged.exists())
+
+        aside = s / '.dm-old-slot0.bin'   # a stop between a swap's two renames; the new file cannot be looked up at the next start
+        aside.write_text('old')
+        subprocess.run(recover, env=dict(os.environ, FAIL_LSTAT=str(s / 'slot0.bin')), check=True)
+        self.assertEqual((s / 'slot0.bin').read_text(), 'new')
+        subprocess.run(recover, check=True)
+        self.assertEqual((s / 'slot0.bin').read_text(), 'new')
+        self.assertFalse(aside.exists())
 
     def test_folder_guest_name_and_mode_reach_the_save(self):
         s, w = self.save_and_work()
@@ -476,8 +537,7 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
 
     def recorded_full_copy(self):
         code, probe = delta_code(), 'static int fs_case_insensitive(const char *dir) {'
-        h = DELTA_HARNESS.replace('    return 3;\n}', '    if (argc == 3 && !strcmp(argv[1], "recover")) { plat_swap_recover(argv[2]); return 0; }\n    return 3;\n}')
-        (self.d / 'rec.c').write_text(h % (self.RECORDER + code.replace(probe, probe + ' (void)dir; return 1;', 1)))
+        (self.d / 'rec.c').write_text(DELTA_HARNESS % (self.RECORDER + code.replace(probe, probe + ' (void)dir; return 1;', 1)))
         r = subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(self.d / 'rec'), str(self.d / 'rec.c')], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         s, w = self.save_and_work()
@@ -543,7 +603,7 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
         self.assertIn('fs_case_insensitive(to)', body, 'plat_clone_changed asks before it copies a delta')
         self.assertIn('fold ? &clash : NULL', body, 'a folding volume has its names checked exactly')
         main = 'int main(int c, char **v) { return fs_case_insensitive(v[1]); }\n'
-        head = '#include <stdio.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
+        head = '#include <errno.h>\n#include <stdio.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
         fold = ('static int fold_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); *n++ = 0; DIR *d = opendir(q); struct dirent *e;\n'
                 'while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, n)) { char r[4400]; snprintf(r, sizeof r, "%s/%s", q, e->d_name); closedir(d); return lstat(r, st); }\n'
                 'if (d) closedir(d); errno = ENOENT; return -1; }\n#define lstat(p, s) fold_lstat(p, s)\n')
@@ -551,10 +611,12 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
             d = Path(d)
             (d / 'cs.c').write_text(head + fn + main)
             (d / 'ci.c').write_text(head + '#include <dirent.h>\n#include <errno.h>\n#include <strings.h>\n' + fold + fn + main)
-            for n in ('cs', 'ci'): subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / n), str(d / (n + '.c'))], check=True, capture_output=True, text=True)
+            (d / 'io.c').write_text(head + '#define lstat(p, s) (errno = EIO, -1)\n' + fn + main)
+            for n in ('cs', 'ci', 'io'): subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / n), str(d / (n + '.c'))], check=True, capture_output=True, text=True)
             (d / 'dir').mkdir()
             self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'dir')]).returncode, 0, 'a case-sensitive volume keeps the delta copy')
             self.assertEqual(subprocess.run([str(d / 'ci'), str(d / 'dir')]).returncode, 1, 'a case-folding volume is found')
+            self.assertEqual(subprocess.run([str(d / 'io'), str(d / 'dir')]).returncode, 1, 'a failed lookup needs exact names')
             self.assertEqual(list((d / 'dir').iterdir()), [], 'the probe file is removed')
             self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'nope')]).returncode, 1, 'a folder that cannot be probed counts as folding')
 

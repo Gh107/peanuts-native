@@ -138,6 +138,14 @@ final class KitFile {
             ask("warning", title, sub).say(say).note(NOTHING).show("OK", null, null, null, null, null);
         }
 
+        /** The file itself is no good: another one can be picked at once */
+        private void pickAnother(String title, String say) {
+            closeSteps();
+            drop();
+            Feel.refused(a);
+            ask("warning", title, fileName).say(say).note(NOTHING).show("Pick another file", () -> pick(a, false, wanted, then), null, null, "OK", null);
+        }
+
         private void cannot(PnkImporter.PnkException e) {
             android.util.Log.w("peanuts", "kit file " + fileName + " [" + e.code + "]: " + e.getMessage());
             if (stopped) return;
@@ -171,8 +179,8 @@ final class KitFile {
                     case OLD_KIT: older(f, OldKit.titleId(f)); break;
                     case MOD_KIT: mod(f); break;
                     case COMPANION: companion(f, false); break;
-                    case DAMAGED: ui(() -> no("This file is damaged", fileName, "It cannot be read to its end. Copy or download it again.")); break;
-                    default: ui(() -> no("This is not a kit or a companion", fileName, "Build kits end in .pnk, older ones in .zip, and companions in .dsmod.zip."));
+                    case DAMAGED: ui(() -> pickAnother("This file is damaged", "It cannot be read to its end. Copy or download it again.")); break;
+                    default: ui(() -> pickAnother("This is not a kit or a companion", "Build kits end in .pnk, older ones in .zip, and companions in .dsmod.zip."));
                 }
             });
         }
@@ -271,7 +279,7 @@ final class KitFile {
                 if (x == null) done(name, id, v.version, false); else ask("warning", "The kit was not downloaded", name + ", build kit " + v.version).say(KitWork.words(x)).show("OK", null, null, null, null, null);
                 if (then != null) then.run();
             });
-            Toasts.makeText(a, "Getting kit " + v.version, Toast.LENGTH_SHORT).show();
+            KitAsk.fetching(a, "Getting the signed kit", name + ", build kit " + v.version, "k:" + id);
         }
 
         /** held: the version that is not offered again now, because the player just chose this file over it */
@@ -314,10 +322,19 @@ final class KitFile {
                 KitAsk q = ask("kit", "An older kit file", name);
                 if (v != null) q.say("Peanuts Native uses .pnk kits now, and there is a signed one for this game.").card(true, "Better: the signed kit " + v.version, "Checked by the project, with the fixes made since.")
                         .show("Get " + v.version, () -> signedInstead(e.name, id, v), "Change the old file", () -> trust(f, name, v.version), "Cancel", null);
-                else if (nothingRead()) q.say("There is no internet, so the app cannot see whether a signed kit is there. You can try again later or change this file now.")
-                        .show("Change the file", () -> trust(f, name, null), null, null, "Cancel", null);
+                else if (nothingRead()) q.say("There is no internet, so the app cannot see whether a signed kit is there. You can try again or change this file now.")
+                        .show("Try again", () -> lookAgain(f, id, name), "Change the file", () -> trust(f, name, null), "Cancel", null);
                 else q.say("There is no signed kit for this game yet. The app can change this file into a .pnk on this device.").card(false, "It is not signed then", KitAsk.UNSIGNED).trust()
                         .note("Your .zip stays where it is. The app tells you when a signed kit comes out.").show("Change and use it", () -> convert(f, name, null), null, null, "Cancel", null);
+            });
+        }
+
+        private void lookAgain(File f, String id, String name) {
+            open("folder", "An older kit file", name, null, true, "Looking for a signed kit of this game");
+            work(() -> {
+                PnkFeedClient.syncFeedManual(app, null);
+                if (stopped) { drop(); return; }
+                older(f, id);
             });
         }
 
@@ -338,21 +355,40 @@ final class KitFile {
                 String id = p.titleId.toUpperCase(Locale.ROOT), why = Kits.pnkCodeProblem(app, pnk, id, p.tier.level);
                 if (why != null) {
                     android.util.Log.w("peanuts", "kit file " + fileName + ": " + why);
-                    ui(() -> no("This older kit cannot be used", name, "It was not used because " + why + ". On peanuts-kits you can ask for a signed one."));
+                    ui(() -> {
+                        closeSteps();
+                        drop();
+                        Feel.refused(a);
+                        ask("warning", "This older kit cannot be used", name).say("It was not used because " + why + ".").note("On peanuts-kits you can ask for a signed kit. " + NOTHING)
+                                .show("OK", null, "Open peanuts-kits", () -> page(), null, null);
+                    });
                     return;
                 }
                 ui(() -> put(p, true, held));   // from here on it cannot be stopped
             });
         }
 
-        private void mod(File f) throws IOException {
+        private void page() {
+            try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/davdxpx/peanuts-kits"))); }
+            catch (android.content.ActivityNotFoundException e) { Toasts.makeText(a, "No app on this device opens web pages.", Toast.LENGTH_LONG).show(); }
+        }
+
+        private void mod(File f) {
+            ui(() -> {
+                closeSteps();
+                ask("folder", "This is a mod kit", fileName).say("It belongs to a mod, not to the game. The app puts it with the mod.")
+                        .show("Add to the mod", () -> work(() -> addMod(f)), null, null, "Cancel", null);
+            });
+        }
+
+        private void addMod(File f) throws IOException {
             Kits.Taken t;
             try (InputStream in = new java.io.FileInputStream(f)) { t = Kits.importFile(app, in); }
             ui(() -> {
                 closeSteps();
                 drop();
                 if (t.mod == null) return;
-                ask("check", "This is a mod kit", fileName).say("It belongs to a mod, not to the game. Version " + t.mod.version + " is added, and the game's Mods & Cheats offers it for the mod.").show("OK", null, null, null, null, null);
+                ask("check", "The mod kit is added", fileName).say("Version " + t.mod.version + " is with its mod now. The game's Mods & Cheats offers it.").show("OK", null, null, null, null, null);
                 if (then != null) then.run();
             });
         }
@@ -364,7 +400,7 @@ final class KitFile {
             try { info = CompanionFile.read(f, fileName); }
             catch (CompanionFile.Refused e) {
                 boolean damaged = CompanionFile.Refused.DAMAGED.equals(e.code);
-                ui(() -> no(damaged ? "This file is damaged" : "This companion cannot be used", fileName, e.getMessage()));
+                ui(() -> { if (damaged) pickAnother("This file is damaged", e.getMessage()); else if (CompanionFile.Refused.NEEDS_NEWER_APP.equals(e.code)) newerApp(fileName, e.getMessage()); else no("This companion cannot be used", fileName, e.getMessage()); });
                 return;
             }
             String id = info.titleId.toUpperCase(Locale.ROOT);
@@ -389,7 +425,26 @@ final class KitFile {
             });
         }
 
+        private void newerApp(String sub, String say) {
+            closeSteps();
+            drop();
+            Feel.refused(a);
+            ask("warning", "This companion needs a newer app", sub).say(say).note(NOTHING).show("Update the app", () -> UpdatePage.open(a), null, null, "Cancel", null);
+        }
+
+        /** A running game keeps its companion's files open: installed as soon as it is closed */
+        private void waitForGame(Runnable then) {
+            ask("warning", "Close the game first", fileName).say("A game is running. The companion can change once it is closed.").show("Install when it closes", () -> {
+                open("companion", "Close the game first", fileName, "Keep the app open until then.", true, "Waiting for the game to close");
+                work(() -> {
+                    while (!stopped && dev.peanuts.companion.Installer.gameRunning(app)) try { Thread.sleep(1000); } catch (InterruptedException e) { stopped = true; }
+                    if (stopped) drop(); else ui(then);
+                });
+            }, null, null, "Cancel", null);
+        }
+
         private void install(File f, String name, String version, String newest, boolean older, CompanionPort.Item known) {
+            if (dev.peanuts.companion.Installer.gameRunning(app)) { waitForGame(() -> install(f, name, version, newest, older, known)); return; }
             open("companion", "Installing the companion", name + ", companion " + version, "The companion you have now stays until this one is complete.", false, "Checking every part", "Putting it beside the game");
             work(() -> {
                 CompanionImport.Done d;
@@ -407,7 +462,8 @@ final class KitFile {
                             closeSteps();
                             ask("companion", "This companion is older", name).say(e.getMessage()).note("The one you have stays on this device, and you can go back to it under its versions.")
                                     .show("Install " + version, () -> install(f, name, version, newest, true, known), null, null, "Cancel", null);
-                        } else no(CompanionFile.Refused.NEEDS_NEWER_APP.equals(e.code) ? "This companion needs a newer app" : "This companion cannot be used", name + ", companion " + version, e.getMessage());
+                        } else if (CompanionFile.Refused.NEEDS_NEWER_APP.equals(e.code)) newerApp(name + ", companion " + version, e.getMessage());
+                        else no("This companion cannot be used", name + ", companion " + version, e.getMessage());
                     });
                     return;
                 }

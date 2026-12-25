@@ -1,3 +1,5 @@
 # kit notes	format 1
+version	1.0.1	2026-12-24	0.2.3	d52def6dec00096ed6620b6d4cf139a99faf9004eca437cb18449d09f116bd4c
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.0	2026-12-10	0.2.0	22cd5d71708229749120a675e569186c93167d07f021b23fac34468e1d864542
 new	Builds version 1.0.2.	Alliance-Sky	1199,2491

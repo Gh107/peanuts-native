@@ -691,13 +691,7 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
             int ex = nx_nca_find_section(pn, NX_FS_PFS0), ro = nx_nca_find_section(pn, NX_FS_ROMFS);
             if (ro >= 0 && pn->sec[ro].crypt_type == 4) {
                 if (!base_prog) NX_FAIL("the update v%u patches the base game's RomFS: the base %s must be among the inputs", t->version, base_title_id);
-                // a base whose program NCA has no RomFS section (Batman: Arkham Knight's 7 MB base, only ExeFS and a logo) gives the patch no base: its
-                // relocations must then all point into the update's own data. One that points into the base is refused here, before the check below would
-                // read it and call the update damaged
-                if (nx_nca_set_base(pn, ro, base_rom >= 0 ? base_prog : NULL, base_rom)) goto out;
-                if (base_rom < 0) { const NxBktr *b = pn->sec[ro].bktr;
-                    for (uint32_t r = 0; r < b->nr; r++) if (!b->r[r].patch && b->r[r].end > b->r[r].virt)
-                        NX_FAIL("the update v%u reads parts of the base game's RomFS, and the base %s has no RomFS: the base is not the one this update was made for", t->version, base_title_id); }
+                if (nx_nca_set_update_base(pn, ro, base_prog, base_rom, t->version)) goto out;   // (a base with no RomFS section: the update must carry every byte itself)
                 // the patched image against the update's own hash levels (an NCZ was checked whole already): what the update carries and what it maps from the
                 // base, as the writer reads it. The base's bytes are checked against the base's levels on the way (bktr_read), so each file is named for its own
                 // over a base with no RomFS every byte it checks is the update's own

@@ -160,16 +160,36 @@ public class Sheet extends AlertDialog.Builder {
             if (e.getAction() == KeyEvent.ACTION_UP) d.onBackPressed();   // as Back: a dialog that is not cancelable stays
             return true;
         });
+        Window w = d.getWindow();
+        if (w != null) {
+            dev.peanuts.app.PadFocus.watch(w);
+            if (Feel.pad(c)) w.getDecorView().post(() -> focus(d));   // once it shows
+        }
+        ListView l = d.getListView();
+        if (l != null) l.setSelector(dev.peanuts.app.PadFocus.frame(d.getContext()));
         return d;
+    }
+
+    /**
+     * A dialog a controller opened starts with the focus. Android 13 and newer open its window in touch mode, where it takes none and refuses every requestFocus
+     * until the next key: out of it, onto the view the caller chose (setFocusedByDefault), else the first; a text that does not scroll leaves it to the buttons
+     */
+    private static void focus(AlertDialog d) {
+        if (d.getWindow() == null || d.getCurrentFocus() != null) return;
+        View root = d.getWindow().getDecorView();
+        root.requestFocusFromTouch();
+        root.restoreDefaultFocus();
+        View f = d.getCurrentFocus();
+        if (!(f instanceof ScrollView) || f.canScrollVertically(1)) return;
+        for (int b : new int[] {AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEUTRAL}) {
+            Button x = d.getButton(b);
+            if (x != null && x.isShown() && x.requestFocus()) return;
+        }
     }
 
     @Override public AlertDialog show() {
         AlertDialog d = create();
         d.show();
-        Window w = d.getWindow();
-        if (w != null) dev.peanuts.app.PadFocus.watch(w);
-        ListView l = d.getListView();
-        if (l != null) l.setSelector(dev.peanuts.app.PadFocus.frame(d.getContext()));
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
         return d;

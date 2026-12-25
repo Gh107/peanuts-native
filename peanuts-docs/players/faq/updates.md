@@ -61,7 +61,7 @@ kept, so they show without internet after that. A newer version's page shows its
 
 ### How do I tell which version I have?
 
-Settings › **About** shows it under the app's name, for example `peanuts-native-0.2.2.1`. A test build ends in `-dev`. Every log
+Settings › **About** shows it under the app's name, for example `peanuts-native-0.2.3`. A test build ends in `-dev`. Every log
 starts with it too, so a log you share says which version made it.
 
 ## After an update

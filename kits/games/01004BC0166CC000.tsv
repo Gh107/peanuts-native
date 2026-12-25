@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.3	2026-12-24	0.2.3	dbfe716e9e6671a46d08a7f4509853a579a5cebb4a48dc7d03f559c9f0286619
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.2	2026-12-10	0.2.0	b4a14c21774dbba72af008eee93e0e9610985a52cf303fe8ece4da9f0c110f7c
 changed	Object flicker fix no longer turns itself on with a Turnip driver: the app now counts what the GPU draws the way the game expects. If characters or enemies vanish for a frame again, turn it on in the game's settings.	igawa6	2330
 version	1.0.1	2026-12-06	0.2.0

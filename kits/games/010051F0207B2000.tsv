@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.2.5	2026-12-24	0.2.3	cb9b02cba89efd014fe3ec42182554ace1580c3d3abf5aa97e395d22cfa8c1af
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.2.4	2026-12-07	0.2.0	3795be7e894f0786df387e097af568b4522d9840d3edef97450b0f6b44c58e0d
 shaders	After an app update, only the shaders that changed are prepared again.	davdxpx	2072
 fixed	Updated build files. The game plays as before.	igawa6	1933,1943,2072

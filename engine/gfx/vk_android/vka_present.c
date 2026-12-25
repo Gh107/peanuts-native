@@ -476,10 +476,12 @@ static int present_one(const pq_item *it) {
     VkResult rb_fw = VK_SUCCESS;   // the wait's result is kept for the texture readback below (it was a variable of the loop)
     for (; g_fr[k].submitted && !vka_hung() && (rb_fw = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
-    // texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this
-    // present hands over the copies that rode on frame k's fence (just waited for: rb_fw says how that ended), records the queued ones below and notes their fence
+    // texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this present hands over the copies that rode on
+    // frame k's fence, records the queued ones below and notes their fence. After a wait that failed the copy may be in flight still: the slot stays as it is for the next one, unless the device is lost
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
-    if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
+    if (rb_fw == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on a present");
+    if (rb && (rb_fw == VK_SUCCESS || rb_fw == VK_ERROR_DEVICE_LOST)) vka_rb_poll(g_fr[k].fence, rb_fw);
+    if (rb_fw != VK_SUCCESS) { vka_tex_drop(im); return 0; }
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (!fsr_wanted()) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     VkFence af = acq_fence(k);
@@ -635,26 +637,24 @@ static int present_one(const pq_item *it) {
         pn_sched_acq_wait_note(aw, ar != VK_SUCCESS);
         g_fg_acq_ns += aw;   // the display holding the image back, as a wait inside the acquire is
     }
-    // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android
-    // already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; the HAL's present_gate_wait_ms: 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
+    // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain_until): on Turnip the driver would hold the copy back behind the gated work while Android already shows the image.
+    // DM_VK_PRESENT_GATE_WAIT=<ms> (live; the HAL's present_gate_wait_ms: 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
+    double gw_ms = (double)vka_hal_defaults()->present_gate_wait_ms;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     float gw_raw = live ? pres_live_f32(&live->present_gate_wait_ms_bits, -1.0f) : -1.0f;
-    double gw_ms = gw_raw < 0.0f ? (double)vka_hal_defaults()->present_gate_wait_ms : (double)gw_raw;
-#else
-    double gw_ms = (double)vka_hal_defaults()->present_gate_wait_ms;
+    if (gw_raw >= 0.0f) gw_ms = gw_raw;
 #endif
-    uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
+    uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(), gw_until = gw_t0 + gw_ns; int gw_had = 0, gw_left = 0;   // (the deadline can pass while the queue lock is dropped)
     for (;;) {
         pthread_mutex_lock(&V.qmu);
         gw_left = vka_hung() ? 0 : vka_gate_pending();
-        if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
+        if (!gw_left || !gw_ns || now_ns() >= gw_until) break;
         pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
-        gw_had = 1; vka_gate_drain(gw_ns - (now_ns() - gw_t0));
+        gw_had = 1; vka_gate_drain_until(gw_until);
     }
     char gw_line[256];   // (noted under the queue lock)
     if (pn_sched_gate_wait_note(gw_had ? now_ns() - gw_t0 : 0, gw_had, gw_left > 0, gw_ns != 0, gw_line, sizeof gw_line)) VLOG("%s", gw_line);
-    // Never a wait for a value no earlier submission signals: the queue runs its batches in order, so the copy would wait for a submission queued behind it, and neither ever
-    // runs (gpb_present takes vka_fence_queued for that; this holds it under the queue lock)
+    // Never a wait for a value no earlier submission signals: the queue runs its batches in order, so the copy would wait for a submission queued behind it, and neither ever runs (gpb_present takes vka_fence_queued for that; this holds it under the queue lock)
     if (wv[1] > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("present ticket %llu waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)it->ticket, (unsigned long long)wv[1], (unsigned long long)V.tl_queued); wv[1] = V.tl_queued; }
     // Test switch DM_VK_TEST_HANG=<mode>,<ticket>: at that present the copy waits for a timeline value no earlier batch signals, as the present did before it took
     // vka_fence_queued. Mode 1: the next fence (a later submission signals it: the wait-before-signal on one queue); mode 2: a value nothing ever signals (a sure stall, for
@@ -694,12 +694,12 @@ static int present_one(const pq_item *it) {
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, at.want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = (V.display_timing && !g_swap_mailbox) ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
-        // PEANUTS: trace the original target as well as the API timestamp; a midpoint request and a missed GPU deadline are different failures.
-        int trace = present_trace_on();
+        int trace = present_trace_on();   // the original target as well as the API timestamp: a midpoint request and a missed GPU deadline are different failures
         if (trace) VLOG("present trace queue id=%u at=%llu want=%llu grid=%llu panel=%llu period=%llu submit=%llu lead=%llu",
                         pt.presentID, (unsigned long long)now_ns(), (unsigned long long)at.want, (unsigned long long)at.grid,
                         (unsigned long long)g_clock.panel.period, (unsigned long long)at.period, (unsigned long long)(th1 - th0), (unsigned long long)at.lead);
         pr = vk.vkQueuePresentKHR(own ? V.pq : V.q, &pi);
+        { extern _Atomic uint64_t dm_present_ns; atomic_store_explicit(&dm_present_ns, now_ns(), memory_order_relaxed); }   // DM_HITCH_DUMP's clock (hle_thread.c)
         if (trace) VLOG("present trace return id=%u at=%llu result=%d locked=%llu own=%d", pt.presentID, (unsigned long long)now_ns(), pr, (unsigned long long)((own ? th1 : now_ns()) - th0), own);
     }
     vka_qhold_add(0, th1 - th0);

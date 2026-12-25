@@ -259,7 +259,7 @@ def record(name, src, out, g, rewriter_files):
     if os.environ.get('PN_REUSE') == '0': return
     rp = _record_path(name)
     kf, pb = Path(out) / f'{name}.android.key', Path(out) / f'{name}.patched.bin'
-    if rp is None or not kf.is_file() or not pb.is_file(): return
+    if rp is None or not kf.is_file() or not pb.is_file() or not (Path(out) / f'{name}.fixups.tsv').is_file(): return   # no layout: not a whole rewrite (#2080)
     try:
         b = src.read_bytes()
         pt = part(name, b, g, rewriter_files)
@@ -283,6 +283,7 @@ def restore(name, src, out, g, key, rewriter_files):
     try:
         rec, files = _read(rp)
         if rec.get('format') != FORMAT or f'{name}.patched.bin' not in files or files[f'{name}.patched.bin'] != rec.get('bin'): return False
+        if f'{name}.fixups.tsv' not in files: return False   # a copy an earlier version took from a pack without the module's layout: every new build got it back without (#2080)
         raw = src.read_bytes()
         pt = part(name, raw, g, rewriter_files)
         old_r = _equiv('rewrite_rules', RULES)
@@ -305,7 +306,7 @@ def keep(name, src, out, g, key, rewriter_files):
     if os.environ.get('PN_REUSE') == '0': return False   # env.txt PN_REUSE=0: off, as for the shaders (and no record or copy is written)
     rp = _record_path(name)
     kf, pb = Path(out) / f'{name}.android.key', Path(out) / f'{name}.patched.bin'
-    if rp is None or not rp.is_file() or not kf.is_file() or not pb.is_file(): return False
+    if rp is None or not rp.is_file() or not kf.is_file() or not pb.is_file() or not (Path(out) / f'{name}.fixups.tsv').is_file(): return False   # no layout: rewritten (#2080)
     try:
         rec = _read(rp)[0]
         if rec.get('format') != FORMAT or rec.get('key') != kf.read_text().strip(): return False

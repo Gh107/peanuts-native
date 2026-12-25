@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	f744abede6bf55982005664930ec6b742afe56e8e49d4a2cc9618dee62dd59ae
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-10	0.2.0	5dd8061aafc7488b9f49b13787bc31a79a0bcf6a406bbf50402a41da8e1d6f11
 fixed	The boot test route presses its buttons at the frames it was written for again, now that a phone counts each frame once.	igawa6	2479
 version	1.0.0	2026-12-10	0.2.0

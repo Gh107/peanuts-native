@@ -151,6 +151,19 @@ static void test_malformed(int sdk, int bad) {
     assert(capture(&g_ar[0], list, n + 0x40, out) == 0);
 }
 
+// Disgaea 4 Complete+ (SDK 7.4): DeviceSink is ID 0x10, and the list also holds other commands of ID 0x13, SDK 16's DeviceSink ID.
+static void test_sink_id_taken(void) {
+    g_lists.sink_id = 0x13;
+    for (int s = 0; s < SAMPLES; s++) { mix[s] = 1000; mix[SAMPLES + s] = -1000; }
+    size_t n = build(16, NCMD);
+    uint8_t *q = list + 0x20; int16_t out[FRAME_MAX * 2];
+    for (int i = 0; i < 2; i++) q[i * 0x40 + 5] = 0x13;
+    q[(NCMD - 1) * 0x40 + 5] = 0x10;
+    assert(capture(&g_ar[0], list, n, out) == SAMPLES);
+    assert(g_lists.sink_id == 0x10 && g_lists.header == PnAudrenHeader_Sdk8 && !g_lists.sink4);
+    for (int s = 0; s < SAMPLES; s++) assert(out[2 * s] == 1000 && out[2 * s + 1] == -1000);
+}
+
 static void test_histogram(void) {
     // 64 IDs x 1000 commands need 566 bytes of histogram text, more than its 512-byte buffer.
     // Disabled commands keep this a formatter test without dereferencing sink payloads.
@@ -213,7 +226,12 @@ int main(int argc, char **argv) {
     test_renderer_blocks();
     if (argc == 2 && !strcmp(argv[1], "--histogram")) { test_histogram(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--malformed")) { test_malformed(16, 0); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--sink-id")) { test_sink_id_taken(); return 0; }
     test_truncated();
+    pid_t taken = fork(); assert(taken >= 0);
+    if (!taken) { test_sink_id_taken(); _exit(0); }
+    int taken_status; assert(waitpid(taken, &taken_status, 0) == taken);
+    assert(WIFEXITED(taken_status) && WEXITSTATUS(taken_status) == 0);
     const int sdks[] = {4, 5, 6, 16, 21};
     for (size_t i = 0; i < sizeof sdks / sizeof *sdks; i++) for (int scenario = 0; scenario <= 4; scenario++) {
         // Each renderer format starts in a fresh process, including capture's one-time layout and sink detection.

@@ -239,7 +239,7 @@ public final class PackZip {
             if (!p.titleId.equals(id)) throw new IOException("pack.tsv names " + p.titleId);
             if (p.simulated) throw new IOException("that pack is a placeholder of the simulated engine, not a pack to play");
             String m = p.unfinishedModule();
-            if (m != null) throw new IOException("the pack's code is unfinished (" + m + " has no .android.key): prepare it again where it was made");
+            if (m != null) throw new IOException("the pack's code is unfinished (it has no " + p.missingFile(m) + "): prepare it again where it was made");
             if (Pack.libraryOf(part) == null && Pack.libraryVersions(part).isEmpty()) throw new IOException("the pack has no shader library (shaders/v-<version>/dmsh_vk.lib)");
             return p;
         } catch (IOException | RuntimeException e) {

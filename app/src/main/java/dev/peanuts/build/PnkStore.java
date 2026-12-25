@@ -326,8 +326,16 @@ public final class PnkStore {
                 : "Installed version " + installed + " updating to " + candidate + ".";
     }
 
-    /** Dotted versions compared number by number (1.0.10 after 1.0.9); a part that is no number compares as text */
+    /** Dotted versions compared number by number (1.0.10 after 1.0.9); what is no version comes before every one that is, as in pnk-crates */
     public static int compareVersions(String x, String y) {
+        boolean a = x.matches("\\d+(\\.\\d+)*([-+].*)?"), b = y.matches("\\d+(\\.\\d+)*([-+].*)?");
+        if (a != b) return a ? 1 : -1;
+        String[] v = x.split("\\+", 2)[0].split("-", 2), w = y.split("\\+", 2)[0].split("-", 2);   // 1.1.0-rc.1 comes before 1.1.0, and what follows a + says nothing
+        int c = compareParts(v[0], w[0]);
+        return c != 0 ? c : v.length != w.length ? w.length - v.length : v.length == 1 ? 0 : compareParts(v[1], w[1]);
+    }
+
+    private static int compareParts(String x, String y) {
         String[] a = x.split("\\."), b = y.split("\\.");
         for (int i = 0; i < Math.max(a.length, b.length); i++) {
             String p = i < a.length ? a[i] : "0", q = i < b.length ? b[i] : "0";

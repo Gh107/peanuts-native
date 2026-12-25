@@ -33,6 +33,13 @@ class OneComponent(unittest.TestCase):
             for bad in ('new AlertDialog.Builder(', 'new android.app.AlertDialog.Builder(', 'new PadFocus.Builder('):
                 self.assertNotIn(bad, s, f'{p.relative_to(SRC)}: a dialog built without Sheet ({bad})')
 
+    def test_a_controller_starts_with_the_focus(self):
+        """Android 13 and newer open a dialog's window in touch mode, which refuses requestFocus: every dialog leaves it once it shows"""
+        made = read(UI / 'Sheet.java').split('public AlertDialog create()')[1].split('public AlertDialog show()')[0]
+        self.assertIn('if (Feel.pad(c)) w.getDecorView().post(() -> focus(d));', made, 'in create(): many dialogs are shown without Sheet.show')
+        self.assertIn('root.requestFocusFromTouch();', made)
+        self.assertIn('yes.setFocusedByDefault(true);   // Hide, not Stop', read(UI / 'KitsUi.java'))
+
     def test_padfocus_builder_gone(self):
         pf = read(NX / 'PadFocus.java')
         self.assertNotIn('class Builder', pf, "the controller handling is Sheet's now")
@@ -99,7 +106,7 @@ class Helpers(unittest.TestCase):
             self.assertNotIn('box.setPadding(', s, name)
 
     def test_live_title_and_message(self):
-        self.assertIn('Sheet.title(d, on ? "Downloading build kits" : "Build kits");', read(UI / 'KitsUi.java'))
+        self.assertIn('Sheet.title(d, on ? "Downloading build kits" : ', read(UI / 'KitsUi.java'))
         self.assertIn('Sheet.message(d, no + " Press another button, or Back to cancel.");', read(UI / 'QuickButton.java'))
         for p, s in sources().items():
             if p.name == 'Sheet.java':

@@ -92,11 +92,11 @@
 01003D200BAA2000	Pokémon Mystery Dungeon: Rescue Team DX		yes	0.1.8	shamonj03
 01008FE00E2F6000	One Piece: Pirate Warriors 4		no	0.1.9
 0100EB100AB42000	FINAL FANTASY XII THE ZODIAC AGE		no	0.1.9	shamonj03
-01000EA014150000	FINAL FANTASY (Pixel Remaster)		no	0.1.9	shamonj03
+01000EA014150000	FINAL FANTASY (Pixel Remaster)		yes	0.1.9	shamonj03
 0100C5000F294000	Battle Brothers		no	0.1.9	marojiro
 010093C0215B4000	The Hundred Line -Last Defense Academy-		no	0.1.9	buinghia98
 0100A9D01C446000	DRAGON QUEST VII Reimagined		no	0.1.9	tapionallanaire
-01008C0016544000	Sea of Stars		no	0.1.9	Alliance-Sky
+01008C0016544000	Sea of Stars		yes	0.1.9	Alliance-Sky
 01001BB01E8E2000	FANTASIAN Neo Dimension		no	0.1.9	tapionallanaire
 01004BC0166CC000	CRISIS CORE –FINAL FANTASY VII– REUNION		no	0.1.9	tapionallanaire
 0100ACD0163D0000	Batman: Arkham Knight		no	0.1.9	tapionallanaire
@@ -138,7 +138,7 @@
 0100D9601A994000	One Piece Odyssey Deluxe Edition		no	0.1.10
 010021C000B6A000	The Binding of Isaac: Afterbirth+		yes	0.1.10
 0100713016CCC000	AI: THE SOMNIUM FILES - nirvanA Initiative		no	0.1.10
-01006C300E9F0000	DRAGON QUEST XI S		no	0.1.10
+01006C300E9F0000	DRAGON QUEST XI S		yes	0.1.10
 0100535012974000	Hades		no	0.1.10
 010012101468C000	Metroid Prime Remastered		yes	0.1.10	raptaml
 0100189018E56000	GrimGrimoire OnceMore		no	0.1.10	ydorb-design

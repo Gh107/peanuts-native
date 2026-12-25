@@ -197,6 +197,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Animal Crossing: New Horizons](../../games/01006F8002326000/README.md) (PR #25).
 - **Note:** SDK 11's `fs::CommitSaveData(mount)` is the older name of `fs::Commit` ([Older SDK names for the same calls](#older-sdk-names-for-the-same-calls)); `fs::Commit` with a `CommitOption` is under [Device save data on the account save's directory](#device-save-data-on-the-account-saves-directory).
 
+### Save entries missing after a storage read error
+
+- **Symptom:** a commit can remove an unchanged slot or leave an old version in place after reporting success.
+- **Cause:** the Android host accepted a partial directory listing as complete. Stage 1 removed names missing from the keep list. Stage 2 could clear the journal with files still in the staging folder. A failed case lookup could also hide a case-only rename, and recovery treated a failed marker read as an empty marker.
+- **Fix:** check directory and name lookups before accepting a copy. Check exact names when the case probe fails. Keep an unfinished journal and its staged files until recovery can read them and finish the swap.
+- **Found on:** code review of the Android save path. [HostDelta](../../packer/tests/test_android_saves.py) injects read errors during commit and recovery.
+
 ### Save-write failures stay with their backing transaction
 
 - **Symptom:** a failed write in one independent save can make another save's next `Commit` fail and discard its successful changes; the damaged save may then commit its truncated working file.
@@ -210,7 +217,7 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** a game deletes `save:/` with all in it to start afresh (found by Shape6253 by reading, in no game yet). After that every `CreateFile` answers "path not found", every `Commit` fails, a new `MountSaveData` in the same run changes nothing, and what is played until the game is started again is lost. The save committed last is not harmed.
 - **Cause:** `DeleteDirectoryRecursively` and `DeleteDirectory` removed the folder the mount stands on, too: for a save its work directory. A device save was lost for the run in the same way; cache and temporary storage, the SD card and a RAM disk until the game mounted them again; and `DeleteCacheStorage` took a mounted storage's folder away.
 - **Fix:** every game. The root of a mount is emptied and stays (`rm_guest_tree`, `mount_root` in `hle_fs.c`), and `RenameDirectory` does not move it. A real console refuses a root before it reaches the file system and deletes nothing (`0x2f1e02`, `0x2f2002` for a rename, by Atmosphere's `fssrv_filesystem_interface_adapter.cpp`); the host's calls report success. `hle_fs.c` decides which folder is a root, `pn_hz_fs_empty_dir` in `rt-horizon` empties it. A root that cannot be emptied is a `[RED]` line, and the mount goes on with what is left in it.
-- **Check:** `tests/test_mount_root.py` plays starts of a game on real folders with the Android host's own save copies: deleted and written anew, committed, started again; killed between the deletion and the `Commit`, with the old save whole after it; the same on every other mount.
+- **Check:** `tests/test_mount_root.py` plays starts of a game on real folders with the Android host's own save copies: deleted and written anew, committed, started again; killed between the deletion and the `Commit`, with the old save whole after it; the same on every other mount. `t_fs_directory` deletes, empties and renames the root of a mount and writes to it again; `t_fs_commit_list` deletes a save's root, writes the save anew and commits it.
 
 ### A save folder that cannot clone directories
 
@@ -235,7 +242,23 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Check:** `packer/tests/test_android_savepick.py` (`SavePickJvmTest`).
 - **Found on:** Super Mario Sunshine in Super Mario 3D All-Stars on an AYN Odin 3, a test run's empty save folder picked for a smoke route recording.
 
+### The Saves tab and the save of a collection's game (Android)
+
+- **Symptom:** (Android) for a game of a collection the Saves tab says the game has no save, though it was played for hours; Restore saves and Import save say they restored files, and the game starts with the save it had. Kingdom Hearts Final Mix (`010090C022978001`): the log commits to `files/saves/010090C022978000`, the tab names `files/saves/010090C022978001`.
+- **Cause:** a start plays the application's save (`pack.tsv`'s application row), and `Folders.save`, which every row of the tab, the running-game check and the folder line go through, looked under the card's title ID. The game menu's backups copied the right save, and the tab restored them into the folder no game reads.
+- **Fix:** `Folders.save` takes the ID a start takes (`Folders.saveId`, `SavePick.saveId`; before the first build the application's, as it has no profile). Restore saves also lists the backups kept under the application's ID, and marks those made from the old folder. A restore, an import, a delete and a copy name the collection's other games, whose save it is too. A copy without a file is no backup (`SaveStore.backupRunning`), and an empty backup is not restored.
+- **Check:** `packer/tests/test_android_savepick.py` (`CollectionSaveJvmTest`).
+- **Found on:** Kingdom Hearts HD 1.5+2.5 ReMIX, from a player's log (#2985) and the code; not yet run on a phone.
+
 <!-- commits keep the save folder (#485) -->
+### Repeated warnings for one blocked save
+
+- **Symptom:** a game retries a save so quickly that thousands of identical journal warnings bury the first error in the log.
+- **Cause:** every commit reported the same unfinished journal while the save folder was unwritable.
+- **Fix:** `commit_mount_locked` reports the blockage once per backing transaction. Each retry still attempts recovery and refuses to publish a partial save. Once the journal clears, a later blockage can report again.
+- **Check:** `t_fs_commit_list` retries through two mount names, checks for one warning and commits after the marker clears.
+- **Found on:** Super Mario Bros. Wonder 1.2.1 on AYN Thor, Android 13. Restoring write access to the test folder during the retry loop let the game finish saving and return to the map.
+
 ### Commits keep the Android save folder itself
 
 - **Symptom:** (Android) a folder sync tool (Syncthing) watching `files/saves/<id>` never sees a save the game made; the files reach the other device only at its next full rescan (hourly by default). The log reads `save commit #N: …/<id>.work swapped atomically into …/<id>`.
@@ -422,6 +445,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the host now signals it once when it is bound for a connected controller, and again when a player's controller connects or goes away.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md) (SDK 8.2.0).
 
+### Accidental HOME button presses
+
+- **Symptom:** the game aborts with Result `0x58cca` in `hid::IsUnintendedHomeButtonInputProtectionEnabled` before the controller instructions.
+- **Cause:** the SDK asks the HID service for the setting while initialising the controllers. The host handles npad input directly and has no service session for that query.
+- **Fix:** remember the setting per npad ID in `hle_hid.c`. The game can read it before a controller connects and change it through `EnableUnintendedHomeButtonInputProtection`. The front end still handles the HOME button.
+- **Found on:** WarioWare: Move It! 1.0.0 (SDK 14.3.0, `sdk+0x4a2848`).
+
 ### Six-axis sensors
 
 - **Symptom:** motion moves never happen; shaking does nothing (Super Mario Odyssey: cap throws by shaking).
@@ -554,6 +584,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** on iOS 27 and later the pad view, full screen over the picture, is the motion manager's `deviceMotionBody`: Core Motion then delivers rotation rate, gravity and user acceleration in that view's frame, for whichever display shows it and however it is turned, which is the Switch frame as it is (x to the right of the picture, y to its top, z toward the player), and the orientation map is skipped. iOS 26 keeps the map. No device model or fold state is checked.
 - **Found on:** [Super Mario Galaxy](../../games/010099C022B96000/README.md): the gyro pointer on the inner display, reported by klave7. Not yet tested on a device: on the Duo's inner and outer displays and on a phone with one display running iOS 27, `DM_MOTION_LOG=1` should read acc `0 0 -1` with the phone flat and still.
 - **Open:** while the scene is not full screen (Split View on the inner display) Core Motion falls back to the hardware frame without a flag that says so, and the samples are still taken as the view's frame.
+
+### The phone's gyroscope stopped after deep sleep
+
+- **Symptom:** (Android) after the device sleeps (a handheld's lid closed for half an hour) and the game is resumed, the phone's gyroscope does nothing in the game for many minutes, though the sensor still runs at 200 Hz for the game's process and the log has `input: phone sensors on` again; the minute's `input: phone gyroscope:` line says a sample arrives about 13 s after it was measured, less each minute ([GitHub issue #3256](https://github.com/igawa6/peanuts-native/issues/3256)).
+- **Cause:** a sensor event carries the time it was measured on `CLOCK_BOOTTIME`, and `motion_thread` (`input_android.c`) put it on the host clock as it is. The sensor hub's own clock fell 13 s behind `CLOCK_BOOTTIME` across the sleep, and the sensor HAL slews it back by about 0.9 s a minute. `motion_set` (`hle_hid.c`) drops a sample measured more than 300 ms before now, so it dropped every one until the clock was nearly back, about a quarter of an hour.
+- **Fix:** a workaround, since the sensor's clock is the platform's (its sensor hub and HAL) and cannot be set right here. The newest gyroscope sample of a read cannot really be that old, since the sensor queue wakes the thread for each batch (delivery takes about 2 ms, at most about 20 ms). `nxin_sensor_skew_feed` (`input_map.c`) takes the smallest lag of the newest samples of the last 0.5 to 1 s as the clock's own, and the read's samples move later by what of it exceeds 20 ms, their spacing kept. A read held up among prompt ones moves nothing. The log says when the shift starts and when the clock has caught up. Holds for any device whose sensor clock falls behind; nothing is keyed to a device. Test: `t_android_input` (`t_sensor_skew`), which models the issue's 13 s and 0.9 s a minute.
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) on an AYN Thor (Android 13, `sh5001` gyroscope at 200 Hz), as its owner reports it from `dumpsys sensorservice` and the log. Not yet run on a device with the fix.
 
 ### Switch Pro Controller advertises motion but sends zeroes
 
@@ -835,11 +872,25 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** the first boot crashed in `oe::DisableAlbumImageTakenNotification`: a null read at `sdk+0x338070`, the first call in `nnMain` (`main+0x6b188c`); enabling those notifications also gives a null read at `sdk+0x33b0f0` (Xenoblade Chronicles 3); other `oe` calls that reach am, found in the imports before they were met.
 - **Symptom:** a null read at `sdk+0x36ec60` in `oe::EnableAlbumImageTakenNotification`, called from `nnMain` (`main+0x286268`).
 - **Fix:** `EnableAlbumImageTakenNotification` uses the same host implementation as the disable call: no system-album notifications are produced. Found on [Mario + Rabbids Sparks of Hope](../../games/0100317013770000/README.md) (SDK 13.3.5); the next boot reaches the NVN frame loop.
+- **Symptom:** a null read at `sdk+0x32daa0` in `oe::SwitchLcdBacklightOn` on the main thread (`pc` = `lr`, called from `main+0x18eab60`) every time the player leaves Vault > Sounds, while the loading screen is up (Super Smash Bros. Ultimate).
 - **Cause:** the SDK asks am through the applet proxy the host never made.
 - **Album notification enable:** `oe::EnableAlbumImageTakenNotification` follows the existing disable takeover. The host produces no Horizon album captures, so enabling notifications produces no messages. Found on [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) (SDK 12.3.9, `main+0x127fac4`).
 - **Inactivity extension:** `oe::GetUserInactivityDetectionTimeExtensionMode` also reads the absent SelfController (`sdk+0x3391f0`, after Xenoblade Chronicles 3's opening movie). The host retains the requested mode: 0 initially or when either setter receives false, 1 for `SetUserInactivityDetectionTimeExtended(true)`, 2 for its `Unsafe` form. The boolean query is mode != 0, matching SDK 12.3.9's implementation. This state does not make the host turn the screen off. `t_oe` checks both setters and both queries.
+- **Screen backlight, TV power and relaunch:** `oe::SwitchLcdBacklightOn` and `oe::SwitchLcdBacklightOff` (the handheld screen switched off while music plays) and `oe::SetTvPowerStateMatchingMode` are no-ops: the host never turns the screen off and has no TV link. `oe::RequestToRelaunchApplication` is logged red once and ignored: the host does not start the game again. Found on [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md) (build `21450C647B8C5940`): its Sound Test scene calls `SwitchLcdBacklightOn` as it is left; the other three are from its import list and were not met.
 - **Fix:** hooked (`hle_oe.c`): `oe::DisableAlbumImageTakenNotification`; `oe::IsInStoreDemoModeEnabled` (no); `oe::GetDefaultDisplayResolution` and its change event; `oe::SendServerMaintenanceOverlayNotification`; `oe::SetUserInactivityDetectionTimeExtendedUnsafe`; `oe::GetPerformanceConfiguration`; `oe::SetAlbumImageOrientation`; `oe::Begin` / `EndAutoSleepDisabledSection` and `IsAutoSleepDisabled` (counted); `oe::ExecuteProgram` (a new process on Android, see [Starting another program of the application](#starting-another-program-of-the-application); logged red elsewhere). The ones with a symptom of their own follow: [The startup logo](#the-startup-logo), [Copyright frame buffer overlay](#copyright-frame-buffer-overlay), [Applet resource user ID, launch parameters and VR mode](#applet-resource-user-id-launch-parameters-and-vr-mode), [CPU overclock calls without an apm session](#cpu-overclock-calls-without-an-apm-session), [Focus handling mode decides whether focus changes are notified](#focus-handling-mode-decides-whether-focus-changes-are-notified).
 - **Found on:** [Monster Hunter Rise](../../games/0100B04011742000/README.md) (SDK 11: `GetDefaultDisplayResolution`, `SendServerMaintenanceOverlayNotification`); [13 Sentinels: Aegis Rim](../../games/01003FC01670C000/README.md) (SDK 11: `SetUserInactivityDetectionTimeExtendedUnsafe`); [Super Mario 3D World + Bowser's Fury](../../games/010028600EBDA000/README.md) (SDK 10: `GetPerformanceConfiguration`, `SetAlbumImageOrientation`); [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (SDK 7.3.2: the auto-sleep calls); [Octopath Traveler 0](../../games/01005270232F2000/README.md) (`oe::ExecuteProgram`); [The Great Ace Attorney Chronicles](../../games/010036E00FB20000/README.md) (SDK 10.4.1, Capcom's MT Framework: `DisableAlbumImageTakenNotification`, then `IsInStoreDemoModeEnabled` from the import list); [Donkey Kong Country: Tropical Freeze](../../games/0100C1F0051B6000/README.md) (SDK 4.4.0: `GetUserInactivityDetectionTimeExtensionMode`, a null read at `sdk+0x15b73c` when the first level's cinematic camera starts, `CScreenDimmingUtil::DisableScreenDimming`). After all of its fixes The Great Ace Attorney Chronicles runs its frame loop at 30 fps; the black screen it showed was its textures, never uploaded (CPU-written textures, the profile's `tex_flush_upload` and `tex_dirty_upload`: [Mapped-range flushes taken as uploads (`tex_flush_upload`)](nvn-objects.md#mapped-range-flushes-taken-as-uploads-tex_flush_upload), [CPU writes with no flush, caught by page protection (`tex_dirty_upload`)](nvn-objects.md#cpu-writes-with-no-flush-caught-by-page-protection-tex_dirty_upload)).
+
+### Default display resolution change event stays signalled after a mode switch
+
+- **Symptom:** after switching between docked and handheld mode in the in-game panel, the screen turns black and the log repeats `WindowInitialize swap chain ...` and GL shared-texture recreation on every frame.
+- **Cause:** `h_oe_DefResEv` (`hle_oe.c`) bound the event returned by `nn::oe::GetDefaultDisplayResolutionChangeEvent` with `autoclear = 0` (manual clear). In the Switch SDK (`sdk+0x338bc0` in SDK 12.3.3, build `dfa12b7019fffbe725fa4b4f1335988c`), `nn::oe::GetDefaultDisplayResolutionChangeEvent` calls `nn::os::AttachReadableHandleToSystemEvent(ev, handle, managed, EventClearMode_AutoClear)` with `w3 = 1` (`EventClearMode_AutoClear`). With manual clear, games that poll it with `nn::os::TryWaitSystemEvent` without calling `ClearSystemEvent` saw it signalled on every subsequent frame.
+- **Fix:** `h_oe_DefResEv` binds the event with `hle_bind_system_event(ev, 1)` (auto-clear); `dm/host/tests/t_oe.c` checks `defres_auto == 1`.
+- **Found on:** Five Nights at Freddy's (`0100B6200D8D2000`, Clickteam Fusion runtime, SDK 12.3.3: `main+0x57fac` polls `TryWaitSystemEvent` every frame and calls `nvnWindowInitialize` whenever it returns true).
+### nnMain is called with argc and argv
+- **Symptom:** a null read right at the start of `nnMain` in a game whose `nnMain(int argc, char **argv)` reads its arguments; the registers the host called it with hold no argc or argv.
+- **Cause:** Horizon enters `nnMain` with the process argc and argv (the host collects them into `g_argc` and `g_argv` and tells the SDK with `SetHostArgc`), but the host called the guest entry through a no-argument function type, so a game that reads w0 or x1 dereferences whatever the call left there.
+- **Fix:** `guest_main` calls `nnMain` through `fn2` with `(uint64_t)g_argc` and `(uint64_t)g_argv` (`engine/host/main.c`), as the console does.
+- **Found on:** Atelier Ayesha: The Alchemist of Dusk DX (`0100D9D00EE8C000`, base 1.0.0), whose `nnMain` reads argv while starting.
 
 ### The Switch 2's graphics scale sizes Mario Kart World's 3D scenes
 

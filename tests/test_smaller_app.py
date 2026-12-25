@@ -20,9 +20,9 @@ class SmallerApp(unittest.TestCase):
     def test_the_smaller_app_asks_first(self):
         """The one question after an update from a bundled app: downloads start in its yes only"""
         s = read(self.UI / 'SmallerApp.java')
-        self.assertEqual(s.count('Kits.allow(a, true)'), 1)
-        self.assertLess(s.index('setPositiveButton('), s.index('Kits.allow(a, true)'))
-        self.assertLess(s.index('Kits.allow(a, true)'), s.index('setNegativeButton('))
+        self.assertEqual(s.count('KitsAhead.allow(a, true)'), 1)
+        self.assertLess(s.index('setPositiveButton('), s.index('KitsAhead.allow(a, true)'))
+        self.assertLess(s.index('KitsAhead.allow(a, true)'), s.index('setNegativeButton('))
 
     def test_one_question_a_start(self):
         s = read(self.UI / 'SmallerApp.java')

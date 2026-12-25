@@ -51,10 +51,10 @@ to change it.
 | mimalloc | 0.1.52 | MIT |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | pkcs8 | 0.10.2 | Apache-2.0 OR MIT |
-| pnk | 0.1.0 | GPL-3.0-only |
-| pnk-format | 0.1.0 | GPL-3.0-only |
-| pnk-patchops | 0.1.0 | GPL-3.0-only |
-| pnk-profile | 0.1.0 | GPL-3.0-only |
+| pnk | 1.0.0 | GPL-3.0-only |
+| pnk-format | 1.0.0 | GPL-3.0-only |
+| pnk-patchops | 1.0.0 | GPL-3.0-only |
+| pnk-profile | 1.0.0 | GPL-3.0-only |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 |

@@ -230,6 +230,11 @@ public class Check {
         Files.write(override, Arrays.copyOf(release, 8000));   // a cut one
         assert GenericProfile.outdated(c, "title", pack.toFile()).contains("with its mods");
         c.profile = host;
+        // ... the variant's folder says that mods made it, also where a kit is installed: the app's own profile lacks their modules
+        Files.write(variant.resolve("profile.bin"), older);
+        assert GenericProfile.outdated(c, "title", variant.toFile()).contains("again with its mods");
+        Files.write(override, new byte[] {'P', 'N'});   // cut to less than its head
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()) != null;
         c.pm.lastUpdateTime++;
         Files.write(override, five);
         assert GenericProfile.outdated(c, "kitgame", pack.toFile()) == null && GenericProfile.outdated(c, "title", Path.of("none").toFile()) == null;

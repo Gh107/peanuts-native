@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	c71a80f0bf410ca00d35936ec4a637354e542502ec242b45a6bf2ed7384b15f0
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-08	0.2.0	b3d81a511e6b1f369f8d969d18e0f8583b28bc36794443dc77ae50c132b38ec1
 fixed	The picture no longer stops for good while the sound plays on.	marojiro	1902
 version	1.0.0	2026-12-01	0.1.10	deb8b598221be61b4577d6a8abfdc38108117b1ebced147d4ca01a5f6b013fcc

@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.4	2026-12-24	0.2.3	46079b7ea05a4de62021183cb26ebf3e994d28b917fbe4a4780327590d136207
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.3	2026-12-06	0.2.0	bcc6935ad35c769a96c6307ef476150920b94586603d194b26efa43704b9f8d5
 changed	The game keeps its own memory layout, as on the Switch, with more room for later areas.	igawa6	2023
 version	1.1.2	2026-11-28	0.1.10	9d843f9b8bfe564b0ed0f0f3d9e6e4d16dd0f9ea04e978b0285be95bdd75afa3

@@ -1401,7 +1401,7 @@ class PnkImporterTests(unittest.TestCase):
         self.assertIn("KitDetails.unknownSigner(p)", kit_file_src)
         for code in ("revoked", "signature"):   # the library's own codes (pnk-format trust.rs): the player reads why, not only that the file cannot be used
             self.assertIn(f'case "{code}":', kit_import_src)
-            self.assertIn(f'PnkError::new("{code}"', (ROOT / "third_party/rust-vendor/pnk-format-0.1.0/src/trust.rs").read_text(encoding="utf-8"))
+            self.assertIn(f'PnkError::new("{code}"', (ROOT / "third_party/rust-vendor/pnk-format-1.0.0/src/trust.rs").read_text(encoding="utf-8"))
         # whoever waits for the pick's end hears of it whichever way it ends (ModKitGet blocks on it): every way ends in drop
         drop = kit_file_src[kit_file_src.index("private synchronized void drop() {"):]
         self.assertIn("if (e != null) a.runOnUiThread(e);", drop[:drop.index("\n        }\n")])

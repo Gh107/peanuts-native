@@ -15,6 +15,8 @@ import java.util.List;
 
 import dev.peanuts.app.R;
 import dev.peanuts.build.KitNotes;
+import dev.peanuts.build.KitRun;
+import dev.peanuts.build.KitStage;
 import dev.peanuts.build.Kits;
 import dev.peanuts.build.PnkFeedClient;
 import dev.peanuts.build.PnkStore;
@@ -30,6 +32,11 @@ final class KitVersions {
         boolean usable = true, primary;
         int ink = R.color.pn_leaf;
         List<KitNotes.Note> notes = new ArrayList<>();
+        java.util.Map<String, KitStage> stages = java.util.Collections.emptyMap();   // the game versions it builds, and how far each was tried
+        java.util.Map<String, List<KitRun>> runs = java.util.Collections.emptyMap();   // and on which GPUs
+        KitRun.Says says;    // what they say to this phone, with the game version it is about
+        KitRun.Phone me;
+        String game, mine;   // mine: the same when it is the version the player has, else null
         String text;   // a companion's notes, as they are written
         String facts = "";   // a companion's: the game version it is for and its size
         Runnable run, drop;   // drop: a companion's version kept on this device goes
@@ -42,12 +49,14 @@ final class KitVersions {
     private KitShelf.Item item;
     private AlertDialog dialog;
     private boolean worked;
+    private final boolean pad;   // opened with a controller
 
     static void open(Activity a, KitShelf.Item i, Runnable again) { new KitVersions(a, i, again); }
 
     private KitVersions(Activity a, KitShelf.Item i, Runnable again) {
         this.a = a;
         this.again = again;
+        pad = Feel.pad(a);
         item = i;
         list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -60,7 +69,6 @@ final class KitVersions {
         wait.setIndeterminate(true);
         list.addView(wait);
         dialog.show();
-        dev.peanuts.app.PadFocus.watch(dialog.getWindow());
         KitWork.listen(onListen);
         load(true);
     }
@@ -90,6 +98,8 @@ final class KitVersions {
 
     private List<Entry> kits(Context c, KitShelf.Item i) {
         List<Entry> out = new ArrayList<>();
+        KitRun.Phone me = KitPhone.of(c, i.titleId);
+        String game = String.valueOf(KitShelf.gameVersion(KitShelf.titleOf(c, i.titleId)));
         PnkStore.InstalledKit kit = PnkStore.installedMeta(c, i.titleId), before = PnkStore.previous(c, i.titleId);
         boolean file = kit != null && kit.tierLevel >= 2;
         java.util.Map<String, KitNotes.Version> own = new java.util.HashMap<>();
@@ -107,6 +117,12 @@ final class KitVersions {
             e.date = v.date;
             e.app = v.minAppVersion;
             e.usable = v.usable;
+            e.stages = v.stages;
+            e.runs = v.runs;
+            e.me = me;
+            e.game = v.stages.containsKey(game) ? game : v.stages.isEmpty() ? null : new ArrayList<>(v.stages.keySet()).get(v.stages.size() - 1);
+            e.mine = v.stages.containsKey(game) ? game : null;
+            e.says = v.says(game, me);
             e.notes = !v.notes.isEmpty() || !own.containsKey(v.version) ? v.notes : own.get(v.version).notes;
             boolean use = !file && v.version.equals(i.have), up = file || i.have == null || PnkStore.compareVersions(v.version, i.have) > 0;
             if (use) e.state = "In use";
@@ -118,7 +134,8 @@ final class KitVersions {
             } else {
                 if (up) { e.state = "New"; e.ink = R.color.pn_accent; e.primary = true; }
                 e.action = i.have == null ? "Get " + v.version : file ? "Switch to the signed " + v.version : up ? "Update to " + v.version : "Go back to " + v.version;
-                e.run = () -> KitWork.kit(a, i.titleId, v, null);
+                Runnable go = () -> KitWork.kit(a, i.titleId, v, null);
+                e.run = i.have == null ? () -> KitAsk.get(a, i, i.says == null ? null : v == i.entry.newest() ? i.says : v.says(null, KitPhone.of(a, i.titleId)), v.version, go) : go;
             }
             out.add(e);
         }
@@ -222,9 +239,11 @@ final class KitVersions {
             View v = card(e);
             PUi.add(list, v, list.getChildCount() == 0 ? 4 : 8);
             if (first == null && e.primary) first = v;
+            if (e.stages.size() > 1 || KitTests.count(e.runs) > 0) PUi.add(list, tests(e), 4);
         }
         View to = at >= 0 && at < list.getChildCount() ? list.getChildAt(at) : first != null ? first : list.getChildAt(0);
-        if (focus || at >= 0) to.requestFocus();
+        if (at >= 0) to.requestFocus();
+        else if (focus && pad) to.post(to::requestFocusFromTouch);   // Android opens a dialog's window in touch mode, where a plain requestFocus is refused
         steps();
     }
 
@@ -257,11 +276,15 @@ final class KitVersions {
             r.addView(t);
             PUi.add(c, r, 6);
         }
+        if (e.says != null) {   // what it means for this phone; every test is behind All tests
+            PUi.add(c, PUi.text(a, e.says.words(), 13, KitRow.ink(e.says), 600), 6);
+            PUi.add(c, PUi.small(a, (e.game == null ? "" : "With game version " + e.game + ". ") + e.says.stage.words), 1);
+        }
         if (!e.notes.isEmpty()) {
             LinearLayout n = KitsUi.version(a, null, null, e.notes, false);
             n.setBackground(null);
             n.setPadding(0, 0, 0, 0);
-            PUi.add(c, n, 0);
+            PUi.add(c, n, 6);
         } else if (e.text != null && !e.text.isEmpty()) {
             if (item.companion && !e.text.startsWith("From a file")) { View v = GitHubTextStyle.view(a, e.text); v.setFocusable(false); PUi.add(c, v, 7); }
             else PUi.add(c, PUi.body(a, e.text), 7);
@@ -284,10 +307,29 @@ final class KitVersions {
         }
         if (e.drop != null) PUi.add(c, PUi.button(a, "Forget", PUi.Kind.QUIET, Haptics.on(Haptics.Word.TICK, v -> { if (KitWork.of(item.key()) == null || !KitWork.of(item.key()).runs()) e.drop.run(); })), 6, PUi.wrap());
         c.setContentDescription(KitShelf.number(e.version) + (day == null ? "" : ", " + day) + (e.state.isEmpty() ? "" : ". " + e.state) + (e.app == null || e.app.isEmpty() ? "" : ". App " + e.app + " or newer") + (e.facts.isEmpty() ? "" : ". " + e.facts)
-                + said(e) + (e.action == null ? "" : ". " + e.action));
+                + tried(e) + said(e) + (e.action == null ? "" : ". " + e.action));
         bars.add(new View[] {c, bar, words, act, state});
         return c;
     }
+
+    /** The way to every test of a version, under its card: a stop of its own for a controller */
+    private View tests(Entry e) {
+        int n = KitTests.count(e.runs);
+        LinearLayout r = PUi.row(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(PUi.dp(a, 16), PUi.dp(a, 10), PUi.dp(a, 12), PUi.dp(a, 10));
+        r.setBackground(ThemeParts.pressable(a, ThemeParts.Part.INNER, PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0));
+        r.setFocusable(true);
+        r.addView(PUi.text(a, n == 0 ? "Tests by game version" : n == 1 ? "All tests (1)" : "All tests (" + n + ")", 14, R.color.pn_text, 600), PUi.weight());
+        ImageView way = new ImageView(a);
+        way.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
+        r.addView(way, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
+        r.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> KitTests.open(a, item.name, KitShelf.number(e.version), e.stages, e.runs, e.mine, e.me)));
+        r.setContentDescription("All tests of " + KitShelf.number(e.version));
+        return r;
+    }
+
+    private static String tried(Entry e) { return e.says == null ? "" : ". " + e.says.words() + (e.game == null ? "" : " with game version " + e.game); }
 
     private static String said(Entry e) {
         StringBuilder b = new StringBuilder();

@@ -1613,15 +1613,15 @@ typedef struct { VkWriteDescriptorSet w[VKA_DESC_MAX]; VkDescriptorBufferInfo bi
 static writes_t g_w;
 // A texture or image read by a shader that declares it in another numeric class (float / uint / sint) than the view the game binds: logged once per shader, stage and binding
 // (the first 64), with the texture. Such a binding is read through a view of the shader's class of the same texel size (vka_tex.c class_twin) unless its module is retyped
-// PEANUTS begin: shared g_class_nlog guard
 static int g_class_nlog;
 static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, int storage) {
-    static uint64_t seen[4096];
-    if (g_class_nlog >= 64) return;   // PEANUTS(upstream-candidate)
+    static uint64_t seen[4096]; static unsigned nseen;
+    if (g_class_nlog >= 64) return;
     int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
     uint64_t h = (sh->key ^ (uint64_t)st << 56 ^ (uint64_t)r->binding << 40 ^ (uint64_t)want << 38) | 1;
     uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52);
     for (uint32_t n = 0; n < 4096; n++, s = (s + 1) & 4095) { if (seen[s] == h) return; if (!seen[s]) break; }
+    if (++nseen > 3072) { g_class_nlog = 64; return; }   // three quarters full: only the log line below needs it, and each new pair walked the whole of a full one at every draw (Tears of the Kingdom, -2 fps after 11 minutes)
     seen[s] = h;
     int have = vka_tex_id_class_rec(tid) & ~VKA_CLASS_ONE;
     if (have == want) return;
@@ -1629,7 +1629,6 @@ static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, 
     static const char *cn[3] = {"float", "uint", "sint"}; char why[320]; vka_tex_id_desc(tid, why, sizeof why);
     VLOG("class: shader %016llx stage %d binding %u declares a %s %s, texture ID %d is %s (%s)", (unsigned long long)sh->key, st, r->binding, cn[want], storage ? "image" : "texture", tid, cn[have], why);
 }
-// PEANUTS end
 static vka_res g_res[512];   // the NaN scan's own walk (DM_VK_NANSCAN_FS)
 // PEANUTS: texel buffers. A buffer texture (NVN target BUFFER) read or written through a texel buffer binding is a VkBufferView over its elements in the placed guest memory segment
 // that holds them (the bytes the CPU writes: placed memory is host coherent), made once per (buffer, offset, range, format) and kept while the segment table stands (vka_mem_gen:
@@ -3491,7 +3490,7 @@ int vka_is_ndve_key(uint64_t k) {
 // translator types such an image float (its format is not in the shader facts), and a float view of the same size in its place (vka_tex.c class_twin) converts the bits as
 // floats. So the dispatch uses a pipeline whose module has those images retyped to the texture's class (rt-vk-backend pipeline/describe.rs), and their records ask for views of that class.
 // From the walk (walk_all, just before); the base pipeline p when nothing is retyped or the module cannot be made. DM_VK_IMG_RETYPE=0: never (the class twin views, as before)
-static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p) {
+static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p, bool may_skip) {
     if (!DRAW_LIVE_BOOL(img_retype, 1)) return p;
     vka_res *r = g_wk.r[5]; uint64_t um = 0, sm = 0, fm = 0, one = 0, many = 0;
     for (int i = 0; i < g_wk.n[5]; i++) {
@@ -3522,12 +3521,12 @@ static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p
             flm |= bit; if (k == PN_PSO_IMG_FLOAT_H4) h4 |= bit; else if (k == PN_PSO_IMG_FLOAT_H2) h2 |= bit;
         }
     if (!(um | sm | flm)) return p;
-    VkPipeline q = vka_cs_pipeline_img(cs, lay, um, sm, flm, h4, h2);
+    VkPipeline q = vka_cs_pipeline_img(cs, lay, may_skip, um, sm, flm, h4, h2);
     if (!q && vka_pso_last_pending()) return VK_NULL_HANDLE;   // PEANUTS: being made in the background (DM_VK_CS_ASYNC_RETYPE): no pipeline, the dispatch skipped
     if (!q && flm) {   // a module the float images cannot be made in (an atomic, a narrower write...): the integer images, the integer retype kept
         flm = h4 = h2 = 0;
         if (!(um | sm)) return p;
-        q = vka_cs_pipeline_img(cs, lay, um, sm, 0, 0, 0);
+        q = vka_cs_pipeline_img(cs, lay, may_skip, um, sm, 0, 0, 0);
         if (!q) return vka_pso_last_pending() ? VK_NULL_HANDLE : p;
     }
     if (!q) return p;
@@ -3756,7 +3755,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         return;
     }
     vka_layout lay; if (!vka_layout_of(sh, 1, &lay)) SKIP("dispatch skipped: no pipeline layout");
-    VkPipeline p = vka_cs_pipeline_frame(sh[5], &lay);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
+    bool may_skip = !pn_vkb_dispatch_keeps((const PnVkbPipelineShader *)sh[5], dp->x, dp->y, dp->z, dp->ind != 0);
+    VkPipeline p = vka_cs_pipeline_frame(sh[5], &lay, may_skip);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
     if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
     if (!p) { skip_no_pipe(); return; }   // PEANUTS: g_skip_warm
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
@@ -3781,7 +3781,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (nvn_sparse_has()) vwin_prep_all(sh, d, g_cb, &vw_gm);
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (g_diag & PN_VKB_DIAG_DISP_OBJ) pn_vkb_diag_objects(sh[5]->key, (const PnVkbRes *)g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ
-    p = img_retype(sh[5], &lay, p);
+    p = img_retype(sh[5], &lay, p, may_skip);
     if (!p) { skip_no_pipe(); return; }   // PEANUTS: its retyped variant is being made in the background
     {   // DM_VK_BIND_LOG=<hex key>[,…]: the binding records of those compute shaders' dispatches (the first 12 in all) (what each binding is bound to), to follow a pass's inputs and outputs
         static _Atomic int nb;

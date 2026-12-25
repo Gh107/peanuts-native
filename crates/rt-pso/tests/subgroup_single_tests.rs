@@ -65,6 +65,44 @@ fn strips_caps_and_dead_builtin_var() {
     assert!(out[3] > GS_SG_STRIP[3]);
 }
 
+/// `strips_caps_and_dead_builtin_var`'s module names its built-in only in loads: `extra` is put before its return.
+fn stripped(extra: impl Fn(u32) -> Vec<u32>) -> bool {
+    let w = &GS_SG_STRIP;
+    let mut i = 5;
+    let builtin = loop {
+        let len = (w[i] >> 16) as usize;
+        // OpDecorate <id> BuiltIn SubgroupEqMask..SubgroupLtMask, or its size and invocation
+        if w[i] & 0xffff == 71 && w[i + 2] == 11 && matches!(w[i + 3], 36 | 41 | 4416..=4420) {
+            break w[i + 1];
+        }
+        i += len;
+    };
+    let (out, _) = subgroup_single(&insert_before_return(w, &extra(builtin))).expect("rewritten");
+    let caps = |id: u32| (61..=68).contains(&id);
+    let mut i = 5;
+    while i < out.len() {
+        if out[i] & 0xffff == 17 && caps(out[i + 1]) {
+            return false;
+        }
+        i += (out[i] >> 16) as usize;
+    }
+    true
+}
+
+#[test]
+fn a_literal_that_equals_the_builtin_is_no_use_of_it() {
+    // OpCompositeExtract <type 1> <result 2> <composite 1>, index: the variable's number
+    assert!(stripped(|id| ins(81, &[1, 2, 1, id])));
+    // OpExtInst <type> <result> <set> with an instruction of that number
+    assert!(stripped(|id| ins(12, &[1, 2, 1, id, 1])));
+}
+
+#[test]
+fn a_builtin_that_stays_keeps_its_capabilities() {
+    // OpCopyObject <type> <result> <the variable>
+    assert!(!stripped(|id| ins(83, &[1, 2, id])));
+}
+
 #[test]
 fn keeps_caps_when_subgroup_id_present() {
     let (out, chg) = subgroup_single(&CS_SG_KEEP).expect("rewritten");

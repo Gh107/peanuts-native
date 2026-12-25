@@ -44,6 +44,7 @@ public final class FocusGlide extends Drawable {
     private float radius, radiusFrom, radiusTo, alpha;
     private WeakReference<View> target = new WeakReference<>(null);
     private ValueAnimator move, fade;
+    private boolean waits;   // the control has the focus but no size yet
     private final int[] a = new int[2], b = new int[2];
     private final float out;
 
@@ -90,12 +91,14 @@ public final class FocusGlide extends Drawable {
 
     private void follow(View v) {
         View was = target.get();
-        if (v == null || v.isInTouchMode() || v instanceof EditText || v instanceof ListView || !v.isShown() || v.getAlpha() < 0.05f || LaunchLift.activeDecor(root) || !rect(v, to)) {
+        if (v == null || v.isInTouchMode() || v instanceof EditText || v instanceof ListView || !v.isShown() || v.getAlpha() < 0.05f || LaunchLift.activeDecor(root)) {
             target = new WeakReference<>(null);
             show(false);
             return;
         }
         target = new WeakReference<>(v);
+        waits = !rect(v, to);
+        if (waits) return;   // made in this frame (a list read again): track() goes on once it is laid out
         radiusTo = corner(v);
         boolean jump = alpha < 0.05f || was == null || !Motion.on();
         if (move != null) move.cancel();
@@ -135,6 +138,7 @@ public final class FocusGlide extends Drawable {
         View v = target.get();
         if (v == null) return;
         if (!v.isAttachedToWindow() || !v.isShown() || v.getAlpha() < 0.05f || LaunchLift.activeDecor(root)) { target = new WeakReference<>(null); show(false); return; }
+        if (waits) { if (v.getWidth() > 0) follow(v); return; }
         if (!rect(v, seen) || seen.equals(to)) return;
         float dx = seen.left - to.left, dy = seen.top - to.top;
         boolean resized = Math.abs(seen.width() - to.width()) > 0.5f || Math.abs(seen.height() - to.height()) > 0.5f;

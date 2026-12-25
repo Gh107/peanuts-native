@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	2.2.2	2026-12-24	0.2.3	9300366905c4cb9163acb7adc4f6ec8920020fbd12d75850604badfa28dfe5a5
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	2.2.1	2026-12-10	0.2.0	417464223d654610e268d078068e411c2b0abe963f6cca374d1ecae77daaf3a0
 changed	Its settings use the app's newer names. Nothing changes in play.	igawa6	2349
 version	2.2.0	2026-12-06	0.2.0

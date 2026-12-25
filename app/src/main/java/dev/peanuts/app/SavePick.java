@@ -1,5 +1,6 @@
 package dev.peanuts.app;
 
+import java.util.List;
 import java.util.function.Function;
 
 /**
@@ -20,5 +21,20 @@ final class SavePick {
         String s = cardId == null ? null : folder.apply(key(cardId));
         if (s == null && saveId != null && !saveId.equals(cardId)) s = folder.apply(key(saveId));
         return s;
+    }
+
+    /** The title ID whose save a start of the card plays: the application's when its pack names one (pack.tsv's application row), else its own */
+    static String saveId(String cardId, String application) { return application == null || application.isEmpty() ? cardId : application; }
+
+    /** The application of a program n &gt; 0 of a Switch 1 application (01…), the same number with a 0 at its end; null for every other title ID */
+    static String collection(String titleId) {
+        return titleId != null && titleId.matches("01[0-9A-F]{13}[1-9A-F]") ? titleId.substring(0, 15) + "0" : null;
+    }
+
+    /** What a restore, an import, a delete and a copy say before they change a save that several games play; others: the names of its other games */
+    static String sharedNote(List<String> others) {
+        int n = others.size();
+        String who = n == 0 ? "its other games" : n == 1 ? others.get(0) : String.join(", ", others.subList(0, n - 1)) + " and " + others.get(n - 1);
+        return "\n\nAll games of this collection share one save. This changes it for " + who + " too.";
     }
 }

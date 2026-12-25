@@ -59,6 +59,7 @@ public final class KitsPage extends Activity {
     private TextView count;
     private LinearLayout list, banner;
     private View tiles;
+    private ScrollView scroll;
     private FrameLayout filters;
     private ImageView bin;
     private String said;   // what the banner says now
@@ -84,7 +85,7 @@ public final class KitsPage extends Activity {
         PUi.add(page, banner, 8);
         filters = new FrameLayout(this);
         PUi.add(page, filters, 10);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
         scroll.setFocusable(false);
         scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
@@ -358,13 +359,13 @@ public final class KitsPage extends Activity {
             if (companions) { if (PeanutsPrefs.companionsAuto(this)) KitsAhead.start(this, false); }
             else if (PnkFeedClient.feedAllowed(this) && !PeanutsPrefs.kitsAhead(this).equals("build")) KitsUi.download(this, this::load);
         }).show();
-        d.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setFocusedByDefault(true);
     }
 
     private void mode(String m) {
         if (companions) PeanutsPrefs.companionsAuto(this, m.equals("mine"));
         else {
-            PnkFeedClient.allowFeed(this, !m.equals("off"));
+            KitsAhead.allow(this, !m.equals("off"));
             if (!m.equals("off")) PeanutsPrefs.kitsAhead(this, m);
             KitsUi.updateSyncButtons();
         }
@@ -492,7 +493,7 @@ public final class KitsPage extends Activity {
         } else filters.addView(s, new FrameLayout.LayoutParams(wide ? PUi.dp(this, keys.length * 104) : ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (focused) s.getChildAt(sel).requestFocus();
         int here = 0;
-        for (KitShelf.Item i : items) if (i.have != null) here++;
+        for (KitShelf.Item i : items) if (i.have != null || i.here) here++;
         count.setText(items.isEmpty() ? "" : here + " of " + items.size() + " on this device");
     }
 
@@ -503,24 +504,31 @@ public final class KitsPage extends Activity {
 
     private void show() {
         String focus = null;
-        int part = 0;
+        int part = 0, at = 0, shown = 0;
+        for (int k = 0; k < list.getChildCount() && scroll.getScrollY() > 0; k++) if (list.getChildAt(k).getTop() < scroll.getScrollY() + scroll.getHeight()) shown = k + 1;
         View f = getCurrentFocus();
-        if (f != null && f.getParent() instanceof KitRow) { focus = (String) ((View) f.getParent()).getTag(); part = ((ViewGroup) f.getParent()).indexOfChild(f); }
+        if (f != null && f.getParent() instanceof KitRow) { focus = (String) ((View) f.getParent()).getTag(); part = ((ViewGroup) f.getParent()).indexOfChild(f); at = list.indexOfChild((View) f.getParent()); }
         int mine = ++built;
         list.removeAllViews();
         banner();
         List<KitShelf.Item> l = new ArrayList<>();
         for (KitShelf.Item i : items) if (searching ? i.name.toLowerCase(Locale.ROOT).contains(find) : of(filter).test(i)) l.add(i);
-        if (l.isEmpty()) { nothing(); return; }
-        add(l, 0, mine, focus, part);
+        if (l.isEmpty()) { nothing(); if (focus != null) filters.requestFocus(); return; }
+        if (focus != null) {
+            int k = 0;
+            while (k < l.size() && !l.get(k).titleId.equals(focus)) k++;
+            if (k == l.size()) { k = Math.min(at, k - 1); focus = l.get(k).titleId; part = 0; }   // its row left this list: the one in its place
+            shown = Math.max(shown, k + 1);
+        }
+        add(l, 0, shown + AT_ONCE, mine, focus, part);   // at once what was in sight and the focus, or the list would jump to its top
     }
 
     private static final int AT_ONCE = 24;   // rows added in one go: the screen's, the rest follow so that a list of every game never holds a frame up
 
-    private void add(List<KitShelf.Item> l, int from, int build, String focus, int part) {
+    private void add(List<KitShelf.Item> l, int from, int count, int build, String focus, int part) {
         if (build != built || isDestroyed()) return;
         boolean heads = !searching && filter.equals("all");
-        int to = Math.min(l.size(), from + AT_ONCE);
+        int to = Math.min(l.size(), from + count);
         for (int k = from; k < to; k++) {
             KitShelf.Item i = l.get(k);
             if (heads && (k == 0 || l.get(k - 1).mine != i.mine)) {
@@ -535,7 +543,7 @@ public final class KitsPage extends Activity {
             list.addView(r, PUi.fill());
             if (i.titleId.equals(focus)) { View v = r.getChildAt(part); (v != null && v.isFocusable() && v.getVisibility() == View.VISIBLE ? v : r.getChildAt(0)).requestFocus(); }
         }
-        if (to < l.size()) list.post(() -> add(l, to, build, focus, part));
+        if (to < l.size()) list.post(() -> add(l, to, AT_ONCE, build, focus, part));
     }
 
     private void nothing() {
@@ -570,7 +578,7 @@ public final class KitsPage extends Activity {
         } else if (t != null && t.end == Kits.Tally.End.METERED) {
             say = (t.of - t.have <= 0 ? "Kits wait" : t.of - t.have == 1 ? "1 kit waits" : (t.of - t.have) + " kits wait") + " for Wi-Fi.";
             word = "Use mobile data this time";
-            r = () -> KitsAhead.start(this, true);
+            r = () -> KitsUi.start(this, true);
         } else if (t != null && t.end == Kits.Tally.End.SPACE) {
             say = "Not enough space for " + BuildLogBundle.size(t.ofBytes - t.haveBytes) + " of kits.";
             word = "Only my games";

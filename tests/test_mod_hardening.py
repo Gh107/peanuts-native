@@ -237,7 +237,7 @@ class ModHardeningTest(unittest.TestCase):
         p.mkdir()
         (p / 'pack.tsv').write_text(f'format\t1\nmodules\t{modules}\nbuild\tmain={BUILD}\nmod_build\tsubsdk1=00\n')
         for m in modules.split():
-            (p / f'{m}.patched.bin').write_bytes(b'x'); (p / f'{m}.android.key').write_text('k\n')
+            (p / f'{m}.patched.bin').write_bytes(b'x'); (p / f'{m}.fixups.tsv').write_text('l\n'); (p / f'{m}.android.key').write_text('k\n')
         return p
 
     def test_a_finished_variant_pack_can_be_played(self):
@@ -250,6 +250,11 @@ class ModHardeningTest(unittest.TestCase):
         p = self.pack()
         (p / 'subsdk1.android.key').unlink()   # pack_android.py rewrite: the key goes before the module is rewritten
         self.assertIn('subsdk1', self.run_cmd('variantProblem', p))
+
+    def test_a_pack_without_a_modules_layout_is_not_played(self):   # GitHub issue #2080: the host stops at "open <pack>/main.fixups.tsv"
+        p = self.pack()
+        (p / 'main.fixups.tsv').unlink()
+        self.assertIn('main', self.run_cmd('variantProblem', p))
 
     # ---- the build that starts by itself ----
     def auto(self, buildable=1, ready=0, failed=0, building=0, busy=0):

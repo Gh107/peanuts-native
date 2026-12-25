@@ -3,6 +3,7 @@
 # survey and provisional profile, packer/shader_split.py): a new game's first steps (peanuts-docs/development/NEW-GAME.md). The .nup is only read.
 #   base package       <out>/base/exefs, <out>/base/romfs
 #   update packages    <out>/updates/<version>/exefs, romfs
+#   other programs     program/<index>/ under the base or update folder, as scripts/pack_dump.py program_dir reads it
 #   add-on packages    <out>/dlc/<add-on title ID>/<version>/romfs
 #   nup-extract.py "Game [01006B601380E000][v0].nup" "<work dir>/dump"
 #   nup-extract.py "Game.nup" "<work dir>/dump" --exefs-only      the code modules alone (MBs, not GBs): enough to read build IDs, not for the survey
@@ -27,8 +28,9 @@ def die(msg): sys.exit(f'[RED] {msg}')
 def target(p):
     """The folder of package p in the dump layout"""
     kind = nup.KINDS.get(p.kind)
-    if kind == 'base': return Path('base')
-    if kind == 'update': return Path('updates') / str(p.version)
+    if kind in ('base', 'update'):
+        root = Path('base') if kind == 'base' else Path('updates') / str(p.version)
+        return root / 'program' / str(p.program) if p.program else root
     if kind == 'addon': return Path('dlc') / f'{p.title_id:016X}' / str(p.version)
     return None
 

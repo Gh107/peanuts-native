@@ -37,6 +37,11 @@ static void pipeline_device(uint32_t at) {
 #endif
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
+#ifdef NEW
+#define MAY_SKIP , true   // (the old C skipped every dispatch whose pipeline was not made yet)
+#else
+#define MAY_SKIP
+#endif
 static int shaders_of_a_draw(vka_shader *sh[VKA_NSTAGE]) {
     static const int nvn[8] = {0, 3, 4, 2, 1, 5, 6, 7};   // by DMSH_VK_STAGE_*
     memset(sh, 0, VKA_NSTAGE * sizeof *sh);
@@ -457,15 +462,15 @@ static void draws(uint32_t at, const char *dir, int asked_) {
             int ok = vka_layout_of(sh, 1, &l);
             said_layout("compute layout", ok, &l);
             if (!ok) continue;
-            if (at >= 330) said("dispatched first %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l), vka_pso_last_pending());
+            if (at >= 330) said("dispatched first %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l MAY_SKIP), vka_pso_last_pending());
             said("compute %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline(c, &l));
             uint64_t u = some(0x3ff), s = some(0x3ff) & ~u, f = some(0x3ff) & ~u & ~s;
             if (at >= 450) {   // one or two of the shader's own images, which can be retyped
                 u = s = f = 0;
                 for (unsigned b = 0; b < c->e->bind_count; b++) if (c->b[b].desc == 3 && !one_in(3)) *(uint64_t *[]){&u, &s, &f}[below(3)] |= 1ull << (c->b[b].binding & 63);
             }
-            said("retyped %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline_img(c, &l, u, s, f, f & some(0x3ff), 0));
-            said("dispatched %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l), vka_pso_last_pending());
+            said("retyped %llu", (unsigned long long)(uintptr_t)vka_cs_pipeline_img(c, &l MAY_SKIP, u, s, f, f & some(0x3ff), 0));
+            said("dispatched %llu, pending %d", (unsigned long long)(uintptr_t)vka_cs_pipeline_frame(c, &l MAY_SKIP), vka_pso_last_pending());
             continue;
         }
         vka_gkey k;

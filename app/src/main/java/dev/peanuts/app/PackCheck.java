@@ -40,7 +40,7 @@ public final class PackCheck {
      */
     public static String blocking(Context c, Pack p, File game) {
         String m = p.unfinishedModule();
-        if (m != null) return "The pack's game code is unfinished (" + m + ".android.key is missing: an update of the pack was stopped part way). Prepare again finishes it (a few minutes; shaders are kept).";
+        if (m != null) return "The pack's game code is unfinished (" + p.missingFile(m) + " is missing: an update of the pack was stopped part way, or the file was deleted). Prepare again finishes it (a few minutes; shaders are kept).";
         Job j = rewriting(c, p.dir, game, p.titleId);
         if (j != null) return "The pack's game code is being rewritten (" + j.name() + ": " + j.statusText(false) + "). Let preparing finish first.";
         return build(p, game);
@@ -78,6 +78,7 @@ public final class PackCheck {
      * null when it cannot be told (no tools in this APK, or no key file). Cached by the files' sizes and times, in memory and across launches (Verdict, stored per pack with the APK's install time; only true or false).
      */
     public static Boolean code(Context c, Pack p, File game) {
+        if (!"none".equals(dev.peanuts.build.PnkStore.builtWith(p.dir))) return null;   // made from a .pnk kit's tables, which this key does not know: PnkStore.changedSince judges it
         String[] mods = p.modules;
         String gv = p.gameVersion(game);   // the dump's version with the pack's build (BuildCheck.build)
         StringBuilder id = new StringBuilder(p.dir.getPath()).append('|').append(game.getPath());

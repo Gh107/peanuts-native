@@ -230,7 +230,7 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
     return pn_vkb_tex_shares(a, t, f, learn != 0, t_vl_run != 0);
 }
 
-uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); void nvn_pool_use(int on);   // hle_nvn.c: the replay reads a texture's pool only through it (the game may have finalized it)
+uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); int nvn_pool_registration_live(const tex_t *t, uint64_t gen); void nvn_pool_use(int on);   // hle_nvn.c: the replay reads a texture's pool only through it (the game may have finalized it)
 uint64_t nvn_pool_fin(void);
 static int pool_sparse(const void *pool) { int sp = 0; return pool && nvn_pool_live(pool, NULL, &sp) && sp; }
 static unsigned pool_flags(const void *pool) { unsigned f = 0; nvn_pool_live(pool, &f, NULL); return f; }
@@ -2065,7 +2065,7 @@ void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) { pn_vkb_pool_reads_
 // Texture ID id was read through the pool (caller holds g_tmu: pn_vkb_pool_reads_take): 1 its image is stamped used, 0 it has none, -1 no texture (a storage image's ID is another table; a finalized pool's: null)
 static int pool_read(int id, uint64_t frame, uint64_t fence) {
     const treg_ent *e = treg_lookup(id);
-    if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return -1;
+    if (!e->t.serial || e->img || (e->t.pool && e->pgen && !nvn_pool_registration_live(&e->t, e->pgen))) return -1;
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (!im) return 0;
     if (im->last_frame < frame) im->last_frame = frame;
@@ -2077,7 +2077,7 @@ static int limit_mark_registered(uint64_t frame) {
     int n = 0;
     for (int i = 0; i < g_ntreg; i++) {   // PEANUTS(upstream-candidate)
         const treg_ent *e = treg_at(i);
-        if (!e->t.serial || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) continue;
+        if (!e->t.serial || (e->t.pool && e->pgen && !nvn_pool_registration_live(&e->t, e->pgen))) continue;
         smap_ent *s = map_get(e->t.serial);
         if (!s || !s->im || s->im->pool_frame == frame) continue;
         s->im->pool_frame = frame;
@@ -2402,7 +2402,7 @@ static int relist_pending_locked(int id) {
 
 // True if the texture's pool was finalized since registration (caller holds nvn_pool_use across check + image use).
 static int treg_dead(int id, const treg_ent *e) {
-    int dead = e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen;
+    int dead = e->t.pool && e->pgen && !nvn_pool_registration_live(&e->t, e->pgen);
     if (dead) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("texture ID %d (serial %llu, storage %p): its pool %p was finalized after the registration: null view", id, (unsigned long long)e->t.serial, (void *)e->t.mem, (const void *)e->t.pool); }
     return dead;
 }

@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.6	2026-12-24	0.2.3	c20bfc9839774076ede24a194696cea35e853cd53440d29b289e447ed9fb9c67
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.5	2026-12-11	0.2.1	47d5bab5c3dbadcd67c074d678a9d529c0bf61824715d41f8bb95e2755835c7c
 fixed	The ground should no longer go dark or turn into black tiles after a while: this kit sets the two texture settings of 0.1.11 again.	davdxpx	2678
 version	1.1.4	2026-12-07	0.2.0	d1e7bec5d20e0f740c678f7ef0910220dc386957923be3428d00f6b4e0861ede

@@ -403,8 +403,9 @@ impl PnAudrenLists {
     /// DeviceSink's.
     ///
     /// SDKs number their commands differently, so another command may have the ID the sink is looked for by: only one that can
-    /// hold a sink keeps it. Taken for the sink, a shorter one left the game silent for good, without a line about it. Without
-    /// one, the only command of a sink's size is it. In the first full list that is certain; in a later one, after a first
+    /// hold a sink, with 1 to 6 inputs, keeps it. Taken for the sink, a shorter one left the game silent for good, without a line
+    /// about it, and one as long gave the mix 1833 inputs and crashed the game (Disgaea 4 Complete+, SDK 7.4: two of ID 0x13,
+    /// where the sink is 0x10). Without one, the only command of a sink's size is it. In the first full list that is certain; in a later one, after a first
     /// without a sink, it holds until a command comes that keeps the ID.
     ///
     /// # Safety
@@ -424,8 +425,8 @@ impl PnAudrenLists {
             unsafe {
                 let (size, id) = (list.size(h, at), list.id(h, at));
                 counts[(id & 63) as usize] += 1;
-                kept |= id == start && size >= sink_size - 8;
                 let one_to_six = |n: u32| n.wrapping_sub(1) < 6;
+                kept |= id == start && size >= sink_size - 8 && one_to_six(list.read(at, inputs));
                 if size == sink_size && one_to_six(list.read(at, inputs)) {
                     by_size = id;
                     sized += 1;
@@ -930,6 +931,17 @@ mod tests {
             let (got, f) = read(&mut l, &list(&c));
             assert_eq!(got, PN_AUDREN_COUNTED | seen | PN_AUDREN_SINK, "SDK {sdk}");
             assert_eq!((l.sink_was, l.sink_id, f.inputs), (start, id, 2));
+        }
+        // Disgaea 4 Complete+ (SDK 7.4): two others with the start ID, of a sink's size but not with its count of inputs
+        for inputs in [0, 7, 1833u32] {
+            let mut c = full(8);
+            let mut other = command(Sdk8, 0x13, 0x148);
+            other[0x130..0x134].copy_from_slice(&inputs.to_ne_bytes());
+            c.splice(1..1, [other.clone(), other]);
+            let mut l = lists(0x13);
+            let (got, f) = read(&mut l, &list(&c));
+            let seen = PN_AUDREN_COUNTED | PN_AUDREN_SINK_BY_SIZE | PN_AUDREN_SINK;
+            assert_eq!((got, l.sink_id, f.inputs), (seen, 0x10, 2));
         }
     }
 

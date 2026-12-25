@@ -26,6 +26,7 @@
 
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1
 #define RES_PATH_EXISTS    0x402u      // fs module 2, description 2
+#define RES_DIR_NOT_EMPTY  0x1002u     // fs module 2, description 8 (ResultDirectoryNotEmpty)
 #define RES_MOUNT_NAME_EXISTS 0x7802u  // fs module 2, description 60 (ResultMountNameAlreadyExists)
 #define RES_TARGET_NOT_FOUND 0x7D402u   // fs module 2, description 1002
 #define RES_INVALID_MOUNT_NAME 0x2F6202u   // fs module 2, description 6065 (ResultInvalidMountName)
@@ -68,6 +69,7 @@ typedef struct {
     int txn_root;                    // canonical mount entry for this backing transaction, or -1
     int save;                        // mounted as save data (a transaction, or its read-only fallback): Unmount frees its name (h_fs_Unmount)
     int held;                        // a save the game has mounted and not unmounted since: another mount of its name fails (mount_rom_ex)
+    int journal_reported;            // one warning per blocked save transaction, under its write lock
     _Atomic int poison;              // failure state belongs to this backing, not to the process
     _Atomic uint64_t first_write_ns;
 } mount_t;
@@ -341,6 +343,12 @@ static int img_path_ex(const char *p, int *mi, int64_t *k, int hold_ref, int *si
 static int img_path(const char *p, int *mi, int64_t *k) { return img_path_ex(p, mi, k, 0, NULL, NULL); }
 static int img_path_ref(const char *p, int *mi, int64_t *k, int *si, uint16_t *gen) { return img_path_ex(p, mi, k, 1, si, gen); }
 
+// the commit folder is mid-update while a failed commit's journal (.pend1 / .pend2) is pending: recover it, then say whether a marker remains (a clone of it would be a mix)
+static int save_journal_pending(const char *dir) {
+    plat_swap_recover(dir);
+    char pm[1200]; snprintf(pm, sizeof pm, "%s.pend1", dir); if (!access(pm, F_OK) || (errno != ENOENT && errno != ENOTDIR)) return 1;
+    snprintf(pm, sizeof pm, "%s.pend2", dir); return !access(pm, F_OK) || (errno != ENOENT && errno != ENOTDIR);
+}
 // soft: game files that cannot be opened answer "target not found" with a [RED] line instead of stopping the host (add-on content: the game runs without that DLC)
 // the RomFS overlay is attached inside the RomFS mount
 // rom: the game's own RomFS (nn::fs::MountRom, under whatever name the game gives it: "rom", Trinity's "data", ...): the mods' folders (DM_ROMFS_OVERLAY) attach to it
@@ -401,13 +409,13 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
         g_mnt[s].txn_root = g_mnt[k].txn_root;
     } else if (txn) {
         char work[1100], neu[1100]; snprintf(work, sizeof work, "%s.work", dir); snprintf(neu, sizeof neu, "%s.new", dir);
-        plat_swap_recover(dir);   // a commit killed inside the file-level swap (plat_rename_swap on Android: the save folder is updated in place) is finished
+        // a commit killed inside the file-level swap (plat_rename_swap on Android: the save folder is updated in place) is finished. A journal that recovery could not finish
+        // (a full disk, an I/O error) still needs its .new: keep it, and the save, for the next mount
+        int pend = save_journal_pending(dir);
         {   // a stopped reclone's journal on the work directory goes with it: the work directory is made again below
             char wj[1200]; snprintf(wj, sizeof wj, "%s.pend1", work); unlink(wj); snprintf(wj, sizeof wj, "%s.pend2", work); unlink(wj);
             snprintf(wj, sizeof wj, "%s.re", work); if (!access(wj, F_OK)) rm_tree(wj);
         }
-        // a journal the recovery above could not finish (a full disk, an I/O error) still needs its .new: keep it, and the save, for the next mount
-        int pend = 0; { char pj[1200]; snprintf(pj, sizeof pj, "%s.pend1", dir); pend = !access(pj, F_OK); snprintf(pj, sizeof pj, "%s.pend2", dir); pend |= !access(pj, F_OK); }
         mkdir(dir, 0755);
         const char *why = NULL;
         int fresh = !pend && !access(work, F_OK) && !plat_update_tree(dir, work);   // !pend
@@ -422,6 +430,7 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
         else {
             strlcpy(g_mnt[s].commit, dir, sizeof g_mnt[0].commit);
             g_mnt[s].txn_root = s;
+            g_mnt[s].journal_reported = 0;   // a mount slot can be reused
             atomic_store(&g_mnt[s].poison, 0);
             atomic_store(&g_mnt[s].first_write_ns, 0);
             strlcpy(g_mnt[s].dir, work, sizeof g_mnt[0].dir); }
@@ -1072,12 +1081,6 @@ static void *save_watch_main(void *arg) {
 static pthread_once_t g_save_watch_once = PTHREAD_ONCE_INIT;
 static void save_watch_start(void) { pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED); pthread_create(&t, &at, save_watch_main, NULL); pthread_attr_destroy(&at); }
 uint64_t dm_fs_commit_count(void) { return atomic_load(&g_save_commits); }
-// the commit folder is mid-update while a failed commit's journal (.pend1 / .pend2) is pending: recover it, then say whether a marker remains (a clone of it would be a mix)
-static int save_journal_pending(const char *dir) {
-    plat_swap_recover(dir);
-    char pm[1200]; snprintf(pm, sizeof pm, "%s.pend1", dir); if (!access(pm, F_OK)) return 1;
-    snprintf(pm, sizeof pm, "%s.pend2", dir); return !access(pm, F_OK);
-}
 // The cloud sender's copy of a committed save (save_sync.c): a Commit holds both locks for its clone and swap, so the clone taken under them is one whole committed version
 int dm_fs_clone_committed(const char *dir, const char *to) {
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
@@ -1127,7 +1130,12 @@ static Result commit_mount_locked(int i, int *notify_error) {
     }
     char neu[1100]; snprintf(neu, sizeof neu, "%s.new", g_mnt[i].commit);
     Result r = RES_OK; int sr;
-    if (save_journal_pending(g_mnt[i].commit)) { LOG("[RED] save commit: an earlier commit's journal (%s.pend1 / .pend2) could not be finished; this commit is refused (it is finished at the next mount)", g_mnt[i].commit); r = RES_FAIL; }
+    // a game can retry thousands of times. Keep trying recovery, but don't bury the original error in identical warnings.
+    int pending = save_journal_pending(g_mnt[i].commit);
+    if (pending && !g_mnt[txn].journal_reported)
+        LOG("[RED] save commit: an earlier commit's journal (%s.pend1 / .pend2) could not be finished; commits are refused until recovery succeeds", g_mnt[i].commit);
+    g_mnt[txn].journal_reported = pending;
+    if (pending) r = RES_FAIL;
     else if (!access(neu, F_OK) && rm_tree(neu)) { LOG("[RED] save commit: cannot clear the %s left over errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
     else if (plat_clone_changed(g_mnt[i].dir, g_mnt[i].commit, neu)) {   // a copy of what changed (#571)
         LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
@@ -1762,9 +1770,9 @@ HLE_FORCE("_ZN2nn2fs26DisableGlobalFileDataCacheEv", "fsp-srv global read cache;
 HLE_FORCE("_ZN2nn2fs15DeleteDirectoryEPKc", "fsp-srv → rmdir(2) (the directory must be empty)", Result, h_fs_DeleteDir, const char *path) { dm_thread_service_request();
     if (is_save_path(path)) dm_thread_save_request();   // #299
     HP_EX(path, 2); RW();
-    if (!mount_root(hp)) return rmdir(hp) ? err_res("rmdir", hp) : RES_OK;
-    if (pn_hz_fs_is_empty_dir(hp)) return RES_OK;   // a mount's root (above): an empty one is as good as deleted
-    errno = ENOTEMPTY; return err_res("rmdir", hp);
+    int root = mount_root(hp);
+    if (root ? pn_hz_fs_is_empty_dir(hp) : !rmdir(hp)) return RES_OK;   // a mount's root (above): an empty one is as good as deleted
+    return root || errno == ENOTEMPTY || errno == EEXIST ? RES_DIR_NOT_EMPTY : err_res("rmdir", hp);   // POSIX allows either for a directory with entries
 }
 static Result rename_entry(const char *from, const char *to) {
     HP_EX(from, 2); RW(); char hp2[1024];

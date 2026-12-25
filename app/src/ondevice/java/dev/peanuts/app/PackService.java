@@ -802,6 +802,8 @@ public final class PackService extends Service {
                 if (s.equals("split")) Job.deleteTree(j.splitScan(this));   // recorded done: the scan results are no longer needed
             }
             if (j.next() < 0) {
+                try { dev.peanuts.build.GenericProfile.keepLists(j.pack(), pnk ? new File(PackNative.repo(), "games/" + j.titleId()) : null); }
+                catch (IOException e) { stepLog(j, "build kit: the lists for a start's shaders were not kept: " + e.getMessage()); }   // the game plays, and prepares fewer shaders
                 dev.peanuts.build.PnkStore.recordBuilt(j.pack(), kitNow);   // every step done: the pack is made with the kit placed above
                 j.state("done", null, null);
                 // the split and the translation results are not needed once the library is in the pack

@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	878261d421f561f7e646cc376053b601a0a74947b9fb5eda8296b1c2b9e52725
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-10	0.2.0	a725b95fb47db267bbede290e9b7bab86e065ca239563c92d3b24766b3c27eae
 fixed	The build no longer looks for NVN shaders the game does not have.	igawa6	2487
 version	1.0.0	2026-12-10	0.2.0

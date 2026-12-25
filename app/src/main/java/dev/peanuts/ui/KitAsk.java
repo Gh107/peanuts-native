@@ -84,6 +84,17 @@ final class KitAsk {
 
     static final String UNSIGNED = "It can change the settings and shader lists of this game. It cannot change the game's code, the app refuses that without a signature.";
 
+    /** A kit that was hardly tried says so before it is put in place; go runs at once for any other */
+    static void get(Activity a, KitShelf.Item i, dev.peanuts.build.KitRun.Says says, String version, Runnable go) {
+        if (i.companion || says == null || !says.asks()) { go.run(); return; }
+        dev.peanuts.build.KitStage stage = says.stage;
+        boolean broken = stage == dev.peanuts.build.KitStage.BROKEN;
+        new KitAsk(a, "kit", broken ? says.here() ? "This game does not run here yet" : "This game does not run yet" : stage == dev.peanuts.build.KitStage.UNTESTED ? "This kit is untested" : "This kit is experimental", i.name + ", build kit " + version)
+                .say(broken && says.here() ? "It was tried on " + says.run.where() + ", like yours, and did not run." + (says.instead == null ? "" : " It runs with " + dev.peanuts.build.KitRun.driverWord(says.instead.driver) + ": choose that driver for the game first.") : stage.words)
+                .card(false, "What can happen", "The game may not build, not start or look wrong. You can remove the kit again at any time.")
+                .show("Not now", null, null, null, "Get it anyway", go);
+    }
+
     // ---- A file's kit or companion, and the project's own is there now ----
 
     static void signed(Activity a, KitShelf.Item i, Runnable again) {
@@ -101,7 +112,20 @@ final class KitAsk {
                         : "You use a kit from a file. The project has checked one for this game now and signed it.")
                 .card(true, "If you switch", "Updates come by themselves. Your file stays on this device, so you can go back.")
                 .card(false, "If you keep your file", "The app asks again only when there is a newer signed kit.")
-                .show("Switch", () -> KitRow.start(a, i, e -> { if (e == null) switched(a, i); }), null, null, "Keep my file", () -> keep(a, i, again));
+                .show("Switch", () -> { KitRow.start(a, i, e -> { if (e == null) switched(a, i); }); fetching(a, "Switching to the signed kit", i.name + ", build kit " + i.next, i.key()); }, null, null, "Keep my file", () -> keep(a, i, again));
+    }
+
+    /** The steps of a signed kit on its way in, as KitWork says them; they close with it, and what comes after says how it ended */
+    static void fetching(Activity a, String title, String sub, String key) {
+        if (KitWork.of(key) == null) return;
+        Steps s = new Steps(a, "kit", title, sub, "The kit you have now stays in use until this one is complete.", () -> { KitWork.Step w = KitWork.of(key); if (w != null) w.stop = true; }, "Downloading the signed kit", "Checking the signature and putting it in place");
+        Runnable[] on = new Runnable[1];
+        on[0] = () -> {
+            KitWork.Step w = KitWork.of(key);
+            if (w == null || !w.runs() || s.closed()) { KitWork.unlisten(on[0]); s.close(); } else if (w.checking) s.to(1);
+        };
+        KitWork.listen(on[0]);
+        on[0].run();
     }
 
     private static void keep(Activity a, KitShelf.Item i, Runnable again) {

@@ -50,6 +50,8 @@ pub const F_MESH_PRIM: u16 = 8192;
 /// DMSH_VK_KIND_*
 pub const CBUF: u8 = 1;
 pub const DRVCB: u8 = 3;
+pub const SBUF: u8 = 5;
+pub const SBUF_UBO: u8 = 6;
 pub const UBO_PTR: u8 = 7;
 pub const IMG: u8 = 10;
 pub const SAMP: u8 = 11;

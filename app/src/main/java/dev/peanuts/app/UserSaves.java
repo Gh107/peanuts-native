@@ -367,7 +367,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
         boolean dev = SaveStore.accountOnly(target) ? SaveStore.device(from).isDirectory() : SaveStore.hasFiles(SaveStore.device(target));
         String body = (has ? dst.name + "'s save of " + g.name + " is replaced with " + src.said + "'s. It is backed up first (checked), so Restore saves can bring it back. "
                 : dst.name + " gets a copy of " + src.said + "'s save of " + g.name + ". ")
-                + (src.removed ? "That save" : src.name + "'s save") + " stays as it is." + (dev ? "\n\nThe game's device save, which every user shares, stays as it is." : "")
+                + (src.removed ? "That save" : src.name + "'s save") + " stays as it is." + (dev ? "\n\nThe game's device save, which every user shares, stays as it is." : "") + Folders.sharedNote(a, g)
                 + "\n\nFrom: " + from + "\nTo: " + target + (has ? "\nBackup of it: " + new File(bk, st + SaveStore.BEFORE_RESTORE) : "");
         Ui.confirmDanger(a, "Copy to " + dst.name + "?", body, "Copy", () -> {
             if (!SaveUi.ready(a, g, "copy the save")) return;

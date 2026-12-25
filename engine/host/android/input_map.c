@@ -354,3 +354,11 @@ int nxin_shake_feed(nxin_shake *s, const float a[3], uint64_t t) {
     if (sqrtf(dx * dx + dy * dy + dz * dz) > (s->thr > 0 ? s->thr : 1.5f)) s->hit_ns = t ? t : 1;
     return s->hit_ns && t - s->hit_ns < 120000000ull;
 }
+int64_t nxin_sensor_skew_feed(nxin_sensor_skew *s, uint64_t now, int64_t lag) {
+    if (!s->have_cur || now - s->t0 >= NXIN_SENSOR_WINDOW_NS) {   // a new window; the one before counts only if it ended just now (not before a sleep)
+        s->have_prev = s->have_cur && now - s->t0 < 2ull * NXIN_SENSOR_WINDOW_NS; s->prev = s->cur;
+        s->cur = lag; s->have_cur = 1; s->t0 = now;
+    } else if (lag < s->cur) s->cur = lag;
+    int64_t m = s->have_prev && s->prev < s->cur ? s->prev : s->cur;
+    return m > NXIN_SENSOR_LAG_OK_NS ? m - NXIN_SENSOR_LAG_OK_NS : 0;
+}

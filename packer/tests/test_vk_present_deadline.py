@@ -9,8 +9,44 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@unittest.skipUnless(shutil.which('cc'), 'C compiler required')
 class PresentDeadline(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    def test_gate_budget_includes_queue_unlock(self):
+        present = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text()
+        dev = (ROOT / 'engine/gfx/vk_android/vka_dev.c').read_text()
+        loop = present.index('\n', present.index('uint64_t gw_ns ='))
+        drain = dev.index('int vka_gate_drain')
+        self.run_c(r'''
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdint.h>
+#include <time.h>
+static int g_gate_up = 1, g_gate_in = 1, g_gate_out, g_gmu, waits;
+static struct { int qmu; } V;
+static uint64_t now, delay;
+static uint64_t now_ns(void) { return now; }
+static int vka_hung(void) { return 0; }
+static int vka_gate_pending(void) { return g_gate_in - g_gate_out; }
+static void pthread_mutex_lock(int *mu) { (void)mu; }
+static void pthread_mutex_unlock(int *mu) { if (mu == &V.qmu) now += delay; }
+#define pthread_cond_timedwait(cv, mu, dl) do { waits++; g_gate_out++; } while (0)
+''' + dev[drain:dev.index('\n}', drain) + 2] + r'''
+static int exercise(uint64_t unlock_delay) {
+    uint64_t gw_ns = 30000000, gw_t0 = now_ns();
+    int gw_had = 0, gw_left = 0;
+    delay = unlock_delay; waits = g_gate_out = 0;
+''' + present[loop:present.index('\n    }', loop) + 6] + r'''
+    assert(gw_had);
+    return waits;
+}
+int main(void) {
+    assert(exercise(1) == 1);
+    assert(exercise(30000000) == 0);
+    assert(exercise(30000001) == 0);
+    return 0;
+}
+''')
+
     def test_post_submit_deadline_and_error_paths(self):
         source = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
         submit_at = source.index('void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();')
@@ -39,6 +75,7 @@ static uint64_t g_refresh_ns = 8437500;
 static PnPresentClock g_clock;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static _Atomic uint64_t g_presentation_deadline; // PEANUTS: current display metadata
+_Atomic uint64_t dm_present_ns;   // hle_thread.c: DM_HITCH_DUMP's clock
 static uint64_t test_now, queue_delay, wait_delay, deadline; static uint32_t ticket = 7; static double hold;
 static int submit_error, hung, submitted, presented, unlocked;
 int nxhost_fps_limit_get(void);
@@ -76,7 +113,7 @@ static void exercise(void) {
 int nxhost_fps_limit_get(void) { return 30; }
 static void reset(void) {
     g_grid_timed = g_grid_late = g_grid_presents = 0;
-    test_now = 1002000000; queue_delay = wait_delay = deadline = 0;
+    test_now = 1002000000; queue_delay = wait_delay = deadline = 0; dm_present_ns = 0;
     submit_error = hung = submitted = presented = unlocked = 0;
     asked = (PnPresentImage){0}; answer = (PnPresentTime){.want = 5, .grid = 6, .late = 1};
 }
@@ -111,19 +148,69 @@ int main(void) {
     }
     g_pq_sc = 0;
     reset(); submit_error = -1; exercise();
-    assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents && !asked.now);
+    assert(submitted == 1 && !presented && unlocked == 1 && !g_grid_presents && !asked.now && !dm_present_ns);
+    reset(); exercise();
+    assert(dm_present_ns == test_now);   // the hitch dump counts from this present
     reset(); hung = 1; exercise();
     assert(!submitted && !presented && unlocked == 1 && !g_grid_presents && !asked.now);
     return 0;
 }
 '''
+        self.run_c(preamble + body + cases)
+
+    def run_c(self, code):
         with tempfile.TemporaryDirectory() as td:
             src, exe = Path(td) / 'present.c', Path(td) / 'present'
-            src.write_text(preamble + body + cases)
+            src.write_text(code)
             compiled = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT), str(src), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             ran = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    def test_wait_and_acquire_errors_before_submit(self):
+        src = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
+        wait = src.index('    int rb = atomic_load_explicit(&vka_rb_on', src.index('static int present_one('))
+        acquire = src.index('\n', src.index('g_fg_acq_ns += acq_dt;'))
+        code = r'''
+#include <assert.h>
+#include <stdatomic.h>
+#include <vulkan/vulkan_core.h>
+#include "engine/gfx/vk_android/vka_acqwait.h"
+static struct { VkFence fence; } g_fr[1];
+static int g_acq_to;
+static _Atomic int vka_rb_on = 1;
+static int lost, drops, polls, acquires, g_recreate;
+static VkResult polled;
+#define VRED(...) ((void)0)
+#define vka_device_lost(what) (lost++)
+#define vka_tex_drop(im) (drops++)
+#define suboptimal() ((void)0)
+static void vka_rb_poll(VkFence fence, VkResult r) { (void)fence; polled = r; polls++; }
+static int present(VkResult rb_fw, VkResult r) {
+    int k = 0;
+''' + src[wait:src.index('    if (g_fr[k].held)', wait)] + r'''
+    acquires++;
+''' + src[acquire:src.index('    vk.vkResetFences', acquire)] + r'''
+    return 1;
+}
+int main(void) {
+    assert(!present(VK_ERROR_OUT_OF_HOST_MEMORY, VK_SUCCESS));
+    assert(!polls && !acquires && !lost && drops == 1);
+    assert(present(VK_SUCCESS, VK_SUCCESS));
+    assert(polls == 1 && polled == VK_SUCCESS && acquires == 1);
+    assert(!present(VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR) && g_recreate && !lost);
+    assert(!present(VK_ERROR_DEVICE_LOST, VK_SUCCESS));
+    assert(polls == 3 && polled == VK_ERROR_DEVICE_LOST && acquires == 2 && lost == 1);
+    assert(!present(VK_SUCCESS, VK_ERROR_DEVICE_LOST) && lost == 2);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'present'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-I', str(ROOT), '-I', str(ROOT / 'third_party/vulkan-headers/include'),
+                            '-x', 'c', '-', '-o', str(exe)], input=code, encoding='utf-8', check=True)
+            subprocess.run([str(exe)], check=True)
 
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')

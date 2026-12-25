@@ -6009,7 +6009,8 @@ uint64_t pn_vkb_draw_pipeline_now(const struct PnVkbPipelineShader *const *sh,
 
 /**
  * The pipeline of a dispatch, with its images at the five masks `retyped` read as another type (uint, sint, float, raw
- * RGBA16F, raw RG16F), 0: none, as [`pn_vkb_pending`] says. `frame`: a background thread may make it.
+ * RGBA16F, raw RG16F), 0: none, as [`pn_vkb_pending`] says. `frame`: one of the frame's; with `may_skip` a background thread
+ * may make it.
  *
  * # Safety
  * `cs` is a shader that lives as long as the process, `layout` readable, `retyped` holds five.
@@ -6017,7 +6018,23 @@ uint64_t pn_vkb_draw_pipeline_now(const struct PnVkbPipelineShader *const *sh,
 uint64_t pn_vkb_dispatch_pipeline(const struct PnVkbPipelineShader *cs,
                                   const struct PnVkbLayout *layout,
                                   const uint64_t *retyped,
-                                  bool frame);
+                                  bool frame,
+                                  bool may_skip);
+
+/**
+ * Whether what a dispatch of `x` by `y` by `z` groups writes is read as a value, so that it is never skipped: one invocation
+ * that writes a storage buffer or a storage texel buffer sets counters the CPU reads back (Unravel Two's particles, whose old
+ * count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess Peach: Showtime!). The
+ * counts of an `indirect` one are not known here.
+ *
+ * # Safety
+ * `cs` is a shader that lives as long as the process.
+ */
+bool pn_vkb_dispatch_keeps(const struct PnVkbPipelineShader *cs,
+                           int32_t x,
+                           int32_t y,
+                           int32_t z,
+                           bool indirect);
 
 /**
  * Pipelines draws and dispatches are skipped for now.

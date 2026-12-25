@@ -1,3 +1,5 @@
 # kit notes	format 1
+version	1.0.1	2026-12-24	0.2.3	e3b6e8400de3786c82feb90db1c46f57cf35f49a0a9d1ddda254ffa86d5d4d30
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.0	2026-12-10	0.2.0	2b78a4abf481b48734c98300596efdfd72ac2c0b426ffd259ac5b0bef2534e8d
 new	Builds version 3.1.0.	virizar	1304,2381,2491

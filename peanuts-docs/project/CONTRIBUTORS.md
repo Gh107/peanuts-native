@@ -203,6 +203,10 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Import:** A file that is no dump names itself on the card, a dump whose last entry only looks cut off imports, a meta NCA that does not read says why, and Display Fill follows the build of the card you opened. The importer's check reads only inside the block. (#1319, #1561, #1563, #1928, #1935)
 - **Builds:** Load NSP / XCI directly reads an archive's slices instead of copying it for each job (Super Smash Bros. Ultimate), and a guest Vulkan game's other version stops before the rewrite, with its own card (Hades). (#1929, #2294)
 - **Host:** A start no longer hangs on the log lock (PICROSS S), mod ports on games played from their NSP or XCI files, and the Unreal heap's lock. (#2399, #1562, #2295)
+- **Speed:** Long sessions keep their speed: a texture set up again leaves the list of known textures. (#3689)
+- **Builds:** A build that lost a file is made again, and a base game without files imports with the update that carries them (Batman). (#2925, #3695)
+- **Controls:** The phone's gyroscope works after deep sleep. (#3325)
+- **Graphics:** The Binding of Isaac's ending movies no longer close the game, and shaders for Adreno 650. (#3205, #3690)
 
 ### [zelkibuilds](https://github.com/zelkibuilds)
 
@@ -225,6 +229,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Controls:** The inline keyboard takes UTF-8 text. (#2383)
 - **Builds:** Shader results streamed to disk while a big game's shaders are found, so Batman: Arkham Asylum and Unity games no longer run out of memory, and fewer workers after a memory abort. (#2598, #2616, #2622, #2633)
 - **Speed:** OCTOPATH TRAVELER's party followers without 30 Hz jitter above 30 fps. (#1219)
+- **Graphics:** Kingdom Hearts and other games with their own Vulkan start with Turnip on newer Android versions. (#3839)
 
 ### [buinghia98](https://github.com/buinghia98)
 
@@ -275,6 +280,9 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Host:** RAM disks mount again after an unmount, so Paper Mario: The Thousand-Year Door goes on past the Glitz Pit. (#1871)
 - **Speed:** No submit scans before a list records a fence, no mesh shader keys formatted with the filter off, and frame generation that no longer waits forever after a rejected frame. (#1593, #2963, #2965)
 - **Builds:** Early Unreal version 8 paks, Telltale shader archives, modules in LZ4 containers (Super Mario Sunshine), Unreal shared shader paks only through their decoder (Pikmin 4), Breath of the Wild's clip depth, and Minecraft: Story Mode's thread stacks. (#1395, #1397, #2867, #2113, #1990, #1398)
+- **Builds:** Prepare from very large games needs less memory, updates that take all their files from the base game import, and a .nup with several programs keeps each in its own folder. (#3359, #3566, #3585)
+- **Graphics:** Shader preparation stops before the memory runs out and keeps its progress, textures survive a reused pool (Breath of the Wild's movie), and a present that fails keeps its place. (#2955, #2967, #3519, #3533, #3590, #3660)
+- **Games:** WarioWare: Move It!'s HOME button protection per controller, and late movie pictures (Gabby's Dollhouse). (#3008, #3583)
 
 ### [ddagent](https://github.com/ddagent)
 
@@ -382,6 +390,9 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Tools:** peanuts-packer.ps1 hands a whole word to the tool. (#1633)
 - **Games:** Ori and the Will of the Wisps starts on Qualcomm's driver and no longer crashes at the start, with a host lock a game's own code lacks. (#1212, #1213)
 - **Graphics:** Compute shaders that pin a subgroup size no longer crash Qualcomm's driver. (#2705)
+- **Hold, turbo and macros:** A button can stay pressed, repeat or play a macro, for a controller and for the on-screen one. (#3543)
+- **Controls:** The right stick inverted, a cross D-pad with its own sizes, and a vibration of your own for the on-screen buttons. (#3541, #3636, #3680)
+- **Controls:** Wired Xbox 360 controllers that Android does not see as one, over USB with rumble. (#3658)
 
 ### [trefeon](https://github.com/trefeon)
 
@@ -515,6 +526,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 ### [JohnnyM93](https://github.com/JohnnyM93)
 
 - **Speed:** A refresh rate the game's frame rate divides evenly, whole frame steps that keep the game clock at real time, sound that follows the frame step (Super Mario Bros. Wonder), and less replay work: the completion thread, the upload query, the mesh look-ahead and shader-code pool lookups only when they are needed. (#1553, #2741, #3223, #1600, #1616, #1617)
+- **Saves:** A storage read error no longer drops good save files. (#3410)
 
 ### [CerberusRev](https://github.com/CerberusRev)
 
@@ -544,6 +556,44 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 ### [vfvx001](https://github.com/vfvx001)
 
 - **Graphics:** ZeroFG as a second frame generator, so frame generation runs without a Lossless.dll. (#3048)
+
+### [SennNova](https://github.com/SennNova)
+
+- **App:** Focus rings, readable text on glass, Home and the in-game menu with a controller, and pages without leftover animations. (#3208, #3209)
+- **Controls:** The list of controllers is read without holding up the screen. (#3261)
+- **Graphics:** A switch between docked and handheld no longer leaves a black screen in games that wait for the event. (#3106)
+
+### [marcinsz89](https://github.com/marcinsz89)
+
+- **Builds:** Games from `.pnk` build kits get their recommended settings, and the kits are checked against the right tables. (#3657, #3799)
+
+### [albiethegit](https://github.com/albiethegit)
+
+- **Mods:** A files mod can be sent to one of the game's DLC. (#3001)
+
+### [UrDone4](https://github.com/UrDone4)
+
+- **App:** A picked save folder works for a game of a collection. (#3775)
+
+### [NumenoreanJedi](https://github.com/NumenoreanJedi)
+
+- **App:** The warning for an untested version can stay away for one game version. (#3347)
+
+### [aidencantcode](https://github.com/aidencantcode)
+
+- **Speed:** Long sessions keep their speed in Tears of the Kingdom: a full shader table ends its search at once. (#3229)
+
+### [mintysheep](https://github.com/mintysheep)
+
+- **Host:** Disgaea 4 Complete+ no longer closes at its first sound. (#3808)
+
+### [mushishixian](https://github.com/mushishixian)
+
+- **Host:** Atelier Ayesha DX starts: the played samples of an audio output, and a program's arguments. (#2843, #2845)
+
+### [gabrie](https://github.com/gabrie)
+
+- **App:** Companions fill the whole second display. (#3038)
 
 ## Features
 
@@ -578,6 +628,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 | Get mods | The mods tried in Peanuts Native, from their makers' own sites, in a game's Mods tab. | [davdxpx](https://github.com/davdxpx) | #2099 |
 | GPU driver page | Picking and adding a driver, and Mali phones pointed to a PanVK build that can run games. | [davdxpx](https://github.com/davdxpx) | #106, #296 |
 | Guest Vulkan | The presentation path for games that bring their own Vulkan renderer. | [tapionallanaire](https://github.com/tapionallanaire) | #996 |
+| Hold, turbo and macros | A button can stay pressed, repeat or play a macro, for a controller and for the on-screen one. | [ltkien0105](https://github.com/ltkien0105) | #3543 |
 | Home | Five views, the phone dock, filter tabs only where there are games, Continue and New, the jump by letter, the tablet split, the pad's own buttons, and long libraries that stay quick. | [davdxpx](https://github.com/davdxpx) | #897, #1115 |
 | Import pack | A pack made on a computer or another phone, before the first build. | [davdxpx](https://github.com/davdxpx) | #260, #404 |
 | In-game menus | The game menu for the session, the quick menu with its tabs, two menus, one menu or the bottom screen, and a quick menu button of your own. | [davdxpx](https://github.com/davdxpx) | #678 to #680 |

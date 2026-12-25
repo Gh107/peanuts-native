@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.3	2026-12-24	0.2.3	b336bede977a7f1c81547d29665639c43fd175b687a9a00256694ae49978626a
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.2	2026-12-11	0.2.1	f5746fbcfa0c124593a7bc7d85196d836744072038d87237e2737b73aca4fd8c
 fixed	The picture no longer goes dark after 10 to 20 minutes of play, and the world no longer flashes black for a frame under the HUD while you move.	bryan-era24,davdxpx	2652,2667,2720
 version	1.0.1	2026-12-07	0.2.0	1ac84da8a61e1f50b2030cb31293d32372cb87731c117b44a1da2a7f80b7badf

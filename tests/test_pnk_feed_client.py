@@ -18,6 +18,9 @@ PNK_STORE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkStore.java"
 PNK_FEED_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkFeed.java"
 PNK_TRUST_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkTrust.java"
 PNK_FEED_CLIENT_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkFeedClient.java"
+KIT_STAGE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitStage.java"
+KIT_RUN_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitRun.java"
+KIT_TEST_REPORT_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitTestReport.java"
 KIT_NOTES_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitNotes.java"
 PNK_MIGRATION_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkMigration.java"
 
@@ -318,7 +321,7 @@ public final class PnkFeedClientJvmTest {
         String goodSha = sha256Hex("hello-pnk".getBytes(StandardCharsets.UTF_8));
         String feedJson = "{"
                 + "\"version\":2,"
-                + "\"feed_serial\":10,"
+                + "\"serial\":10,"
                 + "\"channel\":\"stable\","
                 + "\"generated_at\":\"2026-12-20T14:00:00Z\","
                 + "\"kits\":["
@@ -385,7 +388,11 @@ public final class PnkFeedClientJvmTest {
         // The library picked an older version for this app: it is offered as any other, whatever its min_app_version says, and the newest is only named.
         String evalOlder = evalOk.replace("\"action\":\"update\",\"installed_version\":\"1.1.0\",\"size\":4321}",
                 "\"action\":\"update\",\"size\":4321,\"versions\":[{\"kit_version\":\"1.3.0\",\"min_app_version\":\"0.2.4\",\"usable\":false,\"missing\":[\"kit.next\"],\"size\":7},"
-                + "{\"kit_version\":\"1.2.0\",\"usable\":true},{\"kit_version\":\"1.1.0\",\"usable\":true}],"
+                + "{\"kit_version\":\"1.2.0\",\"usable\":true,\"builds\":[{\"version\":\"1.2\",\"status\":\"a later word\"},{\"version\":\"1.0\",\"status\":\"untested\"},{\"version\":\"1.1\",\"status\":\"verified\",\"gpus\":["
+                + "{\"gpu\":\"Mali-G57\",\"group\":\"mali\",\"driver\":\"panvk\",\"status\":\"experimental\"},"
+                + "{\"gpu\":\"Adreno 750\",\"group\":\"adreno-7xx\",\"driver\":\"qualcomm\",\"status\":\"broken\"},"
+                + "{\"gpu\":\"Adreno 740\",\"group\":\"adreno-7xx\",\"driver\":\"turnip\",\"status\":\"verified\",\"tested_on\":\"2026-12-24\",\"app_version\":\"0.2.3\"},"
+                + "{\"gpu\":\"NewGPU 1\",\"group\":\"a later one\",\"driver\":\"a later one\",\"status\":\"supported\"}]}]},{\"kit_version\":\"1.1.0\",\"usable\":true}],"
                 + "\"changes\":[{\"version\":\"1.3.0\",\"date\":\"2026-12-24\",\"lines\":[{\"kind\":\"new\",\"text\":\"C\"}]},"
                 + "{\"version\":\"1.2.0\",\"date\":\"2026-12-23\",\"lines\":[{\"kind\":\"fixed\",\"text\":\"A\"},{\"kind\":\"changed\",\"text\":\"B\",\"authors\":[\"someone\"]}]}]}")
                 .replace("\"min_app_version\":\"0.2.3\"", "\"min_app_version\":\"9.9.9\"");
@@ -393,9 +400,45 @@ public final class PnkFeedClientJvmTest {
         PnkFeedClient.FeedEntry older = PnkFeedClient.parseSnapshot(feedJson, evalOlder, Arrays.asList(instAlpha), Collections.emptyMap(), Collections.emptyMap(), 1L, null).entries.get(0);
         check(older.compatible && older.hasUpdate && "1.2.0".equals(older.version) && "1.3.0".equals(older.waiting().version) && "0.2.4".equals(older.waiting().minAppVersion),
                 "an older version for this app is an update, the newest waits");
+        check(PnkFeedClient.resolveImpact("update", null, true, true) == PnkFeedClient.UpdateImpact.UPDATE && PnkFeedClient.resolveImpact("update", "meta", true, true) == PnkFeedClient.UpdateImpact.META_ONLY
+                && PnkFeedClient.resolveImpact("update", null, false, true) == PnkFeedClient.UpdateImpact.FRESH_INSTALL, "an update of a feed that does not say what it asks for promises and threatens nothing");
         check(older.versions.size() == 3 && older.versions.get(0).sizeBytes == 7L && "C".equals(older.versions.get(0).notes.get(0).text)
                 && older.versions.get(1).notes.size() == 2 && older.versions.get(1).notes.get(1).authors.equals(Collections.singletonList("someone"))
                 && older.versions.get(2).notes.isEmpty(), "each version with what it changed, newest first");
+        // How far each game version was tried: the player's own, else the newest; a word of a later kit promises nothing; a feed that does not say it says nothing
+        PnkFeedClient.KitVersion tried = older.versions.get(1);
+        check(tried.stage("1.1") == KitStage.VERIFIED && tried.stage("1.0") == KitStage.UNTESTED && tried.stage(null) == KitStage.UNTESTED && tried.stage("9") == KitStage.UNTESTED
+                && older.versions.get(2).stage("1.1") == null, "the stage of a kit version");
+        // The same for one phone: its own GPU and driver, else its family, else another driver, else another GPU
+        java.util.function.Function<String[], String> says = f -> tried.says("1.1", new KitRun.Phone(f[0], f[1], f[2])).words();
+        for (String[] w : new String[][] {{"Adreno 740", "adreno-7xx", "turnip", "Tested on your GPU"}, {"Adreno 730", "adreno-7xx", "turnip", "Tested on Adreno 7xx"},
+                {"Adreno 750", "adreno-7xx", "qualcomm", "Needs Turnip"}, {"Adreno 740", "adreno-7xx", "qualcomm", "Needs Turnip"},
+                {"Mali-G57", "mali", "arm", "Experimental with PanVK"}, {"Xclipse 940", "xclipse", "samsung", "Tested on Adreno 7xx"}, {"Adreno 740", "adreno-7xx", null, "Tested with Turnip"},
+                {null, null, null, "Tested on Adreno 7xx"}, {"NewGPU 2", "a later one", "a later one", "Played on NewGPU 1"}})
+            check(w[3].equals(says.apply(w)), String.join(" ", w[3], "for", w[0], w[2], "is", says.apply(w)));
+        check(tried.says("1.1", new KitRun.Phone("Adreno 750", "adreno-7xx", "qualcomm")).asks() && !tried.says("1.1", new KitRun.Phone("Xclipse 940", "xclipse", "samsung")).asks(), "only what is known of a phone like this one asks");
+        check("Does not run on your GPU".equals(KitRun.says(tried.runs.get("1.1").subList(1, 2), KitStage.VERIFIED, new KitRun.Phone("Adreno 750", "adreno-7xx", "qualcomm")).words()), "no other driver to name");
+        check(!tried.says("1.1", new KitRun.Phone("Mali-G57", "mali", "arm")).asks(), "experimental with another driver, but tested elsewhere: it does not ask");
+        KitRun.Says nowhere = KitRun.says(tried.runs.get("1.1").subList(1, 2), KitStage.BROKEN, new KitRun.Phone("Mali-G57", "mali", "panvk"));
+        check(nowhere.asks() && !nowhere.here() && "Does not run".equals(nowhere.words()), "every report says it does not run: it asks on any phone");
+        check("Untested".equals(tried.says("1.0", new KitRun.Phone("Adreno 740", "adreno-7xx", "turnip")).words()) && older.versions.get(2).says("1.1", null) == null, "no runs, and a feed that says nothing");
+        java.util.List<java.util.List<KitRun>> byFamily = KitRun.families(tried.runs.get("1.1"), new KitRun.Phone("Mali-G57", "mali", "panvk"));
+        check(byFamily.size() == 3 && "Mali".equals(byFamily.get(0).get(0).family()) && byFamily.get(1).size() == 2 && byFamily.get(1).get(0).stage == KitStage.VERIFIED
+                && "Adreno 7xx".equals(KitRun.families(tried.runs.get("1.1"), null).get(0).get(0).family()) && "Adreno 7xx".equals(KitRun.families(tried.runs.get("1.1"), new KitRun.Phone("Xclipse 940", "xclipse", "samsung")).get(0).get(0).family()),
+                "the families of the tests dialog: the phone's own first, the best run of each first");
+        check(KitRun.missing(tried.runs.get("1.1")).equals(Arrays.asList("Adreno 8xx", "Adreno 6xx", "Xclipse", "PowerVR")) && "NewGPU 1".equals(tried.runs.get("1.1").get(3).family()), "the families nobody tried, and one this app does not know comes last");
+        String report = KitTestReport.block("A \"game\"", "0100000000010000", "AYN Thor", "Adreno 740", "Turnip \"R2\"", "1.4.1", KitTestReport.kitVersion("peanuts/0100000000010000 1.2.2 97bd"), "0.2.3", "playable", 1_500_000L, "2026-12-24");
+        check(report.equals("# A \"game\", 0100000000010000\n[[device_reports]]\ndevice = \"AYN Thor\"\ngpu = \"Adreno 740\"\ndriver = \"Turnip \\\"R2\\\"\"\ngame_version = \"1.4.1\"\nkit_version = \"1.2.2\"\n"
+                + "app_version = \"0.2.3\"\nstatus = \"playable\"\nminutes = 25\ntested_on = \"2026-12-24\"\nlog = \"\"\nnotes = \"\"\n"), "a test report: " + report);
+        check("Turnip Mr. Purple T30".equals(KitTestReport.driver("turnip", "Mr. Purple T30")) && "Turnip 26.1.0".equals(KitTestReport.driver("turnip", "Turnip 26.1.0")) && "PanVK_faux123 (v2)".equals(KitTestReport.driver("panvk", "PanVK_faux123 (v2)"))
+                && "Mali v1.r49p1".equals(KitTestReport.driver("arm", "v1.r49p1")) && "Qualcomm".equals(KitTestReport.driver("qualcomm", "")) && "X".equals(KitTestReport.driver(null, "X")), "a driver's text starts with its kind");
+        check(!KitTestReport.block("G", "0100000000010000", "D", null, "S", null, KitTestReport.kitVersion("none"), "0.2.3", "broken", 20_000L, "2026-12-24").matches("(?s).*(gpu =|game_version|kit_version|minutes).*"), "what is not known is left out");
+        check(KitStage.EXPERIMENTAL.asks() && KitStage.UNTESTED.asks() && !KitStage.SUPPORTED.asks() && !KitStage.VERIFIED.asks(), "only a kit that was hardly tried asks");
+        check(PnkStore.compareVersions("1.1.0-rc.1", "1.1.0") < 0 && PnkStore.compareVersions("1.1.0", "1.1.0-rc.1") > 0 && PnkStore.compareVersions("1.1.0-rc.10", "1.1.0-rc.2") > 0
+                && PnkStore.compareVersions("1.2.0+fix", "1.1.0") > 0 && PnkStore.compareVersions("1.2.0+a", "1.2.0") == 0 && PnkStore.compareVersions("1.0.10", "1.0.9") > 0
+                && PnkStore.compareVersions("x", "0.1") < 0 && PnkStore.compareVersions("0.1", "x") > 0, "version order");
+        check(PnkFeedClient.skippedIn("{\"skipped\":[{\"title_id\":\"0100abcd00000000\",\"reason\":\"no sha256\"}]}").equals(java.util.Map.of("0100ABCD00000000", "no sha256"))
+                && PnkFeedClient.skippedIn("{}").isEmpty() && PnkFeedClient.skippedIn(null).isEmpty(), "entries this app could not read");
         // The player went back from 1.2.0: it is not offered again, and a newer one would be
         PnkFeedClient.FeedEntry back = PnkFeedClient.parseSnapshot(feedJson, evalOk, Arrays.asList(instAlpha), Collections.singletonMap(tidOk, "1.2.0"), Collections.emptyMap(), 1L, null).entries.get(0);
         check(!back.hasUpdate && back.compatible && back.impact == PnkFeedClient.UpdateImpact.NONE, "a version the player went back from is not offered again");
@@ -428,7 +471,7 @@ public final class PnkFeedClientJvmTest {
         // Bad signature must leave existing cached feed.json / feed.eval.json completely untouched.
         PnkFeedClient.FeedSnapshot badSig = PnkFeedClient.verifyAndParseFeed(
                 (f, s, pk, inst) -> "{\"ok\":false,\"signature_verified\":false,\"error\":\"bad sig\",\"channel\":\"\",\"generated_at\":\"\",\"entries\":[]}",
-                "{\"feed_serial\":99}",
+                "{\"serial\":99}",
                 "ff".repeat(64),
                 "",
                 Collections.emptyList(),
@@ -792,7 +835,7 @@ public final class PnkFeedClientJvmTest {
         String recTid = "0100FFFF00006000";
         String recOldSha = sha256Hex("rec-old".getBytes(StandardCharsets.UTF_8));
         String recNewSha = sha256Hex("rec-new".getBytes(StandardCharsets.UTF_8));
-        String recFeed = "{\"version\":2,\"feed_serial\":12,\"channel\":\"stable\",\"generated_at\":\"2026-12-20T16:00:00Z\",\"kits\":["
+        String recFeed = "{\"version\":2,\"serial\":12,\"channel\":\"stable\",\"generated_at\":\"2026-12-20T16:00:00Z\",\"kits\":["
                 + "{\"title_id\":\"" + recTid + "\",\"kit_id\":\"peanuts/rec\",\"name\":\"Rec\",\"kit_version\":\"1.2.0\","
                 + "\"tier\":\"official\",\"engine_baseline\":3,\"core_api\":1,\"sha256\":\"" + recNewSha + "\","
                 + "\"download_url\":\"https://example.com/rec.pnk\",\"min_app_version\":\"0.2.3\",\"impact\":\"content\"}]}";
@@ -1024,6 +1067,9 @@ class PnkFeedClientTests(unittest.TestCase):
                 PNK_FEED_CLIENT_JAVA,
                 PNK_MIGRATION_JAVA,
                 KIT_NOTES_JAVA,
+                KIT_STAGE_JAVA,
+                KIT_RUN_JAVA,
+                KIT_TEST_REPORT_JAVA,
                 test_file,
             ]
             javac_res = subprocess.run(

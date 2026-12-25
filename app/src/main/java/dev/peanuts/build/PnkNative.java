@@ -40,6 +40,12 @@ public final class PnkNative {
 
     public static native String nativeVersion();
 
+    /**
+     * A GPU's name as Android gives it and its driver, a VkDriverId (0: not known) and a text that names it, sorted as the kits' test reports are:
+     * {"ok":true,"gpu":"Adreno 740","group":"adreno-7xx","driver":"turnip"}
+     */
+    public static native String nativeGpu(String name, int driverId, String driver);
+
     /** Probing & verification of a `.pnk` archive for the 3-tier capability sheet (JSON). */
     public static native String nativeProbeKit(String pnkPath);
 
@@ -109,6 +115,15 @@ public final class PnkNative {
             return nativeVersion();
         } catch (UnsatisfiedLinkError ignored) {
             return null;
+        }
+    }
+
+    public static String gpu(String name, int driverId, String driver) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeGpu(name, driverId, driver);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
         }
     }
 

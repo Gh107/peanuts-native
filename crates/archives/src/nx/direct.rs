@@ -334,13 +334,10 @@ impl DirectRomfs {
                                 "the update v{version} patches the base game's RomFS: the base dump must be among the files"
                             )));
                         };
-                        let Some(bs) = brom else {
-                            return Err(NxError(format!(
-                                "the update v{version} patches the base game's RomFS, which the base dump lacks"
-                            )));
-                        };
-                        crypt_supported(&b, bs, false, "base")?;
-                        u.set_base(us, b, bs)?;
+                        if let Some(bs) = brom {
+                            crypt_supported(&b, bs, false, "base")?;
+                        }
+                        u.set_base(us, brom.map(|bs| (b, bs)))?;
                     }
                     (u, us, "update")
                 }
@@ -589,6 +586,60 @@ mod tests {
         h[at..at + 8].copy_from_slice(&v.to_le_bytes());
     }
 
+    /// An update's program NCA: patch data of `data` bytes, a relocation table of 0x8000 and a subsection table of `subs`
+    fn patched(bytes: Vec<u8>, data: u64, subs: u64) -> Vec<u8> {
+        with_header(romfs_nca(bytes), |h| {
+            h[0x404] = CRYPT_BKTR;
+            for (at, v, n) in [(0x100, data, 0x8000), (0x120, data + 0x8000, subs)] {
+                put(h, 0x400 + at, v);
+                put(h, 0x408 + at, n);
+                h[0x410 + at..0x414 + at].copy_from_slice(b"BKTR");
+            }
+        })
+    }
+
+    #[test]
+    fn an_update_that_maps_everything_to_the_base_or_nothing() {
+        let dir = std::env::temp_dir().join(format!("nx_all_or_none_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut image = crate::romfs::build_romfs(&[("a", b"one"), ("b", b"two")]);
+        image.resize(image.len().next_multiple_of(0x200), 0);
+        let end = image.len() as u64;
+        let base = title(&dir, 0, &romfs_nca(image.clone()));
+        let open = |update: &str| {
+            DirectRomfs::open(&format!("nsp:{base}|{update}"), &testdump::keys()).map(|r| {
+                let mut got = [0u8; 3];
+                r.read(r.find(b"b").unwrap(), 0, &mut got).unwrap();
+                got
+            })
+        };
+        // a code-only update: one relocation, no patch data and no subsection table
+        let code_only = |patch| patched(table(0x14, end, &[&[(16, patch, 4)]]), 0, 0);
+        assert_eq!(&open(&title(&dir, 1, &code_only(0))).unwrap(), b"two");
+        let e = open(&title(&dir, 1, &code_only(1))).unwrap_err().0;
+        assert!(e.ends_with("patch data without a subsection table"), "{e}");
+        let none = patched(table(0x14, end, &[]), 0, 0);
+        let e = open(&title(&dir, 1, &none)).unwrap_err().0;
+        assert!(e.ends_with("empty relocation block"), "{e}");
+
+        // a base whose program has no RomFS: an update that carries it all, and one that does not
+        let exefs = Sec {
+            fs_type: FS_PFS0,
+            crypt_type: CRYPT_CTR,
+            data_off: 0,
+            bytes: pfs0(&[("main", b"code")], false),
+        };
+        title(&dir, 0, &testdump::nca(0, APP, [0; 16], &[exefs]));
+        let mut all = image;
+        all.extend(table(0x14, end, &[&[(16, 1, 4)]]));
+        all.extend(table(0x10, end, &[&[(0xC, 0x0506_0700, 4)]]));
+        let all = patched(all, end, 0x8000);
+        assert_eq!(&open(&title(&dir, 1, &all)).unwrap(), b"two");
+        let e = open(&title(&dir, 1, &code_only(0))).unwrap_err().0;
+        assert!(e.contains("reads parts of the base game's RomFS"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_small_update_of_a_large_romfs() {
         let dir = std::env::temp_dir().join(format!("nx_patch_{}", std::process::id()));
@@ -613,15 +664,7 @@ mod tests {
         ));
         patch.extend(table(0x10, 0x200, &[&[(0xC, 0x0506_0700, 4)]])); // the counter testdump::nca gives section 0
         assert!((patch.len() as u64) < u64le(&image, 0x40), "the file table");
-        let patch = with_header(romfs_nca(patch), |h| {
-            h[0x404] = CRYPT_BKTR;
-            for (at, v) in [(0x100, 0x200), (0x120, 0x8200)] {
-                put(h, 0x400 + at, v);
-                put(h, 0x408 + at, 0x8000);
-                h[0x410 + at..0x414 + at].copy_from_slice(b"BKTR");
-            }
-        });
-        let update = title(&dir, 1, &patch);
+        let update = title(&dir, 1, &patched(patch, 0x200, 0x8000));
 
         let r = DirectRomfs::open(&format!("nsp:{base}|{update}"), &testdump::keys()).unwrap();
         assert_eq!(r.entries.len(), 2002);

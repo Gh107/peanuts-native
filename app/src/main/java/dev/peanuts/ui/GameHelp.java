@@ -70,6 +70,7 @@ public final class GameHelp {
         m.put("Share log…", "Sends the newest log of a run or a build of this game, for a bug report.");
         m.put("Share log", "Sends the newest log of a run of this game, for a bug report.");
         m.put("Share build log", "Sends the logs of this game's build in one .zip, for a bug report.");
+        m.put("Report how it runs…", "Writes a test report with your phone, GPU, driver and versions, for others with the same GPU. You send it yourself.");
         // Advanced
         m.put("GPU timing", "What the game's GPU timestamps measure. Per segment lets its dynamic resolution see the real GPU time.");
         m.put("Classic render passes", "Render passes as before dynamic rendering: less work on the CPU with Qualcomm's driver. For testing.");
@@ -85,7 +86,7 @@ public final class GameHelp {
     /** Rows that do something (a backup, a build, a share), whose value line says what they do rather than how they are set: the second screen shows no "Now" for them */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
             "Back up saves", "Restore saves", "Import save", "Copy to another user", "Delete save data", "Prepare again", "Preparing",
-            "Export pack…", "Import pack…", "Install from file", "Folders", "Add to home screen", "Try again", "Share log…", "Share log", "Share build log"));
+            "Export pack…", "Import pack…", "Install from file", "Folders", "Add to home screen", "Try again", "Share log…", "Share log", "Share build log", "Report how it runs…"));
 
     /** Whether the row does something rather than hold a setting */
     public static boolean action(String title) { return title != null && ACTIONS.contains(title.trim()); }
