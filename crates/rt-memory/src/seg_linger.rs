@@ -453,12 +453,21 @@ impl SegLinger {
 
         // Enforce lowered cap if High-tier adaptive boost cooled down.
         let limits = tier_limits(decode_tier(self.last_tier), self.churn.high_boost);
+        // (what may not linger has its own short time, and is no part of the cap)
+        let lingers = |e: &&LingerEntry| e.ttl_ns > GRACE_NS;
         let mut need = 0usize;
-        let mut bytes = self.bytes;
-        let mut segs = self.entries.len();
+        let mut bytes: u64 = self
+            .entries
+            .iter()
+            .filter(lingers)
+            .map(LingerEntry::size)
+            .sum();
+        let mut segs = self.entries.iter().filter(lingers).count();
         while (bytes > limits.max_bytes || segs > limits.max_segs) && need < self.entries.len() {
-            bytes = bytes.saturating_sub(self.entries[need].size());
-            segs -= 1;
+            if lingers(&&self.entries[need]) {
+                bytes = bytes.saturating_sub(self.entries[need].size());
+                segs -= 1;
+            }
             need += 1;
         }
         let room = evict_out.len().saturating_sub(evicted);

@@ -128,6 +128,8 @@ int vka_hung(void) { return hung; }
 uint64_t vka_hang_ns(void) { return 6000000000; }
 int vka_queue_idle(void) { EVENT("queue idle", 0ull); return !hung; }
 uint64_t vka_fence_last(void) { return fence_last; }
+static uint64_t (*gpu_done)(void);
+uint64_t vka_done(void) { return gpu_done ? gpu_done() : fence_last; }
 static void (*gpu_waits)(uint64_t fence);
 int vka_wait_done(uint64_t f, uint64_t ns) { EVENT("wait for the GPU", f, ns); if (gpu_waits) gpu_waits(f); return !hung; }
 void vka_after(uint64_t f, void (*done)(void *), void *arg) { EVENT("after", f); done(arg); }

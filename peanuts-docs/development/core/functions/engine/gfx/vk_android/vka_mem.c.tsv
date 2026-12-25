@@ -33,3 +33,7 @@ function	vw_up			moved	crates/rt-memory/src/vwin.rs::gran_up	tests/test_vk_backe
 function	fd_alias_gpu_probe			moved	crates/rt-vk-backend/src/memory/alias.rs::Device.gpu_sees	tests/test_vk_backend_c_state.py::test_guest_memory	
 function	seg_buffer			moved	crates/rt-vk-backend/src/memory/segment.rs::Device.segment	tests/test_vk_backend_c_state.py::test_guest_memory	
 branch	if (!s.fd_alias && waited && t != MAP_FAILED && MEM_LIVE_BOOL(unplace_remap, 0) && (vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &elsewhere) || !elsewhere))	unplace		moved	crates/rt-vk-backend/src/memory/segment.rs::pn_vkb_seg_map	tests/test_vk_backend_c_state.py::test_guest_memory	the map itself is pn_vkb_seg_map, null when it cannot be
+function	gb_worker		a3abada066	moved	crates/rt-memory/src/ffi.rs::pn_mem_linger_start	tests/test_pool_churn.py::PoolChurn.test_the_games_thread_does_not_give_back	
+function	giveback_async		a3abada066	gone			replaced by pn_mem_linger_start: the give-back thread is every game's (gb_start reads DM_VK_GIVEBACK_ASYNC=0); the profile's pool_giveback repeats the default
+function	giveback_queue		a3abada066	gone			replaced by pn_mem_linger_later: a segment stays in the table until the give-back thread takes it (crates/rt-memory/src/seg_linger.rs on_release_later)
+function	seg_free_defer_cb		a3abada066	gone			replaced by seg_free_cb, which also ends an exported alias' driver map and frees nothing after a GPU hang

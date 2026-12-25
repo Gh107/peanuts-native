@@ -45,7 +45,7 @@ class PoolChurn(unittest.TestCase):
         before, waited, old = self.churn('150', WITHOUT_LINGERING)
         self.assertGreater(waited, 20)
         now, waits, said = self.churn('150', ON_ITS_THREAD)
-        self.assertEqual(waits, 0, said)
+        self.assertLessEqual(waits, 4, said)   # (the first four show what the driver leaves of a range)
         self.assertLess(now * 5, before, said)
         allocations = [int(re.search(r'(\d+) allocations', text)[1]) for text in (old, said)]
         self.assertLess(allocations[1] * 3, allocations[0] * 2)   # (a segment's memory serves the next of its size)

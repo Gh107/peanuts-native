@@ -1156,6 +1156,23 @@ typedef struct PnSegLingerCfg {
 } PnSegLingerCfg;
 
 /**
+ * What the give-back thread needs of its host.
+ */
+typedef struct PnLingerHost {
+    uint64_t (*now_ns)(void);
+    /**
+     * The last fence reserved, and the last one the GPU has reached.
+     */
+    uint64_t (*fence_last)(void);
+    uint64_t (*fence_done)(void);
+    int (*hung)(void);
+    /**
+     * Gives back what is due.
+     */
+    void (*sweep)(void);
+} PnLingerHost;
+
+/**
  * `[lo, hi)`, mapped from the file at `off`.
  */
 typedef struct PnFilePiece {
@@ -2532,7 +2549,7 @@ struct PnSegLingerDecision pn_mem_linger_on_release(uint64_t lo,
                                                     size_t evict_cap);
 
 /**
- * As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_wait`]): the segment lingers until
+ * As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_start`]): the segment lingers until
  * that thread takes it. `false`: it does not, and the caller gives it back.
  *
  * # Safety
@@ -2544,9 +2561,16 @@ bool pn_mem_linger_later(uint64_t lo,
                          const struct PnSegLingerCfg *cfg);
 
 /**
- * Whether a lingering segment is due to go; if none is, `false` once one may be, or another came.
+ * Starts the give-back thread; `false`: there is none (logged).
+ *
+ * It lets the GPU finish what it has before it takes a segment: until then the segment is there for a new pool. It only looks
+ * at the fences: a wait for one would tell the queue that the game waits, and the gates that hold work back until the game's
+ * CPU has written its data would open too early. After a second it goes on, as the memory is freed behind a fence anyway.
+ *
+ * # Safety
+ * `host` lives as long as the process, and its functions may be called from any thread.
  */
-bool pn_mem_linger_wait(uint64_t now_ns);
+bool pn_mem_linger_start(const struct PnLingerHost *host);
 
 /**
  * Claims a lingering segment whose reference count just transitioned `0 -> 1`.

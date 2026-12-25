@@ -23,6 +23,12 @@ static void gpu_is_behind(uint64_t fence) {   // done with a submission 30 ms af
     if (now < done) game_waits += ending, rest(done - now);
 }
 
+static uint64_t gpu_reached(void) {
+    uint64_t f = __atomic_load_n(&fence_last, __ATOMIC_ACQUIRE);
+    while (f > 1 && real_ns() < handed_over[f] + 30000000) f--;
+    return f;
+}
+
 // Every other page holds the number of its pool and its own, the rest is zero
 static uint64_t word(uint32_t stamp, uint32_t step, uint32_t page) { return page & 1 ? 0 : (uint64_t)stamp << 32 | step << 8 | page; }
 static uint64_t *page_at(uint32_t step, uint32_t page) { return (uint64_t *)(GUEST + (size_t)step * STEP + page * PAGE + 24); }
@@ -81,7 +87,7 @@ static void make_pool(int i) {
 int main(int argc, char **argv) {
     int frames = atoi(argv[1]), how = atoi(argv[2]), ends = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
-    seed = 0x9E3779B97F4A7C15, real_time = 1, gpu_waits = gpu_is_behind;
+    seed = 0x9E3779B97F4A7C15, real_time = 1, gpu_waits = gpu_is_behind, gpu_done = gpu_reached;
     if (syscall(SYS_mmap, GUEST, GUEST_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0) != (long)GUEST) return 3;
     struct sigaction sa = {.sa_sigaction = on_signal, .sa_flags = SA_SIGINFO | SA_NODEFER};
     sigaction(SIGSEGV, &sa, NULL), sigaction(SIGBUS, &sa, NULL);
@@ -90,6 +96,7 @@ int main(int argc, char **argv) {
     cfg.mem.giveback_async = how == 1 || how > 2 ? -1 : 0;
     if (how == 2) pn_hal_os_trim(10);
     driver();
+    atomic_store(&g_maps_n, 1000), atomic_store(&g_maps_max, 65530);   // (as after the first look of vk-maps, which does not run here)
     takes_down = how == 3;
     if (how > 3) V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = how == 5;
     log_begin();
@@ -106,7 +113,7 @@ int main(int argc, char **argv) {
         for (uint64_t ms = argc > 4 ? strtoull(argv[4], NULL, 10) : 0; ms; ms--) rest(1000000);
     }
     double seconds = (double)(real_ns() - start) / 1e9;
-    fail_alloc = 0, gpu_waits = NULL;
+    fail_alloc = 0, gpu_waits = NULL, gpu_done = NULL;
     for (int i = 0; i < 1100; i++) pools_late();   // (what found no memory is placed at a later submission)
     for (int i = 0; i < LIVE; i++) if (live_pool[i].n && stamp_of[live_pool[i].at] && !gpu_reads(live_pool[i].at, live_pool[i].n)) wrong("a pool is not placed at the end");
     uint64_t peak; vka_mem_placed_bytes(&peak);

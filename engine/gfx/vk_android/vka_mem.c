@@ -477,7 +477,8 @@ static struct PnSegLingerCfg mem_linger_cfg(void) {
 }
 static void linger_sweep(int urgent);
 static bool gb_later(void);
-static bool spares_go(void) { return mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF; }   // no freed segment is kept for the next pool of its size
+static void gb_make(void);
+static uint64_t spare_bytes(void);
 static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
 static _Atomic(void *) g_rlc_tp;   // the replay thread (vka_mem_rec_thread)
 static bool on_replay_thread(void) { return __builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed); }
@@ -552,7 +553,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
             }
         }
     }
-    pn_vkb_alias_placed(&exported, ok && gb_later() ? n : 0);
+    pn_vkb_alias_placed(&exported, ok && spare_bytes() ? n : 0);
     static int pf = -1; if (pf < 0) { pf = MEM_CFG_BOOL(mem.prefault, 1); if (!pf) VLOG("DM_VK_PREFAULT=0: placed maps are not faulted in (a diagnostic: DM_VK_NANSCAN's placed memory test shows whether the driver needs it)"); }
     p3 = mono_ns();
     if (ok && pf) prefault(lo, hi);   // before any mprotect splits the mapping (see prefault)
@@ -637,12 +638,14 @@ static int detach(int i, segvec *v) {   // caller holds g_pl, g_pmu and g_rw for
 // Memory the GPU is not known to be done with (the wait ran into the hang time, or a GPU hang was declared) is never freed: it stays allocated (leaked) behind the anonymous pages,
 // since a free under work the GPU still runs faults the GPU (freed anyway after 2 s before, on the way to a system restart on the phone)
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (rt-vk-backend texture/buffers.rs) are made again
+static uint64_t spare_bytes(void) {   // of the segments that have gone, kept for the next pools of their size: where freeing them later takes nothing down, and vk-maps lets them age
+    if (!gb_later() || atomic_load(&g_maps_n) <= 0 || mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF) return 0;
+    return (uint64_t)mem_ram_tier() * (32ull << 20);
+}
 static void seg_end(const seg_t *s) {   // the GPU is done with it, and no placed map is left
     const PnVkbSegDevice d = seg_dev();
     if (s->fd_alias == 1) pn_vkb_seg_unmap(&d, U64(s->mem));
-    // Turnip and PanVK keep the range after a free, so a kept memory's end takes nothing down later (g_resv, above)
-    uint64_t most = (!s->fd_alias && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) != 1) || !gb_later() || spares_go() ? 0 : (uint64_t)mem_ram_tier() * (32ull << 20);
-    pn_vkb_seg_spare(&d, U64(s->buf), U64(s->mem), s->hi - s->lo, s->fd_alias != 0, most);
+    pn_vkb_seg_spare(&d, U64(s->buf), U64(s->mem), s->hi - s->lo, s->fd_alias != 0, spare_bytes());
 }
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
@@ -714,13 +717,25 @@ static int defer_free_on(void) {
     }
     return v;
 }
-static void seg_free_cb(void *arg) { seg_end(arg); free(arg); }
+static void seg_free_cb(void *arg) {
+    if (!vka_hung()) seg_end(arg);   // (as seg_free: never under work the GPU may still run)
+    free(arg);
+}
 static void seg_free_after(const seg_t *s, int defer, int waited, uint64_t fence) {   // defer: once the GPU is past the fence, else now
     seg_t *d = defer ? malloc(sizeof *d) : NULL;
-    if (!d) { seg_free(s, defer ? vka_wait_done(fence, vka_hang_ns()) && !vka_hung() : waited, fence); return; }
-    *d = *s; atomic_fetch_add(&vka_seg_gen, 1); vka_after(fence, seg_free_cb, d);
+    if (defer && !d) waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+    if (!d) {
+        seg_free(s, waited, fence);
+        return;
+    }
+    *d = *s;
+    atomic_fetch_add(&vka_seg_gen, 1);
+    vka_after(fence, seg_free_cb, d);
 }
-static __thread bool t_sweeps;   // this thread gives back what lingered (linger_sweep): it waits for the GPU. A game's thread that needs the range does not, as with DM_VK_DEFER_FREE=1
+// Vulkan memory may be freed long after its range has other pages: the driver leaves the range alone, or its own map of an exported alias is elsewhere
+static bool frees_late(void) { return V.fd_alias || __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1; }
+static __thread bool t_gives;   // the give-back thread
+static __thread bool t_needs;   // this thread waits for the GPU: it needs the memory of what lingers now (linger_sweep), or the bytes of a pool the GPU may have written (cover_evict_linger)
 static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
     const PnVkbSegDevice dev = seg_dev();
@@ -731,8 +746,8 @@ static void unplace(const seg_t *sp) {
         seg_free(&s, waited, fence);
         return;
     }
-    const bool hurry = (gb_later() && !t_sweeps) || (!s.drop_pages && !s.fd_alias && defer_free_on());
-    int defer = hurry && (s.fd_alias || __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1) && !vka_hung();   // (an exported alias has its driver map elsewhere: freed late, it takes nothing down)
+    const bool late = (gb_later() && !t_needs) || (!s.drop_pages && !s.fd_alias && defer_free_on());
+    int defer = late && frees_late() && !vka_hung();
     uint64_t fw0 = mono_ns();
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
     atomic_fetch_add_explicit(&g_gb_fence_ns, mono_ns() - fw0, memory_order_relaxed);
@@ -832,7 +847,7 @@ static void unplace(const seg_t *sp) {
                                                  hpr ? "they are taken as inaccessible (bytes the game wrote there since are lost)" : "the whole range is taken as readable");
     // free bitmap and log sparse give-back stats outside swap
     if (nz && nz != nz0) free(nz);
-    if (pn_mem_format_giveback_stats(npages, nz_cnt, mono_ns() - unp_t0, !t_sweeps || !gb_later(), atomic_load_explicit(&g_gb_fence_ns, memory_order_relaxed), atomic_load_explicit(&g_gb_pl_ns, memory_order_relaxed), t_msg, sizeof t_msg))
+    if (pn_mem_format_giveback_stats(npages, nz_cnt, mono_ns() - unp_t0, !t_gives || !gb_later(), atomic_load_explicit(&g_gb_fence_ns, memory_order_relaxed), atomic_load_explicit(&g_gb_pl_ns, memory_order_relaxed), t_msg, sizeof t_msg))
         VLOG("%s", t_msg);
     free(hpr);
     uint64_t left = vka_mem_placed_bytes(NULL);
@@ -847,14 +862,15 @@ static void holes_gone(uintptr_t lo, uintptr_t hi) {
 static void unplace_all(segvec *v) { for (int i = 0; i < v->n; i++) { unplace(&v->s[i]); holes_gone(v->s[i].lo, v->s[i].hi); pend_done(v->s[i].lo, v->s[i].hi); } free(v->s); *v = (segvec){0}; }   // holes_gone
 static pthread_mutex_t g_pmu;
 static int heir_takes(int k, bool told);
+static bool maybe_written(uintptr_t lo, uintptr_t hi);
 // g_pmu and g_rw for writing (after g_pl): a segment and the pool it goes to
 static void table_write(void) { pthread_mutex_lock(&g_pmu); pthread_rwlock_wrlock(&g_rw); }
 static void table_written(void) { pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pmu); }
-static int leaves(int k, segvec *v) { return heir_takes(k, true) ? 2 : detach(k, v); }   // a segment that lingers no more: 2 = a pool keeps it, else as detach
-static void linger_gone(const uint64_t *lo, size_t n, segvec *v) {
+static int leaves(int k, segvec *v, bool told) { return heir_takes(k, told) ? 2 : detach(k, v); }   // a segment that lingers no more: 2 = a pool keeps it, else as detach
+static void linger_gone(const uint64_t *lo, size_t n, segvec *v, bool told) {
     for (size_t i = 0; i < n; i++) {
         int k = sg_find((uintptr_t)lo[i]);
-        if (k >= 0 && g_sg[k].lo == lo[i] && !g_sg[k].refs) leaves(k, v);
+        if (k >= 0 && g_sg[k].lo == lo[i] && !g_sg[k].refs) leaves(k, v, told);
     }
 }
 static void linger_sweep(int urgent) {
@@ -863,8 +879,13 @@ static void linger_sweep(int urgent) {
         segvec v = {0}; pthread_mutex_lock(&g_pl); table_write();
         atomic_fetch_add(&g_sg_gen, 1);   // before the entries go: who finds none lingering looks the segment up anew, and waits for g_rw
         nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, most);
-        linger_gone(vic, nv, &v);
-        table_written(); pthread_mutex_unlock(&g_pl); t_sweeps = true; unplace_all(&v); t_sweeps = false; } }
+        linger_gone(vic, nv, &v, urgent || !gb_later());   // (the give-back thread moves the bytes while the GPU may write them for a pool over them, asked for or not: that pool has the segment)
+        table_written(); pthread_mutex_unlock(&g_pl); 
+        t_needs = urgent;
+        unplace_all(&v);
+        t_needs = false;
+    }
+}
 // The segments one pool holds references on (by start)
 typedef struct { uintptr_t *lo; int n, cap; } seglist;
 static int sl_room(seglist *l) {   // room for one more; 0 = no memory (red line, the list as it was)
@@ -901,13 +922,16 @@ static int cover_evict_linger(int k, uintptr_t lo, uintptr_t hi) {
     segvec v = {0};
     uintptr_t slo = g_sg[k].lo, shi = g_sg[k].hi;
     table_write();
-    int det = leaves(k, &v);
+    int det = leaves(k, &v, true);
+    bool written = maybe_written(slo, shi);
     if (det) pn_mem_linger_remove_range(slo, shi);
     table_written();
     if (!det) return 0;
     if (det == 2) return 1;
     pthread_mutex_unlock(&g_pl);
+    t_needs = written;
     unplace_all(&v);
+    t_needs = false;
     pthread_mutex_lock(&g_pl);
     return 1;
 }
@@ -973,7 +997,7 @@ static void uncover(seglist *l, segvec *v) {
         if (gb_later()) { if (!pn_mem_linger_later(g_sg[k].lo, g_sg[k].hi, now, &cfg)) detach(k, v); continue; }
         struct PnSegLingerDecision d = pn_mem_linger_on_release(g_sg[k].lo, g_sg[k].hi, now, &cfg, vic, 64);
         if (!d.keep) detach(k, v);
-        linger_gone(vic, d.evict_count, v); }
+        linger_gone(vic, d.evict_count, v, true); }
     free(l->lo); *l = (seglist){0}; }
 // Without placed maps (an emulator's driver), host memory mapped as a permanent segment for the selftest only.
 void *vka_mem_mapped(size_t n) {
@@ -1300,7 +1324,7 @@ static int chunks_walk(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
 
 // ---------- Pools ----------
 // Pools stay anonymous until first GPU address lookup (gpb_pool_need); large pools (>= part_min) are placed in 16 MiB granules and joined on demand (see peanuts-docs/reference/memory.md).
-typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part, told; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; seglist *held; int waits; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (gpb_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); waits: it found no memory in that round (-1: in none), and only pools_late tries again; id: unique (two pools may share a start); held: its segments while it is being placed; told: the replay thread was told that what lingers under it is placed
+typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part, told; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; seglist *held; int waits; uint64_t born; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (gpb_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); born: the last fence when it was made; waits: it found no memory in that round (-1: in none), and only pools_late tries again; id: unique (two pools may share a start); held: its segments while it is being placed; told: the replay thread was told that what lingers under it is placed
 static pool_ent *g_pool; static int g_npool, g_poolcap;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;   // g_lzcv: a placement by gpb_pool_need ended
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
@@ -1409,6 +1433,7 @@ static void placed_line(uint64_t tot) {
 static void maps_start(void);
 void gpb_pool_add(const void *mem, uint64_t size) {
     vka_init(); swap_hooks(); maps_start();
+    gb_make();   // (before any lock)
     int placed = 0, lazy = 0, part = 0; uint64_t t0 = mono_ns(); seglist l = {0};
     if (can_place(size)) {
         struct PnPoolPolicyCfg pc = mem_pool_policy_cfg();
@@ -1425,6 +1450,7 @@ void gpb_pool_add(const void *mem, uint64_t size) {
     }
     pn_mem_pool_came(g_npool, (uintptr_t)mem, size);
     g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, 0, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL};
+    g_pool[g_npool - 1].born = vka_fence_last();
     if (lazy) { atomic_fetch_add(&g_nlazy, 1); g_lazy_bytes += size; atomic_fetch_add(&g_lzgen, 1); }
     static int nlog; int first = nlog++ < 8;
     pthread_mutex_unlock(&g_pmu);
@@ -1626,6 +1652,14 @@ static int heir_takes(int k, bool told) {
     g_sg[k].refs = 1;
     return 1;
 }
+// Whether a pool over [lo, hi) that is not placed has seen a submission: the replay may have written a texture of its there, through the segment that lingers. Caller holds g_pmu
+static bool maybe_written(uintptr_t lo, uintptr_t hi) {
+    uint64_t last = vka_fence_last();
+    for (int i = 0; i < g_npool; i++)
+        if (g_pool[i].lazy && g_pool[i].born != last && g_pool[i].mem < hi && lo < g_pool[i].mem + g_pool[i].size)
+            return true;
+    return false;
+}
 static void lazy_release_note(uintptr_t lo, uintptr_t hi) {
     pthread_mutex_lock(&g_pmu);   // pools not placed yet over the range: their storage leaves the guest too
     for (int i = 0; i < g_npool; i++) if (g_pool[i].lazy && g_pool[i].mem < hi && lo < g_pool[i].mem + g_pool[i].size) {
@@ -1636,17 +1670,16 @@ static void lazy_release_note(uintptr_t lo, uintptr_t hi) {
 // The give-back thread: a segment no pool holds any more stays placed until this thread comes to it (crates/rt-memory seg_linger.rs). The game's thread that finalized the pool
 // waited for the GPU and the copy before (Shin Megami Tensei V: 10 s of copies in 1,952 give-backs). DM_VK_GIVEBACK_ASYNC=0: on the game's thread
 static bool g_gb_ok;
-static void *gb_worker(void *arg) {
-    (void)arg;
-    for (;;) if (pn_mem_linger_wait(mono_ns())) linger_sweep(0);
-    return NULL;
+static void gb_sweep(void) {
+    t_gives = true;
+    linger_sweep(0);
 }
 static void gb_start(void) {
-    if (!MEM_CFG_I32(mem.giveback_async, -1)) return;
-    pthread_t t; int r = pthread_create(&t, NULL, gb_worker, NULL); g_gb_ok = !r;
-    if (g_gb_ok) { pthread_setname_np(t, "dm-giveback"); pthread_detach(t); } else VRED("pool give-backs: no worker thread (error %d): given back on the game's thread", r);
+    static const PnLingerHost host = {mono_ns, vka_fence_last, vka_done, vka_hung, gb_sweep};
+    g_gb_ok = MEM_CFG_I32(mem.giveback_async, -1) && pn_mem_linger_start(&host);
 }
-static bool gb_later(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, gb_start); return g_gb_ok; }
+static void gb_make(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, gb_start); }
+static bool gb_later(void) { return g_gb_ok && frees_late(); }   // (a driver not known yet, or one that takes the range down: on the game's thread, which waits)
 void gpb_pool_del(const void *mem, uint64_t size) {   // (the size: a new pool may share its start with the one that ends. Two alike are the same range: either entry goes)
     pool_ent e = {0};
     sl_work work = {0};
@@ -1667,7 +1700,6 @@ void gpb_pool_del(const void *mem, uint64_t size) {   // (the size: a new pool m
         if (e.size) pn_mem_bounds_remove_range((uint64_t)(uintptr_t)mem, (uint64_t)(uintptr_t)mem + e.size);
         return;
     }
-    gb_later();   // (its thread and line before any lock)
     segvec v = {0}; uint64_t t0 = mono_ns();
     pthread_mutex_lock(&g_pl); atomic_fetch_add_explicit(&g_gb_pl_ns, mono_ns() - t0, memory_order_relaxed);
     pthread_mutex_lock(&g_pmu);   // until the references are gone: a pool that comes later finds what lingers, or nothing
@@ -1797,7 +1829,7 @@ static int join_alias(int k0, int k1) {
     void *q = (void *)syscall(__NR_mmap, lo, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, ex.fd, 0);
     // A failed MAP_FIXED may have taken the parts' maps down already, and the bytes are in the new memory only: as join, the host stops rather than lose them
     if (q != (void *)lo) die("joining pool memory %#lx+%#zx (exported alias): the map of the new memory over the range failed (errno %d)", (unsigned long)lo, n, errno);
-    pn_vkb_alias_placed(&ex, gb_later() ? n : 0);
+    pn_vkb_alias_placed(&ex, spare_bytes() ? n : 0);
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);   // (the queue is idle: vka_mem_join_due)
     prefault(lo, hi);
     prot_apply(pr, npr);
@@ -2115,6 +2147,8 @@ static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint6
 }
 static void fb_sweep_aged_holes(void);
 static void maps_tick(int *line_due) {
+    const PnVkbSegDevice d = seg_dev();
+    pn_vkb_seg_spares_age(&d, !spare_bytes());
     static uint64_t last_compact_ns, last_line_ns; static int last_step = -1, nred_read, nred_cover;
     int mx = 0; plat_maps_count(&mx);   // (vm.max_map_count, read once)
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
@@ -2173,7 +2207,6 @@ static void maps_tick(int *line_due) {
     }
     maps_hist_log(&m, pct, step, hist_pct, now);
     linger_sweep(0);
-    const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_spares_age(&d, spares_go());
     fb_sweep_aged_holes();
 }
 static void *maps_main(void *arg) {

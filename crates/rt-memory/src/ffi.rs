@@ -8,6 +8,7 @@ use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use crate::bounds::{self, BoundsTable, PnBoundHit};
 use crate::bss_fileback::{self, HolePunchSweep, PnBssDecision, PnPunchRange};
@@ -1670,7 +1671,7 @@ pub unsafe extern "C" fn pn_mem_linger_on_release(
     })
 }
 
-/// As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_wait`]): the segment lingers until
+/// As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_start`]): the segment lingers until
 /// that thread takes it. `false`: it does not, and the caller gives it back.
 ///
 /// # Safety
@@ -1689,19 +1690,68 @@ pub unsafe extern "C" fn pn_mem_linger_later(
     stays
 }
 
-/// Whether a lingering segment is due to go; if none is, `false` once one may be, or another came.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_linger_wait(now_ns: u64) -> bool {
-    let Ok(g) = SEG_LINGER.lock() else {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        return false;
-    };
+/// What the give-back thread needs of its host.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnLingerHost {
+    pub now_ns: unsafe extern "C" fn() -> u64,
+    /// The last fence reserved, and the last one the GPU has reached.
+    pub fence_last: unsafe extern "C" fn() -> u64,
+    pub fence_done: unsafe extern "C" fn() -> u64,
+    pub hung: unsafe extern "C" fn() -> core::ffi::c_int,
+    /// Gives back what is due.
+    pub sweep: unsafe extern "C" fn(),
+}
+
+/// Whether a lingering segment is due; if none is, `false` once one may be, or another came.
+fn linger_wait(now_ns: u64) -> bool {
+    let g = SEG_LINGER.lock().unwrap_or_else(PoisonError::into_inner);
     match g.as_ref().and_then(|l| l.next_due(now_ns)) {
         Some(0) => return true,
-        Some(ns) => drop(LINGER_CAME.wait_timeout(g, std::time::Duration::from_nanos(ns))),
+        Some(ns) => drop(LINGER_CAME.wait_timeout(g, Duration::from_nanos(ns))),
         None => drop(LINGER_CAME.wait(g)),
     }
     false
+}
+
+/// Starts the give-back thread; `false`: there is none (logged).
+///
+/// It lets the GPU finish what it has before it takes a segment: until then the segment is there for a new pool. It only looks
+/// at the fences: a wait for one would tell the queue that the game waits, and the gates that hold work back until the game's
+/// CPU has written its data would open too early. After a second it goes on, as the memory is freed behind a fence anyway.
+///
+/// # Safety
+/// `host` lives as long as the process, and its functions may be called from any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_linger_start(host: &'static PnLingerHost) -> bool {
+    let run = || {
+        loop {
+            // SAFETY: as documented.
+            unsafe {
+                if !linger_wait((host.now_ns)()) {
+                    continue;
+                }
+                let (fence, since) = ((host.fence_last)(), Instant::now());
+                while (host.fence_done)() < fence
+                    && (host.hung)() == 0
+                    && since.elapsed() < Duration::from_secs(1)
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                (host.sweep)();
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().name("dm-giveback".into());
+    match thread.spawn(run) {
+        Ok(_) => true,
+        Err(e) => {
+            rt_config::log::log(format_args!(
+                "[RED] vk: pool give-backs: no thread for them ({e}): given back on the game's thread"
+            ));
+            false
+        }
+    }
 }
 
 /// Claims a lingering segment whose reference count just transitioned `0 -> 1`.
