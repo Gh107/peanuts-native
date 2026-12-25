@@ -52,7 +52,8 @@
 
 /**
  * More of them for the frame that used them alone: a game that ends all its targets in the middle of a frame still draws
- * with them. Room for so many in all, while they are under so many bytes together.
+ * with them. Room for so many in all, while together they are a quarter of the cache's limit at most, and never over so
+ * many bytes.
  */
 #define PN_TEX_LINGERING_NOW 256
 

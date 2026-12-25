@@ -25,7 +25,8 @@ use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Orde
 pub const PN_TEX_LINGERING: usize = 32;
 const LINGER_FRAMES: u64 = 2;
 /// More of them for the frame that used them alone: a game that ends all its targets in the middle of a frame still draws
-/// with them. Room for so many in all, while they are under so many bytes together.
+/// with them. Room for so many in all, while together they are a quarter of the cache's limit at most, and never over so
+/// many bytes.
 pub const PN_TEX_LINGERING_NOW: usize = 256;
 const LINGER_NOW_BYTES: u64 = 512 << 20;
 /// Large images watched for others over their storage.
@@ -357,9 +358,29 @@ impl PnTexCache {
         self.n_lingering as usize > PN_TEX_LINGERING
     }
 
-    /// The image that makes room for another in `frame`, when there is none: as [`Self::linger_take`] leaves it. One that
-    /// is not idle goes only when none is and they are too many or too large even for a frame.
-    pub fn linger_room(&mut self, frame: u64) -> Option<*mut PnTexImg> {
+    /// One of those beyond what a frame leaves to the next, used or not, as [`Self::linger_take`] leaves it: the system asks
+    /// for memory. Idle ones go first.
+    pub fn linger_shed(&mut self, frame: u64) -> Option<*mut PnTexImg> {
+        if !self.lingers_beyond() {
+            return None;
+        }
+        let idle = self.linger_oldest(frame, true);
+        let im = idle.or_else(|| self.linger_oldest(frame, false))?;
+        // SAFETY: a lingering image is live.
+        unsafe { self.linger_take(im) };
+        Some(im)
+    }
+
+    /// What the lingering images may take together once they are more than a frame leaves to the next. 0 before the cache's
+    /// limit is measured: no more linger then.
+    fn linger_cap(&self) -> u64 {
+        (self.budget.limit / 4).min(LINGER_NOW_BYTES)
+    }
+
+    /// An image that makes room for another of `bytes` in `frame`, as [`Self::linger_take`] leaves it; None: there is room.
+    /// Asked until then, for a large one may need the room of several. One that is not idle goes only when none is and they
+    /// are too many or, with the new one, too large even for a frame.
+    pub fn linger_room(&mut self, frame: u64, bytes: u64) -> Option<*mut PnTexImg> {
         let n = self.n_lingering as usize;
         if n < PN_TEX_LINGERING {
             return None;
@@ -368,9 +389,9 @@ impl PnTexCache {
             Some(idle) => idle,
             None => {
                 // SAFETY: lingering images are live.
-                let bytes = |im: &*mut PnTexImg| unsafe { (**im).bytes };
-                let all: u64 = self.lingering[..n].iter().map(bytes).sum();
-                if n < PN_TEX_LINGERING_NOW && all < LINGER_NOW_BYTES {
+                let size = |im: &*mut PnTexImg| unsafe { (**im).bytes };
+                let all: u64 = self.lingering[..n].iter().map(size).sum();
+                if n < PN_TEX_LINGERING_NOW && all + bytes <= self.linger_cap() {
                     return None;
                 }
                 self.linger_oldest(frame, false)?
@@ -481,26 +502,32 @@ mod tests {
         let mut c = PnTexCache::new();
         let mut images: Vec<_> = (0..PN_TEX_LINGERING).map(|_| image(0, 0)).collect();
         for (i, im) in images.iter_mut().enumerate() {
-            assert!(c.linger_room(100).is_none());
+            assert!(c.linger_room(100, 0).is_none());
             // SAFETY: valid images.
             unsafe { c.linger(&mut **im, 100 - i as u64 / 8) };
         }
         let oldest: *mut _ = &mut *images[24];
-        assert_eq!(c.linger_room(100), Some(oldest));
+        assert_eq!(c.linger_room(100, 0), Some(oldest));
         assert_eq!((images[24].linger, c.n_lingering), (0, 31));
         assert_eq!(c.linger_over(100), None);
         assert_eq!(std::iter::from_fn(|| c.linger_over(101)).count(), 7);
         assert_eq!(c.n_lingering, 24);
     }
 
-    /// `n` images of `bytes` that frame 100 used and whose textures end in it.
+    /// `n` images of `bytes` that frame 100 used and whose textures end in it, with a cache limit of 8 GiB.
     fn ended_in_a_frame(n: usize, bytes: u64) -> (Box<PnTexCache>, Vec<PnTexImg>, usize) {
+        ended_under(8 << 30, n, bytes)
+    }
+
+    /// The same under a cache limit of `limit` bytes.
+    fn ended_under(limit: u64, n: usize, bytes: u64) -> (Box<PnTexCache>, Vec<PnTexImg>, usize) {
         let mut c = Box::new(PnTexCache::new());
+        c.budget.limit = limit;
         let mut images: Vec<_> = (0..n).map(|_| *image(0, 0)).collect();
         let mut gone = 0;
         for im in &mut images {
             (im.last_frame, im.bytes) = (100, bytes);
-            gone += usize::from(c.linger_room(100).is_some());
+            gone += std::iter::from_fn(|| c.linger_room(100, bytes)).count();
             // SAFETY: valid images.
             unsafe { c.linger(&mut *im, 100) };
         }
@@ -524,9 +551,9 @@ mod tests {
     fn a_submission_recorded_a_frame_late_keeps_its_targets() {
         let (mut c, _images, _) = ended_in_a_frame(PN_TEX_LINGERING + 8, 1 << 20);
         // the game is at frame 101 when the last submission of frame 100 is recorded
-        assert_eq!((c.linger_over(101), c.linger_room(101)), (None, None));
+        assert_eq!((c.linger_over(101), c.linger_room(101, 0)), (None, None));
         assert_eq!(c.n_lingering as usize, PN_TEX_LINGERING + 8);
-        assert!(c.linger_room(102).is_some());
+        assert!(c.linger_room(102, 0).is_some());
     }
 
     #[test]
@@ -534,8 +561,8 @@ mod tests {
         let (mut c, mut images, _) = ended_in_a_frame(PN_TEX_LINGERING, 1 << 20);
         (images[9].last_frame, images[9].linger) = (98, 200); // the youngest, but idle
         let idle: *mut _ = &mut images[9];
-        assert_eq!(c.linger_room(100), Some(idle));
-        assert_eq!(c.linger_room(100), None);
+        assert_eq!(c.linger_room(100, 0), Some(idle));
+        assert_eq!(c.linger_room(100, 0), None);
     }
 
     #[test]
@@ -544,5 +571,39 @@ mod tests {
         assert_eq!(ended_in_a_frame(40, 16 << 20).2, 8);
         let (c, _images, gone) = ended_in_a_frame(PN_TEX_LINGERING_NOW + 5, 4096);
         assert_eq!((gone, c.n_lingering as usize), (5, PN_TEX_LINGERING_NOW));
+    }
+
+    #[test]
+    fn the_new_image_counts_and_a_large_one_takes_the_room_of_several() {
+        // 63 of 8 MiB are 504 of the 512 MiB
+        let (mut c, mut images, gone) = ended_in_a_frame(63, 8 << 20);
+        assert_eq!(gone, 0);
+        assert_eq!(c.linger_room(100, 8 << 20), None, "to the byte");
+        let first: *mut _ = &mut images[0];
+        assert_eq!(c.linger_room(100, 64 << 20), Some(first));
+        let more = std::iter::from_fn(|| c.linger_room(100, 64 << 20)).count();
+        assert_eq!((more, c.n_lingering), (6, 56), "448 + 64 MiB");
+        // one over the whole cap alone leaves what always lingers
+        while c.linger_room(100, 600 << 20).is_some() {}
+        assert_eq!(c.n_lingering as usize, PN_TEX_LINGERING - 1);
+    }
+
+    #[test]
+    fn a_small_cache_keeps_less_for_the_frame() {
+        // a quarter of 768 MiB, of 512 MiB, and a limit that is not measured yet
+        for (limit, stay) in [(768 << 20, 48), (512 << 20, 32), (0, 32)] {
+            let (c, _images, _) = ended_under(limit, 100, 4 << 20);
+            assert_eq!(c.n_lingering, stay, "limit {limit}");
+        }
+    }
+
+    #[test]
+    fn a_shortage_sheds_down_to_what_always_lingers_idle_ones_first() {
+        let (mut c, mut images, _) = ended_in_a_frame(PN_TEX_LINGERING + 3, 1 << 20);
+        images[20].last_frame = 98;
+        let idle: *mut _ = &mut images[20];
+        assert_eq!(c.linger_shed(100), Some(idle));
+        assert_eq!(std::iter::from_fn(|| c.linger_shed(100)).count(), 2);
+        assert_eq!(c.n_lingering as usize, PN_TEX_LINGERING);
     }
 }

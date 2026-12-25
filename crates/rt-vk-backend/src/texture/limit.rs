@@ -836,7 +836,8 @@ unsafe fn write_line(line: &str, out: *mut c_char, size: usize) {
 }
 
 /// Images go when they are dead or the cache is over its limit, and lingering ones that are over while more linger than a
-/// frame leaves to the next: every submission starts with this. `urgent`: the system asks for memory, the limit is measured now.
+/// frame leaves to the next: every submission starts with this. `urgent`: the system asks for memory, the limit is measured now
+/// and no more linger than that, used or not.
 ///
 /// # Safety
 /// The caller holds the cache's lock.
@@ -849,6 +850,9 @@ pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
             let c = cache();
             if (*c).lingers_beyond() {
                 t.linger_prune(c);
+                while urgent && let Some(im) = (*c).linger_shed(t.frame()) {
+                    t.unref(c, im);
+                }
             }
             t.prune(c, urgent);
         }
