@@ -44,7 +44,7 @@ fn parts(at: u64, size: u64) -> impl Iterator<Item = (Part, u64, u64)> {
         size & !(BLOCK - 1)
     };
     let (rest_at, rest) = (at.wrapping_add(blocks), size - blocks);
-    let head = if rest_at != 0 && rest_at.is_multiple_of(BLOCK) {
+    let head = if rest_at != 0 && rest_at % BLOCK == 0 {
         rest.min(HEAD)
     } else {
         0
@@ -151,7 +151,7 @@ mod tests {
     static MEMORY: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
     unsafe extern "C" fn dropping(_: *mut c_void, _: u64, at: u64, size: u64, value: u32) {
-        if at == 0 || !at.is_multiple_of(BLOCK) || size >= BLOCK {
+        if at == 0 || at % BLOCK != 0 || size >= BLOCK {
             MEMORY.lock().unwrap()[at as usize / 4..][..size as usize / 4].fill(value);
         }
     }
