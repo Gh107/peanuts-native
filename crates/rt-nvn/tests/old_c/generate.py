@@ -205,6 +205,7 @@ def generate(name: str, lib: str | None) -> str:
             log = log.replace(b'(nil)', b'0x0')   # a null pointer as Android's libc prints it
             log = re.sub(rb'(?<=process mappings )\d+|(?<=vm.max_map_count )\d+|(?<=range now )0x[1-9a-f]\w*|(?<=kept range )0x[1-9a-f]\w*', b'N', log)
             log = re.sub(rb'(?m)^\[dm\] \[nvn\] null device: .*\n', b'', log)   # the slots a test fills to find the Rust functions
+            log = re.sub(rb'(?m)^\[dm\] \[nvn\] QueueFenceSync: another queue had .*\n', b'', log)   # new with DM_NVN_QUEUE_FENCE
             log = re.sub(rb'(?<=cb=)0x[1-9a-f][0-9a-f]*', b'the callback', log)
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')
