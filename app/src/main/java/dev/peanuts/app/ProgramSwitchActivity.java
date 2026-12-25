@@ -10,11 +10,11 @@ import java.io.File;
 import java.io.IOException;
 
 /**
- * oe::ExecuteProgram's relay in the launcher's process (GameActivity.executeProgram starts it): a black screen while the game's :game process ends, then program
+ * oe::ExecuteProgram's relay in the launcher's process (ProgramRelay.executeProgram starts it): a black screen while the game's :game process ends, then program
  * to_program of the same application in a new :game process, started by Home (launch), with the launch parameter file (GameActivity: DM_LAUNCH_PARAM). It must wait: the host starts once
  * per process and GameActivity is singleTask, so a start before the old process is gone would land in it. The program is the library's card of its title ID, else
  * program n of the card's dump folder (Edition.program). When it cannot start (no profile, no pack, a pack that does not fit), a dialog says why and offers the
- * application's program 0 again. The same relay starts the program that ran again after the GPU driver lost the device (GameActivity.restartAfterLoss)
+ * application's program 0 again. The same relay starts the program that ran again after the GPU driver lost the device (ProgramRelay.restartAfterLoss)
  */
 public final class ProgramSwitchActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
