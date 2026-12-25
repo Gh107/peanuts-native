@@ -247,7 +247,10 @@ public final class DefaultSaves {
             if (from != null) lives(c, id, from, false);
             if (to == null) continue;
             File there = targetFor(c, to, id);
-            if (SavesFolder.holds(there) && (there.isDirectory() || there.mkdirs())) lives(c, id, to, true);   // the folder also where only another user has played: a start takes a missing one for gone
+            if (!SavesFolder.holds(there)) continue;
+            // the folder also where only another user has played, as a start takes a missing one for gone; not where a main save was played until now, which an empty folder would hide
+            if (!there.isDirectory() && !SaveStore.hasFiles(targetFor(c, from, id)) && !SaveStore.hasFiles(AppStorage.appSave(c, id))) there.mkdirs();
+            lives(c, id, to, true);
         }
     }
 

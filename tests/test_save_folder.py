@@ -157,7 +157,8 @@ class ThirdReview(unittest.TestCase):
         self.assertIn('if (gone(a)) { after.accept(false); return; }', ask)
         commit = between(s, 'private static void commit(', 'private static void ask(') if 'private static void commit(' in s else ''
         self.assertIn('if (from != null) lives(c, id, from, false);', commit)
-        self.assertIn('if (SavesFolder.holds(there) && (there.isDirectory() || there.mkdirs())) lives(c, id, to, true);', commit)
+        self.assertLess(commit.index('if (!SavesFolder.holds(there)) continue;'), commit.index('lives(c, id, to, true);'))
+        self.assertIn('!SaveStore.hasFiles(targetFor(c, from, id))', commit, 'an empty folder never hides the save played until now')
         k = (PEANUTS / 'folders/FolderKinds.java').read_text(encoding='utf-8')
         added = between(k, '@Override public void added(Activity a, String path, Runnable done) {', '@Override public void removing(')
         self.assertLess(added.index('PeanutsPrefs.saveDir(a, before);'), added.index('DefaultSaves.changed(a, before, path'), 'the old folder stays stored until the answer')
