@@ -78,6 +78,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private File log;
     final Handler ui = new Handler(Looper.getMainLooper());
     private PadMotion padMotion;   // a gamepad's own gyroscope and accelerometer as its player's six-axis sensor (PadMotion), the phone's own sensors stay the host's
+    private static Rumble processRumble;   // the host takes one listener a process: a screen made again goes on with it (attach)
     private volatile Rumble rumble;   // the game's vibration on the controller's or the phone's vibrator
     private boolean input, started;
     private InputManager inputManager;
@@ -1180,7 +1181,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
             // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
             // setup lines reach the game's log. Pads registered before get their vibrator now
-            if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else for (int p : pads) rumble.route(p); }
+            if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } }
             // Whether this game picks its own frame rate (the host's cap status: no rate it can hold), remembered for its Game settings, which then offer no cap.
             // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
             ui.postDelayed(this::noteOwnRate, 30000);
@@ -1288,7 +1289,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!started) return;
         if (rumble == null && on) {
             Rumble r = new Rumble(this);
-            if (r.start()) { rumble = r; for (int p : pads) r.route(p); }
+            if (r.start()) { rumble = processRumble = r; for (int p : pads) r.route(p); }
         }
         if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
     }
@@ -1323,6 +1324,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         started = true;
         controls.setPicture(runStretch, runPictureSize);
         hostSetup();
+        if (processRumble != null) { rumble = processRumble; rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); rumble.reroute(pads); }
         prewarmTick();   // restore the progress cover after recreation
         // The host is still stopped (the screen that went sent onStop; nothing runs before onStart). It stays paused when it was (the in-game panel's Pause, or a return
         // not yet continued), and is paused when pause-on-return is on, as a return from the background is: the overlay shows whenever the host is paused, a tap continues
@@ -1611,8 +1613,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
         // The callback first reports the devices already there: only later changes reopen the streams
         route = new AudioDeviceCallback() {
-            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) routeChanged(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) routeChanged(); }
         };
         // Off the UI thread: the call lists the audio ports in system_server and can take seconds (issue 251: ANR in AudioSystem.listAudioPatches)
         final AudioDeviceCallback cb = route;
@@ -1622,6 +1624,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             else ui.post(() -> routeReady = true);
         }, "audio-route");
         rt.start();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean ROUTE = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** The streams opened again off the main thread, as opening one can take seconds; a headset sends several events at once, which make one */
+    private static void routeChanged() {
+        if (ROUTE.compareAndSet(false, true)) new Thread(() -> {
+            try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            ROUTE.set(false);
+            Native.audioRouteChanged();
+        }, "audio-route-change").start();
     }
 
     // ---- Paused: the game suspended while its screen shows (nxhost_lifecycle 4 / 5); on its return from the background with pause-on-return on (the game's setting, on by
@@ -1847,7 +1860,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (usbPads != null) usbPads.focus(resumedNow && (hasFocus || dev.peanuts.ingame.Pop.showing()));   // the menu's own dialogs take its buttons too (Pop.feed)
         if (hasFocus && controls != null) controls.refreshPrefs();   // back from Settings (on-screen controller page): its changes
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
-        else { combo.reset(); if (controls != null) controls.releaseTimed(); }   // a dialog or the background: the combination's keys may come up elsewhere
+        else {
+            if (!dev.peanuts.companion.Companion.hasSecondDisplay(this)) releaseGameInput();   // (a second screen that has the focus hands the controller's keys on: ScreenKeys)
+            combo.reset(); if (controls != null) controls.releaseTimed();   // a dialog or the background: keys and sticks may come up elsewhere, and the game would hold them
+        }
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root

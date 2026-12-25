@@ -63,7 +63,7 @@ final class Rumble {
 
     Rumble(Context c) {
         context = c.getApplicationContext();
-        VibratorManager vm = c.getSystemService(VibratorManager.class);
+        VibratorManager vm = context.getSystemService(VibratorManager.class);   // not the activity's: this object lives as long as the process
         Vibrator v = vm != null ? vm.getDefaultVibrator() : null;
         phoneVibrator = v != null && v.hasVibrator() ? v : null;
         phone = phoneVibrator == null ? null : new Vib(phoneVibrator);
