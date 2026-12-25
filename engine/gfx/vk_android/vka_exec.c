@@ -58,6 +58,8 @@ enum { NSLOT = 8 };
 enum { NCHUNK = 32 };
 static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; VkFence vf; int vf_on; } g_slot[NSLOT];   // vf: set when its commit had no timeline signal (vf_on)   // x: the command buffers a submission goes on in once it hands its first part to the queue (chunk)
 static unsigned g_slot_i;
+static const VkCommandBufferBeginInfo g_once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+void vka_enc_reset_ahead(VkCommandBuffer cb, const VkCommandBuffer *more, int n);   // vka_enc.c
 static int g_chunk_draws = -1, g_chunk_first, g_nx; static uint64_t g_chunk_d0;   // chunk(): draws a part, parts this submission, draws at its part's start
 static VkCommandPool g_pool, g_pool2;   // g_pool2: every second part of a submission, which another encoder thread may record at the same time (vka_enc.c)
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
@@ -362,9 +364,8 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     for (unsigned i = 0; i < NSLOT; i++) if (g_slot[i].fence <= done) pn_vkb_times_done(i);
     aux_sub_reset(k);
     g_cb = g_slot[k].cb;
-    vk.vkResetCommandBuffer(g_cb, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vk.vkBeginCommandBuffer(g_cb, &bi);
+    vka_enc_sync();   // the pools: the reset of this slot's command buffers (vka_enc_reset_ahead) is done; where there was none, the begin resets
+    vk.vkBeginCommandBuffer(g_cb, &g_once);
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     // The frame the GPU time goes to (gpb_gpu_ms: the frame step's GPU cost, the [longframe] lines, the GPU clock floor, the ADPF reports) is the frame the game
     // submitted this in (g_job_frame), not the frame the game is at when the replay worker gets to it. The worker runs a frame behind, so two submissions recorded
@@ -407,10 +408,8 @@ static void part_submit(const void *a) {   // the part ends and goes to the queu
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("part of a submission: %d", r); vka_qtrace(QT_SUBMIT_ERR, 0, 0, 0, (uint32_t)r, 0, 0, 0, NULL); }
 }
 static void part_begin(const void *a) {
-    part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;
-    vk.vkResetCommandBuffer(cb, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vk.vkBeginCommandBuffer(cb, &bi);
+    part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;   // (reset ahead, or by its begin)
+    vk.vkBeginCommandBuffer(cb, &g_once);
     pn_vkb_times_stamp(cb, pa.q, true);
 }
 static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
@@ -487,9 +486,7 @@ int vka_rp_flush_wait(void) {
         vka_draw_cb_switch(VK_NULL_HANDLE);
         return 0;
     }
-    vk.vkResetCommandBuffer(g_cb, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vk.vkBeginCommandBuffer(g_cb, &bi);
+    vk.vkBeginCommandBuffer(g_cb, &g_once);
     vka_enc_start(g_cb);
     vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb);
@@ -644,6 +641,8 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
         VLOG("sync sub: frame %llu fence %llu: %llu draws, %d parts, recorded %.2f-%.2f ms, queued", (unsigned long long)g_frame, (unsigned long long)fence,
              (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, (g_sub_t0 % 1000000000000ull) / 1e6, ms_now());
     g_cb = VK_NULL_HANDLE;
+    unsigned kn = g_slot_i % NSLOT;   // the slot the next submission takes
+    if (!g_slot[kn].vf_on && g_slot[kn].fence <= vka_done()) vka_enc_reset_ahead(g_slot[kn].cb, g_slot[kn].x, NCHUNK);
     return fence;
 }
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }

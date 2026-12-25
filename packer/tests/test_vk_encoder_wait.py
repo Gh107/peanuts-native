@@ -43,6 +43,8 @@ uint64_t vka_fp_host(const char *thread) { (void)thread; return 0; }
 void nx_log(const char *f, ...) { (void)f; }
 void pn_vkb_enc_pace(const char *const *names, const PnVkbEncKind *a, const PnVkbEncKind *b, size_t kinds, double frames, char *to, size_t size) { (void)names; (void)a; (void)b; (void)kinds; (void)frames; (void)to; (void)size; }
 static PnVkbEncStats told;
+size_t pn_vkb_writes_size(const void *w, uint32_t n) { (void)w; (void)n; return SIZE_MAX; }
+void pn_vkb_writes_copy(void *to, const void *w, uint32_t n) { (void)to; (void)w; (void)n; }
 void pn_vkb_enc_stats(const PnVkbEncStats *t, double frames, char *to, size_t size) { (void)frames; (void)to; (void)size; told = *t; }
 
 enum { PARTS = 64 };
@@ -66,6 +68,8 @@ static void VKAPI_CALL d_push(VkCommandBuffer cb, VkPipelineLayout l, VkShaderSt
 }
 typedef struct { unsigned part; uint32_t calls; } part_arg;
 static void begin(const void *a) { part_arg p; memcpy(&p, a, sizeof p); VkCommandBuffer cb = handle(p.part); enter(cb); *of(cb) = (cb_state){.begun = 1}; leave(cb); }
+static _Atomic uint32_t g_resets;
+static VkResult VKAPI_CALL d_reset(VkCommandBuffer cb, VkCommandBufferResetFlags f) { (void)f; enter(cb); of(cb)->begun = 0; atomic_fetch_add(&g_resets, 1); leave(cb); return VK_SUCCESS; }
 static void submit(const void *a) {
     part_arg p; memcpy(&p, a, sizeof p); VkCommandBuffer cb = handle(p.part);
     enter(cb); assert(of(cb)->begun && !of(cb)->ended && of(cb)->next == p.calls); of(cb)->ended = 1; leave(cb);
@@ -80,6 +84,7 @@ static void calls(VkCommandBuffer cb, uint32_t from, uint32_t n) {
 }
 static void submission(unsigned parts, unsigned most) {
     atomic_store(&g_submitted, 0);
+    vka_enc_sync();   // the pools: what was reset ahead
     part_arg p = {0, 0}; begin(&p); vka_enc_start(handle(0));
     for (p.part = 0;; ) {
         p.calls = rnd() % most; calls(handle(p.part), 0, p.calls / 2);
@@ -91,12 +96,15 @@ static void submission(unsigned parts, unsigned most) {
     }
     vka_enc_stop(); assert(!vka_enc_on()); submit(&p);   // the last part: the replay thread's, once every call is made
     assert(atomic_load(&g_submitted) == parts);
+    VkCommandBuffer more[PARTS] = {0}; for (unsigned i = 1; i < parts; i++) more[i - 1] = handle(i);
+    uint32_t was = atomic_load(&g_resets); vka_enc_reset_ahead(handle(0), more, PARTS);
+    if (rnd() % 2) { vka_enc_sync(); assert(atomic_load(&g_resets) - was == (g_two ? parts : 0)); }
 }
 int main(int argc, char **argv) {
     unsigned threads = (unsigned)atoi(argv[1]); (void)argc;
     atomic_store(&live.enc_enabled, 1); atomic_store(&live.enc_batch, 4096); atomic_store(&live.enc_tail_every, 16384); atomic_store(&live.enc_spin_us, 200);
     if (threads) atomic_store(&live.enc_threads, threads); else defaults.enc_two = true;   // 0: as the driver has it
-    vk.vkCmdDraw = d_draw; vk.vkCmdPushConstants = d_push; vka_enc_install();
+    vk.vkCmdDraw = d_draw; vk.vkCmdPushConstants = d_push; vk.vkResetCommandBuffer = d_reset; vka_enc_install();
     { part_arg p = {0, 300}; begin(&p); vka_enc_start(handle(0)); g_slow = 20000;   // the ring is full before the encoder is through
       static uint8_t big[60000]; for (uint32_t k = 0; k < 300; k++) { for (uint32_t i = 0; i < sizeof big; i++) big[i] = (uint8_t)(k + i); vk.vkCmdPushConstants(handle(0), VK_NULL_HANDLE, 0, k, sizeof big, big); }
       vka_enc_stop(); assert(L->ph > 2ull * RING); atomic_store(&g_submitted, 0); submit(&p); }

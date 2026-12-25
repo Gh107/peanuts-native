@@ -5983,6 +5983,23 @@ void pn_vkb_upscale_host(const struct PnVkbUpscaleHost *u);
 uint32_t pn_vkb_upscale(const void *c, bool scaled);
 
 /**
+ * The bytes a copy of `n` writes takes, with their arrays. `SIZE_MAX`: one has a `pNext` chain or no array, and is not copied.
+ *
+ * # Safety
+ * `n` `VkWriteDescriptorSet` at `w`.
+ */
+size_t pn_vkb_writes_size(const void *w,
+                          uint32_t n);
+
+/**
+ * Copies `n` writes and their arrays to `to`; the copies name the copied arrays.
+ *
+ * # Safety
+ * `n` `VkWriteDescriptorSet` at `w`, and [`pn_vkb_writes_size`] bytes at `to`, aligned to 8.
+ */
+void pn_vkb_writes_copy(void *to, const void *w, uint32_t n);
+
+/**
  * Hands over the device and the path of the DLL before one of the LSFGs is loaded. Both are copied.
  *
  * # Safety

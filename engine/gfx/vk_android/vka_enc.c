@@ -40,7 +40,7 @@
     X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCmdSetAttachmentFeedbackLoopEnableEXT) /* feedback loops (vka_draw.c), recorded in order with the draws */
 #define ENC_ID(f) E_##f,
-enum { E_WRAP = 0, E_CALL, E_SUBMIT, E_UpdateBindSet, ENC_FNS(ENC_ID) E_N };
+enum { E_WRAP = 0, E_CALL, E_SUBMIT, E_RESET, E_UpdateBindSet, ENC_FNS(ENC_ID) E_N };
 #define ENC_REAL(f) PFN_##f f;
 static struct { ENC_FNS(ENC_REAL) } R;   // the driver's entry points
 enum { RING = 8 << 20 };   // bytes; a frame's ~8,000 draws make ~2 MB of calls
@@ -341,41 +341,25 @@ static void VKAPI_CALL e_vkCmdSetBlendConstants(VkCommandBuffer cb, const float 
     DIRECT(vkCmdSetBlendConstants, cb, c); BEGIN(r_val, E_vkCmdSetBlendConstants, 0); memcpy(r->f, c, 16); END();
 }
 static void VKAPI_CALL e_vkCmdSetLineWidth(VkCommandBuffer cb, float w) { DIRECT(vkCmdSetLineWidth, cb, w); BEGIN(r_val, E_vkCmdSetLineWidth, 0); r->f[0] = w; END(); }
-static int is_img(VkDescriptorType t) { return t == VK_DESCRIPTOR_TYPE_SAMPLER || t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || t == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || t == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; }
-static int is_texel(VkDescriptorType t) { return t == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || t == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER; }
-// A write's descriptor array (the one its type reads) and its size in bytes; inline uniform blocks and acceleration structures (pNext) are not copied
-static const void *info_of(const VkWriteDescriptorSet *w, size_t *n) {
-    if (is_img(w->descriptorType)) { *n = w->descriptorCount * sizeof(VkDescriptorImageInfo); return w->pImageInfo; }
-    if (is_texel(w->descriptorType)) { *n = w->descriptorCount * sizeof(VkBufferView); return w->pTexelBufferView; }
-    *n = w->descriptorCount * sizeof(VkDescriptorBufferInfo); return w->pBufferInfo;
-}
-static int enc_writes_ok(uint32_t n, const VkWriteDescriptorSet *w, size_t *extra) {
-    size_t ex = A8(n * sizeof *w);
-    for (uint32_t k = 0; k < n; k++) { size_t sz; if (w[k].pNext || !info_of(&w[k], &sz)) return 0; ex += A8(sz); }
-    *extra = ex; return 1;
-}
-static VkWriteDescriptorSet *enc_copy_writes(uint8_t **at, uint32_t n, const VkWriteDescriptorSet *w) {
-    VkWriteDescriptorSet *ww = (VkWriteDescriptorSet *)cpy(at, w, n * sizeof *w);
-    for (uint32_t k = 0; k < n; k++) {
-        size_t sz; const void *src = info_of(&w[k], &sz); void *p = cpy(at, src, sz);
-        ww[k].pImageInfo = NULL; ww[k].pBufferInfo = NULL; ww[k].pTexelBufferView = NULL;
-        if (is_img(w[k].descriptorType)) ww[k].pImageInfo = p; else if (is_texel(w[k].descriptorType)) ww[k].pTexelBufferView = p; else ww[k].pBufferInfo = p;
-    }
-    return ww;
-}
 static void VKAPI_CALL e_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet *w) {
     DIRECT(vkCmdPushDescriptorSetKHR, cb, bp, l, set, n, w);
-    size_t extra; if (!enc_writes_ok(n, w, &extra)) FALLBACK(vkCmdPushDescriptorSetKHR, cb, bp, l, set, n, w);
-    BEGIN(r_push, E_vkCmdPushDescriptorSetKHR, extra); r->bp = bp; r->l = l; r->set = set; r->n = n; r->w = enc_copy_writes(&at, n, w); END();
+    size_t extra = pn_vkb_writes_size(w, n);   // (rt-vk-backend exec/writes.rs)
+    if (extra == SIZE_MAX) FALLBACK(vkCmdPushDescriptorSetKHR, cb, bp, l, set, n, w);
+    BEGIN(r_push, E_vkCmdPushDescriptorSetKHR, extra); r->bp = bp; r->l = l; r->set = set; r->n = n; r->w = (void *)at;
+    pn_vkb_writes_copy(at, w, n);
+    END();
 }
 void vka_enc_update_bind_set(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, VkDescriptorSet set, uint32_t n, const VkWriteDescriptorSet *w) {
-    size_t extra; int m = mine(cb);
-    if (!m || !enc_writes_ok(n, w, &extra)) {
+    size_t extra = pn_vkb_writes_size(w, n);
+    int m = mine(cb);
+    if (!m || extra == SIZE_MAX) {
         if (m) { g_n_direct++; vka_enc_sync(); }
         if (n) vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL);
         R.vkCmdBindDescriptorSets(cb, bp, l, 0, 1, &set, 0, NULL); return;
     }
-    BEGIN(r_updbind, E_UpdateBindSet, extra); r->bp = bp; r->l = l; r->set = set; r->n = n; r->w = enc_copy_writes(&at, n, w); END();
+    BEGIN(r_updbind, E_UpdateBindSet, extra); r->bp = bp; r->l = l; r->set = set; r->n = n; r->w = (void *)at;
+    pn_vkb_writes_copy(at, w, n);
+    END();
 }
 static void VKAPI_CALL e_vkCmdSetVertexInputEXT(VkCommandBuffer cb, uint32_t nb, const VkVertexInputBindingDescription2EXT *b, uint32_t na, const VkVertexInputAttributeDescription2EXT *a) {
     DIRECT(vkCmdSetVertexInputEXT, cb, nb, b, na, a);
@@ -463,6 +447,7 @@ static void run(const hdr *h) {
         if (t0) atomic_fetch_add_explicit(&g_turn_ns, mono_ns() - t0, memory_order_relaxed);
         r->fn((const uint8_t *)r + A8(sizeof *r));
         atomic_store(&g_turn, r->turn + 1); fwake(&g_turn); break; }
+    case E_RESET: { C(r_val); vk.vkResetCommandBuffer(r->cb, 0); break; }
     case E_CALL: { C(r_call); r->fn((const uint8_t *)r + A8(sizeof *r)); break; }
     default: break;
     }
@@ -486,7 +471,7 @@ static void *enc_main(void *arg) {
             // Empty: spin while the replay thread is recording (its next call comes within microseconds), then sleep until a call comes
             for (uint64_t c0 = enc_cnt();;) {
                 h = atomic_load_explicit(&l->head, memory_order_acquire); if (h != t) break;
-                if ((g_two && id == E_SUBMIT) || spin_over(c0)) break;   // (the next part is the other thread's)
+                if ((g_two && (id == E_SUBMIT || id == E_RESET)) || spin_over(c0)) break;   // (the next part is the other thread's)
                 wait_change(&l->head, t);
             }
             if (h == t) {
@@ -577,10 +562,21 @@ int vka_enc_part(VkCommandBuffer next, void (*submit)(const void *), const void 
     atomic_store(&g_ecb, next); flush_pub();   // (the part's submit handed over at once)
     return 1;
 }
+// Nothing is being recorded, and the GPU is done with a submission whose parts were recorded into cb and more: each is reset now, by the thread that has its pool.
+// Qualcomm's driver takes about 0.5 ms a part for that and up to 2 ms for a submission's first, which the start of the next submission waited for. vka_enc_sync before their use
+void vka_enc_reset_ahead(VkCommandBuffer cb, const VkCommandBuffer *more, int n) {
+    if (!g_two) return;
+    for (int i = 0; i <= n && cb; cb = i < n ? more[i] : VK_NULL_HANDLE, i++) {
+        L = g_lane + (i & 1);
+        BEGIN(r_val, E_RESET, 0);
+        END();
+        flush_pub();
+    }
+}
 // The pace line's view of the encoder: per frame, the time of each kind of call and their counts, since the last reading (rt-vk-backend diag/encoder.rs)
 void vka_enc_pace(char *b, size_t n, double frames) {
     #define ENC_NAME(f) #f,
-    static const char *const names[E_N] = {"", "call", "submit", "vkUpdateDescriptorSets", ENC_FNS(ENC_NAME)};
+    static const char *const names[E_N] = {"", "call", "submit", "reset", "vkUpdateDescriptorSets", ENC_FNS(ENC_NAME)};
     pn_vkb_enc_pace(names, g_lane[0].kinds, g_lane[1].kinds, E_N, frames, b, n);
 }
 void vka_enc_stats(char *b, size_t n, double frames) {   // per frame

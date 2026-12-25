@@ -38,6 +38,7 @@ pub mod sampled;
 pub mod times;
 pub mod upscale;
 mod vk;
+pub mod writes;
 
 use crate::diag::PnVkbEffect;
 use crate::texture::PnVkbFn;

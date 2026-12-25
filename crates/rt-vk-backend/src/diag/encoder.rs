@@ -51,7 +51,7 @@ const GROUPS: [&str; 12] = [
     "part submits",
 ];
 
-/// The place in [`GROUPS`] of a call, by the name of its Vulkan function (`call`, `submit`: the replay's own).
+/// The place in [`GROUPS`] of a call, by the name of its Vulkan function (`call`, `submit`, `reset`: the replay's own).
 fn group(name: &str) -> usize {
     match name.strip_prefix("vkCmd").unwrap_or(name) {
         "PushDescriptorSetKHR" | "vkUpdateDescriptorSets" => 0,
@@ -62,7 +62,7 @@ fn group(name: &str) -> usize {
         | "ClearAttachments" => 6,
         "PipelineBarrier" => 7,
         "BeginQuery" | "EndQuery" => 10,
-        "call" | "submit" => 11,
+        "call" | "submit" | "reset" => 11,
         other if other.starts_with("Draw") => 1,
         other if other.starts_with("Dispatch") => 9,
         other

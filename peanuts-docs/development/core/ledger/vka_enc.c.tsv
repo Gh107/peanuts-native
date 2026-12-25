@@ -7,8 +7,9 @@ line	ref	note	disposition	proof	phase	function
 174	#263	query opcodes (#263)	open		intake	
 285	note	bounded draw ranges	open		intake	e_vkCmdBindIndexBuffer2KHR
 331	note	feedback loops (the aspects)	open		intake	e_vkCmdSetStencilOp
-390	#263	query opcodes (#263)	open		intake	e_vkCmdBeginQuery
-421	note	bounded draw ranges	open		intake	run
+374	#263	query opcodes (#263)	open		intake	e_vkCmdBeginQuery
+405	note	bounded draw ranges	open		intake	run
+565	driver	Nothing is being recorded, and the GPU is done with a submission whose parts were recorded into cb and more: each is reset now, by the thread that has its pool. Qualcomm's driver takes about 0.5 ms a part for that and up to 2 ms for a submission's first, which the start of the next submission waited for. vka_enc_sync before their use	open			vka_enc_reset_ahead
 -	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: feedback loops (vka_draw.c), recorded in order with the draws	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
