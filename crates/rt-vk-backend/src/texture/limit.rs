@@ -16,7 +16,7 @@ use rt_gpu_hal::live::PnMemorySample;
 use rt_memory::shadow::{PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE};
 use rt_memory::{pn_mem_sh_gpu_dropped, pn_mem_sh_line, pn_mem_sh_tick};
 use rt_texture::cache::PnTexCache;
-use rt_texture::census::{Now, alias_line, census, pressure_takes};
+use rt_texture::census::{Around, Now, alias_line, census, pressure_takes, way_back_line};
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
 use rt_texture::pn_tex_own_get;
@@ -996,7 +996,19 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
             shrink: (*c).budget.shrink,
             once: t.keeps_once(),
         };
-        census(t.images(c), &now)
+        let around = |im: &PnTexImg| {
+            let (mut pool_flags, mut sparse) = (0, 0);
+            let live = (t.host.images.pool_live)(im.pool, &mut pool_flags, &mut sparse);
+            Around {
+                newer: t.newer_over(c, std::ptr::from_ref(im).cast_mut()),
+                pool_live: im.pgen != 0 && live == im.pgen,
+                pool_flags,
+                pool_sparse: sparse != 0,
+            }
+        };
+        let mut lines = census(t.images(c), &now);
+        lines.push(way_back_line(t.images(c), t.frame(), around));
+        lines
     };
     lines.into_iter().for_each(|line| t.log(line));
 }

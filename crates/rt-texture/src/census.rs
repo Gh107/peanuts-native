@@ -4,10 +4,15 @@
 //! ones. For a game whose images in use overrun memory (Mario Kart World, 3.9 GB on a 12 GB device) this says which lever
 //! helps: smaller textures, smaller render targets, or a rule that keeps images.
 
+use crate::bcn::is_bcn_nvn_format;
 use crate::content::PnTexContent;
 use crate::image::PnTexImg;
 use crate::texlimit::{
     PN_TEX_TL_GPU_FRAMES, PN_TEX_TL_KEEP_FRAMES, PnTexLimitCfg, gpu_allow, skip_ws,
+};
+use crate::writeback::{
+    NVN_TEXTURE_FLAGS_COMPRESSIBLE, NVN_TEXTURE_FLAGS_IMAGE, PnTiledWbKindIn, img_wb_kind,
+    tiled_wb_kind,
 };
 use std::fmt::Write;
 
@@ -206,4 +211,173 @@ pub fn alias_line<'a>(images: impl Iterator<Item = &'a PnTexImg>) -> String {
         mb(track.2),
         mb(written)
     )
+}
+
+/// What the cache knows of an image beside it, for [`way_back_line`].
+#[derive(Clone, Copy, Default)]
+pub struct Around {
+    /// An image used after it is over its storage.
+    pub newer: bool,
+    /// Its pool is the one it was made in, and that pool's flags and whether it is a sparse one.
+    pub pool_live: bool,
+    pub pool_flags: u32,
+    pub pool_sparse: bool,
+}
+
+const WAYS: [&str; 11] = [
+    "over by a newer image",
+    "linear",
+    "block-linear",
+    "block-linear but for its flags",
+    "without storage or its pool",
+    "in a pool out of reach",
+    "depth",
+    "of several samples or scaled",
+    "block-compressed",
+    "of several layers",
+    "others",
+];
+
+/// An index into [`WAYS`]: how a GPU-written image's content could go back into its storage, as [`crate::writeback`] can today,
+/// or the first thing that is in the way. Whether the image follows its storage counts nothing: that can be had.
+fn way_back(im: &PnTexImg, around: &Around) -> usize {
+    let flags = im.d.flags as u32;
+    let kind = |tex_flags| PnTiledWbKindIn {
+        track: true,
+        has_mem: !im.mem.is_null(),
+        samples: im.game_samples(),
+        layers: im.layers,
+        target: im.d.target as u32,
+        im_w: im.w,
+        im_h: im.h,
+        desc_w: im.d.width,
+        desc_h: im.d.height,
+        fmt_kind: im.f.kind,
+        bw: im.f.bw,
+        bh: im.f.bh,
+        bpb: im.f.bpb,
+        is_bcn_nvn: is_bcn_nvn_format(im.d.format),
+        tex_flags,
+        pgen_live_match: around.pool_live,
+        pool_sparse: around.pool_sparse,
+        pool_flags: around.pool_flags,
+        ..Default::default()
+    };
+    let k = kind(flags);
+    match () {
+        () if around.newer => 0,
+        () if !k.has_mem || !k.pgen_live_match => 4,
+        () if img_wb_kind(flags, true, k.samples, k.fmt_kind, k.bw, k.is_bcn_nvn) => 1,
+        () if tiled_wb_kind(&k) => 2,
+        () if tiled_wb_kind(&kind(
+            flags & !(NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE),
+        )) =>
+        {
+            3
+        }
+        () if k.fmt_kind >= 3 => 6,
+        () if k.samples != 1 || (k.im_w, k.im_h) != (k.desc_w, k.desc_h) => 7,
+        () if k.is_bcn_nvn || k.bw != 1 => 8,
+        () if k.layers != 1 => 9,
+        () if k.pool_sparse || k.pool_flags != 0 => 5,
+        () => 10,
+    }
+}
+
+/// The GPU-written images nothing used for a while, which stay as their content is nowhere else, by the way back it has into
+/// their storage ([`WAYS`]): what could go once it is written back, and what is in the way of the others.
+pub fn way_back_line<'a>(
+    images: impl Iterator<Item = &'a PnTexImg>,
+    frame: u64,
+    around: impl Fn(&PnTexImg) -> Around,
+) -> String {
+    let mut by = [(0u32, 0u64); WAYS.len()];
+    let resting = |im: &&PnTexImg| {
+        im.gpu_owned != 0
+            && im.holds == 0
+            && im.last_frame != 0
+            && frame.saturating_sub(im.last_frame) >= PN_TEX_TL_GPU_FRAMES
+    };
+    // (a level child's memory is its parent's)
+    for im in images.filter(resting).filter(|im| im.par.is_null()) {
+        let (n, bytes) = &mut by[way_back(im, &around(im))];
+        *n += 1;
+        *bytes += im.bytes;
+    }
+    let sum = by.iter().fold((0, 0), |(n, b), x| (n + x.0, b + x.1));
+    let mib = |bytes: u64| bytes as f64 / MIB;
+    let mut line = format!(
+        "ctl: GPU-written images unused for {PN_TEX_TL_GPU_FRAMES} frames, by the way back into their storage: {:.0} MiB ({});",
+        mib(sum.1),
+        sum.0
+    );
+    for ((n, bytes), name) in by.iter().zip(WAYS).filter(|((n, _), _)| *n != 0) {
+        let _ = write!(line, " {name} {:.0} MiB ({n});", mib(*bytes));
+    }
+    line.pop();
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_way_back_and_what_is_in_the_way() {
+        let live = Around {
+            pool_live: true,
+            ..Default::default()
+        };
+        // a colour target of 64x64 RGBA8 the GPU wrote, unused since frame 10
+        let target = || {
+            // SAFETY: integers and pointers: all zero is an image of nothing.
+            let mut im: PnTexImg = unsafe { std::mem::zeroed() };
+            im.mem = std::ptr::without_provenance(0x1000);
+            (im.w, im.h, im.layers, im.samples) = (64, 64, 1, 1);
+            (im.d.width, im.d.height, im.d.target, im.d.format) = (64, 64, 1, 0x25);
+            (im.f.bw, im.f.bh, im.f.bpb) = (1, 1, 4);
+            (im.gpu_owned, im.last_frame, im.bytes) = (1, 10, 1 << 20);
+            im
+        };
+        let way = |change: &dyn Fn(&mut PnTexImg), around: Around| {
+            let mut im = target();
+            change(&mut im);
+            WAYS[way_back(&im, &around)]
+        };
+        let newer = Around {
+            newer: true,
+            ..live
+        };
+        let sparse = Around {
+            pool_sparse: true,
+            ..live
+        };
+        assert_eq!(way(&|_| {}, live), "block-linear");
+        assert_eq!(way(&|_| {}, newer), "over by a newer image");
+        assert_eq!(
+            way(&|_| {}, Around::default()),
+            "without storage or its pool"
+        );
+        assert_eq!(way(&|_| {}, sparse), "in a pool out of reach");
+        for (change, name) in [
+            ((|im| im.d.flags = 0x10) as fn(&mut PnTexImg), "linear"),
+            (|im| im.d.flags = 0x8, "block-linear but for its flags"),
+            (|im| im.f.kind = 3, "depth"),
+            (|im| im.w = 128, "of several samples or scaled"),
+            (|im| im.f.bw = 4, "block-compressed"),
+            (|im| im.layers = 6, "of several layers"),
+            (|im| im.d.target = 2, "others"),
+        ] {
+            assert_eq!(way(&change, live), name);
+        }
+
+        let mut images = [target(), target(), target(), target()];
+        images[1].d.flags = 0x8;
+        images[2].last_frame = 200; // used lately
+        images[3].gpu_owned = 0;
+        assert_eq!(
+            way_back_line(images.iter(), 300, |_| live),
+            "ctl: GPU-written images unused for 120 frames, by the way back into their storage: 2 MiB (2); block-linear 1 MiB (1); block-linear but for its flags 1 MiB (1)"
+        );
+    }
 }
