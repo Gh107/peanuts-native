@@ -38,7 +38,7 @@ public final class CtlTest {
                 boolean own = a[3].equals("1"), paced = a[4].equals("1");
                 try {
                     List<String> drivers = a.length > 5 ? (a[5].isEmpty() ? new ArrayList<String>() : Arrays.asList(a[5].split(","))) : null;   // installed GPU drivers
-                    Settings.Change c = Settings.parse(a[1], a[2], own, paced ? new int[] {-2, 0, 45, 40, 30, 20} : new int[] {0, 60, 30, 20, 15}, paced, drivers);
+                    Settings.Change c = Settings.parse(a[1], a[2], own, paced ? new int[] {1, -2, 0, 45, 40, 30, 20} : new int[] {0, 60, 30, 20, 15}, paced, drivers);
                     System.out.println("ok " + c.key + " " + c.perGame + " " + c.value + " " + c.effective);
                 } catch (Request.Bad e) { System.out.println("bad " + e.code + " " + e.getMessage()); }
                 break;
@@ -360,6 +360,9 @@ class CtlTest(unittest.TestCase):
         self.assertEqual(self.set('fps_cap', '60', own=True, paced=True), 'ok fps_cap true 0 next_start')
         self.assertEqual(self.set('fps_cap', '45', own=True, paced=True), 'ok fps_cap true 45 next_start')
         self.assertEqual(self.set('fps_cap', 'own', own=True, paced=True), 'ok fps_cap true -2 next_start')
+        self.assertEqual(self.set('fps_cap', 'auto', own=True, paced=True), 'ok fps_cap true 1 next_start')   # Automatic, for a game that offers it
+        self.assertEqual(self.set('fps_cap', 'auto', own=True), 'bad bad_value')
+        self.assertEqual(self.set('fps_cap', 'auto'), 'bad bad_value')
         self.assertEqual(self.set('fps_cap', '0', own=True, paced=True), 'bad bad_value')
         self.assertEqual(self.set('fps_cap', '15', own=True, paced=True), 'bad bad_value')
 
