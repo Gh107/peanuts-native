@@ -11,6 +11,8 @@ use std::ffi::{c_int, c_void};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use crate::udp_local;
+
 /// The first descriptor of an eventfd, and how many there are: below Select's 1024, and the host makes no other from here.
 pub const PN_EFD_BASE: i32 = 512;
 pub const PN_EFD_MAX: usize = 64;
@@ -25,6 +27,9 @@ const F_SETFD: i32 = 2;
 pub const PN_SK_F_GETFL: i32 = 3;
 pub const PN_SK_F_SETFL: i32 = 4;
 pub const PN_SK_O_NONBLOCK: i32 = 4;
+
+/// No descriptor of this crate's: the caller gives its offline answer. Below every error (an error `e` is `-e`).
+pub const PN_SK_NONE: i64 = -1000;
 
 /// Poll's events. FreeBSD's POLLWRNORM is POLLOUT.
 pub const PN_SK_POLLIN: i16 = 1;
@@ -91,10 +96,10 @@ impl PnEventFds {
         self.fd.get(index(fd)?).filter(|e| e.used)
     }
 
-    /// The events of `events` that `fd` has now, 0 for a descriptor that is no eventfd.
+    /// The events of `events` that `fd` has now, 0 for a descriptor that is neither an eventfd nor a local UDP socket.
     fn events(&self, fd: i32, events: i16) -> i16 {
         let Some(e) = self.get(fd) else {
-            return 0;
+            return udp_local::events(fd, events);
         };
         let readable = if e.count != 0 {
             PN_SK_POLLIN | POLLRDNORM
@@ -125,16 +130,16 @@ pub extern "C" fn pn_hz_efd_open(table: &mut PnEventFds, count: u64, flags: i32)
     PN_EFD_BASE + at as i32
 }
 
-/// Whether `fd` is an eventfd.
+/// Whether `fd` is an eventfd or a local UDP socket ([`udp_local`]): Poll, Select, Close and Fcntl serve both.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_efd_is(table: &PnEventFds, fd: i32) -> bool {
-    table.get(fd).is_some()
+    table.get(fd).is_some() || udp_local::is(fd)
 }
 
-/// Closes `fd`; false when it was no eventfd.
+/// Closes `fd`; false when it was neither.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_efd_close(table: &mut PnEventFds, fd: i32) -> bool {
-    table.slot(fd).map(|e| e.used = false).is_some()
+    table.slot(fd).map(|e| e.used = false).is_some() || udp_local::close(fd)
 }
 
 /// Takes the counter of `fd`, or 1 of it with the semaphore flag, into `value`, which is written only with `PnEfd::Done`.
@@ -175,24 +180,38 @@ pub extern "C" fn pn_hz_efd_write(table: &mut PnEventFds, fd: i32, value: u64) -
     PnEfd::Done
 }
 
-/// Fcntl on an eventfd: its answer, or -1 for a command it does not know.
+/// The errors a read or a write leaves behind: the socket error code, 0 for none, and the C library's errno in `libc`. `node`: with a co-op node
+/// EAGAIN is Linux's 11, as Horizon numbers it; without one every game keeps FreeBSD's 35.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_efd_fcntl(table: &mut PnEventFds, fd: i32, command: i32, arg: i64) -> i32 {
+pub extern "C" fn pn_hz_efd_error(r: PnEfd, node: bool, libc: &mut i32) -> i32 {
+    let (socket, c) = match r {
+        PnEfd::Done => (0, 0),
+        PnEfd::BadFd => (9, 9),
+        PnEfd::Invalid => (22, 22),
+        PnEfd::Wait | PnEfd::Again => (if node { 11 } else { 35 }, 11),
+    };
+    *libc = c;
+    socket
+}
+
+/// Fcntl on an eventfd or a local UDP socket: its answer, EINVAL below 0 for a command it does not know, or [`PN_SK_NONE`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_efd_fcntl(table: &mut PnEventFds, fd: i32, command: i32, arg: i64) -> i64 {
     let Some(e) = table.slot(fd) else {
-        return -1;
+        return udp_local::pn_hz_udp_fcntl(fd, command, arg);
     };
     match command {
-        PN_SK_F_GETFL if e.nonblock => PN_SK_O_NONBLOCK,
+        PN_SK_F_GETFL if e.nonblock => i64::from(PN_SK_O_NONBLOCK),
         PN_SK_F_SETFL => {
             e.nonblock = arg & i64::from(PN_SK_O_NONBLOCK) != 0;
             0
         }
         PN_SK_F_GETFL | F_GETFD | F_SETFD => 0,
-        _ => -1,
+        _ => -22,
     }
 }
 
-/// The events of `events` that `fd` has now, 0 for a descriptor that is no eventfd.
+/// The events of `events` that `fd` has now, 0 for a descriptor that is neither.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_efd_events(table: &PnEventFds, fd: i32, events: i16) -> i16 {
     table.events(fd, events)
@@ -271,7 +290,7 @@ fn bit(fd: i32) -> (usize, u64) {
     (fd as usize / 64, 1 << (fd % 64))
 }
 
-/// What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is neither an eventfd nor
+/// What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is no eventfd, no local UDP socket and not
 /// `known`, or `room` is too small.
 ///
 /// # Safety
@@ -297,7 +316,7 @@ pub unsafe extern "C" fn pn_hz_select_polls(
             if unsafe { set.add(word).read_unaligned() } & mask == 0 {
                 continue;
             }
-            if n == room || (table.get(fd).is_none() && !known(context, fd)) {
+            if n == room || (!pn_hz_efd_is(table, fd) && !known(context, fd)) {
                 return -1;
             }
             // SAFETY: `n` is below `room`.
@@ -453,10 +472,26 @@ mod tests {
                 ask(PN_SK_F_SETFL, 0xffff),
                 ask(PN_SK_F_GETFL, 0)
             ),
-            (0, 0, PN_SK_O_NONBLOCK)
+            (0, 0, i64::from(PN_SK_O_NONBLOCK))
         );
         assert_eq!((ask(PN_SK_F_SETFL, 0), ask(PN_SK_F_GETFL, 0)), (0, 0));
-        assert_eq!((ask(F_GETFD, 0), ask(F_SETFD, 1), ask(9, 0)), (0, 0, -1));
+        assert_eq!((ask(F_GETFD, 0), ask(F_SETFD, 1), ask(9, 0)), (0, 0, -22));
+        assert_eq!(pn_hz_efd_fcntl(&mut t, 7, PN_SK_F_GETFL, 0), PN_SK_NONE);
+    }
+
+    #[test]
+    fn the_errors_of_a_read() {
+        let mut libc = -1;
+        let mut of = |r, node| (pn_hz_efd_error(r, node, &mut libc), libc);
+        assert_eq!(
+            (of(PnEfd::Done, true), of(PnEfd::BadFd, true)),
+            ((0, 0), (9, 9))
+        );
+        assert_eq!(
+            (of(PnEfd::Invalid, false), of(PnEfd::Again, false)),
+            ((22, 22), (35, 11))
+        );
+        assert_eq!(of(PnEfd::Again, true), (11, 11));
     }
 
     #[test]

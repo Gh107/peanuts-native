@@ -2,7 +2,8 @@
 // Cuts: nifm reports no network; socket only hooks up Initialize (returns success, creates no session), the rest of socket/ssl/friends are hooked up as failures when they come into use.
 #include "hle.h"
 #include "hle_coop.h"
-#include "../include/pn_horizon.h"   // the eventfd table (crates/rt-horizon/src/eventfd.rs)
+#include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"   // the eventfd table and the local UDP sockets (crates/rt-horizon/src/eventfd.rs, udp_local.rs)
 #include <stdatomic.h>
 #include <errno.h>
 #include <pthread.h>
@@ -116,7 +117,6 @@ static int efd_wait(int64_t ms) {   // waits for a change of any counter, at mos
     pthread_mutex_unlock(&g_efd_mu);
     dm_thread_native_wait(0);
     pthread_mutex_lock(&g_efd_mu);
-
     return r != ETIMEDOUT;
 }
 static int efd_close(int fd) {   // 1 when fd was an eventfd (now closed)
@@ -125,22 +125,17 @@ static int efd_close(int fd) {   // 1 when fd was an eventfd (now closed)
     pthread_mutex_unlock(&g_efd_mu);
     return was;
 }
-static int efd_fcntl(int fd, int cmd, long arg, int *out) {   // 1 when fd was an eventfd (*out: the result)
+static int64_t efd_fcntl(int fd, int cmd, long arg) {
     pthread_mutex_lock(&g_efd_mu);
-    int is = pn_hz_efd_is(&g_efd, fd);
-    if (is) *out = pn_hz_efd_fcntl(&g_efd, fd, cmd, arg);
+    int64_t r = pn_hz_efd_fcntl(&g_efd, fd, cmd, arg);
     pthread_mutex_unlock(&g_efd_mu);
-    if (is && *out < 0) efd_err(SK_EINVAL, LIBC_EINVAL);
-    return is;
+    return r;
 }
 static int efd_done(PnEfd r) {   // a read's or a write's answer to the game
-    switch (r) {
-        case PnEfd_Done: return 0;
-        case PnEfd_BadFd: return efd_err(SK_EBADF, LIBC_EBADF);
-        case PnEfd_Invalid: return efd_err(SK_EINVAL, LIBC_EINVAL);
-        default: return efd_err(dm_coop_node_made() ? SK_EAGAIN : SK_EAGAIN_OFF, LIBC_EAGAIN);   // 35 without a co-op node, the C errno 11 either way
-    }
+    int libc = 0, sk = pn_hz_efd_error(r, dm_coop_node_made() != NULL, &libc);
+    return sk ? efd_err(sk, libc) : 0;
 }
+long dm_sk_ret(int64_t r) { return r == PN_SK_NONE ? sk_fail() : r < 0 ? efd_err((int)-r, (int)-r) : (long)r; }   // what Rust says of a socket call: the value, an error below 0, or PN_SK_NONE, a descriptor it does not have: the offline answer
 HLE_FORCE("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", "eventfd: a local counter (no network needed)", int, h_sk_EventFd, uint64_t v, int f) {
     pthread_mutex_lock(&g_efd_mu);
     int fd = pn_hz_efd_open(&g_efd, v, f);
@@ -177,33 +172,23 @@ HLE_FORCE_BIG("_ZN2nn6socket12EventFdWriteEim", "eventfd: adds to the counter", 
 // DM_COOP: a poll that has one of the co-op module's virtual sockets in it (descriptors COOP_FD_BASE.. made by coop_vnet_socket) waits in short slices over both kinds: the module's queues for
 // the virtual ones (coop_vnet_poll with no wait), the eventfd table for the others. A wait of -1 is the usual 100 ms idle, as sk_idle. The list is passed to the module 64 descriptors at
 // a time, so one of any length gets every revents written
+static bool sk_virtual(void *cn, int fd) { return cn && fd >= COOP_FD_BASE && coop_vnet_is((coop_node *)cn, fd); }   // a co-op module's socket
 static int coop_mixed_poll(coop_node *cn, PnPollFd *p, uint64_t n, int ms) {
     int64_t left = ms < 0 ? 100 : ms;
     for (;;) {
         int ready = 0;
-        for (uint64_t base = 0; base < n;) {
+        for (uint64_t base = 0; base < n; base += 64) {
             coop_pollfd v[64];
             uint64_t count = n - base < 64 ? n - base : 64;
-            for (uint64_t i = 0; i < count; i++) {
-                uint64_t at = base + i;
-                int virt = p[at].fd >= COOP_FD_BASE && coop_vnet_is(cn, p[at].fd);
-                v[i].fd = virt ? p[at].fd : -1;
-                v[i].events = p[at].events;
-                v[i].revents = 0;
-            }
+            for (uint64_t i = 0; i < count; i++) v[i] = (coop_pollfd){.fd = sk_virtual(cn, p[base + i].fd) ? p[base + i].fd : -1, .events = p[base + i].events};
             int poll_result = coop_vnet_poll(cn, v, count, 0);
             if (poll_result < 0) return dm_coop_ret(poll_result);
             pthread_mutex_lock(&g_efd_mu);
             for (uint64_t i = 0; i < count; i++) {
-                uint64_t at = base + i;
-                if (v[i].fd >= 0)
-                    p[at].revents = v[i].revents;
-                else
-                    p[at].revents = pn_hz_efd_events(&g_efd, p[at].fd, p[at].events);
-                ready += p[at].revents != 0;
+                p[base + i].revents = v[i].fd >= 0 ? v[i].revents : pn_hz_efd_events(&g_efd, p[base + i].fd, p[base + i].events);
+                ready += p[base + i].revents != 0;
             }
             pthread_mutex_unlock(&g_efd_mu);
-            base += count;
         }
         if (ready || left <= 0) return ready;
         sk_sleep_ns(2000000);   // a native wait (sk_sleep_ns)
@@ -228,10 +213,9 @@ int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain 
     pthread_mutex_unlock(&g_efd_mu);
     return ready;
 }
-static bool sk_virtual(void *cn, int fd) { return cn && fd >= COOP_FD_BASE && coop_vnet_is((coop_node *)cn, fd); }   // a co-op module's socket
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
     PnFdSets sets = {(uint64_t *)r, (uint64_t *)w, (uint64_t *)e};
-    PnPollFd p[(PN_EFD_MAX + DM_COOP_FD_MAX) * 3];
+    PnPollFd p[(PN_EFD_MAX + PN_UDP_MAX + DM_COOP_FD_MAX) * 3];
     coop_node *cn = dm_coop_node();   // made (once) before the eventfd lock is taken
     pthread_mutex_lock(&g_efd_mu);
     int np = pn_hz_select_polls(&g_efd, nfds, sets, sk_virtual, cn, p, sizeof p / sizeof *p);
@@ -241,27 +225,43 @@ int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t 
     if (!np) return sk_idle(ms);
     int got = dm_sk_poll(p, (uint64_t)np, (int)ms);
     if (got < 0) return got;
-    // A virtual socket can close after validation. Select reports EBADF, not
-    // Poll's POLLNVAL; leave all caller sets untouched on this error.
-    if (!pn_hz_select_answer(sets, p, (size_t)np)) return efd_err(SK_EBADF, LIBC_EBADF);
+    if (!pn_hz_select_answer(sets, p, (size_t)np)) return efd_err(SK_EBADF, LIBC_EBADF);   // a virtual socket closed after validation: not Poll's POLLNVAL, and the caller's sets stay as they are
     return got;
 }
-SKF("_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", h_sk_Socket, int a, int b, int c) { coop_node *cn = dm_coop_node(); if (cn) return dm_coop_ret(coop_vnet_socket(cn, a, b, c)); return sk_fail(); }
-SKF("_ZN2nn6socket4BindEiPKNS0_8SockAddrEj", h_sk_Bind, int s, const void *a, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_bind(dm_coop_node(), s, a, n)); return sk_fail(); }
-SKF("_ZN2nn6socket7ConnectEiPKNS0_8SockAddrEj", h_sk_Connect, int s, const void *a, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_connect(dm_coop_node(), s, a, n)); return sk_fail(); }   // a co-op datagram socket's default destination
+int64_t dm_sk_udp_open(int a, int b, int c) {   // a UDP socket of the game's own, inside the process (udp_local.rs). None is made without DM_NET_LOOPBACK=1
+    int64_t r = pn_hz_udp_open(pn_env_get("DM_NET_LOOPBACK"), a, b, c);
+    static _Atomic int once; if (r >= 0 && !atomic_exchange(&once, 1)) LOG("socket: local UDP served inside the process (DM_NET_LOOPBACK; first: descriptor %d)", (int)r);
+    return r;
+}
+int64_t dm_sk_udp_send(int s, const void *b, uint64_t n, const void *a, unsigned al) {
+    bool full = false; int64_t r = pn_hz_udp_send(s, b, n, a, al, &full);
+    static _Atomic int lost; if (full && atomic_fetch_add(&lost, 1) < 8) LOG("[RED] socket: a local UDP datagram of %llu bytes is lost, the receiver's queue is full (descriptor %d)", (unsigned long long)n, s);
+    if (r >= 0) { pthread_mutex_lock(&g_efd_mu); pthread_cond_broadcast(&g_efd_cv); pthread_mutex_unlock(&g_efd_mu); }
+    return r;
+}
+int64_t dm_sk_udp_recv(int s, void *b, uint64_t n, int f, void *a, unsigned *al) {
+    PnUdpWait w = {0}; int64_t r;
+    pthread_mutex_lock(&g_efd_mu);
+    while ((r = pn_hz_udp_recv(&w, s, b, n, f, a, al)) == PN_UDP_WAIT) efd_wait(w.left_ms);
+    pthread_mutex_unlock(&g_efd_mu);
+    return r;
+}
+SKF("_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", h_sk_Socket, int a, int b, int c) { coop_node *cn = dm_coop_node(); if (cn) return dm_coop_ret(coop_vnet_socket(cn, a, b, c)); return dm_sk_ret(dm_sk_udp_open(a, b, c)); }
+SKF("_ZN2nn6socket4BindEiPKNS0_8SockAddrEj", h_sk_Bind, int s, const void *a, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_bind(dm_coop_node(), s, a, n)); return dm_sk_ret(pn_hz_udp_bind(s, a, n)); }
+SKF("_ZN2nn6socket7ConnectEiPKNS0_8SockAddrEj", h_sk_Connect, int s, const void *a, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_connect(dm_coop_node(), s, a, n)); return dm_sk_ret(pn_hz_udp_connect(s, a, n)); }   // a co-op datagram socket's default destination
 SKF("_ZN2nn6socket6ListenEii", h_sk_Listen, int s, int n) { (void)s; (void)n; return sk_fail(); }
 SKF("_ZN2nn6socket6AcceptEiPNS0_8SockAddrEPj", h_sk_Accept, int s, void *a, unsigned *n) { (void)s; (void)a; (void)n; return sk_fail(); }
 SKF("_ZN2nn6socket5CloseEi", h_sk_Close, int s) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_close(dm_coop_node(), s)); return efd_close(s) ? 0 : sk_fail(); }
-SKF("_ZN2nn6socket11GetPeerNameEiPNS0_8SockAddrEPj", h_sk_GetPeerName, int s, void *a, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getpeername(dm_coop_node(), s, a, n)); return sk_fail(); }   // its connected peer
-SKF("_ZN2nn6socket11GetSockNameEiPNS0_8SockAddrEPj", h_sk_GetSockName, int s, void *a, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getsockname(dm_coop_node(), s, a, n)); return sk_fail(); }
-SKF("_ZN2nn6socket10GetSockOptEiNS0_5LevelENS0_6OptionEPvPj", h_sk_GetSockOpt, int s, int l, int o, void *v, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getsockopt(dm_coop_node(), s, l, o, v, n)); return sk_fail(); }
-SKF("_ZN2nn6socket10SetSockOptEiNS0_5LevelENS0_6OptionEPKvj", h_sk_SetSockOpt, int s, int l, int o, const void *v, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_setsockopt(dm_coop_node(), s, l, o, v, n)); return sk_fail(); }
-SKF("_ZN2nn6socket5FcntlEiNS0_12FcntlCommandEz", h_sk_Fcntl, int s, int c, long a) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_fcntl(dm_coop_node(), s, c, (int)a)); int r; return efd_fcntl(s, c, a, &r) ? r : sk_fail(); }
+SKF("_ZN2nn6socket11GetPeerNameEiPNS0_8SockAddrEPj", h_sk_GetPeerName, int s, void *a, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getpeername(dm_coop_node(), s, a, n)); return dm_sk_ret(pn_hz_udp_name(s, a, n, true)); }   // its connected peer
+SKF("_ZN2nn6socket11GetSockNameEiPNS0_8SockAddrEPj", h_sk_GetSockName, int s, void *a, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getsockname(dm_coop_node(), s, a, n)); return dm_sk_ret(pn_hz_udp_name(s, a, n, false)); }
+SKF("_ZN2nn6socket10GetSockOptEiNS0_5LevelENS0_6OptionEPvPj", h_sk_GetSockOpt, int s, int l, int o, void *v, unsigned *n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_getsockopt(dm_coop_node(), s, l, o, v, n)); return dm_sk_ret(pn_hz_udp_getsockopt(s, l, o, v, n)); }
+SKF("_ZN2nn6socket10SetSockOptEiNS0_5LevelENS0_6OptionEPKvj", h_sk_SetSockOpt, int s, int l, int o, const void *v, unsigned n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_setsockopt(dm_coop_node(), s, l, o, v, n)); return dm_sk_ret(pn_hz_udp_setsockopt(s, l, o, v, n)); }
+SKF("_ZN2nn6socket5FcntlEiNS0_12FcntlCommandEz", h_sk_Fcntl, int s, int c, long a) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_fcntl(dm_coop_node(), s, c, (int)a)); return dm_sk_ret(efd_fcntl(s, c, a)); }
 // SDK 21 overloads Star Fox imports: plain sockaddr, the ShutdownMethod enum, Read / Write and a name lookup without options; SetAllocator keeps nothing, as no session is created
 SKF("_ZN2nn6socket11GetPeerNameEiP8sockaddrPj", h_sk_GetPeerName21, int s, void *a, unsigned *n) { return h_sk_GetPeerName(s, a, n); }   // as the SockAddr overload
-SKF("_ZN2nn6socket8ShutdownEiNS0_14ShutdownMethodE", h_sk_Shutdown21, int s, int how) { (void)how; if (dm_coop_vfd(s)) return 0; return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket4ReadEiPvm", "bsd socket service (cut)", long, h_sk_Read, int s, void *b, unsigned long n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, 0, NULL, NULL)); return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket5WriteEiPKvm", "bsd socket service (cut)", long, h_sk_Write, int s, const void *b, unsigned long n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, 0, NULL, 0)); return sk_fail(); }
+SKF("_ZN2nn6socket8ShutdownEiNS0_14ShutdownMethodE", h_sk_Shutdown21, int s, int how) { (void)how; if (dm_coop_vfd(s)) return 0; return dm_sk_ret(pn_hz_udp_shutdown(s)); }
+HLE_FORCE_BIG("_ZN2nn6socket4ReadEiPvm", "bsd socket service (cut)", long, h_sk_Read, int s, void *b, unsigned long n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, 0, NULL, NULL)); return dm_sk_ret(dm_sk_udp_recv(s, b, n, 0, NULL, NULL)); }
+HLE_FORCE("_ZN2nn6socket5WriteEiPKvm", "bsd socket service (cut)", long, h_sk_Write, int s, const void *b, unsigned long n) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, 0, NULL, 0)); return dm_sk_ret(dm_sk_udp_send(s, b, n, NULL, 0)); }
 HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKc", "name resolution (cut): NULL", void *, h_sk_GetHostEnt21, const char *n) { (void)n; t_skerr = sk_enetdown(); return NULL; }   // sk_enetdown
 HLE_FORCE("_ZN2nn6socket12SetAllocatorEPNS_14MemoryResourceE", "socket library allocator; no session is created, ignored", void, h_sk_SetAlloc, void *r) { (void)r; }
 SKW("_ZN2nn6socket4PollEPNS0_6PollFdEmi", h_sk_Poll, void *f, unsigned long n, int t) { return dm_sk_poll(f, n, t); }
@@ -271,9 +271,9 @@ SKW("poll", h_libc_Poll, void *f, unsigned long n, int t) { return dm_sk_poll(f,
 SKW("_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE", h_sk_Select, int n, void *r, void *w, void *e, void *t) { return dm_sk_select(n, r, w, e, t); }
 SKF("_ZN2nn6socket17ResolverGetOptionEPNS0_14ResolverOptionENS0_17ResolverOptionKeyE", h_sk_ResGet, void *o, int k) { (void)o; (void)k; return sk_fail(); }
 SKF("_ZN2nn6socket17ResolverSetOptionERKNS0_14ResolverOptionE", h_sk_ResSet, const void *o) { (void)o; return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket4RecvEiPvmNS0_7MsgFlagE", "bsd socket service (cut)", long, h_sk_Recv, int s, void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, NULL, NULL)); return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj", "bsd socket service (cut)", long, h_sk_RecvFrom, int s, void *b, unsigned long n, int f, void *a, unsigned *al) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, a, al)); return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket4SendEiPKvmNS0_7MsgFlagE", "bsd socket service (cut)", long, h_sk_Send, int s, const void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, f, NULL, 0)); return sk_fail(); }
+HLE_FORCE_BIG("_ZN2nn6socket4RecvEiPvmNS0_7MsgFlagE", "bsd socket service (cut)", long, h_sk_Recv, int s, void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, NULL, NULL)); return dm_sk_ret(dm_sk_udp_recv(s, b, n, f, NULL, NULL)); }
+HLE_FORCE_BIG("_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj", "bsd socket service (cut)", long, h_sk_RecvFrom, int s, void *b, unsigned long n, int f, void *a, unsigned *al) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, a, al)); return dm_sk_ret(dm_sk_udp_recv(s, b, n, f, a, al)); }
+HLE_FORCE("_ZN2nn6socket4SendEiPKvmNS0_7MsgFlagE", "bsd socket service (cut)", long, h_sk_Send, int s, const void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, f, NULL, 0)); return dm_sk_ret(dm_sk_udp_send(s, b, n, NULL, 0)); }
 HLE_FORCE("_ZN2nn6socket11GetAddrInfoEPKcS2_PKNS0_8AddrInfoEPPS3_", "name resolution (cut): EAI_FAIL", int, h_sk_GetAddrInfo, const char *h, const char *s, const void *hint, void **res) {
     (void)h; (void)s; (void)hint; if (res) *res = NULL; return 4;   // EAI_FAIL
 }
@@ -293,8 +293,8 @@ SKF("nnsocketFcntl", h_nsk_Fcntl, int s, int c, long a) { return h_sk_Fcntl(s, c
 SKW("nnsocketPoll", h_nsk_Poll, void *f, unsigned long n, int t) { return dm_sk_poll(f, n, t); }
 SKF("nnsocketResolverGetOption", h_nsk_ResGet, void *o, int k) { (void)o; (void)k; return sk_fail(); }
 SKF("nnsocketResolverSetOption", h_nsk_ResSet, const void *o) { (void)o; return sk_fail(); }
-HLE_FORCE("nnsocketRecv", "bsd socket service (cut)", long, h_nsk_Recv, int s, void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, NULL, NULL)); return sk_fail(); }
-HLE_FORCE("nnsocketSend", "bsd socket service (cut)", long, h_nsk_Send, int s, const void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, f, NULL, 0)); return sk_fail(); }
+HLE_FORCE_BIG("nnsocketRecv", "bsd socket service (cut)", long, h_nsk_Recv, int s, void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, NULL, NULL)); return dm_sk_ret(dm_sk_udp_recv(s, b, n, f, NULL, NULL)); }
+HLE_FORCE("nnsocketSend", "bsd socket service (cut)", long, h_nsk_Send, int s, const void *b, unsigned long n, int f) { if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, f, NULL, 0)); return dm_sk_ret(dm_sk_udp_send(s, b, n, NULL, 0)); }
 HLE_FORCE("nnsocketGetHostByNameWithOptions", "name resolution (cut): NULL", void *, h_nsk_GetHost, const char *n, const void *o, unsigned long c) { (void)n; (void)o; (void)c; t_skerr = sk_enetdown(); return NULL; }   // sk_enetdown
 HLE_FORCE("nnsocketGetLastErrno", "socket error code kept by the host", int, h_nsk_GetErrno, void) { return t_skerr; }
 HLE_FORCE("nnsocketSetLastErrno", "socket error code kept by the host", void, h_nsk_SetErrno, int e) { t_skerr = e; }

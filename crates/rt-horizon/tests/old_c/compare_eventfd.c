@@ -75,7 +75,7 @@ int main(void) {
             case 7: {
                 int cmd = (int)R(6), a = -9, b = -9; long arg = R(2) ? (long)R(8) : (long)rnd();
                 int is = old_fcntl(fd, cmd, arg, &a);
-                if (pn_hz_efd_is(&table, fd)) b = pn_hz_efd_fcntl(&table, fd, cmd, arg);
+                if (pn_hz_efd_is(&table, fd)) { int64_t r = pn_hz_efd_fcntl(&table, fd, cmd, arg); b = r < 0 ? -1 : (int)r; }
                 SAME(a == b && is == pn_hz_efd_is(&table, fd), "fcntl %d %d: %d %d", fd, cmd, a, b); break;
             }
             case 8: case 9: {

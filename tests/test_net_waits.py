@@ -28,10 +28,10 @@ class NetWaits(unittest.TestCase):
             hooks = re.split(r"\n(?=(?:SKF|SKW|SSF|HLE_FORCE|HLE_FORCE_BIG)\()", source)
             for hook in hooks[1:]:
                 body = hook.split("\n}\n")[0] if not re.match(r"[^\n]*\}\s*(//[^\n]*)?(\n|$)", hook) else hook.split("\n")[0]
-                if re.search(r"\b(dm_sk_poll|dm_sk_select|efd_wait|sk_idle)\(", body):
+                if re.search(r"\b(dm_sk_poll|dm_sk_select|dm_sk_udp_recv|efd_wait|sk_idle)\(", body):
                     waits += 1
                     self.assertRegex(hook, r"^(SKW|HLE_FORCE_BIG)\(", f"{name}: a call that waits: {hook[:90]}")
-        self.assertEqual(waits, 8, "Poll and Select in their four and two forms, EventFdRead and EventFdWrite")
+        self.assertEqual(waits, 14, "Poll and Select in their four and two forms, EventFdRead and EventFdWrite, and the six receives")
 
     def test_every_call_on_the_big_stack_has_a_name_of_its_own(self) -> None:
         # HLE_FORCE_BIG (hle.h) makes a global symbol of it: the library does not link when two files have the same one
@@ -42,13 +42,20 @@ class NetWaits(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux" and HOST_CC, "the host's files build as if for Android on Linux")
     def test_eventfd_poll_and_select(self) -> None:
+        self.run_hooks("engine/host/tests/t_net_eventfd.c")
+
+    @unittest.skipUnless(sys.platform == "linux" and HOST_CC, "the host's files build as if for Android on Linux")
+    def test_local_udp_sockets(self) -> None:
+        self.run_hooks("tests/native/t_net_udp_local.c")
+
+    def run_hooks(self, test: str) -> None:
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t)
             shutil.copy(ROOT / "engine/peanuts/profile/game_profile_generic.h", tmp / "game_profile.h")
             subprocess.run([HOST_CC, "-std=gnu11", "-w", "-O1", "-g", "-D__ANDROID__=1", "-D__aarch64__=1", "-D_ASM_X86_SIGCONTEXT_H", "-D_GNU_SOURCE", "-include", "stdbool.h",
                             "-include", ROOT / "crates/desktop-host/include/desktop_compat.h", f"-I{tmp}",
                             *(f"-I{ROOT / i}" for i in ("crates/desktop-host/include", ".", "engine/host", "engine/include", "engine/peanuts/profile")),
-                            HOST / "tests/t_net_eventfd.c", host_hal_lib(), "-o", tmp / "net", "-lpthread", "-ldl", "-lm", "-Wl,--unresolved-symbols=ignore-all"], check=True)
+                            ROOT / test, host_hal_lib(), "-o", tmp / "net", "-lpthread", "-ldl", "-lm", "-Wl,--unresolved-symbols=ignore-all"], check=True)
             r = subprocess.run([tmp / "net"], capture_output=True, text=True, errors="replace", timeout=60)
         self.assertEqual(r.returncode, 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("✓")) + r.stderr[-1500:])
 

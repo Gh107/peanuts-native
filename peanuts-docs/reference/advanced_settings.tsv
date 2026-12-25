@@ -172,6 +172,7 @@ DM_MOTION_SENS	advanced	Input	Motion sensitivity		toggle			game		Game settings >
 DM_MOVIE_RGBA_NEON	developer	Diagnostics			text			both						
 DM_MOVIE_SKIP	developer	Diagnostics			text			both						
 DM_MOVIE_TRACE	developer	Diagnostics			text			both						
+DM_NET_LOOPBACK	developer	Game			text			both						
 DM_NRO	developer	Game			text			both						
 DM_NRO_COLLECT_J	developer	Game			text			both						
 DM_NRO_DIR	developer	Diagnostics			text			both						

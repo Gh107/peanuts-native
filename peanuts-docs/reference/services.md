@@ -1477,6 +1477,13 @@ The collector also reads `.nrolz` containers, which Super Mario Sunshine 1.1.4 u
 - **Fix:** implement eventfd counters (descriptors 512..575) directly in `engine/host/hle_net.c`: tracking counts, nonblocking modes and semaphore semantics with `pthread_cond_timedwait` for poll/select.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md).
 
+### Local UDP sockets served offline
+
+- **Symptom:** a level never starts: Crysis 3 Remastered 1.3.0 shows "INITIALIZING MISSION" without end after New Campaign, at a steady 30 fps and with no error in the log. The level's `level.pak` is opened and none of its other files.
+- **Cause:** CryEngine 3's socket manager opens two UDP sockets on 127.0.0.1 to wake its own network thread (`main+0x1026540`). Offline every `Socket` failed, so the engine took its null socket manager (`main+0x101c880`), which refuses the in-process transport of the campaign's server too, and the game context's Init (`main+0xa55450`) failed.
+- **Fix:** `DM_NET_LOOPBACK=1` (off by default) serves IPv4 UDP inside the process: `crates/rt-horizon` `udp_local.rs` holds the sockets and their queues, `hle_net.c` waits for them together with the eventfds. Addresses outside 127.0.0.0/8, TCP and IPv6 fail as before. Unknown socket options are accepted: the engine gives up when its option 0x4000 is refused. A datagram that finds a full queue (256, or 256 KB) is lost, with a `[RED]` line.
+- **Check:** `cargo test -p rt-horizon udp_local`, `tests/native/t_net_udp_local.c` (`tests/test_net_waits.py`).
+
 ### An asynchronous play report opens prepo:u
 
 - **Symptom:** crash or abort at the first gameplay transition when sending an asynchronous play report (`nn::prepo::PlayReport::Send`).

@@ -146,6 +146,11 @@
 #define PN_SK_O_NONBLOCK 4
 
 /**
+ * No descriptor of this crate's: the caller gives its offline answer. Below every error (an error `e` is `-e`).
+ */
+#define PN_SK_NONE -1000
+
+/**
  * Poll's events. FreeBSD's POLLWRNORM is POLLOUT.
  */
 #define PN_SK_POLLIN 1
@@ -208,6 +213,16 @@
  * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
  */
 #define PN_SWKBD_TEXT 2004
+
+/**
+ * How many there are. Their descriptors follow the eventfds', below Select's 1024.
+ */
+#define PN_UDP_MAX 64
+
+/**
+ * Nothing to receive yet: wait [`PnUdpWait::left_ms`], then ask again.
+ */
+#define PN_UDP_WAIT -1001
 
 /**
  * The slot layouts, by engine version.
@@ -1191,6 +1206,21 @@ typedef struct PnSwkbdRequest {
 } PnSwkbdRequest;
 
 /**
+ * A receive that waits: zeroed at first, then the same one again until the answer is not [`PN_UDP_WAIT`].
+ */
+typedef struct PnUdpWait {
+    /**
+     * The socket it began on: its descriptor may be closed and given out again meanwhile.
+     */
+    uint64_t id;
+    int64_t since_ms;
+    /**
+     * How long to wait at most, below 0 without a limit.
+     */
+    int64_t left_ms;
+} PnUdpWait;
+
+/**
  * Where a main has the allocator, as offsets in main.
  */
 typedef struct PnUeRow {
@@ -1501,12 +1531,13 @@ void pn_hz_console_six_axis_handle(uint32_t *out);
 int32_t pn_hz_efd_open(struct PnEventFds *table, uint64_t count, int32_t flags);
 
 /**
- * Whether `fd` is an eventfd.
+ * Whether `fd` is an eventfd or a local UDP socket ([`udp_local`]): Poll, Select, Close and Fcntl serve both.
  */
-bool pn_hz_efd_is(const struct PnEventFds *table, int32_t fd);
+bool pn_hz_efd_is(const struct PnEventFds *table,
+                  int32_t fd);
 
 /**
- * Closes `fd`; false when it was no eventfd.
+ * Closes `fd`; false when it was neither.
  */
 bool pn_hz_efd_close(struct PnEventFds *table, int32_t fd);
 
@@ -1523,12 +1554,23 @@ enum PnEfd pn_hz_efd_read(struct PnEventFds *table,
 enum PnEfd pn_hz_efd_write(struct PnEventFds *table, int32_t fd, uint64_t value);
 
 /**
- * Fcntl on an eventfd: its answer, or -1 for a command it does not know.
+ * The errors a read or a write leaves behind: the socket error code, 0 for none, and the C library's errno in `libc`. `node`: with a co-op node
+ * EAGAIN is Linux's 11, as Horizon numbers it; without one every game keeps FreeBSD's 35.
  */
-int32_t pn_hz_efd_fcntl(struct PnEventFds *table, int32_t fd, int32_t command, int64_t arg);
+int32_t pn_hz_efd_error(enum PnEfd r,
+                        bool node,
+                        int32_t *libc);
 
 /**
- * The events of `events` that `fd` has now, 0 for a descriptor that is no eventfd.
+ * Fcntl on an eventfd or a local UDP socket: its answer, EINVAL below 0 for a command it does not know, or [`PN_SK_NONE`].
+ */
+int64_t pn_hz_efd_fcntl(struct PnEventFds *table,
+                        int32_t fd,
+                        int32_t command,
+                        int64_t arg);
+
+/**
+ * The events of `events` that `fd` has now, 0 for a descriptor that is neither.
  */
 int16_t pn_hz_efd_events(const struct PnEventFds *table, int32_t fd, int16_t events);
 
@@ -1555,7 +1597,7 @@ int64_t pn_hz_poll_left(int32_t ms,
                         bool changed);
 
 /**
- * What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is neither an eventfd nor
+ * What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is no eventfd, no local UDP socket and not
  * `known`, or `room` is too small.
  *
  * # Safety
@@ -2169,6 +2211,114 @@ void pn_hz_swkbd_put(const void *string,
  * `arg` is a ShowKeyboardArg; `dialog` has `PN_SWKBD_TEXT` bytes and `message` room for `cap`.
  */
 void pn_hz_swkbd_dialog(const uint8_t *arg, const uint8_t *dialog, char *message, size_t cap);
+
+/**
+ * Whether a local socket was made in this run.
+ */
+bool pn_hz_udp_used(void);
+
+/**
+ * Socket: a descriptor, or [`PN_SK_NONE`] when `switch` (`DM_NET_LOOPBACK`) is not `1` or the game asks for something else than IPv4 UDP.
+ *
+ * # Safety
+ * `switch` is NULL or a string.
+ */
+int64_t pn_hz_udp_open(const char *switch_,
+                       int32_t family,
+                       int32_t kind,
+                       int32_t protocol);
+
+/**
+ * # Safety
+ * `a` is NULL or has `n` bytes.
+ */
+int64_t pn_hz_udp_bind(int32_t fd, const void *a, uint32_t n);
+
+/**
+ * Connect: the default destination, and the only sender heard. Family 0 (AF_UNSPEC) ends it.
+ *
+ * # Safety
+ * `a` is NULL or has `n` bytes.
+ */
+int64_t pn_hz_udp_connect(int32_t fd, const void *a, uint32_t n);
+
+/**
+ * GetSockName, or GetPeerName with `peer`.
+ *
+ * # Safety
+ * `n` is NULL or a length, and `a` is NULL or has that many bytes.
+ */
+int64_t pn_hz_udp_name(int32_t fd, void *a, uint32_t *n, bool peer);
+
+/**
+ * SetSockOpt: SO_REUSEADDR, SO_REUSEPORT and SO_RCVTIMEO count here. Every other option is taken and has nothing to do in one process: CryEngine 3
+ * gives up its network when one is refused.
+ *
+ * # Safety
+ * `v` is NULL or has `n` bytes.
+ */
+int64_t pn_hz_udp_setsockopt(int32_t fd,
+                             int32_t level,
+                             int32_t option,
+                             const void *v,
+                             uint32_t n);
+
+/**
+ * GetSockOpt: SO_TYPE is a datagram socket's, the buffer sizes are the queue's; others, SO_ERROR with them, read 0.
+ *
+ * # Safety
+ * `n` is NULL or a length, and `v` is NULL or has that many bytes.
+ */
+int64_t pn_hz_udp_getsockopt(int32_t fd,
+                             int32_t level,
+                             int32_t option,
+                             void *v,
+                             uint32_t *n);
+
+/**
+ * Fcntl: O_NONBLOCK as Horizon numbers it (0x800), and FreeBSD's.
+ */
+int64_t pn_hz_udp_fcntl(int32_t fd, int32_t command, int64_t arg);
+
+/**
+ * Shutdown: nothing to send off first.
+ */
+int64_t pn_hz_udp_shutdown(int32_t fd);
+
+/**
+ * Ioctl: FIONBIO, and FIONREAD, the size of the next datagram.
+ *
+ * # Safety
+ * `d` is NULL or an int.
+ */
+int64_t pn_hz_udp_ioctl(int32_t fd, uint32_t request, void *d);
+
+/**
+ * SendTo, or Send with `a` NULL. `full` is set when the receiver's queue had no room and the datagram is lost.
+ *
+ * # Safety
+ * `b` is NULL or has `n` bytes, `a` is NULL or has `an`, and `full` is a bool.
+ */
+int64_t pn_hz_udp_send(int32_t fd,
+                       const void *b,
+                       uint64_t n,
+                       const void *a,
+                       uint32_t an,
+                       bool *full);
+
+/**
+ * RecvFrom, or Recv with `a` NULL.
+ *
+ * # Safety
+ * `b` is NULL or has `n` bytes, `an` is NULL or a length, and `a` is NULL or has that many bytes.
+ */
+int64_t pn_hz_udp_recv(struct PnUdpWait *wait,
+                       int32_t fd,
+                       void *b,
+                       uint64_t n,
+                       int32_t flags,
+                       void *a,
+                       uint32_t *an);
 
 /**
  * The layout whose name getter is at `slot`, as the rewriter reports it; -1 for none.
