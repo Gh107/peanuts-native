@@ -20,7 +20,7 @@ use super::workers::{self, Dispatch, Draw, SKIPPED, WAITED_NS};
 use rt_pso::PnTfLayout;
 use rt_pso::compile_guard::thread;
 use rt_pso::grown::Grown;
-use rt_pso::module::library::{Bind, RW, SBUF, SBUF_UBO};
+use rt_pso::module::library::{Bind, GMEM_LOG, RW, SBUF, SBUF_UBO};
 use rt_pso::pipeline_table::*;
 use rt_pso::prewarm;
 use rt_pso::prewarm::record::*;
@@ -504,9 +504,9 @@ pub unsafe extern "C" fn pn_vkb_dispatch_pipeline(
 }
 
 /// Whether what a dispatch of `x` by `y` by `z` groups writes is read as a value, so that it is never skipped: one invocation
-/// that writes a storage buffer or a storage texel buffer sets counters the CPU reads back (Unravel Two's particles, whose old
-/// count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess Peach: Showtime!). The
-/// counts of an `indirect` one are not known here.
+/// that writes a storage buffer, a storage texel buffer or raw global memory sets counters the CPU reads back (Unravel Two's
+/// particles, whose old count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess
+/// Peach: Showtime!). The counts of an `indirect` one are not known here.
 ///
 /// # Safety
 /// `cs` is a shader that lives as long as the process.
@@ -523,10 +523,14 @@ pub unsafe extern "C" fn pn_vkb_dispatch_keeps(
     !indirect && [x, y, z] == [1; 3] && cs.entry().local == [1; 3] && writes_buffer(cs.binds())
 }
 
+/// Only a shader that stores through raw global memory has its write log, so the log alone tells, as in `draw_writes`
+/// (`vka_draw.c`).
 fn writes_buffer(binds: &[Bind]) -> bool {
     const STORAGE_TEXEL_BUFFER: u8 = 5; // VkDescriptorType
     binds.iter().any(|b| {
-        b.flags & RW != 0 && (matches!(b.kind, SBUF | SBUF_UBO) || b.desc == STORAGE_TEXEL_BUFFER)
+        b.kind == GMEM_LOG
+            || b.flags & RW != 0
+                && (matches!(b.kind, SBUF | SBUF_UBO) || b.desc == STORAGE_TEXEL_BUFFER)
     })
 }
 
@@ -567,5 +571,11 @@ mod tests {
             assert!(writes_buffer(&[read, written]), "{written:?}");
         }
         assert!(!writes_buffer(&[bind(IMG, 5, 0)]));
+        // raw global memory: the pool table (DMSH_VK_KIND_GMEM_MAP) is there for a load too, the write log for a store only
+        let map = bind(20, 7, 0);
+        assert!(!writes_buffer(&[map]));
+        for log in [bind(GMEM_LOG, 7, RW), bind(GMEM_LOG, 7, 0)] {
+            assert!(writes_buffer(&[map, log]), "{log:?}");
+        }
     }
 }

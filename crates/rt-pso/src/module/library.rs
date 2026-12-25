@@ -59,6 +59,7 @@ pub const SAMP_TEX: u8 = 12;
 pub const SAMP_ID: u8 = 13;
 pub const TEX_UBO: u8 = 14;
 pub const SAMP_UBO: u8 = 15;
+pub const GMEM_LOG: u8 = 21;
 pub const TEX_DYN: u8 = 23;
 pub const SAMP_DYN: u8 = 24;
 pub const IMG_UBO: u8 = 25;
