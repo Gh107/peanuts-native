@@ -40,6 +40,7 @@ public class FrameRateGames {
             int d = FrameRateCaps.targetDefault(p, null);
             out.append('|').append(lim ? "-" : d < 0 ? "profile " + p.fpsTarget : String.valueOf(d));
             out.append('|').append(FrameRateCaps.above60(lim ? FrameRateCaps.paceOffered(p, 120) : new int[0]) ? "high" : "-");
+            out.append('|').append(FrameRateCaps.autoRates(p));
             System.out.println(out);
         }
     }
@@ -86,7 +87,8 @@ def columns(t, kinds):
             31: one('fps_limit_max'), 32: ';'.join(','.join(c[1:6]) for c in rows(t, 'fpslocker') + rows(t, 'fps_memory')),
             33: ';'.join(','.join(c[1:5]) for c in rows(t, 'fpslocker_plan') + rows(t, 'fps_plan')), 34: one('fps_limit_min'), 35: one('fps_modes'),
             36: ';'.join(','.join(c[1:5]) for c in rows(t, 'fps_plan_120')), 37: '' if not rows(t, 'fps_step_elapsed') else '60' if one('present_interval') == 'display' else '1', 38: '1' if rows(t, 'fps_owned_default') else '',
-            41: target if re.fullmatch(r'[1-9][0-9]*', target) else '', 42: rates, 54: ';'.join(','.join(c[1:7]) for c in rows(t, 'fps_lock')), 55: ';'.join(','.join(c[1:6]) for c in rows(t, 'drs_floor'))}
+            41: target if re.fullmatch(r'[1-9][0-9]*', target) else '', 42: rates, 54: ';'.join(','.join(c[1:7]) for c in rows(t, 'fps_lock')), 55: ';'.join(','.join(c[1:6]) for c in rows(t, 'drs_floor')),
+            57: '1' if one('present_interval') == 'display' else ''}
 
 
 def release():
@@ -97,7 +99,7 @@ def table(titles):
     kinds = lock_kinds()
     out = []
     for t in titles:
-        c = ['' for _ in range(56)]
+        c = ['' for _ in range(58)]
         c[0], c[1], c[2] = t, t, '0'
         for k, v in columns(t, kinds).items(): c[k] = v
         out.append('\t'.join(c))
@@ -108,7 +110,7 @@ def run_harness(titles):
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / 'BuildConfig.java').write_text(STUB)
         (Path(d) / 'FrameRateGames.java').write_text(HARNESS)
-        (Path(d) / 'table.tsv').write_text(table(titles), encoding='utf-8')
+        (Path(d) / 'table.tsv').write_text(table(titles), encoding='utf-8', newline='\n')
         subprocess.run(['javac', '-encoding', 'UTF-8', '-d', d, str(JAVA / 'Profile.java'), str(JAVA / 'FrameRateCaps.java'), str(Path(d) / 'BuildConfig.java'), str(Path(d) / 'FrameRateGames.java')],
                        check=True, capture_output=True, text=True)
         r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.FrameRateGames', str(Path(d) / 'table.tsv')], capture_output=True, text=True, check=True)
@@ -128,7 +130,20 @@ class ReleaseGameCaps(unittest.TestCase):
         self.assertEqual(sorted(got), sorted(release()))
         for t in release():
             with self.subTest(game=t, name=EXPECTED[t][0]):
-                self.assertEqual(got[t], EXPECTED[t][1:])
+                self.assertEqual(got[t][:7], EXPECTED[t][1:])
+
+    def test_automatic_only_where_a_lower_rate_is_right(self):
+        """Automatic (DM_FPS_AUTO_RATES) lowers the frame rate by itself, so a game gets it only when its profile says that a lower one runs at the right speed"""
+        got = {t: v[7] for t, v in run_harness(sorted(p.parent.name for p in GAMES.glob('*/game.tsv'))).items() if v[7]}
+        for t, want in AUTOMATIC.items():
+            with self.subTest(game=t):
+                self.assertEqual(got.get(t, ''), want)
+        for t, rates in got.items():
+            with self.subTest(game=t):
+                self.assertRegex(rates, r'^(30|40|45)(,(40|45))*$|^30-60$')
+                self.assertTrue(rows(t, 'fps_limit') and rows(t, 'present_interval'))
+                self.assertFalse(rows(t, 'fps_limit_present') or rows(t, 'fps_decouple'))
+                if any(c[3].startswith('vsync_') for c in rows(t, 'fpslocker') if len(c) > 3): self.assertEqual(rates, '30', 'whole vsyncs: divisors of 60 only')
 
     def test_must_haves_where_the_game_holds_them(self):
         """30 and 60 on every game whose list has more than Game owned, unless its profile names the rates (fps_modes: Sparking! ZERO's battle step is 1/60 s)"""
@@ -170,7 +185,7 @@ class ReleaseGameCaps(unittest.TestCase):
         """The emulation above against build.gradle's own closures, run by Groovy, for every release game"""
         src = GRADLE.read_text(encoding='utf-8').splitlines()
         names = ['tsvRows', 'androidBuildsOf', 'decoupleOf', 'fpsLimitOf', 'fpsLimitMaxOf', 'fpsLockerOf', 'fpsLimitMinOf', 'fpsModesOf', 'fpsPlan120Of', 'fpsLockerPlanOf',
-                 'presentOnlyOf', 'stepsOf', 'fpsTargetOf', 'lockKinds', 'vsyncKinds', 'fpsRatesOf', 'fpsLockOf', 'drsFloorOf']
+                 'presentOnlyOf', 'stepsOf', 'fpsTargetOf', 'lockKinds', 'vsyncKinds', 'fpsRatesOf', 'fpsLockOf', 'drsFloorOf', 'displayPacedOf']
         picked = []
         for n in names:
             i = next(k for k, l in enumerate(src) if l.startswith('def ' + n + ' '))
@@ -180,7 +195,7 @@ class ReleaseGameCaps(unittest.TestCase):
             else:
                 picked.append(src[i])
         cols = {13: 'decoupleOf', 15: 'fpsLimitOf', 17: 'presentOnlyOf', 18: 'stepsOf', 31: 'fpsLimitMaxOf', 32: 'fpsLockerOf', 33: 'fpsLockerPlanOf', 34: 'fpsLimitMinOf',
-                35: 'fpsModesOf', 36: 'fpsPlan120Of', 41: 'fpsTargetOf', 42: 'fpsRatesOf', 54: 'fpsLockOf', 55: 'drsFloorOf'}
+                35: 'fpsModesOf', 36: 'fpsPlan120Of', 41: 'fpsTargetOf', 42: 'fpsRatesOf', 54: 'fpsLockOf', 55: 'drsFloorOf', 57: 'displayPacedOf'}
         script = ['class GradleException extends RuntimeException { GradleException(String m) { super(m) } }', f'def repo = new File({str(REPO)!r})'] + picked
         script.append('args.each { g -> println(([g] + [' + ', '.join(f'{f}(g)' for f in cols.values()) + "]).join('|')) }")
         with tempfile.TemporaryDirectory() as d:
@@ -194,6 +209,15 @@ class ReleaseGameCaps(unittest.TestCase):
             with self.subTest(game=f[0]):
                 self.assertEqual(f[1:], [mine[k] for k in cols])
 
+
+AUTOMATIC = {
+    '0100000011D90000': '30-60',   # Pokémon Brilliant Diamond
+    '01007EF00011E000': '30-60',   # The Legend of Zelda: Breath of the Wild
+    '010008C00B2F2000': '30',      # Steven Universe: Save the Light, counts whole vsyncs
+    '01006F8002326000': '',        # Animal Crossing: New Horizons: half speed at 30 with its 60 fps code
+    '01004D300C5AE000': '',        # Kirby and the Forgotten Land: the limit paces the presents alone
+    '0100000000010000': '',        # Super Mario Odyssey: no frame limit of its own
+}
 
 EXPECTED = {
     '0100000000010000': ('Super Mario Odyssey', 'target', '-', 'own', 'own', 'own', '60', '-'),

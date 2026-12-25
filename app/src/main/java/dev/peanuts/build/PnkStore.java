@@ -40,7 +40,7 @@ public final class PnkStore {
     public static final long MAX_PNK_BYTES = 64L << 20;
     private static final String INSTALLED_META = ".installed.json";
     private static final String BASE_SUFFIX = ".pnk-base";   // games/<TITLE_ID>.pnk-base: the game's folder before a kit was placed over it (placeForPack)
-    private static final int MIN_INDEX_COLUMNS = 57;
+    private static final int MIN_INDEX_COLUMNS = 58;
     private static final int CODE_COLUMN = 48;   // Kits.CODE_COLUMN (tests/test_pnk_importer.py holds them equal): this class compiles without Kits in its JVM test
 
     public static final class InstalledKit {
@@ -1196,6 +1196,7 @@ public final class PnkStore {
             String fpsPlan120 = formatFourColPlan(rows.get("fps_plan_120"), null);
             if (fpsPlan120 != null) row[36] = fpsPlan120;
             if (rows.containsKey("fps_step_elapsed")) row[37] = anyCol1Equals(rows, "present_interval", "display") ? "60" : "1";   // build.gradle fpsClockOf
+            if (anyCol1Equals(rows, "present_interval", "display")) row[57] = "1";   // beside fpslocker: Automatic's rates come from both
             String aspectPlan = formatAspectPlan(rows.get("aspect_plan"));
             if (aspectPlan != null) row[39] = aspectPlan;
             String ueMalloc = formatUeMalloc(rows.get("ue_malloc"));

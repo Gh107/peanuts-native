@@ -619,14 +619,14 @@ public final class PnkImporterJvmTest {
         check(list.size() == 2 && idA.equals(list.get(0).titleId) && idB.equals(list.get(1).titleId), "listInstalled");
 
         // 11. PnkStore.overlayIndex matches column width, supersedes matching APK rows while preserving shader total, sanitizes names, sets status & empty CODE_COLUMN.
-        String[] apkCols = new String[57];
+        String[] apkCols = new String[58];
         Arrays.fill(apkCols, "");
         apkCols[0] = "0100000000010000";
         apkCols[1] = "Existing Game";
         apkCols[2] = "12";
         apkCols[4] = "0";
         apkCols[6] = "playable";
-        String[] dupCols = new String[57];
+        String[] dupCols = new String[58];
         Arrays.fill(dupCols, "");
         dupCols[0] = idA;
         dupCols[1] = "APK Alpha";
@@ -643,7 +643,7 @@ public final class PnkImporterJvmTest {
         check(idA.equals(supA[0]) && "Alpha Game  Test".equals(supA[1]) && "5".equals(supA[2]), "superseded row keeps positive shader count and updates name: " + rows[1]);
         check(supA[48].isEmpty(), "superseded CODE_COLUMN 48 empty");
         String[] betaCols = rows[2].split("\t", -1);
-        check(betaCols.length == 57, "expected 57 columns, got " + betaCols.length);
+        check(betaCols.length == 58, "expected 58 columns, got " + betaCols.length);
         check(idB.equals(betaCols[0]) && "Beta Game".equals(betaCols[1]) && "0".equals(betaCols[2]), "Beta cols 0..2");
         check("unknown".equals(betaCols[3]), "Beta shaderInputs unknown (not empty): " + betaCols[3]);
         check("bring-up".equals(betaCols[6]), "Beta status bring-up");
@@ -654,7 +654,7 @@ public final class PnkImporterJvmTest {
         String[] alphaRows = mergedAlpha.split("\n", -1);
         check(alphaRows.length == 3, "expected 3 rows when idA not in APK table");
         String[] alphaCols = alphaRows[1].split("\t", -1);
-        check(alphaCols.length == 57, "Alpha 57 cols");
+        check(alphaCols.length == 58, "Alpha 58 cols");
         check("Alpha Game  Test".equals(alphaCols[1]), "sanitized name without tabs/newlines: " + alphaCols[1]);
         check("unknown".equals(alphaCols[3]), "Alpha shaderInputs unknown (not empty): " + alphaCols[3]);
         check("playable".equals(alphaCols[6]), "Alpha status playable");

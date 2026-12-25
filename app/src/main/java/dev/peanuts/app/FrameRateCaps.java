@@ -3,9 +3,14 @@ package dev.peanuts.app;
 /** Frame limits for profiles checked with higher presentation targets. */
 final class FrameRateCaps {
     static final int GAME_OWNED = -2;
+    /** Automatic as a stored frame limit, and what the host takes for it (DM_FPS_LIMIT, Native.fpsLimitSet; rate_auto.rs PN_FPS_LIMIT_AUTO): it picks the rate the phone holds */
+    static final int AUTO = 1;
     private FrameRateCaps() {}
 
     static int[] menu() { return new int[] {GAME_OWNED, 120, 90, 0, 45, 40, 30, 20}; }
+    /** The frame limit list with Automatic first, for a game that has it */
+    static int[] menu(Profile p) { return autoRates(p).isEmpty() ? menu() : withAuto(menu()); }
+    static int[] withAuto(int[] caps) { int[] out = new int[caps.length + 1]; out[0] = AUTO; System.arraycopy(caps, 0, out, 1, caps.length); return out; }
     static boolean contains(int[] values, int value) { for (int v : values) if (v == value) return true; return false; }
 
     static int[] rates(int maximum) {
@@ -59,7 +64,7 @@ final class FrameRateCaps {
     static int[] paceCaps(Profile p) {
         if (p != null && !p.fpsModes.isEmpty()) return p.fpsModeCaps();
         // Whole-step games expose only their supported divisors.
-        return p != null && (steps(p) || p.fpsLocker.contains(",vsync_u32,")) ? new int[] {GAME_OWNED, 0, 30, 20} : rates(paceMax(p), p == null ? 20 : p.fpsLimitMin);
+        return p != null && (steps(p) || vsyncSteps(p)) ? new int[] {GAME_OWNED, 0, 30, 20} : rates(paceMax(p), p == null ? 20 : p.fpsLimitMin);
     }
 
     /**
@@ -77,6 +82,22 @@ final class FrameRateCaps {
         return out;
     }
     static int withoutClock(int stored) { return stored < 60 ? 0 : stored; }
+
+    /**
+     * The rates under 60 Automatic may take (DM_FPS_AUTO_RATES: "30,40", or a span, "30-60"), "" for a game without it: only one whose profile says that a lower rate runs at
+     * the right speed. That is a frame limit the host applies itself, presents that follow the display, and no word that the limit paces the presents alone
+     */
+    static String autoRates(Profile p) {
+        if (p == null || p.fpsLimit <= 0 || !p.displayPaced || p.presentOnly || p.decoupled || !p.fpsPlan120.isEmpty() || p.hasFpsVariant()) return "";
+        if (vsyncSteps(p)) return p.fpsModes.isEmpty() || ("," + p.fpsModes + ",").contains(",30,") ? "30" : "";
+        int low = Math.max(30, p.fpsLimitMin);
+        if (p.fpsModes.isEmpty()) return low + "-60";
+        StringBuilder out = new StringBuilder();
+        for (String m : p.fpsModes.split(",")) { int v = Integer.parseInt(m); if (v >= low && v < 60) out.append(out.length() > 0 ? "," : "").append(m); }
+        return out.toString();
+    }
+    /** FPSLocker rows that count whole vsyncs: only divisors of 60 run */
+    private static boolean vsyncSteps(Profile p) { return p.fpsLocker.contains(",vsync_u32,") || p.fpsLocker.contains(",vsync_index_u32,"); }
 
     /** The display's highest refresh rate as the menus use it: never below 60 (every display shows 60 and the caps under it) */
     static int screenMax(int displayHz) { return Math.max(60, displayHz); }
@@ -179,6 +200,7 @@ final class FrameRateCaps {
             return stored >= 45 ? 45 : stored >= 40 ? 40 : stored >= 30 ? 30 : 20;
         }
         // frame limit list -> fps_target list
+        if (stored == AUTO) return null;   // that list has no Automatic
         if (stored == GAME_OWNED) return 0;
         if (stored == 0 || stored >= 60 || stored < 0) return 60;
         return stored;

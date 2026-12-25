@@ -130,7 +130,7 @@ final class InGamePeanuts {
                 this.startCap = 0;
             } else {
                 int v = Prefs.limited(id) ? Prefs.paceCap(a, id) : 0;
-                this.startCap = v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
+                this.startCap = v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 || v == FrameRateCaps.AUTO ? 60 : v;
             }
         }
 
@@ -141,7 +141,7 @@ final class InGamePeanuts {
             if (limited()) {
                 GameActivity g = a instanceof GameActivity ? (GameActivity) a : null;
                 if (g == null || g.gameOwnedAtStart()) return new int[0];   // started at its own rate: a limit only at the next start
-                for (int v : Prefs.paceOffered(a, id)) if (v != FrameRateCaps.GAME_OWNED && !g.fpsRestartRequired(v)) out.add(v <= 0 ? 60 : v);
+                for (int v : Prefs.paceOffered(a, id)) if (v != FrameRateCaps.GAME_OWNED && v != FrameRateCaps.AUTO && !g.fpsRestartRequired(v)) out.add(v <= 0 ? 60 : v);
             } else {
                 for (int v : Prefs.offeredCaps(a, id)) if (v >= 0) out.add(v);
             }
@@ -169,7 +169,7 @@ final class InGamePeanuts {
                     GameActivity g = a instanceof GameActivity ? (GameActivity) a : null;
                     if (g != null && g.gameOwnedAtStart()) return 0;
                     if (g != null && g.heldNow(v) == null) return now >= 0 ? now : startCap;   // only the next start takes it
-                    return v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
+                    return v == FrameRateCaps.GAME_OWNED ? 0 : v == FrameRateCaps.AUTO ? GameActivity.autoRate() : v <= 0 ? 60 : v;
                 }
                 if (Prefs.ownRate(a, id)) return 0;
                 int live = Integer.parseInt(Native.fpsCapStatus().split(" ")[0]);

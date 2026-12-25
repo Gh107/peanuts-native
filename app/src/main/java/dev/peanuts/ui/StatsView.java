@@ -1000,6 +1000,7 @@ public final class StatsView extends FrameLayout {
         if (h.heldForHeat()) return "30 FPS (hot)";   // held for heat: its pop-up's line says until when
         int run = h.capRunning(), picked = h.cap();
         String a = h.capLabel(run).replace("fps", "FPS");
+        if (a.equals("Automatic")) a = "Auto (" + h.capRate(run) + " FPS)";   // the rate it holds now
         if (picked == run || picked == -1) return a;
         String b = h.capLabel(picked).replace("fps", "FPS").replace("Game owned", "Game");
         a = a.replace("Game owned", "Game");

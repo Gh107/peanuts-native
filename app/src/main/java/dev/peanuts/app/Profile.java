@@ -44,6 +44,7 @@ public final class Profile {
     String fpsLocker = "";   // reviewed build-gated FPSLocker memory writes, serialized by build.gradle
     String drsFloors = "";   // game.tsv drs_floor rows (build.gradle drsFloorOf): a native dynamic resolution's verified floor, passed as DM_DRS_FLOOR_ROWS at every start (hle_fpslock.c)
     String fpsLocks = "";   // game.tsv fps_lock rows (build.gradle fpsLockOf): the engine frame-limit rows the host sets to the frame rate cap, passed as DM_FPS_LOCK_ROWS at every start (hle_fpslock.c)
+    boolean displayPaced;   // game.tsv present_interval display (build.gradle displayPacedOf; FrameRateCaps.autoRates)
     int fpsLimitMin = 20;   // checked lower bound for timing correction plans
     public int fpsLimitMax = 60;   // launcher-only opt-in to higher caps; does not change the runtime profile ABI
     int fpsTarget;   // PEANUTS: game.tsv fps_target (build.gradle fpsTargetOf), 0 without one: the host's default target, which a game without a frame limit starts at until the player picks a cap (Prefs.fpsCap)
@@ -566,6 +567,7 @@ public final class Profile {
             p.fpsLocks = c.length > 54 ? c[54] : "";   // fps_lock
             p.drsFloors = c.length > 55 ? c[55] : "";   // drs_floor
             p.onlinePlay = c.length > 56 ? c[56] : "";   // online_play (Nextendo)
+            p.displayPaced = c.length > 57 && c[57].equals("1");   // present_interval display
             out.add(p);
         }
         return Collections.unmodifiableList(out);

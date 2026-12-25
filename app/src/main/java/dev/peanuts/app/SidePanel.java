@@ -37,7 +37,7 @@ final class SidePanel extends FrameLayout {
     private final View sheet;
     private final ScrollView scroll;
     private final Rows rows;
-    private dev.peanuts.ingame.Row rateRow, ownRow, fgRow;   // Performance's rows with live lines (refresh)
+    private dev.peanuts.ingame.Row rateRow, ownRow, autoRow, fgRow;   // Performance's rows with live lines (refresh)
     private int[] rates;       // the limit's notches, the lowest first (Prefs.PACE_CAPS' or the fps_target list's values)
     private boolean[] canRate;   // which of them this game takes now
     private boolean rateSet;   // the limit's row shows its value (its first time)
@@ -63,7 +63,7 @@ final class SidePanel extends FrameLayout {
     interface Rows { TouchControls touch(); }
 
     // The ids of the rows a rebuild gives the focus back to (restyle)
-    private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
+    private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_AUTO = 5033, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
             ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026,
             ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
 
@@ -416,7 +416,7 @@ final class SidePanel extends FrameLayout {
     /** The tab's rows (TAB_NAMES) */
     private void build() {
         tabBar();
-        rateRow = ownRow = null;
+        rateRow = ownRow = autoRow = null;
         rateSet = false;
         fgRow = null;
         if (ModsPanel.build(this, act, box, tab)) return;   // the Mods tab (dev.peanuts.mods.ModsTab); keeps which tab shows
@@ -449,11 +449,15 @@ final class SidePanel extends FrameLayout {
         String[] names = new String[rates.length];
         for (int i = 0; i < rates.length; i++) { rates[i] = up.get(i); names[i] = String.valueOf(fps(rates[i])); }
         k.section("Frame rate");
-        rateRow = k.notches(ID_RATE, "gauge", "Limit", "", names, 0, i -> (cap() == gameOwned ? "Game, " : "") + names[i] + " fps", i -> pickCap(rates[i]));
+        rateRow = k.notches(ID_RATE, "gauge", "Limit", "", names, 0, i -> (cap() == gameOwned ? "Game, " : automatic() ? "Automatic, " : "") + names[i] + " fps", i -> pickCap(rates[i]));
         ownRow = k.toggle(ID_OWN, "game", "Let the game decide", "The point moves to the rate the game picks itself.", cap() == gameOwned, on -> {
             int i = on || canRate == null ? rateRow.at() : dev.peanuts.ingame.Notches.nearest(canRate, rateRow.at() / (rates.length - 1f));   // off: the nearest rate this game takes
             if (on || i >= 0) pickCap(on ? gameOwned : rates[i]); else refresh();
         });
+        autoRow = limited && !FrameRateCaps.autoRates(Profile.of(g)).isEmpty() ? k.toggle(ID_AUTO, "gauge", "Automatic", "Picks the highest rate this phone keeps steady.", automatic(), on -> {
+            int i = on || canRate == null ? rateRow.at() : dev.peanuts.ingame.Notches.nearest(canRate, rateRow.at() / (rates.length - 1f));   // off: the rate it held
+            if (on || i >= 0) pickCap(on ? FrameRateCaps.AUTO : rates[i]); else refresh();
+        }) : null;
         if (Prefs.paced(g))   // Full game speed at low frame rates: sead's controller at the measured rate (Game settings has the same), live in the host
             k.toggle(0, "fast-forward", "Full speed below 60 fps", "The game keeps its normal speed at 30 or 40 fps.", Prefs.decouple(act, g), on -> { Prefs.decouple(act, g, on); Native.decoupleSet(on); });
         if (Prefs.steps(g))   // Hold 60 fps: one step a frame at the cap of 60 (Game settings has the same), live in the host
@@ -463,6 +467,7 @@ final class SidePanel extends FrameLayout {
         showRate();
     }
 
+    private boolean automatic() { return Prefs.limited(game()) && cap() == FrameRateCaps.AUTO; }
     private static int fps(int cap) { return cap <= 0 ? 60 : cap; }   // a limited game's 60 is stored as 0
 
     /** The cap chosen, gameOwned when the game picks its own */
@@ -496,19 +501,24 @@ final class SidePanel extends FrameLayout {
         boolean[] can = new boolean[rates.length];
         for (int i = 0; i < rates.length; i++) can[i] = !fixed && FrameRateCaps.contains(offered, rates[i]);
         int chosen = cap();
-        boolean own = chosen == gameOwned || fixed;
+        boolean own = chosen == gameOwned || fixed, auto = limited && chosen == FrameRateCaps.AUTO;
         int[] shown = new int[rates.length];
         for (int i = 0; i < rates.length; i++) shown[i] = fps(rates[i]);
         // the game's own rate: what it runs at when it decides already, else its profile's, else 60
         float measured = dev.peanuts.ingame.Session.fps();
         boolean runsOwn = !limited || act instanceof GameActivity && ((GameActivity) act).gameOwnedAtStart();
-        float goal = !own ? fps(chosen) : runsOwn && measured > 5 ? measured : Prefs.profileLimit(g) > 0 ? Prefs.profileLimit(g) : 60;
+        float goal = auto ? GameActivity.autoRate() : !own ? fps(chosen) : runsOwn && measured > 5 ? measured : Prefs.profileLimit(g) > 0 ? Prefs.profileLimit(g) : 60;
         canRate = can;
-        rateRow.can(can).own(own);
+        rateRow.can(can).own(own || auto);
         int at = dev.peanuts.ingame.Notches.nearestValue(shown, goal);
-        if (at != rateRow.at() || own != (ownRow.at() == 1) || !rateSet) { rateSet = true; rateRow.at(at); }
+        boolean autoWas = autoRow != null && autoRow.at() == 1;
+        if (at != rateRow.at() || own != (ownRow.at() == 1) || auto != autoWas || !rateSet) { rateSet = true; rateRow.at(at); }
         if (own != (ownRow.at() == 1)) ownRow.at(own ? 1 : 0);
         ownRow.setEnabled(!fixed && !Prefs.needsClock(act, g));
+        if (autoRow != null) {
+            if (auto != autoWas) autoRow.at(auto ? 1 : 0);
+            autoRow.setEnabled(FrameRateCaps.contains(offered, FrameRateCaps.AUTO));
+        }
 
         String line = null;
         if (heat) line = Prefs.HEAT_TEXT;

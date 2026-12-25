@@ -834,7 +834,7 @@ public final class GameSettings {
 
     private static void cap(MainActivity a, Game g, Runnable done) {
         if (Prefs.limited(g.titleId)) {   // a frame limit, no locking (Prefs.PACE_CAPS)
-            int[] choices = FrameRateCaps.menu(), allowed = Prefs.paceCaps(g.titleId);
+            int[] choices = FrameRateCaps.menu(Profile.of(g.titleId)), allowed = Prefs.paceCaps(g.titleId);
             boolean[] enabled = new boolean[choices.length + 1]; enabled[0] = true;
             String[] labels = new String[choices.length + 1];
             int pl = Prefs.profileLimit(g.titleId);   // the profile's own default (fps_limit), else the main screen's
@@ -849,9 +849,9 @@ public final class GameSettings {
             int checked = 0, cur = Prefs.paceCap(a, g.titleId), hz = Prefs.displayMaxHz(a);
             // a rate the game has but this display cannot show is greyed with the reason; a stored one stays checked (it runs at the display's rate: capLabel)
             for (int k = 0; k < choices.length; k++) {
-                boolean has = FrameRateCaps.contains(allowed, choices[k]);
+                boolean auto = choices[k] == FrameRateCaps.AUTO, has = auto || FrameRateCaps.contains(allowed, choices[k]);
                 boolean held = clock && FrameRateCaps.withoutClock(choices[k]) != choices[k];
-                enabled[k + 1] = has && !held && FrameRateCaps.contains(FrameRateCaps.onScreen(allowed, hz), choices[k]);
+                enabled[k + 1] = has && !held && (auto || FrameRateCaps.contains(FrameRateCaps.onScreen(allowed, hz), choices[k]));
                 labels[k + 1] = Prefs.paceLabel(choices[k]) + (enabled[k + 1] ? "" : has && held ? ", prepare the game again first" : has ? ", this screen shows up to " + FrameRateCaps.screenMax(hz) + " fps" : ", unavailable for this game");   // a comma, not a middle dot (build-text-style.md)
                 if (Prefs.ownFpsCap(a, g.titleId) && choices[k] == cur) checked = k + 1;
             }

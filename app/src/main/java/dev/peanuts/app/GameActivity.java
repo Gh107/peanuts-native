@@ -775,6 +775,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // and a game that starts at its default limit (FrameRateCaps.defaultLimit), which its profile's own limit (none for opt-in present pacing) is not
             if (Prefs.chosenFpsCap(this, id) || FrameRateCaps.ownedBefore(prof)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + limitRate(pace)); }   // limitRate, at most the display's highest rate
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
+        String autoRates = gameOwnedAtStart || pack != null && Prefs.needsClock(prof, pack.dir) ? "" : FrameRateCaps.autoRates(prof);   // also with another limit: Automatic can be picked while the game runs
+        if (!autoRates.isEmpty()) env.add("DM_FPS_AUTO_RATES=" + autoRates);
         if (prof != null && prof.thermalCap) env.add("DM_THERMAL_CAP=1");   // thermal_cap: rates above 30 hold 30 while the phone is hot (opt-in; an env.txt DM_THERMAL_CAP=0 comes later and wins)
         if (prof != null && prof.countsFrames) {   // present_interval display with fps_step_elapsed, said here, too: a pack made with an older build kit has that kit's profile
             env.add("DM_FPS_COUNTS_FRAMES=1");
@@ -1650,6 +1652,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      *  or the profile's) until the game presents (its main is not known before) */
     /** PEANUTS: whether the thermal cap holds rates above 30 at 30 now (Native.fpsCapStatus' fifth; a profile's thermal_cap) */
     static boolean heldForHeat() { return GameLaunchPolicy.isHeldForHeat(safeFpsCapStatus()); }
+    /** the rate Automatic holds now (Native.fpsCapStatus' fourth), 60 before it says one */
+    static int autoRate() { return GameLaunchPolicy.parseCapRunningFallback(safeFpsCapStatus(), 60); }
     static int liveRates() { return GameLaunchPolicy.parseLiveRates(safeFpsCapStatus()); }
     private static String safeFpsCapStatus() { try { return Native.fpsCapStatus(); } catch (RuntimeException e) { return null; } }
     private dev.peanuts.ui.GameControls.Host peanutsControls() {
@@ -1663,9 +1667,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
                 return false;
             }
-            @Override public int[] caps() { return Prefs.limited(titleId()) ? FrameRateCaps.menu() : FrameRateCaps.targetMenu(); }
+            @Override public int[] caps() { return Prefs.limited(titleId()) ? FrameRateCaps.menu(Profile.of(titleId())) : FrameRateCaps.targetMenu(); }
             @Override public String capLabel(int v) {   // short, for a button: paceLabel without its "(experimental)", which capNote says once
-                if (Prefs.limited(titleId())) return v == FrameRateCaps.GAME_OWNED ? "Game owned" : (v <= 0 ? 60 : v) + " fps";
+                if (Prefs.limited(titleId())) return v == FrameRateCaps.GAME_OWNED ? "Game owned" : v == FrameRateCaps.AUTO ? "Automatic" : (v <= 0 ? 60 : v) + " fps";
                 return v == 0 ? "Game owned" : v + " fps";
             }
             // the caps the in-game panel enables (Prefs.offeredCaps: the frame limits this display shows, else the rates the host holds now): every cap was
@@ -1696,7 +1700,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 return GameLaunchPolicy.parseCapRunningFallback(safeFpsCapStatus(), fpsModeAtStart);
             }
             @Override public int capRate(int v) {
-                if (Prefs.limited(titleId())) return v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
+                if (Prefs.limited(titleId())) return v == FrameRateCaps.GAME_OWNED ? 0 : v == FrameRateCaps.AUTO ? autoRate() : v <= 0 ? 60 : v;
                 return Math.max(v, 0);
             }
             @Override public boolean heldForHeat() { return GameActivity.heldForHeat(); }

@@ -125,10 +125,11 @@ public final class GameLive {
 
     // ---- the frame rate cap ----
 
-    /** A cap label as the word adb gives: "Game owned" is own, "30 fps" is 30 */
+    /** A cap label as the word adb gives: "Game owned" is own, "Automatic" is auto, "30 fps" is 30 */
     static String capWord(String label) {
         if (label == null) return null;
         if (label.equalsIgnoreCase("Game owned")) return "own";
+        if (label.equals("Automatic")) return "auto";
         return label.endsWith(" fps") ? label.substring(0, label.length() - 4) : label;
     }
 

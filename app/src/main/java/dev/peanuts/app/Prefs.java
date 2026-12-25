@@ -151,8 +151,10 @@ public final class Prefs {
     }
     /** The frame limits the menus enable for a limited game: paceCaps without those above the display's highest refresh rate */
     static int[] paceOffered(Context c, String titleId) {
-        int[] caps = FrameRateCaps.paceOffered(Profile.of(titleId), displayMaxHz(c));
-        return needsClock(c, titleId) ? FrameRateCaps.withoutClock(caps) : caps;
+        Profile p = Profile.of(titleId);
+        int[] caps = FrameRateCaps.paceOffered(p, displayMaxHz(c));
+        if (needsClock(c, titleId)) return FrameRateCaps.withoutClock(caps);
+        return FrameRateCaps.autoRates(p).isEmpty() ? caps : FrameRateCaps.withAuto(caps);
     }
     /** FrameRateCaps.needsClock by the pack of the game's card played last */
     static boolean needsClock(Context c, String titleId) {
@@ -248,7 +250,7 @@ public final class Prefs {
     /** A saved cap as one of PACE_CAPS: the highest at or below it, 20 below that (the main screen's 15 for the other games). Since 20 was added a saved 20 or 15 (only the main
      *  screen's default can be one) is 20 fps here, where it was 30 */
     static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 45 ? 45 : v >= 40 ? 40 : v >= 30 ? 30 : 20; }
-    static String paceLabel(int v) { return v == FrameRateCaps.GAME_OWNED ? "Game owned" : (v <= 0 ? 60 : v) + " fps" + (v > 60 ? " (experimental)" : ""); }   // saved 0 remains 60
+    static String paceLabel(int v) { return v == FrameRateCaps.GAME_OWNED ? "Game owned" : v == FrameRateCaps.AUTO ? "Automatic" : (v <= 0 ? 60 : v) + " fps" + (v > 60 ? " (experimental)" : ""); }   // saved 0 remains 60
     /** A limited game's cap as saved, without capOf (which turns 45 and 40 into 30 for the other games): its own, else its profile's fps_limit, else the main screen's default, as one of PACE_CAPS */
     public static int paceCap(Context c, String titleId) {
         migrateFpsCap(c, titleId);
@@ -259,7 +261,12 @@ public final class Prefs {
         // (Game owned among them); before the profile's limit and the main screen's (FrameRateCaps.defaultLimit)
         boolean owned = FrameRateCaps.ownedBefore(p);
         int defaultCap = owned ? FrameRateCaps.defaultLimit(p) : of(c).getInt("fps_cap", -1);
-        int v = FrameRateCaps.normalize(of(c).getInt(gameKey("fps_cap", titleId), r != null ? r : pl > 0 && !owned ? pl : defaultCap), paceMax(titleId));
+        int own = r != null ? r : pl > 0 && !owned ? pl : defaultCap, saved = of(c).getInt(gameKey("fps_cap", titleId), own);
+        if (saved == FrameRateCaps.AUTO) {
+            if (!FrameRateCaps.autoRates(p).isEmpty() && !needsClock(c, titleId)) return saved;
+            saved = own;   // an update took it from the game, or its build has no clock: the default until it can again
+        }
+        int v = FrameRateCaps.normalize(saved, paceMax(titleId));
         if (p != null && !p.fpsModes.isEmpty()) return p.fpsMode(v);
         if (needsClock(c, titleId)) return FrameRateCaps.withoutClock(v);   // the saved choice stays for when the game is prepared again
         return v > 0 && p != null && v < p.fpsLimitMin ? p.fpsLimitMin : v;
