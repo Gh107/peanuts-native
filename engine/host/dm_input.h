@@ -37,7 +37,7 @@ void dm_pad_usable_callback(void (*fn)(void));   // the front end's: called on a
 // player a's controller lets go of it until it presses a button again
 enum { DM_PAD_SWAP = 0, DM_PAD_DISCONNECT = 1 };
 void dm_pad_assign_callback(void (*fn)(int op, int a, int b));
-// Live controller motion (hle_hid.c, motion_fusion.h): player 0..DM_PLAYERS-1's gyro and accelerometer as GameController reports them, acceleration in G (gravity direction,
+// Live controller motion (hle_hid.c, crates/rt-horizon/src/motion.rs): player 0..DM_PLAYERS-1's gyro and accelerometer as GameController reports them, acceleration in G (gravity direction,
 // (0, 0, -1) face up) and rotation rate in rad/s, in Apple's controller frame. While samples keep coming the player's six-axis sensor follows the controller; dm_motion_clear stops it
 void dm_motion_set(int player, const float acc[3], const float rot[3]);
 void dm_motion_sens(float factor);   // the phone's rotation rates times this from now on (DM_MOTION_SENS sets the start value)

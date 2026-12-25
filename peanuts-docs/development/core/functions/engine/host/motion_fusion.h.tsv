@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	m3_mul			moved	crates/rt-horizon/src/motion.rs::mul	crates/rt-horizon/src/motion.rs::a_long_spin_stays_a_rotation	
+function	m3_orthonormalize			moved	crates/rt-horizon/src/motion.rs::orthonormal	crates/rt-horizon/src/motion.rs::a_long_spin_stays_a_rotation	
+function	motion_fill			moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_fill	crates/rt-horizon/src/motion.rs::the_gyro_turns_the_orientation	
+function	motion_map_apply			moved	crates/rt-horizon/src/motion.rs::apply	crates/rt-horizon/src/motion.rs::a_mapped_source_reads_as_the_switch_does	
+function	motion_map_parse			moved	crates/rt-horizon/src/motion.rs::parse	crates/rt-horizon/src/motion.rs::a_frame_map_names_each_axis_once	
+function	motion_reset			moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_start	crates/rt-horizon/src/motion.rs::the_first_sample_puts_gravity_down_in_every_pose	
+function	motion_shape			moved	crates/rt-horizon/src/motion.rs::shape	crates/rt-horizon/src/motion.rs::the_dead_zone_has_no_step_at_its_edge	
+function	motion_update			moved	crates/rt-horizon/src/motion.rs::update	crates/rt-horizon/src/motion.rs::the_gyro_turns_the_orientation	

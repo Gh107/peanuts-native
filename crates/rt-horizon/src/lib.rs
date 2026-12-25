@@ -16,6 +16,7 @@
 //!   in it (`hle_fs.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
+//! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
@@ -35,6 +36,7 @@ pub mod fps_rows;
 pub mod fs_paths;
 pub mod keys;
 pub mod mii;
+pub mod motion;
 pub mod pads;
 mod rows;
 pub mod save_notice;
