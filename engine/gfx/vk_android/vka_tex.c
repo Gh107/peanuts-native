@@ -1601,7 +1601,7 @@ void gpb_tex_flushed(const tex_t *t) {   // texture follow: a flush over a regis
 }
 void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img) {
     if (!t || !r || !src) return;
-    const PnVkbRegionWrite w = {t->serial, level, layer0, {r->xoffset, r->yoffset, r->zoffset}, {r->width, r->height, r->depth}, src, row, img};
+    const PnVkbRegionWrite w = {t, level, layer0, {r->xoffset, r->yoffset, r->zoffset}, {r->width, r->height, r->depth}, src, row, img};
     pthread_mutex_lock(&g_tmu);
     pn_vkb_tex_write_region(&w);
     pthread_mutex_unlock(&g_tmu);

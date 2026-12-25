@@ -15,6 +15,7 @@ use rt_texture::cache::PnTexCache;
 use rt_texture::content::PnTexContent;
 use rt_texture::gpu_writes::PnTexGw;
 use rt_texture::image::PnTexImg;
+use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
 use rt_texture::region_writes::PnRwValidateIn;
 use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_get, pn_tex_map_put};
 use rt_texture::sparse::level_range;
@@ -29,6 +30,8 @@ use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Acquire, Ordering::Relax
 
 /// `NVN_TEXTURE_FLAGS_SPARSE`.
 const SPARSE: i32 = 0x20;
+/// `NVN_TEXTURE_FLAGS_LINEAR` and `NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET`.
+const LINEAR: i32 = 0x8 | 0x10;
 
 /// What a write into a texture's storage asks the replay for.
 #[repr(C)]
@@ -42,7 +45,7 @@ pub struct PnVkbWriteHost {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbRegionWrite {
-    pub serial: u64,
+    pub tex: *const PnNvnTexture,
     pub level: u32,
     pub layer: u32,
     /// The region's corner and size, in texels, and its texels: bytes from one row and one slice to the next, 0 = none
@@ -85,6 +88,40 @@ pub struct PnVkbRegionCopies {
 
 fn some(said: &AtomicU32, times: u32) -> bool {
     said.fetch_add(1, Relaxed) < times
+}
+
+impl PnVkbRegionWrite {
+    /// Whether these are all the texels `t` has: one level of one layer.
+    fn fills(&self, t: &PnNvnTexture) -> bool {
+        let d = &t.d;
+        self.level == 0
+            && self.layer == 0
+            && self.at == [0; 3]
+            && self.extent[..2] == [d.width as i32, d.height as i32]
+            && d.width > 0
+            && d.height > 0
+            && self.extent[2] <= 1
+            && d.depth <= 1
+            && d.levels <= 1
+            && d.samples <= 1
+    }
+}
+
+/// Whether the image is `t`'s storage and nothing else, texel for texel: a colour image of its own memory and content, of the
+/// same shape and with the same bytes in the same places. `done`: the newest fence the GPU is done with.
+fn mirrors_all(im: &PnTexImg, t: &PnNvnTexture, done: u64) -> bool {
+    let (a, d) = (&im.d, &t.d);
+    let alone = im.par.is_null() && im.nkids == 0 && im.base == 0 && im.rs.is_null();
+    let own = im.vpool.is_null() && im.gl_ahb == 0 && im.is_video == 0 && im.m.z == 0;
+    // (a copy of the image into the storage that is still to run would go over the write)
+    let kept = im.rsc == 0 && im.wb_pending == 0 && im.wb_fence <= done;
+    let one = im.levels == 1 && im.layers == 1 && im.depth == 1 && im.samples == 1;
+    let shape = [im.w, im.h] == [d.width, d.height]
+        && [a.target as u32, a.width, a.height] == [d.target as u32, d.width, d.height]
+        && (a.flags | d.flags) & LINEAR == 0;
+    let bytes = [im.L.size, im.L.bpb.into(), im.L.tileH.into()]
+        == [t.L.size, t.L.bpb.into(), t.L.tileH.into()];
+    alone && own && kept && one && shape && bytes && im.f.kind < 3
 }
 
 fn owner(im: *mut PnTexImg) -> *mut PnTexImg {
@@ -216,14 +253,56 @@ impl Tex {
         }
     }
 
+    /// `w` gave the storage of `t` all its texels: the images the GPU drew there are out of date, and hold what the CPU wrote
+    /// from here on. The next draw into one makes it the GPU's again.
+    ///
+    /// One of them may be `im`, the image of `t`: a movie player clears its pictures on the GPU before the decoder writes them.
+    /// Another is an earlier texture's, which `t` would take over with the old picture at its first use.
+    unsafe fn storage_filled(&self, c: *mut PnTexCache, im: *mut PnTexImg, t: &PnNvnTexture) {
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        let mem = t.mem.cast_const();
+        // SAFETY: the live images, and plain queries.
+        unsafe {
+            let done = (self.host.lifetime.done)();
+            let (live, mut place) = (&raw const (*c).live, 0);
+            let mut o = pn_tex_live_first(live, mem, &mut place);
+            while !o.is_null() {
+                let next = pn_tex_live_next(live, o, mem, &mut place);
+                if (*o).gpu_owned != 0 && (*o).mem == mem && mirrors_all(&*o, t, done) {
+                    let i = &mut *o;
+                    (i.gpu_owned, i.track, i.mode) = (0, 0, PnTexContent::Fill as u8);
+                    (i.tf, i.tf_key, i.wt, i.from_mem, i.sb_ok) = (0, 0, 1, 1, 0);
+                    if some(&SAID, 8) {
+                        self.log(format!(
+                            "texture serial {} {}x{} format {}: written whole over what the GPU drew into its storage (image of serial {}): the CPU's texels are its content now",
+                            t.serial,
+                            t.d.width,
+                            t.d.height,
+                            Hex(u64::from(t.d.format as u32)),
+                            i.serial
+                        ));
+                    }
+                    if o != im {
+                        self.read_whole(c, o);
+                    }
+                }
+                o = next;
+            }
+        }
+    }
+
     unsafe fn write_region(&self, c: *mut PnTexCache, w: &PnVkbRegionWrite) {
         static MANY: AtomicU32 = AtomicU32::new(0);
         static OVER_GPU: AtomicU32 = AtomicU32::new(0);
         // SAFETY: as the methods say, here to the end.
         unsafe {
-            let im = Self::image_of(c, w.serial).unwrap_or(null_mut());
+            let t = &*w.tex;
+            let im = Self::image_of(c, t.serial).unwrap_or(null_mut());
+            if !t.mem.is_null() && w.fills(t) {
+                self.storage_filled(c, im, t);
+            }
             if im.is_null() {
-                Self::written_early(c, w.serial, false);
+                Self::written_early(c, t.serial, false);
                 return;
             }
             let whole = owner(im);

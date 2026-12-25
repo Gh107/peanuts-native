@@ -590,6 +590,14 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** `write_texels()` calls `gpb_tex_write_region()` on 2D textures, which queues only the modified subregion and copies it directly into the image via `vkCmdCopyBufferToImage` in `vka_tex_prepare()`. A texture that `gpb_tex_write_region()` sees is no longer tracked (`vka_img.wt`: it stops following its pages, its protected pages fault once each and are not protected again, and it is never tracked again): its content comes from the `WriteTexels` copies. This replaced a rule on large compressed textures (`> 16 MB` to `ST_FILL`), which applied to every game; without any rule the atlas faulted 57,045 times against 5,871 and `texture prepare` took 65–79 ms against 1 ms (AYN Thor, Turnip). Open: a game that also fills such a texture with plain CPU stores is not followed after its first `WriteTexels`. A region that falls outside the image, or a texture the upload converts (depth/stencil, video), is left to the whole-image re-upload. `nvnCommandBufferAddCommandMemory` also calls `dm_guest_write_prepare` before handing granted memory to the guest.
 - **Found on:** [Splatoon Raiders](../../games/0400380020056000/README.md).
 
+### A whole `WriteTexels` over a picture the GPU drew was dropped (Vulkan replay)
+
+- **Symptom:** a movie stays black while its sound and subtitles go on (Skyward Sword HD), or sprites show an older picture of the same memory (FINAL FANTASY TACTICS).
+- **Cause:** an image the GPU wrote takes nothing from its storage, which a partial write relies on. It held for a write of every texel as well. One game clears its movie pictures on the GPU before the decoder writes them. The other makes a texture over memory it drew into before and fills it, and the texture took the old image over with the drawn picture.
+- **Fix:** a write of all texels of a plain texture (one level, one layer, one sample, block-linear) makes the images over exactly that storage the CPU's again, whichever texture object they were made for (`crates/rt-vk-backend/src/texture/cpu_writes.rs` `storage_filled`). The next draw into one makes it the GPU's again. Left as they were: partial writes, views into another image, scaled images, sparse pools, depth, and an image whose copy into the storage has not run yet. The log says `written whole over what the GPU drew into its storage`.
+- **Check:** `crates/rt-vk-backend/tests/c_writes/writes.c` `whole_writes`.
+- **Found on:** igawa6/peanuts-native PRs 3531 (Skyward Sword HD 1.0.1) and 3713 (FINAL FANTASY TACTICS); no game run with this change yet.
+
 <!-- bounded WriteTexels dirty prep, nvn_dirty fast path, and Vulkan region-write coalescing -->
 ### High-frequency small `WriteTexels` storms (bounded dirty prep and region-write coalescing)
 
