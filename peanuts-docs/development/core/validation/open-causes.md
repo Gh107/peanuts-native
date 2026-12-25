@@ -26,7 +26,7 @@ In the order of what it costs a player.
 
 | Cause | Logs | Fix | How sure |
 |---|---|---|---|
-| The image cache limit collapses (`4,969` to `231 MiB`) | 12, up to `core-0.1.6` | `a6faae523a`, `8ccffafcb3` | seen on testers' phones: in all 15 later logs, of 11 games, the limit never falls below `2,458 MiB`. All of those phones have about 11 GB of memory or more |
+| The image cache limit collapses (`4,969` to `231 MiB`) | 12, up to `core-0.1.6` | `a6faae523a`, `8ccffafcb3` | seen on testers' phones: in all 15 later logs, of 11 games, the limit never falls below `2,101 MiB`. All of those phones have about 11 GB of memory or more |
 | Crash while a descriptor is written (`0x100000001`) | 3 | the same two | *Arceus* ran 10 minutes without it on the G925; not run on the G720 |
 | Black textures in *Trails in the Sky 2nd Chapter* | 1 | `b11f79d3b0` | confirmed by the tester |
 | Samsung's shader compiler crashes while shaders are prepared | 2 | `4bf5fb0337`, `9129835cc2` | not run |
