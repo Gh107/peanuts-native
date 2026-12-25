@@ -1334,7 +1334,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /** The game's screen was stopped (the game in the background) and not started again; a stop for a configuration change is no trip to the background */
-    private static boolean hostInBackground;
+    private static volatile boolean hostInBackground;   // (restartAfterLoss reads it on the host's thread)
+    private static volatile boolean restarting;   // this process ends and its game starts again (restartAfterLoss)
 
     /**
      * A start that cannot go on: the reason, then the activity and its process end, as Stop does. A failed start must not leave an idle :game process: it would hold
@@ -1445,7 +1446,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         final java.util.concurrent.atomic.AtomicInteger step = new java.util.concurrent.atomic.AtomicInteger();   // 0 waiting, 1 running, 2 too late (refused), 3 taken
         a.ui.post(() -> {
             try {
-                if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing()) return;
+                if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing() || again && hostInBackground) return;
+                restarting = again;
                 if (again) ExitWatch.restarts();
                 else ExitWatch.stopped();
                 dev.peanuts.launch.PlayTime.flush(a);
@@ -1463,10 +1465,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                         .putExtra("game", cur.getStringExtra("game"))
                         .putExtra("to_program", index)
                         .putExtra("from_program", from)
-                        .putExtra("gpu_lost", again)
+                        .putExtra("gpu_lost", again).putExtra("title_id", cur.getStringExtra("title_id")).putExtra("name", cur.getStringExtra("name")).putExtra("pack", cur.getStringExtra("pack"))
                         .putExtra("display_id", display);
                 if (paramFile != null) sw.putExtra("param_file", paramFile);
-                for (String k : new String[] {"no_pause", "show_when_locked"}) if (cur.getBooleanExtra(k, false)) sw.putExtra(k, true);
+                for (String k : new String[] {"no_pause", "show_when_locked", "frontend"}) if (cur.getBooleanExtra(k, false)) sw.putExtra(k, true);
                 String who = cur.getStringExtra(dev.peanuts.users.WhoPlays.EXTRA);
                 if (who != null) sw.putExtra(dev.peanuts.users.WhoPlays.EXTRA, who);   // the same player: the next program opens the same user's save
                 if (display == android.view.Display.DEFAULT_DISPLAY || !dev.peanuts.screens.Screens.startOn(a, sw, display)) a.startActivity(sw);
@@ -1982,7 +1984,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onPause();
     }
     @Override protected void onStop() {
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
+        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; if (!restarting) Native.lifecycle(1); }   // restarting: suspended, the game could not end the save it writes
         if (!isChangingConfigurations()) dev.peanuts.companion.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }

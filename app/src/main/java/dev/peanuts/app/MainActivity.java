@@ -1824,6 +1824,7 @@ public final class MainActivity extends Activity {
         if (getIntent().getBooleanExtra("no_pause", false) || switched != null && switched.noPause) intent.putExtra("no_pause", true);
         if (getIntent().getBooleanExtra("show_when_locked", false) || switched != null && switched.showWhenLocked) intent.putExtra("show_when_locked", true);   // a test run over the lock screen (GameActivity, issue #198)
         if (switched != null) {
+            if (switched.frontend) intent.putExtra("frontend", true);
             intent.putExtra("oe_launch_param", switched.paramFile);
             if (switched.fromProgram >= 0) intent.putExtra("oe_prev_program", switched.fromProgram);   // oe::GetPreviousProgramIndex
             if (switched.who != null) intent.putExtra(dev.peanuts.users.WhoPlays.EXTRA, switched.who);

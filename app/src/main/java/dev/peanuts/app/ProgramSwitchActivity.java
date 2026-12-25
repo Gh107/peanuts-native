@@ -42,13 +42,14 @@ public final class ProgramSwitchActivity extends Activity {
         Game card = null;
         for (Game g : Game.load(this)) if (g.titleId.equalsIgnoreCase(cardId) || card == null && g.gameDir.equals(gameDir)) card = g;
         if (card == null) { showError(req, null, "Cannot switch game", "The game is no longer on Home."); return; }
-        Game target = Edition.program(this, card, to);
+        // after a lost GPU the very build that ran, also Play without mods' plain one: the save it wrote is that build's
+        Game target = lost ? new Game(req.getStringExtra("title_id"), req.getStringExtra("name"), gameDir, req.getStringExtra("pack")) : Edition.program(this, card, to);
         if (target == null) { showError(req, card, "Cannot switch game", "Program " + to + " of " + card.name + " was not found, or it has no pack yet. Add its game files, then build it."); return; }
         String missing = Profile.missing(target.titleId, target.name);
         if (missing != null) { showError(req, card, "Not supported yet", missing); return; }
         // code mods (#514): the pack Play would take; never the plain pack in silence when the build with mods is not ready
         boolean[] notBuilt = {false};
-        String modPack = dev.peanuts.settings.ModsSection.packToPlay(this, target.titleId, target.gameDir, target.packDir, () -> notBuilt[0] = true);
+        String modPack = lost ? null : dev.peanuts.settings.ModsSection.packToPlay(this, target.titleId, target.gameDir, target.packDir, () -> notBuilt[0] = true);
         if (!notBuilt[0] && modPack != null && !modPack.equals(target.packDir)) target = new Game(target.titleId, target.name, target.gameDir, modPack, target.used);
         if (notBuilt[0]) { showError(req, card, "The build with mods is not ready", target.name + " has code mods on and their build is not ready. Open its Game settings to build it or turn the mods off."); return; }
         String problem;
@@ -91,7 +92,7 @@ public final class ProgramSwitchActivity extends Activity {
         String originId = cardId != null && !cardId.isEmpty() ? cardId : req.getStringExtra("card_id");
         Handoff start = new Handoff(java.util.UUID.randomUUID().toString(), target, paramFile != null ? paramFile : "none",
                 req.getStringExtra(dev.peanuts.users.WhoPlays.EXTRA), req.getIntExtra("display_id", Display.INVALID_DISPLAY),
-                req.getBooleanExtra("no_pause", false), req.getBooleanExtra("show_when_locked", false), req.getIntExtra("from_program", -1), originId);
+                req.getBooleanExtra("no_pause", false), req.getBooleanExtra("show_when_locked", false), req.getBooleanExtra("frontend", false), req.getIntExtra("from_program", -1), originId);
         handed.set(start);
         startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra(TOKEN, start.token));
         finish();
@@ -103,11 +104,11 @@ public final class ProgramSwitchActivity extends Activity {
         final String token, paramFile, who, cardId;
         final Game game;
         final int display;
-        final boolean noPause, showWhenLocked;
+        final boolean noPause, showWhenLocked, frontend;   // frontend: a frontend started it, so its Stop goes back there
         final int fromProgram;   // the program that asked (oe::GetPreviousProgramIndex, DM_PREV_PROGRAM), -1 unknown
 
-        Handoff(String token, Game game, String paramFile, String who, int display, boolean noPause, boolean showWhenLocked, int fromProgram, String cardId) {
-            this.token = token; this.game = game; this.paramFile = paramFile; this.who = who; this.display = display; this.noPause = noPause; this.showWhenLocked = showWhenLocked;
+        Handoff(String token, Game game, String paramFile, String who, int display, boolean noPause, boolean showWhenLocked, boolean frontend, int fromProgram, String cardId) {
+            this.token = token; this.game = game; this.paramFile = paramFile; this.who = who; this.display = display; this.noPause = noPause; this.showWhenLocked = showWhenLocked; this.frontend = frontend;
             this.fromProgram = fromProgram; this.cardId = cardId;
         }
     }
@@ -125,10 +126,11 @@ public final class ProgramSwitchActivity extends Activity {
 
     private void showError(Intent req, Game card, String title, String message) {
         int to = req.getIntExtra("to_program", 0);
+        boolean lost = req.getBooleanExtra("gpu_lost", false);
         Game menu = card == null || to == 0 ? null : Edition.program(this, card, 0);
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
-            dev.peanuts.ui.Sheet b = new dev.peanuts.ui.Sheet(this).setTitle(title).setMessage(message).setCancelable(false)
+            dev.peanuts.ui.Sheet b = new dev.peanuts.ui.Sheet(this).setTitle(lost ? "The GPU driver stopped" : title).setMessage(lost ? "The game could not start again by itself: " + message : message).setCancelable(false)
                     .setNegativeButton("Close", (d, w) -> finish());
             if (menu != null && Profile.missing(menu.titleId, menu.name) == null) b.setPositiveButton("Return to " + menu.name, (d, w) -> launch(req, menu, null, card.titleId));
             b.show();
