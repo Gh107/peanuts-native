@@ -61,6 +61,7 @@ The live lines refresh once a second while the tab shows.
 ### Performance
 At the top: the frame rate now, the last frames' times as a line, the power and the temperature.
 - **Limit**: the same choices as on the game page ([Settings: Performance](Settings-Performance.md#frame-rate-cap)) as one slider, applied now. A rate this game or this screen does not take is grey.
+- **Automatic** (only for some games) lets the app pick the highest rate your phone keeps steady. The point shows the rate it holds now. Turn it off to keep that rate, or move the point to set your own limit.
 - **Let the game decide** puts the point on the rate the game picks itself. Move the point to set your own limit again. For some games this counts from the next start; until then the game is held at the rate it picks itself, and a line says so.
 - **Full speed below 60 fps** (games whose speed follows their frame rate) and **Hold 60 fps**.
 - **Console mode**, **Resolution**: the same choices as on the game page. For some games the window changes at once and the 3D picture at the next start; a line says which.

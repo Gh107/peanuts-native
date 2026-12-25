@@ -59,6 +59,7 @@ Not every game shows every row. A row appears only when the game's profile has t
 - **What it does:** limits the game to a frame rate.
   - Most games: **Default**, **The game's own**, **60**, **30**, **20**, **15 fps**. The app writes the cap into the game's own frame limiter, so the game runs at that rate and at the right speed. A rate the game cannot hold is greyed.
   - A game whose speed follows its frame rate: a frame limit instead, **60 / 45 / 40 / 30 / 20 fps**.
+  - **Automatic**, for the games that are known to run at the right speed below 60 fps: the app picks the highest rate your phone keeps steady, and changes it while you play. A game without the choice is not known to do that.
   - A game that picks its own frame rate: the row says "This game picks its own frame rate" and has no choices (it is learned from an earlier run).
   - Before a game's first run, the caps the app cannot confirm yet show greyed with "unknown until the first run". The app knows them up front where the game's profile or its prepared code names the game's frame limiter (an Unreal Engine game, for example); the others open up once the game has run for about 30 seconds.
 - **When to toggle:** a lower cap leaves the GPU and CPU less to do; use it when the game cannot hold its rate anyway and swings between values.
