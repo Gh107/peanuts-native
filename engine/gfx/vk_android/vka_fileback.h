@@ -32,9 +32,6 @@
 #ifndef FALLOC_FL_PUNCH_HOLE
 #define FALLOC_FL_PUNCH_HOLE 0x02
 #endif
-#ifndef FALLOC_FL_ZERO_RANGE
-#define FALLOC_FL_ZERO_RANGE 0x10
-#endif
 #ifndef O_TMPFILE
 #define O_TMPFILE (020000000 | O_DIRECTORY)
 #endif
@@ -43,7 +40,7 @@
 #define SEEK_HOLE 4
 #endif
 
-enum { VKFB_PG = 4096, VKFB_FRESH_RUN = 4 };
+enum { VKFB_PG = 4096 };
 typedef struct { uintptr_t lo, hi; } vkfb_run;   // a readable run of the range
 
 // An unlinked file in dir: O_TMPFILE, else a named one unlinked at once. -1 with *err set when neither works
@@ -65,10 +62,6 @@ static inline int64_t vkfb_alloc(int fd, uint64_t *next, uint64_t n) {
     *next = e; return (int64_t)off;
 }
 static inline int vkfb_punch(int fd, uint64_t off, uint64_t n) { return fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n) ? -errno : 0; }
-// Make [off, off + n) unwritten again (zeros without a flash read, blocks kept reserved so later writes cannot hit ENOSPC/SIGBUS).
-static inline int vkfb_unwrite(int fd, uint64_t off, uint64_t n) {
-    return fallocate(fd, FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n) ? -errno : 0;
-}
 static inline int vkfb_zero_page(const void *p) { const uint64_t *w = (const uint64_t *)p; uint64_t o = 0; for (int i = 0; i < VKFB_PG / 8; i++) o |= w[i]; return !o; }
 // Pages of [a, a + 4096 k) with data: pagemap bits 63 (present) or 62 (swapped). pm < 0, or a read that fails: every page counts (the zero check still skips empty ones)
 static inline void vkfb_touched(int pm, uintptr_t a, size_t k, uint8_t *t) {
@@ -163,36 +156,3 @@ static inline uint64_t vkfb_free_bytes(const char *dir) {
 }
 // Bytes the file holds on disk (its allocated blocks); -1 unknown
 static inline int64_t vkfb_disk(int fd) { struct stat s; return fstat(fd, &s) ? -1 : (int64_t)s.st_blocks * 512; }
-// Clip [d, d + n) to piece p and make non-resident whole pages unwritten so a
-// copy from s to d does not fault old file data in. Runs shorter than
-// VKFB_FRESH_RUN pages are left alone and accumulated into *skipped.
-static inline uint64_t vkfb_fresh(int fd, const PnFilePiece *p, uintptr_t d, uintptr_t s, size_t n, size_t *skipped) {
-    if (n > UINTPTR_MAX - d || d > UINTPTR_MAX - (VKFB_PG - 1)) return 0;
-    uintptr_t a = (d + VKFB_PG - 1) & ~(uintptr_t)(VKFB_PG - 1);
-    uintptr_t e = (d + n) & ~(uintptr_t)(VKFB_PG - 1);
-    uint64_t done = 0;
-    if (a < p->lo) a = p->lo;
-    if (e > p->hi) e = p->hi;
-    if (e <= a) return 0;
-    if (s < e && (n > UINTPTR_MAX - s || s + n > a)) return 0;
-    unsigned char v[512];
-    while (a < e) {
-        size_t k = (e - a) / VKFB_PG < sizeof v ? (e - a) / VKFB_PG : sizeof v;
-        if (mincore((void *)a, k * VKFB_PG, v)) return done;
-        for (size_t i = 0; i < k;) {
-            size_t j = i;
-            while (j < k && !(v[j] & 1)) j++;
-            size_t pages = j - i;
-            if (pages > 0 && pages < VKFB_FRESH_RUN) {
-                if (skipped) *skipped += pages * VKFB_PG;
-            } else if (pages >= VKFB_FRESH_RUN) {
-                if (!vkfb_unwrite(fd, p->off + (a - p->lo) + i * VKFB_PG, pages * VKFB_PG)) {
-                    done += pages * VKFB_PG;
-                }
-            }
-            i = j + 1;
-        }
-        a += k * VKFB_PG;
-    }
-    return done;
-}

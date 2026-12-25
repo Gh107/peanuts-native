@@ -157,8 +157,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_fileback.h": {
-      "ceiling": 198,
-      "exception": "statvfs free-bytes helper; vkfb_take rollback reserve, unknown_lo/hi guard, and overflow-safe vkfb_fresh"
+      "ceiling": 158,
+      "exception": "statvfs free-bytes helper"
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
     "engine/gfx/vk_android/vka_framegen.c": 540,

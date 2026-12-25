@@ -21,12 +21,6 @@ The table of file-backed pieces is `crates/rt-memory/src/file_pieces.rs`. Previo
 - When detaching for a placement or release (`back = 0`), the table cannot refuse removal. If splitting a piece fails to grow the table, the right tail stays mapped with its bytes, and the unknown span expands to cover it so `pn_mem_pieces_overlap()` blocks future file moves over that span.
 - `vkfb_move()` reports `*lost_map = -1` when an unrecoverable recovery `mmap` fails after a failed `mremap`, so callers retain the file extent rather than punching the only copy.
 
-## Piecewise `fb_fresh`
-
-`vkfb_fresh()` clips a destination copy range `[d, d + n)` to one tracked piece, rejects overflowing or overlapping `src`/`dst` ranges, and uses `mincore()` plus `fallocate(FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE)` (`vkfb_unwrite()`) to mark non-resident runs of at least `VKFB_FRESH_RUN` (4) pages unwritten without faulting old flash data in.
-
-`fb_fresh()` iterates across split file-backed pools using binary search while holding `g_fbmu` across each `vkfb_fresh()` call so a concurrent `fb_gone()` or `fb_placed()` cannot detach or punch `p->off` mid-unwrite (`fb_fresh()` is not called on any render hotpath).
-
 ## `vka_fileback_bytes()` Accounting
 
 `vka_fileback_bytes()` returns the total tracked file-backed pool bytes using `pthread_mutex_trylock(&g_fbmu)` with an `_Atomic uint64_t` cached fallback. Callers holding `g_tmu` (or other locks unrelated to `g_fbmu`) can query the total with no lock-order edge against `g_fbmu`.
