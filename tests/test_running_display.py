@@ -289,7 +289,7 @@ public class DisplayTest {
         for(int i=0;i<11;i++){window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,3);}
         window.update(warm,"0 0 60 0",0,0,2,1,0.88f); expect(warm.window.attrs.preferredDisplayModeId,3);   // resets calm streak
         for(int i=0;i<11;i++){window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,3);}
-        window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,1);   // 12th calm tick exits warm
+        window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,3);   // 12th calm tick exits warm; evenMode keeps even 60 Hz for 60 fps
         // 40 fps stays on 120 Hz even when warm
         window.clear(warm); warm.window.attrs.preferredDisplayModeId=0;
         window.update(warm,"40 8 60 40",0,0,2,3,1.0f); expect(warm.window.attrs.preferredDisplayModeId,1);
