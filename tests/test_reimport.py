@@ -345,11 +345,17 @@ class Wiring(unittest.TestCase):
         self.assertLess(first, imp.index('out.delete()'))
         self.assertLess(imp.index('out.delete()'), imp.index('deleted = true;'), 'and only inside the player\'s second choice')
         write, mark, place = imp.index('Importer.writeNup(tmp, inputs'), imp.index('if (out.isFile()) markPacksStale(r, out);'), imp.index('if (!place(tmp, out))')
-        self.assertLess(write, imp.index('if (rc != 0) { tmp.delete();'))
-        self.assertLess(imp.index('if (rc != 0) { tmp.delete();'), mark, 'a failed import marks nothing and leaves the old file')
+        failed = imp.index('if (rc != 0) {', write)
+        self.assertLess(imp.index('deletePart(tmp);', failed), mark, 'a failed import marks nothing and leaves the old file')
+        part = imp[imp.index('private void deletePart(File part) {'):]
+        part = part[:part.index('\n    }')]
+        self.assertEqual(part.count('delete()'), 2, 'only what the import itself wrote: its .part and the log beside it')
+        self.assertIn('new File(part.getPath() + ".done").delete();', part)
+        self.assertIn('part.delete();', part)
         self.assertLess(mark, place, 'the pack is marked before the new file takes the old one\'s place')
         self.assertIn('if (!again && out.isFile() && out.length() > 0 && out.lastModified() >= newest && holds(out, r, inputs)) {', imp, 'Import again never answers Imported already')
-        self.assertIn('if (oldThere && !r.deleteOldFirst && SpaceEstimate.freeBytes(dir) < importNeed)', imp, 'both files must fit')
+        self.assertIn('if (oldThere && !r.deleteOldFirst && SpaceEstimate.freeBytes(dir) < importNeed - started)', imp, 'both files must fit')
+        self.assertIn('long started = Math.min(nupBytes, new File(dir, out.getName() + ".part").length());', imp, 'less what a killed import wrote of the new one')
         self.assertIn('StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE', src)
         self.assertIn('PackNote.markStale(p)', src)
 
