@@ -109,14 +109,14 @@ int main(void) {
     CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a directory with one file");
     CHECK(h_fs_DeleteDir("scratch:/dir") == RES_DIR_NOT_EMPTY, "DeleteDirectory of a directory with entries answers DirectoryNotEmpty");
     CHECK(h_fs_DeleteFile("scratch:/dir/entry") == RES_OK && h_fs_DeleteDir("scratch:/dir") == RES_OK, "and deletes it once it is empty");
-    // the root of a mount: emptied, and still there to write to
+    // the root of a mount: refused as on a console, whatever is in it; only CleanDirectoryRecursively empties it
     static const char *const roots[] = {"scratch:/", "scratch://", "scratch:/."};
     for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
         CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a file in a directory of the root");
-        CHECK(h_fs_DeleteDir(roots[i]) == RES_DIR_NOT_EMPTY, "DeleteDirectory of a root with entries answers DirectoryNotEmpty");
-        CHECK(h_fs_DeleteDirRec(roots[i]) == RES_OK && h_fs_GetEntryType(&kind, "scratch:/dir") != RES_OK, "DeleteDirectoryRecursively empties a root");
-        CHECK(h_fs_DeleteDir(roots[i]) == RES_OK, "DeleteDirectory of an empty root succeeds");
-        CHECK(h_fs_RenameDir(roots[i], "scratch:/moved") != RES_OK, "a root is not renamed");
+        CHECK(h_fs_DeleteDir(roots[i]) == 0x2f1e02 && h_fs_DeleteDirRec(roots[i]) == 0x2f1e02, "a root is not deleted (DirectoryNotDeletable)");
+        CHECK(h_fs_RenameDir(roots[i], "scratch:/moved") == 0x2f2002 && h_fs_RenameDir("scratch:/dir", roots[i]) == 0x2f2002, "nor renamed, nor a target (DirectoryNotRenamable)");
+        CHECK(h_fs_GetEntryType(&kind, "scratch:/dir/entry") == RES_OK, "and all in it is still there");
+        CHECK(h_fs_CleanDirRec(roots[i]) == RES_OK && h_fs_DeleteDir(roots[i]) == 0x2f1e02, "an empty root is not deleted either");
         CHECK(h_fs_CreateFile("scratch:/marker", 8) == RES_OK && h_fs_CleanDirRec(roots[i]) == RES_OK && h_fs_GetEntryType(&kind, "scratch:/marker") != RES_OK, "it takes files after that, and CleanDirectoryRecursively empties it");
     }
     h_fs_Unmount("scratch");

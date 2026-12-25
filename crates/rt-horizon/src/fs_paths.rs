@@ -18,6 +18,13 @@ pub const PN_FS_NOT_FOUND: c_int = -1;
 /// The path or a component does not fit (`ENAMETOOLONG`).
 pub const PN_FS_TOO_LONG: c_int = -2;
 
+/// fs module 2, description 6031 (ResultDirectoryNotDeletable).
+const DIRECTORY_NOT_DELETABLE: u32 = 0x2f1e02;
+/// fs module 2, description 6032 (ResultDirectoryNotRenamable).
+const DIRECTORY_NOT_RENAMABLE: u32 = 0x2f2002;
+/// fs module 2, description 6034 (ResultRenameToOtherFileSystem).
+const RENAME_TO_OTHER_FILE_SYSTEM: u32 = 0x2f2402;
+
 /// What a RomFS's file table holds besides its root directory: directories and files, and the bytes of their entries.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,8 +87,7 @@ fn normalize(mut rest: &[u8], out: &mut [u8]) -> c_int {
 /// The name of the entry a guest path leads to, empty for the mount's root: the last component behind the mount name once "."
 /// and ".." are resolved, as `normalize` does.
 fn last_part(path: &[u8]) -> &[u8] {
-    let colon = path.iter().position(|&b| b == b':');
-    let rest = colon.map_or(path, |i| &path[i + 1..]);
+    let (_, rest) = split_mount(path);
     let mut up = 0usize;
     for part in rest.rsplit(|&b| b == b'/') {
         match part {
@@ -92,6 +98,27 @@ fn last_part(path: &[u8]) -> &[u8] {
         }
     }
     b""
+}
+
+/// The mount name of a guest path and what follows its ':'.
+fn split_mount(path: &[u8]) -> (&[u8], &[u8]) {
+    let colon = path.iter().position(|&b| b == b':');
+    colon.map_or((b"", path), |i| (&path[..i], &path[i + 1..]))
+}
+
+/// Whether `rest`, a guest path behind its mount name, is the mount's root once "." and ".." are resolved. A path that goes
+/// above the root is not: the lookup refuses it.
+fn is_root(rest: &[u8]) -> bool {
+    let mut depth = 0usize;
+    for part in rest.split(|&b| b == b'/' || b == b'\\') {
+        match part {
+            b"" | b"." => {}
+            b".." if depth == 0 => return false,
+            b".." => depth -= 1,
+            _ => depth += 1,
+        }
+    }
+    depth == 0
 }
 
 /// The hash table size of the RomFS builder: 3 below 3 entries, odd below 19, else the next number with no prime factor up
@@ -253,6 +280,47 @@ pub unsafe extern "C" fn pn_hz_fs_last_part(
     }
 }
 
+/// What `DeleteDirectory` and `DeleteDirectoryRecursively` answer before the file system is asked: ResultDirectoryNotDeletable
+/// for the root of a mount, whatever is in it, else 0 (go on). fsp-srv checks this for them (Atmosphere,
+/// `fssrv_filesystem_interface_adapter.cpp`) and not for `CleanDirectoryRecursively`, which empties a root.
+///
+/// # Safety
+/// `path` is a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_fs_delete_dir(path: *const c_char) -> u32 {
+    // SAFETY: a C string, as the caller promises.
+    let (_, rest) = split_mount(unsafe { CStr::from_ptr(path) }.to_bytes());
+    if is_root(rest) {
+        DIRECTORY_NOT_DELETABLE
+    } else {
+        0
+    }
+}
+
+/// What `RenameDirectory` answers before the file system is asked when one of its paths is the root of a mount: the root and a
+/// folder in it cannot become each other (ResultDirectoryNotRenamable), and nothing goes to another mount
+/// (ResultRenameToOtherFileSystem, which nn::fs checks first). 0 (go on) for any other two paths, and for the root to itself,
+/// which the file system answers.
+///
+/// # Safety
+/// `from` and `to` are null or C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_fs_rename_dir(from: *const c_char, to: *const c_char) -> u32 {
+    if from.is_null() || to.is_null() {
+        return 0;
+    }
+    // SAFETY: C strings, as the caller promises.
+    let (from, to) = unsafe { (CStr::from_ptr(from), CStr::from_ptr(to)) };
+    let ((from_mount, from), (to_mount, to)) =
+        (split_mount(from.to_bytes()), split_mount(to.to_bytes()));
+    match (is_root(from), is_root(to)) {
+        (false, false) => 0,
+        _ if from_mount != to_mount => RENAME_TO_OTHER_FILE_SYSTEM,
+        (true, true) => 0,
+        _ => DIRECTORY_NOT_RENAMABLE,
+    }
+}
+
 /// Counts one entry with a name of `name_len` bytes (padded to 4 in the table).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_fs_romfs_add(t: &mut PnRomfsTables, file: bool, name_len: usize) {
@@ -277,7 +345,7 @@ pub extern "C" fn pn_hz_fs_romfs_work_size(t: &PnRomfsTables) -> usize {
         .wrapping_add(t.file_bytes)
 }
 
-/// A folder deleted with all in it. Which path a game may delete, and what stays of it, is decided in C.
+/// A folder deleted with all in it. `pn_hz_fs_delete_dir` says which path a game may not delete.
 ///
 /// A symlink in a folder is deleted and never followed: a player's own files behind one are not the game's. What cannot be
 /// deleted is left, the rest goes all the same, and the first failure is the answer.
@@ -324,16 +392,6 @@ pub mod tree {
         }
     }
 
-    /// Whether `p` is a folder with nothing in it. One that cannot be read is not.
-    ///
-    /// # Safety
-    /// `p` is a C string.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn pn_hz_fs_is_empty_dir(p: *const c_char) -> bool {
-        // SAFETY: as the caller promises.
-        fs::read_dir(unsafe { path(p) }).is_ok_and(|mut d| d.next().is_none())
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -355,12 +413,10 @@ pub mod tree {
             let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).unwrap();
             // SAFETY: C strings.
             unsafe {
-                assert!(!pn_hz_fs_is_empty_dir(c(&dir).as_ptr()));
                 assert_eq!(pn_hz_fs_empty_dir(c(&dir).as_ptr()), 0);
-                assert!(pn_hz_fs_is_empty_dir(c(&dir).as_ptr()));
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
                 assert_eq!(pn_hz_fs_empty_dir(c(&dir).as_ptr()), 0);
                 assert_ne!(pn_hz_fs_empty_dir(c(&t.join("no")).as_ptr()), 0);
-                assert!(!pn_hz_fs_is_empty_dir(c(&t.join("no")).as_ptr()));
             }
             assert!(others.join("kept").exists());
             fs::remove_dir_all(&t).unwrap();
@@ -549,6 +605,59 @@ mod tests {
         let long = [b'n'; 0x301];
         assert_eq!(name(&long[..0x300], 0x301), Ok(long[..0x300].to_vec()));
         assert_eq!(name(&long, 0x301), Err(PN_FS_TOO_LONG));
+    }
+
+    #[test]
+    fn the_root_of_a_mount_is_not_deleted() {
+        // SAFETY: a C string.
+        let answer = |p: &[u8]| unsafe { pn_hz_fs_delete_dir(c(p).as_ptr()) };
+        for root in [
+            &b"save:/"[..],
+            b"save:",
+            b"save://",
+            b"save:/.",
+            b"save:/./",
+            b"save:\\",
+            b"save:/a/..",
+            b"save:\\a\\..\\",
+            b"save:/a/b/../.././/",
+        ] {
+            assert_eq!(answer(root), 0x2f1e02);
+        }
+        // above the root is the lookup's error
+        for other in [
+            &b"save:/a"[..],
+            b"save:/a/.",
+            b"save:/a/../b",
+            b"save:/...",
+            b"save:/:",
+            b"save:/..",
+            b"save:/../a/..",
+        ] {
+            assert_eq!(answer(other), 0);
+        }
+    }
+
+    #[test]
+    fn the_root_of_a_mount_is_not_renamed() {
+        // SAFETY: C strings.
+        let answer = |from: &[u8], to: &[u8]| unsafe {
+            pn_hz_fs_rename_dir(c(from).as_ptr(), c(to).as_ptr())
+        };
+        assert_eq!(answer(b"save:/", b"save:/a"), 0x2f2002);
+        assert_eq!(answer(b"save:/a/b", b"save:\\"), 0x2f2002);
+        assert_eq!(answer(b"save:/x/..", b"save:/a/b"), 0x2f2002);
+        assert_eq!(answer(b"save:/", b"save://"), 0);
+        assert_eq!(answer(b"save:/a", b"save:/b"), 0);
+        assert_eq!(answer(b"save:/a", b"temp:/a"), 0);
+        assert_eq!(answer(b"save:/", b"temp:/a"), 0x2f2402);
+        assert_eq!(answer(b"save:/a", b"temp:/"), 0x2f2402);
+        assert_eq!(answer(b"save:/", b"temp:/"), 0x2f2402);
+        // SAFETY: null is allowed.
+        assert_eq!(
+            unsafe { pn_hz_fs_rename_dir(std::ptr::null(), std::ptr::null()) },
+            0
+        );
     }
 
     #[test]

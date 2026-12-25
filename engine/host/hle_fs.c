@@ -247,7 +247,7 @@ static int dm_fs_test_fail(const char *pt) {
     return 0;
 }
 static int in_txn_dir(const char *hp) { return save_txn_from_path(hp); }
-static int rm_tree(const char *p), rm_guest_tree(const char *hp);
+static int rm_tree(const char *p);
 // Reads and checks a RomFS image's header and index; NULL (and a red line) when it is not a complete image. A NUP container package
 // ("<file>.nup[:<selector>]", nup_image.h, peanuts-docs/development/android/NUP.md) opens as an image too
 static romfs_img *img_open(const char *path) {
@@ -928,10 +928,6 @@ HLE_FORCE("_ZN2nn2fs18CreateCacheStorageEill", "fsp-srv; cache storage → host 
 }
 HLE_FORCE("_ZN2nn2fs17MountCacheStorageEPKci", "fsp-srv; cache storage → host directory", Result, h_fs_MountCache, const char *name, int index) {
     char b[1100]; cache_dir(index, b, sizeof b); mkdir(b, 0755); return mount(name, b, 0);
-}
-HLE_FORCE("_ZN2nn2fs18DeleteCacheStorageEi", "fsp-srv; cache storage → deletes the host directory", Result, h_fs_DeleteCache, int index) {
-    PATH_LOCK();
-    char b[1100]; rm_guest_tree(cache_dir(index, b, sizeof b)); return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs17MountCacheStorageEPKc", "fsp-srv; cache storage 0 → host directory (SDK 11 one-argument form, Monster Hunter Rise)", Result, h_fs_MountCache0, const char *name) { return h_fs_MountCache(name, 0); }
 // Save data size (Monster Hunter Rise, SDK 11): the save directory has no size of its own, so it reports 256 MB of data and journal, more than a game asks for; extending succeeds without doing anything
@@ -1736,22 +1732,24 @@ static int rm_tree(const char *p) {
     if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }   // a symlink to a directory is not entered: opendir would follow it and empty its target
     return empty_dir(p) ? -1 : rmdir(p);
 }
-// The folder a mount stands on stays, whatever the game deletes ("save:/" and all in it): with a save's gone, nothing could be made in it and no Commit went through until the
-// game was started again, and the player lost what was played since (found by Shape6253). The SD card, cache and temporary storage were lost until the game mounted them again
+// The folder a mount stands on: while the mount is there, nothing may delete or move it, or what the game writes next is lost (found by Shape6253)
 static int mount_root(const char *hp) {
     for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].name[0] && !strcmp(g_mnt[i].dir, hp)) return 1;
     return 0;
 }
-static int rm_guest_tree(const char *hp) {
-    if (!mount_root(hp)) return rm_tree(hp);
-    if (!empty_dir(hp)) return 0;
-    int e = errno;
-    LOG("[RED] fs: the root %s of a mount could not be emptied errno=%d: what is left in it stays", hp, e);
-    errno = e; return -1;
+HLE_FORCE("_ZN2nn2fs18DeleteCacheStorageEi", "fsp-srv; cache storage → deletes the host directory", Result, h_fs_DeleteCache, int index) {
+    PATH_LOCK();
+    char b[1100]; cache_dir(index, b, sizeof b);
+    if (!mount_root(b)) rm_tree(b);
+    else if (empty_dir(b))
+        LOG("[RED] fs: the root %s of a mount could not be emptied errno=%d: what is left in it stays", b, errno);
+    return RES_OK;
 }
+#define NOT_ROOT(path) Result root = pn_hz_fs_delete_dir(path); if (root) { LOG("fs: %s is the root of a mount and is not deleted, as on a console", path); return root; }   // before RW: a read-only root too
 HLE_FORCE("_ZN2nn2fs26DeleteDirectoryRecursivelyEPKc", "fsp-srv → recursive delete (only inside writable mounts)", Result, h_fs_DeleteDirRec, const char *path) { dm_thread_service_request();
     if (is_save_path(path)) dm_thread_save_request();   // #299
-    HP_EX(path, 2); RW(); return rm_guest_tree(hp) ? err_change("rmtree", path) : RES_OK;
+    HP_EX(path, 2); NOT_ROOT(path);
+    RW(); return rm_tree(hp) ? err_change("rmtree", path) : RES_OK;
 }
 // empty a directory and keep the directory itself (13 Sentinels)
 HLE_FORCE("_ZN2nn2fs25CleanDirectoryRecursivelyEPKc", "fsp-srv → recursively deletes the directory's contents and keeps the directory (only inside writable mounts)", Result, h_fs_CleanDirRec, const char *path) { dm_thread_service_request();
@@ -1769,10 +1767,9 @@ HLE_FORCE("_ZN2nn2fs26DisableGlobalFileDataCacheEv", "fsp-srv global read cache;
 // SDK 11 (Metroid Dread): delete an empty directory
 HLE_FORCE("_ZN2nn2fs15DeleteDirectoryEPKc", "fsp-srv → rmdir(2) (the directory must be empty)", Result, h_fs_DeleteDir, const char *path) { dm_thread_service_request();
     if (is_save_path(path)) dm_thread_save_request();   // #299
-    HP_EX(path, 2); RW();
-    int root = mount_root(hp);
-    if (root ? pn_hz_fs_is_empty_dir(hp) : !rmdir(hp)) return RES_OK;   // a mount's root (above): an empty one is as good as deleted
-    return root || errno == ENOTEMPTY || errno == EEXIST ? RES_DIR_NOT_EMPTY : err_change("rmdir", path);   // POSIX allows either for a directory with entries
+    HP_EX(path, 2); NOT_ROOT(path);
+    RW(); if (!rmdir(hp)) return RES_OK;
+    return errno == ENOTEMPTY || errno == EEXIST ? RES_DIR_NOT_EMPTY : err_change("rmdir", path);   // POSIX allows either for a directory with entries
 }
 static Result rename_entry(const char *from, const char *to) {
     HP_EX(from, 2); RW(); char hp2[1024];
@@ -1796,7 +1793,10 @@ static Result rename_entry(const char *from, const char *to) {
 }
 HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_RenameFile, const char *from, const char *to) { dm_thread_service_request(); if (is_save_path(from) || is_save_path(to)) dm_thread_save_request(); return rename_entry(from, to); }   // #299
 // The Great Ace Attorney Chronicles (SDK 10) imports it; a directory carries its guest name the same way as a file
-HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { dm_thread_service_request(); if (is_save_path(from) || is_save_path(to)) dm_thread_save_request(); return rename_entry(from, to); }   // #299
+HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { dm_thread_service_request(); if (is_save_path(from) || is_save_path(to)) dm_thread_save_request();   // #299
+    Result r = pn_hz_fs_rename_dir(from, to);
+    return r && h_fs_IsPathMounted(from) && h_fs_IsPathMounted(to) ? r : rename_entry(from, to);   // (not mounted: rename_entry says so)
+}
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) { dm_thread_service_request();
     // hold image slot ref across img_serve / entry stat
     int mi, si = -1; int64_t k;

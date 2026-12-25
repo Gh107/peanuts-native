@@ -3,3 +3,4 @@ function	fwd_slashes			moved	crates/rt-horizon/src/fs_paths.rs::pn_hz_fs_fwd_sla
 function	norm_rest			moved	crates/rt-horizon/src/fs_paths.rs::pn_hz_fs_normalize	crates/rt-horizon/src/fs_paths.rs::dots_are_resolved_within_the_mount	
 function	romfs_buckets			moved	crates/rt-horizon/src/fs_paths.rs::buckets	crates/rt-horizon/src/fs_paths.rs::hash_table_sizes	
 function	rm_entry			moved	crates/rt-horizon/src/fs_paths.rs::empty	crates/rt-horizon/src/fs_paths.rs::a_folder_is_emptied_and_stays_and_no_link_is_followed	
+function	rm_guest_tree			gone			replaced by pn_hz_fs_delete_dir, which refuses the root of a mount; h_fs_DeleteCache, its other caller, empties a mounted storage itself

@@ -1227,6 +1227,28 @@ int pn_hz_fs_last_part(const char *path,
                        size_t n);
 
 /**
+ * What `DeleteDirectory` and `DeleteDirectoryRecursively` answer before the file system is asked: ResultDirectoryNotDeletable
+ * for the root of a mount, whatever is in it, else 0 (go on). fsp-srv checks this for them (Atmosphere,
+ * `fssrv_filesystem_interface_adapter.cpp`) and not for `CleanDirectoryRecursively`, which empties a root.
+ *
+ * # Safety
+ * `path` is a C string.
+ */
+uint32_t pn_hz_fs_delete_dir(const char *path);
+
+/**
+ * What `RenameDirectory` answers before the file system is asked when one of its paths is the root of a mount: the root and a
+ * folder in it cannot become each other (ResultDirectoryNotRenamable), and nothing goes to another mount
+ * (ResultRenameToOtherFileSystem, which nn::fs checks first). 0 (go on) for any other two paths, and for the root to itself,
+ * which the file system answers.
+ *
+ * # Safety
+ * `from` and `to` are null or C strings.
+ */
+uint32_t pn_hz_fs_rename_dir(const char *from,
+                             const char *to);
+
+/**
  * Counts one entry with a name of `name_len` bytes (padded to 4 in the table).
  */
 void pn_hz_fs_romfs_add(struct PnRomfsTables *t, bool file, size_t name_len);
@@ -1244,14 +1266,6 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
-
-/**
- * Whether `p` is a folder with nothing in it. One that cannot be read is not.
- *
- * # Safety
- * `p` is a C string.
- */
-bool pn_hz_fs_is_empty_dir(const char *p);
 
 /**
  * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.
