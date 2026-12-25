@@ -93,7 +93,10 @@ impl Tex {
             let row = self.linear_row(im, t, by_rows, stored.pitch)?;
             let size = image.pitch * image.down as usize * shape.z as usize;
             for layer in 0..layers {
-                let s = self.scratch(size, 16)?;
+                let Some(s) = self.scratch(size, 16) else {
+                    self.starved(t.serial, "content");
+                    return None;
+                };
                 let to = if decoded {
                     blocks.of(stored.pitch * stored.down as usize * shape.z as usize)?
                 } else {
@@ -231,12 +234,15 @@ impl Tex {
         let d = &t.d;
         let threads = self.live().map_or(3, |l| l.upload_mt.load(Relaxed));
         let plan = self.threaded_plan(im, t, threads)?;
-        // without scratch for all of them, the pieces before the one that has none
+        // without scratch for all of them, the pieces before the one that has none, and all another time
         let spans: Vec<_> = plan
             .pieces
             .iter()
             .map_while(|p| self.scratch(p.bytes as usize, 16))
             .collect();
+        if spans.len() < plan.pieces.len() {
+            self.starved(t.serial, "content");
+        }
         let parts = plan
             .parts
             .iter()

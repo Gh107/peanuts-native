@@ -278,6 +278,19 @@ pub unsafe extern "C" fn pn_vkb_reg_dead(id: c_int, r: *const PnTexReg) -> bool 
     tex().is_some_and(|t| t.dead(id, unsafe { &*r }))
 }
 
+/// The slots of the texture `serial`, which has no image, are written again at the next submission.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+pub(super) unsafe fn again_without_image(serial: u64) {
+    // SAFETY: the caller's contract.
+    for (id, r) in unsafe { registry() }.registered() {
+        if (id as usize) < PN_TEX_GPU_IDS && r.t.serial == serial {
+            pn_vkb_pool_again(id as u32);
+        }
+    }
+}
+
 /// Whether the game finalized the pool of the texture `id` stands for. A draw submitted after that has nothing left to read
 /// (Mario Kart 8 Deluxe's icons of a kart's parts): no error of the replay.
 #[unsafe(no_mangle)]

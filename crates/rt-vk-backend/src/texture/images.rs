@@ -422,8 +422,13 @@ impl Tex {
                 .map_err(Some)?;
             return Ok(im);
         }
-        self.bind(a, t, &mut im, &plan, &needs, kind, zeroed, family, bytes)
-            .ok_or(None)?;
+        if self
+            .bind(a, t, &mut im, &plan, &needs, kind, zeroed, family, bytes)
+            .is_none()
+        {
+            self.starved(t.serial, "image");
+            return Err(None);
+        }
         if astc_asked && im.astc_transcode != 0 {
             let plain = if im.bytes > 0 {
                 size_of_image(&im).as_rgba8()
@@ -967,6 +972,9 @@ impl Tex {
                     im.layers,
                     im.samples
                 ));
+                if r == OUT_OF_HOST_MEMORY || r == OUT_OF_DEVICE_MEMORY {
+                    self.starved(t.serial, "image");
+                }
                 Err(None)
             }
         }

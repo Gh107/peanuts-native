@@ -25,6 +25,7 @@ mod registry;
 mod rest;
 mod samplers;
 mod scratch;
+mod starved;
 mod tiled_wb;
 mod upload;
 mod view_formats;

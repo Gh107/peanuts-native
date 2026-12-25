@@ -444,6 +444,8 @@ impl Tex {
             return;
         }
         // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
+        let urgent = unsafe { self.feed(c, frame) } || urgent;
+        // SAFETY: as above.
         unsafe { self.sweep_dead(c, frame, urgent) };
         let cfg = self.limit_cfg();
         // SAFETY: as above.

@@ -16,6 +16,7 @@ pub(super) const LAYOUT_UNDEFINED: i32 = 0;
 pub(super) const LAYOUT_GENERAL: i32 = 1;
 pub(super) const ASPECT_COLOR: u32 = 1;
 pub(super) const ASPECT_DEPTH: u32 = 2;
+pub(super) const OUT_OF_HOST_MEMORY: i32 = -1;
 pub(super) const OUT_OF_DEVICE_MEMORY: i32 = -2;
 pub(super) const MEMORY_DEVICE_LOCAL: u32 = 1;
 pub(super) const MEMORY_HOST_VISIBLE: u32 = 2;
