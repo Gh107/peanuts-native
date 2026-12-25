@@ -98,6 +98,15 @@ fn golden_parity_windows_and_spin_waits() {
 }
 
 #[test]
+fn golden_parity_spill_loops() {
+    let nso = golden::fixture_spill_loops();
+    verify_fixture_parity("spill_loops", &nso, RewriteTarget::Android);
+    verify_fixture_parity("spill_loops", &nso, RewriteTarget::Apple);
+    let (_, _, out) = run_rust_rewriter("main", &nso, RewriteTarget::Android);
+    assert_eq!((out.stats.get("spill_loop"), out.stats.get("window")), (Some(&3), Some(&1)));
+}
+
+#[test]
 fn golden_parity_jump_tables() {
     let nso = fixture_jump_tables();
     verify_fixture_parity("jump_tables", &nso, RewriteTarget::Android);

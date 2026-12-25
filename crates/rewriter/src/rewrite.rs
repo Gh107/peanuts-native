@@ -852,7 +852,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     let ro_seg = (module.segments[1].0, module.segments[1].1);
     let merged = x18fn::analyse_all(&img, &funcs, &sites18, ro_seg, &fde_map, &func_of, &code_ranges)
         .map_err(RewriteError::Internal)?;
-    let windows: Vec<Vec<usize>> = merged.windows;
+    let mut windows: Vec<Vec<usize>> = merged.windows;
     let retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)> = merged.retries;
     let jumps: Vec<(usize, (usize, usize))> = merged.jumps;
     let tabjumps: Vec<(usize, Vec<usize>)> = merged.tabjumps;
@@ -1019,6 +1019,30 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let b_entry = enc_b(rb[0] as i64, start).map_err(RewriteError::Internal)?;
         put_word(&mut img, rb[0], b_entry);
         bump("retry_window");
+    }
+
+    // ---- Emit exclusive loops with a stack store inside (spill_loop.rs) ----
+    for (lo, hi) in crate::spill_loop::sites(&img, &code_ranges) {
+        let seg: Vec<usize> = (lo..hi).step_by(4).collect();
+        if seg.iter().any(|a| kinds.contains_key(a) || done.contains(a)) {
+            continue; // x18 in it: the window's copy above
+        }
+        let mut used_mask = 0u64;
+        for &a in &seg {
+            used_mask |= cs_ins(&img, a)?.0.map(|i| jumptab::regs_in(&i)).unwrap_or(0);
+        }
+        let sc = jumptab::pick(used_mask, 1).ok_or_else(|| RewriteError::Internal("no scratch reg for spill loop".into()))?;
+        let words: Vec<u32> = seg.iter().map(|&a| word_at(&img, a)).collect();
+        emitter.use_area(lo);
+        let start = emitter.here();
+        for w in crate::spill_loop::copy(&words, sc[0], start, hi as i64).map_err(RewriteError::Internal)? {
+            emitter.emit(w);
+        }
+        let b_entry = enc_b(lo as i64, start).map_err(RewriteError::Internal)?;
+        put_word(&mut img, lo, b_entry);
+        bump("spill_loop");
+        done.extend(seg.iter().copied()); // from here on as a window: its words run from the copy
+        windows.push(seg);
     }
 
     // ---- Emit sites in sorted address order ----
