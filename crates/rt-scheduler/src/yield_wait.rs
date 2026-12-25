@@ -41,6 +41,13 @@
 //! 0.35–0.74 → 0.21–0.34 W at 60 fps, CPU 76–83% → 96–106% of a core, frame interval p99 19 → 20–21 ms. With
 //! sched_yield on each such yield (about 200,000 a second) it was 108–121% of a core and 0.38–0.70 W.
 //!
+//! A poll may yield at more than one place, with other registers at each. One that comes back to the registers of one
+//! of the last two yields waits, whatever it does between them. One over three or four places (yield_sites.rs) waits
+//! while no step of the run came after more than 3 µs of guest work: a loop that works somewhere in a cycle of a few
+//! register sets, its counter in memory, would be slowed by the sleeps, and looks the same but for the time it takes.
+//! A loop that only asks and counts its passes in a register cannot be told from work, and spins on;
+//! `pn_sched_yield_kind` writes what such a thread's yields look like.
+//!
 //! # Yield pacing
 //!
 //! The 2 ms start keeps handoffs between working threads on time, but a wait with no other guest thread at work cannot
@@ -94,14 +101,16 @@
 //! for the short waits: at most 3 µs of guest work between two steps, and the yields' register test, with the return
 //! address and what is asked about.
 
-use crate::yield_sites::PnYieldSites;
+use crate::yield_sites::{PN_YIELD_SITES, PnYieldSites};
 use std::ffi::{CStr, c_char};
+use std::fmt::Write;
 
 /// A run of yields this long backs off at once when no other guest thread is busy.
 const YIELD_IDLE_NS: u64 = 50_000;
 /// A wait goes on while at most this much guest work comes between its steps (spin gates, short timed waits).
 const SPIN_GAP_NS: u64 = 20_000;
-/// The same for a wait with a timeout of 0: a loop that does short work between its questions is not a wait.
+/// The same for a wait with a timeout of 0 and for a poll over three or four yields: a loop that does short work
+/// between its questions is not a wait.
 const ASK_GAP_NS: u64 = 3_000;
 /// The shortest wait at a yield whose period is learned.
 const LEARN_NS: u64 = 1_000_000;
@@ -112,7 +121,7 @@ const PACE_GUARD_NS: u64 = 150_000;
 
 /// `DM_SPIN`, a comma list: `0` (the spin gate returns at once), `poll=<µs>`, `backoff=0` (off) or
 /// `<cap µs>[:<start µs>]` (the longest sleep and the run length after which it starts), `pace=0` (no yield pacing),
-/// `sites=<1-4>` (the yields one wait may loop over).
+/// `sites=<0-4>` (the yields one wait may loop over).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PnSpinRules {
@@ -122,7 +131,7 @@ pub struct PnSpinRules {
     pub start_ns: i64,
     /// How long a spin wait polls before it yields.
     pub poll_ns: u64,
-    /// The different yields one wait may loop over; 0: a yield is compared with the last two.
+    /// The different yields one wait may loop over; 0: a yield is compared with the last two only.
     pub sites: u32,
     /// Spin waits yield and sleep.
     pub gate: bool,
@@ -138,7 +147,7 @@ impl Default for PnSpinRules {
             cap_ns: 250_000,
             start_ns: 2_000_000,
             poll_ns: 2_000_000,
-            sites: 0,
+            sites: PN_YIELD_SITES as u32,
             gate: true,
             pace: true,
             backoff_set: false,
@@ -236,6 +245,71 @@ pub struct PnYieldStep {
     pub ask_idle: bool,
 }
 
+/// What a thread's yields looked like since `pn_sched_yield_kind` last told it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnYieldKind {
+    /// The registers at the last yield, and which of x19-x28 moved from one yield of a run to the next (bit 0: x19).
+    regs: [u64; 10],
+    changed: u32,
+    /// When the first of these yields came.
+    since: u64,
+    /// The runs of yields with no other SVC between them.
+    runs: u64,
+    yields: u64,
+    /// The yields that made progress.
+    moved: u64,
+    /// The guest's own time between two yields of a run, together.
+    work_ns: u64,
+    /// The longest wait.
+    longest_ns: u64,
+}
+
+impl PnYieldKind {
+    fn note(&mut self, regs: &[u64; 10], same_run: bool, moved: bool, work: u64, now: u64) {
+        if self.yields == 0 {
+            self.since = now;
+        }
+        self.yields += 1;
+        self.moved += u64::from(moved);
+        if same_run {
+            self.work_ns = self.work_ns.wrapping_add(work);
+            for (i, (old, new)) in self.regs.iter().zip(regs).enumerate() {
+                self.changed |= u32::from(old != new) << i;
+            }
+        } else {
+            self.runs += 1;
+        }
+        self.regs = *regs;
+    }
+
+    /// The line's text at `now`; the counts start again.
+    fn tell(&mut self, now: u64) -> String {
+        let steps = self.yields.saturating_sub(self.runs).max(1);
+        let mut s = format!(
+            "{} in {:.1} s and {} runs, {}% of them progress, {:.1} us of guest work between two, longest wait {:.2} ms, registers that moved:",
+            self.yields,
+            now.wrapping_sub(self.since) as f64 / 1e9,
+            self.runs,
+            self.moved * 100 / self.yields.max(1),
+            self.work_ns as f64 / steps as f64 / 1e3,
+            self.longest_ns as f64 / 1e6,
+        );
+        for i in (0..10).filter(|i| self.changed >> i & 1 != 0) {
+            let _ = write!(s, " x{}", 19 + i);
+        }
+        if self.changed == 0 {
+            s.push_str(" none");
+        }
+        let regs = self.regs;
+        *self = Self {
+            regs,
+            ..Self::default()
+        };
+        s
+    }
+}
+
 /// A thread's current waits; all zeroes at its start. Only the thread itself uses it, and C reads none of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,6 +323,10 @@ pub struct PnYieldWait {
     sig: u64,
     sig2: u64,
     sites: PnYieldSites,
+    /// A step of this run came after more than `ASK_GAP_NS` of guest work.
+    worked: bool,
+    /// When the run began by the last two yields alone: what counts once the loop worked, and what pacing learns from.
+    t0_two: u64,
     /// When the last yield or timed-out short wait returned.
     ret: u64,
     /// The last step was a wait with a timeout of 0; what it asked with, and the one before it.
@@ -266,6 +344,7 @@ pub struct PnYieldWait {
     period: [u64; 4],
     paced_t0: u64,
     periods: u32,
+    seen: PnYieldKind,
 }
 
 /// The registers a loop keeps while it waits, as one number.
@@ -294,18 +373,26 @@ impl PnYieldWait {
         self.after_ask(now);
         let sig = signature(regs);
         let same_run = self.svc.wrapping_add(1) == svc;
-        let moved = if rules.sites != 0 {
-            self.sites.moved(same_run, sig, rules.sites)
-        } else {
-            same_run && self.sig != sig && self.sig2 != sig
-        };
-        if !same_run || moved {
+        let work = now.wrapping_sub(self.ret);
+        self.worked = same_run && (self.worked || work > ASK_GAP_NS);
+        // the last two yields are compared whatever came between, the ones before them only in a loop that just asks
+        let new = rules.sites == 0 || self.sites.moved(same_run, sig, rules.sites);
+        let further = same_run && self.sig != sig && self.sig2 != sig;
+        let moved = further && (new || self.worked);
+        self.seen.note(regs, same_run, moved, work, now);
+        if !same_run || further {
             // the last run ended at the last yield's return; pacing learns from waits that a yield began
-            if self.t0 == self.t0_yield && self.ret >= self.t0.wrapping_add(LEARN_NS) {
+            if self.t0_two == self.t0_yield && self.ret >= self.t0_two.wrapping_add(LEARN_NS) {
                 self.learn();
             }
-            self.t0 = now;
+            self.t0_two = now;
             self.t0_yield = now;
+        }
+        if !same_run || moved {
+            self.t0 = now;
+            self.worked = false;
+        } else if self.worked {
+            self.t0 = self.t0_two;
         }
         self.svc = svc;
         self.sig2 = self.sig;
@@ -323,8 +410,14 @@ impl PnYieldWait {
     /// A short timed wait → the timeout to wait with.
     fn poll_begin(&mut self, rules: &PnSpinRules, svc: u64, now: u64, timeout: i64) -> i64 {
         self.after_ask(now);
-        if self.svc.wrapping_add(1) != svc || now.wrapping_sub(self.ret) > SPIN_GAP_NS {
+        let work = now.wrapping_sub(self.ret);
+        self.worked |= work > ASK_GAP_NS;
+        if self.svc.wrapping_add(1) != svc || work > SPIN_GAP_NS {
             self.t0 = now;
+            self.t0_two = now;
+            self.worked = false;
+        } else if self.worked {
+            self.t0 = self.t0_two;
         }
         self.svc = svc;
         let sleep = rules.backoff(now.wrapping_sub(self.t0));
@@ -348,6 +441,8 @@ impl PnYieldWait {
         let same_run = self.svc.wrapping_add(1) == svc && now.wrapping_sub(self.ret) <= ASK_GAP_NS;
         if !same_run || (self.ask_sig != sig && self.ask_sig2 != sig) {
             self.t0 = now;
+            self.t0_two = now;
+            self.worked = false;
         }
         self.svc = svc;
         self.asked = true;
@@ -446,9 +541,30 @@ pub extern "C" fn pn_sched_yield_idle(
 pub extern "C" fn pn_sched_yield_end(w: &mut PnYieldWait, waited: bool, ret: u64) -> u64 {
     w.ret = ret;
     if waited {
+        w.seen.longest_ns = w.seen.longest_ns.max(ret.wrapping_sub(w.t0));
         PnYieldWait::waits_until(w.t0, ret)
     } else {
         0
+    }
+}
+
+/// Writes what the thread's yields looked like since the last call into `out`, for the log: progress or a wait, which
+/// registers moved, how much the guest did between two. It tells a loop that only asks from one that works.
+///
+/// # Safety
+///
+/// `out` must point to `cap` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_yield_kind(w: &mut PnYieldWait, out: *mut c_char, cap: usize) {
+    let s = w.seen.tell(w.ret);
+    if cap == 0 {
+        return;
+    }
+    let n = s.len().min(cap - 1);
+    // SAFETY: n < cap, the caller's contract above.
+    unsafe {
+        std::ptr::copy_nonoverlapping(s.as_ptr().cast(), out, n);
+        *out.add(n) = 0;
     }
 }
 
@@ -527,7 +643,7 @@ mod tests {
         cap_ns: 250_000,
         start_ns: 2_000_000,
         poll_ns: 2_000_000,
-        sites: 0,
+        sites: 4,
         gate: true,
         pace: true,
         backoff_set: false,
@@ -662,7 +778,8 @@ mod tests {
         assert_eq!(parse("on,,1,pace=1, 0"), RULES);
         assert!(!parse("0").gate);
         assert!(!parse("poll=5,pace=0").pace);
-        assert_eq!(parse("sites=4,0").sites, 4);
+        assert_eq!(parse("sites=2,0").sites, 2);
+        assert_eq!(parse("sites=0").sites, 0);
         let poll = |s| (parse(s).poll_ns, parse(s).poll_set);
         assert_eq!(poll("poll=50"), (50_000, true));
         assert_eq!(poll("poll="), (0, true));
@@ -726,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn a_poll_over_two_places_waits_and_one_over_three_with_sites() {
+    fn a_poll_over_up_to_four_places_waits() {
         // how many of 90 yields over `n` places wait: the first begins the run
         let waits = |rules, n: u64| {
             let mut t = Thread::new(rules, false);
@@ -734,8 +851,162 @@ mod tests {
         };
         assert_eq!(waits(RULES, 1), 90);
         assert_eq!(waits(RULES, 2), 89);
-        assert_eq!(waits(RULES, 3), 1);
-        assert_eq!(waits(PnSpinRules { sites: 4, ..RULES }, 3), 88);
+        assert_eq!(waits(RULES, 3), 88);
+        assert_eq!(waits(RULES, 4), 87);
+        assert_eq!(waits(RULES, 5), 1);
+        assert_eq!(waits(PnSpinRules { sites: 0, ..RULES }, 3), 1);
+    }
+
+    /// A loop of `steps` yields, `work` of guest time before each and `x19(step)` in that register, while other
+    /// threads are busy → how long it took, and its sleeps.
+    fn guest_loop(
+        rules: PnSpinRules,
+        steps: u64,
+        work: u64,
+        x19: impl Fn(u64) -> u64,
+    ) -> (u64, usize) {
+        let mut t = Thread::new(rules, false);
+        let t0 = t.now;
+        for i in 0..steps {
+            t.now += work;
+            t.yields(x19(i));
+        }
+        (t.now - t0, t.sleeps.len())
+    }
+
+    #[test]
+    fn a_loop_that_only_asks_at_three_places_sleeps_and_ends_on_time() {
+        // one second of a loop that asks at three places in turn: a flag, a queue, a clock
+        let ask = |rules| {
+            let mut t = Thread::new(rules, false);
+            let (t0, mut yields) = (t.now, 0);
+            while t.now - t0 < 1_000_000_000 {
+                t.now += 300;
+                t.yields(yields % 3);
+                yields += 1;
+            }
+            (yields, t.now - t0 - 1_000_000_000)
+        };
+        let (yields, late) = ask(RULES);
+        assert!(
+            yields < 6_000 && late <= 250_000,
+            "{yields}, {late} ns late"
+        );
+        let (before, _) = ask(PnSpinRules { sites: 0, ..RULES });
+        assert!(before > 3_000_000, "{before}");
+    }
+
+    #[test]
+    fn a_handoff_at_three_places_under_2_ms_is_not_delayed() {
+        assert_eq!(guest_loop(RULES, 1_500, 300, |i| i % 3).1, 0);
+    }
+
+    #[test]
+    fn work_between_yields_keeps_its_speed() {
+        // a grid walk (cell x and y), a list of 94,263 items, a loop over three states with its counter in memory
+        for (steps, work, x19) in [
+            (
+                40_000,
+                200,
+                (|i| i % 112 + ((i / 112) << 32)) as fn(u64) -> u64,
+            ),
+            (94_263, 1_000, |i| 0x1000_0000 - i * 0x18),
+            (40_000, 3_001, |i| i % 3),
+        ] {
+            let (took, sleeps) = guest_loop(RULES, steps, work, x19);
+            assert_eq!(sleeps, 0);
+            assert!(took <= steps * work + 3_000, "{took}");
+        }
+    }
+
+    #[test]
+    fn work_at_one_place_of_a_cycle_keeps_its_speed() {
+        // work before the first yield of each pass only; the counter is in memory
+        for pass in [&[1, 1, 2][..], &[1, 2, 1, 3], &[1, 2, 3, 4], &[1, 2, 3]] {
+            let mut t = Thread::new(RULES, false);
+            let t0 = t.now;
+            for _ in 0..1000 {
+                t.now += 100_000;
+                for &x19 in pass {
+                    t.yields(x19);
+                }
+            }
+            assert!(t.sleeps.is_empty(), "{pass:?}");
+            assert!(t.now - t0 <= 1000 * (100_000 + 1000 * pass.len() as u64));
+        }
+        // a poll over three places, then work with a yield at one of them
+        let mut t = Thread::new(RULES, false);
+        for i in 0..9_000 {
+            t.yields(i % 3);
+        }
+        let slept = t.sleeps.len();
+        for _ in 0..15 {
+            t.now += 100_000;
+            t.yields(2);
+        }
+        assert!(slept > 0 && t.sleeps.len() == slept);
+        // a short timed wait after work, then a yield at one of three places
+        let mut t = Thread::new(RULES, false);
+        for i in 0..3000 {
+            t.now += 15_000;
+            assert!(!t.poll());
+            t.now += 2_000;
+            t.yields(i % 3);
+        }
+        assert!(t.sleeps.is_empty());
+    }
+
+    #[test]
+    fn a_poll_over_three_places_leaves_a_learned_period_alone() {
+        let mut t = Thread::new(RULES, false);
+        let mut end = t.now;
+        for frame in 0..20 {
+            t.svc += 1;
+            let (t0, mut i) = (t.now, 0);
+            while t.now - t0 < 5_000_000 {
+                t.now += 300;
+                t.yields(10 + i % 3);
+                i += 1;
+            }
+            t.svc += 1;
+            let deadline = (end + 33_300_000).max(t.now);
+            while t.now < deadline {
+                t.yields(1);
+            }
+            end = t.now;
+            assert!(
+                frame < 8 || end - deadline <= 5_000,
+                "frame {frame}: {}",
+                end - deadline
+            );
+        }
+        assert!(!t.paced.is_empty());
+    }
+
+    #[test]
+    fn the_log_tells_a_count_from_a_wait() {
+        let mut t = Thread::new(RULES, false);
+        let mut tell = |x19: fn(u64) -> u64| {
+            t.svc += 1;
+            for i in 0..1000 {
+                t.now += 400;
+                t.yields(x19(i));
+            }
+            let mut out = [1 as c_char; 200];
+            // SAFETY: out has 200 bytes, and the call ends the text with a 0.
+            unsafe {
+                pn_sched_yield_kind(&mut t.w, out.as_mut_ptr(), out.len());
+                CStr::from_ptr(out.as_ptr()).to_str().unwrap().to_owned()
+            }
+        };
+        assert_eq!(
+            tell(|i| i),
+            "1000 in 0.0 s and 1 runs, 99% of them progress, 0.4 us of guest work between two, longest wait 0.00 ms, registers that moved: x19"
+        );
+        assert_eq!(
+            tell(|_| 7),
+            "1000 in 0.0 s and 1 runs, 0% of them progress, 0.4 us of guest work between two, longest wait 1.40 ms, registers that moved: none"
+        );
     }
 
     #[test]

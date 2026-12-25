@@ -1367,7 +1367,7 @@ void svc_thread_dump(void) {
 // These are cooperative boundaries, not an asynchronous guest-core scheduler.
 static int svc_thread_impl(int num, uint64_t *regs);
 // Yields, spin waits and short timed waits: how long each waits, and why, is crates/rt-scheduler/src/yield_wait.rs. This side reads the clock, sleeps, looks at the other threads and counts.
-// DM_SPIN is a comma list: 0 (the spin gate returns at once), poll=<µs>, backoff=0 (off)|<cap µs>[:<start µs>] (its cap and the run length after which it starts, default 250:2000), pace=0 (no yield pacing), sites=<1-4> (the yields one wait may loop over; off: the last two)
+// DM_SPIN is a comma list: 0 (the spin gate returns at once), poll=<µs>, backoff=0 (off)|<cap µs>[:<start µs>] (its cap and the run length after which it starts, default 250:2000), pace=0 (no yield pacing), sites=<0-4> (the yields one wait may loop over, default 4; 0: the last two only)
 // tests/test_yield_wait_old_c.py: begin
 static PnSpinRules g_spin_rules;
 static void spin_rules_read(void) {
@@ -1390,8 +1390,7 @@ static void yield_sleep(thr_t *me, uint64_t bo) {
     if (bo) { me->nbackoff++; atomic_fetch_add_explicit(&g_y_bo, 1, memory_order_relaxed); me->sleeping = 1; handoff_notify_unlocked(me); struct timespec ts = {0, (long)bo}; nanosleep(&ts, 0); me->sleeping = 0; }
     else sched_yield();
 }
-// Whether no guest thread other than me is busy: each one blocks, sleeps, waits in host code, waits at a yield or a spin gate (ypoll_until), or is the host's own. Looked up at most
-// every 100 µs per thread (it takes G)
+// Whether no other guest thread is busy: each blocks, sleeps, waits in host code, at a yield or a spin gate (ypoll_until), or is the host's own. Every 100 µs per thread at most (takes G)
 static int yield_others_idle(thr_t *me, uint64_t now) {
     if (me->ychk_ns && now - me->ychk_ns < 100000) return me->ychk_idle;
     int idle = 1;
@@ -1403,7 +1402,7 @@ static int yield_others_idle(thr_t *me, uint64_t now) {
     return idle;
 }
 // Every 30 s, from a yielding thread: the yields and how they waited, and the process's CPU time (Android has no power line; this one proves which back-off runs)
-static void yield_report(uint64_t now) {
+static void yield_report(thr_t *me, uint64_t now) {
     uint64_t last = atomic_load_explicit(&g_y_rep, memory_order_relaxed);
     if (!last) { atomic_compare_exchange_strong(&g_y_rep, &last, now); return; }
     if (now - last < 30000000000ull || !atomic_compare_exchange_strong(&g_y_rep, &last, now)) return;
@@ -1414,10 +1413,11 @@ static void yield_report(uint64_t now) {
     LOG("yields last %.0f s: %llu, back-off sleeps %llu (%llu before 2 ms: no other guest thread busy), waits paced to a learned period %llu (last %.2f ms)%s; process CPU %.0f%% (100 = one core)",
         s, (unsigned long long)(n - pn), (unsigned long long)(bo - pbo), (unsigned long long)(e - pe), (unsigned long long)(p - pp), per / 1e6, spin_rules()->pace ? "" : " [DM_SPIN pace=0]",
         pcpu && cpu > pcpu ? (cpu - pcpu) / 1e7 / s : 0);
+    char kind[320]; pn_sched_yield_kind(&me->ywait, kind, sizeof kind);
+    LOG("yields of %#x, one of the threads that yield: %s", me->handle, kind);
     pn = n; pbo = bo; pe = e; pp = p; pcpu = cpu;
 }
-// One yield SVC of the calling thread (me may be NULL); regs = the guest registers at the SVC.
-// Yields that make progress return at once (yield_wait.rs "Progress")
+// One yield SVC of the calling thread (me may be NULL); regs = the guest registers at the SVC. Yields that make progress return at once (yield_wait.rs "Progress")
 static void thr_yield(thr_t *me, const uint64_t *regs) {
     if (!me) { sched_yield(); return; }
     uint64_t y0 = now_ns();
@@ -1434,7 +1434,7 @@ static void thr_yield(thr_t *me, const uint64_t *regs) {
     if (s.wait) yield_sleep(me, s.sleep_ns);
     uint64_t ret = now_ns();
     atomic_store_explicit(&me->ypoll_until, pn_sched_yield_end(&me->ywait, s.wait, ret), memory_order_relaxed);
-    yield_report(ret);
+    yield_report(me, ret);
 }
 // A pass of a spin wait (patch_nso.py "Spin waits"; yield_wait.rs). gate = the gate's address, site = the loop head (module offset)
 void dm_spin_wait(uint64_t gate, uint64_t site) {

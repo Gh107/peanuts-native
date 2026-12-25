@@ -1212,7 +1212,7 @@ typedef struct PnWindowRate {
 /**
  * `DM_SPIN`, a comma list: `0` (the spin gate returns at once), `poll=<µs>`, `backoff=0` (off) or
  * `<cap µs>[:<start µs>]` (the longest sleep and the run length after which it starts), `pace=0` (no yield pacing),
- * `sites=<1-4>` (the yields one wait may loop over).
+ * `sites=<0-4>` (the yields one wait may loop over).
  */
 typedef struct PnSpinRules {
     /**
@@ -1228,7 +1228,7 @@ typedef struct PnSpinRules {
      */
     uint64_t poll_ns;
     /**
-     * The different yields one wait may loop over; 0: a yield is compared with the last two.
+     * The different yields one wait may loop over; 0: a yield is compared with the last two only.
      */
     uint32_t sites;
     /**
@@ -1274,6 +1274,38 @@ typedef struct PnYieldSites {
 } PnYieldSites;
 
 /**
+ * What a thread's yields looked like since `pn_sched_yield_kind` last told it.
+ */
+typedef struct PnYieldKind {
+    /**
+     * The registers at the last yield, and which of x19-x28 moved from one yield of a run to the next (bit 0: x19).
+     */
+    uint64_t regs[10];
+    uint32_t changed;
+    /**
+     * When the first of these yields came.
+     */
+    uint64_t since;
+    /**
+     * The runs of yields with no other SVC between them.
+     */
+    uint64_t runs;
+    uint64_t yields;
+    /**
+     * The yields that made progress.
+     */
+    uint64_t moved;
+    /**
+     * The guest's own time between two yields of a run, together.
+     */
+    uint64_t work_ns;
+    /**
+     * The longest wait.
+     */
+    uint64_t longest_ns;
+} PnYieldKind;
+
+/**
  * A thread's current waits; all zeroes at its start. Only the thread itself uses it, and C reads none of it.
  */
 typedef struct PnYieldWait {
@@ -1290,6 +1322,14 @@ typedef struct PnYieldWait {
     uint64_t sig;
     uint64_t sig2;
     struct PnYieldSites sites;
+    /**
+     * A step of this run came after more than `ASK_GAP_NS` of guest work.
+     */
+    bool worked;
+    /**
+     * When the run began by the last two yields alone: what counts once the loop worked, and what pacing learns from.
+     */
+    uint64_t t0_two;
     /**
      * When the last yield or timed-out short wait returned.
      */
@@ -1315,6 +1355,7 @@ typedef struct PnYieldWait {
     uint64_t period[4];
     uint64_t paced_t0;
     uint32_t periods;
+    struct PnYieldKind seen;
 } PnYieldWait;
 
 #ifdef __cplusplus
@@ -2394,6 +2435,18 @@ struct PnYieldStep pn_sched_yield_idle(struct PnYieldWait *w,
 uint64_t pn_sched_yield_end(struct PnYieldWait *w,
                             bool waited,
                             uint64_t ret);
+
+/**
+ * Writes what the thread's yields looked like since the last call into `out`, for the log: progress or a wait, which
+ * registers moved, how much the guest did between two. It tells a loop that only asks from one that works.
+ *
+ * # Safety
+ *
+ * `out` must point to `cap` writable bytes.
+ */
+void pn_sched_yield_kind(struct PnYieldWait *w,
+                         char *out,
+                         size_t cap);
 
 /**
  * A pass of a spin wait at `now`, after the thread's `svc`th SVC.
