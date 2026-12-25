@@ -69,6 +69,7 @@ public final class PackZipJvmTest {
         wrongTitle(new File(t, "title"));
         damaged(new File(t, "damaged"));
         swap(new File(t, "swap"));
+        buildFolder(new File(t, "build"));
         copyStream(new File(t, "stream"));
         System.out.println("ok " + n);
     }
@@ -188,6 +189,18 @@ public final class PackZipJvmTest {
         check(!new File(p.dir, "stale.bin").exists(), "the stale .partial was cleared");
         PackZip.swapIn(p.dir, target);
         check(read(new File(target, "main.patched.bin")).equals("code new") && !new File(packs, ID + ".replaced").exists(), "swapped in");
+    }
+
+    /** A pack folder of a build folder, <title ID>/pack: staged beside it, as PackUi and PackImport do, and swapped in twice */
+    static void buildFolder(File t) throws Exception {
+        File game = new File(t, "builds/" + ID), target = new File(game, "pack");
+        for (String tag : new String[] {"first", "second"}) {
+            Pack p = PackZip.stage(pack(new File(t, tag), ID, "c0ffee", tag), target.getParentFile(), ID);
+            check(p.dir.getParentFile().equals(game), "staged beside the pack folder: " + p.dir);
+            PackZip.swapIn(p.dir, target);
+            check(read(new File(target, "main.patched.bin")).equals("code " + tag), "swapped in: " + tag);
+            check(java.util.Arrays.equals(game.list(), new String[] {"pack"}), "nothing else is left in the game's folder");
+        }
     }
 
     static void copyStream(File t) throws Exception {

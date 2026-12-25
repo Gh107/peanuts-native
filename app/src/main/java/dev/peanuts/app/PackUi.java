@@ -19,7 +19,7 @@ import java.util.Set;
 /**
  * A game's Export pack… and Import pack… (its Manage sheet), over PackZip. Export writes the game's pack as one stored zip (peanuts-pack-&lt;id&gt;-&lt;version&gt;.zip)
  * into a folder the user picks; Import takes such a zip, or a pack folder, checks it (its title is this game's, its code fits the game build in the game folder:
- * PackCheck.blocking, a shader library is in it) and puts it into the app's packs/&lt;id&gt; (AppStorage), keeping the pack that was there until the new one is in.
+ * PackCheck.blocking, a shader library is in it) and puts it into the game's pack folder (AppStorage.pack), keeping the pack that was there until the new one is in.
  * The game's card then uses it (a picked pack folder is let go). An older library goes through the usual restamp or shader update at Play. Both refuse while the
  * game runs; Play waits while one works (busy).
  */
@@ -148,7 +148,7 @@ public final class PackUi {
     private static void importUri(MainActivity a, Game g, Uri doc) {
         if (!ready(a, g)) return;
         Context app = a.getApplicationContext();
-        File packs = AppStorage.packs(app), target = AppStorage.pack(app, g.titleId);
+        File target = AppStorage.pack(app, g.titleId);
         File cacheDir = app.getCacheDir();
         ContentResolver cr = app.getContentResolver();
         run(a, g, "Importing " + g.name + "'s pack…", () -> {
@@ -162,7 +162,7 @@ public final class PackUi {
                     throw new IOException("could not open the picked file: " + Ui.why(e), e);
                 }
                 tmp = PackZip.copyToCache(in, cacheDir, known, PackZip.COPY_SPARE);
-                return importSource(app, g, tmp, packs, target);
+                return importSource(app, g, tmp, target);
             } finally {
                 if (tmp != null) tmp.delete();
             }
@@ -172,22 +172,24 @@ public final class PackUi {
     private static void importRun(MainActivity a, Game g, File source) {
         if (!ready(a, g)) return;
         Context app = a.getApplicationContext();
-        File packs = AppStorage.packs(app), target = AppStorage.pack(app, g.titleId);
-        run(a, g, "Importing " + g.name + "'s pack…", () -> importSource(app, g, source, packs, target),
+        File target = AppStorage.pack(app, g.titleId);
+        run(a, g, "Importing " + g.name + "'s pack…", () -> importSource(app, g, source, target),
                 (r, err) -> importDone(a, g, target, err));
     }
 
-    private static File importSource(Context app, Game g, File source, File packs, File target) throws IOException {
+    private static File importSource(Context app, Game g, File source, File target) throws IOException {
         long need = size(source);
-        if (packs.getParentFile() != null && packs.getParentFile().getUsableSpace() < need + (256L << 20))
-            throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
+        File at = target.getParentFile();
+        while (at != null && !at.isDirectory()) at = at.getParentFile();   // a build folder's <title ID> may not be there yet
+        if (at != null && at.getUsableSpace() < need + (256L << 20))
+            throw new IOException("the pack needs " + SaveStore.size(need) + ", and " + at + " has " + SaveStore.size(at.getUsableSpace()) + " free");
         File remembered = Job.remembered(app);
         if (remembered != null && remembered.isFile()) {
             Job j = Job.read(remembered);
             if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
                 throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + "): let it finish, or forget it in its ⋯ Manage, first");
         }
-        Pack p = PackZip.stage(source, packs, g.titleId);
+        Pack p = PackZip.stage(source, target.getParentFile(), g.titleId);   // beside the pack folder: the rename stays on its storage
         try {
             String bad = PackCheck.blocking(app, p, new File(g.gameDir));
             if (bad != null) throw new IOException(bad);

@@ -315,6 +315,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (tmp != null) tmp.delete();', import_uri)
         self.assertIn('openInputStream(', import_uri)
 
+    def test_staged_beside_the_pack_folder(self):
+        """The last step is a rename, which fails between two storages: both imports unpack beside the pack folder, which a build folder may hold."""
+        self.assertIn('PackZip.stage(source, target.getParentFile(), g.titleId);', text(UP / 'PackUi.java'))
+        self.assertIn('Upstream.stage(source, g.target.getParentFile(), g.titleId);', text(OWN / 'pack/PackImport.java'))
+
 
 TID, VER = 0x040074A01BF12000, 458752   # the stub BuildConfig's Donkey Kong Bananza and its update
 
