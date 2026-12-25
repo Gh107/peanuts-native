@@ -977,7 +977,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + (f.srgb != 0));   // PEANUTS: texture readback: the write noted on the next line is a colour target's, through a view of this format (once a companion has asked: vka_readback.inc)
         vka_img_color_written_nobc(im, lv);   // PEANUTS: BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
-    R.ncolor = (uint32_t)n;
+    R.c_dc = pn_vkb_pass_colors((PnVkbPass *)&R.area, ca, n, draw_rast_colors(sh, d), (PnVkbClear *)PC.c, PC.n, DRAW_LIVE_I32(rg_rules, -1));   // R.ncolor; DM_VK_RG_RULES C1: the slots left empty, which a draw that writes one ends the pass for
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
     if (has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);

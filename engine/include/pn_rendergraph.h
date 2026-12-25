@@ -28,6 +28,12 @@
 
 #define PN_RG_RULE_L6_OVERWRITE (1 << 5)
 
+/**
+ * Of colour slots that name the same view only the one the pass's first draw writes is attached
+ * (`pn_vkb_pass_colors`, no render graph needed): a tiler would store the slot nobody wrote over
+ * the draws. A later draw that writes an empty slot ends the pass (`PN_RG_END_COLOR_STORE`). Off
+ * in default `-1` until run in games.
+ */
 #define PN_RG_RULE_C1_DUP_SLOTS (1 << 6)
 
 /**

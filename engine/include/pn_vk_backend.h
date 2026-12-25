@@ -5020,6 +5020,23 @@ int pn_vkb_scissored(const vka_img *im,
 void pn_vkb_clear_outside(const struct PnVkbClear *c);
 
 /**
+ * Gives `pass`, about to begin, its `n` colour slots (`colors`, `VkRenderingAttachmentInfo`). Under rule C1 of `rules`
+ * (`DM_VK_RG_RULES`) a slot whose view another slot keeps is left empty: the shader's outputs keep their numbers, and the
+ * `nclears` clears waiting for the pass go to the slot that keeps the view, in their order. `written`: the slots the pass's
+ * first draw writes. The result is the slots left empty: a draw that writes one needs another pass.
+ *
+ * # Safety
+ * `pass`, the `n` slots (at most 8) and the clears are the caller's own.
+ */
+uint8_t pn_vkb_pass_colors(struct PnVkbPass *pass,
+                           void *colors,
+                           int n,
+                           uint8_t written,
+                           struct PnVkbClear *clears,
+                           int nclears,
+                           int32_t rules);
+
+/**
  * Records an effect of the submission being recorded.
  *
  * # Safety

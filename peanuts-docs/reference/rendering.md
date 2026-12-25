@@ -751,6 +751,14 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md#found-on-this-game) 1.6.0 on an AYN Thor Pro (Adreno 740), Turnip Gen8 v39 and Mr. Purple T30 (GitHub issue #170 of Peanuts Native). Every log of the game in that tracker (issues #17, #25, #125 and #145, Peanuts Native 0.1.0 to 0.1.4) has `a pass samples the texture it renders (serial 258 level 1) through levels 0+6: sampled through the levels below it`, and Tears of the Kingdom's (#157) the same line.
 
 
+### A colour view bound to two slots loses the draws on a tiled GPU (Android)
+
+- **Symptom:** a room goes dark while the camera turns near a torch, or ice pillars vanish for single frames (two shrines of The Legend of Zelda: Breath of the Wild).
+- **Cause:** the game's first pass binds five colour slots, 1 and 2 to one view and 3 and 4 to another, and the shader writes 0, 1 and 3. Each slot became an attachment of its own. A GPU that draws in tiles loads the image into both slots of a pair and stores both, and the one nobody wrote, stored last, puts the old picture back over the draws.
+- **Fix:** opt-in, `DM_VK_RG_RULES` with bit `64` (`225216` with the default rules). `crates/rt-vk-backend/src/exec/colors.rs` attaches such a view only at the slot the pass's first draw writes, or at the first slot when it writes none. The other slots stay empty, so the shader's outputs keep their numbers. Clears that wait for the pass go to the slot that keeps the view. A later draw that writes an empty slot begins another pass. When one draw writes both slots, both stay attached, as before.
+- **Open:** off by default until it was run in games. A game whose draws change between the slots of a pair gets a pass per change.
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) 1.9.0 (Maka Rah and Kaya Wan shrines, AYN Thor with Turnip), by igawa6/peanuts-native PR 3646.
+
 ### A pass sampling its own attachment in tile memory (Android, Turnip)
 
 - **Symptom:** (Android, tiling drivers: Turnip on Adreno) players report wrong pictures in Breath of the Wild's shrines that go away with `TU_DEBUG=sysmem` in the game's extra environment (the reports came by chat, not as issues; the exact scene is not known). `TU_DEBUG=sysmem` makes Turnip render every pass in system memory instead of its tile memory (GMEM).

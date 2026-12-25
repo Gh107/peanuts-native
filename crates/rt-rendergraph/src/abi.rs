@@ -30,6 +30,10 @@ pub const PN_RG_RULE_L3_CROSS_FRAME: u32 = 1 << 2;
 pub const PN_RG_RULE_L4_TRANSIENT: u32 = 1 << 3;
 pub const PN_RG_RULE_L5_IMAGE_ONLY: u32 = 1 << 4;
 pub const PN_RG_RULE_L6_OVERWRITE: u32 = 1 << 5;
+/// Of colour slots that name the same view only the one the pass's first draw writes is attached
+/// (`pn_vkb_pass_colors`, no render graph needed): a tiler would store the slot nobody wrote over
+/// the draws. A later draw that writes an empty slot ends the pass (`PN_RG_END_COLOR_STORE`). Off
+/// in default `-1` until run in games.
 pub const PN_RG_RULE_C1_DUP_SLOTS: u32 = 1 << 6;
 /// The pass end's barrier also orders the inline update copy that follows it, which then needs
 /// no barrier of its own before it (`pn_rg_end_barrier`).

@@ -20,6 +20,7 @@ type Site = (&'static std::ffi::CStr, u32);
 
 pub mod blits;
 pub mod clears;
+pub mod colors;
 pub mod completion;
 pub mod copies;
 pub mod queries;
