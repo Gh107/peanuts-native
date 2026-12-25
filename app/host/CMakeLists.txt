@@ -150,6 +150,10 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
+# Both host variants use -O2 for Vulkan replay, guest memory reads and SVC dispatch, and NVN texture transfers.
+# Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
+file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
+set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${GFX}/nvn/nvn_texture.c PROPERTIES COMPILE_OPTIONS -O2)
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
@@ -229,9 +233,6 @@ function(nxhost_add tgt game)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
-  # The replay's draw path runs per draw (thousands a frame): -O2 there (the rest stays at the Mac host's -O1, a later option wins)
-  file(GLOB VKA_C ${GFX}/vk_android/*.c)
-  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
@@ -264,8 +265,6 @@ function(nxhost_add_generic tgt)
   pn_rt_link(${tgt})
   target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
-  file(GLOB VKA_C ${GFX}/vk_android/*.c)
-  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)
