@@ -899,13 +899,6 @@ void vka_lrz_touch(VkCommandBuffer cb, vka_img *cur, int loads, int mode) {
 // PEANUTS end
 
 // ---------- Soft textures (rt-texture soft.rs; profile tex_soft) ----------
-// How many of the finest levels a soft texture leaves out: DM_VK_TEX_SOFT_LEVELS (live, 1 by default, 1 to 3), leaving at least two levels. Each level out quarters what
-// is left: 1 keeps a quarter of the texture, 2 a sixteenth. For a game whose textures in use alone overrun memory (Mario Kart World on a 12 GB device: 3.9 GB of images in use)
-static uint32_t soft_levels(uint32_t levels) {
-    uint32_t n = TEX_LIVE_U32(tex_soft_levels, 1u); if (n < 1) n = 1; if (n > 3) n = 3;
-    return levels > 2 && n > levels - 2 ? levels - 2 : n;
-}
-static uint32_t d_levels_of(const tex_t *t) { return t->d.levels ? (uint32_t)t->d.levels : 1; }
 // A large block-compressed texture from the game's files (pn_tex_soft_candidate, with content from its storage: ST_TRACK / ST_FILL) is an image from texture level 1 (img_create's base, the mechanism a sparse texture's left-out levels use): uploads deswizzle texture level image level + base (rt-vk-backend texture/upload), views, render targets and copies map texture levels through vka_img_lv / pn_tex_image_levels, and a view of level 0 starts at level 1 while a copy of level 0 is skipped.
 // What the game sees differently: softer texels where level 0 would be sampled, and a size query, an explicit level of detail or a texel fetch with a level in a shader sees the image's numbering (one level lower, half the size), as for sparse textures.
 // A copy out of a soft texture, or into its level 0, makes it whole first (soft_harden: a new image from level 0, uploaded from its storage, swapped in place as img_own does), and its storage stays whole for every texture made over it from then on. Ported from plumber-racer-2 (MIT, copyright seedds: nvn_mtl.m tex_soft, tex_soft_level, soft_harden).
@@ -1233,7 +1226,11 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             soft = !base && soft_want(t, &f, mode);
             g_zwant = mode == ST_ZERO && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);   // (size: pn_mem_zshare_candidate)
             im = img_create_gl(t, &f);   // PEANUTS: GL interop
-            if (!im) { im = img_create(t, &f, soft ? soft_levels(d_levels_of(t)) : base); if (im && t->mem) MEM_SH(pn_mem_sh_made((uint64_t)(uintptr_t)t->mem, vka_frame())); }
+            if (!im) {
+                uint32_t start = soft ? pn_tex_soft_levels((uint32_t)t->d.levels, TEX_LIVE_U32(tex_soft_levels, 1u)) : base;
+                im = img_create(t, &f, start);
+                if (im && t->mem) MEM_SH(pn_mem_sh_made((uint64_t)(uintptr_t)t->mem, vka_frame()));
+            }
             g_zwant = 0;
             if (im && soft) soft_note(im, t);   // (a soft texture: from level 1, "Soft textures" above)
         }

@@ -127,6 +127,16 @@ pub unsafe extern "C" fn pn_tex_soft_candidate(t: *const PnTexSoftIn) -> bool {
         && t.block_w >= 2
 }
 
+/// First mip to keep for a soft candidate. DM_VK_TEX_SOFT_LEVELS defaults to one.
+/// Leave at least two levels in the image, even for a short chain.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_soft_levels(levels: u32, requested: u32) -> u32 {
+    if levels < 3 {
+        return 0;
+    }
+    requested.clamp(1, 3).min(levels - 2)
+}
+
 /// Texture level `*lv` as a level of an image that starts at texture level `base` and has `n` levels. false: the image does
 /// not hold it (a soft texture's level 0, a sparse texture's unmapped levels).
 ///
@@ -190,6 +200,18 @@ pub unsafe extern "C" fn pn_tex_whole_add(s: *mut PnTexWhole, key: u64) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soft_levels_keep_two_mips() {
+        for levels in 0..3 {
+            assert_eq!(pn_tex_soft_levels(levels, 1), 0);
+        }
+        for (levels, expected) in [(3, 1), (4, 2), (5, 3), (u32::MAX, 3)] {
+            assert_eq!(pn_tex_soft_levels(levels, u32::MAX), expected);
+            assert_eq!(pn_tex_soft_levels(levels, 0), 1);
+        }
+        assert_eq!(pn_tex_soft_levels(12, 2), 2);
+    }
 
     #[test]
     fn candidates() {
