@@ -533,7 +533,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIsNotNone(m_sweep)
         sweep = m_sweep.group(0)
         self.assertIn("(host.budget_mb)()", sweep)
-        self.assertIn("(cap, budget) => cap.min(budget)", sweep)
+        self.assertIn("(limit, budget) => limit.min(budget)", sweep)
         self.assertIn("DM_VK_IMG_DEAD={}", sweep)
 
         m_disc = re.search(r'HLE_FORCE\("_ZN2nn3hid14DisconnectNpadERKj".*?\n\}', hid_c, re.DOTALL)
