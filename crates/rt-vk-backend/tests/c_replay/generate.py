@@ -37,8 +37,17 @@ def program(new: bool) -> str:
         """From the line that starts with first up to the one that starts with end"""
         at = text.index('\n' + first) + 1
         return text[at:text.index('\n' + end, at) + 1]
+
+    def macro(name: str) -> str:
+        """Take the first definition, including its continuation lines."""
+        at = text.index(f'\n#define {name}(') + 1
+        end = text.index('\n', at)
+        while text[end - 1] == '\\':
+            end = text.index('\n', end + 1)
+        return text[at:end + 1]
+
     parts = {
-        'SWITCHES': between('#define EXEC_LIVE_BOOL(', '#define EXEC_LIVE_U32('),
+        'SWITCHES': macro('EXEC_LIVE_BOOL') + macro('EXEC_LIVE_I32'),
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',
         'BUFFERS': '' if new else between('static void buf_copy(', '// ---------- Clears'),
         'CLEARS': between('uint32_t vka_fmt_chan_mask(', '// ---------- Copies'),
