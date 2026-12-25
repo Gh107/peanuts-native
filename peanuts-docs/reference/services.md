@@ -666,6 +666,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `hle_hid.c` answers it. On Horizon a device is mounted when the npad's connected controller has the handle's style and an actuator on that side; the host reports it mounted when the channel has an output, as `GetVibrationDeviceInfo` reports the device.
 - **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md) 1.4.1, entering a Sand Kingdom pipe (`main+0x5d3150` asks for each handle of a controller whether any is mounted; GitHub issue #715). No other local game imports it.
 
+### Forced vibration sessions
+
+- **Symptom:** `[RED] sf: the game connects to service hid itself, which the host does not serve`, then `CRASH sig=11 addr=0` in `hid::detail::EndPermitVibrationSession` (`sdk+0x22779c` in SDK 4.5.0), under `hid::EndForcedVibrationSession`, at boot, before the first frame.
+- **Cause:** `BeginForcedVibrationSession` and `EndForcedVibrationSession` go to the `hid` service, which sm refuses, and the SDK reads the null service object. A session lets a game vibrate the controllers although the console's vibration setting is off.
+- **Fix:** `hle_hid.c` takes over both, and they do nothing: whether controllers vibrate stays with the player's own rumble setting.
+- **Found on:** Super Mario Party 1.0.0 (SDK 4.5.0, no profile yet), which ends a session at boot (`main+0x5510c8`).
+
 ### Whether an Ounce vibration device is mounted
 
 - **Symptom:** with rumble on, `[RED] sf: the game connects to service hid itself, which the host does not serve`, then an abort with Result 0xe15 at `sdk+0x6c8e54` under `nn::hid::detail::IsOunceVibrationDeviceMounted` / `nn::hid::IsOunceVibrationDeviceMounted`. In Ocarina of Time, the game aborts as soon as a button is pressed to play the ocarina (e.g. learning Zelda's Lullaby). With rumble off the game never asks.
