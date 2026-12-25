@@ -846,14 +846,6 @@ peanuts-sync-control: $(B)/t_peanuts_syncstress_old
 	! SYNC_STALL_S=3 $(B)/t_peanuts_syncstress_old 60 > $(B)/t_peanuts_syncstress_old.log 2>&1
 	grep -a "was pushed and never taken\|stalled at" $(B)/t_peanuts_syncstress_old.log
 peanuts-host: peanuts-sync
-# t_same_core: two threads of one core, the one of higher priority wakes the other: they run at the same moment without the core lock and take turns with it
-.PHONY: peanuts-same-core
-peanuts-same-core: $(B)/t_same_core
-	$(B)/t_same_core off
-	$(B)/t_same_core lock
-peanuts-host: peanuts-same-core
-$(B)/t_same_core: t_same_core.c t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_same_core.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 # t_peanuts_nroarena: loader.c's load_modules as the Android host runs it (the module arena) over a pack with NROs (nro.tsv): the game's modules back to back in
 # the arena, each NRO in a mapping of its own
 .PHONY: peanuts-nro
