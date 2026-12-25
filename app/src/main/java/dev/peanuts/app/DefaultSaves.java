@@ -229,13 +229,34 @@ public final class DefaultSaves {
             Result r = copyAll(a, from, to);
             a.runOnUiThread(() -> {
                 try { wait.dismiss(); } catch (RuntimeException e) { /* the activity went */ }
-                java.util.function.Consumer<Boolean> fin = ok -> { if (ok) commit(a, from, to, r.ids); after.accept(ok); };
+                java.util.function.Consumer<Boolean> fin = ok -> { if (ok) finish(a, from, to, r, after); else after.accept(false); };
                 boolean ok = r.stop == null;
                 if (gone(a)) { fin.accept(false); return; }
                 summary(a, from, to, r).setPositiveButton("OK", null)
                         .setOnDismissListener(x -> { if (ok && !r.differ.isEmpty()) ask(a, from, to, new ArrayList<>(r.differ), new ArrayList<>(), fin); else fin.accept(ok); }).show();
             });
         }, "nx-save-folder").start();
+    }
+
+    /** The last answer was given: the change takes effect, unless a game was played while the questions were open (its new progress is not in the copy) */
+    private static void finish(Activity a, String from, String to, Result r, java.util.function.Consumer<Boolean> after) {
+        if (gone(a)) { after.accept(false); return; }
+        AlertDialog wait = new dev.peanuts.ui.Sheet(a).setTitle("Saves folder").setMessage("Checking the saves").setCancelable(false).show();   // no game is started from here meanwhile
+        new Thread(() -> {
+            String played = null;
+            for (Map.Entry<String, Long> e : r.newest.entrySet()) {
+                File src = placeFor(a, from, e.getKey());
+                if (SaveStore.inUse(src) || SavesFolder.newest(src) != e.getValue()) { played = nameOf(a, e.getKey()); break; }
+            }
+            String name = played;
+            a.runOnUiThread(() -> {
+                try { wait.dismiss(); } catch (RuntimeException e) { /* the activity went */ }
+                if (name == null) { commit(a, from, to, r.ids); after.accept(true); return; }
+                if (gone(a)) { after.accept(false); return; }
+                new dev.peanuts.ui.Sheet(a).setTitle("Saves folder").setMessage(name + "'s save changed after it was copied: the game was played meanwhile. " + NOT_CHANGED
+                        + " The save is where it was. Stop the game, then try again.").setPositiveButton("OK", null).setOnDismissListener(x -> after.accept(false)).show();
+            });
+        }, "nx-save-folder-check").start();
     }
 
     /** The launcher's screen went away (finishing, or destroyed: recreated for a theme, a controller, another display): no question can be shown on it */
@@ -338,6 +359,7 @@ public final class DefaultSaves {
         final List<String> copied = new ArrayList<>(), same = new ArrayList<>(), overlapped = new ArrayList<>();
         final List<Differ> differ = new ArrayList<>();
         final java.util.Set<String> ids = new java.util.LinkedHashSet<>();   // the games the change concerns (commit)
+        final Map<String, Long> newest = new LinkedHashMap<>();   // the save each game with another place there had before the copy (SavesFolder.newest)
         String stop;   // why nothing was changed: the old folder is out of reach, a game runs, or a copy failed
     }
 
@@ -365,6 +387,7 @@ public final class DefaultSaves {
             File src = placeFor(a, from, e.getKey());
             if (to != null && SavesFolder.insidePart(new File(to), src)) { r.stop = "This folder is inside " + label(e) + "'s save. Pick another folder. " + NOT_CHANGED; return r; }
             if (SaveStore.inUse(src)) { r.stop = label(e) + " is running, or a backup or restore of its save is: stop it first. " + NOT_CHANGED; return r; }
+            if (!SaveStore.same(src, targetFor(a, to, e.getKey())) && !SavesFolder.holdsGameFiles(src)) r.newest.put(e.getKey(), SavesFolder.newest(src));
         }
         for (Map.Entry<String, String> e : ids.entrySet()) {
             File src = placeFor(a, from, e.getKey()), dst = targetFor(a, to, e.getKey());

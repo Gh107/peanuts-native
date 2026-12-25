@@ -39,6 +39,13 @@ final class SavesFolder {
         return false;
     }
 
+    /** The time of the newest file of a game's save here, every user's and the device's; 0 for none. Another value later: the game was played in between */
+    static long newest(File save) {
+        long t = SaveCompare.newest(save);
+        for (File u : UserSaveDirs.others(save).values()) t = Math.max(t, SaveCompare.newestIn(u));
+        return t;
+    }
+
     /** The title ID a folder in the saves folder belongs to (named the title ID alone), else null; a device or user save beside it is not one */
     static String idOf(String folder) {
         return TITLE_ID.matcher(folder).matches() ? folder.toUpperCase(Locale.ROOT) : null;

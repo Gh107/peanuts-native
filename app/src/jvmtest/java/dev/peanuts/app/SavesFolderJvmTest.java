@@ -116,6 +116,10 @@ public final class SavesFolderJvmTest {
         check(SaveStore.scan(SaveStore.device(src)).diff(SaveStore.scan(SaveStore.device(dst))) == null, "the device save beside it");
         check(SaveStore.scan(user).diff(SaveStore.scan(new File(dst.getPath() + SaveStore.USER_SUFFIX + UID))) == null, "the other user's save beside it");
         check(new File(dst, "save/slot2.bin").lastModified() == when + 1000, "each file keeps its time");
+        check(SavesFolder.newest(src) == when + 1000 && SavesFolder.newest(dst) == when + 1000, "the newest file's time, the same in the copy");
+        write(new File(user, "userdata.dat"), "second user", when + 2000);
+        check(SavesFolder.newest(src) == when + 2000, "another user played meanwhile");
+        write(new File(user, "userdata.dat"), "second user", when);
         check(!leftover.exists(), "a staging folder a stopped copy left is cleared");
         String[] names = root.list();
         boolean staging = false;

@@ -47,7 +47,7 @@ class SavesFolderJvm(unittest.TestCase):
 
     def test_jvm(self):
         with tempfile.TemporaryDirectory() as d:
-            srcs = [SRC / 'SaveStore.java', SRC / 'SaveMigrate.java', SRC / 'UserSaveDirs.java', SRC / 'SavesFolder.java', RULES_TEST]
+            srcs = [SRC / 'SaveStore.java', SRC / 'SaveMigrate.java', SRC / 'UserSaveDirs.java', SRC / 'SaveCompare.java', SRC / 'SavesFolder.java', RULES_TEST]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.SavesFolderJvmTest'], capture_output=True, text=True)
@@ -151,7 +151,11 @@ class ThirdReview(unittest.TestCase):
         self.assertNotIn('lives(a, id,', copy, 'copyAll writes no record of where a game lives')
         self.assertIn('r.ids.addAll(ids.keySet());', copy)
         changed = between(s, 'public static void changed(', '/** The launcher')
-        self.assertIn('java.util.function.Consumer<Boolean> fin = ok -> { if (ok) commit(a, from, to, r.ids); after.accept(ok); };', changed)
+        self.assertIn('java.util.function.Consumer<Boolean> fin = ok -> { if (ok) finish(a, from, to, r, after); else after.accept(false); };', changed)
+        self.assertLess(copy.index('r.newest.put(e.getKey(), SavesFolder.newest(src));'), copy.index('SavesFolder.copySave(src, dst);'), 'noted before the copy')
+        finish = between(s, 'private static void finish(', '/** The launcher')
+        self.assertIn('if (SaveStore.inUse(src) || SavesFolder.newest(src) != e.getValue())', finish, 'a game played meanwhile has newer progress than its copy')
+        self.assertIn('if (name == null) { commit(a, from, to, r.ids); after.accept(true); return; }', finish, 'only then does the change take effect')
         self.assertIn('if (gone(a)) { fin.accept(false); return; }', changed, 'a screen that went away changes nothing')
         ask = between(s, 'private static void ask(', 'private static void copyChosen(')
         self.assertIn('if (gone(a)) { after.accept(false); return; }', ask)
