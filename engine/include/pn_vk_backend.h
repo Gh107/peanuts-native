@@ -3893,7 +3893,7 @@ typedef struct PnVkbAstcDispatch {
  * `WriteTexels` wrote a region of a texture, and no other bytes of its storage.
  */
 typedef struct PnVkbRegionWrite {
-    uint64_t serial;
+    const PnNvnTexture *tex;
     uint32_t level;
     uint32_t layer;
     /**

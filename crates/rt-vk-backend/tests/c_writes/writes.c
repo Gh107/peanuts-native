@@ -434,6 +434,38 @@ static void state(void) {
     }
     for (int i = 0; i < TEXTURES; i++) if (textures[i].serial) { put(pn_tex_map_get(&g_tc.early, textures[i].serial) != NULL); put(pn_tex_map_get(&g_tc.early_followed, textures[i].serial) != NULL); }
 }
+#ifdef NEW
+// Since the C: a write of all of a plain texture's texels replaces what the GPU drew into its storage, through this texture object or an earlier one. The rounds above write
+// no whole one the GPU drew, so their sums are the C's
+static bool still_the_gpus(tex_t *drawn, const tex_t *written_to, NVNcopyRegion r, uint64_t copy_back) {   // whether a write leaves the image of `drawn` the GPU's
+    vka_img *im = image_of(drawn);
+    im->gpu_owned = 1, im->cpu_dirty = 0, im->wb_fence = copy_back;
+    gpb_tex_write_region(written_to, 0, 0, &r, source, 0, 0);
+    return im->gpu_owned;
+}
+static void whole_writes(void) {
+    enum { W = 32 };
+    const NVNcopyRegion all = {0, 0, 0, W, W, 1}, part = {0, 0, 0, W, W - 1, 1};
+    tex_t t[3];
+    for (int i = 0; i < 3; i++) {   // the third has two levels
+        t[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .serial = ++serials, .mem = space + (i == 2) * PLACE, .pool = &pools[0]};
+        t[i].d = (nvn_texdesc){.target = NVN_TEXTURE_TARGET_2D, .format = 0x25, .width = W, .height = W, .depth = 1, .levels = i == 2 ? 2 : 1};
+        pn_tex_layout(&t[i].d, false, &t[i].L);
+        if (i == 1) continue;
+        vka_img *im = make_image(&t[i]);
+        im->m.z = 0, im->f.kind = 0, im->inited = 1, im->is_video = im->rsc = 0, im->base = 0, im->tf = 0;
+        pn_tex_live_add(&g_tc.live, im, im->mem), pn_tex_map_put(&g_tc.images, t[i].serial, im);
+    }
+    vka_img *im = image_of(&t[0]);
+    if (!still_the_gpus(&t[0], &t[0], part, 0) || im->rw_pend) abort();
+    if (!still_the_gpus(&t[2], &t[2], all, 0)) abort();
+    if (!still_the_gpus(&t[0], &t[0], all, done + 1)) abort();   // (its copy into the storage would go over the write)
+    if (still_the_gpus(&t[0], &t[0], all, done) || im->rw_pend != 1 || im->cpu_dirty) abort();   // these texels alone
+    // an earlier texture's image, which the new one takes over at its first use: read from the storage, not after the regions that waited
+    if (!still_the_gpus(&t[0], &t[1], part, 0) || !pn_tex_map_get(&g_tc.early, t[1].serial)) abort();
+    if (still_the_gpus(&t[0], &t[1], all, 0) || !im->cpu_dirty || im->rw_pend || im->refs != 1) abort();
+}
+#endif
 int main(int argc, char **argv) {
     int only = argc > 1 ? atoi(argv[1]) : -1;   // the round to print step by step, and the step to trace
     if (argc > 2) traced = atoi(argv[2]);
@@ -458,6 +490,11 @@ int main(int argc, char **argv) {
         }
         printf("%d: %016llx, %d images, %llu textures\n", round, (unsigned long long)sum, g_nlive, (unsigned long long)serials);
     }
+#ifdef NEW
+    const uint32_t lines = happened[0];   // (the C has none of what follows)
+    whole_writes();
+    happened[0] = lines;
+#endif
     printf("%u log lines, %u barriers, %u regions copied, %u without staging, %u copies into aliases, %u of them of several regions, %u encoded aliases, %u evicted, %u draws read an alias that waited, %u levels mirrored, %u storages read again\n",
            happened[0], happened[1], happened[3], happened[2], happened[4], happened[5], happened[6], happened[7], happened[8], happened[9], happened[10]);
     return 0;
