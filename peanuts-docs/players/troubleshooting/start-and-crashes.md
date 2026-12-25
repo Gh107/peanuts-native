@@ -86,13 +86,14 @@ When the driver stops a game that is on the screen, the game starts again by its
 
 - **The GPU driver stopped**: "The game could not start again by itself", with the reason. When it says that the GPU driver still holds the game, restart the device, then start the game from Home.
 
-For the codes below the notice also names the safest next step for your phone and this game. Its button does it:
+For the codes below the notice also names a next step for your phone and this game. Its button does it:
 
 | The button | What it does | To change it back |
 |---|---|---|
 | **Play with the phone's driver** | This game uses the phone's own GPU driver from now on, and starts. | The game's settings › **GPU driver** |
 | **Choose driver** | Opens the GPU drivers for this game. | The same page |
-| **Play at 0.75x** | Draws this game smaller, which gives the GPU less to do, and starts it. | The game's settings › **Resolution scale** |
+| **Play at 1x** | On a Mali GPU, only when the game is set smaller: starts it at its own size, as a try. It may stop again. | The game's settings › **Resolution scale** |
+| **Play at 0.75x** | On other GPUs: draws this game smaller, which gives the GPU less to do, and starts it. | The game's settings › **Resolution scale** |
 
 | Code | The notice says | What to do |
 |---|---|---|

@@ -50,7 +50,7 @@ final class CrashOffer {
             return;
         }
         if (step == CrashHelp.Step.SYSTEM) GpuDriver.leave(a, title, left);
-        else ResScale.set(a, title, 3);
+        else ResScale.set(a, title, step == CrashHelp.Step.FULL ? ResScale.ONE : 3);
         if (g != null) a.launch(g);
         else dev.peanuts.ui.Toasts.makeText(a, "Set for its next start", android.widget.Toast.LENGTH_LONG).show();   // no longer on Home
     }
