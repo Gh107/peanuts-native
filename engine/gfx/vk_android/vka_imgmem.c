@@ -1,4 +1,4 @@
-// Image memory: small images share 64 MiB blocks instead of a VkDeviceMemory each (peanuts-docs/development/android/PORTING.md, NVN → Vulkan replay, Textures).
+// Image memory: small images share blocks of 64 MiB (16 with less than 9 GiB of RAM) instead of a VkDeviceMemory each (peanuts-docs/development/android/PORTING.md, NVN → Vulkan replay, Textures).
 // Every image had a dedicated allocation of its own. Beside the placed pool segments (vka_mem.c) that runs into the device's maxMemoryAllocationCount: Mario Kart World's
 // image allocations all failed from about 2,300 images on (beside 1,732 segments, "-2; 262 MiB in images", small images too), and Donkey Kong Bananza keeps about 7,200.
 // The count problem is thousands of small images, so only an image under VKA_IMEM_MAX (4 MiB) whose memory requirements neither require nor prefer a dedicated allocation
@@ -8,7 +8,7 @@
 // Memory overhead: block space no image uses is committed memory too (the "free in blocks" of the stats line), which matters to a game near the low-memory killer (Donkey Kong
 // Bananza: 8.07 GB RSS, killed at about 9.2 GB); an earlier version rounded every image up to a power of two (a third more for mipped textures, up to half for 8-16 MiB ones).
 // Lifetime: as before, an image's memory is given back in pn_vkb_tex_image_destroy, which runs once the GPU is done with the image (vka_after), after vkDestroyImage. A block with no image
-// left is freed, except one empty block a memory type keeps for the next images. The 64 MiB vkAllocateMemory runs outside the lock (other threads' allocations and frees go on).
+// left is freed, except one empty block a memory type keeps for the next images. A block's vkAllocateMemory runs outside the lock (other threads' allocations and frees go on).
 // Large never-written GPU-content images instead alias one zeroed allocation per create info (vka_imem_bind_zero; vka_tex.c "Zero-shared images")
 #include "vka.h"
 #include <stdlib.h>
@@ -24,31 +24,22 @@
 #define IMEM_LIVE_BOOL(field, def) (def)
 #endif
 #define UNIT 256ull
-#define BLOCK (64ull << 20)
 #define VKA_IMEM_MAX (4ull << 20)            // images of at least 4 MiB keep their own allocation
+// A block's size. An image that stays keeps its whole block, so a phone of the 8 GB class takes smaller ones; more RAM keeps the fewer allocations
+static uint64_t block_size(void) {
+    uint64_t mb = pn_mem_total_mb_cached();
+    return (mb && mb < 9216 ? 16ull : 64ull) << 20;
+}
 typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type; PnMemExtents *free; } iblock;
 static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
 static pthread_mutex_t g_imu = PTHREAD_MUTEX_INITIALIZER;
-// Low-memory (< 6 GiB) zero-slack policy: release empty 64 MiB blocks instead of parking one per memory type.
-static int imem_zero_slack(void) {
-    static _Atomic int cached = -1;
-    int v = atomic_load_explicit(&cached, memory_order_relaxed);
-    if (v >= 0) return v;
-    long long kb = 0;
-    FILE *mf = fopen("/proc/meminfo", "re");
-    char ml[128];
-    while (mf && fgets(ml, sizeof ml, mf))
-        if (sscanf(ml, "MemTotal: %lld kB", &kb) == 1) break;
-    if (mf) fclose(mf);
-    int zs = pn_mem_pool_zero_slack(pn_mem_pool_ram_tier(kb > 0 ? (uint64_t)(kb / 1024) : 0)) ? 1 : 0;
-    atomic_store_explicit(&cached, zs, memory_order_relaxed);
-    return zs;
-}
+// Low-memory (< 6 GiB) zero-slack policy: release empty blocks instead of parking one per memory type.
+static int imem_zero_slack(void) { return pn_mem_pool_zero_slack(pn_mem_pool_ram_tier(pn_mem_total_mb_cached())); }
 // Stats (under g_imu): blocks, images in blocks (count, units' bytes, the images' own sizes), dedicated allocations (count, bytes), blocks freed, block allocations that failed
 static struct { uint64_t blocks, runs, run_bytes, req_bytes, ded, ded_bytes, freed, fail; } S;
 // Shared memory for the image (it fits a block): 1, or 0 (a dedicated allocation)
 static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
-    if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
+    if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || block_size() > V.max_alloc
         || !vk.vkGetImageMemoryRequirements2) return 0;
     VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
@@ -86,8 +77,9 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
     pthread_mutex_unlock(&g_imu);
     if (!got) {   // a new block, allocated without the lock; another thread may have added one meanwhile, which is tried first
         iblock *nb = calloc(1, sizeof *nb);
-        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = BLOCK, .memoryTypeIndex = type};
-        int ok = nb && (nb->free = pn_mem_ext_new((uint32_t)(BLOCK / UNIT))) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
+        const uint64_t size = block_size();
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = size, .memoryTypeIndex = type};
+        int ok = nb && (nb->free = pn_mem_ext_new((uint32_t)(size / UNIT))) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
         if (nb && !ok) nb->dm = VK_NULL_HANDLE;
         pthread_mutex_lock(&g_imu);
         for (iblock *b = g_blocks[type]; b && !got; b = b->next) got = take(b, n, al, mr, m);
@@ -284,10 +276,11 @@ void vka_imem_trim(int drop_all_empty) {
 }
 // For the stats line: the blocks, the bytes the images in them take, what rounding to units and the blocks' free space leave unused, the dedicated allocations
 void vka_imem_stats(char *o, size_t n) {
+    const uint64_t size = block_size();
     pthread_mutex_lock(&g_imu);
     snprintf(o, n, "image memory: %llu blocks (%.0f MiB, %llu freed), used %.1f MiB by %llu images (wasted %.2f MiB rounding to units, %.1f MiB free in blocks), %llu dedicated (%.0f MiB)",
-             (unsigned long long)S.blocks, S.blocks * (double)BLOCK / 1048576.0, (unsigned long long)S.freed, S.req_bytes / 1048576.0, (unsigned long long)S.runs,
-             (S.run_bytes - S.req_bytes) / 1048576.0, (S.blocks * (double)BLOCK - S.run_bytes) / 1048576.0, (unsigned long long)S.ded, S.ded_bytes / 1048576.0);
+             (unsigned long long)S.blocks, S.blocks * (double)size / 1048576.0, (unsigned long long)S.freed, S.req_bytes / 1048576.0, (unsigned long long)S.runs,
+             (S.run_bytes - S.req_bytes) / 1048576.0, (S.blocks * (double)size - S.run_bytes) / 1048576.0, (unsigned long long)S.ded, S.ded_bytes / 1048576.0);
     if (S.fail) { size_t l = strlen(o); snprintf(o + l, n - l, "; %llu block allocations failed (those images dedicated)", (unsigned long long)S.fail); }
     uint64_t zi, za, zb, zs, zmade, zowned; pn_mem_zshare_stats(Z, &zi, &za, &zb, &zs, &zmade, &zowned);
     if (zmade) { size_t l = strlen(o);

@@ -72,7 +72,7 @@ In `PnRamTier::LowMem`:
 
 - `decide_init` always forces deferral for ordinary pools, even if a caller passes `defer_ordinary = false`.
 - `allocation_size_with_slack` rounds strictly to the requested alignment using saturating arithmetic, preventing wrap-around on malformed inputs and adding zero spare padding.
-- `vka_imgmem.c` frees empty 64 MiB shared image-memory blocks immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 64 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
+- `vka_imgmem.c` frees empty shared image-memory blocks (16 MiB with less than 9 GiB of RAM, else 64 MiB) immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 16 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
 
 ### 3.2 `gmem_active` Gating for Texture-Only Pools
 
@@ -131,7 +131,7 @@ In `engine/gfx/vk_android/vka_mem.c`:
 - `mem_ram_tier()` caches `/proc/meminfo` once in an `_Atomic int` outside all locks.
 - `gpb_pool_add()` calls `pn_mem_pool_decide_init()` before taking `g_pmu` and never holds `g_pl` or `g_rw`.
 - `vka_mem_set_gmem_active()` touches only `GMEM_ACTIVE` (plus `VLOG` outside any table lock).
-- In `engine/gfx/vk_android/vka_imgmem.c`, `imem_zero_slack()` uses a cached `_Atomic int` and is checked under `g_imu` right next to the existing `empties > 1` check. It performs no nested locking and releases `g_imu` before calling `vkFreeMemory`.
+- In `engine/gfx/vk_android/vka_imgmem.c`, `imem_zero_slack()` asks rt-memory for the RAM tier (`pn_mem_total_mb_cached()`) and is checked under `g_imu` right next to the existing `empties > 1` check. It performs no nested locking and releases `g_imu` before calling `vkFreeMemory`.
 
 Race condition protection between materialization and finalization is codified in `can_finalize_now`, `next_on_finalize`, and `finish_materialize`:
 
@@ -191,7 +191,7 @@ Consider a 5.5 GiB Android phone using Mali stock `AhbAlias` running a title tha
 
 1. **Initialization (`nvnMemoryPoolInitialize`):**
    - `mem_ram_tier()` parses `MemTotal` from `/proc/meminfo` once and caches `PnRamTier::LowMem` (`< 6144 MiB`).
-   - `vka_imgmem.c` caches `imem_zero_slack() == 1` so empty 64 MiB image-memory blocks are returned immediately instead of staying parked.
+   - `vka_imgmem.c` caches `imem_zero_slack() == 1` so empty image-memory blocks are returned immediately instead of staying parked.
    - Pool A enters `StagingOnly` (zero `AHardwareBuffer` allocated, zero dmabuf fd consumed).
    - Pool B enters `Deferred` with `use_parts = true` and `part_gran_bytes = 16 MiB` (zero gralloc allocation yet).
    - Pool C enters `Deferred` (stays anonymous or file-backed if `DM_MEM_FILEBACK` applies).
@@ -205,7 +205,7 @@ Consider a 5.5 GiB Android phone using Mali stock `AhbAlias` running a title tha
 4. **Scene teardown and pool finalization:**
    - If a pool is still `Deferred` or `StagingOnly`, finalization skips GPU fence waits and unplace swaps entirely and transitions directly to `Finalized`.
    - If a pool is `Materializing` on another thread, `on_finalize` returns `Finalizing`, causing the finalizer to wait on `g_lzcv`. When materialization finishes, `finish_materialize` keeps `Finalizing` so the newly created backing is discarded cleanly instead of leaked as `Resident`.
-   - When the last small image inside a 64 MiB `vka_imgmem.c` block is freed, `imem_zero_slack()` causes the block to be freed back to the Vulkan driver immediately.
+   - When the last small image inside a `vka_imgmem.c` block is freed, `imem_zero_slack()` causes the block to be freed back to the Vulkan driver immediately.
 
 ## 11. Failure Modes and Diagnostics
 
@@ -254,7 +254,7 @@ Both hooks preserve existing lock order, leave ledger comments untouched, and av
 | :--- | :--- | :--- | :--- |
 | Rust policy state | 1 `AtomicBool` (`GMEM_ACTIVE`) | 1 `AtomicBool` | 1 `AtomicBool` |
 | C cached tier | 1 `_Atomic int` per translation unit | 1 `_Atomic int` | 1 `_Atomic int` |
-| Empty 64 MiB `vka_imgmem` blocks | 0 retained per memory type | 1 retained per memory type | 1 retained per memory type |
+| Empty `vka_imgmem` blocks | 0 retained per memory type | 1 retained per memory type | 1 retained per memory type |
 | Allocation slack | Zero (exact alignment only) | Exact alignment | Exact alignment |
 | Potential CPU overhead | Slightly more `vkAllocateMemory` churn if image count oscillates near 0 | None | None |
 | Potential stutter risk | First materialization deferred to lookup (same as existing lazy path) | Same as existing lazy path | Same as existing lazy path |
