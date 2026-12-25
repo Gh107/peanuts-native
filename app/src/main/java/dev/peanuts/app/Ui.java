@@ -180,8 +180,8 @@ public final class Ui {
 
     /** What went wrong, never null: an error without words of its own (a file that ends too early has none) read as "it went well" where null means that */
     static String why(Exception e) {
-        if (e instanceof java.io.EOFException) return "the file ends too early: it was not copied or downloaded completely";
-        return e.getMessage() != null ? e.getMessage() : e.toString();
+        if (e.getMessage() != null) return e.getMessage();
+        return e instanceof java.io.EOFException ? "the file ends too early: it was not copied or downloaded completely" : e.toString();
     }
 
     /**

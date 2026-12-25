@@ -55,7 +55,7 @@ public final class ProgramSwitchActivity extends Activity {
             problem = PackCheck.blocking(this, p, game);
             if (problem == null && Pack.playableLibrary(packDir, target.titleId) == null) problem = Pack.libraryProblem(packDir, target.titleId);
         } catch (IOException e) {
-            problem = e.getMessage();
+            problem = Ui.why(e);
         }
         if (problem != null) { showError(req, card, "Cannot start " + target.name, problem); return; }
         gameEnv(target);
