@@ -1960,7 +1960,8 @@ fn scan_stream<R: Read + Seek>(
     reader.read_exact(&mut head[..head_len])?;
 
     if head_len >= 4 && &head[..4] == b"PK\x03\x04" {
-        let budget = usize::try_from(total_size).unwrap_or(usize::MAX).saturating_mul(NEST_DEPTH_LIMIT);
+        // Repetitive data deflates about 1000 times, so a small archive may expand to what one loose file may hold.
+        let budget = usize::try_from(total_size).unwrap_or(usize::MAX).saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
         return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
     }
 

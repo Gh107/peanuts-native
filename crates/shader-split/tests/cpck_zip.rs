@@ -169,3 +169,27 @@ fn repeated_member_range_is_rejected() {
     let mut out = ShaderCollector::new(Default::default());
     assert!(scan_blob(&b, "a.zip", &mut out).is_err());
 }
+
+#[test]
+fn members_that_deflate_well_keep_their_neighbors() {
+    // An empty height map deflates about 1000 times, far over 16 times a small archive.
+    let shader = cache(ShaderStage::Vs);
+    let map = vec![0; 1 << 20];
+    let b = zip(&[("map", &map), ("a.fxcb", &shader)], true);
+    assert!(b.len() * 16 < map.len());
+    let scan = |limit| {
+        let mut out = ShaderCollector::new(Default::default());
+        scan_reader(
+            Cursor::new(&b),
+            b.len() as u64,
+            "a.pak",
+            "a.pak",
+            &mut out,
+            limit,
+        )
+        .map(|()| out.unique_count())
+    };
+    assert_eq!(scan(2 << 20).unwrap(), 1);
+    // The members together still have to fit in the limit.
+    assert!(scan(1 << 20).is_err());
+}
