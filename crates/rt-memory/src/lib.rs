@@ -33,6 +33,7 @@
 //! - [`tail`]: the guest ranges of a frame's tail (`DM_NVN_TAIL_RELEASE`, through `rt-vk-backend`).
 //! - [`tex_defer`]: bounded interval-coalescing queue for deferred texture-pool address ranges.
 //! - [`small_blocks`]: the pieces small pools have of shared blocks, where each allocation takes milliseconds.
+//! - [`prot_cache`]: the protections of the guest block's pages, kept current by the changes made here (`vka_mem.c`).
 //! - [`scratch_keep`]: how much idle upload and scratch memory the replay keeps, after the most it needed at once lately.
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
@@ -83,6 +84,7 @@ pub mod pool_heir;
 pub mod pool_late;
 pub mod pool_parts;
 pub mod pool_policy;
+pub mod prot_cache;
 pub mod prot_runs;
 pub mod sa_align;
 pub mod scratch_keep;
