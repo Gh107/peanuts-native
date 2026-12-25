@@ -14,6 +14,11 @@ final class SaveFailed {
 
     private static final long QUIET_MS = 30_000;   // a game may try again and again
     private static long said = -QUIET_MS;
+    // A save opened read-only is told of when it is opened and at each Commit after it. The first two are QUIET_MS apart, so the first save the player makes is told of
+    // too; then every RO_QUIET_MS
+    private static final long RO_QUIET_MS = 300_000;
+    private static long roSaid;
+    private static int roTimes;
 
     /** On a plain thread; err: the errno of the first write that failed, negative for a save that stays read-only until the game is started again */
     static void say(int err) {
@@ -21,8 +26,14 @@ final class SaveFailed {
         if (a == null) return;
         a.runOnUiThread(() -> {
             long now = SystemClock.elapsedRealtime();
-            if (a.isFinishing() || now - said < QUIET_MS) return;
-            said = now;
+            if (a.isFinishing()) return;
+            if (err < 0) {
+                if (roTimes > 0 && now - roSaid < (roTimes > 1 ? RO_QUIET_MS : QUIET_MS)) return;
+                roSaid = now; roTimes++;
+            } else {
+                if (now - said < QUIET_MS) return;
+                said = now;
+            }
             int e = Math.abs(err);
             boolean full = e == OsConstants.ENOSPC || e == OsConstants.EDQUOT;
             // Android cuts a note after two lines (about 90 characters): what matters comes first
