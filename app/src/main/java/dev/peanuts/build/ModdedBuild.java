@@ -171,7 +171,7 @@ public final class ModdedBuild {
         List<String> modules = normalModules(variantPack);
         if (modules == null || modules.isEmpty()) return "its build is not complete";
         for (String m : modules)
-            if (!new File(variantPack, m + ".patched.bin").isFile() || !new File(variantPack, m + ".android.key").isFile()) return "its build did not finish: " + m;
+            if (!new File(variantPack, m + ".patched.bin").isFile() || !new File(variantPack, m + ".fixups.tsv").isFile() || !new File(variantPack, m + ".android.key").isFile()) return "its build did not finish: " + m;
         return null;
     }
 

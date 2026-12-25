@@ -87,7 +87,7 @@ class Ambient(unittest.TestCase):
     def test_glass_follows_only_a_moving_background(self):
         glass = read(UI / 'Glass.java')
         self.assertIn('boolean live = now - liveAt >= LIVE_MS && Backdrop.live(r);', glass)
-        self.assertIn('if (live || was == null || was != at) { e.setValue(at); v.invalidate(); }', glass)
+        self.assertIn('if (live && at != OFF || was == null || was != at) { e.setValue(at); v.invalidate(); }', glass)
         live = method(read(UI / 'Backdrop.java'), 'static boolean live(View root) {')
         self.assertIn('now - e.getValue()[1] < 100', live, 'a background that stopped drawing stops its glass within 100 ms')
 

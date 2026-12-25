@@ -1,3 +1,5 @@
 # kit notes	format 1
+version	1.0.1	2026-12-24	0.2.3	29da614e816c0a9fae2662bda8e838fda59ae5bc6a27f18d72ae2293377be21a
+changed	Two of its shader settings come from its kit now, not from the app. Nothing changes in play.	igawa6	3505,3546,3596
 version	1.0.0	2026-12-10	0.2.0	44a9fcf5196ba353df6b9b75eea910ab04feb03207c8d9953558c0c064fa623e
 new	Builds version 1.0.6.	tapionallanaire	223,580,2491

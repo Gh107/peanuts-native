@@ -608,7 +608,7 @@ final class SetupPage {
         words.run();
         PUi.add(body, say, 12);
         View next = main(a, "Continue", null, v -> {
-            dev.peanuts.build.PnkFeedClient.allowFeed(a, lookForKits);
+            dev.peanuts.build.KitsAhead.allow(a, lookForKits);
             dev.peanuts.build.KitsAhead.schedule(a);
             KitsUi.updateSyncButtons();
             go(a, SetupSteps.next(Step.KITS));

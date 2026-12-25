@@ -223,6 +223,25 @@ final class RewriteKey {
     /** Raised when RewriteKey's formula changes: a kept key of the earlier formula is then never read (KeyCache) */
     static final String FORMULA = "rewrite keys 2";
 
+    /** {@link #rewriter} of the releases before a pack of a .pnk kit noted it (PackCheck.noteRewriter): core-0.1.6 */
+    static final String BEFORE_NOTES = "e86444b59ee1b951a66b4850ef534d7303309362455f8efb6ec2c4f44e13f755";
+
+    /**
+     * The rewriter as one SHA-256: its REWRITER files and the SDK's rows (SDK_DATA). All a pack of a .pnk kit can be asked, whose keys are made from the kit's
+     * tables (PackCheck.code). An equivalent edit counts as another one: the code step it costs keeps every module
+     */
+    static String rewriter(Map<String, byte[]> tools, String[] files) throws IOException {
+        MessageDigest h = sha256();
+        for (String f : files) {
+            byte[] b = tools.get("packer/" + f);
+            if (b == null) throw new IOException("the APK's tools have no packer/" + f);
+            part(h, "packer/" + f, b);
+        }
+        byte[] rows = tools.get("packer/" + SDK_DATA);
+        part(h, "packer/" + SDK_DATA, rows == null ? new byte[0] : rows);
+        return hex(h.digest());
+    }
+
     /**
      * What {@link #keys} reads, as one SHA-256 (KeyCache's stamp): the formula, the REWRITER files and their earlier equivalents, the module's name, the
      * profile's patches.py, patches.tsv and game.tsv, the pack's game.tsv, and source: the module's file by path, size and time (BuildCheck.Mod.source).

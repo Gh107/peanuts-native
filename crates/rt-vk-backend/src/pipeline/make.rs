@@ -31,7 +31,6 @@ use rt_pso::compile_guard::{
 };
 use rt_pso::description::Part;
 use rt_pso::module::host::Few;
-use rt_pso::module::library::Bind;
 use rt_pso::pipeline_table::GraphicsKey;
 use rt_pso::prewarm::record::Key;
 use std::ffi::{CStr, c_char, c_void};
@@ -851,12 +850,7 @@ fn compute(
     if only_try && (!host.c.cache_control || too_large) {
         return out;
     }
-    let binds = match e.bind_count {
-        0 => &[][..],
-        // SAFETY: the shader's binding records.
-        n => unsafe { std::slice::from_raw_parts(cs.shader.binds.cast::<Bind>(), n.into()) },
-    };
-    let spills = binds.iter().any(|b| b.kind == SHARED_SPILL);
+    let spills = cs.binds().iter().any(|b| b.kind == SHARED_SPILL);
     let pin = PinnedSize {
         size: cs.pin(),
         ..Default::default()

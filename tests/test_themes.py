@@ -542,7 +542,7 @@ class Parts(unittest.TestCase):
         self.assertIn('Themes.GLASS.equals(k) || Themes.WINTER.equals(k))) return false;\n        return !reduced(c);', back)
         glass = self.src('Glass.java')
         self.assertIn('boolean live = now - liveAt >= LIVE_MS && Backdrop.live(r);', glass)
-        self.assertIn('if (live || was == null || was != at) { e.setValue(at); v.invalidate(); }', glass)
+        self.assertIn('if (live && at != OFF || was == null || was != at) { e.setValue(at); v.invalidate(); }', glass)
         self.assertIn('if (Build.VERSION.SDK_INT >= 33 && !benderFailed) {', glass)
         self.assertIn('@android.annotation.TargetApi(33)\n    private static final class Bender {', glass)
         glide = self.src('FocusGlide.java')

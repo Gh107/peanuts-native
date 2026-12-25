@@ -154,7 +154,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 - **Symptom:** the CPU processor drops the final mix.
 - **Cause:** `dsp::SendCommandBuffer`, `dsp::Wait` and `dsp::Signal` are stubs in the application build, and DeviceSink (command 0x13) is a no-op in `CommandListProcessor::Process`.
-- **Fix:** take the output after `Process` from the mix buffers the DeviceSink command names (`capture` in `hle_audren.c`; layout in `crates/rt-horizon/src/audren.rs`).
+- **Fix:** take the output after `Process` from the mix buffers the DeviceSink command names (`count` in `rt-horizon` `audren.rs`; layout in `crates/rt-horizon/src/audren.rs`).
 
 ### SDK 4: DeviceSink is command 0xf of 0x130 bytes
 
@@ -185,6 +185,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** the command's size, ID and magic are read without an alignment (`List` in `crates/rt-horizon/src/audren.rs`). `fits` verifies that the complete header and command fit before consuming them; malformed-command diagnostics do not dereference a rejected header. All supported SDK layouts use the same readers, with no game gate.
 - **Check:** the tests of `audren.rs` check deliberately unaligned headers, every truncated header/body length and invalid signed sizes, and `t_audren_layout` stereo PCM for SDK 4/6/16/21, including recovery from incomplete startup lists. The shipped SDK 6 processor reads the enabled byte at +0x10 before dispatching any command, confirming the 0x11-byte minimum used by the parser. Its UBSan alignment suppression was removed.
 - **Found on:** the sanitizer audit's SDK 4/6 fixtures, representing [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) and [Fire Emblem: Three Houses](../../games/010055D009F78000/README.md); no game crash was attributed to this undefined load.
+
+### SDK 7: another command has the DeviceSink ID the host expects
+
+- **Symptom:** a crash as the first sound frame is rendered: `audren: DeviceSink inputs 1833 (0 8194 …)`, a count no sink has, then `CRASH sig=11` in `capture`.
+- **Cause:** SDK 7.4's DeviceSink is ID 0x10 with SDK 16's 0x148-byte layout, as in [SDK 8](#sdk-8-command-ids-numbered-differently). Disgaea 4 Complete+'s first full list (4×6 7×24 11×5 12×2 16×1 19×2 21×1) also holds two other commands of ID 0x13, SDK 16's DeviceSink ID. `capture` looked for another sink only when no command had the expected ID, so it read the input count from one of those two.
+- **Fix:** `count` in `rt-horizon` `audren.rs` takes the one 0x148-byte command with 1 to 6 inputs as the sink when no command of the expected ID has that size and count. `t_audren_layout` (`--sink-id`) covers a list with both.
+- **Found on:** Disgaea 4 Complete+ (`0100A9800E9B4000`) v131072, SDK 7.4.0.
 
 ### SDK 8: command IDs numbered differently
 
@@ -310,6 +317,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** it answers from the host queue: appended and not yet played to the end (`hle_audio.c`).
 - **Found on:** [Pokémon Legends: Z-A](../../games/0100F43008C44000/README.md) (19.3.11; one boot).
 
+### AudioOut played sample count from the host queue
+
+- **Symptom:** a null read through the sdk table during video playback, in the video audio renderer (KTGL's `KtglVideo_AudioRenderer`) polling how much of the movie sound has played, because `nn::audio::GetAudioOutPlayedSampleCount` had no hook.
+- **Cause:** the SDK version reads the audout session the host never made, like `GetAudioOutBufferCount` above; unhooked, the game call lands in the SDK implementation and dereferences the absent session.
+- **Fix:** `pull_x` counts the bytes it hands to the output side per AudioOut (`played_bytes`, atomic), and `GetAudioOutPlayedSampleCount` answers that count in sample frames (bytes over `2 * channels`) since the output opened (`hle_audio.c`).
+- **Found on:** Atelier Ayesha: The Alchemist of Dusk DX (`0100D9D00EE8C000`, base 1.0.0), in its opening movie audio.
+
 ### Audio device output volume and names
 
 - **Symptom:** an abort in `sm::Initialize` under `audio::GetAudioDeviceOutputVolume` (the game thread, `main+0xee8edc`).
@@ -354,6 +368,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
   - the multi-stream C interface, including the SDK 12+ overload with an option argument, goes to the `sdk`'s software `OpusMultiStreamDecoder` C interface, with a host-held state per game object as for the single-stream decoder. `GetHardwareOpusMultiStreamDecoderProcessingTime` reports 0.
   - the two-argument `GetHardwareOpusDecoderWorkBufferSize` is hooked beside the three-argument one.
 - **Found on:** [Hyrule Warriors: Age of Calamity](../../games/01002B00111A2000/README.md) (SDK 9.6: only the `HardwareOpusMultiStreamDecoder` class and the four-argument size); [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) (1.4.3, the single-stream C interface); [Big Brain Academy: Brain vs. Brain](../../games/0100620012D6E000/README.md) (SDK 11.4.3, the two-argument size); [Unicorn Overlord](../../games/010069401ADB8000/README.md) (SDK 16.2.4, the multi-stream C interface; one boot).
+
+### HardwareOpusDecoder::Finalize called by name
+
+- **Symptom:** a fault at address 0 in `sdk` three seconds into the start (`sdk+0x22fd44` on SDK 9.3.1, called from `main+0x28aad4`), when the game closes a sound decoder.
+- **Cause:** the game calls `nn::codec::HardwareOpusDecoder::Finalize()` by name, not through the vtable. The class's constructor and `Initialize` are the host's ([Hardware Opus decoders built on the SDK's software decoders](#hardware-opus-decoders-built-on-the-sdks-software-decoders)), so the object holds the software decoder, and the sdk's own `Finalize` went through the hwopus session a console keeps in it.
+- **Fix:** `hle_codec.c` hooks the member and ends the host's software decoder (the sdk's `Initialize` is `add x0, #8; b InitializeHardwareOpusDecoder`, so the C object is at +8).
+- **Found on:** Portal Knights (`0100437004170000`, update `v524288`, SDK 9.3.1, Keen Games' engine), on an AYN Thor: with the hook the game goes on to its title and plays.
 
 ### SDK 21's hardware Opus decoder manager
 

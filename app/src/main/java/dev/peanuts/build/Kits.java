@@ -493,8 +493,12 @@ public final class Kits {
         } catch (IOException e) { return null; }
     }
 
-    /** The game's tables as a zip with games/&lt;title ID&gt;/ paths: its cached kit, or the APK's tools.zip in a bundled APK */
+    /**
+     * The game's tables as a zip with games/&lt;title ID&gt;/ paths: its installed .pnk kit's (what the packer builds with then, in every APK), else its cached
+     * kit, or the APK's tools.zip in a bundled APK
+     */
     public static InputStream tables(Context c, String titleId) throws IOException {
+        if (PnkStore.installedMeta(c, titleId) != null) return PnkStore.tables(PnkStore.dir(c), new File(c.getCacheDir(), "pnk-tables"), titleId);
         if (!remote()) return c.getAssets().open("pack/tools.zip");
         File f = kit(c, titleId);
         if (f == null) throw new FileNotFoundException("no build kit for " + titleId + " on this phone");
@@ -513,8 +517,8 @@ public final class Kits {
             try { unsignedInfo(c, unsigned(c, titleId), "", BuildConfig.NX_PROFILES); }
             catch (IOException | RuntimeException e) {
                 log.line("build kit: the unsigned kit of this game is not used: " + e.getMessage());
-                throw new BuildListener.Failure("The unsigned build kit of " + name + " cannot be used any more: " + e.getMessage() + ". Remove unsigned kits or turn "
-                        + "Allow unsigned build kits off in Settings › App › Build kits, then build it again.", BuildListener.OTHER);
+                throw new BuildListener.Failure("The unsigned build kit of " + name + " cannot be used any more: " + e.getMessage() + ". Get its signed kit in "
+                        + "Settings › App › Build kits, then build it again.", BuildListener.OTHER);
             }
             log.line(UNSIGNED_LOG + unsignedWhat(c, titleId));
             return unsigned(c, titleId);
@@ -1409,11 +1413,11 @@ public final class Kits {
      * (ProfilePairs), its profile.bin, seed and programs as the kit has them, and kit.tsv, which kit it was (title ID, version, SHA-256, the build and play digests)
      */
     public static final String PACK_KIT = "kit";
-    public static final String PAIRS = "pairs.bin", PROFILE = "profile.bin", SEED = "seed.bin", PROGRAMS = "programs.bin", RECORD = "kit.tsv";
+    public static final String PAIRS = "pairs.bin", MANIFEST = "manifest.bin", PROFILE = "profile.bin", SEED = "seed.bin", PROGRAMS = "programs.bin", RECORD = "kit.tsv";
 
     /** After a build, and after a fix of the play files: the game's kit's play files into the pack */
     public static void keep(Context c, String titleId, File pack) throws IOException {
-        if (!remote() || pack == null) return;
+        if (!remote() || pack == null || PnkStore.installedMeta(c, titleId) != null) return;   // built with its .pnk kit: GenericProfile.keepLists
         Kit pin = pinned(c, titleId), k = pin != null && cached(c, pin).isFile() ? pin : manifest(c).get(titleId);   // the kit the build took (kit()), not a newer one a check brought
         File kit = kit(c, titleId);
         boolean uns = isUnsigned(c, titleId);   // an unsigned kit: a game it added has no manifest row
@@ -1530,7 +1534,7 @@ public final class Kits {
      */
     public static String fix(Context c, String titleId, File pack) {
         if (PnkStore.changedSince(c, titleId, pack)) return FIX_BUILD;   // a .pnk kit installed, updated or removed since the pack was built (PnkStore.recordBuilt), in every APK
-        if (!remote()) return null;
+        if (!remote() || PnkStore.installedMeta(c, titleId) != null) return null;
         File f = kept(pack, RECORD);
         Kit k = f == null ? null : manifest(c).get(titleId);
         if (k == null) return null;

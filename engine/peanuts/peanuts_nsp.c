@@ -235,9 +235,9 @@ romfs_img *pn_nsp_open(const char *spec, uint64_t title_id, const char *main_bui
         if (uro >= 0) {
             a->top = &a->upd; a->sec = uro; role = "update";
             if (a->upd.sec[uro].crypt_type == 4) {
-                if (brom < 0) BAD("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
-                if (!crypt_ok(&a->base, brom, 0, "base", why, wn)) goto bad;
-                if (nx_nca_set_base(&a->upd, uro, &a->base, brom)) BAD("the update's patch tables: %s", nximport_last_error());
+                if (!a->has_base) BAD("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
+                if (brom >= 0 && !crypt_ok(&a->base, brom, 0, "base", why, wn)) goto bad;
+                if (nx_nca_set_update_base(&a->upd, uro, &a->base, brom, upd->version)) BAD("the update's patch tables: %s", nximport_last_error());   // (a base with no RomFS section too)
             }
         } else if (brom >= 0) {
             a->top = &a->base; a->sec = brom;

@@ -7,7 +7,9 @@ with the profile's game.tsv or with the pack's copy when that copy's build rows 
 accepted, a differing build row, rewriter file, module or patches.py is refused, a pack without game.tsv is judged as before. A remote APK (KitPlaced) makes the key
 from the game's kit placed over its tools, as the packer did. The SDK cuts are data (packer/sdk_patches.tsv): the key hashes only the module's rows of it (SdkRows), and
 a key made while the rows were in sdk_patches.py counts while the module's rows are the same (SdkLegacy). The JVM part is skipped without a JDK."""
+import contextlib
 import hashlib
+import io
 import re
 import shutil
 import subprocess
@@ -16,6 +18,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'scripts'))
@@ -86,7 +89,7 @@ class Equiv(Tree):
 
     def test_rewrite_keeps_an_equivalent_pack(self):
         out = self.t / 'pack'; out.mkdir()
-        (out / 'main.patched.bin').write_bytes(b'code')
+        (out / 'main.patched.bin').write_bytes(b'code'); (out / 'main.fixups.tsv').write_text('layout\n')
         (out / 'main.android.key').write_text(key_with(self.tree, self.swap('patch_nso.py', b'old patch_nso'), self.mod, self.gdir) + '\n')
         pack_android.rewrite(sys.executable, {'main': self.mod}, out, 1, types.SimpleNamespace(dir=self.gdir, id=GAME))
         self.assertEqual((out / 'main.patched.bin').read_bytes(), b'code')   # kept: no rewrite ran
@@ -213,7 +216,7 @@ class Formula(Tree):
 
     def test_rewrite_keeps_and_upgrades(self):   # pack_android: the module is kept, its key brought to the current formula before the copy is replaced
         old = PROFILE.replace('segment', 'none')
-        (self.pack / 'main.patched.bin').write_bytes(b'code'); (self.pack / 'game.tsv').write_text(old)
+        (self.pack / 'main.patched.bin').write_bytes(b'code'); (self.pack / 'main.fixups.tsv').write_text('layout\n'); (self.pack / 'game.tsv').write_text(old)
         (self.pack / 'main.android.key').write_text(self.old_key(old) + '\n')
         g = types.SimpleNamespace(dir=self.gdir, id=GAME)
         pack_android.upgrade_keys({'main': self.mod}, self.pack, g)
@@ -222,6 +225,21 @@ class Formula(Tree):
         pack_android.rewrite(sys.executable, {'main': self.mod}, self.pack, 1, g)
         self.assertEqual((self.pack / 'main.patched.bin').read_bytes(), b'code')   # kept: no rewrite ran
         self.assertEqual((self.pack / 'main.android.key').read_text().strip(), pack_android.rewrite_key(self.mod, g))
+
+    def test_rewrite_makes_a_missing_layout_again(self):   # GitHub issue #2080: a pack without main.fixups.tsv, which the host stops at, kept its module in every rebuild
+        g = types.SimpleNamespace(dir=self.gdir, id=GAME)
+        no_reuse = types.SimpleNamespace(keep=lambda *a: False, restore=lambda *a: False, record=lambda *a: None)   # the stand-in tree has no engine/peanuts/reuse
+        py = self.t / 'python'   # stands for the rewriter: writes its files into the staging folder it is given
+        py.write_text(f'#!{sys.executable}\nimport pathlib, sys\nd, m = pathlib.Path(sys.argv[3]), sys.argv[4]; d.mkdir()\n'
+                      "(d / f'{m}.patched.bin').write_bytes(b'again'); (d / f'{m}.fixups.tsv').write_text('layout\\n')\n"); py.chmod(0o755)
+        (self.pack / 'main.patched.bin').write_bytes(b'code'); (self.pack / 'main.android.key').write_text(pack_android.rewrite_key(self.mod, g) + '\n')
+        for code in (b'again', b'kept'):   # rewritten for the file that went, then kept as it is
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log), mock.patch.object(pack_android, 'pn_reuse', lambda: no_reuse): pack_android.rewrite(str(py), {'main': self.mod}, self.pack, 1, g)
+            self.assertEqual((self.pack / 'main.patched.bin').read_bytes(), code, log.getvalue())
+            self.assertEqual((self.pack / 'main.fixups.tsv').read_text(), 'layout\n')
+            self.assertEqual((self.pack / 'main.android.key').read_text().strip(), pack_android.rewrite_key(self.mod, g))
+            (self.pack / 'main.patched.bin').write_bytes(b'kept')
 
     def test_upgrade_leaves_other_keys(self):
         (self.pack / 'main.android.key').write_text('other target=android\n')
@@ -362,7 +380,7 @@ class SdkLegacy(SdkTree):
 
     def test_upgrade_and_keep(self):
         pack = self.t / 'pack'; pack.mkdir()
-        (pack / 'sdk.patched.bin').write_bytes(b'code'); (pack / 'sdk.android.key').write_text(self.legacy() + '\n')
+        (pack / 'sdk.patched.bin').write_bytes(b'code'); (pack / 'sdk.fixups.tsv').write_text('layout\n'); (pack / 'sdk.android.key').write_text(self.legacy() + '\n')
         g = types.SimpleNamespace(dir=self.gdir, id=GAME)
         pack_android.upgrade_keys({'sdk': self.sdk}, pack, g)
         self.assertEqual((pack / 'sdk.android.key').read_text().strip(), pack_android.rewrite_key(self.sdk, g))

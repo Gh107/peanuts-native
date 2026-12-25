@@ -243,10 +243,16 @@ public final class Pack {
 
     /**
      * The first module whose code is unfinished: its &lt;module&gt;.android.key is missing (scripts/pack_android.py removes it before a rewrite and writes it last,
-     * after the module's files went in by rename), so its patched.bin and tables may be of two rewrites. null when every module has its key
+     * after the module's files went in by rename), so its patched.bin and tables may be of two rewrites. Or its layout is gone (missingFile). null when every module has both
      */
     String unfinishedModule() {
-        for (String m : modules) if (!new File(dir, m + ".android.key").isFile()) return m;
+        for (String m : modules) if (missingFile(m) != null) return m;
+        return null;
+    }
+
+    /** The file module m lacks: its key, or its layout, without which the host stops at its start ("open <pack>/main.fixups.tsv", #2080); null when it has both. Its code read() asks for */
+    String missingFile(String m) {
+        for (String f : new String[] {m + ".android.key", m + ".fixups.tsv"}) if (!new File(dir, f).isFile()) return f;
         return null;
     }
 

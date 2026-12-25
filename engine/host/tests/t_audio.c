@@ -95,6 +95,9 @@ int main(void) {
         printf("release #%d: expected block %d in order → got block %ld %s\n", got, got, (long)(r - b), ok ? "✓" : "✗");
         fail |= !ok; got++;
     }
+    uint64_t played = h_au_PlayedSamples(out);
+    printf("played sample count %llu (expected 14400 = 3 blocks of 4800 frames)\n", (unsigned long long)played);
+    if (played != 14400) { puts("FAIL played sample count"); return 1; }
     h_au_Close(out);
     int sig1 = atomic_load_explicit(&g_sig, memory_order_acquire);
     printf("released %d/3, event signaled %d times (expected 3)\n", got, sig1);

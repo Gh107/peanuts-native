@@ -435,13 +435,9 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     if (urom >= 0) {
         rom_nca = &upd_prog; rom_sec = urom; role = "update";
         if (upd_prog.sec[urom].crypt_type == 4) {
-            if (brom < 0) {
-                // Stub base with no RomFS: only valid if update's BKTR carries all bytes itself (checked by nx_nca_set_base / reloc)
-                if (!has_base_prog) NX_FAIL("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
-                NX_FAIL("the update v%u patches the base game's RomFS, which the base dump lacks", upd->version);
-            }
-            if (!crypt_supported(&base_prog, brom, 0, "base")) goto fail;
-            if (nx_nca_set_base(&upd_prog, urom, &base_prog, brom)) goto fail;
+            if (!has_base_prog) NX_FAIL("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
+            if (brom >= 0 && !crypt_supported(&base_prog, brom, 0, "base")) goto fail;
+            if (nx_nca_set_update_base(&upd_prog, urom, &base_prog, brom, upd->version)) goto fail;   // (a base with no RomFS section: the update must carry every byte itself)
         }
     } else if (brom >= 0) {
         rom_nca = &base_prog; rom_sec = brom;
@@ -708,9 +704,9 @@ NxRomfs *nximport_romfs_open(const char *spec) {
         if (urom >= 0) {
             r->top = &r->upd; r->sec = urom; role = "update";
             if (r->upd.sec[urom].crypt_type == 4) {
-                if (brom < 0) NX_FAIL("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
-                if (!crypt_supported(&r->base, brom, 0, "base")) goto fail;
-                if (nx_nca_set_base(&r->upd, urom, &r->base, brom)) goto fail;
+                if (!r->has_base) NX_FAIL("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
+                if (brom >= 0 && !crypt_supported(&r->base, brom, 0, "base")) goto fail;
+                if (nx_nca_set_update_base(&r->upd, urom, &r->base, brom, upd->version)) goto fail;
             }
         } else if (brom >= 0) {
             r->top = &r->base; r->sec = brom;

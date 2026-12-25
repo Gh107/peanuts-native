@@ -36,6 +36,7 @@ public final class PackZipJvmTest {
         write(new File(dir, "pack.tsv"), "format\t1\ntarget\tandroid\ntitle_id\t" + id + "\nname\tDonkey Kong Bananza\nversion\t458752\nromfs\tupdates/458752/romfs\n"
                 + "modules\tmain\nshaders\tshaders\n");
         write(new File(dir, "main.patched.bin"), "code " + tag);
+        write(new File(dir, "main.fixups.tsv"), "layout");
         write(new File(dir, "main.android.key"), "key");
         write(new File(dir, "shaders/v-" + lib + "/dmsh_vk.lib"), "library " + tag);
         write(new File(dir, "shaders/v-" + lib + "/inputs.tsv"), "inputs\tabcdef012345\n");
@@ -111,6 +112,7 @@ public final class PackZipJvmTest {
             Map<String, String> m = new java.util.LinkedHashMap<>();
             m.put("pack.tsv", tsv);
             m.put("main.patched.bin", "code");
+            m.put("main.fixups.tsv", "l");
             m.put("main.android.key", "k");
             m.put("shaders/v-c0ffee/dmsh_vk.lib", "lib");
             m.put(bad, "evil");
@@ -125,6 +127,7 @@ public final class PackZipJvmTest {
         Map<String, String> m = new java.util.LinkedHashMap<>();
         m.put("android-pack/pack.tsv", tsv);
         m.put("android-pack/main.patched.bin", "code");
+        m.put("android-pack/main.fixups.tsv", "l");
         m.put("android-pack/main.android.key", "k");
         m.put("android-pack/shaders/v-c0ffee/dmsh_vk.lib", "lib");
         zip(z, m);
@@ -154,6 +157,10 @@ public final class PackZipJvmTest {
         String e = error(() -> PackZip.stage(src, packs, ID));
         check(e != null && e.contains("unfinished"), "unfinished code refused: " + e);
         new File(src, "main.android.key").createNewFile();
+        new File(src, "main.fixups.tsv").delete();
+        e = error(() -> PackZip.stage(src, packs, ID));
+        check(e != null && e.contains("it has no main.fixups.tsv"), "code without its layout refused (#2080): " + e);
+        new File(src, "main.fixups.tsv").createNewFile();
         SaveStore.deleteTree(new File(src, "shaders"));
         e = error(() -> PackZip.stage(src, packs, ID));
         check(e != null && e.contains("no shader library"), "no library refused: " + e);

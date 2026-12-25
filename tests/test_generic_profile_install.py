@@ -208,6 +208,13 @@ public class Check {
         assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "kitgame", pack.toFile()).get(0))), want) && Arrays.equals(Files.readAllBytes(override), release);
         c.pm.lastUpdateTime++;   // (a built-in game with a kit: the app's own, the newer one)
         assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        // a build with a .pnk kit leaves nothing of an unsigned kit the game was built with before: its record would go on to stop every start
+        Path rebuilt = Path.of("rebuilt"), keptBefore = Files.createDirectories(rebuilt.resolve(dev.peanuts.build.Kits.PACK_KIT));
+        Files.write(keptBefore.resolve(dev.peanuts.build.Kits.RECORD), "title_id\\ttitle\\nunsigned\\t1\\n".getBytes());
+        Files.write(keptBefore.resolve(dev.peanuts.build.Kits.PROFILE), new byte[] {1});
+        assert dev.peanuts.build.Kits.builtUnsigned(rebuilt.toFile());
+        GenericProfile.keepLists(rebuilt.toFile(), Files.createDirectories(Path.of("placed")).toFile());
+        assert !dev.peanuts.build.Kits.builtUnsigned(rebuilt.toFile()) && !Files.exists(keptBefore.resolve(dev.peanuts.build.Kits.PROFILE)) && Files.exists(keptBefore.resolve(dev.peanuts.build.Kits.PAIRS));
         Files.delete(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH));   // a build with mods: its own, which names their modules
         assert GenericProfile.outdated(c, "title", pack.toFile()) == null && Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0))), want);
         // ... also where a kit is installed: the variant's folder says that it is one
@@ -230,6 +237,11 @@ public class Check {
         Files.write(override, Arrays.copyOf(release, 8000));   // a cut one
         assert GenericProfile.outdated(c, "title", pack.toFile()).contains("with its mods");
         c.profile = host;
+        // ... the variant's folder says that mods made it, also where a kit is installed: the app's own profile lacks their modules
+        Files.write(variant.resolve("profile.bin"), older);
+        assert GenericProfile.outdated(c, "title", variant.toFile()).contains("again with its mods");
+        Files.write(override, new byte[] {'P', 'N'});   // cut to less than its head
+        assert GenericProfile.outdated(c, "kitgame", pack.toFile()) != null;
         c.pm.lastUpdateTime++;
         Files.write(override, five);
         assert GenericProfile.outdated(c, "kitgame", pack.toFile()) == null && GenericProfile.outdated(c, "title", Path.of("none").toFile()) == null;

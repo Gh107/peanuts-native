@@ -44,7 +44,7 @@ use archives::uepak::{parse_pak_footer, ShaderCodeArchiveV2Reader, UePakReader};
 use archives::unityfs::{is_serialized_head, UnityFsReader, UNITYFS_MAGIC};
 use archives::yaz0::{Yaz0Reader, YAZ0_MAGIC};
 use archives::ArchiveError;
-use jni_sys::{jboolean, jbyteArray, jclass, jlong, jstring, JNIEnv, JNI_TRUE};
+use jni_sys::{jboolean, jbyteArray, jclass, jint, jlong, jstring, JNIEnv, JNI_TRUE};
 use pnk::ops::{
     compile_profile_file as pnk_compile_profile_file, diff_kit_impact_files as pnk_diff_kit_impact_files, error_json,
     install_kit_file as pnk_install_kit_file, probe_kit_bytes as pnk_probe_kit_bytes,
@@ -136,12 +136,7 @@ pub const FEATURES: &[&str] = &["kit.options", "kit.recommend"];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].
 pub(crate) fn app_support() -> AppSupport<'static> {
-    AppSupport {
-        epoch_floor: rt_config::PN_EPOCH_FLOOR,
-        epoch_current: rt_config::PN_EPOCH_CURRENT,
-        features: Some(FEATURES),
-        version: None,
-    }
+    AppSupport::new(rt_config::PN_EPOCH_FLOOR, rt_config::PN_EPOCH_CURRENT, FEATURES)
 }
 
 /// The features of `needs` this app does not have.
@@ -158,10 +153,7 @@ pub(crate) fn probe_answer(probe: &ProbeKitResult) -> Result<String, PnkError> {
 
 /// Active baseline epoch window `[F .. E]` from `rt-config`.
 pub fn app_baseline_window() -> BaselineWindow {
-    BaselineWindow {
-        floor: rt_config::PN_EPOCH_FLOOR,
-        current: rt_config::PN_EPOCH_CURRENT,
-    }
+    BaselineWindow::new(rt_config::PN_EPOCH_FLOOR, rt_config::PN_EPOCH_CURRENT)
 }
 
 pub(crate) fn wrap_ok_json(json: String) -> String {
@@ -1782,6 +1774,32 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeDiffKitImpact(
     })
 }
 
+/// A GPU and its driver under the names test reports use: `{"gpu":"Adreno 740","group":"adreno-7xx","driver":"turnip"}`. The driver
+/// goes by its `VkDriverId`, and by the text only when that is not known (0) or is none of the kinds.
+fn gpu_json(name: &str, driver_id: u32, driver: &str) -> String {
+    let gpu = pnk::gpu_name(name);
+    let kind = match pnk::driver_kind_of_id(driver_id) {
+        "other" => pnk::driver_kind(driver),
+        k => k,
+    };
+    serde_json::json!({"gpu": gpu.model, "group": gpu.group, "driver": kind}).to_string()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeGpu(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    name: jstring,
+    driver_id: jint,
+    driver: jstring,
+) -> jstring {
+    run_json_op(env, || {
+        let name = jstring_to_rust(env, name)?;
+        let driver = jstring_to_rust(env, driver)?;
+        Ok(wrap_ok_json(gpu_json(&name, u32::try_from(driver_id).unwrap_or(0), &driver)))
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativePnkFromFolder(
     env: *mut JNIEnv,
@@ -2621,6 +2639,17 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSetTrust(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gpu_and_its_driver_go_by_the_reports_names() {
+        for (name, id, text, json) in [
+            ("Adreno (TM) 740", 18, "Mr. Purple T30", r#"{"driver":"turnip","gpu":"Adreno 740","group":"adreno-7xx"}"#),
+            ("Adreno (TM) 740", 0, "Adreno (TM) 740", r#"{"driver":"qualcomm","gpu":"Adreno 740","group":"adreno-7xx"}"#),
+            ("Mali-G57 MC4", 0, "PanVK_faux123_universal", r#"{"driver":"panvk","gpu":"Mali-G57","group":"mali"}"#),
+        ] {
+            assert_eq!(gpu_json(name, id, text), json);
+        }
+    }
 
     #[test]
     fn features_are_names_and_a_kit_learns_what_is_missing() {

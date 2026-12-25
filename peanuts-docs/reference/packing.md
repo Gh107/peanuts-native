@@ -128,6 +128,13 @@
 - **Fix:** `Pack.aocLinks` links a `.nup` only when it has an addon package of that index with a RomFS (`hasAddon`), else no link and a `[RED] [nxlaunch] DLC: add-on <index> … the game runs without it` line; a folder game's missing DLC folder gets the same line. In the host, `aoc_load` reports an index as owned only when `dm_aoc_usable` opens it (a folder, a complete RomFS image, or a `.nup` with that add-on); one that does not is a `[RED] aoc: add-on content <index> … the game runs without it` line, and the game sees it as not owned, as on hardware without the DLC. `h_fs_MountAoc` mounts softly: files that no longer open answer "target not found" (fs 2-1002) with a `[RED]` line, never a FATAL. Applies to folder dumps and `.nup` alike. Tests: `t_fs` (a `.nup` without the add-on, a link to nothing, a cut-off image), `t_pctl` (the owned list leaves out what does not open), `NupJvmTest` (`test_nup.py`).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md#found-on-this-game): a player's `.nup` on v0.2.3 (Forgejo #30, Poco F5 Pro). Applies to every game with an `aoc` row.
 
+### An update that uses the whole base RomFS fails to import
+
+- **Symptom:** Import stops with `BKTR tables out of bounds` on a code-only update.
+- **Cause:** The relocation table maps every read to the base. There are no patch bytes and the subsection table has zero entries and zero size. The importer required a subsection header even in this case.
+- **Fix:** `nx_nca_set_base` accepts the empty subsection table only when the relocation table starts at zero and all relocations refer to the base. Reads still go through the base section and its hash checks.
+- **Found on:** New Super Mario Bros. U Deluxe 1.0.2 (v131072), during import on Linux.
+
 ### A file whose meta NCA does not read as an NCA stops the import with Tap Retry (Android)
 
 - **Symptom:** Build stops at once at "Reading the game files", every time: the build log has `import: the importer returned -1: <id>.cnmt.nca: not an NCA (wrong header key?)` and the card says only `The import stopped. Tap Retry. …`. The base file's `base:` line has no `holds …` (the library's probe failed the same way, logcat `probe <file>: <id>.cnmt.nca: not an NCA (wrong header key?)`), while the update file's `update:` line has `holds update <id> v<n>`: the probe read the update's meta NCA with the same keys. New keys change nothing.
@@ -519,6 +526,14 @@
 - **Check:** `engine/host/tests/t_pack_modules.c`.
 - **Found on:** [Mario Kart World](../../games/0400C3F00006E000/README.md#builds).
 
+### A build without `main.fixups.tsv` closes at its start, and building it again changes nothing (Android)
+
+- **Symptom:** the game closes at once, and the run log ends with `FATAL open <pack>/main.fixups.tsv` (`read_layout` in `engine/host/loader.c`). The card shows the game as built, and a build from the start finishes without bringing the file back.
+- **Cause:** a module counted as finished with its code (`<module>.patched.bin`) and its key (`<module>.android.key`) alone, in the launcher (`Pack.unfinishedModule`, `Outputs.codeComplete`, `ModdedBuild.variantProblem`) and in the packer. With a current key `pack_android.py` `rewrite` said "unchanged, kept" and never looked for the module's layout, which the host cannot start without. The app's copy of the module's last rewrite (`engine/peanuts/reuse/rewrite_reuse.py`) was then taken from that folder, so a build made from the start, in a new folder, got the module back without its layout too. How the file went from the player's folder is open: the rewriter writes it with the code, and both go into the pack before the key.
+- **Fix:** a finished module has its code, layout and key (`MODULE_FILES` in `scripts/pack_android.py`, `Pack.missingFile`, `Outputs.whole`). The launcher says which file is missing and offers Prepare, whose rewrite step makes that module again (`main.fixups.tsv went from the pack: rewriting`); the shaders are kept. `rewrite_reuse.py` neither records nor gives back a module without its layout, also from a copy an earlier version took. The same holds for NROs, for a profile's variants and for a build with mods. A pack that has the file is not rewritten: the keys are the same.
+- **Check:** `test_rewrite_makes_a_missing_layout_again` in `packer/tests/test_android_rewritekey.py`, `packer/tests/test_pack_android_nro.py`, `packer/tests/test_pack_android_variants.py`, `tests/test_rewrite_reuse.py`, `tests/test_mod_hardening.py`, and the JVM tests `OutputsJvmTest` and `PackZipJvmTest`. Not run on a phone.
+- **Found on:** Mario Kart 8 Deluxe 4.0.1 on an AYN Thor (GitHub issue #2080). Applies to every game.
+
 ### Every Prepare stops at the shaders step: the translator does not match the lock file (Android)
 
 - **Symptom:** on the phone, Prepare stops at "Translating shaders" on every Retry; `shaders.log` ends with `[RED] translator does not match the lock file: translator library: built from source tree 0295868e4589b4fa, this tree is e67cccd60c5f19ae (dmsh_xlate_android/build.sh builds it again)` (and a line `embedded source <X> / lock <Y> / in repo <Y>`). The card said "Tap Retry. If it stops again, Details has the log."
@@ -728,6 +743,14 @@
 - **Fix:** `nx_move_tree` tries the one rename as before. When it fails, the folder is made at the destination and its entries are moved one by one, and a file that will not move either is copied (to `<name>.partial`, synced, renamed) and its source removed. `nsp-direct.tsv` is still written last. A folder in the way (one the earlier version left, which could not be removed) is not a refused move: the import stops there as before, and no file is mixed into it.
 - **Check:** `engine/peanuts/import/tests/direct_test.c` runs the move in its three ways. With `rename` of a directory made to answer EPERM on Linux (an `LD_PRELOAD` shim), `direct_test` fails with the report's message before and passes after. Not run on a device.
 - **Found on:** a Galaxy Tab S9+ (Android 16, One UI 8.5), DRAGON QUEST III HD-2D Remake 1.1.2, app 0.1.11, as reported in GitHub issue #2524. Applies to every game built directly.
+
+### A direct NSP/XCI build stops at "patches the base game's RomFS, which the base dump lacks" (Android)
+
+- **Symptom:** with **Load NSP / XCI directly** on, the build stops at the import with "Direct NSP/XCI setup failed: the update v327680 patches the base game's RomFS, which the base dump lacks", though the base and the update are both there and complete. Through a .nup the same files import.
+- **Cause:** the base of such a game is a stub: its program NCA has an ExeFS and a logo, no RomFS, and the update's patch carries every byte. The .nup importer has taken such a pair since 0.1.10; the direct extract, the direct reader and the host's own reader (`peanuts_nsp.c`) each had the older check that the base has a RomFS.
+- **Fix:** one rule for all four (`nx_nca_set_update_base`, `nx_nca.c`): such a base gives the patch no base, and an update with a relocation that points into the base is refused with "the update v<n> reads parts of the base game's RomFS, and the base has no RomFS". An update without its base still asks for the base.
+- **Check:** `engine/peanuts/import/tests/direct_test.c` (the fixture's stub base and its update extract and read whole; an update made for another base is refused), and `nsp_test.c` for the host's reader (Linux). Not run on a device.
+- **Found on:** Batman: Arkham Knight (`0100ACD0163D0000`) 1.0.5, GitHub issue igawa6/peanuts-native #979. Applies to every game built directly.
 
 ### A prepared `.nup` of one program alone is refused at launch: "has no program/1 package" (Android)
 

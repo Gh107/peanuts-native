@@ -101,6 +101,13 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Fix:** for `D0` the host frees the object with the game's `operator delete` after its own state.
 - **Found on:** [Monster Hunter Rise](../../games/0100B04011742000/README.md).
 
+### H.264 output ready after the last packet without an end-of-stream flag
+
+- **Symptom:** the DreamWorks logo fades out and the game stays there even though it keeps presenting frames.
+- **Cause:** the last video packet has no end-of-stream flag. The player releases output slots, but with no packet waiting and no drain in progress the release never checked for a picture that became ready after the packet's last poll. In the stalled trace the player acquired 124 pictures through 4.960 s from 127 packets.
+- **Fix:** on an H.264 output release, wake the decoder to take any ready pictures. The existing non-flushing take respects reorder depth. No timeout or synthetic end of stream. The player acquired picture 125 at 5.000 s, flushed and opened the next movie.
+- **Found on:** Gabby's Dollhouse: Ready to Party 1.0.2, AYN Thor, c2.qti.avc.decoder, 1280×720.
+
 ### H.264 drain at the end of a stream goes on with released slots
 
 - **Symptom:** the game never leaves a movie that has played to its end; the last picture stays on screen.

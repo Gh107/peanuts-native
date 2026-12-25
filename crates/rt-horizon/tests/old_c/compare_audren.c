@@ -69,7 +69,7 @@ static int short_sink_off(void) {
 // Whether the list has a command with this ID that can be a sink: the old C kept the ID for any command that had it, the new rules only for such a one
 static int kept(uint32_t commands, int id) {
     const uint8_t *c = mem + 0x20;
-    for (uint32_t i = 0; i < commands; i++, c += cmd_size(c)) if (cmd_id(c) == id && cmd_size(c) >= 0x140 + sink_body()) return 1;
+    for (uint32_t i = 0; i < commands; i++, c += cmd_size(c)) if (cmd_id(c) == id && cmd_size(c) >= 0x140 + sink_body() && *(const uint32_t *)(c + 0x130 + sink_body()) - 1 < 6) return 1;
     return 0;
 }
 static char new_log[2048];

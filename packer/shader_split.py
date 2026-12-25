@@ -87,7 +87,7 @@
 #   Environment DM_SPLIT_WORKER=<command> (the phone's split, PackService): the pool's workers (J > 1) are processes of that command, which runs Python as `python3 -c` does, fed over pipes
 #   (split_pool.py; the phone's Python has no python executable and no _multiprocessing: engine/peanuts/pack_worker's nxpack_worker through /system/bin/linker64); unset, concurrent.futures' process pool
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); dmsh_build uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see dmsh_build.py vs_pad)
-import base64, collections, concurrent.futures as cf, functools, glob, hashlib, io, json, os, pickle, posixpath, re, struct, subprocess, sys, time, zlib   # PEANUTS(upstream-candidate): posixpath for pak paths on Windows
+import base64, collections, concurrent.futures as cf, contextlib, functools, glob, hashlib, io, json, os, pickle, posixpath, re, struct, subprocess, sys, time, zlib   # PEANUTS(upstream-candidate): posixpath for pak paths on Windows
 sys.path.insert(0, os.path.dirname(__file__))
 from typing import NoReturn, cast   # PEANUTS(upstream-candidate): profile_files validates the targeted main build IDs
 from romfs import os, open, is_image
@@ -4994,7 +4994,7 @@ class ScanCache:
             with open(dg) as f: old = f.read().strip()
         if old != digest:
             for f in os.listdir(d): _remove(os.path.join(d, f))
-            self._write('digest', digest.encode())
+            with self._write('digest') as f: f.write(digest.encode())
             return
         for f in sorted(os.listdir(d)):
             stem, ext = os.path.splitext(f)
@@ -5018,11 +5018,17 @@ class ScanCache:
         print(f'[RED] the split cannot keep its results in {self.d} ({e}): it goes on, but a stop will start it over', flush=True)
         self.d, self.new = None, {}
 
-    def _write(self, name, data):
+    @contextlib.contextmanager
+    def _write(self, name):
         tmp = os.path.join(self.d, name + '.tmp')
-        with open(tmp, 'wb') as f:
-            f.write(data); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, os.path.join(self.d, name))
+        try:
+            with open(tmp, 'w+b') as f:
+                yield f
+                f.flush(); os.fsync(f.fileno())
+            os.replace(tmp, os.path.join(self.d, name))
+        except BaseException:
+            with contextlib.suppress(OSError): os.unlink(tmp)
+            raise
 
     def add(self, first, results):   # the results of jobs first, first + 1, ...
         if not self.d: return
@@ -5031,13 +5037,16 @@ class ScanCache:
 
     def flush(self):
         if self.d and self.new:
-            data = pickle.dumps(self.new, pickle.HIGHEST_PROTOCOL)
-            if not self.checked:   # the first write: a result type the allow-list refuses would make every kept file useless on reading; say which, keep nothing
-                try: ResultUnpickler(__import__('io').BytesIO(data)).load()
-                except Refused as e: self._off(f'{e}: ResultUnpickler.ALLOWED must take it'); return
-                self.checked = True
             name = f'{self.seq}.pkl'
-            try: self._write(name, data)
+            try:
+                # A batch can be hundreds of MiB. Write it straight to the temporary file and check the first one there, before publishing it.
+                with self._write(name) as f:
+                    pickle.dump(self.new, f, pickle.HIGHEST_PROTOCOL)
+                    if not self.checked:
+                        f.seek(0)
+                        ResultUnpickler(f).load()
+                self.checked = True
+            except Refused as e: self._off(f'{e}: ResultUnpickler.ALLOWED must take it'); return
             except OSError as e: self._off(e); return
             full = os.path.join(self.d, name)
             for k in self.new: self.have[k] = None; self.on_disk[k] = full

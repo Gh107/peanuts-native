@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 function	cmp_u64			moved	crates/rt-scheduler/src/gpu_floor.rs::p90_ms_from_ns	crates/rt-scheduler/src/gpu_floor.rs::p90_ms_requires_20_samples_and_picks_90th_percentile	
+function	vka_gate_drain			gone			replaced by vka_gate_drain_until of the same file, which waits until a time instead of for one, so that a present whose time ran out while it dropped the queue lock does not wait again.

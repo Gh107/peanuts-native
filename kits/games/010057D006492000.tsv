@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.6	2026-12-24	0.2.3	7cc24f2f287348882479e6f85a46c8fa41c6d0f0fab043fec0fd5e7da59980f8
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.5	2026-12-12	0.2.2	efb1576f2228bac4bda65dc2f55191ba2dfc4fc1adda5c5e291f546064c74e66
 fixed	Party followers move smoothly above 30 fps (requires the app update).	Alliance-Sky	1219
 version	1.1.4	2026-12-10	0.2.0	f6f8c5a7affee0c379f4d095e77bde9ca5ca18cb8e2e7776d9be519597408bf2

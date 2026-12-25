@@ -60,6 +60,11 @@ public class JSONObject {
 }
 
 
+# What Kits.java needs to compile
+SOURCES = ('Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java', 'ProfilePairs.java', 'PnkStore.java', 'PnkImporter.java', 'PnkNative.java')
+MOD_SOURCES = ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java')
+
+
 def read(p):
     return Path(p).read_text(encoding='utf-8')
 
@@ -72,14 +77,38 @@ class KitsJvm(unittest.TestCase):
             for name, code in STUBS.items():
                 (d / 'src' / name).parent.mkdir(parents=True, exist_ok=True)
                 (d / 'src' / name).write_text(code)
-            src = [d / 'src' / n for n in STUBS] + [BUILD / n for n in ('Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java', 'ProfilePairs.java', 'PnkStore.java', 'PnkImporter.java', 'PnkNative.java')]
-            src += [BUILD.parent / 'mods' / n for n in ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java')]
+            src = [d / 'src' / n for n in STUBS] + [BUILD / n for n in SOURCES]
+            src += [BUILD.parent / 'mods' / n for n in MOD_SOURCES]
             src.append(APP / 'src/jvmtest/java/dev/peanuts/build/KitsJvmTest.java')
             c = subprocess.run(['javac', '-encoding', 'UTF-8', '-d', str(d / 'classes')] + [str(s) for s in src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.build.KitsJvmTest'], capture_output=True, text=True, timeout=120, cwd=d)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class Rebuild(unittest.TestCase):
+    """A game with a .pnk kit is built again on top of its old build, in an app that downloads its kits and in one that carries them (RebuildJvmTest)"""
+    def test_a_built_game_with_a_pnk_kit_is_built_again(self):
+        import test_pnk_importer as pnk   # its org.json reads for real: the kit's record is JSON
+        stubs = {**STUBS, 'org/json/JSONException.java': pnk.ORG_JSON_EXCEPTION, 'org/json/JsonParser.java': pnk.ORG_JSON_SHIM, 'org/json/JSONObject.java': pnk.ORG_JSON_OBJECT_JAVA,
+                 'org/json/JSONArray.java': pnk.ORG_JSON_ARRAY_JAVA, 'dev/peanuts/app/BuildConfig.java': STUBS['dev/peanuts/app/BuildConfig.java'].replace(
+                     'public static final String NX_KITS = "remote", ', 'public static final String NX_KITS = System.getProperty("kits"), ')}
+        self.assertIn('getProperty("kits")', stubs['dev/peanuts/app/BuildConfig.java'])
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for name, code in stubs.items():
+                (d / 'src' / name).parent.mkdir(parents=True, exist_ok=True)
+                (d / 'src' / name).write_text(code, encoding='utf-8')
+            src = [d / 'src' / n for n in stubs] + [BUILD / n for n in SOURCES + ('RuntimeShaderMap.java',)]
+            src += [BUILD.parent / 'mods' / n for n in MOD_SOURCES] + [APP / 'src/jvmtest/java/dev/peanuts/build/RebuildJvmTest.java']
+            c = subprocess.run(['javac', '-encoding', 'UTF-8', '-d', str(d / 'classes')] + [str(s) for s in src], capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            for kits in ('remote', 'bundled'):
+                with self.subTest(kits):
+                    r = subprocess.run(['java', '-Dkits=' + kits, '-cp', str(d / 'classes'), 'dev.peanuts.build.RebuildJvmTest', str(d / kits)], capture_output=True, text=True, timeout=120, cwd=d)
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stderr)
 
 
 class Wiring(unittest.TestCase):
@@ -105,7 +134,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (!allowed(c))', read(BUILD / 'Kits.java'))
         lib = read(APP / 'src/main/java/dev/peanuts/ui/Library.java')
         self.assertIn('"Allow build kit downloads"', lib, 'the build card asks')
-        self.assertIn('Download build kits', read(APP / 'src/main/java/dev/peanuts/ui/KitsUi.java'), 'and Settings has the switch')
+        self.assertIn('{"off", "Off", ', read(APP / 'src/main/java/dev/peanuts/ui/KitsPage.java'), 'and Settings has the choice')
 
     def test_a_pending_fix_waits_for_its_kit(self):
         """The cover and the check at the start ask KitsAhead.judged, which brings the newer kit of a pending fix when a check may download, and asks as before
@@ -129,6 +158,13 @@ class Wiring(unittest.TestCase):
         self.assertIn('catch (dev.peanuts.build.BuildListener.Failure e)', p)
         for f in ('Prepare.java', 'RuntimeShaders.java'):
             self.assertNotIn('getAssets().open("pack/tools.zip")', read(BUILD / f), f + ' reads the tables through Kits.tables')
+        # a game with a .pnk kit has no cached kit of the releases: its tables come from the .pnk, before the cache is asked, and a check without tables stops no build
+        k = read(BUILD / 'Kits.java')
+        t = k[k.index('public static InputStream tables('):]
+        self.assertLess(t.index('return PnkStore.tables('), t.index('kit(c, titleId)'))
+        r = read(BUILD / 'Prepare.java')
+        r = r[r.index('private boolean needsShaderRepair('):]
+        self.assertLess(r.index('catch (IOException e)'), r.index('missingStatic('))
 
     def test_card_and_settings(self):
         lib = read(APP / 'src/main/java/dev/peanuts/ui/Library.java')
@@ -142,16 +178,11 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('import android.util', k, 'Kits runs on a plain JVM in this test')
 
     def test_unsigned_kits_wiring(self):
-        """D4 (iii): Allow unsigned build kits lives in Settings › App › Build kits with its warning; Use a kit file… asks per kit, naming the file, version,
+        """D4 (iii): Use a kit file… asks per kit, naming the file, version,
         source and game; the mark shows on the card, the game page, the sheet, the build and run logs and a shared build log; the launcher's game table never
         loses the signed index for an unsigned row (the KitsJvmTest cases prove the rules)"""
         ui = APP / 'src/main/java/dev/peanuts/ui'
         k = read(ui / 'KitsUi.java')
-        self.assertIn('"Allow unsigned build kits"', k)
-        for words in ('The project has not checked it', 'It can make that game build or play wrongly', 'It cannot bring code or code patches',
-                      "where the app's own hooks sit in that game's code", 'for that game only'):
-            self.assertIn(words, k, 'the warning says what it means')
-        self.assertIn('Kits.allowUnsigned(a, true)', k[k.index('"Allow unsigned build kits?"'):], 'on asks once more')
         imp = read(ui / 'KitImportUi.java')
         for words in ('"File: "', '"Version: "', '"Source: "', '"Game: "', 'u.titleId', 'Kits.acceptUnsigned(app, u.sha256)', 'Kits.declineUnsigned(app, u.sha256)'):
             self.assertIn(words, imp)
@@ -181,23 +212,18 @@ class Wiring(unittest.TestCase):
         self.assertIn('Library.kitButtons(a, () -> lib.resumeBuild(t), t.titleId)', case[:case.index('break;')], "the Builds page and the game's Build area")
         helper = lib[lib.index('static View[] kitButtons('):]
         helper = helper[:helper.index('\n    }\n')]
-        self.assertIn('Kits.allow(a, true)', helper[helper.index('"Allow build kit downloads"'):], 'the button allows downloads')
-        self.assertIn('resume.run();', helper[helper.index('Kits.allow(a, true)'):], 'and then the build goes on')
+        self.assertIn('KitsAhead.allow(a, true)', helper[helper.index('"Allow build kit downloads"'):], 'the button allows downloads')
+        self.assertIn('resume.run();', helper[helper.index('KitsAhead.allow(a, true)'):], 'and then the build goes on')
         self.assertIn('Tap Allow build kit downloads', read(BUILD / 'Kits.java'), 'the message names the button')
 
     def test_download_dialog(self):
         """Settings › App › Build kits: a choice that downloads shows the real download in a dialog; the job and the player share one run; a build's download is as it was"""
-        a, ui, k = read(BUILD / 'KitsAhead.java'), read(APP / 'src/main/java/dev/peanuts/ui/KitsUi.java'), read(BUILD / 'Kits.java')
+        a, k = read(BUILD / 'KitsAhead.java'), read(BUILD / 'Kits.java')
         go = a[a.index('private static synchronized Kits.Tally go('):]
         self.assertIn('if (worker != null) return run;', go[:go.index('worker = new Thread(')], 'never two runs at once')
         self.assertIn('go(this, p.getJobId(), false, () -> jobFinished(p, false));', a, 'a job joins the run going on and ends with it')
         self.assertIn('by == p.getJobId()) run.stop = true;', a, "a job's stop never stops the player's run")
         self.assertIn('return mobile || mayDownload(app);', a, 'the Wi-Fi rule before each kit, also for the player')
-        self.assertIn('if (!PeanutsPrefs.kitsAhead(a).equals("build")) download(a, after[0]); }', ui, 'Download build kits turned on')
-        self.assertIn('if (v.getTag().equals("build")) KitsAhead.stop(a); else download(a, after[0]);', ui, 'For my games or For all games; Only when I build shows none')
-        self.assertIn('if (on) download(a, after[0]);', ui, 'Use mobile data turned on')
-        self.assertIn('KitsAhead.now(a); download(a, after[0]);', ui, 'Check now')
-        self.assertIn('if (KitsAhead.running()) progress(a, after[0]);', ui, 'Build kits opened again while it runs shows it')
         self.assertIn('default boolean stopped() { return false; }', k, "a build's download never stops for the dialog's Cancel")
         self.assertNotIn('Tally', k[k.index('public static File fetch('):k.index('/** Games whose last fetch took')], "fetch (a build's kit) is as it was")
         self.assertIn('ahead(c, titleIds, log, new Tally()); }', k, 'Build all fetches its queue as before')
@@ -207,11 +233,28 @@ class Wiring(unittest.TestCase):
         self.assertIn('part.delete();', dl[dl.index('catch (IOException e)'):], 'a stopped download leaves no part file, and only a checked one becomes a kit')
         s = read(APP / 'src/main/java/dev/peanuts/ui/SmallerApp.java')
         yes = s[s.index('setPositiveButton('):s.index('setNegativeButton(')]
-        self.assertIn('KitsAhead.now(a); KitsUi.download(a, null); }', yes, '"Your games stay as they are" › Download for my games shows the download')
+        self.assertIn('KitsUi.download(a, null);', yes, '"Your games stay as they are" › Download for my games shows the download')
         for p in (APP / 'src/main/java/dev/peanuts').rglob('*.java'):   # a player's tap that starts kit downloads shows them; the daily check and a library scan (KitsAhead) do not
             if p.name in ('KitsUi.java', 'KitsAhead.java'): continue
             for line in read(p).splitlines():
                 if 'KitsAhead.now(' in line: self.assertIn('KitsUi.download(', line, f'{p.name}: {line.strip()}')
+
+    def test_one_answer_and_one_page_in_every_app(self):
+        """An APK that downloads its kits shows the same page and has the same permission as any other: the signed .pnk kits, the releases' own only as a fallback"""
+        ui = APP / 'src/main/java/dev/peanuts/ui'
+        self.assertIn("KitsPage.open(a, false)", read(ui / 'KitsUi.java'))
+        a = read(BUILD / 'KitsAhead.java')
+        allow = a[a.index('public static void allow('):]
+        allow = allow[:allow.index('\n    }\n')]
+        self.assertIn('PnkFeedClient.allowFeed(c, on);', allow)
+        self.assertIn('if (Kits.remote()) Kits.allow(c, on);', allow)
+        for f in ('KitsPage.java', 'KitsUi.java', 'SetupPage.java', 'SmallerApp.java', 'Library.java'):
+            self.assertNotIn('PnkFeedClient.allowFeed(', read(ui / f), f + ': half an answer')
+            self.assertIn('KitsAhead.allow(', read(ui / f))
+        b = read(BUILD / 'BuildService.java')
+        step = b[b.index('private void stepKit('):b.index('private void stepCompanion(')]
+        self.assertLess(step.index('signedKit(r.titleId, shown)'), step.index('Kits.fetch('))
+        self.assertIn('dev.peanuts.ui.KitWork.get(this, id,', step)
 
     def test_player_words(self):
         """UI-RULES: no separator glyphs, no dashes, no emoji in what the kits code shows"""

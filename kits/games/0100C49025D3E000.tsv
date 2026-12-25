@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.5.1	2026-12-24	0.2.3	40e761625276a605747a14f034e335b24c7f0daf1f03a813967c5ededf3528a9
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.5.0	2026-12-08	0.2.0	27cfbf4f44491892db22fc37287fbe48b9eb4c534f642a67511573da02e4eb92
 game	Builds update 1.8f.2caf too, at 60 fps.	igawa6,intermission88	1943,1943,2228,1920,1920,1865
 version	1.4.0	2026-12-01	0.1.10	12a1c7557b2334b828b3f08338d0773a256c1f7efc48034f1bc6e0ed966cecab

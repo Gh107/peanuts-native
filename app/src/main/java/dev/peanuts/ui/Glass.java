@@ -373,6 +373,7 @@ public final class Glass {
         private int effectW = -1, effectH = -1;
         private float effectR = -1;
         private final Frost frost;
+        private final Rect seen = new Rect(), piece = new Rect();
 
         Slab(Context c, int fill, float radius) {
             super(c, radius);
@@ -405,6 +406,8 @@ public final class Glass {
             double[] f = Backdrop.field(host);
             if (f == null) return false;
             watch(host);
+            if (!host.getLocalVisibleRect(seen)) return false;   // scrolled out of sight: no layer kept for it (a list of every game has hundreds)
+            b = near(b, seen, host.getRootView().getWidth(), host.getRootView().getHeight());
             int w = b.width(), h = b.height(), pw = (int) Math.ceil(w + 2 * pad), ph = (int) Math.ceil(h + 2 * pad);
             try {
                 if (node == null) node = new RenderNode("peanuts-glass");
@@ -427,6 +430,17 @@ public final class Glass {
                 Log.w(TAG, "glass: " + e);
                 return false;
             }
+        }
+
+        /**
+         * The part of b that is painted: b itself, or for a panel larger than the window (the card of a long list) a piece round what shows, with ends far
+         * enough outside that their rim is not seen. The GPU has no layer for a whole one: past its largest texture the glass was gone
+         */
+        private Rect near(Rect b, Rect shows, int rw, int rh) {
+            int out = (int) Math.ceil(2 * pad), w = Math.min(b.width(), rw + 2 * out), h = Math.min(b.height(), rh + 2 * out);
+            int x = Math.max(b.left, Math.min(shows.left - out, b.right - w)), y = Math.max(b.top, Math.min(shows.top - out, b.bottom - h));
+            piece.set(x, y, x + w, y + h);
+            return piece;
         }
 
         private RenderEffect effect(int w, int h) {
@@ -459,6 +473,14 @@ public final class Glass {
     private static final Rect SEEN = new Rect();
     /** How often glass follows a moving background at most (ms) */
     static final long LIVE_MS = 33;
+    /** In HOSTS for a view that is out of sight */
+    private static final long OFF = Long.MIN_VALUE;
+
+    private static long place(View v) {
+        if (!v.getGlobalVisibleRect(SEEN)) return OFF;
+        v.getLocationOnScreen(AT);
+        return ((long) AT[0] << 32) | (AT[1] & 0xFFFFFFFFL);
+    }
 
     /**
      * A view drew a slab: from now on, before each frame of its window, it draws again when it moved on screen or when the window's background moved in this
@@ -485,19 +507,15 @@ public final class Glass {
                     if (live) liveAt = now;
                     for (java.util.Map.Entry<View, Long> e : mine.entrySet()) {
                         View v = e.getKey();
-                        if (v == null || !v.isAttachedToWindow() || !v.isShown() || !v.getGlobalVisibleRect(SEEN)) continue;
-                        v.getLocationOnScreen(AT);
-                        long at = ((long) AT[0] << 32) | (AT[1] & 0xFFFFFFFFL);
+                        if (v == null || !v.isAttachedToWindow() || !v.isShown()) continue;
+                        long at = place(v);
                         Long was = e.getValue();
-                        if (live || was == null || was != at) { e.setValue(at); v.invalidate(); }
+                        if (live && at != OFF || was == null || was != at) { e.setValue(at); v.invalidate(); }   // also once as it goes out of sight: its layer goes
                     }
                     return true;
                 }
             });
         }
-        if (!hosts.containsKey(host)) {
-            host.getLocationOnScreen(AT);
-            hosts.put(host, ((long) AT[0] << 32) | (AT[1] & 0xFFFFFFFFL));
-        }
+        if (!hosts.containsKey(host)) hosts.put(host, place(host));
     }
 }

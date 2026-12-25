@@ -13,8 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pnk::ops::{ProbeKitResult, probe_kit_bytes as pnk_probe_kit_bytes};
 use pnk_format::{
-    DelegationEntry, DelegationRole, MAX_ARCHIVE_BYTES, PnkError, TrustPolicy, check_date_window,
-    check_serial_not_rolled_back, open_container, parse_and_verify_delegations,
+    DelegationEntry, DelegationRole, MAX_ARCHIVE_BYTES, PnkError, TrustPolicy, TrustTier,
+    check_date_window, check_serial_not_rolled_back, open_container, parse_and_verify_delegations,
     parse_and_verify_revocations, parse_kit_manifest, parse_root_keys_bytes,
 };
 
@@ -204,18 +204,15 @@ impl TrustStore {
 
     /// The policy for one kit: official_catalog / trusted_ci keys as official, maintainer keys as trusted creators.
     pub fn policy_for(&self, title_id: &str, today: &str) -> TrustPolicy {
-        let mut policy = TrustPolicy {
-            root_keys: self.root_keys.clone(),
-            revoked_key_ids: self.revoked.clone(),
-            now_utc_date: Some(today.to_string()),
-            ..TrustPolicy::default()
-        };
+        let mut policy = TrustPolicy::default();
+        policy.root_keys = self.root_keys.clone();
+        policy.revoked_key_ids = self.revoked.clone();
+        policy.now_utc_date = Some(today.to_string());
         for e in self.delegations_for(title_id, today) {
-            let keys = match e.role {
-                DelegationRole::OfficialCatalog | DelegationRole::TrustedCi => {
-                    &mut policy.official_keys
-                }
-                DelegationRole::Maintainer => &mut policy.trusted_creator_keys,
+            let keys = match e.role.tier() {
+                TrustTier::Official => &mut policy.official_keys,
+                TrustTier::TrustedCreator => &mut policy.trusted_creator_keys,
+                _ => continue, // a role this app does not know trusts nothing
             };
             keys.insert(e.key_id.clone(), e.pubkey);
         }
@@ -384,9 +381,8 @@ mod tests {
     use base64::Engine;
     use ed25519_dalek::SigningKey;
     use pnk_format::{
-        RevocationEntry, TrustTier, build_pnk_zip_with_cert, canonical_module_digest,
-        format_delegations_toml, format_revocations_toml, key_id_hex, sign_kit_cert, sign_kit_toml,
-        sign_signed_toml,
+        RevocationEntry, build_pnk_zip_with_cert, canonical_module_digest, format_delegations_toml,
+        format_revocations_toml, key_id_hex, sign_kit_cert, sign_kit_toml, sign_signed_toml,
     };
 
     const TITLE: &str = "01000000000abc10"; // system-range IDs with letters: no game is named, case still tested
@@ -422,16 +418,10 @@ mod tests {
         scope: &[&str],
         expires_at: Option<&str>,
     ) -> DelegationEntry {
-        let pubkey = pk(seed);
-        DelegationEntry {
-            key_id: key_id_hex(&pubkey),
-            pubkey,
-            role,
-            scope_title_ids: scope.iter().map(|s| s.to_string()).collect(),
-            valid_from: None,
-            expires_at: expires_at.map(str::to_string),
-            note: None,
-        }
+        let mut e = DelegationEntry::new(pk(seed), role);
+        e.scope_title_ids = scope.iter().map(|s| s.to_string()).collect();
+        e.expires_at = expires_at.map(str::to_string);
+        e
     }
 
     fn delegations(serial: u64) -> Vec<u8> {
@@ -452,11 +442,7 @@ mod tests {
     fn revocations(serial: u64, seeds: &[&[u8; 32]]) -> Vec<u8> {
         let entries: Vec<RevocationEntry> = seeds
             .iter()
-            .map(|s| RevocationEntry {
-                key_id: key_id_hex(&pk(s)),
-                revoked_on: None,
-                reason: None,
-            })
+            .map(|s| RevocationEntry::new(key_id_hex(&pk(s))))
             .collect();
         sign_signed_toml(&ROOT, format_revocations_toml(serial, &entries).as_bytes()).unwrap()
     }
@@ -637,7 +623,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tier(&s, &kit(TITLE, &signer, Some(&cert))).unwrap(),
-            TrustTier::Official
+            TrustTier::TrustedCreator
         );
         assert_eq!(
             tier(&s, &kit(OTHER, &signer, Some(&cert)))
@@ -790,11 +776,7 @@ mod tests {
         let k2 = pk(&ROOT_2);
         root.extend(format!("{} = \"{}\"\n", key_id_hex(&k2), base64_std(&k2)).bytes());
         let held = load(&root, Some(&delegations(2)), None, 0, 0).unwrap();
-        let entry = |seed: &[u8; 32]| RevocationEntry {
-            key_id: key_id_hex(&pk(seed)),
-            revoked_on: None,
-            reason: None,
-        };
+        let entry = |seed: &[u8; 32]| RevocationEntry::new(key_id_hex(&pk(seed)));
         let by_2 = |serial, seeds: &[&[u8; 32]]| {
             let entries: Vec<_> = seeds.iter().map(|s| entry(s)).collect();
             sign_signed_toml(

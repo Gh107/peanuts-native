@@ -6,3 +6,4 @@ function	find_comp			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_ma
 function	find_reloc			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
 function	find_reloc_in			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
 function	find_sub			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
+branch	if (getenv("NX_DEBUG"))	nx_nca_set_base		gone			replaced by the same line with `sb &&`: an update that takes the whole RomFS from the base has none.

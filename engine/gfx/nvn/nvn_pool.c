@@ -4,7 +4,6 @@
 __attribute__((weak)) void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) { (void)mem; (void)size; (void)kind; }   // vka_mem.c (DM_MEM_FILEBACK)
 __attribute__((weak)) int vka_mem_bounds_insert(uint64_t handle, uint64_t addr, uint64_t len, uint64_t pool_base) { (void)handle; (void)addr; (void)len; (void)pool_base; return 0; }
 __attribute__((weak)) int vka_mem_bounds_remove(uint64_t handle) { (void)handle; return 0; }
-
 static int guest_unmapped(size_t at, uint64_t n) { return dm_guest_unmapped(at, n); }
 void pc_log(uint64_t present) { pn_nvn_census_log(present, guest_unmapped); }
 
@@ -24,6 +23,7 @@ void nvn_pool_use(int on) { if (on) pthread_rwlock_rdlock(&g_pl_use); else pthre
 uint64_t nvn_pool_fin(void) { return pn_mem_pool_gone_count(); }
 void nvn_pool_note(const void *p) { pn_mem_pool_note(p); }
 uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse) { return pn_mem_pool_live(pool, flags, sparse); }
+int nvn_pool_registration_live(const tex_t *t, uint64_t gen) { return pn_mem_pool_registration_live(t->pool, gen, (uintptr_t)t->mem, t->off, t->L.size); }
 int nvn_flushed(const void *p, uint64_t n) { return pn_mem_flushed_any((uint64_t)(uintptr_t)p, n); }   // whether the CPU flushed any of [p, p + n)
 static void census_setup(void) { pn_nvn_census_on(pn_env_get("DM_NVN_POOLS") != NULL); }
 NVN_SHARED(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBuilder *b) {

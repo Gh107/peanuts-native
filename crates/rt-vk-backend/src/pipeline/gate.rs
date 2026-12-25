@@ -46,6 +46,18 @@ pub struct PnVkbGateHost {
     pub pause: Option<unsafe extern "C" fn(ahead: bool)>,
 }
 
+impl PnVkbGateHost {
+    /// The process's memory maps and how many it may have, looked at now; zeros: not known.
+    pub fn maps(&self) -> (c_int, c_int) {
+        let mut now = PnVkbGateNow::default();
+        if let Some(look) = self.look {
+            // SAFETY: the host's function, and a place for its answer.
+            unsafe { look(&mut now) };
+        }
+        (now.maps, now.maps_most)
+    }
+}
+
 /// How long what [`PnVkbGateHost::look`] said holds: it reads `/proc/self/maps`, which takes milliseconds.
 const FRESH: Duration = Duration::from_millis(500);
 /// How often a waiting thread looks by itself: memory freed elsewhere makes room without anyone leaving.

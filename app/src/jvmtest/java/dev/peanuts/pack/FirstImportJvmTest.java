@@ -67,6 +67,7 @@ public final class FirstImportJvmTest {
         write(new File(dir, "pack.tsv"), "format\t1\ntarget\tandroid\ntitle_id\t" + id + "\nname\tDonkey Kong Bananza\nversion\t" + version + "\nromfs\tupdates/" + version + "/romfs\n"
                 + "modules\tmain\nshaders\tshaders\nbuild\tmain=" + buildId(22) + "\n");
         write(new File(dir, "main.patched.bin"), "code " + tag);
+        write(new File(dir, "main.fixups.tsv"), "layout");
         write(new File(dir, "main.android.key"), "key");
         write(new File(dir, "shaders/v-c0ffee/dmsh_vk.lib"), "library " + tag);
         write(new File(dir, "shaders/v-c0ffee/inputs.tsv"), "inputs\tabcdef012345\n");

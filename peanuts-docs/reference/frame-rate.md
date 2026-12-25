@@ -575,6 +575,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** DOOM Eternal (`0100B1A00D8CE000`), about 13,000 registered textures, on an Adreno 840 phone, in a build with the same scan. No frame has been measured with this change yet.
 - **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-nvn flushed_textures` runs random adds, removals and flushes and compares each flush with a test of every registered texture.
 
+### The list of registered textures grows without end (texture follow)
+
+- **Symptom:** (Android) a game starts at full speed and slows down over minutes, match by match, with the GPU mostly idle; `registered` in the log's `texture follow up to frame` lines only climbs (2,900 to 81,500 in one session), and with `DM_VK_TEX_FOLLOW=0` the game keeps its speed.
+- **Cause:** the game initializes its texture objects again without a Finalize. `nvnTextureInitialize` let go of the old serial's image but left its entry in the list of registered textures and added a new one, so the list held every texture the game ever had. Each flush of a mapped range then walked the dead entries over it under `g_ft_mu`, and marked them.
+- **Fix:** every game (`vka_tex.c` `gpb_tex_release`, `rt-nvn` `pn_nvn_ft_forget`): the entry leaves when its serial ends, at a Finalize or a new Initialize, and is found through the list's address index instead of a scan. When the object is only a copy of a texture object still in use (`gpb_tex_release` says so, [Finalizing a copy of a texture object](nvn-objects.md#finalizing-a-copy-of-a-texture-object-vulkan-replay)), the original's entry stays.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-nvn flushed_textures`: the list and its index after adds, removals by serial and flushes. That `nvnTextureInitialize` lets go of the old serial has no test of its own.
+- **Found on:** [DRAGON BALL: Sparking! ZERO](../../games/010035F022078000/README.md) (GitHub issue igawa6/peanuts-native #2585): in every log `registered` starts to climb where the log has `TextureInitialize on a texture object that is still live`. Not run on a phone with the fix yet.
+
 ### Main guest thread keeps inherited default QoS
 
 - **Symptom:** gameplay has low CPU clocks, large render submission wall time compared with thread CPU time, and default QoS (`0x15`) on the main guest thread while workers report user-interactive (`0x21`).
@@ -652,6 +660,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix (diagnostic, not phone-checked):** a `[vk] pace` line every `DM_VK_PACE_LOG` ms (default 5000, live, 0 off; `vka_pace.h`, `vka_perf.c` `pace_tick`): the intervals' shares and fps, GPU busy and span (recording start to GPU end) p50/p90, the replay's recording and its CPU time a frame, draws a frame, the GPU floor (way, % last given, its result), the ADPF mode and target, the window's rate and the panel's refresh, the thermal status and headroom (`AThermal`), and each cpufreq policy's clock now / cap. How to read it after the phone cools: a span over 33 ms with the CPU clocks at their caps is the scene's own work, not a trap; a span p50 under 20 ms while the interval stays at 2-3 is a trap, named by the A/B arm that frees it (`DM_VK_ADPF_SPAN=100`: span reports for suspect 1; `DM_VK_FRAME_RATE_HOLD=0`: the window follows every rate change, for suspect 2); a recording time well above its CPU time is CPU contention (another process or thread). No default changed.
 - **Then:** the phone A/B of the fps-recover build found the frames bound by the replay's recording (about 1.5-1.8 us a draw plus a fixed part, the GPU busy 11-21 ms): [Recording time a draw and a frame on the Vulkan replay](rendering.md#recording-time-a-draw-and-a-frame-on-the-vulkan-replay).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md) on the Honor PNM-N49 with Turnip (Mainline Turnip v32), in the Hilltop area (GitHub issue moceure/BananaNative #16's save; open: the phone A/B after cooling).
+
+### A Vulkan present still waits for a gate after its deadline
+
+- **Symptom:** the present thread can wait for a gate to open after the time set by `DM_VK_PRESENT_GATE_WAIT` has run out.
+- **Cause:** the thread checks the time under the queue lock and subtracts a second reading after releasing it. If the deadline passes between readings, the remaining unsigned duration wraps.
+- **Fix:** `present_one` and `vka_gate_drain_until` check the same deadline, including time spent switching locks.
+- **Found on:** the host present deadline test (`test_vk_present_deadline.py`) with a 30 ms budget and a queue unlock delayed by 30 ms plus one nanosecond.
 
 ### Queue submits that wait a GPU frame on Turnip's emulated timelines
 

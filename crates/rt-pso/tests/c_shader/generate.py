@@ -33,10 +33,23 @@ INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/inc
             'engine/host', VKA, 'engine/gfx/nvn')
 
 
+# What BASE's Rust is taught: only an operand that is an id keeps a subgroup built-in, not a literal of the same number, and one that is kept keeps its capabilities
+IDS_ONLY = {'use crate::replay::{': 'use crate::operands::Ids;\nuse crate::replay::{',
+            'let (mut any, mut keep_sg) = (false, false);': 'let (mut any, mut keep_sg) = (false, false);\n    let mut ids = Ids::default();',
+            'for &operand in &w[i + 1..i + len] {': 'ids.read(&w[i..i + len]);\n            for operand in ids.positions.iter().map(|&at| w[i + at as usize]) {',
+            '    if t_u32 == 0 {': '    keep_sg |= bi_keep.contains(&true);\n    if t_u32 == 0 {'}
+
+
 def unpacked(to: Path) -> Path:
     """BASE's tree in to, with its library"""
     tar = subprocess.run(['git', 'archive', BASE, 'crates', 'engine', 'third_party/vulkan-headers'], cwd=ROOT, capture_output=True, check=True).stdout
     subprocess.run(['tar', 'x', '-C', str(to)], input=tar, check=True)
+    subgroups = to / 'crates/rt-pso/src/subgroup_single.rs'
+    text = subgroups.read_text(encoding='utf-8')
+    for was, now in IDS_ONLY.items():
+        if text.count(was) != 1: raise SystemExit(f'subgroup_single.rs of BASE has not one {was!r}')
+        text = text.replace(was, now)
+    subgroups.write_text(text, encoding='utf-8', newline='\n')
     subprocess.run(['cargo', 'build', '--locked', '--manifest-path', str(to / 'crates/Cargo.toml'), '-p', 'rt-host', '--target-dir', str(to / 'target')], check=True)
     return to
 

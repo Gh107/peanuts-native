@@ -482,6 +482,9 @@ final class Prepare {
             Object p = Upstream.packRead(pack);
             @SuppressWarnings("unchecked") java.util.List<String> builds = (java.util.List<String>) Upstream.get(p, "builds");
             if (!RuntimeShaderMap.matchesBuild(Kits.tables(c, titleId), titleId, builds)) return false;
+        } catch (IOException e) {   // no tables to compare with: a check that cannot be made never stops a build
+            log("prepare: the shaders of " + titleId + " were not compared with its kit (" + e.getMessage() + ")");
+            return false;
         } catch (ReflectiveOperationException | RuntimeException e) { return false; }   // cannot establish that this map describes the pack
         int missing;
         try { missing = RuntimeShaderMap.missingStatic(Kits.tables(c, titleId), titleId, library); }

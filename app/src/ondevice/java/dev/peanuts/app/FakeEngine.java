@@ -82,6 +82,7 @@ final class FakeEngine implements PackEngine {
             work(4000);
             if (fail) { log.println("[RED] simulated failure (NX_FAKE_FAIL)"); return 1; }
             write(new File(out, modules[i] + ".patched.bin"), "");
+            write(new File(out, modules[i] + ".fixups.tsv"), "");
             write(new File(out, modules[i] + ".android.key"), "simulated\n");   // last, as pack_android.py writes it (the pack step checks both: Outputs.codeComplete)
             log.println("rewrote " + modules[i] + " (simulated)");
         }
@@ -172,6 +173,8 @@ final class FakeEngine implements PackEngine {
         for (String m : new String[] {"main", "sdk"}) {   // a shaders-only rebuild skipped the rewrite: placeholders, as the rewrite step writes
             File f = new File(out, m + ".patched.bin");
             if (!f.isFile()) write(f, "");
+            File l = new File(out, m + ".fixups.tsv");
+            if (!l.isFile()) write(l, "");
             File k = new File(out, m + ".android.key");
             if (!k.isFile()) write(k, "simulated\n");
         }

@@ -13,6 +13,7 @@
 //! capabilities and dead built-in declarations are removed when no unrewritten
 //! subgroup operations or built-ins remain.
 
+use crate::operands::Ids;
 use crate::spv::*;
 
 /// 1 = value 0 (id, lt, gt), 2 = value 1 (size, eq, le, ge), 0 = not a rewritten subgroup built-in.
@@ -43,6 +44,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     let (mut t_u32, mut t_v4u, mut t_bool) = (0u32, 0u32, 0u32);
     let mut first_fn = nw;
     let (mut any, mut keep_sg) = (false, false);
+    let mut ids = Ids::default();
 
     let mut i = 5;
     while i < nw {
@@ -82,9 +84,12 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             && op != OP_ACCESS_CHAIN
             && op != OP_IN_BOUNDS_ACCESS_CHAIN
         {
-            for &operand in &w[i + 1..i + len] {
-                if (operand as usize) < bound && bi[operand as usize] != 0 {
-                    bi_keep[operand as usize] = true;
+            // Only an id names the built-in: an index, an extended instruction's number or a case's literal may equal it.
+            ids.read(&w[i..i + len]);
+            for &at in &ids.positions {
+                let operand = w[i + at as usize] as usize;
+                if operand < bound && bi[operand] != 0 {
+                    bi_keep[operand] = true;
                 }
             }
         }
@@ -98,6 +103,8 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     if !any {
         return Ok((Vec::new(), false));
     }
+    // A built-in that stays keeps the capabilities its decoration needs.
+    keep_sg |= bi_keep.contains(&true);
     if t_u32 == 0 {
         return Err("no 32-bit unsigned type".into());
     }

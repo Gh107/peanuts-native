@@ -69,6 +69,14 @@ pub fn pn_pso_gate_slots(avail_mb: u64, maps: i64, maps_max: i64, cap: i32) -> i
     n.max(1)
 }
 
+/// Whether the process has used up the budget of memory maps, the bound [`pn_pso_gate_slots`] keeps: the preparing step then
+/// ends and goes on at the next start, while a draw's compile always has its one slot. Not known (as there): it has not.
+pub fn prep_maps_full(maps: i64, maps_max: i64) -> bool {
+    maps_max > 0
+        && i128::from(maps)
+            >= i128::from(maps_max) * i128::from(PN_PSO_GATE_MAPS_BUDGET_PCT) / 100
+}
+
 /// Returns the default `DM_VK_PSO_SLOTS` cap: `1` on Turnip, `PN_PSO_GATE_CAP` elsewhere.
 pub fn pn_pso_gate_cap_default(turnip: bool) -> i32 {
     if turnip { 1 } else { PN_PSO_GATE_CAP }
@@ -234,6 +242,13 @@ mod tests {
             };
             assert!(!pn_pso_gate_may_enter(&idle_frame_wait, 4, false, true));
         }
+    }
+
+    #[test]
+    fn the_preparing_step_ends_at_the_budget_of_maps() {
+        assert!(!prep_maps_full(49_146, 65_530));
+        assert!(prep_maps_full(49_147, 65_530));
+        assert!(!prep_maps_full(1000, 0) && !prep_maps_full(-1, 65_530), "not known");
     }
 
     #[test]

@@ -246,14 +246,46 @@ The page lists your games with the kit each one uses, the app version it needs, 
 - **Download** says which kits come by themselves, once a day on Wi-Fi: **My games**, **All games** (so every game builds
   without internet), **Only when I build**, or **Off**. **Kits for the next app too** also keeps kits that wait for a newer
   app, and **Use mobile data** lets downloads use it. While a download runs, the tile shows how far it is; **Hide** closes
-  its dialog and leaves it running.
+  its dialog and leaves it running. A game of yours that has no kit yet gets the one you downloaded this way at once.
 - **Import a file** takes a `.pnk` kit, or an older `.zip` one, from the device.
 - **Update all** takes every update in the list.
 - The choices below show your games, the ones with an update, the ones that wait for a newer app, the ones with a kit from a
   file, or every game. The glass searches, and the bin removes a kit.
 
-Tap a game for its versions: what each one changed, the app it needs, and a button to update or to go back. A download alone
-changes no game: the new kit is used when you update the game's kit and build the game again.
+Tap a game for its versions: what each one changed, the app it needs, and a button to update or to go back. The
+daily download alone changes no game: a kit it brought says "Downloaded, not in use yet", and an update waits until you
+take it. A built game uses its new kit once you build it again.
+
+### What do Tested, Played, Experimental and Untested mean?
+
+They say how far a kit was tried on Android with your version of the game:
+
+| Word | What it means |
+|---|---|
+| **Tested** | The game was built from this kit and played on Android |
+| **Played** | The game was played on Android, but only for a short time or before it had this kit |
+| **Experimental** | The game starts, and nobody has played further than that yet |
+| **Untested** | Nobody has told us of a run on Android yet |
+| **Does not run** | The game was tried on that GPU with that driver, and it does not run yet |
+
+A game can run on one GPU and not on another, and the driver matters too. So the row says what is known for your device first:
+
+- **Tested on your GPU**: the same GPU and the same kind of driver as yours.
+- **Tested on Adreno 7xx**: a GPU of that family. If yours is of another one, nobody has told us of a run on it yet.
+- **Needs Turnip**: it does not run with the driver you use, and it does with that one. You can choose it in the game's settings.
+
+Tap the game and **All tests** to see every GPU it was tried on, with the driver and the day, and the ones that are missing. A tap on a line of a GPU
+family shows or hides its tests.
+
+An experimental or untested kit can still work. The app asks before it takes one, and **Download** does not put it in place by itself.
+
+### How do I report how a game runs?
+
+Play the game, for at least 10 minutes if you can. Then open its page, **Help**, **Report how it runs…** and pick the answer that fits. The app writes a
+short report with your device, GPU, driver, the versions and how long you played. **Open the form** puts it into the form of
+[peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose), where you can add the log and what you saw. The app sends nothing by itself.
+
+One report helps everyone with the same GPU, and most games have none yet for Mali, Xclipse and PowerVR.
 
 ### A new kit made a game worse. Can I go back?
 

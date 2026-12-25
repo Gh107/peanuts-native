@@ -11,6 +11,7 @@ use super::pool::pn_vkb_pool_again;
 use super::{Tex, tex, write_text};
 use crate::diag::cfmt::{Hex, Ptr};
 use rt_ir::objects::{PnNvnTexture, PnNvnTextureView};
+use rt_memory::live_pools::pn_mem_pool_registration_live;
 use rt_texture::format::PnFormatPlan;
 use rt_texture::image::PnTexImg;
 use rt_texture::new_image::msaa_down;
@@ -74,12 +75,18 @@ impl Tex {
         dead
     }
 
+    /// A pool that was initialized again over the same storage since still holds it ([`pn_mem_pool_registration_live`]).
     fn pool_went(&self, r: &PnTexReg) -> bool {
-        !r.t.pool.is_null()
-            && r.pgen != 0
-            // SAFETY: a query about an address.
-            && unsafe { (self.host.images.pool_live)(r.t.pool.cast(), null_mut(), null_mut()) }
-                != r.pgen
+        if r.t.pool.is_null() || r.pgen == 0 {
+            return false;
+        }
+        let mem = r.t.mem.addr() as u64;
+        // SAFETY: a query about an address, and one about a pool that is live, which reads it under its lock.
+        unsafe {
+            let now = (self.host.images.pool_live)(r.t.pool.cast(), null_mut(), null_mut());
+            let kept = || pn_mem_pool_registration_live(r.t.pool, r.pgen, mem, r.t.off, r.t.L.size);
+            now != r.pgen && (now == 0 || !kept())
+        }
     }
 
     /// The serial of the texture registered as `id` when its storage starts at `mem` and its pool is still there.

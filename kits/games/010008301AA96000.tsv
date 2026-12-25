@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	7ccacb71300b036dd6f430e9796daf3123128416c59ace50b7626ae22e6c48af
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-10	0.2.0	a04481988f033fa31d9d6c251622b8a3fa030b52874f5750672b9e402accfee8
 changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.0	2026-12-02	0.1.10	d2e616f9c7075a2bd7c8d26f8d21a60095bbf39eb2bbb0893b8ce30aaa6b36a1

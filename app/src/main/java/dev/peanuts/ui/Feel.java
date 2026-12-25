@@ -49,6 +49,9 @@ public final class Feel {
         return null;
     }
 
+    /** Whether a controller is in use on the context's page: not touch mode */
+    static boolean pad(Context c) { Activity a = activity(c); return a != null && a.getWindow() != null && !a.getWindow().getDecorView().isInTouchMode(); }
+
     // ---- Presses ----
 
     /** A listener with its word: the word and the dip, then the listener as it was; launch: a game may start, so Home fades out over it (Motion.launched) */

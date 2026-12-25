@@ -50,7 +50,7 @@ class Rewrite(unittest.TestCase):
 
     def built(self, name, src, g, key='key-1', binary=b'patched'):
         """A module the rewrite made: its files and key in the pack, and its record"""
-        (self.out / f'{name}.patched.bin').write_bytes(binary)
+        (self.out / f'{name}.patched.bin').write_bytes(binary); (self.out / f'{name}.fixups.tsv').write_text('layout\n')
         (self.out / f'{name}.android.key').write_text(key + '\n')
         rr.record(name, src, self.out, g, REWRITER)
 
@@ -123,6 +123,14 @@ class Rewrite(unittest.TestCase):
         self.assertFalse(self.keeps('main', main, self.profile([('v1', '1.0.0', MAIN_A, SDK)], fps='sead')))
         self.assertTrue(self.keeps('main', main, self.profile([('v1', '1.0.0', MAIN_A, SDK)])))
 
+    def test_a_module_without_its_layout(self):   # GitHub issue #2080: kept for its code and key alone, it never came back
+        sdk, g = self.src('sdk', module(SDK)), self.profile([('v1', '1.0.0', MAIN_A, SDK)])
+        self.built('sdk', sdk, g)
+        (self.out / 'sdk.fixups.tsv').unlink()
+        self.assertFalse(self.keeps('sdk', sdk, g))
+        (self.out / 'sdk.fixups.tsv').write_text('layout\n')
+        self.assertTrue(self.keeps('sdk', sdk, g))
+
     def test_no_record_no_folder_other_key(self):
         sdk = self.src('sdk', module(SDK))
         g = self.profile([('v1', '1.0.0', MAIN_A, SDK)])
@@ -190,6 +198,19 @@ class Restore(Rewrite):
         p = self.new_pack()
         self.assertFalse(rr.restore('main', main, p, g, 'key-2', REWRITER))
         self.assertFalse((p / 'main.android.key').exists())
+
+    def test_a_copy_without_the_layout_is_not_taken(self):   # GitHub issue #2080: a build made from the start got the module back without it, every time
+        main, g = self.src('main', module(MAIN_A)), self.profile([('v1', '1.0.0', MAIN_A, SDK)])
+        self.made(g, main)
+        rec, copy = self.d / 'reuse' / 'rewrite' / 'main.tsv', self.d / 'reuse' / 'rewrite' / 'main.files' / 'main.fixups.tsv'
+        whole = rec.read_text(); copy.unlink()   # as an earlier version recorded a pack whose layout had gone
+        rec.write_text(''.join(l for l in whole.splitlines(True) if not l.startswith('file\tmain.fixups.tsv\t'))); self.assertNotEqual(rec.read_text(), whole)
+        p = self.new_pack()
+        self.assertFalse(rr.restore('main', main, p, g, 'key-2', REWRITER))
+        self.assertEqual(list(p.iterdir()), [])
+        rec.unlink(); (self.out / 'main.fixups.tsv').unlink()
+        rr.record('main', main, self.out, g, REWRITER)
+        self.assertFalse(rec.exists(), 'a pack without it is not recorded')
 
     def test_only_into_a_pack_without_the_module(self):
         main, g = self.src('main', module(MAIN_A)), self.profile([('v1', '1.0.0', MAIN_A, SDK)])

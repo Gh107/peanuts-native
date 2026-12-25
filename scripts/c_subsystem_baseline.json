@@ -83,8 +83,8 @@
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
-      "ceiling": 1119,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 1125,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
     "engine/gfx/tests/t_thermal.c": 100,
@@ -173,13 +173,16 @@
     "engine/gfx/vk_android/vka_gml.h": 32,
     "engine/gfx/vk_android/vka_gprof.c": 207,
     "engine/gfx/vk_android/vka_guest.c": {
-      "ceiling": 834,
+      "ceiling": 849,
       "platform_lines": 8,
       "platform_exception": "desktop replay (testlab level 2): GUEST_BIGSTACK for x86_64 and arm64 macOS",
-      "exception": "upstream/dev intake ba5eb6f58a; Mach-O desktop replay guard"
+      "exception": "upstream/dev intake ba5eb6f58a; Mach-O desktop replay guard; upstream/dev intake cd676cc6d6"
     },
     "engine/gfx/vk_android/vka_guest_crop.h": 45,
-    "engine/gfx/vk_android/vka_guest_ext.h": 24,
+    "engine/gfx/vk_android/vka_guest_ext.h": {
+      "ceiling": 38,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/gfx/vk_android/vka_guest_wsi.h": 17,
     "engine/gfx/vk_android/vka_gwrows.h": 25,
     "engine/gfx/vk_android/vka_hal.c": {
@@ -203,7 +206,10 @@
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_perf.c": 473,
-    "engine/gfx/vk_android/vka_present.c": 790,
+    "engine/gfx/vk_android/vka_present.c": {
+      "ceiling": 791,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 373,
@@ -217,7 +223,10 @@
       "exception": "enable VK_KHR_portability_subset when offered by the driver"
     },
     "engine/gfx/vk_android/vka_replay.c": 575,
-    "engine/gfx/vk_android/vka_resscale.inc": 157,
+    "engine/gfx/vk_android/vka_resscale.inc": {
+      "ceiling": 158,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/gfx/vk_android/vka_rg_facts.c": {
       "ceiling": 181,
       "exception": "L8 dead-store pass-query wrapper (pn_rg_plan_dead_store) forwarding rt-rendergraph decisions to vka_draw.c"
@@ -250,20 +259,20 @@
     "engine/host/android/aac_android.h": 13,
     "engine/host/android/av_android.h": 482,
     "engine/host/android/input_android.c": {
-      "ceiling": 791,
-      "exception": "upstream/dev intake 98faea8224; one log argument on its own line for check_c_density"
+      "ceiling": 804,
+      "exception": "upstream/dev intake 98faea8224; one log argument on its own line for check_c_density; upstream/dev intake cd676cc6d6"
     },
     "engine/host/android/input_android.h": {
       "ceiling": 128,
       "exception": "upstream/dev intake 98faea8224"
     },
     "engine/host/android/input_map.c": {
-      "ceiling": 356,
-      "exception": "upstream/dev intake 98faea8224"
+      "ceiling": 364,
+      "exception": "upstream/dev intake 98faea8224; upstream/dev intake cd676cc6d6"
     },
     "engine/host/android/input_map.h": {
-      "ceiling": 120,
-      "exception": "upstream/dev intake 98faea8224"
+      "ceiling": 130,
+      "exception": "upstream/dev intake 98faea8224; upstream/dev intake cd676cc6d6"
     },
     "engine/host/android/pad_motion.h": 42,
     "engine/host/android/wide_shape.h": 86,
@@ -291,14 +300,17 @@
     "engine/host/hle.h": 113,
     "engine/host/hle_account.c": 315,
     "engine/host/hle_audio.c": {
-      "ceiling": 837,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 843,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_audren.c": 586,
     "engine/host/hle_audren_svc.c": 190,
     "engine/host/hle_bigstack.c": 129,
     "engine/host/hle_cheats.c": 1717,
-    "engine/host/hle_codec.c": 343,
+    "engine/host/hle_codec.c": {
+      "ceiling": 351,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/hle_codec_video.c": 850,
     "engine/host/hle_coop.c": 98,
     "engine/host/hle_coop.h": 77,
@@ -307,12 +319,18 @@
     "engine/host/hle_fontll.c": 167,
     "engine/host/hle_fpslock.c": 887,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_fs.c": 1953,
+    "engine/host/hle_fs.c": {
+      "ceiling": 1959,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/hle_glslc.c": 47,
     "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.c": 95,
     "engine/host/hle_haptics.h": 23,
-    "engine/host/hle_hid.c": 1130,
+    "engine/host/hle_hid.c": {
+      "ceiling": 1145,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/hle_hooks.c": 74,
     "engine/host/hle_lifecycle.c": 25,
     "engine/host/hle_mii.c": 123,
@@ -321,7 +339,10 @@
       "ceiling": 116,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/hle_movie.c": 1008,
+    "engine/host/hle_movie.c": {
+      "ceiling": 1013,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/hle_movie_av1.c": 502,
     "engine/host/hle_movie_av1.h": 27,
     "engine/host/hle_movie_avc.c": 214,
@@ -330,8 +351,8 @@
     "engine/host/hle_net.c": 337,
     "engine/host/hle_nvdrv.c": 17,
     "engine/host/hle_oe.c": {
-      "ceiling": 507,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 518,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_offline.c": 265,
     "engine/host/hle_oodle.c": 214,
@@ -348,8 +369,8 @@
     "engine/host/hle_touch.c": 210,
     "engine/host/hle_uecvar.c": 43,
     "engine/host/hle_uemalloc.c": {
-      "ceiling": 253,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 257,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/host/loader.c": {
       "ceiling": 1131,
@@ -371,7 +392,10 @@
       "platform_exception": "desktop replay (testlab level 2): no Bionic TLS slot, ARM64 signal context, and macOS compat guards",
       "exception": "upstream/dev intake ba5eb6f58a; macOS desktop replay guards"
     },
-    "engine/host/plat/plat_android.c": 1020,
+    "engine/host/plat/plat_android.c": {
+      "ceiling": 1040,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/plat/plat_guestmap.h": 8,
     "engine/host/plat/plat_thread_name.h": 14,
     "engine/host/probe.c": {
@@ -422,8 +446,8 @@
     },
     "engine/host/tests/t_android_imgmem.c": 51,
     "engine/host/tests/t_android_input.c": {
-      "ceiling": 436,
-      "exception": "upstream/dev intake 98faea8224"
+      "ceiling": 485,
+      "exception": "upstream/dev intake 98faea8224; upstream/dev intake cd676cc6d6"
     },
     "engine/host/tests/t_android_linger.c": 20,
     "engine/host/tests/t_android_mapbudget.c": 97,
@@ -464,7 +488,10 @@
     "engine/host/tests/t_android_warmnote.c": 24,
     "engine/host/tests/t_android_wbfollow.c": 40,
     "engine/host/tests/t_android_zshare.c": 67,
-    "engine/host/tests/t_audio.c": 161,
+    "engine/host/tests/t_audio.c": {
+      "ceiling": 164,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_audio_device.c": 169,
     "engine/host/tests/t_audio_feed.c": 112,
     "engine/host/tests/t_audio_linux.h": {
@@ -474,11 +501,17 @@
     "engine/host/tests/t_audio_spsc.c": 147,
     "engine/host/tests/t_audio_stats.c": 128,
     "engine/host/tests/t_audren_hold.c": 252,
-    "engine/host/tests/t_audren_layout.c": 232,
+    "engine/host/tests/t_audren_layout.c": {
+      "ceiling": 250,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_audren_work.c": 219,
     "engine/host/tests/t_bigstack.c": 147,
     "engine/host/tests/t_cheats.c": 921,
-    "engine/host/tests/t_codec_video.c": 234,
+    "engine/host/tests/t_codec_video.c": {
+      "ceiling": 236,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
     "engine/host/tests/t_coop_links.c": {
@@ -492,8 +525,14 @@
     "engine/host/tests/t_fpslock.c": 365,
     "engine/host/tests/t_fs.c": 626,
     "engine/host/tests/t_fs_case.c": 123,
-    "engine/host/tests/t_fs_commit_list.c": 291,
-    "engine/host/tests/t_fs_directory.c": 115,
+    "engine/host/tests/t_fs_commit_list.c": {
+      "ceiling": 306,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
+    "engine/host/tests/t_fs_directory.c": {
+      "ceiling": 128,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_fs_stub.c": 24,
     "engine/host/tests/t_game_args.c": 19,
     "engine/host/tests/t_gesture.c": 87,
@@ -501,8 +540,8 @@
     "engine/host/tests/t_haptics.c": 54,
     "engine/host/tests/t_heap_size.c": 147,
     "engine/host/tests/t_hid.c": {
-      "ceiling": 801,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 813,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/host/tests/t_hid_stubs.c": {
       "ceiling": 7,
@@ -515,8 +554,14 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_motion.c": 114,
-    "engine/host/tests/t_movie_avc.c": 298,
-    "engine/host/tests/t_movie_vpx.c": 149,
+    "engine/host/tests/t_movie_avc.c": {
+      "ceiling": 306,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
+    "engine/host/tests/t_movie_vpx.c": {
+      "ceiling": 151,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 156,
     "engine/host/tests/t_net_eventfd.c": 97,
@@ -526,7 +571,10 @@
     "engine/host/tests/t_nup_dump.c": 66,
     "engine/host/tests/t_nv.c": 34,
     "engine/host/tests/t_nvn_progsnap.c": 162,
-    "engine/host/tests/t_oe.c": 288,
+    "engine/host/tests/t_oe.c": {
+      "ceiling": 289,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_opus_hw.c": 143,
     "engine/host/tests/t_output_stream.c": {
       "ceiling": 78,
@@ -603,7 +651,10 @@
     "engine/host/tests/t_time.c": 74,
     "engine/host/tests/t_touch.c": 60,
     "engine/host/tests/t_touch_hist.c": 45,
-    "engine/host/tests/t_ue_heap_alignment.c": 20,
+    "engine/host/tests/t_ue_heap_alignment.c": {
+      "ceiling": 26,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/host/tests/t_uecvar.c": 46,
     "engine/host/tests/t_vorbis.c": 140,
     "engine/host/thread.c": 75,
@@ -646,8 +697,14 @@
     "engine/peanuts/import/nx_crypto.h": 33,
     "engine/peanuts/import/nx_direct.c": 770,
     "engine/peanuts/import/nx_icon.c": 21,
-    "engine/peanuts/import/nx_internal.h": 186,
-    "engine/peanuts/import/nx_nca.c": 949,
+    "engine/peanuts/import/nx_internal.h": {
+      "ceiling": 187,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
+    "engine/peanuts/import/nx_nca.c": {
+      "ceiling": 970,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/peanuts/import/nx_ncz.c": 446,
     "engine/peanuts/import/nx_verify.c": 156,
     "engine/peanuts/import/nx_zip.c": 90,
@@ -658,7 +715,10 @@
     "engine/peanuts/import/nximport_jni.c": 134,
     "engine/peanuts/import/tests/comp_test.c": 64,
     "engine/peanuts/import/tests/crypto_test.c": 12,
-    "engine/peanuts/import/tests/direct_test.c": 291,
+    "engine/peanuts/import/tests/direct_test.c": {
+      "ceiling": 312,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/peanuts/import/tests/font_test.c": 85,
     "engine/peanuts/import/tests/keys_test.c": 87,
     "engine/peanuts/import/tests/lz4_test.c": 35,
@@ -666,7 +726,10 @@
     "engine/peanuts/import/tests/ncz_test.c": 227,
     "engine/peanuts/import/tests/nsp_compare.c": 123,
     "engine/peanuts/import/tests/nsp_fixture.h": 454,
-    "engine/peanuts/import/tests/nsp_test.c": 445,
+    "engine/peanuts/import/tests/nsp_test.c": {
+      "ceiling": 468,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/peanuts/import/tests/nup_meta_test.c": 216,
     "engine/peanuts/import/tests/nx_selftest.h": 297,
     "engine/peanuts/import/tests/program_test.c": 134,

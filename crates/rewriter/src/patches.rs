@@ -1426,6 +1426,9 @@ pub struct PatchApplyContext<'a> {
     pub allow_raw_cuts: bool,
 }
 
+/// Why a patch is refused whose site is of a kind a later pnk-patchops added.
+const UNKNOWN_SITE: &str = "this app does not know the patch's kind of site";
+
 /// Applies `patch-ops/1` typed operations and `[[raw_cut]]`s with strict `expect` verification.
 /// Mismatched `expect` bytes cleanly skip the op and emit a diagnostic instead of patching blindly.
 pub fn apply_patch_ops(
@@ -1480,6 +1483,10 @@ pub fn apply_patch_ops(
                         continue;
                     }
                 }
+            }
+            _ => {
+                diagnostics.push(PatchDiagnostic { patch_id: pid, reason: UNKNOWN_SITE.into() });
+                continue;
             }
         };
         if off.checked_add(expect.len()).is_none_or(|end| end > img.len()) {
@@ -1546,6 +1553,7 @@ fn apply_one_raw_cut(
         PatchSite::Pattern { find, offset, section } => {
             find_pattern_site(img, text_end, ro_off, data_off, find, *offset, section.as_deref())?
         }
+        _ => return Err(UNKNOWN_SITE.into()),
     };
     if cut.bytes.len() != cut.expect.len() || off.checked_add(cut.expect.len()).is_none_or(|end| end > img.len()) {
         return Err(format!("raw_cut length/bounds invalid at {off:#x}"));

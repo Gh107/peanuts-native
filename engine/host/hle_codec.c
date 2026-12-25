@@ -76,6 +76,14 @@ HLE_FORCE("_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderT
     void (*f)(void *) = opus_fn("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE");
     void *s = objmap_del(hw); if (s) { f(s); free(s); }
 }
+// The class's Finalize called by name, not through the vtable (Portal Knights, SDK 9.3.1: main imports HardwareOpusDecoder's C1, Initialize, Finalize and
+// D1 and decodes with DecodeOpusInterleavedWithHardware on the object's +8). The sdk's Initialize (add x0, #8; b InitializeHardwareOpusDecoder) hands the object's
+// HardwareOpusDecoderType to the hook above, so the decoder's state is the host's; the sdk's Finalize then called through the type's first word, the hwopus session a
+// console has there, and faulted at 0 (sdk+0x22fd44, three seconds into the game). It ends the host's decoder instead; one never initialized has none. The sdk's D1 is a
+// bare ret and stays
+HLE_FORCE("_ZN2nn5codec19HardwareOpusDecoder8FinalizeEv", "hwopus service; software OpusDecoder", void, h_codec_HwOpusClassFini, void *self) {
+    h_codec_HwOpusFini((char *)self + 8);
+}
 HLE_FORCE_BIG("_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusRate, const void *hw) {   // on the big host stack (logging; The Witcher 3 calls it from a thread with a 4 KB stack)
     { popus *p = popus_of(hw); if (p) return p->rate; if (popus_on()) return 0; }   // 0 for a decoder whose initialization failed
     int (*f)(const void *) = opus_fn("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));

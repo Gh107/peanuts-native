@@ -117,6 +117,42 @@ pub extern "C" fn pn_mem_pool_gone(pool: *const PnNvnMemoryPool) -> bool {
     was_live
 }
 
+/// Whether the storage a texture was registered with, `size` bytes at `mem`, `off` into `pool`, is still that pool's: the pool is
+/// live with the `serial` it had then, or was initialized again since with the same bytes at the same offset. The Legend of
+/// Zelda: Breath of the Wild plays its second movie into the texture ID of its first, whose pool it made again.
+///
+/// # Safety
+/// `pool` is null or the address of a pool object the game may still name: it is only read while the pool is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_pool_registration_live(
+    pool: *const PnNvnMemoryPool,
+    serial: u64,
+    mem: u64,
+    off: i64,
+    size: u64,
+) -> bool {
+    let live = live();
+    let Some(&now) = live.pools.get(&pool.addr()) else {
+        return false;
+    };
+    // SAFETY: the game keeps a pool object until its Finalize returns, which waits for this lock.
+    now == serial || holds(unsafe { &*pool }, mem, off, size)
+}
+
+/// Whether the `size` bytes at `mem` are those `off` into `pool`, one with storage of its own.
+fn holds(pool: &PnNvnMemoryPool, mem: u64, off: i64, size: u64) -> bool {
+    const PHYSICAL_OR_VIRTUAL: u32 = 0x100 | 0x200; // NVN_MEMORY_POOL_FLAGS_*
+    let base = pool.mem.addr() as u64;
+    base != 0
+        && mem != 0
+        && size != 0
+        && pool.flags & PHYSICAL_OR_VIRTUAL == 0
+        && u64::try_from(off).is_ok_and(|off| {
+            base.checked_add(off) == Some(mem)
+                && off.checked_add(size).is_some_and(|end| end <= pool.size)
+        })
+}
+
 /// How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
 /// live still is.
 #[unsafe(no_mangle)]
@@ -188,6 +224,27 @@ mod tests {
         // SAFETY: both are writable.
         let serial = unsafe { pn_mem_pool_live(pool, &mut flags, &mut sparse) };
         (serial, flags, sparse)
+    }
+
+    #[test]
+    fn a_registration_outlives_its_pool_only_over_the_same_storage() {
+        // SAFETY: a pool object is integers and pointers.
+        let mut pool: PnNvnMemoryPool = unsafe { std::mem::zeroed() };
+        (pool.mem, pool.size) = (ptr::without_provenance_mut(0x10_0000), 8192);
+        let ok = |p: &PnNvnMemoryPool| holds(p, 0x10_1000, 4096, 4096);
+        assert!(ok(&pool), "to the last byte");
+        assert!(!holds(&pool, 0x10_1000, 4096, 4097), "past the end");
+        assert!(!holds(&pool, 0x10_1000, 0, 4096), "at another offset");
+        assert!(!holds(&pool, 0x10_1000, -4096, 4096) && !holds(&pool, 0x10_1000, 4096, 0));
+        assert!(!holds(&pool, 0x10_1000, 4096, u64::MAX));
+        pool.mem = ptr::without_provenance_mut(0x10_1000);
+        assert!(!ok(&pool), "the storage moved");
+        pool.mem = ptr::null_mut();
+        assert!(!holds(&pool, 4096, 4096, 4096), "no storage");
+        for flags in [0x100, 0x200] {
+            (pool.mem, pool.flags) = (ptr::without_provenance_mut(0x10_0000), flags);
+            assert!(!ok(&pool), "a virtual or physical pool");
+        }
     }
 
     /// The table is the process's, so its tests are one.

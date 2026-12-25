@@ -543,7 +543,7 @@ class CoreRtStructuralTests(unittest.TestCase):
             "atomic_fetch_add_explicit(&disc_log[b], 1u, memory_order_relaxed)",
             "if (dc < 8u)",
             "else if (dc == 8u)",
-            "fn(DM_PAD_DISCONNECT, p, 0); style_changed(id ? *id : 0);",
+            "fn(DM_PAD_DISCONNECT, p, 0); style_changed(*id);",
         ):
             self.assertIn(needle, disc)
 

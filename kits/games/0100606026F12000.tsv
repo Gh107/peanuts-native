@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.3.3	2026-12-24	0.2.3	e7706c755d8d002392439721bf6fb0ed555d7e6f63e1f74f2f63aaeac1fcc304
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.3.2	2026-12-07	0.2.0	4f5382651a90d3211ee0782eb785a27b40c197aa5ac25db94ba4a40e63548605
 changed	Particle effects that pick their textures while the game runs now load through the app's own check for every game, so this kit no longer turns them on. Effects look the same.	igawa6	2057
 version	1.3.1	2026-12-06	0.2.0

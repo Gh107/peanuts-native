@@ -93,6 +93,14 @@ static void t_slots(void) {
 }
 
 static void t_npads(void) {
+    const uint32_t first = 0, handheld = NPAD_HANDHELD;
+    CHECK(!h_hid_GetHomeProtection(&first), "HOME protection starts off");
+    h_hid_SetHomeProtection(&first, true);
+    CHECK(h_hid_GetHomeProtection(&first) && !h_hid_GetHomeProtection(&handheld), "HOME protection is per npad");
+    h_hid_SetHomeProtection(&handheld, true);
+    h_hid_SetHomeProtection(&first, false);
+    CHECK(!h_hid_GetHomeProtection(&first) && h_hid_GetHomeProtection(&handheld), "clearing No1 preserves Handheld");
+    h_hid_SetHomeProtection(&handheld, false);
     // One player (the keyboard, or one controller): as before, everything is player 1 on No1 docked
     g_mode = 1; dm_pad_players(0);
     // no style before the game has set its supported styles; the style events bound before are signalled when it does (No1 docked, Handheld in handheld mode),
@@ -267,11 +275,15 @@ static void t_fill(void) {
 static int assign_op = -1, assign_a = -1, assign_b = -1, assign_calls;
 static void test_assign(int op, int a, int b) { assign_op = op; assign_a = a; assign_b = b; assign_calls++; }
 static void t_assign(void) {
-    dm_pad_assign_callback(test_assign); g_mode = 1;
+    dm_pad_assign_callback(test_assign); g_mode = 1; ids((const uint32_t[]){0, 1, 2, NPAD_HANDHELD}, 4); dm_pad_players(0x7); h_hid_SetStyles(7);
     h_hid_Swap(&(uint32_t){0}, &(uint32_t){1});
     CHECK(assign_calls == 1 && assign_op == DM_PAD_SWAP && assign_a == 0 && assign_b == 1, "docked: No1 and No2 are players 1 and 2");
     h_hid_Disconnect(&(uint32_t){2});
     CHECK(assign_calls == 2 && assign_op == DM_PAD_DISCONNECT && assign_a == 2, "DisconnectNpad(No3): player 3");
+    // an npad with no controller: nothing to let go and no style event, however often the game asks
+    static uint8_t ev3[0x40]; h_hid_BindStyleEv(&(uint32_t){2}, ev3, 0); dm_pad_players(0x3); g_signals = 0;
+    for (int i = 0; i < 3; i++) h_hid_Disconnect(&(uint32_t){2});
+    CHECK(assign_calls == 2 && g_signals == 0, "DisconnectNpad on an npad with no controller does and signals nothing");
     g_mode = 0;
     h_hid_Swap(&(uint32_t){NPAD_HANDHELD}, &(uint32_t){1});
     CHECK(assign_calls == 3 && assign_a == 0 && assign_b == 1, "handheld: Handheld is player 1");
@@ -289,7 +301,7 @@ static void t_assign(void) {
     CHECK(assign_calls == 5 && assign_op == DM_PAD_DISCONNECT && assign_a == 0, "docked: DisconnectNpad(No1) lets player 1's controller go");
     h_hid_Disconnect(&(uint32_t){NPAD_HANDHELD});
     CHECK(assign_calls == 5, "docked: the Handheld npad has no player");
-    dm_pad_assign_callback(NULL); g_mode = 1;
+    dm_pad_assign_callback(NULL); g_mode = 1; dm_pad_players(1);
 }
 static void t_join(void) {
     ctrl_arg a; uint8_t b[CTRL_ARG_SIZE]; memset(b, 0, sizeof b);

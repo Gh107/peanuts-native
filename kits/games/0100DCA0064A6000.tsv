@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.9	2026-12-24	0.2.3	63c9f91be1619bed08453b2665b8e80f64752695597d2da8189c7fcc9f274492
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.8	2026-12-11	0.2.1	20100bbbfa08110027c87700daf93ce3901e5509bb3e3dbc052f1109fe4d3b9d
 changed	Fixed docked resolution is on by default again: without it the game's memory grew with each resolution it used until it slowed down and closed. It stays an option.	davdxpx	2664
 version	1.1.7	2026-12-10	0.2.0	8246308de4572e51a35a901c0dac22e9e50ef3f78ec6df71fcb1f847ad3d9391

@@ -115,16 +115,10 @@ mod tests {
             scope: &[&str],
             expires_at: Option<&str>,
         ) -> DelegationEntry {
-            let p = pk(seed);
-            DelegationEntry {
-                key_id: key_id_hex(&p),
-                pubkey: p,
-                role,
-                scope_title_ids: scope.iter().map(|s| s.to_string()).collect(),
-                valid_from: None,
-                expires_at: expires_at.map(str::to_string),
-                note: None,
-            }
+            let mut e = DelegationEntry::new(pk(seed), role);
+            e.scope_title_ids = scope.iter().map(|s| s.to_string()).collect();
+            e.expires_at = expires_at.map(str::to_string);
+            e
         }
 
         let root_seed = [0x11u8; 32];
@@ -166,15 +160,8 @@ mod tests {
         .unwrap();
         let rev_toml = sign_signed_toml(
             &root_seed,
-            format_revocations_toml(
-                1,
-                &[RevocationEntry {
-                    key_id: key_id_hex(&pk(&revoked_seed)),
-                    revoked_on: None,
-                    reason: None,
-                }],
-            )
-            .as_bytes(),
+            format_revocations_toml(1, &[RevocationEntry::new(key_id_hex(&pk(&revoked_seed)))])
+                .as_bytes(),
         )
         .unwrap();
 

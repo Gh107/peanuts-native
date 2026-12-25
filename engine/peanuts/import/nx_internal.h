@@ -99,6 +99,7 @@ int nx_nca_open_store(NxNca *n, const NxContainer *c, const NxEntry *e, NxStore 
 void nx_nca_close(NxNca *n);
 int nx_nca_find_section(const NxNca *n, int fs_type);   // the first section of that type (an ExeFS is the lowest PFS0), -1 none
 int nx_nca_set_base(NxNca *patch, int sec, NxNca *base, int base_sec);   // a BKTR section's base RomFS section; loads the tables
+int nx_nca_set_update_base(NxNca *upd, int sec, NxNca *base, int base_sec, uint32_t version);   // the same for an update's RomFS over its game's base, whose program NCA may have no RomFS (base_sec < 0)
 // the section's bytes: decrypted, virtual for BKTR, and for a compressed section the data level [data_off, data_off + the decompressed size) decompressed
 // (the hash layers before data_off stay raw, so the trees' data_off-relative offsets hold for every section)
 int nx_sec_read(NxNca *n, int sec, uint64_t off, void *buf, size_t len);

@@ -720,7 +720,7 @@ class CtlTest(unittest.TestCase):
         port = (REPO / 'app/src/main/java/dev/peanuts/app/GamePagePort.java').read_text(encoding='utf-8')
         self.assertIn('Folders.save(c, titleId, gameDir).getPath()', port)   # the folder Folders shows and the next start uses
         folders = (REPO / 'app/src/main/java/dev/peanuts/app/Folders.java').read_text(encoding='utf-8')
-        self.assertIn('static File save(Context a, Game g) { return g == null ? null : save(a, g.titleId, g.gameDir); }', folders)
+        self.assertIn('static File save(Context a, Game g) { return g == null ? null : save(a, g.titleId, g.gameDir, g.packDir); }', folders)
         doc = (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8')
         rows = {l.split('|')[1].strip(): l for l in doc.splitlines() if l.startswith('| `')}
         self.assertIn('`users` (each `id`, `name`', rows['`app`'])

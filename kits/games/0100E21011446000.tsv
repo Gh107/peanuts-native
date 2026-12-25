@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.2	2026-12-24	0.2.3	b3b31605a25c69244faa8f95b00f74d30009f99711b64832ffe962f28e27e399
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.1	2026-12-15	0.2.2	5068dc1dfd20794830680bf9e8b4740d827bc3898c7bdb35eed30fe99d88d5d3
 fixed	Updated build files.	Veierae	3193
 version	1.1.0	2026-12-13	0.2.2

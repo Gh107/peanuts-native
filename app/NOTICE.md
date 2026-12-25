@@ -35,12 +35,12 @@ which talks to it over a pipe (`packer/ooz_split.py`); its source is that folder
 [`crates/`](../crates/Cargo.toml) (GPL-3.0-or-later) and the crates vendored unmodified in [`third_party/rust-vendor/`](../third_party/rust-vendor/README.md),
 each with its licence files in its folder. It reads and installs `.pnk` build kits with the `pnk` crates of
 [pnk-crates](https://github.com/davdxpx/pnk-crates) by davdxpx, which are GPL-3.0-only, so the library and every APK that carries it are distributed
-under the GNU General Public License, version 3 ([COPYING](../third_party/rust-vendor/pnk-0.1.0/LICENSE)), not "or later". The other crates keep their own
+under the GNU General Public License, version 3 ([COPYING](../third_party/rust-vendor/pnk-1.0.0/LICENSE)), not "or later". The other crates keep their own
 permissive licences (the library links those its Android target needs: the proc-macro crates run only while it is built):
 
 | Licence | Crates |
 |---|---|
-| GPL-3.0-only | pnk 0.1.0, pnk-format 0.1.0, pnk-patchops 0.1.0, pnk-profile 0.1.0 |
+| GPL-3.0-only | pnk 1.0.0, pnk-format 1.0.0, pnk-patchops 1.0.0, pnk-profile 1.0.0 |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | unicode-ident 1.0.27 |
 | 0BSD OR MIT OR Apache-2.0 | adler2 2.0.1 |
 | Apache-2.0 OR MIT | base64ct 1.8.3, const-oid 0.9.6, der 0.7.10, ed25519 2.2.3, equivalent 1.0.3, indexmap 2.14.2, pkcs8 0.10.2, signature 2.2.0, spki 0.7.3, zeroize 1.9.2 |

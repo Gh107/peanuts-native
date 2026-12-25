@@ -216,8 +216,7 @@ place in the order.
 
 In Settings › App, under Updates:
 
-- In an app that downloads build kits, mod kits come with **Build kits** and its switch **Download build kits**.
-- In an app that brings its build kits, the row is **Mod kits**, with **Download mod kits**, **Check now** and **Use a kit file…**.
+- The row is **Mod kits**, with **Download mod kits**, **Check now** and **Use a kit file…**.
 
 Once allowed, the app looks for newer mod kits once a day, when **Mods & Cheats** opens for a game with such a mod (once a run of
 the app), and when a mod is added or converted. A newer kit is only downloaded: an installed mod changes only when you tap **Update to** in its game's

@@ -3394,9 +3394,9 @@ public final class Library {
      * allowed downloads the yes itself, and Use a kit file…. Both go on with the build (resume). Retry alone stopped again while downloads were off (#1377)
      */
     static View[] kitButtons(Activity a, Runnable resume, String titleId) {
-        View left = dev.peanuts.build.Kits.allowed(a) ? PUi.button(a, "Try again", PUi.Kind.TONAL, v -> resume.run())
+        View left = dev.peanuts.build.Kits.allowed(a) || dev.peanuts.build.PnkFeedClient.feedAllowed(a) ? PUi.button(a, "Try again", PUi.Kind.TONAL, v -> resume.run())
                 : PUi.button(a, "Allow build kit downloads", PUi.Kind.TONAL, v -> {   // the player's yes to downloads of build kits (Kits.allowed): then the build goes on
-                    if (dev.peanuts.build.Kits.allow(a, true)) dev.peanuts.build.KitsAhead.schedule(a);
+                    dev.peanuts.build.KitsAhead.allow(a, true);
                     resume.run();
                 });
         return new View[] {left, PUi.button(a, "Use a kit file…", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> kitFile(a, titleId, resume)))};
@@ -3526,8 +3526,7 @@ public final class Library {
     private void play(Row r) {
         if (dev.peanuts.build.Kits.MARK_OFF.equals(dev.peanuts.build.Kits.mark(a, r.id(), markPack(r)))) {   // built with an unsigned kit, now off
             AlertDialog.Builder d = new Sheet(a).setTitle(r.name() + " needs a signed kit")
-                    .setMessage("It was built with an unsigned build kit, and Allow unsigned build kits is off. Rebuild it with its signed kit, or turn unsigned kits on again "
-                            + "in Settings › App › Build kits. Nothing was deleted.")
+                    .setMessage("It was built with an unsigned build kit, which the app no longer uses. Rebuild it with its signed kit. Nothing was deleted.")
                     .setNegativeButton("Cancel", null);
             if (r.title != null) d.setPositiveButton("Rebuild", (x, w) -> resumeBuild(r.title));
             d.show();

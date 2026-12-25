@@ -157,12 +157,13 @@ class Resume(unittest.TestCase):
     def test_a_write_error_goes_on_without_the_cache(self):
         c = self.cache('D'); c.EVERY = 0
         out = io.StringIO()
-        with mock.patch.object(ss.ScanCache, '_write', side_effect=OSError(28, 'No space left on device')), contextlib.redirect_stdout(out), \
+        with mock.patch.object(ss.os, 'fsync', side_effect=OSError(28, 'No space left on device')), contextlib.redirect_stdout(out), \
              mock.patch.object(ss, 'scan_file', side_effect=fake_scan):
             got = ss.pooled(ss.InProcess(lambda: None, ()), self.jobs, 100, 0, 16, c)
         self.assertEqual([r[0] for r in got], [j[1] for j in self.jobs])
         self.assertEqual(out.getvalue().count('[RED]'), 1); self.assertIn('No space left on device', out.getvalue())
         self.assertIsNone(c.d)
+        self.assertEqual(os.listdir(self.d), ['digest'])
 
     def test_process_pool(self):   # J > 1: results come from worker processes; kept batches are not submitted again
         self.enterContext(mock.patch.dict(os.environ, DM_GAME='01007BB017812000'))   # the workers import shader_split, which loads the profile

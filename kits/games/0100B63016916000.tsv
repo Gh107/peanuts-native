@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.4	2026-12-24	0.2.3	3f6ce88cf7fe1e5e4325d9dcdcdd15976697df8446b27c8d4c7fd3594f5e5538
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.3	2026-12-10	0.2.0	ed2b86c57401fb5cae08eef1411a51157ff1ffbcfc1ae112068df394046a4d86
 changed	Display Fill's test status moved into the app's list of tested games. Nothing changes in play.	igawa6	1943
 version	1.1.2	2026-11-28	0.1.10	d0b8ae2652ed30e62205504c7311fc36bb07b7954348afe61b7e83f0bd2efdda

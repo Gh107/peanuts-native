@@ -69,7 +69,8 @@ final class SmallerApp {
                 .setPositiveButton("Download for my games, " + BuildLogBundle.size(bytes), (d, w) -> {
                     prefs(a).edit().putBoolean("answered", true).apply();
                     PeanutsPrefs.kitsAhead(a, "mine");
-                    if (Kits.allow(a, true)) { KitsAhead.schedule(a); KitsAhead.now(a); KitsUi.download(a, null); }   // the download in its dialog, not unseen (KitsUi.progress)
+                    KitsAhead.allow(a, true);
+                    KitsUi.download(a, null);   // the download in its dialog, not unseen (KitsUi.progress)
                 })
                 .setNegativeButton("Ask me when I build", (d, w) -> prefs(a).edit().putBoolean("answered", true).apply());
         b.show();

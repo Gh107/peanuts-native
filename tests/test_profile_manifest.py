@@ -118,7 +118,7 @@ class ManifestJvm(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_launcher_hands_them_over(self):
         src = (BUILD / 'GenericProfile.java').read_text(encoding='utf-8')
-        self.assertIn('File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId);', src)
+        self.assertIn('File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId, packDir);', src)
         self.assertIn('"DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : "")', src)
         self.assertNotIn('import android', (BUILD / 'ProfileManifest.java').read_text(encoding='utf-8'), 'ProfileManifest runs on a plain JVM')
         gradle = (APP / 'build.gradle').read_text(encoding='utf-8')

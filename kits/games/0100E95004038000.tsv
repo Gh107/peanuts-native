@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.1	2026-12-24	0.2.3	9cb5e6c20913d388a2a30ebe6185c52222a31171528b80360f68840fded1c2ad
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.0	2026-12-07	0.2.0	2c74ef659f103cff4741acd472b87836836fccd6b7d2fc44febd02bbf3d018d2
 new	A 60 fps cap with update 2.1.0. 30 fps stays the default, and cutscenes stay at 30.	tapionallanaire	1538
 version	1.0.0	2026-11-27	0.1.10	ae609972ca2f3ea173b89968750fce659614c45deeea4ee1ec24eace1b8fb554

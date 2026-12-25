@@ -358,16 +358,16 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
     return (VkPipeline)pn_vkb_draw_pipeline_now((const PnVkbPipelineShader *const *)sh, why, count, w, h);
 }
 // ---------- Compute pipelines ----------
-static VkPipeline cs_pipeline(const vka_shader *cs, const vka_layout *lay, const uint64_t masks[5], bool frame) {
+static VkPipeline cs_pipeline(const vka_shader *cs, const vka_layout *lay, const uint64_t masks[5], bool frame, bool may_skip) {
     pc_ready();
-    return (VkPipeline)pn_vkb_dispatch_pipeline((const PnVkbPipelineShader *)cs, (const PnVkbLayout *)lay, masks, frame);
+    return (VkPipeline)pn_vkb_dispatch_pipeline((const PnVkbPipelineShader *)cs, (const PnVkbLayout *)lay, masks, frame, may_skip);
 }
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) {
     static const uint64_t none[5];
-    return cs_pipeline(cs, lay, none, false);
+    return cs_pipeline(cs, lay, none, false, false);
 }
-VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay) { return vka_cs_pipeline_img(cs, lay, 0, 0, 0, 0, 0); }
-VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask) {
+VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay, bool may_skip) { return vka_cs_pipeline_img(cs, lay, may_skip, 0, 0, 0, 0, 0); }
+VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, bool may_skip, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask) {
     uint64_t masks[5] = {umask, smask, fmask, h4mask, h2mask};
-    return cs_pipeline(cs, lay, masks, true);
+    return cs_pipeline(cs, lay, masks, true, may_skip);
 }

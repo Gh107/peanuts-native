@@ -46,9 +46,9 @@ public final class OutputsJvmTest {
         return b.toString();
     }
 
-    /** What the rewrite step leaves in the pack folder: each module's code, then its key */
+    /** What the rewrite step leaves in the pack folder: each module's code and layout, then its key */
     private static void rewrite(File pack, String... modules) throws IOException {
-        for (String m : modules) { write(new File(pack, m + Outputs.CODE), "code"); write(new File(pack, m + Outputs.CODE_KEY), "key\n"); }
+        for (String m : modules) { write(new File(pack, m + Outputs.CODE), "code"); write(new File(pack, m + Outputs.CODE_LAYOUT), "layout"); write(new File(pack, m + Outputs.CODE_KEY), "key\n"); }
     }
 
     /**
@@ -65,6 +65,9 @@ public final class OutputsJvmTest {
         check(!Outputs.codeComplete(pack, java.util.Collections.<String>emptyList()), "no module named is not complete");
         new File(pack, "sdk" + Outputs.CODE_KEY).delete();
         check(!Outputs.codeComplete(pack, mods) && Outputs.codeModules(pack).equals(java.util.Collections.singletonList("main")), "a module without its key is not complete (a rewrite cut short)");
+        rewrite(pack, "sdk");
+        new File(pack, "main" + Outputs.CODE_LAYOUT).delete();
+        check(!Outputs.codeComplete(pack, mods) && Outputs.codeModules(pack).equals(java.util.Collections.singletonList("sdk")), "nor one without its layout, which the host cannot start without (#2080)");
         write(new File(lib, "v-abc/dmsh_vk.lib"), "lib");
         check(Outputs.libraryComplete(lib, "abc") && !Outputs.libraryComplete(lib, "def"), "libraryComplete looks for this chain's library");
 

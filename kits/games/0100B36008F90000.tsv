@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-24	0.2.3	06e86edf5d0d746d6513697c7ae53d3599ddc19da2ce39ae5e564603e26d7ad8
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.1	2026-12-10	0.2.0	a38074454939a0d2797081f2384bf6e0019e331f4cd3ca19bd3ce7977019c479
 changed	The Exposure fix option is gone: 3D scenes now draw at the right brightness without it.	igawa6	2442
 version	1.0.0	2026-12-10	0.2.0

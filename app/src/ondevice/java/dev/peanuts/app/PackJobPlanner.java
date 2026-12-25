@@ -426,7 +426,7 @@ final class PackJobPlanner {
             String vkChain,
             File shaderCache) {
         return "outputs missing " + when + ": " + String.join(", ", gone) + " recorded done, but "
-                + (gone.contains("rewrite") ? "the pack folder " + packDir + " has no complete " + String.join(", ", codeModules) + " (patched.bin and its key)" : "")
+                + (gone.contains("rewrite") ? "the pack folder " + packDir + " has no complete " + String.join(", ", codeModules) + " (patched.bin, fixups.tsv and its key)" : "")
                 + (gone.contains("rewrite") && gone.contains("shaders") ? " and " : "")
                 + (gone.contains("shaders") ? "no shader library v-" + vkChain + " in " + shaderCache : "")
                 + ": running " + (gone.size() == 1 ? "it" : "them") + " again (finished shader results are kept)";

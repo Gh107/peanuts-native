@@ -385,6 +385,7 @@ public final class SaveStore {
         Manifest want = scanParts(parts);
         want.source = save.getAbsolutePath();
         want.user = userOf(save); want.who = userName(want.user);   // whose save (userOf)
+        if (running && want.files == 0) throw new IOException("there is no save folder with a file in it at " + save);   // a new game: an empty copy was "backed up"
         try {
             if (!tmp.mkdirs()) throw new IOException("cannot create " + tmp);
             for (Map.Entry<String, File> e : parts.entrySet()) copyTree(e.getValue(), new File(tmp, e.getKey()));

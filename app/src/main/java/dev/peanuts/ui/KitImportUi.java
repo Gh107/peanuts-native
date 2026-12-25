@@ -137,6 +137,10 @@ public final class KitImportUi {
 
     /** What the player reads when a kit is not used: what went wrong in plain words, and the library's own reason */
     static String userErrorMessage(String code, String detail, Throwable error) {
+        if ("needs_newer_app".equals(code)) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("newer app, (\\d[\\w.-]*) or later").matcher(detail == null ? "" : detail);   // (pnk-crates' sentence)
+            return "This kit needs " + (m.find() ? "Peanuts Native " + m.group(1) + " or newer" : "a newer app") + ". Update the app, then try again.";
+        }
         String base = baseErrorMessage(code, error);
         if (detail != null) {
             String trimmed = detail.trim();

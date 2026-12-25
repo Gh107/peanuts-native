@@ -118,3 +118,13 @@ void nxin_motion_to_switch(int rotation, const float acc_ms2[3], const float gyr
 // shaking lasts until 120 ms after the last hit. Returns 1 while shaking
 typedef struct { float g[3], thr; int init; uint64_t last_ns, hit_ns; } nxin_shake;
 int nxin_shake_feed(nxin_shake *s, const float acc_g[3], uint64_t t_ns);
+// A sensor's clock behind the host's (GitHub issue #3256). Android stamps a sensor event on CLOCK_BOOTTIME, but a sensor hub's own clock can fall seconds behind it across
+// deep sleep and be slewed back over minutes: an AYN Thor's gyroscope samples came 13 s "late" after its lid was closed for 27 minutes, 0.9 s less every minute, and the host
+// dropped every one as stale (hle_hid.c motion_set: more than 300 ms old), so the gyroscope did nothing in the game for a quarter of an hour. A read's newest sample cannot
+// really be that old: the sensor queue wakes its thread for each batch (delivery takes about 2 ms, at most about 20). Feed each read's lag (now minus its newest sample's time
+// on the host clock): the smallest lag of the last 0.5 to 1 s is the clock's, and what of it exceeds NXIN_SENSOR_LAG_OK_NS is returned, to add to the times of that read's
+// samples (their spacing kept). One late read among prompt ones (the thread held up, a backlog) moves nothing. A workaround: the sensor's clock is the platform's (its sensor hub
+// and HAL) and cannot be set right here, so the host corrects for it
+enum { NXIN_SENSOR_WINDOW_NS = 500000000, NXIN_SENSOR_LAG_OK_NS = 20000000 };
+typedef struct { uint64_t t0; int64_t cur, prev; int have_cur, have_prev; } nxin_sensor_skew;
+int64_t nxin_sensor_skew_feed(nxin_sensor_skew *s, uint64_t now_ns, int64_t lag_ns);

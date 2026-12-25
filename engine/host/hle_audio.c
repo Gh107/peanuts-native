@@ -44,6 +44,7 @@ typedef struct {
     int host_out;                      // PEANUTS: the in-process audio renderer's output (dm_pcmout_open): no feeder ring by default (aa_open)
     _Atomic unsigned depth_now;        // PEANUTS: the depth rule's blocks after the last stats window, for the in-process renderer's thread (dm_pcmout_depth)
     PnAudioDepth depth; PnAudioConceal cc;   // PEANUTS: the depth rule (rt-scheduler) fed with each stats window's underruns, in effect with DM_AUDIO_DEPTH=1; the concealment of what the device plays (DM_AUDIO_CONCEAL)
+    _Atomic uint64_t played_bytes;     // bytes consumed from queued guest buffers since open (GetAudioOutPlayedSampleCount)
 } aout;
 // Registry of open outputs: suspended / resumed all at once by the front-end lifecycle (going to background). g_aos_lock also serializes every backend change (Start / Stop / suspend / resume). Start used to mark the output started and pick its backend outside it: a suspend in between
 // started a silent sink, then Start started a second one over the same single-consumer queues (or the AudioUnit beside it); a Stop racing a suspend joined a sink that never existed
@@ -125,6 +126,7 @@ static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // pad 0 
         float v; memcpy(&v, &vb, 4);
         for (uint64_t i = 0; i < ns; i++) { float x = s16[i] * v; s16[i] = (int16_t)(x > 32767.f ? 32767.f : x < -32768.f ? -32768.f : x); }
     }
+    atomic_fetch_add_explicit(&a->played_bytes, n0 - n, memory_order_relaxed);   // n: the bytes that were not queued
     if (released) notify_release(a);
     return pad ? n0 : n0 - n;
 }
@@ -556,6 +558,10 @@ HLE_FORCE("_ZN2nn5audio16GetAudioOutStateEPKNS0_8AudioOutE", "playback state", i
 HLE_FORCE("_ZN2nn5audio22GetAudioOutBufferCountEPKNS0_8AudioOutE", "buffers appended and not yet played to the end (the one playing included)", unsigned, h_au_BufCount, const void *g) {
     aout *a = ao(g);
     return atomic_load_explicit(&a->q_tail, memory_order_acquire) - atomic_load_explicit(&a->q_head, memory_order_acquire);
+}
+HLE_FORCE("_ZN2nn5audio28GetAudioOutPlayedSampleCountEPKNS0_8AudioOutE", "sample-frames played since open", uint64_t, h_au_PlayedSamples, const void *g) {
+    const aout *a = ao(g);
+    return atomic_load_explicit(&a->played_bytes, memory_order_acquire) / (2 * (uint64_t)a->ch);
 }
 HLE_FORCE("_ZN2nn5audio21GetAudioOutSampleRateEPKNS0_8AudioOutE", "sample rate", int, h_au_Rate, const void *g) { (void)ao(g); return RATE; }
 HLE_FORCE("_ZN2nn5audio23GetAudioOutChannelCountEPKNS0_8AudioOutE", "channel count", int, h_au_Ch, const void *g) { return ao(g)->ch; }

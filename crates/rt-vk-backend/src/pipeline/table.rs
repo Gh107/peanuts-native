@@ -20,6 +20,7 @@ use super::workers::{self, Dispatch, Draw, SKIPPED, WAITED_NS};
 use rt_pso::PnTfLayout;
 use rt_pso::compile_guard::thread;
 use rt_pso::grown::Grown;
+use rt_pso::module::library::{Bind, RW, SBUF, SBUF_UBO};
 use rt_pso::pipeline_table::*;
 use rt_pso::prewarm;
 use rt_pso::prewarm::record::*;
@@ -240,9 +241,16 @@ fn publish_dispatch(job: Claim, made: &Made) {
 }
 
 /// The pipeline of a dispatch, and whether it is new. `frame`: one of the frame's, whose pipeline a background thread may
-/// make (`DM_VK_CS_ASYNC`; with retyped images `DM_VK_CS_ASYNC_RETYPE`): Ocarina of Time's effect shaders took 3.5-4.4 s
-/// each on Qualcomm's driver the first time an effect appeared. A skipped dispatch leaves its outputs as they were.
-fn dispatch(host: &'static Host, d: Dispatch, frame: bool, ahead: Option<u64>) -> (u64, bool) {
+/// make when it `may_skip` (`DM_VK_CS_ASYNC`; with retyped images `DM_VK_CS_ASYNC_RETYPE`): Ocarina of Time's effect shaders
+/// took 3.5-4.4 s each on Qualcomm's driver the first time an effect appeared. A skipped dispatch leaves its outputs as they
+/// were ([`pn_vkb_dispatch_keeps`]).
+fn dispatch(
+    host: &'static Host,
+    d: Dispatch,
+    frame: bool,
+    may_skip: bool,
+    ahead: Option<u64>,
+) -> (u64, bool) {
     let live = host.live();
     let on = |of: fn(&rt_config::PnLiveControls) -> &std::sync::atomic::AtomicBool| {
         live.is_none_or(|l| of(l).load(Relaxed))
@@ -257,6 +265,7 @@ fn dispatch(host: &'static Host, d: Dispatch, frame: bool, ahead: Option<u64>) -
         return (0, false); // (a retyped one that cannot be made: the caller takes the base pipeline)
     }
     let later = frame
+        && may_skip
         && ahead.is_none()
         && (!d.is_retyped() || on(|l| &l.cs_async_retype))
         && on(|l| &l.cs_async)
@@ -469,7 +478,8 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline_now(
 }
 
 /// The pipeline of a dispatch, with its images at the five masks `retyped` read as another type (uint, sint, float, raw
-/// RGBA16F, raw RG16F), 0: none, as [`pn_vkb_pending`] says. `frame`: a background thread may make it.
+/// RGBA16F, raw RG16F), 0: none, as [`pn_vkb_pending`] says. `frame`: one of the frame's; with `may_skip` a background thread
+/// may make it.
 ///
 /// # Safety
 /// `cs` is a shader that lives as long as the process, `layout` readable, `retyped` holds five.
@@ -479,6 +489,7 @@ pub unsafe extern "C" fn pn_vkb_dispatch_pipeline(
     layout: *const PnVkbLayout,
     retyped: *const u64,
     frame: bool,
+    may_skip: bool,
 ) -> u64 {
     if frame {
         PENDING.set(0);
@@ -486,7 +497,37 @@ pub unsafe extern "C" fn pn_vkb_dispatch_pipeline(
     // SAFETY: per contract.
     let d = unsafe { Dispatch::read(cs, layout, retyped) };
     let Some(host) = host() else { return 0 };
-    catch_unwind(AssertUnwindSafe(|| dispatch(host, d, frame, None).0)).unwrap_or(0)
+    catch_unwind(AssertUnwindSafe(|| {
+        dispatch(host, d, frame, may_skip, None).0
+    }))
+    .unwrap_or(0)
+}
+
+/// Whether what a dispatch of `x` by `y` by `z` groups writes is read as a value, so that it is never skipped: one invocation
+/// that writes a storage buffer or a storage texel buffer sets counters the CPU reads back (Unravel Two's particles, whose old
+/// count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess Peach: Showtime!). The
+/// counts of an `indirect` one are not known here.
+///
+/// # Safety
+/// `cs` is a shader that lives as long as the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_dispatch_keeps(
+    cs: *const PnVkbPipelineShader,
+    x: i32,
+    y: i32,
+    z: i32,
+    indirect: bool,
+) -> bool {
+    // SAFETY: per contract.
+    let cs = unsafe { &*cs };
+    !indirect && [x, y, z] == [1; 3] && cs.entry().local == [1; 3] && writes_buffer(cs.binds())
+}
+
+fn writes_buffer(binds: &[Bind]) -> bool {
+    const STORAGE_TEXEL_BUFFER: u8 = 5; // VkDescriptorType
+    binds.iter().any(|b| {
+        b.flags & RW != 0 && (matches!(b.kind, SBUF | SBUF_UBO) || b.desc == STORAGE_TEXEL_BUFFER)
+    })
 }
 
 /// Makes a draw's pipeline ahead of it, from the prewarm's record of hash `record`; false: it is there, or another thread
@@ -502,5 +543,29 @@ pub fn draw_ahead(host: &'static Host, d: Draw, record: u64) -> bool {
 
 /// The same for a dispatch's.
 pub fn dispatch_ahead(host: &'static Host, d: Dispatch, record: u64) -> bool {
-    dispatch(host, d, false, Some(record)).1
+    dispatch(host, d, false, false, Some(record)).1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rt_pso::module::library::{CBUF, IMG};
+
+    #[test]
+    fn a_write_into_a_buffer_is_told_from_other_bindings() {
+        let bind = |kind, desc, flags| Bind {
+            kind,
+            desc,
+            flags,
+            ..Default::default()
+        };
+        // VkDescriptorType: 7 a storage buffer, 5 a storage texel buffer, 3 a storage image, 6 a uniform buffer
+        let read = bind(SBUF, 7, 0);
+        assert!(!writes_buffer(&[]));
+        assert!(!writes_buffer(&[read, bind(CBUF, 6, 0), bind(IMG, 3, RW)]));
+        for written in [bind(SBUF, 7, RW), bind(SBUF_UBO, 7, RW), bind(IMG, 5, RW)] {
+            assert!(writes_buffer(&[read, written]), "{written:?}");
+        }
+        assert!(!writes_buffer(&[bind(IMG, 5, 0)]));
+    }
 }

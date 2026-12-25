@@ -111,7 +111,7 @@ int main(void) {
     if (!commit) return 1;
     const char *one[] = {"save"};
     char root[1024], save[1100], other[1100], path[1200], bpath[1200];
-    snprintf(root, sizeof root, "%s/list-commit.XXXXXX", getenv("TMPDIR") ?: "/private/tmp");
+    snprintf(root, sizeof root, "%s/list-commit.XXXXXX", getenv("TMPDIR") ?: "/data/local/tmp");
     if (!mkdtemp(root)) return 2;
     snprintf(save, sizeof save, "%s/save", root); mkdir(save, 0755);
     snprintf(path, sizeof path, "%s/a", save); put(path, "old"); setenv("DM_SAVE", save, 1);
@@ -145,11 +145,28 @@ int main(void) {
     CHECK(commit(one, 1) != RES_OK && same(path, "new"), "poisoned list commit fails without publishing bad bytes");
     CHECK(dm_fs_commit_count() == n && g_nfail == nf + 1, "refused transaction not counted; front end notified");
     CHECK(write_save("save:/a", "good") == RES_OK && commit(one, 1) == RES_OK && same(path, "good"), "next clean transaction succeeds");
+    // a game that starts its save afresh deletes "save:/" with all in it, and writes on in the same run
+    CHECK(h_fs_DeleteDirRec("save:/") == RES_OK && !read_save("save:/a", got, sizeof got) && same(path, "good"), "deleting the save's root empties it; the committed save is whole until the Commit");
+    CHECK(h_fs_CreateFile("save:/a", 0) == RES_OK && write_save("save:/a", "afresh") == RES_OK && commit(one, 1) == RES_OK && same(path, "afresh"), "a save is written and committed after its root was deleted");
     CHECK(write_save("save:/a", "pending0") == RES_OK, "stage a write before the alias is mounted");
     CHECK(h_fs_MountSave("alias", NULL) == RES_OK, "mount an alias of the same host transaction");
-    CHECK(read_save("alias:/a", got, sizeof got) && !strcmp(got, "pending0") && same(path, "good"), "the alias shares the pending write instead of recloning over it");
+    CHECK(read_save("alias:/a", got, sizeof got) && !strcmp(got, "pending0") && same(path, "afresh"), "the alias shares the pending write instead of recloning over it");
     const char *aliases[] = {"save", "alias", "save"};
     CHECK(write_save("alias:/a", "alias-new") == RES_OK, "write through alias"); n = dm_fs_commit_count();
+    // a stuck Android journal. Both names must refuse the commit, with one warning between them.
+    snprintf(bpath, sizeof bpath, "%s.pend2", save); put(bpath, "blocked");
+    FILE *log = tmpfile(); int saved = dup(STDERR_FILENO);
+    if (!log || saved < 0 || dup2(fileno(log), STDERR_FILENO) < 0) return 2;
+    Result blocked = h_fs_Commit("alias"), retry = commit(one, 1);
+    fflush(stderr);
+    if (dup2(saved, STDERR_FILENO) < 0) return 2;
+    close(saved); rewind(log);
+    int warnings = 0; char line[2048];
+    while (fgets(line, sizeof line, log)) if (strstr(line, "earlier commit's journal")) warnings++;
+    fclose(log);
+    CHECK(blocked != RES_OK && retry != RES_OK && same(path, "afresh"), "both retries keep the committed version");
+    CHECK(warnings == 1, "one journal warning across both names");
+    unlink(bpath);
     CHECK(commit(aliases, 3) == RES_OK && same(path, "alias-new"), "aliases sharing one backing transaction commit together");
     CHECK(dm_fs_commit_count() == n + 1, "duplicates do not commit twice");
     fail_write = 1; write_calls = 0;

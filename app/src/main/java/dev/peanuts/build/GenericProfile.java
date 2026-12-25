@@ -64,7 +64,7 @@ public final class GenericProfile {
         File pairs = pairs(c, new File(dir, titleId + ".pairs"), installed, titleId, packDir);
         File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : kit != null ? kit[2] : asset(c, new File(dir, titleId + ".programs"), installed, false);
         // and the programs recorded in real play (pso_manifest.tsv's R rows), 64-byte records of the host's program list
-        File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId);
+        File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId, packDir);
         return java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
                 "DM_PROFILE_SEED=" + (seed != null && seed.length() > 0 ? seed.getPath() : ""),
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
@@ -195,10 +195,38 @@ public final class GenericProfile {
     }
 
     /**
+     * The lists a start prepares its shaders from (envLines), made from the tables a build with a .pnk kit placed, into the pack: an APK that downloads its
+     * kits has no tables of its own, and the kit's may be newer than the APK's. game: the folder with the placed tables, null when the build used no .pnk kit
+     */
+    public static void keepLists(File pack, File game) throws IOException {
+        File d = new File(pack, Kits.PACK_KIT);
+        if (game == null) {
+            Files.deleteIfExists(new File(d, Kits.MANIFEST).toPath());   // (the pairs of a build with a release's own kit are written over: Kits.keep)
+            if (!Kits.remote()) Files.deleteIfExists(new File(d, Kits.PAIRS).toPath());
+            return;
+        }
+        Files.createDirectories(d.toPath());
+        // What a build with a kit of the releases page left (Kits.keep): this one used none of it, and its record may say "unsigned", which stops a start
+        for (String old : new String[] {Kits.RECORD, Kits.PROFILE, Kits.SEED, Kits.PROGRAMS}) Files.deleteIfExists(new File(d, old).toPath());
+        InputStream[] t = new InputStream[ProfilePairs.TABLES.length];
+        try {
+            for (int i = 0; i < t.length; i++) { File f = new File(game, ProfilePairs.TABLES[i]); t[i] = f.isFile() ? new FileInputStream(f) : null; }
+            Files.write(new File(d, Kits.PAIRS).toPath(), ProfilePairs.of(t));
+        } finally { for (InputStream i : t) if (i != null) i.close(); }
+        File m = new File(game, ProfileManifest.TABLE);
+        try (InputStream in = m.isFile() ? new FileInputStream(m) : null) { Files.write(new File(d, Kits.MANIFEST).toPath(), ProfileManifest.of(in, null)); }
+    }
+
+    /** A list the pack keeps of the .pnk kit it was built with (keepLists), else null */
+    private static File ofPnk(File packDir, String name) { return packDir == null || "none".equals(PnkStore.builtWith(packDir)) ? null : Kits.kept(packDir, name); }
+
+    /**
      * The game's pairs, made from its profile's tables in the APK's tools.zip (ProfilePairs) once per installed APK, as an asset is copied;
      * null in an APK without the packer's tools (-PnxPackEngine=fake). Empty when the profile has no pairs.
      */
     private static File pairs(Context c, File dest, long installed, String titleId, File packDir) throws IOException {
+        File of = ofPnk(packDir, Kits.PAIRS);
+        if (of != null) return of;
         if (Kits.remote()) {   // a remote APK's tools.zip has no tables: the pairs its build kept in the pack, else the cached build kit's
             File kept = Kits.kept(packDir, Kits.PAIRS);
             if (kept != null) return kept;
@@ -230,7 +258,9 @@ public final class GenericProfile {
      * null in an APK without the packer's tools. Empty when the profile has no manifest or no row of it maps to a program. A remote APK's tools.zip has no
      * tables: made from the cached build kit, else the list an earlier launch made is kept.
      */
-    private static File manifest(Context c, File dest, long installed, String titleId) throws IOException {
+    private static File manifest(Context c, File dest, long installed, String titleId, File packDir) throws IOException {
+        File of = ofPnk(packDir, Kits.MANIFEST);
+        if (of != null) return of;
         if (Kits.remote()) {
             File kit = Kits.kit(c, titleId);
             if (kit == null) return dest.length() > 0 ? dest : null;

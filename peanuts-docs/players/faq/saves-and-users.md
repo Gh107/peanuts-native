@@ -58,6 +58,11 @@ they stay when the app is uninstalled. Otherwise **Back up saves** makes a `.zip
 the app's storage, which Android removes with the app: back it up before you uninstall, or keep every save in a
 [saves folder](#can-i-keep-every-games-save-in-one-folder-for-a-sync-app).
 
+### Do the games of a collection have a save each?
+
+No. As on the console, all games of a collection (Kingdom Hearts HD 1.5+2.5 ReMIX, Hotline Miami Collection) share one save. A backup holds
+all of them, and a restore, an import or a delete changes it for all of them: the question before it names the other games.
+
 ### Can I back up a save while I play?
 
 Yes. Open the game menu and choose **Back up the save**: it copies the save the game runs on to where **Back up saves** puts its copies, and the

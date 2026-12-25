@@ -426,7 +426,56 @@ static void t_fit(void) {
     pn_sched_fit_rect(2400, 1080, 1920, 1080, 0, 10, 5000, 5000, r); CHECK(r[2] == 960 && r[3] == 540, "below 50 %% reads as 50: %d %d", r[2], r[3]);
     pn_sched_fit_rect(2400, 1080, 1920, 1080, 0, 0, 5000, 5000, r); CHECK(r[2] == 1920 && r[3] == 1080, "0 (unset) reads as 100");
 }
+// The gyroscope's clock behind the host's (GitHub issue #3256): hle_hid.c motion_set takes a sample only within 300 ms of now and after the last one it took
+typedef struct { uint64_t last; int taken, dropped; } skew_sink;
+static void skew_take(skew_sink *k, uint64_t now, int64_t ts) {   // input_android.c's clamp, then motion_set's rule
+    uint64_t t = ts > 0 && (uint64_t)ts < now ? (uint64_t)ts : now;
+    if (!t || t > now || now - t > 300000000ull || (k->last && t <= k->last)) { k->dropped++; return; }
+    k->last = t; k->taken++;
+}
+static void t_sensor_skew(void) {
+    const uint64_t ms = 1000000ull, s = 1000 * ms;
+    // prompt delivery (1 to 20 ms, as measured on an AYN Thor and a phone at 200 Hz): nothing moves
+    { nxin_sensor_skew k = {0}; int moved = 0; uint64_t now = 100 * s;
+      for (int i = 0; i < 400; i++, now += 5 * ms) moved |= nxin_sensor_skew_feed(&k, now, (int64_t)((1 + i % 20) * ms)) != 0;
+      CHECK(!moved, "prompt samples keep their own times"); }
+    // after deep sleep: 13 s behind, slewed back 889 ms a minute (the issue's log), one sample a read every 5 ms. Without the shift every sample is dropped; with it, all are taken,
+    // at most 20 ms behind, until the clock catches up
+    { nxin_sensor_skew k = {0}; skew_sink with = {0}, without = {0}; uint64_t now = 2000 * s; int64_t lag = 13 * (int64_t)s, worst = 0, back = 0, prev_add = INT64_MAX;
+      for (int i = 0; i < 60 * 200; i++, now += 5 * ms, lag -= (int64_t)(889 * ms) / (60 * 200)) {
+          int64_t ts = (int64_t)now - lag, add = nxin_sensor_skew_feed(&k, now, lag);
+          skew_take(&with, now, ts + add); skew_take(&without, now, ts);
+          if ((int64_t)now - (ts + add) > worst) worst = (int64_t)now - (ts + add);
+          if (add > prev_add) back++;   // the shift only shrinks while the clock catches up
+          prev_add = add;
+      }
+      CHECK(without.taken == 0, "13 s behind: every sample dropped without the shift (%d taken)", without.taken);
+      CHECK(with.dropped == 0 && with.taken == 60 * 200, "13 s behind: every sample taken with it (%d taken, %d dropped)", with.taken, with.dropped);
+      CHECK(worst <= (int64_t)(NXIN_SENSOR_LAG_OK_NS + 1 * ms), "at most 20 ms behind: %lld ns", (long long)worst);
+      CHECK(!back, "the shift grew %lld times while the clock caught up", (long long)back); }
+    // caught up: the shift ends without a step back in the samples' times
+    { nxin_sensor_skew k = {0}; skew_sink sk = {0}; uint64_t now = 3000 * s; int64_t lag = 60 * (int64_t)ms, add = 0;
+      for (int i = 0; i < 2000; i++, now += 5 * ms, lag = lag > (int64_t)(2 * ms) ? lag - (int64_t)(100 * 1000) : (int64_t)(2 * ms)) { add = nxin_sensor_skew_feed(&k, now, lag); skew_take(&sk, now, (int64_t)now - lag + add); }
+      CHECK(add == 0 && sk.dropped == 0, "caught up: no shift (%lld), nothing dropped on the way (%d)", (long long)add, sk.dropped); }
+    // a read held up among prompt ones (a backlog, the thread descheduled) moves nothing: its samples keep their own times
+    { nxin_sensor_skew k = {0}; uint64_t now = 4000 * s; int moved = 0;
+      for (int i = 0; i < 300; i++, now += 5 * ms) moved |= nxin_sensor_skew_feed(&k, now, (int64_t)((i == 150 ? 160 : 2) * ms)) != 0;
+      CHECK(!moved, "one late read moves nothing"); }
+    // a sleep after prompt reads: the window before it does not hide the new lag
+    { nxin_sensor_skew k = {0}; uint64_t now = 5000 * s;
+      for (int i = 0; i < 300; i++, now += 5 * ms) nxin_sensor_skew_feed(&k, now, (int64_t)(2 * ms));
+      now += 27 * 60 * s;
+      int64_t add = nxin_sensor_skew_feed(&k, now, 5 * (int64_t)s);
+      CHECK(add == 5 * (int64_t)s - NXIN_SENSOR_LAG_OK_NS, "the first read after a sleep: %lld ns", (long long)add); }
+    // a read of several samples: one shift for all, their spacing kept
+    { nxin_sensor_skew k = {0}; uint64_t now = 6000 * s; int64_t t[4], add = 0;
+      for (int i = 0; i < 4; i++) t[i] = (int64_t)now - 9 * (int64_t)s - (3 - i) * 5 * (int64_t)ms;
+      add = nxin_sensor_skew_feed(&k, now, (int64_t)now - t[3]);
+      for (int i = 1; i < 4; i++) CHECK((t[i] + add) - (t[i - 1] + add) == 5 * (int64_t)ms, "spacing kept");
+      CHECK((int64_t)now - (t[3] + add) == NXIN_SENSOR_LAG_OK_NS, "the newest 20 ms behind: %lld", (long long)((int64_t)now - (t[3] + add))); }
+}
 int main(void) {
+    t_sensor_skew();
     t_map(); t_map_over(); t_fit();
     t_keys(); t_pad(); t_anti_dz(); t_sticks(); t_touch(); t_layout(); t_motion(); t_shake();
     t_feel(); t_chord();

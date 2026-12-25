@@ -474,10 +474,18 @@ def mod_nros(paths):
     return got, rows
 
 
+# #2080: the files every rewritten module has and the host cannot start without (engine/host/loader.c read_layout stops at a missing <m>.fixups.tsv), its key last
+MODULE_FILES = ('patched.bin', 'fixups.tsv', 'android.key')
+
+
+def missing_files(out, m):
+    """The MODULE_FILES module m lacks in out, by name; [] when its rewrite is whole. A module kept for its code and key alone came out of every rebuild without its layout"""
+    return [f'{m}.{x}' for x in MODULE_FILES if not (Path(out) / f'{m}.{x}').is_file()]
+
+
 def unfinished_nros(out):   # the pack's NROs whose rewrite did not finish: '<name> (<files> missing)'
     out = Path(out)
-    return [f'{n} ({" and ".join(f for f in (f"{n}.patched.bin", f"{n}.android.key") if not (out / f).is_file())} missing)'
-            for n in pack_nros(out) if not (out / f'{n}.patched.bin').is_file() or not (out / f'{n}.android.key').is_file()]
+    return [f'{n} ({" and ".join(missing_files(out, n))} missing)' for n in pack_nros(out) if missing_files(out, n)]
 
 
 def nso_build_id(path):   # the module's build ID (NSO header +0x40), as the profile's build rows name it
@@ -902,7 +910,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
         keys = rewrite_keys(src, g, out)
         if m in xmod: keys = xmod_keys(keys, xmod[m])
         key = keys[0]; kf = out / f'{m}.android.key'
-        if (out / f'{m}.patched.bin').is_file() and kf.is_file() and (have := kf.read_text().strip()) in keys:   # the current rewriter's key, an equivalent one's (EQUIV), an earlier formula's
+        if not missing_files(out, m) and (have := kf.read_text().strip()) in keys:   # the current rewriter's key, an equivalent one's (EQUIV), an earlier formula's
             # a main kept from the rewriter before main.orig.bin (EQUIV: its pack counts as up to date) gets the file here, from the game's own file and the
             # pack's main.changed.tsv (write_orig: seconds, where a rewrite of Octopath Traveler 0's 111 MB of code for it took the phone 25 minutes); rewritten only if that fails
             ok = True
@@ -912,6 +920,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
             if ok:
                 if have != key: tmp = out / f'{m}.android.key.tmp'; write_lf(tmp, key + '\n'); os.replace(tmp, kf)   # the same rewrite: its key as rewrite_key's (upgrade_keys)
                 print(f'  {m}: unchanged, kept'); continue
+        if kf.is_file() and (gone := missing_files(out, m)): print(f'  {m}: {" and ".join(gone)} went from the pack: rewriting')   # (#2080)
         if m not in xmod and (pn_reuse().keep(m, src, out, g, key, REWRITER) or pn_reuse().restore(m, src, out, g, key, REWRITER)): continue   # the key moved, the module's part of it did not; or the pack has none and the app's copy of its last rewrite is it (issue #120, engine/peanuts/reuse/rewrite_reuse.py)
         todo[m] = (src, key)
     for m in todo: (out / f'{m}.android.key').unlink(missing_ok=True)   # every module to rewrite is unfinished from here on: no mix of old and new modules passes
@@ -987,7 +996,7 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None): 
             key = rewrite_key(srcs[m], g)
             if m in xmod: key = xmod_keys([key], xmod[m])[0]   # a module with cross-module branches, keyed as rewrite() keys it
             key += f' variant={v}'; kf = vout / f'{m}.android.key'
-            if (vout / f'{m}.patched.bin').is_file() and kf.is_file() and kf.read_text().strip() == key:
+            if not missing_files(vout, m) and kf.read_text().strip() == key:
                 print(f'  {m} ({v}): unchanged, kept'); continue
             kf.unlink(missing_ok=True); shutil.rmtree(staging(vout, m), ignore_errors=True)
             (vout / f'{m}.xmod.tsv').unlink(missing_ok=True)   # an earlier build's table, which the loader would apply; this rewrite writes it again when m has one (cross_module removes the pack's own the same way)
@@ -1362,7 +1371,7 @@ def variant_overlays(g, romfs, out, ids):
     out_rows = []
     for v, mods in variants(g):
         vout = out / v
-        lacking = [m for m in mods if not (vout / f'{m}.patched.bin').is_file() or not (vout / f'{m}.android.key').is_file()]
+        lacking = [m for m in mods if missing_files(vout, m)]
         uncut = [m for m in mods if m in ids and (v, ids[m]) not in variant_cut_builds(g)]
         if lacking or uncut:
             print(f'[YELLOW] variant {v} not offered: ' + '; '.join(([f'no rewritten {", ".join(lacking)}'] if lacking else [])
@@ -1577,8 +1586,7 @@ def main():
         if a.keep_code:
             stage('checking the converted code')  # build text in the player's words (0.1.8)
             # each module needs its rewritten code and, written last by the rewrite, its key: a module without the key is a rewrite that did not finish (or one from before keys)
-            gaps = [f'{m} ({" and ".join(f for f in (f"{m}.patched.bin", f"{m}.android.key") if not (out / f).is_file())} missing)'
-                    for m in mods if not (out / f'{m}.patched.bin').is_file() or not (out / f'{m}.android.key').is_file()]
+            gaps = [f'{m} ({" and ".join(missing_files(out, m))} missing)' for m in mods if missing_files(out, m)]
             gaps += unfinished_nros(out)
             if gaps: raise Error(f'--keep-code: the rewrite step has not finished for {", ".join(gaps)} in {out}: run the rewrite step again')
             print('  modules kept as they are (--keep-code)')

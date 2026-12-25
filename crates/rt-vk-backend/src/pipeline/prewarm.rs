@@ -178,6 +178,8 @@ struct Run {
     only: bool,
     listed: u32,
     least_mb: u32,
+    /// Even one thread is too many: all end.
+    low_memory: AtomicBool,
     total_mb: u64,
     since: u64,
     /// The longest the start waits for the whole list.
@@ -262,8 +264,8 @@ impl Run {
                 }
                 return false;
             }
-        } else if !first {
-            self.wait_for_memory(host);
+        } else if !self.has_memory(host, first) {
+            return false;
         }
         if self.captures > 0 && !BUILDS.skipped() {
             let i = self.next_capture.fetch_add(1, SeqCst);
@@ -309,11 +311,23 @@ impl Run {
 
     /// Every thread but the first waits while less than `DM_VK_PREWARM_MEM_MB` is available: compiles take the driver
     /// hundreds of MB each. With the game's first 3D scene loaded 1.1-1.9 GB were left, and four threads ran the phone out
-    /// (Turnip: mprotect failing with ENOMEM, a crash at 83 s). The first goes on: the frame path would make the same ones
-    /// one at a time anyway.
-    fn wait_for_memory(&self, host: &Host) {
+    /// (Turnip: mprotect failing with ENOMEM, a crash at 83 s). The first goes on, but not under half of it: false, all end.
+    /// The game may never draw with what is on the list, waiting for memory would hold up its start, and what is not made
+    /// stays on the list for the next one.
+    fn has_memory(&self, host: &Host, first: bool) -> bool {
         let mut since = None;
-        while self.waits(host.available_mb(), BUILDS.skipped()) {
+        loop {
+            let available = host.available_mb();
+            if self.too_low(available) && !self.low_memory.swap(true, SeqCst) {
+                log(&format!(
+                    "prewarm: stopped at {available} MiB available, under {} MiB (half of DM_VK_PREWARM_MEM_MB={})",
+                    self.least_mb / 2,
+                    self.least_mb
+                ));
+            }
+            if self.low_memory.load(SeqCst) || first || !self.waits(available, BUILDS.skipped()) {
+                break;
+            }
             since.get_or_insert_with(|| host.now());
             sleep(Duration::from_millis(250));
             host.pause(!startup::counting());
@@ -321,6 +335,12 @@ impl Run {
         if let Some(t) = since {
             self.memory_ns.fetch_add(host.now() - t, SeqCst);
         }
+        !self.low_memory.load(SeqCst)
+    }
+
+    /// Too little for even one thread; 0: not known.
+    fn too_low(&self, available_mb: u64) -> bool {
+        (1..u64::from(self.least_mb / 2)).contains(&available_mb)
     }
 
     /// Not once the player starts the game anyway: the first thread makes no more then, and the start would wait for the
@@ -397,6 +417,9 @@ impl Run {
             host.pause(!startup::counting());
         }
         let _pass = self.pass(long(pre) || long(shaders[PIXEL]), key_of(pre));
+        if self.low_memory.load(SeqCst) {
+            return false; // (another thread found too little while this one waited for its turn)
+        }
         let Some(_building) = BUILDS.enter() else {
             return false;
         };
@@ -795,6 +818,16 @@ mod tests {
         assert!(!run.waits(1500, true), "Play anyway: nobody makes the rest");
         run.next.store(3, SeqCst);
         assert!(!run.waits(1500, false), "nothing is left");
+    }
+
+    #[test]
+    fn under_half_of_the_memory_no_thread_goes_on() {
+        let run = run();
+        assert!(run.too_low(1) && run.too_low(1023));
+        assert!(
+            !run.too_low(1024) && !run.too_low(0),
+            "enough, or not known"
+        );
     }
 
     #[test]

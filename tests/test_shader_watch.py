@@ -141,7 +141,7 @@ class OffMeansOff(unittest.TestCase):
         step = body(self.threads, 'fn step(')
         floor = body(step, 'if prewarm_should_stop(')
         self.assertIn('return false;', floor)
-        self.assertLess(step.index('if self.only {'), step.index('} else if !first {\n            self.wait_for_memory(host);'))
+        self.assertLess(step.index('if self.only {'), step.index('} else if !self.has_memory(host, first) {\n            return false;'))
 
     def test_the_start_counts_only_what_it_waits_for(self):
         self.assertIn('if startup::counting() {\n            startup::step();', body(self.threads, "impl Drop for Taken<'_>"))

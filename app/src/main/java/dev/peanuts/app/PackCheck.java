@@ -40,7 +40,7 @@ public final class PackCheck {
      */
     public static String blocking(Context c, Pack p, File game) {
         String m = p.unfinishedModule();
-        if (m != null) return "The pack's game code is unfinished (" + m + ".android.key is missing: an update of the pack was stopped part way). Prepare again finishes it (a few minutes; shaders are kept).";
+        if (m != null) return "The pack's game code is unfinished (" + p.missingFile(m) + " is missing: an update of the pack was stopped part way, or the file was deleted). Prepare again finishes it (a few minutes; shaders are kept).";
         Job j = rewriting(c, p.dir, game, p.titleId);
         if (j != null) return "The pack's game code is being rewritten (" + j.name() + ": " + j.statusText(false) + "). Let preparing finish first.";
         return build(p, game);
@@ -78,6 +78,10 @@ public final class PackCheck {
      * null when it cannot be told (no tools in this APK, or no key file). Cached by the files' sizes and times, in memory and across launches (Verdict, stored per pack with the APK's install time; only true or false).
      */
     public static Boolean code(Context c, Pack p, File game) {
+        // Made from a .pnk kit's tables, which this key does not know: PnkStore.changedSince judges the kit, and here only the rewriter is asked,
+        // while that kit is the one installed: the code step needs its tables
+        String kitThen = dev.peanuts.build.PnkStore.builtWith(p.dir);
+        if (!"none".equals(kitThen)) return kitThen.equals(dev.peanuts.build.PnkStore.identity(dev.peanuts.build.PnkStore.dir(c), p.titleId)) && otherRewriter(c, p.dir) ? Boolean.FALSE : null;
         String[] mods = p.modules;
         String gv = p.gameVersion(game);   // the dump's version with the pack's build (BuildCheck.build)
         StringBuilder id = new StringBuilder(p.dir.getPath()).append('|').append(game.getPath());
@@ -116,6 +120,30 @@ public final class PackCheck {
         if (apk != null) Verdict.keep((k, v) -> Prefs.open(c, "packcheck").edit().putString(k, v).commit(), slot, stamp, r);
         synchronized (codeCache) { codeCache.put(id.toString(), r); }
         return r;
+    }
+
+    /** In a pack of a .pnk kit: the rewriter that made its code (RewriteKey.rewriter) */
+    private static final String REWRITER_NOTE = "rewriter.txt";
+
+    /** Notes this APK's rewriter in a pack a .pnk kit was used for, once its build is done */
+    public static void noteRewriter(Context c, File packDir) throws IOException {
+        Map<String, byte[]> t = tools(c);
+        if (t == null) return;
+        File d = new File(packDir, dev.peanuts.build.Kits.PACK_KIT);
+        Files.createDirectories(d.toPath());
+        Files.write(new File(d, REWRITER_NOTE).toPath(), RewriteKey.rewriter(t, BuildConfig.NX_REWRITER.split(" ")).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Whether the code of a pack of a .pnk kit was made by another rewriter than this APK's; false when it cannot be told (a PC notes none) */
+    private static boolean otherRewriter(Context c, File packDir) {
+        Map<String, byte[]> t = tools(c);
+        if (t == null) return false;
+        File f = new File(new File(packDir, dev.peanuts.build.Kits.PACK_KIT), REWRITER_NOTE);
+        if (!f.isFile() && dev.peanuts.build.PnkStore.madeOnPc(packDir)) return false;
+        try {
+            String was = f.isFile() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim() : RewriteKey.BEFORE_NOTES;
+            return !was.equals(RewriteKey.rewriter(t, BuildConfig.NX_REWRITER.split(" ")));
+        } catch (IOException e) { return false; }
     }
 
     /** What changes with the APK (its rewriter and tools): its version and install/update time */

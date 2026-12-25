@@ -113,7 +113,7 @@ public final class SaveUi {
     interface Done { void done(Object result, String error); }
 
     private static boolean hasSave(File save) {
-        for (File p : SaveStore.parts(save).values()) { String[] l = p.list(); if (l != null && l.length > 0) return true; }
+        for (File p : SaveStore.parts(save).values()) if (SaveStore.hasFiles(p)) return true;   // folders without a file are no save
         return false;
     }
 
@@ -150,7 +150,7 @@ public final class SaveUi {
         File to = target(a, g);
         String whom = UserSaves.forWhom(a, g);   // taken now: a removed user's save, once deleted, is no longer on the tab
         Ui.confirmDanger(a, "Delete " + UserSaves.saveOf(a, g, "save data") + "?", (UserSaves.removed(a, g) ? "" : "The game starts from the beginning" + whom + " the next time. ") + "The save is backed up first (checked), so "
-                + "Restore saves can bring it back. No backup is deleted." + UserSaves.deleteNote(a, g)
+                + "Restore saves can bring it back. No backup is deleted." + UserSaves.deleteNote(a, g) + Folders.sharedNote(a, g)
                 + (keepDevice ? " The game's device save, which every user shares, stays as it is." : "")
                 + "\n\nSave: " + save + "\nBackup of it: " + new File(to, st),
                 "Delete", () -> {
@@ -221,17 +221,25 @@ public final class SaveUi {
         List<SaveStore.Backup> l = new ArrayList<>();
         if (Environment.isExternalStorageManager()) l.addAll(SaveStore.list(backups(g)));
         if (!SaveStore.same(appBackups(a, g), backups(g))) l.addAll(SaveStore.list(appBackups(a, g)));
+        String id = Folders.saveId(g);
+        if (!id.equals(g.titleId)) {   // a game of a collection: the backups made before the first start of a new build are under the collection's ID (GameActivity.beforeNewBuild)
+            File shared = Prefs.backupsDir(new File(g.gameDir), id), own = SaveZip.appBackups(AppStorage.root(a), id);
+            if (Environment.isExternalStorageManager()) l.addAll(SaveStore.list(shared));
+            if (!SaveStore.same(own, shared)) l.addAll(SaveStore.list(own));
+        }
         l.sort(UserSaves.order(a, g));   // the picked user's backups first, each part newest first (upstream: newest first)
         String[] labels = new String[l.size() + 1];
         for (int i = 0; i < l.size(); i++) {
             SaveStore.Backup b = l.get(i);
             String from = b.source.isEmpty() ? "" : "\nfrom " + new File(b.source).getParentFile().getName() + "/" + new File(b.source).getName();
-            labels[i] = UserSaves.label(a, g, b) + SaveStore.when(b.name) + "\n" + b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? " (with the device save)" : "") + from;   // whose save it is (UserSaves.label)
+            labels[i] = UserSaves.label(a, g, b) + SaveStore.when(b.name) + "\n" + b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? " (with the device save)" : "") + from
+                    + (!id.equals(g.titleId) && new File(b.source).getName().startsWith(g.titleId) ? "\nNot this game's save: an earlier app version looked in a folder the game does not use" : "");   // whose save it is (UserSaves.label)
         }
         labels[l.size()] = "Import save… (a .zip or a folder)";
         new dev.peanuts.ui.Sheet(a).setTitle(l.isEmpty() ? "No backups of " + g.name + " here yet" : "Restore " + UserSaves.saveOf(a, g, "save") + " from")   // whose
                 .setItems(labels, (d, w) -> {
                     if (w == l.size()) importPick(a, g);
+                    else if (l.get(w).files == 0) a.error("This backup is empty: there was no save when it was made. Nothing was changed.");
                     else confirm(a, g, l.get(w).dir, SaveStore.when(l.get(w).name), null);
                 })
                 .setNegativeButton("Cancel", null).show();
@@ -272,7 +280,7 @@ public final class SaveUi {
         File base = new File(AppStorage.root(a), "save-import"), st = new File(base, stamp());
         run(a, g, "Reading the save…", () -> {
             SaveStore.deleteTree(base);   // an import left there when its question was cancelled
-            if (tree) emulatorCopy(cr, doc, new File(st, name(cr, DocumentsContract.buildDocumentUriUsingTree(doc, DocumentsContract.getTreeDocumentId(doc)), "save")), g.titleId);   // of an emulator's tree, this game's folders alone (#375)
+            if (tree) emulatorCopy(cr, doc, new File(st, name(cr, DocumentsContract.buildDocumentUriUsingTree(doc, DocumentsContract.getTreeDocumentId(doc)), "save")), Folders.saveId(g));   // of an emulator's tree, this game's folders alone (#375)
             else try (InputStream in = cr.openInputStream(doc)) {
                 if (in == null) throw new IOException("the zip cannot be opened");
                 SaveZip.unpack(in, st);
@@ -334,8 +342,9 @@ public final class SaveUi {
     }
 
     private static void emulator(MainActivity a, Game g, File from, String what, Runnable after) {
-        EmulatorSave.Look look = EmulatorSave.look(from, g.titleId);
-        String why = EmulatorSave.refuse(from, look, g.titleId);
+        String id = Folders.saveId(g);   // an emulator keeps a collection's save under the collection's ID
+        EmulatorSave.Look look = EmulatorSave.look(from, id);
+        String why = EmulatorSave.refuse(from, look, id);
         if (why != null) {
             after.run();
             Ui.explain(a, "Not imported", "That is not the save of " + g.name + ". Nothing was changed.", why).setPositiveButton("OK", null).show();
@@ -399,7 +408,7 @@ public final class SaveUi {
         String st = stamp();
         File to = target(a, g);
         Ui.confirmDanger(a, "Restore " + UserSaves.saveOf(a, g, "save") + "?", UserSaves.yours(a, g) + " is replaced with " + what + ". It is backed up first (checked), so Restore "   // whose
-                + "saves… can undo this. No backup is deleted." + UserSaves.restoreNote(a, g, from) + "\n\nSave: " + save + "\nBackup of it: " + new File(to, st + SaveStore.BEFORE_RESTORE),   // restoreNote
+                + "saves… can undo this. No backup is deleted." + UserSaves.restoreNote(a, g, from) + Folders.sharedNote(a, g) + "\n\nSave: " + save + "\nBackup of it: " + new File(to, st + SaveStore.BEFORE_RESTORE),   // restoreNote
                 "Restore", () -> {
                     if (!ready(a, g, "restore")) { if (after != null) after.run(); return; }
                     run(a, g, "Restoring " + UserSaves.saveOf(a, g, "save") + "…", () -> UserSaves.locked(a, g, save, () -> SaveStore.restore(from, save, to, st)), (r, err) -> {   // whose; the game's lock for another user's

@@ -14,6 +14,7 @@ use rt_pso::description::{dynamic_states, is_topology, retyped_outputs, unwritte
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
 use rt_pso::module::kept::Kept;
+use rt_pso::module::library::Bind;
 use rt_pso::module::library::{
     BASE, CENTROID_INPUT, Entry, F_SUBGROUP, Shader, UINT_MIXED, base_size,
 };
@@ -128,6 +129,15 @@ impl PnVkbPipelineShader {
     pub fn entry(&self) -> &Entry {
         // SAFETY: a shader has its library entry as long as it lives.
         unsafe { &*self.shader.entry.cast() }
+    }
+
+    /// The records of its bindings.
+    pub fn binds(&self) -> &[Bind] {
+        match self.entry().bind_count {
+            0 => &[],
+            // SAFETY: the library has as many for it, for as long as it lives.
+            n => unsafe { std::slice::from_raw_parts(self.shader.binds.cast(), n.into()) },
+        }
     }
 
     /// It as its words are made from.

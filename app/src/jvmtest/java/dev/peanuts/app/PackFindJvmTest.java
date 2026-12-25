@@ -59,6 +59,7 @@ public final class PackFindJvmTest {
                 + (simulated ? "simulated\t1\n" : "");
         write(new File(dir, "pack.tsv"), tsv);
         write(new File(dir, "main.patched.bin"), "code");
+        write(new File(dir, "main.fixups.tsv"), "layout");
         write(new File(dir, "main.android.key"), "key");
         if (version != null) {
             write(new File(dir, "shaders/v-" + version + "/dmsh_vk.lib"), lib(id, inputs, "abc123abc123"));

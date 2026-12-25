@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.2.1	2026-12-24	0.2.3	cf6eeaa2d776cc897536bdefc11f37bca20d6605011679b1556d1d6451dad8fb
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.2.0	2026-12-15	0.2.2	c68f23168abd57ec4392f9af710a015f8d442c76ceee29fbad2f751dd822fade
 game	Builds update 1.1.33182 as well as 1.0.30000b and 1.0.30000.	tapionallanaire	3218
 version	1.1.0	2026-12-13	0.2.2

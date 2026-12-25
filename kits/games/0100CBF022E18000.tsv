@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.2.2	2026-12-24	0.2.3	732380ce10ffc0d386fc3dc77fa58a033b3d2441285e9fe21f269aed8bcd163d
+changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.2.1	2026-12-16	0.2.2	3e447530141fe4d51d8224362eae0500f9e76884684fb1fb6a9e8940d0648e49
 shaders	Union shader list for updates 1.03 and 1.10 so Prepare works on both versions.	tapionallanaire	3239
 version	1.2.0	2026-12-15	0.2.2

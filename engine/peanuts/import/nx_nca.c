@@ -396,10 +396,12 @@ int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
     const uint8_t *fh = p->hdr + 0x400 + 0x200 * s;
     uint64_t roff = u64(fh + 0x100), rsize = u64(fh + 0x108), soff = u64(fh + 0x120), ssize = u64(fh + 0x128);
     if (memcmp(fh + 0x110, "BKTR", 4) || memcmp(fh + 0x130, "BKTR", 4)) NX_FAIL("%s: section %d has no BKTR headers", p->id, s);
-    if (rsize < 0x4000 || rsize > (256u << 20) || ssize < 0x4000 || ssize > (256u << 20) || roff + rsize != soff || soff + ssize > S->size) NX_FAIL("%s: BKTR tables out of bounds", p->id);
-    if (!(rb = malloc((size_t)rsize)) || !(sb = malloc((size_t)ssize)) || !(b = calloc(1, sizeof *b))) NX_FAIL("out of memory");
-    if (sec_read_plain(p, s, roff, rb, (size_t)rsize) || sec_read_plain(p, s, soff, sb, (size_t)ssize)) goto fail;
-    if (getenv("NX_DEBUG")) { fprintf(stderr, "nximport: %s BKTR reloc @%#llx+%#llx:", p->id, (unsigned long long)roff, (unsigned long long)rsize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", rb[i]); fprintf(stderr, "\n  subsec @%#llx+%#llx:", (unsigned long long)soff, (unsigned long long)ssize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", sb[i]); fprintf(stderr, "\n"); }
+    // A code-only update can map the entire RomFS to the base, with no patch data or subsection entries.
+    int base_only = !roff && !ssize && !u32(fh + 0x138);
+    if (rsize < 0x4000 || rsize > (256u << 20) || (!base_only && ssize < 0x4000) || ssize > (256u << 20) || roff + rsize != soff || soff + ssize > S->size) NX_FAIL("%s: BKTR tables out of bounds", p->id);
+    if (!(rb = malloc((size_t)rsize)) || (ssize && !(sb = malloc((size_t)ssize))) || !(b = calloc(1, sizeof *b))) NX_FAIL("out of memory");
+    if (sec_read_plain(p, s, roff, rb, (size_t)rsize) || (ssize && sec_read_plain(p, s, soff, sb, (size_t)ssize))) goto fail;
+    if (sb && getenv("NX_DEBUG")) { fprintf(stderr, "nximport: %s BKTR reloc @%#llx+%#llx:", p->id, (unsigned long long)roff, (unsigned long long)rsize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", rb[i]); fprintf(stderr, "\n  subsec @%#llx+%#llx:", (unsigned long long)soff, (unsigned long long)ssize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", sb[i]); fprintf(stderr, "\n"); }
     // both blocks: maps_raw.rs. The region after the data (the tables) uses the section's own counter: one subsection more, with section_ctr_low
     uint32_t bad = 0; int64_t ne = nx_map_count(rb, (size_t)rsize, 0x3FF0 / 0x14, &bad);
     if (ne == -1) NX_FAIL("%s: bad relocation block", p->id);
@@ -407,6 +409,11 @@ int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
     b->total = u64(rb + 8); b->nr = (uint32_t)ne;
     if (!(b->r = calloc((size_t)b->nr + 1, sizeof *b->r))) NX_FAIL("out of memory");
     nx_map_relocs(rb, (size_t)rsize, b->r, b->nr);
+    if (base_only) {
+        if (!b->nr) NX_FAIL("%s: empty relocation block", p->id);
+        for (uint32_t i = 0; i < b->nr; i++) if (b->r[i].patch) NX_FAIL("%s: patch data without a subsection table", p->id);
+        goto ready;
+    }
     ne = nx_map_count(sb, (size_t)ssize, 0x3FF, &bad);
     if (ne == -1) NX_FAIL("%s: bad subsection block", p->id);
     uint64_t data_end = u64(sb + 8);   // the patch data's end: the relocation table's offset (newer NCAs) or the subsection's (hactool's check)
@@ -415,12 +422,26 @@ int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
     b->ns = (uint32_t)ne + 1;
     if (!(b->s = calloc(b->ns, sizeof *b->s))) NX_FAIL("out of memory");
     nx_map_subsecs(sb, (size_t)ssize, b->s, b->ns, data_end, u32(fh + 0x140), S->size);
+ready:
     b->tables_off = roff;
     free(rb); free(sb);
     free(S->bktr); S->bktr = b; S->base = base; S->base_sec = base_sec;
     return 0;
 fail:
     free(rb); free(sb); if (b) { free(b->r); free(b->s); free(b); } return -1;
+}
+
+// A base whose program NCA has no RomFS section (Batman: Arkham Knight's 7 MB base, only ExeFS and a logo) gives the patch no base: its relocations must then all point
+// into the update's own data. One that points into the base is refused here, before a check of the hash levels would read it and call the update damaged
+int nx_nca_set_update_base(NxNca *upd, int s, NxNca *base, int base_sec, uint32_t version) {
+    if (nx_nca_set_base(upd, s, base_sec >= 0 ? base : NULL, base_sec)) return -1;
+    if (base_sec >= 0) return 0;
+    const NxBktr *b = upd->sec[s].bktr;
+    for (uint32_t r = 0; r < b->nr; r++) if (!b->r[r].patch && b->r[r].end > b->r[r].virt) {
+        nx_err("the update v%u reads parts of the base game's RomFS, and the base has no RomFS: the base is not the one this update was made for", version);
+        return -1;
+    }
+    return 0;
 }
 
 static int bktr_read(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t len) {
