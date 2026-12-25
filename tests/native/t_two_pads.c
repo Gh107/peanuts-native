@@ -63,6 +63,7 @@ static void no_handheld(void) {   // a game for No1 and No2, on a handheld
     CHECK(connected_id() == NPAD_NO1 && on(0) == 0 && g_signals > told, "but on No1, and the game is told, where it takes no Handheld");
     nxhost_input_key(ONE, AKEYCODE_BUTTON_A, true);
     CHECK(on(0) == DM_BTN_B && on(1) == 0, "player 1's button is player 1's");
+    CHECK(on(NPAD_HANDHELD) == DM_BTN_B, "and on Handheld, for a game that reads it all the same");
     nxhost_input_key(ONE, AKEYCODE_BUTTON_A, false);
     atomic_store(&g_style_ev[NPAD_NO1], NULL); g_mode = 1;
 }

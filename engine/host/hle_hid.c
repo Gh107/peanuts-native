@@ -322,7 +322,8 @@ static _Atomic int g_styles_set;
 static int styles_set(void) { return atomic_load(&g_styles_set); }
 static PnPad pad_on(uint32_t id) {   // the reported player on npad id, its style and the players it is read from, all of one look at the state
     PnPads s = {.players = atomic_load(&g_players), .ids = atomic_load(&g_ids_supported)};
-    s.handheld = pn_hz_pad_handheld(dm_opmode() == 0, s.ids);
+    // (on Handheld too in handheld mode, whatever the game supports: Unreal's games support No1 and No2 and still read Handheld)
+    s.handheld = dm_opmode() == 0 && (id == NPAD_HANDHELD || pn_hz_pad_handheld(true, s.ids));
     s.styles_set = styles_set();
     return pn_hz_pad_on(s, id);
 }
@@ -581,10 +582,7 @@ HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; 
     for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
     LOG("hid supported controller ids %#x (bit n: No n+1, bit 8 Handheld, bit 9 Other)", m);
     for (int p = 1; p < DM_PLAYERS; p++) if ((reported() ^ was) >> p & 1) style_changed((uint32_t)p);
-    if (connected_id() != one) {   // player 1 is on the other of its two npads now
-        style_changed(NPAD_NO1);
-        style_changed(NPAD_HANDHELD);
-    }
+    if (connected_id() != one) style_changed(NPAD_NO1);   // player 1 is there now, or no longer
     note_merged();
     usable_changed();   // controllers on players the game no longer reads move to free ones it reads
 }

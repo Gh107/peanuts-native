@@ -1346,8 +1346,9 @@ void pn_hz_mii_shape_file(uint8_t *out);
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);
 
 /**
- * Whether player 1 is on the Handheld npad: in handheld mode, unless the game supports No1 and not Handheld (Orbitals: No1
- * and No2). It never looks at Handheld then, and player 1 had no controller while player 2's worked.
+ * Whether player 1 is on the Handheld npad, not on No1: in handheld mode, unless the game supports No1 and not Handheld (Orbitals: No1
+ * and No2). It never looks at Handheld then, and player 1 had no controller while player 2's worked. The C side reports player 1 on
+ * Handheld as well then: other games that name only No1 read it all the same.
  */
 bool pn_hz_pad_handheld(bool handheld,
                         uint32_t ids);
