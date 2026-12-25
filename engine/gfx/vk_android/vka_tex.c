@@ -1676,6 +1676,7 @@ static int tex_kept_memory(uint64_t n, uint64_t align, PnVkbKeptMemory *out) {
     return 1;
 }
 static void tex_lock(int on) { if (on) pthread_mutex_lock(&g_tmu); else pthread_mutex_unlock(&g_tmu); }
+static int tex_trylock(void) { return pthread_mutex_trylock(&g_tmu) == 0; }
 static void tex_written(vka_img *im) { if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im); }   // PEANUTS: once a companion has asked for a texture
 static int tex_may_wait(void) { return !vka_shadow_on() && !vka_gate_pending(); }
 static void limit_heap(uint64_t *size, uint64_t *budget, uint64_t *used) {   // the heap images are allocated from
@@ -1744,7 +1745,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .limit = {
             .now = now_ns, .memory = pn_hal_memory_sample, .image_heap = limit_heap, .trim = pn_hal_live_cache_trim, .cap = vka_hal_tex_cache_cap_bytes, .budget_mb = vka_hal_tex_cache_budget_mb,
             .available_mb = vka_hal_mem_avail_mb, .shared_bytes = vka_imem_zbytes, .file_backed = fb && *fb && !atoi(fb) ? NULL : vka_fileback_bytes, .movie = dm_movie_playing,
-            .gate = (int (*)(enum PnEpochGateId))tex_epoch_default,
+            .gate = (int (*)(enum PnEpochGateId))tex_epoch_default, .try_lock = tex_trylock, .trim_blocks = vka_imem_trim,
         },
     };
     const VkPhysicalDeviceLimits *l = &V.props.limits;

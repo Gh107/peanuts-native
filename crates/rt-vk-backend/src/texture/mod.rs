@@ -8,6 +8,7 @@
 
 mod aliases;
 mod astc;
+mod bg_trim;
 mod buffers;
 mod compute;
 mod contents;
@@ -34,6 +35,7 @@ mod write_back;
 
 pub use aliases::*;
 pub use astc::*;
+pub use bg_trim::*;
 pub use buffers::*;
 pub use contents::*;
 pub(crate) use conversion::conversion_image;

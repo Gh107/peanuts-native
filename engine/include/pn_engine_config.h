@@ -1902,6 +1902,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) gar_memo;
     /**
+     * `DM_VK_BG_TRIM`: evict safe non-pinned idle GPU images when the app goes to background on `TRIM_MEMORY_UI_HIDDEN` / `TRIM_MEMORY_BACKGROUND` (default `true`).
+     */
+    PN_ATOMIC(bool) bg_trim;
+    /**
      * `DM_VK_IMG_COLD`: images from storage that nothing used for 600 frames go although the cache is under its limit (default `false`).
      */
     PN_ATOMIC(bool) img_cold;

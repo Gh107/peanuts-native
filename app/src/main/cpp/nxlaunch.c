@@ -64,6 +64,10 @@ void nxhost_motion_sens(float factor);
 #pragma weak nxhost_paused
 #pragma weak nxhost_trim_memory
 void nxhost_trim_memory(int level);
+#pragma weak pn_vkb_tex_bg_set
+void pn_vkb_tex_bg_set(int in_bg);
+#pragma weak pn_vkb_tex_bg_trim_async
+void pn_vkb_tex_bg_trim_async(int level);
 #pragma weak nxhost_audio_interrupt
 #pragma weak nxhost_audio_route_changed
 #pragma weak nxhost_fps
@@ -596,11 +600,17 @@ JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_motionStart(JNIEnv *env, 
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_motionStop(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_motion_stop) nxhost_motion_stop(); }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_motionSens(JNIEnv *env, jclass cls, jfloat f) { (void)env; (void)cls; if (nxhost_motion_sens) nxhost_motion_sens(f); }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_motionRotation(JNIEnv *env, jclass cls, jint r) { (void)env; (void)cls; if (nxhost_motion_rotation) nxhost_motion_rotation(r); }
-JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_lifecycle(JNIEnv *env, jclass cls, jint ev) { (void)env; (void)cls; if (nxhost_lifecycle) nxhost_lifecycle(ev); }
+JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_lifecycle(JNIEnv *env, jclass cls, jint ev) {
+    (void)env; (void)cls;
+    if (ev == 2 && pn_vkb_tex_bg_set) pn_vkb_tex_bg_set(0);
+    if (nxhost_lifecycle) nxhost_lifecycle(ev);
+    if (ev == 1 && pn_vkb_tex_bg_set) pn_vkb_tex_bg_set(1);
+}
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_paused(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_paused ? nxhost_paused() : -1; }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_trimMemory(JNIEnv *env, jclass cls, jint level) {
     (void)env; (void)cls;
     if (nxhost_trim_memory) nxhost_trim_memory(level);
+    if (level >= 20 && pn_vkb_tex_bg_trim_async) pn_vkb_tex_bg_trim_async(level);
 }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_audioInterrupt(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; if (nxhost_audio_interrupt) nxhost_audio_interrupt(on); }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_audioRouteChanged(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_audio_route_changed) nxhost_audio_route_changed(); }

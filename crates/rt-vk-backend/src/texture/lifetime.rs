@@ -94,7 +94,7 @@ impl Tex {
         unsafe { (self.host.retire_fence)().max((self.host.images.fence_last)()) }
     }
 
-    unsafe fn destroy_after(&self, fence: u64, im: *mut PnTexImg) {
+    pub(super) unsafe fn destroy_after(&self, fence: u64, im: *mut PnTexImg) {
         // SAFETY: the callback takes the image, which nothing else will destroy.
         unsafe { (self.host.after)(fence, Some(pn_vkb_tex_image_destroy), im.cast()) }
     }
@@ -175,7 +175,7 @@ impl Tex {
     }
 
     /// The slots that name `im` are written again at the next submission, also when they were to wait.
-    unsafe fn slots_lose(&self, im: *mut PnTexImg) {
+    pub(super) unsafe fn slots_lose(&self, im: *mut PnTexImg) {
         image_lost(im);
         if let Some(old) = slots_go_on(im) {
             // SAFETY: the caller's contract; nothing else has it.

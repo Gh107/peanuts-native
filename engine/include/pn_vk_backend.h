@@ -797,6 +797,16 @@ extern int g_vattr_clear;
 #define PN_VKB_EFFECT_DONE 10
 
 /**
+ * Android `ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN`.
+ */
+#define PN_VKB_TRIM_UI_HIDDEN 20
+
+/**
+ * Android `ComponentCallbacks2.TRIM_MEMORY_BACKGROUND`.
+ */
+#define PN_VKB_TRIM_BACKGROUND 40
+
+/**
  * The bindings one stage has of the direct set (`DMSH_VK_STAGE_BINDINGS`), and those of the five graphics stages.
  */
 #define PN_VKB_STAGE_BINDINGS 64
@@ -4220,6 +4230,15 @@ typedef struct PnVkbLimitHost {
      * The default of a rule that newer games have.
      */
     int (*gate)(PnEpochGateId gate);
+    /**
+     * Non-blocking try-lock for the cache's mutex, null = unavailable.
+     * Returns non-zero if acquired; caller releases with `write_back.lock(0)`.
+     */
+    int (*try_lock)(void);
+    /**
+     * Returns empty image memory blocks to Vulkan after background trim, null = none.
+     */
+    void (*trim_blocks)(int drop_all_empty);
 } PnVkbLimitHost;
 
 /**
@@ -4542,6 +4561,15 @@ typedef struct PnVkbAstcDispatch {
      */
     bool barrier;
 } PnVkbAstcDispatch;
+
+/**
+ * Result of one background trim pass.
+ */
+typedef struct PnVkbBgTrimStats {
+    uint64_t evicted;
+    uint64_t freed_bytes;
+    uint32_t reregistered;
+} PnVkbBgTrimStats;
 
 /**
  * `WriteTexels` wrote a region of a texture, and no other bytes of its storage.
@@ -7764,6 +7792,30 @@ void pn_vkb_astc_destroy(void);
  * `cmd` is being recorded by this thread; `d` names buffers and a view of this device.
  */
 bool pn_vkb_astc_dispatch(void *cmd, const struct PnVkbAstcDispatch *d);
+
+/**
+ * Updates whether the app is in background (`in_bg != 0`).
+ *
+ * Called by the Android lifecycle shim after `dm_gfx_suspend(1)` completes on `onStop`
+ * (`in_bg = 1`), and before resuming on `onStart` (`in_bg = 0`). If a qualifying trim
+ * hint arrived while `onStop` was still draining, spawns the background trim worker.
+ */
+void pn_vkb_tex_bg_set(int in_bg);
+
+/**
+ * Schedules a non-blocking background image trim for Android `onTrimMemory(level)`.
+ *
+ * Safe to call from the Android UI thread: never waits for the GPU or the texture lock.
+ */
+void pn_vkb_tex_bg_trim_async(int level);
+
+/**
+ * Runs one background trim pass synchronously on the caller's thread.
+ *
+ * Returns zero stats if not in background, `level < TRIM_MEMORY_UI_HIDDEN`,
+ * `DM_VK_BG_TRIM=0`, the GPU queue is not idle, or the texture lock is busy.
+ */
+struct PnVkbBgTrimStats pn_vkb_tex_bg_trim(int level);
 
 /**
  * The `VkBufferView` of buffer texture `id` over its guest memory; 0 = none (logged). `writes`: a storage texel buffer, whose

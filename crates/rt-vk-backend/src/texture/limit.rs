@@ -78,6 +78,11 @@ pub struct PnVkbLimitHost {
     pub movie: unsafe extern "C" fn() -> c_int,
     /// The default of a rule that newer games have.
     pub gate: unsafe extern "C" fn(gate: PnEpochGateId) -> c_int,
+    /// Non-blocking try-lock for the cache's mutex, null = unavailable.
+    /// Returns non-zero if acquired; caller releases with `write_back.lock(0)`.
+    pub try_lock: Option<unsafe extern "C" fn() -> c_int>,
+    /// Returns empty image memory blocks to Vulkan after background trim, null = none.
+    pub trim_blocks: Option<unsafe extern "C" fn(drop_all_empty: c_int)>,
 }
 
 /// The first `times` calls.
@@ -139,7 +144,7 @@ impl Tex {
     }
 
     /// The images' memory now.
-    unsafe fn image_bytes(&self, c: *const PnTexCache) -> u64 {
+    pub(super) unsafe fn image_bytes(&self, c: *const PnTexCache) -> u64 {
         // SAFETY: the cache, and a plain query.
         unsafe { (*c).bytes + (self.host.limit.shared_bytes)() }
     }

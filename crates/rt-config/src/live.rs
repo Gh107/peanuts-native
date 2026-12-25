@@ -584,6 +584,8 @@ pub struct PnLiveControls {
     pub ubm_hash: AtomicBool,
     /// `DM_VK_GAR_MEMO`: memoize the replay thread's GPU address range translations (default `true`).
     pub gar_memo: AtomicBool,
+    /// `DM_VK_BG_TRIM`: evict safe non-pinned idle GPU images when the app goes to background on `TRIM_MEMORY_UI_HIDDEN` / `TRIM_MEMORY_BACKGROUND` (default `true`).
+    pub bg_trim: AtomicBool,
     /// `DM_VK_IMG_COLD`: images from storage that nothing used for 600 frames go although the cache is under its limit (default `false`).
     pub img_cold: AtomicBool,
     /// `DM_VK_TEX_WRITE_OWNED`: a `WriteTexels` into a texture whose content is the GPU's reaches its image too, the written region only (default `false`).
@@ -791,6 +793,7 @@ impl PnLiveControls {
             ub_stats_ms: AtomicI32::new(0),
             ub_inc: AtomicI32::new(-1),
             ub_round: AtomicBool::new(false),
+            bg_trim: AtomicBool::new(true),
             img_cold: AtomicBool::new(false),
             tex_write_owned: AtomicBool::new(false),
             draw_texture: AtomicBool::new(false),
@@ -1859,6 +1862,9 @@ impl PnLiveControls {
             "DM_VK_UBM_HASH" => {
                 self.ubm_hash.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
+            "DM_VK_BG_TRIM" => {
+                self.bg_trim.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
             "DM_VK_IMG_COLD" => {
                 self.img_cold.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
@@ -2206,6 +2212,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_UBM_HASH",
     "DM_VK_UB_INC",
     "DM_VK_UB_ROUND",
+    "DM_VK_BG_TRIM",
     "DM_VK_IMG_COLD",
     "DM_VK_TEX_WRITE_OWNED",
     "DM_VK_REUP_SAME",
