@@ -36,6 +36,20 @@ extern int g_vattr_clear;
 #define PN_VKB_REUSE_WAYS 2
 
 /**
+ * Maximum number of attachments in `vka_tex_feedback` (`g_fb_im[9]`).
+ */
+#define PN_VKB_REUSE_MAX_FB 9
+
+/**
+ * Return values for [`pn_vkb_bind_reuse_lookup_vk`].
+ */
+#define PN_VKB_LOOKUP_MISS 0
+
+#define PN_VKB_LOOKUP_HIT 1
+
+#define PN_VKB_LOOKUP_IN_PASS -1
+
+/**
  * `PnVkbStageKey.draw_flags` bits.
  */
 #define PN_VKB_DF_HAS_NULL (1 << 0)
@@ -910,8 +924,9 @@ typedef struct PnVkbPresent PnVkbPresent;
  * `pn_vkb_bind_reuse_store` fill `image_epoch`, `reg_epoch`, and `samp_epoch` directly from the
  * Rust atomics so C makes no extra FFI calls per stage.
  *
- * `pass_id` is intentionally omitted; `bind_sets` bypasses any stage whose non-storage image
- * bindings overlap the open pass's attachments (`stage_in_pass`).
+ * `pass_id` is intentionally omitted; `rp_begin`/`rp_end` register the open pass's `vka_img*`
+ * pointers via `pn_vkb_bind_reuse_set_fb_imgs` and cache hits sampling any of them return
+ * `PN_VKB_LOOKUP_IN_PASS` without locks or C callbacks.
  */
 typedef struct PnVkbStageKey {
     uint64_t shader_key;
@@ -5003,37 +5018,45 @@ int32_t pn_vkb_push_diff(bool compute,
 void pn_vkb_push_counters(uint64_t *out);
 
 /**
- * Returns `true` when any non-storage image/texture binding in `res` is an attachment of the
- * currently open render pass (so `bind_sets` must bypass the cache for pass-cut feedback views).
+ * Packs resolution-scale support flags into the `PnVkbStageKey.draw_flags` bit layout.
+ */
+uint32_t pn_vkb_bind_reuse_rs_flags(bool rs_target, bool rs_tx, bool rs_same_sz, uint32_t rs_q);
+
+/**
+ * Sets the open render pass's attachment `vka_img*` pointers (`count == 0` outside a pass).
+ *
+ * Called once per render pass from `rp_begin` / `rp_end` beside `vka_tex_feedback`.
  *
  * # Safety
- * Called on the recording thread only; `res` must hold `res_count` entries.
+ * Called on the recording thread only; `imgs` must be null or valid for `count` pointers.
  */
-bool pn_vkb_bind_reuse_in_pass(const struct PnVkbStageRes *res,
-                               uint32_t res_count,
-                               int32_t (*in_pass_fn)(int32_t, uint8_t));
+void pn_vkb_bind_reuse_set_fb_imgs(const void *const *imgs, uint32_t count);
 
 /**
  * Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
  *
+ * Returns [`PN_VKB_LOOKUP_HIT`] (`1`) on hit, [`PN_VKB_LOOKUP_MISS`] (`0`) on miss, or
+ * [`PN_VKB_LOOKUP_IN_PASS`] (`-1`) when a cached entry matches an attachment of the open render
+ * pass (in which case callers run `stage_writes` and skip `store_vk` so the slot is preserved).
+ *
  * # Safety
  * Called on the recording thread only; buffers must be valid for `cap` entries from index `start`.
  */
-bool pn_vkb_bind_reuse_lookup_vk(bool enabled,
-                                 uint32_t stage,
-                                 struct PnVkbStageKey *key,
-                                 const struct PnVkbStageRes *res,
-                                 uint32_t res_count,
-                                 uint32_t start,
-                                 uint32_t cap,
-                                 struct PnVkbVkWrite *w_arr,
-                                 struct PnVkbVkBufInfo *bi_arr,
-                                 struct PnVkbVkImgInfo *ii_arr,
-                                 uint64_t *bv_arr,
-                                 uint8_t *dim_arr,
-                                 struct PnVkbDescEntry *entries_buf,
-                                 uint32_t *out_count,
-                                 uint64_t *out_gen);
+int32_t pn_vkb_bind_reuse_lookup_vk(bool enabled,
+                                    uint32_t stage,
+                                    struct PnVkbStageKey *key,
+                                    const struct PnVkbStageRes *res,
+                                    uint32_t res_count,
+                                    uint32_t start,
+                                    uint32_t cap,
+                                    struct PnVkbVkWrite *w_arr,
+                                    struct PnVkbVkBufInfo *bi_arr,
+                                    struct PnVkbVkImgInfo *ii_arr,
+                                    uint64_t *bv_arr,
+                                    uint8_t *dim_arr,
+                                    struct PnVkbDescEntry *entries_buf,
+                                    uint32_t *out_count,
+                                    uint64_t *out_gen);
 
 /**
  * Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.

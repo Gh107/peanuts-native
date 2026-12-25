@@ -664,6 +664,7 @@ static void rp_end(void) {
         pn_mem_vw_invalidate_gathered();
     }
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
+    pn_vkb_bind_reuse_set_fb_imgs(NULL, 0);
     if (g_cb && vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
@@ -1060,6 +1061,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     R.dwrote = (dp && dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (sp && sp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
     for (int k = 0; k < nlate; k++) R.dwrote |= (int)(late[k]->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
     vka_tex_feedback(fb_im, fb_lv, nfb);
+    pn_vkb_bind_reuse_set_fb_imgs((const void *const *)fb_im, (uint32_t)nfb);
     fbl_pass_begin();   // PEANUTS: the feedback loop state set again at the pass's first draw: Turnip takes a pass out of tile memory when the state is set inside it
     const void *depth = pn_vkb_scratch_depth(g_cb, (PnVkbPass *)&R.area, dp, sp || vka_classic_rp());   // DM_VK_SCRATCH_DEPTH: dp, or one of ours
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
@@ -2185,6 +2187,7 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
 _Static_assert(sizeof(PnVkbStageRes) == sizeof(vka_res) && offsetof(PnVkbStageRes, tid) == offsetof(vka_res, tid) && offsetof(PnVkbStageRes, addr) == offsetof(vka_res, addr) && sizeof(PnVkbVkWrite) == sizeof(VkWriteDescriptorSet) && offsetof(PnVkbVkWrite, p_buffer_info) == offsetof(VkWriteDescriptorSet, pBufferInfo), "bind_reuse ABI 1");
 _Static_assert(offsetof(PnVkbVkWrite, p_image_info) == offsetof(VkWriteDescriptorSet, pImageInfo) && offsetof(PnVkbVkWrite, p_texel_buffer_view) == offsetof(VkWriteDescriptorSet, pTexelBufferView) && sizeof(PnVkbVkBufInfo) == sizeof(VkDescriptorBufferInfo) && sizeof(PnVkbVkImgInfo) == sizeof(VkDescriptorImageInfo), "bind_reuse ABI 2");
 _Static_assert(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET == 35 && VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER == 4 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7 && DMSH_VK_BF_RW == 1 && DMSH_VK_BF_ATOMIC == 2 && VKA_R_BUF == 1 && VKA_R_TEX == 5 && VKA_R_IMG == 6 && VKA_R_TBUF == 7 && VKA_R_GMEM_MAP == 8 && VKA_R_GMEM_LOG == 9 && VKA_R_SHARED_SPILL == 10, "bind_reuse ABI 3");
+_Static_assert(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER == 1 && VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == 2, "bind_reuse ABI 4");
 static PnVkbDescEntry g_we[VKA_DESC_MAX];
 static uint32_t g_dw_idx[VKA_DESC_MAX], g_dwn, g_bs_fbl;
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX];
@@ -2270,24 +2273,22 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
         int n = g_wk.n[st];
         if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) VRED("shader %016llx: %s; skipped", (unsigned long long)s->key, g_wk.why[st]); return 0; }
         any_pool |= g_wk.pool[st] & VKA_POOL_READS;
-        if (reuse_on && st != 5 &&
-            !(R.on && pn_vkb_bind_reuse_in_pass((const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, vka_tex_id_in_pass_rec))) {
+        if (reuse_on && st != 5) {
             uint32_t alpha_on = st == 1 && (s->e->flags & DMSH_VK_F_ALPHA_TEST) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS;
-            uint32_t rs_on = st == 1 && R.on && R.rsc, rs_tx = g_rsx[st].tx != 0;
-            uint32_t rs_fl = vka_rs_on() ? ((rs_on ? PN_VKB_DF_RS_TARGET : 0u) | (rs_tx ? PN_VKB_DF_RS_TX : 0u) | (rs_on && rs_tx && g_rsx[st].w == R.full_w && g_rsx[st].h == R.full_h ? PN_VKB_DF_RS_SAME_SZ : 0u) | (vka_rs_q << PN_VKB_DF_RS_Q_SHIFT)) : 0u;
             uint32_t aref = 0, cnt = 0; if (alpha_on) memcpy(&aref, &d->alpha_ref, 4);
             PnVkbStageKey sk = {.shader_key = s->key, .s_ssbo = d->s_ssbo[st], .s_tex = d->s_tex[st], .s_push = d->s_push,
                 .mem_seg_gen = mg.seg, .mem_sparse_gen = mg.sparse, .gw_seq = gw, .trk_epoch = g_ub_trk_epoch, .ub_flush_epoch = g_ub_flush_epoch,
-                .submission_id = g_tbc_sub, .draw_flags = (uint32_t)has_null | (alpha_on << 1) | rs_fl,
+                .submission_id = g_tbc_sub, .draw_flags = (uint32_t)has_null | (alpha_on << 1) | (vka_rs_on() ? pn_vkb_bind_reuse_rs_flags(st == 1 && R.on && R.rsc, g_rsx[st].tx != 0, g_rsx[st].w == R.full_w && g_rsx[st].h == R.full_h, vka_rs_q) : 0u),
                 .alpha_ref_bits = aref, .base_instance = d->b.base_instance, .samples = d->b.samples, .pool_flags = (uint32_t)g_wk.pool[st], .res_count = (uint32_t)n};
-            if (pn_vkb_bind_reuse_lookup_vk(true, (uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, g_w.n, VKA_DESC_MAX,
-                (PnVkbVkWrite *)g_w.w, (PnVkbVkBufInfo *)g_w.bi, (PnVkbVkImgInfo *)g_w.ii, (uint64_t *)g_w.bv, g_w.dim, g_we, &cnt, &g_bs_gens[st])) {
+            int lr = pn_vkb_bind_reuse_lookup_vk(true, (uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, g_w.n, VKA_DESC_MAX,
+                (PnVkbVkWrite *)g_w.w, (PnVkbVkBufInfo *)g_w.bi, (PnVkbVkImgInfo *)g_w.ii, (uint64_t *)g_w.bv, g_w.dim, g_we, &cnt, &g_bs_gens[st]);
+            if (lr > 0) {
                 g_w.n += cnt; continue;
             }
             uint32_t start = g_w.n;
             if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], NULL)) return 0;
             uint32_t fbl_st = vka_tex_fb_loop_take(); g_bs_fbl |= fbl_st;
-            uint64_t g = fbl_st ? 0 : pn_vkb_bind_reuse_store_vk((uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, start, g_w.n, (const PnVkbVkWrite *)g_w.w, g_w.dim, g_we);
+            uint64_t g = (fbl_st || lr < 0) ? 0 : pn_vkb_bind_reuse_store_vk((uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, start, g_w.n, (const PnVkbVkWrite *)g_w.w, g_w.dim, g_we);
             if (g) g_bs_gens[st] = g;
             else all_cached = 0;
         } else {

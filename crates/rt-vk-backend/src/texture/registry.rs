@@ -360,6 +360,38 @@ pub extern "C" fn pn_vkb_reg_is_buffer(id: c_int) -> bool {
     is_buffer(id).unwrap_or_else(|| tex().is_some_and(|t| t.asked(id, PnTexReg::is_buffer)))
 }
 
+/// Resolves the live `PnTexImg` pointers (`im as u64`) for every `(tid)` yielded by `tids` under
+/// a single acquisition of the texture cache lock, appending non-zero pointers to `out`.
+///
+/// Using the mapped `PnTexImg` pointer (rather than `t.serial`) handles many-to-one aliasing from
+/// `same_shape` takeover and `level_child` sharing identically to `view_of`'s `g_fb_im[i] == im`.
+/// Call only on bind-reuse cache miss/store, never on cache hit.
+pub(crate) fn collect_image_ptrs(tids: impl Iterator<Item = c_int>, out: &mut Vec<u64>) {
+    out.clear();
+    let mut tids = tids.peekable();
+    if tids.peek().is_none() {
+        return;
+    }
+    let Some(t) = tex() else {
+        return;
+    };
+    // SAFETY: acquires and releases the texture cache lock (`g_tmu`) around registry/map reads.
+    unsafe {
+        (t.host.write_back.lock)(1);
+        let reg = registry();
+        for id in tids {
+            let r = reg.get(id);
+            if r.t.serial != 0 {
+                let ptr = image_of(r.t.serial).1 as u64;
+                if ptr != 0 && !out.contains(&ptr) {
+                    out.push(ptr);
+                }
+            }
+        }
+        (t.host.write_back.lock)(0);
+    }
+}
+
 /// The `VkFormat` `id` is viewed in, 0: none. Its image's can be another's (images are shared).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_reg_format(id: c_int) -> i32 {
