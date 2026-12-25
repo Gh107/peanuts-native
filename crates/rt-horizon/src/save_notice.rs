@@ -5,8 +5,9 @@
 use std::ffi::{c_int, c_void};
 use std::sync::Mutex;
 
-/// The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left). It is called on
-/// the game's thread, inside a Commit or a mount, and returns at once.
+/// The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left), negative when the
+/// save cannot be written until the game is started again. It is called on the game's thread, inside a Commit or a mount, and returns
+/// at once.
 pub type PnSaveFailedFn = Option<extern "C" fn(ctx: *mut c_void, err: c_int)>;
 
 struct Told(PnSaveFailedFn, *mut c_void);

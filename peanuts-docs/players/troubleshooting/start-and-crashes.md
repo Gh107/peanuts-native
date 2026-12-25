@@ -60,10 +60,11 @@ The game's screen shows **Cannot start** and the game's name when the start coul
 
 ## "The game could not save"
 
-A short line over the game. Nothing saved before is lost, but what you just tried to save is not kept.
+A short line over the game: "Storage full: …", "The game could not save …" or "The game cannot save …". Nothing saved before is lost, but what you just tried to save is not kept.
 
-- "the storage is full": free some space, then save again in the game. The game can stay open.
-- "the storage gave an error" and a number: save again. If it stays, back up your save (hold the cover › **Saves** › **Back up saves**) and share the log. If your save folder is on an SD card, the card may be failing.
+- "Storage full: the game could not save": free some space, then save again in the game. The game can stay open.
+- "nothing you play now is saved": the save could not be opened for writing when the game started. Free some space if the line says "Storage full", then close the game and start it again. Saving again in the game does not help, and what you play until then is lost.
+- "error" and a number: the storage gave an error. Save again, or start the game again if the line says so. If it stays, back up your save (hold the cover › **Saves** › **Back up saves**) and share the log. If your save folder is on an SD card, the card may be failing.
 
 ## "The game stopped unexpectedly"
 

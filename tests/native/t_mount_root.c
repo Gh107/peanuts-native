@@ -181,6 +181,17 @@ static void cannot_empty(void) {   // a folder of the save nobody may change, an
     CHECK(rc == RES_OK && has("cache:/f", NULL) && has("cache:/d/x", "1") && strstr(text, "[RED] fs: the root "), "a mounted cache storage that cannot be emptied is said in red");
 }
 
+extern int g_nfail, g_lasterr;   // t_fs_stub.c: how often the player was told, and what
+static void cannot_write(void) {   // no room for the work copy when the save is mounted: read-only for this start
+    const char *list[] = {"save"};
+    char w[800]; snprintf(w, sizeof w, "%s.work", save), rm_tree(w);
+    setenv("DM_TEST_FS_FAILAT", "mountclone", 1);
+    mount_save();
+    CHECK(g_nfail == 1 && g_lasterr == -ENOSPC && has("save:/a", "old"), "a save that cannot be written is told at its mount, and still reads");
+    CHECK(put("save:/a", "new") && h_fs_Commit("save") == RES_OK && g_nfail == 2 && g_lasterr == -ENOSPC, "and told again when the game saves");
+    CHECK(h_fs_CommitList(list, 1) == RES_FAIL && g_nfail == 3 && g_lasterr == -ENOSPC, "by a list too");
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     snprintf(base, sizeof base, "%s", argv[1]);
@@ -210,6 +221,7 @@ int main(int argc, char **argv) {
     STARTS(other_mounts);
     if (geteuid()) STARTS(cannot_empty);
     else puts("a root that cannot be emptied: not played, nothing is closed to this user (root)");
+    STARTS(cannot_write, the_old, wipe_and_save, the_new);
     printf("%d saves, %d starts went wrong\n", n, bad);
     return bad != 0;
 }

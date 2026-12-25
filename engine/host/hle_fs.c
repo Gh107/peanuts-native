@@ -111,8 +111,7 @@ static void txn_unlock(pthread_rwlock_t **m) { if (*m) pthread_rwlock_unlock(*m)
 // The same host directory can have several guest mount names, but independent
 // save directories must never consume each other's failure state.
 static void save_poison_txn(int txn, int e) {
-    // Callers use a published, permanent mount slot. Failed fd I/O does not
-    // hold the path lock, so it must not read the mutable mount count.
+    // Callers use a published, permanent mount slot. Failed fd I/O does not hold the path lock, so it must not read the mutable mount count.
     if (txn < 0 || txn >= MAX_MOUNT) return;
     int z = 0;
     atomic_compare_exchange_strong(&g_mnt[txn].poison, &z, e ? e : EIO);
@@ -415,13 +414,12 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
         else if (dm_fs_test_fail("mountclone") || plat_clone_tree(dir, work))   // ENOTSUP: HFS+ and exFAT can neither clone nor swap directories (RENAME_SWAP), so no transaction can work on them
             why = errno == ENOTSUP ? "the save folder's filesystem cannot clone directories (save transactions need APFS: set DM_SAVE to a folder on an APFS volume)" : "cloning the work directory failed";
         if (why) { txn_err = errno ? errno : EIO; g_mnt[s].ro = 1; strlcpy(g_mnt[s].dir, dir, sizeof g_mnt[0].dir);
+            atomic_store(&g_mnt[s].poison, txn_err);   // for every Commit of it (h_fs_Commit)
             LOG("[RED] save transaction: %s (%s, errno=%d) -- mounting the committed directory %s read-only instead: saves cannot be written this session, the committed version is unchanged", why, work, txn_err, dir); }
         else {
             strlcpy(g_mnt[s].commit, dir, sizeof g_mnt[0].commit);
             g_mnt[s].txn_root = s;
             g_mnt[s].journal_reported = 0;   // a mount slot can be reused
-            atomic_store(&g_mnt[s].poison, 0);
-            atomic_store(&g_mnt[s].first_write_ns, 0);
             strlcpy(g_mnt[s].dir, work, sizeof g_mnt[0].dir); }
     } else strlcpy(g_mnt[s].dir, dir, sizeof g_mnt[0].dir);
     g_mnt[s].img = NULL;
@@ -457,7 +455,7 @@ static Result mount_rom_ex(const char *name, const char *dir, int ro, int txn, i
     int reused = s < g_nmnt; if (!reused) g_nmnt++;
     char shown[sizeof g_mnt[0].dir]; strlcpy(shown, txn ? g_mnt[s].dir : dir, sizeof shown); int ov = g_mnt[s].overlay[0] != 0;   // read under the lock: an Unmount and a later mount may take the entry again
     pthread_mutex_unlock(&g_lock);
-    if (txn_err) front_save_failed(txn_err);
+    if (txn_err) front_save_failed(-txn_err);
     if (!ro && !txn) mkdir(dir, 0755);
     LOG("fs mount %s: → %s%s%s%s", name, shown, ro || txn_err ? " (read-only)" : txn ? " (transactional save: work directory, swapped in atomically on Commit)" : "", ov ? " (overlay first)" : "", reused ? " (an unmounted entry taken again)" : "");
     return RES_OK;
@@ -1171,17 +1169,18 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKc", "fsp-srv; transactional save: the whole work d
     dm_thread_save_request();   // #299
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     int i = 0; while (i < g_nmnt && strcmp(g_mnt[i].name, name)) i++;
-    if (i == g_nmnt || !g_mnt[i].commit[0]) { pthread_mutex_unlock(&g_lock); return RES_OK; }   // non-transactional mount: nothing to commit
-    dm_mod_save_commit_extra(name, g_mnt[i].dir);   // a mod library's own file joins this commit (hle_mod.c)
-    int notify_error = 0; Result r = commit_mount_locked(i, &notify_error, &path_guard);
+    int notify_error = 0;
+    Result r = RES_OK;   // non-transactional mount: nothing to commit
+    if (i < g_nmnt && g_mnt[i].commit[0]) {
+        dm_mod_save_commit_extra(name, g_mnt[i].dir);   // a mod library's own file joins this commit (hle_mod.c)
+        r = commit_mount_locked(i, &notify_error, &path_guard);
+    } else if (i < g_nmnt) notify_error = -g_mnt[i].poison;   // a save this run cannot write: told each time the game thinks it saved
     pthread_mutex_unlock(&g_lock);
     if (notify_error) front_save_failed(notify_error);
     return r;
 }
-// A mount list is atomic only when every name addresses the same host backing
-// transaction. Validate the whole list first. Independent save trees cannot be
-// swapped atomically together, so refuse them without publishing either tree.
-// Writable mounts without a transaction (cache / temporary storage, journaled on
+// A mount list is atomic only when every name addresses the same host backing transaction. Validate the whole list first. Independent save trees cannot be
+// swapped atomically together, so refuse them without publishing either tree. Writable mounts without a transaction (cache / temporary storage, journaled on
 // Horizon) are already on disk: skipped, as the single-name Commit returns OK.
 HLE_FORCE("_ZN2nn2fs6CommitEPKPKci", "fsp-srv; commit a validated mount list sharing one host save transaction; independent multi-save commits are unsupported", Result, h_fs_CommitList, const char *const *names, int count) { dm_thread_service_request();
     dm_thread_save_request();   // #299
@@ -1192,6 +1191,7 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKPKci", "fsp-srv; commit a validated mount list sha
     for (int k = 0; k < count; k++) {
         if (!names[k] || !*names[k] || strnlen(names[k], sizeof g_mnt[0].name) == sizeof g_mnt[0].name) goto out;
         int i = 0; while (i < g_nmnt && strcmp(g_mnt[i].name, names[k])) i++;
+        if (i < g_nmnt && g_mnt[i].ro) notify_error = -g_mnt[i].poison;   // as in Commit
         if (i == g_nmnt || g_mnt[i].ro) goto out;
         if (!g_mnt[i].commit[0]) continue;
         if (target >= 0 && (strcmp(g_mnt[target].commit, g_mnt[i].commit) || strcmp(g_mnt[target].dir, g_mnt[i].dir))) {
