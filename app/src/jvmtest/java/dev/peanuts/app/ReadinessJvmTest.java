@@ -85,7 +85,7 @@ public final class ReadinessJvmTest {
         // what Automatic did, from the host's lines (crates/rt-scheduler rate_auto.rs status); no reason is made up
         String both = "fps=30 heat\nres=0.75 gpu";
         check("Now 30 fps, because the phone is hot.".equals(GameLaunchPolicy.autoText(both, "fps"))
-                && "Drawn at 0.75x, because the graphics chip was too slow at full size.".equals(GameLaunchPolicy.autoText(both, "res"))
+                && "Drawn at 0.75x, because the graphics chip was too slow at full size in an earlier run.".equals(GameLaunchPolicy.autoText(both, "res"))
                 && "Now 40 fps, because the graphics chip cannot keep more.".equals(GameLaunchPolicy.autoText("fps=40 gpu", "fps"))
                 && "Now 45 fps.".equals(GameLaunchPolicy.autoText("fps=45", "fps")) && "Now 45 fps.".equals(GameLaunchPolicy.autoText("fps=45 other", "fps"))
                 && GameLaunchPolicy.autoText("res=1", "res") == null && GameLaunchPolicy.autoText("res=1", "fps") == null

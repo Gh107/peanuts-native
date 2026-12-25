@@ -343,7 +343,7 @@ final class GameLaunchPolicy {
             if (!line.startsWith(key + "=")) continue;
             String[] f = line.substring(key.length() + 1).trim().split(" ");
             String why = f.length > 1 ? f[1] : "";
-            if (key.equals("res")) return f[0].equals("1") ? null : "Drawn at " + f[0] + "x" + (why.equals("gpu") ? ", because the graphics chip was too slow at full size." : ".");
+            if (key.equals("res")) return f[0].equals("1") ? null : "Drawn at " + f[0] + "x" + (why.equals("gpu") ? ", because the graphics chip was too slow at full size in an earlier run." : ".");
             return "Now " + f[0] + " fps" + (why.equals("heat") ? ", because the phone is hot." : why.equals("gpu") ? ", because the graphics chip cannot keep more." : ".");
         }
         return null;
