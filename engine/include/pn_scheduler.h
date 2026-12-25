@@ -524,6 +524,7 @@ typedef struct PnGpuFloorController {
     uint64_t frame_buckets[5];
     double p90_sum;
     uint64_t p90_n;
+    bool cpu_capped;
 } PnGpuFloorController;
 
 /**

@@ -130,18 +130,28 @@ public final class RunningDisplayPolicy {
         return m >= 0.99f && Math.abs(m - Math.round(m)) < 0.01f;
     }
 
+    /** Hysteresis thresholds matching crates/rt-gpu-hal/src/heat.rs. */
+    public static final int THERMAL_CALM_TICKS = 12;
+    public static final float THERMAL_HEADROOM_NEAR = 0.95f;
+    public static final float THERMAL_HEADROOM_CALM = 0.88f;
+
     /** True when thermal status is MODERATE (>= 2) or headroom is near severe (>= 0.95). */
     public static boolean warmForDisplay(int thermalStatus, float thermalHeadroom) {
-        return thermalStatus >= 2 || (!Float.isNaN(thermalHeadroom) && thermalHeadroom >= 0.95f);
+        return thermalStatus >= 2 || (!Float.isNaN(thermalHeadroom) && thermalHeadroom >= THERMAL_HEADROOM_NEAR);
+    }
+
+    /** True when thermal status is below MODERATE (&lt; 2) and headroom is NaN or below 0.88. */
+    public static boolean calmForDisplay(int thermalStatus, float thermalHeadroom) {
+        return thermalStatus < 2 && (Float.isNaN(thermalHeadroom) || thermalHeadroom < THERMAL_HEADROOM_CALM);
     }
 
     /**
-     * When warm (thermal status >= 2 or headroom >= 0.95) and the game targets at most 60 fps (no frame generation),
-     * prefer a 60 Hz mode at the current resolution over 120/144 Hz to reduce panel and compositor heat.
-     * Zero: no thermal override.
+     * When warm (with hysteresis tracked by the caller) and the game targets a rate <= 60 that 60 Hz divides evenly
+     * (15/20/30/60, no frame generation), prefer a 60 Hz mode at the current resolution over 120/144 Hz to reduce panel
+     * and compositor heat. Zero: no thermal override.
      */
-    public static int thermalMode(int rate, int frameGenerationEnabled, int width, int height, int thermalStatus, float thermalHeadroom, Mode[] modes) {
-        if (!warmForDisplay(thermalStatus, thermalHeadroom) || frameGenerationEnabled != 0 || rate <= 0 || rate > 60) return 0;
+    public static int thermalMode(int rate, int frameGenerationEnabled, int width, int height, boolean warm, Mode[] modes) {
+        if (!warm || frameGenerationEnabled != 0 || rate <= 0 || rate > 60 || !evenFor(60f, rate)) return 0;
         int id = 0; float distance = 0.5f;
         for (Mode mode : modes) {
             float delta = Math.abs(mode.hz - 60f);
@@ -150,6 +160,11 @@ public final class RunningDisplayPolicy {
             }
         }
         return id;
+    }
+
+    /** Convenience overload computing {@code warm} from instantaneous thermal readings. */
+    public static int thermalMode(int rate, int frameGenerationEnabled, int width, int height, int thermalStatus, float thermalHeadroom, Mode[] modes) {
+        return thermalMode(rate, frameGenerationEnabled, width, height, warmForDisplay(thermalStatus, thermalHeadroom), modes);
     }
 
     /** Zero releases the request. Unknown frame-generation state must never restrict its output. */

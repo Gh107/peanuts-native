@@ -20,8 +20,9 @@ public final class RunningDisplayMode {
         update(activity, status, frameGenerationEnabled, target, mult, -1, Float.NaN);
     }
 
-    /** Like {@link #update(Activity, String, int, int, int)}, also preferring 60 Hz when warm and targeting <= 60 fps. */
+    /** Like {@link #update(Activity, String, int, int, int)}, also preferring 60 Hz when warm (with hysteresis) and targeting an even divisor <= 60 fps. */
     public void update(Activity activity, String status, int frameGenerationEnabled, int target, int mult, int thermalStatus, float thermalHeadroom) {
+        boolean warm = updateWarm(thermalStatus, thermalHeadroom);
         Display display = activity.getDisplay();
         int selected = 0;
         if (display != null) {
@@ -40,7 +41,7 @@ public final class RunningDisplayMode {
                             activity.getWindow().getAttributes().preferredDisplayModeId, current.getPhysicalWidth(), current.getPhysicalHeight(), current.getRefreshRate(), modes);
                 else {
                     int content = RunningDisplayPolicy.contentRate(status);
-                    selected = RunningDisplayPolicy.thermalMode(content, frameGenerationEnabled, current.getPhysicalWidth(), current.getPhysicalHeight(), thermalStatus, thermalHeadroom, modes);
+                    selected = RunningDisplayPolicy.thermalMode(content, frameGenerationEnabled, current.getPhysicalWidth(), current.getPhysicalHeight(), warm, modes);
                     if (selected == 0) selected = even(content, frameGenerationEnabled, current, activity.getWindow().getAttributes().preferredDisplayModeId, modes);
                 }
             }
@@ -52,8 +53,25 @@ public final class RunningDisplayMode {
     /** Below this rate (0: none) the even mode is looked for: the rate of an even mode the display did not take within WAIT updates of the request */
     private float ceiling;
     private int waited, rate, sinceCeiling, retryAfter = RETRY;
+    private boolean warmForDisplay;
+    private int calmTicks;
     private static final int WAIT = 4;   // updates (500 ms each, GameActivity.fpsTick): a mode switch takes well under a second
     private static final int RETRY = 60, RETRY_MAX = 480;   // updates: a ceiling is dropped after 30 s, then after twice as long each time, at most 4 minutes
+
+    private boolean updateWarm(int thermalStatus, float thermalHeadroom) {
+        if (RunningDisplayPolicy.warmForDisplay(thermalStatus, thermalHeadroom)) {
+            warmForDisplay = true;
+            calmTicks = 0;
+        } else if (warmForDisplay && RunningDisplayPolicy.calmForDisplay(thermalStatus, thermalHeadroom)) {
+            if (++calmTicks >= RunningDisplayPolicy.THERMAL_CALM_TICKS) {
+                warmForDisplay = false;
+                calmTicks = 0;
+            }
+        } else {
+            calmTicks = 0;
+        }
+        return warmForDisplay;
+    }
 
     /**
      * The even mode for the game's rate (RunningDisplayPolicy.evenMode). A request the display has not followed after WAIT updates (a user's peak refresh rate below it
@@ -79,6 +97,7 @@ public final class RunningDisplayMode {
     /** Released while the game is paused or in the background; on a TV the 60 Hz request stays, so the TV does not switch its mode back and forth (each switch is a moment of black) */
     public void clear(Activity activity) {
         ceiling = 0; waited = 0; rate = 0; sinceCeiling = 0; retryAfter = RETRY;   // the next start asks the fastest even mode again
+        warmForDisplay = false; calmTicks = 0;
         Display display = activity.getDisplay();
         apply(activity, display == null || activity.isFinishing() ? 0 : tv(activity, display, null));
     }

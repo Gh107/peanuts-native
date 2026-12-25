@@ -130,9 +130,11 @@ final class Overlay {
         if (power != null && ticks % 4 == 1) headroom = power.getThermalHeadroom(10);   // NaN when asked more than about once a second: every 2 s
     }
 
+    private boolean thermalFresh;
+
     int thermalStatus() { return thermal; }
     float thermalHeadroom() { return headroom; }
-    void refreshThermal() { ticks++; readThermal(); }
+    void refreshThermal() { ticks++; readThermal(); thermalFresh = true; }
 
     private void readBattery() {
         if (ticks % 4 != 1 && batLevel >= 0) return;   // every 2 s
@@ -179,14 +181,16 @@ final class Overlay {
 
     /** The text for the top-right view, or null when no item there is on */
     CharSequence tick() {
-        ticks++;
+        boolean didRefresh = thermalFresh;
+        thermalFresh = false;
+        if (!didRefresh) ticks++;
         boolean fps = Prefs.overlayItem(ctx, "fps"), dot = Prefs.overlayItem(ctx, "throttle"), gpu = Prefs.overlayItem(ctx, "gpu"),
                 cpu = Prefs.overlayItem(ctx, "cpu"), bat = Prefs.overlayItem(ctx, "battery"), mem = dev.peanuts.overlay.Hud.wants(ctx, "memory", "gamemem", "ram");
         boolean soc = Prefs.overlayItem(ctx, "soc");   // SoC temperature (SocTemp)
         if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // && !soc (SocTemp), graph / driver items (Hud)
         if (mem) askMemory();
         if (dot || cpu) readCpu();
-        if (dot) { readThermal(); level = level(); note(); }
+        if (dot) { if (!didRefresh) readThermal(); level = level(); note(); }
         boolean classic = dev.peanuts.overlay.Hud.classic(ctx);
         if (bat || !classic) readBattery();   // Pill and Table warn about a hot battery even with its row off
         boolean fresh = (fps || gpu || dev.peanuts.overlay.Hud.wants(ctx, "frame", "fg")) && Native.fps(rate);

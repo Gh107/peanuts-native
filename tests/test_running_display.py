@@ -263,11 +263,15 @@ public class DisplayTest {
         window.update(fg,"60 0 60 60",0,0,2); expect(fg.window.attrs.preferredDisplayModeId,3);   // frame generation off: the even rule's 60 for 60 fps
         fg.display=new android.view.Display(p60b,new android.view.Display.Mode[]{p60b});
         window.update(fg,"60 0 60 60",1,120,2); expect(fg.window.attrs.preferredDisplayModeId,0);   // a 60 Hz-only panel: released, no request
-        // thermal 60 Hz preference: when moderate (>= 2) or headroom >= 0.95 and game rate <= 60 (no FG), prefer 60 Hz over 120/144 Hz
+        // thermal 60 Hz preference: when moderate (>= 2) or headroom >= 0.95 and game rate is an even divisor of 60 (15/20/30/60, no FG), prefer 60 Hz over 120/144 Hz
         expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,1,Float.NaN,fast),0);
         expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,1,0.94f,fast),0);
         expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,2,Float.NaN,fast),3);
         expect(RunningDisplayPolicy.thermalMode(30,0,1920,1080,0,0.95f,fast),3);
+        expect(RunningDisplayPolicy.thermalMode(20,0,1920,1080,2,Float.NaN,fast),3);
+        expect(RunningDisplayPolicy.thermalMode(15,0,1920,1080,2,Float.NaN,fast),3);
+        expect(RunningDisplayPolicy.thermalMode(40,0,1920,1080,3,1.0f,fast),0);   // 40 fps does not divide 60 evenly
+        expect(RunningDisplayPolicy.thermalMode(45,0,1920,1080,3,1.0f,fast),0);   // 45 fps does not divide 60 evenly
         expect(RunningDisplayPolicy.thermalMode(90,0,1920,1080,3,1.0f,fast),0);
         expect(RunningDisplayPolicy.thermalMode(60,1,1920,1080,3,1.0f,fast),0);
         expect(RunningDisplayPolicy.thermalMode(0,0,1920,1080,3,1.0f,fast),0);
@@ -279,7 +283,17 @@ public class DisplayTest {
         window.update(warm,"0 0 60 0",0,0,2,2,0.85f); expect(warm.window.attrs.preferredDisplayModeId,3);
         warm.display=new android.view.Display(p60w,new android.view.Display.Mode[]{p144w,p120w,p60w});
         window.update(warm,"0 0 60 0",0,0,2,2,0.85f); expect(warm.window.attrs.preferredDisplayModeId,3);   // stays pinned at 60 Hz while warm
+        // hysteresis: stays warm at status 1 / headroom 0.94, resets streak at 0.88, cools only after 12 consecutive calm updates
         warm.display=new android.view.Display(p144w,new android.view.Display.Mode[]{p144w,p120w,p60w});
+        window.update(warm,"0 0 60 0",0,0,2,1,0.94f); expect(warm.window.attrs.preferredDisplayModeId,3);
+        for(int i=0;i<11;i++){window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,3);}
+        window.update(warm,"0 0 60 0",0,0,2,1,0.88f); expect(warm.window.attrs.preferredDisplayModeId,3);   // resets calm streak
+        for(int i=0;i<11;i++){window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,3);}
+        window.update(warm,"0 0 60 0",0,0,2,1,0.87f); expect(warm.window.attrs.preferredDisplayModeId,1);   // 12th calm tick exits warm
+        // 40 fps stays on 120 Hz even when warm
+        window.clear(warm); warm.window.attrs.preferredDisplayModeId=0;
+        window.update(warm,"40 8 60 40",0,0,2,3,1.0f); expect(warm.window.attrs.preferredDisplayModeId,1);
+        window.clear(warm); warm.window.attrs.preferredDisplayModeId=0;
         window.update(warm,"0 0 60 0",0,0,2,0,0.95f); expect(warm.window.attrs.preferredDisplayModeId,3);
     }
 }

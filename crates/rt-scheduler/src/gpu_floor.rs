@@ -282,6 +282,7 @@ pub struct PnGpuFloorController {
     pub frame_buckets: [u64; 5],
     pub p90_sum: f64,
     pub p90_n: u64,
+    pub cpu_capped: bool,
 }
 
 impl Default for PnGpuFloorController {
@@ -304,6 +305,7 @@ impl PnGpuFloorController {
             frame_buckets: [0; 5],
             p90_sum: 0.0,
             p90_n: 0,
+            cpu_capped: false,
         }
     }
 
@@ -367,8 +369,16 @@ impl PnGpuFloorController {
 
         let host_bin = cfg.backend.is_binary_host_dcvs();
         let cpu_guard = cfg.cpu_guard;
-        let cpu_cap = cpu_guard && sample.cpu_throttled && has_gpu && gp90 < per * 0.75;
-        let eff_top = if cpu_cap {
+        self.cpu_capped = if cpu_guard && sample.cpu_throttled && has_gpu {
+            if self.cpu_capped {
+                gp90 < per * 0.80
+            } else {
+                gp90 < per * 0.72
+            }
+        } else {
+            false
+        };
+        let eff_top = if self.cpu_capped {
             if host_bin { 0 } else { top.min(50) }
         } else {
             top
@@ -1247,7 +1257,7 @@ mod tests {
             ..PnGpuFloorSample::new(f, Some(22.0), Some(gp90), Some(22.0))
         };
 
-        // Stepped backend (QcomQueueHint & KgslGmu) caps at 50 % when gp90 < 0.75 * per.
+        // Stepped backend (QcomQueueHint & KgslGmu) caps at 50 % below 0.72 * per and stays capped until 0.80 * per.
         for backend in [PnGpuFloorBackend::QcomQueueHint, PnGpuFloorBackend::KgslGmu] {
             let cfg = PnGpuFloorConfig {
                 backend,
@@ -1259,15 +1269,31 @@ mod tests {
             assert_eq!(d1.cur_pct, 50, "{backend:?} should cap to 50 %");
             assert!(d1.changed);
 
-            // Truly GPU-bound (gp90 >= 0.75 * per) may still raise to 100 %.
-            let d2 = ctl.step(cfg, throttled(2, per * 0.75));
+            // Hysteresis band [0.72, 0.80): stays capped at 50 % (no oscillation around 0.75).
+            let d_mid = ctl.step(cfg, throttled(2, per * 0.75));
+            assert_eq!(
+                d_mid.cur_pct, 50,
+                "{backend:?} should stay capped inside hysteresis band"
+            );
+            let d_high_band = ctl.step(cfg, throttled(3, per * 0.79));
+            assert_eq!(
+                d_high_band.cur_pct, 50,
+                "{backend:?} should stay capped below 0.80 * per"
+            );
+
+            // Truly GPU-bound (gp90 >= 0.80 * per) exits cap and raises to 100 %.
+            let d2 = ctl.step(cfg, throttled(4, per * 0.80));
             assert_eq!(
                 d2.cur_pct, 100,
                 "{backend:?} should allow 100 % when GPU-bound"
             );
+
+            // Once uncapped, 0.75 * per does not re-enter the cap (entry requires < 0.72 * per).
+            let d3 = ctl.step(cfg, throttled(5, per * 0.75));
+            assert_eq!(d3.cur_pct, 100, "{backend:?} should not oscillate at 0.75");
         }
 
-        // Host-DCVS backend drops to 0 % when throttled and gp90 < 0.75 * per.
+        // Host-DCVS backend drops to 0 % below 0.72 * per and stays capped until 0.80 * per.
         let cfg_host = PnGpuFloorConfig {
             cpu_guard: true,
             ..host_cfg(per)
@@ -1276,9 +1302,13 @@ mod tests {
         let hd1 = hctl.step(cfg_host, throttled(1, per * 0.70));
         assert_eq!(hd1.cur_pct, 0);
         assert!(hd1.changed);
+        assert_eq!(hctl.step(cfg_host, throttled(2, per * 0.75)).cur_pct, 0);
+        assert_eq!(hctl.step(cfg_host, throttled(3, per * 0.79)).cur_pct, 0);
 
-        // Truly GPU-bound (gp90 >= 0.75 * per) can still raise to 100 %.
-        let hd2 = hctl.step(cfg_host, throttled(2, per * 0.75));
+        // Truly GPU-bound (gp90 >= 0.80 * per) can still raise to 100 %.
+        let hd2 = hctl.step(cfg_host, throttled(4, per * 0.80));
         assert_eq!(hd2.cur_pct, 100);
+        // Once uncapped, 0.75 * per does not re-enter the cap.
+        assert_eq!(hctl.step(cfg_host, throttled(5, per * 0.75)).cur_pct, 100);
     }
 }
