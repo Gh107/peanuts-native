@@ -140,6 +140,28 @@ public final class PortInstallJvmTest {
             check(seen(s).equals(one), "back after a stop at step " + stop);
             ModStore.deleteQuietly(s);
         }
+        // a file a version made and the next one does not is deleted by the change: gone before it (a file manager), it stops nothing
+        File lost = install("lost", "1.0.0");
+        String made = null;
+        for (String m : PortInstall.receipt(lost).made) if (!two.containsKey(m)) made = m;
+        check(made != null, "1.0.0 makes a file 2.0.0 has not");
+        Files.delete(new File(lost, made).toPath());
+        PortInstall.update(lost, port("2.0.0"), files, null);
+        check(!PortInstall.pending(lost) && seen(lost).equals(two), "updated without " + made);
+        // and a change that was decided by a version of the app that did not look first is finished
+        File stuck = new File(work, "stuck");
+        copy(ready, stuck);
+        Files.delete(new File(stuck, made).toPath());
+        check(PortInstall.settle(stuck) && !PortInstall.pending(stuck) && seen(stuck).equals(two), "a change that could not be finished is");
+        // a file of the mod itself is never given up silently
+        File player = new File(work, "player");
+        copy(ready, player);
+        String moved = null;
+        for (String[] o : ops) if (o[0].equals("2") && !o[2].isEmpty() && o[1].startsWith(".port/hold/")) for (String[] f : ops) if (f[0].equals("1") && f[2].equals(o[1])) moved = f[1];
+        check(moved != null, "a file that moves");
+        Files.delete(new File(player, moved).toPath());
+        check(PortInstall.settle(player) && PortInstall.pending(player), "it stays pending");
+
         // a journal that was cut while it was written decided nothing
         File cut = new File(work, "cut");
         copy(ready, cut);

@@ -271,7 +271,7 @@ public final class PortInstall {
                 boolean last = placed.add(e.getKey());
                 hold(first, second, p, last && keeps(e.getKey()) ? DIR + "/" + SRC + "/" + e.getKey() : null, n);
             }
-        for (String m : r.made) if (!made.contains(m) && !plan.containsKey(m)) hold(first, second, m, null, n);
+        for (String m : r.made) if (!made.contains(m) && !plan.containsKey(m) && new File(mod, m).isFile()) hold(first, second, m, null, n);
         for (String m : gone) hold(first, second, m, null, n);
         // files that were not installed before may bring shaders of their own: the packer looks again (ModShaders)
         if (!r.files.values().containsAll(plan.values())) for (String f : ModPort.files(new File(mod, "shaders")).keySet()) hold(first, second, "shaders/" + f, null, n);
@@ -318,9 +318,11 @@ public final class PortInstall {
                 List<String[]> all = read(j1);
                 if (all == null) { Files.deleteIfExists(j1.toPath()); return; }   // cut while it was written: nothing was decided
                 // out of the way; done again after a stop: a file that is in hold already stays there (its old place is still empty in this step)
+                Set<String> dropped = new HashSet<>();   // in hold only to be deleted: one that is gone already holds nothing up
+                for (String[] m : all) if (m[0].equals("2") && m[2].isEmpty()) dropped.add(m[1]);
                 for (String[] m : all) if (m[0].equals("1")) {
                     File from = new File(mod, m[1]), to = new File(mod, m[2]);
-                    if (to.isFile()) continue;
+                    if (to.isFile() || (!from.isFile() && dropped.contains(m[2]))) continue;
                     move(from, to);
                 }
                 Files.move(j1.toPath(), j2.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
