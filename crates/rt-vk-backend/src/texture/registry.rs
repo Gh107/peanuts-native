@@ -295,7 +295,21 @@ pub(super) unsafe fn again_without_image(serial: u64) {
 /// (Mario Kart 8 Deluxe's icons of a kart's parts): no error of the replay.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_reg_pool_went(id: c_int) -> bool {
-    tex().is_some_and(|t| t.asked(id, |r| r.t.serial != 0 && t.pool_went(r)))
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    let Some(t) = tex() else {
+        return false;
+    };
+    let went = t.asked(id, |r| {
+        (r.t.serial != 0 && t.pool_went(r)).then_some(r.t.serial)
+    });
+    if let Some(serial) = went
+        && SAID.fetch_add(1, Relaxed) < 8
+    {
+        t.log(format!(
+            "a draw reads texture ID {id} (serial {serial}) after the game finalized its pool: zeros"
+        ));
+    }
+    went.is_some()
 }
 
 /// The slots of the textures that have the image `im` are written again at the next submission; how many.
