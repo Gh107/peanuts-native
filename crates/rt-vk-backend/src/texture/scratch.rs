@@ -13,6 +13,7 @@ use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::facts::PnVkbPass;
 use rt_pso::prewarm::record::PnVkbKey;
+use rt_texture::format::depth_twin;
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::sync::Mutex;
@@ -189,13 +190,22 @@ impl Tex {
 }
 
 /// The key of a pipeline an earlier run or the profile's list names, as a draw here asks for it: a list from another driver
-/// has no depth buffer for the passes that get one of ours.
+/// has no depth buffer for the passes that get one of ours, and the depth formats of its own device.
 pub(crate) fn key_ahead(key: PnVkbKey) -> PnVkbKey {
-    if tex().is_some_and(Tex::has_scratch_depth) {
+    let Some(tex) = tex() else { return key };
+    let key = with_depth_of(key, |f| tex.image_features(f));
+    if tex.has_scratch_depth() {
         with_scratch(key)
     } else {
         key
     }
+}
+
+fn with_depth_of(mut key: PnVkbKey, mut features: impl FnMut(i32) -> u32) -> PnVkbKey {
+    for format in [&mut key.dfmt, &mut key.sfmt] {
+        *format = depth_twin(*format as i32, &mut features) as u32;
+    }
+    key
 }
 
 fn with_scratch(mut key: PnVkbKey) -> PnVkbKey {
@@ -293,6 +303,25 @@ mod tests {
         }
         (key.dfmt, key.cfmt[0]) = (0, 97);
         assert_eq!(with_scratch(key), key, "another colour format");
+    }
+
+    #[test]
+    fn a_listed_pipeline_has_the_depth_format_of_this_device() {
+        const D24S8: u32 = 129;
+        let key = |dfmt, sfmt| PnVkbKey {
+            dfmt,
+            sfmt,
+            ..Default::default()
+        };
+        let amd = |_| 0; // no 24-bit depth
+        assert_eq!(with_depth_of(key(D24S8, D24S8), amd), key(130, 130));
+        assert_eq!(with_depth_of(key(D24S8, 0), amd), key(130, 0));
+        assert_eq!(with_depth_of(key(125, 0), amd), key(126, 0));
+        for (d, s) in [(124, 0), (126, 0), (130, 130), (0, 0)] {
+            assert_eq!(with_depth_of(key(d, s), amd), key(d, s));
+        }
+        let has = |_| u32::MAX;
+        assert_eq!(with_depth_of(key(D24S8, D24S8), has), key(D24S8, D24S8));
     }
 
     #[test]

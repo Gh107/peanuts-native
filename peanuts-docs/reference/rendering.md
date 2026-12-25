@@ -2212,6 +2212,13 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Cause:** the threads made the missing pipeline of least predicted cost first, whatever was drawn with it: one of a single distant draw went before that of a character's fifty.
 - **Fix:** general (`rt-pso` `pipeline_queue.rs`, `DM_VK_PSO_ORDER`, live, on): the next one is that with the most skipped draws a second over the time it is expected to take, which skips the fewest draws in all (Smith's rule). The oldest still has its turn, and a shader known to compile for seconds comes after all others.
 - **Check:** `a_new_scene_skips_far_fewer_draws`: 120 pipelines that come into view at once, one thread: 60,679 draws skipped instead of 134,769. Not measured on a phone.
+### Listed pipelines are made for nothing where the GPU has no 24-bit depth (Android)
+
+- **Symptom:** (Android, Samsung's Xclipse and any other GPU without D24S8) the start prepares hundreds of pipelines, and the same ones are made again while the game runs, with draws skipped or the frame waiting.
+- **Cause:** there a 24-bit depth buffer becomes its 32-bit float twin, but the profile's list names the format of the device it was recorded on: 6,473 of the 13,098 entries in the 26 shipped lists have D24S8 (Super Mario Bros. Wonder 595 of 745). Pipelines were made for that format, which the device cannot draw into, and no draw asked for them.
+- **Fix:** general: `key_ahead` (`crates/rt-vk-backend/src/texture/scratch.rs`) gives a listed pipeline the depth format of this device, by the rule its images have (`depth_twin`, `crates/rt-texture/src/format.rs`).
+- **Check:** `a_listed_pipeline_has_the_depth_format_of_this_device`. Not run on such a phone.
+- **Found on:** reading the code; Xclipse 950, both drivers' logs say `D24S8 no attachment`.
 
 ### Asynchronous pipelines drain one at a time with classic render passes (Android)
 

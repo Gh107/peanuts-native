@@ -375,6 +375,22 @@ pub fn bcn_decoded(f: i32) -> Option<(i32, i32, u8, u8)> {
     Some((image, view, u8::from(info.is_srgb), info.bytes_per_pixel))
 }
 
+/// The format a depth buffer of VkFormat `v` has on this device: a 24-bit one without depth attachment support becomes its
+/// 32-bit float twin (no 24-bit depth on AMD's GPUs, the Xclipse among them). Any other stays.
+pub fn depth_twin(v: i32, mut feats: impl FnMut(i32) -> u32) -> i32 {
+    use vk::*;
+    let twin = match v {
+        D24_UNORM_S8_UINT => D32_SFLOAT_S8_UINT,
+        X8_D24_UNORM_PACK32 => D32_SFLOAT,
+        _ => return v,
+    };
+    if feats(v) & FEAT_DEPTH_STENCIL_ATTACHMENT == 0 {
+        twin
+    } else {
+        v
+    }
+}
+
 /// NVN format `f`'s plan on a device whose optimal-tiling features for a VkFormat are
 /// `feats(vk)`. `bcn_fallback`: the GPU profile wants BCn decoded on the CPU (no native BCn, or
 /// a broken one). `Err` carries the VkFormat that has no use on this device (the caller logs it).
@@ -392,12 +408,7 @@ pub fn plan(
     use vk::*;
     let (mut v, kind, srgb) = nvn_vk(f);
     let (bpb, bw, bh) = nvn_block(f);
-    if v == D24_UNORM_S8_UINT && feats(v) & FEAT_DEPTH_STENCIL_ATTACHMENT == 0 {
-        v = D32_SFLOAT_S8_UINT;
-    }
-    if v == X8_D24_UNORM_PACK32 && feats(v) & FEAT_DEPTH_STENCIL_ATTACHMENT == 0 {
-        v = D32_SFLOAT;
-    }
+    v = depth_twin(v, &mut feats);
     let use_ = FEAT_TRANSFER_DST | FEAT_SAMPLED_IMAGE;
     if let Some((img, view, s, b)) = bcn_decoded(f)
         && (bcn_fallback || v == UNDEFINED || feats(v) & use_ != use_)
