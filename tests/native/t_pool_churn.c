@@ -6,13 +6,14 @@
 //   pool_churn FRAMES how [alloc [ms]]   how: 1 the give-back thread, 0 without (DM_VK_GIVEBACK_ASYNC=0), 2 nor does anything linger (core-0.1.6); as 1, but
 // 3 vkFreeMemory takes the range down (Adreno), 4 exported memory, 5 AHardwareBuffers (both
 // with DM_VK_GIVEBACK_ASYNC=1), 6 and 7 AHardwareBuffers and placed
-// maps where the HAL has it off; alloc: every n-th allocation fails, 0 none; ms: more
+// maps where the HAL has it off, 8 AHardwareBuffers with small pools, which share blocks; alloc: every n-th allocation fails, 0 none; ms: more
 // time between the frames
 enum { LIVE = 50, STEP = 64 << 10, HEAP = (700 << 20) / STEP };
 static const uint32_t SIZES[] = {4, 4, 4, 4, 8, 4, 12, 8, 1, 2};   // MiB (and a quarter for the ninth)
 static struct { uint32_t at, n, stamp; } live_pool[LIVE];
 static uint8_t used[HEAP];   // 64 KiB steps of the heap a live pool has
 static uint32_t stamp_of[HEAP], stamps;   // the last pool there: what its pages hold
+static int small;   // pools of 64 to 256 KiB
 static _Thread_local int ending;   // the game's thread ends a pool
 static _Atomic int game_waits;
 static uint64_t handed_over[1 << 16];   // when each submission went to the GPU
@@ -48,7 +49,7 @@ static int gpu_reads(uint32_t at, uint32_t n) {   // 0: not placed
     for (uint32_t s = at; s < at + n; s++) for (uint32_t p = 0; p < 16; p += 5) {
         VkBuffer b; VkDeviceSize o; uint64_t got = 0, want = word(stamp_of[s], s, p);
         if (!vka_addr(U(page_at(s, p)), 8, &b, &o, NULL)) return 0;
-        if (pread(buffer_of(b)->bound->fd, &got, 8, (off_t)o) != 8 || got != want) wrong("the GPU reads %#llx at step %u page %u, where the game wrote %#llx", (unsigned long long)got, s, p, (unsigned long long)want);
+        if (pread(buffer_of(b)->bound->fd, &got, 8, (off_t)(buffer_of(b)->at + o)) != 8 || got != want) wrong("the GPU reads %#llx at step %u page %u, where the game wrote %#llx", (unsigned long long)got, s, p, (unsigned long long)want);
     }
     return 1;
 }
@@ -65,10 +66,14 @@ static void end_pool(int i) {
     if (!below(3)) fill_pool(at, n, ++stamps);   // the game's own data now, while its segment may still be there or go this moment
     memset(used + at, 0, n);
     live_pool[i].n = 0;
+    for (int k = 0; small && k < LIVE; k++) if (live_pool[k].n && stamp_of[live_pool[k].at]) {   // its neighbours in the block have what they had
+        cpu_reads(live_pool[k].at, live_pool[k].n, "in a neighbour of a pool that has ended");
+        gpu_reads(live_pool[k].at, live_pool[k].n);
+    }
 }
 static int missing;   // asks that found no memory
 static void make_pool(int i) {
-    uint32_t k = (uint32_t)below(sizeof SIZES / sizeof *SIZES), n = k == 8 ? 4 : SIZES[k] * 16, at = 0, run = 0;
+    uint32_t k = (uint32_t)below(sizeof SIZES / sizeof *SIZES), n = small ? 1 + k % 4 : k == 8 ? 4 : SIZES[k] * 16, at = 0, run = 0;
     for (; at < HEAP && run < n; at++) run = used[at] ? 0 : run + 1;
     if (run < n) return;
     at -= n;
@@ -95,12 +100,13 @@ int main(int argc, char **argv) {
     sigaction(SIGSEGV, &sa, NULL), sigaction(SIGBUS, &sa, NULL);
     cfg = pn_engine_config_default(), live = calloc(1, sizeof *live);
     atomic_store(&live->maps_cache, true), atomic_store(&live->coalesce_pct, 40);
-    cfg.mem.giveback_async = how == 1 || how == 3 || how >= 6 ? -1 : how > 3, defaults.pool_giveback_thread = how < 6;
+    cfg.mem.giveback_async = how == 1 || how == 3 || how == 6 || how == 7 ? -1 : how > 3, defaults.pool_giveback_thread = how < 6;
     if (how == 2) pn_hal_os_trim(10);
     driver();
     atomic_store(&g_maps_n, 1000), atomic_store(&g_maps_max, 65530);   // (as after the first look of vk-maps, which does not run here)
     takes_down = how == 3;
-    if (how > 3 && how < 7) V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = how >= 5;
+    if (how > 3 && how != 7) V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = how >= 5, V.q = (VkQueue)0x54, V.qf = 2;
+    small = how == 8;
     log_begin();
     handed_over[fence_last] = real_ns();
     for (int i = 0; i < LIVE; i++) make_pool(i);

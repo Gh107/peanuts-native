@@ -713,6 +713,8 @@ pub struct PnMemConfig {
     pub vwin: bool,
     /// `DM_VK_FD_ALIAS`: allow exported-fd CPU alias fallback when placed maps unavailable (default `true`).
     pub fd_alias: bool,
+    /// `DM_VK_POOL_BLOCKS`: small pools share blocks where their memory is an AHardwareBuffer's (default `true`).
+    pub pool_blocks: bool,
 }
 
 impl Default for PnMemConfig {
@@ -729,6 +731,7 @@ impl Default for PnMemConfig {
             lc_global: true,
             vwin: true,
             fd_alias: true,
+            pool_blocks: true,
         }
     }
 }

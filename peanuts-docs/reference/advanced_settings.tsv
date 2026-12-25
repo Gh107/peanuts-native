@@ -539,6 +539,7 @@ DM_VK_PLACED	developer	Diagnostics			text			both
 DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both						
+DM_VK_POOL_BLOCKS	developer	Graphics			text			both						
 DM_VK_POOL_FB	developer	Memory			text			both						
 DM_VK_POOL_RELAY	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						

@@ -966,6 +966,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_FD_ALIAS") {
             self.mem.fd_alias = v != "0";
         }
+        if let Some(v) = get_nonempty("DM_VK_POOL_BLOCKS") {
+            self.mem.pool_blocks = v != "0";
+        }
         if let Some(v) = get_nonempty("DM_VK_GIVEBACK_ASYNC")
             && let Some(i) = parse_c_i32(&v)
         {

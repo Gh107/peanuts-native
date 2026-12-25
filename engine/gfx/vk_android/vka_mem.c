@@ -463,11 +463,12 @@ static int alias_submit(const void *info, uint64_t fence) {
     return r;
 }
 // The device asks it before the HAL is set up for the AHardwareBuffer alias (DM_VK_AHB_ALIAS), whose memory type is not marked coherent: any answer but 1 turns that alias off
-int vka_fd_alias_gpu_ok(void) { const PnVkbSegDevice d = seg_dev(); return pn_vkb_alias_gpu_works(&d, V.qf, alias_submit); }
+static enum PnRamTier mem_ram_tier(void);
+static uint64_t block_bytes(void) { return MEM_CFG_BOOL(mem.pool_blocks, 1) ? (1ull << 20) << mem_ram_tier() : 0; }   // of a block small pools share: 1 MiB below 6 GiB of RAM, 4 MiB from 10 on
+int vka_fd_alias_gpu_ok(void) { const PnVkbSegDevice d = seg_dev(); return pn_vkb_alias_gpu_works(&d, V.qf, alias_submit, block_bytes() != 0); }
 // Place [lo, hi) (no segment overlaps it; caller holds g_pl). 1 = placed, 0 = failed with the range as it was; *grow = the size the driver wants when it is larger than the range
 __attribute__((weak)) int pn_hal_os_trim_level(void);
 static enum PnMemChoice mem_strategy_kind(void);
-static enum PnRamTier mem_ram_tier(void);
 static uint32_t mem_map_pressure_pct(void) { int n = atomic_load_explicit(&g_maps_n, memory_order_relaxed), mx = atomic_load_explicit(&g_maps_max, memory_order_relaxed); return n > 0 && mx > 0 ? (uint32_t)((int64_t)n * 100 / mx) : 0; }
 static bool mem_linger_allowed(void) {
     return !V.fd_alias && !vka_shadow_on() && V.guest_type < 32 && (V.memp.memoryTypes[V.guest_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
@@ -478,7 +479,10 @@ static struct PnSegLingerCfg mem_linger_cfg(void) {
 static void linger_sweep(int urgent);
 static bool gb_later(void);
 static void gb_make(void);
-static uint64_t spare_bytes(void);
+static uint64_t spare_bytes(void) {   // of the segments that have gone, kept for the next pools of their size: where freeing them later takes nothing down, and vk-maps lets them age
+    if (!gb_later() || atomic_load(&g_maps_n) <= 0 || mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF) return 0;
+    return (uint64_t)mem_ram_tier() * (32ull << 20);
+}
 static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
 static _Atomic(void *) g_rlc_tp;   // the replay thread (vka_mem_rec_thread)
 static bool on_replay_thread(void) { return __builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed); }
@@ -509,7 +513,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
     }
     if (V.fd_alias) {
         vka_fd_alias_gpu_ok();   // (logged)
-        r = pn_vkb_alias_new(&d, n, &exported);
+        r = pn_vkb_alias_new(&d, n, block_bytes(), &exported);
         if (r && can_retry) return -1;
         if (r) { VRED_FEW("pool memory %#lx+%#llx: exported allocation %d", (unsigned long)lo, (unsigned long long)n, r); return 0; }
         s.buf = (VkBuffer)exported.buffer; s.mem = (VkDeviceMemory)exported.memory;
@@ -540,7 +544,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
         p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
         replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
         if (s.fd_alias) {
-            void *q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, 0);
+            void *q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, exported.offset);
             ok = q == (void *)lo; r = ok ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
             if (!ok) { sw_hole_check(lo, n, 0, "exported pool memory"); if (sw_mmap_fixed(lo, n) != MAP_FAILED) memcpy((void *)lo, p, n); }
         } else {
@@ -638,10 +642,6 @@ static int detach(int i, segvec *v) {   // caller holds g_pl, g_pmu and g_rw for
 // Memory the GPU is not known to be done with (the wait ran into the hang time, or a GPU hang was declared) is never freed: it stays allocated (leaked) behind the anonymous pages,
 // since a free under work the GPU still runs faults the GPU (freed anyway after 2 s before, on the way to a system restart on the phone)
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (rt-vk-backend texture/buffers.rs) are made again
-static uint64_t spare_bytes(void) {   // of the segments that have gone, kept for the next pools of their size: where freeing them later takes nothing down, and vk-maps lets them age
-    if (!gb_later() || atomic_load(&g_maps_n) <= 0 || mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF) return 0;
-    return (uint64_t)mem_ram_tier() * (32ull << 20);
-}
 static void seg_end(const seg_t *s) {   // the GPU is done with it, and no placed map is left
     const PnVkbSegDevice d = seg_dev();
     if (s->fd_alias == 1) pn_vkb_seg_unmap(&d, U64(s->mem));
@@ -1807,7 +1807,7 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt) {
 // that lie across a 16 MiB part's end (missing background textures; `which are not joined (a part is an exported alias)`, 2026-11-13)
 static int join_alias(int k0, int k1) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
-    const PnVkbSegDevice d = seg_dev(); PnVkbAlias ex; VkResult r = pn_vkb_alias_new(&d, n, &ex);
+    const PnVkbSegDevice d = seg_dev(); PnVkbAlias ex; VkResult r = pn_vkb_alias_new(&d, n, 0, &ex);
     if (r) { VRED("joining pool memory %#lx+%#zx (exported alias): no allocation for it (%d; %.2f GiB placed): its %d parts stay apart", (unsigned long)lo, n, r, g_placed_bytes / 1073741824.0, cnt); return 0; }
     seg_t s = {lo, hi, .mem = (VkDeviceMemory)ex.memory, .buf = (VkBuffer)ex.buffer, .refs = 1, .fd_alias = V.fd_ahb ? 2 : 1};
     seg_t *old = malloc((size_t)cnt * sizeof *old); if (!old) { pn_vkb_alias_end(&d, &ex); return 0; }

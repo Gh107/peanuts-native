@@ -3111,6 +3111,14 @@ typedef struct PnVkbAlias {
      * -1 = none.
      */
     int fd;
+    /**
+     * Where it starts in the file.
+     */
+    uint64_t offset;
+    /**
+     * The memory and the file are a block's, and only the buffer is its own.
+     */
+    bool piece;
 } PnVkbAlias;
 
 /**
@@ -6618,13 +6626,15 @@ bool pn_vkb_fill_split_install(PnVkbFn *fill_at,
 
 /**
  * Makes memory with a file, or takes some that a segment of that size has left ([`pn_vkb_seg_spare`]), with the bytes it had; the
- * `VkResult` when it cannot be, with nothing left behind.
+ * `VkResult` when it cannot be, with nothing left behind. `block`: small ones are pieces of blocks of so many bytes where that
+ * works (0: none are), with the bytes of whoever had the piece before.
  *
  * # Safety
  * `dev` is a device as its type says, and `out` writable.
  */
 int32_t pn_vkb_alias_new(const struct PnVkbSegDevice *dev,
                          uint64_t len,
+                         uint64_t block,
                          struct PnVkbAlias *out);
 
 /**
@@ -6658,7 +6668,7 @@ bool pn_vkb_alias_works(const struct PnVkbSegDevice *dev,
 
 /**
  * Whether the GPU and the CPU see each other's writes in exported memory: 1 = both do, 0 = not, -1 = could not be asked. Asked
- * once and logged. [`pn_vkb_alias_works`] tells only that the CPU sees the same bytes through both maps: Kirby and the Forgotten
+ * once and logged. `pieces`: small segments may be pieces of blocks, if the same holds in one. [`pn_vkb_alias_works`] tells only that the CPU sees the same bytes through both maps: Kirby and the Forgotten
  * Land on the Adreno 740's system driver never builds its title background (954 pipelines and 11 compute on Turnip at the title,
  * 140 and 0 there), as if a value the GPU writes and the game polls for never arrives (2026-11-13; open).
  *
@@ -6667,7 +6677,8 @@ bool pn_vkb_alias_works(const struct PnVkbSegDevice *dev,
  */
 int pn_vkb_alias_gpu_works(const struct PnVkbSegDevice *dev,
                            uint32_t family,
-                           PnVkbSubmit submit);
+                           PnVkbSubmit submit,
+                           bool pieces);
 
 /**
  * Makes a buffer of `len` bytes over its own memory of the guest's type. `fits`: the memory will be mapped over exactly those

@@ -252,7 +252,7 @@ impl<'a> Device<'a> {
             null()
         };
         let mut memory = self.allocate(wanted.size, guest_type, next);
-        if memory.is_err() && self.drop_spares(|_| true) {
+        if memory.is_err() && self.drop_kept() {
             memory = self.allocate(wanted.size, guest_type, next);
         }
         match memory {
@@ -265,8 +265,14 @@ impl<'a> Device<'a> {
         }
     }
 
+    /// Frees all that is kept for later segments; whether there was any.
+    pub fn drop_kept(&self) -> bool {
+        let spares = self.drop_spares(|_| true);
+        self.age_blocks(true) || spares
+    }
+
     /// Frees the spares `goes` is true for; whether there were any.
-    pub fn drop_spares(&self, goes: impl Fn(&Spare) -> bool) -> bool {
+    fn drop_spares(&self, goes: impl Fn(&Spare) -> bool) -> bool {
         let mut all = spares();
         let gone: Vec<Spare>;
         (gone, *all) = std::mem::take(&mut *all).into_iter().partition(goes);
@@ -406,6 +412,10 @@ pub unsafe extern "C" fn pn_vkb_seg_spare(
     alias: bool,
     most: u64,
 ) {
+    // SAFETY: as documented.
+    if unsafe { Device::new(dev) }.is_some_and(|dev| dev.end_piece(buffer, most > 0)) {
+        return;
+    }
     let fd = super::alias::take_file(memory);
     let mut gone = vec![Spare {
         len,
@@ -439,6 +449,7 @@ pub unsafe extern "C" fn pn_vkb_seg_spares_age(dev: *const PnVkbSegDevice, all: 
     // SAFETY: as documented.
     if let Some(dev) = unsafe { Device::new(dev) } {
         dev.drop_spares(|spare| all || spare.old);
+        dev.age_blocks(all);
         spares().iter_mut().for_each(|spare| spare.old = true);
     }
 }
@@ -451,6 +462,9 @@ pub unsafe extern "C" fn pn_vkb_seg_spares_age(dev: *const PnVkbSegDevice, all: 
 pub unsafe extern "C" fn pn_vkb_seg_free(dev: *const PnVkbSegDevice, buffer: u64, memory: u64) {
     // SAFETY: as documented.
     if let Some(dev) = unsafe { Device::new(dev) } {
+        if dev.end_piece(buffer, false) {
+            return;
+        }
         super::alias::close(super::alias::take_file(memory));
         dev.destroy(buffer, memory);
     }

@@ -17,6 +17,7 @@ from native_tools import HOST_CC, ROOT, host_hal_lib  # noqa: E402
 PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'engine/gfx/nvn/nvn_dirty.c', 'tests/native/t_pool_churn.c')
 ON_ITS_THREAD, ON_THE_GAMES, WITHOUT_LINGERING = '1', '0', '2'
 NOT_MEASURED = ('6', '7')   # AHardwareBuffers (Arm's driver) and placed maps (PanVK), DM_VK_GIVEBACK_ASYNC not set
+SMALL = '8'
 OTHER_DRIVERS = ('3', '4', '5')   # vkFreeMemory takes the range down; exported memory; AHardwareBuffers
 
 
@@ -56,6 +57,14 @@ class PoolChurn(unittest.TestCase):
         for how in NOT_MEASURED:
             with self.subTest(how=how):
                 self.assertIn('without the thread', self.churn('60', how)[2])
+
+    def test_small_pools_share_blocks_and_keep_their_bytes(self):
+        for failing in ('0', '3'):   # (the program looks at every other pool whenever one ends)
+            with self.subTest(failing=failing):
+                said = self.churn('200', SMALL, failing)[2]
+                ends, allocations = int(re.match(r'(\d+) ends', said)[1]), int(re.search(r'(\d+) allocations', said)[1])
+                self.assertGreater(ends, 200, said)
+                self.assertLess(allocations, 25, said)
 
     def test_the_bytes_are_right_in_the_worlds_of_c_memory(self):
         os.environ['BESIDE'] = '1'   # (inputs.c: with the give-back thread)

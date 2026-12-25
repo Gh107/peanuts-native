@@ -2714,6 +2714,10 @@ typedef struct PnMemConfig {
      * `DM_VK_FD_ALIAS`: allow exported-fd CPU alias fallback when placed maps unavailable (default `true`).
      */
     bool fd_alias;
+    /**
+     * `DM_VK_POOL_BLOCKS`: small pools share blocks where their memory is an AHardwareBuffer's (default `true`).
+     */
+    bool pool_blocks;
 } PnMemConfig;
 
 /**

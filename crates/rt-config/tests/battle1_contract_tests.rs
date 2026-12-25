@@ -380,6 +380,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_VWIN",
         "DM_VK_FD_ALIAS",
         "DM_VK_GIVEBACK_ASYNC",
+        "DM_VK_POOL_BLOCKS",
         "DM_MEM_FILEBACK",
         "DM_MEM_FILEBACK_RAM_GB",
         "DM_VK_ONE_LANE_BASE",
@@ -590,6 +591,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.mem.mem_fileback_ram_gb, 9);
     assert_eq!(cfg.mem.place_part_mb, 1024);
     assert_eq!(cfg.mem.giveback_async, -1);
+    assert!(cfg.mem.pool_blocks);
     assert_eq!(cfg.mem.mem_fileback, -1);
     assert!(cfg.mem.placed);
     assert!(cfg.mem.prefault);
@@ -790,6 +792,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_VWIN".into(), "0".into());
     env.insert("DM_VK_FD_ALIAS".into(), "0".into());
     env.insert("DM_VK_GIVEBACK_ASYNC".into(), "1".into());
+    env.insert("DM_VK_POOL_BLOCKS".into(), "0".into());
     env.insert("DM_MEM_FILEBACK".into(), "1".into());
     env.insert("DM_MEM_FILEBACK_RAM_GB".into(), "16".into());
 
@@ -997,6 +1000,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert!(!cfg.mem.vwin);
     assert!(!cfg.mem.fd_alias);
     assert_eq!(cfg.mem.giveback_async, 1);
+    assert!(!cfg.mem.pool_blocks);
     assert_eq!(cfg.mem.mem_fileback, 1);
     assert_eq!(cfg.mem.mem_fileback_ram_gb, 16);
 

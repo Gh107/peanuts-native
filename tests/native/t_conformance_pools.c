@@ -17,7 +17,7 @@ int main(void) {
         again += p.base == last, last = p.base;
         VkBuffer b; VkDeviceSize at;
         uint64_t *read = (uint64_t *)(p.base + (5u << 20)), value = check * 0x1111;
-        if (!vka_addr((uintptr_t)read, 8, &b, &at, NULL) || pwrite(buffer_of(b)->bound->fd, &value, 8, (off_t)at) != 8) return 3;
+        if (!vka_addr((uintptr_t)read, 8, &b, &at, NULL) || pwrite(buffer_of(b)->bound->fd, &value, 8, (off_t)(buffer_of(b)->at + at)) != 8) return 3;
         if (*read != value) printf("check %d: the GPU wrote %#llx and the CPU reads %#llx\n", (int)check, (unsigned long long)value, (unsigned long long)*read), wrong++;
         conf_pool_destroy(&p);
     }

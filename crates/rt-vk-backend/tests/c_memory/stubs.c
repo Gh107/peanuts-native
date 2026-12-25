@@ -203,8 +203,8 @@ static void intrude(void) {
 
 // ---------- The driver ----------
 // Each memory is a memfd; `takes_down`: vkFreeMemory unmaps the placed range, as Adreno's does, else it leaves it reserved
-typedef struct { int fd; size_t size; void *map; size_t mapped; int placed; uint64_t name; int asked; } memory;   // placed: 1 over the guest's pages, 2 it was, and the range is reserved; asked: a placed map was
-typedef struct { uint64_t name; VkDeviceSize size; memory *bound; } buffer;
+typedef struct { int fd; size_t size; void *map; size_t mapped; int placed; uint64_t name; int asked, own; } memory;   // placed: 1 over the guest's pages, 2 it was, and the range is reserved; asked: a placed map was; own: one buffer has it to itself
+typedef struct { uint64_t name; VkDeviceSize size; memory *bound; VkDeviceSize at; } buffer;   // at: where in the memory it lies
 static memory memories[4096]; static buffer buffers[4096]; static int nmemories, nbuffers; static _Atomic int live_memories, live_buffers;
 static int takes_down = 1, fail_alloc, fail_buffer, fail_place, fail_map, fail_submit, forgets, odd_types, wants_more, page_ns;   // page_ns: what an allocation takes for each page
 struct AHardwareBuffer { int fd; size_t size; };   // (its memory: one more memfd)
@@ -227,7 +227,7 @@ static VkResult create_buffer(VkDevice d, const VkBufferCreateInfo *i, const VkA
     chained(i->pNext);
     if (fails(fail_buffer)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (nbuffers == 4096) wrong("too many buffers");
-    buffers[nbuffers] = (buffer){handles += 16, i->size, NULL};
+    buffers[nbuffers] = (buffer){handles += 16, i->size, NULL, 0};
     *b = (VkBuffer)(uintptr_t)buffers[nbuffers++].name, live_buffers++;
     return VK_SUCCESS;
 }
@@ -248,6 +248,7 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllo
     const AHardwareBuffer *import = next && next->sType == VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID ? ((const VkImportAndroidHardwareBufferInfoANDROID *)next)->buffer : NULL;
     *n = (memory){import ? dup(import->fd) : memfd_create("memory", MFD_CLOEXEC), i->allocationSize, NULL, 0, 0, handles += 16};
     if (n->fd < 0 || (!import && ftruncate(n->fd, (off_t)n->size))) wrong("no memfd: %s", strerror(errno));
+    for (const VkBaseInStructure *x = next; x; x = x->pNext) n->own |= x->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
     *m = (VkDeviceMemory)(uintptr_t)n->name, live_memories++;
     return VK_SUCCESS;
 }
@@ -265,7 +266,16 @@ static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallback
     if (g->map && (!g->placed || takes_down)) raw_unmap(g, 0);   // (else the range stays reserved, and the host's pages go over it)
     close(g->fd), g->fd = -1, live_memories--;
 }
-static VkResult bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { EVENT("vkBindBufferMemory", U(d), U(b), U(m), o); buffer_of(b)->bound = memory_of(m); return VK_SUCCESS; }
+static VkResult bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { EVENT("vkBindBufferMemory", U(d), U(b), U(m), o); 
+    buffer *g = buffer_of(b);
+    g->bound = memory_of(m), g->at = o;
+    if (o % PAGE || o + g->size > g->bound->size) wrong("buffer %#llx of %#llx bytes at %#llx of a memory of %#zx", U(b), (unsigned long long)g->size, (unsigned long long)o, g->bound->size);
+    for (int i = 0; i < nbuffers; i++) {   // nobody else's bytes
+        buffer *x = &buffers[i];
+        if (x != g && x->size && x->bound == g->bound && (g->bound->own || (x->at < o + g->size && o < x->at + x->size))) wrong("buffers %#llx and %#llx have the same bytes", (unsigned long long)x->name, U(b));
+    }
+    return VK_SUCCESS;
+}
 static VkResult map_memory(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **at) {
     EVENT("vkMapMemory", U(d), U(m), o, n, f);
     memory *g = memory_of(m);
@@ -311,7 +321,7 @@ static VkResult unmap_placed_(VkDevice d, const VkMemoryUnmapInfoKHR *i) {
     return VK_SUCCESS;
 }
 // Memory as a file: the driver's own, or an AHardwareBuffer's
-static void external(VkPhysicalDevice d, const VkPhysicalDeviceExternalBufferInfo *i, VkExternalBufferProperties *p) { (void)d; EVENT("external", i->usage, i->handleType); p->externalMemoryProperties.externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT; }
+static void external(VkPhysicalDevice d, const VkPhysicalDeviceExternalBufferInfo *i, VkExternalBufferProperties *p) { (void)d; EVENT("external", i->usage, i->handleType); p->externalMemoryProperties.externalMemoryFeatures = i->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID ? VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT : VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT; }
 static VkResult memory_fd(VkDevice d, const VkMemoryGetFdInfoKHR *i, int *fd) {
     EVENT("vkGetMemoryFd", U(d), U(i->memory), i->handleType);
     if (fails(fail_map)) return VK_ERROR_TOO_MANY_OBJECTS;
@@ -338,7 +348,7 @@ int AHardwareBuffer_sendHandleToUnixSocket(const AHardwareBuffer *b, int to) {
 static VkResult ahb_properties(VkDevice d, const AHardwareBuffer *b, VkAndroidHardwareBufferPropertiesANDROID *p) { EVENT("AHB properties", U(d), b->size); p->allocationSize = b->size, p->memoryTypeBits = 0xFE; return VK_SUCCESS; }
 
 // A queue that does what a command buffer says when it is handed over
-static struct { memory *from, *to; size_t n; uint32_t fill; } command[4]; static int ncommands;
+static struct { memory *from, *to; size_t n; uint32_t fill; off_t at, to_at; } command[4]; static int ncommands;
 static VkResult create_pool(VkDevice d, const VkCommandPoolCreateInfo *i, const VkAllocationCallbacks *a, VkCommandPool *p) { (void)a; EVENT("vkCreateCommandPool", U(d), i->flags, i->queueFamilyIndex); *p = (VkCommandPool)0x51; return VK_SUCCESS; }
 static VkResult create_cmd(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *c) { EVENT("vkAllocateCommandBuffers", U(d), U(i->commandPool), i->level, i->commandBufferCount); *c = (VkCommandBuffer)0x52; return VK_SUCCESS; }
 static VkResult create_fence(VkDevice d, const VkFenceCreateInfo *i, const VkAllocationCallbacks *a, VkFence *f) { (void)a; EVENT("vkCreateFence", U(d), i->flags); *f = (VkFence)0x53; return VK_SUCCESS; }
@@ -346,8 +356,8 @@ static void destroy_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a)
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) { EVENT("vkResetCommandBuffer", U(c), f); ncommands = 0; return VK_SUCCESS; }
 static VkResult begin_cmd(VkCommandBuffer c, const VkCommandBufferBeginInfo *i) { EVENT("vkBeginCommandBuffer", U(c), i->flags); return VK_SUCCESS; }
 static VkResult end_cmd(VkCommandBuffer c) { EVENT("vkEndCommandBuffer", U(c)); return VK_SUCCESS; }
-static void fill(VkCommandBuffer c, VkBuffer b, VkDeviceSize at, VkDeviceSize n, uint32_t v) { EVENT("vkCmdFillBuffer", U(c), U(b), at, n, v); command[ncommands].from = NULL, command[ncommands].to = buffer_of(b)->bound, command[ncommands].n = n, command[ncommands++].fill = v; }
-static void copy(VkCommandBuffer c, VkBuffer a, VkBuffer b, uint32_t n, const VkBufferCopy *r) { EVENT("vkCmdCopyBuffer", U(c), U(a), U(b), n, r->srcOffset, r->dstOffset, r->size); command[ncommands].from = buffer_of(a)->bound, command[ncommands].to = buffer_of(b)->bound, command[ncommands++].n = r->size; }
+static void fill(VkCommandBuffer c, VkBuffer b, VkDeviceSize at, VkDeviceSize n, uint32_t v) { EVENT("vkCmdFillBuffer", U(c), U(b), at, n, v); command[ncommands].from = NULL, command[ncommands].to = buffer_of(b)->bound, command[ncommands].to_at = (off_t)buffer_of(b)->at, command[ncommands].n = n, command[ncommands++].fill = v; }
+static void copy(VkCommandBuffer c, VkBuffer a, VkBuffer b, uint32_t n, const VkBufferCopy *r) { EVENT("vkCmdCopyBuffer", U(c), U(a), U(b), n, r->srcOffset, r->dstOffset, r->size); command[ncommands].from = buffer_of(a)->bound, command[ncommands].to = buffer_of(b)->bound, command[ncommands].at = (off_t)buffer_of(a)->at, command[ncommands].to_at = (off_t)buffer_of(b)->at, command[ncommands++].n = r->size; }
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags from, VkPipelineStageFlags to, VkDependencyFlags f, uint32_t n, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
     (void)b, (void)i;
     EVENT("vkCmdPipelineBarrier", U(c), from, to, f, n, m->srcAccessMask, m->dstAccessMask, nb + ni);
@@ -359,7 +369,7 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *i, VkFence f) 
     if (forgets) ncommands = 0;   // (as if the memory of the GPU were another one)
     for (int k = 0; k < ncommands; k++) for (size_t at = 0; at < command[k].n; at += 4) {
         uint32_t v = command[k].fill;
-        if ((command[k].from && pread(command[k].from->fd, &v, 4, (off_t)at) != 4) || pwrite(command[k].to->fd, &v, 4, (off_t)at) != 4) wrong("a command: %s", strerror(errno));
+        if ((command[k].from && pread(command[k].from->fd, &v, 4, command[k].at + (off_t)at) != 4) || pwrite(command[k].to->fd, &v, 4, command[k].to_at + (off_t)at) != 4) wrong("a command: %s", strerror(errno));
     }
     return VK_SUCCESS;
 }
