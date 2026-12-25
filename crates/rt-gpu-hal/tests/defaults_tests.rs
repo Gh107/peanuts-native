@@ -98,7 +98,7 @@ fn today(
         rgba8ui_uncompressed: false, // rt-vk-backend texture/images.rs (Adreno 735 and 750: its own test)
         parts_unsure: driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY, // rt-vk-backend pipeline/prepare.rs
         fill_split: q, // rt-vk-backend lost_fill.rs
-        enc_two: q,      // vka_enc.c vka_enc_start
+        enc_two: false,  // vka_enc.c vka_enc_start
         parts_timed: !t, // rt-vk-backend pipeline/slow_parts.rs
         pool_giveback_thread: t, // vka_mem.c gb_start
         guarded_log2: m, // rt-pso module/chain.rs prepare

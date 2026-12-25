@@ -9,7 +9,7 @@
 // - vka_enc_stop (before vkEndCommandBuffer, a part's submit or any other use of the command pool) waits until the encoder thread has made every call: the command
 //   buffer is then complete and the pool is free, until vka_enc_reset_ahead: a pool use between two submissions takes vka_enc_sync. That does so also in the middle of recording, for a direct call that must land in order (the GPU profiler's
 //   timestamps).
-// - With two encoder threads (DM_VK_ENC_THREADS, live; the default on Qualcomm's own driver, which records slower than the replay thread makes the calls) the parts of a
+// - With two encoder threads (DM_VK_ENC_THREADS, live, off by default: meant for Qualcomm's own driver, which records slower than the replay thread makes the calls) the parts of a
 //   submission take turns on them, each thread with a ring and a command pool of its own; the parts are still submitted in their order (E_SUBMIT).
 // Single producer (the replay thread), single consumer a ring (its encoder thread); the consumer spins for a short while when the ring runs empty and then sleeps on a futex.
 #include "vka.h"
