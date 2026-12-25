@@ -175,18 +175,20 @@ int main(void) {
         code = r'''
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <vulkan/vulkan_core.h>
 enum { PN_ACQ_TIMEOUTS = 8 };
 static int pn_sched_acq_timeout(int *in_a_row, int timed_out) { (void)in_a_row; (void)timed_out; return 0; }   // rt-scheduler has its own tests
 static struct { VkFence fence; } g_fr[1];
 static int g_acq_to;
 static _Atomic int vka_rb_on = 1;
-static int lost, drops, polls, acquires, g_recreate;
+static int lost, drops, polls, acquires;
+static struct { bool renew; } g_sc;
 static VkResult polled;
 #define VRED(...) ((void)0)
 #define vka_device_lost(what) (lost++)
 #define vka_tex_drop(im) (drops++)
-#define suboptimal() ((void)0)
+#define pn_vkb_swapchain_suboptimal(presenter, chain, window) ((void)0)   // crates/rt-vk-backend has its tests
 static void vka_rb_poll(VkFence fence, VkResult r) { (void)fence; polled = r; polls++; }
 static int present(VkResult rb_fw, VkResult r) {
     int k = 0;
@@ -200,7 +202,7 @@ int main(void) {
     assert(!polls && !acquires && !lost && drops == 1);
     assert(present(VK_SUCCESS, VK_SUCCESS));
     assert(polls == 1 && polled == VK_SUCCESS && acquires == 1);
-    assert(!present(VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR) && g_recreate && !lost);
+    assert(!present(VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR) && g_sc.renew && !lost);
     assert(!present(VK_ERROR_DEVICE_LOST, VK_SUCCESS));
     assert(polls == 3 && polled == VK_ERROR_DEVICE_LOST && acquires == 2 && lost == 1);
     assert(!present(VK_SUCCESS, VK_ERROR_DEVICE_LOST) && lost == 2);
