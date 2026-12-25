@@ -243,3 +243,56 @@ fn bc1_without_alpha_has_three_colours_and_black_too() {
         assert_eq!(row(format), [same[0], same[1], same[2], [0, black]]);
     }
 }
+
+#[test]
+fn pitched_decode_checks_layout_before_borrowing_buffers() {
+    use rt_texture::bcn::pn_bcn_decode_pitched;
+    let mut src = [0u8; 24];
+    src[0] = 17;
+    src[12] = 42;
+    let mut dst = [0xAA; 12];
+    // SAFETY: Valid layouts fit these disjoint buffers. Invalid layouts must fail before access.
+    unsafe {
+        for (w, h, d, sp, dp) in [
+            (0, 1, 1, 0, 0),
+            (3, 1, 1, 7, 0),
+            (3, 1, 1, 0, 2),
+            (3, 1, 2, usize::MAX, 0),
+            (3, 1, 1, 0, isize::MAX as usize + 1),
+        ] {
+            assert!(!pn_bcn_decode_pitched(
+                0x49,
+                w,
+                h,
+                d,
+                src.as_ptr(),
+                sp,
+                dst.as_mut_ptr(),
+                dp
+            ));
+        }
+        assert_eq!(dst, [0xAA; 12]);
+        assert!(pn_bcn_decode_pitched(
+            0x49,
+            3,
+            1,
+            2,
+            src.as_ptr(),
+            12,
+            dst.as_mut_ptr(),
+            6
+        ));
+        assert_eq!(dst, [17, 17, 17, 170, 170, 170, 42, 42, 42, 170, 170, 170]);
+        assert!(pn_bcn_decode_pitched(
+            0x49,
+            3,
+            2,
+            1,
+            src.as_ptr(),
+            0,
+            dst.as_mut_ptr(),
+            0
+        ));
+        assert_eq!(&dst[..6], &[17; 6]);
+    }
+}

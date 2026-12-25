@@ -1013,33 +1013,33 @@ pub fn decode_bc7_block(src: &[u8; 16]) -> [u8; 64] {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn decode_surface(
+struct SurfaceLayout {
+    nx: usize,
+    ny: usize,
+    bpb: usize,
+    src_stride: usize,
+    dst_stride: usize,
+    req_src: usize,
+    req_dst: usize,
+}
+
+fn surface_layout(
     nvn_format: i32,
     width: u32,
     height: u32,
     depth: u32,
-    src: &[u8],
     src_row_bytes: usize,
-    dst: &mut [u8],
     dst_row_bytes: usize,
-) -> bool {
-    let Some(info) = bcn_format_info(nvn_format) else {
-        return false;
-    };
+) -> Option<SurfaceLayout> {
+    let info = bcn_format_info(nvn_format)?;
     if width == 0 || height == 0 || depth == 0 {
-        return false;
+        return None;
     }
-
     let nx = width.div_ceil(4) as usize;
     let ny = height.div_ceil(4) as usize;
     let bpb = info.block_bytes as usize;
-    let px_bytes = info.bytes_per_pixel as usize;
-    let (Some(min_src), Some(min_dst)) =
-        (nx.checked_mul(bpb), (width as usize).checked_mul(px_bytes))
-    else {
-        return false;
-    };
+    let min_src = nx.checked_mul(bpb)?;
+    let min_dst = (width as usize).checked_mul(info.bytes_per_pixel as usize)?;
     let src_stride = if src_row_bytes == 0 {
         min_src
     } else {
@@ -1051,19 +1051,69 @@ pub fn decode_surface(
         dst_row_bytes
     };
     if src_stride < min_src || dst_stride < min_dst {
-        return false;
+        return None;
     }
-
-    let req_src = (depth as usize)
-        .checked_mul(ny)
-        .and_then(|rows| rows.checked_mul(src_stride));
+    let req_src = (depth as usize).checked_mul(ny)?.checked_mul(src_stride)?;
     let req_dst = (depth as usize)
-        .checked_mul(height as usize)
-        .and_then(|rows| rows.checked_mul(dst_stride));
+        .checked_mul(height as usize)?
+        .checked_mul(dst_stride)?;
+    // Rust slices cannot span more than isize::MAX bytes, even when the products fit usize.
+    if req_src > isize::MAX as usize || req_dst > isize::MAX as usize {
+        return None;
+    }
+    Some(SurfaceLayout {
+        nx,
+        ny,
+        bpb,
+        src_stride,
+        dst_stride,
+        req_src,
+        req_dst,
+    })
+}
 
-    let (Some(req_src), Some(req_dst)) = (req_src, req_dst) else {
+#[allow(clippy::too_many_arguments)]
+pub fn decode_surface(
+    nvn_format: i32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    src: &[u8],
+    src_row_bytes: usize,
+    dst: &mut [u8],
+    dst_row_bytes: usize,
+) -> bool {
+    let Some(layout) = surface_layout(
+        nvn_format,
+        width,
+        height,
+        depth,
+        src_row_bytes,
+        dst_row_bytes,
+    ) else {
         return false;
     };
+    decode_layout(nvn_format, width, height, depth, src, dst, layout)
+}
+
+fn decode_layout(
+    nvn_format: i32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    src: &[u8],
+    dst: &mut [u8],
+    layout: SurfaceLayout,
+) -> bool {
+    let SurfaceLayout {
+        nx,
+        ny,
+        bpb,
+        src_stride,
+        dst_stride,
+        req_src,
+        req_dst,
+    } = layout;
     if src.len() < req_src || dst.len() < req_dst {
         return false;
     }
@@ -1180,7 +1230,7 @@ pub unsafe extern "C" fn pn_bcn_format_info(nvn_format: i32, out: *mut PnBcnForm
 ///
 /// # Safety
 /// `src` must point to at least `src_len` readable bytes and `dst` must point to at least
-/// `dst_len` writable bytes.
+/// `dst_len` writable bytes. The buffers must not overlap.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_bcn_decode_surface(
@@ -1195,21 +1245,69 @@ pub unsafe extern "C" fn pn_bcn_decode_surface(
     dst_len: usize,
     dst_row_bytes: usize,
 ) -> bool {
-    if src.is_null() || dst.is_null() || src_len == 0 || dst_len == 0 {
-        return false;
-    }
-    // SAFETY: Caller guarantees valid slices over `src_len` and `dst_len`.
-    let src_slice = unsafe { core::slice::from_raw_parts(src, src_len) };
-    // SAFETY: Caller guarantees valid mutable slice over `dst_len`.
-    let dst_slice = unsafe { core::slice::from_raw_parts_mut(dst, dst_len) };
-    decode_surface(
+    let Some(layout) = surface_layout(
         nvn_format,
         width,
         height,
         depth,
-        src_slice,
         src_row_bytes,
-        dst_slice,
         dst_row_bytes,
-    )
+    ) else {
+        return false;
+    };
+    if src_len < layout.req_src || dst_len < layout.req_dst {
+        return false;
+    }
+    // SAFETY: Both buffers cover the validated layout by the caller's contract and the checks above.
+    unsafe { decode_raw(nvn_format, width, height, depth, src, dst, layout) }
+}
+
+/// Decode a BCn surface with row pitches in bytes. Zero selects tightly packed rows.
+///
+/// # Safety
+/// For valid dimensions and pitches, the non-null buffers must be disjoint and cover
+/// every full pitched row in every slice, including padding. The destination must be writable.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_bcn_decode_pitched(
+    nvn_format: i32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    src: *const u8,
+    src_row_bytes: usize,
+    dst: *mut u8,
+    dst_row_bytes: usize,
+) -> bool {
+    let Some(layout) = surface_layout(
+        nvn_format,
+        width,
+        height,
+        depth,
+        src_row_bytes,
+        dst_row_bytes,
+    ) else {
+        return false;
+    };
+    // SAFETY: The caller supplies the full pitched buffers for this layout.
+    unsafe { decode_raw(nvn_format, width, height, depth, src, dst, layout) }
+}
+
+unsafe fn decode_raw(
+    nvn_format: i32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    src: *const u8,
+    dst: *mut u8,
+    layout: SurfaceLayout,
+) -> bool {
+    if src.is_null() || dst.is_null() {
+        return false;
+    }
+    // SAFETY: The caller guarantees disjoint buffers covering the checked surface sizes.
+    let src = unsafe { core::slice::from_raw_parts(src, layout.req_src) };
+    // SAFETY: The destination covers all rows and is exclusively writable.
+    let dst = unsafe { core::slice::from_raw_parts_mut(dst, layout.req_dst) };
+    decode_layout(nvn_format, width, height, depth, src, dst, layout)
 }
