@@ -2850,6 +2850,17 @@ uint64_t pn_mem_pool_live(const PnNvnMemoryPool *pool,
                           int *sparse);
 
 /**
+ * Whether nothing is left of the pool `texture` was registered with, whose serial was `serial` then (0: it was not live, which
+ * this does not judge). A pool finalized and initialized again as the same object still has the texture when it holds all of its
+ * bytes at the same offset and address: Breath of the Wild plays a second film through the texture ID of the first one.
+ *
+ * # Safety
+ * `texture` must be readable. Its pool may be any address: only a live pool's is read.
+ */
+bool pn_mem_texture_pool_gone(const PnNvnTexture *texture,
+                              uint64_t serial);
+
+/**
  * The live pool whose storage, or a virtual pool's own address range, holds `addr`: its size, start and flags; 0 when there is
  * none, and the others are left. It asks every pool, for the diagnostics only.
  *

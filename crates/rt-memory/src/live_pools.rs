@@ -9,12 +9,13 @@
 //! from this table, and reads the object only under its lock, which a `Finalize` takes before anything is released (the game
 //! unmaps the object's memory after `Finalize` returns).
 //!
-//! A pool initialized again at the same address is another pool: the table has its `Initialize` serial. A reader that goes on
+//! A pool initialized again at the same address is another pool: the table has its `Initialize` serial. A texture registered
+//! with the one before is good again only over the same storage ([`pn_mem_texture_pool_gone`]). A reader that goes on
 //! to read the texture's storage holds `nvn_pool_use` (`engine/gfx/nvn/nvn_pool.c`, a read lock) from its check until it is
 //! done; `nvnMemoryPoolFinalize` takes it for writing before the pool leaves the table, so a pool cannot be finalized, and its
 //! memory unmapped, under such a reader.
 
-use rt_ir::objects::PnNvnMemoryPool;
+use rt_ir::objects::{PnNvnMemoryPool, PnNvnTexture};
 use std::collections::HashMap;
 use std::ffi::c_int;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -55,6 +56,9 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
     pools: HashMap::with_hasher(BuildHasherDefault::new()),
     serial: 0,
 });
+
+/// `NVN_MEMORY_POOL_FLAGS_PHYSICAL` and `_VIRTUAL`: what lies at an offset of such a pool is not its own storage.
+const BORROWED: u32 = 0x100 | 0x200;
 
 /// Pools finalized, or initialized again at a live pool's address, so far.
 static GONE: AtomicU64 = AtomicU64::new(0);
@@ -156,6 +160,51 @@ pub unsafe extern "C" fn pn_mem_pool_live(
     serial
 }
 
+/// Whether nothing is left of the pool `texture` was registered with, whose serial was `serial` then (0: it was not live, which
+/// this does not judge). A pool finalized and initialized again as the same object still has the texture when it holds all of its
+/// bytes at the same offset and address: Breath of the Wild plays a second film through the texture ID of the first one.
+///
+/// # Safety
+/// `texture` must be readable. Its pool may be any address: only a live pool's is read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_texture_pool_gone(
+    texture: *const PnNvnTexture,
+    serial: u64,
+) -> bool {
+    // SAFETY: the caller's contract.
+    let t = unsafe { &*texture };
+    if t.pool.is_null() || serial == 0 {
+        return false;
+    }
+    let live = live();
+    match live.pools.get(&t.pool.addr()) {
+        None => true,
+        Some(&now) if now == serial => false,
+        // SAFETY: the game keeps a pool object until its Finalize returns, which waits for this lock.
+        Some(_) => !unsafe { &*t.pool }.holds(t),
+    }
+}
+
+/// Whether a pool's own storage has a texture where the texture says.
+trait Holds {
+    fn holds(&self, t: &PnNvnTexture) -> bool;
+}
+
+impl Holds for PnNvnMemoryPool {
+    fn holds(&self, t: &PnNvnTexture) -> bool {
+        let Ok(off) = u64::try_from(t.off) else {
+            return false;
+        };
+        !self.mem.is_null()
+            && self.flags & BORROWED == 0
+            && t.L.size != 0
+            && off
+                .checked_add(t.L.size)
+                .is_some_and(|end| end <= self.size)
+            && t.mem.addr().checked_sub(self.mem.addr()) == usize::try_from(off).ok()
+    }
+}
+
 /// The live pool whose storage, or a virtual pool's own address range, holds `addr`: its size, start and flags; 0 when there is
 /// none, and the others are left. It asks every pool, for the diagnostics only.
 ///
@@ -238,7 +287,49 @@ mod tests {
         // SAFETY: null is allowed.
         let serial = unsafe { pn_mem_pool_live(c, ptr::null_mut(), ptr::null_mut()) };
         assert_eq!(serial, ask(c).0);
+
+        a_texture_is_good_again_over_the_same_storage(b);
         pn_mem_pool_gone(a);
         pn_mem_pool_gone(c);
+    }
+
+    /// `pool` is not live before, nor after.
+    fn a_texture_is_good_again_over_the_same_storage(pool: &mut PnNvnMemoryPool) {
+        let at = ptr::without_provenance_mut::<u8>;
+        // SAFETY: the test's own objects, here and below.
+        let init = |p: *mut _, flags, mem, size| unsafe { pn_mem_pool_init(p, flags, mem, size) };
+        let gone = |t: &_, serial| unsafe { pn_mem_texture_pool_gone(t, serial) };
+        let first = init(pool, 0x22, at(0x10_0000), 0x2000);
+        // SAFETY: a texture object is integers and pointers.
+        let mut t: PnNvnTexture = unsafe { std::mem::zeroed() };
+        assert!(!gone(&t, first));
+        (t.pool, t.off, t.mem, t.L.size) = (&raw mut *pool, 0x1000, at(0x10_1000), 0x1000);
+        assert!(!gone(&t, first) && !gone(&t, 0));
+        pn_mem_pool_gone(pool);
+        assert!(gone(&t, first) && !gone(&t, 0));
+
+        for (flags, mem, size, other) in [
+            (0x22, 0x10_0000, 0x2000, false),
+            (0x21, 0x10_0000, 0x8000, false),
+            // too short by a byte, at another address, without storage, and storage that is not its own
+            (0x22, 0x10_0000, 0x1FFF, true),
+            (0x22, 0x10_1000, 0x2000, true),
+            (0x22, 0x20_0000, 0x2000, true),
+            (0x22, 0, 0x2000, true),
+            (0x122, 0x10_0000, 0x2000, true),
+            (0x222, 0x10_0000, 0x2000, true),
+        ] {
+            init(pool, flags, at(mem), size);
+            assert_eq!(gone(&t, first), other, "{flags:#x} {mem:#x} {size:#x}");
+            pn_mem_pool_gone(pool);
+            assert!(gone(&t, first));
+        }
+        // a registration that names no bytes, or an impossible place
+        let last = init(pool, 0x22, at(0x10_0000), 0x2000);
+        for (off, size) in [(0x1000, 0), (-1, 0x1000), (i64::MAX, u64::MAX)] {
+            (t.off, t.L.size) = (off, size);
+            assert!(gone(&t, first) && !gone(&t, last));
+        }
+        pn_mem_pool_gone(pool);
     }
 }
