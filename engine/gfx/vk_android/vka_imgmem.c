@@ -1,4 +1,4 @@
-// Image memory: small images share blocks of 64 MiB (16 with less than 9 GiB of RAM) instead of a VkDeviceMemory each (peanuts-docs/development/android/PORTING.md, NVN → Vulkan replay, Textures).
+// Image memory: small images share blocks of 64 MiB instead of a VkDeviceMemory each (peanuts-docs/development/android/PORTING.md, NVN → Vulkan replay, Textures).
 // Every image had a dedicated allocation of its own. Beside the placed pool segments (vka_mem.c) that runs into the device's maxMemoryAllocationCount: Mario Kart World's
 // image allocations all failed from about 2,300 images on (beside 1,732 segments, "-2; 262 MiB in images", small images too), and Donkey Kong Bananza keeps about 7,200.
 // The count problem is thousands of small images, so only an image under VKA_IMEM_MAX (4 MiB) whose memory requirements neither require nor prefer a dedicated allocation
@@ -25,11 +25,7 @@
 #endif
 #define UNIT 256ull
 #define VKA_IMEM_MAX (4ull << 20)            // images of at least 4 MiB keep their own allocation
-// A block's size. An image that stays keeps its whole block, so a phone of the 8 GB class takes smaller ones; more RAM keeps the fewer allocations
-static uint64_t block_size(void) {
-    uint64_t mb = pn_mem_total_mb_cached();
-    return (mb && mb < 9216 ? 16ull : 64ull) << 20;
-}
+static uint64_t block_size(void) { return 64ull << 20; }
 typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type; PnMemExtents *free; } iblock;
 static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
 static pthread_mutex_t g_imu = PTHREAD_MUTEX_INITIALIZER;

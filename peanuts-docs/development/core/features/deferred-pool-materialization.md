@@ -72,7 +72,7 @@ In `PnRamTier::LowMem`:
 
 - `decide_init` always forces deferral for ordinary pools, even if a caller passes `defer_ordinary = false`.
 - `allocation_size_with_slack` rounds strictly to the requested alignment using saturating arithmetic, preventing wrap-around on malformed inputs and adding zero spare padding.
-- `vka_imgmem.c` frees empty shared image-memory blocks (16 MiB with less than 9 GiB of RAM, else 64 MiB) immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 16 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
+- `vka_imgmem.c` frees empty shared image-memory blocks (64 MiB) immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 64 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
 
 ### 3.2 `gmem_active` Gating for Texture-Only Pools
 
