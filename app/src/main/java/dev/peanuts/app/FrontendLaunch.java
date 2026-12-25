@@ -107,6 +107,7 @@ public final class FrontendLaunch extends Activity {
      */
     private Game ready(File game, String id) {
         if (Profile.missing(id, "This game") != null) return null;
+        if (dev.peanuts.build.NspDirect.isDirect(game) && !dev.peanuts.PeanutsPrefs.hasKeys(this)) return null;   // Home asks for them (MainActivity.launch)
         List<Game> list = Game.load(this);
         List<Integer> same = GameList.matches(list, id, game.getPath(), Game.key(game.getPath(), id), Game::key);   // its card: the same file (any spelling), or the same title and build
         Game card = same.isEmpty() ? null : list.get(same.get(0));

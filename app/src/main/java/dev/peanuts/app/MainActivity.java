@@ -1576,7 +1576,7 @@ public final class MainActivity extends Activity {
         String why = Profile.missing(g.titleId, g.name);
         if (why != null) {
             AlertDialog.Builder b = new dev.peanuts.ui.Sheet(this).setMessage(why);
-            if (Updater.available(this)) b.setPositiveButton("Check for updates", (d, w) -> Updater.checkNow(this)).setNegativeButton("Cancel", null);
+            if (why.startsWith(Profile.NOT_INCLUDED) && Updater.available(this)) b.setPositiveButton("Check for updates", (d, w) -> Updater.checkNow(this)).setNegativeButton("Cancel", null);
             else b.setPositiveButton("OK", null);
             b.show();
             return;
