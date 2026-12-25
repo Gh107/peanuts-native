@@ -429,7 +429,7 @@ impl BindReuseCache {
 
     /// Invalidates last-pushed descriptor state (`-1` = both, `0` = graphics, `1` = compute).
     pub fn invalidate_push(&mut self, which: i32) {
-        if which < 0 || which == 0 {
+        if which <= 0 {
             self.push[0].invalidate();
         }
         if which < 0 || which == 1 {
