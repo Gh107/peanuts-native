@@ -100,6 +100,8 @@ void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held a
 #pragma weak nxhost_exec_program_callback
 #pragma weak nxhost_save_failed_callback
 void nxhost_save_failed_callback(void (*fn)(void *ctx, int err), void *ctx);   // crates/rt-horizon save_notice.rs
+#pragma weak nxhost_gpu_lost_callback
+void nxhost_gpu_lost_callback(int (*fn)(void *ctx, const char *why), void *ctx);   // vka_dev.c: the GPU driver lost the device, the host ends the process next
 
 // ---- Log: the host's stdout and stderr go straight into the log file (nothing is lost when the process dies), and a thread copies new lines to logcat ----
 // At the end of the file the thread sleeps until the file is written (inotify IN_MODIFY), not on a 20 ms timer: the timer woke it 50 times a second for the whole game,
@@ -314,7 +316,7 @@ static void ctrl_changed(void *ctx, int open) {
     pthread_join(t, NULL);
 }
 // ---- oe::ExecuteProgram (hle_oe.c nxhost_exec_program_callback): another program of the application in a new process ----
-// Called on a plain host thread after the host stopped audio and graphics: GameActivity.executeProgram(index, parameter) starts the relay that waits for this
+// Called on a plain host thread after the host stopped audio and graphics: ProgramRelay.executeProgram(index, parameter) starts the relay that waits for this
 // process to end and then starts the program. Accepted, the run's exit record says "stopped" (no unexpected-exit notice) and the log is flushed before the host
 // exits; refused or failed, 0, and the game carries on
 static jclass g_ep_class; static jmethodID g_ep_exec;
@@ -338,9 +340,9 @@ static int exec_program_cb(void *ctx, int index, const void *param, size_t size)
 }
 static void exec_program_setup(JNIEnv *env) {
     if (!nxhost_exec_program_callback) return;
-    jclass k = (*env)->FindClass(env, "dev/peanuts/app/GameActivity");
+    jclass k = (*env)->FindClass(env, "dev/peanuts/app/ProgramRelay");
     jmethodID m = k ? (*env)->GetStaticMethodID(env, k, "executeProgram", "(I[B)Z") : NULL;
-    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] ExecuteProgram: no GameActivity.executeProgram: the game stays in this program\n"); return; }
+    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] ExecuteProgram: no ProgramRelay.executeProgram: the game stays in this program\n"); return; }
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
 }
@@ -366,6 +368,27 @@ static void save_failed_setup(JNIEnv *env) {
     if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: no GameActivity.saveFailed: only the log says it\n"); return; }
     g_sf_class = (*env)->NewGlobalRef(env, k); g_sf_say = m;
     nxhost_save_failed_callback(save_failed, NULL);
+}
+// ---- A lost GPU (vka_dev.c nxhost_gpu_lost_callback): ProgramRelay.restartAfterLoss starts the relay above for the program that runs; nonzero once it is taken ----
+static jclass g_gl_class; static jmethodID g_gl_restart;
+static int gpu_lost_cb(void *ctx, const char *why) {
+    (void)ctx; JNIEnv *env = NULL; JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxgpulost", NULL};
+    if (!g_vm || (*g_vm)->AttachCurrentThread(g_vm, &env, &a) != JNI_OK) return 0;
+    int ok = (*env)->CallStaticBooleanMethod(env, g_gl_class, g_gl_restart) == JNI_TRUE;
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); ok = 0; }
+    (*g_vm)->DetachCurrentThread(g_vm);
+    if (ok) atomic_store(&g_exit_written, 1);   // the record says "stopped" already (ExitWatch.restarts)
+    fprintf(stderr, "[nxlaunch] GPU lost (%s): %s\n", why ? why : "?", ok ? "the game starts again" : "no start again: the launcher tells it");
+    fflush(stderr);
+    return ok;
+}
+static void gpu_lost_setup(JNIEnv *env) {
+    if (!nxhost_gpu_lost_callback) return;
+    jclass k = (*env)->FindClass(env, "dev/peanuts/app/ProgramRelay");
+    jmethodID m = k ? (*env)->GetStaticMethodID(env, k, "restartAfterLoss", "()Z") : NULL;
+    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] no ProgramRelay.restartAfterLoss: a lost GPU ends the game\n"); return; }
+    g_gl_class = (*env)->NewGlobalRef(env, k); g_gl_restart = m;
+    nxhost_gpu_lost_callback(gpu_lost_cb, NULL);
 }
 static void ctrl_setup(JNIEnv *env) {
     if (!nxhost_ctrl_callback) { fprintf(stderr, "[nxlaunch] controller applet: not in this host (it answers at once)\n"); return; }
@@ -456,6 +479,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_start(JNIEnv *env, jclass cls
     ctrl_setup(env);
     exec_program_setup(env);
     save_failed_setup(env);
+    gpu_lost_setup(env);
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, HOST_STACK);
     pthread_t t; int r = pthread_create(&t, &a, host_thread, NULL); pthread_attr_destroy(&a);
     if (r) { fprintf(stderr, "[nxlaunch] cannot start the host thread: %s\n", strerror(r)); return -3; }

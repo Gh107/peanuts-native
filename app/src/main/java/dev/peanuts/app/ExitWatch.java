@@ -102,6 +102,9 @@ public final class ExitWatch {
         if (owned && recordFile != null) append(recordFile, "state=stopped\n");
     }
 
+    /** The game starts again by itself after a lost GPU (ProgramRelay.restartAfterLoss), and says so: no notice for this end. The host's own marks stay as they are */
+    static void restarts() { if (owned && recordFile != null) append(recordFile, "state=stopped\n"); }
+
     /** An end the game's screen told the player about itself (a screen restored into a new process): the launcher does not tell it again */
     static void shown(Context c) { append(record(c), "shown=1\n"); }
 
