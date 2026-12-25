@@ -19,7 +19,7 @@ import java.util.Set;
 /**
  * A game's Export pack… and Import pack… (its Manage sheet), over PackZip. Export writes the game's pack as one stored zip (peanuts-pack-&lt;id&gt;-&lt;version&gt;.zip)
  * into a folder the user picks; Import takes such a zip, or a pack folder, checks it (its title is this game's, its code fits the game build in the game folder:
- * PackCheck.blocking, a shader library is in it) and puts it into the game's pack folder (AppStorage.pack), keeping the pack that was there until the new one is in.
+ * PackCheck.blocking, a shader library is in it) and puts it where Build puts the game's pack (target), keeping the pack that was there until the new one is in.
  * The game's card then uses it (a picked pack folder is let go). An older library goes through the usual restamp or shader update at Play. Both refuse while the
  * game runs; Play waits while one works (busy).
  */
@@ -148,10 +148,20 @@ public final class PackUi {
         return -1;
     }
 
+    /** Where Build puts the game's pack: the game's own Build destination, else AppStorage.pack */
+    private static File target(Context c, String titleId) {
+        String chosen = dev.peanuts.PeanutsPrefs.chosenBuildDir(c, titleId);
+        File dest = chosen == null ? null : dev.peanuts.PeanutsPrefs.buildGameDir(chosen, titleId);
+        if (dest == null) return AppStorage.pack(c, titleId);
+        File pack = new File(dest, "pack");
+        PackZip.recover(pack);
+        return pack;
+    }
+
     private static void importUri(MainActivity a, Game g, Uri doc) {
         if (!ready(a, g)) return;
         Context app = a.getApplicationContext();
-        File target = AppStorage.pack(app, g.titleId);
+        File target = target(app, g.titleId);
         File cacheDir = app.getCacheDir();
         ContentResolver cr = app.getContentResolver();
         run(a, g, "Importing " + g.name + "'s pack…", () -> {
@@ -175,12 +185,15 @@ public final class PackUi {
     private static void importRun(MainActivity a, Game g, File source) {
         if (!ready(a, g)) return;
         Context app = a.getApplicationContext();
-        File target = AppStorage.pack(app, g.titleId);
+        File target = target(app, g.titleId);
         run(a, g, "Importing " + g.name + "'s pack…", () -> importSource(app, g, source, target),
                 (r, err) -> importDone(a, g, target, err));
     }
 
     private static File importSource(Context app, Game g, File source, File target) throws IOException {
+        String chosen = dev.peanuts.PeanutsPrefs.chosenBuildDir(app, g.titleId);
+        if (chosen != null && !new File(chosen).isDirectory())   // as BuildService: never made anew on another storage
+            throw new IOException("the game's build folder cannot be reached. Connect its storage again, or pick another Build destination\n\n" + chosen);
         long need = size(source);
         File at = target.getParentFile();
         while (at != null && !at.isDirectory()) at = at.getParentFile();   // a build folder's <title ID> may not be there yet

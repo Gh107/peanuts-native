@@ -327,6 +327,15 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (tmp != null) tmp.delete();', import_uri)
         self.assertIn('openInputStream(', import_uri)
 
+    def test_a_listed_game_goes_to_its_build_destination(self):
+        """Import pack on a game's page puts the pack where the game's next Build writes, as the import before the first build does."""
+        ui = text(UP / 'PackUi.java')
+        target = method(ui, 'private static File target(')
+        self.assertIn('PeanutsPrefs.chosenBuildDir(c, titleId)', target)
+        self.assertIn('if (dest == null) return AppStorage.pack(c, titleId);', target)
+        self.assertIn('if (chosen != null && !new File(chosen).isDirectory())', method(ui, 'private static File importSource('), 'a folder out of reach is not made anew')
+        self.assertEqual(ui.count('File target = target(app, g.titleId);'), 2, 'a file with a path and one without')
+
     def test_staged_beside_the_pack_folder(self):
         """The last step is a rename, which fails between two storages: both imports unpack beside the pack folder, which a build folder may hold."""
         self.assertIn('PackZip.stage(source, target.getParentFile(), g.titleId);', text(UP / 'PackUi.java'))
