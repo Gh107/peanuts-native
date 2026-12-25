@@ -430,7 +430,7 @@ class CtlTest(unittest.TestCase):
         start = main[main.index('    private void start(Game g) {'):]; start = start[:start.index('\n    }')]
         self.assertEqual(start.count('Ctl.driverNoticeAccepted()'), 1)
         self.assertLess(start.index('Ctl.driverNoticeAccepted()'), start.index('"Turnip recommended"'))
-        self.assertIn('if (noticed && GpuDriver.launchesSystem(', start)
+        self.assertIn('if (noticed && !GpuDriver.left(this, g.titleId) && GpuDriver.launchesSystem(', start, 'not after the player went back to the system driver')
         self.assertIn('= !noticed || GpuDriver.launchesSystem(', start, 'the known bad build notice too')
         app = REPO / 'app/src'
         arms = [f for f in app.rglob('*.java') if 'driverNotice = ' in f.read_text(encoding='utf-8', errors='replace')]
