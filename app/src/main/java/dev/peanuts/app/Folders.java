@@ -98,13 +98,15 @@ public final class Folders {
     static void savesFolderDialog(MainActivity a, Game g, String why) {
         String root = dev.peanuts.PeanutsPrefs.saveDir(a);
         if (DefaultSaves.unreachable(a, root) != null) {
-            Ui.explain(a, "Saves folder out of reach", why, root).setPositiveButton("Try again", (x, w) -> a.refresh()).setNegativeButton("Cancel", null).show();
+            android.app.AlertDialog.Builder b = Ui.explain(a, "Saves folder out of reach", why, root).setPositiveButton("Try again", (x, w) -> a.refresh()).setNegativeButton("Cancel", null);
+            if (!android.os.Environment.isExternalStorageManager()) b.setNeutralButton("Open settings", (x, w) -> a.openAccessSettings());
+            b.show();
             return;
         }
         File app = AppStorage.appSave(a, g.titleId);
         boolean has = SavesFolder.holds(app);
         String more = has ? "Or play the app's own copy, saved " + DefaultSaves.when(SaveCompare.newest(app)) + ", from before the saves folder was set or last "
-                + "turned off: it is copied into the saves folder, and the game plays it from there. The copy in the app stays as it is."
+                + "turned off: it is copied into the saves folder, and the game plays it from there. The copy in the app stays as it is, and so do saves of other users that are still in the saves folder."
                 : "Or start a new save there: the game starts with no save.";
         Ui.explain(a, "Game's save folder gone", why + "\n\n" + more, root)
                 .setPositiveButton("Try again", (x, w) -> a.refresh())
@@ -326,18 +328,28 @@ public final class Folders {
                 && SavesFolder.gameOverlap(old, gameFile) == null
                 && SavesFolder.gameOverlap(old, packFile) == null;
         if (isEmpty(dir) && oldSafe && (!isEmpty(old) || SavesFolder.holds(old))) {
+            if (SavesFolder.insidePart(dir, old)) {
+                Ui.explain(a, "Pick another folder", "This folder is inside your current save. Pick a new folder for " + g.name + "'s save.", dir.getPath()).setPositiveButton("OK", (x, w) -> dialog(a, g)).show();
+                return;
+            }
             new dev.peanuts.ui.Sheet(a).setTitle("Copy the save?")
                     .setMessage("The folder you picked is empty. Your current save is in " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
                     .setPositiveButton("Copy and use", (x, w) -> new Thread(() -> {
                         String err = null;
-                        try (SaveStore.Lock from = SaveStore.lock(old); SaveStore.Lock to = SaveStore.lock(dir)) {   // not while the game writes it
-                            SavesFolder.copySave(old, dir);
+                        try {
+                            SavesFolder.copySave(old, dir);   // with the device save and the other users'
                             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
                         } catch (IOException | RuntimeException e) {
-                            err = e.getMessage();
+                            err = Ui.why(e);
                         }
                         String fe = err;
                         a.runOnUiThread(() -> {
+                            if (a.isFinishing() || a.isDestroyed()) {   // the screen made anew meanwhile (dark mode, a fold): no dialog can open on the old one
+                                if (fe == null) Prefs.folder(a, key, dir.getPath());
+                                dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), fe == null ? "Save copied. " + g.name + " plays it from the new folder." : "The copy failed (" + fe + "); the save folder was not changed.",
+                                        android.widget.Toast.LENGTH_LONG).show();
+                                return;
+                            }
                             if (fe != null) { a.error("The copy failed (" + fe + "); the save folder was not changed."); return; }
                             Prefs.folder(a, key, dir.getPath());
                             dialog(a, g);

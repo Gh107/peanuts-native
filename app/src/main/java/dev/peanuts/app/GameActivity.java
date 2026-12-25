@@ -55,8 +55,7 @@ import java.util.Map;
  */
 public final class GameActivity extends Activity implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
     private static final int KEEP_LOGS = 10;
-    private static volatile GameActivity activeInstance;   // the game's screen, for oe::ExecuteProgram (executeProgram)
-    private static final java.util.concurrent.atomic.AtomicInteger execSeq = new java.util.concurrent.atomic.AtomicInteger();
+    static volatile GameActivity activeInstance;   // the game's screen, for ProgramRelay
 
     private TextView overlay;
     private TextView tag, fps;   // the build tag (top left) and the frame rate with the other items (top right, Overlay) as views over the game, shown only while the host's present does not draw them (fpsTick)
@@ -77,8 +76,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private final HashSet<Integer> panelKeys = new HashSet<>();
     private final Runnable comboHeld = () -> { if (panel != null && combo.fire(android.os.SystemClock.uptimeMillis())) InGamePanel.toggle(this, true); };   // − and + held open the game menu (InGamePanel)
     private File log;
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    final Handler ui = new Handler(Looper.getMainLooper());
     private PadMotion padMotion;   // a gamepad's own gyroscope and accelerometer as its player's six-axis sensor (PadMotion), the phone's own sensors stay the host's
+    private static Rumble processRumble;   // the host takes one listener a process: a screen made again goes on with it (attach)
     private volatile Rumble rumble;   // the game's vibration on the controller's or the phone's vibrator
     private boolean input, started;
     private InputManager inputManager;
@@ -529,9 +529,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
         // rules); one that cannot be finished stops the start: never a half save
-        String back = SaveBack.apply(this, dir);   // the Save timeline's way back to an earlier save, asked for just before this start
+        File played = Users.saveDir(dir, dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // the save of the user this start plays as (DM_USER)
+        String back = SaveBack.apply(this, dir, played);   // the Save timeline's way back to an earlier save, asked for just before this start
         if (back != null) dev.peanuts.ui.Toasts.makeText(this, back, Toast.LENGTH_LONG).show();
-        holdLock(dir);
+        holdLock(dir, played);
         try {
             if (SaveStore.recoverLocked(dir)) saveNote = "a save restore or swap that was stopped was finished first";
             { String users = UserSaveDirs.recoverUsers(dir); if (users != null) saveNote = users; }   // each user's save (UserSaveDirs; one that cannot be finished stops no start)
@@ -548,12 +549,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String x : new String[] {".old", ".pend1", ".pend2"})   // a commit was interrupted: the host finishes it at mount (plat_swap_recover), before anything is migrated or seeded
                 if (new File(dir.getPath() + x).exists()) { saveHow = "recovering"; return dir; }
             if (!dir.isDirectory() && !dir.mkdirs() || !dir.canWrite()) throw new IOException("cannot create " + dir);
-            if (chosen == null) DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on
             if (chosen != null) { saveHow = GameLaunchPolicy.isEmptyDir(dir) ? "chosen, new" : "chosen"; return dir; }
-            if (!GameLaunchPolicy.isEmptyDir(dir)) { saveHow = "existing"; return dir; }
-            if (!GameLaunchPolicy.isEmptyDir(priv)) { GameLaunchPolicy.copyTree(priv, dir); saveHow = "migrated"; return dir; }
             File seed = new File(root, "save-seed/" + id);
-            if (!GameLaunchPolicy.isEmptyDir(seed)) { GameLaunchPolicy.copyTree(seed, dir); saveHow = "seeded"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(dir)) saveHow = "existing";
+            else if (!GameLaunchPolicy.isEmptyDir(priv)) { SavesFolder.copyPart(priv, dir); saveHow = "migrated"; }
+            else if (!GameLaunchPolicy.isEmptyDir(seed)) { SavesFolder.copyPart(seed, dir); saveHow = "seeded"; }
+            DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on; after the copy, which a stop would leave without the folder
             return dir;
         } catch (IOException | RuntimeException e) {
             // a save in the saves folder of Settings › Library (shared storage, an SD card) that cannot be made or written stops the start, as a
@@ -783,8 +784,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String fallbackId = driverFallbackId();
         String gpuNote = GpuDriver.env(this, id, fallbackId, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
-        GpuDriver.Info hudDrv = GpuDriver.selected(this, id, fallbackId);
-        dev.peanuts.overlay.Hud.driver(hudDrv != null ? hudDrv.label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
         // the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
@@ -886,8 +885,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rFacts = f;
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
-        // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
+        String pickedLabel = picked == null ? null : picked.label(), system = Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM));
+        dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system));   // PEANUTS: the overlay's DRV row
+        String ran = Readiness.customRuns(f, pickedLabel, system);
+        if (ran != null) ExitWatch.driver(ran);
+        ExitWatch.card(driverFallbackId());
+        // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         boolean ownPick = picked != null && picked.dir.getName().equals(probedChoice);
         KnownDrivers.Bad bad = ownPick ? KnownDrivers.find(f, null, picked.name, picked.description, picked.version) : KnownDrivers.find(f, null);
         badDriverLine = bad == null ? null : KnownDrivers.logLine(bad, ownPick ? picked.label() : null);
@@ -1178,12 +1182,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
             // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
             // setup lines reach the game's log. Pads registered before get their vibrator now
-            if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else for (int p : pads) rumble.route(p); }
+            if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } }
             // Whether this game picks its own frame rate (the host's cap status: no rate it can hold), remembered for its Game settings, which then offer no cap.
             // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
             ui.postDelayed(this::noteOwnRate, 30000);
             hostRunning = true;
-            ProgramSwitchActivity.ranWith = new android.content.Intent(getIntent());
             prewarmTick();   // startup shader progress
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
@@ -1287,7 +1290,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!started) return;
         if (rumble == null && on) {
             Rumble r = new Rumble(this);
-            if (r.start()) { rumble = r; for (int p : pads) r.route(p); }
+            if (r.start()) { rumble = processRumble = r; for (int p : pads) r.route(p); }
         }
         if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
     }
@@ -1322,6 +1325,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         started = true;
         controls.setPicture(runStretch, runPictureSize);
         hostSetup();
+        if (processRumble != null) { rumble = processRumble; rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); rumble.reroute(pads); }
         prewarmTick();   // restore the progress cover after recreation
         // The host is still stopped (the screen that went sent onStop; nothing runs before onStart). It stays paused when it was (the in-game panel's Pause, or a return
         // not yet continued), and is paused when pause-on-return is on, as a return from the background is: the overlay shows whenever the host is paused, a tap continues
@@ -1335,7 +1339,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /** The game's screen was stopped (the game in the background) and not started again; a stop for a configuration change is no trip to the background */
-    private static boolean hostInBackground;
+    static volatile boolean hostInBackground;   // (ProgramRelay reads it on the host's thread)
+    static volatile boolean restarting;   // this process ends and its game starts again (ProgramRelay)
 
     /**
      * A start that cannot go on: the reason, then the activity and its process end, as Stop does. A failed start must not leave an idle :game process: it would hold
@@ -1348,7 +1353,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void end() {
-        ExitWatch.stopped();
+        if (dev.peanuts.ui.StartCover.stoppedItself()) ExitWatch.died();
+        else ExitWatch.stopped();
         backToFrontend();
         finish();
         // On its own handler: onDestroy clears ui's callbacks
@@ -1414,75 +1420,24 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (a != null) a.ui.post(() -> SaveFailedNotice.show(a, err));
     }
 
-    /**
-     * oe::ExecuteProgram(index, param) from nxlaunch.c (exec_program_cb, a plain host thread; the host stopped audio and graphics): the launch parameter goes into a
-     * cache file, the save lock is released and ProgramSwitchActivity starts on this screen's display, which waits for this process to end and starts program index.
-     * true once it is started and this screen finishes (the host then exits); false leaves the game running: no game screen, a shader capture, a Local Play room. index -1: this start once more (ProgramSwitchActivity.ranWith)
-     */
-    static boolean executeProgram(int index, byte[] param) {
-        final GameActivity a = activeInstance;
-        if (a == null || a.isFinishing() || index < 0 && (!a.resumedNow || ProgramSwitchActivity.ranWith == null) || dev.peanuts.build.ShaderCapture.active(a) || dev.peanuts.local.LocalStart.active()) return false;
-        String paramPath = null;
-        if (param != null && param.length > 0) {
-            File dst = new File(a.getCacheDir(), "oe-launch-" + android.os.Process.myPid() + "-" + execSeq.incrementAndGet() + ".bin"), tmp = new File(dst.getPath() + ".tmp");
-            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) { out.write(param); out.getFD().sync(); }
-            catch (IOException e) { android.util.Log.w("nxnative", "ExecuteProgram: cannot write the launch parameter", e); return false; }
-            if (!tmp.renameTo(dst)) { android.util.Log.w("nxnative", "ExecuteProgram: cannot rename " + tmp); return false; }
-            paramPath = dst.getPath();
-        }
-        final String paramFile = paramPath;
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        final java.util.concurrent.atomic.AtomicInteger step = new java.util.concurrent.atomic.AtomicInteger();   // 0 waiting, 1 running, 2 too late (refused), 3 taken
-        a.ui.post(() -> {
-            try {
-                if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing() || index < 0 && !a.resumedNow) return;
-                ExitWatch.stopped();
-                dev.peanuts.launch.PlayTime.flush(a);
-                dev.peanuts.companion.Companion.stop(a);
-                synchronized (GameActivity.class) {
-                    if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; }
-                }
-                android.content.Intent cur = a.getIntent();
-                String card = cur.getStringExtra("peanuts_driver_fallback_id");
-                if (card == null || card.isEmpty()) card = cur.getStringExtra("peanuts_list_id");
-                int display = a.getDisplay() != null ? a.getDisplay().getDisplayId() : android.view.Display.DEFAULT_DISPLAY;
-                android.content.Intent sw = new android.content.Intent(a, ProgramSwitchActivity.class)
-                        .putExtra("old_pid", android.os.Process.myPid())
-                        .putExtra("card_id", card == null || card.isEmpty() ? cur.getStringExtra("title_id") : card)
-                        .putExtra("game", cur.getStringExtra("game"))
-                        .putExtra("to_program", index)
-                        .putExtra("from_program", (int) (Long.parseUnsignedLong(cur.getStringExtra("title_id"), 16) & 0xF))   // DM_PREV_PROGRAM of the next program
-                        .putExtra("display_id", display);
-                if (paramFile != null) sw.putExtra("param_file", paramFile);
-                if (index < 0) sw.putExtra(ProgramSwitchActivity.AGAIN, ProgramSwitchActivity.startAgain(a));
-                for (String k : new String[] {"no_pause", "show_when_locked"}) if (cur.getBooleanExtra(k, false)) sw.putExtra(k, true);
-                String who = cur.getStringExtra(dev.peanuts.users.WhoPlays.EXTRA);
-                if (who != null) sw.putExtra(dev.peanuts.users.WhoPlays.EXTRA, who);   // the same player: the next program opens the same user's save
-                if (display == android.view.Display.DEFAULT_DISPLAY || !dev.peanuts.screens.Screens.startOn(a, sw, display)) a.startActivity(sw);
-                a.finish();
-                a.overridePendingTransition(0, 0);
-                step.set(3);
-            } finally {
-                done.countDown();
-            }
-        });
-        try { done.await(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-        if (step.compareAndSet(0, 2)) return false;   // the screen's thread never ran it: refused, and it will not run later
-        try { done.await(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }   // running: its answer, however late
-        return step.get() == 3;
+    /** The save's lock let go before this process ends (ProgramRelay) */
+    static synchronized void dropLock() {
+        if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; savePlayed = null; }
     }
 
     private static SaveStore.Lock saveLock;
-    private static File saveLocked;
-    static File runSave() { return saveLocked; }   // the save this game runs on, for the game menu's Back up the save (InGamePanel)
+    private static File saveLocked, savePlayed;
+    static File runSave() { return savePlayed; }   // the save this game runs on, for the game menu's Back up the save (InGamePanel): the started user's own
 
-    private static synchronized void holdLock(File save) throws IOException {
+    /** Takes the game's save lock, which covers every user's save of it; played is the one the started user plays (Users.saveDir) */
+    private static synchronized void holdLock(File save, File played) throws IOException {
         if (saveLock != null && SaveStore.same(saveLocked, save)) return;   // this process holds it already (the game's screen opened again)
         SaveStore.Lock l = SaveStore.tryLock(save);
         if (l == null) throw new IOException("The save " + save + " is in use: a backup or restore of it is working. Try again when it is done.");
         if (saveLock != null) saveLock.close();
         saveLock = l;
         saveLocked = save;
+        savePlayed = played;
     }
 
     /** Environment keys only the launcher sets: a line of env.txt, env-<id>.txt or the game's own lines that names one is refused (DM_SAVE: see allowSave) */
@@ -1661,10 +1616,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
         // The callback first reports the devices already there: only later changes reopen the streams
         route = new AudioDeviceCallback() {
-            // Off the UI thread: closing and opening the streams can take a second, and touches wait for it
-            private void reopen() { new Thread(Native::audioRouteChanged, "audio-route-change").start(); }
-            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) reopen(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) reopen(); }
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) routeChanged(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) routeChanged(); }
         };
         // Off the UI thread: the call lists the audio ports in system_server and can take seconds (issue 251: ANR in AudioSystem.listAudioPatches)
         final AudioDeviceCallback cb = route;
@@ -1674,6 +1627,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             else ui.post(() -> routeReady = true);
         }, "audio-route");
         rt.start();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean ROUTE = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** The streams opened again off the main thread, as opening one can take seconds; a headset sends several events at once, which make one */
+    private static void routeChanged() {
+        if (ROUTE.compareAndSet(false, true)) new Thread(() -> {
+            try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            ROUTE.set(false);
+            Native.audioRouteChanged();
+        }, "audio-route-change").start();
     }
 
     // ---- Paused: the game suspended while its screen shows (nxhost_lifecycle 4 / 5); on its return from the background with pause-on-return on (the game's setting, on by
@@ -1899,7 +1863,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (usbPads != null) usbPads.focus(resumedNow && (hasFocus || dev.peanuts.ingame.Pop.showing()));   // the menu's own dialogs take its buttons too (Pop.feed)
         if (hasFocus && controls != null) controls.refreshPrefs();   // back from Settings (on-screen controller page): its changes
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
-        else { combo.reset(); if (controls != null) controls.releaseTimed(); }   // a dialog or the background: the combination's keys may come up elsewhere
+        else {
+            if (!dev.peanuts.companion.Companion.hasSecondDisplay(this)) releaseGameInput();   // (a second screen that has the focus hands the controller's keys on: ScreenKeys)
+            combo.reset(); if (controls != null) controls.releaseTimed();   // a dialog or the background: keys and sticks may come up elsewhere, and the game would hold them
+        }
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root
@@ -1973,7 +1940,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onPause();
     }
     @Override protected void onStop() {
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
+        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; if (!restarting) Native.lifecycle(1); }   // restarting: suspended, the game could not end the save it writes
         if (!isChangingConfigurations()) dev.peanuts.companion.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }

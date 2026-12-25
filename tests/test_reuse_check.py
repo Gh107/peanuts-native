@@ -43,7 +43,7 @@ class Pause(unittest.TestCase):
         p = s[s.index('        if (ACTION_PAUSE.equals(action)) {'):]
         p = p[:p.index('requestStop("user")')]
         self.assertRegex(p, r'Intent waiting = afterCheck;\s*if \(waiting != null\) \{\s*afterCheck = null;')
-        self.assertRegex(p, r'w\.state\("paused", "user", null\);\s*try \{ w\.save\(\); \}')   # its file at once: a build that waits for it stops
+        self.assertRegex(p, r'w\.state\("paused", "user", null\);\s*write\(w\);')   # its file at once: a build that waits for it stops
         self.assertRegex(p, r'return START_STICKY;\s*\}\n\n')
         # not save(w, true) while the check's worker runs: publish then posted note(w) with a worker alive, a paused job's "Waiting: ..." (the policy's pause),
         # ongoing, with Pause and no Resume, which the check's end (it removes only its own) left for good; and it told the panel the job was alive

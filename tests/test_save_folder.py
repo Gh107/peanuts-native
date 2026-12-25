@@ -109,9 +109,9 @@ class OutOfReach(unittest.TestCase):
 
     def test_game_start_refuses(self):
         g = read('GameActivity.java')
-        d = between(g, 'private File saveDir(', 'holdLock(dir);')
+        d = between(g, 'private File saveDir(', 'holdLock(dir, played);')
         self.assertIn('String why = AppStorage.saveFolderProblem(this, id); if (why != null) throw new IOException(why + " " + DefaultSaves.NOT_STARTED);', d)
-        self.assertIn('if (chosen == null) DefaultSaves.played(this, id, dir);', g, 'a game that played from the saves folder is remembered')
+        self.assertLess(g.index('SavesFolder.copyPart(seed, dir)'), g.index('DefaultSaves.played(this, id, dir);'), 'a game that played from the saves folder is remembered')
 
     def test_turn_off_and_pick_another_refuse(self):
         s = read('DefaultSaves.java')
@@ -157,7 +157,8 @@ class ThirdReview(unittest.TestCase):
         self.assertIn('if (gone(a)) { after.accept(false); return; }', ask)
         commit = between(s, 'private static void commit(', 'private static void ask(') if 'private static void commit(' in s else ''
         self.assertIn('if (from != null) lives(c, id, from, false);', commit)
-        self.assertIn('if (to != null && SavesFolder.holds(targetFor(c, to, id))) lives(c, id, to, true);', commit)
+        self.assertLess(commit.index('if (!SavesFolder.holds(there)) continue;'), commit.index('lives(c, id, to, true);'))
+        self.assertIn('!SaveStore.hasFiles(targetFor(c, from, id))', commit, 'an empty folder never hides the save played until now')
         k = (PEANUTS / 'folders/FolderKinds.java').read_text(encoding='utf-8')
         added = between(k, '@Override public void added(Activity a, String path, Runnable done) {', '@Override public void removing(')
         self.assertLess(added.index('PeanutsPrefs.saveDir(a, before);'), added.index('DefaultSaves.changed(a, before, path'), 'the old folder stays stored until the answer')
@@ -213,6 +214,20 @@ class Copies(unittest.TestCase):
         self.assertIn('SaveStore.scan(from).diff(SaveStore.scan(stage))', part)
         self.assertIn('to.setLastModified(from.lastModified())', s)
 
+    def test_every_whole_copy_is_the_same_one(self):
+        """copySave: both locks, a stopped commit or restore finished first, the device save and the other users' too. Folders › Save folder copied the main folder
+        alone, and a copy that failed half way counted as the save when the folder was picked again"""
+        ds, folders = read('DefaultSaves.java'), read('Folders.java')
+        self.assertIn('SavesFolder.copySave(app, dst, true);', between(ds, 'static void refill(', '// ---- a change of the saves folder'))
+        self.assertIn('SavesFolder.copySave(src, dst);', between(ds, 'private static Result copyAll(', 'private static void compare('))
+        self.assertIn('SavesFolder.copySave(old, dir);', folders)
+        self.assertNotIn('copyTree', folders)
+        picked = between(folders, 'private static void savePicked(', 'private static boolean isEmpty(')
+        self.assertIn('holds another save. Pick another folder', read('SavesFolder.java'), 'never beside parts of another save; the parts of a copy that stopped are the same ones')
+        self.assertIn('SavesFolder.insidePart(dir, old)', picked)
+        cmp = between(ds, 'private static void compare(', 'private static AlertDialog.Builder summary(')
+        self.assertLess(cmp.index('SaveStore.pending(u.getValue())'), cmp.index('SavesFolder.copyPart(u.getValue(), du)'))
+
 
 class Words(unittest.TestCase):
     def test_saves_folder(self):
@@ -231,7 +246,7 @@ class Words(unittest.TestCase):
         self.assertIn('return app.isEmpty() ? save(a, g) : save(a, app, g.gameDir);', folders, "a collection's program plays the application's save")
         self.assertIn('static String saveOverlap(', folders, 'launcher helper detects overlapping save folders')
         ga = read('GameActivity.java')
-        sd = between(ga, 'private File saveDir(', 'holdLock(dir);')
+        sd = between(ga, 'private File saveDir(', 'holdLock(dir, played);')
         self.assertNotIn('SavesFolder.gameOverlap(', sd, 'existing overlapping save folders are still allowed to launch')
         ma = read('MainActivity.java')
         self.assertIn('String saveOverlap = Folders.saveOverlap(this, g);', ma, 'launcher checks save folder overlap on the card')

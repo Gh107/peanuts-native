@@ -35,6 +35,35 @@ class UserSavesJvm(unittest.TestCase):
             self.assertIn('PASS', r.stdout)
 
 
+class TheRunningGameHasTheStartedUsersSave(unittest.TestCase):
+    """The game menu's backup, the Save timeline and its way back work on the save of the user the game started as, which the host plays (dm_account_save_dir),
+    not on the first user's: going back changed the first user's save, and another user's was never backed up"""
+
+    def test_started_user(self):
+        g = read('GameActivity.java')
+        d = g[g.index('private File saveDir('):g.index('private File defaultSave(')]
+        self.assertIn('File played = Users.saveDir(dir, dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));', d)
+        self.assertIn('Users.env(Users.list(this), dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)))', g, "the user the host gets (DM_USER)")
+        self.assertIn('static File runSave() { return savePlayed; }', g)
+        lock = g[g.index('private static synchronized void holdLock('):]
+        lock = lock[:lock.index('\n    }\n')]
+        self.assertIn('SaveStore.tryLock(save)', lock, "the game's lock covers every user's save, as UserSaves.locked takes it")
+        self.assertIn('savePlayed = played;', lock)
+
+    def test_way_back_holds_the_games_lock(self):
+        b = read('SaveBack.java')
+        apply = b[b.index('static String apply('):]
+        self.assertLess(apply.index('SaveStore.same(game, save) ? null : SaveStore.lock(game)'), apply.index('SaveStore.restore(from, save,'))
+
+    def test_users_share_the_backups_folder(self):
+        g = read('SaveGuard.java')
+        self.assertIn('prune(to, b.user, SaveBack.kept(a, id))', g)
+        self.assertIn('b.user.equals(user)', g, "one user's guard backups never push out another's")
+        p = read('InGamePanel.java')
+        last = p[p.index('private static String lastBackup('):]
+        self.assertIn('b.user.equals(SaveStore.userOf(save))', last[:last.index('\n    }\n')], "another user's backup is not this save's last one")
+
+
 class SaveUiTakesThePickedUser(unittest.TestCase):
     def setUp(self):
         self.src = read('SaveUi.java')
@@ -66,6 +95,15 @@ class SaveUiTakesThePickedUser(unittest.TestCase):
         run = self.src[self.src.index('static void run(MainActivity a, Game g, String wait, Work work, Done done)'):]
         run = run[:run.index('\n    }\n')]
         self.assertLess(run.index('done.done(fr, fe);'), run.index('UserSaves.changed(a, g);'))
+
+    def test_screen_made_anew_meanwhile(self):
+        """the launcher's screen can be made anew during the work (dark mode, a fold, a keyboard): no dialog is closed or opened on the old one, which would crash"""
+        run = self.src[self.src.index('static void run(MainActivity a, Game g, String wait, Work work, Done done)'):]
+        run = run[:run.index('\n    }\n')]
+        self.assertIn('try { w.dismiss(); } catch (RuntimeException e)', run)
+        self.assertLess(run.index('give(g.titleId);'), run.index('a.isDestroyed()'), 'the game is free for the next backup')
+        self.assertLess(run.index('a.isDestroyed()'), run.index('done.done(fr, fe);'))
+        self.assertIn('err = Ui.why(e);', run, 'an exception without a message is not a success')
 
     def test_restore_list_names_whose(self):
         self.assertIn('l.sort(UserSaves.order(a, g));', self.src)
@@ -103,7 +141,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('catch (IOException | RuntimeException e)', body[:body.index('\n    }\n')])
         self.assertLess(a, b)
         self.assertLess(b, src.index('} catch (IOException e) {', a))
-        self.assertLess(src.index('holdLock(dir);'), a)
+        self.assertLess(src.index('holdLock(dir, played);'), a)
 
 
 class SettingsUsers(unittest.TestCase):

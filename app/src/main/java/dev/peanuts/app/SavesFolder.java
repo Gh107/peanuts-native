@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -161,20 +162,47 @@ final class SavesFolder {
     }
 
     /**
-     * A game's whole save into a new place: the other users' saves and the device save first, then the main save, whose appearing makes the place this game's save. Each
-     * part gets its name only once it is complete and checked (copyPart), so a copy that stopped leaves nothing that looks like a save, and the next try goes on. A part
-     * the new place already holds must be the same one: another save there is never mixed with this one
+     * A game's whole save into a new place, under both saves' locks: the other users' saves and the device save first, then the main save, whose appearing makes the
+     * place this game's save. What a stop left of a commit or restore of from is finished first (SaveStore's journal), or the copy would be a mix of two saves with no
+     * journal beside it. A journal that cannot be finished stops the copy, and so does one beside to, which would undo it at the next start. Each part gets its name only
+     * once it is complete and checked (copyPart), so a copy that stopped leaves nothing that looks like a save, and the next try goes on. A part the new place
+     * already holds must be the same one: another save there is never mixed with this one
      */
-    static void copySave(File from, File to) throws IOException {
-        if (SaveStore.pending(from)) throw new IOException("a restore of its save was not finished: start the game once, which finishes it, then try again");
-        java.util.Map<File, File> parts = new java.util.LinkedHashMap<>();
-        for (java.util.Map.Entry<String, File> u : UserSaveDirs.others(from).entrySet()) parts.put(u.getValue(), new File(to.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
-        parts.put(SaveStore.device(from), SaveStore.device(to));
-        parts.put(from, to);
-        for (java.util.Map.Entry<File, File> p : parts.entrySet())
-            if (SaveStore.hasFiles(p.getValue()) && (!SaveStore.hasFiles(p.getKey()) || SaveStore.scan(p.getKey()).diff(SaveStore.scan(p.getValue())) != null))
-                throw new IOException(p.getValue() + " holds another save. Pick another folder");
-        for (java.util.Map.Entry<File, File> p : parts.entrySet()) copyPart(p.getKey(), p.getValue());
+    static void copySave(File from, File to) throws IOException { copySave(from, to, false); }
+
+    /** keepThere: the parts the place holds are the game's own newer ones and stay (a game's folder made again in the saves folder, DefaultSaves.refill); only what is missing is copied */
+    static void copySave(File from, File to, boolean keepThere) throws IOException {
+        try (SaveStore.Lock lf = SaveStore.lock(from); SaveStore.Lock lt = SaveStore.lock(to)) {
+            if (insidePart(to, from)) throw new IOException(to + " is inside the save itself. Pick another folder");
+            if (keepThere) SaveStore.recoverLocked(to);   // the game's own place: a restore stopped there is finished, as its start would
+            else if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);
+            SaveStore.recoverLocked(from);
+            Map<File, File> parts = new java.util.LinkedHashMap<>();
+            for (Map.Entry<String, File> u : UserSaveDirs.others(from).entrySet()) {
+                SaveStore.recoverLocked(u.getValue());
+                parts.put(u.getValue(), new File(to.getPath() + SaveStore.USER_SUFFIX + u.getKey()));
+            }
+            parts.put(SaveStore.device(from), SaveStore.device(to));
+            parts.put(from, to);
+            for (File u : UserSaveDirs.others(to).values()) {
+                if (SaveStore.pending(u)) {   // the next start plays it over a copy
+                    if (!keepThere) throw new IOException("an unfinished restore is beside " + u);
+                    parts.values().remove(u);   // it is that user's, and finished at the start; the rest of the save does not wait for it
+                }
+                if (!keepThere && SaveStore.hasFiles(u) && !parts.containsValue(u)) throw new IOException(u + " holds another save. Pick another folder");
+            }
+            if (!keepThere) for (Map.Entry<File, File> p : parts.entrySet())
+                if (SaveStore.hasFiles(p.getValue()) && (!SaveStore.hasFiles(p.getKey()) || SaveStore.scan(p.getKey()).diff(SaveStore.scan(p.getValue())) != null))
+                    throw new IOException(p.getValue() + " holds another save. Pick another folder");
+            for (Map.Entry<File, File> p : parts.entrySet()) copyPart(p.getKey(), p.getValue());
+        }
+    }
+
+    /** Whether a folder is one of a save's parts (the main save, the device save, another user's) or lies in one: a copy into it would run into itself, or into the save that plays */
+    static boolean insidePart(File dir, File save) {
+        if (SaveStore.inside(dir, save) || SaveStore.inside(dir, SaveStore.device(save))) return true;
+        for (File u : UserSaveDirs.others(save).values()) if (SaveStore.inside(dir, u)) return true;
+        return false;
     }
 
     /** One part into place through a staging folder beside it; a part with no file is skipped, and so is a target part that holds a file already */

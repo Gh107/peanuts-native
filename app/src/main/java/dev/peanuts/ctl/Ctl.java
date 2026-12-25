@@ -779,7 +779,12 @@ public final class Ctl {
             build(a, res, failed != null ? failed : id, anyway);
             return;
         }
-        Object panel = Up.panel(a), job = panel == null ? null : Up.panelJob(panel);
+        Object panel = Up.panel(a);
+        if (panel != null && !Up.panelLooked(panel) && System.currentTimeMillis() < r.time + QUEUE_MS) {   // the card reads its job off the main thread: once it has
+            UI.postDelayed(() -> onScreen(a, r, res), 250);
+            return;
+        }
+        Object job = panel == null ? null : Up.panelJob(panel);
         if (job == null || id != null && !id.equalsIgnoreCase(Up.jobText(job, "titleId"))) throw new Request.Bad("no_job", "No stopped build or Prepare job" + (id == null ? "." : " of " + id + "."));
         watch();
         boolean need;

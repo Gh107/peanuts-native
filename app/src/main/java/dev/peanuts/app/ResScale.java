@@ -12,16 +12,16 @@ public final class ResScale {
     private ResScale() {}
 
     static final String KEY = "res_scale";   // int: the factor in quarters (2 = 0.5x … 8 = 2x); absent: the default (the game's own key: Prefs.gameKey)
-    static final int ONE = 4;
-    private static final int[] QUARTERS = {2, 3, 4, 5, 6, 8};
-    private static final String[] NAMES = {"0.5x", "0.75x", "1x (the game's own)", "1.25x", "1.5x", "2x"};
-    private static final String[] SHORT = {"0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"};
-    private static final String[] VALUE = {"0.5", "0.75", "1", "1.25", "1.5", "2"};   // DM_RES_SCALE's values
-    static final String NOTE = "The size the game's picture is drawn at. Above 1x is sharper and heavier, below 1x is lighter. From the next start.";
+    static final int ONE = 4, AUTO = 0;   // AUTO: the host decides from how the game ran before (crates/rt-gpu-hal scale.rs)
+    private static final int[] QUARTERS = {AUTO, 2, 3, 4, 5, 6, 8};
+    private static final String[] NAMES = {"Automatic (0.75x where the GPU was too slow)", "0.5x", "0.75x", "1x (the game's own)", "1.25x", "1.5x", "2x"};
+    private static final String[] SHORT = {"Automatic", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"};
+    private static final String[] VALUE = {"auto", "0.5", "0.75", "1", "1.25", "1.5", "2"};   // DM_RES_SCALE's values
+    static final String NOTE = "The size the game's picture is drawn at. Above 1x is sharper and heavier, below 1x is lighter. Automatic draws a game at 0.75x once an earlier run showed that only the GPU held it back, and goes back to 1x when it has room. From the next start.";
 
     private static int index(int quarters) {
         for (int i = 0; i < QUARTERS.length; i++) if (QUARTERS[i] == quarters) return i;
-        return 2;   // anything else stored: 1x
+        return index(ONE);   // anything else stored
     }
 
     /** The default for every game, in quarters (1x when nothing is chosen) */
@@ -41,6 +41,9 @@ public final class ResScale {
         if (quarters == null) Prefs.of(c).edit().remove(Prefs.gameKey(KEY, id)).commit();
         else Prefs.of(c).edit().putInt(Prefs.gameKey(KEY, id), quarters).commit();
     }
+
+    /** Whether the game is drawn at 0.75x or less by a choice of the player's (Automatic is none: what it picks is the host's) */
+    static boolean small(Context c, String id) { int q = quarters(c, id); return q != AUTO && q < ONE; }
 
     /** The host's line: none at 1x */
     static void env(Context c, String id, List<String> env) {

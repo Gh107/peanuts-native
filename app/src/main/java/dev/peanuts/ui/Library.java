@@ -917,8 +917,9 @@ public final class Library {
             t.launch = game;
             t.packDir = e.packDir.isEmpty() ? null : new File(e.packDir);
             boolean directMissing = t.base.isDirect() && !dev.peanuts.build.NspDirect.missingFiles(game).isEmpty();
+            t.unfinished = dev.peanuts.build.NspDirect.unfinished(game);
             t.status = !Upstream.hasProfile(e.titleId) ? LibraryScanner.Status.NO_PROFILE
-                    : directMissing ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
+                    : directMissing || t.unfinished ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
             if (directMissing) t.versionState = LibraryScanner.VersionState.FILE_GONE;
             return t;
         }
@@ -985,7 +986,8 @@ public final class Library {
             if (game != null) {
                 if (!Upstream.hasProfile(entry.titleId)) return NO_PROFILE;
                 if (title != null && title.versionState == LibraryScanner.VersionState.FILE_GONE) return BUILD;
-                if (title == null && directMissing()) return BUILD;
+                if (title == null && (directMissing() || dev.peanuts.build.NspDirect.unfinished(new File(entry.gameDir)))) return BUILD;
+                if (title != null && title.unfinished) return BUILD;
                 return READY;
             }
             return title.status == LibraryScanner.Status.READY ? READY : title.status == LibraryScanner.Status.BUILD ? BUILD : NO_PROFILE;
@@ -3874,6 +3876,10 @@ public final class Library {
                     right = k[1];
                     break;
                 }
+                case BuildListener.APP_UPDATE:
+                    left = PUi.button(a, "Check for updates", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> dev.peanuts.app.Updater.checkNow(a)));
+                    right = PUi.button(a, "Retry", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> openSheet.run()));   // after the update
+                    break;
                 case BuildListener.STALLED:
                 case BuildListener.CANCELLED:
                     left = PUi.button(a, "Resume", PUi.Kind.TONAL, v -> resumeBuild(t));   // its haptic is resumeBuild's: the weighty word when it starts, the refusal when not
@@ -3948,7 +3954,7 @@ public final class Library {
                             : " Details says why. Open the game page to check the files, or dump the game again.")
                     : BuildListener.OUT_OF_SPACE.equals(b.code) ? (first.contains("Free up") || first.contains("Free some") ? "" : " Free up some space, then tap Retry.")   // the packer's own sentence says "Free some space" (PrepareText)
                     : BuildListener.STALLED.equals(b.code) || BuildListener.CANCELLED.equals(b.code) ? (first.contains("Resume") ? "" : " Tap Resume to go on from where it stopped.")
-                    : BuildListener.TOOL_STOPPED.equals(b.code) || first.contains("Tap ") || first.contains(" tap ") ? "" : " Tap Retry to build again.";   // a first line that says what to tap gets no second instruction
+                    : BuildListener.TOOL_STOPPED.equals(b.code) || BuildListener.APP_UPDATE.equals(b.code) || first.contains("Tap ") || first.contains(" tap ") ? "" : " Tap Retry to build again.";   // a first line that says what to tap gets no second instruction
             buildBody.setText((first.isEmpty() ? "The build stopped." : first) + action);
             buildBar.setVisibility(View.GONE);
             buildPct.setVisibility(View.GONE);

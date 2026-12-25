@@ -66,6 +66,10 @@ public final class GameStatsJvmTest {
         check(Math.abs(GameStats.amps(-781879L) - 0.781879f) < 1e-6, "amps: microamperes, either sign");
         check(Math.abs(GameStats.amps(780L) - 0.78f) < 1e-6, "amps: a device reporting milliamperes");
         check(Float.isNaN(GameStats.amps(0)) && Float.isNaN(GameStats.amps(Integer.MIN_VALUE)) && Float.isNaN(GameStats.amps(Long.MIN_VALUE)), "amps: no reading");
+        check(GameStats.charging(2, 1) && GameStats.charging(5, 1) && GameStats.charging(4, 2) && GameStats.charging(2, 0), "charging: a cable, or the status");
+        check(!GameStats.charging(5, 0) && !GameStats.charging(3, 0) && !GameStats.charging(-1, 0), "not charging: full with the cable out");
+        check(GameStats.powerNote(false, 5.2f).contains("on battery, watts are read") && GameStats.powerNote(false, Float.NaN).contains("does not report")
+                && GameStats.powerNote(true, 5.2f).contains("on the charger"), "the log says why it has no watts");
         check(Math.abs(GameStats.watts(1.5f, 4000) - 6f) < 1e-4, "watts");
         check(Float.isNaN(GameStats.watts(Float.NaN, 4000)) && Float.isNaN(GameStats.watts(1f, 0)), "watts: no reading");
         check(GameStats.minutesLeftAt(6_000_000L, 1.5f) == 240, "minutes left: 6 Ah at 1.5 A");

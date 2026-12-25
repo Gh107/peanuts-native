@@ -286,6 +286,23 @@ public final class BuildPipeline {
         return n;
     }
 
+    private static final java.util.Map<BuildRequest, Long> IMPORT_BYTES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /**
+     * {@link #importBytes} for a screen, which asks several times a second: read once, on a worker (the card the files are on is the one an import writes to), 0 until
+     * it is known; the screens that follow a build are told then
+     */
+    public static long importBytesShown(BuildRequest r) {
+        Long n = IMPORT_BYTES.putIfAbsent(r, 0L);
+        if (n == null) new Thread(() -> {
+            long b = importBytes(r);
+            if (b > 0) IMPORT_BYTES.put(r, b);
+            else IMPORT_BYTES.remove(r);   // the card did not answer: asked again
+            told();
+        }, "peanuts-import-size").start();
+        return n == null ? 0 : n;
+    }
+
     /** A build with mods ended (ModBuildPipeline): into the history, untimed */
     static void recordMods(int id, String titleId, String gameName, long started, boolean ok, String message, String code) {
         BuildHistory h = history;

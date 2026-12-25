@@ -62,7 +62,7 @@ import javax.net.ssl.HttpsURLConnection;
  * own host or GitHub's&gt;, version=&lt;X.Y.Z or X.Y.Z.W the app takes as its own&gt; (a test app's versionName is no release version); the sources named are asked, in
  * that order. Settings › Updates › Check for updates checks at once.
  */
-final class Updater {
+public final class Updater {   // public: a build that only another version of the app can mend offers the check (dev.peanuts.ui)
     private Updater() {}
 
     private static final String TAG = "nxupdate";
@@ -101,7 +101,7 @@ final class Updater {
     }
 
     /** Whether this app checks at all: the release app, or a test app with an update.txt naming a repository or a URL */
-    static boolean available(Context c) { return !sources(c).isEmpty(); }
+    public static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     static final String PEANUTS_REPO = "igawa6/peanuts-native";   // where the Peanuts app's releases are published
 
@@ -254,7 +254,7 @@ final class Updater {
     }
 
     /** Settings › Updates › Check for updates: the release page when a newer release exists, else "You're up to date" */
-    static void checkNow(Activity a) {
+    public static void checkNow(Activity a) {
         if (!available(a)) {
             msg(a, "Updates", "Only the release app checks for updates. A test app checks when update.txt in its files folder names repo= or url=.");   // Peanuts' own words on its screens (0.1.8)
             return;

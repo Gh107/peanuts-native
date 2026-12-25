@@ -602,7 +602,7 @@ public final class BuildsPage {
     /** How long a waiting game's build takes here, by its request */
     private static BuildTime.Estimate estimate(Activity a, BuildQueue.Item i) {
         BuildRequest r = i.request;
-        return BuildSteps.estimate(a, i.titleId(), r.needsImport() ? BuildPipeline.importBytes(r) : 0, r.companionPackage != null);
+        return BuildSteps.estimate(a, i.titleId(), r.needsImport() ? BuildPipeline.importBytesShown(r) : 0, r.companionPackage != null);
     }
 
     // ---- History ----
@@ -771,6 +771,10 @@ public final class BuildsPage {
             case BuildListener.INVALID_DUMP:
             case BuildListener.VERSION_UNPLAYABLE:   // not Retry, which would resume the job and stop the same way (#2184)
                 if (!inArea) main.add(PUi.button(a, "Open the game page", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> GameSheet.open(a, t.titleId))));
+                break;
+            case BuildListener.APP_UPDATE:
+                main.add(PUi.button(a, "Check for updates", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> dev.peanuts.app.Updater.checkNow(a))));
+                main.add(PUi.button(a, "Retry", PUi.Kind.SOFT, Haptics.on(Haptics.Word.CLICK, v -> lib.resumeBuild(t))));   // after the update
                 break;
             default:
                 main.add(PUi.button(a, "Retry", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> lib.resumeBuild(t))));

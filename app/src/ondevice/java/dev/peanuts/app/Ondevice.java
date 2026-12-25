@@ -122,13 +122,9 @@ public final class Ondevice {
     /** Whether a job (any game's) runs now, so a background shader update of another card waits for it (autoUpdate starts none while one is alive) */
     static boolean busy(MainActivity a) { return panel != null && panel.a == a && panel.alive(); }
 
-    /** The shader update job of this game's card (its dump and pack): the card's job when it has one, else the remembered job.json; null when none is for this game */
+    /** The shader update job of this game's card (its dump and pack): the panel's job, which it reads off the main thread (look); null when none is for this game */
     static Job cardJob(MainActivity a, Game g) {
         Job j = panel != null && panel.a == a ? panel.job : null;
-        if (j == null) {
-            File f = Job.remembered(a);
-            try { j = f != null && f.isFile() ? Job.read(f) : null; } catch (IOException e) { j = null; }
-        }
         return j != null && GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath()) ? j : null;
     }
 
@@ -146,8 +142,8 @@ public final class Ondevice {
     static void manageJob(MainActivity a) { if (panel != null && panel.a == a) panel.manage(); }
     /** Whether the progress card shows this game (its dump and pack): its card in the list is then the progress card, one card per game */
     static boolean shows(Game g) {
-        Job j = panel != null && panel.view.getVisibility() == View.VISIBLE ? panel.job : null;
-        return j != null && GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath());
+        Panel.Seen s = panel != null && panel.view.getVisibility() == View.VISIBLE ? panel.seen() : null;   // the entry the last look found (no path is resolved here: Home asks for every game at every redraw)
+        return s != null && s.listed != null && g.titleId.equalsIgnoreCase(s.listed.titleId) && g.gameDir.equals(s.listed.gameDir) && g.packDir.equals(s.listed.packDir);
     }
 
     static boolean activityResult(MainActivity a, int request, int result, Intent data) {
@@ -188,6 +184,7 @@ public final class Ondevice {
         final Messenger client = new Messenger(new Handler(Looper.getMainLooper(), this::onMessage));
         Messenger service;
         boolean bound, resumed;
+        public boolean looked;   // the job was read since the last resume (dev.peanuts.ctl waits for it)
         long resumedAt;
         public Job job;
         private String placedFor;   // which job (dump and pack) the list was last built for
@@ -219,7 +216,7 @@ public final class Ondevice {
             tc.addView(title);
             top.addView(tc, Ui.weight());
             // ⋯: a listed game's own Manage (Game settings, saves, packs ... and Preparing, which leads here: manageJob); a game not listed yet: the job's
-            more = Ui.more(a, "Manage", v -> { Game g = job != null ? listedGame(job) : null; if (g != null) a.manageGame(g); else manage(); });
+            more = Ui.more(a, "Manage", v -> { Game g = job != null ? listedGame(a, job) : null; if (g != null) a.manageGame(g); else manage(); });
             LinearLayout.LayoutParams mp = (LinearLayout.LayoutParams) more.getLayoutParams();
             mp.leftMargin = dp(8);
             top.addView(more, mp);
@@ -253,7 +250,8 @@ public final class Ondevice {
             update.setVisibility(View.GONE);
             Ui.add(card, update, 8);
             dev.peanuts.ui.BuildLogUi.card(a, card, () -> job == null ? null : new String[] {job.titleId(), job.name(), job.state()});   // Share log (the build, or the game's newest run) while the job has failed or is paused
-            load();
+            view.setVisibility(View.GONE);
+            if (panel != null && panel.a == a) { job = panel.job; seen = panel.seen; }   // the card of a page built again (a rotation) shows at once
             show();
         }
 
@@ -276,6 +274,7 @@ public final class Ondevice {
 
         void resume() {
             resumed = true;
+            looked = false;
             resumedAt = SystemClock.elapsedRealtime();
             if (!bound) bound = a.bindService(new Intent(a, PackService.class), this, 0);   // 0: only while the service runs; never starts it
             tick();
@@ -300,19 +299,81 @@ public final class Ondevice {
         /** Every second while shown: job.json when the service is not telling us */
         void tick() {
             if (!resumed) return;
-            if (service == null || !jobAlive) load();
+            look(service == null || !jobAlive);
             show();
             h.postDelayed(this::tick, 1000);
         }
 
-        void load() {
+        /** What the files of a job say, which the card shows: read off the main thread (look) */
+        private static final class Seen {
+            final String key;
+            final Game listed;   // the list's entry of this job's game with its pack, null: not listed
+            final Pack pack;   // the finished job's pack, null: Play cannot start it (ready)
+            final boolean playsOld;   // a listed game whose shaders are being updated plays with its older library of the same ABI meanwhile (Pack.playableLibrary), as its own card did
+            Seen(MainActivity a, Job j) {
+                key = key(j);
+                Game g = null;
+                Pack p = null;
+                boolean old = false;
+                try {
+                    g = listedGame(a, j);
+                    p = ready(j);
+                    old = p == null && g != null && Pack.playableLibrary(j.pack(), j.titleId()) != null;
+                } catch (RuntimeException e) {   // a damaged pack: as one that cannot start
+                    android.util.Log.w("Ondevice", "look at " + j.pack() + ": " + e);
+                }
+                listed = g;
+                pack = p;
+                playsOld = old;
+            }
+            static String key(Job j) { return j.file.getPath() + "@" + j.created() + ("done".equals(j.state()) ? " done " : " ") + j.pack().getPath(); }
+        }
+        private Seen seen;
+        private boolean looking;   // a look is under way: never two at once
+        private long lookedAt;
+        private int turn;   // counts the jobs set here (job(Job)): a look that began before one does not put the older job back
+
+        private void job(Job j) { job = j; turn++; }
+        /** What a background step found, on the main thread, unless the launcher is gone by then */
+        private void ui(Runnable r) { a.runOnUiThread(() -> { if (!a.isFinishing() && !a.isDestroyed()) r.run(); }); }
+        /** What the files say of the panel's job, null: not looked yet */
+        private Seen seen() { return seen != null && job != null && seen.key.equals(Seen.key(job)) ? seen : null; }
+
+        /**
+         * Reads what the card shows off the main thread: the remembered job.json (read: the service is not telling us), the job's pack and its place in the list. They
+         * may be on a memory card that an import writes to, where one read waits for seconds: on the main thread Android said "Peanuts isn't responding"
+         */
+        void look(boolean read) {
+            if (looking || !read && (job == null || seen() != null && SystemClock.elapsedRealtime() - lookedAt < 5000)) return;
+            looking = true;
+            int began = turn;
+            Job now = job;
+            new Thread(() -> {
+                Job j = read ? stored(now) : now;
+                Seen s = j == null ? null : new Seen(a, j);
+                ui(() -> {
+                    looking = false;
+                    lookedAt = SystemClock.elapsedRealtime();
+                    if (!resumed || panel != this) return;
+                    looked = true;
+                    if (read && began == turn) job = j;
+                    Seen last = seen();
+                    if (s != null) seen = s;
+                    show();
+                    if (shown && s != null && (last == null || (last.listed == null) != (s.listed == null))) a.refresh();   // the list puts this card in its game's place (shows)
+                });
+            }, "nxpack-look").start();
+        }
+
+        /** The remembered job as its file says, null: none; last while the file does not read (being renamed over, or damaged) */
+        private Job stored(Job last) {
             File f = Job.remembered(a);
-            if (f == null || !f.isFile()) { job = null; return; }
+            if (f == null || !f.isFile()) return null;
             try {
-                job = Job.read(f);
-                if (!job.modArgs().isEmpty()) job = null;   // a build with code mods an earlier app remembered: never this panel's job (see onMessage)
+                Job j = Job.read(f);
+                return j.modArgs().isEmpty() ? j : null;   // a build with code mods an earlier app remembered: never this panel's job (see onMessage)
             } catch (IOException e) {
-                // being renamed over, or damaged: keep the last one
+                return last;
             }
         }
 
@@ -346,8 +407,9 @@ public final class Ondevice {
             // and when the mod was deleted the game had no pack. Such a job is the Mods section's alone
             if (j != null && !j.modArgs().isEmpty()) { moddedAlive = d.getBoolean("alive"); return true; }
             moddedAlive = false;   // the packer runs one job, and this one is not a build with code mods
-            if (j != null) job = j;
+            if (j != null) { job(j); looked = true; }
             jobAlive = d.getBoolean("alive");
+            if (j != null && !jobAlive && "done".equals(j.state())) addGame(j, null);   // here, not only once the card has looked at it: the packer's next job may take the card before that
             show();
             return true;
         }
@@ -357,14 +419,16 @@ public final class Ondevice {
 
         public void show() {
             boolean alive = job != null && alive();
-            boolean ready = job != null && ready(job);
+            Seen s = seen();
+            if (s == null && job != null) { look(false); return; }   // a new or a finished job: the card stays as it is until its files were looked at
+            boolean ready = s != null && s.pack != null;
             // A finished job: its game goes into the list with its pack (once), and the card goes: Play is on the game's card
-            if (ready && !alive && !addedKey(job).equals(Prefs.open(a, "ondevice").getString("added", ""))) addGame(job);
+            if (ready && !alive) addGame(job, s);
             // The panel's own flag, not the view's visibility: Home's setup page hides the card while it shows and shows it again after (SetupPage.chrome).
             // Read from the view, every tick and progress message took the hidden card for a new one and rebuilt Home (a.refresh), once a second or more,
             // and the setup page lost the taps on its buttons after an update that left a build job behind
             boolean was = shown;
-            if (job == null || ready && listed(job)) { keepScreen(false); view.setVisibility(View.GONE); shown = false; placedFor = null; if (was) a.refresh(); return; }
+            if (job == null || ready && s.listed != null) { keepScreen(false); view.setVisibility(View.GONE); shown = false; placedFor = null; if (was) a.refresh(); return; }
             if (!was) view.setVisibility(View.VISIBLE);
             shown = true;
             // The list puts this card where its game's card would be. When the card switches to another game's job, the list has to be rebuilt too.
@@ -412,7 +476,7 @@ public final class Ondevice {
             goOn.setVisibility(alive && job.canGoOn() ? View.VISIBLE : View.GONE);
             anyway.setVisibility(!alive && failed && !noFix && PrepareText.FIX_ANYWAY.equals(job.fix()) && !job.tryAnyway() ? View.VISIBLE : View.GONE);
             keepScreen(running && Prefs.keepScreenPreparing(a));
-            play.setEnabled(ready && !running || !ready && playsOld(job));
+            play.setEnabled(ready && !running || !ready && s != null && s.playsOld);
             play.setVisibility(noFix ? View.GONE : View.VISIBLE);   // Play stays (disabled while it cannot start) so the card's layout does not jump; gone only when it never can
         }
 
@@ -423,52 +487,61 @@ public final class Ondevice {
             new dev.peanuts.ui.Sheet(a).setTitle("Try anyway?").setMessage(PrepareText.ANYWAY_WARNING)
                     .setPositiveButton("Try anyway", (d, w) -> {
                         if (a.needAccess(j.dump())) return;
-                        try {
-                            j.tryAnyway(true);
-                            j.save();
-                        } catch (IOException e) {
-                            a.error("The app could not save this build's progress: " + e.getMessage());   // build text in the player's words (0.1.8)
-                            return;
-                        }
-                        show();
-                        startService(j);
+                        j.tryAnyway(true);
+                        save(j, "The app could not save this build's progress: ");   // build text in the player's words (0.1.8)
                     })
                     .setNegativeButton("Cancel", null).show();
         }
 
-        // A listed game whose shaders are being updated plays with its older library of the same ABI meanwhile (Pack.playableLibrary), as its own card did: the list
-        // leaves that card out while this one shows (shows). Checked at most every 5 s: show runs every second and both read files
-        private long oldAt; private boolean oldOk;
-        boolean playsOld(Job j) {
-            long now = android.os.SystemClock.uptimeMillis();
-            if (now - oldAt > 5000) { oldAt = now; oldOk = listedGame(j) != null && Pack.playableLibrary(j.pack(), j.titleId()) != null; }
-            return oldOk;
-        }
-        Game listedGame(Job j) {
-            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath())) return g;
-            return null;
+        /** A job just saved becomes the panel's and starts, also when this screen is gone by then (a rotation); from any thread */
+        private void begin(Job j) {
+            Job.remember(a, j.file);
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) { send(j); return; }
+                job(j);
+                show();
+                startService(j);
+            });
         }
 
-        /** Whether the list has this job's game with its pack */
-        boolean listed(Job j) {
-            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath())) return true;
-            return false;
+        /** The start to the service; false: refused, as the player left the app while the job was written (Android starts no service from the background). The card offers Start */
+        private boolean send(Job j) {
+            try {
+                a.getApplicationContext().startForegroundService(new Intent(a, PackService.class).setAction(PackService.ACTION_START).putExtra(PackService.EXTRA_JOB, j.file.getPath()));
+                return true;
+            } catch (IllegalStateException e) {
+                android.util.Log.w("Ondevice", "start: " + e);
+                return false;
+            }
+        }
+
+        /** Writes job.json off the main thread (it is synced to the memory card), then starts it; problem: what the player reads when it cannot be written */
+        private void save(Job j, String problem) {
+            new Thread(() -> {
+                String error = null;
+                try { j.save(); } catch (IOException e) { error = problem + e.getMessage(); }
+                String said = error;
+                if (said == null) { begin(j); return; }
+                ui(() -> a.error(said));
+            }, "nxpack-save").start();
+        }
+
+        /** The list's entry of this job's game with its pack, null: not in the list. Reads files: off the main thread, or for a tap */
+        static Game listedGame(MainActivity a, Job j) {
+            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath()) && GameList.samePath(g.packDir, j.pack().getPath())) return g;
+            return null;
         }
 
         /**
          * a finished program n job (PackService.nextProgram, built after the game's own): the application's card, with program 0's pack, if the list does
          * not have it yet (the screen followed the program's job, so the game's own job was never seen done here)
          */
-        void addApplication(Job j) {
-            Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
+        private void addApplication(Job j) throws IOException {
             String app = j.titleId().substring(0, 14) + "00";
             File appPack = AppStorage.pack(a, app);
             for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath())) return;
-            Pack p;
-            try { p = Pack.read(appPack); } catch (IOException e) { return; }
-            if (p.simulated) return;
-            Game.put(a, new Game(app, p.name.isEmpty() ? app : p.name, j.dump().getPath(), appPack.getPath()));
-            a.refresh();
+            Pack p = Pack.read(appPack);
+            if (!p.simulated) Game.put(a, new Game(app, p.name.isEmpty() ? app : p.name, j.dump().getPath(), appPack.getPath()));
         }
 
         /**
@@ -495,34 +568,53 @@ public final class Ondevice {
             return null;
         }
 
-        /** The finished job's game into the list (its dump and pack); a picked pack folder (Folders) follows to the new pack */
-        void addGame(Job j) {
-            if (!j.modArgs().isEmpty()) return;   // a build with code mods has a pack of its own, never the game's list entry (onMessage)
-            if (j.program() > 0 && Pack.nupMembers(j.dump()).isEmpty()) { addApplication(j); return; }   // program n is started from its application's card (Edition.program); a collection's game has a card of its own
-            Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
-            if (listed(j)) return;
-            Pack p;
-            try { p = Pack.read(j.pack()); } catch (IOException e) { return; }
-            if (p.simulated) return;
-            Game g = new Game(j.titleId(), p.name.isEmpty() ? j.name() : p.name, j.dump().getPath(), j.pack().getPath());
-            Game.put(a, g);   // one card per game: replaces the entries of the same file or the same title and build (GameList)
-            String picked = Folders.pickedPack(a, g.titleId);
-            if (picked != null && !picked.equals(g.packDir)) Folders.pickedPack(a, g.titleId, g.packDir);
-            a.refresh();
-            long[] miss = j.shadersMissing();   // Try anyway on a game version the profile was not made from: say briefly what it lacks and which version has it all
-            Profile prof = Profile.of(j.titleId());
-            android.widget.Toast.makeText(a, g.name + " is ready to play." + (miss[0] > 0 && prof != null ? " " + PrepareText.missingShadersText(miss[0], miss[1], prof.supportedShort()) : ""),
-                    android.widget.Toast.LENGTH_LONG).show();
+        private static final java.util.Set<String> ADDING = new java.util.HashSet<>();   // the jobs addGame works on (addedKey; the main thread's): the ticks meanwhile do not add them again
+
+        /** The finished job's game into the list once (its dump and pack), off the main thread; a picked pack folder (Folders) follows to the new pack. look: null reads the job's files first */
+        private void addGame(Job j, Seen look) {
+            String key = addedKey(j);
+            if (!j.modArgs().isEmpty() || key.equals(Prefs.open(a, "ondevice").getString("added", "")) || !ADDING.add(key)) return;   // a build with code mods has a pack of its own, never the game's list entry (onMessage)
+            new Thread(() -> {
+                Seen s = look != null ? look : new Seen(a, j);
+                if (s.pack == null) { a.runOnUiThread(() -> ADDING.remove(key)); return; }   // Play cannot start it: not added, as the card says
+                String ready = null;
+                boolean application = false;
+                try {
+                    application = j.program() > 0 && Pack.nupMembers(j.dump()).isEmpty();
+                    if (application) addApplication(j);   // program n is started from its application's card (Edition.program); a collection's game has a card of its own
+                    else if (s.listed == null && !s.pack.simulated) {
+                        Game g = new Game(j.titleId(), s.pack.name.isEmpty() ? j.name() : s.pack.name, j.dump().getPath(), j.pack().getPath());
+                        Game.put(a, g);   // one card per game: replaces the entries of the same file or the same title and build (GameList)
+                        String picked = Folders.pickedPack(a, g.titleId);
+                        if (picked != null && !picked.equals(g.packDir)) Folders.pickedPack(a, g.titleId, g.packDir);
+                        long[] miss = j.shadersMissing();   // Try anyway on a game version the profile was not made from: say briefly what it lacks and which version has it all
+                        Profile prof = Profile.of(j.titleId());
+                        ready = g.name + " is ready to play." + (miss[0] > 0 && prof != null ? " " + PrepareText.missingShadersText(miss[0], miss[1], prof.supportedShort()) : "");
+                    }
+                } catch (IOException | RuntimeException e) {
+                    android.util.Log.w("Ondevice", "add the built game: " + e);
+                }
+                Prefs.open(a, "ondevice").edit().putString("added", key).apply();
+                String said = ready;
+                boolean another = application;
+                a.runOnUiThread(() -> ADDING.remove(key));
+                ui(() -> {
+                    if (another) a.refresh();
+                    lookedAt = 0;
+                    look(false);   // the game is in the list now: the card goes and Home is drawn again (show)
+                    if (said != null) android.widget.Toast.makeText(a, said, android.widget.Toast.LENGTH_LONG).show();
+                });
+            }, "nxpack-add").start();
         }
 
-        /** Play needs the pack (Pack.read: pack.tsv and its modules) and its shader library of this APK's version */
-        boolean ready(Job j) {
-            if (!"done".equals(j.state()) || j.apkChanged()) return false;
+        /** The finished job's pack when Play can start it: the pack (Pack.read: pack.tsv and its modules) with its shader library of this APK's version; else null */
+        private static Pack ready(Job j) {
+            if (!"done".equals(j.state()) || j.apkChanged()) return null;
             try {
                 Pack p = Pack.read(j.pack());
-                return Pack.libraryProblem(j.pack(), j.titleId()) == null && p.unfinishedModule() == null && p.titleId.equals(j.titleId());
+                return Pack.libraryProblem(j.pack(), j.titleId()) == null && p.unfinishedModule() == null && p.titleId.equals(j.titleId()) ? p : null;
             } catch (IOException e) {
-                return false;
+                return null;
             }
         }
 
@@ -534,6 +626,11 @@ public final class Ondevice {
             Pack pack;       // that pack, when it reads as this game's pack
             String build;    // PackCheck.blocking: why its code cannot run with this dump (unfinished, another game build), null when it fits
             Boolean code;    // PackCheck.code: its code is this APK's rewriter's (null: cannot tell)
+            Job job;         // the existing job, when it reads
+            String library;  // PackCheck.shaders: what the pack's shader library lacks, null when it fits
+            boolean kitChanged;   // a .pnk kit installed, updated or removed since this build: both steps again
+            int delta;       // deltaShaders of the pack
+            String shaders;  // shadersText of the pack
         }
 
         /**
@@ -561,7 +658,7 @@ public final class Ondevice {
                     File jf = Job.fileOf(DumpCheck.workOf(dump, id));
                     if (jf.isFile()) {
                         f.existing = jf;
-                        try { any |= Job.read(jf).tryAnyway(); } catch (IOException e) { /* another format: a new job replaces it */ }
+                        try { f.job = Job.read(jf); any |= f.job.tryAnyway(); } catch (IOException e) { /* damaged or another format: a new job replaces it */ }
                     }
                 } catch (IOException e) {
                     // DumpCheck says what is wrong
@@ -575,11 +672,17 @@ public final class Ondevice {
                             f.pack = p;
                             f.build = PackCheck.blocking(a, p, f.r.dump);
                             if (f.build == null) f.code = PackCheck.code(a, p, f.r.dump);
+                            f.library = PackCheck.shaders(f.packDir, f.r.titleId);
+                            f.kitChanged = dev.peanuts.build.PnkStore.changedSince(a, f.r.titleId, f.packDir);
+                            f.delta = deltaShaders(f.packDir, f.r.titleId);
+                            f.shaders = shadersText(f.packDir, f.r.titleId);
                         }
                     } catch (IOException e) {
                         // no usable pack: the whole job
                     }
                 }
+                // read again: the check of the files takes a while, and the job may have ended meanwhile
+                if (f.existing != null) try { f.job = Job.read(f.existing); } catch (IOException e) { f.job = null; }
                 h.post(() -> checked(f, start, packOverride, again, card));
             }, "nxpack-check").start();
         }
@@ -594,31 +697,27 @@ public final class Ondevice {
                 return;
             }
             // A job in progress for this dump is resumed
-            if (f.existing != null) {
-                try {
-                    Job j = Job.read(f.existing);
-                    boolean same = j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version && (packOverride == null || packOverride.equals(j.pack()));
-                    String s = j.state();
-                    if (same && (s.equals("running") || s.equals("paused") || s.equals("failed") || s.equals("pending"))) {
-                        Job.remember(a, f.existing);
-                        job = j;
-                        show();
-                        if (start) startService(j);
-                        else confirm("Resume the build?", j.statusText(false) + "\n\nTap Resume to go on from where it stopped.", "Resume", () -> startService(j));   // build text in the player's words (0.1.8)
-                        return;
-                    }
-                    if (!s.equals("done") && !s.isEmpty()) {   // unfinished, for another pack folder: never written over (its job.json is this dump's)
-                        if (card) return;   // an automatic update leaves it to the user
-                        Ui.explain(a, "The build is not finished", "These game files are already being built into another folder. Tap Resume on its card, or delete "   // build text in the player's words (0.1.8)
-                                + "its working files first: tap ⋯, then Delete working files.", j.statusText(false) + "\n\n" + j.errorDetail())
-                                .setPositiveButton("OK", null).show();
-                        Job.remember(a, f.existing);
-                        job = j;
-                        show();
-                        return;
-                    }
-                } catch (IOException e) {
-                    // a damaged job.json or one of another format: a new job replaces it
+            if (f.job != null) {
+                Job j = f.job;
+                boolean same = j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version && (packOverride == null || packOverride.equals(j.pack()));
+                String s = j.state();
+                if (same && (s.equals("running") || s.equals("paused") || s.equals("failed") || s.equals("pending"))) {
+                    Job.remember(a, f.existing);
+                    job(j);
+                    show();
+                    if (start) startService(j);
+                    else confirm("Resume the build?", j.statusText(false) + "\n\nTap Resume to go on from where it stopped.", "Resume", () -> startService(j));   // build text in the player's words (0.1.8)
+                    return;
+                }
+                if (!s.equals("done") && !s.isEmpty()) {   // unfinished, for another pack folder: never written over (its job.json is this dump's)
+                    if (card) return;   // an automatic update leaves it to the user
+                    Ui.explain(a, "The build is not finished", "These game files are already being built into another folder. Tap Resume on its card, or delete "   // build text in the player's words (0.1.8)
+                            + "its working files first: tap ⋯, then Delete working files.", j.statusText(false) + "\n\n" + j.errorDetail())
+                            .setPositiveButton("OK", null).show();
+                    Job.remember(a, f.existing);
+                    job(j);
+                    show();
+                    return;
                 }
             }
             // One job at a time: the service runs only the job it has, so a new one is not written or remembered while it runs
@@ -630,17 +729,17 @@ public final class Ondevice {
             // A pack already there (the picked pack folder, else beside the dump): what fits is kept
             if (f.pack != null) {
                 File pd = f.packDir;
-                String lp = PackCheck.shaders(pd, r.titleId);
-                boolean kitChanged = dev.peanuts.build.PnkStore.changedSince(a, r.titleId, pd);   // a .pnk kit installed, updated or removed since this build: both steps again
+                String lp = f.library;
+                boolean kitChanged = f.kitChanged;
                 boolean code = f.build != null || again && !Boolean.TRUE.equals(f.code) || kitChanged, shaders = lp != null || kitChanged;
                 if (!code && !shaders) { adopt(r, pd, false, false); return; }
                 Runnable redo = () -> adopt(r, pd, code, shaders);
                 if (start) { redo.run(); return; }
-                int delta = shaders ? deltaShaders(pd, r.titleId) : -1;
-                String what = code && shaders ? (delta >= 0 ? "Converting the game's code takes a few minutes. " + shadersText(pd, r.titleId)   // build text in the player's words (0.1.8)
+                int delta = shaders ? f.delta : -1;
+                String what = code && shaders ? (delta >= 0 ? "Converting the game's code takes a few minutes. " + f.shaders   // build text in the player's words (0.1.8)
                                 : "Converting the game's code takes a few minutes. Then the app makes its shaders for this phone, " + ShaderLibs.jobMinutesText(Profile.of(r.titleId).shaderTotal) + ", in the background.")
                         : code ? "Converting the game's code takes a few minutes, in the background. The shaders are up to date."
-                        : shadersText(pd, r.titleId);
+                        : f.shaders;
                 String why = (f.build != null ? f.build + "\n\n" : kitChanged ? dev.peanuts.build.PnkStore.KIT_CHANGED + "\n\n"
                         : again && code ? "The build's game code was made by other tools than this app's.\n\n" : "") + (lp != null ? lp + "\n\n" : "");
                 Ui.explain(a, code ? "Update the build?" : "Make the shaders?", what, why + "Build: " + pd)
@@ -658,17 +757,16 @@ public final class Ondevice {
             String where = "Game files: " + r.dump + "\nVersion: " + Profile.versionName(r.version) + "\nWorking files: " + r.work + "\nBuild: " + AppStorage.pack(a, r.titleId)
                     + (r.build >= 0 && r.build != r.version ? "\nIts code is " + prof.buildName(r.build) : "") + (r.buildIds.isEmpty() ? "" : "\nBuild IDs: " + r.buildIds);
             Runnable go = () -> {
-                try {
-                    Job j = Job.create(r, AppStorage.pack(a, r.titleId));
-                    if (packOverride != null) j.pack(packOverride);
-                    j.save();
-                    Job.remember(a, j.file);
-                    job = j;
-                    show();
-                    startService(j);
-                } catch (Exception e) {
-                    a.error("The build could not start: " + e.getMessage());   // build text in the player's words (0.1.8)
-                }
+                new Thread(() -> {
+                    try {
+                        Job j = Job.create(r, AppStorage.pack(a, r.titleId));
+                        if (packOverride != null) j.pack(packOverride);
+                        j.save();
+                        begin(j);
+                    } catch (Exception e) {
+                        ui(() -> a.error("The build could not start: " + e.getMessage()));   // build text in the player's words (0.1.8)
+                    }
+                }, "nxpack-save").start();
             };
             if (start) go.run();
             else askPrepare(r, prof, text, where, go);
@@ -692,31 +790,29 @@ public final class Ondevice {
 
         /** A pack that is already there (PackCheck): ready (a done job pointing at it, the game added to the list), or a job that redoes its code, its shaders or both */
         void adopt(DumpCheck.Result r, File packDir, boolean code, boolean shaders) {
-            try {
-                Job j = Job.adopt(r, packDir, code, shaders);
-                j.save();
-                Job.remember(a, j.file);
-                job = j;
-                if (code || shaders) { show(); startService(j); return; }
-                Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
-                Pack p = Pack.read(packDir);
-                Game g = new Game(r.titleId, p.name.isEmpty() ? j.name() : p.name, r.dump.getPath(), packDir.getPath());
-                Game.put(a, g);   // one card per game (GameList)
-                a.refresh();
-                // the game's own build fits, but another program of its .nup (NUP.md, Programs) has no build yet: that one is built now
-                Job pj = r.program > 0 ? null : programDue(r, a);   // a collection's game: each card builds its own
-                if (pj != null) {
-                    Job.remember(a, pj.file);
-                    job = pj;
-                    show();
-                    startService(pj);
-                    return;
+            new Thread(() -> {
+                try {
+                    Job j = Job.adopt(r, packDir, code, shaders);
+                    j.save();
+                    if (code || shaders) { begin(j); return; }
+                    Job.remember(a, j.file);
+                    Prefs.open(a, "ondevice").edit().putString("added", addedKey(j)).apply();
+                    Pack p = Pack.read(packDir);
+                    Game.put(a, new Game(r.titleId, p.name.isEmpty() ? j.name() : p.name, r.dump.getPath(), packDir.getPath()));   // one card per game (GameList)
+                    // the game's own build fits, but another program of its .nup (NUP.md, Programs) has no build yet: that one is built now
+                    Job pj = r.program > 0 ? null : programDue(r, a);   // a collection's game: each card builds its own
+                    if (pj != null) begin(pj);
+                    ui(() -> {
+                        a.refresh();
+                        if (pj != null) return;
+                        job(j);
+                        show();
+                        new dev.peanuts.ui.Sheet(a).setTitle("Ready to play").setMessage("Its build fits these game files: nothing needs building.\n\nBuild: " + packDir).setPositiveButton("OK", null).show();   // build text in the player's words (0.1.8)
+                    });
+                } catch (Exception e) {
+                    ui(() -> a.error("The app could not use this build: " + e.getMessage() + "\n\nBuild: " + packDir));
                 }
-                show();
-                new dev.peanuts.ui.Sheet(a).setTitle("Ready to play").setMessage("Its build fits these game files: nothing needs building.\n\nBuild: " + packDir).setPositiveButton("OK", null).show();   // build text in the player's words (0.1.8)
-            } catch (Exception e) {
-                a.error("The app could not use this build: " + e.getMessage() + "\n\nBuild: " + packDir);
-            }
+            }, "nxpack-adopt").start();
         }
 
         /**
@@ -739,7 +835,7 @@ public final class Ondevice {
             // Android 13+: the progress notification needs the user's yes; the job runs either way (without it the notification shows only in the task manager)
             if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)   // Android 12 has no such permission: nothing to ask
                 a.requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
-            a.startForegroundService(new Intent(a, PackService.class).setAction(PackService.ACTION_START).putExtra(PackService.EXTRA_JOB, j.file.getPath()));
+            if (!send(j)) return;
             if (!bound) bound = a.bindService(new Intent(a, PackService.class), this, 0);
             resumedAt = SystemClock.elapsedRealtime();
         }
@@ -768,18 +864,20 @@ public final class Ondevice {
         }
 
         void play() {
-            if (job == null) return;
-            if (!ready(job)) { Game g = playsOld(job) ? listedGame(job) : null; if (g != null) a.launch(g); return; }   // the older library while the update runs
-            Pack p;
-            try { p = Pack.read(job.pack()); } catch (IOException e) { a.error(e.getMessage()); return; }
+            Seen s = seen();
+            if (job == null || s == null) return;   // not looked yet: Play is off then (show)
+            Job j = job;
+            Pack p = s.pack;
+            if (p == null) { if (s.playsOld) a.launch(s.listed); return; }   // the older library while the update runs
             if (p.simulated) {
                 a.error("This build was made by the simulated engine, so it is only a placeholder and the game does not start. Play is on because the build and its shaders are complete.");   // build text in the player's words (0.1.8)
                 return;
             }
-            Game g = new Game(job.titleId(), p.name.isEmpty() ? job.name() : p.name, job.dump().getPath(), job.pack().getPath());
-            Game.put(a, g);   // one card per game: replaces the entries of the same file or the same title and build (GameList)
-            a.refresh();
-            a.launch(g);
+            Game g = new Game(j.titleId(), p.name.isEmpty() ? j.name() : p.name, j.dump().getPath(), j.pack().getPath());
+            new Thread(() -> {
+                Game.put(a, g);   // one card per game: replaces the entries of the same file or the same title and build (GameList)
+                ui(() -> { a.refresh(); a.launch(g); });
+            }, "nxpack-play").start();
         }
 
         /**
@@ -826,7 +924,7 @@ public final class Ondevice {
                     + ", the pack, your dump and your saves. Picking the same dump again finds the job.\n\nThe split's kept progress (a copy in the app's own storage) "
                     + "is deleted when a job of another game starts; until then an unfinished split resumes from it.", "Forget", () -> {
                 Job.remember(a, null);
-                job = null;
+                job(null);
                 show();
             });
         }
@@ -872,7 +970,7 @@ public final class Ondevice {
                     h.post(() -> {
                         wait.dismiss();
                         Job.remember(a, null);
-                        job = null;
+                        job(null);
                         show();
                         a.refresh();
                         android.widget.Toast.makeText(a, "Deleted. Your game files and saves are untouched.", android.widget.Toast.LENGTH_LONG).show();   // build text in the player's words (0.1.8)

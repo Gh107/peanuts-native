@@ -351,10 +351,7 @@ public final class NspDirect {
         if (!isDirect(directDir) || inputs == null || inputs.isEmpty()) return false;
         try {
             Manifest m = read(directDir);
-            File exefsMain = m.version == 0
-                    ? new File(directDir, "base/exefs/main")
-                    : new File(directDir, "updates/" + m.version + "/exefs/main");
-            if (!exefsMain.isFile()) return false;
+            if (!code(m).isFile()) return false;
             // an import that was killed while it swapped the versions: the next one puts them right (nx_direct.c)
             if (new File(directDir, MANIFEST + ".partial").exists()) return false;
             File manFile = new File(directDir, MANIFEST);
@@ -371,6 +368,19 @@ public final class NspDirect {
             return false;
         }
     }
+
+    /** The game's code is not in this direct folder as its manifest says: an import that ended while it swapped the versions (nx_direct.c), or a file taken out. Build puts it right */
+    public static boolean unfinished(File directDir) {
+        if (!isDirect(directDir)) return false;
+        if (new File(directDir, MANIFEST + ".partial").exists()) return true;
+        try {
+            return !code(read(directDir)).isFile();
+        } catch (IOException e) {
+            return false;   // a manifest that does not read: missingFiles says it
+        }
+    }
+
+    private static File code(Manifest m) { return new File(m.dir, (m.version == 0 ? "base" : "updates/" + m.version) + "/exefs/main"); }
 
     /** Resolves either {@code nsp:...} or {@code <dir>/nsp-direct.tsv:<romfs|aoc/N>} to a native {@code nsp:...} spec. */
     public static String toNativeSpec(String romfsPathOrSpec) throws IOException {

@@ -307,6 +307,35 @@ final class Readiness {
         }
     }
 
+    /**
+     * The driver a game runs on, for the overlay and the session's report: the one the start-up check's facts name (the check opens the driver the game then uses, with the
+     * game's environment lines). folder and label: the launcher's pick, null for the system driver; a line in env.txt or a pick that did not load makes it another.
+     * system: the system driver's name from an earlier check. null: the system driver, with no name known. Facts without a driver (the check did not answer): the pick
+     */
+    static String running(Map<String, String> f, String folder, String label, String system) {
+        String custom = customRuns(f, label, system), word = driverWord(f);
+        if (custom == null) return label != null ? label : system;
+        if (custom.isEmpty()) return word != null ? word : folder == null ? system : null;
+        return custom.equals(tag(folder)) ? label : word != null ? word : custom;
+    }
+
+    /** A driver folder's name as the host writes it (vka_driver.c set_tag, 95 characters), "" for the system driver (null) */
+    static String tag(String folder) {
+        String t = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");
+        return t.length() > 95 ? t.substring(0, 95) : t;
+    }
+
+    /**
+     * The folder of the custom driver that runs, as the host names it; "" the system's; null: the facts do not say. The host names the folder it opened, but Android's
+     * loader falls back to the system driver when the library in it does not load: the facts are Qualcomm's own driver then, under the name of a Turnip
+     */
+    static String customRuns(Map<String, String> f, String label, String system) {
+        if (f == null || !f.containsKey("driver.custom")) return null;
+        String custom = f.get("driver.custom"), word = driverWord(f);
+        boolean fellBack = word != null && (word.equals(system) || "8".equals(f.getOrDefault("driver.id", "").trim()) && label != null && label.toLowerCase(Locale.ROOT).contains("turnip"));
+        return fellBack || !f.containsKey("driver.id") && custom.isEmpty() ? "" : f.containsKey("driver.id") ? custom : null;
+    }
+
     /** A GPU's name as GLES's renderer string gives it, made short for the chip: "Adreno (TM) 840" reads "Adreno 840"; null or blank: null */
     static String gpuName(String renderer) {
         if (renderer == null) return null;
