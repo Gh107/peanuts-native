@@ -357,6 +357,9 @@ pub struct PnPsoConfig {
     pub prewarm_max: u32,
     /// `DM_VK_PREWARM_MEM_MB`: MemAvailable threshold for extra prewarm threads (default `2048`).
     pub prewarm_mem_mb: u32,
+    /// `DM_VK_PREWARM_WAIT_S`: the longest a start waits for a list of earlier runs that does not say what they used
+    /// (default `60`, `0` = not at all).
+    pub prewarm_wait_s: u32,
     /// `DM_VK_PREWARM_WHY`: diagnostic log limit for prewarm misses (default `64`).
     pub prewarm_why: i32,
     /// `DM_VK_DEPTH_ONLY_BLEND`: `-1` = auto (the HAL's `depth_only_blend`), `0` = off, `1` = on.
@@ -418,6 +421,7 @@ impl Default for PnPsoConfig {
             prewarm: -1,
             prewarm_max: 8192,
             prewarm_mem_mb: 2048,
+            prewarm_wait_s: 60,
             prewarm_why: 64,
             depth_only_blend: -1,
             gs_fixed_topology: -1,

@@ -11,7 +11,8 @@
 //! is short.
 //!
 //! Smoother next start: what the runs before used comes first, their transform feedback capture pipelines before that, and
-//! the game's start waits for those alone; the rest goes on in the background.
+//! the game's start waits for those alone; the rest goes on in the background. Until a run has written down what it used, the
+//! start waits for the whole list: a first start with the profile's to its end, another at most `DM_VK_PREWARM_WAIT_S`.
 
 use super::compute_warm;
 use super::describe::*;
@@ -139,6 +140,32 @@ static RUNNING: AtomicU32 = AtomicU32::new(0);
 static WAITS_FOR_USED: AtomicBool = AtomicBool::new(false);
 static RUN: OnceLock<Run> = OnceLock::new();
 
+/// What the game's start waits for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Wait {
+    Nothing,
+    /// What the runs before used.
+    Used,
+    /// The whole list, for at most so many ns.
+    All(u64),
+}
+
+impl Wait {
+    /// `starts`: a start may wait; `used`: how many the runs before used; `first`: the profile's list over a cold cache.
+    /// With `learning` and none known as used, the runs before did not learn: an update turned it on. It may have changed
+    /// the shaders too, and then the cache has little of the list. If it has all of it, that takes a second or so, once.
+    /// `own_s`: the most seconds then.
+    fn of(starts: bool, used: u32, first: bool, learning: bool, own_s: u32) -> Self {
+        match (starts, used) {
+            (false, _) => Self::Nothing,
+            (_, 1..) => Self::Used,
+            _ if first => Self::All(u64::MAX),
+            _ if learning && own_s > 0 => Self::All(u64::from(own_s) * 1_000_000_000),
+            _ => Self::Nothing,
+        }
+    }
+}
+
 /// This start's list and how far it is.
 #[derive(Default)]
 struct Run {
@@ -153,6 +180,8 @@ struct Run {
     least_mb: u32,
     total_mb: u64,
     since: u64,
+    /// The longest the start waits for the whole list.
+    most_ns: u64,
     /// The threads there are; held until all are started.
     threads: Mutex<u32>,
     tickets: AtomicU32,
@@ -540,20 +569,21 @@ fn begin(host: &'static Host, cold: bool) {
     }
     let order = prewarm::plan(most, only);
     let used = order.hot_mesh + order.hot_other + captures;
-    // the start waits for what the runs before used, else for the whole list only over a cold cache and with the profile's
-    // list (without that it is what the game used: thousands of records on a cold cache are minutes)
-    let starts = STARTS.load(SeqCst);
-    let for_used = starts && used > 0;
-    let for_all = starts && cold && SEEDED.load(SeqCst) && !for_used;
+    let first = cold && SEEDED.load(SeqCst);
+    let own_s = host.cfg().map_or(60, |c| c.pso.prewarm_wait_s);
+    let wait = Wait::of(STARTS.load(SeqCst), used, first, learning, own_s);
     if learning {
         log(&format!(
             "Smoother next start: {} of the list's {} pipelines are ones the runs before used, and {captures} transform feedback capture pipelines: made first{}{}",
             used - captures,
             known.records,
-            match (for_used, for_all) {
-                (true, _) => ", before the game starts",
-                (_, true) => ", the start waits for the whole list (a cold pipeline cache)",
-                _ => "",
+            match wait {
+                Wait::Used => ", before the game starts",
+                Wait::All(_) if first =>
+                    ", the start waits for the whole list (a cold pipeline cache)",
+                Wait::All(_) =>
+                    ", the start waits for the whole list, DM_VK_PREWARM_WAIT_S at most (no run has learned yet)",
+                Wait::Nothing => "",
             },
             if only {
                 ", and only they (this driver does not prewarm)"
@@ -562,7 +592,7 @@ fn begin(host: &'static Host, cold: bool) {
             }
         ));
     }
-    WAITS_FOR_USED.store(for_used, SeqCst);
+    WAITS_FOR_USED.store(wait == Wait::Used, SeqCst);
     let run = RUN.get_or_init(|| Run {
         order,
         captures,
@@ -572,6 +602,11 @@ fn begin(host: &'static Host, cold: bool) {
         least_mb: host.cfg().map_or(2048, |c| c.pso.prewarm_mem_mb),
         total_mb: now.total_mb,
         since: host.now(),
+        most_ns: if let Wait::All(most) = wait {
+            most
+        } else {
+            u64::MAX
+        },
         ..Run::default()
     });
     if order.count == 0 && captures == 0 {
@@ -587,8 +622,12 @@ fn begin(host: &'static Host, cold: bool) {
             drop(Running);
         }
     }
-    if (for_used || for_all) && *up > 0 {
-        let total = if for_all { order.count } else { used };
+    if wait != Wait::Nothing && *up > 0 {
+        let total = if wait == Wait::Used {
+            used
+        } else {
+            order.count
+        };
         startup::count(total);
         log(&format!(
             "startup prewarm: preparing {total} pipeline keys before guest entry"
@@ -650,6 +689,10 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
     let (since, for_used) = (host.now(), WAITS_FOR_USED.load(SeqCst));
     let done = || run.used_done.load(SeqCst);
     while running() && !(for_used && (done() >= run.used || BUILDS.skipped())) {
+        if host.now() - since >= run.most_ns {
+            log("startup prewarm: the rest of the list follows in the background");
+            break;
+        }
         sleep(Duration::from_millis(5));
     }
     let keys = startup::counted();
@@ -716,6 +759,22 @@ mod tests {
             least_mb: 2048,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_first_start_that_learns_waits_for_the_list() {
+        // (starts, used, the profile's list over a cold cache, learning, the longest)
+        assert_eq!(
+            Wait::of(true, 0, false, true, 60),
+            Wait::All(60_000_000_000)
+        );
+        assert_eq!(Wait::of(true, 0, false, true, 0), Wait::Nothing);
+        assert_eq!(Wait::of(true, 7, false, true, 60), Wait::Used);
+        assert_eq!(Wait::of(true, 7, true, true, 60), Wait::Used);
+        assert_eq!(Wait::of(true, 0, true, true, 60), Wait::All(u64::MAX));
+        assert_eq!(Wait::of(true, 0, true, false, 60), Wait::All(u64::MAX));
+        assert_eq!(Wait::of(true, 0, false, false, 60), Wait::Nothing);
+        assert_eq!(Wait::of(false, 7, true, true, 60), Wait::Nothing);
     }
 
     #[test]

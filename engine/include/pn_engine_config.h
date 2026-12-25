@@ -2296,6 +2296,11 @@ typedef struct PnPsoConfig {
      */
     uint32_t prewarm_mem_mb;
     /**
+     * `DM_VK_PREWARM_WAIT_S`: the longest a start waits for a list of earlier runs that does not say what they used
+     * (default `60`, `0` = not at all).
+     */
+    uint32_t prewarm_wait_s;
+    /**
      * `DM_VK_PREWARM_WHY`: diagnostic log limit for prewarm misses (default `64`).
      */
     int32_t prewarm_why;

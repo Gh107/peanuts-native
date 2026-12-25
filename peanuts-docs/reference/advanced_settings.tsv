@@ -561,6 +561,7 @@ DM_VK_PREWARM_KEEP	developer	Graphics			text			both
 DM_VK_PREWARM_MAX	developer	Graphics			text			both						
 DM_VK_PREWARM_MEM_MB	developer	Memory			text			both						
 DM_VK_PREWARM_SEED	developer	Graphics			text			both						
+DM_VK_PREWARM_WAIT_S	developer	Graphics			text			both						
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both						
 DM_VK_PROF	developer	Diagnostics			text			both						
 DM_VK_PRUNE_MS	developer	Graphics			text			both						

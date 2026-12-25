@@ -662,6 +662,11 @@ impl PnEngineConfig {
         {
             self.pso.prewarm_mem_mb = u;
         }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM_WAIT_S")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.prewarm_wait_s = u;
+        }
         if let Some(v) = get_nonempty("DM_VK_PREWARM_WHY")
             && let Some(i) = parse_c_i32(&v)
         {
