@@ -188,7 +188,7 @@ class SaveStoreStaysAlone(unittest.TestCase):
         self.assertIn(f'static final String FIRST = "{first}"', users)
         self.assertIn('save.getName() + "_user_" + uid', users)
         self.assertIn('static final String USER_SUFFIX = "_user_";', self.src)
-        self.assertIn('"%s_user_%s"', (REPO / 'engine/host/hle_account.c').read_text(encoding='utf-8'))
+        self.assertIn('b"_user_"', (REPO / 'crates/rt-horizon/src/account.rs').read_text(encoding='utf-8'))
 
     def test_manifest_user_line(self):
         self.assertIn('s.append("user\\t")', self.src)

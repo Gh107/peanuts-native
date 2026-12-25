@@ -23,7 +23,7 @@ public final class PlayerIdJvmTest {
         eq(PlayerId.moduleBytes("0".repeat(32)), null, "all zero refused, as the module does");
         eq(PlayerId.moduleBytes("0011"), null, "short refused");
 
-        // Another user: its own Uid, so the HELLO carries the game's own Uid for that user (hle_account.c uid_parse gives the same two words)
+        // Another user: its own Uid, so the HELLO carries the game's own Uid for that user (account.rs PnUid::parse gives the same two words)
         String other = "5f3a9c0d11e24b7788990a1b2c3d4e5f";
         eq(PlayerId.forUser(other, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", new Random(1)), other, "another user's Uid");
 

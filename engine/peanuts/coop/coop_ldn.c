@@ -5,7 +5,7 @@
 #include "../../include/pn_rt_env.h"
 #include <stdio.h>
 
-// nxnative's constant local user (hle_account.c k_uid), the default when DM_UID is unset
+// nxnative's constant local user (account.rs FIRST), the default when DM_UID is unset
 static const uint64_t k_uid_default[2] = {0x78626c0000000001ull, 0x53574e4154495645ull};
 #define SCAN_LINK_MS 500     // a Scan waits this long for its links to the hosts, then this long again for their answers
 #define SCAN_LINK_INET_MS 1500   // internet play: round trips are longer and each link proves the room code (a relay pairs it first)

@@ -8,10 +8,10 @@
 #include <string.h>
 #include <unistd.h>
 
+static const Uid k_uid = {{0x78626c0000000001ull, 0x53574e4154495645ull}};   // the one user without DM_USERS
 void hle_signal_system_event(void *g) { (void)g; }
 void dm_applet_enter(const char *name) { (void)name; }
 void dm_applet_leave(void) {}
-
 static void put(const char *path, const uint8_t *b, size_t n) { FILE *f = fopen(path, "wb"); assert(f && fwrite(b, 1, n, f) == n); fclose(f); }
 
 int main(void) {
@@ -47,7 +47,7 @@ int main(void) {
     // A user with a picture in DM_USER_IMAGES gets that file, not the default: here the default's bytes with one byte of its scan changed, so it is told apart
     const char *tmp = getenv("TMPDIR"); if (!tmp || !*tmp) tmp = "/tmp";   // Android has no /tmp
     char dir[1024], hex[33], path[1100]; snprintf(dir, sizeof dir, "%s/t_account_XXXXXX", tmp); assert(mkdtemp(dir));
-    uid_hex(&k_uid, hex); snprintf(path, sizeof path, "%s/%s.jpg", dir, hex);
+    pn_hz_uid_hex(&k_uid, hex); snprintf(path, sizeof path, "%s/%s.jpg", dir, hex);
     setenv("DM_USER_IMAGES", dir, 1);
     static uint8_t mine[sizeof k_default_image]; memcpy(mine, k_default_image, sizeof mine); mine[sizeof mine - 3] ^= 1;
     put(path, mine, sizeof mine);

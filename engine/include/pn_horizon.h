@@ -8,6 +8,21 @@
 #include <stdbool.h>
 
 /**
+ * The console's limit.
+ */
+#define PN_USERS_MAX 8
+
+/**
+ * [`PnUserOffer::pick`]: the player chooses.
+ */
+#define PN_USER_ASK -2
+
+/**
+ * [`PnUserOffer::pick`]: the game offers nobody. [`pn_hz_users_picked`]: the player closed the selector.
+ */
+#define PN_USER_NOBODY -1
+
+/**
  * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
  */
 #define PN_AUDREN_HEADER_SDK6 1
@@ -432,6 +447,50 @@ typedef enum PnKeyDiagKind {
  * A cheat file and its meta file, read.
  */
 typedef struct PnCheatFile PnCheatFile;
+
+/**
+ * nn::account::Uid; all 0 is nobody.
+ */
+typedef struct PnUid {
+    uint64_t v[2];
+} PnUid;
+
+/**
+ * A user; the name is UTF-8 and ends with a 0.
+ */
+typedef struct PnUser {
+    struct PnUid uid;
+    char name[33];
+} PnUser;
+
+/**
+ * The console's users, at least one, and which of them the game starts with (the console's preselected user).
+ */
+typedef struct PnUsers {
+    struct PnUser user[PN_USERS_MAX];
+    int count;
+    int start;
+} PnUsers;
+
+/**
+ * Takes a line for the log.
+ */
+typedef void (*PnUserLog)(const char *line);
+
+/**
+ * Whom the user selector offers.
+ */
+typedef struct PnUserOffer {
+    /**
+     * 1 for each user the game offers.
+     */
+    int offered[PN_USERS_MAX];
+    int count;
+    /**
+     * The user taken without asking, [`PN_USER_ASK`] or [`PN_USER_NOBODY`].
+     */
+    int pick;
+} PnUserOffer;
 
 /**
  * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
@@ -1176,6 +1235,74 @@ typedef struct PnUeFns {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * The console's users: `list` is `DM_USERS`, `start` `DM_USER`, each null when not set. What is wrong with them and who starts go
+ * to `log`.
+ *
+ * # Safety
+ * The two are null or end with a 0.
+ */
+struct PnUsers pn_hz_users_read(const char *list,
+                                const char *start,
+                                PnUserLog log);
+
+/**
+ * Which user has the Uid; -1 for none of them, and for null.
+ *
+ * # Safety
+ * `users` is from [`pn_hz_users_read`]; `uid` is null or a Uid at any address.
+ */
+int pn_hz_users_index(const struct PnUsers *users, const struct PnUid *uid);
+
+/**
+ * The Uid as 32 hex digits and a 0: the name of the user's files.
+ *
+ * # Safety
+ * `uid` is a Uid at any address; `out` has room for 33 bytes.
+ */
+void pn_hz_uid_hex(const struct PnUid *uid, char *out);
+
+/**
+ * The save directory of a user, cut to `cap` bytes with its 0: `base` itself (true) for the first user and for nobody (null too:
+ * the device save), `<base>_user_<uid>` for another. The launcher names it the same (`Users.saveDir`).
+ *
+ * # Safety
+ * `uid` is null or a Uid at any address, `base` ends with a 0; `out` has room for `cap` bytes and does not overlap it.
+ */
+bool pn_hz_user_save_dir(const struct PnUid *uid,
+                         const char *base,
+                         char *out,
+                         size_t cap);
+
+/**
+ * Whom the user selector offers.
+ *
+ * # Safety
+ * `users` is from [`pn_hz_users_read`]; `settings` is null or an nn::account::UserSelectionSettings: eight Uids not to offer, and
+ * at 0x80 whether the only one offered is taken without asking.
+ */
+struct PnUserOffer pn_hz_users_offer(const struct PnUsers *users,
+                                     const uint8_t *settings);
+
+/**
+ * The user the selector gives the game after the front end's picker answered (`front_user_select`), or [`PN_USER_NOBODY`].
+ *
+ * # Safety
+ * `users` is from [`pn_hz_users_read`], `offer` from [`pn_hz_users_offer`] of them.
+ */
+int pn_hz_users_picked(const struct PnUsers *users,
+                       const struct PnUserOffer *offer,
+                       int answer);
+
+/**
+ * What is wrong with a user's picture, for the log, or null when a game can decode it. The first two bytes are not looked at.
+ *
+ * # Safety
+ * `image` has `n` readable bytes.
+ */
+const char *pn_hz_user_image_why(const uint8_t *image,
+                                 size_t n);
 
 /**
  * The error number and texts of the ApplicationErrorArg at `arg` as one line in `out`, cut to `n` bytes with its 0.

@@ -17,7 +17,7 @@ import java.util.Locale;
 public final class Users {
     private Users() {}
 
-    static final String FIRST = "78626c000000000153574e4154495645";   // hle_account.c k_uid
+    static final String FIRST = "78626c000000000153574e4154495645";   // account.rs FIRST
     static final int MAX = 8, NAME_MAX = 32;   // the console's users; a nickname's bytes (UTF-8, nn::account::Nickname)
     private static final String KEY = "users", KEY_DEFAULT = "user_default";
 

@@ -852,7 +852,7 @@ public final class SaveStore {
     // <save>_user_<uid> beside it), and the device save (<save>_device) is the game's, every user's, as on the console: another user's save is their account
     // save alone. A backup records its user in its manifest (Manifest.user); UserSaves names them on the Saves tab, UserSaveDirs lists the folders. Here, not
     // there, so this class still needs no other file (its JVM tests compile it alone)
-    static final String FIRST_USER = "78626c000000000153574e4154495645";   // Users.FIRST (hle_account.c k_uid): Users has Android classes
+    static final String FIRST_USER = "78626c000000000153574e4154495645";   // Users.FIRST (account.rs FIRST): Users has Android classes
     static final String USER_SUFFIX = "_user_";
     private static final java.util.regex.Pattern UID = java.util.regex.Pattern.compile("[0-9a-f]{32}");
 

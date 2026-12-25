@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	hexv			moved	crates/rt-horizon/src/account.rs::hex	crates/rt-horizon/src/account.rs::a_list_names_the_users_and_who_starts	
+function	uid_eq			moved	crates/rt-horizon/src/account.rs::index	crates/rt-horizon/src/account.rs::a_console_has_eight_users	
+function	uid_hex			moved	crates/rt-horizon/src/account.rs::to_hex	crates/rt-horizon/src/account.rs::each_user_has_a_save_of_their_own	
+function	uid_parse			moved	crates/rt-horizon/src/account.rs::parse	crates/rt-horizon/src/account.rs::a_bad_entry_is_left_out_and_said	
+function	user_image_why			moved	crates/rt-horizon/src/account.rs::image_why	crates/rt-horizon/src/account.rs::a_picture_is_one_a_game_can_decode	

@@ -4,21 +4,21 @@ import java.util.Locale;
 import java.util.Random;
 
 /**
- * Peanuts Local's player ID, the value of DM_UID (CONTRACT C5). Every device's first user has the same fixed Uid ({@link #FIRST}, hle_account.c k_uid), and
+ * Peanuts Local's player ID, the value of DM_UID (CONTRACT C5). Every device's first user has the same fixed Uid ({@link #FIRST}, account.rs FIRST), and
  * without DM_UID the co-op module uses that constant too (coop_ldn.c k_uid_default), so two devices would be one player to the network. So a start as the
  * first user passes this device's own ID: 16 random bytes, made once and kept in Peanuts' preferences (LocalStart.playerId); a start as any other user passes
  * that user's own Uid, which Users.add already made at random on this device. Never shown. The game still sees its user's Uid, so saves do not move.
  * <p>
  * Written as 32 lowercase hex digits, the Uid's two 64-bit words, word 0 first, each big-endian: the form the module parses (coop_ldn.c parse_uid: w[i / 16]
  * gathers the digits, put64 stores each word little-endian into the 16 bytes NodeInfo and HELLO carry, coop_mpnet.c "memcpy(h + 7, n->cfg.uid, 16)") and
- * the form the host's account service parses (hle_account.c uid_parse, into Uid.v[0] and v[1], little-endian in memory). So for another user the HELLO's
+ * the form the host's account service parses (account.rs PnUid::parse, into Uid.v[0] and v[1], little-endian in memory). So for another user the HELLO's
  * 16 bytes are exactly the game's own Uid ({@link #moduleBytes}), and the module's "uid" log line (coop_ldn.c, get64 of both words as %016llx) prints the
  * value as it is in the preferences. Plain Java: PlayerIdJvmTest.
  */
 public final class PlayerId {
     private PlayerId() {}
 
-    /** The first user's fixed Uid (hle_account.c k_uid, Users.FIRST, coop_ldn.c k_uid_default) */
+    /** The first user's fixed Uid (account.rs FIRST, Users.FIRST, coop_ldn.c k_uid_default) */
     public static final String FIRST = "78626c000000000153574e4154495645";
     /** Its key in Peanuts' preferences ("peanuts") */
     public static final String PREF = "local_player_id";
