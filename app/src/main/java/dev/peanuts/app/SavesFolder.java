@@ -173,7 +173,9 @@ final class SavesFolder {
     /** keepThere: the parts the place holds are the game's own newer ones and stay (a game's folder made again in the saves folder, DefaultSaves.refill); only what is missing is copied */
     static void copySave(File from, File to, boolean keepThere) throws IOException {
         try (SaveStore.Lock lf = SaveStore.lock(from); SaveStore.Lock lt = SaveStore.lock(to)) {
-            if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);
+            if (insidePart(to, from)) throw new IOException(to + " is inside the save itself. Pick another folder");
+            if (keepThere) SaveStore.recoverLocked(to);   // the game's own place: a restore stopped there is finished, as its start would
+            else if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);
             SaveStore.recoverLocked(from);
             Map<File, File> parts = new java.util.LinkedHashMap<>();
             for (Map.Entry<String, File> u : UserSaveDirs.others(from).entrySet()) {
@@ -183,7 +185,10 @@ final class SavesFolder {
             parts.put(SaveStore.device(from), SaveStore.device(to));
             parts.put(from, to);
             for (File u : UserSaveDirs.others(to).values()) {
-                if (SaveStore.pending(u)) throw new IOException("an unfinished restore is beside " + u);   // the next start would play it over the copy
+                if (SaveStore.pending(u)) {   // the next start plays it over a copy
+                    if (!keepThere) throw new IOException("an unfinished restore is beside " + u);
+                    parts.values().remove(u);   // it is that user's, and finished at the start; the rest of the save does not wait for it
+                }
                 if (!keepThere && SaveStore.hasFiles(u) && !parts.containsValue(u)) throw new IOException(u + " holds another save. Pick another folder");
             }
             if (!keepThere) for (Map.Entry<File, File> p : parts.entrySet())

@@ -142,6 +142,11 @@ public final class SavesFolderJvmTest {
         write(new File(goneUser, "newer.bin"), "played since", when);
         SavesFolder.copySave(src, gone, true);
         check(SaveStore.scan(src).diff(SaveStore.scan(gone)) == null && read(new File(goneUser, "newer.bin")).equals("played since") && !new File(goneUser, "save").exists(), "what is there stays, what is missing comes");
+        SaveStore.deleteTree(gone);   // gone again, and now that user's restore was stopped: it does not hold up the main save
+        write(SaveStore.marker(goneUser, 2), goneUser.getAbsolutePath() + ".new", when);
+        SavesFolder.copySave(src, gone, true);
+        check(SaveStore.scan(src).diff(SaveStore.scan(gone)) == null && SaveStore.pending(goneUser) && read(new File(goneUser, "newer.bin")).equals("played since"), "the other user's restore is left to the start");
+        if (!SaveStore.marker(goneUser, 2).delete()) throw new IOException("cannot delete the marker");
         File other = new File(t(root), "other-user");
         write(new File(other.getPath() + SaveStore.USER_SUFFIX + UID.replace('a', 'b').replace('1', '2') + "/x.bin"), "someone's", when);
         String refusal = null;
