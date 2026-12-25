@@ -206,6 +206,8 @@ public final class GenericProfile {
             return;
         }
         Files.createDirectories(d.toPath());
+        // What a build with a kit of the releases page left (Kits.keep): this one used none of it, and its record may say "unsigned", which stops a start
+        for (String old : new String[] {Kits.RECORD, Kits.PROFILE, Kits.SEED, Kits.PROGRAMS}) Files.deleteIfExists(new File(d, old).toPath());
         InputStream[] t = new InputStream[ProfilePairs.TABLES.length];
         try {
             for (int i = 0; i < t.length; i++) { File f = new File(game, ProfilePairs.TABLES[i]); t[i] = f.isFile() ? new FileInputStream(f) : null; }

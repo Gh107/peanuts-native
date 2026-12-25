@@ -52,6 +52,13 @@ public final class KeyCacheJvmTest {
         List<String> keys = RewriteKey.keys(t, REWRITER, GD, "main", module(mod), null);
         String own = keys.get(0), equiv = keys.get(1), other = "0".repeat(64) + " target=android";
 
+        // what a pack of a .pnk kit notes: the rewriter's own files alone
+        String made = RewriteKey.rewriter(t, REWRITER);
+        check(made.equals(RewriteKey.rewriter(tools("# other patches\n"), REWRITER)), "a game's own files are not the rewriter");
+        Map<String, byte[]> later = tools("# patches\n");
+        later.put("packer/nso.py", "later nso".getBytes(StandardCharsets.UTF_8));
+        check(!made.equals(RewriteKey.rewriter(later, REWRITER)), "another rewriter");
+
         // the same answers, and each module read once for every question
         reads = 0;
         KeyCache c = new KeyCache(store);

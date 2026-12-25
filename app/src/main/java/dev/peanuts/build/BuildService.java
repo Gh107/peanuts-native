@@ -739,7 +739,7 @@ public final class BuildService extends Service {
                 afterFailedPrepare = false;
             }
             if (prepareFailed != null) throw prepareFailed;
-            if (!Kits.remote()) GenericProfile.forget(pack);
+            if (!Kits.remote() && PnkStore.installedMeta(this, r.titleId) == null) GenericProfile.forget(pack);   // (a .pnk kit's lists stay: GenericProfile.keepLists)
             try { Kits.keep(this, r.titleId, pack); } catch (IOException e) { log("build kit: its play files were not kept in the pack (" + e.getMessage() + ")"); }   // play takes them from the APK then
             String nupNote = nupForPrograms == null ? "" : " It plays from one .nup" + (nupForProgramsBytes > 0 ? " of about " + Reimport.size(nupForProgramsBytes) : "")
                     + " because it holds other games too, which playing its NSP directly leaves out.";   // #2603: why it is not played directly

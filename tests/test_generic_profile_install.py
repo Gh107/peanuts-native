@@ -208,6 +208,13 @@ public class Check {
         assert Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "kitgame", pack.toFile()).get(0))), want) && Arrays.equals(Files.readAllBytes(override), release);
         c.pm.lastUpdateTime++;   // (a built-in game with a kit: the app's own, the newer one)
         assert Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0)))[8] == 3;
+        // a build with a .pnk kit leaves nothing of an unsigned kit the game was built with before: its record would go on to stop every start
+        Path built = Path.of("rebuilt"), kit = Files.createDirectories(built.resolve(dev.peanuts.build.Kits.PACK_KIT));
+        Files.write(kit.resolve(dev.peanuts.build.Kits.RECORD), "title_id\ttitle\nunsigned\t1\n".getBytes());
+        Files.write(kit.resolve(dev.peanuts.build.Kits.PROFILE), new byte[] {1});
+        assert dev.peanuts.build.Kits.builtUnsigned(built.toFile());
+        GenericProfile.keepLists(built.toFile(), Files.createDirectories(Path.of("placed")).toFile());
+        assert !dev.peanuts.build.Kits.builtUnsigned(built.toFile()) && !Files.exists(kit.resolve(dev.peanuts.build.Kits.PROFILE)) && Files.exists(kit.resolve(dev.peanuts.build.Kits.PAIRS));
         Files.delete(pack.resolve(dev.peanuts.build.PnkStore.BUILT_WITH));   // a build with mods: its own, which names their modules
         assert GenericProfile.outdated(c, "title", pack.toFile()) == null && Arrays.equals(Files.readAllBytes(file(GenericProfile.envLines(c, "title", pack.toFile()).get(0))), want);
         // ... also where a kit is installed: the variant's folder says that it is one

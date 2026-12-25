@@ -388,6 +388,9 @@ impl Run {
             host.pause(!startup::counting());
         }
         let _pass = self.pass(long(pre) || long(shaders[PIXEL]), key_of(pre));
+        if self.low_memory.load(SeqCst) {
+            return false; // (another thread found too little while this one waited for its turn)
+        }
         let Some(_building) = BUILDS.enter() else {
             return false;
         };
@@ -762,7 +765,10 @@ mod tests {
     fn under_half_of_the_memory_no_thread_goes_on() {
         let run = run();
         assert!(run.too_low(1) && run.too_low(1023));
-        assert!(!run.too_low(1024) && !run.too_low(0), "enough, or not known");
+        assert!(
+            !run.too_low(1024) && !run.too_low(0),
+            "enough, or not known"
+        );
     }
 
     #[test]

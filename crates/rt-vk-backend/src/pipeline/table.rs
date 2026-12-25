@@ -495,7 +495,10 @@ pub unsafe extern "C" fn pn_vkb_dispatch_pipeline(
     // SAFETY: per contract.
     let d = unsafe { Dispatch::read(cs, layout, retyped) };
     let Some(host) = host() else { return 0 };
-    catch_unwind(AssertUnwindSafe(|| dispatch(host, d, frame, may_skip, None).0)).unwrap_or(0)
+    catch_unwind(AssertUnwindSafe(|| {
+        dispatch(host, d, frame, may_skip, None).0
+    }))
+    .unwrap_or(0)
 }
 
 /// Whether what a dispatch of `x` by `y` by `z` groups writes is read as a value, so that it is never skipped: one invocation
@@ -521,8 +524,7 @@ pub unsafe extern "C" fn pn_vkb_dispatch_keeps(
 fn writes_buffer(binds: &[Bind]) -> bool {
     const STORAGE_TEXEL_BUFFER: u8 = 5; // VkDescriptorType
     binds.iter().any(|b| {
-        b.flags & RW != 0
-            && (matches!(b.kind, SBUF | SBUF_UBO) || b.desc == STORAGE_TEXEL_BUFFER)
+        b.flags & RW != 0 && (matches!(b.kind, SBUF | SBUF_UBO) || b.desc == STORAGE_TEXEL_BUFFER)
     })
 }
 

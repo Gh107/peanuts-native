@@ -78,7 +78,8 @@ public final class PackCheck {
      * null when it cannot be told (no tools in this APK, or no key file). Cached by the files' sizes and times, in memory and across launches (Verdict, stored per pack with the APK's install time; only true or false).
      */
     public static Boolean code(Context c, Pack p, File game) {
-        if (!"none".equals(dev.peanuts.build.PnkStore.builtWith(p.dir))) return null;   // made from a .pnk kit's tables, which this key does not know: PnkStore.changedSince judges it
+        // Made from a .pnk kit's tables, which this key does not know: PnkStore.changedSince judges the kit, and here only the rewriter is asked
+        if (!"none".equals(dev.peanuts.build.PnkStore.builtWith(p.dir))) return otherRewriter(c, p.dir) ? Boolean.FALSE : null;
         String[] mods = p.modules;
         String gv = p.gameVersion(game);   // the dump's version with the pack's build (BuildCheck.build)
         StringBuilder id = new StringBuilder(p.dir.getPath()).append('|').append(game.getPath());
@@ -117,6 +118,29 @@ public final class PackCheck {
         if (apk != null) Verdict.keep((k, v) -> Prefs.open(c, "packcheck").edit().putString(k, v).commit(), slot, stamp, r);
         synchronized (codeCache) { codeCache.put(id.toString(), r); }
         return r;
+    }
+
+    /** In a pack of a .pnk kit: the rewriter that made its code (RewriteKey.rewriter) */
+    private static final String REWRITER_NOTE = "rewriter.txt";
+
+    /** Notes this APK's rewriter in a pack a .pnk kit was used for, once its build is done */
+    public static void noteRewriter(Context c, File packDir) throws IOException {
+        Map<String, byte[]> t = tools(c);
+        if (t == null) return;
+        File d = new File(packDir, dev.peanuts.build.Kits.PACK_KIT);
+        Files.createDirectories(d.toPath());
+        Files.write(new File(d, REWRITER_NOTE).toPath(), RewriteKey.rewriter(t, BuildConfig.NX_REWRITER.split(" ")).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Whether the code of a pack of a .pnk kit was made by another rewriter than this APK's; false when it cannot be told */
+    private static boolean otherRewriter(Context c, File packDir) {
+        Map<String, byte[]> t = tools(c);
+        if (t == null) return false;
+        File f = new File(new File(packDir, dev.peanuts.build.Kits.PACK_KIT), REWRITER_NOTE);
+        try {
+            String was = f.isFile() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim() : RewriteKey.BEFORE_NOTES;
+            return !was.equals(RewriteKey.rewriter(t, BuildConfig.NX_REWRITER.split(" ")));
+        } catch (IOException e) { return false; }
     }
 
     /** What changes with the APK (its rewriter and tools): its version and install/update time */
