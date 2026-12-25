@@ -70,7 +70,7 @@ Between two games of the queue the same wait shows as "Waiting: the phone is hot
 | "Waiting for the charger" | Settings › Library › **Only while charging** is on. Plug in, or turn it off. |
 | "Waiting for the night" | Settings › Library › **Overnight** is on: new builds start from 23:00 to 7:00. Wait, or turn it off. |
 | "A build with mods is running. The next build starts when it has finished." | A build with mods comes first. Wait for it. |
-| "Import pack is working on the next game. Its build starts when the import has finished." | Wait for the pack's import. |
+| "An export or import of the next game's pack is working. Its build starts when that has finished." | Wait for the export or import. |
 | "The build queue is paused" | The queue was paused, for example with **Pause** on **Builds**. Nothing starts until you tap **Resume** there. |
 
 ## It sits at the same percentage for a long time

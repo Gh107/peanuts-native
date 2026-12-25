@@ -219,6 +219,14 @@ class Wiring(unittest.TestCase):
         self.assertLess(lib.index('PackImportUi.result('), lib.index('if (request < REQ_KEYS || request > REQ_MOD_ZIP) return false;'))
         self.assertIn('if (dev.peanuts.pack.PackImport.busy(s.titleId))', text(OWN / 'ui/Library.java'))
 
+    def test_a_listed_games_pack_and_its_build_wait_for_each_other(self):
+        """Both write the game's pack folder: Export and Import pack on the Storage tab, and a build"""
+        self.assertIn('if (dev.peanuts.app.PackUi.busy(s.titleId)) return', text(OWN / 'ui/Library.java'))
+        ready = method(text(UP / 'PackUi.java'), 'private static boolean ready(')
+        self.assertIn('now.titleId().equalsIgnoreCase(g.titleId)', ready)
+        direct = text(APP / 'ondevice/java/dev/peanuts/app/Ondevice.java')
+        self.assertEqual(direct.count('if (PackUi.busy(titleId))'), 3, 'Prepare again and both automatic updates, which start the packer without the queue')
+
     def test_request_codes_are_free(self):
         """72 and 73 are no other picker's: LibrarySettings' 60 to 70, BuildLogUi's 71, upstream's own (MainActivity, PackUi, SaveUi, Folders, GameCopy...)"""
         used = {}

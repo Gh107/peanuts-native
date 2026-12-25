@@ -40,6 +40,9 @@ public final class PackUi {
     private static boolean ready(MainActivity a, Game g) {
         if (a.needAccess()) return false;
         if (busy(g.titleId)) { a.error("An export or import of " + g.name + "'s pack is still working."); return false; }
+        dev.peanuts.build.BuildQueue q = dev.peanuts.build.BuildPipeline.queueNow();
+        dev.peanuts.build.BuildQueue.Item now = q == null ? null : q.running();
+        if (now != null && now.titleId().equalsIgnoreCase(g.titleId)) { a.error(g.name + " is being built now. Wait for it to finish."); return false; }   // it writes the pack folder
         if (SaveUi.gameRunning(a, g)) { a.error(g.name + " is running: stop it first (its in-game panel › Stop the game)."); return false; }
         return true;
     }

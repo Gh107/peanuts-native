@@ -340,7 +340,7 @@ public final class BuildService extends Service {
         if (PeanutsPrefs.buildOnlyCharging(this) && !charging) return BuildQueue.WAIT_CHARGER;
         if (ModBuildPipeline.running() != 0) return BuildQueue.WAIT_MODS;
         if (gameRunning()) return BuildQueue.WAIT_GAME;
-        if (dev.peanuts.pack.PackImport.busy(next.titleId())) return BuildQueue.WAIT_PACK;   // the import writes the pack folder this build would use (the sheet's Build waits the same way)
+        if (dev.peanuts.app.PackUi.busy(next.titleId()) || dev.peanuts.pack.PackImport.busy(next.titleId())) return BuildQueue.WAIT_PACK;   // the import writes the pack folder this build would use (the sheet's Build waits the same way)
         return null;
     }
 

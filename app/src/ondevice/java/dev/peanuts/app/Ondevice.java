@@ -52,7 +52,11 @@ public final class Ondevice {
     }
 
     /** Prepare the dump (MainActivity's Add game, a game card's Prepare again): checked off the main thread, then asked before anything is written. titleId: the card's */
-    static void prepare(MainActivity a, File dump, String titleId, boolean again) { if (dev.peanuts.ui.Library.queuePrepare(a, dump, titleId)) return; if (panel != null && panel.a == a) panel.picked(dump, titleId, false, null, again, false, false); }   // while the library builds, its build queue takes this Prepare (issue #348)
+    static void prepare(MainActivity a, File dump, String titleId, boolean again) {
+        if (dev.peanuts.ui.Library.queuePrepare(a, dump, titleId)) return;   // while the library builds, its build queue takes this Prepare (issue #348)
+        if (PackUi.busy(titleId)) { a.error("An export or import of this game's pack is still working. Wait for it to finish."); return; }
+        if (panel != null && panel.a == a) panel.picked(dump, titleId, false, null, again, false, false);
+    }
 
     /** Shaders a delta update of this pack translates (the profile's manifest rows for the pack's older libraries, ShaderLibs.toTranslate), -1 when the manifest has none of them */
     static int deltaShaders(File packDir, String titleId) { return Pack.deltaShaders(packDir, titleId); }
@@ -77,6 +81,7 @@ public final class Ondevice {
      */
     static void autoUpdate(MainActivity a, File dump, File packDir, String titleId) {
         if (panel != null && (panel.moddedAlive || dev.peanuts.build.ModdedBuild.isVariantPack(packDir))) return;   // not beside a build with code mods that runs (the packer runs one job), and never a variant's pack (its own build remakes it)
+        if (PackUi.busy(titleId)) return;   // it works with the pack folder: the next look updates it
         if (panel == null || panel.a != a || panel.alive() || deltaShaders(packDir, titleId) < 0 || !autoTried.add(titleId + ":" + dump.getPath())) return;
         panel.picked(dump, titleId, true, packDir, false, true, false);
     }
@@ -89,6 +94,7 @@ public final class Ondevice {
      */
     static boolean autoCodeUpdate(MainActivity a, File dump, File packDir, String titleId) {
         if (panel != null && (panel.moddedAlive || dev.peanuts.build.ModdedBuild.isVariantPack(packDir))) return false;   // as autoUpdate: no job written while a build with code mods runs, none for a variant's pack
+        if (PackUi.busy(titleId)) return false;
         if (panel == null || panel.a != a || panel.alive() || gameRunning(a) || !autoTried.add("code:" + titleId + ":" + dump.getPath())) return false;
         panel.picked(dump, titleId, true, packDir, true, true, false);
         return true;

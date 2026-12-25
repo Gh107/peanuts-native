@@ -732,6 +732,7 @@ public final class Ctl {
             if (!queuedAnswer(res, id)) throw new Request.Bad("refused", "Prepare again could not be added to the build queue.");
             return;
         }
+        if (dev.peanuts.app.PackUi.busy(id)) throw new Request.Bad("busy", "An export or import of " + g.name + "'s pack is still working.");
         Object panel = Up.panel(a);
         if (panel == null) throw new Request.Bad("no_home", "Home's Prepare card is not there.");
         watch();

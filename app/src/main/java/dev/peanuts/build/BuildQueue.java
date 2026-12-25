@@ -517,7 +517,7 @@ public final class BuildQueue {
         if (WAIT_BATTERY.equals(reason)) return "The battery is low. The next build starts when the phone charges.";
         if (WAIT_GAME.equals(reason)) return "A game is running. The next build starts when you close it.";
         if (WAIT_MODS.equals(reason)) return "A build with mods is running. The next build starts when it has finished.";
-        if (WAIT_PACK.equals(reason)) return "Import pack is working on the next game. Its build starts when the import has finished.";
+        if (WAIT_PACK.equals(reason)) return "An export or import of the next game's pack is working. Its build starts when that has finished.";
         if (WAIT_CHARGER.equals(reason)) return "Only while charging is on. The next build starts when the phone charges.";
         if (WAIT_NIGHT.equals(reason)) return "Overnight is on. The next build starts at " + NIGHT_FROM + ":00.";
         return "";

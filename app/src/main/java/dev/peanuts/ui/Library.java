@@ -4031,6 +4031,7 @@ public final class Library {
     /** Why this game's build cannot start now, null when it can */
     private String refusal(GameSheet.State s) {
         if (building(s.titleId)) return s.name + " is being built now. Wait for it to finish.";
+        if (dev.peanuts.app.PackUi.busy(s.titleId)) return "An export or import of " + s.name + "'s pack is still working. Wait for it to finish, then build.";
         if (dev.peanuts.pack.PackImport.busy(s.titleId)) return "Import pack is working on " + s.name + ". Wait for it to finish, then build.";   // GitHub issue #44: the import writes the pack folder this build would use
         // Keys and firmware fonts are a one-time setup requirement (owner, 2026-11-13), checked here as a cheap file-presence gate for every entry point
         // that can start a build (the sheet's Build/Build anyway/Rebuild, and Resume below): GameSheet already disables its Build button for the same
