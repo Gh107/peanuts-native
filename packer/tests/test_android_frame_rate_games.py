@@ -143,6 +143,7 @@ class ReleaseGameCaps(unittest.TestCase):
                 self.assertRegex(rates, r'^(30|40|45)(,(40|45))*$|^30-60$')
                 self.assertTrue(rows(t, 'fps_limit') and rows(t, 'present_interval'))
                 self.assertFalse(rows(t, 'fps_limit_present') or rows(t, 'fps_decouple'))
+                self.assertFalse(rows(t, 'fps_modes') and not any(rows(t, k) for k in ('fpslocker', 'fps_memory', 'fpslocker_plan', 'fps_plan')), 'its engine target would stay at 60')
                 if any(c[3].startswith('vsync_') for c in rows(t, 'fpslocker') if len(c) > 3): self.assertEqual(rates, '30', 'whole vsyncs: divisors of 60 only')
 
     def test_must_haves_where_the_game_holds_them(self):
@@ -213,7 +214,8 @@ class ReleaseGameCaps(unittest.TestCase):
 AUTOMATIC = {
     '0100000011D90000': '30-60',   # Pokémon Brilliant Diamond
     '01007EF00011E000': '30-60',   # The Legend of Zelda: Breath of the Wild
-    '010008C00B2F2000': '30',      # Steven Universe: Save the Light, counts whole vsyncs
+    '0100300012F2A000': '30',      # Advance Wars 1+2: Re-Boot Camp, counts whole vsyncs
+    '010008C00B2F2000': '',        # Steven Universe: Save the Light: a limit sets the engine's own target too
     '01006F8002326000': '',        # Animal Crossing: New Horizons: half speed at 30 with its 60 fps code
     '01004D300C5AE000': '',        # Kirby and the Forgotten Land: the limit paces the presents alone
     '0100000000010000': '',        # Super Mario Odyssey: no frame limit of its own

@@ -85,10 +85,11 @@ final class FrameRateCaps {
 
     /**
      * The rates under 60 Automatic may take (DM_FPS_AUTO_RATES: "30,40", or a span, "30-60"), "" for a game without it: only one whose profile says that a lower rate runs at
-     * the right speed. That is a frame limit the host applies itself, presents that follow the display, and no word that the limit paces the presents alone
+     * the right speed. That is a frame limit the host applies itself, presents that follow the display, and no word that the limit paces the presents alone.
+     * Not where a limit also sets the engine's own target (usesFpsModeTarget): the host changes the limit by itself, and the target would stay at 60
      */
     static String autoRates(Profile p) {
-        if (p == null || p.fpsLimit <= 0 || !p.displayPaced || p.presentOnly || p.decoupled || !p.fpsPlan120.isEmpty() || p.hasFpsVariant()) return "";
+        if (p == null || p.fpsLimit <= 0 || !p.displayPaced || p.presentOnly || p.decoupled || p.usesFpsModeTarget() || p.hasFpsVariant()) return "";
         if (vsyncSteps(p)) return p.fpsModes.isEmpty() || ("," + p.fpsModes + ",").contains(",30,") ? "30" : "";
         int low = Math.max(30, p.fpsLimitMin);
         if (p.fpsModes.isEmpty()) return low + "-60";
