@@ -740,7 +740,7 @@ void nxhost_audio_interrupt(bool on) {
     if (g_intr != on) { g_intr = on; LOG("audio: %s", on ? "focus lost (interruption)" : "focus back"); audio_apply(); dm_haptics_suspend(DM_HAPTICS_INTERRUPTED, on); }
     pthread_mutex_unlock(&g_lc_mu);
 }
-void nxhost_audio_route_changed(void) { LOG("audio: the output device changed; opening the streams again"); dm_audio_reset(); }
+void nxhost_audio_route_changed(void) { LOG("audio: the output device changed"); dm_audio_reset(); }
 static void input_release(void) {   // what is held when the app leaves the screen is let go: the game must not see a button stuck down
     pthread_mutex_lock(&g_mu);
     for (int p = 0; p < DM_PLAYERS; p++) if (g_slots.owner[p]) { memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = map_for(g_slots.owner[p]); dm_pad_set_player(p, 0, 0, 0, 0, 0); }

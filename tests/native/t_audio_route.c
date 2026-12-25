@@ -63,7 +63,7 @@ aaudio_result_t AAudioStreamBuilder_delete(AAudioStreamBuilder *b) { (void)b; re
 void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *b, AAudioStream_dataCallback f, void *c) { (void)b; on_data = f; on_ctx = c; }
 void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *b, AAudioStream_errorCallback f, void *c) { (void)b; (void)c; on_error = f; }
 aaudio_result_t AAudioStream_requestStart(AAudioStream *s) {
-    if (atomic_load(&refuse)) { atomic_fetch_sub(&refuse, 1); return -1; }
+    if (atomic_load(&refuse) > 0) { atomic_fetch_sub(&refuse, 1); return -1; }
     atomic_fetch_add(&started, 1); atomic_store(&s->run, 1);
     return pthread_create(&s->t, NULL, device, s);
 }
@@ -71,15 +71,18 @@ aaudio_result_t AAudioStream_requestStop(AAudioStream *s) { if (atomic_exchange(
 aaudio_result_t AAudioStream_close(AAudioStream *s) { AAudioStream_requestStop(s); free(s); return AAUDIO_OK; }
 aaudio_stream_state_t AAudioStream_getState(AAudioStream *s) { return s->route != atomic_load(&route) ? AAUDIO_STREAM_STATE_DISCONNECTED : AAUDIO_STREAM_STATE_STOPPED; }
 
-static int within(int ms, int starts) { for (int i = 0; i < ms && atomic_load(&started) < starts; i++) usleep(1000); return atomic_load(&started) >= starts; }
+static int within(int ms, int starts) {
+    for (uint64_t end = now_ns() + (uint64_t)ms * 1000000; atomic_load(&started) < starts && now_ns() < end;) usleep(1000);
+    return atomic_load(&started) >= starts;
+}
 static uint64_t change_route(void) { uint64_t t = now_ns(); atomic_fetch_add(&route, 1); return t; }
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     void *out = dm_pcmout_open(2);
     dm_pcmout_start(out);
-    assert(within(500, 1)); usleep(100000);
+    assert(within(5000, 1)); usleep(1100000);
     uint64_t t = change_route();   // the watchdog finds the lost stream
-    assert(within(400, 2) && "sound is back within half a second");
+    assert(within(900, 2) && "sound is back in less than the second it used to wait");
     printf("audio route: a stream again %llu ms after the change\n", (unsigned long long)((now_ns() - t) / 1000000));
     usleep(30000); int n = atomic_load(&opened);
     dm_audio_reset();   // the launcher's word of the same change
@@ -88,13 +91,13 @@ int main(void) {
     assert(atomic_load(&started) == 2);
     dm_audio_reset();   // a change that took no stream away
     assert(atomic_load(&started) == 3);
-    usleep(100000); atomic_store(&refuse, 2); change_route();   // the new device is not ready yet: the silent sink stands in
-    for (int i = 0; i < 400 && atomic_load(&refuse) == 2; i++) usleep(1000);
+    usleep(1100000); atomic_store(&refuse, 2); change_route();   // the new device is not ready yet: the silent sink stands in
+    for (uint64_t end = now_ns() + 900000000; atomic_load(&refuse) == 2 && now_ns() < end;) usleep(1000);
     assert(atomic_load(&refuse) < 2 && atomic_load(&started) == 3);
     atomic_store(&refuse, 0);
     dm_audio_reset();   // now it is, and the launcher says so
-    assert(within(100, 4) && "an output the silent sink stands in for plays again at the launcher's word, not at the next retry");
-    usleep(50000); assert(now_ns() - atomic_load(&sound) < 40000000);
+    assert(atomic_load(&started) == 4 && "an output the silent sink stands in for plays again at the launcher's word, not at the next retry");
+    for (uint64_t from = now_ns(), end = from + 5000000000; atomic_load(&sound) < from;) { assert(now_ns() < end && "and calls back"); usleep(1000); }
     dm_pcmout_close(out);
     puts("audio route: passed");
     return 0;

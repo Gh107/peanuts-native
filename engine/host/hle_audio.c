@@ -12,7 +12,6 @@ typedef struct aa_out *au_t; typedef int32_t au_status_t;   // an AAudio stream 
 #include <stdatomic.h>
 #include <sys/resource.h>
 #include <unistd.h>
-
 enum { FMT_PCM16 = 2, STATE_STARTED = 0, STATE_STOPPED = 1, RATE = 48000, AO_MAXCH = 8 };   // AO_MAXCH: the most channels an AudioOut takes (the silent sink's scratch holds that many)
 enum { BK_NONE, BK_AU, BK_NULL };   // what is consuming an output's queue right now (aout.backend)
 typedef struct { void *ptr; uint64_t cap, size; } gbuf;     // The first 24 bytes written into the guest AudioOutBuffer
@@ -74,7 +73,7 @@ static void notify_release(aout *a) {
 }
 void dm_host_helper_qos(plat_qos_t q);   // hle_thread.c: under DM_QOS_MAP a helper thread sets its own class instead of inheriting its creator's
 // Android's audio priority (THREAD_PRIORITY_AUDIO), as the renderer's thread has (hle_audren.c render_main): at the game threads' own, which every thread inherits, a deadline of a few ms was missed when they kept all cores busy
-static void au_raise(void) { setpriority(PRIO_PROCESS, (id_t)gettid(), -16); }
+static void au_raise(void) { setpriority(PRIO_PROCESS, 0, -16); }
 static void *event_notify(void *p) {
     aout *a = p; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // the game's audio thread waits on the release event it signals
     au_raise();
@@ -359,7 +358,7 @@ static int real_audio(void) { const char *e = pn_env_get("DM_AUDIO"); return e ?
 static void au_go(aout *a, uint64_t now) {
     au_status_t st = a->au ? au_start(a->au) : -1;
     a->wd_n = atomic_load_explicit(&a->cb_n, memory_order_relaxed); a->wd_t = now;
-    a->started = now;
+    a->started = now_ns();   // opening it can take a second itself
     if (!st) { a->backend = BK_AU; a->stalled = 0; return; }
     null_start(a);
     if (!a->stalled) { a->stalled = 1; a->retry_ms = 1000; LOG("[RED] audio #%d: the AudioUnit did not start (status %d): the silent sink stands in, retrying", a->id, (int)st); }
@@ -422,8 +421,8 @@ static void *au_watchdog(void *p) {
                     a->id, (t - a->wd_t) / 1e6, lost ? " (stream lost/error)" : "");
                 au_stop(a->au); a->backend = BK_NONE; null_start(a);
                 a->stalled = 1;
-                // The first loss is a new route (headphones out, a Bluetooth headset on): the retry below opens a stream on it at once. It used to wait a second in silence
-                if (lost && !a->retry_ms) a->retry_ms = 500, a->retry_at = t;
+                // A stream lost after more than a second is a new route (headphones out, a Bluetooth headset on): the retry below opens a stream on it at once. It used to wait a second in silence
+                if (lost && t - a->started > 1000000000) a->retry_ms = 500, a->retry_at = t;
                 else a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000, a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
             } else if (n != a->wd_n) {
                 a->retry_ms = 0;
@@ -832,6 +831,6 @@ void dm_audio_reset(void) {
         if (st) LOG("[RED] audio #%d: no stream after a change of the output device (status %d): this output stays silent", a->id, (int)st);
         if (playing) { if (a->au && !g_suspended) { a->stalled = 0; au_go(a, now_ns()); } else null_start(a); }
     }
-    LOG("audio outputs set up again after a change of the output device");
+    LOG("audio: the outputs a change of the output device took are open again");
     pthread_mutex_unlock(&g_aos_lock);
 }
