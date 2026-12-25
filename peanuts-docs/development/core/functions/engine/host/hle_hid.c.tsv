@@ -7,3 +7,4 @@ function	pick			moved	crates/rt-horizon/src/pads.rs::merge	crates/rt-horizon/src
 function	player_of			moved	crates/rt-horizon/src/pads.rs::on	crates/rt-horizon/src/pads.rs::player_1_moves_with_the_operation_mode	
 function	style_for_player			moved	crates/rt-horizon/src/pads.rs::on	crates/rt-horizon/src/pads.rs::no_style_before_the_game_has_set_its_own	
 function	unsupported_players			moved	crates/rt-horizon/src/pads.rs::unsupported	crates/rt-horizon/src/pads.rs::a_fifth_controller_is_not_used_in_a_four_player_game	
+branch	if (!motion_map_parse(&g_motion_map, pn_env_get("DM_MOTION_AXES")))	motion_env		moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_map	crates/rt-horizon/src/motion.rs::a_malformed_map_is_the_identity	

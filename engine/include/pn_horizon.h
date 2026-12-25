@@ -754,6 +754,54 @@ typedef struct PnMiiInfo {
 } PnMiiInfo;
 
 /**
+ * A signed permutation from a source's axes to the Switch's.
+ */
+typedef struct PnMotionMap {
+    /**
+     * The source's axis (0 to 2) each of the Switch's comes from.
+     */
+    int32_t src[3];
+    /**
+     * 1 or -1 for each.
+     */
+    float sign[3];
+    /**
+     * -1 for a source that reports the specific force (+1 G up at rest) instead of the direction of gravity.
+     */
+    float acc_sign;
+    /**
+     * The permutation's determinant, 1 or -1.
+     */
+    float det;
+} PnMotionMap;
+
+/**
+ * One source's motion after its latest sample.
+ */
+typedef struct PnMotion {
+    /**
+     * The orientation, controller to world: the columns are the controller's axes in the world.
+     */
+    float to_world[3][3];
+    /**
+     * Revolutions about each axis, summed up.
+     */
+    float angle[3];
+    /**
+     * The latest acceleration, in G.
+     */
+    float acc[3];
+    /**
+     * The latest angular velocity, in revolutions/s.
+     */
+    float gyro[3];
+    /**
+     * A sample has set the first orientation.
+     */
+    bool primed;
+} PnMotion;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -1318,6 +1366,61 @@ void pn_hz_mii_texture_file(uint8_t *out);
  * `out` has room for `PN_MII_SHAPE_FILE` bytes.
  */
 void pn_hz_mii_shape_file(uint8_t *out);
+
+/**
+ * Reads a frame map such as `x,-z,y` (`DM_MOTION_AXES`) into `map`. Null or empty is the identity; a malformed one is
+ * too, and gives false.
+ *
+ * # Safety
+ *
+ * `text` must be null or a C string, and `map` must be valid for writes.
+ */
+bool pn_hz_motion_map(const char *text,
+                      struct PnMotionMap *map);
+
+/**
+ * A source before its first sample: flat and still.
+ */
+struct PnMotion pn_hz_motion_start(void);
+
+/**
+ * Takes the dead zone (rad/s) off a rotation rate and multiplies it by the sensitivity.
+ *
+ * # Safety
+ *
+ * `rate` must point to 3 values nothing else uses during the call.
+ */
+void pn_hz_motion_shape(float *rate, float sens, float dead_zone);
+
+/**
+ * One sample: acceleration (G) and rotation rate (rad/s) in the source's frame, `dt` seconds after the one before (0 for
+ * the first). `gain` is the tilt correction's, in rad/s per unit of error.
+ *
+ * # Safety
+ *
+ * `motion` and `map` must be valid, `motion` used by nothing else during the call, and `acc` and `rot` must each point
+ * to 3 values.
+ */
+void pn_hz_motion_update(struct PnMotion *motion,
+                         const struct PnMotionMap *map,
+                         const float *acc,
+                         const float *rot,
+                         float dt,
+                         float gain);
+
+/**
+ * The fields of SixAxisSensorState: acceleration, angular velocity, angle, and the controller's x, y and z axes in the
+ * world, one after the other.
+ *
+ * # Safety
+ *
+ * `motion` must be valid, and `acc`, `gyro` and `angle` must each be valid for writes of 3 values and `direction` of 9.
+ */
+void pn_hz_motion_fill(const struct PnMotion *motion,
+                       float *acc,
+                       float *gyro,
+                       float *angle,
+                       float *direction);
 
 /**
  * What the game finds on npad `id`.
