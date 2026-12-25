@@ -2595,6 +2595,12 @@ struct PnTexMapStamp pn_tex_map_stamp(const struct PnTexMapEpochs *epochs, uint6
 bool pn_tex_soft_candidate(const struct PnTexSoftIn *t);
 
 /**
+ * First mip to keep for a soft candidate. DM_VK_TEX_SOFT_LEVELS defaults to one.
+ * Leave at least two levels in the image, even for a short chain.
+ */
+uint32_t pn_tex_soft_levels(uint32_t levels, uint32_t requested);
+
+/**
  * Texture level `*lv` as a level of an image that starts at texture level `base` and has `n` levels. false: the image does
  * not hold it (a soft texture's level 0, a sparse texture's unmapped levels).
  *
