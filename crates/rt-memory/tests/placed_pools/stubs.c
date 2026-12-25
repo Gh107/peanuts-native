@@ -140,6 +140,9 @@ static __thread bool t_gives, t_needs;
 static _Atomic uint32_t vka_seg_gen;
 static int release_part(void) { return 1; }
 static uint32_t tier = 1; static int trim_level;
+static _Atomic int g_maps_n;
+static uint32_t mem_map_pressure_pct(void) { return 0; }
+static enum PnRamTier mem_ram_tier(void) { return (enum PnRamTier)tier; }
 static bool mem_linger_allowed(void) { return true; }
 static struct PnSegLingerCfg linger_cfg(void) { return (struct PnSegLingerCfg){PnMemChoice_PlacedMap, (uint8_t)tier, trim_level, 0, true}; }
 static uint64_t part_pages = 24;   // a pool from this many pages on is placed by parts
