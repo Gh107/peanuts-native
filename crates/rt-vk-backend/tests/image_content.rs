@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // An image has its content before something reads it: blocks that the GPU writes through an uncompressed image reach the
-// block-compressed one over the same storage, also where that holds ASTC blocks because the device has no BCn. A device that
-// makes nothing and notes what is recorded.
+// block-compressed one over the same storage, also where that holds ASTC blocks because the device has no BCn; and what reads a
+// texture through the pool ends before the pool's slot names an image whose content is only being recorded, or the slot keeps the
+// image before until then. A device that makes nothing and notes what is recorded.
 use rt_ir::objects::PnNvnTexture;
 use rt_texture::alias_copies::PnTexAliasRect;
 use rt_texture::image::PnTexImg;
@@ -24,6 +25,12 @@ enum Step {
     /// Texels at, and as many, of the encoded image; the length of a row.
     In([i32; 2], [u32; 2], u32),
     Barrier,
+    /// Submitted and waited for.
+    Wait,
+    /// What was submitted before is waited for.
+    Idle,
+    /// An image goes when a fence is done: the fence, and its `VkImage`.
+    Goes(u64, usize),
 }
 use Step::*;
 
@@ -82,6 +89,32 @@ unsafe extern "C" fn set_of(_: u64) -> u64 {
 
 unsafe extern "C" fn barrier(_: *mut c_void, _: *const std::ffi::c_char, _: c_int) {
     note(Barrier);
+}
+
+/// The fence of what is being recorded, and the last one that is done.
+static FENCES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+unsafe extern "C" fn recording() -> u64 {
+    FENCES[0].load(Relaxed)
+}
+
+unsafe extern "C" fn done() -> u64 {
+    FENCES[1].load(Relaxed)
+}
+
+unsafe extern "C" fn flush_wait() -> c_int {
+    note(Wait);
+    1
+}
+
+unsafe extern "C" fn queue_idle() -> c_int {
+    note(Idle);
+    1
+}
+
+unsafe extern "C" fn after(fence: u64, _: *const c_void, im: *const PnTexImg) {
+    // SAFETY: an image that goes.
+    note(Goes(fence, unsafe { (*im).img.addr() }));
 }
 
 static NO_ROOM: AtomicBool = AtomicBool::new(false);
@@ -178,6 +211,10 @@ fn set_up() {
     host.segments = SEGMENTS.as_ptr().cast();
     (host.compile, host.descriptor_set, host.barrier) = (compile, set_of, barrier);
     host.upload.scratch = scratch;
+    (host.retire_fence, host.flush_wait, host.lifetime.done) = (recording, flush_wait, done);
+    host.queue_idle = queue_idle;
+    // SAFETY: called with its own type.
+    host.after = unsafe { std::mem::transmute::<*const (), _>(after as *const ()) };
     // SAFETY: numbers, flags and null pointers.
     let mut dev: PnVkbTexDevice = unsafe { std::mem::zeroed() };
     dev.fns = fns;
@@ -213,6 +250,130 @@ fn image(
 fn an_image_has_its_content_before_it_is_read() {
     set_up();
     blocks_the_gpu_wrote_are_encoded_into_their_alias();
+    what_reads_the_pool_ends_before_a_slot_changes();
+    a_slot_keeps_the_old_image_until_the_new_one_is_filled();
+}
+
+/// The submission being recorded, and the last one that is done.
+fn at(recorded: u64, over: u64) {
+    FENCES[0].store(recorded, Relaxed);
+    FENCES[1].store(over, Relaxed);
+}
+
+/// Slot `id` is to hold `view` of `im`; whether it is written.
+fn put(id: u32, view: u64, im: &PnTexImg) -> bool {
+    let key = std::ptr::from_ref(im).addr() as u64;
+    // SAFETY: room for a view, and the only thread.
+    unsafe { pn_vkb_pool_slot_put(false, id, view, key, &mut 0) }
+}
+
+fn register(id: c_int, serial: u64) {
+    // SAFETY: numbers and null pointers.
+    let mut t: PnNvnTexture = unsafe { std::mem::zeroed() };
+    t.serial = serial;
+    // SAFETY: valid, and the only thread.
+    assert!(unsafe { pn_vkb_reg_set(id, &t, null(), false, 0) });
+}
+
+/// An image just made, in no table.
+fn another(handle: usize) -> *mut PnTexImg {
+    // SAFETY: integers and pointers: all zero is an image of nothing.
+    let mut n: PnTexImg = unsafe { std::mem::zeroed() };
+    n.img = std::ptr::without_provenance_mut(handle);
+    Box::into_raw(Box::new(n))
+}
+
+/// The IDs whose slots the next submission writes.
+fn again() -> Vec<u32> {
+    let mut id = 0;
+    // SAFETY: room for one.
+    std::iter::from_fn(|| unsafe { pn_vkb_pool_next(&mut id) }.then_some(id)).collect()
+}
+
+fn what_reads_the_pool_ends_before_a_slot_changes() {
+    let (named, other) = (
+        image(11, 0x30, [4, 4], [1, 4]),
+        image(12, 0x40, [4, 4], [1, 4]),
+    );
+    register(9, 11);
+    // `im` gets another image, whose content is only being recorded
+    let changes = |im: &mut PnTexImg, begins| {
+        // SAFETY: two images, and the only thread, here and below.
+        unsafe {
+            pn_vkb_tex_image_take(im, another(0x31));
+            assert!(matches!(steps()[..], [Goes(_, _)]));
+            pn_vkb_pool_settle(im, begins);
+        }
+        steps()
+    };
+    at(6, 5);
+    assert!(put(9, 0x99, named));
+    assert_eq!(changes(named, false), [], "nothing read the pool");
+    assert!(put(9, 0x9a, named));
+    pn_vkb_pool_reads_draw();
+    assert_eq!(changes(other, false), [], "no slot names it");
+    assert_eq!(changes(named, false), [Wait], "read in what is recorded");
+    assert!(put(9, 0x9b, named));
+    assert_eq!(changes(named, false), [], "it has been waited for");
+    assert!(put(9, 0x9c, named));
+    pn_vkb_pool_reads_draw();
+    at(8, 5);
+    assert_eq!(
+        changes(named, true),
+        [Idle],
+        "the GPU still runs what read it"
+    );
+    assert!(put(9, 0x9d, named));
+    at(8, 7);
+    pn_vkb_pool_reads_draw();
+    at(9, 8);
+    assert_eq!(changes(named, false), [], "that is done");
+    again();
+}
+
+fn a_slot_keeps_the_old_image_until_the_new_one_is_filled() {
+    let im = image(13, 0x50, [4, 4], [1, 4]);
+    // SAFETY: two images, and the only thread, here and below.
+    let late =
+        |im: &mut PnTexImg, handle| unsafe { pn_vkb_tex_image_take_late(im, another(handle)) };
+    let begins = || unsafe { pn_vkb_tex_prune(false) };
+    register(10, 13);
+    at(20, 18);
+    again();
+    late(im, 0x51);
+    assert_eq!(steps(), [Goes(20, 0x50)], "no slot names it");
+    again();
+
+    assert!(put(10, 0xa0, im));
+    late(im, 0x52);
+    assert_eq!(im.img.addr(), 0x52, "what a draw binds is the new one");
+    assert_eq!((again(), steps()), (vec![10], vec![]), "the old one stays");
+    assert!(!put(10, 0xa1, im), "and so does the slot");
+    assert!(put(11, 0xa1, im), "one that did not name it can");
+    at(21, 19);
+    begins();
+    assert!(!put(10, 0xa1, im), "the GPU is not there yet");
+    late(im, 0x53);
+    assert_eq!(steps(), [Goes(21, 0x52)], "no slot names that one's views");
+    at(22, 20);
+    begins();
+    assert!(!put(10, 0xa2, im), "nor is it done with the second");
+    again();
+    at(23, 21);
+    begins();
+    assert_eq!(steps(), [Goes(23, 0x51)], "what is recorded may read it");
+    let mut slots = again();
+    slots.sort();
+    assert_eq!(slots, [10, 11]);
+    assert!(put(10, 0xa2, im));
+
+    // it goes for another reason meanwhile
+    late(im, 0x54);
+    assert_eq!(steps(), []);
+    unsafe { pn_vkb_tex_image_take(im, another(0x55)) };
+    assert_eq!(steps(), [Goes(23, 0x54), Goes(23, 0x53)]);
+    assert!(put(10, 0xa3, im), "its slots do not wait any more");
+    again();
 }
 
 fn blocks_the_gpu_wrote_are_encoded_into_their_alias() {

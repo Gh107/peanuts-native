@@ -7748,6 +7748,17 @@ void pn_vkb_tex_image_take(vka_img *im,
                            vka_img *n);
 
 /**
+ * As [`pn_vkb_tex_image_take`], for an image whose whole content the CPU has and what is being recorded uploads. A slot of
+ * the pool is read by what the GPU has not run yet, too, so the slots that name `im` keep the image before until the upload is
+ * done; what a draw binds itself is the new one at once. How many slots are written again: now, or then.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_image_take`].
+ */
+uint32_t pn_vkb_tex_image_take_late(vka_img *im,
+                                    vka_img *n);
+
+/**
  * One more reference to `im` for a user outside the recording thread, who uses it now.
  *
  * # Safety
@@ -7916,7 +7927,8 @@ bool pn_vkb_pool_next(uint32_t *id);
 
 /**
  * Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
- * image `im` (0: of none that goes) and holds another, which `old` takes (0: none known).
+ * image `im` (0: of none that goes) and holds another, which `old` takes (0: none known). Not while the GPU has yet to fill
+ * that image and the slot names the one it had before ([`slots_wait`]).
  *
  * # Safety
  *
@@ -7977,6 +7989,18 @@ uint64_t pn_vkb_pool_reads_layout(void);
  * That set.
  */
 uint64_t pn_vkb_pool_reads_set(void);
+
+/**
+ * The `VkImage` of `im` is another one ([`super::lifetime::pn_vkb_tex_image_take`]), whose content the command buffer being
+ * recorded brings, and the slots that named `im` are written next. That reaches at once whatever the GPU has not run yet: what
+ * read the pool before would find the new image without its content. So it ends first: what is recorded is submitted and waited
+ * for. `begins`: the submission begins, and nothing in it has read the pool, so only those before it are waited for.
+ *
+ * # Safety
+ * What is being recorded is recorded by this thread, outside a render pass, with neither the cache's nor the pools' lock held.
+ */
+void pn_vkb_pool_settle(const vka_img *im,
+                        bool begins);
 
 /**
  * The draw or dispatch being recorded reads the pool.

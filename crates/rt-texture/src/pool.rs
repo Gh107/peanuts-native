@@ -114,6 +114,21 @@ impl Slots {
         }
     }
 
+    /// Whether a slot holds a view of `image`.
+    pub fn names(&self, image: u64) -> bool {
+        self.first.contains_key(&image)
+    }
+
+    /// Whether slot `id` holds a view of `image`.
+    pub fn holds(&self, id: u32, image: u64) -> bool {
+        image != 0 && self.held.get(id as usize).is_some_and(|s| s.image == image)
+    }
+
+    /// Whether slot `id` holds a view that is gone ([`Self::lose`]).
+    pub fn lost(&self, id: u32) -> bool {
+        self.held.get(id as usize).is_some_and(|s| s.image == GONE)
+    }
+
     /// Slot `id` is to hold `view` of `image` (0: of none that goes): the view it held (0: none known) when it is to be
     /// written, None when it holds that view already or there is none to hold.
     pub fn put(&mut self, id: u32, view: u64, image: u64) -> Option<u64> {

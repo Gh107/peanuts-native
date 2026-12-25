@@ -5,11 +5,12 @@
 //!
 //! An image that goes, and one whose `VkImage` is another's from now on, takes its views with it. The slots of the pool's
 //! tables that hold one are to be written again ([`super::pool`]): no slot names a view that is gone when a submission that
-//! began after it reads the pool.
+//! began after it reads the pool. Those of an image that the CPU's content is still uploaded into wait for it.
 //!
 //! The caller of everything here holds the cache's lock.
 
-use super::pool::image_lost;
+use super::pool::{image_lost, slots_go_on, slots_ready, slots_wait};
+use super::registry::pn_vkb_reg_again;
 use super::upload::tracked;
 use super::{Tex, tex};
 use crate::diag::cfmt::Ptr;
@@ -134,6 +135,53 @@ impl Tex {
         }
     }
 
+    /// `im` gets the `VkImage` of `n`, and `n` the one it had.
+    unsafe fn take(&self, im: *mut PnTexImg, n: *mut PnTexImg) {
+        // SAFETY: the caller's contract: two images, and the cache's lock.
+        unsafe {
+            if self.watched().0 {
+                pn_mem_sh_move(im.addr() as u64, n.addr() as u64, self.last_fence());
+            }
+            (*cache()).bytes -= (*im).take_over(&mut *n);
+            (*cache()).views_change();
+        }
+    }
+
+    /// `old`, which has a `VkImage` that `im` had, goes: when the GPU is done with what was recorded and nobody holds `im`, for
+    /// a holder may read it unlocked.
+    unsafe fn let_go(&self, im: *mut PnTexImg, old: *mut PnTexImg) {
+        // SAFETY: as above.
+        unsafe {
+            if (*im).holds != 0 {
+                (*old).zold = std::mem::replace(&mut (*im).zold, old);
+            } else {
+                self.destroy_after(self.last_fence(), old);
+            }
+        }
+    }
+
+    /// The slots that name `im` are written again at the next submission, also when they were to wait.
+    unsafe fn slots_lose(&self, im: *mut PnTexImg) {
+        image_lost(im);
+        if let Some(old) = slots_go_on(im) {
+            // SAFETY: the caller's contract; nothing else has it.
+            unsafe { self.let_go(im, old) };
+        }
+    }
+
+    /// The slots whose images the GPU has filled by now ([`pn_vkb_tex_image_take_late`]) are written again.
+    ///
+    /// # Safety
+    /// The caller holds the cache's lock.
+    pub(super) unsafe fn slots_catch_up(&self) {
+        // SAFETY: a plain query.
+        let done = unsafe { (self.host.lifetime.done)() };
+        while let Some(im) = slots_ready(done) {
+            // SAFETY: an image that goes takes its entry with it.
+            unsafe { self.slots_lose(im) };
+        }
+    }
+
     /// Lets go of a reference to `im`; with the last one it goes, and with a level child its reference on its parent.
     pub(super) unsafe fn unref(&self, c: *mut PnTexCache, mut im: *mut PnTexImg) {
         loop {
@@ -144,8 +192,10 @@ impl Tex {
                 return;
             }
             // SAFETY: its last reference went.
-            unsafe { (*c).forget(im) };
-            image_lost(im);
+            unsafe {
+                (*c).forget(im);
+                self.slots_lose(im);
+            }
             // SAFETY: the cache, here and below.
             let recorded = unsafe { (*c).recorded.load(Acquire) }.max(self.last_fence());
             let mut fence = image.last_fence.max(recorded);
@@ -217,19 +267,35 @@ pub unsafe extern "C" fn pn_vkb_tex_image_take(im: *mut PnTexImg, n: *mut PnTexI
     };
     // SAFETY: the caller's contract.
     unsafe {
-        let fence = t.last_fence();
-        if t.watched().0 {
-            pn_mem_sh_move(im.addr() as u64, n.addr() as u64, fence);
-        }
-        (*cache()).bytes -= (*im).take_over(&mut *n);
-        if (*im).holds != 0 {
-            (*n).zold = std::mem::replace(&mut (*im).zold, n);
-        } else {
-            t.destroy_after(fence, n);
-        }
-        (*cache()).views_change();
+        t.take(im, n);
+        t.let_go(im, n);
+        t.slots_lose(im);
     }
-    image_lost(im);
+}
+
+/// As [`pn_vkb_tex_image_take`], for an image whose whole content the CPU has and what is being recorded uploads. A slot of
+/// the pool is read by what the GPU has not run yet, too, so the slots that name `im` keep the image before until the upload is
+/// done; what a draw binds itself is the new one at once. How many slots are written again: now, or then.
+///
+/// # Safety
+/// As [`pn_vkb_tex_image_take`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_image_take_late(im: *mut PnTexImg, n: *mut PnTexImg) -> u32 {
+    let Some(t) = tex() else {
+        return 0;
+    };
+    // SAFETY: the caller's contract.
+    unsafe {
+        t.take(im, n);
+        let (waits, goes) = slots_wait(im, n, t.last_fence());
+        if let Some(old) = goes {
+            t.let_go(im, old);
+        }
+        if !waits {
+            t.slots_lose(im);
+        }
+        pn_vkb_reg_again(im)
+    }
 }
 
 /// One more reference to `im` for a user outside the recording thread, who uses it now.

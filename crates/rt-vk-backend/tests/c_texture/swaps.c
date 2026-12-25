@@ -22,6 +22,7 @@ static uint32_t notes;   // that they are called counts, not between which comma
 static void vka_imem_zowned(void) { notes += 100; }
 static unsigned redirty_ids(vka_img *im) { notes++; return (unsigned)im->serial % 5; }
 #define pn_vkb_reg_again redirty_ids
+#define pn_vkb_tex_image_take_late(im, n) (pn_vkb_tex_image_take(im, n), redirty_ids(im))   // (no slot is held here, so nothing waits: ../image_content.rs)
 static void redo_add_locked(vka_img *im) { notes += 10000; }
 static int img_pool_dead(vka_img *im) { return im->serial % 11 == 3; }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(109); put64((uintptr_t)im->img); put(t->d.flags); }

@@ -82,6 +82,56 @@ static SLOTS: [Mutex<Slots>; 2] = [const { Mutex::new(Slots::new()) }; 2];
 /// The texture IDs registered anew, and those whose slots are to be written again.
 static AGAIN: Mutex<Again> = Mutex::new(Again::new());
 
+/// An image that has another `VkImage`, which the GPU has yet to fill: the slots that name it keep the one before.
+struct Late {
+    im: usize,
+    /// The image that has the `VkImage` the slots name, with its views.
+    old: usize,
+    /// The fence of the submission that fills the new one.
+    ready: u64,
+}
+
+static LATE: Mutex<Vec<Late>> = Mutex::new(Vec::new());
+
+/// The slots that name `im` keep what they hold until `ready` is done. false: none does. Else what goes now: `old`, which has
+/// the `VkImage` that `im` had, or none when that is the one the slots name.
+pub(super) fn slots_wait(
+    im: *const PnTexImg,
+    old: *mut PnTexImg,
+    ready: u64,
+) -> (bool, Option<*mut PnTexImg>) {
+    if !SLOTS.iter().any(|s| lock(s).names(im.addr() as u64)) {
+        return (false, Some(old));
+    }
+    let mut late = lock(&LATE);
+    if let Some(l) = late.iter_mut().find(|l| l.im == im.addr()) {
+        l.ready = ready;
+        return (true, Some(old));
+    }
+    late.push(Late {
+        im: im.addr(),
+        old: old.expose_provenance(),
+        ready,
+    });
+    (true, None)
+}
+
+/// The slots that name `im` wait no longer: the image that has the `VkImage` they name goes.
+pub(super) fn slots_go_on(im: *const PnTexImg) -> Option<*mut PnTexImg> {
+    let mut late = lock(&LATE);
+    let at = late.iter().position(|l| l.im == im.addr())?;
+    Some(std::ptr::with_exposed_provenance_mut(
+        late.swap_remove(at).old,
+    ))
+}
+
+/// An image whose new `VkImage` is filled, now that `done` is.
+pub(super) fn slots_ready(done: u64) -> Option<*mut PnTexImg> {
+    let late = lock(&LATE);
+    let l = late.iter().find(|l| l.ready <= done)?;
+    Some(std::ptr::with_exposed_provenance_mut(l.im))
+}
+
 /// The views of `im` go: the slots that hold one are written again at the next submission.
 pub(super) fn image_lost(im: *const PnTexImg) {
     let mut again = lock(&AGAIN);
@@ -365,7 +415,8 @@ pub unsafe extern "C" fn pn_vkb_pool_next(id: *mut u32) -> bool {
 }
 
 /// Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
-/// image `im` (0: of none that goes) and holds another, which `old` takes (0: none known).
+/// image `im` (0: of none that goes) and holds another, which `old` takes (0: none known). Not while the GPU has yet to fill
+/// that image and the slot names the one it had before ([`slots_wait`]).
 ///
 /// # Safety
 ///
@@ -378,7 +429,9 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
     im: u64,
     old: *mut u64,
 ) -> bool {
-    let held = lock(&SLOTS[usize::from(storage)]).put(id, view, im);
+    let mut slots = lock(&SLOTS[usize::from(storage)]);
+    let waits = slots.holds(id, im) && lock(&LATE).iter().any(|l| l.im as u64 == im);
+    let held = if waits { None } else { slots.put(id, view, im) };
     // SAFETY: as documented.
     unsafe { *old = held.unwrap_or(0) };
     held.is_some()
@@ -488,9 +541,54 @@ pub extern "C" fn pn_vkb_pool_reads_set() -> u64 {
     reported().map_or(0, |b| b.set)
 }
 
+/// The fence of the last submission that reads the pool.
+static READ_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// The `VkImage` of `im` is another one ([`super::lifetime::pn_vkb_tex_image_take`]), whose content the command buffer being
+/// recorded brings, and the slots that named `im` are written next. That reaches at once whatever the GPU has not run yet: what
+/// read the pool before would find the new image without its content. So it ends first: what is recorded is submitted and waited
+/// for. `begins`: the submission begins, and nothing in it has read the pool, so only those before it are waited for.
+///
+/// # Safety
+/// What is being recorded is recorded by this thread, outside a render pass, with neither the cache's nor the pools' lock held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pool_settle(im: *const PnTexImg, begins: bool) {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let Some(t) = tex() else {
+        return;
+    };
+    // SAFETY: plain queries, and the caller's contract.
+    unsafe {
+        if (t.host.lifetime.done)() >= READ_UNTIL.load(Relaxed) || !t.leaves_slots(im) {
+            return;
+        }
+        let ends = if begins {
+            t.host.queue_idle
+        } else {
+            t.host.flush_wait
+        };
+        if ends() == 0 {
+            return;
+        }
+    }
+    READ_UNTIL.store(0, Relaxed);
+    if SAID.fetch_add(1, Relaxed) < 8 {
+        t.log("texture pool: waited for what still reads it, a texture it names has another image now".into());
+    }
+}
+
+/// Whether slot `id` holds a view of an image that has gone or left it.
+pub(super) fn slot_lost(storage: bool, id: u32) -> bool {
+    lock(&SLOTS[usize::from(storage)]).lost(id)
+}
+
 /// The draw or dispatch being recorded reads the pool.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pool_reads_draw() {
+    if let Some(t) = tex() {
+        // SAFETY: a plain query.
+        READ_UNTIL.store(unsafe { (t.host.retire_fence)() }, Relaxed);
+    }
     if reported().is_some() {
         READING.store(true, Relaxed);
     }

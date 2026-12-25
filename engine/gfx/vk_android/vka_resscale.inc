@@ -128,11 +128,11 @@ int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no) return 0;   // (rs_no is
 int vka_tex_rs_up(vka_img *im, VkCommandBuffer cb) {
     if (!im || !vka_rs_on()) return 0;
     if (im->rsc) return 1;   // (changes on the recording thread only, which is the one asking)
-    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, 1, 0, 0); pthread_mutex_unlock(&g_tmu); return r;
+    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, 1, 0, 0); follow_unlock(im, cb, r > 0); return r;
 }
 int vka_tex_rs_down(vka_img *im, VkCommandBuffer cb, int why) {
     if (!im || !im->rsc) return 1;
-    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, 0, why, 0); pthread_mutex_unlock(&g_tmu); return r > 0;
+    pthread_mutex_lock(&g_tmu); int r = rs_set_locked(im, cb, 0, why, 0); follow_unlock(im, cb, r > 0); return r > 0;
 }
 // The `res scale:` line of the replay statistics (vka_exec.c gpb_set_frame, every 300 frames): empty while the scale is off
 void vka_rs_stats(char *b, size_t n, double frames) {

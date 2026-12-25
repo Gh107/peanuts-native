@@ -7,7 +7,7 @@
 //! [`pn_vkb_reg_elements`]).
 
 use super::lifetime::cache;
-use super::pool::pn_vkb_pool_again;
+use super::pool::{pn_vkb_pool_again, slot_lost};
 use super::{Tex, tex, write_text};
 use crate::diag::cfmt::{Hex, Ptr};
 use rt_ir::objects::{PnNvnTexture, PnNvnTextureView};
@@ -86,6 +86,19 @@ impl Tex {
             let now = (self.host.images.pool_live)(r.t.pool.cast(), null_mut(), null_mut());
             let kept = || pn_mem_pool_registration_live(r.t.pool, r.pgen, mem, r.t.off, r.t.L.size);
             now != r.pgen && (now == 0 || !kept())
+        }
+    }
+
+    /// Whether a slot of a texture that has the image `im` holds a view that is gone, as `im` has another `VkImage` now.
+    pub(super) fn leaves_slots(&self, im: *const PnTexImg) -> bool {
+        // SAFETY: the lock is held in between.
+        unsafe {
+            (self.host.write_back.lock)(1);
+            let any = registry().registered().any(|(id, r)| {
+                image_of(r.t.serial) == (true, im.cast_mut()) && slot_lost(r.img, id as u32)
+            });
+            (self.host.write_back.lock)(0);
+            any
         }
     }
 

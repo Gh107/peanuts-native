@@ -817,7 +817,10 @@ unsafe fn write_line(line: &str, out: *mut c_char, size: usize) {
 pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
     if let Some(t) = tex() {
         // SAFETY: the caller's contract.
-        unsafe { t.prune(cache(), urgent) };
+        unsafe {
+            t.slots_catch_up();
+            t.prune(cache(), urgent);
+        }
     }
 }
 
