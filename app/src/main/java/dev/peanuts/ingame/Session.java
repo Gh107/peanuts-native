@@ -52,6 +52,7 @@ public final class Session {
     private static int wattCount;
     private static volatile float low1 = Float.NaN, nowFps = Float.NaN, nowWatts = Float.NaN;
     private static float ampsAvg = Float.NaN;
+    private static String powerNote, powerSeen;   // the power line the log got last, and the one of the look before
     private static volatile int level = -1, minutesLeft = -1, socNow = dev.peanuts.overlay.SocTemp.NONE, socPeak = Integer.MIN_VALUE;
     private static volatile boolean charging;
     private static volatile double whLeft = Double.NaN;
@@ -112,6 +113,9 @@ public final class Session {
         if (t != dev.peanuts.overlay.SocTemp.NONE && (socPeak == Integer.MIN_VALUE || t > socPeak)) socPeak = t;
         float f = Float.NaN, w = Float.NaN;
         if (fresh > 0) {   // the game presented frames since the last look: it plays
+            String note = GameStats.powerNote(charging, nowWatts);
+            if (note.equals(powerSeen) && !note.equals(powerNote)) { powerNote = note; dev.peanuts.app.Native.note(note + (charging || Float.isNaN(nowWatts) ? "" : String.format(java.util.Locale.ROOT, " (%.1f W now)", nowWatts))); }   // seen twice: the first look after the cable is out may have no reading yet
+            powerSeen = note;
             nowFps = GameStats.fps(frames, fn);
             float[] s = Arrays.copyOf(frames, fn);
             Arrays.sort(s);
@@ -136,7 +140,7 @@ public final class Session {
             int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100), st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
             level = l >= 0 && sc > 0 ? l * 100 / sc : -1;
             mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            boolean ch = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            boolean ch = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
             if (ch != charging) ampsAvg = Float.NaN;
             charging = ch;
         }
