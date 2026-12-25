@@ -10,7 +10,6 @@ Updates 1.3.0 (v262144) and 1.4.1 (v393216) over the base game, SDK 7.3.2. Updat
 | `pad_layout full` | `game.tsv` | the 3D gamepad layout |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | from the NSP script's provisional profile |
 | Node area cut and 2 MB alignment of large regions (SDK 20's) | `packer/sdk_patches.py` SDK-wide rules, `sdk` build `fcf93a41…` | DRAGON QUEST XI S's build, cut by the SDK-wide rules; Odyssey has no virtual address memory and never allocates an address region |
-| `core_preempt lock` | `game.tsv` | the threads of one core take turns for the first 20 s ([Threads](#threads)) |
 
 No `patches.py`. `op_mode` stays docked: Odyssey only takes its motion moves in its default docked mode.
 
@@ -33,6 +32,7 @@ No `patches.py`. `op_mode` stays docked: Odyssey only takes its motion moves in 
 ## Threads
 
 - **Two threads in one heap (AYN Thor, Turnip, 1.3.0, new save, 2026-12-25).** One start crashed at the first mode choice: `CRASH sig=11 addr=0 pc=main+0x954fc4`. The heap had given one address twice: to the archive of `LayoutData/ModeSelect` (0x58 bytes, the heap's next block starts right behind it) and to the archive device of another resource (0x88 bytes). The call for a file then went through a wrong function table. The game makes 21 of its 24 heaps without a lock (`main+0x951150`, last argument 0). `FileLoadThread` (priority 45) and the threads that load a scene (47) are all pinned to core 0, where Horizon runs one at a time; the host runs a woken thread of lower priority beside its waker ([Two threads of one core in a heap without a lock](../../peanuts-docs/reference/threads.md#two-threads-of-one-core-in-a-heap-without-a-lock)). `core_preempt lock` keeps them apart for the first 20 s. **Not proven on a device:** a second start without the lock ran 90 s without a crash, so a few starts with it say little, and scenes loaded later are not covered. A cut of `main+0x951150` to `mov w5, #1` would switch on the game's own heap lock for good (not tried).
+- **`core_preempt lock` for it was tried and left out (AYN Thor, Turnip, 2026-12-25).** The threads of a core then take turns for the first 20 s. The mode choice came after 14.9 and 15.9 s instead of 13.3, 13.7 and 13.7 s, and 6 and 7 frames of the first 20 s took 50 ms or more (up to 353 ms) instead of none. The crash was seen once, and only with a new save. `DM_CORE_PREEMPT=lock` turns it on by hand.
 
 ## Movies
 

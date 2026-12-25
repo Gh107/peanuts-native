@@ -137,7 +137,7 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 - **Symptom:** a rare crash while a scene or a boot loads, in the game's own code, on an object whose first words belong to another object: a virtual call that lands in an unrelated function, a heap block that is given out twice (Super Mario Odyssey: `CRASH sig=11 addr=0 pc=main+0x954fc4` at the first mode choice).
 - **Cause:** Horizon runs one thread of a core at a time, so a game may share an unlocked heap between threads that are pinned to one core. The host gives each thread a pthread and holds a waker only for a woken thread of higher priority ([Same-core wake handoffs](#same-core-wake-handoffs)). A woken thread of lower priority runs beside its waker, and both change the heap's free list.
-- **Fix:** `core_preempt lock` in the game's profile: the threads of a core take turns for the first 20 s (`DM_CORE_LOCK_SECS`). A waiter of higher priority still stops the holder anywhere in guest code, so it makes the race rare, not impossible. No rule for every game yet.
+- **Fix:** none on by itself yet. `DM_CORE_PREEMPT=lock` (`core_preempt lock` in a profile) makes the threads of a core take turns for the first 20 s (`DM_CORE_LOCK_SECS`), which makes the race rare, not impossible. It made every start of Super Mario Odyssey about 1.8 s longer and rough, so its profile does not have it.
 - **Check:** no test in the tree. A small one with two threads of one core showed it: without the lock a waker of priority 45 sees the count of the woken thread of priority 47 move all the time, with it only at the turns.
 - **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md#threads).
 
