@@ -26,41 +26,41 @@ clean 11181, written 32905; parts: clean 11785, written 32301; 83492 mprotect ca
 sum b7cf3ef6492bf91a
 log: 144 lines, 44cb384ac1bc03a4
 ---- 3 200000 40 2048 60 DM_DIRTY_BLOCK_AT=20000
-20000 e8f894f7a6cfab23
-40000 add481dbdd05e2d2
-60000 0d58e2d03ded82e8
-80000 90ccada3eb3378d6
-100000 424833fada6f2be4
-120000 4c51e73a52db981c
-140000 5e07629c6a21c493
-160000 959e124ac8966b43
-180000 4fb9fdb5bd3b3fc7
-200000 6ca4682e15a3d4bb
-clean 5172, written 38395; parts: clean 5783, written 37784; 99937 mprotect calls, 0 faults not claimed
-sum 6ca4682e15a3d4bb
-log: 1394 lines, f77983a4ad570115
+20000 e2b0c3b71ce66e49
+40000 6b17067fe04aa8ef
+60000 5acaaaefe6eb1239
+80000 d199cd4941e0b728
+100000 8e2acc275f42d158
+120000 ea10e1613e530e5d
+140000 732c4737b77a13b3
+160000 732d80ce5b3d6e8d
+180000 6c9be0fd72d15fa1
+200000 8901b3bf4cceb779
+clean 5156, written 38401; parts: clean 5783, written 37774; 98965 mprotect calls, 0 faults not claimed
+sum 8901b3bf4cceb779
+log: 1439 lines, e186ed027fb2080f
 ---- 4 100000 12 512 200 DM_DIRTY_BLOCK_AT=0;DM_DIRTY_FAULT_RUN_KB=16
-20000 e5357965e6213c10
-40000 a1c426ba3bb01ed2
-60000 e300f8a246adec89
-80000 9617027282600118
-100000 1f7fa85835c14cd7
-clean 705, written 21022; parts: clean 897, written 20830; 65806 mprotect calls, 0 faults not claimed
-sum 1f7fa85835c14cd7
-log: 1429 lines, 037c635c17b3720e
+20000 295ff27aeb0e4a38
+40000 56dfcb75cdfcee24
+60000 c0c083b81299abb0
+80000 7c2a70d2df5bf5f1
+100000 65fd599afa6b1237
+clean 718, written 21134; parts: clean 916, written 20936; 57472 mprotect calls, 0 faults not claimed
+sum 65fd599afa6b1237
+log: 1436 lines, 2cc150b2cc481311
 ---- 5 60000 5000 60000 5 -
-20000 5b44c341266f484d
-40000 f60d5993695991a9
-60000 f71248eda4d4850e
-clean 7988, written 5301; parts: clean 8295, written 4994; 29192 mprotect calls, 0 faults not claimed
-sum f71248eda4d4850e
-log: 81 lines, 6355fb7f9c65cf5f
+20000 8d5dace59d9229f8
+40000 49604ecf5e523cfa
+60000 d4a59d4827021f3b
+clean 8101, written 5200; parts: clean 8414, written 4887; 29498 mprotect calls, 0 faults not claimed
+sum d4a59d4827021f3b
+log: 79 lines, 9023882a3922ff0c
 ---- 6 100000 3 64 30 DM_DIRTY_BLOCK_KB=48;DM_DIRTY_FAULT_RUN_KB=8
-20000 578465bdfe9e50c3
-40000 8ef7127c7478e5ba
-60000 4d27068ba78f51d5
-80000 badc879ec4325022
-100000 43e1eff0c8a74395
-clean 447, written 20964; parts: clean 642, written 20769; 42934 mprotect calls, 0 faults not claimed
-sum 43e1eff0c8a74395
-log: 351 lines, fa4825872549ab15
+20000 5565048344706ace
+40000 e5223f6325d226c2
+60000 11a3f78dec52850d
+80000 a41fea12ab3a00a8
+100000 07f0b2b63b78fb38
+clean 447, written 20973; parts: clean 634, written 20786; 42564 mprotect calls, 0 faults not claimed
+sum 07f0b2b63b78fb38
+log: 342 lines, 31cea512d63b41b1

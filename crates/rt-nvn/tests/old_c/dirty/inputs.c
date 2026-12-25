@@ -1,7 +1,7 @@
 // The game and the replay: pools that come and go and share pages, uploads that protect, writes through the fault handler, writes of the host. The arguments: a seed,
 // how many steps, how many pools at most, the memory in pages, how often in 1,000 steps a protection may fail, the switches (NAME=value;..., - for none)
 // The old C ends a pool by the range of its memory, today's by the pool: with a new pool over the memory of a live one they differ, so no two live pools share a byte here
-// (the crates' unit tests have that case)
+// (the crates' unit tests have that case). Before a host's write and in a hold no release fails here: the old C left such a page protected, today's releases all around it
 #define ARENA 0x200000000000ull
 enum { PAGE = 4096, MOST = 6000, STAMPS = 64 };
 static uint64_t unclaimed;
@@ -37,12 +37,12 @@ int main(int argc, char **argv) {
             tex[t].span = nvn_dirty_span(at, n); tex[t].at = at; tex[t].n = n; tex[t].stamp = nvn_dirty_now(); num(tex[t].span != NULL); num(tex[t].stamp);
             nvn_dirty_protect(at, below(100) ? n : 0);
         } else if (what < 60) { for (unsigned k = (unsigned)below(6); k > 0; k--) { unsigned i = (unsigned)below(live); uint8_t *at = pool[i].at + below(pool[i].n); *(volatile uint8_t *)at = (uint8_t)step; } }
-        else if (what < 70) { unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = below(pool[i].n - off + 1) + (below(8) ? 0 : 5 * PAGE); if (prepare) prepare(pool[i].at + off, n); }
+        else if (what < 70) { unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = below(pool[i].n - off + 1) + (below(8) ? 0 : 5 * PAGE); fail = 0; if (prepare) prepare(pool[i].at + off, n); }
         else if (what < 92 && tex[t].at) {
             size_t off = below(tex[t].n), n = below(tex[t].n - off + 1), lo = 5, hi = 5; uint64_t stamp = tex[t].stamp - (below(10) ? 0 : below(tex[t].stamp + 1));
             int whole = nvn_dirty_since(tex[t].at, tex[t].n, stamp), part = nvn_dirty_since_span(tex[t].span, tex[t].at + off, n, stamp), b = nvn_dirty_bounds_since(tex[t].span, tex[t].at + off, n, stamp, &lo, &hi);
             num((uint64_t)whole); num((uint64_t)part); num((uint64_t)b); num(lo); num(hi); seen[whole != 0]++; seen[2 + (part != 0)]++;
-        } else if (what < 94) { uint8_t *at = arena + below(pages) * PAGE; nvn_dirty_hold(at, below(60) * PAGE); num(nvn_dirty_now()); nvn_dirty_unhold(); }
+        } else if (what < 94) { uint8_t *at = arena + below(pages) * PAGE; fail = 0; nvn_dirty_hold(at, below(60) * PAGE); num(nvn_dirty_now()); nvn_dirty_unhold(); }
         else if (what < 97 && tex[t].at) nvn_dirty_unprotect_unused(tex[t].at, tex[t].n);
         else if (what == 97 && below(40) == 0) nvn_dirty_release_all();
         else if (what == 98 && below(steps / 100) == 0) num(nvn_dirty_block_at_least((size_t)1 << (10 + below(9))));
