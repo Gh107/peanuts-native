@@ -29,23 +29,14 @@ int vka_bcn_is_nvn(int f) {
 int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
                             const uint8_t *src, size_t src_row_bytes,
                             uint8_t *dst, size_t dst_row_bytes) {
-    PnBcnFormatInfo info;
-    if (!src || !dst || !w || !h || !d || !pn_bcn_format_info(nf, &info)) return 0;
-    size_t nx = ((size_t)w + 3u) / 4u;
-    size_t ny = ((size_t)h + 3u) / 4u;
-    size_t s_stride = src_row_bytes ? src_row_bytes : nx * (size_t)info.block_bytes;
-    size_t d_stride = dst_row_bytes ? dst_row_bytes : (size_t)w * (size_t)info.bytes_per_pixel;
-    if (s_stride < nx * (size_t)info.block_bytes) return 0;
-    if (d_stride < (size_t)w * (size_t)info.bytes_per_pixel) return 0;
-    if ((size_t)d > SIZE_MAX / ny || ((size_t)d * ny) > SIZE_MAX / s_stride) return 0;
-    if ((size_t)d > SIZE_MAX / (size_t)h || ((size_t)d * (size_t)h) > SIZE_MAX / d_stride) return 0;
-    size_t src_len = (size_t)d * ny * s_stride;
-    size_t dst_len = (size_t)d * (size_t)h * d_stride;
-    int ok = pn_bcn_decode_surface(nf, w, h, d, src, src_len, src_row_bytes,
-                                   dst, dst_len, dst_row_bytes) ? 1 : 0;
+    if (!pn_bcn_decode_pitched(nf, w, h, d, src, src_row_bytes, dst, dst_row_bytes)) return 0;
 #ifdef TESTLAB_INJECT_BCN
-    if (ok) testlab_inject_bcn_corrupt(dst, w, h, d, d_stride, info.bytes_per_pixel);
+    PnBcnFormatInfo info;
+    if (pn_bcn_format_info(nf, &info)) {
+        size_t pitch = dst_row_bytes ? dst_row_bytes : (size_t)w * info.bytes_per_pixel;
+        testlab_inject_bcn_corrupt(dst, w, h, d, pitch, info.bytes_per_pixel);
+    }
 #endif
-    return ok;
+    return 1;
 }
 #endif

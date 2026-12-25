@@ -90,7 +90,7 @@ class HalRtMigrationTests(unittest.TestCase):
         for fn in (
             "pn_bcn_is_nvn_format(",
             "pn_bcn_format_info(",
-            "pn_bcn_decode_surface(",
+            "pn_bcn_decode_pitched(",
         ):
             self.assertIn(fn, bcn_c)
         self.assertNotIn("getenv(", bcn_c)

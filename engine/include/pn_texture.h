@@ -1666,7 +1666,7 @@ bool pn_bcn_format_info(int32_t nvn_format, struct PnBcnFormatInfo *out);
  *
  * # Safety
  * `src` must point to at least `src_len` readable bytes and `dst` must point to at least
- * `dst_len` writable bytes.
+ * `dst_len` writable bytes. The buffers must not overlap.
  */
 bool pn_bcn_decode_surface(int32_t nvn_format,
                            uint32_t width,
@@ -1677,6 +1677,22 @@ bool pn_bcn_decode_surface(int32_t nvn_format,
                            size_t src_row_bytes,
                            uint8_t *dst,
                            size_t dst_len,
+                           size_t dst_row_bytes);
+
+/**
+ * Decode a BCn surface with row pitches in bytes. Zero selects tightly packed rows.
+ *
+ * # Safety
+ * For valid dimensions and pitches, the non-null buffers must be disjoint and cover
+ * every full pitched row in every slice, including padding. The destination must be writable.
+ */
+bool pn_bcn_decode_pitched(int32_t nvn_format,
+                           uint32_t width,
+                           uint32_t height,
+                           uint32_t depth,
+                           const uint8_t *src,
+                           size_t src_row_bytes,
+                           uint8_t *dst,
                            size_t dst_row_bytes);
 
 /**
