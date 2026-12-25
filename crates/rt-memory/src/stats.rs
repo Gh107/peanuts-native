@@ -26,6 +26,9 @@ struct GivebackStats {
     pages: u64,
     nz_pages: u64,
     ns: u64,
+    /// Of them those a thread of the game's waited for.
+    game: u64,
+    game_ns: u64,
 }
 
 static GIVEBACK_STATS: Mutex<GivebackStats> = Mutex::new(GivebackStats {
@@ -33,6 +36,8 @@ static GIVEBACK_STATS: Mutex<GivebackStats> = Mutex::new(GivebackStats {
     pages: 0,
     nz_pages: 0,
     ns: 0,
+    game: 0,
+    game_ns: 0,
 });
 
 struct RelStats {
@@ -57,6 +62,7 @@ pub unsafe extern "C" fn pn_mem_format_giveback_stats(
     npages: u64,
     nz_cnt: u64,
     dt_ns: u64,
+    game: bool,
     gb_fence_ns: u64,
     gb_pl_ns: u64,
     out: *mut c_char,
@@ -70,6 +76,10 @@ pub unsafe extern "C" fn pn_mem_format_giveback_stats(
         st.pages = st.pages.wrapping_add(npages);
         st.nz_pages = st.nz_pages.wrapping_add(nz_cnt);
         st.ns = st.ns.wrapping_add(dt_ns);
+        if game {
+            st.game += 1;
+            st.game_ns = st.game_ns.wrapping_add(dt_ns);
+        }
         if st.n > 4 && (st.n & 31) != 0 {
             return false;
         }
@@ -78,7 +88,7 @@ pub unsafe extern "C" fn pn_mem_format_giveback_stats(
         } else {
             0.0
         };
-        let line = format!(
+        let mut line = format!(
             "placed memory: {} give-backs: {:.1} MiB non-zero of {:.1} MiB ({:.0}% skipped), {:.0} ms copying; waited for the GPU {:.0} ms, for the placement lock {:.0} ms",
             st.n,
             st.nz_pages as f64 / 256.0,
@@ -88,6 +98,10 @@ pub unsafe extern "C" fn pn_mem_format_giveback_stats(
             gb_fence_ns as f64 / 1e6,
             gb_pl_ns as f64 / 1e6,
         );
+        if st.game != st.n {
+            let ms = st.game_ns as f64 / 1e6;
+            line += &format!("; {} of them on the game's threads, {ms:.0} ms", st.game);
+        }
         // SAFETY: `out` is null or holds `cap` bytes.
         unsafe { write_cstr(&line, out, cap) };
         true

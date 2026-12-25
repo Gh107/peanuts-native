@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""A game's thread that finalizes a memory pool waits neither for the GPU nor for the copy of its bytes (engine/gfx/vk_android/vka_mem.c gpb_pool_del, crates/rt-memory
+seg_linger.rs), and what it, the GPU or a new pool at that address reads there meanwhile is what the game wrote. tests/native/t_pool_churn.c is the game."""
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_tools import HOST_CC, ROOT, host_hal_lib  # noqa: E402
+
+PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'engine/gfx/nvn/nvn_dirty.c', 'tests/native/t_pool_churn.c')
+ON_ITS_THREAD, ON_THE_GAMES, WITHOUT_LINGERING = '1', '0', '2'
+
+
+@unittest.skipUnless(sys.platform == 'linux' and HOST_CC, 'vka_mem.c runs on Linux, against a driver of the test\'s own')
+class PoolChurn(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.dir.cleanup)
+        cls.memory = memory = runpy.run_path(str(ROOT / 'crates/rt-vk-backend/tests/c_memory/generate.py'))
+        cls.tmp, cls.lib = tmp, lib = Path(cls.dir.name), str(host_hal_lib())
+        (tmp / 'game_profile.h').write_bytes((ROOT / 'engine/peanuts/profile/game_profile_generic.h').read_bytes())
+        (tmp / 'churn.c').write_text(''.join(f'#include "{ROOT / p}"\n' for p in PARTS), encoding='utf-8')
+        cls.exe = tmp / 'churn'
+        subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections', '-include', 'stdbool.h',
+                        '-include', ROOT / 'crates/desktop-host/include/desktop_compat.h', f'-I{tmp}', *(f'-D{d}' for d in memory['DEFINES']),
+                        *(f'-I{ROOT / i}' for i in memory['INCLUDES']), tmp / 'churn.c', lib, '-o', cls.exe, '-lm', '-lpthread', '-ldl'], check=True)
+
+    def churn(self, *args: str) -> tuple[float, int, str]:
+        """Milliseconds the game's thread spent ending pools, and how often it waited for the GPU there"""
+        r = subprocess.run([self.exe, *args], capture_output=True, text=True, errors='replace', timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-2000:])
+        found = re.search(r': ([\d.]+) ms in them on the game\'s thread, .*?, (\d+) waits for the GPU', r.stdout)
+        return float(found[1]), int(found[2]), r.stdout
+
+    def test_the_games_thread_does_not_give_back(self):
+        before, waited, _ = self.churn('150', WITHOUT_LINGERING)
+        self.assertGreater(waited, 20)
+        now, waits, said = self.churn('150', ON_ITS_THREAD)
+        self.assertEqual(waits, 0, said)
+        self.assertLess(now * 5, before, said)
+
+    def test_the_bytes_are_right_in_the_worlds_of_c_memory(self):
+        os.environ['BESIDE'] = '1'   # (inputs.c: with the give-back thread)
+        self.addCleanup(os.environ.pop, 'BESIDE')
+        said = self.memory['run'](ROOT, self.lib, self.tmp, None).splitlines()
+        self.assertEqual([w for w in said if not w.endswith(' holds')], [])
+        self.assertEqual(len(said), self.memory['WORLDS'])
+
+    def test_the_bytes_are_right_when_allocations_fail(self):
+        for how in (ON_ITS_THREAD, ON_THE_GAMES):
+            with self.subTest(how=how):
+                self.assertNotIn(' 0 without memory', self.churn('100', how, '3')[2])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1127,10 +1127,6 @@ typedef struct PnSegLingerDecision {
      * Number of victim start addresses written into `evict_lo_out`.
      */
     uint32_t evict_count;
-    /**
-     * `true` when overflow give-backs should be routed through the async give-back worker.
-     */
-    bool async_gb;
 } PnSegLingerDecision;
 
 /**
@@ -2536,6 +2532,23 @@ struct PnSegLingerDecision pn_mem_linger_on_release(uint64_t lo,
                                                     size_t evict_cap);
 
 /**
+ * As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_wait`]): the segment lingers until
+ * that thread takes it. `false`: it does not, and the caller gives it back.
+ *
+ * # Safety
+ * `cfg` is null or valid.
+ */
+bool pn_mem_linger_later(uint64_t lo,
+                         uint64_t hi,
+                         uint64_t now_ns,
+                         const struct PnSegLingerCfg *cfg);
+
+/**
+ * Whether a lingering segment is due to go; if none is, `false` once one may be, or another came.
+ */
+bool pn_mem_linger_wait(uint64_t now_ns);
+
+/**
  * Claims a lingering segment whose reference count just transitioned `0 -> 1`.
  */
 bool pn_mem_linger_claim(uint64_t lo);
@@ -3287,6 +3300,7 @@ bool pn_mem_sa_note(size_t size, PnSaResult result, struct PnSaCounts *out);
 bool pn_mem_format_giveback_stats(uint64_t npages,
                                   uint64_t nz_cnt,
                                   uint64_t dt_ns,
+                                  bool game,
                                   uint64_t gb_fence_ns,
                                   uint64_t gb_pl_ns,
                                   char *out,

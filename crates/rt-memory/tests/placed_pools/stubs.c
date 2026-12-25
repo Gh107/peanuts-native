@@ -98,6 +98,7 @@ static int spawn(const char *name, void *(*run)(void *), void *arg) {
 #define pthread_cond_broadcast(c) sim_signal(c)
 #define pthread_create(t, attr, run, arg) (spawn("give-back", run, arg) < 0)
 #define pthread_setname_np(...) ((void)0)
+#define pthread_detach(t) ((void)0)
 #define __builtin_thread_pointer() ((void *)&threads[self])
 
 // ---------- The host and the driver ----------
@@ -136,6 +137,7 @@ static pthread_mutex_t g_pl = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_placed_bytes, g_placed_peak, g_placed_logged;
 static _Atomic uint64_t g_place_ns, g_place_bytes, g_place_n, g_give_ns, g_lkw_rec_ns, g_lkw_oth_ns;
 static __thread uint64_t t_place_bytes, t_pend_ns;
+static __thread bool t_sweeps;
 static _Atomic uint32_t vka_seg_gen;
 static int release_part(void) { return 1; }
 static uint32_t tier = 1; static int trim_level;
@@ -173,3 +175,13 @@ static void sim_pend_wait(uint64_t lo, uint64_t hi) {
 #define pn_mem_pend_add sim_pend_add
 #define pn_mem_pend_done sim_pend_done
 #define pn_mem_pend_wait sim_pend_wait
+
+// The give-back thread's look for a segment that is due (crates/rt-memory ffi.rs pn_mem_linger_wait), likewise: it looks whenever it has its turn, and now and then it sweeps
+static bool sim_linger_wait(uint64_t now) {
+    (void)now; static int alone;
+    int others = 0; for (int i = 0; i < nthreads; i++) others += i != self && can_run(i);
+    alone = others ? 0 : alone + 1; if (alone > 1000) die("nobody can go on");
+    threads[self].idle = 1; go_on(others != 0); threads[self].idle = 0;
+    return below(4) == 0;
+}
+#define pn_mem_linger_wait sim_linger_wait

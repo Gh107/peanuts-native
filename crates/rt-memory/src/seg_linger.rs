@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Bounded placed-segment linger cache (`refs == 0` grace period) with sliding-window churn
-//! detection and adaptive async give-back hysteresis.
+//! detection.
 //!
 //! When a pool's reference count on a placed segment drops to zero (`PlacedMap`), keeping the
 //! segment briefly avoids expensive allocate / copy churn when the game re-maps the same guest
-//! range moments later. Urgent OS memory trims (`trim_level >= 10`), high map pressure
-//! (`map_pressure_pct >= 65`), `AhbAlias`, `ExportedAlias`, and `ShadowBufferPool` bypass
-//! lingering completely (and never route give-backs onto the async worker).
+//! range moments later. Urgent OS memory trims (`trim_level >= 10`) and high map pressure
+//! (`map_pressure_pct >= 65`) end it at once.
+//!
+//! A segment is given back by a thread of its own ([`SegLinger::on_release_later`], [`SegLinger::sweep`]): the copy takes
+//! milliseconds, and the game's thread that finalized the pool waited for it. Until that thread takes the segment it is
+//! placed with the bytes in it, so whoever reads the memory finds them, and a pool made over it has it back without a copy.
+//! With `DM_VK_GIVEBACK_ASYNC=0` ([`SegLinger::on_release`]) what cannot linger goes on the game's thread, and only
+//! `PlacedMap` lingers.
 
 use crate::pool_policy::PnRamTier;
 use crate::strategy::PnMemChoice;
@@ -18,14 +23,15 @@ const SEC_NS: u64 = 1_000_000_000;
 /// Sliding window for give-back rate measurement: 10 buckets of 100 ms (= 1 s).
 const CHURN_BUCKETS: usize = 10;
 const CHURN_BUCKET_NS: u64 = 100_000_000;
-/// Give-backs per second that turn adaptive async give-back on.
-const ASYNC_GB_ENTER_RATE: u32 = 16;
-/// Give-backs per second below which (after cooldown) async give-back turns back off.
-const ASYNC_GB_EXIT_RATE: u32 = 8;
+/// Give-backs per second at or below which (after cooldown) the `High` tier's cap shrinks again.
+const HIGH_BOOST_EXIT_RATE: u32 = 16;
 /// Give-backs per second above which `High` tier expands its linger cap (when `trim_level == 0`).
 const HIGH_BOOST_RATE: u32 = 32;
-/// Cooldown duration before turning hysteresis latches back off.
+/// Cooldown duration before the boost turns off.
 const HYSTERESIS_COOLDOWN_NS: u64 = 2 * SEC_NS;
+/// How long the give-back thread leaves a segment that may not linger (too large, or not `PlacedMap`): a game that ends a pool
+/// to make one there does it within a few frames.
+const GRACE_NS: u64 = SEC_NS / 4;
 
 /// Trim level at or above which lingering is disabled and all entries are evicted.
 pub const PN_MEM_LINGER_TRIM_CUTOFF: i32 = 10;
@@ -81,8 +87,6 @@ pub struct PnSegLingerDecision {
     pub keep: bool,
     /// Number of victim start addresses written into `evict_lo_out`.
     pub evict_count: u32,
-    /// `true` when overflow give-backs should be routed through the async give-back worker.
-    pub async_gb: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -155,13 +159,17 @@ impl LingerEntry {
     fn size(&self) -> u64 {
         self.hi.saturating_sub(self.lo)
     }
+
+    /// Nanoseconds until it goes; 0 = now.
+    fn due_in(&self, now_ns: u64) -> u64 {
+        self.ttl_ns
+            .saturating_sub(now_ns.saturating_sub(self.released_ns))
+    }
 }
 
 #[derive(Clone, Debug)]
 struct ChurnTracker {
     buckets: [(u64, u32); CHURN_BUCKETS],
-    async_gb: bool,
-    async_last_high_ns: u64,
     high_boost: bool,
     boost_last_high_ns: u64,
 }
@@ -170,8 +178,6 @@ impl Default for ChurnTracker {
     fn default() -> Self {
         Self {
             buckets: [(u64::MAX, 0); CHURN_BUCKETS],
-            async_gb: false,
-            async_last_high_ns: 0,
             high_boost: false,
             boost_last_high_ns: 0,
         }
@@ -201,23 +207,13 @@ impl ChurnTracker {
     }
 
     fn update_hysteresis(&mut self, rate: u32, now_ns: u64, trim_level: i32) {
-        if rate >= ASYNC_GB_ENTER_RATE {
-            self.async_gb = true;
-            self.async_last_high_ns = now_ns;
-        } else if self.async_gb
-            && rate < ASYNC_GB_EXIT_RATE
-            && now_ns.saturating_sub(self.async_last_high_ns) >= HYSTERESIS_COOLDOWN_NS
-        {
-            self.async_gb = false;
-        }
-
         if trim_level != 0 {
             self.high_boost = false;
         } else if rate > HIGH_BOOST_RATE {
             self.high_boost = true;
             self.boost_last_high_ns = now_ns;
         } else if self.high_boost
-            && rate <= ASYNC_GB_ENTER_RATE
+            && rate <= HIGH_BOOST_EXIT_RATE
             && now_ns.saturating_sub(self.boost_last_high_ns) >= HYSTERESIS_COOLDOWN_NS
         {
             self.high_boost = false;
@@ -260,7 +256,6 @@ impl SegLinger {
         self.last_tier = cfg.ram_tier;
 
         let allow = cfg.enabled && strategy_allows_linger(cfg.strategy);
-        let async_gb = allow && self.churn.async_gb;
         let size = hi.saturating_sub(lo);
 
         // Urgent trim, map pressure, or disabled: drop cap to 0 and evict as many as fit.
@@ -270,7 +265,6 @@ impl SegLinger {
             return PnSegLingerDecision {
                 keep: false,
                 evict_count: evicted as u32,
-                async_gb,
             };
         }
 
@@ -280,7 +274,6 @@ impl SegLinger {
             return PnSegLingerDecision {
                 keep: false,
                 evict_count: 0,
-                async_gb,
             };
         }
 
@@ -295,7 +288,6 @@ impl SegLinger {
             return PnSegLingerDecision {
                 keep: false,
                 evict_count: evicted as u32,
-                async_gb,
             };
         }
 
@@ -320,7 +312,6 @@ impl SegLinger {
             return PnSegLingerDecision {
                 keep: false,
                 evict_count: evicted as u32,
-                async_gb,
             };
         }
 
@@ -339,8 +330,65 @@ impl SegLinger {
         PnSegLingerDecision {
             keep: true,
             evict_count: evicted as u32,
-            async_gb,
         }
+    }
+
+    /// As [`Self::on_release`] where a thread gives the segments back: the segment stays, and what is over a cap goes when that
+    /// thread comes to it ([`Self::next_due`]). `false`: as much as the tier's cap waits for it already, or the segment is
+    /// none that can stay: the caller gives it back itself.
+    pub fn on_release_later(
+        &mut self,
+        lo: u64,
+        hi: u64,
+        now_ns: u64,
+        cfg: &PnSegLingerCfg,
+    ) -> bool {
+        let rate = self.churn.record_and_rate(now_ns);
+        self.churn.update_hysteresis(rate, now_ns, cfg.trim_level);
+        self.last_tier = cfg.ram_tier;
+        self.remove_exact(lo);
+        let limits = tier_limits(decode_tier(cfg.ram_tier), self.churn.high_boost);
+        let lingers = |e: &LingerEntry| e.ttl_ns > GRACE_NS;
+        let going: u64 = self
+            .entries
+            .iter()
+            .filter(|e| !lingers(e))
+            .map(LingerEntry::size)
+            .sum();
+        let size = hi.saturating_sub(lo);
+        if size == 0
+            || cfg.strategy == PnMemChoice::ShadowBufferPool as u8
+            || going > limits.max_bytes
+        {
+            return false;
+        }
+        let cutoff = is_urgent_cutoff(cfg.trim_level, cfg.map_pressure_pct);
+        let stays =
+            cfg.enabled && strategy_allows_linger(cfg.strategy) && size <= limits.max_single_bytes;
+        self.entries.push(LingerEntry {
+            lo,
+            hi,
+            released_ns: now_ns,
+            ttl_ns: if stays { limits.ttl_ns } else { GRACE_NS },
+        });
+        self.bytes = self.bytes.saturating_add(size);
+        // From the newest on: what does not fit goes now
+        let (mut bytes, mut segs) = (0u64, 0usize);
+        for e in self.entries.iter_mut().rev() {
+            if lingers(e) {
+                bytes = bytes.saturating_add(e.size());
+                segs += 1;
+            }
+            if cutoff || (lingers(e) && (bytes > limits.max_bytes || segs > limits.max_segs)) {
+                e.ttl_ns = 0;
+            }
+        }
+        true
+    }
+
+    /// Nanoseconds until the next segment goes (0 = one is due); `None`: none is left.
+    pub fn next_due(&self, now_ns: u64) -> Option<u64> {
+        self.entries.iter().map(|e| e.due_in(now_ns)).min()
     }
 
     /// Reclaims a lingering segment whose reference count just transitioned `0 -> 1`.
@@ -431,9 +479,9 @@ impl SegLinger {
         )
     }
 
-    /// Returns the current sliding-window churn state (`async_gb`, `high_boost`).
-    pub fn churn_state(&self) -> (bool, bool) {
-        (self.churn.async_gb, self.churn.high_boost)
+    /// Whether the churn has the `High` tier's cap raised.
+    pub fn high_boost(&self) -> bool {
+        self.churn.high_boost
     }
 
     fn remove_exact(&mut self, lo: u64) -> bool {
@@ -470,7 +518,7 @@ impl SegLinger {
         let mut i = 0usize;
         while i < self.entries.len() && evicted < cap {
             let e = self.entries[i];
-            if now_ns.saturating_sub(e.released_ns) >= e.ttl_ns {
+            if e.due_in(now_ns) == 0 {
                 self.entries.remove(i);
                 out[evicted] = e.lo;
                 evicted += 1;
@@ -539,7 +587,6 @@ mod tests {
             let sc = cfg(strat, PnRamTier::High);
             let d = l.on_release(0x1000, 0x1000 + MIB, 1_000, &sc, &mut ev);
             assert!(!d.keep);
-            assert!(!d.async_gb);
             assert_eq!(d.evict_count, 0);
             assert_eq!(l.stats().3, 0);
         }
@@ -553,41 +600,70 @@ mod tests {
         off.enabled = false;
         let d2 = l.on_release(0x3000, 0x3000 + MIB, 2_000, &off, &mut ev);
         assert!(!d2.keep);
-        assert!(!d2.async_gb);
         assert_eq!(d2.evict_count, 1);
         assert_eq!(ev[0], 0x2000);
         assert_eq!(l.stats().3, 0);
     }
 
     #[test]
-    fn alias_strategies_reject_linger_and_async_gb_under_churn() {
+    fn a_release_for_the_thread_stays_until_it_is_due() {
         let mut l = SegLinger::new();
-        let mut ev = [0u64; 16];
-        let placed = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
-        // Warm up churn hysteresis so async_gb is active for PlacedMap.
-        let mut last = PnSegLingerDecision::default();
-        for i in 0..20u64 {
-            let lo = (i + 1) * 0x0100_0000;
-            last = l.on_release(
-                lo,
-                lo + MIB,
-                1_000_000_000 + i * 10_000_000,
-                &placed,
-                &mut ev,
-            );
+        let mut one = [0u64; 1];
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
+        let release = |l: &mut SegLinger, at: u64, mib: u64, now| {
+            l.on_release_later(at << 28, (at << 28) + mib * MIB, now, &c)
+        };
+        assert_eq!(l.next_due(0), None);
+        // It lingers as ever; one too large to linger is left alone for a moment, and whoever makes a pool there has it back
+        assert!(release(&mut l, 1, 8, 0) && release(&mut l, 2, 12, 0));
+        assert_eq!(l.next_due(0), Some(GRACE_NS));
+        assert_eq!(l.sweep(GRACE_NS - 1, 0, 0, &mut one), 0);
+        assert!(l.claim(2 << 28) && !l.claim(2 << 28));
+        assert_eq!(l.next_due(GRACE_NS), Some(3 * SEC_NS - GRACE_NS));
+        // Over the cap (32 MiB) the oldest is due, one at a time, and can be had back until it is taken
+        for at in 2..6 {
+            assert!(release(&mut l, at, 8, 1));
         }
-        assert!(last.async_gb);
+        assert_eq!(l.next_due(1), Some(0));
+        assert_eq!((l.sweep(1, 0, 0, &mut one), one[0]), (1, 1 << 28));
+        assert_eq!(l.sweep(1, 0, 0, &mut one), 0);
+        assert_eq!(l.stats().2, 32 * MIB);
+        // A thread that does not keep up: past one more cap the game's thread gives back itself. One segment may be larger
+        assert!(release(&mut l, 6, 400, 2));
+        assert!(!release(&mut l, 7, 1, 2));
+        assert_eq!(l.sweep(2 + GRACE_NS, 0, 0, &mut one), 1);
+        assert!(release(&mut l, 7, 1, 2));
+        // Trim: all of it now
+        let trim = PnSegLingerCfg {
+            trim_level: 10,
+            ..c
+        };
+        assert!(l.on_release_later(1, 2, 3, &trim));
+        let mut all = [0u64; 64];
+        assert_eq!(l.sweep(3, 0, 0, &mut all), l.stats().3 as usize + 6);
+        assert_eq!(l.stats().2, 0);
+    }
 
-        // AhbAlias and ExportedAlias must always return keep == false and async_gb == false.
-        for strat in [PnMemChoice::AhbAlias, PnMemChoice::ExportedAlias] {
-            let c = cfg(strat, PnRamTier::High);
-            for i in 0..24u64 {
-                let lo = 0x4000_0000 + (i + 1) * 0x0100_0000;
-                let d = l.on_release(lo, lo + MIB, 1_200_000_000 + i * 10_000_000, &c, &mut ev);
-                assert!(!d.keep);
-                assert!(!d.async_gb);
-            }
+    #[test]
+    fn a_release_for_the_thread_by_strategy() {
+        let mut l = SegLinger::new();
+        for (at, strategy, due) in [
+            (1, PnMemChoice::AhbAlias, Some(GRACE_NS)),
+            (2, PnMemChoice::ExportedAlias, Some(GRACE_NS)),
+            (3, PnMemChoice::PlacedMap, Some(5 * SEC_NS)),
+        ] {
+            assert!(l.on_release_later(
+                at << 20,
+                (at + 1) << 20,
+                0,
+                &cfg(strategy, PnRamTier::Mid)
+            ));
+            assert_eq!(l.next_due(0), due);
+            assert!(l.claim(at << 20));
         }
+        let shadow = cfg(PnMemChoice::ShadowBufferPool, PnRamTier::Mid);
+        assert!(!l.on_release_later(1 << 20, 2 << 20, 0, &shadow));
+        assert_eq!(l.next_due(0), None);
     }
 
     #[test]
@@ -687,26 +763,9 @@ mod tests {
     }
 
     #[test]
-    fn churn_triggers_async_gb_and_high_boost_with_hysteresis() {
-        let mut l = SegLinger::new();
+    fn churn_raises_the_high_tiers_cap_until_a_trim() {
         let mut ev = [0u64; 16];
         let c = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
-        // 16 releases within 1 second enable async_gb.
-        let mut last = PnSegLingerDecision::default();
-        for i in 0..16u64 {
-            let lo = (i + 1) * 0x0100_0000;
-            last = l.on_release(lo, lo + MIB, 10_000_000_000 + i * 10_000_000, &c, &mut ev);
-        }
-        assert!(last.async_gb);
-        assert!(!l.churn_state().1); // boost requires > 32/s
-
-        // Push rate > 32/s within the same 1 s window to activate High-tier boost (192 MiB / 96 segs).
-        for i in 16..34u64 {
-            let lo = (i + 1) * 0x0100_0000;
-            let _ = l.on_release(lo, lo + MIB, 10_000_000_000 + i * 10_000_000, &c, &mut ev);
-        }
-        assert!(l.churn_state().1);
-
         // High boost allows 12 x 16 MiB = 192 MiB while trim_level == 0.
         let mut l_cap = SegLinger::new();
         let t0 = 20_000_000_000u64;
@@ -714,16 +773,10 @@ mod tests {
             let lo = (i + 1) * 0x10_0000;
             let _ = l_cap.on_release(lo, lo + 4096, t0 + i * 1_000_000, &c, &mut ev);
         }
-        assert!(l_cap.churn_state().1);
+        assert!(l_cap.high_boost());
         let mut ev_none = [0u64; 64];
         let _ = l_cap.sweep(t0 + 50_000_000, 15, 0, &mut ev_none); // trim clears boost immediately
-        assert!(!l_cap.churn_state().1);
-
-        // Hysteresis keeps async_gb on during cooldown until rate < 8 and >= 2s elapsed.
-        assert_eq!(l.sweep(11_500_000_000, 0, 0, &mut ev), 0);
-        assert!(l.churn_state().0);
-        let _ = l.sweep(13_000_000_000, 0, 0, &mut ev);
-        assert!(!l.churn_state().0);
+        assert!(!l_cap.high_boost());
     }
 
     #[test]

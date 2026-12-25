@@ -7,7 +7,7 @@
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Condvar, Mutex, PoisonError, RwLock};
 
 use crate::bounds::{self, BoundsTable, PnBoundHit};
 use crate::bss_fileback::{self, HolePunchSweep, PnBssDecision, PnPunchRange};
@@ -1626,6 +1626,7 @@ pub unsafe extern "C" fn pn_mem_prot_line(text: *const c_char, out: *mut PnMemPr
 // ---------- placed-segment linger cache (seg_linger.rs) ----------
 
 static SEG_LINGER: Mutex<Option<SegLinger>> = Mutex::new(None);
+static LINGER_CAME: Condvar = Condvar::new();
 /// How many segments linger, so that a lookup takes no lock while none does.
 static LINGERING: AtomicU32 = AtomicU32::new(0);
 
@@ -1667,6 +1668,40 @@ pub unsafe extern "C" fn pn_mem_linger_on_release(
         };
         l.on_release(lo, hi, now_ns, &c, out)
     })
+}
+
+/// As [`pn_mem_linger_on_release`] where a thread gives the segments back ([`pn_mem_linger_wait`]): the segment lingers until
+/// that thread takes it. `false`: it does not, and the caller gives it back.
+///
+/// # Safety
+/// `cfg` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_linger_later(
+    lo: u64,
+    hi: u64,
+    now_ns: u64,
+    cfg: *const PnSegLingerCfg,
+) -> bool {
+    // SAFETY: caller passes null or a valid config pointer.
+    let c = unsafe { cfg.as_ref() }.copied().unwrap_or_default();
+    let stays = seg_linger_mut(false, |l| l.on_release_later(lo, hi, now_ns, &c));
+    LINGER_CAME.notify_all();
+    stays
+}
+
+/// Whether a lingering segment is due to go; if none is, `false` once one may be, or another came.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_wait(now_ns: u64) -> bool {
+    let Ok(g) = SEG_LINGER.lock() else {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        return false;
+    };
+    match g.as_ref().and_then(|l| l.next_due(now_ns)) {
+        Some(0) => return true,
+        Some(ns) => drop(LINGER_CAME.wait_timeout(g, std::time::Duration::from_nanos(ns))),
+        None => drop(LINGER_CAME.wait(g)),
+    }
+    false
 }
 
 /// Claims a lingering segment whose reference count just transitioned `0 -> 1`.

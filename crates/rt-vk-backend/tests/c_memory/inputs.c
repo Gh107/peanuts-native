@@ -131,7 +131,16 @@ static void track(void) {   // the pages of a texture are write-protected
 static void sweep(void) { linger_sweep((int)below(2)); }
 
 // ---------- What has to hold ----------
+static int beside;   // the give-back thread runs, in its own time: no sums, but all of this holds
+static void check_all(int step);
 static void check(int step) {
+    if (!beside) { check_all(step); return; }
+    pthread_mutex_lock(&g_pl);   // (it takes no segment out of the table now; what it has begun ends first)
+    while (pend_wait_as(0, UINTPTR_MAX, "before a check")) {}
+    check_all(step);
+    pthread_mutex_unlock(&g_pl);
+}
+static void check_all(int step) {
     for (int i = 0; i < nwritten; i++) {
         uint64_t value = *(volatile uint64_t *)written[i].at;
         if (value != written[i].value) wrong("step %d: the CPU reads %#llx at %#llx, where the game wrote %#llx", step, (unsigned long long)value, (unsigned long long)written[i].at, (unsigned long long)written[i].value);
@@ -166,7 +175,7 @@ static void world(uint64_t number, int steps) {
     cfg = pn_engine_config_default(), live = calloc(1, sizeof *live);
     atomic_store(&live->maps_cache, below(4) != 0), atomic_store(&live->coalesce_pct, below(3) ? 40 : 0), atomic_store(&live->vmirror, 0), atomic_store(&live->unplace_remap, !below(12));   // (maps_mode 0: no thread of its own)
     ram_mb = (long[]){4096, 8192, 16384}[below(3)];
-    cfg.mem.place_part_mb = below(2) ? 1024 : 32, cfg.mem.release_part = below(8) != 0, cfg.mem.defer_free = !below(6), cfg.mem.giveback_async = 0;
+    cfg.mem.place_part_mb = below(2) ? 1024 : 32, cfg.mem.release_part = below(8) != 0, cfg.mem.defer_free = !below(6), cfg.mem.giveback_async = beside ? -1 : 0;
     driver();
     takes_down = below(3) != 0, shadow_on = !below(10), V.bda = below(6) != 0, V.unmap_reserve = below(6) != 0, V.placed_range = below(6) != 0;
     if (below(5) == 0) V.max_alloc = 1 << 20;
@@ -224,13 +233,15 @@ static void world(uint64_t number, int steps) {
         }
     }
     while (npools) on_game_thread(game_ends_pool);
+    if (beside) { printf("%llu holds\n", (unsigned long long)number); fflush(stdout); return; }
     for (int i = 0; i < 40; i++) atomic_fetch_add(&clock_ns, 10000000000), on_game_thread(sweep);
     log_lines(), check(steps);
     EVENT("left", live_memories, live_buffers + hardware_buffers, vka_mem_placed_bytes(NULL));
     printf("%llu %016llx %llu\n", (unsigned long long)number, (unsigned long long)sum, (unsigned long long)events);
     fflush(stdout);
 }
-int main(int argc, char **argv) {   // FIRST LAST STEPS, or one world loudly: N STEPS
+int main(int argc, char **argv) {   // FIRST LAST STEPS, or one world loudly: N STEPS; BESIDE=1: with the give-back thread
+    beside = getenv("BESIDE") != NULL;
     if (argc == 3) { loud = 1; world(strtoull(argv[1], NULL, 10), atoi(argv[2])); _exit(0); }
     int bad = 0;
     for (uint64_t i = strtoull(argv[1], NULL, 10); i <= strtoull(argv[2], NULL, 10); i++) {

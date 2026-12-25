@@ -56,8 +56,9 @@ static uint64_t seed;
 static uint64_t next(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed * 0x2545F4914F6CDD1D >> 11; }
 static uint64_t below(uint64_t n) { return next() % n; }
 static _Atomic uint64_t clock_ns = 1000000000000;
+static int real_time;   // (a program whose threads run beside each other)
 int clock_gettime(clockid_t id, struct timespec *t) {   // each look takes 100 us: a fault that waits for time to pass sees it pass
-    (void)id;
+    if (real_time) return (int)syscall(SYS_clock_gettime, id, t);
     uint64_t now = atomic_fetch_add(&clock_ns, 100000);
     *t = (struct timespec){(time_t)(now / 1000000000), (long)(now % 1000000000)};
     return 0;
@@ -127,7 +128,8 @@ int vka_hung(void) { return hung; }
 uint64_t vka_hang_ns(void) { return 6000000000; }
 int vka_queue_idle(void) { EVENT("queue idle", 0ull); return !hung; }
 uint64_t vka_fence_last(void) { return fence_last; }
-int vka_wait_done(uint64_t f, uint64_t ns) { EVENT("wait for the GPU", f, ns); return !hung; }
+static void (*gpu_waits)(uint64_t fence);
+int vka_wait_done(uint64_t f, uint64_t ns) { EVENT("wait for the GPU", f, ns); if (gpu_waits) gpu_waits(f); return !hung; }
 void vka_after(uint64_t f, void (*done)(void *), void *arg) { EVENT("after", f); done(arg); }
 void vka_enc_sync(void) {}
 VkCommandBuffer vka_up_begin(void) { return NULL; }
@@ -199,8 +201,8 @@ static void intrude(void) {
 // Each memory is a memfd; `takes_down`: vkFreeMemory unmaps the placed range, as Adreno's does, else it leaves it reserved
 typedef struct { int fd; size_t size; void *map; size_t mapped; int placed; uint64_t name; int asked; } memory;   // placed: 1 over the guest's pages, 2 it was, and the range is reserved; asked: a placed map was
 typedef struct { uint64_t name; VkDeviceSize size; memory *bound; } buffer;
-static memory memories[4096]; static buffer buffers[4096]; static int nmemories, nbuffers, live_memories, live_buffers;
-static int takes_down = 1, fail_alloc, fail_buffer, fail_place, fail_map, fail_submit, forgets, odd_types, wants_more;
+static memory memories[4096]; static buffer buffers[4096]; static int nmemories, nbuffers; static _Atomic int live_memories, live_buffers;
+static int takes_down = 1, fail_alloc, fail_buffer, fail_place, fail_map, fail_submit, forgets, odd_types, wants_more, page_ns;   // page_ns: what an allocation takes for each page
 struct AHardwareBuffer { int fd; size_t size; };   // (its memory: one more memfd)
 static memory *memory_of(VkDeviceMemory m) { for (int i = 0; i < nmemories; i++) if (memories[i].name == U(m) && memories[i].fd >= 0) return &memories[i]; wrong("memory %#llx is not there", (unsigned long long)U(m)); }
 static buffer *buffer_of(VkBuffer b) { for (int i = 0; i < nbuffers; i++) if (buffers[i].name == U(b) && buffers[i].size) return &buffers[i]; wrong("buffer %#llx is not there", (unsigned long long)U(b)); }
@@ -237,6 +239,7 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllo
     chained(next);
     if (fails(fail_alloc)) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     if (nmemories == 4096) wrong("too many memories");
+    if (page_ns) nanosleep(&(struct timespec){0, (long)(i->allocationSize / PAGE * page_ns)}, NULL);
     memory *n = &memories[nmemories++];
     const AHardwareBuffer *import = next && next->sType == VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID ? ((const VkImportAndroidHardwareBufferInfoANDROID *)next)->buffer : NULL;
     *n = (memory){import ? dup(import->fd) : memfd_create("memory", MFD_CLOEXEC), i->allocationSize, NULL, 0, 0, handles += 16};
