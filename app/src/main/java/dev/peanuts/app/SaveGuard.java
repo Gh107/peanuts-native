@@ -21,7 +21,7 @@ import java.util.stream.Stream;
  * in the save's parent folder to a name that starts with the save's is a save. QUIET_MS after the last such change (and at least MIN_GAP_MS after the last
  * guard backup, for a game that saves every few seconds) the save is copied as the game menu's Back up the save copies it (SaveStore.backupRunning, under this
  * process's lock: InGamePanel.backup), named "<time>-guard" in the backups folder Restore saves reads, so a guard backup comes back the usual way. Only the
- * newest KEEP guard backups are kept; a backup the player made is never touched. It never fills the storage the game saves to: without room for two copies
+ * newest KEEP guard backups are kept, and a save that holds what its newest backup holds makes none (a Commit that changed nothing would push the older ones out); a backup the player made is never touched. It never fills the storage the game saves to: without room for two copies
  * of the save and SPARE_BYTES it skips. One backup at a time with the game menu's (InGamePanel.backingUp). Off by default, per game.
  * <p>
  * Watching starts once the game's start has locked its save (GameActivity, after saveDir), again when its screen is made anew (InGamePeanuts.attach) and
@@ -38,7 +38,7 @@ final class SaveGuard {
     private static FileObserver watch;
     private static File watched;
     private static int thisSession;
-    private static long lastAt;
+    private static long lastAt, triedAt;   // the last guard backup, and the last look at the save (also one that failed or found nothing new)
     private static String problem;
     private static Activity act;
     private static Runnable changed;
@@ -67,7 +67,7 @@ final class SaveGuard {
         File save = GameActivity.runSave();
         if (!on(a, tid) || save == null || save.getParentFile() == null) return;
         if (watch != null && save.equals(watched)) return;   // the same save: the screen made anew
-        if (watch != null) { watch.stopWatching(); thisSession = 0; lastAt = 0; problem = null; }   // another game's save in this process
+        if (watch != null) { watch.stopWatching(); thisSession = 0; lastAt = triedAt = 0; problem = null; }   // another game's save in this process
         watched = save;
         String name = save.getName();
         watch = new FileObserver(save.getParentFile(), FileObserver.MOVED_TO | FileObserver.CREATE | FileObserver.CLOSE_WRITE | FileObserver.DELETE) {
@@ -93,7 +93,7 @@ final class SaveGuard {
             ((GameActivity) act).look(SaveBack.PICTURE_SIDE, b -> { if (b != null) shot = b; });
         }
         UI.removeCallbacks(BACKUP);
-        long wait = lastAt == 0 ? QUIET_MS : Math.max(QUIET_MS, lastAt + MIN_GAP_MS - SystemClock.elapsedRealtime());
+        long wait = triedAt == 0 ? QUIET_MS : Math.max(QUIET_MS, triedAt + MIN_GAP_MS - SystemClock.elapsedRealtime());
         UI.postDelayed(BACKUP, wait);
     }
 
@@ -111,7 +111,9 @@ final class SaveGuard {
             SaveStore.Backup b = null;
             String err = null, why = null;
             long need = size(save) * 2 + SPARE_BYTES, free = usable(to);
-            if (free >= 0 && free < need) {
+            boolean same = SaveStore.backedUp(save, to);
+            if (same) {   // nothing new in it: nothing to do, and nothing to say
+            } else if (free >= 0 && free < need) {
                 err = "not enough free space: " + free + " bytes free, " + need + " wanted";
                 why = "there is not enough free space for a copy of the save.";
             } else {
@@ -129,15 +131,15 @@ final class SaveGuard {
                 SaveBack.picture(a, id, b.name, picture);
                 for (String gone : prune(to, b.user, SaveBack.kept(a, id))) SaveBack.forget(a, id, gone);
                 Native.note("save guard: the game saved, backed up (" + b.files + " files, " + b.bytes + " bytes)");
-            } else {
+            } else if (!same) {
                 Native.note("[RED] [peanuts] save guard: " + err);
             }
             boolean done = b != null;
             String note = why;
             UI.post(() -> {
                 InGamePanel.backingUp = false;
-                lastAt = SystemClock.elapsedRealtime();   // a failed try also waits MIN_GAP_MS: no retry storm on a full storage
-                if (done) thisSession++;
+                triedAt = SystemClock.elapsedRealtime();   // a failed try also waits MIN_GAP_MS: no retry storm on a full storage
+                if (done) { thisSession++; lastAt = triedAt; }
                 problem = done ? null : note;
                 if (changed != null) changed.run();
             });

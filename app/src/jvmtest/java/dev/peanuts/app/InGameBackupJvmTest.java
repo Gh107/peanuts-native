@@ -85,6 +85,23 @@ public final class InGameBackupJvmTest {
         check(SaveStore.scan(new File(b.dir, "main")).diff(SaveStore.scan(s)) == null && SaveStore.scan(new File(b.dir, "device")).diff(SaveStore.scan(SaveStore.device(s))) == null,
                 "the backup holds the save and its device save");
         check(beside(s).equals(before), "the save is only read");
+
+        // Save guard: a Commit that changed nothing makes no backup
+        check(SaveStore.backedUp(s, bk), "the newest backup holds the save");
+        check(!SaveStore.backedUp(s, new File(t, "none")), "no backup yet");
+        File other = new File(s.getPath() + "_user_0123456789abcdef0123456789abcdef");
+        version(other, "A");
+        check(!SaveStore.backedUp(other, bk), "another user's backup is not this one's");
+        SaveStore.deleteTree(other);
+        write(SaveStore.marker(s, 1), "x");
+        check(!SaveStore.backedUp(s, bk), "a Commit is under way");
+        check(SaveStore.marker(s, 1).delete(), "marker");
+        write(new File(SaveStore.device(s), "more"), "x");
+        check(!SaveStore.backedUp(s, bk), "a new file in the device save");
+        SaveStore.backupRunning(s, bk, "20261126-100100");
+        check(SaveStore.backedUp(s, bk), "backed up again");
+        check(new File(SaveStore.device(s), "more").delete(), "back to the first state");
+        check(!SaveStore.backedUp(s, bk), "an older backup holds it, not the newest: going back is a change");
     }
 
     /** Each state a Commit passes through, as the copy starts: refused as a changed save, the save, the host's .new and its markers left exactly as they are */
