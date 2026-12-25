@@ -33,6 +33,8 @@ use rt_config::env_store::auto_rates;
 use rt_config::log::log;
 use rt_gpu_hal::guard::{learn_rate, learned_rate};
 use rt_gpu_hal::heat::near_severe;
+use rt_gpu_hal::scale::auto_scale;
+use std::ffi::c_char;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
@@ -80,6 +82,9 @@ static OWN: AtomicI32 = AtomicI32::new(HIGHEST as i32);
 /// The main has a frame step or its memory rows, and whether those hold a lower rate now.
 static CLOCKED: AtomicBool = AtomicBool::new(false);
 static HELD_LOWER: AtomicBool = AtomicBool::new(false);
+/// The limit in force, 0 = none, and whether a thermal cap holds Auto at 30.
+static LIMIT: AtomicI32 = AtomicI32::new(0);
+static CAPPED: AtomicBool = AtomicBool::new(false);
 static AUTO: Mutex<Auto> = Mutex::new(Auto::new());
 /// [`Auto::rate`] for the threads that ask for the limit.
 static RATE: AtomicU32 = AtomicU32::new(HIGHEST);
@@ -136,6 +141,8 @@ struct Auto {
     changed: u64,
     patience: u64,
     why: Why,
+    /// The GPU keeps the rate under 60, for the launcher.
+    gpu_low: bool,
     /// The phone is about to throttle.
     hot: bool,
     /// The one try without room on the GPU is made.
@@ -182,6 +189,7 @@ impl Auto {
             changed: 0,
             patience: PATIENCE,
             why: Why::Panel,
+            gpu_low: false,
             hot: false,
             tried: false,
             allowed: &[(LOWEST, HIGHEST)],
@@ -211,6 +219,13 @@ impl Auto {
     }
 
     fn change(&mut self, to: u32, now: u64, why: Why) {
+        self.gpu_low = to < HIGHEST
+            && match why {
+                // (frames come late where the CPU is too slow too, and some GPUs then clock down until they fill most of the frame)
+                Why::Slow(_, t) => t.is_some_and(|t| t * u64::from(self.rate) > S),
+                Why::Heat => false,
+                _ => self.gpu_low,
+            };
         (self.rate, self.changed, self.why) = (to, now, why);
         self.quiet = self.quiet.max(now + SETTLE);
         self.look_again();
@@ -354,7 +369,13 @@ pub(crate) fn clocked() -> bool {
 
 /// The limit in force; lower than the rate: the game's memory rows hold it.
 pub(crate) fn hold(limit: i32) {
+    LIMIT.store(limit, Relaxed);
     HELD_LOWER.store(limit > 0 && limit < RATE.load(Relaxed) as i32, Relaxed);
+}
+
+/// Whether heat holds Auto's rate at 30, whatever the rule says.
+pub(crate) fn cap(hot: bool) {
+    CAPPED.store(hot, Relaxed);
 }
 
 pub(crate) fn held() -> bool {
@@ -412,6 +433,65 @@ pub(crate) fn frame(
     rate != was
 }
 
+/// The frame rate Auto for the launcher: the rate in force and what keeps it under 60. `limit`: the limit in force (0 = none);
+/// under the rule's `rate` the game itself or a thermal cap holds it.
+fn shown(rate: u32, limit: i32, capped: bool, near: bool, gpu_low: bool) -> (u32, &'static str) {
+    let fps = if limit > 0 {
+        rate.min(limit as u32)
+    } else {
+        rate
+    };
+    let cause = if fps == HIGHEST {
+        ""
+    } else if capped || near && fps == rate {
+        " heat"
+    } else if gpu_low && fps == rate {
+        " gpu"
+    } else {
+        ""
+    };
+    (fps, cause)
+}
+
+/// The lines of [`nxhost_auto_status`]; `quarters`: the resolution scale.
+fn status(rate: Option<(u32, &str)>, quarters: Option<u32>) -> String {
+    let fps = rate.map(|(fps, cause)| format!("fps={fps}{cause}"));
+    let res = quarters.map(|q| {
+        let cause = if q < 4 { " gpu" } else { "" };
+        format!("res={}{cause}", f64::from(q) / 4.0)
+    });
+    fps.into_iter().chain(res).collect::<Vec<_>>().join("\n")
+}
+
+/// What the automatic settings do now, for the launcher, a line each: `fps=30`, the frame rate Auto, and `res=0.75`, the
+/// resolution scale Auto. After a space comes why it is lower, where that is known: `heat` or `gpu`. A setting that is not
+/// automatic has no line, nor has the frame rate before the first frame or in a game that has only its own. Returns the length,
+/// 0 = no line; 32 bytes hold every text.
+///
+/// # Safety
+///
+/// `out` must be null or point to `n` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nxhost_auto_status(out: *mut c_char, n: i32) -> i32 {
+    let auto_ = AUTO.lock().unwrap_or_else(PoisonError::into_inner);
+    let (rate, gpu_low) = (auto_.rate, auto_.gpu_low);
+    drop(auto_);
+    let (limit, capped) = (LIMIT.load(Relaxed), CAPPED.load(Relaxed));
+    let on = ON.load(Relaxed) && rate != 0;
+    let rate = on.then(|| shown(rate, limit, capped, near_severe(), gpu_low));
+    let text = status(rate, auto_scale());
+    if out.is_null() || n <= 0 {
+        return 0;
+    }
+    let len = text.len().min(n as usize - 1); // ASCII
+    // SAFETY: the caller's contract; len + 1 <= n.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), out.cast(), len);
+        *out.add(len) = 0;
+    }
+    len as i32
+}
+
 /// Where a game not played before begins: at the profile's limit (0 = none).
 fn profile_rate(own: i32) -> u32 {
     match own {
@@ -445,6 +525,53 @@ fn said(was: u32, rate: u32, why: Why) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launcher_is_told_what_is_automatic_and_why_it_is_lower() {
+        assert_eq!(status(None, None), "");
+        assert_eq!(status(Some((60, "")), Some(4)), "fps=60\nres=1");
+        assert_eq!(status(Some((30, "")), Some(3)), "fps=30\nres=0.75 gpu");
+        let longest = status(Some((30, " heat")), Some(3));
+        assert_eq!(longest, "fps=30 heat\nres=0.75 gpu");
+        assert!(longest.len() < 32);
+        // the rule's rate, the limit in force, a thermal cap, the phone about to throttle, the GPU too slow
+        assert_eq!(shown(60, 60, false, true, false), (60, ""));
+        assert_eq!(shown(30, 30, false, true, true), (30, " heat"));
+        assert_eq!(shown(30, 30, false, false, true), (30, " gpu"));
+        assert_eq!(shown(30, 0, false, false, false), (30, ""));
+        assert_eq!(shown(60, 30, true, false, false), (30, " heat"));
+        // a scene the game holds at 30 itself
+        assert_eq!(shown(45, 30, false, false, true), (30, ""));
+        assert_eq!(shown(60, 30, false, true, false), (30, ""));
+        let mut out = [1 as c_char; 8];
+        // SAFETY: out has 8 bytes; null is allowed.
+        unsafe {
+            assert_eq!(nxhost_auto_status(std::ptr::null_mut(), 8), 0);
+            assert_eq!(nxhost_auto_status(out.as_mut_ptr(), 0), 0);
+            assert_eq!((nxhost_auto_status(out.as_mut_ptr(), 8), out[0]), (0, 0));
+        }
+    }
+
+    #[test]
+    fn the_gpu_is_the_cause_only_where_it_does_not_fit_until_sixty_is_back() {
+        let mut a = Auto::new();
+        a.rate = 60;
+        let slow = |ms: u64| Why::Slow(5000, Some(ms * MS));
+        for (to, why, gpu) in [
+            (30, slow(17), true),
+            (45, Why::Room(None), true),
+            (60, Why::Room(None), false),
+            (30, slow(15), false),
+            (60, Why::Once, false),
+            (30, Why::Slow(5000, None), false),
+            (60, Why::Room(None), false),
+            (45, slow(17), true),
+            (30, Why::Heat, false),
+        ] {
+            a.change(to, 0, why);
+            assert_eq!((a.rate, a.gpu_low), (to, gpu), "{why:?}");
+        }
+    }
 
     const R60: u64 = 16_710_000;
     const R120: u64 = 8_355_000;

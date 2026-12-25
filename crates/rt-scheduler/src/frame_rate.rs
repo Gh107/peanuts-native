@@ -553,6 +553,7 @@ pub extern "C" fn pn_sched_rate_limit(
     clocked: bool,
 ) -> i32 {
     rate_auto::limit(limit, own, clocked);
+    rate_auto::cap(hot && limit == PN_FPS_LIMIT_AUTO);
     let limit = match pn_sched_rate_chosen(limit, own) {
         rate if hot && limit == PN_FPS_LIMIT_AUTO => rate.min(30),
         rate => rate,

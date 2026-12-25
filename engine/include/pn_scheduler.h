@@ -2361,6 +2361,19 @@ const struct PnQueueEvent *pn_sched_queue_event_find(const struct PnQueueEvents 
 void pn_sched_queue_events_free(struct PnQueueEvents *events);
 
 /**
+ * What the automatic settings do now, for the launcher, a line each: `fps=30`, the frame rate Auto, and `res=0.75`, the
+ * resolution scale Auto. After a space comes why it is lower, where that is known: `heat` or `gpu`. A setting that is not
+ * automatic has no line, nor has the frame rate before the first frame or in a game that has only its own. Returns the length,
+ * 0 = no line; 32 bytes hold every text.
+ *
+ * # Safety
+ *
+ * `out` must be null or point to `n` writable bytes.
+ */
+int32_t nxhost_auto_status(char *out,
+                           int32_t n);
+
+/**
  * # Safety
  * Each pointer is null or points to a valid, initialized value of its type (for a buffer: as many samples as the call names).
  */

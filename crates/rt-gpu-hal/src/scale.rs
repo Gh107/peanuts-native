@@ -99,6 +99,12 @@ pub(crate) fn start(now: u32) {
     *RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Play::new(now));
 }
 
+/// The scale Auto draws at, in quarters; `None`: the scale is not Auto's.
+pub fn auto_scale() -> Option<u32> {
+    let run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    run.as_ref().map(|p| p.now)
+}
+
 /// One window of the pace line, for Auto: see [`Play::window`]; `frame_ns`: the period the game asks for, or the longer one of
 /// the frame limit in force. Nothing when the scale is not Auto's.
 #[unsafe(no_mangle)]
