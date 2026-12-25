@@ -563,7 +563,10 @@ int main(int argc, char **argv) {
     static PnMemDirtySetup dirty_setup = {.skip_chunks = skips};
     pn_mem_dirty_start(&dirty_setup);
     pn_mem_dirty_add(space, SPACE);
-    atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1), atomic_store(&live.img_cold, 1);   // (the C of BASE had no switch for the unused ones)
+    atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1);
+#ifdef NEW
+    atomic_store(&live.img_cold, 1);   // (the C of BASE had no switch for the unused ones)
+#endif
     float marks[] = {10, 3, 25};
     memcpy(&live.img_psi_hold_bits, &marks[0], 4), memcpy(&live.img_psi_ease_bits, &marks[1], 4), memcpy(&live.img_psi_shrink_bits, &marks[2], 4);
 #ifdef NEW
@@ -574,7 +577,9 @@ int main(int argc, char **argv) {
         linger_rule = round % 4 != 3, fresh_rule = round % 3 - 1;
         atomic_store(&live.mem_shadow, round % 5 == 4), atomic_store(&live.mem_lifetime, round % 5 == 3 ? 1 : -1);
         atomic_store(&live.img_psi_enabled, round % 6 != 5), atomic_store(&live.img_reserve_mb, round % 7 == 6 ? 900 : 0), atomic_store(&live.img_gpu_once, round % 4 - 1 & 3 ? -1 : 0);
-        atomic_store(&live.img_dead, round % 3 - 1), atomic_store(&live.eager_tex, slots_only ? 0 : round % 8 == 7), gates = round % 5 != 2, budget_mb = round % 4 < 2 ? 768 : 2048 + 64 * (uint32_t)round;
+        gates = round % 5 != 2;
+        // (0 instead of unset where the game's default is off: what the sweep then does has changed, tests/image_dead.rs)
+        atomic_store(&live.img_dead, gates || round % 3 ? round % 3 - 1 : 0), atomic_store(&live.eager_tex, slots_only ? 0 : round % 8 == 7), budget_mb = round % 4 < 2 ? 768 : 2048 + 64 * (uint32_t)round;
         atomic_store(&live.debug_flags, round % 2 ? TEX_DBG_BIT_MEMLOG_IMG | TEX_DBG_BIT_EAGER_TEX : 0), atomic_store(&live.memlog_img_s_bits, ((union { float f; uint32_t w; }){0.01f}).w);
         V.mem_budget = round % 3 != 0;
         setup();

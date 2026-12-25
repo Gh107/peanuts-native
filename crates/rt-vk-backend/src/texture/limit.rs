@@ -22,11 +22,20 @@ use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
 use rt_texture::pn_tex_own_get;
 use rt_texture::texlimit::*;
 use std::ffi::{c_char, c_int};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
 const SWEEP_FRAMES: u64 = 60;
+/// What sweeps gave back because the images were too many, and when: the GPU is done with it a few frames later.
+static GOING: AtomicU64 = AtomicU64::new(0);
+static GOING_AT: AtomicU64 = AtomicU64::new(0);
+const GOING_FRAMES: u64 = 8;
+
+fn going(frame: u64) -> u64 {
+    let fresh = frame.saturating_sub(GOING_AT.load(Relaxed)) < GOING_FRAMES;
+    if fresh { GOING.load(Relaxed) } else { 0 }
+}
 /// `DM_VK_IMG_COLD`: frames an image is unused before it goes although the cache is under its limit, and the time a frame gives
 /// to that. Off: that the CPU wrote a texture is known up to its first use only, so one made again can start empty.
 const COLD_FRAMES: u64 = 600;
@@ -109,6 +118,14 @@ impl Tex {
     fn keeps_once(&self) -> bool {
         let switch = self.live().map_or(-1, |l| l.img_gpu_once.load(Relaxed));
         self.gated(switch, PnEpochGateId::VkImgGpuOnce)
+    }
+
+    /// The images' memory with that of the ones that wait for the GPU to be destroyed, but for what the last sweep of the dead
+    /// ones gave back: it is on its way, and nothing else has to go for it.
+    unsafe fn total_bytes(&self, c: *mut PnTexCache, frame: u64) -> u64 {
+        // SAFETY: the caller's contract.
+        let (images, waiting) = unsafe { (self.image_bytes(c), (*c).retiring.load(Relaxed)) };
+        images + waiting.saturating_sub(going(frame))
     }
 
     /// The images' memory now.
@@ -321,25 +338,22 @@ impl Tex {
         let mut on = self.gated(switch, PnEpochGateId::VkImgDead);
         let mut short = false;
         // SAFETY: a plain query, and the cache.
-        let (available, pressed) = unsafe {
-            let available = (host.available_mb)();
+        let pressed = unsafe {
             // (the stall time alone does not do: not every phone lets the app read it, and `pressed` is then never set)
-            (
-                available,
-                (*b).state.pressed || (1..1536).contains(&available),
-            )
+            (*b).state.pressed || (1..1536).contains(&(host.available_mb)())
         };
         if switch < 0 && !on {
-            // SAFETY: the cache, and plain queries.
-            unsafe {
-                let cap = (host.cap)(u64::from(available) << 20, pressed.into());
-                let budget = u64::from((host.budget_mb)()) << 20;
-                let cap = match (cap, budget) {
+            // SAFETY: the cache, and a plain query.
+            short = unsafe {
+                // The device's budget is no reason: on a phone of the 8 GB class Super Mario Odyssey is over it whenever it runs.
+                // Twice that is, where the limit is gigabytes.
+                let budget = u64::from((host.budget_mb)()) << 21;
+                let most = match ((*b).limit, budget) {
                     (0, most) | (most, 0) => most,
-                    (cap, budget) => cap.min(budget),
+                    (limit, budget) => limit.min(budget),
                 };
-                short = pressed || cap > 0 && self.image_bytes(c) > cap;
-            }
+                pressed || most != 0 && self.total_bytes(c, frame) > most
+            };
             on = short;
         }
         // SAFETY: a plain query.
@@ -411,6 +425,11 @@ impl Tex {
             if on {
                 for &im in &dead {
                     self.evict_written(c, im, frame, PN_MEM_SH_DROP_DEAD);
+                }
+                if short && !pressed {
+                    let gone = before.saturating_sub(self.image_bytes(c));
+                    GOING.store(going(frame) + gone, Relaxed);
+                    GOING_AT.store(frame, Relaxed);
                 }
                 (*b).gone_n += dead.len() as u64;
                 (*b).gone_bytes += before.saturating_sub(self.image_bytes(c));
@@ -489,7 +508,7 @@ impl Tex {
         // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
         let urgent = unsafe { self.feed(c, frame) } || warned;
         // SAFETY: as above.
-        let marked = unsafe { self.sweep_dead(c, frame, urgent, warned) };
+        let mut marked = unsafe { self.sweep_dead(c, frame, urgent, warned) };
         let cfg = self.limit_cfg();
         // SAFETY: as above.
         unsafe { self.measure(c, &cfg, frame, urgent) };
@@ -499,7 +518,23 @@ impl Tex {
         let (limit, ws, state, pinned, shrink) =
             unsafe { ((*b).limit, (*b).ws, (*b).state, (*b).pinned, (*b).shrink) };
         // SAFETY: as above.
-        let mut total = unsafe { self.image_bytes(c) + (*c).retiring.load(Relaxed) };
+        let mut total = unsafe { self.total_bytes(c, frame) };
+        // Over it the dead ones go before the textures below, which the game may need again. Not left to the sweep's turn: these
+        // would be back under the limit by then.
+        static SWEPT: AtomicU64 = AtomicU64::new(0);
+        let switch = self.live().map_or(-1, |l| l.img_dead.load(Relaxed));
+        if limit != 0
+            && total > limit
+            && switch < 0
+            && !self.gated(switch, PnEpochGateId::VkImgDead)
+            && SWEPT.swap(frame, Relaxed) != frame
+        {
+            // SAFETY: as above.
+            unsafe {
+                marked = self.sweep_dead(c, frame, true, warned).or(marked);
+                total = self.total_bytes(c, frame);
+            }
+        }
         let to = state.target(limit, ws, &cfg);
         // DM_VK_PRUNE_MS: the most time a frame gives to evictions, 0 (the default) = all at once. A prune takes the cache from its
         // limit down a sixteenth, about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8 to 1.2 s in one frame on

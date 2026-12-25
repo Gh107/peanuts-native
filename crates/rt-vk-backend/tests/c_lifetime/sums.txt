@@ -10,16 +10,16 @@
 9: 767b68697d3fbb4e, 14 images, 19785 made
 10: 38860018e3789a7a, 22 images, 21730 made
 11: c6722436b4756c76, 17 images, 23503 made
-12: e193a564a302777b, 10 images, 25486 made
-13: 245f2d446e77cf4b, 13 images, 27323 made
-14: c93caea08061f7cd, 18 images, 29349 made
-15: 778049b00379c05c, 5 images, 31251 made
-16: 2edbbb0869a90917, 12 images, 33272 made
-17: a99451be209a1865, 20 images, 35359 made
-18: 8b829979b3103672, 20 images, 37270 made
-19: 29a31ec90bac31d2, 16 images, 39238 made
-20: 0b8dd74c78076348, 3 images, 41105 made
-21: df0942e5a02ac52c, 16 images, 43007 made
-22: 9be49c3d2a30cd70, 19 images, 45011 made
-23: 8245c5219ead9373, 13 images, 47085 made
-1338 level children, 10033 given another VkImage, 2119 of them held, 5730 evicted, 313 pools finalized
+12: a5cae9e183f9478c, 6 images, 25471 made
+13: b760e87a21d69975, 18 images, 27396 made
+14: 4125355bd25f0d8f, 7 images, 29343 made
+15: 58ba90091998b10c, 4 images, 31136 made
+16: 978796de9d07f7a0, 17 images, 33201 made
+17: 0cf5d4e1ff4a8e8f, 17 images, 35267 made
+18: c9bc73412e8d2326, 22 images, 37312 made
+19: 144d971ccd5dfdb9, 17 images, 39314 made
+20: 0ea53f9a85ce93bb, 12 images, 41071 made
+21: ececda16fc711aa5, 13 images, 43050 made
+22: 35a8866e5ed459d1, 28 images, 45031 made
+23: b7d9791170aee400, 20 images, 46970 made
+1361 level children, 10009 given another VkImage, 2147 of them held, 5679 evicted, 333 pools finalized
