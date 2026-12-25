@@ -163,6 +163,11 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
+ */
+#define PN_KEY_STEPS (1 << 20)
+
+/**
  * The default Miis of a console.
  */
 #define PN_MII_DEFAULTS 6
@@ -413,6 +418,15 @@ typedef enum PnFpsKind PnFpsKind;
 typedef uint8_t PnFpsKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * Diagnostic events reported while parsing a `DM_KEYS` or `DM_CTL` specification.
+ */
+typedef enum PnKeyDiagKind {
+    PnKeyDiagKind_MissingColon = 0,
+    PnKeyDiagKind_UnknownKey = 1,
+    PnKeyDiagKind_Overflow = 2,
+} PnKeyDiagKind;
 
 /**
  * A cheat file and its meta file, read.
@@ -922,6 +936,53 @@ typedef struct PnRomfsTables {
     size_t files;
     size_t file_bytes;
 } PnRomfsTables;
+
+/**
+ * One scripted input step (`engine/host/hle_hid.c` `key_step`).
+ */
+typedef struct PnKeyStep {
+    /**
+     * Start time in seconds, or presented frame number when `frame != 0`.
+     */
+    double at;
+    /**
+     * Hold duration in seconds, or presented frames when `fhold != 0`.
+     */
+    double hold;
+    /**
+     * Button bitmask (`NpadButton` bits 0..15 plus bit 63 for `Shake`).
+     */
+    uint64_t btn;
+    int32_t lx;
+    int32_t ly;
+    int32_t rx;
+    int32_t ry;
+    /**
+     * Non-zero when `at` counts presented frames rather than seconds.
+     */
+    int32_t frame;
+    /**
+     * Non-zero when `hold` counts presented frames rather than seconds.
+     */
+    int32_t fhold;
+    /**
+     * Non-zero when this step holds a normalized touchscreen point `(tx, ty)`.
+     */
+    int32_t tap;
+    float tx;
+    float ty;
+} PnKeyStep;
+
+/**
+ * Callback invoked on parse diagnostics. `token` points into the caller's input slice for `token_len` bytes, or is
+ * null with `token_len == 0` for [`PnKeyDiagKind::Overflow`].
+ */
+typedef void (*PnKeyDiagFn)(enum PnKeyDiagKind kind, const char *token, size_t token_len, void *ctx);
+
+/**
+ * Callback invoked for each expanded step. Returning `false` stops parsing and reports [`PnKeyDiagKind::Overflow`].
+ */
+typedef bool (*PnKeyEmitFn)(const struct PnKeyStep *step, void *ctx);
 
 /**
  * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
@@ -1488,6 +1549,60 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
+ *
+ * # Safety
+ *
+ * - `spec` must be null or point to `spec_len` readable bytes that remain valid and unmutated for the duration of
+ *   the call (including during any `diag` callback).
+ * - `st` must be null or a properly aligned, non-overlapping pointer to an initialized, writable `PnKeyStep` that is
+ *   not concurrently accessed by another thread or mutated through `diag`.
+ * - If `diag` is `Some`, it must be a valid C callback that does not unwind into Rust and accepts `ctx`.
+ */
+void pn_hz_keys_parse_combo(const char *spec,
+                            size_t spec_len,
+                            struct PnKeyStep *st,
+                            PnKeyDiagFn diag,
+                            void *ctx);
+
+/**
+ * Parses a `DM_KEYS` step list and delivers each expanded step to `emit`.
+ *
+ * # Safety
+ *
+ * - `spec` must be null or point to `spec_len` readable bytes that remain valid and unmutated for the duration of
+ *   the call (including during `emit` and `diag` callbacks).
+ * - If `emit` or `diag` is `Some`, it must be a valid C callback that does not unwind into Rust and accepts `ctx`.
+ */
+void pn_hz_keys_parse_list(const char *spec,
+                           size_t spec_len,
+                           PnKeyEmitFn emit,
+                           PnKeyDiagFn diag,
+                           void *ctx);
+
+/**
+ * Stably sorts `steps[..count]` by `at` unless the list mixes frame and second steps.
+ *
+ * # Safety
+ *
+ * `steps` must be null or a properly aligned pointer to `count` initialized, writable `PnKeyStep` values with
+ * exclusive access for the duration of the call.
+ */
+void pn_hz_keys_sort_steps(struct PnKeyStep *steps,
+                           size_t count);
+
+/**
+ * Returns `true` when `count > 0` and every step in `steps[..count]` has both `frame != 0` and `fhold != 0`.
+ *
+ * # Safety
+ *
+ * `steps` must be null or a properly aligned pointer to `count` initialized, readable `PnKeyStep` values that are not
+ * mutated during the call.
+ */
+bool pn_hz_keys_all_framed(const struct PnKeyStep *steps,
+                           size_t count);
 
 /**
  * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.

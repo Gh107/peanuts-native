@@ -6,12 +6,13 @@
 // Vibration follows the player assignments through hle_haptics.c. Mouse and keyboard: not connected; the controller applet reports the connected players with player 1 selected.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_horizon.h"   // pn_hz_pad_*: who is on which npad (crates/rt-horizon/src/pads.rs)
+#include "../include/pn_horizon.h"   // pn_hz_pad_* (pads.rs), pn_hz_keys_* (keys.rs)
 #include "../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include "hle_haptics.h"
 #include "front.h"
 #include <stdatomic.h>
 #include <unistd.h>
+#include <limits.h>
 #include <math.h>
 #include "motion_fusion.h"
 #include "pad_join.h"
@@ -77,8 +78,9 @@ uint64_t dm_input_samples(void) { return (uint64_t)atomic_load(&g_sampling); }
 //   An f before the hold counts presented frames too ("f7600:A~f12"): held until 12 frames after the step's frame, and a step that begins by then follows without a release in between (the buttons
 //   go straight to its state, a held touch moves instead of lifting): DM_REC writes a run as such steps, one state after the other, and a list of only such steps is applied at the
 //   game's reads (keys_sync) instead of by keys_main. Whitespace and newlines separate steps as commas do
-typedef struct { double at, hold; uint64_t btn; int32_t lx, ly, rx, ry; int frame, fhold, tap; float tx, ty; } key_step;   // tap: a touch at (tx, ty), normalized; fhold: hold in frames
+typedef PnKeyStep key_step;   // tap: a touch at (tx, ty), normalized; fhold: hold in frames
 #define KEY_STEPS (1 << 20)
+_Static_assert(KEY_STEPS == PN_KEY_STEPS, "KEY_STEPS");
 static key_step *g_steps; static int g_nsteps, g_cap_steps;
 static int step_add(const key_step *st) {
     if (g_nsteps >= KEY_STEPS) return 0;
@@ -116,7 +118,7 @@ static void *keys_main(void *arg) {
 // in frame N then sees the state stamped on frame N, as DM_REC stamps a state with the frame of the reads that saw it (rec_read). A list with a step in seconds goes through keys_main
 static _Atomic int g_sync_on; static pthread_mutex_t g_sync_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_sync_next, g_sync_held;   // the next step to press; whether g_steps[g_sync_next - 1] is held
-static int keys_framed(void) { for (int i = 0; i < g_nsteps; i++) if (!g_steps[i].frame || !g_steps[i].fhold) return 0; return g_nsteps > 0; }
+static int keys_framed(void) { return pn_hz_keys_all_framed(g_steps, g_nsteps > 0 ? (size_t)g_nsteps : 0); }
 static void keys_sync(void) {
     if (!atomic_load_explicit(&g_sync_on, memory_order_acquire)) return;
     if (atomic_load(&g_keys_stop)) { atomic_store(&g_sync_on, 0); script_set(0, 0, 0, 0, 0); dm_touch_script(NULL, 0); return; }
@@ -144,48 +146,31 @@ static void keys_sync(void) {
 }
 // The key names of NpadButton bits 0..15 (dm_input.h): DM_KEYS and DM_CTL read them, DM_REC writes them
 static const char *const key_names[16] = {"A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
-// The keys of one step, "key[+key]" (the hold and repeat already cut off), into st
-static void parse_keys(char *spec, key_step *st) {
-    for (char *k = spec; k && *k;) { char *plus = strchr(k, '+'); if (plus) *plus = 0;
-        int found = 0; for (int b = 0; b < 16; b++) if (!strcasecmp(k, key_names[b])) { st->btn |= 1ull << b; found = 1; }
-        // left stick fully pushed: LLeft LUp LRight LDown (for games that move on the map by stick only, such as Super Mario 3D World)
-        static const char *const sticks[4] = {"LLeft", "LUp", "LRight", "LDown"};
-        static const int sx[4] = {-32767, 0, 32767, 0}, sy[4] = {0, 32767, 0, -32767};
-        for (int d = 0; d < 4; d++) if (!strcasecmp(k, sticks[d])) { if (sx[d]) st->lx = sx[d]; if (sy[d]) st->ly = sy[d]; found = 1; }
-        // right stick the same way: RLeft RUp RRight RDown (camera; Super Mario Odyssey's first hint asks for it)
-        static const char *const rsticks[4] = {"RLeft", "RUp", "RRight", "RDown"};
-        for (int d = 0; d < 4; d++) if (!strcasecmp(k, rsticks[d])) { if (sx[d]) st->rx = sx[d]; if (sy[d]) st->ry = sy[d]; found = 1; }
-        // a stick tilted part way: L<x>/<y> or R<x>/<y>, each from -1 to 1 (y up), e.g. "L-0.6/-0.4". OCTOPATH TRAVELER II's traveler selection opens a traveler's card only while
-        // its quill cursor rests on them; a fully tilted stick swept the cursor past every traveler (a tilt of 0.3 is inside its dead zone)
-        float fx, fy; if ((k[0] == 'L' || k[0] == 'R') && strchr(k, '/') && sscanf(k + 1, "%f/%f", &fx, &fy) == 2 && fabsf(fx) <= 1 && fabsf(fy) <= 1) {
-            int32_t vx = (int32_t)lrintf(fx * 32767), vy = (int32_t)lrintf(fy * 32767);
-            if (k[0] == 'L') { st->lx = vx; st->ly = vy; } else { st->rx = vx; st->ry = vy; } found = 1; }
-        // a touch: T<x>x<y> with x, y normalized on the picture, origin top left ("f3000:T0.31x0.62", Super Mario Galaxy's file select in handheld mode)
-        float tx, ty; if ((k[0] == 'T' || k[0] == 't') && sscanf(k + 1, "%fx%f", &tx, &ty) == 2) { st->tap = 1; st->tx = tx; st->ty = ty; found = 1; }
-        if (!strcasecmp(k, "Shake")) { st->btn |= DM_BTN_SHAKE; found = 1; }   // the six-axis sensor shaken (Super Mario Odyssey's cap throw)
-        if (!found) LOG("[RED] DM_KEYS unknown key name: %s", k);
-        k = plus ? plus + 1 : NULL; }
+static void keys_diag(PnKeyDiagKind kind, const char *tok, size_t len, void *ctx) {
+    (void)ctx;
+    int n = len > (size_t)INT_MAX ? INT_MAX : (int)len;
+    if (kind == PnKeyDiagKind_MissingColon)
+        LOG("[RED] DM_KEYS step lacks 'seconds:': %.*s", n, tok ? tok : "");
+    else if (kind == PnKeyDiagKind_UnknownKey)
+        LOG("[RED] DM_KEYS unknown key name: %.*s", n, tok ? tok : "");
+    else if (kind == PnKeyDiagKind_Overflow)
+        LOG("[RED] DM_KEYS: more than %d steps, the rest is dropped", KEY_STEPS);
 }
-static int step_cmp(const void *a, const void *b) { double x = ((const key_step *)a)->at, y = ((const key_step *)b)->at; return (x > y) - (x < y); }
+static bool keys_emit(const PnKeyStep *st, void *ctx) {
+    (void)ctx;
+    return step_add(st) != 0;
+}
+// The keys of one step, "key[+key]" (the hold and repeat already cut off), into st
+static void parse_keys(const char *spec, key_step *st) {
+    pn_hz_keys_parse_combo(spec, spec ? strlen(spec) : 0, st, keys_diag, NULL);
+}
 // A DM_KEYS list into g_steps, in time order
+// Steps run in time order, so repeated groups interleave ("290:A*200/3,291:Left*200/3,291.5:A*200/3" = A, Left, A every 3 s): they used to run in list order, one group after the
+// other, and a group listed after a long repeat waited for all of it. A stable sort keeps the listed order of steps at the same time; times and frame numbers are not comparable, so a list
+// that mixes them keeps its listed order
 static void keys_parse(const char *spec) {
-    char *buf = strdup(spec), *save = NULL; if (!buf) return;
-    int full = 0;
-    for (char *tok = strtok_r(buf, ", \t\r\n", &save); tok && !full; tok = strtok_r(NULL, ", \t\r\n", &save)) {
-        char *c = strchr(tok, ':'); if (!c) { LOG("[RED] DM_KEYS step lacks 'seconds:': %s", tok); continue; }
-        *c = 0; int fr = (tok[0] == 'f' || tok[0] == 'F'); key_step st = {atof(tok + fr), 0.15, 0}; st.frame = fr;
-        int rep = 1; double every = 0;
-        char *r = strchr(c + 1, '*'); if (r) { *r = 0; rep = atoi(r + 1); char *sl = strchr(r + 1, '/'); every = sl ? atof(sl + 1) : 1; if (rep < 1) rep = 1; }
-        char *h = strchr(c + 1, '~'); if (h) { *h = 0; st.fhold = h[1] == 'f' || h[1] == 'F'; st.hold = atof(h + 1 + st.fhold); }
-        parse_keys(c + 1, &st);
-        for (int i = 0; i < rep && !full; i++) { key_step one = st; one.at = st.at + i * every; if (!step_add(&one)) { LOG("[RED] DM_KEYS: more than %d steps, the rest is dropped", KEY_STEPS); full = 1; } }
-    }
-    free(buf);
-    // Steps run in time order, so repeated groups interleave ("290:A*200/3,291:Left*200/3,291.5:A*200/3" = A, Left, A every 3 s): they used to run in list order, one group after the
-    // other, and a group listed after a long repeat waited for all of it. A stable sort keeps the listed order of steps at the same time; times and frame numbers are not comparable, so a list
-    // that mixes them keeps its listed order
-    int mixed = 0; for (int i = 1; i < g_nsteps; i++) mixed |= g_steps[i].frame != g_steps[0].frame;
-    if (!mixed && g_nsteps > 1) plat_sort_stable(g_steps, (size_t)g_nsteps, sizeof *g_steps, step_cmp);   // stable (BSD libc), and not quadratic for long interleaved repeats
+    pn_hz_keys_parse_list(spec, spec ? strlen(spec) : 0, keys_emit, keys_diag, NULL);
+    pn_hz_keys_sort_steps(g_steps, g_nsteps > 0 ? (size_t)g_nsteps : 0);
 }
 // DM_KEYS=@<file>: the steps are read from the file (a DM_REC recording as it is). An environment value is capped by ARG_MAX (1 MiB for arguments and environment together on macOS,
 // about 40,000 recorded steps), and iOS's env.txt takes one line per switch; a relative path is from the working directory (Documents on iOS)
