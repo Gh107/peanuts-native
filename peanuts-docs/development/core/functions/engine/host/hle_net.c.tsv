@@ -2,3 +2,9 @@ kind	name	function	commit	fate	where	test	why
 function	efd_ready			moved	crates/rt-horizon/src/eventfd.rs::pn_hz_efd_events	crates/rt-horizon/src/eventfd.rs::poll_answers_for_eventfds_only	
 function	efd_slot			moved	crates/rt-horizon/src/eventfd.rs::pn_hz_efd_is	crates/rt-horizon/src/eventfd.rs::a_descriptor_is_open_until_closed	
 branch	if (want[k][fd >> 6] >> (fd & 63) & 1 && np < (EFD_MAX + DM_COOP_FD_MAX) * 3)	dm_sk_select		moved	crates/rt-horizon/src/eventfd.rs::pn_hz_select_polls	crates/rt-horizon/src/eventfd.rs::select_keeps_what_is_ready	
+function	HLE_FORCE(_ZN2nn6socket11EventFdReadEiPm)		835f1646a2	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket11EventFdReadEiPm): the same hook on the big host stack
+function	HLE_FORCE(_ZN2nn6socket12EventFdWriteEim)		835f1646a2	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket12EventFdWriteEim): the same hook on the big host stack
+function	SKF(_ZN2nn6socket4PollEPNS0_6PollFdEmi)		835f1646a2	gone			replaced by SKW(_ZN2nn6socket4PollEPNS0_6PollFdEmi): the same hook on the big host stack
+function	SKF(_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE)		835f1646a2	gone			replaced by SKW(_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE): the same hook on the big host stack
+function	SKF(nnsocketPoll)		835f1646a2	gone			replaced by SKW(nnsocketPoll): the same hook on the big host stack
+function	SKF(poll)		835f1646a2	gone			replaced by SKW(poll): the same hook on the big host stack

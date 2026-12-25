@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn6socket4PollEP6pollfdmi)		835f1646a2	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket4PollEP6pollfdmi): the same hook on the big host stack
+function	HLE_FORCE(_ZN2nn6socket6SelectEiP6fd_setS2_S2_P7timeval)		835f1646a2	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket6SelectEiP6fd_setS2_S2_P7timeval): the same hook on the big host stack

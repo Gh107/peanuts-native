@@ -8,11 +8,9 @@ typedef struct { const char *name; void *fn; } hle_ent;
     static ret cname(__VA_ARGS__);                                                                \
     PLAT_TABLE(swhle) static const hle_ent hle_ent_##cname = {mangled, (void *)cname}; \
     static ret cname(__VA_ARGS__)
-
 typedef uint32_t Result;   // nn::Result: w0, 0 = success
 #define RES_OK 0u
 #define RES_FAIL 0x2A2u      // Generic failure (cut features such as networking uniformly return this)
-
 // Guest address → host object side table
 void *objmap_get(const void *guest);
 void objmap_put(const void *guest, void *host);
@@ -30,7 +28,6 @@ int dm_thread_core_excl_wait(uint64_t owner); // whether the caller leaves such 
 void dm_thread_describe(uint64_t id, char *buf, size_t n);   // "'name' (priority, core, mask)" of guest thread id, for a log line
 extern void *(*dm_fontll_enter)(void *engine, const char *what);   // hle_sdk16.c's take-overs of ScalableFontEngine::Initialize and LoadFont: set by hle_fontll.c
 extern void (*dm_fontll_leave)(void *slot);
-
 void dm_thread_service_connect(void);   // an HLE call that stands for connecting to a service on Horizon: threads started so far get to run (hle_thread.c)
 void dm_thread_service_request(void);   // an HLE call that is a blocking service request on Horizon: the caller gives up its core (hle_thread.c)
 void dm_thread_save_request(void);      // save-mount request wait for woken save workers (#299)
@@ -41,7 +38,6 @@ uint64_t dm_guest_frame(void);        // Incremented each time the host presents
 void guest_clock_freeze(int on);
 void guest_clock_freeze_for(int reason, int on);   // Freeze by reason (1 background, 2 system keyboard); see hle_os.c
 void guest_clock_read_wait(void);     // A guest read of the system counter: waits while the app is in the background (hle_os.c)
-
 // Forced takeover: even if the SDK module has a definition, all references to that symbol at load time (JUMP_SLOT/GLOB_DAT/ABS64) are resolved to the host implementation.
 // Used only for the service-layer nn:: (service clients of fs/oe/aoc/pctl...); the SDK's libc++ and nn::os internals do not go into this table.
 // One exception: nn::os::SetMemoryAllocatorForThreadLocal (hle_uemalloc.c), a public nn::os entry point whose entry only forwards to the SDK's own definition, with the
@@ -61,6 +57,10 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
             "    adrp x16, " PLAT_ASM_PAGE(cname) "\n    add x16, x16, " PLAT_ASM_PAGEOFF(cname) "\n    b " PLAT_ASM_SYM(dm_bigstack_enter) "\n"); \
     PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)(uintptr_t)cname##_bs, why}; \
     static ret cname(__VA_ARGS__)
+#if defined(__x86_64__)   // the unit tests on a PC: no arm64 stub
+#undef HLE_FORCE_BIG
+#define HLE_FORCE_BIG HLE_FORCE
+#endif
 // The game's call site inside a HLE_FORCE_BIG implementation: pass __builtin_return_address(0), which after a stack switch is the entry's own (hle_bigstack.c)
 void *dm_bigstack_caller(void *ra);
 
