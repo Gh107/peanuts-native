@@ -230,6 +230,13 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Check:** `cargo test -p rt-nvn` (`programs.rs`: an unchanged program finds its copy again, later keys or changed stages make a new one, and copies stay in place over several chunks); `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: the record is 24 bytes, and a pipeline fits a 512-byte command buffer).
 - **Found on:** [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (1.0.4, build `1719AABFA5EAE42B`) on 0.2.2.1, every start, on Turnip and on Qualcomm's driver (#3283); with the fix a player's phone (motorola edge 50 pro, Turnip Gen8 V39) reaches the game again.
 
+### A list's END overwritten by the next list packed behind it
+
+- **Symptom:** an overlay is drawn 2 to 4 times a frame, so it is too thick (the hail haze of Pokémon Mystery Dungeon: Rescue Team DX).
+- **Cause:** NVN keeps a list's extent in the command buffer's control memory, so the `GetCommandMemoryUsed` a game reads before `EndRecording` covers the whole list. The host ends each list with an 8-byte END in command memory, right after those bytes. This game adds its next command memory at start + Used, and its next list's first record overwrote the END. The replay ran on from the first list into the next, and into the next frame's when it was behind.
+- **Fix:** every game (igawa6#3094; `crates/rt-nvn` `cmd_memory.rs` `end_kept`). Command memory added at the END the command buffer wrote last starts 8 bytes later, and Used counts them, so start + Used is still the write position. An empty list's END is left alone: there the game records over that list. The log says once `command memory added at the END of the list the command buffer recorded last`.
+- **Found on:** Pokémon Mystery Dungeon: Rescue Team DX (`01003D200BAA2000`) 1.0.2 on a Retroid Pocket 5 (Adreno 650, Turnip), by the upstream change. Not run here with this port.
+
 ### A bind of more than 32 handles was left out (every game)
 
 - **Symptom:** the log fills with `[RED] bind handle count 119` and `121`, and the game draws with missing textures.

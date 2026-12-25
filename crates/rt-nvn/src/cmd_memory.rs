@@ -377,12 +377,46 @@ pub unsafe extern "C" fn pn_nvn_cmd_add(
             o.recording
         ));
     }
+    let kept = end_kept(o, start, size);
+    if kept != 0 {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            log(format_args!(
+                "[nvn] command memory added at the END of the list the command buffer recorded last: the new memory starts after it (logged once)"
+            ));
+        }
+    }
     // SAFETY: the caller's contract; the game gives the memory for commands.
-    unsafe { switch(o, start, size) };
+    unsafe { switch(o, start.wrapping_add(kept), size - kept) };
     // `GetCommandMemoryUsed` counts from the start of the memory the game last added, across recordings.
-    o.used = 0;
-    set_size(o, o.end.addr().wrapping_sub(o.cur.addr()) as u64);
+    o.used = kept as u64;
+    set_size(o, (kept + o.end.addr().wrapping_sub(o.cur.addr())) as u64);
     true
+}
+
+/// The bytes to leave alone at the start of new command memory: the END of the list `o` recorded last, or 0.
+///
+/// NVN keeps a list's extent in its control memory, so the `GetCommandMemoryUsed` a game reads just before `EndRecording` is
+/// all a list takes. Here the END follows in command memory. A game that puts its next list at start + that Used recorded
+/// over it, and the replay ran on from the first list into the next (Pokémon Mystery Dungeon: Rescue Team DX: its hail
+/// overlay was drawn 2 to 4 times a frame). The kept bytes count as used, so start + Used stays the write position, where
+/// Luigi's Mansion 3 patches a record.
+///
+/// An empty list's END is its handle, and memory added again there is the game recording over that list.
+fn end_kept(o: &PnNvnCommandBuffer, start: *mut u8, size: usize) -> usize {
+    const SIZE: usize = 8;
+    let written_last =
+        o.recording != 1 && !o.cur.is_null() && ptr::eq(start.wrapping_add(SIZE), o.cur);
+    if !written_last || ptr::eq(start, o.begin) || size <= 2 * SIZE {
+        return 0;
+    }
+    // SAFETY: the command buffer wrote these bytes last.
+    let end = unsafe { start.cast::<u64>().read_unaligned() };
+    if end == (SIZE as u64) << 32 | u64::from(OP_END) {
+        SIZE
+    } else {
+        0
+    }
 }
 
 /// The game's callback is about to be asked for `need` bytes.
@@ -652,6 +686,57 @@ mod tests {
         };
         assert!(add(&mut b, 2048) && busy());
         assert!(add(&mut b, 4096) && !busy());
+    }
+
+    /// Pokémon Mystery Dungeon: Rescue Team DX reads Used before `EndRecording` and adds its next memory there.
+    #[test]
+    fn memory_added_at_a_lists_end_starts_after_it() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut memory = vec![u64::MAX; 128];
+        let game = pool(&mut memory);
+        // SAFETY: the objects and the memory are this test's.
+        let add = |o: &mut PnNvnCommandBuffer, at: u64, n| unsafe {
+            assert!(pn_nvn_cmd_add(o, &game, at as i64, n, 1, false, false));
+        };
+        // SAFETY: inside the memory.
+        let op_at = |at: u64| unsafe { game.mem.add(at as usize).cast::<u32>().read() };
+        // a list of `size` bytes at the start of the memory, 0: an empty one
+        let list = |o: &mut PnNvnCommandBuffer, size: u32| {
+            add(o, 0, 1024);
+            o.recording = 2;
+            if size != 0 {
+                record(o, 27, size);
+            }
+            let used = o.used;
+            record(o, OP_END, 8);
+            o.recording = 0;
+            used
+        };
+
+        let mut o = command_buffer();
+        let used = list(&mut o, 0x48);
+        add(&mut o, used, 512);
+        assert_eq!((o.used, o.mem_size), (8, 512));
+        assert_eq!(o.cur.addr() - game.mem.addr(), 0x50);
+        o.recording = 2;
+        record(&mut o, 27, 0x30);
+        assert_eq!((op_at(0x48), op_at(0x50)), (OP_END, 27));
+
+        // Behind the END, elsewhere, in the middle of a recording, or over an empty list: all of it is the game's.
+        let used = list(&mut o, 0x48);
+        add(&mut o, used + 8, 512);
+        assert_eq!(o.used, 0);
+        list(&mut o, 0x48);
+        add(&mut o, 512, 512);
+        assert_eq!(o.used, 0);
+        list(&mut o, 0);
+        add(&mut o, 0, 1024);
+        assert_eq!((o.used, o.cur), (0, game.mem));
+        list(&mut o, 0x48);
+        o.recording = 1;
+        o.cur = o.cur.wrapping_sub(8);
+        add(&mut o, 0x40, 512);
+        assert_eq!(o.used, 0);
     }
 
     #[test]
