@@ -28,6 +28,7 @@ const VKA_R_GMEM_MAP: u8 = 8;
 const VKA_R_GMEM_LOG: u8 = 9;
 const VKA_R_SHARED_SPILL: u8 = 10;
 const DMSH_VK_BF_RW: u8 = 1;
+const DMSH_VK_BF_ATOMIC: u8 = 2;
 
 /// Matches `VkDescriptorBufferInfo` (`vulkan_core.h`).
 #[repr(C)]
@@ -86,6 +87,9 @@ pub fn is_stage_cacheable(res: &[PnVkbStageRes], is_buffer_tex: impl Fn(i32) -> 
         }
         if r.what == VKA_R_BUF && r.desc == VK_DESC_STORAGE_BUFFER && (r.flags & DMSH_VK_BF_RW) != 0
         {
+            return false;
+        }
+        if r.what == VKA_R_IMG && (r.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
             return false;
         }
         if matches!(r.what, VKA_R_TEX | VKA_R_IMG) && r.tid > 0 && is_buffer_tex(r.tid) {
@@ -473,6 +477,21 @@ impl BindReuseCache {
         None
     }
 
+    /// Stores only if the host epoch snapshot captured in `key` still equals `now_epochs`.
+    pub fn store_if_epochs_unchanged(
+        &mut self,
+        stage: usize,
+        key: &PnVkbStageKey,
+        now_epochs: (u64, u64, u64),
+        res: &[PnVkbStageRes],
+        entries: &[PnVkbDescEntry],
+    ) -> u64 {
+        if !host_epochs_match(key, now_epochs) {
+            return 0;
+        }
+        self.store(stage, key, res, entries)
+    }
+
     /// Inserts or replaces a stage entry using 4-way LRU replacement and returns its entry generation.
     pub fn store(
         &mut self,
@@ -660,10 +679,25 @@ unsafe fn cache<'a>() -> &'a mut BindReuseCache {
 }
 
 #[inline]
+fn read_host_epochs() -> (u64, u64, u64) {
+    (
+        crate::texture::image_epoch(),
+        rt_texture::registry::epoch(),
+        rt_texture::sampler::epoch(),
+    )
+}
+
+#[inline]
 fn fill_host_epochs(key: &mut PnVkbStageKey) {
-    key.image_epoch = crate::texture::image_epoch();
-    key.reg_epoch = rt_texture::registry::epoch();
-    key.samp_epoch = rt_texture::sampler::epoch();
+    let (image_epoch, reg_epoch, samp_epoch) = read_host_epochs();
+    key.image_epoch = image_epoch;
+    key.reg_epoch = reg_epoch;
+    key.samp_epoch = samp_epoch;
+}
+
+#[inline]
+fn host_epochs_match(key: &PnVkbStageKey, now: (u64, u64, u64)) -> bool {
+    key.image_epoch == now.0 && key.reg_epoch == now.1 && key.samp_epoch == now.2
 }
 
 /// Resets the stage descriptor reuse cache and push state at the start of a submission.
@@ -705,7 +739,7 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_note_bypass() {
 pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup(
     enabled: bool,
     stage: u32,
-    key: *const PnVkbStageKey,
+    key: *mut PnVkbStageKey,
     res: *const PnVkbStageRes,
     res_count: u32,
     out_entries: *mut PnVkbDescEntry,
@@ -721,8 +755,8 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup(
     }
     // SAFETY: caller contract.
     unsafe {
-        let mut k = *key;
-        fill_host_epochs(&mut k);
+        fill_host_epochs(&mut *key);
+        let k = *key;
         let rslice = if res_count > 0 {
             std::slice::from_raw_parts(res, res_count as usize)
         } else {
@@ -747,6 +781,8 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup(
 
 /// Stores built descriptor entries for `stage` and returns its generation ID.
 ///
+/// Returns `0` without storing if any host epoch changed since `key` was snapshotted on lookup.
+///
 /// # Safety
 /// Called on the recording thread only; pointers must be valid for their declared lengths.
 #[unsafe(no_mangle)]
@@ -763,8 +799,8 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store(
     }
     // SAFETY: caller contract.
     unsafe {
-        let mut k = *key;
-        fill_host_epochs(&mut k);
+        let k = *key;
+        let now = read_host_epochs();
         let rslice = if res_count > 0 {
             std::slice::from_raw_parts(res, res_count as usize)
         } else {
@@ -775,7 +811,7 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store(
         } else {
             &[]
         };
-        cache().store(stage as usize, &k, rslice, eslice)
+        cache().store_if_epochs_unchanged(stage as usize, &k, now, rslice, eslice)
     }
 }
 
@@ -885,7 +921,7 @@ pub unsafe extern "C" fn pn_vkb_push_counters(out: *mut u64) {
 pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup_vk(
     enabled: bool,
     stage: u32,
-    key: *const PnVkbStageKey,
+    key: *mut PnVkbStageKey,
     res: *const PnVkbStageRes,
     res_count: u32,
     start: u32,
@@ -1021,6 +1057,33 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
             *out_dwn = 0;
         }
         rc
+    }
+}
+
+/// Appends `"; "` and the formatted bind-reuse stats to an existing NUL-terminated buffer `buf`.
+///
+/// # Safety
+/// Called on the recording thread only; `buf` must hold a NUL-terminated string within `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_stats_append(buf: *mut c_char, cap: usize) {
+    if buf.is_null() || cap == 0 {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        let mut len = 0usize;
+        while len < cap && *buf.add(len) != 0 {
+            len += 1;
+        }
+        if len + 4 >= cap {
+            return;
+        }
+        if len > 0 {
+            *buf.add(len) = b';' as c_char;
+            *buf.add(len + 1) = b' ' as c_char;
+            len += 2;
+        }
+        pn_vkb_bind_reuse_stats(buf.add(len), cap - len);
     }
 }
 
@@ -1372,6 +1435,53 @@ mod tests {
             r[0].desc = dt;
             assert!(!is_stage_cacheable(&r, |_| false));
         }
+
+        // Writable or atomic storage images must be rejected; read-only storage images are fine.
+        for flag in [
+            DMSH_VK_BF_RW,
+            DMSH_VK_BF_ATOMIC,
+            DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC,
+        ] {
+            let mut img = ok;
+            img[1].what = VKA_R_IMG;
+            img[1].flags = flag;
+            assert!(!is_stage_cacheable(&img, |_| false));
+        }
+        let mut ro_img = ok;
+        ro_img[1].what = VKA_R_IMG;
+        ro_img[1].flags = 0;
+        assert!(is_stage_cacheable(&ro_img, |_| false));
+    }
+
+    #[test]
+    fn toctou_epoch_change_skips_stale_store() {
+        let mut c = BindReuseCache::new();
+        let snap = sample_key(0xcafe);
+        let r = sample_res();
+        let e = sample_entries(7);
+        let mut out = [PnVkbDescEntry::default(); 4];
+        let base = (snap.image_epoch, snap.reg_epoch, snap.samp_epoch);
+
+        assert!(c.lookup(true, 0, &snap, &r, &mut out).is_none());
+        // Simulate each host epoch advancing between lookup (miss) and store.
+        assert_eq!(
+            c.store_if_epochs_unchanged(0, &snap, (base.0 + 1, base.1, base.2), &r, &e),
+            0
+        );
+        assert_eq!(
+            c.store_if_epochs_unchanged(0, &snap, (base.0, base.1 + 1, base.2), &r, &e),
+            0
+        );
+        assert_eq!(
+            c.store_if_epochs_unchanged(0, &snap, (base.0, base.1, base.2 + 1), &r, &e),
+            0
+        );
+        assert!(c.lookup(true, 0, &snap, &r, &mut out).is_none());
+
+        // Matching snapshot stores normally and hits afterward.
+        let g = c.store_if_epochs_unchanged(0, &snap, base, &r, &e);
+        assert!(g > 0);
+        assert_eq!(c.lookup(true, 0, &snap, &r, &mut out), Some((2, g)));
     }
 
     #[test]

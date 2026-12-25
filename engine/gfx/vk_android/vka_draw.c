@@ -228,10 +228,12 @@ static int g_tbs_on; static uint64_t g_tbs_sub = 1;   // PEANUTS: static texel b
 static PnRgUbTracker g_ub_trk;   // (crates/rt-rendergraph ubtrk.rs; its mode is DM_VK_UB_PREBAR_ELIDE, set at each submission's begin)
 static _Atomic(VkCommandBuffer) g_ub_trk_cb;
 static uint64_t g_ub_trk_epoch = 1, g_ub_flush_epoch = 1;
-static void ub_trk_reset_local(void) { pn_rg_ubtrk_reset(&g_ub_trk); }
+static void ub_trk_reset_local(void) {
+    pn_rg_ubtrk_reset(&g_ub_trk);
+    g_ub_trk_epoch++;
+}
 void vka_ub_trk_clear(VkCommandBuffer cb) {
-    if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire))
-        ub_trk_reset_local(), g_ub_trk_epoch++;
+    if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire)) ub_trk_reset_local();
 }
 void vka_ub_trk_mark_all(void) { pn_rg_ubtrk_mark_all(&g_ub_trk); }
 static uint32_t g_draw_caps;   // the PN_VKB_DRAW_* that are the device's or the submission's
@@ -377,13 +379,13 @@ static void ub_flush(void) {
     // PEANUTS end
     if (last_n) vka_rw_point(g_cb, 'u', 0, last_n, last_d);
     pn_mem_vw_invalidate_gathered();
+    g_ub_flush_epoch++;
 }
 void vka_ub_flush(void) {
     if (g_cb && !R.on && UB.q.n) {
         vka_disp_settle(g_cb);
         if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
         ub_flush();
-        g_ub_flush_epoch++;
     }
 }   // PEANUTS: flush outside-pass deferred UBs
 // Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their
@@ -2180,10 +2182,9 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
 // Writes set 0 from the walk (walk_all, just before) and binds it (and set 1 for shaders that read the pools). c0: where the compute stage's c0 went (an indirect dispatch copies its counts there)
 // The last set 0 per bind point, pushed or bound as a set, as the words that decide it (layout, each write's binding, type and count, each descriptor's info): a draw whose writes are the same skips its push, or its set's allocation,
 // update and bind. Set 0 stays bound across draws and pipeline binds while the layout stays the same (Vulkan's pipeline layout compatibility); a new command buffer or another pass's set bound in its place forgets it (vka_dyn_invalidate)
-_Static_assert(sizeof(PnVkbStageRes) == sizeof(vka_res) && offsetof(PnVkbStageRes, tid) == offsetof(vka_res, tid) && offsetof(PnVkbStageRes, addr) == offsetof(vka_res, addr), "PnVkbStageRes matches vka_res");
-_Static_assert(sizeof(PnVkbVkWrite) == sizeof(VkWriteDescriptorSet) && offsetof(PnVkbVkWrite, p_buffer_info) == offsetof(VkWriteDescriptorSet, pBufferInfo) && offsetof(PnVkbVkWrite, p_image_info) == offsetof(VkWriteDescriptorSet, pImageInfo) && offsetof(PnVkbVkWrite, p_texel_buffer_view) == offsetof(VkWriteDescriptorSet, pTexelBufferView), "PnVkbVkWrite matches Vulkan");
-_Static_assert(sizeof(PnVkbVkBufInfo) == sizeof(VkDescriptorBufferInfo) && sizeof(PnVkbVkImgInfo) == sizeof(VkDescriptorImageInfo) && VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET == 35, "Vk info structs match Rust");
-_Static_assert(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER == 4 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7 && DMSH_VK_BF_RW == 1, "desc constants match Rust");
+_Static_assert(sizeof(PnVkbStageRes) == sizeof(vka_res) && offsetof(PnVkbStageRes, tid) == offsetof(vka_res, tid) && offsetof(PnVkbStageRes, addr) == offsetof(vka_res, addr) && sizeof(PnVkbVkWrite) == sizeof(VkWriteDescriptorSet) && offsetof(PnVkbVkWrite, p_buffer_info) == offsetof(VkWriteDescriptorSet, pBufferInfo), "bind_reuse ABI 1");
+_Static_assert(offsetof(PnVkbVkWrite, p_image_info) == offsetof(VkWriteDescriptorSet, pImageInfo) && offsetof(PnVkbVkWrite, p_texel_buffer_view) == offsetof(VkWriteDescriptorSet, pTexelBufferView) && sizeof(PnVkbVkBufInfo) == sizeof(VkDescriptorBufferInfo) && sizeof(PnVkbVkImgInfo) == sizeof(VkDescriptorImageInfo), "bind_reuse ABI 2");
+_Static_assert(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET == 35 && VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER == 4 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7 && DMSH_VK_BF_RW == 1 && DMSH_VK_BF_ATOMIC == 2 && VKA_R_BUF == 1 && VKA_R_TEX == 5 && VKA_R_IMG == 6 && VKA_R_TBUF == 7 && VKA_R_GMEM_MAP == 8 && VKA_R_GMEM_LOG == 9 && VKA_R_SHARED_SPILL == 10, "bind_reuse ABI 3");
 static PnVkbDescEntry g_we[VKA_DESC_MAX];
 static uint32_t g_dw_idx[VKA_DESC_MAX], g_dwn, g_bs_fbl;
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX];
@@ -2193,8 +2194,7 @@ void vka_drv_memo_stats(char *b, size_t n) {
     uint64_t pc[6]; pn_vkb_push_counters(pc);
     uint64_t c[8] = {g_dm_hit, g_dm_miss, pc[0], pc[1], pc[2], pc[3], atomic_load_explicit(&vka_desc_lock_calls, memory_order_relaxed), atomic_load_explicit(&vka_desc_lock_waits, memory_order_relaxed)};
     pn_rg_format_drv_memo_stats(c, vka_desc_lock_on != 0, b, n);
-    size_t len = strlen(b);
-    if (len + 4 < n) { b[len++] = ';'; b[len++] = ' '; b[len] = 0; pn_vkb_bind_reuse_stats(b + len, n - len); }
+    pn_vkb_bind_reuse_stats_append(b, n);
     pn_hal_push_storage_stats(b, n);
 }
 static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout, int prepacked) {
@@ -2253,11 +2253,8 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
 }
 static void memu_bind_arena(void);
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
-    g_w.n = 0;
-    g_bs_frame = vka_frame();
-    g_bs_fence = vka_retire_fence();
-    g_bs_fbl = 0;
-    g_bs_fast = 0;
+    g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_retire_fence();
+    g_bs_fbl = g_bs_fast = 0;
     memset(g_bs_gens, 0, sizeof g_bs_gens);
     int any_pool = 0;
     int reuse_on = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 1)
@@ -2290,7 +2287,10 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
             uint64_t g = fbl_st ? 0 : pn_vkb_bind_reuse_store_vk((uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, start, g_w.n, (const PnVkbVkWrite *)g_w.w, g_w.dim, g_we);
             if (g) g_bs_gens[st] = g;
             else all_cached = 0;
-        } else if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
+        } else {
+            all_cached = 0;
+            if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
+        }
     }
     g_bs_fast = all_cached;
     if (g_prof) g_ps[1] += cntvct() - t1_;

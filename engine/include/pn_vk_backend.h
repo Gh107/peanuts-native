@@ -4880,7 +4880,7 @@ void pn_vkb_bind_reuse_note_bypass(void);
  */
 bool pn_vkb_bind_reuse_lookup(bool enabled,
                               uint32_t stage,
-                              const struct PnVkbStageKey *key,
+                              struct PnVkbStageKey *key,
                               const struct PnVkbStageRes *res,
                               uint32_t res_count,
                               struct PnVkbDescEntry *out_entries,
@@ -4890,6 +4890,8 @@ bool pn_vkb_bind_reuse_lookup(bool enabled,
 
 /**
  * Stores built descriptor entries for `stage` and returns its generation ID.
+ *
+ * Returns `0` without storing if any host epoch changed since `key` was snapshotted on lookup.
  *
  * # Safety
  * Called on the recording thread only; pointers must be valid for their declared lengths.
@@ -4950,7 +4952,7 @@ void pn_vkb_push_counters(uint64_t *out);
  */
 bool pn_vkb_bind_reuse_lookup_vk(bool enabled,
                                  uint32_t stage,
-                                 const struct PnVkbStageKey *key,
+                                 struct PnVkbStageKey *key,
                                  const struct PnVkbStageRes *res,
                                  uint32_t res_count,
                                  uint32_t start,
@@ -4999,6 +5001,14 @@ int32_t pn_vkb_push_diff_vk(bool compute,
                             uint32_t *idx_buf,
                             struct PnVkbVkWrite *out_dw,
                             uint32_t *out_dwn);
+
+/**
+ * Appends `"; "` and the formatted bind-reuse stats to an existing NUL-terminated buffer `buf`.
+ *
+ * # Safety
+ * Called on the recording thread only; `buf` must hold a NUL-terminated string within `cap` bytes.
+ */
+void pn_vkb_bind_reuse_stats_append(char *buf, size_t cap);
 
 /**
  * Formats bind-reuse hit/miss/bypass/evict/fast-push counters into `buf` (NUL-terminated).

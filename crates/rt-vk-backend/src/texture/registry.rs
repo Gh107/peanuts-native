@@ -222,6 +222,8 @@ pub unsafe extern "C" fn pn_vkb_reg_set(
     if (id as usize) < PN_TEX_GPU_IDS {
         END.fetch_max(id as u32 + 1, Relaxed);
         registered(id, &r);
+    } else {
+        rt_texture::registry::bump_epoch();
     }
     true
 }
@@ -272,6 +274,7 @@ pub unsafe extern "C" fn pn_vkb_reg_at(place: c_int, id: *mut c_int) -> *const P
 pub unsafe extern "C" fn pn_vkb_reg_linear(serial: u64, stride: u32) {
     // SAFETY: the caller's contract.
     unsafe { &mut *REGISTRY.0.get() }.make_linear(serial, stride);
+    rt_texture::registry::bump_epoch();
 }
 
 /// How often each of the `PN_TEX_GPU_IDS` texture IDs was registered, as atomics: what was found for an ID holds while its

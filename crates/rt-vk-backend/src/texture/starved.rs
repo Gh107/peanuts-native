@@ -79,6 +79,7 @@ impl Tex {
                 if im.is_null() {
                     again_without_image(serial);
                     pn_tex_map_del(&raw mut (*c).images, serial);
+                    super::lifetime::bump_image_epoch();
                 } else if (*im).par.is_null() {
                     (*c).read_again(im);
                 }

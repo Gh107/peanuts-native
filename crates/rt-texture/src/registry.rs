@@ -223,6 +223,11 @@ pub fn epoch() -> u64 {
     EPOCH.load(Acquire)
 }
 
+/// Bumps the global texture registry epoch (including IDs past `PN_TEX_GPU_IDS` and linear updates).
+pub fn bump_epoch() {
+    EPOCH.fetch_add(1, Release);
+}
+
 /// How often each ID below [`PN_TEX_GPU_IDS`] was registered: what was found for an ID holds while its number stays.
 pub fn versions() -> &'static [AtomicU32; PN_TEX_GPU_IDS] {
     &VERSIONS
@@ -244,8 +249,8 @@ pub fn registered(id: i32, r: &PnTexReg) {
     if let (Some(buffer), Some(version)) = (BUFFERS.get(id as usize), VERSIONS.get(id as usize)) {
         buffer.store(r.target() == target::BUFFER, Release);
         version.fetch_add(1, Release);
-        EPOCH.fetch_add(1, Release);
     }
+    bump_epoch();
 }
 
 #[cfg(test)]
