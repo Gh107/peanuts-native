@@ -2,7 +2,7 @@
 
 The replay thread's side is driven as vka_exec.c does: submissions of parts of random length. Checked with one and with two encoder threads: every call arrives once,
 in order and with its arguments; two threads are never in the same command pool; the parts are submitted in order; no
-thread is woken by a timeout alone (every sleep ends by itself after 1 s and says so in red, so a lost wake is slow, not a hang). The pools are the test's own, by the
+wake is lost (every sleep ends by itself after 1 s, so that would be slow, not a hang). The pools are the test's own, by the
 part's number as vka_exec.c chunk() has them. After the ring test of Nociif (71f6a73a on branch fix/mkw of inazuma2k8/BananaNative)."""
 from pathlib import Path
 import shutil
@@ -16,8 +16,20 @@ INCLUDES = ('engine/gfx/vk_android', 'engine/include', 'engine/gfx/nvn', 'engine
             'third_party/vulkan-headers/include')
 
 DRIVER = r'''
-#include "vka_enc.c"
 #include <assert.h>
+#include <errno.h>
+#include <linux/futex.h>
+#include <stdint.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+// A sleep that ends by its timeout though the word it slept on has changed: the wake was lost
+static long checked(long n, uint32_t *a, int op, uint32_t v, const void *t, void *b, uint32_t c) {
+    long r = syscall(n, a, op, v, t, b, c); int e = errno;
+    assert(op != FUTEX_WAIT_PRIVATE || r != -1 || e != ETIMEDOUT || __atomic_load_n(a, __ATOMIC_SEQ_CST) == v);
+    errno = e; return r;
+}
+#define syscall checked
+#include "vka_enc.c"
 #include <sched.h>
 vka_fns vk; vka_dev V;
 static struct PnLiveControls live; static PnBackendDefaults defaults;
@@ -96,7 +108,6 @@ int main(int argc, char **argv) {
         submission(1 + rnd() % (k % 3 ? 8 : PARTS), k % 40 ? 700 : 9000);
     }
     char b[8]; vka_enc_stats(b, sizeof b, 1.0);
-    assert(told.turn_ns < 1000000000);   // (a lost wake of a thread waiting for its turn)
     assert(told.calls && told.two == (threads != 1) && g_lane[1].up == (threads != 1) && (atomic_load(&g_overlap) > 0) == (threads != 1));
     if (threads > 1) { atomic_store(&live.enc_threads, 1); submission(9, 500); assert(!g_two && L == g_lane); atomic_store(&live.enc_threads, 2); submission(9, 500); assert(g_two); }   // live: from the next submission
     uint64_t t0 = mono_ns();
