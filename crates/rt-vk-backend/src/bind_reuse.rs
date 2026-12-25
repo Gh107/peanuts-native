@@ -457,6 +457,9 @@ pub struct BindReuseCache {
     /// Open render pass's attachment `vka_img*` pointers (from `rp_begin` / cleared in `rp_end`).
     fb_imgs: [u64; PN_VKB_REUSE_MAX_FB],
     fb_count: usize,
+    /// Reusable scratch buffer for `store_with_imgs` so pass-cut entries are rejected before any
+    /// slot is touched or evicted (zero heap allocation once warmed).
+    scratch_imgs: Vec<u64>,
     /// Generation stamp; `0` means no store/reset has occurred yet (keeps static instance in `.bss`).
     epoch: u64,
     tick: u64,
@@ -518,6 +521,7 @@ impl BindReuseCache {
             push: [EMPTY_PUSH; 2],
             fb_imgs: [0; PN_VKB_REUSE_MAX_FB],
             fb_count: 0,
+            scratch_imgs: Vec::new(),
             epoch: 0,
             tick: 0,
             next_gen: 1,
@@ -703,6 +707,16 @@ impl BindReuseCache {
         if stage >= PN_VKB_REUSE_STAGES {
             return 0;
         }
+        fill_imgs(&mut self.scratch_imgs);
+        // Never cache a stage while any sampled image is attached to the open pass: `view_of`
+        // may have cut its mip levels cleanly (`t_fb_loop == 0`), so caching would leak a
+        // pass-cut view into later passes. Refuse before picking/evicting a slot (the miss was
+        // already counted in `lookup`).
+        if self.fb_count > 0
+            && Self::slot_hits_fb(&self.fb_imgs[..self.fb_count], &self.scratch_imgs)
+        {
+            return 0;
+        }
         if self.epoch == 0 {
             self.epoch = 1;
         }
@@ -743,7 +757,8 @@ impl BindReuseCache {
         slot.res.extend_from_slice(res);
         slot.entries.clear();
         slot.entries.extend_from_slice(entries);
-        fill_imgs(&mut slot.tex_imgs);
+        slot.tex_imgs.clear();
+        slot.tex_imgs.extend_from_slice(&self.scratch_imgs);
         entry_gen
     }
 
@@ -1926,6 +1941,62 @@ mod tests {
         c.set_fb_imgs(&[IMG_A]);
         c.reset();
         assert_eq!(c.fb_count, 0);
+    }
+
+    #[test]
+    fn cold_miss_store_in_pass_is_refused_without_eviction_or_poisoning() {
+        let mut c = new_cache();
+        let r = sample_res();
+        let e = sample_entries(99);
+        const IMG_TARGET: u64 = 0xfeed_0001;
+        const IMG_OTHER: u64 = 0xfeed_0002;
+
+        // Fill both ways of one bucket with clean entries.
+        let k0 = sample_key(0x6100);
+        let target_bucket = bucket_index(&k0, &r);
+        let mut colliding = vec![k0];
+        let mut probe = 0x6101u64;
+        while colliding.len() < 3 {
+            let cand = sample_key(probe);
+            if bucket_index(&cand, &r) == target_bucket {
+                colliding.push(cand);
+            }
+            probe += 1;
+        }
+        assert!(c.store_with_imgs(1, &colliding[0], &r, &sample_entries(0), |v| { v.clear(); v.push(IMG_OTHER); }) > 0);
+        assert!(c.store_with_imgs(1, &colliding[1], &r, &sample_entries(1), |v| { v.clear(); v.push(IMG_OTHER); }) > 0);
+
+        // Pass 1 attaches IMG_TARGET. Cold miss on colliding[2] sampling IMG_TARGET must NOT store
+        // (even though t_fb_loop == 0) and must NOT evict colliding[0] or colliding[1].
+        c.set_fb_imgs(&[IMG_TARGET]);
+        assert_eq!(
+            c.lookup_with(true, 1, &colliding[2], &r, 4, |_| {}),
+            LookupOutcome::Miss
+        );
+        assert_eq!(
+            c.store_with_imgs(1, &colliding[2], &r, &e, |v| {
+                v.clear();
+                v.push(IMG_TARGET);
+            }),
+            0
+        );
+        assert_eq!(c.stats().evicts, 0);
+
+        // Pass 2 closes the pass: colliding[2] must still MISS (no poisoned pass-cut view),
+        // and both pre-existing entries must still HIT.
+        c.set_fb_imgs(&[]);
+        assert_eq!(
+            c.lookup_with(true, 1, &colliding[2], &r, 4, |_| {}),
+            LookupOutcome::Miss
+        );
+        assert!(matches!(
+            c.lookup_with(true, 1, &colliding[0], &r, 4, |_| {}),
+            LookupOutcome::Hit(2, _)
+        ));
+        assert!(matches!(
+            c.lookup_with(true, 1, &colliding[1], &r, 4, |_| {}),
+            LookupOutcome::Hit(2, _)
+        ));
     }
 
     #[test]
