@@ -17,6 +17,7 @@
 //! image starts at the first level from which all take at most a set size ([`dense_floor`]).
 
 use crate::content::pn_tex_sparse_filled;
+use crate::image::PnTexImg;
 use crate::layout::flag::{COMPRESSIBLE, IMAGE, LINEAR, LINEAR_RENDER_TARGET, SPARSE};
 use crate::layout::{level_offset, target, tiled_levels};
 use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
@@ -170,6 +171,15 @@ pub unsafe extern "C" fn pn_tex_dense_floor(
     unsafe { dense_floor(&*d, &*l, level, f64::from(cap_mib) * 1_048_576.0) }
 }
 
+/// Whether the image of a sparse texture is made again from level `base` on, the finest that is mapped now: when that is finer
+/// than its first level, or two or more coarser. Not a volume's, and not one that has level children: they show the `VkImage`
+/// it has now, which would go under them. Those see the levels it has until the last one ends.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_starts_elsewhere(im: &PnTexImg, base: u32) -> bool {
+    let moved = base < im.base || base >= im.base.saturating_add(2);
+    moved && im.nkids == 0 && im.d.target != target::D3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +231,18 @@ mod tests {
         assert!(wants_residency(&d, &l, 0, all));
         assert!(!wants_residency(&d, &l, 0, all + 1.0));
         assert!(!wants_residency(&d, &l, 11, 0.0));
+    }
+
+    #[test]
+    fn an_image_with_level_children_keeps_its_first_level() {
+        // SAFETY: integers and pointers: all zero is an image of nothing.
+        let mut im: PnTexImg = unsafe { std::mem::zeroed() };
+        (im.base, im.d.target) = (2, target::D2);
+        let starts = |im: &PnTexImg| [0, 1, 2, 3, 4, 9].map(|b| pn_tex_starts_elsewhere(im, b));
+        assert_eq!(starts(&im), [true, true, false, false, true, true]);
+        im.nkids = 1;
+        assert_eq!(starts(&im), [false; 6]);
+        (im.nkids, im.d.target) = (0, target::D3);
+        assert_eq!(starts(&im), [false; 6]);
     }
 }

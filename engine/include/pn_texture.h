@@ -2634,6 +2634,14 @@ uint32_t pn_tex_dense_floor(const PnNvnTexDesc *d,
                             float cap_mib);
 
 /**
+ * Whether the image of a sparse texture is made again from level `base` on, the finest that is mapped now: when that is finer
+ * than its first level, or two or more coarser. Not a volume's, and not one that has level children: they show the `VkImage`
+ * it has now, which would go under them. Those see the levels it has until the last one ends.
+ */
+bool pn_tex_starts_elsewhere(const struct vka_img *im,
+                             uint32_t base);
+
+/**
  * Records into `out_idx` (at most `max_out`) the indices of the read-only bindings that alias a written binding on an
  * overlapping subresource through another numeric class or view format; how many.
  *
