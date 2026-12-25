@@ -221,17 +221,24 @@ static void chained(const VkBaseInStructure *s) {   // what extends a call's str
     default: wrong("an unexpected structure %d", (int)s->sType);
     }
 }
+// A driver may give a destroyed buffer's handle to the next one at once, maybe on another thread before vkDestroyBuffer has returned
+static int names_again; static _Atomic uint64_t freed_name;
 static VkResult create_buffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *b) {
     (void)a;
     EVENT("vkCreateBuffer", U(d), i->sType, i->flags, i->size, i->usage, i->sharingMode);
     chained(i->pNext);
     if (fails(fail_buffer)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (nbuffers == 4096) wrong("too many buffers");
-    buffers[nbuffers] = (buffer){handles += 16, i->size, NULL, 0};
+    uint64_t again = names_again ? atomic_exchange(&freed_name, 0) : 0;
+    buffers[nbuffers] = (buffer){again ? again : (handles += 16), i->size, NULL, 0};
     *b = (VkBuffer)(uintptr_t)buffers[nbuffers++].name, live_buffers++;
     return VK_SUCCESS;
 }
-static void destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)a; EVENT("vkDestroyBuffer", U(d), U(b)); if (b) buffer_of(b)->size = 0, live_buffers--; }
+static void destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)a; EVENT("vkDestroyBuffer", U(d), U(b)); 
+    if (!b) return;
+    buffer_of(b)->size = 0, live_buffers--;
+    if (names_again) atomic_store(&freed_name, U(b)), nanosleep(&(struct timespec){0, 2000000}, NULL);
+}
 static void requirements(VkDevice d, VkBuffer b, VkMemoryRequirements *r) {
     EVENT("vkGetBufferMemoryRequirements", U(d), U(b));
     *r = (VkMemoryRequirements){buffer_of(b)->size + (fails(wants_more) ? PAGE * (1 + below(4)) : 0), PAGE, fails(odd_types) ? 0xF7 : 0xFF};
@@ -270,9 +277,12 @@ static VkResult bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSi
     buffer *g = buffer_of(b);
     g->bound = memory_of(m), g->at = o;
     if (o % PAGE || o + g->size > g->bound->size) wrong("buffer %#llx of %#llx bytes at %#llx of a memory of %#zx", U(b), (unsigned long long)g->size, (unsigned long long)o, g->bound->size);
-    for (int i = 0; i < nbuffers; i++) {   // nobody else's bytes
-        buffer *x = &buffers[i];
-        if (x != g && x->size && x->bound == g->bound && (g->bound->own || (x->at < o + g->size && o < x->at + x->size))) wrong("buffers %#llx and %#llx have the same bytes", (unsigned long long)x->name, U(b));
+    for (int i = 0; i < nbuffers; i++) {   // nobody else's bytes, but for a buffer that another thread is about to destroy
+        volatile buffer *x = &buffers[i];
+        for (int ms = 0; x != g && x->size && x->bound == g->bound && (g->bound->own || (x->at < o + g->size && o < x->at + x->size)); ms++) {
+            if (!names_again || ms == 200) wrong("buffers %#llx and %#llx have the same bytes", (unsigned long long)x->name, U(b));
+            nanosleep(&(struct timespec){0, 1000000}, NULL);
+        }
     }
     return VK_SUCCESS;
 }

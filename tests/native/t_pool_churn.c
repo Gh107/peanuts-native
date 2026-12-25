@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     atomic_store(&g_maps_n, 1000), atomic_store(&g_maps_max, 65530);   // (as after the first look of vk-maps, which does not run here)
     takes_down = how == 3;
     if (how > 3 && how != 7) V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = how >= 5, V.q = (VkQueue)0x54, V.qf = 2;
-    small = how == 8;
+    small = names_again = how == 8;
     log_begin();
     handed_over[fence_last] = real_ns();
     for (int i = 0; i < LIVE; i++) make_pool(i);
