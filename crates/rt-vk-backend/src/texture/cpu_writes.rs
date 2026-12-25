@@ -34,9 +34,6 @@ const SPARSE: i32 = 0x20;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbWriteHost {
-    /// Makes an image whose BCn blocks are encoded as ASTC an uncompressed one, with its content in `cmd` when the GPU wrote
-    /// it; whether it is one now.
-    pub uncompress: unsafe extern "C" fn(im: *mut PnTexImg, cmd: *mut c_void) -> c_int,
     /// How many pages of these bytes the game has not mapped.
     pub unmapped: unsafe extern "C" fn(addr: usize, len: usize) -> u64,
 }

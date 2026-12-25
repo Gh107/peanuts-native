@@ -3984,11 +3984,6 @@ typedef struct PnVkbUploadHost {
  */
 typedef struct PnVkbWriteHost {
     /**
-     * Makes an image whose BCn blocks are encoded as ASTC an uncompressed one, with its content in `cmd` when the GPU wrote
-     * it; whether it is one now.
-     */
-    int (*uncompress)(vka_img *im, void *cmd);
-    /**
      * How many pages of these bytes the game has not mapped.
      */
     uint64_t (*unmapped)(size_t addr, size_t len);

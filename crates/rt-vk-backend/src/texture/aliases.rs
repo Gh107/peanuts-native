@@ -2,10 +2,12 @@
 // Copyright (C) 2026 davdxpx
 //! The copies of what the GPU wrote into an uncompressed image into its block-compressed aliases
 //! ([`rt_texture::alias_copies`]): which images wait for one, whether a draw or dispatch reads an alias that waits, and the
-//! copies themselves, before that read or when the next submission begins.
+//! copies themselves, before that read or when the next submission begins. On a GPU without BCn the alias holds ASTC blocks:
+//! the blocks the GPU wrote are encoded on their way there, as those of a storage are on a device whose CPU does not.
 //!
 //! The caller of everything here holds the cache's lock.
 
+use super::astc::{PnVkbAstcDispatch, pn_vkb_astc_dispatch};
 use super::lifetime::cache;
 use super::vk::*;
 use super::{Tex, tex};
@@ -25,6 +27,11 @@ use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// Pieces of a copy at most: the levels of an image.
 const REGIONS: usize = 16;
+
+/// Whether what is in `from` goes into the block-compressed image `to` over the same storage: as it is, or encoded.
+fn takes_blocks(from: &PnTexImg, to: &PnTexImg) -> bool {
+    is_alias(from, to) || is_encoded_alias(from, to)
+}
 
 fn part(im: &PnTexImg, r: &AliasRegion) -> Layers {
     Layers {
@@ -69,10 +76,100 @@ impl Tex {
         false
     }
 
-    /// `to` as an uncompressed image, when it is encoded as ASTC and holds the blocks of `from`: whether it is one now.
-    unsafe fn uncompress_alias(&self, from: *mut PnTexImg, to: *mut PnTexImg, cmd: Handle) -> bool {
-        // SAFETY: valid images; the callback changes `to` in place.
-        unsafe { is_encoded_alias(&*from, &*to) && (self.host.writes.uncompress)(to, cmd) != 0 }
+    /// The blocks in `from` that wait, encoded into `to`, whose blocks are ASTC. false: nothing went there.
+    fn encode_alias(
+        &self,
+        cmd: Handle,
+        copy: &PnTexAliasCopy,
+        from: &PnTexImg,
+        to: &PnTexImg,
+    ) -> bool {
+        static LOST: AtomicI32 = AtomicI32::new(0);
+        let align = self.dev.storage_buffer_align.max(16);
+        let size = |n: u32, level: u32| (n >> level).max(1);
+        let mut parts = Vec::new();
+        for r in copy.regions(from, to) {
+            let [across, down] = r.extent;
+            let blocks = across as usize * down as usize;
+            let texels = [
+                (across * 4).min(size(to.w, r.level) - r.to[0]),
+                (down * 4).min(size(to.h, r.level) - r.to[1]),
+            ];
+            for layer in r.layer..r.layer + r.layers {
+                let room = |bytes: usize| self.scratch(blocks * bytes, align);
+                let (Some(taken), Some(made)) = (room(from.f.bpb.into()), room(16)) else {
+                    self.red(&LOST, 8, || {
+                        format!(
+                            "texture serial {}: no scratch memory to encode what the GPU wrote into its storage as serial {}: it keeps older content",
+                            to.serial, from.serial
+                        )
+                    });
+                    return false;
+                };
+                let at = |im: &PnTexImg, buffer_offset, [x, y]: [u32; 2], [w, h]: [u32; 2]| {
+                    BufferImageCopy {
+                        buffer_offset,
+                        row_length: 0,
+                        aspect: im.aspect,
+                        level: r.level,
+                        layer,
+                        layers: 1,
+                        offset: [x as i32, y as i32, 0],
+                        extent: [w, h, 1],
+                        ..Default::default()
+                    }
+                };
+                let blocks_out = at(from, taken.offset, r.from, r.extent);
+                let mut blocks_in = at(to, made.offset, r.to, texels);
+                (blocks_in.row_length, blocks_in.image_height) = (across * 4, down * 4);
+                let encode = PnVkbAstcDispatch {
+                    src: taken.buffer,
+                    src_off: taken.offset,
+                    src_size: (blocks * usize::from(from.f.bpb)) as u64,
+                    dst: made.buffer,
+                    dst_off: made.offset,
+                    dst_view: 0,
+                    nvn_format: to.d.format,
+                    width: texels[0],
+                    height: texels[1],
+                    row_blocks: across,
+                    barrier: false,
+                };
+                parts.push((blocks_out, encode, blocks_in));
+            }
+        }
+        for (blocks_out, encode, _) in &parts {
+            // SAFETY: the command buffer being recorded, an image in the general layout and scratch for the blocks.
+            unsafe {
+                (self.vk.cmd_copy_image_to_buffer)(
+                    cmd,
+                    from.img as u64,
+                    LAYOUT_GENERAL,
+                    encode.src,
+                    1,
+                    blocks_out,
+                );
+            }
+        }
+        self.alias_barrier(cmd, line!());
+        // SAFETY: scratch of this device.
+        let done = parts
+            .iter()
+            .all(|(_, encode, _)| unsafe { pn_vkb_astc_dispatch(cmd, encode) });
+        self.alias_barrier(cmd, line!());
+        if !done {
+            self.red(&LOST, 8, || {
+                format!(
+                    "texture serial {}: the encoder does not take what the GPU wrote into its storage as serial {}: it keeps older content",
+                    to.serial, from.serial
+                )
+            });
+            return false;
+        }
+        for (_, encode, blocks_in) in &parts {
+            self.copy_in(cmd, encode.dst, to, &[*blocks_in]);
+        }
+        !parts.is_empty()
     }
 
     /// `im` was written: `part` of it, or all. It waits for the copy when it has an alias.
@@ -107,9 +204,7 @@ impl Tex {
         }
         // SAFETY: as above.
         unsafe {
-            if Self::over_storage(c, im, |to| {
-                is_alias(&*im, &*to) || self.uncompress_alias(im, to, null_mut())
-            }) {
+            if Self::over_storage(c, im, |to| takes_blocks(&*im, &*to)) {
                 (*im).refs += 1;
                 (*c).copies[n] = PnTexAliasCopy::new(im, part);
                 (*c).n_copies.store(n as i32 + 1, Relaxed);
@@ -132,7 +227,10 @@ impl Tex {
                 };
                 let at = pn_tex_map_get(&raw mut (*c).images, serial).as_ref();
                 let im = at.map_or(null_mut(), |e| e.im);
-                !im.is_null() && (*im).inited != 0 && !self.pool_gone(im) && is_alias(&*from, &*im)
+                !im.is_null()
+                    && (*im).inited != 0
+                    && !self.pool_gone(im)
+                    && takes_blocks(&*from, &*im)
             }
         })
     }
@@ -221,33 +319,14 @@ impl Tex {
         unsafe { (*c).n_copies.store(left as i32, Relaxed) };
     }
 
-    /// The copy from the image of `copy` into `to`, when that is its alias.
-    unsafe fn copy_into_alias(
+    /// The blocks in `source` that wait, copied into `alias`; how many pieces.
+    fn copy_blocks(
         &self,
-        c: *mut PnTexCache,
         cmd: Handle,
         copy: &PnTexAliasCopy,
-        to: *mut PnTexImg,
-        copied: &mut bool,
-        site: &str,
-    ) {
-        static SAID: AtomicI32 = AtomicI32::new(0);
-        let from = copy.im;
-        // SAFETY: valid images, here to the end.
-        unsafe {
-            if (*to).inited == 0 || self.pool_gone(to) {
-                return;
-            }
-            self.uncompress_alias(from, to, cmd);
-            if !is_alias(&*from, &*to) {
-                return;
-            }
-        }
-        if !std::mem::replace(copied, true) {
-            self.alias_barrier(cmd, line!());
-        }
-        // SAFETY: as above.
-        let (source, alias) = unsafe { (&*from, &mut *to) };
+        source: &PnTexImg,
+        alias: &PnTexImg,
+    ) -> u32 {
         let mut regions = [const { std::mem::MaybeUninit::<ImageCopy>::uninit() }; REGIONS];
         let mut n = 0;
         for (r, at) in copy.regions(source, alias).zip(&mut regions) {
@@ -274,6 +353,43 @@ impl Tex {
                 );
             }
         }
+        n
+    }
+
+    /// The copy from the image of `copy` into `to`, when that is its alias.
+    unsafe fn copy_into_alias(
+        &self,
+        c: *mut PnTexCache,
+        cmd: Handle,
+        copy: &PnTexAliasCopy,
+        to: *mut PnTexImg,
+        copied: &mut bool,
+        site: &str,
+    ) {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        let from = copy.im;
+        // SAFETY: valid images, here to the end.
+        unsafe {
+            if (*to).inited == 0 || self.pool_gone(to) {
+                return;
+            }
+            if !takes_blocks(&*from, &*to) {
+                return;
+            }
+        }
+        if !std::mem::replace(copied, true) {
+            self.alias_barrier(cmd, line!());
+        }
+        // SAFETY: as above.
+        let (source, alias) = unsafe { (&*from, &mut *to) };
+        let n = if alias.astc_transcode != 0 {
+            if !self.encode_alias(cmd, copy, source, alias) {
+                return;
+            }
+            copy.regions(source, alias).count() as u32
+        } else {
+            self.copy_blocks(cmd, copy, source, alias)
+        };
         alias.gpu_owned = 1;
         gpu_wrote(&mut alias.wr_last, &mut alias.wr_run, self.frame());
         // SAFETY: as above.
@@ -331,7 +447,7 @@ pub unsafe extern "C" fn pn_vkb_tex_alias_made(im: *mut PnTexImg) {
             return;
         }
         Tex::over_storage(cache(), im, |from| {
-            if (*from).gpu_owned != 0 && is_alias(&*from, &*im) {
+            if (*from).gpu_owned != 0 && takes_blocks(&*from, &*im) {
                 t.alias_due(cache(), from, None);
             }
             false

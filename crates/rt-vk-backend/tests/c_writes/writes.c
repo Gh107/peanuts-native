@@ -264,7 +264,7 @@ static void setup(void) {
     host.describe_memory = vka_mem_describe, host.gpu_writes = vka_tex_gw_opaque, host.images.placed = (void *)vka_addr;
     host.write_back = (PnVkbWriteBackHost){tex_lock, tex_written, (void *)vka_addr_run, gpb_pool_need, tex_may_wait, (void *)vka_rp_cb, &vka_swbcn_n[VKA_WB_LEVELS_LOST]};
     dev.storage_buffer_range = V.props.limits.maxStorageBufferRange, dev.max_groups = V.props.limits.maxComputeWorkGroupCount[0];
-    host.writes = (PnVkbWriteHost){tex_uncompress, dm_guest_unmapped}, host.before_store = dm_guest_write_prepare;
+    host.writes = (PnVkbWriteHost){dm_guest_unmapped}, host.before_store = dm_guest_write_prepare;
     dev.fns.cmd_copy_buffer_to_image = (PnVkbFn)copy_buffer, dev.fns.cmd_copy_image = (PnVkbFn)copy_image;
 #endif
     if (!pn_vkb_tex_init(&host, &dev)) abort();
@@ -309,6 +309,17 @@ static void describe(tex_t *x) {
     }
     for (bool newer = below(6) == 0; pn_tex_layout(&x->d, newer, &x->L), x->L.size > PLACE; ) x->d.width = (x->d.width + 1) / 2, x->d.height = (x->d.height + 1) / 2;
 }
+// Whether an image of texels is over the storage of t, and one of texels made there now leaves none that is encoded as ASTC: the C made such a one uncompressed when the GPU wrote the texels, which left
+// it without content (../image_content.rs)
+static bool texels_over(const tex_t *t, bool texels) {
+    int bw, bh, k; bool any = false;
+    for (vka_img *o = t->mem ? live_first(t->mem, &k) : NULL; o; o = live_next(o, t->mem, &k)) {
+        int bytes = pn_tex_block(o->d.format, &bw, &bh);
+        if (bw == 1) any = true;
+        else if (texels && o->astc_transcode) o->astc_transcode = 0, o->f.bpb = (uint8_t)bytes;
+    }
+    return any;
+}
 static vka_img *make_image(const tex_t *t) {
     vka_img *im = calloc(1, sizeof *im);
     int bw, bh;
@@ -316,7 +327,7 @@ static vka_img *make_image(const tex_t *t) {
     im->img = (VkImage)(uintptr_t)++handles, im->m = (vka_imem){.dm = (VkDeviceMemory)(uintptr_t)++handles, .size = t->L.size, .z = below(40) == 0};
     im->w = t->d.width, im->h = t->d.height, im->depth = 1, im->layers = t->d.depth, im->levels = t->d.levels, im->samples = 1, im->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     im->f.bpb = (uint8_t)pn_tex_block(t->d.format, &bw, &bh), im->f.bw = (uint8_t)bw, im->f.bh = (uint8_t)bh, im->f.vk = t->d.format + 100, im->f.kind = below(30) ? 0 : 3;
-    if (bw > 1 && below(5) == 0) im->astc_transcode = 1, im->f.bpb = 16;
+    if (!texels_over(t, bw == 1) && bw > 1 && below(5) == 0) im->astc_transcode = 1, im->f.bpb = 16;
     else if (bw > 1 && below(12) == 0) im->f.bw = im->f.bh = 1, im->f.bpb = 4;   // decoded on the CPU
     im->inited = below(12) != 0, im->from_mem = below(2), im->track = below(2), im->mode = im->track ? 2 : below(2), im->gpu_owned = below(5) == 0, im->last_frame = frame, im->last_fence = last;
     im->is_video = below(60) == 0, im->rsc = below(60) == 0, im->base = below(60) == 0, im->tf = im->track && below(4) == 0, im->sb_ok = below(2), im->bytes = im->m.size;

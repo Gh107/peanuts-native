@@ -154,7 +154,7 @@ pub fn is_alias(from: &PnTexImg, to: &PnTexImg) -> bool {
         && overlay(from, to, [to.f.bw, to.f.bh])
 }
 
-/// Whether `to`, whose BCn blocks are encoded as ASTC, holds the blocks of `from`: no copy brings those there.
+/// Whether `to`, whose BCn blocks are encoded as ASTC, holds the blocks of `from`: those go there encoded, no copy does.
 pub fn is_encoded_alias(from: &PnTexImg, to: &PnTexImg) -> bool {
     if to.astc_transcode == 0 {
         return false;

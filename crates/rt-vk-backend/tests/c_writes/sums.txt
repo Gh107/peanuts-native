@@ -1,26 +1,26 @@
-0: e09a71d2a106d427, 34 images, 283 textures
-1: 4b1033e7d6aa3970, 32 images, 585 textures
-2: c3d50e174b6ff54e, 31 images, 876 textures
-3: 6f02d832f2be50a6, 29 images, 1177 textures
-4: d1c789c9cd29622b, 34 images, 1455 textures
-5: 3bcd15430400cde4, 38 images, 1733 textures
-6: 5fbd0f5b3e6b4580, 30 images, 2064 textures
-7: 55418e76b0fcf9b5, 32 images, 2341 textures
-8: 314c6101dc83b64b, 28 images, 2641 textures
-9: c5a50d72c07eadef, 30 images, 2960 textures
-10: 359a1a2ac83ea92c, 32 images, 3267 textures
-11: 66bc25a3ee494e91, 32 images, 3569 textures
-12: eb4858f48eaeb488, 28 images, 3854 textures
-13: c41850b6b91997a7, 30 images, 4137 textures
-14: 135019386730e4bd, 37 images, 4422 textures
-15: b9e6ea8fde0f574e, 30 images, 4714 textures
-16: b08bbf10590824f9, 30 images, 5012 textures
-17: 2f9047b30f5c454a, 33 images, 5330 textures
-18: d00fa5c02020d49f, 29 images, 5634 textures
-19: a3bd47ab320f7e76, 27 images, 5935 textures
-20: eaed9b9b87cc32e2, 35 images, 6239 textures
-21: dcd80c0b1c3a6750, 26 images, 6539 textures
-22: 78e050c68b92ed7f, 34 images, 6851 textures
-23: 23e861b7d1a28b64, 29 images, 7144 textures
-709 log lines, 7979 barriers, 14196 regions copied, 905 without staging, 612 copies into aliases, 398 of them of several regions, 179 encoded aliases, 583 evicted, 57 draws read an alias that waited, 147 levels mirrored, 6054 storages read again
-529 copies of images into buffers, 1059 levels packed, 175 times memory was asked for, 237 levels lost, 257 buffer copies stored
+0: 9d38655f53d57f26, 38 images, 283 textures
+1: 53c15b1f15edd205, 26 images, 581 textures
+2: 9b495412fe448acd, 33 images, 888 textures
+3: e166b6738cddd744, 22 images, 1228 textures
+4: 44fb768d8154d47d, 28 images, 1512 textures
+5: 98cf2078b8027fa8, 33 images, 1817 textures
+6: 7afd76a328b03e38, 31 images, 2092 textures
+7: c12be0ee04d74b59, 31 images, 2374 textures
+8: 4e94eb617eac57fe, 22 images, 2701 textures
+9: bb063fc66873c514, 35 images, 3007 textures
+10: 0fca3734e5be6695, 35 images, 3270 textures
+11: 0d3f1697656e6210, 29 images, 3564 textures
+12: 2ef94187fea5bab4, 29 images, 3842 textures
+13: 231a76007570da9e, 29 images, 4152 textures
+14: 2fd77f2826f466d9, 30 images, 4458 textures
+15: e907b93d5006322a, 42 images, 4747 textures
+16: 8f582b3b61a44f23, 30 images, 5093 textures
+17: b30fe4ac1acb1aae, 35 images, 5380 textures
+18: 6c0be9ea5da38b7e, 39 images, 5681 textures
+19: 8ba897d60e2c8968, 31 images, 5991 textures
+20: 0a812543261de04e, 41 images, 6320 textures
+21: 9c4b3d16704c1c62, 31 images, 6597 textures
+22: f55e80c138ad9ecd, 37 images, 6936 textures
+23: e66fedd0a6c1d826, 40 images, 7217 textures
+565 log lines, 8164 barriers, 15709 regions copied, 1025 without staging, 632 copies into aliases, 419 of them of several regions, 0 encoded aliases, 537 evicted, 59 draws read an alias that waited, 113 levels mirrored, 6143 storages read again
+497 copies of images into buffers, 905 levels packed, 207 times memory was asked for, 274 levels lost, 194 buffer copies stored

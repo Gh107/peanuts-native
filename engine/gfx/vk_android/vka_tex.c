@@ -1675,14 +1675,6 @@ static int tex_kept_memory(uint64_t n, uint64_t align, PnVkbKeptMemory *out) {
 static void tex_lock(int on) { if (on) pthread_mutex_lock(&g_tmu); else pthread_mutex_unlock(&g_tmu); }
 static void tex_written(vka_img *im) { if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im); }   // PEANUTS: once a companion has asked for a texture
 static int tex_may_wait(void) { return !vka_shadow_on() && !vka_gate_pending(); }
-static int tex_uncompress(vka_img *im, void *cmd) {
-    VkCommandBuffer cb = cmd;
-    int fill = cb && im->gpu_owned;
-    VkImage oi = VK_NULL_HANDLE; VkFormat ovk = VK_FORMAT_UNDEFINED; VkImageUsageFlags ou = 0; int oin = 0;
-    int ok = astc_demote_locked(im, cb, "bc_alias", fill, 0, 0, &oi, &ovk, &ou, &oin);
-    if (ok && fill) astc_demote_fill_locked(im, cb, "bc_alias", oi, ovk, ou, oin);
-    return ok;
-}
 static void limit_heap(uint64_t *size, uint64_t *budget, uint64_t *used) {   // the heap images are allocated from
     static PFN_vkGetPhysicalDeviceMemoryProperties2 ask;
     uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
@@ -1740,7 +1732,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
             .decoded = testlab_inject_bcn_corrupt,
 #endif
         },
-        .writes = {.uncompress = tex_uncompress, .unmapped = dm_guest_unmapped},
+        .writes = {.unmapped = dm_guest_unmapped},
         .write_back = {
             .lock = tex_lock, .written = tex_written, .placed_run = (uint64_t (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))vka_addr_run, .place = gpb_pool_need, .may_wait = tex_may_wait,
             .recording = (void *(*)(void))vka_rp_cb, .lost = &vka_swbcn_n[VKA_WB_LEVELS_LOST],

@@ -116,7 +116,7 @@ function	vka_tex_prune_locked			moved	crates/rt-vk-backend/src/texture/limit.rs:
 function	ws_kept			moved	crates/rt-texture/src/census.rs::kept	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)))	img_limit_update		moved	crates/rt-vk-backend/src/texture/limit.rs::shadow_line	tests/test_vk_backend_c_state.py::test_image_lifetimes	
 branch	else if (color_level >= 0 && color_level < 32 && TEX_LIVE_BOOL(tiled_wb, 1) && tiled_wb_kind(im))	img_written_core		gone			replaced by the same branch with TEX_LIVE_I32(tiled_wb, 1): DM_VK_TILED_WB has a third value
-function	bc_alias_astc_check_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::uncompress_alias	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	bc_alias_astc_check_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::encode_alias	crates/rt-vk-backend/tests/image_content.rs::an_image_has_its_content_before_it_is_read	
 function	bc_alias_match			moved	crates/rt-texture/src/alias_copies.rs::is_alias	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	bc_sync_flush_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::copy_aliases	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	bc_sync_kept_locked			moved	crates/rt-vk-backend/src/texture/aliases.rs::is_target	tests/test_vk_backend_c_state.py::test_writes_into_textures	
@@ -169,3 +169,4 @@ function	vka_tex_id_texel			moved	crates/rt-vk-backend/src/texture/registry.rs::
 function	vka_tex_id_vkfmt			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_format	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
 branch	if (id <= 0 || id >= (1 << 20) || !g_tver || !TEX_LIVE_BOOL(tex_memo, 1))	vka_tex_id_tbuf_rec		moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_elements	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
 branch	if (!TEX_LIVE_BOOL(bands, 1) || vka_nan_on() || !pn_tex_takes_bands(im, &t->d))	upload_bands_tracked	c92f9469f6	gone			replaced by the same line with pn_vkb_tex_takes_bands, which also takes a BCn texture encoded on the CPU
+function	tex_uncompress			gone			replaced by crates/rt-vk-backend/src/texture/aliases.rs encode_alias: the image stays ASTC and takes the blocks encoded
