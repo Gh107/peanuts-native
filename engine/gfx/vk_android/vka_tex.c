@@ -1762,7 +1762,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .msaa_down = TEX_CFG_I32(shader.msaa_down, 0), .target_samples = l->framebufferColorSampleCounts & l->framebufferDepthSampleCounts,
         .update_after_bind = V.uab != 0, .pool_images = LIMIT(SampledImages), .pool_samplers = LIMIT(Samplers), .pool_storage_images = LIMIT(StorageImages), .pool_buffers = LIMIT(StorageBuffers),
         .sampler_slots = TEX_CFG_U32(tex.samp_slots, 4096u * 8u), .max_sets = l->maxBoundDescriptorSets, .pool_reads = TEX_CFG_BOOL(tex.pool_fb, 1) != 0, .fragment_stores = V.fstores != 0,
-        .vertex_stores = V.vstores != 0, .plain_d16 = vka_hal_defaults()->d16_array_uncompressed, .scratch_depth = vka_hal_defaults()->scratch_depth, .arm_driver = V.driver_id == 9, .plain_rgba8ui = vka_hal_defaults()->rgba8ui_uncompressed,
+        .vertex_stores = V.vstores != 0, .plain_d16 = vka_hal_defaults()->d16_array_uncompressed, .scratch_depth = vka_hal_defaults()->scratch_depth, .arm_driver = vka_hal_defaults()->scratch_depth, .plain_rgba8ui = vka_hal_defaults()->rgba8ui_uncompressed,
         .sample_counts = l->framebufferColorSampleCounts & l->framebufferDepthSampleCounts,
         .fns = {
             .format_properties = FN(vkGetPhysicalDeviceFormatProperties), .image_format_properties = FN(vkGetPhysicalDeviceImageFormatProperties),

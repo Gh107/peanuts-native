@@ -340,6 +340,7 @@ DM_VK_AFF_ALL	developer	Diagnostics			text			both
 DM_VK_AFF_REPLAY	developer	Diagnostics			text			both						
 DM_VK_AHB_ALIAS	developer	Memory			text		1 with Mali's system driver, 0 with others	both						
 DM_VK_ALPHA_FREEZE	developer	Graphics			text			both						
+DM_VK_ARM_RES_ATOMIC	developer	Graphics			text			both						
 DM_VK_B2T_MIRROR	developer	Graphics			text			both						
 DM_VK_BANDS	developer	Graphics			text			both						
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both						
@@ -347,8 +348,10 @@ DM_VK_BAR_NARROW	developer	Graphics			text			both
 DM_VK_BAR_SCOPED	developer	Graphics			text			both						
 DM_VK_BCN_ASTC	developer	Graphics			text			both						
 DM_VK_BC_RT	developer	Graphics			text			both						
+DM_VK_BG_TRIM	developer	Graphics			text			both						
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both						
 DM_VK_BIND_LOG	developer	Diagnostics			text			both						
+DM_VK_BIND_REUSE	developer	Graphics			text			both						
 DM_VK_BISECT	developer	Diagnostics			text			both						
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CAPS_OFF	developer	Diagnostics			text			both						

@@ -492,7 +492,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("vka_aux_desc_alloc(sl)", mi)
         self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 3, w, 0, NULL);", mi)
         self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &set, 0, NULL);", mi)
-        self.assertIn("g_pd[1].n = 0;", mi)
+        self.assertIn("pn_vkb_bind_reuse_invalidate_push(1);", mi)
 
         # vka_draw.c: nf_ready + nf_pass + ndsr_fsr + ndsr_sgsr
         m_nfr = re.search(r"static int nf_ready\(void\) \{.*?\n\}", draw_c, re.DOTALL)
@@ -507,7 +507,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("if (!V.push_desc && !(set = vka_aux_desc_alloc(g_nf.dsl))) return 0;", nfp)
         self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, wr, 0, NULL);", nfp)
         self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 1, &set, 0, NULL);", nfp)
-        self.assertIn("g_pd[1].n = 0;", nfp)
+        self.assertIn("pn_vkb_bind_reuse_invalidate_push(1);", nfp)
 
         m_fsr = re.search(r"static int ndsr_fsr\(.*?\n\}", draw_c, re.DOTALL)
         self.assertIsNotNone(m_fsr)
