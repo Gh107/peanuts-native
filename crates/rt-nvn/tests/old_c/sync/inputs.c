@@ -31,7 +31,13 @@ static void syncs(void) {
         case 10: if (asked) { o->fence = ++last; o->fenced = 1; } break;   // a submission with a fence command (vka_worker.c)
         case 11: case 12: num(CALL(QueueWaitSync, q, s)); break;
         case 13: num((uint64_t)(int64_t)nvn_host_signal_sync(below(9) && asked ? (void *)s : NULL)); break;
-        default: num((uint64_t)CALL(SyncWait, s, timeout)); break;
+        default: {   // asked with no timeout for a sync never fenced, today's answer is 2 (not yet), the old C's was 0
+            int poll = asked && !timeout && !o->fenced; uint64_t is = (uint64_t)CALL(SyncWait, s, timeout);
+#ifdef NEW
+            if (poll && is != 2) die("a poll of a sync never fenced");
+            if (poll) is = 0;
+#endif
+            (void)poll; num(is); break; }
     }
     if (gone && mprotect(game, sizeof *game, PROT_READ | PROT_WRITE)) die("mprotect");
     gone = 0; asked = NULL; num(o->magic); num(o->fenced); num(o->fence);

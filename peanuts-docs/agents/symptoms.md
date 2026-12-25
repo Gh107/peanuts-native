@@ -794,6 +794,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - memory ballooning (e.g. 18,930 MiB on Mac or out-of-memory crash on devices) during 3D scenes when processing bindless texture pool updates. → [A bindless pool churns finalized textures within a submission](../reference/nvn-objects.md#a-bindless-pool-churns-finalized-textures-within-a-submission)
 - intermittent 1-frame bloom / exposure brightness flashes in still scenes on both Turnip and Stock Qualcomm, accompanied by ~1,400 `nvnSamplerPoolRegisterSampler` calls per second (`DM_VK_SAMP_LOG=1`) and occasional wrong-LOD bindings (`lod 1..1`–`4..4` instead of `0..0`) on mip-chain passes. → [`NVNsampler` layout and uninitialized trailing bytes thrash sampler pool deduplication](../reference/nvn-objects.md#nvnsampler-layout-and-uninitialized-trailing-bytes-thrash-sampler-pool-deduplication)
 - game render thread spins indefinitely on an `NVNsync` wait before its first `nvnWindowAcquireTexture` instead of proceeding with frame submission. → [Unfenced nvnSyncWait returning timeout on early spin](../reference/nvn-objects.md#unfenced-nvnsyncwait-returning-timeout-on-early-spin)
+- a null read in the game's render thread when it locks the staging buffer of a GPU readback. Little Nightmares II 1.4 stops at `main+0x4110634` as the room with the TV loads. → [A poll of a sync never fenced reads as done](../reference/nvn-objects.md#a-poll-of-a-sync-never-fenced-reads-as-done)
 
 ## Rendering
 

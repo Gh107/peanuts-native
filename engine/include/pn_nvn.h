@@ -1308,7 +1308,9 @@ uint8_t pn_nvn_sync_queue_wait(const void *queue,
                                uint64_t caller);
 
 /**
- * `nvnSyncWait`. A sync that was never fenced is signaled already. One whose fence is recorded and not submitted fails: Kingdom
+ * `nvnSyncWait`. A wait on a sync that was never fenced is signaled already: DOOM (2016) waits on one before its first frame. Only
+ * asked (timeout 0) it is not reached yet, as another thread may be about to submit and fence it: Little Nightmares II locked a
+ * buffer that had no memory yet (igawa6#2503). One whose fence is recorded and not submitted fails: Kingdom
  * Come: Deliverance records the fence of a ring of buffers, then asks in the same frame. Told "signaled", it wrote over the
  * buffers the GPU still read (nxnative#4278).
  *

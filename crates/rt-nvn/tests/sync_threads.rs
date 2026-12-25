@@ -164,7 +164,10 @@ fn a_wait_ends_with_its_timeout() {
         assert_eq!(sync.wait(5_000_000), EXPIRED);
         assert!(from.elapsed() >= Duration::from_millis(5));
     }
-    assert_eq!(Shared::new(PnNvnSync::UNFENCED, fence).wait(0), ALREADY);
+    let never = Shared::new(PnNvnSync::UNFENCED, 0);
+    assert_eq!(never.wait(0), EXPIRED, "a poll");
+    assert_eq!(never.wait(1), ALREADY);
+    assert_eq!(never.wait(ENDLESS), ALREADY);
     moved(|m| m.done = fence);
 }
 
