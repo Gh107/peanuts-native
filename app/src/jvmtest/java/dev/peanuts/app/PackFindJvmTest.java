@@ -189,6 +189,20 @@ public final class PackFindJvmTest {
         check(same(best(null, app2, game, root, true), xlate), "a fitting pack beats the app's pack that needs an update");
         File picked = pack(new File(t, "picked"), DKB, "aa", cur);
         check(same(best(picked, app, game, root, true), picked), "the picked folder first when it fits");
+
+        // The pack in the Build destination chosen for the game: before the app's, after the picked one
+        File dest = pack(new File(t, "destination/" + DKB + "/pack"), DKB, "aa", cur).getAbsoluteFile();
+        java.util.List<File> c = PackFind.candidates(picked, app, game, DKB, root);
+        c.add(dest);   // as Folders.find adds every build folder's
+        PackFind.chosen(c, picked, dest);
+        check(c.indexOf(dest) == 1 && c.lastIndexOf(dest) == 1 && same(c.get(0), picked), "after the picked folder, once");
+        c = PackFind.candidates(null, app, game, DKB, root);
+        PackFind.chosen(c, null, dest);
+        check(same(PackFind.best(c, DKB, true, BUILD_AA).dir, dest), "before the app's fitting pack");
+        int had = c.size();
+        PackFind.chosen(c, null, new File(t, "no-pack-there"));
+        PackFind.chosen(c, null, null);
+        check(c.size() == had && same(c.get(0), dest), "a destination without a pack, or none chosen, changes nothing");
         File pickedOld = pack(new File(t, "picked-bb"), DKB, "bb", cur);
         check(same(best(pickedOld, app, game, root, true), app), "a picked folder of another build is passed over");
 

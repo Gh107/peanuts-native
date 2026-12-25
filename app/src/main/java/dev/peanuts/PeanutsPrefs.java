@@ -168,9 +168,14 @@ public final class PeanutsPrefs {
         return new File(root, titleId.toUpperCase(Locale.ROOT));
     }
 
+    /** The game's folder in every build folder: the Build destination chosen for the game first (its last build or import is there), then the others in their order */
     public static List<File> buildGameDirs(Context c, String titleId) {
         List<File> out = new ArrayList<>();
-        if (validTitleId(titleId)) for (String root : buildDirs(c)) out.add(buildGameDir(root, titleId));
+        if (!validTitleId(titleId)) return out;
+        List<String> roots = buildDirs(c);
+        String chosen = chosenBuildDir(c, titleId);
+        if (chosen != null) { roots.remove(chosen); roots.add(0, chosen); }
+        for (String root : roots) out.add(buildGameDir(root, titleId));
         return out;
     }
 

@@ -73,6 +73,14 @@ final class PackFind {
         return out;
     }
 
+    /** The candidates with the pack of the Build destination chosen for the game (null: none chosen) right after the picked folder: an older pack in the app's
+     *  storage would win over the one the last build or import put there */
+    static void chosen(List<File> candidates, File picked, File pack) {
+        if (pack == null || !new File(pack, "pack.tsv").isFile()) return;
+        candidates.remove(pack);
+        candidates.add(picked != null && candidates.indexOf(picked.getAbsoluteFile()) == 0 ? 1 : 0, pack);
+    }
+
     /** Every subfolder of an &lt;id&gt;-work folder, sorted by name (a pack there may have any name); not the half-written ones (.partial, .replaced, .restamp-…) */
     private static void addWork(Set<File> c, File work) {
         File[] subs = work.listFiles(f -> f.isDirectory() && !f.getName().startsWith("."));

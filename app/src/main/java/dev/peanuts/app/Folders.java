@@ -136,6 +136,9 @@ public final class Folders {
             File pack = new File(dir, "pack");
             if (!c.contains(pack) && new File(pack, "pack.tsv").isFile()) c.add(pack);
         }
+        String chosen = dev.peanuts.PeanutsPrefs.chosenBuildDir(a, id);
+        File dest = chosen == null ? null : dev.peanuts.PeanutsPrefs.buildGameDir(chosen, id);
+        PackFind.chosen(c, picked, dest == null ? null : new File(dest, "pack"));
         return PackFind.best(c, id, Pack.isDump(game), p -> PackCheck.blocking(a, p, game));
     }
 
