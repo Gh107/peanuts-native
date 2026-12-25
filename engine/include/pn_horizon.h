@@ -8,6 +8,11 @@
 #include <stdbool.h>
 
 /**
+ * Its size.
+ */
+#define PN_HZ_APP_ERROR_SIZE (DETAILS + TEXT)
+
+/**
  * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
  */
 #define PN_AUDREN_HEADER_SDK6 1
@@ -893,6 +898,16 @@ typedef struct PnUeFns {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * The error number and texts of the ApplicationErrorArg at `arg` as one line in `out`, cut to `n` bytes with its 0.
+ *
+ * # Safety
+ * `arg` has `PN_HZ_APP_ERROR_SIZE` readable bytes, `out` `n` writable ones.
+ */
+void pn_hz_app_error_line(const uint8_t *arg,
+                          char *out,
+                          size_t n);
 
 /**
  * Horizon's renderer service budget for a work buffer, through renderer revision 15; 0 for a revision it does not know, which

@@ -3,6 +3,7 @@
 //! `rt-horizon`: what Horizon does for a game, its services and the rules of its processes, part by part as it leaves
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
+//! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
 //! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
@@ -20,6 +21,7 @@
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
+pub mod app_error;
 pub mod audren;
 pub mod audren_mix;
 pub mod audren_svc;
