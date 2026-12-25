@@ -285,31 +285,20 @@ fn list_restart(state: &PnVkbState, flags: u32, index_type: i32, widened: bool) 
     ListRestart::Cpu
 }
 
-/// Whether the CPU makes the indices of a triangle list the game restarts (`pn_rg_restarted_triangles`): Vulkan does it
-/// itself with `primitiveTopologyListRestart`, at the index with all bits set. `caps` are the device's `PN_VKB_DRAW_*`. A
-/// list neither can restart is told in the log.
-///
-/// # Safety
-///
-/// `state` is valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_list_restart_on_cpu(
-    state: *const PnVkbState,
-    caps: u32,
-    topology: i32,
-    index_type: i32,
+/// Whether the CPU makes the indices of a triangle list the game restarts ([`crate::drawcall`]): Vulkan does it itself with
+/// `primitiveTopologyListRestart`, at the index with all bits set. `part`: the draw is a record of a multi-draw. A list neither
+/// can restart is told in the log.
+pub(crate) fn list_restart_on_cpu(
+    state: &PnVkbState,
+    f: &PnVkbFacts,
     widened: bool,
-    indirect: bool,
+    part: bool,
 ) -> bool {
-    // SAFETY: as documented.
-    let Some(state) = (unsafe { state.as_ref() }) else {
-        return false;
-    };
-    let flags = caps | if indirect { PN_VKB_DRAW_INDIRECT } else { 0 };
-    if topology != TRIANGLE_LIST {
+    if f.topology != TRIANGLE_LIST {
         return false;
     }
-    let who = list_restart(state, flags, index_type, widened);
+    let flags = f.flags | if part { PN_VKB_DRAW_INDIRECT } else { 0 };
+    let who = list_restart(state, flags, f.index_type, widened);
     if let ListRestart::Not(why) = who {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let index = state.restart[1];
@@ -741,6 +730,7 @@ mod tests {
     fn a_triangle_list_restarts_in_vulkan_or_on_the_cpu() {
         const CAN: u32 = PN_VKB_DRAW_LIST_RESTART;
         const INDIRECT: u32 = PN_VKB_DRAW_INDIRECT;
+        let on_cpu = |d: &Draw, widened| list_restart_on_cpu(&d.state, &d.facts, widened, false);
         let mut d = Draw::new();
         let base = d.facts.flags;
         d.facts.topology = TRIANGLE_LIST;
@@ -767,34 +757,24 @@ mod tests {
             draw(&mut held, &mut d);
             let what = format!("flags {flags:#x}, type {index_type}, {restart:x?}");
             assert_eq!(held.pr, vulkan, "{what}");
-            let on_cpu = |state: &PnVkbState, topology, widened| {
-                let indirect = flags & INDIRECT != 0;
-                // SAFETY: a valid pointer.
-                unsafe {
-                    pn_vkb_list_restart_on_cpu(
-                        state,
-                        flags & CAN,
-                        topology,
-                        index_type,
-                        widened,
-                        indirect,
-                    )
-                }
-            };
-            assert_eq!(on_cpu(&d.state, TRIANGLE_LIST, widened), cpu, "{what}");
-            assert!(!on_cpu(&d.state, 4, widened), "a strip, {what}");
+            assert_eq!(on_cpu(&d, widened), cpu, "{what}");
+            d.facts.topology = 4;
+            assert!(!on_cpu(&d, widened), "a strip, {what}");
+            d.facts.topology = TRIANGLE_LIST;
         }
-        d.state.restart = [1, 0xff];
-        // SAFETY: a valid pointer.
-        let widened = unsafe { pn_vkb_list_restart_on_cpu(&*d.state, CAN, 3, 0, true, false) };
-        assert!(widened, "Vulkan does not find 0xff among 16-bit indices");
-        // a capture keeps the list as it is
-        d.state.tf_on = 1;
         d.facts.flags = base | CAN;
         d.facts.index_type = 0;
+        d.state.restart = [1, 0xff];
+        assert!(
+            on_cpu(&d, true),
+            "Vulkan does not find 0xff among 16-bit indices"
+        );
+        // a capture keeps the list as it is
+        d.state.tf_on = 1;
         let mut held = nothing_held();
         draw(&mut held, &mut d);
         assert_eq!(held.pr, 0);
+        assert!(!on_cpu(&d, true));
     }
 
     #[test]

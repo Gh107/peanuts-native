@@ -73,3 +73,8 @@ branch	if (vka_tbuf_sb_tb(r[i].size, DRAW_LIVE_BOOL(sb_gw, 1)))	stage_writes		go
 function	rp_keeps_color_store			gone			replaced by a direct call of pn_rg_keeps_color_store, which it only passed on
 function	rt_range			gone			replaced by vka_img_rt_range, which it only passed on
 function	vka_rp_on			gone			replaced by vka_rp_is_open, the same test
+function	ib_bind			moved	crates/rt-vk-backend/src/drawcall.rs::bind_own	crates/rt-vk-backend/src/drawcall.rs::a_draw_is_made_as_the_device_can	
+function	ib_set			moved	crates/rt-vk-backend/src/drawcall.rs::bind	crates/rt-vk-backend/src/drawcall.rs::a_draw_is_made_as_the_device_can	
+function	mdi_cpu			moved	crates/rt-vk-backend/src/drawcall.rs::draw_counted	crates/rt-vk-backend/src/drawcall.rs::an_indirect_draw_needs_its_arguments_placed	
+function	mdi_ranges			moved	crates/rt-vk-backend/src/drawcall.rs::draw_indirect	crates/rt-vk-backend/src/drawcall.rs::an_indirect_draw_needs_its_arguments_placed	
+function	read_indices			moved	crates/rt-vk-backend/src/drawcall.rs::read	crates/rt-vk-backend/src/drawcall.rs::a_draw_is_made_as_the_device_can	

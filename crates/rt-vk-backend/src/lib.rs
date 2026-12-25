@@ -4,7 +4,7 @@
 //!
 //! [`state`] is the NVN state a queue keeps and the records that change it; [`key`], [`vertex`], [`dynamic`] and [`index`]
 //! turn it into a draw's pipeline key, vertex input, dynamic state and index buffer, from the [`facts`] the replay hands
-//! over. [`effects`] keeps what the CPU does for a submission until its fence, and [`tail`] lets the game go on before the
+//! over; [`drawcall`] records the draw itself. [`effects`] keeps what the CPU does for a submission until its fence, and [`tail`] lets the game go on before the
 //! GPU is done. [`diag`] holds the draw path's diagnostics: what they log, what they count and the state only they use.
 //! [`skip_warn`] tells the player once when the driver may be why much is skipped, and [`warm_notice`] while draws wait for
 //! pipelines still being made.
@@ -15,6 +15,7 @@
 
 pub mod bind_reuse;
 pub mod diag;
+pub mod drawcall;
 pub mod driver_env;
 pub mod dynamic;
 pub mod effects;

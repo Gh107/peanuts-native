@@ -1930,12 +1930,10 @@ bool pn_rg_dfeed_split(bool ds, bool dwrote, PnRgDreadAct act, bool on);
 uint64_t pn_rg_arg_span(uint32_t n, uint32_t stride, uint32_t record_bytes);
 
 /**
- * Index count produced by host-side expansion (`expand == 1`: quads as triangles; 2: line loop; 3: a triangle list with
- * restarts, at most as many as it has, [`pn_rg_restarted_triangles`] says how many).
+ * Index count produced by host-side expansion (`expand == 1`: quads as triangles; else line loop).
  * Returns 0 if empty or the result does not fit in `u32`.
  */
-uint32_t pn_rg_expanded_count(int32_t expand,
-                              uint32_t count);
+uint32_t pn_rg_expanded_count(int32_t expand, uint32_t count);
 
 /**
  * Writes the 32-bit indices of a primitive Vulkan has no topology for: `count` vertices as quads (`expand` 1: two triangles
@@ -1951,20 +1949,6 @@ void pn_rg_expand_indices(int32_t expand,
                           uint32_t base,
                           uint32_t count,
                           uint32_t *out);
-
-/**
- * Writes the triangles of a list that restarts as 32-bit indices, and returns how many indices they are. The index
- * `restart` ends the triangle begun before it and is no corner itself; a triangle cut short by it or by the end is left
- * out. `src` holds the draw's `count` indices of `size` bytes (1, 2, else 4), compared as they are, before the base vertex.
- *
- * # Safety
- * `src` must hold `count` indices, and `out` have room for as many.
- */
-uint32_t pn_rg_restarted_triangles(const uint8_t *src,
-                                   uint32_t size,
-                                   uint32_t count,
-                                   uint32_t restart,
-                                   uint32_t *out);
 
 /**
  * Check whether an open render pass can keep its colour storeOps across a draw (`vka_imgstore.h`).
