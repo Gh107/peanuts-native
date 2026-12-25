@@ -63,13 +63,14 @@ static void mem_init_once(void) {
         ((RESERVE | DM_GAME_MEM_ALIAS | DM_GAME_MEM_STACK) & (pg - 1)))
         die("guest address-space profile has invalid native boundaries");
     // The alias region's size (guest_layout.h): the Switch's 64 GB for a game whose profile states a 39-bit address space (address_space 39), reserved without commit, else the
-    // profile's; DM_ALIAS_SIZE=<bytes> sets it for one run (a Switch-sized one on the Mac for the NSP script's heap check, or the profile's size again for an A/B run). The heap and
-    // stacks stay as they are; the block grows with it
+    // profile's; DM_ALIAS_SIZE=<bytes> sets it for one run (a Switch-sized one on the Mac for the NSP script's heap check, or the profile's size again for an A/B run). The heap
+    // stays as it is; the block grows with it, and with a stack region larger than the profile's
     const char *as = pn_env_get("DM_ALIAS_SIZE");
     guest_alias_t ga = guest_alias(RESERVE, DM_GAME_MEM_ALIAS, DM_GAME_ADDRESS_SPACE, PLAT_IOS, as, pg);
     if (ga.from == GL_BAD_ENV) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as);
     size_t alias = (size_t)ga.alias;
-    g_reserve = (size_t)ga.reserve;
+    size_t stack = (size_t)pn_mem_stack_region(DM_GAME_MEM_STACK, PLAT_IOS);   // one larger than the profile's lies behind the heap region, which so stays where it is
+    g_reserve = (size_t)ga.reserve + (stack > DM_GAME_MEM_STACK ? stack : 0);
     // On Android at a fixed address on a 64 GiB boundary, at least 2 MiB-aligned, so the regions start where placed Vulkan memory can be mapped (plat_android.c, engine/gfx/vk_android)
     g_as = plat_mem_reserve(g_reserve);
     if (!g_as) die("reserve guest AS (%#llx bytes, errno %d)", (unsigned long long)g_reserve, errno);
@@ -78,15 +79,17 @@ static void mem_init_once(void) {
     // SMBW also defines a 1792000 KB (1.75 GB) VirtualAddressMemory in HeapDef (System/HeapSize): it is subtracted from the memory pool before the heap is opened (SetHeapSize asks for only 0x5be00000),
     //   and resource loading then MapPhysicalMemory's into the alias region after the node area on demand. With a 1.25 GB alias region only about 256 MB was left there, and 3 MB-class layout archives (WipeCourseIn / WipeWarp)
     //   got no address, were skipped, and crashed on a null pointer when used (main +0x373e04). So alias = node area + 1.75 GB + slack; the heap needs only 1.47 GB, and 2.625 GB is plenty.
-    // The alias and stack sizes come from the game profile (mem_alias / mem_stack), the heap takes the rest; Mario: alias 0xB8000000, stack 0x10000000 → stack at +0xC8000000, heap at +0xD8000000
+    // The alias and stack sizes come from the game profile (mem_alias / mem_stack), the heap takes the rest; Mario: alias 0xB8000000, stack 0x10000000 → heap at +0xD8000000
     g_alias = g_as + 0x10000000; g_alias_cap = alias;
-    g_stack = g_alias + g_alias_cap; g_stack_cap = DM_GAME_MEM_STACK;
-    g_heap  = g_stack + g_stack_cap; g_heap_cap  = g_reserve - (size_t)(g_heap - g_as);
+    g_stack = g_alias + g_alias_cap; g_stack_cap = stack;
+    g_heap  = g_stack + DM_GAME_MEM_STACK; g_heap_cap  = (size_t)ga.reserve - (size_t)(g_heap - g_as);
+    if (stack > DM_GAME_MEM_STACK) g_stack = g_as + ga.reserve;
     if (!(g_alias_bits = calloc((g_alias_cap >> 18) + 1, sizeof *g_alias_bits))) die("alias region page bitmap calloc");
     if (!(g_alias_exposed = calloc(g_alias_cap / pg / 64 + 1, sizeof *g_alias_exposed))) die("alias exposure bitmap calloc");
-    LOG("guest AS %p +%#llx  heap %p alias %p stack %p", g_as, (unsigned long long)g_reserve, g_heap, g_alias, g_stack);
+    LOG("guest AS %p +%#llx  heap %p alias %p stack %p +%#llx", g_as, (unsigned long long)g_reserve, g_heap, g_alias, g_stack,
+        (unsigned long long)g_stack_cap);
     if (ga.from != GL_PROFILE)
-        LOG("[mem] alias region %.2f GB (%s), the profile's %.2f GB; heap region %.2f GB, stack region %.2f GB as the profile has them", g_alias_cap / 1073741824.0,
+        LOG("[mem] alias region %.2f GB (%s), the profile's %.2f GB; heap region %.2f GB, stack region %.2f GB", g_alias_cap / 1073741824.0,
             ga.from == GL_ENV ? "DM_ALIAS_SIZE" : "the Switch's for a 39-bit address space, the profile's address_space", DM_GAME_MEM_ALIAS / 1073741824.0,
             g_heap_cap / 1073741824.0, g_stack_cap / 1073741824.0);
     dm_gfx_guest_region(g_heap, g_heap_cap, "heap"); dm_gfx_guest_region(g_alias, g_alias_cap, "alias");
@@ -104,7 +107,6 @@ static void mem_init(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, mem_init_once);
 }
-
 // Older SDKs initialize fixed stack bounds before the stack-region GetInfo types existed.
 void dm_legacy_stack_region(void) {
     for (int i = 0; i < g_nmod; i++) {
@@ -121,7 +123,6 @@ void dm_legacy_stack_region(void) {
         return;
     }
 }
-
 // Application memory pool = the 3285 MB the Switch (4 GB model) gives applications. At startup (main+0x1b66160) the game sets the whole total reported by QueryMemoryInfo as the heap, retrying with 2 MB less on failure,
 // and hands the whole block to its own StandardAllocator (main+0x32137a0) -- so heap size = pool − image footprint, it has only as much as the host reports.
 // Previously 3 GB was reported here and SetHeapSize never failed: the heap was about 150 MB smaller than on the real device, at the run entry peak the main heap had only about 18 MB left, and under high local load a timing shift made a 128 KB request return null,
@@ -149,19 +150,15 @@ static size_t image_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++)
 // without it the game asks for pool − 64 MB = 3.15 GB of heap
 // Like image_bytes, exclude NROs: their buffers already belong to the game's heap. Counting every offline-mapped NRO's bss made FFX/X-2's used memory exceed its pool before any LoadModule.
 static size_t big_bss_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++) if (!g_mod[i].nro && g_mod[i].patch_off < 0) n += g_mod[i].size - g_mod[i].back_len - g_mod[i].file_image_len; return n; }
-
 // For memory accounting (memstat.m): the range of the whole guest address space block (base = NULL when not initialized)
 void svc_guest_range(uint8_t **base, size_t *size) { *base = g_as; *size = g_reserve; }
-
 enum { I_CoreMask=0, I_PriorityMask=1, I_AliasAddr=2, I_AliasSize=3, I_HeapAddr=4, I_HeapSize=5,
        I_TotalMem=6, I_UsedMem=7, I_DebuggerAttached=8, I_ResourceLimit=9, I_IdleTick=10, I_RandomEntropy=11,
        I_AslrAddr=12, I_AslrSize=13, I_StackAddr=14, I_StackSize=15, I_SysResTotal=16, I_SysResUsed=17,
        I_ProgramId=18, I_InitProcIdRange=19, I_UserExcAddr=20, I_TotalNonSys=21, I_UsedNonSys=22, I_IsApplication=23, I_FreeThreadCount=24,
        I_ThreadTickCount=25, I_IsSvcPermitted=26, I_IoRegionHint=27, I_AliasExtraSize=28,
        I_RemoteAddr=29, I_RemoteSize=30, I_RemoteUsage0=31, I_RemoteUsage1=32, I_PageSize=33 };
-
 static uint8_t g_seen[256];
-
 // Stack destinations and their borrowed sources. Physical alias commits live in
 // g_alias_bits. One lock covers memory validation, protections, copying, budgets
 // and publication; QueryMemory and used-memory queries take the same snapshot.
@@ -207,7 +204,6 @@ static int pmap_find(uint64_t a, uint64_t n) {   // 1-based, 0 = no overlap; cal
     for (int i = 0; i < g_npmap; i++) if (a < g_pmap[i].dst + g_pmap[i].size && g_pmap[i].dst < a + n) return i + 1;
     return 0;
 }
-
 // One bit per 4 KB page of the alias region (mapped = 1): Map sets bits, Unmap clears them; returns the number of pages whose state really changed (signed: positive for Map, negative for Unmap)
 static int64_t alias_pages(uint64_t off, uint64_t n, int map) {
     int64_t ch = 0;
@@ -273,7 +269,6 @@ uint64_t dm_guest_read_mapped(void *dst, uintptr_t a, size_t n) {
     }
     return c;
 }
-
 // Word-at-a-time boundaries of the bitmap run containing p (guest page index).
 static uint64_t alias_mask(unsigned n) { return n == 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1; }
 static uint64_t alias_run_end(uint64_t p, uint64_t end, int mapped) {
@@ -347,7 +342,6 @@ static void alias_initialize(uint64_t off, size_t size) {
     for (uint64_t h = off / pg, last = (off + size - 1) / pg; h <= last; ++h)
         g_alias_exposed[h >> 6] |= UINT64_C(1) << (h & 63);
 }
-
 static int memory_contains(uint64_t base, uint64_t capacity, uint64_t addr, uint64_t size) {
     return addr >= base && size <= capacity && addr - base <= capacity - size;
 }
@@ -425,7 +419,6 @@ static void map_source_query(uint64_t addr, uint64_t *base, uint64_t *size, uint
     }
     *base = lo; *size = remaining;
 }
-
 // Diagnostic DM_ALIAS_WINDOWS=<window MB>: every 30 s, the mapped memory of each window of that size in the alias region (windows aligned to the size in absolute addresses, counted from the page
 // bitmap; windows with nothing mapped are left out). For sizing an allocator that reserves fixed, aligned windows and commits pages from each window's start: Unreal's FMallocBinned3 takes
 // 74 pools of 512 MB (Octopath Traveler 0, main+0x9f748)
@@ -445,7 +438,6 @@ static void *alias_windows_thread(void *arg) {
     }
     return NULL;
 }
-
 // ---- Address regions ----
 // The SDK's VammManager hands out the alias region as address regions. The rewriter's observation gates in the sdk (patch_nso.py "Address regions", placed by its symbols in any
 // build) show each one: its size, where the request returns to in the game (the first return address outside the sdk on the frame chain: the function that asked, or its caller
@@ -621,7 +613,7 @@ static void host_free_span(uint64_t addr, uint64_t *base, uint64_t *size, uint64
 }
 
 // svcMapProcessMemory / svcUnmapProcessMemory on this process, in a run with a hook module (dm.h g_hook_pack). exlaunch's RwPages maps a writable view of module code at a
-// free address it picks in ASLR space (libnx virtmem: outside the heap and alias regions, so here before the alias region or in the stack region), writes hooks and
+// free address it picks in ASLR space (libnx virtmem: outside the heap and alias regions, so here before the alias region, between it and the heap region, or in the stack region), writes hooks and
 // trampolines through it and unmaps it; its JIT pools keep theirs. The view shares the module's pages (plat_mem_alias_at: in such a run the module arena is a memfd,
 // loader.c), so the game's own mapping stays read + execute. A view of main's text is kept as it was, and the hook guard compares (hle_hooks.c) at unmap and after each
 // module's init (svc_hook_views_check): an older exlaunch keeps one view of all of main's text for the whole run and writes every hook through it
@@ -633,6 +625,11 @@ static int view_hits_live(uint64_t dst, uint64_t size) {
     if (g_rtld && dst < (uint64_t)(uintptr_t)g_rtld + 3 * RTLD_PAGE && (uint64_t)(uintptr_t)g_rtld < e) return 1;
     return 0;
 }
+static int view_place(uint64_t dst, uint64_t size) {
+    uintptr_t behind = (uintptr_t)g_alias + g_alias_cap;   // up to the heap region: the profile's stack region, or the place it had
+    return memory_contains((uintptr_t)g_as, (uint64_t)(g_alias - g_as), dst, size) || memory_contains(behind, (uintptr_t)g_heap - behind, dst, size) ||
+           memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size);
+}
 static uint32_t process_view(int num, uint64_t *regs) {
     uint64_t dst = regs[0], src = regs[2], size = regs[3], pg = (uint64_t)getpagesize();
     if ((uint32_t)regs[1] != 0xFFFF8001) return 0xE401;   // InvalidHandle: the host is one process (GetInfo 65001 hands out the pseudo handle)
@@ -643,7 +640,7 @@ static uint32_t process_view(int num, uint64_t *regs) {
     uint32_t r = 0; char why[160] = "";
     pthread_mutex_lock(&g_map_lock);
     if (num == 0x74) {
-        if (!memory_contains((uintptr_t)g_as, (uint64_t)(g_alias - g_as), dst, size) && !memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size)) r = 0xDC01;
+        if (!view_place(dst, size)) r = 0xDC01;
         else if (map_find(dst, size) || pmap_find(dst, size)) r = 0xD401;
         else if (view_hits_live(dst, size)) { r = 0xD401; snprintf(why, sizeof why, "the destination overlaps the guest heap, a module or the stand-in rtld"); }   // MAP_FIXED would replace live pages
         else if (g_npmap == MAX_PMAP) { r = 0xCE01; snprintf(why, sizeof why, "%d views already", MAX_PMAP); }
@@ -783,7 +780,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         { static _Atomic int nl; if (g_flag.svc || atomic_fetch_add(&nl, 1) < 256) LOG("MapMemory %#llx <- %#llx +%#llx", dst, src, size); }
         regs[0] = 0; return 0;
     }
-    case 0x05: {  // UnmapMemory(dst, src, size): contents are moved back to the source region; a 16K page may be shared with an adjacent mapping, permissions are not revoked
+    case 0x05: {  // UnmapMemory(dst, src, size): contents are moved back to the source region; a 16K page may be shared with an adjacent mapping and stays open then
         uint64_t dst = regs[0], src = regs[1], size = regs[2];
         uint32_t result = map_arguments(dst, src, size);
         if (result) { regs[0] = result; return 0; }
@@ -793,10 +790,13 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             pthread_mutex_unlock(&g_map_lock); LOG("UnmapMemory does not match a mapping %#llx+%#llx", dst, size); regs[0] = 0xD401; return 0; }
         dm_guest_write_prepare((void *)src, size);
         memcpy((void *)src, (void *)dst, size);
-        // The next stack goes to another random place: without this every ended thread's stack stayed in RAM. Only the host pages this mapping has alone
-        uint64_t pm = (uint64_t)getpagesize() - 1, pl = (dst + pm) & ~pm, ph = (dst + size) & ~pm;
-        if (ph > pl) madvise((void *)pl, ph - pl, MADV_DONTNEED);
         map_del(k - 1);
+        // The next stack goes to another random place: without this every ended thread's stack stayed in RAM, and its place open, a mapping of its own (vm.max_map_count). All host pages
+        // MapMemory opened for it, but for one at an edge that a neighbour still has
+        uint64_t pm = (uint64_t)getpagesize() - 1, end = dst + size, pl = dst & ~pm, ph = (end + pm) & ~pm;
+        if (pl < dst && map_find(pl, dst - pl)) pl += pm + 1;
+        if (ph > end && map_find(end, ph - end)) ph -= pm + 1;
+        if (ph > pl) (void)guest_release(pl, ph);
         pthread_mutex_unlock(&g_map_lock);
         { static _Atomic int nl; if (g_flag.svc || atomic_fetch_add(&nl, 1) < 256) LOG("UnmapMemory %#llx -> %#llx +%#llx (contents copied back)", dst, src, size); }
         regs[0] = 0; return 0;

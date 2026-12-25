@@ -18,6 +18,24 @@ use std::ffi::{CStr, c_char};
 /// The application pool of a 4 GB Switch (3285 MiB), game.py's `app_pool` default.
 pub const PN_MEM_SWITCH_APP_POOL: u64 = 0xCD50_0000;
 
+/// The stack region Horizon gives a process with a 39-bit address space.
+const SWITCH_STACK: u64 = 2 << 30;
+/// The profiles' usual `mem_stack`; a smaller one is meant so.
+const PROFILE_STACK: u64 = 256 << 20;
+
+/// The size of the guest's stack region: the profile's `mem_stack`, or the Switch's 2 GB where that is larger. The SDK puts
+/// each new thread's stack at a random place, tries 512 of them and aborts when none is free
+/// (`StackGuardManager::MapAtRandomAddress`): with 256 MB, a game with a few 8 MB workers stopped on a loading screen, or in
+/// one boot of five. Only address space grows. iOS, where that is short, keeps the profile's.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_stack_region(profile: u64, ios: bool) -> u64 {
+    if ios || profile < PROFILE_STACK {
+        profile
+    } else {
+        profile.max(SWITCH_STACK)
+    }
+}
+
 /// The pool the limit counts against.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +127,15 @@ mod tests {
 
     const MB: u64 = 1 << 20;
     const SWITCH: u64 = PN_MEM_SWITCH_APP_POOL;
+
+    #[test]
+    fn a_stack_region_as_large_as_the_switchs() {
+        assert_eq!(pn_mem_stack_region(0x1000_0000, false), 0x8000_0000);
+        assert_eq!(pn_mem_stack_region(0x2800_0000, false), 0x8000_0000);
+        assert_eq!(pn_mem_stack_region(0xC000_0000, false), 0xC000_0000);
+        assert_eq!(pn_mem_stack_region(0x1000_0000, true), 0x1000_0000);
+        assert_eq!(pn_mem_stack_region(0x140_0000, false), 0x140_0000);
+    }
 
     #[test]
     fn who_decides_the_pool() {

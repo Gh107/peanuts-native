@@ -1,6 +1,6 @@
 """The profile key address_space (games/README.md): the address space type the game's NPDM declares. With 39 the host gives the alias region the Switch's own 64 GB,
-reserved without commit, on Android and the Mac (engine/host/guest_layout.h, hle_svc.c mem_init_once); the heap and stack regions stay as the profile has them and the block grows
-by the difference. Without the key (or with 36) the alias region is the profile's mem_alias, as before. DM_ALIAS_SIZE sets the size for one run over both.
+reserved without commit, on Android and the Mac (engine/host/guest_layout.h, hle_svc.c mem_init_once); the heap region stays as the profile has it and the block grows
+by the difference (the stack region: tests/test_stack_region.py). Without the key (or with 36) the alias region is the profile's mem_alias, as before. DM_ALIAS_SIZE sets the size for one run over both.
 
 Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), the size rule itself
 (engine/host/tests/t_guest_layout.c, compiled and run), and that the shared host code which needs the alias region's range takes the run's region (dm_guest_alias_range), not the

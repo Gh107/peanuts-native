@@ -1,7 +1,7 @@
 // The guest block's alias region size (hle_svc.c mem_init_once). Horizon gives a process with a 39-bit address space a 64 GB alias region; games size their own reservations
 // for it (Monolith's 60 GB malloc region, the nu:: engine's 62 GB one, Snowdrop's three 4 GB ranges). The host gives a game whose profile states that type (address_space 39, the
 // NPDM's address space type) the same size, reserved without commit: only address space grows, the application pool still bounds what is mapped (mem_map_limit), and the heap
-// and stack regions stay as the profile has them (the block grows by the difference). A profile without the key keeps its own mem_alias, as before. iOS keeps the profile's size
+// region stays as the profile has it; the block grows by the difference (the stack region's size: rt-memory app_pool.rs). A profile without the key keeps its own mem_alias, as before. iOS keeps the profile's size
 // (a single reservation there is at most about 6 GB). DM_ALIAS_SIZE=<bytes> sets the size for one run over both, on every platform (at least 256 MB, whole host pages).
 // Pure, so that the unit test (tests/t_guest_layout.c) checks it without a game or a platform
 #pragma once

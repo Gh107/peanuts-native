@@ -1362,6 +1362,15 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * The size of the guest's stack region: the profile's `mem_stack`, or the Switch's 2 GB where that is larger. The SDK puts
+ * each new thread's stack at a random place, tries 512 of them and aborts when none is free
+ * (`StackGuardManager::MapAtRandomAddress`): with 256 MB, a game with a few 8 MB workers stopped on a loading screen, or in
+ * one boot of five. Only address space grows. iOS, where that is short, keeps the profile's.
+ */
+uint64_t pn_mem_stack_region(uint64_t profile,
+                             bool ios);
+
+/**
  * The run's map limit. `profile_on`: the profile's `mem_map_limit`. `env`: `DM_MEM_MAP_LIMIT` (0, 1 or 2; null or
  * anything else is not set), which wins for one run. `ios`: the platform keeps the profile's pool.
  *
