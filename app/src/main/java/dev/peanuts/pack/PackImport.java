@@ -73,7 +73,8 @@ public final class PackImport {
      */
     public static synchronized boolean take(String titleId) { return BUSY.add(key(titleId)); }
 
-    private static synchronized void give(String titleId) { BUSY.remove(key(titleId)); }
+    /** Gives back a title taken by {@link #take} when the caller stops before calling {@link #run}. */
+    public static synchronized void give(String titleId) { BUSY.remove(key(titleId)); }
 
     /** The one spelling of a title ID in {@link #BUSY}, whoever asks: upper case, as the library and FirstImport.Game have it */
     private static String key(String titleId) { return titleId.toUpperCase(Locale.ROOT); }

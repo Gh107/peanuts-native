@@ -360,6 +360,9 @@ public final class FirstImportJvmTest {
         try { PackImport.run(C, game(null, V, target, null), src, TITLES); } catch (IllegalStateException e) { notTaken = e; } catch (PackImport.Refused e) { /* it ran */ }
         check(notTaken != null && !target.exists(), "an import nobody took does not run");
         check(PackImport.take(lower) && PackImport.busy(ID) && !PackImport.take(ID), "taken in lower case, busy and not taken again in upper case");
+        PackImport.give(ID);
+        check(!PackImport.busy(lower) && !PackImport.busy(ID), "give releases the title in either case");
+        check(PackImport.take(lower) && PackImport.busy(ID) && !PackImport.take(ID), "taken again after give");
         check(refused(() -> PackImport.run(C, game(null, V, target, null), src, TITLES)) != null && !PackImport.busy(ID), "run gives it back, refused or not");
     }
 

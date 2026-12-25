@@ -2,18 +2,26 @@ package dev.peanuts.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
 import dev.peanuts.PeanutsPrefs;
+import dev.peanuts.app.PackZip;
 import dev.peanuts.pack.FirstImport;
 import dev.peanuts.pack.PackImport;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -40,6 +48,7 @@ final class PackImportUi {
      *  when that scan ends ({@link #scanned}) */
     private static FirstImport.Pick waitingPick;
     private static File waitingSource;
+    private static Uri waitingUri;
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
     private PackImportUi() {}
@@ -116,12 +125,23 @@ final class PackImportUi {
         if (p == null || result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
         String path = request == REQ_ZIP ? Upstream.documentToPath(data.getData()) : Upstream.treeToPath(data.getData());
         if (path == null) {
-            refused(a, "That " + (request == REQ_ZIP ? "file" : "folder") + " is not on the phone's storage by a path the app can read. Pick it from the phone's storage (the menu, then the phone's name), not from Recent, Downloads or a cloud provider.", String.valueOf(data.getData()));
+            if (request == REQ_ZIP) {
+                if (!Library.scannedOnce() && PeanutsPrefs.gameDir(a) != null) {
+                    waitingPick = p;
+                    waitingSource = null;
+                    waitingUri = data.getData();
+                    return true;
+                }
+                pickedUri(a, p, data.getData());
+                return true;
+            }
+            refused(a, "That folder is not on the phone's storage by a path the app can read. Pick it from the phone's storage (the menu, then the phone's name), not from Recent, Downloads or a cloud provider.", String.valueOf(data.getData()));
             return true;
         }
         if (!Library.scannedOnce() && PeanutsPrefs.gameDir(a) != null) {   // a process made anew: the library knows the game once its first scan ended
             waitingPick = p;
             waitingSource = new File(path);
+            waitingUri = null;
             return true;
         }
         picked(a, p, new File(path));
@@ -132,8 +152,11 @@ final class PackImportUi {
     static void scanned(Activity a) {
         FirstImport.Pick p = waitingPick;
         File source = waitingSource;
+        Uri uri = waitingUri;
         waitingPick = null;
         waitingSource = null;
+        waitingUri = null;
+        if (p != null && uri != null) { pickedUri(a, p, uri); return; }
         if (p != null) picked(a, p, source);
     }
 
@@ -155,6 +178,109 @@ final class PackImportUi {
         if (!p.asked(g.target) && new File(g.target, "pack.tsv").isFile())
             PUi.confirmDanger(a, "Replace the pack?", FirstImport.replaces(g), "Replace it", () -> start(a, g, source, null));
         else start(a, g, source, null);
+    }
+
+    private static void pickedUri(Activity started, FirstImport.Pick p, Uri uri) {
+        Activity a = front(started);
+        Library lib = Library.now();
+        LibraryScanner.Title t = lib == null ? null : lib.title(p.titleId);
+        String[] no = refusal(a, lib, t, p.titleId);
+        if (no != null) {
+            if (no[0].equals("no_access")) LibrarySettings.askAccess(a, "The app needs All files access to read the pack and write it where Build looks for it.");
+            else refused(a, FirstImport.refusal(no[1]), "Picked: " + uri);
+            return;
+        }
+        FirstImport.Game g = game(a, t, GameSheet.storedUpdate(a, t));
+        if (!p.asked(g.target) && new File(g.target, "pack.tsv").isFile())
+            PUi.confirmDanger(a, "Replace the pack?", FirstImport.replaces(g), "Replace it", () -> copyAndStart(a, g, uri, null));
+        else copyAndStart(a, g, uri, null);
+    }
+
+    private static long querySize(ContentResolver cr, Uri uri) {
+        try (Cursor c = cr.query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int col = c.getColumnIndex(OpenableColumns.SIZE);
+                if (col >= 0 && !c.isNull(col)) return c.getLong(col);
+            }
+        } catch (RuntimeException ignored) { /* provider does not report size */ }
+        return -1;
+    }
+
+    private static void copyAndStart(Activity a, FirstImport.Game g, Uri uri, Answer answer) {
+        Library lib = Library.now();
+        String[] no = refusal(a, lib, lib == null ? null : lib.title(g.titleId), g.titleId);
+        if (no != null) {
+            notStarted(a, g, no, answer);
+            return;
+        }
+        Sheet.Body box = new Sheet.Body(a);
+        box.text("Importing " + g.name + "'s pack…");
+        box.note("It is copied to cache and checked before it replaces anything.");
+        ProgressBar bar = PUi.progress(a);
+        bar.setIndeterminate(true);
+        box.group(bar);
+        AlertDialog wait = PUi.sheet(a, "Import pack", box).setCancelable(false).create();
+        if (!dev.peanuts.app.Ui.gone(a)) {
+            try { wait.show(); } catch (RuntimeException e) { /* its activity is gone */ }
+        }
+        PackImport.Titles titles = titles();
+        if (!PackImport.take(g.titleId)) {
+            try { wait.dismiss(); } catch (RuntimeException e) { /* its activity is gone */ }
+            notStarted(a, g, new String[] {"busy", FirstImport.busy(g)}, answer);
+            return;
+        }
+        Context app = a.getApplicationContext();
+        File cacheDir = app.getCacheDir();
+        ContentResolver cr = app.getContentResolver();
+        new Thread(() -> {
+            File tmp = null;
+            PackImport.Done done = null;
+            PackImport.Refused refused = null;
+            IOException copyErr = null;
+            boolean ran = false;
+            try {
+                long known = querySize(cr, uri);
+                InputStream in;
+                try {
+                    in = cr.openInputStream(uri);
+                } catch (IOException | RuntimeException e) {
+                    throw new IOException("could not open the picked file: " + (e.getMessage() != null ? e.getMessage() : e.toString()), e);
+                }
+                tmp = PackZip.copyToCache(in, cacheDir, known, PackZip.COPY_SPARE);
+                ran = true;
+                try { done = PackImport.run(app, g, tmp, titles); } catch (PackImport.Refused e) { refused = e; }
+            } catch (IOException | RuntimeException e) {
+                copyErr = e instanceof IOException ? (IOException) e : new IOException(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            } finally {
+                if (tmp != null) tmp.delete();
+                if (!ran) PackImport.give(g.titleId);
+            }
+            PackImport.Done fd = done;
+            PackImport.Refused fr = refused;
+            IOException fc = copyErr;
+            UI.post(() -> {
+                try { wait.dismiss(); } catch (RuntimeException e) { /* its activity is gone */ }
+                Activity now = front(a);
+                if (fc != null) {
+                    String why = FirstImport.refusal("could not read the picked pack file: " + (fc.getMessage() != null ? fc.getMessage() : fc.toString()));
+                    refused(now, why, "Picked: " + uri);
+                    if (answer != null) answer.answer(new String[] {"refused", why});
+                    return;
+                }
+                if (fr != null) {
+                    refused(now, fr.getMessage(), fr.detail);
+                    if (answer != null) answer.answer(new String[] {"refused", fr.getMessage()});
+                    return;
+                }
+                if (fd.listed) GameSheet.closeIfOpen(g.titleId);
+                Library.rescan(now);
+                if (!now.isFinishing() && !now.isDestroyed()) {
+                    Haptics.play(now.getWindow().getDecorView(), Haptics.Word.DONE);
+                    PUi.explain(now, "Pack imported", fd.text, fd.detail).setPositiveButton("OK", null).show();
+                }
+                if (answer != null) answer.answer(new String[] {null, fd.text});
+            });
+        }, "peanuts-pack-import").start();
     }
 
     /** The end of an import for the control interface: {null, text} when the pack is in, else {code, sentence} (refused, or one of {@link #refusal}'s codes) */

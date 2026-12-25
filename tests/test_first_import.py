@@ -296,6 +296,25 @@ class Wiring(unittest.TestCase):
             self.assertNotIn('PackImport', src, f.name)
             self.assertNotIn('FirstImport', src, f.name)
 
+    def test_uri_stream_fallback_wiring(self):
+        """A picked .zip without a /storage path (MediaStore Recent/Downloads) copies on a background thread and always cleans up."""
+        ui = text(OWN / 'ui/PackImportUi.java')
+        res = method(ui, 'static boolean result(')
+        self.assertIn('pickedUri(a, p, data.getData());', res)
+        self.assertIn('if (p != null && uri != null) { pickedUri(a, p, uri); return; }', method(ui, 'static void scanned(Activity a) {'))
+        copy_start = method(ui, 'private static void copyAndStart(')
+        self.assertIn('new Thread(', copy_start)
+        self.assertIn('PackZip.copyToCache(', copy_start)
+        self.assertIn('if (tmp != null) tmp.delete();', copy_start)
+        self.assertIn('if (!ran) PackImport.give(g.titleId);', copy_start)
+        self.assertLess(copy_start.index('new Thread('), copy_start.index('openInputStream('))
+        pack_ui = text(UP / 'PackUi.java')
+        self.assertIn('if (p == null) { importUri(a, g, doc); return true; }', method(pack_ui, 'static boolean documentResult('))
+        import_uri = method(pack_ui, 'private static void importUri(')
+        self.assertIn('PackZip.copyToCache(', import_uri)
+        self.assertIn('if (tmp != null) tmp.delete();', import_uri)
+        self.assertIn('openInputStream(', import_uri)
+
 
 TID, VER = 0x040074A01BF12000, 458752   # the stub BuildConfig's Donkey Kong Bananza and its update
 

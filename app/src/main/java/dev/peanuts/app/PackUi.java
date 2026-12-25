@@ -1,18 +1,23 @@
 package dev.peanuts.app;
 
 import android.app.AlertDialog;
+import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * A game's Export pack… and Import pack… (its Manage sheet), over PackZip. Export writes the game's pack as one stored zip (banana-pack-&lt;id&gt;-&lt;version&gt;.zip)
+ * A game's Export pack… and Import pack… (its Manage sheet), over PackZip. Export writes the game's pack as one stored zip (peanuts-pack-&lt;id&gt;-&lt;version&gt;.zip)
  * into a folder the user picks; Import takes such a zip, or a pack folder, checks it (its title is this game's, its code fits the game build in the game folder:
  * PackCheck.blocking, a shader library is in it) and puts it into the app's packs/&lt;id&gt; (AppStorage), keeping the pack that was there until the new one is in.
  * The game's card then uses it (a picked pack folder is let go). An older library goes through the usual restamp or shader update at Play. Both refuse while the
@@ -89,7 +94,7 @@ public final class PackUi {
         pending = null;
         if (g == null) return true;
         String p = PathUtil.documentToPath(doc);
-        if (p == null) { a.error("That file is not on this phone's storage by a path the app can read (" + doc + "). Pick it from the phone's storage (☰ › the phone's name), not from Recent or Downloads."); return true; }
+        if (p == null) { importUri(a, g, doc); return true; }
         importRun(a, g, new File(p));
         return true;
     }
@@ -130,49 +135,89 @@ public final class PackUi {
         });
     }
 
+    private static long querySize(ContentResolver cr, Uri uri) {
+        try (Cursor c = cr.query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int col = c.getColumnIndex(OpenableColumns.SIZE);
+                if (col >= 0 && !c.isNull(col)) return c.getLong(col);
+            }
+        } catch (RuntimeException ignored) { /* provider does not report size */ }
+        return -1;
+    }
+
+    private static void importUri(MainActivity a, Game g, Uri doc) {
+        if (!ready(a, g)) return;
+        Context app = a.getApplicationContext();
+        File packs = AppStorage.packs(app), target = AppStorage.pack(app, g.titleId);
+        File cacheDir = app.getCacheDir();
+        ContentResolver cr = app.getContentResolver();
+        run(a, g, "Importing " + g.name + "'s pack…", () -> {
+            File tmp = null;
+            try {
+                long known = querySize(cr, doc);
+                InputStream in;
+                try {
+                    in = cr.openInputStream(doc);
+                } catch (IOException | RuntimeException e) {
+                    throw new IOException("could not open the picked file: " + Ui.why(e), e);
+                }
+                tmp = PackZip.copyToCache(in, cacheDir, known, PackZip.COPY_SPARE);
+                return importSource(app, g, tmp, packs, target);
+            } finally {
+                if (tmp != null) tmp.delete();
+            }
+        }, (r, err) -> importDone(a, g, target, err));
+    }
+
     private static void importRun(MainActivity a, Game g, File source) {
         if (!ready(a, g)) return;
-        File packs = AppStorage.packs(a), target = AppStorage.pack(a, g.titleId);
-        run(a, g, "Importing " + g.name + "'s pack…", () -> {
-            long need = size(source);
-            if (packs.getParentFile() != null && packs.getParentFile().getUsableSpace() < need + (256L << 20))
-                throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
-            File remembered = Job.remembered(a);
-            if (remembered != null && remembered.isFile()) {
-                Job j = Job.read(remembered);
-                if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
-                    throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + "): let it finish, or forget it in its ⋯ Manage, first");
-            }
-            Pack p = PackZip.stage(source, packs, g.titleId);
-            try {
-                String bad = PackCheck.blocking(a, p, new File(g.gameDir));
-                if (bad != null) throw new IOException(bad);
-                if (SaveUi.gameRunning(a, g)) throw new IOException(g.name + " was started meanwhile");
-                PackZip.swapIn(p.dir, target);
-            } finally {
-                if (p.dir.exists()) SaveStore.deleteTree(p.dir);
-            }
-            return target;
-        }, (r, err) -> {
-            if (err != null) {
-                if (Ui.gone(a)) { note(a, "Pack not imported: " + err); return; }
-                int cut = err.indexOf("\n\n");   // a build check's sentence, then the build IDs
-                Ui.explain(a, "Pack not imported", PrepareText.capital(cut > 0 ? err.substring(0, cut) : err) + (err.endsWith(".") ? "" : ".") + " Nothing was changed.",
-                        (cut > 0 ? err.substring(cut + 2) + "\n" : "") + "Pack folder: " + target).setPositiveButton("OK", null).show();
-                return;
-            }
-            String old = Folders.pickedPack(a, g.titleId);
-            Folders.pickedPack(a, g.titleId, null);   // the card plays the imported pack; a picked folder would win over it at the next Add game
-            if (old != null && old.equals(Prefs.folder(a, "pack"))) Prefs.folder(a, "pack", null);
-            Folders.setPack(a, g.titleId, target);
-            if (Ui.gone(a)) { note(a, "Pack imported"); return; }
-            String lp = Pack.libraryProblem(target, g.titleId);
-            String shaders = lp == null ? "It has this app's shader library (" + BuildConfig.NX_DMSH_VK_CHAIN + "): ready to play."
-                    : Pack.playableLibrary(target, g.titleId) != null || Pack.legacyLibrary(target, g.titleId) != null
-                    ? "Its shaders are of an older version: the game plays with them while the app updates them, as after an app update." : lp + " The game's card offers what fixes it.";
-            Ui.explain(a, "Pack imported", shaders, "Pack folder: " + target + (old != null ? "\nThe pack folder picked before (" + old + ") is kept as it was; the game now uses this one." : ""))
-                    .setPositiveButton("OK", null).show();
-        });
+        Context app = a.getApplicationContext();
+        File packs = AppStorage.packs(app), target = AppStorage.pack(app, g.titleId);
+        run(a, g, "Importing " + g.name + "'s pack…", () -> importSource(app, g, source, packs, target),
+                (r, err) -> importDone(a, g, target, err));
+    }
+
+    private static File importSource(Context app, Game g, File source, File packs, File target) throws IOException {
+        long need = size(source);
+        if (packs.getParentFile() != null && packs.getParentFile().getUsableSpace() < need + (256L << 20))
+            throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
+        File remembered = Job.remembered(app);
+        if (remembered != null && remembered.isFile()) {
+            Job j = Job.read(remembered);
+            if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
+                throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + "): let it finish, or forget it in its ⋯ Manage, first");
+        }
+        Pack p = PackZip.stage(source, packs, g.titleId);
+        try {
+            String bad = PackCheck.blocking(app, p, new File(g.gameDir));
+            if (bad != null) throw new IOException(bad);
+            if (SaveUi.gameRunning(app, g)) throw new IOException(g.name + " was started meanwhile");
+            PackZip.swapIn(p.dir, target);
+        } finally {
+            if (p.dir.exists()) SaveStore.deleteTree(p.dir);
+        }
+        return target;
+    }
+
+    private static void importDone(MainActivity a, Game g, File target, String err) {
+        if (err != null) {
+            if (Ui.gone(a)) { note(a, "Pack not imported: " + err); return; }
+            int cut = err.indexOf("\n\n");   // a build check's sentence, then the build IDs
+            Ui.explain(a, "Pack not imported", PrepareText.capital(cut > 0 ? err.substring(0, cut) : err) + (err.endsWith(".") ? "" : ".") + " Nothing was changed.",
+                    (cut > 0 ? err.substring(cut + 2) + "\n" : "") + "Pack folder: " + target).setPositiveButton("OK", null).show();
+            return;
+        }
+        String old = Folders.pickedPack(a, g.titleId);
+        Folders.pickedPack(a, g.titleId, null);   // the card plays the imported pack; a picked folder would win over it at the next Add game
+        if (old != null && old.equals(Prefs.folder(a, "pack"))) Prefs.folder(a, "pack", null);
+        Folders.setPack(a, g.titleId, target);
+        if (Ui.gone(a)) { note(a, "Pack imported"); return; }
+        String lp = Pack.libraryProblem(target, g.titleId);
+        String shaders = lp == null ? "It has this app's shader library (" + BuildConfig.NX_DMSH_VK_CHAIN + "): ready to play."
+                : Pack.playableLibrary(target, g.titleId) != null || Pack.legacyLibrary(target, g.titleId) != null
+                ? "Its shaders are of an older version: the game plays with them while the app updates them, as after an app update." : lp + " The game's card offers what fixes it.";
+        Ui.explain(a, "Pack imported", shaders, "Pack folder: " + target + (old != null ? "\nThe pack folder picked before (" + old + ") is kept as it was; the game now uses this one." : ""))
+                .setPositiveButton("OK", null).show();
     }
 
     interface Work { Object run() throws IOException; }
@@ -185,16 +230,25 @@ public final class PackUi {
         if (!take(g.titleId)) return;
         AlertDialog w = new dev.peanuts.ui.Sheet(a).setMessage(wait).setCancelable(false).show();
         new Thread(() -> {
-            String err = null;
-            Object r = null;
-            try { r = work.run(); } catch (IOException | RuntimeException e) { err = Ui.why(e); }
-            String fe = err;
-            Object fr = r;
-            a.runOnUiThread(() -> {
-                give(g.titleId);
-                if (!Ui.gone(a)) w.dismiss();
-                done.done(fr, fe);
-            });
+            boolean posted = false;
+            try {
+                String err = null;
+                Object r = null;
+                try { r = work.run(); } catch (IOException | RuntimeException e) { err = Ui.why(e); }
+                String fe = err;
+                Object fr = r;
+                a.runOnUiThread(() -> {
+                    try {
+                        if (!Ui.gone(a)) { try { w.dismiss(); } catch (RuntimeException ignored) { /* its activity is gone */ } }
+                        done.done(fr, fe);
+                    } finally {
+                        give(g.titleId);
+                    }
+                });
+                posted = true;
+            } finally {
+                if (!posted) give(g.titleId);
+            }
         }, "nx-pack-zip").start();
     }
 }

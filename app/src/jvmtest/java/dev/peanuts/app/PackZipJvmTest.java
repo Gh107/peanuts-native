@@ -1,8 +1,11 @@
 package dev.peanuts.app;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Map;
@@ -66,6 +69,7 @@ public final class PackZipJvmTest {
         wrongTitle(new File(t, "title"));
         damaged(new File(t, "damaged"));
         swap(new File(t, "swap"));
+        copyStream(new File(t, "stream"));
         System.out.println("ok " + n);
     }
 
@@ -184,5 +188,72 @@ public final class PackZipJvmTest {
         check(!new File(p.dir, "stale.bin").exists(), "the stale .partial was cleared");
         PackZip.swapIn(p.dir, target);
         check(read(new File(target, "main.patched.bin")).equals("code new") && !new File(packs, ID + ".replaced").exists(), "swapped in");
+    }
+
+    static void copyStream(File t) throws Exception {
+        File cache = new File(t, "cache");
+        // null stream refused before creating cache files
+        String e = error(() -> PackZip.copyToCache(null, cache, 100, 0));
+        check(e != null && e.contains("no file"), "null stream refused: " + e);
+        check(!cache.exists() || cache.list().length == 0, "null stream leaves no temp file");
+        // empty stream refused and temp file deleted
+        boolean[] closed = {false};
+        InputStream empty = new ByteArrayInputStream(new byte[0]) {
+            @Override public void close() throws IOException { closed[0] = true; super.close(); }
+        };
+        e = error(() -> PackZip.copyToCache(empty, cache, -1, 0));
+        check(e != null && e.contains("empty") && closed[0], "empty stream refused and closed: " + e);
+        check(cache.isDirectory() && cache.list().length == 0, "empty stream creates cacheDir and leaves no temp file");
+        // mid-stream IOException deletes temp file and closes stream
+        closed[0] = false;
+        InputStream failing = new InputStream() {
+            int sent;
+            @Override public int read() throws IOException {
+                if (sent++ < 16) return 'x';
+                throw new IOException("stream dropped");
+            }
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                if (sent >= 16) throw new IOException("stream dropped");
+                int k = Math.min(len, 16 - sent);
+                for (int i = 0; i < k; i++) b[off + i] = 'x';
+                sent += k;
+                return k;
+            }
+            @Override public void close() { closed[0] = true; }
+        };
+        e = error(() -> PackZip.copyToCache(failing, cache, 32, 0));
+        check(e != null && e.contains("stream dropped") && closed[0], "failing stream throws and closes: " + e);
+        check(cache.list().length == 0, "failing stream deletes temp file");
+        // insufficient space (known size and unknown size) refused before creating temp file
+        long free = cache.getUsableSpace();
+        closed[0] = false;
+        InputStream small = new ByteArrayInputStream(new byte[] {1, 2, 3}) {
+            @Override public void close() throws IOException { closed[0] = true; super.close(); }
+        };
+        e = error(() -> PackZip.copyToCache(small, cache, free, 1024));
+        check(e != null && e.contains("needs") && closed[0], "known size over free-spare refused and closed: " + e);
+        check(cache.list().length == 0, "low space (known) leaves no temp file");
+        closed[0] = false;
+        InputStream small2 = new ByteArrayInputStream(new byte[] {1, 2, 3}) {
+            @Override public void close() throws IOException { closed[0] = true; super.close(); }
+        };
+        e = error(() -> PackZip.copyToCache(small2, cache, -1, Long.MAX_VALUE));
+        check(e != null && e.contains("free") && closed[0], "unknown size over free refused and closed: " + e);
+        check(cache.list().length == 0, "low space (unknown) leaves no temp file");
+        // happy path: stream copy of exported zip, stage, swapIn, caller deletes in finally
+        File src = pack(new File(t, "src"), ID, "c0ffee", "uri"), out = new File(t, "out"), packs = new File(t, "app/packs");
+        File exported = PackZip.export(src, out);
+        File tmp = null;
+        try {
+            tmp = PackZip.copyToCache(new FileInputStream(exported), cache, exported.length(), 0);
+            check(tmp.isFile() && tmp.getParentFile().equals(cache) && tmp.getName().endsWith(".zip"), "copied to cache as .zip: " + tmp.getName());
+            check(tmp.length() == exported.length(), "copied byte count matches");
+            Pack p = PackZip.stage(tmp, packs, ID);
+            PackZip.swapIn(p.dir, new File(packs, ID));
+        } finally {
+            if (tmp != null) tmp.delete();
+        }
+        check(cache.list().length == 0, "caller cleanup removes temp file");
+        check(SaveStore.scan(new File(packs, ID)).diff(SaveStore.scan(src)) == null, "imported pack from stream matches exported pack");
     }
 }
