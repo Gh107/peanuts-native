@@ -58,6 +58,13 @@ The game's screen shows **Cannot start** and the game's name when the start coul
 | "Your save could not be backed up (…), so the game does not start without its code mods" | Back up the save yourself (hold the cover › **Saves** › **Back up saves**), or wait for the build with mods. |
 | "The game was stopped while it was in the background (Android ended its process)." | Android ended the game while you were in another app. Start it again from Home; see [the game closes when you switch away](#the-game-closes-when-you-switch-away-and-come-back). |
 
+## "The game could not save"
+
+A short line over the game. Nothing saved before is lost, but what you just tried to save is not kept.
+
+- "the storage is full": free some space, then save again in the game. The game can stay open.
+- "the storage gave an error" and a number: save again. If it stays, back up your save (hold the cover › **Saves** › **Back up saves**) and share the log. If your save folder is on an SD card, the card may be failing.
+
 ## "The game stopped unexpectedly"
 
 When a game's process ends without you stopping it, the app tells you once, the next time Home shows (within about two seconds when Home is already showing). The notice is titled "The game stopped unexpectedly" and starts with the game's name and what happened.
@@ -74,6 +81,18 @@ Most notices have three parts: what happened, what to do, and a code: "Code: gpu
 - **OK** closes the notice. It does not come back for that run.
 
 ### The GPU driver
+
+When the driver stops a game that is on the screen, the game starts again by itself once: "The GPU driver stopped. The game starts again." It is the same player and the same save. If the driver stops it again within ten minutes, the game stays closed and the notice shows.
+
+- **The GPU driver stopped**: "The game could not start again by itself", with the reason. When it says that the GPU driver still holds the game, restart the device, then start the game from Home.
+
+For the codes below the notice also names the safest next step for your phone and this game. Its button does it:
+
+| The button | What it does | To change it back |
+|---|---|---|
+| **Play with the phone's driver** | This game uses the phone's own GPU driver from now on, and starts. | The game's settings › **GPU driver** |
+| **Choose driver** | Opens the GPU drivers for this game. | The same page |
+| **Play at 0.75x** | Draws this game smaller, which gives the GPU less to do, and starts it. | The game's settings › **Resolution scale** |
 
 | Code | The notice says | What to do |
 |---|---|---|
