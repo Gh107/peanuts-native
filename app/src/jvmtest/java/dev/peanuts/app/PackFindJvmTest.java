@@ -86,6 +86,7 @@ public final class PackFindJvmTest {
         guestShaders(new File(t, "guest"));
         guestRomfs(new File(t, "guest-romfs"));   // guest_vulkan: the main build is the check   // no stale NVN fallback for a corrupt direct Vulkan pack.
         keptKit(new File(t, "kept-kit"));
+        damaged(new File(t, "damaged"));
         scan(repo, new File(t, "scan"));
         System.out.println("ok " + n);
     }
@@ -100,6 +101,22 @@ public final class PackFindJvmTest {
         write(new File(dir, "kit/kit.tsv"), "title_id\t" + DKB + "\nversion\t1.2.0\nshader_inputs\t222222222222\n");
         String why = Pack.libraryProblem(dir, DKB);
         check(why != null && why.contains("its build kit's (222222222222)"), "a library of other tables than the kit's: " + why);
+    }
+
+    // a number that is none (a damaged or hand-edited pack.tsv): an IOException, which every caller of Pack.read expects, not a crash of the launcher
+    static void damaged(File dir) throws IOException {
+        pack(dir, DKB, "aa", BuildConfig.NX_DMSH_VK_CHAIN);
+        File meta = new File(dir, "pack.tsv");
+        String good = Files.readString(meta.toPath());
+        for (String row : new String[] {"aoc\tx\tdlc/1", "program\tone", "romfs_program\t\tromfs"}) {
+            write(meta, good + row + "\n");
+            try {
+                Pack.read(dir);
+                check(false, "read with " + row);
+            } catch (IOException e) {
+                check(e.getMessage().contains("damaged"), row + ": " + e.getMessage());
+            }
+        }
     }
 
     // a synthetic bank tests the same checks the real collection packs need, without guest bytes.

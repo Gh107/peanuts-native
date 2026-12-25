@@ -358,7 +358,11 @@ public final class Pack {
             int t = line.indexOf('\t');
             if (t > 0) rows.computeIfAbsent(line.substring(0, t), k -> new ArrayList<>()).add(line.substring(t + 1));
         }
-        return new Pack(dir, rows);
+        try {
+            return new Pack(dir, rows);
+        } catch (NumberFormatException e) {   // a damaged or hand-edited row: a pack that cannot be read, as every caller expects
+            throw new IOException("the pack's pack.tsv is damaged (" + e.getMessage() + ")", e);
+        }
     }
 
     /**
