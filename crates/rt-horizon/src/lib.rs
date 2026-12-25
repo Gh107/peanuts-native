@@ -37,6 +37,8 @@
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
+//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
+//! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
@@ -76,6 +78,8 @@ pub mod movie_stream;
 pub mod nsp_toc;
 pub mod pack_modules;
 pub mod pad_gyro;
+pub mod pad_join;
+pub mod pad_slots;
 pub mod pads;
 mod rows;
 pub mod save_notice;

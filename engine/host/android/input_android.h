@@ -1,6 +1,6 @@
 // What the Android launcher calls in libnxhost.so besides nxhost_main: input forwarding, touch, motion, rumble and the Activity lifecycle (peanuts-docs/development/android/PORTING.md, "Launcher interface").
 // Every function may be called from any thread, before or after nxhost_main has started. The launcher's JNI library (app/src/main/cpp/nxlaunch.c) calls them.
-// device: Android's InputDevice id. The host gives each device a player (pad_slots.h: player 1 first, a device that comes back gets its player back).
+// device: Android's InputDevice id. The host gives each device a player (pad_slots.rs: player 1 first, a device that comes back gets its player back).
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -13,7 +13,7 @@
 NXHOST_API int nxhost_input_device_added(int device, const char *name, int labelled);   // the player (0..7), -1 with every player taken
 NXHOST_API void nxhost_input_device_removed(int device);
 NXHOST_API int nxhost_input_device_player(int device);   // -1 when the device has no player
-// The device becomes player 1 (connected first if it was not; name as for added): player 1's holder moves to the device's old player (pad_slot_first). Both players' buttons
+// The device becomes player 1 (connected first if it was not; name as for added): player 1's holder moves to the device's old player (pn_hz_slot_first). Both players' buttons
 // and sticks are let go. 0, or -1 with every player taken
 NXHOST_API int nxhost_input_device_first(int device, const char *name);
 // KeyEvent from dispatchKeyEvent: keycode and down (ACTION_DOWN; repeats may be passed). True when it is a pad button: the launcher returns true and does not pass it on
@@ -84,11 +84,11 @@ int android_text_input(const char *title, const char *sub, const char *guide, co
 typedef int (*nxhost_user_select_fn)(void *ctx, const char *const *names, const int *offered, int n, int def);
 NXHOST_API void nxhost_user_select_callback(nxhost_user_select_fn fn, void *ctx);
 int android_user_select(const char *const *names, const int *offered, int n, int def);   // host-internal (front_android.c): -2 without a callback
-// The controller applet's join screen (nn::hid::ShowControllerSupport, pad_join.h). The host calls fn(ctx, 1) from the guest thread when the screen opens and fn(ctx, 0) when
+// The controller applet's join screen (nn::hid::ShowControllerSupport, pad_join.rs). The host calls fn(ctx, 1) from the guest thread when the screen opens and fn(ctx, 0) when
 // it ends (a short call each: the launcher shows or hides its screen on its own thread). While it is open, the pad keys the launcher sends go to the screen, not the game:
 // L and R held together join a controller, A on a joined one ends it once enough have joined, B cancels; sticks and touches are held. With no controller on player 1 and
 // the on-screen controls shown, they are player 1's (the console's handheld controller); they take player 1 by the screen's own button (NXHOST_CTRL_JOIN_TOUCH) when it is
-// open or held by the taken-over players. Player 1 just used stays at another controller's first L + R (pad_join_keep). The launcher reads the
+// open or held by the taken-over players. Player 1 just used stays at another controller's first L + R (pn_hz_join_keep). The launcher reads the
 // screen with nxhost_ctrl_state and presses its buttons with nxhost_ctrl_button (Back and a closed screen cancel). Without a callback the applet answers at once
 typedef void (*nxhost_ctrl_fn)(void *ctx, int open);
 NXHOST_API void nxhost_ctrl_callback(nxhost_ctrl_fn fn, void *ctx);

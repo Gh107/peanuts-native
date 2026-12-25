@@ -1,18 +1,10 @@
-// Player slots of the physical controllers (front_mac.m; pure, so tests/t_hid.c checks it without controllers): each controller holds one slot, slot p is player p + 1
-// (hle_hid.c dm_player_npad gives its npad). A connecting controller takes, in this order: a free slot whose last holder had its name (the same controller reconnected gets its
-// player back; GameController gives a controller no identity across a reconnect, so two controllers of one model may trade places), player 1 when it is free, the lowest slot
-// no controller has held yet (so a slot stays kept for a controller that went away while others are in use), then the lowest free slot. With every slot held it gets none (-1).
-// A disconnected controller frees its slot and leaves its name on it. The owner is any pointer that stays the same while the controller is connected (the front end keeps the
-// GCController); a holder that never disconnects (the keyboard with DM_KBD_PLAYER=own) takes slot 0 first and keeps it.
-// pad_slot_first makes a controller player 1 (the Android launcher's choice, PadOrder.java): it takes a slot if it has none, then trades it with player 1's holder, which
-// moves to the slot it had (or, holding none before, the new slot it took); the names go with them.
-// pressed: the time of each slot's last button press (pad_slot_press; 0: none since it connected), which pad_slot_fill picks by.
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/pad_slots.h as it was in C. compare_pad_join.c checks crates/rt-horizon/src/pad_slots.rs against it.
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "dm_input.h"
-
+#define DM_PLAYERS 8
 typedef struct { const void *owner[DM_PLAYERS]; char last[DM_PLAYERS][64]; uint64_t pressed[DM_PLAYERS]; } pad_slots;
 
 static int pad_slot_of(const pad_slots *s, const void *owner) {

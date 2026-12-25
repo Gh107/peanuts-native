@@ -44,7 +44,7 @@ class Source(unittest.TestCase):
         self.assertIn('indexOfChild(a.panelView())', src, 'under the in-game panel, so Stop stays reachable')
 
     def test_smart_players(self):
-        """TV or hands (PadOrder.tv through GameActivity), player 1 just used stays (pad_join_keep), touch over a taken-over controller, repeats dropped"""
+        """TV or hands (PadOrder.tv through GameActivity), player 1 just used stays (pn_hz_join_keep), touch over a taken-over controller, repeats dropped"""
         act = (APP / 'main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('order.tv(onTv())', act)
         self.assertIn('rotationWatch.displaysChanged = ', act, 'docking or a TV connected while the game runs')
@@ -57,11 +57,11 @@ class Source(unittest.TestCase):
         self.assertIn('screen.touchPlays(end[2] == 1)', ctrl)
         self.assertIn('join.again(', ctrl)
         host = (REPO / 'engine/host/android/input_android.c').read_text(encoding='utf-8')
-        self.assertIn('pad_join_keep(&g_join, ', host)
+        self.assertIn('pn_hz_join_keep(&g_join, ', host)
         self.assertIn('g_join.min == g_ok_min && g_join.max == g_ok_max', host, 'asked again: the same request only')
         self.assertIn('if (!held[0] && g_touch.enabled) held[0] = HANDHELD;', host, 'the on-screen controls taken over only while shown')
-        self.assertIn('!pad_join_first(&g_join, HANDHELD)', host)
-        self.assertIn('pad_join_first_free(&g_join, HANDHELD)', host)
+        self.assertIn('pn_hz_join_first(&g_join, HANDHELD)', host)
+        self.assertIn('pn_hz_join_first_free(&g_join, HANDHELD)', host)
     def test_page_is_wired(self):
         man = (APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8')
         self.assertIn('android:name="dev.peanuts.controllers.ControllersActivity"', man)

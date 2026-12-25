@@ -3,8 +3,8 @@ package dev.peanuts.app;
 import java.util.Arrays;
 
 /**
- * PadOrder on the JVM (packer/tests/test_android_padorder.py) against a stand-in for the host's players (pad_slots.h: the lowest free player on connecting,
- * pad_slot_first trading player 1). Devices as a POCO F7 Ultra with a GameSir X3 Pro (issues #42, #62; the ids from its log, uinput-xiaomi's other facts
+ * PadOrder on the JVM (packer/tests/test_android_padorder.py) against a stand-in for the host's players (rt-horizon pad_slots.rs: the lowest free player on connecting,
+ * pn_hz_slot_first trading player 1). Devices as a POCO F7 Ultra with a GameSir X3 Pro (issues #42, #62; the ids from its log, uinput-xiaomi's other facts
  * assumed both ways), a handheld's built-in pad, the AYN Thor's own controls (external, AYN's vendor ID) in the hands and at a TV, and others. Prints "ok" or throws
  */
 public final class PadOrderJvmTest {
