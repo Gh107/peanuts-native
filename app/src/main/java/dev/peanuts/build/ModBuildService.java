@@ -67,12 +67,7 @@ public final class ModBuildService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) { stopSelf(startId); return START_NOT_STICKY; }
         if (ACTION_CANCEL.equals(intent.getAction())) {
-            cancelled = true;
-            Prepare p = prepare;
-            if (p != null) p.cancel();
-            Thread w = worker;
-            if (w != null) w.interrupt();
-            else stopSelf(startId);
+            if (!cancel()) stopSelf(startId);
             return START_NOT_STICKY;
         }
         ModBuildRequest r = request(intent);
@@ -95,6 +90,24 @@ public final class ModBuildService extends Service {
         worker = new Thread(() -> run(r), "peanuts-mod-build");
         worker.start();
         return START_NOT_STICKY;
+    }
+
+    /** Android 15+'s daily limit for dataSync services: the build stops as with Cancel (its job stays saved), and the service ends within the seconds Android gives */
+    @Override public void onTimeout(int startId, int fgsType) {
+        Log.w(TAG, "modded build: Android's daily limit for builds was reached: the build stops");
+        boolean running = cancel();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (!running) stopSelf();   // else run's end does it
+    }
+
+    /** Stops the running build; false when none runs */
+    private boolean cancel() {
+        cancelled = true;
+        Prepare p = prepare;
+        if (p != null) p.cancel();
+        Thread w = worker;
+        if (w != null) w.interrupt();
+        return w != null;
     }
 
     private void run(ModBuildRequest r) {
@@ -124,6 +137,7 @@ public final class ModBuildService extends Service {
             prepare = p;
             File pack;
             try {
+                if (cancelled) throw new BuildListener.Failure("Build cancelled.", BuildListener.CANCELLED);   // during the kit download, before there was a Prepare to cancel
                 pack = p.runModded(r.dump, r.titleId, r.workDir, r.packDir, r.modArgs, normalShaders, (pct, detail) -> progress(pct, detail));
             } finally {
                 prepare = null;
@@ -154,12 +168,13 @@ public final class ModBuildService extends Service {
             ModBuildPipeline.finish(id, fok, fmsg, fcode);
             worker = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
+            nm.cancel(NOTE);   // a step shown in the moment onTimeout took the service out of the foreground
             stopSelf();
         });
     }
 
     private void progress(int percent, String detail) {
-        if (worker != null) nm.notify(NOTE, note(percent, detail));
+        if (worker != null && !cancelled) nm.notify(NOTE, note(percent, detail));
         ModBuildPipeline.progress(id, "rewrite", percent, detail);
     }
 

@@ -60,6 +60,14 @@ class Wiring(unittest.TestCase):
         self.assertIn('MediaStore.MediaColumns.DATA', lp, 'a Downloads item is read where it lies, not copied')
         self.assertIn('MediaStore.AUTHORITY.equals(doc.getAuthority())', lp[:lp.index('MediaColumns.DATA')], 'only MediaStore names a path: another app\'s provider could name any')
 
+    def test_a_build_with_mods_ends_at_the_daily_limit(self):
+        """Android 15+ ends the app when a dataSync service goes on after onTimeout"""
+        s = read(JAVA / 'dev/peanuts/build/ModBuildService.java')
+        body = s[s.index('public void onTimeout(int startId, int fgsType)'):]
+        body = body[:body.index('\n    }\n')]
+        self.assertLess(body.index('cancel()'), body.index('stopForeground(STOP_FOREGROUND_REMOVE)'))
+        self.assertIn('if (worker != null && !cancelled) nm.notify(NOTE,', s, 'a late step does not put the notification back')
+
     def test_import_held(self):
         """A 4 GB mod is minutes of writes: a foreground service holds the process for each of the import's long jobs, and lets go however the job ends"""
         m = read(APP / 'src/ondevice/AndroidManifest.xml')
