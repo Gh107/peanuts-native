@@ -145,7 +145,8 @@ pub unsafe extern "C" fn pn_hal_create_device(
                 queues: queues.as_ptr(),
                 ..base
             };
-            create(gpu, (&raw const info).cast(), null(), device)
+            let memory = super::device_alloc::callbacks(driver_id);
+            create(gpu, (&raw const info).cast(), memory, device)
         };
         refused.write(0);
         let sparse = Some(family.read()).filter(|f| *f != PN_HAL_NO_QUEUE);

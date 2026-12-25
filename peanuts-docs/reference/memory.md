@@ -772,6 +772,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** not run on a phone yet. Unsafe still: a target the game draws on demand, redrawn every frame while it is in use, then left and later sampled again without a redraw (a capture it keeps showing after the scene that drew it), counts as redrawn and can still go. Memory: with the guard on, drawn-once images unused for more than 120 frames can never go under pressure, so on an 8 GB phone the cache can stay over its limit with them until lmkd ends the game. Follow-up: let the oldest drawn-once images go when `MemAvailable` nears the lmkd floor. A target the game draws in only one or two frames per visit, with visits far apart, counts as drawn once and is kept, which costs memory but is safe. Reading an image back into its storage before eviction would let both kinds go, but that is not done.
 - **Found on:** no Peanuts game yet: the path was found by code review (the pressure door takes any GPU-written image past its age), with no Peanuts run of the symptom.
 
+### A zero-size allocation at every queue submission is never freed (Android)
+
+- **Symptom:** (Android, Turnip T30) the process keeps one small heap block for every `vkQueueSubmit` the replay makes, for as long as the game runs. A heap census by block size shows it as a count of 16-32 byte blocks that only grows.
+- **Cause:** T30 (PurpleVK 26.3.0-devel git-62ac221a33) allocates `u_trace_submission_data ? 32 : 0` bytes in `kgsl_queue_submit` and never frees the block when it has no size. Without allocation callbacks the driver's allocator is `malloc`, and `malloc(0)` returns a real block. The replay submits each frame in parts, each its own `vkQueueSubmit`.
+- **Fix:** general for Turnip: the replay's device is made with allocation callbacks (`crates/rt-gpu-hal/src/device_alloc.rs`). A request for no bytes gets one shared address that is never written or freed; every other one goes to `malloc`, `posix_memalign` and `realloc`, as with Mesa's own allocator.
+- **Found on:** an AYN Thor (Adreno 740, T30), upstream #3091: about 103,000 more such blocks a minute in a session with about 1,700 submissions a second (3.4 MiB a minute); with the callbacks the count stayed at 8.
+- **Check:** the tests of `device_alloc.rs`.
+
 ### Pipeline cache of earlier shader libraries (Android)
 
 - **Symptom:** on Turnip (`DM_VK_DRIVER`), the game process vanishes 35-53 s after launch, before the first 3D frames, with no error line in the log; on Qualcomm's driver the same run plays. `dumpsys activity exit-info dev.nxnative.android` gives `reason=3 (LOW_MEMORY)`, logcat `lowmemorykiller: Kill 'dev.nxnative.android:game' … device is low on swap … thrashing`. `dumpsys meminfo <pid>` of the game shows `GL mtrack` at about 5.2 GB from the first seconds (Qualcomm's driver: under 1 MB), and `MemAvailable` drops by as much while the pipeline cache line (`[vk] pipeline cache …: N bytes read`) is logged.

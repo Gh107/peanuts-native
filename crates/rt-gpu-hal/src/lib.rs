@@ -14,6 +14,7 @@ pub mod caps_off;
 pub mod clear_readback;
 pub mod compat;
 pub mod defaults;
+mod device_alloc;
 pub mod device_facts;
 pub mod glattr;
 pub mod guard;
