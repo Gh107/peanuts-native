@@ -274,10 +274,12 @@
 #define PN_QCALL_LOOK_STEP_MS (uint64_t)PN_WATCHDOG_IDLE_SLICE_MS
 
 /**
- * Consecutive looks seeing the same active queue call before declaring a GPU hang.
+ * Consecutive looks seeing the same active queue call before declaring a GPU hang when no
+ * custom `hang_ns` is given (default 6 s: `ceil(6000 / 500) + 1 = 13` looks, so a call starting
+ * just before the first look still waits at least the full 6 s).
  * Counting looks rather than elapsed time avoids false alarms when Android freezes the app.
  */
-#define PN_QCALL_HANG_LOOKS 12
+#define PN_QCALL_HANG_LOOKS 13
 
 /**
  * The different yields of one loop that are remembered.
@@ -2338,10 +2340,11 @@ void pn_sched_qcall_install(void **queue_submit, void **queue_present);
 
 /**
  * Checks whether an active `vkQueueSubmit` or `vkQueuePresentKHR` call has been observed for
- * `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`. Returns a static
- * NUL-terminated call name when stuck, else null.
+ * `qcall_needed_looks(hang_ns)` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS` (so the
+ * wait is never shorter than `hang_ns`, defaulting to `PN_QCALL_HANG_LOOKS` when `hang_ns` is 0).
+ * Returns a static NUL-terminated call name when stuck, else null.
  */
-const char *pn_sched_qcall_check(uint64_t now_ms, bool hung);
+const char *pn_sched_qcall_check(uint64_t now_ms, bool hung, uint64_t hang_ns);
 
 /**
  * [`PnWindowRate::vote`]; 0 = the window has that rate.

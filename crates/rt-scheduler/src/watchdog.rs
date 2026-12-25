@@ -18,9 +18,11 @@ pub const PN_WATCHDOG_IDLE_SLICE_MS: u32 = 500;
 pub const PN_WATCHDOG_DEFAULT_PERIOD_MS: u64 = 1000;
 /// Minimum spacing between queue-call hang looks (matches `PN_WATCHDOG_IDLE_SLICE_MS`).
 pub const PN_QCALL_LOOK_STEP_MS: u64 = PN_WATCHDOG_IDLE_SLICE_MS as u64;
-/// Consecutive looks seeing the same active queue call before declaring a GPU hang.
+/// Consecutive looks seeing the same active queue call before declaring a GPU hang when no
+/// custom `hang_ns` is given (default 6 s: `ceil(6000 / 500) + 1 = 13` looks, so a call starting
+/// just before the first look still waits at least the full 6 s).
 /// Counting looks rather than elapsed time avoids false alarms when Android freezes the app.
-pub const PN_QCALL_HANG_LOOKS: u32 = 12;
+pub const PN_QCALL_HANG_LOOKS: u32 = 13;
 
 /// The watchdog's state between looks.
 #[repr(C)]
@@ -142,12 +144,12 @@ impl QCallSlot {
         let mut cur = self.state.load(Ordering::Acquire);
         loop {
             let depth = cur & 0xffff;
-            let Some(new_depth) = depth.checked_add(1) else {
+            if depth >= 0xffff {
                 return false;
-            };
+            }
             let seq = cur >> 16;
             let new_seq = if depth == 0 { seq.wrapping_add(1) } else { seq };
-            let next = (new_seq << 16) | new_depth;
+            let next = (new_seq << 16) | (depth + 1);
             match self
                 .state
                 .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
@@ -215,7 +217,7 @@ struct QCallTrack {
 }
 
 impl QCallTrack {
-    fn observe(&mut self, snap: Option<u64>) -> bool {
+    fn observe(&mut self, snap: Option<u64>, needed_looks: u32) -> bool {
         match snap {
             None => {
                 self.seq = None;
@@ -224,7 +226,7 @@ impl QCallTrack {
             }
             Some(seq) if self.seq == Some(seq) => {
                 self.looks = self.looks.saturating_add(1);
-                self.looks >= PN_QCALL_HANG_LOOKS
+                self.looks >= needed_looks
             }
             Some(seq) => {
                 self.seq = Some(seq);
@@ -233,6 +235,17 @@ impl QCallTrack {
             }
         }
     }
+}
+
+/// Number of consecutive spaced looks required before declaring a stuck queue call for `hang_ns`.
+/// Adds one look over `ceil(hang_ms / PN_QCALL_LOOK_STEP_MS)` so a call that starts right before
+/// look #1 still waits at least the full `hang_ns`. Falls back to `PN_QCALL_HANG_LOOKS` when 0.
+pub fn qcall_needed_looks(hang_ns: u64) -> u32 {
+    if hang_ns == 0 {
+        return PN_QCALL_HANG_LOOKS;
+    }
+    let hang_ms = hang_ns.div_ceil(1_000_000);
+    u32::try_from(hang_ms.div_ceil(PN_QCALL_LOOK_STEP_MS).saturating_add(1)).unwrap_or(u32::MAX)
 }
 
 /// Tracks active `vkQueueSubmit` and `vkQueuePresentKHR` calls across watchdog looks.
@@ -259,18 +272,20 @@ impl QCallWatch {
     }
 
     /// Evaluates active queue calls at `now_ms`. Returns the name of the stuck call once it has
-    /// been observed for `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`.
+    /// been observed for `qcall_needed_looks(hang_ns)` consecutive looks spaced by
+    /// `PN_QCALL_LOOK_STEP_MS`.
     pub fn check(
         &mut self,
         now_ms: u64,
         hung: bool,
+        hang_ns: u64,
         submit: Option<u64>,
         present: Option<u64>,
     ) -> Option<&'static CStr> {
         if hung || (submit.is_none() && present.is_none()) {
             self.last_look_ms = Some(now_ms);
-            self.submit.observe(None);
-            self.present.observe(None);
+            self.submit.observe(None, PN_QCALL_HANG_LOOKS);
+            self.present.observe(None, PN_QCALL_HANG_LOOKS);
             return None;
         }
         if let Some(last) = self.last_look_ms
@@ -278,9 +293,10 @@ impl QCallWatch {
         {
             return None;
         }
+        let needed = qcall_needed_looks(hang_ns);
         self.last_look_ms = Some(now_ms);
-        let submit_stuck = self.submit.observe(submit);
-        let present_stuck = self.present.observe(present);
+        let submit_stuck = self.submit.observe(submit, needed);
+        let present_stuck = self.present.observe(present, needed);
         if submit_stuck {
             Some(c"vkQueueSubmit")
         } else if present_stuck {
@@ -352,16 +368,18 @@ pub unsafe extern "C" fn pn_sched_qcall_install(
 }
 
 /// Checks whether an active `vkQueueSubmit` or `vkQueuePresentKHR` call has been observed for
-/// `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`. Returns a static
-/// NUL-terminated call name when stuck, else null.
+/// `qcall_needed_looks(hang_ns)` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS` (so the
+/// wait is never shorter than `hang_ns`, defaulting to `PN_QCALL_HANG_LOOKS` when `hang_ns` is 0).
+/// Returns a static NUL-terminated call name when stuck, else null.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_sched_qcall_check(now_ms: u64, hung: bool) -> *const c_char {
+pub extern "C" fn pn_sched_qcall_check(now_ms: u64, hung: bool, hang_ns: u64) -> *const c_char {
     let Ok(mut w) = QCALL_WATCH.lock() else {
         return core::ptr::null();
     };
     match w.check(
         now_ms,
         hung,
+        hang_ns,
         SUBMIT_SLOT.snapshot(),
         PRESENT_SLOT.snapshot(),
     ) {
@@ -374,24 +392,61 @@ pub extern "C" fn pn_sched_qcall_check(now_ms: u64, hung: bool) -> *const c_char
 mod tests {
     use super::*;
 
+    const DEFAULT_HANG_NS: u64 = 6_000_000_000;
+
     #[test]
-    fn qcall_declares_after_twelve_spaced_looks() {
+    fn qcall_declares_only_after_full_hang_window() {
+        assert_eq!(qcall_needed_looks(0), PN_QCALL_HANG_LOOKS);
+        assert_eq!(qcall_needed_looks(DEFAULT_HANG_NS), 13);
+        assert_eq!(qcall_needed_looks(6_100_000_000), 14);
+        assert_eq!(qcall_needed_looks(10_000_000_000), 21);
+
         let mut w = QCallWatch::new();
-        for i in 0..PN_QCALL_HANG_LOOKS - 1 {
-            assert_eq!(w.check(i as u64 * 500, false, Some(1), None), None);
+        // A call starting just before t = 500 ms must not fire at 12 looks (t = 6000, ~5.5 s).
+        for i in 1..=12u64 {
+            assert_eq!(
+                w.check(i * 500, false, DEFAULT_HANG_NS, Some(1), None),
+                None
+            );
         }
         assert_eq!(
-            w.check((PN_QCALL_HANG_LOOKS - 1) as u64 * 500, false, Some(1), None),
+            w.check(13 * 500, false, DEFAULT_HANG_NS, Some(1), None),
             Some(c"vkQueueSubmit")
         );
 
         let mut p = QCallWatch::new();
-        for i in 0..PN_QCALL_HANG_LOOKS - 1 {
-            assert_eq!(p.check(i as u64 * 500, false, None, Some(7)), None);
+        for i in 0..12u64 {
+            assert_eq!(
+                p.check(i * 500, false, DEFAULT_HANG_NS, None, Some(7)),
+                None
+            );
         }
         assert_eq!(
-            p.check((PN_QCALL_HANG_LOOKS - 1) as u64 * 500, false, None, Some(7)),
+            p.check(12 * 500, false, DEFAULT_HANG_NS, None, Some(7)),
             Some(c"vkQueuePresentKHR")
+        );
+    }
+
+    #[test]
+    fn qcall_respects_custom_dm_vk_hang_s() {
+        let mut w = QCallWatch::new();
+        let ten_s = 10_000_000_000;
+        for i in 0..20u64 {
+            assert_eq!(w.check(i * 500, false, ten_s, Some(3), None), None);
+        }
+        assert_eq!(
+            w.check(20 * 500, false, ten_s, Some(3), None),
+            Some(c"vkQueueSubmit")
+        );
+
+        // Zero falls back to default 13 looks.
+        let mut z = QCallWatch::new();
+        for i in 0..12u64 {
+            assert_eq!(z.check(i * 500, false, 0, Some(4), None), None);
+        }
+        assert_eq!(
+            z.check(12 * 500, false, 0, Some(4), None),
+            Some(c"vkQueueSubmit")
         );
     }
 
@@ -399,14 +454,14 @@ mod tests {
     fn qcall_ignores_fast_slices_and_process_freeze_jumps() {
         let mut w = QCallWatch::new();
         // Rapid 50 ms looks (DM_VK_WATCHDOG on) only advance once per 500 ms.
-        assert_eq!(w.check(1000, false, Some(1), None), None);
+        assert_eq!(w.check(1000, false, DEFAULT_HANG_NS, Some(1), None), None);
         for t in (1050..1500).step_by(50) {
-            assert_eq!(w.check(t, false, Some(1), None), None);
+            assert_eq!(w.check(t, false, DEFAULT_HANG_NS, Some(1), None), None);
         }
         // A 30 s jump while Android froze the process counts as one look, not a hang.
-        assert_eq!(w.check(31_000, false, Some(1), None), None);
+        assert_eq!(w.check(31_000, false, DEFAULT_HANG_NS, Some(1), None), None);
         // Call completes right after thaw: state resets.
-        assert_eq!(w.check(31_500, false, None, None), None);
+        assert_eq!(w.check(31_500, false, DEFAULT_HANG_NS, None, None), None);
         assert_eq!(w.submit.looks, 0);
     }
 
@@ -414,11 +469,20 @@ mod tests {
     fn qcall_resets_on_new_sequence_and_when_hung() {
         let mut w = QCallWatch::new();
         for i in 0..10u64 {
-            assert_eq!(w.check(i * 500, false, Some(1), None), None);
+            assert_eq!(
+                w.check(i * 500, false, DEFAULT_HANG_NS, Some(1), None),
+                None
+            );
         }
-        assert_eq!(w.check(10 * 500, false, Some(2), None), None);
+        assert_eq!(
+            w.check(10 * 500, false, DEFAULT_HANG_NS, Some(2), None),
+            None
+        );
         assert_eq!(w.submit.looks, 1);
-        assert_eq!(w.check(11 * 500, true, Some(2), None), None);
+        assert_eq!(
+            w.check(11 * 500, true, DEFAULT_HANG_NS, Some(2), None),
+            None
+        );
         assert_eq!(w.submit.looks, 0);
         assert_eq!(w.present.looks, 0);
     }
@@ -439,6 +503,14 @@ mod tests {
         assert_ne!(slot.snapshot(), Some(first));
         slot.leave();
         assert_eq!(slot.snapshot(), None);
+
+        // Depth cap at 0xffff refuses further entries without wrapping or losing sequence.
+        let full = QCallSlot {
+            state: AtomicU64::new((42 << 16) | 0xffff),
+        };
+        assert!(!full.enter());
+        assert_eq!(full.snapshot(), Some(42));
+        assert_eq!(full.state.load(Ordering::Acquire) & 0xffff, 0xffff);
     }
 
     #[test]

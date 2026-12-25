@@ -1375,7 +1375,7 @@ static void *wd_main(void *arg) {
         uint64_t period = atomic_load(&g_wd_period_ms), now = wd_ms(), worst_age = 0, worst_word = 0;
         uint64_t thresh = wd_setting_ms();
         int hung = vka_hung();
-        const char *qs = PN_SCHED(pn_sched_qcall_check(now, hung != 0), NULL);
+        const char *qs = PN_SCHED(pn_sched_qcall_check(now, hung != 0, vka_hang_ns()), NULL);
         if (qs) vka_gpu_stuck(0, qs);
         if (thresh && !hung) {
             int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
