@@ -7,8 +7,8 @@
 //!   from 0.79 to 0.95 at status 1, and to 20 at status 3. A phone that stays below 0.95 holds what it does, up to 0.94 for
 //!   minutes. So 0.95 counts as severe, until the headroom has been under 0.88 for a minute.
 //! - **Main cores held**: some phones lower the clock their cores may reach and still report status 0 (2,803 to 1,113 MHz in
-//!   five minutes on an Adreno 735 phone). It is only logged: others do so at an easy 60 fps, so the clock alone is no reason to
-//!   take anything back. What it costs shows in the frame rate, which the frame rate "Auto" goes by.
+//!   five minutes on an Adreno 735 phone). Exposed via [`cores_held`] / [`pn_hal_cores_held`] so the GPU clock floor can
+//!   avoid deepening CPU thermal throttling while GPU load is modest.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -28,6 +28,7 @@ const HELD_TICKS: u8 = 2;
 const FREE_TICKS: u8 = 3;
 
 static NEAR_SEVERE: AtomicBool = AtomicBool::new(false);
+static CORES_HELD: AtomicBool = AtomicBool::new(false);
 static IGNORE: AtomicBool = AtomicBool::new(false);
 static WATCH: Mutex<Watch> = Mutex::new(Watch {
     heat: Heat::new(),
@@ -122,6 +123,17 @@ pub fn near_severe() -> bool {
     NEAR_SEVERE.load(Relaxed)
 }
 
+/// Whether the phone is holding its main CPU cluster below 65 % of its max clock (cleared at >= 75 %).
+pub fn cores_held() -> bool {
+    CORES_HELD.load(Relaxed)
+}
+
+/// C entry point returning whether the main CPU cluster is currently thermally held down.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_cores_held() -> bool {
+    cores_held()
+}
+
 /// The player wants nothing taken back for the headroom (`DM_THERMAL_CAP=0`); Android's own status still counts.
 pub fn ignore(on: bool) {
     IGNORE.store(on, Relaxed);
@@ -150,6 +162,7 @@ pub extern "C" fn pn_hal_live_heat(status: i32, headroom: f32) {
     let may = number(&dir.join("scaling_max_freq")).unwrap_or(0);
     let was = w.cores.held;
     let held = w.cores.step(may, highest);
+    CORES_HELD.store(w.cores.held, Relaxed);
     if held != was {
         let (may, highest) = (may / 1000, highest / 1000);
         let share = may * 100 / highest.max(1);
@@ -176,4 +189,51 @@ pub(crate) fn reset() {
         (w.heat, w.cores) = (Heat::new(), Cores::new());
     }
     NEAR_SEVERE.store(false, Relaxed);
+    CORES_HELD.store(false, Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cores_held_hysteresis_requires_2_ticks_down_and_3_ticks_up() {
+        let mut cores = Cores::new();
+        let max = 3_000_000u64;
+
+        // 0 (unreadable) never triggers held.
+        assert!(!cores.step(0, max));
+        assert!(!cores.step(0, max));
+
+        // Exactly 65 % is not held; below 65 % needs 2 consecutive ticks.
+        assert!(!cores.step(max * 65 / 100, max));
+        assert!(!cores.step(max * 64 / 100, max));
+        assert!(!cores.step(max * 65 / 100, max)); // resets streak
+        assert!(!cores.step(max * 60 / 100, max));
+        assert!(cores.step(max * 60 / 100, max));
+
+        // Clearing requires 3 consecutive ticks >= 75 %.
+        assert!(cores.step(max * 74 / 100, max));
+        assert!(cores.step(max * 75 / 100, max));
+        assert!(cores.step(max * 75 / 100, max));
+        assert!(cores.step(max * 74 / 100, max)); // resets streak
+        assert!(cores.step(max * 75 / 100, max));
+        assert!(cores.step(max * 80 / 100, max));
+        assert!(!cores.step(max * 75 / 100, max));
+    }
+
+    #[test]
+    fn cores_held_atomic_and_ffi_reflect_state_and_reset() {
+        reset();
+        assert!(!cores_held());
+        assert!(!pn_hal_cores_held());
+
+        CORES_HELD.store(true, Relaxed);
+        assert!(cores_held());
+        assert!(pn_hal_cores_held());
+
+        reset();
+        assert!(!cores_held());
+        assert!(!pn_hal_cores_held());
+    }
 }

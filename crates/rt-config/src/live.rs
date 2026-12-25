@@ -421,6 +421,8 @@ pub struct PnLiveControls {
     pub gpu_floor_adpf: AtomicBool,
     /// `DM_VK_GPU_FLOOR_SMOOTH`: smooth 60 Hz host-DCVS hysteresis (default `false`).
     pub gpu_floor_smooth: AtomicBool,
+    /// `DM_VK_GPU_FLOOR_CPU_GUARD`: raise host-DCVS busy bar to 60 %, skip stepped late jumps on CPU-bound frames, and cap GPU floor while main CPU cores are thermally held (default `true`).
+    pub gpu_floor_cpu_guard: AtomicBool,
     /// `DM_VK_GPL_PROBE`: probe refused pre-rasterization GPLs (default `false`).
     pub gpl_probe: AtomicBool,
     /// `DM_VK_GPL_OPT`: build optimized pipelines in background for linked GPLs (default `true`).
@@ -810,6 +812,7 @@ impl PnLiveControls {
             done_last: AtomicBool::new(false),
             gpu_floor_adpf: AtomicBool::new(true),
             gpu_floor_smooth: AtomicBool::new(false),
+            gpu_floor_cpu_guard: AtomicBool::new(true),
             gpl_probe: AtomicBool::new(false),
             gpl_opt: AtomicBool::new(true),
             pso_prefetch: AtomicBool::new(true),
@@ -1195,6 +1198,9 @@ impl PnLiveControls {
             }
             "DM_VK_GPU_FLOOR_SMOOTH" => {
                 self.gpu_floor_smooth.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_GPU_FLOOR_CPU_GUARD" => {
+                self.gpu_floor_cpu_guard.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_LOG" => {
                 let lv = v.and_then(parse_c_u32).unwrap_or(0);
@@ -2020,6 +2026,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_GPU_FLOOR_LO",
     "DM_VK_GPU_FLOOR_OVER",
     "DM_VK_GPU_FLOOR_SMOOTH",
+    "DM_VK_GPU_FLOOR_CPU_GUARD",
     "DM_VK_GPU_FLOOR_LOG",
     "PN_GPU_FLOOR_BEAT",
     "PN_GPU_FLOOR_BEAT_MS",

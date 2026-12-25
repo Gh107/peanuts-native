@@ -130,6 +130,10 @@ final class Overlay {
         if (power != null && ticks % 4 == 1) headroom = power.getThermalHeadroom(10);   // NaN when asked more than about once a second: every 2 s
     }
 
+    int thermalStatus() { return thermal; }
+    float thermalHeadroom() { return headroom; }
+    void refreshThermal() { ticks++; readThermal(); }
+
     private void readBattery() {
         if (ticks % 4 != 1 && batLevel >= 0) return;   // every 2 s
         Intent b = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));   // the sticky broadcast: no receiver is registered

@@ -181,6 +181,8 @@ pub struct PnGpuFloorConfig {
     /// Enable 6-frame raise debounce, 65% GPU busy bar, and 600-frame backoff window
     /// on host-DCVS backends (`DM_VK_GPU_FLOOR_SMOOTH`).
     pub smooth_hysteresis: bool,
+    /// Enable CPU-bound guard and thermal-throttle cap (`DM_VK_GPU_FLOOR_CPU_GUARD`).
+    pub cpu_guard: bool,
 }
 
 /// Per-frame timing observations passed to [`PnGpuFloorController::step`].
@@ -197,6 +199,8 @@ pub struct PnGpuFloorSample {
     pub has_span_p90: bool,
     pub has_gpu_p90: bool,
     pub has_present_avg: bool,
+    /// True when the phone is holding its main CPU cluster below 65 % of max clock.
+    pub cpu_throttled: bool,
 }
 
 impl PnGpuFloorSample {
@@ -223,6 +227,7 @@ impl PnGpuFloorSample {
             has_span_p90: span_p90_ms.is_some(),
             has_gpu_p90: gpu_p90_ms.is_some(),
             has_present_avg: present_avg_ms.is_some(),
+            cpu_throttled: false,
         }
     }
 }
@@ -361,6 +366,13 @@ impl PnGpuFloorController {
         self.p90_n = self.p90_n.wrapping_add(1);
 
         let host_bin = cfg.backend.is_binary_host_dcvs();
+        let cpu_guard = cfg.cpu_guard;
+        let cpu_cap = cpu_guard && sample.cpu_throttled && has_gpu && gp90 < per * 0.75;
+        let eff_top = if cpu_cap {
+            if host_bin { 0 } else { top.min(50) }
+        } else {
+            top
+        };
         let lo = if cfg.lo_ms_env >= 0.0 {
             cfg.lo_ms_env
         } else {
@@ -384,7 +396,13 @@ impl PnGpuFloorController {
             self.gpu_tight = 0;
         }
 
-        let gpu_busy_ratio = if cfg.smooth_hysteresis { 0.65 } else { 0.40 };
+        let gpu_busy_ratio = if cfg.smooth_hysteresis {
+            0.65
+        } else if cpu_guard {
+            0.60
+        } else {
+            0.40
+        };
         let gpu_busy_enough = !has_gpu || gp90 >= per * gpu_busy_ratio;
         let host_over_raw =
             p90 > per + over && (!has_pres || pres_avg > per + over) && gpu_busy_enough;
@@ -429,13 +447,16 @@ impl PnGpuFloorController {
         let fits_lower = has_pres && load * f64::from(top) <= (per - cfg.hi_ms) * f64::from(lower);
         if !host_bin {
             // (0 after a critical temperature: the last step again once the cap allows it)
-            self.cur = self.cur.max(top.min(25));
+            self.cur = self.cur.max(eff_top.min(25));
         }
         // A late game may be one that waits for its own GPU end: every bit of clock counts, however short the GPU's time
+        // (unless cpu_guard holds back clearly CPU-bound frames so GPU heat does not deepen CPU throttling).
         let late = has_pres && pres_avg > per + over;
+        let cpu_bound_late = cpu_guard && has_gpu && gp90 < per * 0.55;
+        let stepped_late_jump = !host_bin && late && !cpu_bound_late;
 
-        if host_raise || (!host_bin && late) {
-            self.cur = top;
+        if self.cur > eff_top || host_raise || stepped_late_jump {
+            self.cur = eff_top;
         } else if host_bin {
             if self.cur > 0
                 && host_drop
@@ -446,7 +467,7 @@ impl PnGpuFloorController {
                 self.lowered_f = f;
             }
         } else if load > per - cfg.hi_ms {
-            self.cur = (self.cur + 25).min(top);
+            self.cur = (self.cur + 25).min(eff_top);
         } else if self.cur > lower
             && fits_lower
             && f.wrapping_sub(self.changed_f) >= 60
@@ -658,6 +679,7 @@ mod tests {
             lo_ms_env: -1.0,
             over_ms_env: -1.0,
             smooth_hysteresis: false,
+            cpu_guard: false,
         }
     }
 
@@ -677,6 +699,7 @@ mod tests {
             lo_ms_env: -1.0,
             over_ms_env: -1.0,
             smooth_hysteresis: false,
+            cpu_guard: false,
         }
     }
 
@@ -1114,5 +1137,148 @@ mod tests {
             assert!((avg - 16.5).abs() < 1e-6);
         }
         assert_eq!(pn_sched_gpu_floor_clamp_period(16_666_667, 30), 33_333_333);
+    }
+
+    #[test]
+    fn cpu_guard_raises_host_dcvs_gpu_busy_ratio_to_0_60() {
+        let per = 16.667;
+        let mid_gpu = per * 0.50; // between 0.40 and 0.60
+        let sample = |frame| PnGpuFloorSample::new(frame, Some(22.0), Some(mid_gpu), Some(22.0));
+
+        // With cpu_guard=false (0.40 ratio), 50 % GPU busy raises to 100 %.
+        let mut unguarded = PnGpuFloorController::new();
+        let cfg_off = host_cfg(per);
+        assert_eq!(
+            unguarded
+                .step(
+                    cfg_off,
+                    PnGpuFloorSample::new(60, Some(8.0), Some(6.0), Some(16.67))
+                )
+                .cur_pct,
+            0
+        );
+        assert_eq!(unguarded.step(cfg_off, sample(61)).cur_pct, 100);
+
+        // With cpu_guard=true (0.60 ratio), 50 % GPU busy stays at 0 %.
+        let mut guarded = PnGpuFloorController::new();
+        let cfg_on = PnGpuFloorConfig {
+            cpu_guard: true,
+            ..host_cfg(per)
+        };
+        assert_eq!(
+            guarded
+                .step(
+                    cfg_on,
+                    PnGpuFloorSample::new(60, Some(8.0), Some(6.0), Some(16.67))
+                )
+                .cur_pct,
+            0
+        );
+        assert_eq!(guarded.step(cfg_on, sample(61)).cur_pct, 0);
+
+        // Above 0.60 GPU busy still raises when cpu_guard=true.
+        assert_eq!(
+            guarded
+                .step(
+                    cfg_on,
+                    PnGpuFloorSample::new(62, Some(22.0), Some(per * 0.61), Some(22.0))
+                )
+                .cur_pct,
+            100
+        );
+
+        // smooth_hysteresis keeps its 0.65 ratio even with cpu_guard=true.
+        let mut smooth = PnGpuFloorController::new();
+        let cfg_smooth = PnGpuFloorConfig {
+            cpu_guard: true,
+            ..host_smooth_cfg(per)
+        };
+        assert_eq!(
+            smooth
+                .step(
+                    cfg_smooth,
+                    PnGpuFloorSample::new(60, Some(8.0), Some(6.0), Some(16.67))
+                )
+                .cur_pct,
+            0
+        );
+        for f in 61..70u64 {
+            assert_eq!(
+                smooth
+                    .step(
+                        cfg_smooth,
+                        PnGpuFloorSample::new(f, Some(22.0), Some(per * 0.62), Some(22.0))
+                    )
+                    .cur_pct,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn cpu_guard_skips_stepped_late_jump_when_cpu_bound() {
+        let per = 16.667;
+        let cfg_on = PnGpuFloorConfig {
+            cpu_guard: true,
+            ..stepped_cfg(per)
+        };
+        let mut ctl = PnGpuFloorController::new();
+        ctl.cur = 25;
+        // Late frame (pres_avg > per + over) with gp90 < 0.55 * per: stays at 25 %.
+        let d = ctl.step(
+            cfg_on,
+            PnGpuFloorSample::new(60, Some(24.0), Some(per * 0.45), Some(24.0)),
+        );
+        assert_eq!(d.cur_pct, 25);
+
+        // Same late frame with gp90 >= 0.55 * per jumps back to 100 %.
+        let d2 = ctl.step(
+            cfg_on,
+            PnGpuFloorSample::new(61, Some(24.0), Some(per * 0.55), Some(24.0)),
+        );
+        assert_eq!(d2.cur_pct, 100);
+    }
+
+    #[test]
+    fn cpu_guard_throttled_caps_stepped_at_50_and_drops_host_dcvs_to_0() {
+        let per = 16.667;
+        let throttled = |f, gp90| PnGpuFloorSample {
+            cpu_throttled: true,
+            ..PnGpuFloorSample::new(f, Some(22.0), Some(gp90), Some(22.0))
+        };
+
+        // Stepped backend (QcomQueueHint & KgslGmu) caps at 50 % when gp90 < 0.75 * per.
+        for backend in [PnGpuFloorBackend::QcomQueueHint, PnGpuFloorBackend::KgslGmu] {
+            let cfg = PnGpuFloorConfig {
+                backend,
+                cpu_guard: true,
+                ..stepped_cfg(per)
+            };
+            let mut ctl = PnGpuFloorController::new();
+            let d1 = ctl.step(cfg, throttled(1, per * 0.60));
+            assert_eq!(d1.cur_pct, 50, "{backend:?} should cap to 50 %");
+            assert!(d1.changed);
+
+            // Truly GPU-bound (gp90 >= 0.75 * per) may still raise to 100 %.
+            let d2 = ctl.step(cfg, throttled(2, per * 0.75));
+            assert_eq!(
+                d2.cur_pct, 100,
+                "{backend:?} should allow 100 % when GPU-bound"
+            );
+        }
+
+        // Host-DCVS backend drops to 0 % when throttled and gp90 < 0.75 * per.
+        let cfg_host = PnGpuFloorConfig {
+            cpu_guard: true,
+            ..host_cfg(per)
+        };
+        let mut hctl = PnGpuFloorController::new();
+        let hd1 = hctl.step(cfg_host, throttled(1, per * 0.70));
+        assert_eq!(hd1.cur_pct, 0);
+        assert!(hd1.changed);
+
+        // Truly GPU-bound (gp90 >= 0.75 * per) can still raise to 100 %.
+        let hd2 = hctl.step(cfg_host, throttled(2, per * 0.75));
+        assert_eq!(hd2.cur_pct, 100);
     }
 }

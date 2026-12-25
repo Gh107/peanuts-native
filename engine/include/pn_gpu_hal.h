@@ -1323,6 +1323,11 @@ void pn_guard_hold(bool on);
 void pn_guard_stop(void);
 
 /**
+ * C entry point returning whether the main CPU cluster is currently thermally held down.
+ */
+bool pn_hal_cores_held(void);
+
+/**
  * One tick, before [`crate::pn_hal_live_step`]'s: Android's thermal status (-1 unknown) and headroom (NaN unknown). Logs a
  * line when the phone begins or ends to be about to throttle, or to hold its main cores.
  */

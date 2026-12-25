@@ -547,6 +547,10 @@ typedef struct PnGpuFloorConfig {
      * on host-DCVS backends (`DM_VK_GPU_FLOOR_SMOOTH`).
      */
     bool smooth_hysteresis;
+    /**
+     * Enable CPU-bound guard and thermal-throttle cap (`DM_VK_GPU_FLOOR_CPU_GUARD`).
+     */
+    bool cpu_guard;
 } PnGpuFloorConfig;
 
 /**
@@ -569,6 +573,10 @@ typedef struct PnGpuFloorSample {
     bool has_span_p90;
     bool has_gpu_p90;
     bool has_present_avg;
+    /**
+     * True when the phone is holding its main CPU cluster below 65 % of max clock.
+     */
+    bool cpu_throttled;
 } PnGpuFloorSample;
 
 /**

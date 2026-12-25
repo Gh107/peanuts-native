@@ -263,6 +263,24 @@ public class DisplayTest {
         window.update(fg,"60 0 60 60",0,0,2); expect(fg.window.attrs.preferredDisplayModeId,3);   // frame generation off: the even rule's 60 for 60 fps
         fg.display=new android.view.Display(p60b,new android.view.Display.Mode[]{p60b});
         window.update(fg,"60 0 60 60",1,120,2); expect(fg.window.attrs.preferredDisplayModeId,0);   // a 60 Hz-only panel: released, no request
+        // thermal 60 Hz preference: when moderate (>= 2) or headroom >= 0.95 and game rate <= 60 (no FG), prefer 60 Hz over 120/144 Hz
+        expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,1,Float.NaN,fast),0);
+        expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,1,0.94f,fast),0);
+        expect(RunningDisplayPolicy.thermalMode(60,0,1920,1080,2,Float.NaN,fast),3);
+        expect(RunningDisplayPolicy.thermalMode(30,0,1920,1080,0,0.95f,fast),3);
+        expect(RunningDisplayPolicy.thermalMode(90,0,1920,1080,3,1.0f,fast),0);
+        expect(RunningDisplayPolicy.thermalMode(60,1,1920,1080,3,1.0f,fast),0);
+        expect(RunningDisplayPolicy.thermalMode(0,0,1920,1080,3,1.0f,fast),0);
+        Activity warm=new Activity();
+        android.view.Display.Mode p144w=new android.view.Display.Mode(7,1920,1080,144), p60w=new android.view.Display.Mode(3,1920,1080,60), p120w=new android.view.Display.Mode(1,1920,1080,120);
+        warm.display=new android.view.Display(p144w,new android.view.Display.Mode[]{p144w,p120w,p60w});
+        window.clear(warm); warm.window.attrs.preferredDisplayModeId=0;
+        window.update(warm,"0 0 60 0",0,0,2,1,0.85f); expect(warm.window.attrs.preferredDisplayModeId,1);
+        window.update(warm,"0 0 60 0",0,0,2,2,0.85f); expect(warm.window.attrs.preferredDisplayModeId,3);
+        warm.display=new android.view.Display(p60w,new android.view.Display.Mode[]{p144w,p120w,p60w});
+        window.update(warm,"0 0 60 0",0,0,2,2,0.85f); expect(warm.window.attrs.preferredDisplayModeId,3);   // stays pinned at 60 Hz while warm
+        warm.display=new android.view.Display(p144w,new android.view.Display.Mode[]{p144w,p120w,p60w});
+        window.update(warm,"0 0 60 0",0,0,2,0,0.95f); expect(warm.window.attrs.preferredDisplayModeId,3);
     }
 }
 ''',

@@ -1908,18 +1908,10 @@ static int floor_auto(int top, uint64_t f) {
     }
     bool has_pres = has_span && PN_SCHED(pn_sched_gpu_floor_trimmed_present_avg_ms(pv, (size_t)np, per, &pres_avg), false);
     int host_bin = !V.perf_hint && g_kg_host;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    float hi_raw = live ? dev_live_f32(&live->gpu_floor_hi_ms_bits, -1.0f) : -1.0f;
+    float hi_raw = DEV_LIVE_F32(gpu_floor_hi_ms_bits, -1.0f);
     double hi = hi_raw < 0.0f ? (host_bin ? 1.0 : 2.0) : (double)hi_raw;
-    float lo_raw = live ? dev_live_f32(&live->gpu_floor_lo_ms_bits, 5.0f) : 5.0f;
-    float over_raw = live ? dev_live_f32(&live->gpu_floor_over_ms_bits, 0.5f) : 0.5f;
-    bool smooth = live && atomic_load_explicit(&live->gpu_floor_smooth, memory_order_acquire);
-#else
-    double hi = host_bin ? 1.0 : 2.0;
-    float lo_raw = 5.0f, over_raw = 0.5f;
-    bool smooth = false;
-#endif
+    float lo_raw = DEV_LIVE_F32(gpu_floor_lo_ms_bits, 5.0f);
+    float over_raw = DEV_LIVE_F32(gpu_floor_over_ms_bits, 0.5f);
     int lo_set = lo_raw != 5.0f && lo_raw >= 0.0f, over_set = over_raw != 0.5f && over_raw >= 0.0f;
     PnGpuFloorConfig cfg = {
         .backend = V.perf_hint ? PnGpuFloorBackend_QcomQueueHint : g_kg_host ? PnGpuFloorBackend_KgslHostDcvs : PnGpuFloorBackend_KgslGmu,
@@ -1928,9 +1920,10 @@ static int floor_auto(int top, uint64_t f) {
         .hi_ms = hi,
         .lo_ms_env = lo_set ? (double)lo_raw : -1.0,
         .over_ms_env = over_set ? (double)over_raw : -1.0,
-        .smooth_hysteresis = smooth,
+        .smooth_hysteresis = DEV_LIVE(gpu_floor_smooth, false),
+        .cpu_guard = DEV_LIVE(gpu_floor_cpu_guard, true),
     };
-    PnGpuFloorSample sample = {f, p90, gp90, pres_avg, has_span, has_gpu, has_pres};
+    PnGpuFloorSample sample = {f, p90, gp90, pres_avg, has_span, has_gpu, has_pres, pn_hal_cores_held()};
     PnGpuFloorDecision dec = {top, top, false, p90, per};
     PN_SCHED(pn_sched_gpu_floor_step(&g_floor_ctl, &cfg, &sample, &dec), ((void)cfg, (void)sample, false));
     if (dec.changed && dev_gpu_floor_log()) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f (gpu %.1f, pres %.1f)", dec.prev_pct, dec.cur_pct, (unsigned long long)f, p90, per, has_gpu ? gp90 : -1.0, has_pres ? pres_avg : -1.0);   // PEANUTS

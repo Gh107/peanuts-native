@@ -130,6 +130,28 @@ public final class RunningDisplayPolicy {
         return m >= 0.99f && Math.abs(m - Math.round(m)) < 0.01f;
     }
 
+    /** True when thermal status is MODERATE (>= 2) or headroom is near severe (>= 0.95). */
+    public static boolean warmForDisplay(int thermalStatus, float thermalHeadroom) {
+        return thermalStatus >= 2 || (!Float.isNaN(thermalHeadroom) && thermalHeadroom >= 0.95f);
+    }
+
+    /**
+     * When warm (thermal status >= 2 or headroom >= 0.95) and the game targets at most 60 fps (no frame generation),
+     * prefer a 60 Hz mode at the current resolution over 120/144 Hz to reduce panel and compositor heat.
+     * Zero: no thermal override.
+     */
+    public static int thermalMode(int rate, int frameGenerationEnabled, int width, int height, int thermalStatus, float thermalHeadroom, Mode[] modes) {
+        if (!warmForDisplay(thermalStatus, thermalHeadroom) || frameGenerationEnabled != 0 || rate <= 0 || rate > 60) return 0;
+        int id = 0; float distance = 0.5f;
+        for (Mode mode : modes) {
+            float delta = Math.abs(mode.hz - 60f);
+            if (mode.width == width && mode.height == height && delta < distance) {
+                id = mode.id; distance = delta;
+            }
+        }
+        return id;
+    }
+
     /** Zero releases the request. Unknown frame-generation state must never restrict its output. */
     public static int mode(int cap, int frameGenerationEnabled, int width, int height, Mode[] modes) {
         if (cap != 30 || frameGenerationEnabled != 0) return 0;

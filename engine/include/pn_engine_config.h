@@ -1577,6 +1577,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) gpu_floor_smooth;
     /**
+     * `DM_VK_GPU_FLOOR_CPU_GUARD`: raise host-DCVS busy bar to 60 %, skip stepped late jumps on CPU-bound frames, and cap GPU floor while main CPU cores are thermally held (default `true`).
+     */
+    PN_ATOMIC(bool) gpu_floor_cpu_guard;
+    /**
      * `DM_VK_GPL_PROBE`: probe refused pre-rasterization GPLs (default `false`).
      */
     PN_ATOMIC(bool) gpl_probe;

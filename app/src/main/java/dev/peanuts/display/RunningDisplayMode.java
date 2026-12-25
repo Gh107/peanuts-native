@@ -17,6 +17,11 @@ public final class RunningDisplayMode {
 
     /** target / mult: frame generation's target rate (0: a fixed multiplier) and multiplier, the rate the window shows then (RunningDisplayPolicy.shownRate) */
     public void update(Activity activity, String status, int frameGenerationEnabled, int target, int mult) {
+        update(activity, status, frameGenerationEnabled, target, mult, -1, Float.NaN);
+    }
+
+    /** Like {@link #update(Activity, String, int, int, int)}, also preferring 60 Hz when warm and targeting <= 60 fps. */
+    public void update(Activity activity, String status, int frameGenerationEnabled, int target, int mult, int thermalStatus, float thermalHeadroom) {
         Display display = activity.getDisplay();
         int selected = 0;
         if (display != null) {
@@ -33,8 +38,11 @@ public final class RunningDisplayMode {
                 if (frameGenerationEnabled != 0)
                     selected = RunningDisplayPolicy.framegenMode(RunningDisplayPolicy.shownRate(RunningDisplayPolicy.contentRate(status), frameGenerationEnabled, mult, target),
                             activity.getWindow().getAttributes().preferredDisplayModeId, current.getPhysicalWidth(), current.getPhysicalHeight(), current.getRefreshRate(), modes);
-                else
-                    selected = even(RunningDisplayPolicy.contentRate(status), frameGenerationEnabled, current, activity.getWindow().getAttributes().preferredDisplayModeId, modes);
+                else {
+                    int content = RunningDisplayPolicy.contentRate(status);
+                    selected = RunningDisplayPolicy.thermalMode(content, frameGenerationEnabled, current.getPhysicalWidth(), current.getPhysicalHeight(), thermalStatus, thermalHeadroom, modes);
+                    if (selected == 0) selected = even(content, frameGenerationEnabled, current, activity.getWindow().getAttributes().preferredDisplayModeId, modes);
+                }
             }
             if (selected == 0 && frameGenerationEnabled == 0) selected = tv(activity, display, modes);
         }
