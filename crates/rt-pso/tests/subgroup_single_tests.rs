@@ -135,3 +135,32 @@ fn rewrites_ballot() {
     assert_eq!(count_op(&out, 80), 1, "one OpCompositeConstruct for ballot");
     assert_eq!(count_op(&out, 83), 2, "elect and all become OpCopyObject");
 }
+
+/// The GroupNonUniform capabilities, and the variable and decorations of id 2.
+fn kept(w: &[u32]) -> (usize, usize, usize) {
+    let (mut n, mut i) = ((0, 0, 0), 5);
+    while i < w.len() {
+        match (w[i] & 0xffff, *w.get(i + 1).unwrap_or(&0)) {
+            (17, 61..=68) => n.0 += 1,
+            (59, _) if w[i + 2] == 2 => n.1 += 1,
+            (71, 2) => n.2 += 1,
+            _ => {}
+        }
+        i += (w[i] >> 16) as usize;
+    }
+    n
+}
+
+#[test]
+fn a_literal_equal_to_a_built_ins_id_is_no_use_of_it() {
+    let (out, chg) = subgroup_single(&FS_SG_LITERAL).expect("rewritten");
+    assert!(chg);
+    assert_eq!(kept(&out), (0, 0, 0));
+}
+
+#[test]
+fn a_built_in_that_stays_keeps_its_capabilities() {
+    let (out, chg) = subgroup_single(&FS_SG_COPY).expect("rewritten");
+    assert!(chg);
+    assert_eq!(kept(&out), (2, 1, 2));
+}

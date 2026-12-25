@@ -11,8 +11,10 @@
 //! shuffles/broadcasts returning their own value, all/any returning the
 //! predicate, and elect/all-equal returning true. Unused GroupNonUniform
 //! capabilities and dead built-in declarations are removed when no unrewritten
-//! subgroup operations or built-ins remain.
+//! subgroup operations or built-ins remain. Only id operands name a built-in:
+//! an index, an extended instruction's number or a case equal to its id does not.
 
+use crate::operands::Ids;
 use crate::spv::*;
 
 /// 1 = value 0 (id, lt, gt), 2 = value 1 (size, eq, le, ge), 0 = not a rewritten subgroup built-in.
@@ -41,6 +43,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     cval.fill(-1);
 
     let (mut t_u32, mut t_v4u, mut t_bool) = (0u32, 0u32, 0u32);
+    let mut ids = Ids::default();
     let mut first_fn = nw;
     let (mut any, mut keep_sg) = (false, false);
 
@@ -82,9 +85,13 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             && op != OP_ACCESS_CHAIN
             && op != OP_IN_BOUNDS_ACCESS_CHAIN
         {
-            for &operand in &w[i + 1..i + len] {
-                if (operand as usize) < bound && bi[operand as usize] != 0 {
-                    bi_keep[operand as usize] = true;
+            let ins = &w[i..i + len];
+            ids.read(ins);
+            for id in ids.positions.iter().map(|&k| ins[k as usize] as usize) {
+                if id < bound && bi[id] != 0 {
+                    bi_keep[id] = true;
+                    // Its decoration needs the capabilities.
+                    keep_sg = true;
                 }
             }
         }

@@ -149,6 +149,8 @@ fn rewritten_modules_are_valid() {
     valid(gs_fill(&GS_CULL).unwrap().unwrap());
     valid(subgroup_single(&GS_SG_STRIP).unwrap().0);
     valid(subgroup_single(&CS_SG_KEEP).unwrap().0);
+    valid(subgroup_single(&FS_SG_LITERAL).unwrap().0);
+    valid(subgroup_single(&FS_SG_COPY).unwrap().0);
     valid(quad_shfl(&QSHFL_FRAG).unwrap().unwrap().0);
     valid(
         gmem_bypass(&CS_GMEM_BYPASS, 0, 1 << 1, 1 << 2, 3)

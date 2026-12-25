@@ -1041,6 +1041,13 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Found on:** [Monster Hunter Rise](../../games/0100B04011742000/README.md) (about 4 % of its vertex shaders); [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) (vertex `4b98320a0f512efe`, a prefix ballot that reads `SubgroupLtMask` through a component pointer).
 - **Note:** the rewrite covers vertex shaders only: two of Bayonetta 3's domain shaders still fail this way ([Tessellation stages are not drawn](#tessellation-stages-are-not-drawn)).
 
+### A literal kept a dead subgroup built-in in the one-lane rewrite
+
+- **Symptom:** (Android, a stage the device has no subgroup operations for, such as the Adreno 650's fragment stage) some modules rewritten for one lane fail `spirv-val`: `Operand 3 of Decorate requires one of these capabilities: Kernel GroupNonUniform SubgroupBallotKHR`. Turnip takes such modules; a stricter driver or a validation layer would refuse them.
+- **Cause:** a rewritten built-in goes when only loads and access chains name it. The check read every word of the other instructions, literals too, so an extract index or an extended instruction's number equal to the variable's id kept the variable and its decorations, while the capabilities they need went. A built-in that really stays, one copied to a function variable, lost them as well.
+- **Fix:** only id operands count, by the grammar's layouts, and a built-in that stays keeps the capabilities (`crates/rt-pso/src/subgroup_single.rs`).
+- **Found on:** BALL x PIT on a Retroid Pocket Flip 2 (igawa6/peanuts-native issue 3122: 165 of 2,554 pixel shaders); here with that issue's two test shaders.
+
 ### Geometry shaders that only pick the layer
 
 - **Symptom:** the tone mapper read an empty LUT and the screen came out a flat blue.
