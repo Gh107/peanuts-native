@@ -27,6 +27,16 @@ use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
 const SWEEP_FRAMES: u64 = 60;
+/// On Arm's driver, cap non-urgent dead-image sweeps so a 200-image burst does not hit mid-race.
+const ARM_DEAD_SWEEP_CAP: usize = 16;
+
+fn sweep_dead_cap(arm_driver: bool, urgent: bool, count: usize) -> usize {
+    if arm_driver && !urgent {
+        count.min(ARM_DEAD_SWEEP_CAP)
+    } else {
+        count
+    }
+}
 /// What sweeps gave back because the images were too many, and when: the GPU is done with it a few frames later.
 static GOING: AtomicU64 = AtomicU64::new(0);
 static GOING_AT: AtomicU64 = AtomicU64::new(0);
@@ -419,19 +429,25 @@ impl Tex {
         if dead.is_empty() {
             return marked;
         }
+        let evict_n = sweep_dead_cap(self.dev.arm_driver, urgent, dead.len());
+        let capped = evict_n < dead.len();
         // SAFETY: images found just now that nobody uses; evicting one leaves the others.
         let after = unsafe {
             let before = self.image_bytes(c);
             if on {
-                for &im in &dead {
+                for &im in &dead[..evict_n] {
                     self.evict_written(c, im, frame, PN_MEM_SH_DROP_DEAD);
+                }
+                if capped {
+                    // Drain remaining dead images across subsequent frames instead of waiting SWEEP_FRAMES.
+                    (*b).sweep_at = frame + 1;
                 }
                 if short && !pressed {
                     let gone = before.saturating_sub(self.image_bytes(c));
                     GOING.store(going(frame) + gone, Relaxed);
                     GOING_AT.store(frame, Relaxed);
                 }
-                (*b).gone_n += dead.len() as u64;
+                (*b).gone_n += evict_n as u64;
                 (*b).gone_bytes += before.saturating_sub(self.image_bytes(c));
             }
             self.image_bytes(c)
@@ -441,13 +457,18 @@ impl Tex {
             let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
             let [(orphans, orphaned), (olds, superseded)] = found;
             self.log(format!(
-                "dead GPU-written images: {olds} superseded ({:.1} MiB), {orphans} orphaned ({:.1} MiB){}; {} live, {:.0} MiB of images (DM_VK_IMG_DEAD={})",
+                "dead GPU-written images: {olds} superseded ({:.1} MiB), {orphans} orphaned ({:.1} MiB){}{}; {} live, {:.0} MiB of images (DM_VK_IMG_DEAD={})",
                 mib(superseded),
                 mib(orphaned),
                 match (short, on) {
                     (true, _) => ", evicted (mem pressure)",
                     (_, true) => ", evicted",
                     _ => ", kept",
+                },
+                if on && capped {
+                    ", capped at 16"
+                } else {
+                    ""
                 },
                 // SAFETY: as above.
                 unsafe { (*c).live().len() },
@@ -924,4 +945,19 @@ pub unsafe extern "C" fn pn_vkb_tex_join_memory(
     }
     // SAFETY: as documented.
     unsafe { (*available, *reserved, *pressed) = (free, keep, stalls.into()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm_non_urgent_sweep_dead_is_capped_at_16() {
+        assert_eq!(sweep_dead_cap(true, false, 200), 16);
+        assert_eq!(sweep_dead_cap(true, false, 16), 16);
+        assert_eq!(sweep_dead_cap(true, false, 5), 5);
+        assert_eq!(sweep_dead_cap(true, true, 200), 200);
+        assert_eq!(sweep_dead_cap(false, false, 200), 200);
+        assert_eq!(sweep_dead_cap(false, true, 200), 200);
+    }
 }

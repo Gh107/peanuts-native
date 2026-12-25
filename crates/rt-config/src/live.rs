@@ -485,6 +485,8 @@ pub struct PnLiveControls {
     pub tbuf_keep_pass: AtomicBool,
     /// `DM_VK_VEGETATION`: full vegetation (`true`) vs profile cut (`false`; default `true`).
     pub vegetation: AtomicBool,
+    /// `DM_VK_ARM_RES_ATOMIC`: on Arm's driver, suppress mid-submission chunk splitting after a `res scale: down` target swap (default `true`).
+    pub arm_res_atomic: AtomicBool,
     /// `DM_VK_MESH_PREPASS_DEPTH`: draw cut mesh prepass depth in colour pass (default `true`).
     pub mesh_prepass_depth: AtomicBool,
     /// `DM_VK_MESH_PREPASS_SIDE`: run cut mesh prepass with rasterizer discard when writing memory (default `true`).
@@ -846,6 +848,7 @@ impl PnLiveControls {
             table_premake: AtomicBool::new(true),
             tbuf_keep_pass: AtomicBool::new(false),
             vegetation: AtomicBool::new(true),
+            arm_res_atomic: AtomicBool::new(true),
             mesh_prepass_depth: AtomicBool::new(true),
             mesh_prepass_side: AtomicBool::new(true),
             mdi_gpu: AtomicBool::new(true),
@@ -1381,6 +1384,9 @@ impl PnLiveControls {
             }
             "DM_VK_VEGETATION" => {
                 self.vegetation.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_ARM_RES_ATOMIC" => {
+                self.arm_res_atomic.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_MESH_PREPASS_SKIP" => {
                 self.mesh_prepass_skip.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
@@ -2086,6 +2092,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_TABLE_PREMAKE",
     "DM_VK_TBUF_KEEP_PASS",
     "DM_VK_VEGETATION",
+    "DM_VK_ARM_RES_ATOMIC",
     "DM_VK_MESH_PREPASS_SKIP",
     "DM_VK_MESH_PREPASS_DEPTH",
     "DM_VK_MESH_PREPASS_SIDE",

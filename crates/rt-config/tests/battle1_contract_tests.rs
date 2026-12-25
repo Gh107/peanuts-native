@@ -224,6 +224,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_BISECT",
     "DM_VK_SKIP_FS",
     "DM_VK_VEGETATION",
+    "DM_VK_ARM_RES_ATOMIC",
     "DM_VK_MESH_PREPASS_SKIP",
     "DM_VK_MESH_PREPASS_DEPTH",
     "DM_VK_MESH_PREPASS_SIDE",
@@ -1305,6 +1306,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_TABLE_PREMAKE", "0"),
         ("DM_VK_TBUF_KEEP_PASS", "1"),
         ("DM_VK_VEGETATION", "0"),
+        ("DM_VK_ARM_RES_ATOMIC", "0"),
         ("DM_VK_MESH_PREPASS_SKIP", "1"),
         ("DM_VK_MESH_PREPASS_DEPTH", "0"),
         ("DM_VK_MESH_PREPASS_SIDE", "0"),
@@ -1525,6 +1527,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.chunk_draws.load(Ordering::Acquire), 300);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), 75);
     assert_eq!(live.chunk_first_draws.load(Ordering::Acquire), 24);
+    assert!(!live.arm_res_atomic.load(Ordering::Acquire));
     assert_eq!(live.synclog.load(Ordering::Acquire), 12);
     assert!(!live.pass_clears.load(Ordering::Acquire));
     assert!(live.rc_query_mem.load(Ordering::Acquire));
@@ -1619,6 +1622,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.chunk_draws.load(Ordering::Acquire), -1);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), -1);
     assert_eq!(live.chunk_first_draws.load(Ordering::Acquire), -1);
+    assert!(live.arm_res_atomic.load(Ordering::Acquire));
     assert_eq!(live.place_join_mb.load(Ordering::Acquire), -1);
     assert_eq!(live.adpf_span_pct.load(Ordering::Acquire), -1);
     assert_eq!(live.fsr3_wave.load(Ordering::Acquire), -1);

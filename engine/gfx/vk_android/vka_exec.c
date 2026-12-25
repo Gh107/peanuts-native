@@ -533,7 +533,7 @@ static inline void chunk_check(void) {
         vka_ub_flush_before(OP_DRAW_IDX, NULL);   // (after a cut the updates stay)
         return;
     }
-    if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
+    if (!g_cb || g_nx >= NCHUNK || pn_vkb_arm_res_swapped()) return;   // no part left, or Arm res-scale-down atomic submission
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunks.draws && in >= g_chunks.limit && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }
     int cp_set = SUB_LIVE(chunk_pass_draws, -1), cp = chunk_pass_eff(cp_set);

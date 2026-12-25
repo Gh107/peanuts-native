@@ -47,7 +47,7 @@ use crate::texture::PnVkbFn;
 use rt_config::{PnEngineConfig, PnLiveControls};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use vk::Device;
 pub use vk::PnVkbExecFns;
 
@@ -62,6 +62,26 @@ pub struct PnVkbChunks {
     pub pass_default: i32,
 }
 
+static ARM_RES_SWAPPED: AtomicBool = AtomicBool::new(false);
+
+fn arm_res_atomic_enabled(arm_driver: bool, live: Option<&PnLiveControls>) -> bool {
+    arm_driver && live.is_none_or(|l| l.arm_res_atomic.load(Relaxed))
+}
+
+/// Marks the current submission as having performed a `res scale: down` target swap on Arm's driver
+/// when `DM_VK_ARM_RES_ATOMIC` is enabled, suppressing mid-submission chunk splits until the next submission.
+pub(crate) fn note_arm_res_scale_down(arm_driver: bool, live: Option<&PnLiveControls>) {
+    if arm_res_atomic_enabled(arm_driver, live) {
+        ARM_RES_SWAPPED.store(true, Relaxed);
+    }
+}
+
+/// Whether mid-submission chunk splitting is suppressed for the remainder of this submission.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_arm_res_swapped() -> bool {
+    ARM_RES_SWAPPED.load(Relaxed)
+}
+
 /// Resolve the submission settings once, using the same part sizes as the render graph.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_chunks(
@@ -73,6 +93,7 @@ pub extern "C" fn pn_vkb_chunks(
     no_midpass: bool,
 ) -> PnVkbChunks {
     use rt_gpu_hal::defaults::pn_hal_set_or;
+    ARM_RES_SWAPPED.store(false, Relaxed);
     let draws = pn_hal_set_or(draws, default_draws) as u32;
     let first = pn_hal_set_or(first, default_first) as u32;
     PnVkbChunks {
@@ -81,6 +102,33 @@ pub extern "C" fn pn_vkb_chunks(
         limit: rt_rendergraph::plan::part_draws(draws, first, 0),
         pass_default: if no_midpass { 0 } else { default_pass as i32 },
     }
+}
+
+#[test]
+fn arm_res_swapped_sets_on_arm_and_resets_at_submission_begin() {
+    let live = PnLiveControls::new();
+    pn_vkb_chunks(-1, -1, 150, 24, 0, true);
+    assert!(!pn_vkb_arm_res_swapped());
+
+    note_arm_res_scale_down(false, Some(&live));
+    assert!(!pn_vkb_arm_res_swapped(), "non-Arm driver stays splittable");
+
+    live.arm_res_atomic.store(false, Relaxed);
+    note_arm_res_scale_down(true, Some(&live));
+    assert!(
+        !pn_vkb_arm_res_swapped(),
+        "DM_VK_ARM_RES_ATOMIC=0 leaves chunk splitting on"
+    );
+
+    live.arm_res_atomic.store(true, Relaxed);
+    note_arm_res_scale_down(true, Some(&live));
+    assert!(pn_vkb_arm_res_swapped());
+
+    pn_vkb_chunks(-1, -1, 150, 24, 0, true);
+    assert!(
+        !pn_vkb_arm_res_swapped(),
+        "flag resets at next submission begin"
+    );
 }
 
 #[test]

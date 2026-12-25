@@ -101,6 +101,9 @@ impl Tex {
     /// What `im` holds at the size of `to`, when the GPU drew it and its format has blits; else zeros. What was done.
     fn rescale(&self, im: &PnTexImg, to: &PnTexImg, cmd: Handle) -> &'static CStr {
         static SAID: AtomicI32 = AtomicI32::new(0);
+        if im.rsc != 0 && to.rsc == 0 {
+            crate::exec::note_arm_res_scale_down(self.dev.arm_driver, self.live());
+        }
         let feats = self.image_features(im.f.vk);
         let drawn = im.gpu_owned != 0;
         if drawn && feats & FEAT_BLIT_SRC != 0 && feats & FEAT_BLIT_DST != 0 {

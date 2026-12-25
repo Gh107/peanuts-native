@@ -1705,6 +1705,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) vegetation;
     /**
+     * `DM_VK_ARM_RES_ATOMIC`: on Arm's driver, suppress mid-submission chunk splitting after a `res scale: down` target swap (default `true`).
+     */
+    PN_ATOMIC(bool) arm_res_atomic;
+    /**
      * `DM_VK_MESH_PREPASS_DEPTH`: draw cut mesh prepass depth in colour pass (default `true`).
      */
     PN_ATOMIC(bool) mesh_prepass_depth;

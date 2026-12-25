@@ -4507,6 +4507,10 @@ typedef struct PnVkbTexDevice {
      * Passes into one image of some formats without a depth buffer get one of ours (`PnBackendDefaults::scratch_depth`).
      */
     bool scratch_depth;
+    /**
+     * Arm's proprietary Mali driver (`VK_DRIVER_ID_ARM_PROPRIETARY`).
+     */
+    bool arm_driver;
     struct PnVkbTexFns fns;
 } PnVkbTexDevice;
 
@@ -5860,6 +5864,11 @@ bool pn_vkb_rc_done(uint64_t sub,
  * `out` is valid.
  */
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
+
+/**
+ * Whether mid-submission chunk splitting is suppressed for the remainder of this submission.
+ */
+bool pn_vkb_arm_res_swapped(void);
 
 /**
  * Resolve the submission settings once, using the same part sizes as the render graph.
