@@ -76,6 +76,18 @@ static void old_save(void) {
 static void saves_once(void) { h_fs_MountSave("save", NULL), put_new(), commit(); }
 static void saves_twice(void) { saves_once(), put_new(), commit(); }
 static void only_mounts(void) { h_fs_MountSave("save", NULL); }
+static void asks_busy(void) {   // what a host that has to end asks (vka_dev.c hang_save_wait)
+    h_fs_MountSave("save", NULL);
+    int right = !dm_fs_save_busy();
+    put("save:/a", "new a");
+    right &= dm_fs_save_busy();
+    h_fs_Commit("save");
+    right &= !dm_fs_save_busy();
+    pthread_mutex_lock(&g_lock);   // as a Commit does
+    right &= dm_fs_save_busy();
+    pthread_mutex_unlock(&g_lock);
+    run->first = right;
+}
 
 static char base[600], save[700], quiet[700];
 static int start(void (*play)(void), int mode, int n) {   // whether it got to its end
@@ -160,6 +172,8 @@ int main(int argc, char **argv) {
             if (found(KILL, n, k) != 2) wrong("a save under its journal is the new one", KILL, n, k, "");
         }
     }
+    fresh();
+    if (start(asks_busy, NONE, 0) != 1 || !run->first) wrong("a save is busy from its first write to its Commit", NONE, 0, 0, "");
     fresh(), start(saves_once, KILL, 1);
     for (int k = 1; k <= 2; k++) {   // a power cut while a marker was written: the file is there, its text is not
         char m[800]; snprintf(m, sizeof m, "%s.pend%d", save, k);
