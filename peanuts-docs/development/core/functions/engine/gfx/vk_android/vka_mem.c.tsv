@@ -37,3 +37,10 @@ function	gb_worker		a3abada066	moved	crates/rt-memory/src/ffi.rs::pn_mem_linger_
 function	giveback_async		a3abada066	gone			replaced by pn_mem_linger_start: the give-back thread is every game's (gb_start reads DM_VK_GIVEBACK_ASYNC=0); the profile's pool_giveback repeats the default
 function	giveback_queue		a3abada066	gone			replaced by pn_mem_linger_later: a segment stays in the table until the give-back thread takes it (crates/rt-memory/src/seg_linger.rs on_release_later)
 function	seg_free_defer_cb		a3abada066	gone			replaced by seg_free_cb, which also ends an exported alias' driver map and frees nothing after a GPU hang
+function	maps_line			moved	crates/rt-memory/src/prot_runs.rs::each	crates/rt-memory/src/prot_runs.rs::a_long_line_is_one_line_and_a_read_error_is_no_answer	
+function	snap_read			moved	crates/rt-memory/src/prot_cache.rs::read	crates/rt-memory/src/prot_cache_tests.rs::a_text_that_ends_in_an_error_fills_nothing_and_eight_end_the_cache	
+function	snap_runs			moved	crates/rt-memory/src/prot_cache.rs::runs	crates/rt-memory/src/prot_cache_tests.rs::more_runs_than_fit_and_ranges_outside_the_block	
+function	snap_valid			moved	crates/rt-memory/src/prot_cache.rs::called	crates/rt-memory/src/prot_cache_tests.rs::no_order_of_two_changes_and_a_read_leaves_a_stale_page	
+function	swap_nomark_begin			moved	crates/rt-memory/src/prot_cache.rs::begin	crates/rt-memory/src/prot_cache_tests.rs::a_swap_leaves_what_it_put_back_and_not_what_was_known_before	
+function	swap_nomark_end			moved	crates/rt-memory/src/prot_cache.rs::end	crates/rt-memory/src/prot_cache_tests.rs::a_swap_leaves_what_it_put_back_and_not_what_was_known_before	
+branch	if (!MEM_LIVE_BOOL(maps_cache, 1))	prot_runs		gone			replaced by the same switch in prot_runs, now in one test with the guest range; what it turns on is crates/rt-memory/src/prot_cache.rs
