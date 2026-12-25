@@ -1727,21 +1727,16 @@ static void tbuf_gw_note(const vka_shader *sh, const vka_res *r, uint64_t addr, 
 static PnTbufMemo g_tig;
 static int tbuf_img_ask(int tid, uint8_t dim) {
     if (!vka_tex_gw_tbuf_has()) return 0;   // (no such store kept anywhere: one load)
-    int sw = DRAW_LIVE_BOOL(tbuf_gw, 1) && DRAW_LIVE_I32(tbuf_mode, 1);
-    int shape = !(dim & (DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS | DMSH_VK_DIM_DEPTH)) && (dim & DMSH_VK_DIM_MASK) <= 1;
-    uint64_t addr; uint32_t elems; int format; vka_fmt f;
-    if (!sw || !shape || !vka_tex_id_buffer(tid, &addr, &elems, &format) || !elems || !vka_fmt_of(format, &f) || f.bw != 1 || f.bh != 1 || f.kind >= 3 || !f.bpb) return 0;
-    int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, have = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
-    int fits = (dim & DMSH_VK_DIM_MASK) != 1 || (elems + 16383) / 16384 <= V.props.limits.maxImageDimension2D;
-    uint64_t bytes = (uint64_t)elems * f.bpb; VkBuffer b; VkDeviceSize o = 0;
-    int placed = vka_gpu_addr_run(addr, bytes, &b, &o) >= bytes;   // PEANUTS: virtual pool texel buffers
-    int gw = vka_tex_gw_tbuf_pending(addr, bytes), ch = pn_tex_tbuf_img_choice(sw, shape, want == have, fits, gw, placed, placed && !(o % f.bpb));
-    if (gw) {   // PEANUTS: the first time for each of 16 storage addresses, logged (texture IDs over the same storage come and go every frame)
-        static uint64_t seen[16]; static int ns; int k = 0; while (k < ns && seen[k] != addr) k++;
-        if (k == ns && ns < 16) { seen[ns++] = addr; VLOG("tbuf gw: texture ID %d (%#llx, %llu bytes) read as an image while GPU stores into it are not done: %s", tid, (unsigned long long)addr,
-                                                          (unsigned long long)bytes, ch ? "through a copy the GPU makes" : "through the CPU's bytes all the same (the copy cannot be made or read)"); }
-    }
-    return ch;
+    return pn_vkb_tbuf_img_ask(tid, dim, vka_tex_gw_tbuf_pending);
+}
+// DM_VK_TBUF_KEEP_PASS: makes the image of a new buffer texture while a pass is open when its rows go into the upload batch.
+static int tbuf_keep_pass_make(int tid, uint8_t dim) {
+    uint64_t addr, n;
+    if (!pn_vkb_tbuf_keep_pass_ok(tid, &addr, &n)) return 0;
+    if (g_cb != vka_rp_cb() || vka_tex_gw_tbuf_pending(addr, n) || !vka_up_begin()) return 0;
+    vka_up_end();
+    vka_tex_id_view(tid, g_cb, dim, 0, NULL);
+    return !vka_tex_id_pending(tid);
 }
 static int tbuf_img_gpu(int tid, uint8_t dim) {
     int k = pn_tex_tbuf_memo_find(&g_tig, tid, dim);
@@ -2349,7 +2344,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
             int is_buf = vka_tex_id_is_buffer(r[i].tid);
             if (tbuf_gw && is_buf && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && tbuf_img_gpu(r[i].tid, r[i].dim)) {   // PEANUTS(upstream-candidate)
                 if (r[i].what == VKA_R_TEX && tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) return 1; }
-            } else if (dry && is_buf && R.on && r[i].what == VKA_R_TEX && DRAW_LIVE_BOOL(tbuf_keep_pass, 0) && vka_tex_id_pending_rec(r[i].tid, r[i].dim) && vka_tex_id_tbuf_make(r[i].tid, g_cb, r[i].dim)) {   // DM_VK_TBUF_KEEP_PASS: made in the upload batch, the pass stays open
+            } else if (dry && is_buf && R.on && r[i].what == VKA_R_TEX && DRAW_LIVE_BOOL(tbuf_keep_pass, 0) && vka_tex_id_pending_rec(r[i].tid, r[i].dim) && tbuf_keep_pass_make(r[i].tid, r[i].dim)) {   // DM_VK_TBUF_KEEP_PASS: made in the upload batch, the pass stays open
             } else if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);

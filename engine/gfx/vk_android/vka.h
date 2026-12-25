@@ -508,7 +508,6 @@ static inline VkBufferView vka_tbuf_view(int id, int storage) { return (VkBuffer
 static inline int vka_tbuf_pending(int id, uint8_t dim) { return vka_tex_id_is_buffer(id) && pn_vkb_tbuf_pending(id, dim); }
 static inline void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) { pn_vkb_tbuf_refresh(id, dim, cb); }
 static inline VkImageView vka_tbuf_image_view(int id, uint8_t dim, VkFormat *actual) { return (VkImageView)(uintptr_t)pn_vkb_tbuf_image_view(id, dim, (int32_t *)actual); }
-int vka_tex_id_tbuf_make(int id, VkCommandBuffer cb, uint8_t dim);   // DM_VK_TBUF_KEEP_PASS: 1 = the new image of buffer texture id was made with nothing recorded into the submission
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success
 VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above

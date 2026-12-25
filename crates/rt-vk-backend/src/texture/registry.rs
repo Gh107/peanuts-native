@@ -50,7 +50,7 @@ const ONE_SAMPLE: c_int = 4;
 
 impl Tex {
     /// Asks what `id` stands for.
-    fn asked<R>(&self, id: c_int, f: impl FnOnce(&PnTexReg) -> R) -> R {
+    pub(super) fn asked<R>(&self, id: c_int, f: impl FnOnce(&PnTexReg) -> R) -> R {
         // SAFETY: the lock is held in between; the callback does nothing else.
         unsafe {
             (self.host.write_back.lock)(1);

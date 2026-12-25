@@ -1427,7 +1427,7 @@ impl Tex {
     /// texture's memory was drawn and sampled as RGBA8). The pair is learned (`learn`; `run`: for this run only), so images
     /// made from then on take it. Not block-compressed ones of two formats: BC1 and BC4 blocks have one size, but no view
     /// reads one as the other.
-    fn shares(
+    pub(super) fn shares(
         &self,
         im: &PnTexImg,
         mem: *const u8,

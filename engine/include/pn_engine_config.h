@@ -1689,6 +1689,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) table_premake;
     /**
+     * `DM_VK_TBUF_KEEP_PASS`: a new buffer texture read as an image is made without ending the render pass (default `false`).
+     */
+    PN_ATOMIC(bool) tbuf_keep_pass;
+    /**
      * `DM_VK_VEGETATION`: full vegetation (`true`) vs profile cut (`false`; default `true`).
      */
     PN_ATOMIC(bool) vegetation;

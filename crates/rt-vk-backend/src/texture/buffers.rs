@@ -16,13 +16,20 @@
 //! and was never drawn, the background stayed black). Not done: a buffer texture bound as a storage image (its writes would
 //! have to go back to the memory); it reads and writes nothing (logged).
 
+use super::lifetime::cache;
 use super::registry::pn_vkb_reg_buffer;
 use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
 use crate::diag::{PN_VKB_READ_COPY, PN_VKB_READ_TEXEL, PN_VKB_READ_TEXEL_RW, pn_vkb_overlap_read};
 use rt_texture::format::PnFormatPlan;
-use rt_texture::tbuf::{Extent, Kept, PN_TEX_TBUF_ROW, Shape, extent, rows, shape};
+use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
+use rt_texture::serial_map::pn_tex_map_get;
+use rt_texture::tbuf::{
+    Extent, Kept, PN_TEX_TBUF_ROW, Shape, extent, img_class_match, img_fits, keep_pass_candidate,
+    rows, shape,
+};
+use rt_texture::texel_buffers::pn_tex_tbuf_img_choice;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{from_ref, null};
 use std::sync::atomic::{
@@ -644,4 +651,151 @@ pub unsafe extern "C" fn pn_vkb_tbuf_image_view(id: c_int, dim: u8, format: *mut
         unsafe { *format = b.f.view };
     }
     x.view
+}
+
+/// Checks whether buffer texture `id` is a new image whose creation can stay inside the open render pass
+/// (`DM_VK_TBUF_KEEP_PASS`), writing its guest address and byte size to `out_addr`/`out_size` when `true`.
+///
+/// # Safety
+///
+/// `out_addr` and `out_size` are writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tbuf_keep_pass_ok(
+    id: c_int,
+    out_addr: *mut u64,
+    out_size: *mut u64,
+) -> bool {
+    let Some(t) = tex() else {
+        return false;
+    };
+    if id <= 0 || !t.live().is_some_and(|l| l.tbuf_keep_pass.load(Relaxed)) {
+        return false;
+    }
+    let found = t.asked(id, |r| {
+        if r.t.serial == 0
+            || r.t.d.target != rt_texture::layout::target::BUFFER
+            || r.t.mem.is_null()
+            || r.img
+            || mode(t) == 0
+        {
+            return None;
+        }
+        // SAFETY: the cache lock is held by `t.asked`.
+        let has_map = unsafe { !pn_tex_map_get(&raw mut (*cache()).images, r.t.serial).is_null() };
+        if has_map {
+            return None;
+        }
+        let fmt = t.format(r.t.d.format);
+        if !keep_pass_candidate(
+            id,
+            r.t.serial,
+            r.t.d.target,
+            !r.t.mem.is_null(),
+            r.img,
+            mode(t),
+            has_map,
+            fmt.map(|f| f.kind),
+        ) {
+            return None;
+        }
+        let fmt = fmt?;
+        // SAFETY: the cache lock is held by `t.asked`; live images remain valid while walking.
+        unsafe {
+            let live = &raw mut (*cache()).live;
+            let mut k = 0;
+            let mut o = pn_tex_live_first(live, r.t.mem, &mut k);
+            while let Some(img) = o.as_ref() {
+                if img.gpu_owned != 0 || t.shares(img, r.t.mem, &r.t.d, &fmt, false, false) {
+                    return None;
+                }
+                o = pn_tex_live_next(live, o, r.t.mem, &mut k);
+            }
+        }
+        Some((r.t.mem.addr() as u64, r.t.L.size))
+    });
+    let Some((addr, size)) = found else {
+        return false;
+    };
+    // SAFETY: as documented.
+    unsafe {
+        if !out_addr.is_null() {
+            *out_addr = addr;
+        }
+        if !out_size.is_null() {
+            *out_size = size;
+        }
+    }
+    true
+}
+
+/// Whether buffer texture `id`, read as an image of shape `dim`, uses the GPU-copied image while `gw_pending` reports
+/// unfinished storage-texel-buffer stores over its range (`DM_VK_TBUF_GW`).
+///
+/// # Safety
+///
+/// `gw_pending` is a valid callback when non-null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tbuf_img_ask(
+    id: c_int,
+    dim: u8,
+    gw_pending: Option<unsafe extern "C" fn(addr: u64, bytes: u64) -> c_int>,
+) -> bool {
+    static SEEN: Mutex<([u64; 16], usize)> = Mutex::new(([0; 16], 0));
+    let (Some(t), Some(gw_pending)) = (tex(), gw_pending) else {
+        return false;
+    };
+    let sw = t
+        .live()
+        .is_none_or(|l| l.tbuf_gw.load(Relaxed) && l.tbuf_mode.load(Relaxed) != 0);
+    let Some(sh) = shape(dim) else {
+        return false;
+    };
+    if !sw {
+        return false;
+    }
+    let (mut addr, mut elems, mut format) = (0u64, 0u32, 0i32);
+    // SAFETY: all three pointers are writable.
+    if !unsafe { pn_vkb_reg_buffer(id, &mut addr, &mut elems, &mut format) } || elems == 0 {
+        return false;
+    }
+    let Some(f) = t.format(format) else {
+        return false;
+    };
+    if (f.bw, f.bh) != (1, 1) || f.kind >= 3 || f.bpb == 0 {
+        return false;
+    }
+    let bytes = u64::from(elems) * u64::from(f.bpb);
+    let (mut buf, mut off) = (0u64, 0u64);
+    // SAFETY: `buf` and `off` are writable.
+    let placed = unsafe { (t.host.gpu_run)(addr, bytes, &mut buf, &mut off) } >= bytes;
+    // SAFETY: as documented.
+    let gw = unsafe { gw_pending(addr, bytes) } != 0;
+    let ch = pn_tex_tbuf_img_choice(
+        sw,
+        true,
+        img_class_match(dim, f.kind),
+        img_fits(elems, sh, t.dev.max_image_2d),
+        gw,
+        placed,
+        placed && off % u64::from(f.bpb) == 0,
+    );
+    if gw {
+        let mut seen = lock(&SEEN);
+        let (addrs, count) = &mut *seen;
+        if !addrs[..*count].contains(&addr) && *count < addrs.len() {
+            addrs[*count] = addr;
+            *count += 1;
+            drop(seen);
+            t.log(format!(
+                "tbuf gw: texture ID {id} ({}, {bytes} bytes) read as an image while GPU stores into it are not done: {}",
+                Hex(addr),
+                if ch {
+                    "through a copy the GPU makes"
+                } else {
+                    "through the CPU's bytes all the same (the copy cannot be made or read)"
+                }
+            ));
+        }
+    }
+    ch
 }

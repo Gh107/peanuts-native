@@ -7495,6 +7495,30 @@ uint64_t pn_vkb_tbuf_image_view(int id,
                                 int32_t *format);
 
 /**
+ * Checks whether buffer texture `id` is a new image whose creation can stay inside the open render pass
+ * (`DM_VK_TBUF_KEEP_PASS`), writing its guest address and byte size to `out_addr`/`out_size` when `true`.
+ *
+ * # Safety
+ *
+ * `out_addr` and `out_size` are writable.
+ */
+bool pn_vkb_tbuf_keep_pass_ok(int id,
+                              uint64_t *out_addr,
+                              uint64_t *out_size);
+
+/**
+ * Whether buffer texture `id`, read as an image of shape `dim`, uses the GPU-copied image while `gw_pending` reports
+ * unfinished storage-texel-buffer stores over its range (`DM_VK_TBUF_GW`).
+ *
+ * # Safety
+ *
+ * `gw_pending` is a valid callback when non-null.
+ */
+bool pn_vkb_tbuf_img_ask(int id,
+                         uint8_t dim,
+                         int (*gw_pending)(uint64_t addr, uint64_t bytes));
+
+/**
  * Every level and layer of an image that is not block-compressed becomes zero.
  *
  * # Safety

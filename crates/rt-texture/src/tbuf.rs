@@ -7,6 +7,54 @@
 /// buffer read at (x & 0x3FFF, x >> 14).
 pub const PN_TEX_TBUF_ROW: u32 = 16384;
 
+/// Numeric class bits in `DMSH_VK_DIM_*` (neither bit = float / unorm).
+const DIM_SINT: u8 = 64;
+const DIM_UINT: u8 = 128;
+
+/// Whether a buffer texture's sampled numeric class in `dim` matches a format's `kind` (0 float/unorm, 1 uint, 2 sint).
+pub fn img_class_match(dim: u8, kind: u8) -> bool {
+    let want = if dim & DIM_SINT != 0 {
+        2
+    } else if dim & DIM_UINT != 0 {
+        1
+    } else {
+        0
+    };
+    let have = match kind {
+        1 => 1,
+        2 => 2,
+        _ => 0,
+    };
+    want == have
+}
+
+/// Whether `elems` elements fit in the GPU-copied image of `shape` on a device whose 2D limit is `max_2d`.
+pub fn img_fits(elems: u32, shape: Shape, max_2d: u32) -> bool {
+    matches!(shape, Shape::Line) || elems.div_ceil(PN_TEX_TBUF_ROW) <= max_2d
+}
+
+/// Preconditions on a registry entry for `DM_VK_TBUF_KEEP_PASS` before inspecting live images and pending GPU writes.
+#[allow(clippy::too_many_arguments)]
+pub fn keep_pass_candidate(
+    id: i32,
+    serial: u64,
+    target: i32,
+    has_mem: bool,
+    is_img: bool,
+    tbuf_mode: i32,
+    has_map: bool,
+    fmt_kind: Option<u8>,
+) -> bool {
+    id > 0
+        && serial != 0
+        && target == crate::layout::target::BUFFER
+        && has_mem
+        && !is_img
+        && tbuf_mode != 0
+        && !has_map
+        && fmt_kind.is_some_and(|k| k < 3)
+}
+
 /// How a shader reads a buffer texture through an image binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -174,5 +222,37 @@ mod tests {
         assert!(k.find(&3).is_none());
         assert_eq!(k.drain().collect::<String>(), "db");
         assert!(k.is_empty());
+    }
+
+    #[test]
+    fn keep_pass_candidate_checks_every_precondition() {
+        let buf = crate::layout::target::BUFFER;
+        assert!(keep_pass_candidate(1, 42, buf, true, false, 1, false, Some(0)));
+        assert!(keep_pass_candidate(1, 42, buf, true, false, 2, false, Some(2)));
+        assert!(!keep_pass_candidate(0, 42, buf, true, false, 1, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 0, buf, true, false, 1, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf + 1, true, false, 1, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf, false, false, 1, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf, true, true, 1, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf, true, false, 0, false, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, true, Some(0)));
+        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, false, None));
+        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, false, Some(3)));
+    }
+
+    #[test]
+    fn img_class_and_fit_helpers() {
+        assert!(img_class_match(0, 0));
+        assert!(img_class_match(1, 0));
+        assert!(img_class_match(DIM_UINT | 1, 1));
+        assert!(img_class_match(DIM_SINT | 1, 2));
+        assert!(!img_class_match(DIM_UINT | 1, 0));
+        assert!(!img_class_match(DIM_SINT | 1, 1));
+        assert!(img_class_match(DIM_SINT | DIM_UINT, 2));
+
+        assert!(img_fits(u32::MAX, Shape::Line, 1));
+        assert!(img_fits(PN_TEX_TBUF_ROW * 4, Shape::Rows, 4));
+        assert!(!img_fits(PN_TEX_TBUF_ROW * 4 + 1, Shape::Rows, 4));
+        assert!(!img_fits(u32::MAX, Shape::Rows, 16384));
     }
 }
