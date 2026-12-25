@@ -26,9 +26,32 @@ extern int g_vattr_clear;
 #define PN_VKB_REUSE_STAGES 8
 
 /**
- * Ways per stage (small LRU to survive alternating materials/shadows).
+ * Hash buckets per stage (power of two).
  */
-#define PN_VKB_REUSE_WAYS 4
+#define PN_VKB_REUSE_BUCKETS 64
+
+/**
+ * Ways per bucket (2-way LRU -> 128 slots per stage).
+ */
+#define PN_VKB_REUSE_WAYS 2
+
+/**
+ * `PnVkbStageKey.draw_flags` bits.
+ */
+#define PN_VKB_DF_HAS_NULL (1 << 0)
+
+#define PN_VKB_DF_ALPHA_TEST (1 << 1)
+
+/**
+ * Resolution-scale support state (`rs_support` in `vka_draw.c`).
+ */
+#define PN_VKB_DF_RS_TARGET (1 << 2)
+
+#define PN_VKB_DF_RS_TX (1 << 3)
+
+#define PN_VKB_DF_RS_SAME_SZ (1 << 4)
+
+#define PN_VKB_DF_RS_Q_SHIFT 8
 
 /**
  * Payload kind stored in [`PnVkbDescEntry`].
@@ -882,9 +905,13 @@ typedef struct PnVkbPresent PnVkbPresent;
 /**
  * Cache key for one shader stage.
  *
- * The C caller populates the shader, binding-stamp, buffer-epoch, pass, submission, and draw-state
- * fields; `pn_vkb_bind_reuse_lookup` / `pn_vkb_bind_reuse_store` fill `image_epoch`, `reg_epoch`,
- * and `samp_epoch` directly from the Rust atomics so C makes no extra FFI calls per stage.
+ * The C caller populates the shader, binding-stamp, buffer-epoch, submission, and draw-state
+ * fields (including resolution-scale support flags in `draw_flags`); `pn_vkb_bind_reuse_lookup` /
+ * `pn_vkb_bind_reuse_store` fill `image_epoch`, `reg_epoch`, and `samp_epoch` directly from the
+ * Rust atomics so C makes no extra FFI calls per stage.
+ *
+ * `pass_id` is intentionally omitted; `bind_sets` bypasses any stage whose non-storage image
+ * bindings overlap the open pass's attachments (`stage_in_pass`).
  */
 typedef struct PnVkbStageKey {
     uint64_t shader_key;
@@ -900,7 +927,6 @@ typedef struct PnVkbStageKey {
     uint64_t trk_epoch;
     uint64_t ub_flush_epoch;
     uint64_t submission_id;
-    uint64_t pass_id;
     uint32_t draw_flags;
     uint32_t alpha_ref_bits;
     uint32_t base_instance;
@@ -4977,6 +5003,17 @@ int32_t pn_vkb_push_diff(bool compute,
 void pn_vkb_push_counters(uint64_t *out);
 
 /**
+ * Returns `true` when any non-storage image/texture binding in `res` is an attachment of the
+ * currently open render pass (so `bind_sets` must bypass the cache for pass-cut feedback views).
+ *
+ * # Safety
+ * Called on the recording thread only; `res` must hold `res_count` entries.
+ */
+bool pn_vkb_bind_reuse_in_pass(const struct PnVkbStageRes *res,
+                               uint32_t res_count,
+                               int32_t (*in_pass_fn)(int32_t, uint8_t));
+
+/**
  * Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
  *
  * # Safety
@@ -5001,7 +5038,8 @@ bool pn_vkb_bind_reuse_lookup_vk(bool enabled,
 /**
  * Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.
  *
- * Returns `0` when the stage contains volatile/side-effecting resources and must not be cached.
+ * Returns `0` when host epochs changed since lookup or when the stage contains
+ * volatile/side-effecting resources and must not be cached.
  *
  * # Safety
  * Called on the recording thread only; buffers must be valid for `start..end`.

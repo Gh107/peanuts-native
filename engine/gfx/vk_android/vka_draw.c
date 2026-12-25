@@ -2258,7 +2258,7 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     memset(g_bs_gens, 0, sizeof g_bs_gens);
     int any_pool = 0;
     int reuse_on = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 1)
-        && !g_diag && !g_rtl_pass && !g_tbuf_disp && !UB.q.n && !vka_rs_on() && !vka_nan_on();
+        && !g_diag && !g_rtl_pass && !g_tbuf_disp && !UB.q.n && !vka_nan_on();
     if (!reuse_on) pn_vkb_bind_reuse_note_bypass();
     int all_cached = reuse_on && !(sh[2] && sh[2]->gs_fx > 0) && !(sh[0] && sh[0]->memu == 2);
     int has_null = V.null_desc && !(vka_hal_get()->quirks & PN_QUIRK_NO_NULL_DESCRIPTOR);
@@ -2270,12 +2270,15 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
         int n = g_wk.n[st];
         if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) VRED("shader %016llx: %s; skipped", (unsigned long long)s->key, g_wk.why[st]); return 0; }
         any_pool |= g_wk.pool[st] & VKA_POOL_READS;
-        if (reuse_on && st != 5) {
+        if (reuse_on && st != 5 &&
+            !(R.on && pn_vkb_bind_reuse_in_pass((const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, vka_tex_id_in_pass_rec))) {
             uint32_t alpha_on = st == 1 && (s->e->flags & DMSH_VK_F_ALPHA_TEST) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS;
+            uint32_t rs_on = st == 1 && R.on && R.rsc, rs_tx = g_rsx[st].tx != 0;
+            uint32_t rs_fl = vka_rs_on() ? ((rs_on ? PN_VKB_DF_RS_TARGET : 0u) | (rs_tx ? PN_VKB_DF_RS_TX : 0u) | (rs_on && rs_tx && g_rsx[st].w == R.full_w && g_rsx[st].h == R.full_h ? PN_VKB_DF_RS_SAME_SZ : 0u) | (vka_rs_q << PN_VKB_DF_RS_Q_SHIFT)) : 0u;
             uint32_t aref = 0, cnt = 0; if (alpha_on) memcpy(&aref, &d->alpha_ref, 4);
             PnVkbStageKey sk = {.shader_key = s->key, .s_ssbo = d->s_ssbo[st], .s_tex = d->s_tex[st], .s_push = d->s_push,
                 .mem_seg_gen = mg.seg, .mem_sparse_gen = mg.sparse, .gw_seq = gw, .trk_epoch = g_ub_trk_epoch, .ub_flush_epoch = g_ub_flush_epoch,
-                .submission_id = g_tbc_sub, .pass_id = R.on ? vka_n_rp : 0, .draw_flags = (uint32_t)has_null | (alpha_on << 1),
+                .submission_id = g_tbc_sub, .draw_flags = (uint32_t)has_null | (alpha_on << 1) | rs_fl,
                 .alpha_ref_bits = aref, .base_instance = d->b.base_instance, .samples = d->b.samples, .pool_flags = (uint32_t)g_wk.pool[st], .res_count = (uint32_t)n};
             if (pn_vkb_bind_reuse_lookup_vk(true, (uint32_t)st, &sk, (const PnVkbStageRes *)g_wk.r[st], (uint32_t)n, g_w.n, VKA_DESC_MAX,
                 (PnVkbVkWrite *)g_w.w, (PnVkbVkBufInfo *)g_w.bi, (PnVkbVkImgInfo *)g_w.ii, (uint64_t *)g_w.bv, g_w.dim, g_we, &cnt, &g_bs_gens[st])) {
