@@ -300,7 +300,7 @@ def base_findings(base, head, body=None):
     fix, warn, mb, tip = [], [], git('merge-base', base, head).strip(), git('rev-parse', base).strip()
     if mb != tip:
         behind = f'{git("rev-list", "--count", f"{head}..{base}").strip()} commits behind {base} (merge-base {mb[:8]})'
-        if subprocess.run(['git', 'merge-tree', '--write-tree', '--quiet', base, head], capture_output=True).returncode:
+        if subprocess.run(['git', 'merge-tree', '--write-tree', base, head], capture_output=True).returncode:
             fix.append(('base', f'{behind} and it conflicts with {base}: rebase onto {base}'))
         else: warn.append(('base', f'{behind}, no conflict: rebase onto {base} before opening'))
     head_c = git('rev-parse', head).strip()
