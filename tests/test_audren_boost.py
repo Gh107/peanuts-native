@@ -95,8 +95,9 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
         mk = (ROOT / "engine" / "host" / "tests" / "Makefile").read_text(encoding="utf-8")
         self.assertRegex(mk, r"\$\(B\)/t_audren_hold: .*\$\(RT_LIB\)")
         self.assertIn("-o $@ t_audren_hold.c $(call RT_LINK,scheduler horizon)", mk)
-        # outside run, which needs no cargo
-        self.assertNotIn("run: $(B)/t_audren_hold", mk)
+        # run builds what its recipe runs; t_audren_work and others of run link the Rust core as well
+        self.assertIn("run: $(B)/t_audren_hold", mk)
+        self.assertIn("\t$(B)/t_audren_hold\n", mk)
         self.assertNotIn("\t$(B)/t_audren_hold\n\t$(B)/t_swkbd", mk)
 
     def test_depth_rule_behind_switch(self) -> None:
