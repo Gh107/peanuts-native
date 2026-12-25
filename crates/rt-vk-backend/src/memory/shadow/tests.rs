@@ -527,8 +527,8 @@ fn a_write_through_a_virtual_pool_comes_back_to_its_physical_memory() {
     let mut sparse = object(0x200, null_mut(), 2 * size);
     let request = PnNvnMappingRequest {
         phys: &physical,
-        poff: 4 * page() as u64,
-        voff: size,
+        poff: 4 * page() as i64,
+        voff: size as i64,
         size,
         storage_class: 0,
         reserved: 0,
