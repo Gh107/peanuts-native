@@ -528,6 +528,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Audio
 
+- a second or more of silence when headphones are pulled or a Bluetooth headset connects, and the music has moved on meanwhile; `the device has not called back … (stream lost/error)`, then `AudioUnit restarted` a second later. → [Silence after the headphones go (Android)](../reference/audio.md#silence-after-the-headphones-go-android)
 - `[RED] sf: the game connects to service audren:u itself, which the host does not serve`, then `Break#1 reason=0` in `nn::diag::detail::AbortImpl` under `nn::audio::GetAudioRendererWorkBufferSize` → `CreateAudioRendererManagerForAppletByHipc`, at boot. → [An SDK with no renderer of its own](../reference/audio.md#an-sdk-with-no-renderer-of-its-own)
 - abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`. → [SDK 8's longer `AudioRendererParameter`](../reference/audio.md#sdk-8s-longer-audiorendererparameter)
 - the game is silent; only the game's updates render (catch-up frames that nothing plays). The log has `audren: OpenAudioRenderer (no event)` and no `render thread started`. → [A renderer opened without an event](../reference/audio.md#a-renderer-opened-without-an-event)

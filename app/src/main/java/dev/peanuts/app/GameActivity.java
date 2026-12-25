@@ -1659,8 +1659,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
         // The callback first reports the devices already there: only later changes reopen the streams
         route = new AudioDeviceCallback() {
-            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
+            // Off the UI thread: closing and opening the streams can take a second, and touches wait for it
+            private void reopen() { new Thread(Native::audioRouteChanged, "audio-route-change").start(); }
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) reopen(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) reopen(); }
         };
         // Off the UI thread: the call lists the audio ports in system_server and can take seconds (issue 251: ANR in AudioSystem.listAudioPatches)
         final AudioDeviceCallback cb = route;
