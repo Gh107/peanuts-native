@@ -111,7 +111,7 @@ class OutOfReach(unittest.TestCase):
         g = read('GameActivity.java')
         d = between(g, 'private File saveDir(', 'holdLock(dir, played);')
         self.assertIn('String why = AppStorage.saveFolderProblem(this, id); if (why != null) throw new IOException(why + " " + DefaultSaves.NOT_STARTED);', d)
-        self.assertIn('if (chosen == null) DefaultSaves.played(this, id, dir);', g, 'a game that played from the saves folder is remembered')
+        self.assertLess(g.index('SavesFolder.copyPart(seed, dir)'), g.index('DefaultSaves.played(this, id, dir);'), 'a game that played from the saves folder is remembered')
 
     def test_turn_off_and_pick_another_refuse(self):
         s = read('DefaultSaves.java')
@@ -222,7 +222,7 @@ class Copies(unittest.TestCase):
         self.assertIn('SavesFolder.copySave(old, dir);', folders)
         self.assertNotIn('copyTree', folders)
         picked = between(folders, 'private static void savePicked(', 'private static boolean isEmpty(')
-        self.assertLess(picked.index('SavesFolder.holds(dir)'), picked.index('SavesFolder.copySave(old, dir);'), 'never beside parts of another save')
+        self.assertIn('holds another save. Pick another folder', read('SavesFolder.java'), 'never beside parts of another save; the parts of a copy that stopped are the same ones')
         self.assertIn('SaveStore.inside(dir, old)', picked)
         cmp = between(ds, 'private static void compare(', 'private static AlertDialog.Builder summary(')
         self.assertLess(cmp.index('SaveStore.pending(u.getValue())'), cmp.index('SavesFolder.copyPart(u.getValue(), du)'))

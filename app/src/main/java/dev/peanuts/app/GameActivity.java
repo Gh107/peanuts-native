@@ -549,12 +549,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String x : new String[] {".old", ".pend1", ".pend2"})   // a commit was interrupted: the host finishes it at mount (plat_swap_recover), before anything is migrated or seeded
                 if (new File(dir.getPath() + x).exists()) { saveHow = "recovering"; return dir; }
             if (!dir.isDirectory() && !dir.mkdirs() || !dir.canWrite()) throw new IOException("cannot create " + dir);
-            if (chosen == null) DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on
             if (chosen != null) { saveHow = GameLaunchPolicy.isEmptyDir(dir) ? "chosen, new" : "chosen"; return dir; }
-            if (!GameLaunchPolicy.isEmptyDir(dir)) { saveHow = "existing"; return dir; }
-            if (!GameLaunchPolicy.isEmptyDir(priv)) { SavesFolder.copyPart(priv, dir); saveHow = "migrated"; return dir; }
             File seed = new File(root, "save-seed/" + id);
-            if (!GameLaunchPolicy.isEmptyDir(seed)) { SavesFolder.copyPart(seed, dir); saveHow = "seeded"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(dir)) saveHow = "existing";
+            else if (!GameLaunchPolicy.isEmptyDir(priv)) { SavesFolder.copyPart(priv, dir); saveHow = "migrated"; }
+            else if (!GameLaunchPolicy.isEmptyDir(seed)) { SavesFolder.copyPart(seed, dir); saveHow = "seeded"; }
+            DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on; after the copy, which a stop would leave without the folder
             return dir;
         } catch (IOException | RuntimeException e) {
             // a save in the saves folder of Settings › Library (shared storage, an SD card) that cannot be made or written stops the start, as a
