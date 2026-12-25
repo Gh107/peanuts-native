@@ -214,7 +214,16 @@ fn set_up() {
     (host.retire_fence, host.flush_wait, host.lifetime.done) = (recording, flush_wait, done);
     host.queue_idle = queue_idle;
     // SAFETY: called with its own type.
-    host.after = unsafe { std::mem::transmute::<*const (), _>(after as *const ()) };
+    host.after = unsafe {
+        std::mem::transmute::<
+            *const (),
+            unsafe extern "C" fn(
+                u64,
+                std::option::Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
+                *mut std::ffi::c_void,
+            ),
+        >(after as *const ())
+    };
     // SAFETY: numbers, flags and null pointers.
     let mut dev: PnVkbTexDevice = unsafe { std::mem::zeroed() };
     dev.fns = fns;

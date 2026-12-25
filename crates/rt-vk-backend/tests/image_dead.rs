@@ -85,7 +85,8 @@ fn there<const N: usize>(frame: u64, images: [*mut PnTexImg; N]) -> [bool; N] {
     // SAFETY: the only thread.
     let live = unsafe {
         pn_vkb_tex_prune(false);
-        (*(&raw const pn_vkb_tex_cache)).live().to_vec()
+        let cache = &raw const pn_vkb_tex_cache;
+        (*cache).live().to_vec()
     };
     images.map(|im| live.contains(&im))
 }
@@ -93,7 +94,10 @@ fn there<const N: usize>(frame: u64, images: [*mut PnTexImg; N]) -> [bool; N] {
 /// The GPU is done with everything that went.
 fn arrived() {
     // SAFETY: an atomic.
-    unsafe { (*(&raw const pn_vkb_tex_cache)).retiring.store(0, Relaxed) };
+    unsafe {
+        let cache = &raw const pn_vkb_tex_cache;
+        (*cache).retiring.store(0, Relaxed);
+    }
 }
 
 #[test]
