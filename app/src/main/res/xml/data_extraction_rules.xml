@@ -1,21 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What Android's backup and device transfer leave out (the manifest's dataExtractionRules): the keys, the firmware and the Lossless Scaling DLL the
-     player brought (never copied to an account or another device), the Nextendo sign-ins and the peanuts-native.dev links (sealed with keys only this device holds; the site folder also holds the report outbox and this install's device key), and the remembered build job (ondevice.xml), whose files a new install does not have -->
+<!-- What Android's backup and device transfer take (the manifest's dataExtractionRules): the player's settings and saves, nothing else. A list of what goes, not of what
+     stays: a new file of the app is left out until it is named here. So the keys, the firmware and the Lossless Scaling DLL the player brought never reach an account or
+     another device, nor do the Nextendo sign-ins and the peanuts-native.dev link (sealed with keys only this device holds), the library's cards and the remembered build
+     job, whose files a new install does not have. Without a list the packs filled the 25 MB a Google backup may have, and Android then keeps nothing at all.
+     The saves are in the external files folder, or in the internal one on a device without it (AppStorage.root) -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="file" path="keys" />
-        <exclude domain="file" path="firmware" />
-        <exclude domain="file" path="lsfg" />
-        <exclude domain="file" path="nextendo" />
-        <exclude domain="file" path="site" />
-        <exclude domain="sharedpref" path="ondevice.xml" />
+        <include domain="external" path="saves" />
+        <include domain="external" path="save" />
+        <include domain="file" path="saves" />
+        <include domain="file" path="save" />
+        <include domain="sharedpref" path="launcher.xml" />
+        <include domain="sharedpref" path="touch_controls.xml" />
+        <include domain="sharedpref" path="controllers.xml" />
+        <include domain="sharedpref" path="peanuts.xml" />
+        <include domain="sharedpref" path="peanuts_panel.xml" />
+        <include domain="sharedpref" path="peanuts_beside.xml" />
+        <include domain="sharedpref" path="peanuts_custom.xml" />
+        <include domain="sharedpref" path="peanuts_users.xml" />
+        <include domain="sharedpref" path="peanuts_amiibo.xml" />
+        <include domain="sharedpref" path="peanuts_unlocks.xml" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="file" path="keys" />
-        <exclude domain="file" path="firmware" />
-        <exclude domain="file" path="lsfg" />
-        <exclude domain="file" path="nextendo" />
-        <exclude domain="file" path="site" />
-        <exclude domain="sharedpref" path="ondevice.xml" />
+        <include domain="external" path="saves" />
+        <include domain="external" path="save" />
+        <include domain="file" path="saves" />
+        <include domain="file" path="save" />
+        <include domain="sharedpref" path="launcher.xml" />
+        <include domain="sharedpref" path="touch_controls.xml" />
+        <include domain="sharedpref" path="controllers.xml" />
+        <include domain="sharedpref" path="peanuts.xml" />
+        <include domain="sharedpref" path="peanuts_panel.xml" />
+        <include domain="sharedpref" path="peanuts_beside.xml" />
+        <include domain="sharedpref" path="peanuts_custom.xml" />
+        <include domain="sharedpref" path="peanuts_users.xml" />
+        <include domain="sharedpref" path="peanuts_amiibo.xml" />
+        <include domain="sharedpref" path="peanuts_unlocks.xml" />
     </device-transfer>
 </data-extraction-rules>

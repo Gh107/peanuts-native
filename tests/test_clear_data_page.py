@@ -21,14 +21,20 @@ class Manifest(unittest.TestCase):
         self.assertIsNotNone(page, 'the page is declared')
         self.assertIn('android:exported="false"', page.group(0), 'Settings runs as the system: no other app opens it')
 
-    def test_backup_leaves_out_what_the_player_brought(self):
+    def test_backup_takes_settings_and_saves_alone(self):
         rules = (MAIN / 'res/xml/data_extraction_rules.xml').read_text(encoding='utf-8')
-        for part in ('cloud-backup', 'device-transfer'):
-            block = rules[rules.index(f'<{part}>'):rules.index(f'</{part}>')]
-            for path in ('keys', 'firmware', 'lsfg'):
-                self.assertIn(f'<exclude domain="file" path="{path}" />', block, f'{part}: {path}')
-            self.assertIn('<exclude domain="sharedpref" path="ondevice.xml" />', block, f'{part}: the build job, whose files a new install has not')
-        self.assertNotIn('<include', rules, 'everything else as Android backs it up')
+        self.assertNotIn('<exclude', rules, 'with a list of what goes, nothing else does: a new file stays out until it is named')
+        blocks = [re.findall(r'<include domain="(\w+)" path="([^"]+)" />', rules[rules.index(f'<{part}>'):rules.index(f'</{part}>')]) for part in ('cloud-backup', 'device-transfer')]
+        self.assertEqual(blocks[0], blocks[1], 'the same for an account and for another device')
+        files = {(d, p) for d, p in blocks[0] if d != 'sharedpref'}
+        self.assertEqual(files, {(d, p) for d in ('external', 'file') for p in ('saves', 'save')}, 'no keys, firmware, lsfg, nextendo or site folder, and no whole folder')
+        prefs = {p for d, p in blocks[0] if d == 'sharedpref'}
+        self.assertIn('launcher.xml', prefs)
+        for p in ('ondevice.xml', 'games.xml', 'peanuts_site.xml', 'peanuts_site_send.xml', 'peanuts_online.xml'):
+            self.assertNotIn(p, prefs, 'the build job and the cards, whose files a new install has not, and the sign-ins')
+        src = '\n'.join(p.read_text(encoding='utf-8') for p in (MAIN / 'java').rglob('*.java'))
+        for p in prefs:
+            self.assertIn('"' + p[:-4] + '"', src, 'a settings file the app has')
 
 
 class Page(unittest.TestCase):

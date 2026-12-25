@@ -22,7 +22,7 @@
     <!-- hasFragileUserData: the app's storage holds the saves and the packs (AppStorage); uninstalling asks whether to keep it -->
     <!-- NxApp: every process opens a .nup picked in place (PickedNup) -->
     <!-- manageSpaceActivity: Android's Clear storage says first what goes (the saves, their backups, the builds), dev.peanuts.ui.ClearDataPage -->
-    <!-- dataExtractionRules: the keys, the firmware and other files the player brought never go into a Google backup or a device transfer -->
+    <!-- dataExtractionRules: a Google backup or a device transfer takes the settings and the saves, never the keys, the firmware or a sign-in -->
     <application
         android:name=".NxApp"
         android:label="@string/app_name"

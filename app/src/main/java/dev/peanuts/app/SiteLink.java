@@ -42,7 +42,7 @@ import javax.crypto.spec.GCMParameterSpec;
  * The peanuts-native.dev device link (BuildConfig.NX_SITE_LINK, off by default): one link a Peanuts user on this phone, one site account may link many.
  * Link asks the site for a code, makes an EC P-256 key in the Android Keystore (TEE) whose attestation carries the site's nonce, sends that certificate chain
  * once, shows the code to approve at peanuts-native.dev/link, and polls for the token. The token lives in an AES-GCM record (files/site/&lt;uid&gt;.acct,
- * under a Keystore key; left out of backups by data_extraction_rules.xml); the signing key never leaves the Keystore. Every call with the token is signed
+ * under a Keystore key; data_extraction_rules.xml does not name it, so no backup has it); the signing key never leaves the Keystore. Every call with the token is signed
  * (SiteApi). Unlink revokes the token at the site and forgets the key and the record. The phone's profile (model, chip, GPU, driver, Android, RAM class,
  * a random key of this install) goes to the site after the link and whenever it changes. Send report on an unlinked user starts the link (SiteSend.open);
  * only SiteUpload sends.
