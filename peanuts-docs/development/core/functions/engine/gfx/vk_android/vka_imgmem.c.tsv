@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+branch	if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc || !vk.vkGetImageMemoryRequirements2)	sharable	b4146a36c6	gone			replaced by the same line with block_size(), as phones of the 8 GB class share smaller blocks

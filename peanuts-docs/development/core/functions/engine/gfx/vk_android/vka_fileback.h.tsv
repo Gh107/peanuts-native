@@ -6,3 +6,5 @@ function	vkfb_tab_bytes			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_piec
 function	vkfb_tab_insert			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_insert	crates/rt-memory/src/file_pieces.rs::the_c_calls_share_one_table	
 function	vkfb_tab_room			moved	crates/rt-memory/src/file_pieces.rs::room	crates/rt-memory/src/file_pieces.rs::a_move_back_without_a_slot_leaves_the_piece	
 function	vkfb_take			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_take	crates/rt-memory/src/file_pieces.rs::a_placement_without_a_slot_detaches_and_keeps_the_tail_out_of_moves	
+function	vkfb_fresh		0ab3c33e9d	gone			dead: its only caller went on 2026-12-21, and that one was never called
+function	vkfb_unwrite		0ab3c33e9d	gone			dead: only vkfb_fresh used it, and that is gone

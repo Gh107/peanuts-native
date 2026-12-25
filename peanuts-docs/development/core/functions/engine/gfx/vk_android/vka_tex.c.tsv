@@ -168,3 +168,4 @@ function	vka_tex_id_tbuf_rec			moved	crates/rt-vk-backend/src/texture/registry.r
 function	vka_tex_id_texel			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_texel	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
 function	vka_tex_id_vkfmt			moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_format	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
 branch	if (id <= 0 || id >= (1 << 20) || !g_tver || !TEX_LIVE_BOOL(tex_memo, 1))	vka_tex_id_tbuf_rec		moved	crates/rt-vk-backend/src/texture/registry.rs::pn_vkb_reg_elements	tests/test_vk_backend_c_state.py::test_what_a_texture_id_stands_for	
+branch	if (!TEX_LIVE_BOOL(bands, 1) || vka_nan_on() || !pn_tex_takes_bands(im, &t->d))	upload_bands_tracked	c92f9469f6	gone			replaced by the same line with pn_vkb_tex_takes_bands, which also takes a BCn texture encoded on the CPU
