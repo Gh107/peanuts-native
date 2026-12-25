@@ -35,12 +35,12 @@ static pthread_cond_t g_join_cv = PTHREAD_COND_INITIALIZER;
 static const char g_handheld_tag;
 #define HANDHELD ((const void *)&g_handheld_tag)   // the on-screen controls as the console's handheld controller: player 1's when no controller holds it
 // The connected devices' names and labels: a controller the game let go (DisconnectNpad) or the join screen left out has no player until its next press, which connects it again as it was
-static struct { int device, labelled; char name[64]; bool down; } g_known[32];
+static struct { int device, labelled; char name[64]; uint64_t held; } g_known[32];   // held: the buttons down when the game let it go
 static void known_set(int device, const char *name, int labelled) {   // under g_mu
     int k = -1; for (int i = 0; i < 32; i++) if (g_known[i].name[0] && g_known[i].device == device) k = i;
     for (int i = 0; k < 0 && i < 32; i++) if (!g_known[i].name[0]) k = i;
     if (k < 0) return;
-    g_known[k].down = false;
+    g_known[k].held = 0;
     g_known[k].device = device; g_known[k].labelled = labelled; snprintf(g_known[k].name, sizeof g_known[k].name, "%s", name && *name ? name : "unnamed");
 }
 static int known_of(int device) { for (int i = 0; i < 32; i++) if (g_known[i].name[0] && g_known[i].device == device) return i; return -1; }
@@ -151,7 +151,7 @@ static void on_assign(int op, int a, int b) {
             b + 1, g_slots.owner[b] ? (int)((intptr_t)g_slots.owner[b] - 0x100000000ll) : -1, g_slots.owner[b] ? g_slots.last[b] : "none");
     } else if (op == DM_PAD_DISCONNECT && a >= 0 && a < DM_PLAYERS && g_slots.owner[a]) {
         int device = (int)((intptr_t)g_slots.owner[a] - 0x100000000ll), k = known_of(device);
-        if (k >= 0) g_known[k].down = g_pad[a].keys != 0;
+        if (k >= 0) g_known[k].held = g_pad[a].keys;
         pad_slot_free(&g_slots, g_slots.owner[a]);
         memset(&g_pad[a], 0, sizeof g_pad[a]); dm_pad_set_player(a, 0, 0, 0, 0, 0);
         dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(a); pad_motion_cal_reset(&g_pm_cal[a]); g_pm_log[a] = 0;
@@ -216,23 +216,23 @@ bool nxhost_input_key(int device, int keycode, bool down) {
     pthread_mutex_lock(&g_mu);
     const nxin_map *m = map_for(owner(device)); int src = nxin_src_of_key(keycode);
     if (!nxin_key_button(keycode, 0) && !(m && src >= 0 && (m->set & (1u << src)))) { pthread_mutex_unlock(&g_mu); return false; }   // BUTTON_C / Z only when mapped
+    int k = known_of(device);
+    nxin_pad one = {.map = m}; nxin_pad_key(&one, keycode, true, k >= 0 ? g_known[k].labelled : 0);   // this event's button
+    bool press = down && !(k >= 0 && g_known[k].held & one.keys);   // Only a new press connects a controller: a release from one that went away made a player of nobody, and one the game let go was back as its button came up (or was repeated)
+    if (k >= 0 && !down) g_known[k].held &= ~one.keys;
     if (g_joining) {   // the join screen: L, R, A and B as the game's buttons (Button mapping, labels) go to it, nothing to the game
-        int q = pad_slot_of(&g_slots, owner(device)); if (q < 0) q = take(device, NULL, 0);
+        int q = pad_slot_of(&g_slots, owner(device)); if (q < 0 && press) q = take(device, NULL, 0);
         nxin_pad probe = {0}; probe.map = m;
         uint64_t b = nxin_pad_button(&probe, keycode, q >= 0 ? g_labelled[q] : 0);
         if (b == DM_BTN_L || b == DM_BTN_R || b == DM_BTN_A || b == DM_BTN_B) {
             int p = pad_join_key(&g_join, owner(device), b, down);
-            int k = known_of(device);
             if (p >= 0) LOG("controller applet: device %d (%s) joins as player %d", device, k >= 0 ? g_known[k].name : "unnamed", p + 1);
             if (g_join.done) pthread_cond_broadcast(&g_join_cv);
         }
         pthread_mutex_unlock(&g_mu); return true;
     }
     if (g_held) { pthread_mutex_unlock(&g_mu); return true; }
-    int p = pad_slot_of(&g_slots, owner(device)), k = known_of(device);
-    bool held = k >= 0 && g_known[k].down, press = down && !held;
-    if (held && !down) g_known[k].down = false;
-    // only a new press connects: a release from a pad that went away made a player of nobody, and one the game let go was back as its button came up (or was repeated)
+    int p = pad_slot_of(&g_slots, owner(device));
     if (p < 0 && press)
         p = take(device, NULL, 0);
     if (p >= 0 && down) {   // a press: on a player the game does not read, the controller takes a free one it reads (its press goes on to the game there)

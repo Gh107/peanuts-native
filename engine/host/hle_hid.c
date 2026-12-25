@@ -55,9 +55,9 @@ void dm_input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t 
 }
 void dm_pad_set_player(int p, uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     if (p < 0 || p >= DM_PLAYERS) return;
-    uint64_t axes = pack(lx, ly, rx, ry), was = atomic_load(&g_pad_axes[p]);
+    uint64_t axes = pack(lx, ly, rx, ry);
     uint64_t old = atomic_exchange(&g_pad_btn[p], buttons); atomic_fetch_or(&g_pad_latch[p], buttons & ~old); atomic_store(&g_pad_axes[p], axes);
-    if (old != buttons || was != axes) atomic_store(&g_pad_used[p], now_ns());
+    if (pn_hz_pad_in_use(old, buttons, axes)) atomic_store(&g_pad_used[p], now_ns());
     if (!p) shake_note();
 }
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { dm_pad_set_player(0, buttons, lx, ly, rx, ry); }
@@ -341,7 +341,7 @@ static void style_changed(uint32_t id) { int k = style_ev_slot(id); void *ev = k
 static _Atomic uint64_t g_mode_change_ns; static _Atomic int g_mode_changed;
 #define MODE_APPLET_NS 5000000000ull
 void dm_hid_opmode_changed(void) {
-    dm_haptics_clear(0);   // player 1's vibration handles are another npad's now: a stop sent to the old one no longer reached a motor that was on
+    for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);   // player 1's vibration handles are another npad's now: a stop sent to the old one no longer reached a motor that was on
     atomic_store(&g_mode_change_ns, now_ns()); atomic_store(&g_mode_changed, 1); /* for ctrl_support */ style_changed(NPAD_NO1); style_changed(NPAD_HANDHELD);
 }
 // the controllers appear (styles_set above): the style events bound before fire, as on a connect. why: what lifted it, for the log
@@ -510,7 +510,9 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     uint64_t b = 0, axes[DM_PLAYERS + 3];   // axes: the sources' sticks, in the order they were joined
     if (!pl) {
         keys_sync();   // DM_KEYS frame steps due in this frame, before the read
-        b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);   // and the companion's pad
+        uint64_t taps = atomic_exchange(&g_latch, 0) | atomic_exchange(&g_cp_latch, 0);   // and the companion's pad
+        b = atomic_load(&g_btn) | atomic_load(&g_cp_btn);
+        b |= pn_hz_pad_presses(taps, atomic_load(&g_pad_read[0]), now_ns());
         axes[n++] = atomic_load(&g_axes); axes[n++] = atomic_load(&g_cp_axes);
     }
     for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
@@ -754,6 +756,7 @@ void dm_motion_set_hid(int p, const float acc[3], const float rot[3], uint64_t t
 void dm_motion_clear(int p) {
     if (p < 0 || p >= DM_PLAYERS) return;
     pthread_mutex_lock(&g_motion[p].mu); g_motion[p].last_ns = 0; pthread_mutex_unlock(&g_motion[p].mu);
+    atomic_store(&g_pad_used[p], 0);   // another controller's from now on
 }
 void dm_motion_clear_hid(int p) {
     if (p < 0 || p >= DM_PLAYERS) return;
@@ -814,7 +817,6 @@ static int motion_live_hist(int p, motion_state *out, int n) {
     live_motion *m = n > 0 ? motion_source(p, &now) : NULL;
     return m ? motion_hist(m, out, n) : 0;
 }
-
 static void six_sample_live(SixAxisState *s, int64_t samp, const motion_state *ms, int shakes) {
     memset(s, 0, sizeof *s);
     uint64_t t = (uint64_t)samp * SIX_PERIOD_NS;
@@ -870,7 +872,6 @@ HLE_FORCE("_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_
 HLE_FORCE("_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE", "merged mouse handle: 0, with no states", int, h_hid_NmouseMerged, uint64_t *out) { *out = 0; return 1; }
 HLE_FORCE("_ZN2nn3hid16GetNmouseTypeSetEPNS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEENS0_12NmouseHandleE", "mouse types: none", int, h_hid_NmouseTypes, uint32_t *out, uint64_t h) { (void)h; *out = 0; return 1; }
 HLE_FORCE("_ZN2nn3hid15GetNmouseStatesEPiPNS0_11NmouseStateEiNS0_12NmouseHandleE", "mouse states: none", int, h_hid_NmouseStates, int *count, void *out, int n, uint64_t h) { (void)out; (void)n; (void)h; *count = 0; return 1; }
-
 // Joy-Con 2 mouse sensor (JCMS, Switch 2 SDKs; Donkey Kong Bananza). The SDK opens the hid service itself in InitializeJcms, which the host does not serve. A handle is the npad id in
 // byte 0 and the JcmsType in byte 1 (sdk hid::utility::MakeJcmsHandle); a JcmsState is 32 bytes, and GetJcmsStates returns 0 while its ring holds no samples, as here: no controller
 // of the host has the sensor
@@ -973,7 +974,6 @@ HLE_FORCE("_ZN2nn3hid17GetKeyboardStatesEPNS0_13KeyboardStateEi", "keyboard stat
 // The key code map of the system keyboard layout, which the SDK asks the settings service for (settings::detail::GetKeyCodeMap, an abort without it). DRAGON QUEST VII Reimagined (Unreal Engine
 // 4.27, main+0x1f0eb4) reads the keyboard state, then zeroes a 0x1000-byte map and fetches it before translating keys with kpr::GetKeyCode. With no keyboard the map stays as the game made it
 HLE_FORCE("_ZN2nn3kpr13GetKeyCodeMapEPNS0_10KeyCodeMapE", "keyboard layout key code map: none (no keyboard; the caller's map is left as it is)", void, h_kpr_Map, void *map) { (void)map; }
-
 // ---------- SDK 12 interfaces (Engage): single GetNpadState, mode queries / setters, touch screen, gestures, six-axis details, controller colors, etc. ----------
 // In the original all of these read hid shared memory or go through the hid service; the host has no shared memory and answers from the same front-end state as above. Library functions that only modify the game's own buffers (vibration file parse / generate, ControllerSupportArg SetDefault / SetExplainText) keep running in the SDK
 HLE_FORCE("_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj", "full-key controller current state", void, h_hid_StateFullKey, NpadState *s, const uint32_t *id) { fill(s, *id, STYLE_FULLKEY); }

@@ -173,7 +173,8 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('dm_input_set(', code)
         self.assertEqual(code.count('dm_companion_pad_set(g_vpad_btn'), 2)
         hid = (ROOT / 'engine/host/hle_hid.c').read_text(encoding='utf-8')
-        self.assertIn('b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);', hid)
+        self.assertIn('taps = atomic_exchange(&g_latch, 0) | atomic_exchange(&g_cp_latch, 0);', hid)
+        self.assertIn('b = atomic_load(&g_btn) | atomic_load(&g_cp_btn);', hid)
 
     def test_editor_backdrop(self):
         t = VIEW.read_text(encoding='utf-8')

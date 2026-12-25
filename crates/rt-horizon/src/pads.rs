@@ -28,6 +28,9 @@ const HANDHELD: u32 = 0x20;
 const STYLE_FULLKEY: u32 = 1 << 0;
 const STYLE_HANDHELD: u32 = 1 << 1;
 
+/// A stick past this is held, not at rest: a quarter of its travel.
+const IN_USE: i32 = 0x2000;
+
 /// A controller the game has not read for this long has nothing to say of what was pressed meanwhile.
 const UNREAD_NS: u64 = 2_000_000_000;
 
@@ -196,6 +199,13 @@ pub extern "C" fn pn_hz_pad_presses(kept: u64, last: u64, now: u64) -> u64 {
     }
 }
 
+/// Whether a controller is in use with this state: a button came or went, or a stick is off its middle. A stick at rest that
+/// reports a little noise is not.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_in_use(was: u64, buttons: u64, axes: u64) -> bool {
+    was != buttons || (0..4).any(|i| i32::from((axes >> (16 * i)) as i16).abs() > IN_USE)
+}
+
 /// Whose motion a player's reads get: a controller's player, `PN_PAD_DEVICE` for the device's own sensor, -1 for none.
 /// `sources` are the players the reads are made of, `fresh` those whose controller reports motion now, `device` whether the
 /// device's own sensor stands in for player 1. It is the controller used last (`used`: when each last changed, 0 for never):
@@ -311,6 +321,14 @@ mod tests {
         assert_eq!(pn_hz_pad_presses(3, 1_000, 2_000_001_001), 0);
         assert_eq!(pn_hz_pad_presses(3, 0, u64::MAX), 3, "the first read");
         assert_eq!(pn_hz_pad_presses(3, 5, 4), 3);
+    }
+
+    #[test]
+    fn a_stick_at_rest_is_no_use() {
+        assert!(!pn_hz_pad_in_use(1, 1, 0xffff_0003_fe00_0200));
+        assert!(pn_hz_pad_in_use(1, 1, 0x2001), "a stick held");
+        assert!(pn_hz_pad_in_use(0, 0, 0x8000 << 48), "to its very end");
+        assert!(pn_hz_pad_in_use(1, 0, 0), "a button let go");
     }
 
     #[test]

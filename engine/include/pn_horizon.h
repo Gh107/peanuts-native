@@ -1352,6 +1352,14 @@ uint64_t pn_hz_pad_presses(uint64_t kept,
                            uint64_t now);
 
 /**
+ * Whether a controller is in use with this state: a button came or went, or a stick is off its middle. A stick at rest that
+ * reports a little noise is not.
+ */
+bool pn_hz_pad_in_use(uint64_t was,
+                      uint64_t buttons,
+                      uint64_t axes);
+
+/**
  * Whose motion a player's reads get: a controller's player, `PN_PAD_DEVICE` for the device's own sensor, -1 for none.
  * `sources` are the players the reads are made of, `fresh` those whose controller reports motion now, `device` whether the
  * device's own sensor stands in for player 1. It is the controller used last (`used`: when each last changed, 0 for never):

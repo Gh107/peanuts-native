@@ -27,7 +27,13 @@ static void lets_go(void) {   // DisconnectNpad while the button that asked for 
     CHECK(nxhost_input_device_player(TWO) < 0 && on(1) == ~0ull, "nor does its release");
     nxhost_input_key(TWO, AKEYCODE_BUTTON_A, true);
     CHECK(nxhost_input_device_player(TWO) == 1 && on(1) == DM_BTN_B, "a new press does");
-    nxhost_input_key(TWO, AKEYCODE_BUTTON_A, false);
+    nxhost_input_key(TWO, AKEYCODE_BUTTON_B, true); on(1);   // A and B held now
+    h_hid_Disconnect(&id);
+    nxhost_input_key(TWO, AKEYCODE_BUTTON_B, false); nxhost_input_key(TWO, AKEYCODE_BUTTON_A, true);
+    CHECK(nxhost_input_device_player(TWO) < 0, "of two held buttons, the other one's repeat brings nobody back either");
+    nxhost_input_key(TWO, AKEYCODE_BUTTON_START, true);
+    CHECK(nxhost_input_device_player(TWO) == 1 && on(1) == DM_BTN_PLUS, "a new button does, while one is still held");
+    nxhost_input_key(TWO, AKEYCODE_BUTTON_START, false); nxhost_input_key(TWO, AKEYCODE_BUTTON_A, false);
 }
 static void goes_away(void) {   // a controller that goes with a button held; the launcher lets the button go afterwards
     nxhost_input_key(TWO, AKEYCODE_BUTTON_A, true);
@@ -45,6 +51,8 @@ static void old_presses(void) {   // pressed while the game looked at player 1 o
     nxhost_input_key(TWO, AKEYCODE_BUTTON_START, true); nxhost_input_key(TWO, AKEYCODE_BUTTON_START, false);
     later(100000000);
     CHECK(on(1) == DM_BTN_PLUS && on(1) == 0, "a tap between two reads is, once");
+    on(0); dm_input_set(DM_BTN_PLUS, 0, 0, 0, 0); dm_input_set(0, 0, 0, 0, 0); later(60000000000ull);
+    CHECK(on(0) == 0, "nor what was tapped on the screen during a long load");
 }
 static void no_handheld(void) {   // a game for No1 and No2, on a handheld
     static uint32_t bound;
@@ -63,13 +71,19 @@ static void aims(void) {   // a one-player game: the controller in use turns the
     game_for(1);
     for (int i = 0; i < 6; i++) {
         later(5000000);
-        nxhost_input_axis(ONE, AMOTION_AXIS_X, i & 1 ? 0.6f : 0.7f);
+        nxhost_input_axis(ONE, AMOTION_AXIS_X, i & 1 ? 0.6f : 0.7f); later(1000);
+        dm_pad_set_player(1, 0, i & 1 ? 200 : -200, 0, 0, 0);   // (a stick at rest)
         dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0}); dm_motion_set(0, (float[]){0, 0, -1}, (float[]){0, 0, 0.5f});
         later(1000); dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0});   // the idle one reports last
         CHECK(fabsf(turn_of(0) - 0.5f) < 0.01f, "the view turns with the controller in use");
     }
     nxhost_input_key(TWO, AKEYCODE_BUTTON_A, true); nxhost_input_key(TWO, AKEYCODE_BUTTON_A, false);
     CHECK(turn_of(0) == 0, "the other one is picked up");
+    nxhost_input_device_first(TWO, "Two");
+    dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0}); dm_motion_set(0, (float[]){0, 0, -1}, (float[]){0, 0, 0.5f});
+    CHECK(fabsf(turn_of(0) - 0.5f) < 0.01f, "and goes on turning it as player 1");
+    nxhost_input_device_first(ONE, "One");
+    dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0}); dm_motion_set(0, (float[]){0, 0, -1}, (float[]){0, 0, 0.5f});
     game_for(4);
     CHECK(fabsf(turn_of(0) - 0.5f) < 0.01f && turn_of(1) == 0, "two players each have their own");
 }
