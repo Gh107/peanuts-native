@@ -39,8 +39,8 @@ def program(new: bool) -> str:
         at = text.index('\n' + first) + 1
         return text[at:text.index('\n' + end, at) + 1]
     parts = {
-        'SWITCHES': between('#define EXEC_CFG_BOOL(', '#define EXEC_LIVE_U32('),
-        'LOG_FROM': between('static inline uint64_t exec_log_from(', '#include <math.h>'),
+        'SWITCHES': between('#define EXEC_CFG_BOOL(', '#define EXEC_STR(' if new else '#define EXEC_LIVE_U32('),
+        'LOG_FROM': '#define g_sub_live vka_rt_live()\n' if new else between('static inline uint64_t exec_log_from(', '#include <math.h>'),
         'CONDITION': '' if new else between('typedef struct { int on; uint32_t flags, off;', 'typedef struct { uint64_t serial;'),
         'SUBMISSIONS': between('static uint64_t g_n_sub;' if new else 'enum { RCK_TS', 'static int g_rcl'),
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',
@@ -52,7 +52,7 @@ def program(new: bool) -> str:
         'DECIDE': between('        case OP_RENDER_COND: {', '        case OP_RESET_COUNTER:'),
         'MESH': between('// What mesh draws need before', 'typedef struct { VkCommandBuffer cb; uint32_t q; bool top;') if new else between('// Indirect mesh records are GPU-written', 'static void seg_write('),
         'COVER': ''.join(line for line in text.splitlines(True) if line.startswith('        if (g_memu_cover && pn_rg_mesh_stop(')),
-        'DRAWS': between('        case OP_DRAW: rc', '        case OP_TF_STATE:'),
+        'DRAWS': between('        case OP_DRAW: case OP_DRAW_IDX: {' if new else '        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
     out = ('#define NEW 1\n' if new else '') + (HERE / 'replay.c').read_text(encoding='utf-8')

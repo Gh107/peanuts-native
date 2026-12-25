@@ -106,3 +106,6 @@ function	memu_before_draw		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes
 function	memu_cross		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_crosses	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	memu_scan		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::look	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
 function	memu_walk		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::walk	tests/test_vk_backend_c_state.py::CState.test_clears_and_copies	
+function	exec_log_from		3171df37c5	gone			replaced by SUB_LIVE(log_from_frame) in rcl_op, the control kept per submission
+function	oq_lost		3171df37c5	gone			replaced by the draw case of exec, which asks once whether samples are counted
+function	oq_skipped		3171df37c5	gone			replaced by the draw case of exec, which asks once whether samples are counted
