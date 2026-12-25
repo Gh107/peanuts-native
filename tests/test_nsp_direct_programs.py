@@ -103,6 +103,15 @@ class Wiring(unittest.TestCase):
         self.assertLess(ready, drop, 'deleted only once the build has ended ready')
         self.assertEqual(svc.count('NspDirect.deleteDirectDir('), 1, 'no other place deletes a direct folder')
 
+    def test_a_missing_update_stops_the_build(self):
+        """A direct game whose update file is gone was built again as the base version; only the player's own choice of no update does that"""
+        svc = self.read(BUILD / 'BuildService.java')
+        imp = svc[svc.index('private File stepImport(BuildRequest r) throws IOException {'):svc.index('private boolean directTakes(')]
+        gone = imp.index('else if (cur.update != null && r.take.update != FileChoice.NONE)')
+        self.assertLess(imp.index('else if (cur.update != null && cur.update.isFile()) desired.add(cur.update);'), gone)
+        self.assertLess(gone, imp.index('BuildListener.FILE_MISSING', gone))
+        self.assertLess(gone, imp.index('runDirectExtract(r, desired, r.base)'))
+
     def test_the_page_says_it(self):
         g = self.read(MAIN / 'dev/peanuts/ui/GameSheet.java')
         self.assertIn('|| !directChoiceOk() || nupForPrograms() != null) return false;', g, 'the page never says direct for such a game')

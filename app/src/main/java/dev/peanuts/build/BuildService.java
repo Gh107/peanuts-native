@@ -813,6 +813,8 @@ public final class BuildService extends Service {
             desired.add(cur.base);
             if (r.update != null) desired.add(r.update);
             else if (cur.update != null && cur.update.isFile()) desired.add(cur.update);
+            else if (cur.update != null && r.take.update != FileChoice.NONE)   // never a downgrade the player did not choose: a newer save would meet the older game
+                throw new BuildListener.Failure("The update file " + cur.update.getName() + " is missing. Put it back where it was.\n" + cur.update, BuildListener.FILE_MISSING);
             if (!r.dlcs.isEmpty()) {
                 for (File d : r.dlcs) if (d != null && d.isFile() && !desired.contains(d)) desired.add(d);
             } else {
