@@ -160,6 +160,21 @@ public final class ReadinessJvmTest {
         // Game settings' state chip: the driver in a few words from the kept facts, the GPU's name from GLES's renderer string
         check("Qualcomm 842.44".equals(Readiness.driverWord(Readiness.facts("driver.id=8\ndriver.version=0x8034a02c"))), "Qualcomm's driver version as its build string shows it");
         check("Turnip 26.1.0".equals(Readiness.driverWord(Readiness.facts("driver.id=18\ndriver.version=0x6801000"))), "Turnip's Mesa version (VK_DRIVER_ID_MESA_TURNIP = 18)");
+        // the driver the overlay names: the one that runs, not the launcher's pick
+        String qc = "driver.id=8\ndriver.version=0x8034a02c\ndriver.custom=\n", tu = "driver.id=18\ndriver.version=0x6801000\ndriver.custom=";
+        check("Turnip (T30)".equals(Readiness.running(Readiness.facts(tu + "t30\n"), "t30", "Turnip (T30)", null)), "the pick runs: its own name");
+        check("T".equals(Readiness.running(Readiness.facts(tu + "Turnip_v27__R3_\n"), "Turnip v27 (R3)", "T", null)), "the host writes a folder's other characters as _");
+        check("Qualcomm 842.44".equals(Readiness.running(Readiness.facts(qc), "t30", "Turnip (T30)", null)), "Turnip picked, the system driver forced by DM_VK_DRIVER=system or a pick that did not load");
+        check("Turnip 26.1.0".equals(Readiness.running(Readiness.facts(tu + "other\n"), "t30", "Turnip (T30)", null)), "another folder named by a line");
+        check("Qualcomm 842.44".equals(Readiness.running(Readiness.facts(qc), null, null, null)), "no pick: the system driver");
+        check(Readiness.running(Readiness.facts("driver.id=9\ndriver.custom=\n"), "t30", "Turnip (T30)", null) == null, "a system driver with no short name is never named as the pick");
+        check("Turnip (T30)".equals(Readiness.running(Readiness.facts("unchecked=no answer\n"), "t30", "Turnip (T30)", "x")) && "x".equals(Readiness.running(null, null, null, "x")), "no facts: the pick");
+        // the library in the picked folder did not load: the loader took the system's driver, the host still names the folder
+        String fell = "driver.id=8\ndriver.version=0x8034a02c\ndriver.custom=t30\n";
+        check("Qualcomm 842.44".equals(Readiness.running(Readiness.facts(fell), "t30", "Turnip (T30)", null)) && Readiness.customRuns(Readiness.facts(fell), "Turnip (T30)", null).isEmpty(), "Qualcomm's own driver is no Turnip");
+        check("Qualcomm 842.44".equals(Readiness.running(Readiness.facts(fell), "t30", "Mesa build", "Qualcomm 842.44")), "the system driver's very version");
+        check("Adreno 850 (v850)".equals(Readiness.running(Readiness.facts(fell), "t30", "Adreno 850 (v850)", "Qualcomm 744.1")), "a Qualcomm driver from another phone runs");
+        check(Readiness.running(Readiness.facts("error=x\ndriver.custom=\n"), "t30", "Turnip (T30)", null) == null, "no device, and no custom driver opened: not the pick");
         check(Readiness.driverWord(Readiness.facts("driver.id=13\ndriver.version=0x6801000")) == null, "LLVMpipe (13) is not Turnip");
         check(Readiness.driverWord(Readiness.facts("driver.id=9\ndriver.version=0x1")) == null && Readiness.driverWord(Readiness.facts("")) == null, "another driver, or none known");
         check("Adreno 840".equals(Readiness.gpuName("Adreno (TM) 840")) && Readiness.gpuName(" ") == null && Readiness.gpuName(null) == null, "the GPU's name");

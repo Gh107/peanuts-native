@@ -783,8 +783,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String fallbackId = driverFallbackId();
         String gpuNote = GpuDriver.env(this, id, fallbackId, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
-        GpuDriver.Info hudDrv = GpuDriver.selected(this, id, fallbackId);
-        dev.peanuts.overlay.Hud.driver(hudDrv != null ? hudDrv.label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
         // the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
@@ -886,8 +884,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rFacts = f;
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
-        // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
+        String pickedLabel = picked == null ? null : picked.label(), system = Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM));
+        dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system));   // PEANUTS: the overlay's DRV row
+        String ran = Readiness.customRuns(f, pickedLabel, system);
+        if (ran != null) ExitWatch.driver(ran);
+        ExitWatch.card(driverFallbackId());
+        // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
         boolean ownPick = picked != null && picked.dir.getName().equals(probedChoice);
         KnownDrivers.Bad bad = ownPick ? KnownDrivers.find(f, null, picked.name, picked.description, picked.version) : KnownDrivers.find(f, null);
         badDriverLine = bad == null ? null : KnownDrivers.logLine(bad, ownPick ? picked.label() : null);
@@ -1347,7 +1350,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void end() {
-        ExitWatch.stopped();
+        if (dev.peanuts.ui.StartCover.stoppedItself()) ExitWatch.died();
+        else ExitWatch.stopped();
         backToFrontend();
         finish();
         // On its own handler: onDestroy clears ui's callbacks
