@@ -152,10 +152,7 @@ static VkResult VKAPI_CALL fp_ccp(VkDevice d, VkPipelineCache c, uint32_t n, con
 }
 static void wd_wrap(void);   // the watchdog's stamps on the blocking driver calls (below, with the hang handling)
 static void fp_wrap_compiles(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    g_compile_trace = cfg && cfg->dev.compile_trace ? 1 : 0;
-#endif
+    g_compile_trace = DEV_CFG(dev.compile_trace, 0) ? 1 : 0;
     if (vka_fp_guest() && !g_compile_trace) return;
     if ((g_csm = vk.vkCreateShaderModule)) vk.vkCreateShaderModule = fp_csm;
     if ((g_cgp = vk.vkCreateGraphicsPipelines)) vk.vkCreateGraphicsPipelines = fp_cgp;

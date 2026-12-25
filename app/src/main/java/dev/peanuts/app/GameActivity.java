@@ -1183,6 +1183,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
             ui.postDelayed(this::noteOwnRate, 30000);
             hostRunning = true;
+            ProgramSwitchActivity.ranWith = new android.content.Intent(getIntent());
             prewarmTick();   // startup shader progress
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
@@ -1416,11 +1417,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /**
      * oe::ExecuteProgram(index, param) from nxlaunch.c (exec_program_cb, a plain host thread; the host stopped audio and graphics): the launch parameter goes into a
      * cache file, the save lock is released and ProgramSwitchActivity starts on this screen's display, which waits for this process to end and starts program index.
-     * true once it is started and this screen finishes (the host then exits); false leaves the game running: no game screen, a shader capture, a Local Play room
+     * true once it is started and this screen finishes (the host then exits); false leaves the game running: no game screen, a shader capture, a Local Play room. index -1: this start once more (ProgramSwitchActivity.ranWith)
      */
     static boolean executeProgram(int index, byte[] param) {
         final GameActivity a = activeInstance;
-        if (a == null || a.isFinishing() || dev.peanuts.build.ShaderCapture.active(a) || dev.peanuts.local.LocalStart.active()) return false;
+        if (a == null || a.isFinishing() || index < 0 && (!a.resumedNow || ProgramSwitchActivity.ranWith == null) || dev.peanuts.build.ShaderCapture.active(a) || dev.peanuts.local.LocalStart.active()) return false;
         String paramPath = null;
         if (param != null && param.length > 0) {
             File dst = new File(a.getCacheDir(), "oe-launch-" + android.os.Process.myPid() + "-" + execSeq.incrementAndGet() + ".bin"), tmp = new File(dst.getPath() + ".tmp");
@@ -1434,7 +1435,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         final java.util.concurrent.atomic.AtomicInteger step = new java.util.concurrent.atomic.AtomicInteger();   // 0 waiting, 1 running, 2 too late (refused), 3 taken
         a.ui.post(() -> {
             try {
-                if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing()) return;
+                if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing() || index < 0 && !a.resumedNow) return;
                 ExitWatch.stopped();
                 dev.peanuts.launch.PlayTime.flush(a);
                 dev.peanuts.companion.Companion.stop(a);
@@ -1453,6 +1454,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                         .putExtra("from_program", (int) (Long.parseUnsignedLong(cur.getStringExtra("title_id"), 16) & 0xF))   // DM_PREV_PROGRAM of the next program
                         .putExtra("display_id", display);
                 if (paramFile != null) sw.putExtra("param_file", paramFile);
+                if (index < 0) sw.putExtra(ProgramSwitchActivity.AGAIN, ProgramSwitchActivity.startAgain(a));
                 for (String k : new String[] {"no_pause", "show_when_locked"}) if (cur.getBooleanExtra(k, false)) sw.putExtra(k, true);
                 String who = cur.getStringExtra(dev.peanuts.users.WhoPlays.EXTRA);
                 if (who != null) sw.putExtra(dev.peanuts.users.WhoPlays.EXTRA, who);   // the same player: the next program opens the same user's save

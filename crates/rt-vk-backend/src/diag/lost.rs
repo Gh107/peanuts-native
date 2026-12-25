@@ -142,17 +142,19 @@ struct Open {
 }
 
 impl Open {
-    fn save(&self) {
+    /// Whether it was written.
+    fn save(&self) -> bool {
         // A rename replaces the file whole. The process ends soon after a loss, but the system goes on: no sync is needed.
         let tmp = self.path.with_extension("tmp");
-        if let Err(e) = std::fs::write(&tmp, self.lost.render())
-            .and_then(|()| std::fs::rename(&tmp, &self.path))
-        {
+        let done = std::fs::write(&tmp, self.lost.render())
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
+        if let Err(e) = &done {
             say(&format!(
                 "[RED] vk: {} not written ({e}): the next start does not know of the lost GPU",
                 self.path.display()
             ));
         }
+        done.is_ok()
     }
 }
 
@@ -308,12 +310,12 @@ pub extern "C" fn pn_vkb_lost_may_restart() -> bool {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     with(|o| {
+        // (not when it cannot be noted: a game that loses the GPU at every start would start for ever)
         let may = o.over && o.lost.may_restart(now);
-        if may {
+        may && {
             o.lost.restarted = now;
-            o.save();
+            o.save()
         }
-        may
     })
     .unwrap_or(false)
 }
@@ -544,5 +546,8 @@ mod tests {
         assert!(!start("another driver"));
         assert!(!pn_vkb_lost_may_restart(), "no loss in this run");
         std::fs::remove_dir_all(&dir).unwrap();
+        start("a");
+        lose(1);
+        assert!(!pn_vkb_lost_may_restart(), "it cannot be noted");
     }
 }

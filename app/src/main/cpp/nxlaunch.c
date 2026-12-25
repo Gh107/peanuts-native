@@ -100,6 +100,8 @@ void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held a
 #pragma weak nxhost_exec_program_callback
 #pragma weak nxhost_save_failed_callback
 void nxhost_save_failed_callback(void (*fn)(void *ctx, int err), void *ctx);   // crates/rt-horizon save_notice.rs
+#pragma weak nxhost_gpu_lost_callback
+void nxhost_gpu_lost_callback(int (*fn)(void *ctx, const char *why), void *ctx);   // vka_dev.c: asked once the GPU is lost; nonzero: the launcher starts the game again
 
 // ---- Log: the host's stdout and stderr go straight into the log file (nothing is lost when the process dies), and a thread copies new lines to logcat ----
 // At the end of the file the thread sleeps until the file is written (inotify IN_MODIFY), not on a 20 ms timer: the timer woke it 50 times a second for the whole game,
@@ -336,6 +338,11 @@ static int exec_program_cb(void *ctx, int index, const void *param, size_t size)
     nanosleep(&ts, NULL);
     return 1;
 }
+// The host lost the GPU (vka_dev.c hang_exit_main): the same program again, with what it was started with. Audio and graphics still run; taken, the host ends right after
+static int gpu_lost_cb(void *ctx, const char *why) {
+    fprintf(stderr, "[nxlaunch] the GPU was lost (%s): the game is to start again\n", why);
+    return exec_program_cb(ctx, -1, NULL, 0);
+}
 static void exec_program_setup(JNIEnv *env) {
     if (!nxhost_exec_program_callback) return;
     jclass k = (*env)->FindClass(env, "dev/peanuts/app/GameActivity");
@@ -343,6 +350,7 @@ static void exec_program_setup(JNIEnv *env) {
     if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] ExecuteProgram: no GameActivity.executeProgram: the game stays in this program\n"); return; }
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
+    if (nxhost_gpu_lost_callback) nxhost_gpu_lost_callback(gpu_lost_cb, NULL);
 }
 // ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has GameActivity.saveFailed say it ----
 static jclass g_sf_class; static jmethodID g_sf_say;
