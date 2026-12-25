@@ -29,6 +29,11 @@ mem_alias	0x10000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 
+# ---- Threads ----
+# PEANUTS: the game makes its heaps without a lock, and its file loader and scene threads share core 0, where Horizon never runs two at once. The host does, and a new game
+# crashed once in the mode choice (README.md, "Two threads in one heap"). The lock holds for the first 20 s; it goes once the host keeps the threads of a core apart for every game
+core_preempt	lock
+
 # ---- Shader split ----
 shader_groups	/ObjectData/=objectdata /StageData/=stagedata /SoundData/=sounddata /LayoutData/=layoutdata /LocalizedData/=localizeddata /EventData/=eventdata /MovieData/=moviedata /SystemData/=systemdata /ShaderData/=shaderdata /EffectData/=effectdata
 shader_note	Super Mario Odyssey shaders

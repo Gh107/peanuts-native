@@ -133,6 +133,14 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Found on:** [Tomodachi Life: Living the Dream](../../games/010051F0207B2000/README.md#the-boot-crash-in-the-font-engine) 1.0.4, with one save on the AYN Thor: before the fix the crash came in 3 of 8 boots on Turnip, and in 8 of 15 in an earlier series; with the fix in none of 24 (16 on Turnip, 8 on Qualcomm's driver), while the log showed the job worker taking the engine between two calls of the `Scene Prepare Thread` in 6 of them ([PR #86](https://github.com/igawa6/peanuts-native/pull/86) had 1 crash in 3 boots).
 - **Open:** other per-core data that a game keeps without a lock can race the same way, for example caches or queues indexed by `GetCurrentCoreNumber`. Only the font engine is covered here.
 
+### Two threads of one core in a heap without a lock
+
+- **Symptom:** a rare crash while a scene or a boot loads, in the game's own code, on an object whose first words belong to another object: a virtual call that lands in an unrelated function, a heap block that is given out twice (Super Mario Odyssey: `CRASH sig=11 addr=0 pc=main+0x954fc4` at the first mode choice).
+- **Cause:** Horizon runs one thread of a core at a time, so a game may share an unlocked heap between threads that are pinned to one core. The host gives each thread a pthread and holds a waker only for a woken thread of higher priority ([Same-core wake handoffs](#same-core-wake-handoffs)). A woken thread of lower priority runs beside its waker, and both change the heap's free list.
+- **Fix:** `core_preempt lock` in the game's profile: the threads of a core take turns for the first 20 s (`DM_CORE_LOCK_SECS`). A waiter of higher priority still stops the holder anywhere in guest code, so it makes the race rare, not impossible. No rule for every game yet.
+- **Check:** `make -C engine/host/tests GAME=<id> peanuts-same-core`: without the lock a waker of priority 45 sees the count of the woken thread of priority 47 move all the time, with it only at the turns.
+- **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md#threads).
+
 ### Simultaneous crashes of several threads
 
 - **Symptom:** several threads crash at once and the dumps interleave, then the process hangs instead of exiting.
