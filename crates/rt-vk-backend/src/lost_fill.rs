@@ -9,8 +9,8 @@
 //! was there: a counter not reset, a list not emptied.
 //!
 //! So the table of the device's functions gets [`fill`] in the driver's place: the first 64 bytes of such a fill are an
-//! update, the rest begins beside the boundary. A longer fill has its last part, shorter than 64 KiB, made by itself, as it
-//! could begin at such a place. Every fill of the replay goes through the table. Other drivers keep their function.
+//! update, the rest begins beside the boundary. Longer fills, and those that only cross a boundary, the driver makes right.
+//! Every fill of the replay goes through the table. Other drivers keep their function.
 
 use crate::texture::PnVkbFn;
 use std::ffi::c_void;
@@ -28,34 +28,15 @@ static DRIVER: OnceLock<(Fill, Update)> = OnceLock::new();
 const BLOCK: u64 = 1 << 16;
 /// The bytes written by an update where a fill may not begin.
 const HEAD: u64 = 64;
-const WHOLE: u64 = u64::MAX; // VK_WHOLE_SIZE
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
-    Fill,
-    Update,
-}
-
-/// The parts of a fill of `size` bytes at `at`, each with its place and size.
-fn parts(at: u64, size: u64) -> impl Iterator<Item = (Part, u64, u64)> {
-    let blocks = if size == WHOLE {
-        size
-    } else {
-        size & !(BLOCK - 1)
-    };
-    let (rest_at, rest) = (at.wrapping_add(blocks), size - blocks);
-    let head = if rest_at != 0 && rest_at % BLOCK == 0 {
-        rest.min(HEAD)
+/// How many bytes of a fill of `size` bytes at `at` an update has to write: those at its start, 0 for a fill the driver makes.
+/// `VK_WHOLE_SIZE` is a large size here, and no caller has it.
+fn head(at: u64, size: u64) -> u64 {
+    if at != 0 && at % BLOCK == 0 && size < BLOCK {
+        size.min(HEAD)
     } else {
         0
-    };
-    [
-        (Part::Fill, at, blocks),
-        (Part::Update, rest_at, head),
-        (Part::Fill, rest_at.wrapping_add(head), rest - head),
-    ]
-    .into_iter()
-    .filter(|part| part.2 != 0)
+    }
 }
 
 /// `vkCmdFillBuffer`.
@@ -63,14 +44,15 @@ unsafe extern "C" fn fill(cmd: *mut c_void, buffer: u64, at: u64, size: u64, val
     let Some(&(fill, update)) = DRIVER.get() else {
         return;
     };
+    let head = head(at, size);
     let words = [value; HEAD as usize / 4];
-    for (part, at, size) in parts(at, size) {
-        // SAFETY: the caller's command buffer and buffer, inside the range it gave; the update takes the words with the call.
-        unsafe {
-            match part {
-                Part::Fill => fill(cmd, buffer, at, size, value),
-                Part::Update => update(cmd, buffer, at, size, words.as_ptr().cast()),
-            }
+    // SAFETY: the caller's command buffer and buffer, inside the range it gave; the update takes the words with the call.
+    unsafe {
+        if head != 0 {
+            update(cmd, buffer, at, head, words.as_ptr().cast());
+        }
+        if head < size {
+            fill(cmd, buffer, at + head, size - head, value);
         }
     }
 }
@@ -117,34 +99,21 @@ mod tests {
     const KB: u64 = 1024;
 
     #[test]
-    fn a_short_fill_is_split_only_at_a_block_other_than_the_first() {
-        use Part::*;
-        let of = |at, size| parts(at, size).collect::<Vec<_>>();
-        assert_eq!(of(0, 4), [(Fill, 0, 4)]);
-        assert_eq!(of(64 * KB + 64, 4096), [(Fill, 64 * KB + 64, 4096)]);
-        assert_eq!(of(92 * KB, 60 * KB), [(Fill, 92 * KB, 60 * KB)]);
-        assert_eq!(of(64 * KB, 4), [(Update, 64 * KB, 4)]);
-        assert_eq!(of(64 * KB, 64), [(Update, 64 * KB, 64)]);
-        assert_eq!(
-            of(128 * KB, 4096),
-            [(Update, 128 * KB, 64), (Fill, 128 * KB + 64, 4032)]
-        );
-        // whole blocks, and what is left of a longer fill
-        assert_eq!(of(64 * KB, 64 * KB), [(Fill, 64 * KB, 64 * KB)]);
-        assert_eq!(
-            of(0, 65 * KB),
-            [
-                (Fill, 0, 64 * KB),
-                (Update, 64 * KB, 64),
-                (Fill, 64 * KB + 64, KB - 64)
-            ]
-        );
-        assert_eq!(
-            of(4 * KB, 65 * KB),
-            [(Fill, 4 * KB, 64 * KB), (Fill, 68 * KB, KB)]
-        );
-        assert_eq!(of(64 * KB, WHOLE), [(Fill, 64 * KB, WHOLE)]);
-        assert_eq!(of(64 * KB, 0), []);
+    fn only_a_short_fill_at_a_boundary_begins_with_an_update() {
+        for (at, size, want) in [
+            (0, 4, 0),
+            (64 * KB, 4, 4),
+            (64 * KB, 64, 64),
+            (128 * KB, 4096, 64),
+            (640 * KB, 64 * KB - 4, 64),
+            (64 * KB, 64 * KB, 0),
+            (64 * KB, 65 * KB, 0),
+            (64 * KB + 4, 4096, 0),
+            (60 * KB, 8 * KB, 0),
+            (64 * KB, u64::MAX, 0),
+        ] {
+            assert_eq!(head(at, size), want, "{size} bytes at {at}");
+        }
     }
 
     /// A driver that drops what Qualcomm's does, on a buffer of a megabyte.
