@@ -322,7 +322,7 @@ DELTA_HARNESS = """#ifdef __APPLE__
 int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "commit")) {   // as hle_fs.c commits: the changes of argv[2] (.work) since argv[3] (the save) into <save>.new, then the journal
         char neu[4200]; snprintf(neu, sizeof neu, "%%s.new", argv[3]);
-        if (plat_clone_changed(argv[2], argv[3], neu)) return 1;
+        int c = plat_clone_changed(argv[2], argv[3], neu); if (c) return c < 0;   // 1: nothing changed
         int r = plat_rename_swap(neu, argv[3]); if (!r) swap_rm_tree(neu); return r == -2 ? 2 : r ? 1 : 0;
     }
     if (argc == 4 && !strcmp(argv[1], "update")) return plat_update_tree(argv[2], argv[3]) ? 1 : 0;
@@ -543,7 +543,7 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
         self.assertIn('fs_case_insensitive(to)', body, 'plat_clone_changed asks before it copies a delta')
         self.assertIn('fold ? &clash : NULL', body, 'a folding volume has its names checked exactly')
         main = 'int main(int c, char **v) { return fs_case_insensitive(v[1]); }\n'
-        head = '#include <stdio.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
+        head = '#include <stdio.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
         fold = ('static int fold_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); *n++ = 0; DIR *d = opendir(q); struct dirent *e;\n'
                 'while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, n)) { char r[4400]; snprintf(r, sizeof r, "%s/%s", q, e->d_name); closedir(d); return lstat(r, st); }\n'
                 'if (d) closedir(d); errno = ENOENT; return -1; }\n#define lstat(p, s) fold_lstat(p, s)\n')
@@ -555,7 +555,7 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
             (d / 'dir').mkdir()
             self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'dir')]).returncode, 0, 'a case-sensitive volume keeps the delta copy')
             self.assertEqual(subprocess.run([str(d / 'ci'), str(d / 'dir')]).returncode, 1, 'a case-folding volume is found')
-            self.assertEqual(list((d / 'dir').iterdir()), [], 'the probe file is removed')
+            self.assertEqual(list((d / 'dir').iterdir()), [], 'nothing is written for it')
             self.assertEqual(subprocess.run([str(d / 'cs'), str(d / 'nope')]).returncode, 1, 'a folder that cannot be probed counts as folding')
 
     # A volume that folds case, simulated: lstat finds a name in any case (as Android's shared storage and an SD card do), and fs_case_insensitive says so

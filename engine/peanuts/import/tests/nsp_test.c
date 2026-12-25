@@ -24,7 +24,6 @@
 #include "nx_internal.h"
 #include "../../peanuts_nup.h"
 #include "nsp_fixture.h"
-
 // ---- the host around hle_fs.c
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }
 static _Atomic int g_prep_calls; static int g_prep_unprotect_at;   // the test of a destination that is write-protected: made writable at that call of the stand-in (0: never)
@@ -37,6 +36,7 @@ int dm_mii_standin(const char *dir) { (void)dir; return 0; }
 const char *dm_mod_rom_redirect(const char *rest) { (void)rest; return NULL; }
 void dm_mod_save_commit_extra(const char *name, const char *work_dir) { (void)name; (void)work_dir; }
 int dm_mod_save_hidden(const char *file) { (void)file; return 0; }
+bool pn_hz_save_failed(int err) { (void)err; return false; }   // rt-horizon save_notice.rs: no launcher here
 void dm_thread_service_request(void) {}
 void dm_thread_save_request(void) {}
 uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }

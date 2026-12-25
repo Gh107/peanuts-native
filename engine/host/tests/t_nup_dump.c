@@ -10,9 +10,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "../hle_fs.c"
+bool pn_hz_save_failed(int err) { (void)err; return false; }   // rt-horizon save_notice.rs: no launcher here
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }   // stubs, as in t_fs.c
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
-
 static uint64_t nfiles, nbytes, nbad, nraw_ns, nz_ns, nz_files, nz_bytes, peak;
 static uint8_t g_a[1 << 20], g_b[1 << 20];
 static uint64_t ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }

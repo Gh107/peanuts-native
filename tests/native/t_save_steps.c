@@ -28,7 +28,7 @@ extern int g_nfail;   // t_fs_stub.c: how often the player was told
 // The storage. NONE: every call goes through; KILL: the process ends before step `at`; ONE: step `at` fails; FULL: from step `at` on there is no space
 enum { NONE, KILL, ONE, FULL };
 static int how, at;
-static struct { int steps, first, told, ro; } *run;   // what a start left, for the parent: its steps, its first and last Commit (0 not reached, 1 taken, 2 refused), notices
+static struct { int steps, first, told, ro, open, shut; } *run;   // what a start left, for the parent: its steps, its first Commit (0 not reached, 1 taken, 2 refused), notices, syncs with the paths free and held
 static int step(int takes_space) {   // whether the call fails, with errno set
     int n = ++run->steps;
     if (how == KILL && n == at) _exit(9);
@@ -45,7 +45,26 @@ WRAP(int, mkdir, 1, (const char *a, mode_t m), a, m)
 WRAP(int, ftruncate, 1, (int f, off_t n), f, n)
 WRAP(ssize_t, write, 1, (int f, const void *b, size_t n), f, b, n)
 WRAP(ssize_t, pwrite, 1, (int f, const void *b, size_t n, off_t o), f, b, n, o)
-int __wrap_fsync(int f) { (void)f; return step(0) ? -1 : 0; }   // (nothing here outlives a power cut, and a real one is slow)
+static int no_list;   // the next folder of the save's work copy cannot be read
+DIR *__real_opendir(const char *p);
+DIR *__wrap_opendir(const char *p) {
+    if (no_list && strstr(p, ".work")) { no_list = 0; errno = EIO; return NULL; }
+    return __real_opendir(p);
+}
+static void (*meanwhile)(void);   // what another thread of the game does while a save is synced, once
+static pthread_t other;
+static void *plays_on(void *p) { ((void (*)(void))p)(); return NULL; }
+int __wrap_fsync(int f) {   // (nothing here outlives a power cut, and a real one is slow)
+    (void)f;
+    if (meanwhile && f >= 0) {
+        void (*play)(void) = meanwhile;
+        meanwhile = NULL;
+        pthread_create(&other, NULL, plays_on, (void *)play), usleep(100000);
+    }
+    if (pthread_mutex_trylock(&g_path_lock)) run->shut++;
+    else pthread_mutex_unlock(&g_path_lock), run->open++;
+    return step(0) ? -1 : 0;
+}
 int __real_open(const char *p, int flags, ...);
 int __wrap_open(const char *p, int flags, ...) {
     va_list v; va_start(v, flags); int mode = flags & O_CREAT ? va_arg(v, int) : 0; va_end(v);
@@ -74,6 +93,13 @@ static void old_save(void) {
     put("save:/a", "old a"), put("save:/b", "old b"), put("save:/m", "old m"), put("save:/kept", "kept"), h_fs_CreateDirectory("save:/d"), put("save:/d/x", "old x"), commit();
 }
 static void saves_once(void) { h_fs_MountSave("save", NULL), put_new(), commit(); }
+static void finds_no_folder(void) {   // its new "a" cannot even be looked up, and it saves all the same
+    h_fs_MountSave("save", NULL), h_fs_DeleteFile("save:/a"), no_list = 1, h_fs_CreateFile("save:/a", 0), commit();
+}
+static void reads_badly(void) {   // a read that failed is no reason to refuse what it saves then
+    int32_t type;
+    h_fs_MountSave("save", NULL), no_list = 1, h_fs_GetEntryType(&type, "save:/a"), put_new(), commit();
+}
 static void saves_twice(void) { saves_once(), put_new(), commit(); }
 static void only_mounts(void) { h_fs_MountSave("save", NULL); }
 static void asks_busy(void) {   // what a host that has to end asks (vka_dev.c hang_save_wait)
@@ -88,6 +114,26 @@ static void asks_busy(void) {   // what a host that has to end asks (vka_dev.c h
     pthread_mutex_unlock(&g_lock);
     run->first = right;
 }
+static void saves_nothing(void) { only_mounts(), commit(); run->steps = 0, commit(); put("save:/a", "old a"), commit(); }
+static void writes_and_saves(void) { run->first = 0, put("save:/later", "later"), run->first = 0, commit(); }
+static void remounts(void) { put("save:/later", "later"), h_fs_Unmount("save"), h_fs_MountSave("save", NULL), h_fs_MountDeviceSave("dev"), commit(); }
+static void two_at_once(void (*play)(void)) { h_fs_MountSave("save", NULL), put_new(), meanwhile = play, h_fs_Commit("save"), pthread_join(other, NULL); }
+static void two_saves_at_once(void) { two_at_once(writes_and_saves); }
+static void a_save_and_a_mount(void) { two_at_once(remounts); }
+static void saves_beside_a_reader(void) { h_fs_MountSaveRO("read", 0, NULL), saves_once(); }
+
+// One small change to a save, committed: the next start finds just that
+static void one_file_less(void) { h_fs_DeleteFile("save:/kept"); }
+static void one_file_moved(void) { h_fs_RenameFile("save:/kept", "save:/d/kept"); }
+static void one_folder_more(void) { h_fs_CreateDirectory("save:/empty"); }
+static void one_folder_less(void) { h_fs_DeleteDirRec("save:/d"); }
+static void one_file_same_size(void) { put("save:/kept", "tpek"); }
+static void one_file_empty(void) { h_fs_CreateFile("save:/zero", 0); }
+static void (*const small[])(void) = {one_file_less, one_file_moved, one_folder_more, one_folder_less, one_file_same_size, one_file_empty};
+static const char *const small_save[] = {"a=old a;b=old b;d{x=old x;}m=old m;", "a=old a;b=old b;d{kept=kept;x=old x;}m=old m;", "a=old a;b=old b;d{x=old x;}empty{}kept=kept;m=old m;",
+    "a=old a;b=old b;kept=kept;m=old m;", "a=old a;b=old b;d{x=old x;}kept=tpek;m=old m;", "a=old a;b=old b;d{x=old x;}kept=kept;m=old m;zero=;"};
+static int which;
+static void one_change(void) { only_mounts(), small[which](), commit(); }
 
 static char base[600], save[700], quiet[700];
 static int start(void (*play)(void), int mode, int n) {   // whether it got to its end
@@ -174,6 +220,30 @@ int main(int argc, char **argv) {
     }
     fresh();
     if (start(asks_busy, NONE, 0) != 1 || !run->first) wrong("a save is busy from its first write to its Commit", NONE, 0, 0, "");
+    fresh(), start(finds_no_folder, NONE, 0);
+    if (run->first != 2 || !run->told || found(NONE, 0, 0) != 1) wrong("a save without a file that could not be made is taken", NONE, 0, 0, "");
+    fresh(), start(reads_badly, NONE, 0);
+    if (run->first != 1 || found(NONE, 0, 0) != 2) wrong("a read that failed costs the save", NONE, 0, 0, "");
+    for (which = 0; which < (int)(sizeof small / sizeof *small); which++) {
+        char got[4096] = "";
+        fresh();
+        if (start(one_change, NONE, 0) != 1 || run->first != 1) wrong("one small change is not committed", NONE, which, 0, "");
+        start(only_mounts, NONE, 0), tree(save, got, sizeof got);
+        if (strcmp(got, small_save[which])) wrong("one small change is not in the next start's save", NONE, which, 0, got);
+    }
+    fresh(), start(saves_once, NONE, 0);
+    if (run->shut || run->open < 5) wrong("the game's other files wait while a save is synced", NONE, 0, 0, "");
+    for (int k = 0; k < 2; k++) {
+        char got[4096] = "";
+        fresh();
+        if (start(k ? a_save_and_a_mount : two_saves_at_once, NONE, 0) != 1 || run->first != 1) wrong("two threads of the game that save at once", NONE, k, 0, "");
+        start(only_mounts, NONE, 0), tree(save, got, sizeof got);
+        if (strcmp(got, "a=new a;b=new b, longer than the old one;e{y=new y;}kept=kept;later=later;m=new m;")) wrong("a write beside a Commit is lost", NONE, k, 0, got);
+    }
+    fresh(), start(saves_beside_a_reader, NONE, 0);
+    if (run->open || run->shut < 5) wrong("a save that is also mounted to be read is swapped under its reader", NONE, 0, 0, "");
+    fresh(), start(saves_nothing, NONE, 0);
+    if (run->open || run->shut || found(NONE, 0, 0) != 1) wrong("a Commit with nothing new writes to the storage", NONE, 0, 0, "");
     fresh(), start(saves_once, KILL, 1);
     for (int k = 1; k <= 2; k++) {   // a power cut while a marker was written: the file is there, its text is not
         char m[800]; snprintf(m, sizeof m, "%s.pend%d", save, k);

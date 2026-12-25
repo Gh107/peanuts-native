@@ -346,13 +346,13 @@ static void exec_program_setup(JNIEnv *env) {
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
 }
-// ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has GameActivity.saveFailed say it ----
+// ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has SaveFailed.say say it ----
 static jclass g_sf_class; static jmethodID g_sf_say;
 static void *save_failed_thread(void *err) {
     JNIEnv *env = NULL; JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxsavefailed", NULL};
     if ((*g_vm)->AttachCurrentThread(g_vm, &env, &a) != JNI_OK) { fprintf(stderr, "[RED] [nxlaunch] save failed: cannot attach to the VM, the player is not told\n"); return NULL; }
     (*env)->CallStaticVoidMethod(env, g_sf_class, g_sf_say, (jint)(intptr_t)err);
-    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: GameActivity.saveFailed threw, the player is not told\n"); }
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: SaveFailed.say threw, the player is not told\n"); }
     (*g_vm)->DetachCurrentThread(g_vm);
     return NULL;
 }
@@ -363,9 +363,9 @@ static void save_failed(void *ctx, int err) {
 }
 static void save_failed_setup(JNIEnv *env) {
     if (!nxhost_save_failed_callback) return;
-    jclass k = (*env)->FindClass(env, "dev/peanuts/app/GameActivity");
-    jmethodID m = k ? (*env)->GetStaticMethodID(env, k, "saveFailed", "(I)V") : NULL;
-    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: no GameActivity.saveFailed: only the log says it\n"); return; }
+    jclass k = (*env)->FindClass(env, "dev/peanuts/app/SaveFailed");
+    jmethodID m = k ? (*env)->GetStaticMethodID(env, k, "say", "(I)V") : NULL;
+    if (!m || (!g_vm && (*env)->GetJavaVM(env, &g_vm) != JNI_OK)) { (*env)->ExceptionClear(env); fprintf(stderr, "[RED] [nxlaunch] save failed: no SaveFailed.say: only the log says it\n"); return; }
     g_sf_class = (*env)->NewGlobalRef(env, k); g_sf_say = m;
     nxhost_save_failed_callback(save_failed, NULL);
 }

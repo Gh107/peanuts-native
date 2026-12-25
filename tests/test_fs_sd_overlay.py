@@ -83,6 +83,7 @@ static mount_t g_mnt[1]; static int g_nmnt;
 static int host_path(const char *p, char *out, size_t n, int *ro) { return host_path_ex(p, out, n, ro, 0); }
 #include "names.c"
 #define err_res(op, p) -1
+#define err_change(op, p) -1
 #define HP_EX(path, create) PATH_LOCK(); char hp[1024]; int ro = 0; if (!host_path_ex(path, hp, sizeof hp, &ro, create)) return err_res("path", path)
 #define HP(path) HP_EX(path, 0)
 #define RW() if (ro) return -1

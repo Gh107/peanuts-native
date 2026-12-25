@@ -42,7 +42,6 @@ static uint64_t g_obj;            // the game's course object (cup table at +0, 
 static int g_has_pass, g_page;   // the cup select's page: 0 the base cups, 1 the pass's, 2 and up the extra cups, 12 a page
 static _Atomic int g_race_id = -1;   // the track of the race being loaded or run (the course sound's set-up, K_SOUND): its music (cups_rom_redirect)
 static pthread_once_t g_table_once = PTHREAD_ONCE_INIT;   // the cups table loads once, at the first course object or main menu
-
 static int extra_cup(int64_t c) { return c >= BASE_CUPS && c < BASE_CUPS + g.ncups; }
 static int extra_id(int64_t id) { return id >= BASE_IDS && id < BASE_IDS + g.ntracks; }
 static int name_ok(const char *s, size_t max) {
@@ -52,7 +51,6 @@ static int name_ok(const char *s, size_t max) {
     return 1;
 }
 static int number(const char *s, uint32_t *out) { char *e; unsigned long v = strtoul(s, &e, 10); if (!*s || *e || v > 0xffffffffUL) return 0; *out = (uint32_t)v; return 1; }
-
 // A track's enum name -> its ID (the position in main's comma-separated track list minus 1), or -1
 static int track_id(const char *list, const char *name) {
     int idx = 0; size_t n = strlen(name);
@@ -326,7 +324,9 @@ static int cups_save_hidden(const char *f) {
     for (int i = 2; i < 5; i++) if (f[i] < '0' || f[i] > '9') return 0;
     const char *d = mod_env_get("DM_SAVE"); char path[1100];
     snprintf(path, sizeof path, "%s/%s", d ? d : "", REC_FILE);
-    return d && !access(path, F_OK);
+    static _Atomic int there;   // once seen it stays: a Commit on another thread moves the file aside for a moment
+    if (d && !access(path, F_OK)) there = 1;
+    return there;
 }
 // Before UserSave's commit: the save's records file again, the entries made in this run in their saved form and the others as read
 static void cups_save_commit_extra(const char *name, const char *work_dir) {

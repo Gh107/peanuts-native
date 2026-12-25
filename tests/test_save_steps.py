@@ -17,7 +17,7 @@ else:
     from native_tools import HOST_CC, ROOT, host_hal_lib
     from test_mount_root import FROM, TO
 
-STEPS = ("rename", "unlink", "unlinkat", "rmdir", "remove", "mkdir", "ftruncate", "write", "pwrite", "fsync", "open")
+STEPS = ("rename", "unlink", "unlinkat", "rmdir", "remove", "mkdir", "ftruncate", "write", "pwrite", "fsync", "open", "opendir")
 
 
 @unittest.skipUnless(sys.platform == "linux" and HOST_CC, "the host's files build as if for Android on Linux")

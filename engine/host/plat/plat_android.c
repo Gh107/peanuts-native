@@ -29,9 +29,7 @@ __attribute__((constructor)) static void fd_log_init(void) { const char *e = pn_
 #include <sys/uio.h>
 #include <sys/xattr.h>
 #include <unistd.h>
-
 #define RED_ONCE(...) do { static _Atomic int once_; if (!atomic_exchange(&once_, 1)) LOG("[RED] " __VA_ARGS__); } while (0)
-
 // ---- Object file conventions ----
 // The tables are ELF sections; the linker bounds each by __start_<name> / __stop_<name>. Weak: an image without the section has none
 #define TABLE(n) extern const char __start_##n[] __attribute__((weak, visibility("hidden"))), __stop_##n[] __attribute__((weak, visibility("hidden")));
@@ -44,7 +42,6 @@ const void *plat_table(const char *name, unsigned long *size) {
     *size = b && e > b ? (unsigned long)(e - b) : 0;
     return *size ? b : NULL;
 }
-
 // ---- Time ----
 uint64_t plat_clock_ns(clockid_t c) { struct timespec ts; clock_gettime(c, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
 uint64_t plat_abs_time(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
@@ -62,7 +59,6 @@ int64_t plat_process_age_ns(void) {   // starttime (field 22 of /proc/self/stat,
     long hz = sysconf(_SC_CLK_TCK); if (f != 22 || hz <= 0) return -1;
     return (int64_t)plat_clock_ns(CLOCK_BOOTTIME) - (int64_t)(start * (1000000000ull / (unsigned long long)hz));
 }
-
 // ---- Memory ----
 // process_vm_readv / writev on this process: the kernel copies and fails with EFAULT on a page that is not mapped (readable / writable), as vm_read_overwrite / vm_write do
 static int vm_copy(uint64_t addr, void *local, size_t len, int wr) {
@@ -242,7 +238,6 @@ int64_t plat_footprint_bytes(void) {
     unsigned long long total, rss; if (sscanf(b, "%llu %llu", &total, &rss) != 2) return -1;
     return (int64_t)(rss * (unsigned long long)getpagesize());
 }
-
 struct plat_zone { char unused; };
 static struct plat_zone g_zone;
 plat_zone_t *plat_zone_create(const char *name) { (void)name; return &g_zone; }   // Scudo's heap: the accounting goes by malloc_usable_size
@@ -252,7 +247,6 @@ void *plat_zone_realloc(plat_zone_t *z, void *p, size_t n) { (void)z; return rea
 void plat_zone_free(plat_zone_t *z, void *p) { (void)z; free(p); }
 size_t plat_malloc_size(const void *p) { return malloc_usable_size(p); }
 size_t plat_malloc_good_size(size_t n) { return n; }   // Scudo has no such query; asking for exactly n is always right
-
 // ---- Guest thread slots ----
 // Bionic's thread pointer (tpidr_el0) points at its TCB; slot 2 (TLS_SLOT_APP, tpidr_el0 + 0x10) is the one Bionic leaves to applications since Android 10. It holds this
 // thread's plat_slots_t; the rewritten code loads it and adds the key page entry (the slot's offset). Every thread that runs guest code gets one before it does (guest_thread_init)
@@ -283,7 +277,6 @@ void plat_slot_check(uint64_t off) {   // the load the rewritten code makes: [[t
     if (!base || *(uint64_t *)(base + off) != 0x1234) die("thread slot layout mismatch (key page entry %#llx)", (unsigned long long)off);
     dm_slot_set(18, 0);
 }
-
 // ---- Threads ----
 plat_thread_t plat_thread_of(pthread_t t) { return (plat_thread_t)pthread_gettid_np(t); }
 plat_thread_t plat_thread_self(void) { return (plat_thread_t)gettid(); }
@@ -298,7 +291,6 @@ void plat_thread_stack(uint64_t *top, uint64_t *size) {
     if (g < n) { lo = (char *)lo + g; n -= g; }
     *top = (uint64_t)(uintptr_t)lo + n; *size = n;
 }
-
 // Suspension without ptrace: a real-time signal stops the thread in its handler, which saves the registers from its ucontext and waits on a futex until the resume. One thread at a time
 // (the dumps stop threads one by one). The handler runs on the thread's signal stack (SA_ONSTACK): Linux has no red zone, and the rewritten guest code parks registers below sp
 static struct { pthread_mutex_t mu; _Atomic int state; _Atomic pid_t tid; plat_regs_t regs; } g_susp = {PTHREAD_MUTEX_INITIALIZER, 0, 0, {{0}}};
@@ -387,7 +379,6 @@ plat_qos_t plat_qos_of(pthread_t t) {
 }
 void *plat_qos_override_start(pthread_t t, plat_qos_t q) { (void)t; (void)q; return NULL; }   // no priority lending between threads of an app
 void plat_qos_override_end(void *ov) { (void)ov; }
-
 struct plat_sem { sem_t s; };
 plat_sem_t *plat_sem_create(long value) { plat_sem_t *s = malloc(sizeof *s); if (s && sem_init(&s->s, 0, (unsigned)value)) { free(s); s = NULL; } return s; }
 void plat_sem_signal(plat_sem_t *s) { sem_post(&s->s); }
@@ -403,7 +394,6 @@ int plat_cond_timedwait_rel(pthread_cond_t *cv, pthread_mutex_t *mu, const struc
     struct timespec ts = {(time_t)(dl / 1000000000ull), (long)(dl % 1000000000ull)};
     return pthread_cond_clockwait(cv, mu, CLOCK_MONOTONIC, &ts);
 }
-
 typedef struct qjob { void (*fn)(void *); void *ctx; struct qjob *next; } qjob;
 struct plat_queue { pthread_mutex_t mu; pthread_cond_t cv; qjob *head, *tail; char name[16]; };
 static void *queue_run(void *p) {
@@ -455,7 +445,6 @@ void plat_on_signal(int sig, void (*fn)(void *), void *ctx) {
     struct sigaction sa = {.sa_handler = on_sig_pipe, .sa_flags = SA_RESTART | SA_ONSTACK}; sigemptyset(&sa.sa_mask); sigaction(sig, &sa, NULL);
     pthread_mutex_unlock(&mu);
 }
-
 // ---- Signal contexts ----
 // The kernel's records after the general registers in __reserved: fpsimd_context first, then esr_context for a fault
 static struct _aarch64_ctx *uc_record(ucontext_t *uc, uint32_t magic) {
@@ -474,7 +463,6 @@ struct fpsimd_context *plat_uc_fpsimd(ucontext_t *uc) {
     return f ? f : &none;
 }
 uint64_t plat_uc_esr(ucontext_t *uc) { struct esr_context *e = (struct esr_context *)uc_record(uc, ESR_MAGIC); return e ? e->esr : 0; }
-
 // ---- Files ----
 // No copy-on-write clone on ext4 / f2fs: a full copy of the tree, with the guest names (xattrs) and times. The target must not exist, as for clonefile
 static int copy_file(const char *from, const char *to, const struct stat *st, int times) {   // times (a delta commit's copy keeps none)
@@ -520,7 +508,6 @@ static void note_report(const char *a, const char *b) {
     if (g_note.more) LOG("save commit: and %d more changed files", g_note.more);
     g_note.root[0] = 0;
 }
-
 static int file_same(const char *x, const struct stat *sx, const char *y);
 // base (a commit's full copy, #1270): a file whose content differs from base's is written without its old time, so it has the time of this
 // write. Its .work time is no proof of a change: a write through Android's shared storage (FUSE) can leave it as it was, and the new save kept the old one's
@@ -556,7 +543,6 @@ static void swap_dir_meta(const char *a, const char *b) {
     }
     copy_xattrs(a, b);
 }
-
 // delta commits (#571): a commit copies only what changed since the save, listing everything it keeps in .dm-keep; a mount updates .work in place
 static int swap_rm_tree(const char *p);
 static int xattrs_same(const char *x, const char *y) {
@@ -640,7 +626,6 @@ static int names_load(const char *dir, name_list *s) {   // a folder the old cop
     qsort(s->v, s->n, sizeof *s->v, name_cmp); return 0;
 }
 static int names_has(const name_list *s, const char *n) { return s->n && bsearch(&n, s->v, s->n, sizeof *s->v, name_cmp) != NULL; }
-
 // clash (a volume that folds case, else NULL): set, with -1, when a name of .work matches an old copy's name only by case; the caller then makes a full copy
 static int clone_changed(const char *from, const char *base, const char *to, const char *rel, keep_buf *k, int *clash) {
     char df[4200]; snprintf(df, sizeof df, "%s%s%s", from, *rel ? "/" : "", rel);
@@ -675,7 +660,16 @@ static int fs_case_insensitive(const char *dir) {
     char q[4200]; struct stat st; int n = snprintf(q, sizeof q, "%s", dir);
     if (n < 1 || n >= (int)sizeof q || !((q[n - 1] | 32) >= 'a' && (q[n - 1] | 32) <= 'z')) return 1;   // cannot tell: the safe answer checks the names
     q[n - 1] ^= 32;
-    return !lstat(q, &st);
+    return !lstat(q, &st) || errno != ENOENT || lstat(dir, &st);   // (an error tells nothing either)
+}
+static __thread size_t g_entries;
+static int count_entry(const char *p, const struct stat *st, int f, struct FTW *w) { (void)p; (void)st; (void)f; (void)w; g_entries++; return 0; }
+// Whether base has nothing but what is kept (k: its names, each ended by a 0; clone_changed found every one of them in it)
+static int only_kept(const char *base, const keep_buf *k) {
+    size_t n = 1;   // base itself
+    for (size_t i = 0; i < k->n; i++) n += !k->p[i];
+    g_entries = 0;
+    return !nftw(base, count_entry, 16, FTW_PHYS) && g_entries == n;
 }
 int plat_clone_changed(const char *from, const char *base, const char *to) {
     snprintf(g_note.root, sizeof g_note.root, "%s", to); g_note.n = g_note.more = 0;   // #1270
@@ -696,6 +690,10 @@ int plat_clone_changed(const char *from, const char *base, const char *to) {
         if (swap_rm_tree(to)) return -1;
         g_note.n = g_note.more = 0;
         return clone_tree(from, base, to);
+    }
+    if (!r && !g_note.n && only_kept(base, &k) && !rmdir(to)) {   // (a folder made for a changed one keeps it)
+        free(k.p);
+        return 1;
     }
     if (!r) {
         snprintf(m, sizeof m, "%s/.dm-keep", to);
@@ -731,7 +729,6 @@ int plat_update_tree(const char *from, const char *to) {
     struct stat st; if (lstat(to, &st) || !S_ISDIR(st.st_mode)) { errno = ENOENT; return -1; }
     return update_tree(from, to);
 }
-
 static int swap_rm_cb(const char *p, const struct stat *st, int f, struct FTW *w) { (void)st; (void)f; (void)w; return remove(p); }
 static int swap_rm_tree(const char *p) { return nftw(p, swap_rm_cb, 16, FTW_DEPTH | FTW_PHYS); }
 // every file and folder of a tree on the storage (fsync). plat_clone_tree's copy leaves its data in the page cache, so a swap, or the journal marker
@@ -745,7 +742,6 @@ static int swap_sync_cb(const char *p, const struct stat *st, int f, struct FTW 
     errno = e; return r;
 }
 static int swap_sync_tree(const char *p) { return nftw(p, swap_sync_cb, 16, FTW_DEPTH | FTW_PHYS); }
-
 // b is brought to a's content in place, by FILE operations under a roll-forward journal, on every filesystem. Not RENAME_EXCHANGE, even where the filesystem has it
 // (app-private ext4/f2fs): exchanging the directories gives b a new inode, and a folder sync tool (Syncthing) watching b with inotify keeps watching the swapped-out
 // one, so it never sees a commit (#485). Renaming a DIRECTORY on shared storage (/sdcard, FUSE) also costs about 1.2 s (a file rename 10 ms). The journal: marker b.pend1 (holds a's path) is written once a is complete; stage 1 deletes what b has and a lacks; b.pend2
@@ -880,7 +876,12 @@ static int swap_apply(const char *a, const char *b, int stage1) {
         swap_keep k; if (swap_keep_load(a, &k) < 0) return -1;   // .dm-keep
         int r = swap_stage1(a, b, &k, ""); swap_keep_free(&k);
         if (r) return -1;
-        if (swap_marker(m2, a)) return -1;
+        if (swap_marker(m2, a)) {   // one that may not be on the storage: .pend1 is, and goes on standing for the swap
+            int e = errno;
+            unlink(m2);
+            errno = e;
+            return -1;
+        }
         swap_dir_sync(b);   // .pend2's directory entry on the storage before .pend1 goes (FAT / exFAT / FUSE may reorder entries)
         if (unlink(m1)) return -1;
     } else if (unlink(m1) && errno != ENOENT) return -1;   // recovery from .pend2: a .pend1 beside it (a stop between writing .pend2 and unlinking .pend1) goes first
