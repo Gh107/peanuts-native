@@ -56,9 +56,22 @@ def virtual_pools(read, new: bool) -> str:
     return dirty(read, new) + whole(read(f'{NVN}/nvn_vpool.c'))
 
 
+def lending(text: str, new: bool) -> str:
+    """nvn_cmdmem.c. The old C with what cmd_memory.rs `lend` does otherwise on purpose: a list that goes to a host segment before its first record starts
+    with a JUMP where it was, or, without room for one, hangs off the last byte before that; not off the 16 bytes behind, which may be another list's."""
+    if new:
+        return text
+    for was, now in (('    static unsigned total; uint64_t f = dm_nvn_frame_count(); uint8_t *m = NULL;\n',
+                      '    if (o && o->recording == 2 && o->cur && o->end - o->cur >= 16) { ((cmd_t *)o)->begin = o->cur; ((cmd_t *)o)->recording = 1; }\n'),
+                     ('        hi = cur + 16;\n', '        if (o->recording == 2) { lo = o->used ? cur - 1 : 0; hi = o->used ? cur : 0; }\n')):
+        assert text.count(was) == 1, was
+        text = text.replace(was, was + now)
+    return text
+
+
 def cmd_memory(read, new: bool) -> str:
     update = '' if new else between(read(f'{NVN}/nvn_record.c'), 'NVN(nvnCommandBufferUpdateUniformBuffer,', '// ---------- Render commands')
-    return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(read(f'{NVN}/nvn_cmdmem.c'))) + update
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) .*\n', '', whole(lending(read(f'{NVN}/nvn_cmdmem.c'), new))) + update
 
 
 def record(read, new: bool) -> str:
@@ -66,7 +79,7 @@ def record(read, new: bool) -> str:
     shared = between(internal, '#define NVN(name, ret, ...)', '#define OLOG') + between(internal, 'int cs_on(void);' if new else '#define OP_RESERVE', '#endif')
     if not new:
         shared = re.sub(r'(?m)^extern _Atomic int g_shp_n;\n', '', shared) + tex_layout(read, new) + '#include "nvn_vprange.h"\n'
-    return ''.join([shared, *(re.sub(plain, '', read(f'{NVN}/{file}')) for file in ('nvn_cmdmem.c', 'nvn_record.c')),
+    return ''.join([shared, *(re.sub(plain, '', text) for text in (lending(read(f'{NVN}/nvn_cmdmem.c'), new), read(f'{NVN}/nvn_record.c'))),
                     '#define MESHES pn_nvn_rec_meshes\n#define WAITS pn_nvn_rec_waits\n' if new else '#define MESHES nvn_mesh_recorded\n#define WAITS nvn_recorded_cmd_sync\n'])
 
 
