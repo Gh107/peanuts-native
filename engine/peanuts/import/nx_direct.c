@@ -338,11 +338,7 @@ static void extract_control_nacp(const NxTitle *t, const char *ver_dir) {
 }
 
 static int valid_manifest_path(const char *p) {
-    if (!p || !*p) return 0;
-    for (const char *s = p; *s; s++) {
-        if (*s == '|' || *s == '\n' || *s == '\r' || *s == '\t') return 0;
-    }
-    return 1;
+    return p && *p && !strpbrk(p, "|\n\r\t");
 }
 
 typedef struct DirectSrc {
@@ -551,6 +547,10 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         if (fclose(mf) || ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
         // Only now, so that DumpLayout sees one version. The new manifest is the last step: whatever fails before it brings the earlier version back
         int placed = !set_aside(out_dir, stage, ASIDE) && !mkdirs_p(swapped);
+        for (int i = 0; placed && i < n_inputs; i++) {   // a dump inside the folders just set aside went with them: it comes back, and is never deleted
+            placed = !access(inputs[i], F_OK);
+            if (!placed) nx_err("%s is in a folder that the app empties. Move the file to another folder, then try again", inputs[i]);
+        }
         on_disk(stage);
         placed = placed && !(ver > 0 && mkdirs_p(updates)) && !nx_move_tree(ver_dir, final_dir, NX_MOVE_ANY);   // file by file where the folder will not move (#2524)
         on_disk(out_dir);

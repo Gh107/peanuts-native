@@ -226,6 +226,23 @@ int main(int argc, char **argv) {
     snprintf(q, sizeof q, "%s/.staging", out); rmdir(q);
     CHECK(sum(out) == v[0].sum, "and the version that was there is whole");
 
+    // A dump inside the folder that is replaced, under another name of that folder too: refused, and everything stays
+    char in_place[700], alias[700];
+    snprintf(in_place, sizeof in_place, "%s/base/game.nsp", out);
+    snprintf(p, sizeof p, "%s/alias", dir);
+    CHECK(!symlink(out, p), "a second name of the folder");
+    snprintf(alias, sizeof alias, "%s/alias/base/game.nsp", dir);
+    CHECK(!(rename)(g.base, in_place), "the dump lies in base/");
+    uint64_t with_dump = sum(out);
+    for (folders_stay = 0; folders_stay < 2; folders_stay++) for (int i = 0; i < 2; i++) {
+        const char *inside[] = {i ? alias : in_place, g.upd};
+        CHECK(extract(inside, 1 + i) && strstr(nximport_last_error(), "Move the file"), "a dump that would be deleted is refused: %s", nximport_last_error());
+        CHECK(sum(out) == with_dump, "and the folder is as it was, with the dump");
+        if (fails) return 1;   // the dump is lost, and the rest needs it
+    }
+    folders_stay = 0;
+    CHECK(!(rename)(in_place, g.base) && !extract(v[1].in, v[1].n) && sum(out) == v[1].sum, "moved out, it imports");
+
     // A byte of the hash table of the base's ExeFS
     CHECK(!extract(v[1].in, v[1].n), "the update again");
     NxContainer c;

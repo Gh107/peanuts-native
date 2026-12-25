@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Direct NSP/XCI dump folder ({@code nsp-direct.tsv} beside extracted {@code base/exefs/} or
@@ -321,26 +322,58 @@ public final class NspDirect {
         return (le32(b, o) & 0xffffffffL) | ((long) le32(b, o + 4) << 32);
     }
 
+    /** The folders the importer makes in a direct folder and empties at the next import (nx_direct.c) */
+    private static final String[] FOLDERS = {"base", "updates", ".staging"};
+    /** The files it writes in them, by their path in the direct folder; .staging holds the new version and, while the two are swapped, the earlier one */
+    private static final Pattern MADE = Pattern.compile("(\\.staging/(old-)?)?(base|updates/\\d+)/(exefs|control)/[^/]+");
+    private static final Pattern DUMP = Pattern.compile(".*\\.(nsp|xci|nsz|xcz|nup)", Pattern.CASE_INSENSITIVE);
+
+    /** Whether the importer made this file: any other is the player's */
+    private static boolean made(Path direct, Path f, Set<String> dumps) {
+        return MADE.matcher(direct.relativize(f).toString()).matches() && !DUMP.matcher(f.getFileName().toString()).matches() && !dumps.contains(canon(f.toFile()));
+    }
+
+    /** A file of the player's in the folders a new import empties, or null. A hidden file that is no dump (.nomedia) does not count */
+    public static File playersFile(File directDir, List<File> inputs) {
+        Set<String> dumps = new LinkedHashSet<>();
+        for (File f : inputs) addPath(dumps, f);
+        for (String n : FOLDERS) {
+            File found = playersFile(directDir.toPath(), new File(directDir, n), dumps);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static File playersFile(Path direct, File f, Set<String> dumps) {
+        if (f.isFile()) return made(direct, f.toPath(), dumps) || f.isHidden() && !DUMP.matcher(f.getName()).matches() ? null : f;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) {
+            File found = playersFile(direct, k, dumps);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     /**
-     * Safely removes a direct NSP/XCI ExeFS directory (never following symlinks and never touching referenced NSP/XCI dumps).
-     * Used after converting an existing direct build to a .nup (for example when a compressed update is added).
+     * Removes what the importer made in a direct NSP/XCI folder, and the folder when nothing else is in it (never following symlinks): the player's own files
+     * stay. Used after converting an existing direct build to a .nup (for example when a compressed update is added).
      */
     public static void deleteDirectDir(File directDir) {
         if (!isDirect(directDir)) return;
-        deleteTreeNoFollow(directDir.toPath());
+        Set<String> dumps = referencedFiles(directDir);
+        for (String n : FOLDERS) deleteMade(directDir.toPath(), directDir.toPath().resolve(n), dumps);
+        for (String n : new String[] {MANIFEST + ".partial", MANIFEST, ""}) new File(directDir, n).delete();   // (a folder that is not empty stays)
     }
 
-    private static void deleteTreeNoFollow(Path p) {
-        if (p == null) return;
+    private static void deleteMade(Path direct, Path p, Set<String> dumps) {
         try {
-            if (!Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
             if (!Files.isSymbolicLink(p) && Files.isDirectory(p)) {
                 try (java.util.stream.Stream<Path> s = Files.list(p)) {
-                    for (Path child : s.toArray(Path[]::new)) deleteTreeNoFollow(child);
+                    for (Path child : s.toArray(Path[]::new)) deleteMade(direct, child, dumps);
                 }
-            }
+            } else if (!made(direct, p, dumps)) return;
             Files.deleteIfExists(p);
-        } catch (IOException ignored) { /* best-effort cleanup */ }
+        } catch (IOException ignored) { /* best-effort cleanup; a folder that still holds a file stays */ }
     }
 
     /**

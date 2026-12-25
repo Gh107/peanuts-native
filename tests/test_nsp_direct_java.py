@@ -394,6 +394,30 @@ public final class NspDirectJvmTest {
             checkBothReject(bd, "bad-" + i);
         }
 
+        // 7b. The player's own files inside a direct folder: a new import is refused, and the folder's removal leaves them
+        File held = new File(root, "held/direct"), heldCode = new File(held, "base/exefs/main"), nacp = new File(held, "base/control/control.nacp");
+        File top = new File(held, "top.nsp"), inBase = new File(held, "base/game.nsp"), inCode = new File(held, "base/exefs/dlc.nsp");
+        File foreign = new File(held, "updates/other.nsp"), staged = new File(held, ".staging/update.nsp"), old = new File(held, ".staging/old-base/dlc.nsp"), deep = new File(held, "base/MyDump/exefs/main"), hidden = new File(held, "base/.game.nsp"), man = new File(held, NspDirect.MANIFEST);
+        for (File f : new File[] {heldCode, nacp, top, new File(held, "base/.nomedia"), new File(held, ".staging/updates/65536/exefs/main"), new File(held, ".staging/old-base/exefs/sdk")}) { f.getParentFile().mkdirs(); Files.write(f.toPath(), new byte[] {1}); }
+        check(NspDirect.playersFile(new File(root, "none/direct"), Arrays.asList(baseNsp)) == null, "a first import has nothing in its way");
+        check(NspDirect.playersFile(held, Arrays.asList(baseNsp, top)) == null, "the importer's files, and a dump beside its folders, are in nobody's way");
+        for (File f : new File[] {inBase, inCode, foreign, staged, old, deep, hidden}) {
+            f.getParentFile().mkdirs();
+            Files.write(f.toPath(), new byte[] {2});
+            check(f.equals(NspDirect.playersFile(held, Arrays.asList(top, f))), "found before the import: " + f);
+            check(f.equals(NspDirect.playersFile(held, Arrays.asList(baseNsp))), "found though it is no input: " + f);
+            check(f.delete(), "removed again");
+        }
+        java.nio.file.Path alias = Files.createSymbolicLink(new File(root, "alias").toPath(), held.toPath());   // as /sdcard for /storage/emulated/0
+        Files.write(staged.toPath(), new byte[] {2});
+        check(staged.equals(NspDirect.playersFile(held, Arrays.asList(alias.resolve(".staging/update.nsp").toFile()))), "an input under another name of the folder");
+        for (File f : new File[] {inBase, inCode, foreign, old, deep, hidden}) { f.getParentFile().mkdirs(); Files.write(f.toPath(), new byte[] {2}); }
+        Files.write(man.toPath(), ("format\t1\ntitle_id\t0100AAAA0000B000\nversion\t0\nbase\t" + alias.resolve("base/game.nsp") + "\nupdate\t" + staged + "\naoc\t1\t0100AAAA0000C001\t"
+                + alias.resolve("base/exefs/dlc.nsp") + "\n").getBytes(StandardCharsets.UTF_8));
+        NspDirect.deleteDirectDir(held);
+        for (File f : new File[] {top, inBase, inCode, foreign, staged, old, deep, hidden}) check(f.isFile(), "deleteDirectDir kept the player's " + f);
+        check(!heldCode.exists() && !new File(held, ".staging/updates").exists() && !new File(held, ".staging/old-base/exefs").exists() && !nacp.getParentFile().exists() && !man.exists(), "and removed what the importer made");
+
         // 8. deleteDirectDir removes direct/ cleanly without touching referenced original NSPs
         NspDirect.deleteDirectDir(direct);
         check(!direct.exists(), "deleteDirectDir removed direct/");

@@ -958,6 +958,8 @@ public final class BuildService extends Service {
         try {
             if (Importer.keys(keys) != 0) throw new IOException("The app could not read your keys. Add them again in Settings › Console, then tap Retry.\n" + Importer.lastError());
             iw.heard();
+            File own = NspDirect.playersFile(directDir, inputs);
+            if (own != null) throw new IOException("The app empties the folder " + directDir + " when it builds " + name + ", and one of your files is in it. Move the file to another folder, then build the game again. Nothing was changed.\n" + own);
             boolean existed = NspDirect.isDirect(directDir);
             if (!directDir.isDirectory() && !directDir.mkdirs()) throw new IOException("The app cannot make a folder for the game's code. Check that the folder can be written to, then tap Retry.\n" + directDir);
             long t0 = System.currentTimeMillis();
