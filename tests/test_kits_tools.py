@@ -662,6 +662,17 @@ class MinApp(unittest.TestCase):
         (t.root / kits.FIRSTS).write_text(firsts.replace(f'profile_schema\t{FORM}\t0.2.0\n', ''), encoding='utf-8', newline='\n')
         self.assertIn(f'{A}: profile_schema {FORM}: not in {kits.FIRSTS}, so no app version is known to read it: add its first app version', kits.verify(t.root, t.d))
 
+    def test_a_release_takes_its_own_kits(self):
+        """A profile schema named with a version the release never got: its app would leave every kit out (0.2.3 with rows of 0.3.0). A fix (--only) may say so"""
+        t, _ = self.tree('0.2.3')
+        firsts = (t.root / kits.FIRSTS).read_text(encoding='utf-8')
+        for first, own in (('0.2.3', True), ('0.2.3.1', False), ('0.3.0', False)):
+            (t.root / kits.FIRSTS).write_text(firsts.replace(f'profile_schema\t{FORM}\t0.2.0\n', f'profile_schema\t{FORM}\t{first}\n'), encoding='utf-8', newline='\n')
+            t.manifest({g: {**r, 'min_app': first} for g, r in t.rows.items()})
+            want = [] if own else [f'{g}: its kit needs app {first} or newer, and this is the release of 0.2.3: no app of it takes the kit ({kits.FIRSTS})' for g in t.rows]
+            self.assertEqual(kits.verify(t.root, t.d, complete=True), want, first)
+            self.assertEqual(kits.verify(t.root, t.d), [], first)
+
     def test_columns_and_merge(self):
         t, m = self.tree('0.2.0')
         head, rows = kits.read_manifest(m)

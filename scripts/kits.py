@@ -625,6 +625,9 @@ def verify(repo, d, complete=False, only=(), allow_dev_seeds=False):
     if complete:
         release = release_games(repo)
         out += [f'{g}: a release game without a kit' for g in release if g not in rows]
+        # an app leaves out every row above its own version, so in its own release the game has no kit at all (0.2.3 shipped 198 rows of 0.3.0: no game built)
+        out += [f'{g}: its kit needs app {row["min_app"]} or newer, and this is the release of {head["app"]}: no app of it takes the kit ({FIRSTS})'
+                for g, row in rows.items() if app_key(row.get('min_app')) and app_key(row['min_app']) > app_key(head['app'])]
         out += [f'{g}: a kit of a game the release does not have, and {x.split(": ", 1)[1]}' for g in rows if g not in release for x in added_problems(repo, [g])]
     out += [f'{g}: no kit' for g in only if g not in rows]
     index = d / f'kits-index-{head["app"]}.tsv'

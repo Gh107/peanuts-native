@@ -106,7 +106,8 @@ building tree's: a kit fix built on a 0.2.3 tree that holds nothing new still sa
   (`nso_match.read_patch_table`: its format, row kinds, binding keys and rules), or names something it does not. A new row kind, binding key, rule or table
   format, or a new profile schema, so gets its row with the first app version that reads it before the line's kits are next built and published
   (`kits.py build`, a remote APK's build, `release-kits.sh`); the pull request that adds it is not held to that. Until a line's first release, a new profile
-  schema replaces the line's row, as no app of the line reads the old one. `kits.py merge` refuses rows with and without the column.
+  schema replaces the line's row, as no app of the line reads the old one. A whole release (`--complete`) also
+  fails when a kit's `min_app` is above the release's own version: its app would leave that kit out. `kits.py merge` refuses rows with and without the column.
 - **0.1.x** is not touched: its manifests keep seven columns on the `kits` release, which no 0.2 file reaches ([One release a line](#one-release-a-line)).
 - `release-kits.sh` already refuses a fix whose tree differs from the release's outside `games` and `kits`; with `--allow`, `min_app` is what keeps
   such a kit from an app that cannot read it.
