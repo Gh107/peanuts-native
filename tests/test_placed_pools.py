@@ -21,7 +21,7 @@ WITHOUT = {
     'an heir where the segment has a hole': ('        if (heir_takes(k, false)) continue;\n',
                                              '        if (!pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi) && heir_takes(k, false)) continue;\n', BETWEEN),
     'the note of what the replay thread was told': ('g_pool[i].told = 1;', ';', BETWEEN),
-    'an heir of what lingered': ('return heir_takes(k, true) ? 2 : detach(k, v);', 'return detach(k, v);', BETWEEN),
+    'an heir of what lingered': ('return heir_takes(k, told) ? 2 : detach(k, v);', 'return detach(k, v);', BETWEEN),
     'the segments of a pool being placed': ('g_pool[i].held ? g_pool[i].held : &g_pool[i].segs', '&g_pool[i].segs', BETWEEN),
     'the replay thread passing a give-back by': ('if (!on_replay_thread()) return pend_wait_as(', 'return pend_wait_as(', RECORDING),
     'the replay thread passing a placement by': ('busy && on_replay_thread() && pn_mem_pend_busy(0, UINT64_MAX)', '0', RECORDING),

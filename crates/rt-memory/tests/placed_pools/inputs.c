@@ -5,7 +5,7 @@
 // 2: it does not ask; 4: nothing is given back to the system; 8: there is no memory now and then)
 enum { PAGES = 128, POOLS = 64, ASKS = 6 };
 #define SPACE 0x40a0800000ull
-typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off; } asked[ASKS]; } game_pool;
+typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off, rounds; } asked[ASKS]; } game_pool;
 static game_pool pools[POOLS];
 static int joining; static uint64_t steps, turns, looked, counts[9]; static int seed, while_recording, no_replay_asks, no_releases, no_memory, never_memory;
 static _Noreturn void die(const char *fmt, ...) {
@@ -81,7 +81,7 @@ static void ask(game_pool *p, const char *by) {
     if (below(3)) gpb_pool_need((void *)a, e - a, "a buffer"); else gpb_pool_place((void *)a, e - a, "a texture");
     p->busy--; event("asked for %#lx-%#lx", (unsigned long)a, (unsigned long)e);
     int put_off = !placed(a, e) && (!strcmp(by, "replay") || no_memory); if (put_off) { event("(put off)"); counts[8]++; }
-    int j = p->nasks < ASKS ? p->nasks++ : (int)below(ASKS); p->asked[j].a = a; p->asked[j].e = e; p->asked[j].by = by; p->asked[j].put_off = put_off; counts[2]++;
+    int j = p->nasks < ASKS ? p->nasks++ : (int)below(ASKS); p->asked[j].a = a; p->asked[j].e = e; p->asked[j].by = by; p->asked[j].put_off = put_off; p->asked[j].rounds = 0; counts[2]++;
 }
 static game_pool *any(int unused) {
     int from = (int)below(POOLS);
@@ -126,12 +126,19 @@ static void join_some(void) {   // two segments end to end become one, while not
     }
     pthread_mutex_unlock(&g_pl);
 }
+// What was put off is asked again at every submission's start: the second time that nobody gives memory back, it is placed
+static void put_off_ends(void) {
+    for (int i = 0; i < POOLS && !no_memory; i++) if (pools[i].live) for (int j = 0; j < pools[i].nasks; j++) {
+        if (!pools[i].asked[j].put_off || placed(pools[i].asked[j].a, pools[i].asked[j].e) || pending_over(0, UINT64_MAX)) pools[i].asked[j].rounds = 0;
+        else if (++pools[i].asked[j].rounds > 1) lost(&pools[i], pools[i].asked[j].a, pools[i].asked[j].e, pools[i].asked[j].by);
+    }
+}
 static void *replay_thread(void *arg) {
     (void)arg; vka_mem_rec_thread();
     for (uint64_t i = 0; i < steps; i++) {
         if (below(3) == 0) join_some();
         submission++; if (while_recording) recording = self;
-        pools_late();
+        pools_late(); put_off_ends();
         for (uint64_t n = no_replay_asks ? 0 : below(5); n--;) { game_pool *p = any(0); if (p) ask(p, "replay"); turn(); }
         recording = -1; turn();
     }
