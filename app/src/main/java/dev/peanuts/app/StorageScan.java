@@ -276,7 +276,7 @@ final class StorageScan {
         }
         // Game copies: a cut copy (<name>.part), and copies no listed game uses
         for (File g : list(r.ext == null ? null : CopyPlan.games(r.ext))) {
-            if (g.getName().endsWith(".part")) { add(r, out, Kind.UNFINISHED, g, r.ext); continue; }
+            if (g.getName().endsWith(".part") || g.getName().endsWith(".part.done")) { add(r, out, Kind.UNFINISHED, g, r.ext); continue; }
             boolean used = false;
             for (Listed l : listed) used |= within(l.gameDir, g);
             if (!used) add(r, out, Kind.UNUSED_COPIES, g, r.ext);

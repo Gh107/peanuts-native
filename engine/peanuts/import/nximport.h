@@ -45,7 +45,7 @@ NXIMPORT_API int nximport_icon(const char *file, const char *title_id, const cha
 // A base or update package gets a meta block (SPEC §5): its main.npdm, its control.nacp and display version, and in the base (else the first package) the
 // icon, title and publisher, so the .nup shows its icon without the dumps it was made from (issue #158). Missing control data only leaves those records out.
 // progress(step, done, total): step is "probe", "base/exefs", "base/romfs", "update/<v>/exefs", "update/<v>/romfs", "addon/<tid>/romfs", "toc"; done/total are bytes of the
-// whole job (files are written in node-id order, so the steps of two packages interleave). A failed write removes the partial file.
+// whole job (files are written in node-id order, so the steps of two packages interleave). A failed write removes the partial file; a killed one goes on.
 // Compressed inputs (.nsz, .xcz: their .ncz entries) come first: steps "unpack/<file name>" (a solid NCZ, decompressed into a temporary file) and
 // "check/<file name>" (a block NCZ whose hash layers are not known; any other is checked as it is written, as a plain NCA is), done/total only those bytes.
 // The temporary files lie in NXIMPORT_TMPDIR when set, else in the hidden folder ".<out file name>.unpack" beside out_nup, and are gone when this returns.

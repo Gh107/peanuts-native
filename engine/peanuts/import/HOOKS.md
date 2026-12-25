@@ -56,6 +56,10 @@ it was decompressed; anything else is encrypted again first.
 - Progress: steps `unpack/<file name>` and, for that pass, `check/<file name>` come before the writer's, `done`/`total` counting only those bytes.
 - Stop: `nximport_cancel(1)` from any thread ends the unpack, the check and the writer within a second ("the import was stopped"); the flag is cleared
   when the import returns, and a caller clears it with `nximport_cancel(0)` before starting one.
+- An import the system killed goes on where it was (`nx_resume.rs`): beside the file it writes lies its log, `<out>.done`, with the place and SHA-256 of
+  each finished file, and how far the next one is with its hash so far (many games are one large file). The bytes reach the storage before the log names them, about every 128 MiB. The log counts only for the same NCAs (their headers,
+  which hash every byte), names and choice of files; anything else, or a record that does not hold, starts over from there. It is deleted at the end, and
+  after an error or a Stop together with the `.nup`. A solid NCZ is unpacked again.
 - The run-time reader never sets a store: the host still refuses compressed dumps (`peanuts_nsp.c`, `NSP-DIRECT.md`).
 - zstd is `third_party/zstd/zstddeclib.c` (BSD), compiled into the library from this folder's CMakeLists with its functions hidden.
 

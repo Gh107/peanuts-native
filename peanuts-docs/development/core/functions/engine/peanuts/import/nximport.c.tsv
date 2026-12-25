@@ -1,2 +1,8 @@
 kind	name	function	commit	fate	where	test	why
 function	nca_checks		13a1e82042	gone			replaced by sec_checks, which block NCZs share, and the size check in job_nca
+function	intern			moved	crates/rt-host/src/nx_resume.rs::nx_nup_names	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	sha_insert			moved	crates/rt-host/src/nx_resume.rs::nx_sha_put	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	sha_lookup			moved	crates/rt-host/src/nx_resume.rs::nx_sha_find	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	sha_slot			moved	crates/rt-host/src/nx_resume.rs::slot	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	sum_sizes			gone			replaced by a sum over the list of files in write_nup
+function	collect_files			gone			replaced by the walk over the folders in write_nup, which gives each file its step

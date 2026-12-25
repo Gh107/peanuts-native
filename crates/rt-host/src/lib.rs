@@ -28,6 +28,8 @@ mod nx_lz4;
 mod nx_maps;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_ncz;
+#[cfg(test)] // the importer's alone (importer.rs)
+mod nx_resume;
 mod nx_sha256;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_verify;

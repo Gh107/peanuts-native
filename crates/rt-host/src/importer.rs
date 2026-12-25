@@ -9,6 +9,7 @@ mod nx_flat;
 mod nx_lz4;
 mod nx_maps;
 mod nx_ncz;
+mod nx_resume;
 mod nx_sha256;
 mod nx_verify;
 mod nx_zip;

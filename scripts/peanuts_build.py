@@ -149,7 +149,7 @@ def classify(inputs):
 
 def importer_sources_newer(exe):
     srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt',
-            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_maps.rs', 'nx_ncz.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
+            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_maps.rs', 'nx_ncz.rs', 'nx_resume.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
             REPO / 'crates/archives/src/aes_raw.rs', REPO / 'crates/archives/src/lz4_raw.rs', REPO / 'crates/archives/src/nx/flat_raw.rs', REPO / 'crates/archives/src/nx/maps_raw.rs', REPO / 'crates/rust-toolchain.toml']
     t = exe.stat().st_mtime
     return any(s.is_file() and s.stat().st_mtime > t for s in srcs)
@@ -481,7 +481,8 @@ def import_nup(importer, keys, nup, plan, dry, force):
         if not dry: os.replace(tmp, nup)
         ok = True
     finally:
-        if not ok and not dry: tmp.unlink(missing_ok=True)
+        if not ok and not dry:
+            for f in (Path(str(tmp) + '.done'), tmp): f.unlink(missing_ok=True)   # .done: the importer's log of what is finished
     rc, out = run([str(importer), 'verify', str(nup)], dry, 'verify', capture=True)
     if dry: return
     lines = out.strip().splitlines()

@@ -110,6 +110,19 @@ typedef struct Pkg {
     uint8_t *meta; size_t meta_n, meta_cap; uint64_t meta_off;   // its meta block (pkg_meta) and where write_nup put it
 } Pkg;
 typedef struct Src { NxContainer c; NxTitle *ts; int n; } Src;
+// What a killed import left, and the writer's map of equal files and node records: crates/rt-host/src/nx_resume.rs, which reads NxNode by these offsets
+typedef struct NxResume {
+    int nup, log; uint32_t files, logged; uint64_t pos, bytes, synced, part; NxSha256 state; uint8_t id[32];
+    int (*read)(int, void *, size_t, uint64_t), (*write)(int, const void *, size_t, uint64_t), (*sync)(int), (*cut)(int, uint64_t);
+} NxResume;
+_Static_assert(offsetof(NxNode, size) == 32 && offsetof(NxNode, off) == 56 && offsetof(NxNode, ext_off) == 72 && offsetof(NxNode, sha) == 92 && offsetof(NxNode, written) == 128, "nx_resume.rs Node");
+void nx_resume_load(NxResume *r, const uint8_t seed[32], NxNode *const *files, uint32_t nf, uint64_t blob, uint64_t nup_size);
+void nx_resume_save(NxResume *r, NxNode *const *files, uint32_t done, uint64_t end, uint64_t bytes, const NxSha256 *state);
+NxNode *nx_sha_find(NxNode *const *map, uint32_t cap, const NxNode *f);
+void nx_sha_put(NxNode **map, uint32_t cap, NxNode *f);
+NxNode *nx_base_file(NxNode *const *base, uint32_t n, uint64_t off, uint64_t size);
+size_t nx_nup_names(NxNode *const *dirs, uint32_t nd, NxNode *const *files, uint32_t nf, uint8_t *pool, uint32_t *index, uint32_t slots);
+void nx_nup_nodes(uint8_t *out, NxNode *const *dirs, uint32_t nd, NxNode *const *files, uint32_t nf);
 typedef struct Job {
     // Sized once from the inputs (cap: every title they hold), never grown: each title gives at most one package and one NCA, and nodes point into ncas.
     // Fixed arrays of 64 packages stopped a game with many add-ons (#570: a game, its update and 98 DLC files)
@@ -120,10 +133,11 @@ typedef struct Job {
     char tmp[1200];               // where solid NCZs are unpacked: a hidden folder beside the .nup
     long long prep_total, prep_done, prep_said; char prep_step[300];   // unpacking solid NCZs, before the trees: its own progress
     NxNode **dirs; uint32_t nd, dcap; NxNode **files; uint32_t nf, fcap; const char **step; // step[file id]
-    uint8_t *pool; size_t pool_n, pool_cap; struct Intern *idx; uint32_t nidx, cidx;
+    uint8_t *pool; size_t pool_n;
     NxNode **shamap; uint32_t shacap;       // sha → written node
     NxNode **basefiles; uint32_t nbase;     // the base RomFS's files (for the BKTR shortcut)
     NxNca *base_rom; int base_rom_sec;
+    NxResume resume; int log;
     long long total, done; void (*progress)(void *, const char *, long long, long long); void *user; const char *cur_step;
 } Job;
 
@@ -307,49 +321,7 @@ static int push(NxNode ***a, uint32_t *n, uint32_t *cap, NxNode *x) {
     if (*n == *cap) { uint32_t nc = *cap ? *cap * 2 : 256; NxNode **na = realloc(*a, sizeof *na * nc); if (!na) { nx_err("out of memory"); return -1; } *a = na; *cap = nc; }
     (*a)[(*n)++] = x; return 0;
 }
-
-typedef struct Intern { uint32_t off, len, h; } Intern;
-static int intern(Job *j, const char *s, uint32_t *off) {   // the string pool: one copy of each distinct name (open-addressing index)
-    size_t l = strlen(s); uint32_t h = 2166136261u; for (size_t i = 0; i < l; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
-    if (j->nidx * 2 >= j->cidx) {   // grow (or create) the index
-        uint32_t nc = j->cidx ? j->cidx * 2 : 4096; Intern *ni = calloc(nc, sizeof *ni); if (!ni) { nx_err("out of memory"); return -1; }
-        for (uint32_t i = 0; i < j->cidx; i++) if (j->idx[i].len || j->idx[i].h) { uint32_t s2 = j->idx[i].h & (nc - 1); while (ni[s2].len || ni[s2].h) s2 = (s2 + 1) & (nc - 1); ni[s2] = j->idx[i]; }
-        free(j->idx); j->idx = ni; j->cidx = nc;
-    }
-    uint32_t slot = h & (j->cidx - 1);
-    while (j->idx[slot].len || j->idx[slot].h) { Intern *x = &j->idx[slot]; if (x->h == h && x->len == l && (!l || !memcmp(j->pool + x->off, s, l))) { *off = x->off; return 0; } slot = (slot + 1) & (j->cidx - 1); }
-    if (j->pool_n + l > j->pool_cap) { size_t nc = j->pool_cap ? j->pool_cap * 2 : 65536; while (nc < j->pool_n + l) nc *= 2; uint8_t *np = realloc(j->pool, nc); if (!np) { nx_err("out of memory"); return -1; } j->pool = np; j->pool_cap = nc; }
-    if (l) memcpy(j->pool + j->pool_n, s, l);   // an empty name before any other: the pool is not allocated yet
-    *off = (uint32_t)j->pool_n; j->pool_n += l;
-    j->idx[slot].off = *off; j->idx[slot].len = (uint32_t)l; j->idx[slot].h = h ? h : 1; j->nidx++;
-    return 0;
-}
-
-static uint32_t sha_slot(const Job *j, const uint8_t *sha) { uint64_t k; memcpy(&k, sha, 8); return (uint32_t)(k & (j->shacap - 1)); }
-static NxNode *sha_lookup(const Job *j, const NxNode *f) {
-    for (uint32_t s = sha_slot(j, f->sha);; s = (s + 1) & (j->shacap - 1)) { NxNode *x = j->shamap[s]; if (!x) return NULL; if (x->size == f->size && !memcmp(x->sha, f->sha, 32)) return x; }
-}
-static void sha_insert(Job *j, NxNode *f) { for (uint32_t s = sha_slot(j, f->sha);; s = (s + 1) & (j->shacap - 1)) if (!j->shamap[s]) { j->shamap[s] = f; return; } }
-
 static int cmp_off(const void *a, const void *b) { const NxNode *x = *(NxNode *const *)a, *y = *(NxNode *const *)b; return x->off < y->off ? -1 : x->off > y->off; }
-// every file under d, in no particular order (an explicit stack: a RomFS can be deep)
-static int collect_files(NxNode *d, NxNode ***out, uint32_t *n, uint32_t *cap) {
-    int cap_s = 4096, sp = 0; NxNode **stack = malloc(sizeof *stack * (size_t)cap_s); if (!stack) { nx_err("out of memory"); return -1; } stack[sp++] = d;
-    while (sp) {
-        NxNode *x = stack[--sp];
-        for (int k = 0; k < x->nkids; k++) {
-            if (x->kids[k]->is_dir) {
-                if (sp == cap_s) {   // a folder with thousands of subfolders: grow, never drop one (its files would have no step name and no base sharing)
-                    NxNode **ns = realloc(stack, sizeof *stack * (size_t)cap_s * 2); if (!ns) { free(stack); nx_err("out of memory"); return -1; }
-                    stack = ns; cap_s *= 2;
-                }
-                stack[sp++] = x->kids[k];
-            } else if (push(out, n, cap, x->kids[k])) { free(stack); return -1; }
-        }
-    }
-    free(stack); return 0;
-}
-
 static int write_all(int fd, const void *p, size_t n, uint64_t off) {
     const uint8_t *b = p; while (n) { ssize_t w = pwrite(fd, b, n, (off_t)off); if (w < 0) { if (errno == EINTR) continue; nx_err("write failed: %s", strerror(errno)); return -1; } b += w; n -= (size_t)w; off += (uint64_t)w; } return 0;
 }
@@ -376,6 +348,7 @@ typedef struct Pipe {
     uint64_t q_seq, claim_seq, hash_seq;   // enqueued / claimed by a worker / hashed: the next sequence number of each stage (write_seq lives in the loop)
     uint64_t write_seq; size_t inflight; int stop, nworkers, hasher_up;
     pthread_t *th, hasher; NxSha256 h;
+    NxSha256 after[PIPE_SLOTS];   // a slot's file that goes on in the next: its hash so far (NxResume)
 } Pipe;
 
 static int nx_threads_setting;   // nximport_set_threads
@@ -429,6 +402,7 @@ static void *pipe_hasher(void *arg) {
                 if (g->last) nx_sha256_final(&P->h, g->f->sha);
             }
         }
+        P->after[P->hash_seq % PIPE_SLOTS] = P->h;
         pthread_mutex_lock(&P->mu);
         s->state = SL_HASHED; P->hash_seq++; pthread_cond_broadcast(&P->cv_main);
     }
@@ -448,10 +422,7 @@ static void pipe_stop(Pipe *P) {
 static NxNode *base_share(Job *j, NxNode *f) {
     uint64_t boff; const NxSection *S = &f->nca->sec[f->sec];
     if (!(S->crypt_type == 4 && j->nbase && S->base == j->base_rom && nx_bktr_maps_to_base(f->nca, f->sec, f->off, f->size, &boff))) return NULL;
-    uint32_t lo = 0, hi = j->nbase;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; if (j->basefiles[m]->off < boff) lo = m + 1; else hi = m; }
-    for (uint32_t k = lo; k < j->nbase && j->basefiles[k]->off == boff; k++) { NxNode *b = j->basefiles[k]; if (b->written && b->size == f->size) return b; }
-    return NULL;
+    return nx_base_file(j->basefiles, j->nbase, boff, f->size);
 }
 
 static int slot_add(Slot *s, Seg g) {
@@ -468,8 +439,12 @@ static int write_blob(Job *j, int fd, uint64_t *pos, const char **steps) {
     if (!(P->th = calloc((size_t)want, sizeof *P->th))) NX_FAIL("out of memory");
     for (int i = 0; i < want; i++) { if (pthread_create(&P->th[i], NULL, pipe_worker, P)) break; P->nworkers++; }
     if (!P->nworkers) NX_FAIL("cannot create a worker thread: %s", strerror(errno));
+    P->h = j->resume.state;
     if (pthread_create(&P->hasher, NULL, pipe_hasher, P)) NX_FAIL("cannot create the hasher thread: %s", strerror(errno));
     P->hasher_up = 1;
+    for (; fi < j->resume.files; fi++) if (j->files[fi]->size && !j->files[fi]->shared) nx_sha_put(j->shamap, j->shacap, j->files[fi]);
+    fo = j->resume.part;
+    start = *pos;
     pthread_mutex_lock(&P->mu);
     while (fi < j->nf || built || P->write_seq < P->q_seq) {
         // dispatch: build the next slot (the files are walked once, in order: a file is dispatched exactly once, so `written` means "earlier in order"),
@@ -517,11 +492,14 @@ static int write_blob(Job *j, int fd, uint64_t *pos, const char **steps) {
             if (write_all(fd, at, g->len, start + g->off)) goto out;
             at += g->len; advance(j, step, g->len);
             if (g->last) {
-                NxNode *same = sha_lookup(j, f);
+                NxNode *same = nx_sha_find(j->shamap, j->shacap, f);
                 if (same) { f->ext_off = same->ext_off; f->ext_stored = same->ext_stored; f->codec = same->codec; f->shared = 1; if (ftruncate(fd, (off_t)start)) { nx_err("truncate failed: %s", strerror(errno)); goto out; } }
-                else { f->ext_off = start; *pos = (start + f->size + 15) & ~15ull; sha_insert(j, f); }
+                else { f->ext_off = start; *pos = (start + f->size + 15) & ~15ull; nx_sha_put(j->shamap, j->shacap, f); }
             }
         }
+        const Seg *z = &s->seg[s->nseg - 1];
+        uint64_t part = z->last ? 0 : z->off + z->len;
+        nx_resume_save(&j->resume, j->files, z->f->id + (uint32_t)z->last, *pos + part, part, &P->after[P->write_seq % PIPE_SLOTS]);
         pthread_mutex_lock(&P->mu);
         P->inflight -= s->used; s->state = SL_FREE; P->write_seq++;
         if (s->cap > 2 * PIPE_CHUNK) { free(s->buf); s->buf = NULL; s->cap = 0; }   // a slot that grew for a huge entry gives the memory back
@@ -533,25 +511,38 @@ fail:
     pipe_stop(P); free(P); return rc;
 }
 
-static void sum_sizes(Job *j, NxNode *d) { for (int i = 0; i < d->nkids; i++) { if (d->kids[i]->is_dir) sum_sizes(j, d->kids[i]); else j->total += (long long)d->kids[i]->size; } }
-
+static int sync_file(int fd) { return fsync(fd); }
+static int cut_file(int fd, uint64_t n) { return ftruncate(fd, (off_t)n); }
 static int write_nup(Job *j, const char *out) {
-    int fd = -1, rc = -1; uint8_t *toc = NULL; const char **steps = NULL; char (*stepnames)[64] = NULL;
+    char log[1300] = "";
+    j->log = -1;
+    int fd = -1, rc = -1; uint8_t *toc = NULL; const char **steps = NULL, **of = NULL; char (*stepnames)[64] = NULL;
     // node ids: every directory first, breadth first from the package roots (a directory's children are one run of child slots), then the files in directory order
     for (int p = 0; p < j->npk; p++) if (push(&j->dirs, &j->nd, &j->dcap, j->pk[p].root)) goto out;
     for (uint32_t i = 0; i < j->nd; i++) { NxNode *d = j->dirs[i]; d->id = i; for (int k = 0; k < d->nkids; k++) if (d->kids[k]->is_dir && push(&j->dirs, &j->nd, &j->dcap, d->kids[k])) goto out; }
     for (uint32_t i = 0; i < j->nd; i++) { NxNode *d = j->dirs[i]; for (int k = 0; k < d->nkids; k++) if (!d->kids[k]->is_dir) { d->kids[k]->id = j->nf; if (push(&j->files, &j->nf, &j->fcap, d->kids[k])) goto out; } }
-    // the step name of each file: "<selector>/<exefs|romfs>"
-    if (!(stepnames = calloc((size_t)j->npk * 2, 64)) || !(steps = calloc(j->nf ? j->nf : 1, sizeof *steps))) NX_FAIL("out of memory");
+    for (uint32_t i = 0; i < j->nf; i++) j->total += (long long)j->files[i]->size;
+    // the step name of each file: "<selector>/<exefs|romfs>", from its package's top folder down (a folder comes before those in it)
+    stepnames = calloc((size_t)j->npk * 2, 64);
+    steps = calloc(j->nf ? j->nf : 1, sizeof *steps);
+    of = calloc(j->nd ? j->nd : 1, sizeof *of);
+    if (!stepnames || !steps || !of) NX_FAIL("out of memory");
     for (int p = 0; p < j->npk; p++) for (int t = 0; t < j->pk[p].root->nkids; t++) {
         NxNode *top = j->pk[p].root->kids[t]; snprintf(stepnames[p * 2 + t], 64, "%s/%s", j->pk[p].sel, top->name);
-        NxNode **fl = NULL; uint32_t nfl = 0, cfl = 0; if (collect_files(top, &fl, &nfl, &cfl)) goto out;
-        for (uint32_t i = 0; i < nfl; i++) steps[fl[i]->id] = stepnames[p * 2 + t];
-        free(fl);
+        of[top->id] = stepnames[p * 2 + t];
+    }
+    for (uint32_t i = 0; i < j->nd; i++) for (int k = 0; of[i] && k < j->dirs[i]->nkids; k++) {
+        const NxNode *x = j->dirs[i]->kids[k];
+        *(x->is_dir ? &of[x->id] : &steps[x->id]) = of[i];
     }
     uint64_t nkids = 0; for (uint32_t i = 0; i < j->nd; i++) nkids += (uint64_t)j->dirs[i]->nkids;
-    for (uint32_t i = 0; i < j->nd; i++) if (intern(j, j->dirs[i]->name, &j->dirs[i]->name_off)) goto out;
-    for (uint32_t i = 0; i < j->nf; i++) if (intern(j, j->files[i]->name, &j->files[i]->name_off)) goto out;
+    uint32_t slots = 4096;
+    while (slots < 2 * (j->nd + j->nf)) slots *= 2;
+    uint32_t *index = calloc(slots, sizeof *index);
+    j->pool = malloc(nx_nup_names(j->dirs, j->nd, j->files, j->nf, NULL, NULL, 0) + 1);
+    if (index && j->pool) j->pool_n = nx_nup_names(j->dirs, j->nd, j->files, j->nf, j->pool, index, slots);
+    free(index);
+    if (!index || !j->pool) NX_FAIL("out of memory");
     uint64_t o_pk = 0x30, o_dir = o_pk + 0x40ull * j->npk, o_file = o_dir + 0x18ull * j->nd, o_kids = o_file + 0x50ull * j->nf, o_pool = o_kids + 4 * nkids, toc_size = o_pool + j->pool_n;
     uint64_t blob = (0x80 + toc_size + 15) & ~15ull;
     if (toc_size > (1ull << 31)) NX_FAIL("TOC too large");
@@ -559,12 +550,25 @@ static int write_nup(Job *j, const char *out) {
     j->shacap = 1024; while (j->shacap < 2 * j->nf) j->shacap *= 2; if (!(j->shamap = calloc(j->shacap, sizeof *j->shamap))) NX_FAIL("out of memory");
     for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 0 && !(j->pk[p].tid & 0xF)) {   // program 0's base (base_share maps into j->base_rom)
         NxNode *r = nx_node_find(j->pk[p].root, "romfs"); uint32_t bcap = 0;
-        if (r && collect_files(r, &j->basefiles, &j->nbase, &bcap)) goto out;
+        for (uint32_t i = 0; r && i < j->nf; i++) if (steps[i] == of[r->id] && push(&j->basefiles, &j->nbase, &bcap, j->files[i])) goto out;
         if (j->nbase) qsort(j->basefiles, j->nbase, sizeof *j->basefiles, cmp_off);
     }
     // the blob
-    if ((fd = open(out, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)) < 0) NX_FAIL("cannot create %s: %s", out, strerror(errno));
-    uint64_t pos = blob;
+    if ((fd = open(out, O_RDWR | O_CREAT | O_CLOEXEC, 0644)) < 0) NX_FAIL("cannot create %s: %s", out, strerror(errno));
+    // what an import of the same files wrote before the app was killed stays (nx_resume.rs)
+    NxSha256 h; uint8_t seed[32]; struct stat st;
+    nx_sha256_init(&h);
+    for (int i = 0; i < j->nncas; i++) nx_sha256_update(&h, j->ncas[i].hdr, sizeof j->ncas[i].hdr);
+    nx_sha256_update(&h, j->pool, j->pool_n);
+    nx_sha256_final(&h, seed);
+    snprintf(log, sizeof log, "%s.done", out);
+    j->log = open(log, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    j->resume = (NxResume){ .nup = fd, .log = j->log, .read = nx_pread_all, .write = write_all, .sync = sync_file, .cut = cut_file };
+    nx_resume_load(&j->resume, seed, j->files, j->nf, blob, fstat(fd, &st) ? 0 : (uint64_t)st.st_size);
+    if (j->resume.log < 0) unlink(log);
+    if (!j->resume.bytes && ftruncate(fd, 0)) NX_FAIL("truncate failed: %s", strerror(errno));
+    j->done = (long long)j->resume.bytes;
+    uint64_t pos = j->resume.pos;
     if (write_blob(j, fd, &pos, steps)) goto out;
     if (atomic_load(&nx_stop)) NX_FAIL("the import was stopped");   // a Stop while the last files went in: the .nup is not finished
     uint64_t end = blob; for (uint32_t i = 0; i < j->nf; i++) if (j->files[i]->size && j->files[i]->ext_off + j->files[i]->ext_stored > end) end = j->files[i]->ext_off + j->files[i]->ext_stored;
@@ -583,16 +587,7 @@ static int write_nup(Job *j, const char *out) {
         put64(r, k->tid); put32(r + 8, k->root->id); put32(r + 0xC, ex ? ex->id : 0xFFFFFFFFu); put32(r + 0x10, ro ? ro->id : 0xFFFFFFFFu); put32(r + 0x14, k->ver); r[0x18] = (uint8_t)k->kind; r[0x19] = (uint8_t)k->flags;
         if (k->meta_n) { put64(r + 0x20, k->meta_off); put32(r + 0x28, (uint32_t)k->meta_n); }
     }
-    uint64_t kid = 0;
-    for (uint32_t i = 0; i < j->nd; i++) {
-        NxNode *d = j->dirs[i]; uint8_t *r = toc + o_dir + 0x18 * i;
-        put32(r, d->name_off); put32(r + 4, (uint32_t)strlen(d->name)); put32(r + 8, (uint32_t)kid); put32(r + 12, (uint32_t)d->nkids);
-        for (int k = 0; k < d->nkids; k++, kid++) put32(toc + o_kids + 4 * kid, d->kids[k]->is_dir ? d->kids[k]->id : j->nd + d->kids[k]->id);
-    }
-    for (uint32_t i = 0; i < j->nf; i++) {
-        NxNode *f = j->files[i]; uint8_t *r = toc + o_file + 0x50 * i;
-        put32(r, f->name_off); put32(r + 4, (uint32_t)strlen(f->name)); put64(r + 8, f->size); put64(r + 0x10, f->ext_off); put64(r + 0x18, f->ext_stored); memcpy(r + 0x20, f->sha, 32); r[0x40] = (uint8_t)f->codec;
-    }
+    nx_nup_nodes(toc + o_dir, j->dirs, j->nd, j->files, j->nf);
     memcpy(toc + o_pool, j->pool, j->pool_n);
     // the superblock
     uint8_t sb[0x80]; memset(sb, 0, sizeof sb); memcpy(sb, "NUP\x01", 4); put16(sb + 4, 0x80); put16(sb + 6, 1); put64(sb + 8, 0x80); put64(sb + 0x10, toc_size);
@@ -603,7 +598,10 @@ static int write_nup(Job *j, const char *out) {
     rc = 0;
 out:
 fail:
+    if (j->log >= 0) close(j->log);
+    if (log[0]) unlink(log);   // first: it never outlives its .nup
     if (fd >= 0) close(fd); if (rc) unlink(out);
+    free(of);
     free(toc); free(steps); free(stepnames); return rc;
 }
 
@@ -771,7 +769,6 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
       if (app < 0) for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 1 && !(j->pk[p].tid & 0xF) && (app < 0 || j->pk[p].ver > j->pk[app].ver)) app = p;
       if (app < 0) app = 0;
       for (int p = 0; p < j->npk; p++) if (pkg_meta(&j->pk[p], p == app)) goto out; }
-    for (int p = 0; p < j->npk; p++) sum_sizes(j, j->pk[p].root);
     rc = write_nup(j, out_nup);
     if (getenv("NX_DEBUG"))   // how much of each checked section the writer read (a base an update replaces whole is read only where the update maps it)
         for (int i = 0; i < j->nncas; i++) for (int s = 0; s < 4; s++) {
@@ -785,7 +782,7 @@ fail:
         for (int i = 0; i < j->nncas; i++) { nx_nca_close(&j->ncas[i]); nx_ncz_close(j->ncz[i]); }   // an NCZ's temporary file goes with it
         free(j->pk); free(j->ncas); free(j->ncz);
         if (j->tmp[0] && !getenv("NXIMPORT_TMPDIR")) rmdir(j->tmp);   // the folder made for it, when empty (a folder of the caller's stays)
-        free(j->dirs); free(j->files); free(j->pool); free(j->idx); free(j->shamap); free(j->basefiles); free(j);
+        free(j->dirs); free(j->files); free(j->pool); free(j->shamap); free(j->basefiles); free(j);
     }
     if (psrc) { for (int i = 0; i < nprog * n_inputs; i++) free(psrc[i].ts); free(psrc); }   // their containers are src's
     if (src) { for (int i = 0; i < n_inputs; i++) { free(src[i].ts); nx_container_close(&src[i].c); } free(src); }

@@ -476,7 +476,7 @@ public final class BuildService extends Service {
             // wrote is deleted, and the queue goes on with the next one. A crash in another thread runs the game again, as after any other end
             File part = importPart(it.request);
             if (part != null && part.isFile()) { BuildLogShare.line(this, it.titleId(), "queue: deleting what the import wrote: " + part); part.delete(); }
-            if (part != null) deleteUnpacked(part);
+            if (part != null) deletePart(part);
             BuildLogShare.line(this, it.titleId(), "queue: the importer crashed on these game files: " + name + " stops, the queue goes on with the next game");
             end = new String[] {"The app crashed while importing " + name + "'s game files, so the queue went on without it. What the import wrote was deleted. " + Prepare.RETRY_SHARE, BuildListener.OTHER};
         } else end = run(it.request, place);
@@ -1021,7 +1021,7 @@ public final class BuildService extends Service {
         log("import: no progress for " + minutes(hangMs) + ", and no return " + minutes(Math.min(BuildWatch.GIVE_UP_MS, hangMs)) + " after it was asked to stop: " + name
                 + " is marked as stopped and the app's process ends, so the queue goes on when Android starts it again");
         File part = importPart(r);
-        if (part != null) { part.delete(); deleteUnpacked(part); }
+        if (part != null) deletePart(part);
         int gid = id;
         if (gid != 0) BuildPipeline.queue(this).finish(gid, false, BuildListener.OTHER, msg, System.currentTimeMillis());
         logEnd(false, BuildListener.OTHER, msg);
@@ -1056,7 +1056,8 @@ public final class BuildService extends Service {
         // Import again: the new file is written beside the old one, so both must fit (the sheet checked the same and asked; this is the last look before the
         // work). Unlike the first import's estimate above this one stops the build: the player chose between freeing space and deleting the old file first
         boolean oldThere = again && out.isFile();
-        if (oldThere && !r.deleteOldFirst && SpaceEstimate.freeBytes(dir) < importNeed)
+        long started = Math.min(nupBytes, new File(dir, out.getName() + ".part").length());   // what a killed import wrote counts as free: this one goes on with it, or writes over it
+        if (oldThere && !r.deleteOldFirst && SpaceEstimate.freeBytes(dir) < importNeed - started)
             throw new BuildListener.Failure("Not enough free space to import " + name + " again: the new game file needs about " + Reimport.size(importNeed) + " beside the old "
                     + "one" + (unpackBytes > 0 ? " while the compressed files are unpacked" : "") + ", and " + Reimport.size(SpaceEstimate.freeBytes(dir)) + " is free. Nothing was changed.\n" + dir, BuildListener.OUT_OF_SPACE);
         // The first import (the queue's storage check, issue #348): the .nup's size is the probe's, from the titles' own records, not the uncalibrated pack
@@ -1064,7 +1065,7 @@ public final class BuildService extends Service {
         // folder. What a killed import left (the .part, deleted below) counts as free
         if (!again) {
             File part = new File(dir, out.getName() + ".part");
-            long free = SpaceEstimate.freeBytes(dir), left = part.isFile() ? part.length() : 0;
+            long free = SpaceEstimate.freeBytes(dir), left = part.isFile() ? Math.min(nupBytes, part.length()) : 0;
             if (free != Long.MAX_VALUE && free + left < importNeed) {
                 log("space: " + BuildLogBundle.size(free + left) + " free in " + dir + ", the import needs " + BuildLogBundle.size(importNeed) + ": not started");
                 throw new BuildListener.Failure("Not enough free space to import " + name + ": its game file needs about " + Reimport.size(importNeed)
@@ -1077,8 +1078,7 @@ public final class BuildService extends Service {
         log("import: " + inputs.size() + " input" + (inputs.size() == 1 ? "" : "s") + ", " + BuildLogBundle.size(nupBytes) + ", into " + out + " (" + freeLine(dir) + ")");
         try {
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("The app cannot make a folder for the imported game. Check that the game folder can be written to, then tap Retry.\n" + dir);
-            File tmp = new File(dir, out.getName() + ".part");
-            tmp.delete();
+            File tmp = new File(dir, out.getName() + ".part");   // what a killed import of the same files left stays: the importer goes on from there (nx_resume.rs)
             deleteUnpacked(tmp);   // what an import the app did not live to finish left (the importer's own folder for the temporary files)
             // The old .nup stays where it is until the new one is complete, so a failed or stopped import leaves the game as it was. Only the player's own
             // second choice (not enough room for both, Reimport.lowSpace) deletes it first; the pack made from it is marked before the file goes
@@ -1105,18 +1105,17 @@ public final class BuildService extends Service {
                 progress("import", percent.at(BuildPercent.IMPORT, Compressed.percent(step, done, total, unpackBytes + checkBytes, nupBytes, 1001) / 1000.0, SystemClock.elapsedRealtime()),
                         forAll + Compressed.stepText(step, done, total));
             });
-            if (cancelled) { tmp.delete(); deleteUnpacked(tmp); throw new BuildListener.Failure("Build cancelled." + kept, BuildListener.CANCELLED); }
+            if (cancelled) { deletePart(tmp); throw new BuildListener.Failure("Build cancelled." + kept, BuildListener.CANCELLED); }
             // the watchdog asked it to stop, and it did (an import that finished meanwhile is kept): Retry, since a stopped import starts over and what it
             // wrote is deleted (STALLED's Resume would say it goes on from there)
             if (iw.hung() && rc != 0) {
-                tmp.delete();
-                deleteUnpacked(tmp);
+                deletePart(tmp);
                 log("import: no progress for " + minutes(hangMs) + ": stopped (the importer returned " + rc + ": " + Importer.lastError() + ")");
                 throw new BuildListener.Failure("The import of " + name + " made no progress for " + minutes(hangMs) + ", so it was stopped and the queue went on." + (again ? kept : " What it had written was deleted.")
                         + " " + Prepare.RETRY_SHARE, BuildListener.OTHER);
             }
-            if (rc != 0) { tmp.delete();
-                deleteUnpacked(tmp);
+            if (rc != 0) {
+                deletePart(tmp);
                 String why = Importer.lastError(), damaged = Compressed.failure(why, name, !deleted);
                 log("import: the importer returned " + rc + ": " + why + " (after " + (System.currentTimeMillis() - importStart) / 1000 + " s)");
                 if (BuildWatch.full(why)) throw new BuildListener.Failure("The storage filled up while " + name + " was imported, so the import was stopped." + (again ? kept : " What it had written was deleted.")
@@ -1139,6 +1138,13 @@ public final class BuildService extends Service {
         log("import: done in " + took / 1000 + " s, " + BuildLogBundle.size(out.length()) + " (" + BuildLogBundle.size(out.length() * 1000 / took) + "/s)");
         progress("import", percent.finish(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files imported");
         return out;
+    }
+
+    /** What an import wrote so far: the .part, its log of the files that are finished (the importer's, nx_resume.rs), and its temporary files */
+    private void deletePart(File part) {
+        new File(part.getPath() + ".done").delete();
+        part.delete();
+        deleteUnpacked(part);
     }
 
     /** The importer's folder for the temporary files of solid .nsz files beside a .part (".<name>.unpack", nximport.h): emptied and removed. The importer
