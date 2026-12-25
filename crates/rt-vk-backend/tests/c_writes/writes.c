@@ -88,6 +88,7 @@ static uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse) {
     if (sparse) *sparse = 0;
     return pool_gen[i];
 }
+static int nvn_pool_registration_live(const tex_t *t, uint64_t gen) { return nvn_pool_live(t->pool, NULL, NULL) == gen; }   // (no pool is made again here)
 static uint64_t nvn_pool_fin(void) { return pools_gone; }
 static int pools_used;
 static void nvn_pool_use(int on) { pools_used += on ? 1 : -1; }

@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
 class PresentDeadline(unittest.TestCase):
     def test_gate_budget_includes_queue_unlock(self):
-        present = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text()
-        dev = (ROOT / 'engine/gfx/vk_android/vka_dev.c').read_text()
+        present = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
+        dev = (ROOT / 'engine/gfx/vk_android/vka_dev.c').read_text(encoding='utf-8')
         loop = present.index('\n', present.index('uint64_t gw_ns ='))
-        drain = dev.index('int vka_gate_drain')
+        drain = dev.index('int vka_gate_drain_until')
         self.run_c(r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -32,7 +32,7 @@ static void pthread_mutex_unlock(int *mu) { if (mu == &V.qmu) now += delay; }
 #define pthread_cond_timedwait(cv, mu, dl) do { waits++; g_gate_out++; } while (0)
 ''' + dev[drain:dev.index('\n}', drain) + 2] + r'''
 static int exercise(uint64_t unlock_delay) {
-    uint64_t gw_ns = 30000000, gw_t0 = now_ns();
+    uint64_t gw_ns = 30000000, gw_until = now_ns() + gw_ns;
     int gw_had = 0, gw_left = 0;
     delay = unlock_delay; waits = g_gate_out = 0;
 ''' + present[loop:present.index('\n    }', loop) + 6] + r'''
@@ -176,7 +176,8 @@ int main(void) {
 #include <assert.h>
 #include <stdatomic.h>
 #include <vulkan/vulkan_core.h>
-#include "engine/gfx/vk_android/vka_acqwait.h"
+enum { PN_ACQ_TIMEOUTS = 8 };
+static int pn_sched_acq_timeout(int *in_a_row, int timed_out) { (void)in_a_row; (void)timed_out; return 0; }   // rt-scheduler has its own tests
 static struct { VkFence fence; } g_fr[1];
 static int g_acq_to;
 static _Atomic int vka_rb_on = 1;

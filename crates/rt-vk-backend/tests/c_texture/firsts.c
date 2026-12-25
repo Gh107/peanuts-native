@@ -40,6 +40,7 @@ static uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse)
     if (is_sparse) *is_sparse = live && asked.sparse;
     return (uint64_t)live;
 }
+static int nvn_pool_registration_live(const tex_t *t, uint64_t gen) { return nvn_pool_live(t->pool, NULL, NULL) == gen; }   // (no pool is made again here)
 static int nvn_flushed(const void *p, uint64_t n) { return asked.flushed; }
 static const void *nvn_dirty_span(const void *p, size_t n) { return asked.tracked ? storage : NULL; }
 static int dm_codec_is_video_mem(const void *p, uint64_t n, uint32_t *stride) {

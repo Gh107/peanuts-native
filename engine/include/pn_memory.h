@@ -2836,6 +2836,9 @@ bool pn_mem_pool_gone(const PnNvnMemoryPool *pool);
  * Whether the storage a texture was registered with, `size` bytes at `mem`, `off` into `pool`, is still that pool's: the pool is
  * live with the `serial` it had then, or was initialized again since with the same bytes at the same offset. The Legend of
  * Zelda: Breath of the Wild plays its second movie into the texture ID of its first, whose pool it made again.
+ *
+ * # Safety
+ * `pool` is null or the address of a pool object the game may still name: it is only read while the pool is live.
  */
 bool pn_mem_pool_registration_live(const PnNvnMemoryPool *pool,
                                    uint64_t serial,

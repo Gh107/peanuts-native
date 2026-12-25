@@ -175,6 +175,7 @@ static uint8_t *space;
 static pool_t pools[POOLS];
 static uint64_t pool_gen[POOLS] = {1, 2, 3}, pool_gens = 3;
 static uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse) { return pool ? pool_gen[(const pool_t *)pool - pools] : 0; }
+static int nvn_pool_registration_live(const tex_t *t, uint64_t gen) { return nvn_pool_live(t->pool, NULL, NULL) == gen; }   // (no pool is made again here)
 static void nvn_pool_use(int on) {}
 static void dm_guest_read_mapped(void *to, uintptr_t from, size_t n) { memcpy(to, (const void *)from, n); }
 static PnMemIfCensus *g_ifam;

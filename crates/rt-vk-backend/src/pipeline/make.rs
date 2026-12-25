@@ -30,7 +30,6 @@ use rt_pso::compile_guard::{
 };
 use rt_pso::description::Part;
 use rt_pso::module::host::Few;
-use rt_pso::module::library::Bind;
 use rt_pso::pipeline_table::GraphicsKey;
 use rt_pso::prewarm::record::Key;
 use std::ffi::{CStr, c_char, c_void};
