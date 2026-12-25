@@ -7,6 +7,10 @@ on:
   push:
     branches: [main, dev, core-v2]
   workflow_dispatch:
+    inputs:
+      base:
+        description: "The ref the guards compare with (its merge-base); empty: nothing, so the C density and the ledgers see no change"
+        required: false
 
 permissions:
   contents: read
@@ -40,10 +44,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FROM: ${{ inputs.base }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           args=()
+          # started by hand with a base: against the branch point, so that the ledgers and the C density see what the branch changed
+          [ -n "$FROM" ] && BASE=$(git merge-base "$FROM" HEAD)
           [ -n "$BASE" ] && args+=(--base "$BASE")
           if [ "$EVENT" = "pull_request" ]; then
             args+=(--pr-author "$PR_AUTHOR" --labels "$PR_LABELS" --check-publish "$BASE")
