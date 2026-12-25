@@ -510,7 +510,7 @@ static inline void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) { p
 static inline VkImageView vka_tbuf_image_view(int id, uint8_t dim, VkFormat *actual) { return (VkImageView)(uintptr_t)pn_vkb_tbuf_image_view(id, dim, (int32_t *)actual); }
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success
-VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual);   // the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above
+VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual, vka_img **out_im, int *out_buf);   // the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above
 // The Vulkan format texture ID id is viewed in (its texture view's, else its own), UNDEFINED for none. Not its image's: textures of one memory and shape share an image made in
 // the first one's format, so an image's own format can be another texture's (Ocarina of Time's RGB9E5 upscaler input lives in a B10G11R11 image; vka_draw.c NDSR)
 #define vka_tex_id_vkfmt(id) (VkFormat)pn_vkb_reg_format(id)
@@ -529,7 +529,7 @@ int vka_tex_id_decl_pending(int id, VkFormat decl, int mark);   // texture ID id
 #define vka_tex_id_class_rec pn_vkb_reg_class   // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other; | VKA_CLASS_ONE (the recording thread's)
 static inline VkSampler vka_samp_id_rec(int id, VkFormat view_fmt) { return (VkSampler)(uintptr_t)pn_vkb_samp_for_view(id, view_fmt, NULL); }   // direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered
 static inline VkSampler vka_samp_default(void) { return (VkSampler)(uintptr_t)pn_vkb_samp_default(); }   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
-int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s);   // combined image+sampler descriptor memo for recording thread
+int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s, vka_img **out_im);   // combined image+sampler descriptor memo for recording thread
 
 // ---------- Shaders (vka_shader.c) ----------
 // The game's Vulkan shader library, <pack>/shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib (DM_VK_SHLIB overrides the path), loaded at the first program the replay resolves.

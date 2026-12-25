@@ -20,11 +20,13 @@
 //!   cuts mip levels and sets `t_fb_loop` when a non-storage `VKA_R_TEX`/`VKA_R_IMG` binding's
 //!   `vka_img*` is in the open pass's feedback attachment list (`g_fb_im`). `rp_begin` / `rp_end`
 //!   publish the open pass's `vka_img*` pointers via `pn_vkb_bind_reuse_set_fb_imgs` once per
-//!   render pass. On cache miss/store, `store_vk` records each sampled binding's mapped `vka_img*`
-//!   pointer under one lock acquisition (exact even when `same_shape` or `level_child` aliases
-//!   multiple `t.serial` values onto one `vka_img*`). On cache hit, `lookup` checks those pointers
-//!   against `fb_imgs[..fb_count]` with zero locks and zero C callbacks; a match increments
-//!   `bypass` and returns `PN_VKB_LOOKUP_IN_PASS` without unpacking or overwriting the slot.
+//!   render pass. On cache miss/store, `stage_writes` captures each sampled binding's resolved
+//!   `vka_img*` pointer (and buffer/unresolved flag) into a recording-thread scratch array with no
+//!   extra `g_tmu` locks and passes it straight to `store_vk` (exact even when `same_shape` or
+//!   `level_child` aliases multiple `t.serial` values onto one `vka_img*`). On cache hit, `lookup`
+//!   checks those pointers against `fb_imgs[..fb_count]` with zero locks and zero C callbacks; a
+//!   match increments `bypass` and returns `PN_VKB_LOOKUP_IN_PASS` without unpacking or overwriting
+//!   the slot.
 //! - Volatile resources (global memory maps/logs, shared spill, texel buffers, writable/atomic
 //!   images, writable SSBOs, buffer textures) are rejected by `is_stage_cacheable`.
 //!
@@ -244,6 +246,8 @@ pub const PN_VKB_REUSE_WAYS: usize = 2;
 
 /// Maximum number of attachments in `vka_tex_feedback` (`g_fb_im[9]`).
 pub const PN_VKB_REUSE_MAX_FB: usize = 9;
+/// Maximum number of pre-collected sampled `vka_img*` pointers accepted per stage on `store_vk`.
+pub const PN_VKB_REUSE_MAX_IMGS: usize = 256;
 
 /// Return values for [`pn_vkb_bind_reuse_lookup_vk`].
 pub const PN_VKB_LOOKUP_MISS: i32 = 0;
@@ -694,6 +698,47 @@ impl BindReuseCache {
         entries: &[PnVkbDescEntry],
     ) -> u64 {
         self.store_with_imgs(stage, key, res, entries, |out| out.clear())
+    }
+
+    /// Stores a stage entry using pre-collected sampled `vka_img*` pointers (zero `g_tmu` locks).
+    ///
+    /// Refuses cleanly (returns `0`, before picking or evicting any bucket victim) when:
+    /// - `has_buf_tex` is `true` (buffer texture, unresolved/null/placeholder view, or alias row
+    ///   image path),
+    /// - `raw_imgs.len() > PN_VKB_REUSE_MAX_IMGS`,
+    /// - `raw_imgs` contains a null (`0`) pointer,
+    /// - `res` contains a non-storage sampled binding (`tid > 0`) while `raw_imgs` is empty,
+    /// - `res` fails [`is_stage_cacheable`], or
+    /// - any unique image pointer overlaps the open render pass's `fb_imgs`.
+    fn store_precollected(
+        &mut self,
+        stage: usize,
+        key: &PnVkbStageKey,
+        res: &[PnVkbStageRes],
+        entries: &[PnVkbDescEntry],
+        raw_imgs: &[u64],
+        has_buf_tex: bool,
+    ) -> u64 {
+        if has_buf_tex
+            || raw_imgs.len() > PN_VKB_REUSE_MAX_IMGS
+            || !is_stage_cacheable(res, |_| false)
+        {
+            return 0;
+        }
+        if raw_imgs.is_empty() && res.iter().any(is_sampled_tex_res) {
+            return 0;
+        }
+        if raw_imgs.contains(&0) {
+            return 0;
+        }
+        self.store_with_imgs(stage, key, res, entries, |out| {
+            out.clear();
+            for &p in raw_imgs {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        })
     }
 
     fn store_with_imgs(
@@ -1249,13 +1294,16 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup_vk(
     }
 }
 
-/// Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.
+/// Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry
+/// using pre-collected sampled `vka_img*` pointers from `stage_writes` (zero `g_tmu` locks).
 ///
-/// Returns `0` when host epochs changed since lookup or when the stage contains
-/// volatile/side-effecting resources and must not be cached.
+/// Returns `0` when host epochs changed since lookup, when `has_buf_tex` is true, when
+/// `nimgs > PN_VKB_REUSE_MAX_IMGS`, when any sampled pointer is null, when a sampled binding has
+/// no captured image, when the stage contains volatile/side-effecting resources, or when any
+/// sampled image belongs to the open render pass.
 ///
 /// # Safety
-/// Called on the recording thread only; buffers must be valid for `start..end`.
+/// Called on the recording thread only; buffers must be valid for `start..end` and `nimgs`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
@@ -1268,8 +1316,17 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
     w_arr: *const PnVkbVkWrite,
     dim_arr: *const u8,
     entries_buf: *mut PnVkbDescEntry,
+    imgs: *const *const std::ffi::c_void,
+    nimgs: u32,
+    has_buf_tex: bool,
 ) -> u64 {
-    if key.is_null() || end < start || (res_count > 0 && res.is_null()) {
+    if key.is_null()
+        || end < start
+        || (res_count > 0 && res.is_null())
+        || (nimgs > 0 && imgs.is_null())
+        || has_buf_tex
+        || nimgs as usize > PN_VKB_REUSE_MAX_IMGS
+    {
         return 0;
     }
     // SAFETY: caller contract.
@@ -1284,7 +1341,18 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        if !is_stage_cacheable(rslice, |tid| crate::texture::pn_vkb_reg_is_buffer(tid)) {
+        if !is_stage_cacheable(rslice, |_| false) {
+            return 0;
+        }
+        let mut raw_buf = [0u64; PN_VKB_REUSE_MAX_IMGS];
+        let ni = nimgs as usize;
+        if ni > 0 {
+            let pslice = std::slice::from_raw_parts(imgs, ni);
+            for (dst, &p) in raw_buf[..ni].iter_mut().zip(pslice.iter()) {
+                *dst = p as u64;
+            }
+        }
+        if (ni == 0 && rslice.iter().any(is_sampled_tex_res)) || raw_buf[..ni].contains(&0) {
             return 0;
         }
         let s = start as usize;
@@ -1298,15 +1366,7 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        cache().store_with_imgs(stage as usize, &k, rslice, eslice, |out| {
-            crate::texture::collect_image_ptrs(
-                rslice
-                    .iter()
-                    .filter(|r| is_sampled_tex_res(r))
-                    .map(|r| r.tid),
-                out,
-            );
-        })
+        cache().store_precollected(stage as usize, &k, rslice, eslice, &raw_buf[..ni], false)
     }
 }
 
@@ -2205,5 +2265,167 @@ mod tests {
         assert_eq!(ow[0].dst_binding, 2);
         assert_eq!(ow[1].dst_binding, 5);
         assert_eq!(ow[2].dst_binding, 8);
+    }
+
+    #[test]
+    fn precollected_imgs_dedup_and_guards() {
+        let mut c = new_cache();
+        let k = sample_key(0xa001);
+        let r = sample_res();
+        let e = sample_entries(21);
+        let mut out = [PnVkbDescEntry::default(); 4];
+        const IMG_A: u64 = 0xbeef_0001;
+        const IMG_B: u64 = 0xbeef_0002;
+
+        // Buffer texture flag refuses to cache.
+        assert_eq!(c.store_precollected(1, &k, &r, &e, &[IMG_A], true), 0);
+        // Overflow (> PN_VKB_REUSE_MAX_IMGS) refuses to cache cleanly.
+        let too_many = [IMG_A; PN_VKB_REUSE_MAX_IMGS + 1];
+        assert_eq!(c.store_precollected(1, &k, &r, &e, &too_many, false), 0);
+        // Null image pointer refuses to cache cleanly.
+        assert_eq!(c.store_precollected(1, &k, &r, &e, &[IMG_A, 0], false), 0);
+        // Sampled binding present with empty imgs refuses to cache cleanly.
+        assert_eq!(c.store_precollected(1, &k, &r, &e, &[], false), 0);
+
+        // Cold-miss fb_imgs overlap refuses BEFORE evicting any bucket victim.
+        let target_bucket = bucket_index(&k, &r);
+        let mut colliding = vec![k];
+        let mut probe = 0xa002u64;
+        while colliding.len() < 3 {
+            let cand = sample_key(probe);
+            if bucket_index(&cand, &r) == target_bucket {
+                colliding.push(cand);
+            }
+            probe += 1;
+        }
+        assert!(
+            c.store_precollected(1, &colliding[0], &r, &sample_entries(1), &[IMG_B], false) > 0
+        );
+        assert!(
+            c.store_precollected(1, &colliding[1], &r, &sample_entries(2), &[IMG_B], false) > 0
+        );
+        c.set_fb_imgs(&[IMG_A]);
+        assert_eq!(
+            c.store_precollected(1, &colliding[2], &r, &e, &[IMG_A], false),
+            0
+        );
+        assert_eq!(c.stats().evicts, 0);
+        c.set_fb_imgs(&[]);
+
+        // Deduplication stores each unique pointer once and still triggers hit-path fb_imgs bypass.
+        let g = c.store_precollected(1, &colliding[0], &r, &e, &[IMG_A, IMG_B, IMG_A], false);
+        assert!(g > 0);
+        let slot = &c.stages[1][target_bucket]
+            .iter()
+            .find(|s| s.key == colliding[0])
+            .expect("slot present");
+        assert_eq!(slot.tex_imgs, vec![IMG_A, IMG_B]);
+        c.set_fb_imgs(&[IMG_A]);
+        assert_eq!(
+            c.lookup_with(true, 1, &colliding[0], &r, out.len(), |_| panic!(
+                "must bypass when pre-collected image matches fb_imgs"
+            )),
+            LookupOutcome::InPassBypass
+        );
+        c.set_fb_imgs(&[]);
+        assert_eq!(
+            c.lookup_with(true, 1, &colliding[0], &r, out.len(), |es| out[..es.len()]
+                .copy_from_slice(es)),
+            LookupOutcome::Hit(2, g)
+        );
+    }
+
+    #[test]
+    fn store_vk_uses_zero_g_tmu_locks_even_for_far_tex_ids() {
+        // An ID >= PN_TEX_GPU_IDS (1 << 20) would previously fall back to g_tmu inside
+        // pn_vkb_reg_is_buffer, and collect_image_ptrs always acquired g_tmu.
+        // With pre-collected imgs, pn_vkb_bind_reuse_store_vk succeeds with no texture host init.
+        let mut r = sample_res();
+        r[1].tid = (1 << 20) + 123;
+        let mut k = sample_key(0xd00d);
+        let (ie, re, se) = read_host_epochs();
+        k.image_epoch = ie;
+        k.reg_epoch = re;
+        k.samp_epoch = se;
+        let bi = PnVkbVkBufInfo {
+            buffer: 0x1000,
+            offset: 0,
+            range: 0x100,
+        };
+        let ii = PnVkbVkImgInfo {
+            sampler: 0x2000,
+            image_view: 0x3000,
+            image_layout: 1,
+            _pad: 0,
+        };
+        let writes = [
+            PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: 0,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 6,
+                p_image_info: std::ptr::null(),
+                p_buffer_info: &bi,
+                p_texel_buffer_view: std::ptr::null(),
+            },
+            PnVkbVkWrite {
+                s_type: VK_STYPE_WRITE_DESC,
+                _pad: 0,
+                p_next: 0,
+                dst_set: 0,
+                dst_binding: 16,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 1,
+                p_image_info: &ii,
+                p_buffer_info: std::ptr::null(),
+                p_texel_buffer_view: std::ptr::null(),
+            },
+        ];
+        let dims = [0u8, 1u8];
+        let mut entries = [PnVkbDescEntry::default(); 2];
+        let img_ptr = 0xfeed_cafeusize as *const std::ffi::c_void;
+        let imgs = [img_ptr];
+
+        // SAFETY: local valid stack arrays and single-threaded test using stage 7.
+        let g = unsafe {
+            pn_vkb_bind_reuse_store_vk(
+                7,
+                &k,
+                r.as_ptr(),
+                r.len() as u32,
+                0,
+                writes.len() as u32,
+                writes.as_ptr(),
+                dims.as_ptr(),
+                entries.as_mut_ptr(),
+                imgs.as_ptr(),
+                imgs.len() as u32,
+                false,
+            )
+        };
+        assert!(g > 0);
+        // has_buf_tex = true refuses cleanly with zero locks.
+        let g_buf = unsafe {
+            pn_vkb_bind_reuse_store_vk(
+                7,
+                &k,
+                r.as_ptr(),
+                r.len() as u32,
+                0,
+                writes.len() as u32,
+                writes.as_ptr(),
+                dims.as_ptr(),
+                entries.as_mut_ptr(),
+                imgs.as_ptr(),
+                imgs.len() as u32,
+                true,
+            )
+        };
+        assert_eq!(g_buf, 0);
     }
 }

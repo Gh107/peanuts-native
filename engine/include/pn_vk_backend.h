@@ -41,6 +41,11 @@ extern int g_vattr_clear;
 #define PN_VKB_REUSE_MAX_FB 9
 
 /**
+ * Maximum number of pre-collected sampled `vka_img*` pointers accepted per stage on `store_vk`.
+ */
+#define PN_VKB_REUSE_MAX_IMGS 256
+
+/**
  * Return values for [`pn_vkb_bind_reuse_lookup_vk`].
  */
 #define PN_VKB_LOOKUP_MISS 0
@@ -5067,13 +5072,16 @@ int32_t pn_vkb_bind_reuse_lookup_vk(bool enabled,
                                     uint64_t *out_gen);
 
 /**
- * Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry.
+ * Checks stage cacheability, packs `g_w[start..end]` into `entries_buf`, and stores the entry
+ * using pre-collected sampled `vka_img*` pointers from `stage_writes` (zero `g_tmu` locks).
  *
- * Returns `0` when host epochs changed since lookup or when the stage contains
- * volatile/side-effecting resources and must not be cached.
+ * Returns `0` when host epochs changed since lookup, when `has_buf_tex` is true, when
+ * `nimgs > PN_VKB_REUSE_MAX_IMGS`, when any sampled pointer is null, when a sampled binding has
+ * no captured image, when the stage contains volatile/side-effecting resources, or when any
+ * sampled image belongs to the open render pass.
  *
  * # Safety
- * Called on the recording thread only; buffers must be valid for `start..end`.
+ * Called on the recording thread only; buffers must be valid for `start..end` and `nimgs`.
  */
 uint64_t pn_vkb_bind_reuse_store_vk(uint32_t stage,
                                     const struct PnVkbStageKey *key,
@@ -5083,7 +5091,10 @@ uint64_t pn_vkb_bind_reuse_store_vk(uint32_t stage,
                                     uint32_t end,
                                     const struct PnVkbVkWrite *w_arr,
                                     const uint8_t *dim_arr,
-                                    struct PnVkbDescEntry *entries_buf);
+                                    struct PnVkbDescEntry *entries_buf,
+                                    const void *const *imgs,
+                                    uint32_t nimgs,
+                                    bool has_buf_tex);
 
 /**
  * Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.

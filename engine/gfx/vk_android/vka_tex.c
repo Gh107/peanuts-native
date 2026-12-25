@@ -2184,7 +2184,9 @@ int vka_tex_id_in_pass(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; PnTexMapStamp stamp; } vmemo;   // PEANUTS: keep the view's resolved format with its handle
+typedef struct { int id; uint8_t dim, buf; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; PnTexMapStamp stamp; } vmemo;   // PEANUTS: keep the view's resolved format with its handle
+static _Thread_local vka_img *t_id_im;
+static _Thread_local uint8_t t_id_buf;
 static vmemo g_vm[8192];   // PEANUTS
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id * 2654435761u) ^ ((unsigned)dim * 40503u)) & 8191]; }   // PEANUTS
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
@@ -2199,18 +2201,29 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     }
     return vka_tex_id_in_pass(id);
 }
+static void rec_im_stamp(vka_img *im, uint64_t fence) {
+    if (!im) return;
+    im->last_frame = vka_frame();
+    im->last_fence = fence;
+    im->rec_fence = atomic_load_explicit(&g_tc.recorded, memory_order_acquire);
+}
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: these views are always in GENERAL
-    if (storage || id <= 0 || id >= (1 << 20) || !TEX_LIVE_BOOL(tex_memo, 1)) { VkImageView v0 = id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL, NULL); return checked_view(v0); }   // PEANUTS(upstream-candidate)
+    t_id_im = NULL;
+    t_id_buf = 0;
+    if (storage || id <= 0 || id >= (1 << 20) || !TEX_LIVE_BOOL(tex_memo, 1)) {
+        vka_img *im = NULL;
+        VkImageView v0 = checked_view(id_view(id, cb, dim, storage, &im, VK_FORMAT_UNDEFINED, actual, NULL, NULL));   // PEANUTS(upstream-candidate)
+        t_id_im = v0 ? im : NULL;
+        return v0;
+    }
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
         uint64_t fence = vka_retire_fence();
         MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->id = 0; return vka_tex_id_view_rec(id, cb, dim, storage, actual); });   // (a view of a released image: looked up again)
-        if (m->im) {
-            m->im->last_frame = vka_frame();
-            m->im->last_fence = fence;
-            m->im->rec_fence = atomic_load_explicit(&g_tc.recorded, memory_order_acquire);
-        }
+        rec_im_stamp(m->im, fence);
+        t_id_im = m->im;
+        t_id_buf = m->buf;
         if (actual) *actual = m->fmt;   // PEANUTS
         return m->v;
     }
@@ -2218,19 +2231,18 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
     PnTexMapStamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp, NULL);   // PEANUTS(upstream-candidate)
     uint64_t fence = vka_retire_fence();
     MEM_SH(if (v && !pn_mem_sh_use((uint64_t)(uintptr_t)v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->id = 0; return VK_NULL_HANDLE; });
-    if (im) {
-        im->last_frame = vka_frame();
-        im->last_fence = fence;
-        im->rec_fence = atomic_load_explicit(&g_tc.recorded, memory_order_acquire);
-    }
-    if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, ver, gen, im, v, fmt, stamp};   // PEANUTS (not while its image waits to be remade: relist_im_pending)
+    rec_im_stamp(im, fence);
+    if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, t_id_buf, ver, gen, im, v, fmt, stamp};   // PEANUTS (not while its image waits to be remade: relist_im_pending)
+    t_id_im = v ? im : NULL;
     if (actual) *actual = fmt;   // PEANUTS
     return v;
 }
 // PEANUTS(upstream-candidate): the same read through sampler ID sid (0: not known), whose pinned level a view of the open pass's own target follows (pn_tex_feedback_levels).
 // Such a view is never memoized (above), so the memo needs no sampler
-VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: actual (vka_tex_id_view_rec)
+VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual, vka_img **out_im, int *out_buf) {   // PEANUTS: actual (vka_tex_id_view_rec)
     t_view_sid = sid; VkImageView v = vka_tex_id_view_rec(id, cb, dim, storage, actual); t_view_sid = 0;
+    if (out_im) *out_im = v ? t_id_im : NULL;
+    if (out_buf) *out_buf = t_id_buf;
     return v;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
@@ -2544,10 +2556,12 @@ static void rewrite_pool_slots_now(vka_img *im) {
 }
 static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, PnTexMapStamp *stamp, vka_draw_source *source) {   // PEANUTS
     int writes = pn_tex_wbf_view_writes(storage); storage &= PN_TEX_VIEW_STORAGE;   // (PN_TEX_VIEW_RO: a shader image the shader only reads)
+    t_id_buf = 0;
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);   // PEANUTS(upstream-candidate)
     if (id <= 0 || !te->t.serial) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     treg_ent e = *te, e0 = e;
+    t_id_buf = (uint8_t)((e.has_v && e.v.set_target ? e.v.target : e.t.d.target) == NVN_TEXTURE_TARGET_BUFFER);
     if (stamp) *stamp = pn_tex_map_stamp(&g_tc.epochs, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
     if (storage && TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // bound to an image slot: image intent (img_storage_upgrade)
     pthread_mutex_unlock(&g_tmu);
@@ -2728,7 +2742,7 @@ int vka_tex_id_pending(int id) {
 // PEANUTS: combined image+sampler descriptor memo for the recording thread (avoids separate buffer check, view lookup, frame/fence queries, and sampler lookup on cache hit)
 typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; vka_img *im; VkImageView v; VkSampler s; PnTexMapStamp stamp; } ismemo;
 static ismemo g_ism[4096];
-int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
+int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s, vka_img **out_im) {
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (rt-texture pool.rs table_sizes)
     if (pn_vkb_reg_is_buffer(tid)) return 0;
     int use_memo = g_tver && g_sver && TEX_LIVE_BOOL(tex_memo, 1);
@@ -2741,11 +2755,14 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
         if (m->im->last_frame != frame) m->im->last_frame = frame;
         if (m->im->last_fence != fence) m->im->last_fence = fence;
         *out_v = m->v; *out_s = m->s;
+        if (out_im) *out_im = m->im;
         return 1;
     }
     VkFormat fmt = VK_FORMAT_UNDEFINED;
-    VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt);
-    if (!v) return 0;
+    vka_img *im = NULL;
+    int is_buf = 0;
+    VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt, &im, &is_buf);
+    if (!v || !im || is_buf) return 0;
     VkSampler s = sid ? vka_samp_id_rec(sid, fmt) : VK_NULL_HANDLE;
     if (!s) s = vka_samp_default();
     if (use_memo) {
@@ -2754,6 +2771,7 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
             *m = (ismemo){tid, sid, dim, tver, sver, gen, vm->im, v, s, vm->stamp};   // PEANUTS(upstream-candidate)
     }
     *out_v = v; *out_s = s;
+    if (out_im) *out_im = im;
     return 1;
 }
 // PEANUTS end
