@@ -170,7 +170,7 @@ final class Lsfg {
             copy(in, fresh);
             if (!looksLikeDll(fresh)) { fresh.delete(); return "that file is not a Windows DLL"; }
             if (!fresh.renameTo(privateCopy(c))) { fresh.delete(); return "it could not be stored"; }
-        } catch (IOException | SecurityException e) { return e.getMessage(); }
+        } catch (IOException | RuntimeException e) { return Ui.why(e); }
         Prefs.of(c).edit().putBoolean(PICKED, true).commit();
         note = "Lossless.dll: the one you picked";
         return null;

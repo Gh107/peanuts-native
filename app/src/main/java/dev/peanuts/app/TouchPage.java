@@ -498,7 +498,7 @@ public final class TouchPage extends Activity {
                 if (out == null) throw new IOException("no stream");
                 Pnc.write(Pnc.collect(all, p, Skins.root(this), new File(EditorBackdrop.dir(this), "own.jpg")), out);   // with the editor's own background
                 ok = true;
-            } catch (IOException | SecurityException | IllegalArgumentException e) {
+            } catch (IOException | RuntimeException e) {
                 android.util.Log.w("nxnative", "on-screen controls: export failed: " + e);
             }
             boolean done = ok;
@@ -540,8 +540,8 @@ public final class TouchPage extends Activity {
                     }
                 }
             } catch (IllegalArgumentException e) {
-                why = e.getMessage();
-            } catch (IOException | SecurityException e) {
+                why = Ui.why(e);
+            } catch (IOException | RuntimeException e) {
                 android.util.Log.w("nxnative", "on-screen controls: import failed: " + e);
                 why = "It could not be read.";
             }

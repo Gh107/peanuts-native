@@ -83,7 +83,7 @@ public final class PickedNup implements Nup.Opener {
         ParcelFileDescriptor pfd;
         try {
             pfd = c.getContentResolver().openFileDescriptor(Uri.parse(u), "r");
-        } catch (FileNotFoundException | SecurityException | IllegalArgumentException | IllegalStateException e) {
+        } catch (FileNotFoundException | RuntimeException e) {
             throw new Lost(f.getName(), e.getMessage());
         }
         if (pfd == null) throw new Lost(f.getName(), "the provider gave no descriptor");

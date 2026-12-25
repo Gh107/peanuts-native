@@ -452,7 +452,7 @@ public final class ThemePage extends Activity {
                     done = unlocked != null ? Themes.name(unlocked) + " is unlocked. Happy holidays!"
                             : ok ? null : request == REQ_PICTURE ? "That file is not a picture this phone can read." : "That file is not a theme from Peanuts Native.";
                 }
-            } catch (java.io.IOException | SecurityException e) {
+            } catch (java.io.IOException | RuntimeException e) {
                 Log.w(TAG, "Custom " + request + ": " + e);
                 ok = false;
                 done = request == REQ_EXPORT ? "Custom could not be written there." : "That file could not be read.";

@@ -536,7 +536,7 @@ public final class LibrarySettings {
                 if (in == null) throw new IOException("the picker gave no file");
                 byte[] buf = new byte[65536]; int n; long total = 0;
                 while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); total += n; if (total > 1 << 20) throw new IOException("that file is too large for a prod.keys"); }
-            } catch (IOException | SecurityException e) { tmp.delete(); String why = "keys: " + e.getMessage(); UI.post(() -> keysRefused(a, why)); return; }   // SecurityException: a grant the provider refused
+            } catch (IOException | RuntimeException e) { tmp.delete(); String why = "keys: " + e.getMessage(); UI.post(() -> keysRefused(a, why)); return; }   // RuntimeException: a grant the provider refused, or its own failure
             if (!imp.available()) {
                 boolean moved = tmp.renameTo(out);
                 if (!moved) tmp.delete();

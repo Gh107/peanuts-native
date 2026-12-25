@@ -1181,7 +1181,7 @@ public final class MainActivity extends Activity {
             File f = null;
             String err = null;
             boolean streamed = false;
-            try { f = PickedNup.picked(this, u); } catch (PickedNup.Streamed e) { err = e.getMessage(); streamed = true; } catch (IOException e) { err = Ui.why(e); }
+            try { f = PickedNup.picked(this, u); } catch (PickedNup.Streamed e) { err = e.getMessage(); streamed = true; } catch (IOException | RuntimeException e) { err = Ui.why(e); }
             File ff = f;
             String fe = err;
             boolean fs = streamed;

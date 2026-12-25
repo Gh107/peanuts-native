@@ -157,8 +157,8 @@ public final class TouchSkins extends Activity {
                 s = SkinZip.unpack(in, root, file);
                 Skins.check(new File(root, SkinZip.INSTALLING), s);
             } catch (IllegalArgumentException e) {
-                why = e.getMessage();
-            } catch (IOException | SecurityException e) {
+                why = Ui.why(e);
+            } catch (IOException | RuntimeException e) {
                 android.util.Log.w("nxnative", "on-screen controls: skin import failed: " + e);
                 why = "It could not be read as a .zip.";
             }

@@ -106,9 +106,9 @@ public final class ModImportUi {
             if (in == null) throw new IOException("the picker gave no file");
             byte[] buf = new byte[1 << 20]; int n; long total = 0;
             while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); total += n; if (total > 16L << 30) throw new IOException("that zip is too large"); }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {   // RuntimeException: the other app's provider refuses the file (SecurityException) or fails
             tmp.delete();
-            UI.post(() -> done.onDone(false, "Could not copy the zip: " + e.getMessage()));
+            UI.post(() -> done.onDone(false, "Could not copy the zip: " + (e.getMessage() == null ? e.toString() : e.getMessage())));
             return;
         }
         UI.post(() -> extractAndImport(a, tmp, tmp, modsRoot, titleId, displayName, gameBuilds, gameFiles, progress, done));
