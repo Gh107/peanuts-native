@@ -695,7 +695,9 @@ typedef struct PnBackendDefaults {
     bool fill_split;
     /**
      * `DM_VK_ENC_THREADS`: the parts of a submission are recorded on two threads in turn (`vka_enc.c`). Qualcomm's own
-     * driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
+     * driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waits. Off
+     * there too: on an Adreno 740 (Mario Kart 8 Deluxe) the recording took 1 ms less, but the threads about 0.9 ms more CPU
+     * time a frame between them, and the GPU was done no sooner.
      */
     bool enc_two;
     /**

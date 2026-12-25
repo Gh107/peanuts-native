@@ -169,7 +169,9 @@ pub struct PnBackendDefaults {
     /// `lost_fill.rs`): Qualcomm's driver drops such a one.
     pub fill_split: bool,
     /// `DM_VK_ENC_THREADS`: the parts of a submission are recorded on two threads in turn (`vka_enc.c`). Qualcomm's own
-    /// driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waited.
+    /// driver takes longer to record a frame than the replay thread takes to make its commands, and the replay waits. Off
+    /// there too: on an Adreno 740 (Mario Kart 8 Deluxe) the recording took 1 ms less, but the threads about 0.9 ms more CPU
+    /// time a frame between them, and the GPU was done no sooner.
     pub enc_two: bool,
     /// A pre-rasterization part that takes over a second is timed against the whole pipeline of its shader, and the quicker
     /// way is kept (`rt-vk-backend` `pipeline/slow_parts.rs`; `DM_VK_GPL_GIVEUP=0`: off).
@@ -323,7 +325,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         // Samsung's 25.3.17 kept nothing of 14,603 programs prepared in 277 s, its 25.3.3 kept 3.8 MB of 434
         parts_unsure: input.driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
         fill_split: qcom,
-        enc_two: qcom,
+        enc_two: false,
         // Turnip compiles one at a time and has shaders that take seconds either way: the question would hold up its draws
         parts_timed: !turnip,
     }
