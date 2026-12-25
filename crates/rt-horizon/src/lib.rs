@@ -10,6 +10,7 @@
 //! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
+//! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
@@ -36,6 +37,7 @@ pub mod audren_mix;
 pub mod audren_svc;
 pub mod cheat_file;
 pub mod cheat_vm;
+pub mod clock;
 pub mod console_six_axis;
 pub mod eventfd;
 pub mod fps_memory;

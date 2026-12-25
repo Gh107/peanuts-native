@@ -323,6 +323,12 @@ typedef enum PnCheatEnd {
     PnCheatEnd_BadSkip,
 } PnCheatEnd;
 
+typedef enum PnClockSource {
+    PnClockSource_Unknown,
+    PnClockSource_Steady,
+    PnClockSource_Network,
+} PnClockSource;
+
 /**
  * What a read or a write came to.
  */
@@ -873,6 +879,11 @@ typedef struct PnCheatFault {
     uint32_t word;
     char why[32];
 } PnCheatFault;
+
+typedef struct PnClockChange {
+    int64_t seconds;
+    int64_t nanoseconds;
+} PnClockChange;
 
 typedef struct PnEventFd {
     uint64_t count;
@@ -1515,6 +1526,23 @@ bool pn_hz_cheat_waits_on_keys(const uint32_t *ins, size_t n);
 bool pn_hz_cheat_value_word(const uint32_t *ins,
                             size_t n,
                             size_t k);
+
+/**
+ * Compare steady points first. Across sources both network times must be present.
+ * An unknown span leaves the SDK output untouched (issue #329).
+ *
+ * # Safety
+ * Both inputs must point to readable 0xd0-byte snapshots. On success out must
+ * accept an i64, possibly unaligned. It may overlap a snapshot.
+ */
+enum PnClockSource pn_clock_span(const uint8_t *a, const uint8_t *b, int64_t *out);
+
+/**
+ * User offset change in seconds for the host log and nanoseconds for the SDK.
+ * # Safety
+ * Both inputs must point to readable 0xd0-byte snapshots.
+ */
+struct PnClockChange pn_clock_user_change(const uint8_t *a, const uint8_t *b);
 
 /**
  * nn::hid::GetSixAxisSensorHandle for a `ConsoleSixAxisSensorHandle`.
