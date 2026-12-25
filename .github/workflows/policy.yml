@@ -50,7 +50,7 @@ jobs:
         run: |
           args=()
           # started by hand with a base: against the branch point, so that the ledgers and the C density see what the branch changed
-          [ -n "$FROM" ] && BASE=$(git merge-base "$FROM" HEAD)
+          [ -n "$FROM" ] && BASE=$(git merge-base -- "$FROM" HEAD)
           [ -n "$BASE" ] && args+=(--base "$BASE")
           if [ "$EVENT" = "pull_request" ]; then
             args+=(--pr-author "$PR_AUTHOR" --labels "$PR_LABELS" --check-publish "$BASE")
