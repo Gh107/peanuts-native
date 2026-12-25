@@ -1915,3 +1915,128 @@ fn rows_are_encoded_block_by_block() {
         assert!(!encode_rows(format, [4, 4], &[0; 16], 16, &mut [0; 16]));
     }
 }
+
+#[test]
+fn bench_astc_bc3_bc7_speed_and_quality() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const BLOCKS: usize = 4096;
+    const ROUNDS: usize = 5;
+    let mut r = Bytes(0x517C_C1B7_2722_0A95);
+    for (name, format, min_psnr) in [
+        ("BC2(0x43)", 0x43, 31.89),
+        ("BC3(0x44)", 0x44, 35.71),
+        ("BC7(0x4D)", 0x4D, 25.53),
+    ] {
+        let mut src = Vec::with_capacity(BLOCKS * 16);
+        let mut ref_px = Vec::with_capacity(BLOCKS);
+        for k in 0..BLOCKS as u32 {
+            let b = r.block(format, k);
+            ref_px.push(source(format, &b));
+            src.extend_from_slice(&b);
+        }
+        let mut dst = vec![0u8; BLOCKS * 16];
+        // Warmup + quality check
+        assert!(encode_rows(
+            format,
+            [BLOCKS * 4, 4],
+            &src,
+            BLOCKS * 16,
+            &mut dst
+        ));
+        let mut sq_err = 0u64;
+        for (i, chunk) in dst.chunks_exact(16).enumerate() {
+            let words = core::array::from_fn(|w| {
+                u32::from_le_bytes(core::array::from_fn(|b| chunk[4 * w + b]))
+            });
+            let got = decode_astc_4x4(words).expect("valid ASTC 4x4 block");
+            sq_err += u64::from(off(&ref_px[i], &got));
+        }
+        let mse = sq_err as f64 / (BLOCKS as f64 * 16.0 * 4.0);
+        let rmse = mse.sqrt();
+        let psnr = if mse == 0.0 {
+            f64::INFINITY
+        } else {
+            10.0 * (255.0f64 * 255.0 / mse).log10()
+        };
+        assert!(psnr >= min_psnr, "{name}: psnr {psnr:.2} dB < {min_psnr}");
+        // Timing (median-ish best of ROUNDS to reduce OS jitter)
+        let mut best_ns = u128::MAX;
+        for _ in 0..ROUNDS {
+            let t0 = Instant::now();
+            assert!(encode_rows(
+                black_box(format),
+                black_box([BLOCKS * 4, 4]),
+                black_box(&src),
+                black_box(BLOCKS * 16),
+                black_box(&mut dst)
+            ));
+            best_ns = best_ns.min(t0.elapsed().as_nanos());
+        }
+        let ns_per_block = best_ns as f64 / BLOCKS as f64;
+        eprintln!(
+            "{name}: {ns_per_block:.1} ns/block, sq_err={sq_err}, rmse={rmse:.3}, psnr={psnr:.2} dB"
+        );
+    }
+
+    // Also measure realistic BC7 opaque/translucent/two-color mixes (mode 6 / mode 5 / mode 3 / mode 7)
+    let mut r = Bytes(0xA5A5_5A5A_1234_5678);
+    let mut src_opaque = Vec::with_capacity(BLOCKS * 16);
+    let mut ref_opaque = Vec::with_capacity(BLOCKS);
+    for k in 0..BLOCKS as u32 {
+        // Mode 6 with alpha 255 or mode 3/7/0 random
+        let mut b = r.block(0x4D, k);
+        if k % 2 == 0 {
+            // Mode 7 (1<<7 = 0x80) which forces fitted()
+            let v = u128::from_le_bytes(b.try_into().unwrap());
+            b = ((v & !0xFF) | 0x80).to_le_bytes().to_vec();
+        }
+        ref_opaque.push(source(0x4D, &b));
+        src_opaque.extend_from_slice(&b);
+    }
+    let mut dst = vec![0u8; BLOCKS * 16];
+    assert!(encode_rows(
+        0x4D,
+        [BLOCKS * 4, 4],
+        &src_opaque,
+        BLOCKS * 16,
+        &mut dst
+    ));
+    let mut sq_err = 0u64;
+    for (i, chunk) in dst.chunks_exact(16).enumerate() {
+        let words = core::array::from_fn(|w| {
+            u32::from_le_bytes(core::array::from_fn(|b| chunk[4 * w + b]))
+        });
+        let got = decode_astc_4x4(words).expect("valid ASTC 4x4 block");
+        sq_err += u64::from(off(&ref_opaque[i], &got));
+    }
+    let mse = sq_err as f64 / (BLOCKS as f64 * 16.0 * 4.0);
+    let psnr = 10.0 * (255.0f64 * 255.0 / mse).log10();
+    assert!(psnr >= 22.37, "BC7-fitted-mix: psnr {psnr:.2} dB < 22.37");
+    let mut best_ns = u128::MAX;
+    for _ in 0..ROUNDS {
+        let t0 = Instant::now();
+        assert!(encode_rows(
+            black_box(0x4D),
+            black_box([BLOCKS * 4, 4]),
+            black_box(&src_opaque),
+            black_box(BLOCKS * 16),
+            black_box(&mut dst)
+        ));
+        best_ns = best_ns.min(t0.elapsed().as_nanos());
+    }
+    eprintln!(
+        "BC7-fitted-mix: {:.1} ns/block, sq_err={sq_err}, rmse={:.3}, psnr={psnr:.2} dB",
+        best_ns as f64 / BLOCKS as f64,
+        mse.sqrt()
+    );
+    // Two-colour BC2 block (unequal alpha) should encode losslessly via exact_one_or_two.
+    let two_col_bc2: [u8; 16] = [
+        0x0F, 0x0F, 0x0F, 0x0F, 0xF0, 0xF0, 0xF0, 0xF0, 0x1F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00,
+    ];
+    let px = source(0x43, &two_col_bc2);
+    let got = on_the_cpu(0x43, &two_col_bc2);
+    assert_eq!(got, px, "two-colour BC2 block should roundtrip losslessly");
+}
