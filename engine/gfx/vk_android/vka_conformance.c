@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits, buf.fill, tex.lone_rt, gfx.depth_equal)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -1927,57 +1927,47 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
 #endif
 }
 
-// tex.layers: one draw fills the 32 planes of a colour table, an instance each: its vertex shader selects the plane (crates/rt-vk-backend src/diag/conformance.rs). A device whose
-// vertex stage cannot gets there another way (rt-pso vertex_layer.rs); where that fails every plane lands in the first one, and a game's picture keeps only what has no blue
-static conf_status_t run_tex_layers(ANativeWindow *w, conf_res_t *out) {
-    (void)w;
+// The checks that draw through the replay and read every texel back, judged in Rust (conf_draw.rs), which says what each needs
+static conf_status_t conf_draws(conf_res_t *out, uint32_t which) {
     if (!ensure_vka(out)) return CONF_SKIP;
-    enum { N = PN_CONF_LAYERS };
     static vka_shlib lib;
     size_t size;
-    const uint8_t *image = pn_vkb_conf_layers_library(DMSH_CHAIN, DMSH_VK_CHAIN, &size);
-    conf_pool_t pool;
+    const uint8_t *image = pn_vkb_conf_library(DMSH_CHAIN, DMSH_VK_CHAIN, &size);
     if (!vka_shlib_check(&lib, image, size, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, out->detail, sizeof out->detail)) return CONF_FAIL;
-    vka_progsh shaders = {.sh = {vka_shader_make(&lib, PN_CONF_LAYERS_VS), vka_shader_make(&lib, PN_CONF_LAYERS_FS)}};
     snprintf(out->detail, sizeof out->detail, "no shader or no pool");
-    if (!shaders.sh[0] || !shaders.sh[1] || !conf_pool_create(&pool, 4u << 20, "conformance tex.layers")) return CONF_FAIL;
-    prog_t program = {.magic = MAGIC('P', 'R', 'O', 'G'), .nstage = 2, .serial = nvn_new_serial()};
-    vka_prog_put(program.serial, &shaders);
-    tex_t table = {.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base, .serial = nvn_new_serial()};
-    table.d = (nvn_texdesc){.target = NVN_TEXTURE_TARGET_3D, .format = NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = N, .height = N, .depth = N, .levels = 1};
-    nvn_tex_layout(&table.d, 0, &table.L);
-    gpb_tex_init(&table);
-    const uint8_t *texels = pool.base + (2u << 20);
-    p_set_rt target = {.n = 1, .color = {&table}};
-    p_bind_program bind = {&program, 0x3};
-    p_viewports view = {.n = 1, .v = {{0, 0, N, N, 0, 1}}};
-    p_scissor all = {0, 0, N, N};
-    p_draw draw = {.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, .count = 3, .instances = N};
-    p_copy_b2t back = {.src = (uintptr_t)texels, .tex = &table, .r = {0, 0, 0, N, N, N}};
-    uint8_t cmd[4096], *p = cmd;
-    const uint8_t *end = cmd + sizeof cmd;
-    p = conf_rec(p, end, OP_SET_RT, &target, sizeof target);
-    p = conf_rec(p, end, OP_SCISSOR, &all, sizeof all);
-    p = conf_rec(p, end, OP_BIND_PROGRAM, &bind, sizeof bind);
-    p = conf_rec(p, end, OP_VIEWPORTS, &view, sizeof view);
-    p = conf_rec(p, end, OP_DRAW, &draw, sizeof draw);
-    p = conf_rec(p, end, OP_COPY_T2B, &back, sizeof back);
-    conf_rec(p, end, OP_END, NULL, 0);
-    uint64_t q = nvn_new_serial();
+    PnVkbConfDraws need = pn_vkb_conf_draws(which);
+    conf_pool_t pool; prog_t prog[2] = {0}; tex_t tex[3] = {0}; uint64_t progs[2] = {0}, texs[3] = {0};
+    if (!conf_pool_create(&pool, need.bytes, "conformance draws")) return CONF_FAIL;
+    int made = 1;
+    for (int i = 0; i < 2 && need.shaders[i][0]; i++) {
+        vka_progsh shaders = {.sh = {vka_shader_make(&lib, need.shaders[i][0]), vka_shader_make(&lib, need.shaders[i][1])}};
+        made &= shaders.sh[0] && shaders.sh[1];
+        prog[i] = (prog_t){.magic = MAGIC('P', 'R', 'O', 'G'), .nstage = 2, .serial = nvn_new_serial()};
+        vka_prog_put(prog[i].serial, &shaders);
+        progs[i] = (uintptr_t)&prog[i];
+    }
+    for (int i = 0; i < 3 && need.tex[i].format; i++) {
+        PnVkbConfTex t = need.tex[i];
+        tex[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base + t.at, .serial = nvn_new_serial()};
+        tex[i].d = (nvn_texdesc){.target = t.target, .format = t.format, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = t.size[0], .height = t.size[1], .depth = t.size[2], .levels = 1};
+        nvn_tex_layout(&tex[i].d, 0, &tex[i].L);
+        gpb_tex_init(&tex[i]);
+        texs[i] = (uintptr_t)&tex[i];
+    }
+    PnVkbConfHost host = conf_host();
     vka_draw_force(1);
-    gpb_queue_activate(q);
-    gpb_sub_begin(); gpb_exec(cmd);
-    int first = -1, done = gpb_wait(gpb_sub_commit(), 2000000000ull);
+    out->bad_count = !(made && pn_vkb_conf_draw(which, &host, texs, progs, pool.base, out->detail, sizeof out->detail));
     vka_draw_force(0);
-    out->bad_count = (int)pn_vkb_conf_layers_wrong((const uint8_t (*)[4])texels, &first);
-    if (done) out->metrics_mask |= CM_BAD_COUNT;
-    gpb_queue_forget(q);
-    gpb_prog_release(&program);
-    gpb_tex_release(&table);
+    out->metrics_mask |= CM_BAD_COUNT;
+    conf_host_end(&host);
+    for (int i = 0; i < 2; i++) if (progs[i]) gpb_prog_release(&prog[i]);
+    for (int i = 0; i < 3; i++) if (texs[i]) gpb_tex_release(&tex[i]);
     conf_pool_destroy(&pool);
-    snprintf(out->detail, sizeof out->detail, "%d of %d planes wrong, the first %d; %s", out->bad_count, N, first, done ? "done" : "timed out");
-    return done && !out->bad_count ? CONF_PASS : CONF_FAIL;
+    return out->bad_count ? CONF_FAIL : CONF_PASS;
 }
+static conf_status_t run_tex_layers(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_LAYERS); }
+static conf_status_t run_tex_lone_rt(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_LONE); }
+static conf_status_t run_gfx_depth_equal(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_EQUAL); }
 
 static long conf_proc_kb(const char *path, const char *key) {
     FILE *f = fopen(path, "r");
@@ -2068,23 +2058,28 @@ static int conf_battery_charging(void) {
     return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
 }
 
-// queue.waits: a game's waits between its queues, through the replay worker (conf_submit.rs)
-static conf_status_t run_queue_waits(ANativeWindow *w, conf_res_t *out) {
-    (void)w;
-    if (!ensure_vka(out)) return CONF_SKIP;
+// queue.waits: a game's waits between its queues, through the replay worker (conf_submit.rs); buf.fill: its buffer clears (conf_fill.rs)
+static conf_status_t conf_in_pool(conf_res_t *out, size_t bytes, bool (*check)(const PnVkbConfHost *, uint8_t *, char *, size_t)) {
     conf_pool_t pool;
-    snprintf(out->detail, sizeof out->detail, "no replay worker, or no pool");
-    if (!vka_worker_on()) return CONF_SKIP;
-    if (!conf_pool_create(&pool, PN_CONF_WAITS_BYTES, "conformance queue.waits")) return CONF_FAIL;
+    snprintf(out->detail, sizeof out->detail, "no pool");
+    if (!conf_pool_create(&pool, bytes, "conformance check")) return CONF_FAIL;
     memset(pool.base, 0, pool.size);
-    pn_nvn_rec_note_waits();   // as recording a wait does
     PnVkbConfHost host = conf_host();
-    out->bad_count = !pn_vkb_conf_waits(&host, pool.base, out->detail, sizeof out->detail);
+    out->bad_count = !check(&host, pool.base, out->detail, sizeof out->detail);
     out->metrics_mask |= CM_BAD_COUNT;
     conf_host_end(&host);
     conf_pool_destroy(&pool);
     return out->bad_count ? CONF_FAIL : CONF_PASS;
 }
+static conf_status_t run_queue_waits(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    snprintf(out->detail, sizeof out->detail, "no replay worker");
+    if (!vka_worker_on()) return CONF_SKIP;
+    pn_nvn_rec_note_waits();   // as recording a wait does
+    return conf_in_pool(out, PN_CONF_WAITS_BYTES, pn_vkb_conf_waits);
+}
+static conf_status_t run_buf_fill(ANativeWindow *w, conf_res_t *out) { (void)w; return ensure_vka(out) ? conf_in_pool(out, PN_CONF_FILL_BYTES, pn_vkb_conf_fills) : CONF_SKIP; }
 
 static const conf_scenario_t k_scenarios[] = {
     {"hal.probe",     1, "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
@@ -2100,6 +2095,9 @@ static const conf_scenario_t k_scenarios[] = {
     {"gfx.clear.readback", 1, "textures", "Full and scissored RGBA8 colour clear with texel readback (self-test clear/readback check)", run_gfx_clear_readback},
     {"tex.layers",    1, "textures",    "One draw fills the 32 planes of a colour table: a vertex shader that selects the layer it draws into", run_tex_layers},
     {"queue.waits",   1, "queues",      "Waits between queues: consumers submitted before their producers, the CPU as producer, and none", run_queue_waits},
+    {"buf.fill",      1, "memory",      "Buffer clears of 11 sizes at 12 places: every word arrives and none beside it changes",  run_buf_fill},
+    {"tex.lone_rt",   1, "textures",    "Passes into one R11G11B10F, RGBA32F or RG8 image without a depth buffer, every texel",  run_tex_lone_rt},
+    {"gfx.depth_equal", 1, "pipelines", "The same triangles from two vertex shaders, the second time where the depth is EQUAL",  run_gfx_depth_equal},
     {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
 };
 
@@ -2172,7 +2170,7 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
         if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
         if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
-    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits")) {
+    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits") || !strcmp(id, "buf.fill") || !strcmp(id, "tex.lone_rt") || !strcmp(id, "gfx.depth_equal")) {
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
     } else if (!strcmp(id, "tex.rt_linger")) {
         if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);

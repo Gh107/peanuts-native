@@ -72,12 +72,12 @@ const WRITE: u32 = 0;
 const ADD: u32 = 1;
 
 impl PnVkbConfHost {
-    fn submit(&self, queue: usize, list: &List) -> u64 {
+    pub(super) fn submit(&self, queue: usize, list: &List) -> u64 {
         // SAFETY: the host's function; the list lives as long as the check, which waits for the fence.
         unsafe { (self.submit)(self.queues[queue], list.0.as_ptr().cast()) }
     }
 
-    fn wait(&self, fence: u64, ns: u64) -> bool {
+    pub(super) fn wait(&self, fence: u64, ns: u64) -> bool {
         // SAFETY: the host's function.
         unsafe { (self.wait)(fence, ns) }
     }
@@ -138,10 +138,10 @@ impl Counts {
 
 /// A command list, ended by `end`.
 #[derive(Default)]
-struct List(Vec<u64>);
+pub(super) struct List(Vec<u64>);
 
 impl List {
-    fn put<P: Payload>(mut self, op: u32, payload: P) -> Self {
+    pub(super) fn put<P: Payload>(mut self, op: u32, payload: P) -> Self {
         let words = size_of::<P>().div_ceil(8);
         self.0.push(u64::from(op) | ((8 + 8 * words as u64) << 32));
         let at = self.0.len();
@@ -191,7 +191,7 @@ impl List {
         self.put(OP_COPY_B2B, copy)
     }
 
-    fn end(mut self) -> Self {
+    pub(super) fn end(mut self) -> Self {
         self.0.push(u64::from(OP_END) | 8 << 32);
         self
     }

@@ -63,7 +63,8 @@ class ConformanceHalWiringTests(unittest.TestCase):
         branches = {sid: body for ids, body in re.findall(r'if \(((?:!strcmp\(id, "[^"]+"\)(?: \|\| )?)+)\) \{(.*?)\n    \}', chain, re.S)
                     for sid in re.findall(r'"([^"]+)"', ids)}
         scenarios = tomllib.loads((ROOT / 'tests/conformance/scenarios.toml').read_text(encoding='utf-8'))['scenario']
-        self.assertIn('queue.waits', scenarios)
+        for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal'):
+            self.assertIn(new, scenarios)
         for sid, scenario in scenarios.items():
             for rule in scenario.get('budgets', ()):
                 self.assertIn(f'\\"{rule["metric"]}\\"', branches.get(sid, ''), sid)

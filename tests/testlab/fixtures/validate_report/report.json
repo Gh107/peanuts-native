@@ -215,6 +215,42 @@
       "metrics": {
         "bad_count": 0
       }
+    },
+    {
+      "id": "buf.fill",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
+    },
+    {
+      "id": "tex.lone_rt",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
+    },
+    {
+      "id": "gfx.depth_equal",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
     }
   ]
 }

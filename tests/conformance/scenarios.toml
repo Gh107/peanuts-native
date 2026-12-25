@@ -131,3 +131,27 @@ new = true
 budgets = [
   { metric = "bad_count", eq = 0 },
 ]
+
+[scenario."buf.fill"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_buf_fill"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]
+
+[scenario."tex.lone_rt"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_tex_lone_rt"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]
+
+[scenario."gfx.depth_equal"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_gfx_depth_equal"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]

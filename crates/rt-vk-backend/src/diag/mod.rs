@@ -14,6 +14,8 @@
 
 mod capture;
 pub(crate) mod cfmt;
+mod conf_draw;
+mod conf_fill;
 mod conf_submit;
 mod conformance;
 mod dispatch;
@@ -35,6 +37,8 @@ mod watch;
 mod work;
 
 pub use capture::*;
+pub use conf_draw::*;
+pub use conf_fill::*;
 pub use conf_submit::*;
 pub use conformance::*;
 pub use dispatch::*;

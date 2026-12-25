@@ -143,6 +143,20 @@ extern int g_vattr_clear;
 #define PN_VKB_CAP_MEMORY_POOL 7
 
 /**
+ * The checks.
+ */
+#define PN_CONF_DRAW_LAYERS 0
+
+#define PN_CONF_DRAW_LONE 1
+
+#define PN_CONF_DRAW_EQUAL 2
+
+/**
+ * The memory `buf.fill` needs.
+ */
+#define PN_CONF_FILL_BYTES (1 << 20)
+
+/**
  * `pn_vkb_conf_alias`'s answer: a pass's fence was done, and its results were right.
  */
 #define PN_CONF_ALIAS_DONE1 1
@@ -157,18 +171,6 @@ extern int g_vattr_clear;
  * The memory `queue.waits` needs.
  */
 #define PN_CONF_WAITS_BYTES (1 << 20)
-
-/**
- * The planes of the table, and its texels across and down.
- */
-#define PN_CONF_LAYERS 32
-
-/**
- * The library keys of its vertex and its pixel shader.
- */
-#define PN_CONF_LAYERS_VS 6782278475970510865
-
-#define PN_CONF_LAYERS_FS 6782278475970510866
 
 /**
  * `VKA_NSTAGE`: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh.
@@ -1163,6 +1165,26 @@ typedef struct PnVkbCapHost {
                       const uint8_t **pixels,
                       size_t *n);
 } PnVkbCapHost;
+
+/**
+ * A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`), `at` bytes into the check's memory; no format: none.
+ */
+typedef struct PnVkbConfTex {
+    int32_t target;
+    int32_t format;
+    int32_t size[3];
+    uint32_t at;
+} PnVkbConfTex;
+
+/**
+ * What a check needs: its memory, its textures and, by their library keys, the vertex and the pixel shader of its programs
+ * (0: none).
+ */
+typedef struct PnVkbConfDraws {
+    uint32_t bytes;
+    struct PnVkbConfTex tex[3];
+    uint64_t shaders[2][2];
+} PnVkbConfDraws;
 
 /**
  * The replay, as a game's submissions reach it.
@@ -4824,6 +4846,46 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         uint8_t *out);
 
 /**
+ * The library the checks draw with, for good; its length goes to `size`.
+ *
+ * # Safety
+ * `chain` and `vk_chain` are strings, `size` is writable.
+ */
+const uint8_t *pn_vkb_conf_library(const char *chain, const char *vk_chain, size_t *size);
+
+/**
+ * What the check `which` needs.
+ */
+struct PnVkbConfDraws pn_vkb_conf_draws(uint32_t which);
+
+/**
+ * The check `which`: whether every texel is right; the text says what was wrong.
+ *
+ * # Safety
+ * `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
+ * `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes.
+ */
+bool pn_vkb_conf_draw(uint32_t which,
+                      const struct PnVkbConfHost *host,
+                      const uint64_t *tex,
+                      const uint64_t *prog,
+                      uint8_t *base,
+                      char *text,
+                      size_t cap);
+
+/**
+ * `buf.fill`: whether every fill arrived and nothing beside it changed; the text names the first wrong ones.
+ *
+ * # Safety
+ * `host`'s functions are the replay's; `base` is `PN_CONF_FILL_BYTES` of a pool of the game's; `text` has room for `cap`
+ * bytes.
+ */
+bool pn_vkb_conf_fills(const struct PnVkbConfHost *host,
+                       uint8_t *base,
+                       char *text,
+                       size_t cap);
+
+/**
  * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
  * the CPU writes and the GPU clears one half of, in one submission. A shadow pool copies by pages: the CPU's half has to
  * reach the GPU, and come through the copy back.
@@ -4874,24 +4936,6 @@ const char *pn_vkb_conf_arch(void);
  * How far two RGBA8 colours are apart, in the channel where they are most.
  */
 int pn_vkb_conf_apart(uint32_t a, uint32_t b);
-
-/**
- * The library `tex.layers` draws with, for good; its length goes to `size`.
- *
- * # Safety
- * `chain` and `vk_chain` are strings, `size` is writable.
- */
-const uint8_t *pn_vkb_conf_layers_library(const char *chain, const char *vk_chain, size_t *size);
-
-/**
- * How many planes of the table read back (RGBA8, without gaps) are not wholly of the colour the vertex shader gives
- * them, and in `first` the first of them, -1: none.
- *
- * # Safety
- * `texels` has the table's; `first` is null or writable.
- */
-uint32_t pn_vkb_conf_layers_wrong(const uint8_t (*texels)[4],
-                                  int *first);
 
 /**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only

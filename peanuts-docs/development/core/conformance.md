@@ -25,7 +25,8 @@ The Standalone Conformance & Hardware Compatibility Lab provides a deterministic
   | Scenario Registry: engine/gfx/vk_android/vka_conformance.c (k_scenarios[])    |
   | hal.probe | hal.adaptive | mem.alias | mem.leak_10k | tex.rgba_bcn |          |
   | tex.rt_linger | rg.coalesce | perf.soak | fg.chain_smoke |                    |
-  | gfx.clear.readback | hal.watchdog | tex.layers | queue.waits                  |
+  | gfx.clear.readback | hal.watchdog | tex.layers | queue.waits | buf.fill |       |
+  | tex.lone_rt | gfx.depth_equal                                                 |
   +--------------------------------------+----------------------------------------+
                                          |
                                          v
@@ -239,6 +240,9 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 | 12 | `hal.watchdog` | `1` | `hal` | Stall watchdog at a test threshold of 300 ms / 50 ms checks: an injected stall in `vkQueueSubmit`, `vkWaitSemaphores`, `vkWaitForFences` and a game thread's fence wait is named, `wd_named == 4`, `wd_max_age_ms <= 450`. `new = true` |
 | 13 | `tex.layers` | `1` | `textures` | One draw of 32 instances fills the 32 planes of a 32x32x32 `RGBA8` table, each through `gl_Layer` of the vertex shader: every texel of every plane read back, `bad_count == 0`. `new` |
 | 14 | `queue.waits` | `1` | `queues` | Waits between logical queues through the replay worker, every consumer submitted before its producer: every copied word right and no park released early, `bad_count == 0`. `new` |
+| 15 | `buf.fill` | `1` | `memory` | A game's buffer clears, 11 sizes at 12 places of 1 MiB: every word of a clear arrives and none beside it changes, `bad_count == 0`. Red on Qualcomm's driver (Adreno 740, 0x802a4035) without `DM_VK_FILL_SPLIT`: it drops a fill under 64 KiB that begins at a multiple of 64 KiB. `new` |
+| 16 | `tex.lone_rt` | `1` | `textures` | 12 passes each into one 512x288 R11G11B10F, RGBA32F and RG8 image without a depth buffer: every texel as the shader wrote it, `bad_count == 0`. Arm's driver (Mali-G615, r44p1) can fail it with `DM_VK_SCRATCH_DEPTH=0`; it does so now and then, so one green run proves little. `new` |
+| 17 | `gfx.depth_equal` | `1` | `pipelines` | 400 triangles drawn by one vertex shader and again by another that makes the same positions beside outputs of its own, with the depth test on `EQUAL`: no covered texel left out in 12 passes, `bad_count == 0`. For drivers that fuse the multiplies and adds of the two differently (`DM_VK_PRECISE_POS=0` turns the correction off). `new` |
 
 ### Detailed execution and diagnostic semantics
 
