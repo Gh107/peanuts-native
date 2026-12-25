@@ -45,7 +45,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     gpb_sub_index((const uint64_t *)h, n);
     for (int i = 0; i < n; i++) { gpb_exec_rest((const uint64_t *)h + i + 1, n - i - 1); gpb_exec((const uint8_t *)h[i]); }
     gpb_exec_rest(NULL, 0);
-    gpb_sub_commit();
+    __atomic_store_n(&((queue_t *)q)->fence, gpb_sub_commit(), __ATOMIC_RELEASE);   // the queue's own last one (nvnQueueFenceSync)
     nvn_cap_submit_end();
     pthread_mutex_unlock(&g_sub_mu);
     uint64_t dw = now_ns() - t0;

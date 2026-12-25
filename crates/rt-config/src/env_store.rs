@@ -181,6 +181,12 @@ pub fn game_clock() -> GameClock {
     })
 }
 
+/// `DM_NVN_QUEUE_FENCE=1`, read once: `nvnQueueFenceSync` takes its own queue's last fence, not the last of any queue.
+pub fn queue_fence() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_NVN_QUEUE_FENCE") == Some(true))
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

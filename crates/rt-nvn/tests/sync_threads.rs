@@ -213,7 +213,7 @@ fn many_threads_find_their_fences_done() {
                         let own = Shared::new(PnNvnSync::UNFENCED, 0);
                         let fence = submit();
                         // SAFETY: both objects live as long as the threads.
-                        unsafe { pn_nvn_sync_fence(own.at(), 0) };
+                        unsafe { pn_nvn_sync_fence(std::ptr::null(), own.at(), 0) };
                         let after = own.2.load(Relaxed);
                         assert!(after >= fence);
                         if round % 3 == 0 {
@@ -234,7 +234,7 @@ fn many_threads_find_their_fences_done() {
                         // One that all of them fence, finalize and wait for.
                         // SAFETY: as above.
                         match (round + k) % 4 {
-                            0 => unsafe { pn_nvn_sync_fence(common.at(), 0) },
+                            0 => unsafe { pn_nvn_sync_fence(std::ptr::null(), common.at(), 0) },
                             1 => common.0.store(0, Relaxed),
                             2 => common.1.store(PnNvnSync::UNFENCED, Relaxed),
                             _ => assert_ne!(common.wait(ENDLESS), EXPIRED),
@@ -248,4 +248,17 @@ fn many_threads_find_their_fences_done() {
         }
         stop.store(true, Relaxed);
     });
+}
+
+/// A queue's next fence comes after the fence the queue waits for: the wait raises the queue's last fence, and never lowers it.
+#[test]
+fn a_wait_of_the_queue_counts_for_its_next_fence() {
+    let _one = alone();
+    let mut own = 3;
+    for (fence, after) in [(7, 7), (5, 7)] {
+        let sync = Shared::new(PnNvnSync::SUBMISSION, fence);
+        // SAFETY: both are there.
+        let passed = unsafe { pn_nvn_sync_queue_wait(std::ptr::null(), &mut own, sync.at(), 0) };
+        assert_eq!((passed, own), (1, after));
+    }
 }

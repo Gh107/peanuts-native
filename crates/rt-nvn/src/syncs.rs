@@ -11,12 +11,14 @@
 //! blocked. No lock is held while a thread waits.
 
 use crate::record::{PnNvnImpl, call_site, implementations};
+use rt_config::env_store::queue_fence;
 use rt_config::log::log;
 use rt_ir::objects::{PnNvnEvent, PnNvnEventBuilder, PnNvnMemoryPool, PnNvnSync};
 use std::ffi::{c_int, c_void};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
-use std::time::Instant;
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// `NVNsyncWaitResult`.
 const ALREADY_SIGNALED: c_int = 0;
@@ -254,20 +256,85 @@ fn log_no_gl_sync(fenced: u32) {
     once!("[RED] [nvn] SyncCreateGLSync on a sync with no NVN fence (fenced {fenced}): no GL sync");
 }
 
-/// `nvnQueueFenceSync`: all that was submitted so far. In this order: who looks in between finds the sync fenced, with the fence
-/// it had before.
+/// How often a queue's fence was behind the last of all queues, of how many, and by how many submissions: another queue had
+/// submitted later, and a sync that takes the last of all waits for that one too.
+struct Behind {
+    fences: u64,
+    behind: u64,
+    submissions: u64,
+    said: Option<Instant>,
+}
+
+impl Behind {
+    /// The line for the log, at the first and then at most every 10 s.
+    fn add(&mut self, own: u64, all: u64, now: Instant) -> Option<String> {
+        self.fences += 1;
+        if own >= all {
+            return None;
+        }
+        self.behind += 1;
+        self.submissions += all - own;
+        if self
+            .said
+            .is_some_and(|at| now - at < Duration::from_secs(10))
+        {
+            return None;
+        }
+        self.said = Some(now);
+        Some(format!(
+            "[nvn] QueueFenceSync: another queue had submitted later at {} of {} fences, {:.1} submissions on average ({})",
+            self.behind,
+            self.fences,
+            self.submissions as f64 / self.behind as f64,
+            if queue_fence() {
+                "its own queue's fence taken"
+            } else {
+                "the last fence of all taken"
+            },
+        ))
+    }
+}
+
+static BEHIND: Mutex<Behind> = Mutex::new(Behind {
+    fences: 0,
+    behind: 0,
+    submissions: 0,
+    said: None,
+});
+
+/// The fence of `nvnQueueFenceSync`: the sync is signaled once what its queue was given before is done. `own` is the queue's last
+/// fence, which a wait of the queue raises to the fence it waits for ([`pn_nvn_sync_queue_wait`]).
+fn fence_for(own: u64, all: u64) -> u64 {
+    let line = BEHIND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .add(own, all, Instant::now());
+    if let Some(line) = line {
+        log(format_args!("{line}"));
+    }
+    if queue_fence() { own.min(all) } else { all }
+}
+
+/// `nvnQueueFenceSync`: all that was submitted so far, or all that this queue has ([`fence_for`]). In this order: who looks in
+/// between finds the sync fenced, with the fence it had before.
 ///
 /// # Safety
-/// `s` is the game's; `caller` its call.
+/// `own` is the queue's last fence, an atomic, or null; `s` is the game's; `caller` its call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_sync_fence(s: *mut PnNvnSync, caller: u64) {
+pub unsafe extern "C" fn pn_nvn_sync_fence(own: *const u64, s: *mut PnNvnSync, caller: u64) {
     if low(0, s, caller) {
         return;
     }
     // SAFETY: the caller's contract.
     unsafe {
         Object(s).set_fenced(PnNvnSync::SUBMISSION);
-        Object(s).set_fence((host().last_fence)());
+        let all = (host().last_fence)();
+        let own = if own.is_null() {
+            all
+        } else {
+            AtomicU64::from_ptr(own.cast_mut()).load(Acquire)
+        };
+        Object(s).set_fence(fence_for(own, all));
     }
 }
 
@@ -276,10 +343,11 @@ pub unsafe extern "C" fn pn_nvn_sync_fence(s: *mut PnNvnSync, caller: u64) {
 /// the sync.
 ///
 /// # Safety
-/// `queue` and `s` are the game's; `caller` is its call.
+/// `queue` and `s` are the game's; `own` is the queue's last fence, an atomic, or null; `caller` is its call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_queue_wait(
     queue: *const c_void,
+    own: *mut u64,
     s: *const PnNvnSync,
     caller: u64,
 ) -> u8 {
@@ -301,7 +369,13 @@ pub unsafe extern "C" fn pn_nvn_sync_queue_wait(
                     );
                 }
             }
-            _ => (host().queue_wait)(queue, s),
+            _ => {
+                (host().queue_wait)(queue, s);
+                // The queue's next fence comes after what it waits for.
+                if !own.is_null() {
+                    AtomicU64::from_ptr(own).fetch_max(Object(s.cast_mut()).fence(), AcqRel);
+                }
+            }
         }
     }
     1
@@ -535,3 +609,19 @@ pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnEventGetMemoryOffset" => event::offset,
     c"nvnEventSignal" => event::signal,
 };
+
+#[test]
+fn a_line_only_where_another_queue_was_later() {
+    let mut b = Behind {
+        fences: 0,
+        behind: 0,
+        submissions: 0,
+        said: None,
+    };
+    let start = Instant::now();
+    assert_eq!(b.add(4, 4, start), None);
+    assert!(b.add(4, 7, start).unwrap().contains("1 of 2 fences, 3.0 "));
+    assert_eq!(b.add(6, 7, start + Duration::from_secs(9)), None);
+    let line = b.add(5, 7, start + Duration::from_secs(10)).unwrap();
+    assert!(line.contains("3 of 4 fences, 2.0 "), "{line}");
+}

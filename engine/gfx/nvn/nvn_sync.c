@@ -3,8 +3,8 @@
 #include "nvn_internal.h"
 #define CALLER ((uint64_t)__builtin_return_address(0))
 
-NVN(nvnQueueFenceSync, void, NVNqueue *q, NVNsync *s, NVNsyncCondition c, int f) { (void)q; (void)c; (void)f; pn_nvn_sync_fence((sync_t *)s, CALLER); }
-NVN(nvnQueueWaitSync, NVNboolean, NVNqueue *q, const NVNsync *s) { return pn_nvn_sync_queue_wait(q, (const sync_t *)s, CALLER); }
+NVN(nvnQueueFenceSync, void, NVNqueue *q, NVNsync *s, NVNsyncCondition c, int f) { (void)c; (void)f; pn_nvn_sync_fence(q ? &((queue_t *)q)->fence : NULL, (sync_t *)s, CALLER); }
+NVN(nvnQueueWaitSync, NVNboolean, NVNqueue *q, const NVNsync *s) { return pn_nvn_sync_queue_wait(q, q ? &((queue_t *)q)->fence : NULL, (const sync_t *)s, CALLER); }
 NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) { return (NVNsyncWaitResult)pn_nvn_sync_wait((const sync_t *)s, timeout, CALLER); }
 
 static void queue_wait(const void *q, const sync_t *s) {

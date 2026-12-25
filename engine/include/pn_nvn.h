@@ -1286,13 +1286,14 @@ uint64_t nvn_unimpl_c(const struct PnNvnSlot *slot,
 void pn_nvn_sync_setup(const struct PnNvnSyncHost *host);
 
 /**
- * `nvnQueueFenceSync`: all that was submitted so far. In this order: who looks in between finds the sync fenced, with the fence
- * it had before.
+ * `nvnQueueFenceSync`: all that was submitted so far, or all that this queue has ([`fence_for`]). In this order: who looks in
+ * between finds the sync fenced, with the fence it had before.
  *
  * # Safety
- * `s` is the game's; `caller` its call.
+ * `own` is the queue's last fence, an atomic, or null; `s` is the game's; `caller` its call.
  */
-void pn_nvn_sync_fence(PnNvnSync *s,
+void pn_nvn_sync_fence(const uint64_t *own,
+                       PnNvnSync *s,
                        uint64_t caller);
 
 /**
@@ -1301,9 +1302,10 @@ void pn_nvn_sync_fence(PnNvnSync *s,
  * the sync.
  *
  * # Safety
- * `queue` and `s` are the game's; `caller` is its call.
+ * `queue` and `s` are the game's; `own` is the queue's last fence, an atomic, or null; `caller` is its call.
  */
 uint8_t pn_nvn_sync_queue_wait(const void *queue,
+                               uint64_t *own,
                                const PnNvnSync *s,
                                uint64_t caller);
 
