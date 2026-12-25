@@ -529,7 +529,21 @@ pub unsafe extern "C" fn pn_vkb_tex_end(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rt_texture::serial_map::pn_tex_map_free;
+    use rt_texture::serial_map::{PnTexMap, PnTexMapEnt};
+    use std::alloc::{Layout, dealloc};
+
+    unsafe fn free_map(map: &mut PnTexMap) {
+        if map.cap != 0 && !map.e.is_null() {
+            if let Ok(layout) = Layout::array::<PnTexMapEnt>(map.cap) {
+                // SAFETY: allocated by `PnTexMap::put` with `Layout::array::<PnTexMapEnt>(cap)`.
+                unsafe { dealloc(map.e.cast(), layout) };
+            }
+            map.e = null_mut();
+            map.cap = 0;
+            map.live = 0;
+            map.tomb = 0;
+        }
+    }
 
     #[test]
     fn restore_early_marks_evicted_cpu_written_texture_only() {
@@ -578,9 +592,9 @@ mod tests {
             assert!(pn_tex_map_get(&raw mut (*c).early, 14).is_null());
             assert!(pn_tex_map_get(&raw mut (*c).early, 15).is_null());
 
-            pn_tex_map_free(&raw mut (*c).images);
-            pn_tex_map_free(&raw mut (*c).early);
-            pn_tex_map_free(&raw mut (*c).early_followed);
+            free_map(&mut (*c).images);
+            free_map(&mut (*c).early);
+            free_map(&mut (*c).early_followed);
         }
     }
 }

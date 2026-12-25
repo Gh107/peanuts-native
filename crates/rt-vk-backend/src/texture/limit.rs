@@ -1058,7 +1058,10 @@ mod tests {
         let empty = next_proactive_frame(100, false);
         assert_eq!(empty, 110);
         for f in 100..110 {
-            assert!(!proactive_sweep_due(empty, f), "backoff active at frame {f}");
+            assert!(
+                !proactive_sweep_due(empty, f),
+                "backoff active at frame {f}"
+            );
         }
         assert!(proactive_sweep_due(empty, 110));
         assert_eq!(next_proactive_frame(110, true), 111);

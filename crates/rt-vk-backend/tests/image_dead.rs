@@ -159,12 +159,20 @@ fn a_superseded_image_goes_when_memory_is_needed() {
     let new = image(0x1000, base, 490, true);
     let texture = image(0x5000, base - 400, 20, false);
     let all = [old, new, texture];
-    assert_eq!(there(base, all), [true; 3], "over the budget, not the limit");
+    assert_eq!(
+        there(base, all),
+        [true; 3],
+        "over the budget, not the limit"
+    );
 
     // a frame after that sweep the game makes another target: 810 MiB
     let more = image(0x9000, base + 1, 200, true);
     used(new, base + 1);
-    assert_eq!(there(base + 1, all), [false, true, true], "the dead one first");
+    assert_eq!(
+        there(base + 1, all),
+        [false, true, true],
+        "the dead one first"
+    );
     // and a second one, small, does not make it forget the first: 769 MiB, 768 without it
     let small = image(0xb000, base - 200, 1, true);
     image(0xb000, base + 2, 58, true);
