@@ -301,7 +301,7 @@
     "engine/host/guest_layout.h": 41,
     "engine/host/hle.c": 158,
     "engine/host/hle.h": 113,
-    "engine/host/hle_account.c": 315,
+    "engine/host/hle_account.c": 237,
     "engine/host/hle_audio.c": {
       "ceiling": 843,
       "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
@@ -330,10 +330,7 @@
     "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.c": 95,
     "engine/host/hle_haptics.h": 23,
-    "engine/host/hle_hid.c": {
-      "ceiling": 1145,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
+    "engine/host/hle_hid.c": 1140,
     "engine/host/hle_hooks.c": 74,
     "engine/host/hle_lifecycle.c": 25,
     "engine/host/hle_mii.c": 123,
@@ -342,12 +339,9 @@
       "ceiling": 116,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/hle_movie.c": {
-      "ceiling": 1013,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/hle_movie_av1.c": 502,
-    "engine/host/hle_movie_av1.h": 27,
+    "engine/host/hle_movie.c": 981,
+    "engine/host/hle_movie_av1.c": 427,
+    "engine/host/hle_movie_av1.h": 25,
     "engine/host/hle_movie_avc.c": 214,
     "engine/host/hle_movie_avc.h": 20,
     "engine/host/hle_movie_yuv.h": 9,
@@ -380,7 +374,7 @@
       "exception": "weak plat_bss_fileback hook for pure .bss ranges"
     },
     "engine/host/main.c": 182,
-    "engine/host/motion_fusion.h": 142,
+    "engine/host/motion_fusion.h": 15,
     "engine/host/movie_vui.h": 54,
     "engine/host/nsp_toc.h": 215,
     "engine/host/nup_image.h": 389,
