@@ -227,6 +227,34 @@ pub fn fixture_windows_and_spin() -> Vec<u8> {
     build_uncompressed_nso(&text, &ro, &data, 0x2000, [0x22u8; 32])
 }
 
+/// Exclusive loops with a stack store inside: Pokemon Legends: Arceus 1.1.1's two, one that counts, one with `x18` (a window) and two that stay (a load
+/// inside; a store through another register).
+pub fn fixture_spill_loops() -> Vec<u8> {
+    let mut w = vec![NOP; 0x200];
+    let mut fns = Vec::new();
+    let loops: [&[u32]; 6] = [
+        // ldaxr x9,[x8]; str x9,[sp,#0xa0]; stlxr w9,xzr,[x8]; cbnz w9
+        &[0xC85F_FD09, 0xF900_53E9, 0xC809_FD1F, 0x35FF_FFA9],
+        // ldaxr x8,[x26]; str x8,[sp,#0x88]; stlxr w8,xzr,[x26]; cbnz w8
+        &[0xC85F_FF48, 0xF900_47E8, 0xC808_FF5F, 0x35FF_FFA8],
+        // ldxr w9,[x8]; add w10,w9,#1; stp w9,w10,[sp,#0x20]; stur w10,[x29,#-8]; stxr w11,w10,[x8]; cbnz w11
+        &[0x885F_7D09, 0x1100_052A, 0x2904_2BE9, 0xB81F_83AA, 0x880B_7D0A, 0x35FF_FF6B],
+        // ldaxr x18,[x8]; str x18,[sp,#0xa0]; stlxr w9,xzr,[x8]; cbnz w9
+        &[0xC85F_FD12, 0xF900_53F2, 0xC809_FD1F, 0x35FF_FFA9],
+        &[0xC85F_FD09, 0xF900_53E9, 0xF940_53EA, 0xC809_FD1F, 0x35FF_FF89],
+        &[0xC85F_FD09, 0xF900_0269, 0xC809_FD1F, 0x35FF_FFA9],
+    ];
+    for (n, words) in loops.iter().enumerate() {
+        let at = 0x40 * (n + 1);
+        w[at..at + words.len()].copy_from_slice(words);
+        w[at + words.len()] = RET;
+        fns.push((4 * at as u32, 4 * (words.len() as u32 + 1)));
+    }
+    let (ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    let text = words_to_bytes(&w);
+    build_uncompressed_nso(&text, &ro, &data, 0x2000, [0x2Au8; 32])
+}
+
 /// Fixture 4: byte jump table (`adr x18; ldrb; add x18; br x18`) + offset jump table (`cmp; b.hi; ldrsw; add x18; br x18`).
 pub fn fixture_jump_tables() -> Vec<u8> {
     let mut w = vec![NOP; 0x200];

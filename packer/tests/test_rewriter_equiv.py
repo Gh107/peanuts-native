@@ -8,7 +8,7 @@ the current files do (every output file but build_src.sha256, which names the fi
 its packs must rewrite. The modules cover each rule a rewriter change has moved since (a Unity 2018 module for the ThreadedStreamBuffer rule, which
 runs on every such module since that change: the copies of patch_nso.py from before it went then, with the companions and copies no tool set used after;
 a module with both halves of the task ring for the ue3_task_ring rule, with which the copy of patch_nso.py from before it went;
-a main with Unreal Engine 3's GMalloc setup for the ue3_gmalloc rule)
+a main with Unreal Engine 3's GMalloc setup for the ue3_gmalloc rule; a stack store inside an exclusive loop for the spill_loop rule, with which the last two copies went)
 
 Cap: a copy stays only while it completes a covered tool set of the window: the tools of the newest WINDOW releases (tags v<x>.<y>.<z>-<n>) and of
 every commit since the oldest of them. A copy no such tool set uses completes the key of no pack those tools made: it only makes the launcher and the
@@ -206,6 +206,8 @@ def corpus():
     raws['ue3_ring'] = ring_module()   # the task ring rule on a module with both halves of the ring, no profile row (test_ue3_task_ring.py)
     from test_ue3_gmalloc import gmalloc_module
     raws['ue3_gmalloc'] = gmalloc_module()   # the GMalloc setup rule on a main with UE3's setup, no profile row (test_ue3_gmalloc.py)
+    from test_spill_loop import ARCEUS
+    raws['spill_loop'] = image({0x100: [*ARCEUS, RET]})   # a stack store inside an exclusive loop (test_spill_loop.py)
     return {name: make_nso((raw[:0x1000], raw[0x1000:0x3000], raw[0x3000:])) for name, raw in raws.items()}
 
 

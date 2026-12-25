@@ -7,6 +7,7 @@
 #   svc #n, mrs cntpct_el0 → host gate (gate address taken from thread slot KGATE; once in C, gates.tsv is looked up by return point)
 #   sub sp, sp, xN      → xN rounded up to 16 first (Apple's kernel faults on a misaligned sp, Horizon does not; site_sp_align)
 #   ldxr rt,[rn]; cbnz rt,<it>; stxr ws,rk,[rn]; cbnz ws,<it> with no dmb after it (a test-and-set lock acquire with no acquire ordering) → ldaxr (acquire_lock_sites; the games ran on the Switch's Cortex-A57 without the ordering, Apple cores need it)
+#   a store to the stack between an exclusive load and its store-exclusive (a register the compiler spilled inside the loop) → a copy of the loop with that store after it (spill_loop_sites)
 #   Unity 2018's ThreadedStreamBuffer, in every module with the Unity 2018 version string and UnityGfxDeviceWorker: the plain ldr of one side's partner word after its stlr → ldar
 #     (unity_tsb_sites, unity_tsb_on; any other module is left as it is; a profile's `rule unity_tsb` row only makes a module where nothing has the shape a [RED] line, or with a count one where fewer change)
 #   a task ring of Batman: Arkham Knight's Unreal Engine 3 shape (items at [q], tail +0x18, head +0x1c, 16-bit indices), in a module where both its push and its pop are proven: dmb ishst / dmb ishld
@@ -786,6 +787,61 @@ def site_retry_window(parts):
         emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(B(here(), ft)); emit(NOP)
     for t in ex_targets:
         emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(B(here(), t)); emit(NOP)
+    return start
+
+XLOAD_B = tuple(bytes(int(x & m == v) for x in range(256)) for m, v in ((0x7C, 0x7C), (0xFF, 0x5F), (0x3F, 0x08)))   # bytes 1-3 of an ldxr / ldaxr of any size
+SPILL_LOOP_MAX = 8   # words between the exclusive load and the store-exclusive
+def spill_loop_sites(img, ranges):
+    """[(start, end)] of the exclusive loops with a store to the stack inside:
+      ld(a)xr rT,[xN]; ...; st(l)xr wS,rK,[xN]; cbnz wS,<the load>
+    where ... is at most SPILL_LOOP_MAX words, each one either a store of general registers at a fixed offset from sp or x29 (str, stur, strb, strh, stp), at least one of them, or register
+    arithmetic that leaves alone the loop's address and every register an earlier store of the loop reads.
+    The architecture promises that such a loop ends only when no memory access stands between the two (Arm ARM, "Load-Exclusive and Store-Exclusive instruction usage restrictions"): the
+    core may drop its reservation at the store. The Switch's Cortex-A57 keeps it, the Snapdragon 8 Elite's cores do not, so the store-exclusive fails every time and the thread spins for
+    good (Pokemon Legends: Arceus 1.1.1 main+0x1e916b8: ldaxr x9,[x8]; str x9,[sp,#0xa0]; stlxr w9,xzr,[x8]; cbnz w9; peanuts-docs/reference/rewriter.md)"""
+    out = []
+    for s, e in ranges:
+        n = max(0, (e - 12 - s + 3) // 4); t = bytes(img[s:s + 4 * n])
+        f = lambda k, tab: int.from_bytes(t[k::4].translate(tab), 'little')
+        m = f(1, XLOAD_B[0]) & f(2, XLOAD_B[1]) & f(3, XLOAD_B[2])
+        for o in (s + 4 * k.start() for k in re.finditer(b'\x01', m.to_bytes(n, 'little'))):
+            w = struct.unpack_from('<I', img, o)[0]
+            if w & 0x3FFF7C00 != 0x085F7C00: continue
+            size, rn, stored = w >> 30, w >> 5 & 31, set()   # stored: what the stores so far read
+            for a in range(o + 4, min(o + 8 + 4 * SPILL_LOOP_MAX, e - 4), 4):
+                x = struct.unpack_from('<I', img, a)[0]; rd, base = x & 31, x >> 5 & 31
+                pair = x & 0x7FC00000 == 0x29000000                                                       # stp rt,rt2,[base,#imm]
+                if (pair or x & 0x3FC00000 == 0x39000000 or x & 0x3FE00C00 == 0x38000000) and base in (29, 31):   # str (unsigned offset), stur, their b and h forms
+                    stored |= {rd, base} | ({x >> 10 & 31} if pair else set()); continue
+                if x & 0x3FE07C00 == 0x08007C00:   # the store-exclusive
+                    st, c = x >> 16 & 31, struct.unpack_from('<I', img, a + 4)[0]
+                    back = c & 0x7F00001F == 0x35000000 | st and c >> 5 & 0x7FFFF == 0x80000 - (a + 4 - o >> 2)   # cbnz wS, <the load>
+                    if stored and back and x >> 30 == size and base == rn and st not in (rd, rn, 31): out.append((o, a + 8))
+                    break
+                # register arithmetic: "data processing (register)" and "(immediate)", less adr / adrp, the memory tagging forms and what writes sp
+                if x & 0x0E000000 != 0x0A000000 and (x & 0x1C000000 != 0x10000000 or x & 0x1F000000 == 0x10000000 or x & 0x1F800000 == 0x11800000): break
+                to_sp = rd == 31 and (x & 0x3F000000 == 0x11000000 or x & 0x3FE00000 == 0x0B200000 or x & 0x1F800000 == 0x12000000 and x >> 29 & 3 != 3)
+                if to_sp or rd == rn or rd in stored - {31}: break
+    return out
+
+def site_spill_loop(seg):
+    """The loop with its stack stores after it, once: seg's words without them, the store-exclusive's status in a register the loop does not use (a store may be of the register the status
+    overwrites), then the stores in their order, and 0 in the status register, as the last store-exclusive left it"""
+    used = set()
+    for x in seg: used |= regs_in(x)
+    (R,) = pick(used, 1)
+    word = lambda x: struct.unpack('<I', x.bytes)[0]
+    body, excl = [x for x in seg[:-2] if not x.mnemonic.startswith('st')], word(seg[-2])
+    start = here()
+    emit(STUR(R, 31, -16)); loop = here()
+    for x in body: emit(word(x))
+    emit(excl & ~(31 << 16) | R << 16)
+    emit(0x35000000 | (loop - here() >> 2 & 0x7FFFF) << 5 | R)   # cbnz wR, loop
+    emit(LDUR(R, 31, -16))
+    for x in seg[:-2]:
+        if x.mnemonic.startswith('st'): emit(word(x))
+    emit(0x52800000 | excl >> 16 & 31)   # mov wS, #0
+    emit(B(here(), seg[-1].address + 4))
     return start
 
 # ---- Function boundaries (eh_frame_hdr) ----
@@ -2254,6 +2310,11 @@ for wseg in windows:
     use_area(wseg[0].address); st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
 for parts in retries:
     use_area(parts[0][0][0].address); st = site_retry_window(parts); stat('retry_window'); put_branch(parts[0][0][0].address, st)
+for lo, hi in spill_loop_sites(IMG, CODE_RANGES):
+    if any(a in kinds or a in done for a in range(lo, hi, 4)): continue   # x18 in it: the window's copy above
+    seg = [dis(struct.unpack_from('<I', IMG, a)[0], a) for a in range(lo, hi, 4)]
+    use_area(lo); st = site_spill_loop(seg); stat('spill_loop'); put_branch(lo, st)
+    windows.append(seg); done.update(range(lo, hi, 4))   # from here on as a window: its words run from the copy
 progress('sites')
 for n_site, a in enumerate(sorted(kinds)):
     if not n_site & 0x3FFF: progress('sites', n_site, len(kinds))

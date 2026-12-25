@@ -15,6 +15,7 @@ pub mod nso_match;
 pub mod patches;
 pub mod rewrite;
 pub mod sdkgates;
+pub mod spill_loop;
 pub mod spin;
 pub mod ue_cvar;
 pub mod ue_malloc;

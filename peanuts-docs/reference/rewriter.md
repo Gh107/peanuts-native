@@ -258,6 +258,14 @@ To enroll a cut for any game's own module:
 - **Found on:** [Pikmin 4](../../games/0100B7C00933A000/README.md) 1.1.1 (Unreal Engine 4.26.2) `main+0x43da14c`.
 - **Check:** only windows that stopped the rewrite change, so every other module rewrites byte for byte as before.
 
+### A stack store inside an exclusive loop
+
+- **Symptom:** (Android) on a Snapdragon 8 Elite the game freezes at the same point every time, with no crash. In every stall dump one thread runs at the same `pc`, its count of system calls stands still, and its CPU time grows with the clock. Other phones play on.
+- **Cause:** the compiler spilled a register to the stack between an exclusive load and its store-exclusive: `ldaxr x9,[x8]; str x9,[sp,#0xa0]; stlxr w9,xzr,[x8]; cbnz w9`. The architecture promises that such a loop ends only when no memory access stands between the two. The core may drop its reservation at the store. The Switch's Cortex-A57 keeps it. The Snapdragon 8 Elite's cores drop it, so the store-exclusive fails on every try.
+- **Fix:** both rewriters find these loops in every module by their shape (`patch_nso.py` `spill_loop_sites`, `crates/rewriter/src/spill_loop.rs`): up to 8 words between the two, each a store of general registers at a fixed offset from `sp` or `x29`, or register arithmetic. The loop then runs from a copy with its stack stores after it, and leaves the same registers and memory. A loop with a load, a call, a branch out or a store through another register inside is left as it is, and so is one that uses `x18` (its window's copy keeps the store). The rewrite's summary counts them as `spill_loop`.
+- **Found on:** [Pokémon Legends: Arceus](../../games/01001F5010DFA000/README.md) 1.1.1 `main+0x1e916b8` and `+0x1a5aea4`, by igawa6/peanuts-native (PR 3707). A player there found the loop and ended the freeze on an AYN Odin 3 with a cheat that moves the two stores. The rewriter's version has not run on a device.
+- **Check:** `packer/tests/test_spill_loop.py` rewrites both loops and a counting one, and runs the old and new code on a small model of a core that drops the reservation and of one that keeps it. The golden test `golden_parity_spill_loops` holds the two rewriters to the same bytes.
+
 ## Patch area reach
 
 ### Halfword jump table landing pads sized to the largest entry
