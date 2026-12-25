@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use sha2::{Digest, Sha256};
+
 use crate::error::SplitError;
 use crate::extract::{ExtractedShader, ExtractedSpirv};
 use crate::types::{
@@ -112,6 +114,17 @@ pub struct ComputeFact {
     pub shared: u32,
 }
 
+/// Whether a source is main's image itself, not `main/<other ExeFS file>`.
+fn main_own(s: &str) -> bool {
+    s == "main" || s.starts_with("main#") || s.starts_with("main@")
+}
+
+/// The hash of a control section at the length it states at +0x20.
+fn ctl_sum(ctl: &[u8]) -> [u8; 32] {
+    let n = u32_le(ctl, 0x20).map_or(ctl.len(), |n| n as usize);
+    Sha256::digest(&ctl[..n.min(ctl.len())]).into()
+}
+
 /// Streaming content-hashed shader deduplicator matching `Shaders` + `split_tables` semantics.
 ///
 /// Duplicate keys are verified against `shader_sig` and dropped immediately upon arrival
@@ -125,6 +138,7 @@ pub struct ShaderCollector {
     spirv: Vec<ExtractedSpirv>,
     seen_spirv: BTreeSet<String>,
     total_seen: usize,
+    main_ctls: BTreeSet<[u8; 32]>,
 }
 
 impl ShaderCollector {
@@ -138,7 +152,18 @@ impl ShaderCollector {
             spirv: Vec::new(),
             seen_spirv: BTreeSet::new(),
             total_seen: 0,
+            main_ctls: BTreeSet::new(),
         }
+    }
+
+    /// A new main is read: `main_took` asks about this one only.
+    pub(crate) fn start_main(&mut self) {
+        self.main_ctls.clear();
+    }
+
+    /// Whether a shader taken from this main has this control section (`known` of `raw_shaders` in `shader_split.py`).
+    pub(crate) fn main_took(&self, ctl: &[u8]) -> bool {
+        self.main_ctls.contains(&ctl_sum(ctl))
     }
 
     pub fn config(&self) -> &SplitConfig {
@@ -163,6 +188,9 @@ impl ShaderCollector {
         let sig = shader_sig(&item.ctl, &item.code, self.config.key_skip);
         self.seen.push((item.source.clone(), item.stage, key.clone()));
         self.total_seen += 1;
+        if main_own(&item.source) {
+            self.main_ctls.insert(ctl_sum(&item.ctl));
+        }
 
         if let Some(old) = self.uniq.get(&key) {
             if old.sig != sig {
@@ -173,7 +201,6 @@ impl ShaderCollector {
             }
             // Prefer non-DLC copy over `/aoc/` copy (`split_tables` in `shader_split.py`); among main's own copies the last one names
             // the shader (`last_entries`: main's results are a dict of the last copy of each key).
-            let main_own = |s: &str| s == "main" || s.starts_with("main#") || s.starts_with("main@");   // main's image itself, not main/<other ExeFS file>
             if (old.source.starts_with("/aoc/") && !item.source.starts_with("/aoc/"))
                 || (main_own(&old.source) && main_own(&item.source))
             {

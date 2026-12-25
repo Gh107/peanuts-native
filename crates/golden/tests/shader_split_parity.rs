@@ -13,13 +13,13 @@ use archives::romfs::{build_romfs, RomFsReader};
 use archives::sarc::build_sarc;
 use archives::yaz0::{compress_slice as yaz0_compress, decompress_slice as yaz0_decompress};
 use golden::{repo_root, resolve_python, sha256_hex};
-use rewriter::{build_uncompressed_nso, load_module};
+use rewriter::build_uncompressed_nso;
 use shader_split::synth::{
     build_bahs, build_bnsh, build_glslc_single, build_nvn_cs_code, build_nvn_ctl,
     build_nvn_gfx_code,
 };
 use shader_split::{
-    scan_blob, scan_directory, write_outputs, ShaderCollector, ShaderStage, SplitConfig,
+    scan_directory, scan_file_path_with_label, write_outputs, ShaderCollector, ShaderStage, SplitConfig,
     DEFAULT_MAX_BLOB_BYTES,
 };
 
@@ -255,8 +255,26 @@ fn golden_parity_shader_split_end_to_end_vs_python() {
     let main_glslc = build_glslc_single(&main_cs_ctl, &main_cs_code);
 
     let text = vec![0u8; 0x1000];
+    // Control sections that no container holds: a CryEngine record whose compute code has no header (the zeros after its
+    // control section pass the length check too), one right after its code area at an odd offset, and one without any.
+    let cry_code = [0x8800_0001u32, 0x8800_0002, 0x8800_0003, 0x8800_0004].map(u32::to_le_bytes).concat().repeat(16);
+    let cry_ctl = build_nvn_ctl(cry_code.len() as u32, Some([8, 8, 1]), 0, 501);
+    let cry_head = [5, cry_code.len() as u32, cry_ctl.len() as u32, 0x60].map(u32::to_le_bytes).concat();
+    let odd_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x9900_0001]);
+    let odd_ctl = build_nvn_ctl(odd_code.len() as u32, None, 0, 502);
+    let alone_ctl = build_nvn_ctl(0x140, None, 0, 503);
+
     let mut ro = vec![0u8; ((main_glslc.len() + 0xfff) & !0xfff).max(0x1000)];
     ro[..main_glslc.len()].copy_from_slice(&main_glslc);
+    for (gap, parts) in [
+        (0x100, vec![&b"Shader\0\0"[..], &cry_head, &cry_code, &cry_ctl]),
+        (0x1001, vec![&odd_code[..], &odd_ctl]),
+        (0x1003, vec![&alone_ctl[..]]),
+    ] {
+        ro.resize((ro.len() & !0xf) + gap, 0);
+        parts.iter().for_each(|p| ro.extend_from_slice(p));
+    }
+    ro.resize((ro.len() + 0x1fff) & !0xfff, 0);
     let data = vec![0u8; 0x1000];
     let main_nso = build_uncompressed_nso(&text, &ro, &data, 0, [0x42u8; 32]);
 
@@ -310,8 +328,10 @@ fn golden_parity_shader_split_end_to_end_vs_python() {
         key_skip: (0, 0),
         selected_keys: None,
     });
-    let module = load_module(&main_nso, "main").unwrap();
-    scan_blob(&module.image, "main", &mut collector).unwrap();
+    scan_file_path_with_label(&main_path, "main", "main", &mut collector, DEFAULT_MAX_BLOB_BYTES)
+        .unwrap();
+    let loose = collector.unique_shaders().values().filter(|s| s.source.starts_with("main#RAW@"));
+    assert_eq!(loose.count(), 2);
     scan_directory(&romfs_dir, &mut collector, DEFAULT_MAX_BLOB_BYTES).unwrap();
 
     let rs_split = collector.finalize().unwrap();

@@ -9,6 +9,7 @@
 mod cpck;
 pub mod fenrir;
 pub mod monogame;
+mod raw;
 pub mod rgg;
 pub mod saber;
 mod zip;
@@ -2027,11 +2028,15 @@ fn scan_stream<R: Read + Seek>(
         // Decompress NSO0 within `max_blob_bytes` and drop the raw NSO buffer before scanning.
         let image = decompress_nso_image(&buf, max_blob_bytes)?;
         drop(buf);
+        if label == "main" {
+            out.start_main();
+        }
         scan_blob_with_limit(&image, label, out, max_blob_bytes)?;
         if label == "main" {
             scan_tfxo_streams(&image, label, out, max_blob_bytes)?;   // after main's own records, as split_once reads main
             rgg::scan_sllz_streams(&image, label, out, max_blob_bytes)?;
             fenrir::scan_nsgz_streams(&image, label, out, max_blob_bytes)?;
+            raw::scan_loose(&image, label, out)?;   // last: it leaves out what the others took
         }
         return Ok(());
     }
