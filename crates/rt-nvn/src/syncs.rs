@@ -22,6 +22,7 @@ use std::time::Instant;
 const ALREADY_SIGNALED: c_int = 0;
 const SATISFIED: c_int = 1;
 const EXPIRED: c_int = 2;
+const FAILED: c_int = 3;
 
 /// Said once for each place.
 macro_rules! once {
@@ -81,7 +82,7 @@ pub(crate) fn host() -> &'static PnNvnSyncHost {
 pub static nvn_sync_low_n: AtomicU64 = AtomicU64::new(0);
 
 /// The answers of `nvnSyncWait` by kind and the calls of `nvnQueueFinish`, for the diagnostics (`vka_draw.c`, `DM_VK_DISP_OBJ`):
-/// signaled already, satisfied after a wait, expired, never fenced, `nvnQueueFinish`.
+/// signaled already, satisfied after a wait, expired, never fenced or not submitted, `nvnQueueFinish`.
 /// cbindgen:ignore
 #[allow(non_upper_case_globals)] // a C name
 #[unsafe(no_mangle)]
@@ -109,9 +110,16 @@ impl Object {
         unsafe { AtomicU32::from_ptr(&raw mut (*self.0).magic) }.load(Relaxed)
     }
 
-    unsafe fn fenced(self) -> u32 {
+    /// Its `fenced` as it stands, with [`PnNvnSync::RECORDED`].
+    unsafe fn state(self) -> u32 {
         // SAFETY: the caller's contract.
         unsafe { AtomicU32::from_ptr(&raw mut (*self.0).fenced) }.load(Relaxed)
+    }
+
+    /// What its fence is.
+    unsafe fn fenced(self) -> u32 {
+        // SAFETY: the caller's contract.
+        unsafe { self.state() & !PnNvnSync::RECORDED }
     }
 
     unsafe fn fence(self) -> u64 {
@@ -299,7 +307,21 @@ pub unsafe extern "C" fn pn_nvn_sync_queue_wait(
     1
 }
 
-/// `nvnSyncWait`. A sync that was never fenced is signaled already.
+/// `nvnCommandBufferFenceSync`: the sync is fenced by a submission to come. Until then the CPU cannot wait for it
+/// ([`pn_nvn_sync_wait`]). A queue's wait still takes the fence it had: that may be the frame before's, on another queue.
+///
+/// # Safety
+/// `s` is the game's.
+pub(crate) unsafe fn recorded(s: *mut PnNvnSync) {
+    if s.addr() >= 0x10000 {
+        // SAFETY: the caller's contract. One step, as another thread may be fencing it.
+        unsafe { AtomicU32::from_ptr(&raw mut (*s).fenced) }.fetch_or(PnNvnSync::RECORDED, Relaxed);
+    }
+}
+
+/// `nvnSyncWait`. A sync that was never fenced is signaled already. One whose fence is recorded and not submitted fails: Kingdom
+/// Come: Deliverance records the fence of a ring of buffers, then asks in the same frame. Told "signaled", it wrote over the
+/// buffers the GPU still read (nxnative#4278).
 ///
 /// # Safety
 /// `s` is the game's, there until the wait is over; `caller` is its call.
@@ -311,7 +333,12 @@ pub unsafe extern "C" fn pn_nvn_sync_wait(s: *const PnNvnSync, timeout: u64, cal
     let s = Object(s.cast_mut());
     // SAFETY: the caller's contract; nothing reads the object after a wait that may have blocked.
     unsafe {
-        let wait = match s.fenced() {
+        let state = s.state();
+        if state & PnNvnSync::RECORDED != 0 {
+            count(3);
+            return FAILED;
+        }
+        let wait = match state {
             PnNvnSync::UNFENCED => {
                 count(3);
                 return ALREADY_SIGNALED;
@@ -345,6 +372,20 @@ pub unsafe extern "C" fn pn_nvn_sync_submitted(s: *mut PnNvnSync, fence: u64) {
     unsafe {
         Object(s).set_fence(fence);
         Object(s).set_fenced(PnNvnSync::SUBMISSION);
+    }
+}
+
+/// The replay has reached a fence command. `reserved`: the submission's fence where it was given one before the replay (the worker
+/// thread's submissions): then the sync has it since the submit, and the game may have recorded or submitted the next one
+/// meanwhile. 0: replayed at the submit, with `fence`.
+///
+/// # Safety
+/// `s` is the game's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_sync_replayed(s: *mut PnNvnSync, reserved: u64, fence: u64) {
+    if reserved == 0 {
+        // SAFETY: the caller's contract.
+        unsafe { pn_nvn_sync_submitted(s, fence) };
     }
 }
 

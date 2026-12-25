@@ -1308,12 +1308,16 @@ uint8_t pn_nvn_sync_queue_wait(const void *queue,
                                uint64_t caller);
 
 /**
- * `nvnSyncWait`. A sync that was never fenced is signaled already.
+ * `nvnSyncWait`. A sync that was never fenced is signaled already. One whose fence is recorded and not submitted fails: Kingdom
+ * Come: Deliverance records the fence of a ring of buffers, then asks in the same frame. Told "signaled", it wrote over the
+ * buffers the GPU still read (nxnative#4278).
  *
  * # Safety
  * `s` is the game's, there until the wait is over; `caller` is its call.
  */
-int pn_nvn_sync_wait(const PnNvnSync *s, uint64_t timeout, uint64_t caller);
+int pn_nvn_sync_wait(const PnNvnSync *s,
+                     uint64_t timeout,
+                     uint64_t caller);
 
 /**
  * A submission that holds a fence command for the sync: the fence it commits with.
@@ -1322,6 +1326,18 @@ int pn_nvn_sync_wait(const PnNvnSync *s, uint64_t timeout, uint64_t caller);
  * `s` is the game's.
  */
 void pn_nvn_sync_submitted(PnNvnSync *s, uint64_t fence);
+
+/**
+ * The replay has reached a fence command. `reserved`: the submission's fence where it was given one before the replay (the worker
+ * thread's submissions): then the sync has it since the submit, and the game may have recorded or submitted the next one
+ * meanwhile. 0: replayed at the submit, with `fence`.
+ *
+ * # Safety
+ * `s` is the game's.
+ */
+void pn_nvn_sync_replayed(PnNvnSync *s,
+                          uint64_t reserved,
+                          uint64_t fence);
 
 /**
  * `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.

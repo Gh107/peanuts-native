@@ -1462,7 +1462,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());
             break; }
-        case OP_FENCE_SYNC: { sync_t *s; memcpy(&s, a, 8); pn_nvn_sync_submitted(s, vka_retire_fence()); break; }   // the fence this submission commits with
+        case OP_FENCE_SYNC: { sync_t *s; memcpy(&s, a, 8); pn_nvn_sync_replayed(s, atomic_load_explicit(&g_cur_fence, memory_order_acquire), vka_retire_fence()); break; }   // the fence this submission commits with
         case OP_RENDER_COND: { const p_render_cond *rc = a;
             S.rcg.on = 0;   // DM_VK_RC_GPU: the block the GPU decided ends
             if (rc->mode >= 2) S.rc_skip = rc->mode == 3;
