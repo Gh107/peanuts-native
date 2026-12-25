@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""The socket calls that wait (engine/host/hle_net.c): the eventfd, Poll and Select rules of engine/host/tests/t_net_eventfd.c, and that each such call runs on the host's big
-stack, without which a game's garbage collector cannot stop a thread that waits in one (hle_thread.c nat_ctx_ok, engine/host/tests/t_pause_native_wait.c)."""
+"""The socket calls that wait (engine/host/hle_net.c): the eventfd, Poll and Select rules of engine/host/tests/t_net_eventfd.c, and that each call that waits on
+those runs on the host's big stack, without which a game's garbage collector cannot stop a thread that waits in one (hle_thread.c nat_ctx_ok, engine/host/tests/t_pause_native_wait.c)."""
 
 import re
 import shutil

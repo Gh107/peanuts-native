@@ -68,7 +68,6 @@ HLE_FORCE("nnsslFinalize", "releases one initialization reference, if any (cut)"
 static int sk_enetdown(void) { return dm_coop_node_made() ? SK_ENETDOWN : SK_ENETDOWN_OFF; }
 static __thread int t_skerr = SK_ENETDOWN_OFF;
 static int sk_fail(void) { t_skerr = sk_enetdown(); return -1; }
-
 int dm_sk_geterr(void) { return t_skerr; }   // hle_coop.c: the co-op module's socket error code
 #define SKF(m, cname, ...) HLE_FORCE(m, "bsd socket service (cut): returns -1/ENETDOWN", int, cname, __VA_ARGS__)
 // The calls that wait run on the host's big stack: only there a garbage collector that stops all threads (IL2CPP's, SetThreadActivity) can count one that waits as stopped and read its
@@ -85,7 +84,6 @@ void dm_guest_sleep_ns(int64_t ns);
 // 100 us for at most 25 ms, never found it there: FINAL FANTASY RESONANCE's Unreal HttpManagerThread (Poll of its wakeup eventfd, 100 ms, from boot on) made all 40 tries
 // of a companion's load plan time out, so its guest helper was never installed. Eventfd waits leave the bracket without g_efd_mu (efd_wait), so a thread paused there cannot hold it.
 static void sk_sleep_ns(int64_t ns) { dm_thread_native_wait(1); dm_guest_sleep_ns(ns); dm_thread_native_wait(0); }
-
 static int sk_idle(int64_t ms) { sk_sleep_ns((ms < 0 ? 100 : ms) * 1000000); return 0; }   // sk_sleep_ns
 
 // ---------- eventfd: a local counter, not networking, so it is served offline as well ----------
@@ -102,7 +100,9 @@ static pthread_cond_t g_efd_cv = PTHREAD_COND_INITIALIZER;   // broadcast on eve
 static int efd_err(int sk, int libc) {   // -1 with the socket error code and the guest's errno
     static int *(*loc)(void); t_skerr = sk;
     if (!loc) loc = guest_sym("__errno_location");
-    if (loc) *loc() = libc;
+    static __thread int *at;   // asked once a thread: a collector's stop in the middle of the game's function would find it on the host's big stack
+    if (!at && loc) at = loc();
+    if (at) *at = libc;
     return -1;
 }
 void dm_sk_seterr(int e) { efd_err(e, e); }   // a failed co-op socket call sets the C library's errno too, as the eventfds do (Linux numbers both)
