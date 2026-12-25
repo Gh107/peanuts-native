@@ -519,7 +519,7 @@ static inline void chunk_check(void) {
         if (vka_tex_writeback_due()) {   // in front of the cut, or the game would wait for the tail to have them
             vka_disp_settle(g_cb);
             vka_gbar_settle(g_cb);
-            pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
+            if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
             vka_tex_writeback(g_cb);
             if (!g_cb) return;
         }
