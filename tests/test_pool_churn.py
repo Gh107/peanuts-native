@@ -16,6 +16,7 @@ from native_tools import HOST_CC, ROOT, host_hal_lib  # noqa: E402
 
 PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'engine/gfx/nvn/nvn_dirty.c', 'tests/native/t_pool_churn.c')
 ON_ITS_THREAD, ON_THE_GAMES, WITHOUT_LINGERING = '1', '0', '2'
+OTHER_DRIVERS = ('3', '4', '5')   # vkFreeMemory takes the range down; exported memory; AHardwareBuffers
 
 
 @unittest.skipUnless(sys.platform == 'linux' and HOST_CC, 'vka_mem.c runs on Linux, against a driver of the test\'s own')
@@ -41,11 +42,13 @@ class PoolChurn(unittest.TestCase):
         return float(found[1]), int(found[2]), r.stdout
 
     def test_the_games_thread_does_not_give_back(self):
-        before, waited, _ = self.churn('150', WITHOUT_LINGERING)
+        before, waited, old = self.churn('150', WITHOUT_LINGERING)
         self.assertGreater(waited, 20)
         now, waits, said = self.churn('150', ON_ITS_THREAD)
         self.assertEqual(waits, 0, said)
         self.assertLess(now * 5, before, said)
+        allocations = [int(re.search(r'(\d+) allocations', text)[1]) for text in (old, said)]
+        self.assertLess(allocations[1] * 3, allocations[0] * 2)   # (a segment's memory serves the next of its size)
 
     def test_the_bytes_are_right_in_the_worlds_of_c_memory(self):
         os.environ['BESIDE'] = '1'   # (inputs.c: with the give-back thread)
@@ -55,7 +58,7 @@ class PoolChurn(unittest.TestCase):
         self.assertEqual(len(said), self.memory['WORLDS'])
 
     def test_the_bytes_are_right_when_allocations_fail(self):
-        for how in (ON_ITS_THREAD, ON_THE_GAMES):
+        for how in (ON_ITS_THREAD, ON_THE_GAMES, *OTHER_DRIVERS):
             with self.subTest(how=how):
                 self.assertNotIn(' 0 without memory', self.churn('100', how, '3')[2])
 

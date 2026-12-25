@@ -189,7 +189,7 @@
     "engine/gfx/vk_android/vka_hal.h": 238,
     "engine/gfx/vk_android/vka_imgmem.c": 295,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
-    "engine/gfx/vk_android/vka_mem.c": 2484,
+    "engine/gfx/vk_android/vka_mem.c": 2488,
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
     "engine/gfx/vk_android/vka_memu_abi.h": 57,

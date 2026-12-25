@@ -16,7 +16,27 @@ use std::mem::transmute;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::ptr::{from_ref, null, null_mut};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+/// The files of placed memory large enough to be used again ([`pn_vkb_alias_placed`]), by memory. There is no way to have the file
+/// of an imported AHardwareBuffer once more.
+static FILES: Mutex<Vec<(u64, c_int)>> = Mutex::new(Vec::new());
+/// The least memory whose file stays open: a game may have thousands of small pools, and files are few.
+const KEEP_FILE: u64 = 1 << 20;
+
+/// The file kept for this memory, the caller's now; -1 = none.
+pub(super) fn take_file(memory: u64) -> c_int {
+    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = files.iter().position(|file| file.0 == memory);
+    at.map_or(-1, |at| files.swap_remove(at).1)
+}
+
+pub(super) fn close(fd: c_int) {
+    if fd >= 0 {
+        // SAFETY: a file from `take_file`, nobody else's.
+        unsafe { libc::close(fd) };
+    }
+}
 
 /// The probes' memory, and its words.
 const LEN: usize = 65536;
@@ -315,6 +335,31 @@ impl Device<'_> {
         out.memory = self.allocate(has.size, first, from_ref(&import).cast())?;
         self.bind(out.buffer, out.memory)?;
         out.fd = hardware.file(len as usize).ok_or(INVALID_EXTERNAL_HANDLE)?;
+        self.map_file(len, out)
+    }
+
+    /// A segment that has gone, mapped again ([`take_spare`]).
+    fn spare(&self, len: u64) -> Option<PnVkbAlias> {
+        let spare = take_spare(len)?;
+        let mut out = PnVkbAlias {
+            buffer: spare.buffer,
+            memory: spare.memory,
+            fd: spare.fd,
+            ..PnVkbAlias::NONE
+        };
+        let mapped = if self.at.hardware_buffers {
+            self.map_file(len, &mut out)
+        } else {
+            self.map(out.memory).map(|at| out.mapped = at)
+        };
+        if mapped.is_err() {
+            self.end(&mut out);
+        }
+        mapped.ok().map(|()| out)
+    }
+
+    /// Maps an AHardwareBuffer's file in the place of the driver's map.
+    fn map_file(&self, len: u64, out: &mut PnVkbAlias) -> Result<(), i32> {
         // SAFETY: a new map of the buffer's memory.
         let mapped = unsafe {
             let prot = libc::PROT_READ | libc::PROT_WRITE;
@@ -533,7 +578,8 @@ fn both_ways(driver: Words, over: &Mapped) -> bool {
 /// Hands a `VkSubmitInfo` and its fence to the queue, under the queue's lock.
 pub type PnVkbSubmit = unsafe extern "C" fn(info: *const c_void, fence: u64) -> i32;
 
-/// Makes memory with a file; the `VkResult` when it cannot be, with nothing left behind.
+/// Makes memory with a file, or takes some that a segment of that size has left ([`pn_vkb_seg_spare`]), with the bytes it had; the
+/// `VkResult` when it cannot be, with nothing left behind.
 ///
 /// # Safety
 /// `dev` is a device as its type says, and `out` writable.
@@ -546,28 +592,45 @@ pub unsafe extern "C" fn pn_vkb_alias_new(
     // SAFETY: as documented.
     unsafe {
         *out = PnVkbAlias::NONE;
-        match Device::new(dev).ok_or(EXTENSION_NOT_PRESENT) {
-            Ok(dev) => match dev.alias(len) {
-                Ok(alias) => {
-                    *out = alias;
-                    0
+        let Some(dev) = Device::new(dev) else {
+            return EXTENSION_NOT_PRESENT;
+        };
+        let made = match dev.spare(len) {
+            Some(alias) => Ok(alias),
+            // Without what is kept there may be memory
+            None => (dev.alias(len)).or_else(|r| {
+                if dev.drop_spares(|_| true) {
+                    dev.alias(len)
+                } else {
+                    Err(r)
                 }
-                Err(r) => r,
-            },
+            }),
+        };
+        match made {
+            Ok(alias) => {
+                *out = alias;
+                0
+            }
             Err(r) => r,
         }
     }
 }
 
 /// The file is mapped over the guest's pages, and the bytes that were there are copied: the file and the host's own map go, the
-/// buffer, the memory and the driver's map stay.
+/// buffer, the memory and the driver's map stay. `keep` (its bytes, 0 = not): the file stays open for a later segment, until
+/// [`pn_vkb_seg_spare`], where the memory is large enough.
 ///
 /// # Safety
 /// `alias` is one of [`pn_vkb_alias_new`]'s.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_alias_placed(alias: *mut PnVkbAlias) {
+pub unsafe extern "C" fn pn_vkb_alias_placed(alias: *mut PnVkbAlias, keep: u64) {
     // SAFETY: as documented.
     let alias = unsafe { &mut *alias };
+    if keep >= KEEP_FILE && alias.fd >= 0 {
+        let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+        files.push((alias.memory, alias.fd));
+        alias.fd = -1;
+    }
     alias.close();
     alias.unmap_own();
 }

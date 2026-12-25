@@ -6091,21 +6091,26 @@ bool pn_vkb_fill_split_install(PnVkbFn *fill_at,
                                bool default_);
 
 /**
- * Makes memory with a file; the `VkResult` when it cannot be, with nothing left behind.
+ * Makes memory with a file, or takes some that a segment of that size has left ([`pn_vkb_seg_spare`]), with the bytes it had; the
+ * `VkResult` when it cannot be, with nothing left behind.
  *
  * # Safety
  * `dev` is a device as its type says, and `out` writable.
  */
-int32_t pn_vkb_alias_new(const struct PnVkbSegDevice *dev, uint64_t len, struct PnVkbAlias *out);
+int32_t pn_vkb_alias_new(const struct PnVkbSegDevice *dev,
+                         uint64_t len,
+                         struct PnVkbAlias *out);
 
 /**
  * The file is mapped over the guest's pages, and the bytes that were there are copied: the file and the host's own map go, the
- * buffer, the memory and the driver's map stay.
+ * buffer, the memory and the driver's map stay. `keep` (its bytes, 0 = not): the file stays open for a later segment, until
+ * [`pn_vkb_seg_spare`], where the memory is large enough.
  *
  * # Safety
  * `alias` is one of [`pn_vkb_alias_new`]'s.
  */
-void pn_vkb_alias_placed(struct PnVkbAlias *alias);
+void pn_vkb_alias_placed(struct PnVkbAlias *alias,
+                         uint64_t keep);
 
 /**
  * Takes all of it away.
@@ -6149,6 +6154,39 @@ enum PnVkbSegMade pn_vkb_seg_new(const struct PnVkbSegDevice *dev,
                                  uint64_t len,
                                  bool fits,
                                  struct PnVkbSeg *out);
+
+/**
+ * As [`pn_vkb_seg_new`] for a placed segment, where one of the same size may be left ([`pn_vkb_seg_spare`]). Its memory still
+ * holds the bytes it had.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`].
+ */
+enum PnVkbSegMade pn_vkb_seg_again(const struct PnVkbSegDevice *dev,
+                                   uint64_t len,
+                                   struct PnVkbSeg *out);
+
+/**
+ * As [`pn_vkb_seg_free`], but the segment, of `len` bytes, is kept for the next of that size, as long as all that is kept has at
+ * most `most` bytes. Memory with a file is only kept with it ([`super::alias::pn_vkb_alias_placed`]).
+ *
+ * # Safety
+ * As [`pn_vkb_seg_free`]; the memory is not mapped.
+ */
+void pn_vkb_seg_spare(const struct PnVkbSegDevice *dev,
+                      uint64_t buffer,
+                      uint64_t memory,
+                      uint64_t len,
+                      bool alias,
+                      uint64_t most);
+
+/**
+ * Frees what [`pn_vkb_seg_spare`] kept and nobody took since the last call but one, or all of it.
+ *
+ * # Safety
+ * As [`pn_vkb_seg_new`].
+ */
+void pn_vkb_seg_spares_age(const struct PnVkbSegDevice *dev, bool all);
 
 /**
  * Destroys a segment's buffer and frees its memory; 0 = there is none.

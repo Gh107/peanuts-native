@@ -9,6 +9,7 @@ use crate::texture::PnVkbFn;
 use rt_config::log::log;
 use std::ffi::{c_int, c_void};
 use std::ptr::{from_ref, null, null_mut};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The Vulkan functions, as in the caller's table; the last five may be missing where nothing asks for them.
 #[repr(C)]
@@ -93,6 +94,33 @@ pub struct PnVkbSeg {
     pub result: i32,
     pub wanted: u64,
     pub types: u32,
+}
+
+/// Segments' buffers with their memory that nobody has any more, the oldest first: a new segment of the same size takes one
+/// ([`pn_vkb_seg_again`], [`super::alias::pn_vkb_alias_new`]). A driver takes 2 to 8 ms for a few MiB, on the thread of the game
+/// that makes a pool, and games that end and make pools all the time ask for the same few sizes (DRAGON QUEST XI S: 16 s in
+/// 2,048 segments).
+static SPARES: Mutex<Vec<Spare>> = Mutex::new(Vec::new());
+
+pub(super) struct Spare {
+    len: u64,
+    pub buffer: u64,
+    pub memory: u64,
+    /// Of memory with a file ([`super::alias`]), else -1.
+    pub fd: c_int,
+    /// Seen by a [`pn_vkb_seg_spares_age`].
+    old: bool,
+}
+
+fn spares() -> MutexGuard<'static, Vec<Spare>> {
+    SPARES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The spare of `len` bytes that came last. A device has files for all of its segments' memory or for none.
+pub(super) fn take_spare(len: u64) -> Option<Spare> {
+    let mut spares = spares();
+    let at = spares.iter().rposition(|spare| spare.len == len)?;
+    Some(spares.remove(at))
 }
 
 /// The device with its functions.
@@ -223,7 +251,11 @@ impl<'a> Device<'a> {
         } else {
             null()
         };
-        match self.allocate(wanted.size, guest_type, next) {
+        let mut memory = self.allocate(wanted.size, guest_type, next);
+        if memory.is_err() && self.drop_spares(|_| true) {
+            memory = self.allocate(wanted.size, guest_type, next);
+        }
+        match memory {
             Ok(memory) => out.memory = memory,
             Err(r) => return failed(out, r, PnVkbSegMade::NoMemory),
         }
@@ -231,6 +263,19 @@ impl<'a> Device<'a> {
             Ok(()) => PnVkbSegMade::Made,
             Err(r) => failed(out, r, PnVkbSegMade::NotBound),
         }
+    }
+
+    /// Frees the spares `goes` is true for; whether there were any.
+    pub fn drop_spares(&self, goes: impl Fn(&Spare) -> bool) -> bool {
+        let mut all = spares();
+        let gone: Vec<Spare>;
+        (gone, *all) = std::mem::take(&mut *all).into_iter().partition(goes);
+        drop(all);
+        for spare in &gone {
+            super::alias::close(spare.fd);
+            self.destroy(spare.buffer, spare.memory);
+        }
+        !gone.is_empty()
     }
 
     /// Maps `[at, at + len)` to the memory, in up to `tries` tries: a map that lands elsewhere is taken away again.
@@ -319,6 +364,85 @@ pub unsafe extern "C" fn pn_vkb_seg_new(
     }
 }
 
+/// As [`pn_vkb_seg_new`] for a placed segment, where one of the same size may be left ([`pn_vkb_seg_spare`]). Its memory still
+/// holds the bytes it had.
+///
+/// # Safety
+/// As [`pn_vkb_seg_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_seg_again(
+    dev: *const PnVkbSegDevice,
+    len: u64,
+    out: *mut PnVkbSeg,
+) -> PnVkbSegMade {
+    match take_spare(len) {
+        Some(spare) => {
+            // SAFETY: as documented.
+            unsafe {
+                *out = PnVkbSeg {
+                    buffer: spare.buffer,
+                    memory: spare.memory,
+                    ..PnVkbSeg::default()
+                }
+            };
+            PnVkbSegMade::Made
+        }
+        // SAFETY: as documented.
+        None => unsafe { pn_vkb_seg_new(dev, len, true, out) },
+    }
+}
+
+/// As [`pn_vkb_seg_free`], but the segment, of `len` bytes, is kept for the next of that size, as long as all that is kept has at
+/// most `most` bytes. Memory with a file is only kept with it ([`super::alias::pn_vkb_alias_placed`]).
+///
+/// # Safety
+/// As [`pn_vkb_seg_free`]; the memory is not mapped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_seg_spare(
+    dev: *const PnVkbSegDevice,
+    buffer: u64,
+    memory: u64,
+    len: u64,
+    alias: bool,
+    most: u64,
+) {
+    let fd = super::alias::take_file(memory);
+    let mut gone = vec![Spare {
+        len,
+        buffer,
+        memory,
+        fd,
+        old: false,
+    }];
+    if len <= most && (fd >= 0 || !alias) {
+        let mut spares = spares();
+        spares.append(&mut gone);
+        let mut kept: u64 = spares.iter().map(|spare| spare.len).sum();
+        while kept > most {
+            kept -= spares[0].len;
+            gone.push(spares.remove(0));
+        }
+    }
+    for spare in gone {
+        super::alias::close(spare.fd);
+        // SAFETY: as documented, now or when it came.
+        unsafe { pn_vkb_seg_free(dev, spare.buffer, spare.memory) };
+    }
+}
+
+/// Frees what [`pn_vkb_seg_spare`] kept and nobody took since the last call but one, or all of it.
+///
+/// # Safety
+/// As [`pn_vkb_seg_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_seg_spares_age(dev: *const PnVkbSegDevice, all: bool) {
+    // SAFETY: as documented.
+    if let Some(dev) = unsafe { Device::new(dev) } {
+        dev.drop_spares(|spare| all || spare.old);
+        spares().iter_mut().for_each(|spare| spare.old = true);
+    }
+}
+
 /// Destroys a segment's buffer and frees its memory; 0 = there is none.
 ///
 /// # Safety
@@ -327,6 +451,7 @@ pub unsafe extern "C" fn pn_vkb_seg_new(
 pub unsafe extern "C" fn pn_vkb_seg_free(dev: *const PnVkbSegDevice, buffer: u64, memory: u64) {
     // SAFETY: as documented.
     if let Some(dev) = unsafe { Device::new(dev) } {
+        super::alias::close(super::alias::take_file(memory));
         dev.destroy(buffer, memory);
     }
 }

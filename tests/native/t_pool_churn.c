@@ -3,7 +3,8 @@
 // A game that ends and makes memory pools all the time, as Unreal Engine games do (tests/test_pool_churn.py puts vka_mem.c and the driver of crates/rt-vk-backend/tests/c_memory
 // before this). Sizes and numbers are those of a DRAGON QUEST XI S log (Adreno 735, Turnip): pools of 0.25 to 12 MiB, 4.5 MiB on average, some 50 at a time in 0.3 GiB, half of
 // their pages not zero, a driver that takes 1.7 ms a MiB to allocate, and a GPU that is two frames behind. The heap gives the first range that fits, so a new pool often lies where the last one ended.
-//   pool_churn FRAMES how [alloc [ms]]   how: 1 the give-back thread, 0 without (DM_VK_GIVEBACK_ASYNC=0), 2 nor does anything linger (core-0.1.6); alloc: every n-th allocation fails, 0 none; ms: more
+//   pool_churn FRAMES how [alloc [ms]]   how: 1 the give-back thread, 0 without (DM_VK_GIVEBACK_ASYNC=0), 2 nor does anything linger (core-0.1.6); as 1, but
+// 3 vkFreeMemory takes the range down (Adreno), 4 exported memory, 5 AHardwareBuffers; alloc: every n-th allocation fails, 0 none; ms: more
 // time between the frames
 enum { LIVE = 50, STEP = 64 << 10, HEAP = (700 << 20) / STEP };
 static const uint32_t SIZES[] = {4, 4, 4, 4, 8, 4, 12, 8, 1, 2};   // MiB (and a quarter for the ninth)
@@ -86,10 +87,11 @@ int main(int argc, char **argv) {
     sigaction(SIGSEGV, &sa, NULL), sigaction(SIGBUS, &sa, NULL);
     cfg = pn_engine_config_default(), live = calloc(1, sizeof *live);
     atomic_store(&live->maps_cache, true), atomic_store(&live->coalesce_pct, 40);
-    cfg.mem.giveback_async = how == 1 ? -1 : 0;
+    cfg.mem.giveback_async = how == 1 || how > 2 ? -1 : 0;
     if (how == 2) pn_hal_os_trim(10);
     driver();
-    takes_down = 0;
+    takes_down = how == 3;
+    if (how > 3) V.placed = V.placed_range = V.unmap_reserve = 0, V.fd_alias = 1, V.fd_ahb = how == 5;
     log_begin();
     handed_over[fence_last] = real_ns();
     for (int i = 0; i < LIVE; i++) make_pool(i);
@@ -111,9 +113,11 @@ int main(int argc, char **argv) {
     uint64_t hits = 0; pn_mem_linger_stats(&hits, NULL, NULL, NULL);
     for (int i = 0; i < LIVE; i++) if (live_pool[i].n) end_pool(i);
     linger_sweep(1);
+    if (how != 2 && how) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_spares_age(&d, true); }
     for (int i = 0; i < 2000 && atomic_load(&live_memories); i++) rest(1000000);
     cpu_reads(0, HEAP, "when all is given back");
-    if (atomic_load(&live_memories) || atomic_load(&live_buffers)) wrong("%d memories and %d buffers are left", atomic_load(&live_memories), atomic_load(&live_buffers));
+    if (atomic_load(&live_memories) || atomic_load(&live_buffers) || hardware_buffers) wrong("%d memories and %d buffers are left", atomic_load(&live_memories), atomic_load(&live_buffers));
+    for (int fd = 3; fd < 64; fd++) { char name[64], path[32]; ssize_t n; snprintf(path, sizeof path, "/proc/self/fd/%d", fd); if ((n = readlink(path, name, 63)) > 0 && (name[n] = 0, strstr(name, "memfd:memory") || strstr(name, "memfd:ahb"))) wrong("a file of the memory is still open"); }
     if (getenv("LOG")) { char *l = NULL; size_t n = 0; FILE *f = fdopen(dup(log_fd), "r"); rewind(f); while (getline(&l, &n, f) > 0) fputs(l, stdout); }
     if (getenv("LOG")) printf("asks: allocation %.0f ms, protections read %.0f, copy %.0f, maps %.0f, prefault %.0f, protections back %.0f\n", (double)g_ph[0] / 1e6, (double)g_ph[1] / 1e6, (double)g_ph[2] / 1e6, (double)g_ph[3] / 1e6, (double)g_ph[4] / 1e6, (double)g_ph[5] / 1e6);
     printf("%d ends in %.1f s: %.1f ms in them on the game's thread, the longest %.1f, %d waits for the GPU; %.1f ms in the asks; %llu taken back; %d without memory; peak %.0f MiB; %d allocations\n", ends, seconds,

@@ -477,6 +477,7 @@ static struct PnSegLingerCfg mem_linger_cfg(void) {
 }
 static void linger_sweep(int urgent);
 static bool gb_later(void);
+static bool spares_go(void) { return mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF; }   // no freed segment is kept for the next pool of its size
 static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
 static _Atomic(void *) g_rlc_tp;   // the replay thread (vka_mem_rec_thread)
 static bool on_replay_thread(void) { return __builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed); }
@@ -514,7 +515,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
         s.fd_alias = V.fd_ahb ? 2 : 1;
     } else {
         PnVkbSeg made;
-        enum PnVkbSegMade how = pn_vkb_seg_new(&d, n, true, &made);
+        enum PnVkbSegMade how = pn_vkb_seg_again(&d, n, &made);
         r = made.result;
         if (how == PnVkbSegMade_NoMemory || how == PnVkbSegMade_NotBound) {
             if (can_retry) return -1;
@@ -551,7 +552,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
             }
         }
     }
-    pn_vkb_alias_placed(&exported);
+    pn_vkb_alias_placed(&exported, ok && gb_later() ? n : 0);
     static int pf = -1; if (pf < 0) { pf = MEM_CFG_BOOL(mem.prefault, 1); if (!pf) VLOG("DM_VK_PREFAULT=0: placed maps are not faulted in (a diagnostic: DM_VK_NANSCAN's placed memory test shows whether the driver needs it)"); }
     p3 = mono_ns();
     if (ok && pf) prefault(lo, hi);   // before any mprotect splits the mapping (see prefault)
@@ -639,7 +640,9 @@ _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroy
 static void seg_end(const seg_t *s) {   // the GPU is done with it, and no placed map is left
     const PnVkbSegDevice d = seg_dev();
     if (s->fd_alias == 1) pn_vkb_seg_unmap(&d, U64(s->mem));
-    seg_destroy(s->buf, s->mem);
+    // Turnip and PanVK keep the range after a free, so a kept memory's end takes nothing down later (g_resv, above)
+    uint64_t most = (!s->fd_alias && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) != 1) || !gb_later() || spares_go() ? 0 : (uint64_t)mem_ram_tier() * (32ull << 20);
+    pn_vkb_seg_spare(&d, U64(s->buf), U64(s->mem), s->hi - s->lo, s->fd_alias != 0, most);
 }
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
@@ -1794,7 +1797,7 @@ static int join_alias(int k0, int k1) {
     void *q = (void *)syscall(__NR_mmap, lo, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, ex.fd, 0);
     // A failed MAP_FIXED may have taken the parts' maps down already, and the bytes are in the new memory only: as join, the host stops rather than lose them
     if (q != (void *)lo) die("joining pool memory %#lx+%#zx (exported alias): the map of the new memory over the range failed (errno %d)", (unsigned long)lo, n, errno);
-    pn_vkb_alias_placed(&ex);
+    pn_vkb_alias_placed(&ex, gb_later() ? n : 0);
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);   // (the queue is idle: vka_mem_join_due)
     prefault(lo, hi);
     prot_apply(pr, npr);
@@ -2170,6 +2173,7 @@ static void maps_tick(int *line_due) {
     }
     maps_hist_log(&m, pct, step, hist_pct, now);
     linger_sweep(0);
+    const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_spares_age(&d, spares_go());
     fb_sweep_aged_holes();
 }
 static void *maps_main(void *arg) {
