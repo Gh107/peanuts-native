@@ -411,7 +411,8 @@ pub unsafe extern "C" fn pn_hal_live_step(
         l.thermal_retry_ticks = 0;
     }
     let sample = PnAdaptiveSample {
-        temp_c_tenths,
+        // Only logged: the hottest of all CPU and GPU sensors peaks over 90 degrees while Android's status is still 0.
+        temp_c_tenths: 0,
         // (about to throttle counts as severe)
         android_thermal_status: thermal_status.clamp(if crate::heat::near_severe() { 3 } else { 0 }, 5) as u8,
         avail_ram_mb: avail_mb,
@@ -615,4 +616,35 @@ pub extern "C" fn pn_hal_adpf_plan(
         has_gpu_report,
         FLOOR_CAP.load(Ordering::Relaxed) as i32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adaptive::PnThermalLevel;
+
+    #[test]
+    fn a_hot_sensor_alone_takes_nothing_back() {
+        let zone = std::env::temp_dir().join(format!("pn-hot-sensor-{}", std::process::id()));
+        std::fs::write(&zone, "94300\n").unwrap();
+        {
+            let mut l = LIVE.lock().unwrap();
+            l.thermal_zones = vec![zone.clone()];
+            l.thermal_probed = true;
+        }
+        let step = |status| {
+            let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
+            // SAFETY: `out` is valid for writes, and true means that it was written.
+            unsafe {
+                assert!(pn_hal_live_step(status, 8000, 12000, 0, 0, 75, adv.as_mut_ptr()));
+                adv.assume_init()
+            }
+        };
+        let cool = step(0);
+        // (not pause_lsfg or the flow: this machine's own memory pressure can change them)
+        assert_eq!((cool.thermal_level, cool.gpu_floor_cap_pct), (PnThermalLevel::Cool, 100));
+        let critical = step(4);
+        assert_eq!((critical.pause_lsfg, critical.gpu_floor_cap_pct), (true, 0));
+        std::fs::remove_file(&zone).unwrap();
+    }
 }

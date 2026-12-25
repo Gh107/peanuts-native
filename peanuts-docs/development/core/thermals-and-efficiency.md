@@ -181,6 +181,8 @@ typedef struct PnAdaptiveAdvice {
 } PnAdaptiveAdvice;
 ```
 
+The live tick passes `temp_c_tenths = 0`: Android's status and headroom alone decide the thermal level there, and the temperature is only logged (`temp_c` in the `hal-adapt` line). It is the hottest of all CPU and GPU sensors, so a peak of one of them was enough: on an AYN Thor (Adreno 740) in *Mario Kart 8 Deluxe* it read 94.3 C at Android's status 0, and that level held for 78 s with frame generation paused.
+
 `pn_hal_adapt_step` evaluates `temp_c_tenths` alongside Android `PowerManager` thermal status and `/proc/meminfo` RAM ratios using pure integer math:
 
 | State axis | Tier | Enter condition | Step-down condition (`HYST_TICKS = 3`, 15 s) |
