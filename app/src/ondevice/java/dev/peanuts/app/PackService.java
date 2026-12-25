@@ -198,8 +198,7 @@ public final class PackService extends Service {
             if (worker == null && job != null && afterShortTool.remove(job.file) != null) {
                 logPause(job, (from != null ? from : "an intent without \"from\"") + ", a job that waited for " + shortTool);
                 job.state("paused", "user", null);
-                write(job);
-                publish(job, true);
+                save(job, true);
                 if (afterShortTool.isEmpty()) {
                     stopForeground(STOP_FOREGROUND_REMOVE);
                     stopSelf(startId);
@@ -301,9 +300,8 @@ public final class PackService extends Service {
                         Job w = Job.read(jf);
                         if (upgradedPack != null && GameList.samePath(w.pack().getPath(), upgradedPack)
                                 && Pack.libraryProblem(w.pack(), w.titleId()) == null && w.doneByUpgrade()) {
-                            write(w);
                             Log.i(TAG, "upgrade: " + w.titleId() + ": the job that waited had only the shaders left, which the upgrade made: it is done (" + jf + ")");
-                            publish(w, true);
+                            save(w, true);
                             if (afterShortTool.isEmpty()) {
                                 stopForeground(STOP_FOREGROUND_REMOVE);
                                 stopSelf();

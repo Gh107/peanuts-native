@@ -488,7 +488,7 @@ public final class Ondevice {
                     .setPositiveButton("Try anyway", (d, w) -> {
                         if (a.needAccess(j.dump())) return;
                         j.tryAnyway(true);
-                        save(j, "The app could not save this build's progress: ", () -> startService(j));   // build text in the player's words (0.1.8)
+                        save(j, "The app could not save this build's progress: ");   // build text in the player's words (0.1.8)
                     })
                     .setNegativeButton("Cancel", null).show();
         }
@@ -515,17 +515,14 @@ public final class Ondevice {
             }
         }
 
-        /** Writes job.json off the main thread (it is synced to the memory card), then shows the job and goes on; problem: what the player reads when it cannot be written */
-        private void save(Job j, String problem, Runnable then) {
+        /** Writes job.json off the main thread (it is synced to the memory card), then starts it; problem: what the player reads when it cannot be written */
+        private void save(Job j, String problem) {
             new Thread(() -> {
                 String error = null;
                 try { j.save(); } catch (IOException e) { error = problem + e.getMessage(); }
                 String said = error;
-                ui(() -> {
-                    if (said != null) { a.error(said); return; }
-                    show();
-                    then.run();
-                });
+                if (said == null) { begin(j); return; }
+                ui(() -> a.error(said));
             }, "nxpack-save").start();
         }
 
