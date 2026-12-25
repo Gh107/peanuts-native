@@ -371,21 +371,6 @@ public final class SaveStore {
         return copyLocked(save, backups, name, true);
     }
 
-    /** Whether the newest backup of this save's user holds just what the save of the running game holds now. False when that cannot be told: the save is being written, or does not read */
-    static boolean backedUp(File save, File backups) {
-        try {
-            if (pending(save)) return false;
-            String user = userOf(save);
-            for (Backup b : list(backups)) {   // newest first
-                if (!b.user.equals(user)) continue;
-                Map<String, File> parts = parts(save);
-                if (!save.isDirectory()) parts.remove(MAIN);
-                return readManifest(new File(backups, b.name + MANIFEST)).diff(scanParts(parts)) == null && !pending(save);
-            }
-        } catch (IOException | RuntimeException e) { /* a backup is made, and says what is wrong */ }
-        return false;
-    }
-
     private static Backup copyLocked(File save, File backups, String name, boolean running) throws IOException {
         if (running && pending(save)) throw new IOException("the save changed while it was copied (the game is saving it)");
 
@@ -417,6 +402,21 @@ public final class SaveStore {
             if (tmp.exists()) deleteTree(tmp);   // a partial copy (never a finished backup: it has its own name by now)
         }
         return new Backup(dir, want);
+    }
+
+    /** Whether the newest backup of this save's user holds just what the save of the running game holds now. False when that cannot be told: the save is being written, or does not read */
+    static boolean backedUp(File save, File backups) {
+        try {
+            if (pending(save)) return false;
+            String user = userOf(save);
+            for (Backup b : list(backups)) {   // newest first
+                if (!b.user.equals(user)) continue;
+                Map<String, File> parts = parts(save);
+                if (!save.isDirectory()) parts.remove(MAIN);
+                return readManifest(new File(backups, b.name + MANIFEST)).diff(scanParts(parts)) == null && !pending(save);
+            }
+        } catch (IOException | RuntimeException e) { /* a backup is made, and says what is wrong */ }
+        return false;
     }
 
     /** A source's parts and their manifest: a backup's own (its files checked against it: a damaged backup is refused), else a folder to import (with a <folder>_device beside it, if any) */
