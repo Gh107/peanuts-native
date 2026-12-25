@@ -8290,7 +8290,8 @@ bool pn_vkb_tex_end(uint64_t serial,
                     bool fresh);
 
 /**
- * Images go when they are dead or the cache is over its limit. `urgent`: the system asks for memory, the limit is measured now.
+ * Images go when they are dead or the cache is over its limit, and lingering ones that are over while more linger than a
+ * frame leaves to the next: every submission starts with this. `urgent`: the system asks for memory, the limit is measured now.
  *
  * # Safety
  * The caller holds the cache's lock.

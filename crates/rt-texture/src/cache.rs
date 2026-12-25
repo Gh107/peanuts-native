@@ -326,17 +326,18 @@ impl PnTexCache {
         unsafe { (*im).linger = 0 };
     }
 
-    /// The one of the lingering images that lingers longest; `idle`: of those `frame` has not used.
+    /// The one of the lingering images that lingers longest; `idle`: of those that neither `frame` nor the one before it
+    /// used. The replay runs up to a frame behind the game: a submission of the frame before may still draw with them.
     fn linger_oldest(&self, frame: u64, idle: bool) -> Option<*mut PnTexImg> {
         let images = self.lingering[..self.n_lingering as usize].iter();
         // SAFETY: lingering images are live.
-        let of = |im: &&*mut PnTexImg| !idle || unsafe { (***im).last_frame } != frame;
+        let of = |im: &&*mut PnTexImg| !idle || unsafe { (***im).last_frame } + 1 < frame;
         // SAFETY: as above.
         let since = |im: &&*mut PnTexImg| unsafe { (***im).linger };
         images.filter(of).min_by_key(since).copied()
     }
 
-    /// A lingering image whose frames are over, or one of too many that another frame used, as [`Self::linger_take`] leaves it.
+    /// A lingering image whose frames are over, or one of too many that is idle, as [`Self::linger_take`] leaves it.
     pub fn linger_over(&mut self, frame: u64) -> Option<*mut PnTexImg> {
         let n = self.n_lingering as usize;
         // SAFETY: lingering images are live.
@@ -351,8 +352,13 @@ impl PnTexCache {
         Some(im)
     }
 
-    /// The image that makes room for another in `frame`, when there is none: as [`Self::linger_take`] leaves it. One the
-    /// frame has used goes only when all are and they are too many or too large even for a frame.
+    /// Whether more linger than a frame leaves to the next: a submission's start looks for those that are over.
+    pub fn lingers_beyond(&self) -> bool {
+        self.n_lingering as usize > PN_TEX_LINGERING
+    }
+
+    /// The image that makes room for another in `frame`, when there is none: as [`Self::linger_take`] leaves it. One that
+    /// is not idle goes only when none is and they are too many or too large even for a frame.
     pub fn linger_room(&mut self, frame: u64) -> Option<*mut PnTexImg> {
         let n = self.n_lingering as usize;
         if n < PN_TEX_LINGERING {
@@ -502,19 +508,31 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_keeps_all_it_used_and_the_next_only_so_many() {
+    fn a_frame_keeps_all_it_used_and_only_so_many_stay_after_the_next() {
         let (mut c, images, gone) = ended_in_a_frame(PN_TEX_LINGERING + 8, 1 << 20);
         assert_eq!((gone, c.n_lingering), (0, 40));
+        assert!(c.lingers_beyond());
         assert_eq!(c.linger_over(100), None, "the frame goes on");
-        assert_eq!(std::iter::from_fn(|| c.linger_over(101)).count(), 8);
+        assert_eq!(c.linger_over(101), None, "the replay may be a frame behind");
+        assert_eq!(std::iter::from_fn(|| c.linger_over(102)).count(), 8);
+        assert!(!c.lingers_beyond());
         assert_eq!(c.n_lingering as usize, PN_TEX_LINGERING);
         assert_eq!(images.iter().filter(|im| im.linger != 0).count(), 32);
     }
 
     #[test]
+    fn a_submission_recorded_a_frame_late_keeps_its_targets() {
+        let (mut c, _images, _) = ended_in_a_frame(PN_TEX_LINGERING + 8, 1 << 20);
+        // the game is at frame 101 when the last submission of frame 100 is recorded
+        assert_eq!((c.linger_over(101), c.linger_room(101)), (None, None));
+        assert_eq!(c.n_lingering as usize, PN_TEX_LINGERING + 8);
+        assert!(c.linger_room(102).is_some());
+    }
+
+    #[test]
     fn one_the_frame_did_not_use_makes_room_first() {
         let (mut c, mut images, _) = ended_in_a_frame(PN_TEX_LINGERING, 1 << 20);
-        (images[9].last_frame, images[9].linger) = (99, 200); // the youngest, but idle
+        (images[9].last_frame, images[9].linger) = (98, 200); // the youngest, but idle
         let idle: *mut _ = &mut images[9];
         assert_eq!(c.linger_room(100), Some(idle));
         assert_eq!(c.linger_room(100), None);

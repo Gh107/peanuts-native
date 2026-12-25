@@ -247,7 +247,7 @@ impl Tex {
         }
     }
 
-    unsafe fn linger_prune(&self, c: *mut PnTexCache) {
+    pub(super) unsafe fn linger_prune(&self, c: *mut PnTexCache) {
         // SAFETY: the cache, and the reference each image lingered with.
         unsafe {
             while let Some(im) = (*c).linger_over(self.frame()) {
