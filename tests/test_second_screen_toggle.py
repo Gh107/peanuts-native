@@ -73,5 +73,16 @@ class FastCoresAway(unittest.TestCase):
         self.assertIn('indexOf(":cpu:/")', body(g, 'static String cpuGroup()', '\n    }\n'))
 
 
+class StatsChoices(unittest.TestCase):
+    def test_the_game_never_writes_the_launchers_settings(self):
+        """The stats page runs in the game's process, which would put its old copy of the launcher's settings back over the file"""
+        prefs = (Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/PeanutsPrefs.java').read_text(encoding='utf-8')
+        page = prefs[prefs.index('public static String statsShown('):prefs.index('public static boolean hapticsOff(')]
+        self.assertEqual(page.count('of(c)'), 1, 'only to take over what was chosen before')
+        self.assertIn('for (java.util.Map.Entry<String, ?> old : of(c).getAll().entrySet())', page)
+        read = prefs[prefs.index('public static String bottomScreenGamesPage(Context c) {'):prefs.index('public static void bottomScreenGamesPage(')]
+        self.assertNotIn('edit()', read, 'the game asks for it too')
+
+
 if __name__ == '__main__':
     unittest.main()

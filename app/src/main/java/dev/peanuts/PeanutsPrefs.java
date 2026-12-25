@@ -248,7 +248,7 @@ public final class PeanutsPrefs {
     /** A player who had "Games without a companion" on before the stats page existed keeps the cover they had; turning it on later starts on the stats page */
     public static String bottomScreenGamesPage(Context c) {
         SharedPreferences p = of(c);
-        if (!p.contains("bottom_screen_games_page") && p.getBoolean("bottom_screen_games", false)) { p.edit().putString("bottom_screen_games_page", GAMES_COVER).apply(); return GAMES_COVER; }
+        if (!p.contains("bottom_screen_games_page") && p.getBoolean("bottom_screen_games", false)) return GAMES_COVER;   // not written: the game's process reads this too
         return GAMES_COVER.equals(p.getString("bottom_screen_games_page", GAMES_STATS)) ? GAMES_COVER : GAMES_STATS;
     }
     public static void bottomScreenGamesPage(Context c, String page) { of(c).edit().putString("bottom_screen_games_page", page).apply(); }
@@ -261,14 +261,31 @@ public final class PeanutsPrefs {
     }
     public static void gamePage(Context c, String titleId, String page) { c.getSharedPreferences("peanuts_panel", Context.MODE_PRIVATE).edit().putString("page_" + titleId, page).apply(); }
     /** The stats page's items (dev.peanuts.ui.StatsConfig.format; null: never set, every item) and its burn-in guards (StatsConfig.GUARDS, all on by default), for every game */
-    public static String statsShown(Context c) { statsMigrate(c); return of(c).getString("stats_shown", null); }
-    public static void statsShown(Context c, String items) { of(c).edit().putString("stats_shown", items).apply(); }
-    public static boolean statsGuard(Context c, String guard) { statsMigrate(c); return of(c).getBoolean("stats_guard_" + guard, true); }   // all on by default: the AMOLED page is black, a stored grey choice stays grey
-    public static void statsGuard(Context c, String guard, boolean on) { of(c).edit().putBoolean("stats_guard_" + guard, on).apply(); }
+    public static String statsShown(Context c) { statsMigrate(c); return stats(c).getString("stats_shown", null); }
+    public static void statsShown(Context c, String items) { stats(c).edit().putString("stats_shown", items).apply(); }
+    public static boolean statsGuard(Context c, String guard) { statsMigrate(c); return stats(c).getBoolean("stats_guard_" + guard, true); }   // all on by default: the AMOLED page is black, a stored grey choice stays grey
+    public static void statsGuard(Context c, String guard, boolean on) { stats(c).edit().putBoolean("stats_guard_" + guard, on).apply(); }
+    /** Where the stats page's choices are: the game's prefs file, as its process writes them. Kept in "peanuts", its write put an old copy of the launcher's
+     *  settings (the folders too) back over the file. What was chosen there is taken over once */
+    private static SharedPreferences stats(Context c) {
+        SharedPreferences p = panel(c);
+        if (p.getBoolean("stats_moved", false)) return p;
+        SharedPreferences.Editor e = p.edit().putBoolean("stats_moved", true);
+        for (java.util.Map.Entry<String, ?> old : of(c).getAll().entrySet()) {
+            String k = old.getKey();
+            Object v = old.getValue();
+            if (!k.startsWith("stats_")) continue;
+            if (v instanceof String) e.putString(k, (String) v);
+            else if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
+            else if (v instanceof Integer) e.putInt(k, (Integer) v);
+        }
+        e.apply();
+        return p;
+    }
     /** Once, for the stats page's choices from before "Fewer settings": a stored Normal or hand-picked set becomes Simple when it holds only Simple's items, Full otherwise;
      *  Black after 30 min on keeps the idle dim (its replacement, on by default) */
     private static void statsMigrate(Context c) {
-        SharedPreferences p = of(c);
+        SharedPreferences p = stats(c);
         if (p.getBoolean("stats_migrated", false)) return;
         SharedPreferences.Editor e = p.edit().putBoolean("stats_migrated", true);
         String s = StatsConfig.migrateShown(p.getString("stats_shown", null));
@@ -277,11 +294,11 @@ public final class PeanutsPrefs {
         e.apply();
     }
     /** The stats page's graph opens live (true) or on the last 30 s (false, default); a tap on it still switches */
-    public static boolean statsGraphLive(Context c) { return of(c).getBoolean("stats_graph_live", false); }
-    public static void statsGraphLive(Context c, boolean on) { of(c).edit().putBoolean("stats_graph_live", on).apply(); }
+    public static boolean statsGraphLive(Context c) { return stats(c).getBoolean("stats_graph_live", false); }
+    public static void statsGraphLive(Context c, boolean on) { stats(c).edit().putBoolean("stats_graph_live", on).apply(); }
     /** The stats page's brightness, 30..100 % (default 100): a black veil over the page, the system brightness and the top screen untouched */
-    public static int statsBrightness(Context c) { return Math.max(30, Math.min(100, of(c).getInt("stats_brightness", 100))); }
-    public static void statsBrightness(Context c, int pct) { of(c).edit().putInt("stats_brightness", pct).apply(); }
+    public static int statsBrightness(Context c) { return Math.max(30, Math.min(100, stats(c).getInt("stats_brightness", 100))); }
+    public static void statsBrightness(Context c, int pct) { stats(c).edit().putInt("stats_brightness", pct).apply(); }
 
     /** Settings > Library > Haptics: false (default) = the launcher's haptics follow the system's touch feedback setting, true = none at all */
     public static boolean hapticsOff(Context c) { return of(c).getBoolean("haptics_off", false); }
