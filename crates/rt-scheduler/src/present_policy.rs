@@ -274,6 +274,30 @@ pub extern "C" fn pn_sched_present_prewait(
     }
 }
 
+/// The bit of `DM_VK_PRESENT_ORDER` in the pacing options.
+pub const PN_SCHED_PRESENT_ORDER: u32 = 16;
+
+/// How many semaphores the submission of the present's copy waits for: 2 the acquired image's and the frame's timeline
+/// value `fence` (0 = none), 1 the image's alone.
+///
+/// With [`PN_SCHED_PRESENT_ORDER`] among the `options`, a present that did not wait on the CPU (`prewaited`) leaves the
+/// frame's value out when its last submission is on the queue already (`queued`): the queue runs its work in order and the
+/// copy begins with a barrier. A wait for a value that is still to come can block the submission with the queue lock held
+/// (Turnip on KGSL), and a wait on the CPU lets the next frame's work reach the queue before the copy. Not while a gate holds
+/// the queue (`gated`): the driver would hold the copy back behind it while Android shows the image.
+/// After Asterwake by Link-248 (GPL-3.0, 6d0b947028f3).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_present_waits(
+    options: u32,
+    prewaited: bool,
+    gated: bool,
+    fence: u64,
+    queued: u64,
+) -> u32 {
+    let by_order = options & PN_SCHED_PRESENT_ORDER != 0 && !prewaited && !gated && fence <= queued;
+    if fence == 0 || by_order { 1 } else { 2 }
+}
+
 /// The width a crop of `cw x ch` is fitted as: `ch` times `DM_VK_PICTURE_ASPECT`
 /// (`width << 16 | height`), or `cw` when either half of it is `0` (not set).
 #[unsafe(no_mangle)]
@@ -623,6 +647,30 @@ mod tests {
         }
         assert!(!pn_sched_present_prewait(-1, true, true, false));
         assert!(pn_sched_present_prewait(-1, true, true, true));
+    }
+
+    #[test]
+    fn the_copy_goes_by_the_queues_order_only_where_that_is_enough() {
+        let waits = |options, prewaited, gated, fence| {
+            pn_sched_present_waits(options, prewaited, gated, fence, 100)
+        };
+        assert_eq!(waits(PN_SCHED_PRESENT_ORDER, false, false, 100), 1);
+        assert_eq!(waits(0, false, false, 100), 2, "off");
+        assert_eq!(waits(!PN_SCHED_PRESENT_ORDER, false, false, 100), 2, "off");
+        assert_eq!(
+            waits(PN_SCHED_PRESENT_ORDER, true, false, 100),
+            2,
+            "the CPU waited"
+        );
+        assert_eq!(waits(PN_SCHED_PRESENT_ORDER, false, true, 100), 2, "a gate");
+        assert_eq!(
+            waits(PN_SCHED_PRESENT_ORDER, false, false, 101),
+            2,
+            "not queued yet"
+        );
+        for options in [0, PN_SCHED_PRESENT_ORDER] {
+            assert_eq!(waits(options, false, false, 0), 1, "no frame to wait for");
+        }
     }
 
     #[test]

@@ -368,6 +368,8 @@ static int present_one(const pq_item *it) {
     // DM_RES_SCALE (vka_tex.c vka_resscale.inc): from here to the command buffer's end the window texture's size, scale and handle are read under vka_rs_mu,
     // which a change of its scale on the recording thread only tries to take (the present holds the texture across frames, so its holds cannot stand for "in use now")
     int rs_lock = vka_rs_on(); if (rs_lock) pthread_mutex_lock(&vka_rs_mu);
+    const uint32_t order = vka_rt_cfg() ? vka_rt_cfg()->present.pacing & PN_SCHED_PRESENT_ORDER : 0;
+    if (order) vka_barrier(cb);   // DM_VK_PRESENT_ORDER: the frame's writes, which no semaphore makes visible then (pn_sched_present_waits)
     int cx = 0, cy = 0, cw = im ? (int)im->w : 1, ch = im ? (int)im->h : 1;
     if (it->has_crop && it->crop[2] > 0 && it->crop[3] > 0) { cx = it->crop[0]; cy = it->crop[1]; cw = it->crop[2]; ch = it->crop[3];
         if (im && im->rsc && !vka_rs_rect(im, &cx, &cy, &cw, &ch)) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; } }   // the game's crop in a scaled window texture's pixels (all of it when nothing is left of the crop)
@@ -454,7 +456,6 @@ static int present_one(const pq_item *it) {
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 2, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = wv};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = it->fence ? 2 : 1, .pWaitSemaphores = ws, .pWaitDstStageMask = st,
                        .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = 1, .pSignalSemaphores = (const VkSemaphore *)&g_sc.drawn[idx]};
-    if (!it->fence) ti.waitSemaphoreValueCount = 1;
     // the content-rate hint follows the effective cap; frame generation keeps its output rate.
     double vote_period = it->period;
     if (!g_fg_on) {
@@ -465,7 +466,6 @@ static int present_one(const pq_item *it) {
     }
     frame_rate(vote_period);
     if (pn_vkb_swapchain_refresh(g_vkp, &g_sc, g_fg_on)) g_clock.last_desired = 0;
-
     // The frame done on the GPU before the queue lock is taken: a submission that waits for a timeline value still pending can block inside vkQueueSubmit until it is
     // signalled (Turnip on KGSL emulates timeline semaphores: 25-35 ms a frame with the lock held, so every replay submission behind it waited; Ocarina of Time's note).
     // The copy cannot start before the frame ends anyway; only a value already handed to the queue is waited for here (a later one is handled under the lock below)
@@ -521,6 +521,7 @@ static int present_one(const pq_item *it) {
     // Never a wait for a value no earlier submission signals: the queue runs its batches in order, so the copy would wait for a submission queued behind it, and neither ever
     // runs (gpb_present takes vka_fence_queued for that; this holds it under the queue lock)
     if (wv[1] > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("present ticket %llu waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)it->ticket, (unsigned long long)wv[1], (unsigned long long)V.tl_queued); wv[1] = V.tl_queued; }
+    si.waitSemaphoreCount = ti.waitSemaphoreValueCount = pn_sched_present_waits(order, pw, gw_left != 0, it->fence, V.tl_queued);
     // Test switch DM_VK_TEST_HANG=<mode>,<ticket>: at that present the copy waits for a timeline value no earlier batch signals, as the present did before it took
     // vka_fence_queued. Mode 1: the next fence (a later submission signals it: the wait-before-signal on one queue); mode 2: a value nothing ever signals (a sure stall, for
     // the hang handling). Not set in the product
@@ -594,7 +595,6 @@ static int present_one(const pq_item *it) {
     timing_poll();
     return 1;
 }
-
 void vka_perf_thread(int nice); void vka_perf_frame(double period_s);   // vka_perf.c
 static void *present_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-present"); vka_fp_host("vk-present"); vka_perf_thread(-8);

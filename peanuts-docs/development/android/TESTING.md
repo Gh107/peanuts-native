@@ -308,7 +308,7 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 ## Input latency during play
 
 `DM_VK_LATENCY=1` in `env.txt` (restart) logs input to screen times. `DM_VK_LATENCY=2` also compares the present thread's CPU wait for the game's frame with leaving it out,
-which is what `DM_VK_PRESENT_PREWAIT=0` does. `3` to `6` compare the other ways to less latency:
+which is what `DM_VK_PRESENT_PREWAIT=0` does. `3` to `7` compare the other ways to less latency:
 
 | `DM_VK_LATENCY` | Compares | To keep it on |
 |---|---|---|
@@ -317,9 +317,10 @@ which is what `DM_VK_PRESENT_PREWAIT=0` does. `3` to `6` compare the other ways 
 | `4` | the early handoff (needs a frame limit) | `DM_VK_PRESENT_EARLY=1` |
 | `5` | input prediction | `DM_VK_INPUT_PREDICT=1` |
 | `6` | all four at once against none | all four |
+| `7` | no wait at all: the copy follows its frame on the queue | `DM_VK_PRESENT_PREWAIT=0` and `DM_VK_PRESENT_ORDER=1` |
 
 `DM_VK_PRESENT_DRAIN=1` is not compared this way, since what a hold gains stays for the stretches after it. Run it with `DM_VK_LATENCY=1` and read `queue_shown`
-before and after each `present queue: one frame held` line, against a run without it. A comparison (`2` to `6`) keeps it off while it runs.
+before and after each `present queue: one frame held` line, against a run without it. A comparison (`2` to `7`) keeps it off while it runs.
 
 Just play: no route, no standing still. It needs the driver's display times (`VK_GOOGLE_display_timing`), and for the comparison
 frame generation off, no local play and `DM_VK_PRESENT_PREWAIT` unset.

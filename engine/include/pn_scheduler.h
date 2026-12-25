@@ -162,6 +162,11 @@
 #define PN_ACQ_FENCE_RESET 2
 
 /**
+ * The bit of `DM_VK_PRESENT_ORDER` in the pacing options.
+ */
+#define PN_SCHED_PRESENT_ORDER 16
+
+/**
  * Logical queues with a place of their own.
  */
 #define PN_QUEUE_COUNT 16
@@ -2066,6 +2071,23 @@ bool pn_sched_gate_wait_note(uint64_t waited_ns,
  * with host-signalled timelines, `DM_VK_PRESENT_TL_NO_PREWAIT` and no frame generation.
  */
 bool pn_sched_present_prewait(int32_t env, bool tl_host, bool tl_no_prewait, bool frame_generation);
+
+/**
+ * How many semaphores the submission of the present's copy waits for: 2 the acquired image's and the frame's timeline
+ * value `fence` (0 = none), 1 the image's alone.
+ *
+ * With [`PN_SCHED_PRESENT_ORDER`] among the `options`, a present that did not wait on the CPU (`prewaited`) leaves the
+ * frame's value out when its last submission is on the queue already (`queued`): the queue runs its work in order and the
+ * copy begins with a barrier. A wait for a value that is still to come can block the submission with the queue lock held
+ * (Turnip on KGSL), and a wait on the CPU lets the next frame's work reach the queue before the copy. Not while a gate holds
+ * the queue (`gated`): the driver would hold the copy back behind it while Android shows the image.
+ * After Asterwake by Link-248 (GPL-3.0, 6d0b947028f3).
+ */
+uint32_t pn_sched_present_waits(uint32_t options,
+                                bool prewaited,
+                                bool gated,
+                                uint64_t fence,
+                                uint64_t queued);
 
 /**
  * The width a crop of `cw x ch` is fitted as: `ch` times `DM_VK_PICTURE_ASPECT`

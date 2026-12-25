@@ -631,6 +631,7 @@ fn the_pacing_options_are_a_bit_each_and_off_by_default() {
         ("DM_VK_PRESENT_EARLY", 2),
         ("DM_VK_INPUT_PREDICT", 4),
         ("DM_VK_PRESENT_DRAIN", 8),
+        ("DM_VK_PRESENT_ORDER", 16),
     ] {
         for (value, want) in [("1", bit), ("0", 0), ("", 0)] {
             let mut cfg = PnEngineConfig::cool_baseline();
@@ -641,8 +642,15 @@ fn the_pacing_options_are_a_bit_each_and_off_by_default() {
 }
 
 #[test]
+fn the_seventh_latency_mode_brings_the_queues_order() {
+    let mut cfg = PnEngineConfig::cool_baseline();
+    cfg.apply_env_with(|k| (k == "DM_VK_LATENCY").then(|| "7".to_owned()));
+    assert_eq!((cfg.present.latency, cfg.present.pacing), (7, 16));
+}
+
+#[test]
 fn an_unknown_latency_mode_is_off() {
-    for value in ["0", "7", "-1", "on", ""] {
+    for value in ["0", "8", "-1", "on", ""] {
         let mut cfg = PnEngineConfig::cool_baseline();
         cfg.apply_env_with(|k| (k == "DM_VK_LATENCY").then(|| value.to_owned()));
         assert_eq!(cfg.present.latency, 0, "{value}");

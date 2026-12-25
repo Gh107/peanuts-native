@@ -597,7 +597,7 @@ impl PnEngineConfig {
         }
         self.present.latency = get_nonempty("DM_VK_LATENCY")
             .and_then(|v| v.parse().ok())
-            .filter(|mode| (1..=6).contains(mode))
+            .filter(|mode| (1..=7).contains(mode))
             .unwrap_or(0);
         self.present.pacing = 0;
         for (bit, key) in [
@@ -605,6 +605,7 @@ impl PnEngineConfig {
             (2, "DM_VK_PRESENT_EARLY"),
             (4, "DM_VK_INPUT_PREDICT"),
             (8, "DM_VK_PRESENT_DRAIN"),
+            (16, "DM_VK_PRESENT_ORDER"),
         ] {
             if get_nonempty(key)
                 .and_then(|v| parse_c_bool(&v))
@@ -612,6 +613,9 @@ impl PnEngineConfig {
             {
                 self.present.pacing |= bit;
             }
+        }
+        if self.present.latency == 7 {
+            self.present.pacing |= 16; // it compares DM_VK_PRESENT_ORDER with the wait
         }
         if let Some(v) = get_nonempty("DM_VK_TEST_HANG") {
             let mut it = v.split(',');

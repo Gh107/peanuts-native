@@ -4,7 +4,8 @@
 //!
 //! `1` only measures. `2` also compares the present thread's CPU wait for the game's frame
 //! (`DM_VK_PRESENT_PREWAIT`) with leaving it out, `3` to `5` the options of [`crate::pacing`]
-//! one at a time, `6` all four at once. Play is uneven, so no two long averages are
+//! one at a time, `6` all four at once, `7` the wait with the copy in the queue's order
+//! (`DM_VK_PRESENT_ORDER`, [`crate::present_policy`]). Play is uneven, so no two long averages are
 //! compared: the setting changes every few seconds, in random order, and each stretch is compared
 //! only with the one beside it. The C side passes tickets and `CLOCK_MONOTONIC` times.
 
@@ -100,7 +101,7 @@ const fn option(with: &'static str, wait: bool, options: u32) -> Compared {
 }
 
 /// From `DM_VK_LATENCY=2` on.
-const COMPARED: [Compared; 5] = [
+const COMPARED: [Compared; 6] = [
     Compared {
         sides: ["wait", "no wait"],
         ..option("without the wait", true, 0)
@@ -109,6 +110,10 @@ const COMPARED: [Compared; 5] = [
     option("with the early handoff", false, EARLY),
     option("with input prediction", false, PREDICT),
     option("with all four", true, QUEUE_LIMIT | EARLY | PREDICT),
+    Compared {
+        sides: ["wait", "order"],
+        ..option("in the queue's order", true, 0)
+    },
 ];
 pub const MODES: u32 = 1 + COMPARED.len() as u32;
 

@@ -2258,11 +2258,11 @@ typedef struct PnPresentConfig {
      */
     bool mailbox;
     /**
-     * `DM_VK_LATENCY`: `1` measures input to screen times, `2` to `6` also compare a way to less of it (default `0`: off).
+     * `DM_VK_LATENCY`: `1` measures input to screen times, `2` to `7` also compare a way to less of it (default `0`: off).
      */
     uint32_t latency;
     /**
-     * The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4, `DM_VK_PRESENT_DRAIN` 8 (default `0`: off).
+     * The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4, `DM_VK_PRESENT_DRAIN` 8; `DM_VK_PRESENT_ORDER` 16 is `present_policy`'s (default `0`: off).
      */
     uint32_t pacing;
 } PnPresentConfig;
