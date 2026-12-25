@@ -917,8 +917,9 @@ public final class Library {
             t.launch = game;
             t.packDir = e.packDir.isEmpty() ? null : new File(e.packDir);
             boolean directMissing = t.base.isDirect() && !dev.peanuts.build.NspDirect.missingFiles(game).isEmpty();
+            t.unfinished = dev.peanuts.build.NspDirect.unfinished(game);
             t.status = !Upstream.hasProfile(e.titleId) ? LibraryScanner.Status.NO_PROFILE
-                    : directMissing ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
+                    : directMissing || t.unfinished ? LibraryScanner.Status.BUILD : LibraryScanner.Status.READY;
             if (directMissing) t.versionState = LibraryScanner.VersionState.FILE_GONE;
             return t;
         }
@@ -985,7 +986,8 @@ public final class Library {
             if (game != null) {
                 if (!Upstream.hasProfile(entry.titleId)) return NO_PROFILE;
                 if (title != null && title.versionState == LibraryScanner.VersionState.FILE_GONE) return BUILD;
-                if (title == null && directMissing()) return BUILD;
+                if (title == null && (directMissing() || dev.peanuts.build.NspDirect.unfinished(new File(entry.gameDir)))) return BUILD;
+                if (title != null && title.unfinished) return BUILD;
                 return READY;
             }
             return title.status == LibraryScanner.Status.READY ? READY : title.status == LibraryScanner.Status.BUILD ? BUILD : NO_PROFILE;

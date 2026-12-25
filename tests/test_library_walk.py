@@ -51,6 +51,7 @@ BOTW_UPDATE = 'Updates/The Legend of Zelda_ Breath of the Wild 1.9.0 [01007EF000
 
 # The reporter's layout (issue #46), the games as empty files, every mod in one of the layouts Eden and Atmosphere use
 TREE = [
+    'Stopped/direct/nsp-direct.tsv',   # a direct game whose stopped import has its code aside: its manifest says what it is
     BOTW,
     'Metroid Dread [010093801237C000][v0].xci',
     BOTW_UPDATE,
@@ -111,12 +112,12 @@ TREE = [
     'Update Only/updates/196608/romfs/data.bin',
 ]
 
-DUMPS = ['Kart', 'One Version', 'One Version No Sdk', 'Ounce', 'Ounce Data', 'Update Only']
+DUMPS = ['Kart', 'One Version', 'One Version No Sdk', 'Ounce', 'Ounce Data', 'Stopped/direct', 'Update Only']
 
 # The mains with an NSO header (the others are empty files): the issue's layout, one version's folder updated to 1.9.0 on a PC; an OunceCake base of the
 # base game; a base of a build the game's profile does not list
 MAINS = {'One Version/exefs/main': V190, 'Ounce/base/program/0/exefs/main': V0, 'Ounce Data/base/program/0/program/exefs/main': OTHER}
-VERSIONS = {'One Version': 1114112, 'One Version No Sdk': -1, 'Ounce': 0, 'Ounce Data': -1, 'Kart': -1, 'Update Only': -1}
+VERSIONS = {'Stopped/direct': -1, 'One Version': 1114112, 'One Version No Sdk': -1, 'Ounce': 0, 'Ounce Data': -1, 'Kart': -1, 'Update Only': -1}
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
