@@ -622,6 +622,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the console six-axis sensor (`hid::*SevenSixAxisSensor*`) reports zero states; more `nfp` calls are hooked: `AttachActivateEvent` / `AttachDeactivateEvent`, the two-argument `Mount`, `Unmount`, `GetCommonInfo`, `GetRegisterInfo`, `GetState`, `Finalize`. The host answers as a console with no amiibo.
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) (1.9.0, SDK 20.5.22). [Super Mario Bros. Wonder](../../games/010015100B514000/README.md) 1.2.1 already initialized `nn::nfp` at boot ([A game update imports SDK calls the base game did not](#a-game-update-imports-sdk-calls-the-base-game-did-not)).
 
+### The console's own six-axis sensor on an old SDK
+
+- **Symptom:** `[RED] sf: the game connects to service hid itself, which the host does not serve`, then `Break#1 reason=0` in `nn::diag::detail::AbortImpl` under `hid::InitializeConsoleSixAxisSensor`, at boot, before the first frame.
+- **Cause:** SDK 4 has older calls for the console's own sensor than `hid::*SevenSixAxisSensor*`: `InitializeConsoleSixAxisSensor`, and `GetSixAxisSensorHandle`, `StartSixAxisSensor` and `StopSixAxisSensor` on a `ConsoleSixAxisSensorHandle`. Only the newer ones were taken over, so the older ones went to the `hid` service.
+- **Fix:** `hle_hid.c` takes over these four as well: they succeed, the handle is the constant the SDK itself gives (`0x13`), and the sensor has no states, as with the newer calls ([SDK 20 six-axis sensor and amiibo (`nfp`) calls](#sdk-20-six-axis-sensor-and-amiibo-nfp-calls)).
+- **Open:** the calls that read this sensor on SDK 4 (`hid::tmp::GetConsoleSixAxisSensorCountStates` and `GetConsoleSixAxisSensorCalibrationValues`) are not taken over; the game this was found on does not import them.
+- **Found on:** Super Mario Party 1.0.0 (SDK 4.5.0, no profile yet).
+
 ### NFC initialization beside the amiibo library
 
 - **Symptom:** selecting amiibo initializes `nfp`, then the game connects to the unserved `nfc:user` service and aborts in `nn::nfc::Initialize`.

@@ -6,7 +6,7 @@
 // Vibration follows the player assignments through hle_haptics.c. Mouse and keyboard: not connected; the controller applet reports the connected players with player 1 selected.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_horizon.h"   // pn_hz_pad_* (pads.rs), pn_hz_keys_* (keys.rs)
+#include "../include/pn_horizon.h"   // pn_hz_pad_* (pads.rs), pn_hz_keys_* (keys.rs), pn_hz_console_six_axis_handle (console_six_axis.rs)
 #include "../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include "hle_haptics.h"
 #include "front.h"
@@ -1060,6 +1060,12 @@ HLE_FORCE("_ZN2nn3hid22StopSevenSixAxisSensorEv", "console six-axis sensor", Res
 HLE_FORCE("_ZN2nn3hid32ResetSevenSixAxisSensorTimestampEv", "console six-axis sensor timestamp", void, h_hid_SevenReset, void) {}
 HLE_FORCE("_ZN2nn3hid27GetSevenSixAxisSensorStatesEPNS0_23SevenSixAxisSensorStateEi", "console six-axis sensor states: 0 entries", int, h_hid_SevenStates, void *out, int n) { (void)out; (void)n; return 0; }
 HLE_FORCE("_ZN2nn3hid26IsSevenSixAxisSensorAtRestEv", "console six-axis sensor at rest: yes (Super Mario Odyssey)", unsigned, h_hid_SevenRest, void) { return 1; }
+// The same sensor through the older calls (Super Mario Party 1.0.0, SDK 4.5.0, at boot). Initialize, Start and Stop go to the hid service, and the SDK aborts without it.
+// No states come, as above
+HLE_FORCE("_ZN2nn3hid30InitializeConsoleSixAxisSensorEv", "console six-axis sensor initialization; not provided by the host", void, h_hid_ConsoleSixInit, void) {}
+HLE_FORCE("_ZN2nn3hid22GetSixAxisSensorHandleEPNS0_26ConsoleSixAxisSensorHandleE", "console six-axis sensor handle: the SDK's constant", void, h_hid_ConsoleSixHandle, uint32_t *h) { pn_hz_console_six_axis_handle(h); }
+HLE_FORCE("_ZN2nn3hid18StartSixAxisSensorERKNS0_26ConsoleSixAxisSensorHandleE", "console six-axis sensor; not provided by the host", void, h_hid_ConsoleSixStart, const uint32_t *h) { (void)h; }
+HLE_FORCE("_ZN2nn3hid17StopSixAxisSensorERKNS0_26ConsoleSixAxisSensorHandleE", "console six-axis sensor", void, h_hid_ConsoleSixStop, const uint32_t *h) { (void)h; }
 // The development debug pad (Super Mario Odyssey initializes and polls it): never connected, all zero
 HLE_FORCE("_ZN2nn3hid18InitializeDebugPadEv", "debug pad; the host has none", void, h_hid_DbgPadInit, void) {}
 HLE_FORCE("_ZN2nn3hid16GetDebugPadStateEPNS0_13DebugPadStateE", "debug pad state: not connected (all 0)", void, h_hid_DbgPadState, void *st) { memset(st, 0, 32); }   // sampling number, attributes, buttons, two sticks
