@@ -19,8 +19,8 @@ use std::ptr::{from_ref, null};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
-/// The targets seen to go wrong: R8G8_UNORM, R32G32B32A32_SFLOAT, B10G11R11_UFLOAT_PACK32.
-const FORMATS: [u32; 3] = [16, 109, 122];
+/// The targets seen to go wrong: R8G8_UNORM, R16_SFLOAT, R32G32B32A32_SFLOAT, B10G11R11_UFLOAT_PACK32.
+const FORMATS: [u32; 4] = [16, 76, 109, 122];
 const FORMAT_D16: i32 = 124;
 const STEP: u32 = 512;
 
@@ -331,6 +331,61 @@ mod tests {
         assert_eq!(grown([512, 512], [1600, 900]), Some([2048, 1024]));
         assert_eq!(grown([2048, 1024], [900, 1600]), Some([2048, 2048]));
         assert_eq!(grown([2048, 1024], [2048, 1024]), None);
+    }
+
+    #[test]
+    fn r16f_gets_scratch_depth_on_arm_and_not_on_turnip_or_qualcomm() {
+        use rt_gpu_hal::defaults::{PnBackendDefaultsInput, backend_defaults};
+        use rt_gpu_hal::{
+            VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP,
+            VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        };
+
+        const R16_SFLOAT: u32 = 76;
+        let pass = PnVkbPass {
+            cf: [R16_SFLOAT, 0, 0, 0, 0, 0, 0, 0],
+            ncolor: 1,
+            layers: 1,
+            samples: 1,
+            ..Default::default()
+        };
+        let key = PnVkbKey {
+            cfmt: [R16_SFLOAT, 0, 0, 0, 0, 0, 0, 0],
+            ncolor: 1,
+            samples: 1,
+            ..Default::default()
+        };
+        assert!(wanted(&pass));
+        let for_driver = |driver_id| {
+            let defaults = backend_defaults(&PnBackendDefaultsInput {
+                backend: 0,
+                driver_id,
+                driver_version: 0,
+                adreno_740: false,
+                adreno_810: false,
+                adreno_735_750: false,
+            });
+            if defaults.scratch_depth {
+                with_scratch(key).dfmt
+            } else {
+                key.dfmt
+            }
+        };
+        assert_eq!(
+            for_driver(VK_DRIVER_ID_ARM_PROPRIETARY),
+            FORMAT_D16 as u32,
+            "Arm gets scratch depth for lone R16F pass"
+        );
+        assert_eq!(
+            for_driver(VK_DRIVER_ID_MESA_TURNIP),
+            0,
+            "Turnip does not get scratch depth for lone R16F pass"
+        );
+        assert_eq!(
+            for_driver(VK_DRIVER_ID_QUALCOMM_PROPRIETARY),
+            0,
+            "Qualcomm does not get scratch depth for lone R16F pass"
+        );
     }
 
     #[test]
