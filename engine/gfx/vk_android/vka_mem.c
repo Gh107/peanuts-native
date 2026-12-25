@@ -861,8 +861,8 @@ static void holes_gone(uintptr_t lo, uintptr_t hi) {
 }
 static void unplace_all(segvec *v) { for (int i = 0; i < v->n; i++) { unplace(&v->s[i]); holes_gone(v->s[i].lo, v->s[i].hi); pend_done(v->s[i].lo, v->s[i].hi); } free(v->s); *v = (segvec){0}; }   // holes_gone
 static pthread_mutex_t g_pmu;
-static int heir_takes(int k, bool told);
 static bool maybe_written(uintptr_t lo, uintptr_t hi);
+static int heir_takes(int k, bool told);
 // g_pmu and g_rw for writing (after g_pl): a segment and the pool it goes to
 static void table_write(void) { pthread_mutex_lock(&g_pmu); pthread_rwlock_wrlock(&g_rw); }
 static void table_written(void) { pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pmu); }
@@ -870,18 +870,19 @@ static int leaves(int k, segvec *v, bool told) { return heir_takes(k, told) ? 2 
 static void linger_gone(const uint64_t *lo, size_t n, segvec *v, bool told) {
     for (size_t i = 0; i < n; i++) {
         int k = sg_find((uintptr_t)lo[i]);
-        if (k >= 0 && g_sg[k].lo == lo[i] && !g_sg[k].refs) leaves(k, v, told);
+        if (k >= 0 && g_sg[k].lo == lo[i] && !g_sg[k].refs) leaves(k, v, told || !maybe_written(g_sg[k].lo, g_sg[k].hi));
     }
 }
 static void linger_sweep(int urgent) {
     struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
+    const bool waits = urgent || !gb_later();
     for (size_t most = urgent ? 64 : 1, nv = most; nv == most;) {   // (one at a time: a pool made meanwhile over the next one has it back)
         segvec v = {0}; pthread_mutex_lock(&g_pl); table_write();
         atomic_fetch_add(&g_sg_gen, 1);   // before the entries go: who finds none lingering looks the segment up anew, and waits for g_rw
         nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, most);
-        linger_gone(vic, nv, &v, urgent || !gb_later());   // (the give-back thread moves the bytes while the GPU may write them for a pool over them, asked for or not: that pool has the segment)
+        linger_gone(vic, nv, &v, waits);   // (else the bytes move while the GPU may still write some for a pool over them: that pool has the segment)
         table_written(); pthread_mutex_unlock(&g_pl); 
-        t_needs = urgent;
+        t_needs = waits;
         unplace_all(&v);
         t_needs = false;
     }
@@ -1038,7 +1039,7 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     while (k < g_nsg && g_sg[k].lo < hi) {
         if (!g_sg[k].refs) {
             int full = lo <= g_sg[k].lo && hi >= g_sg[k].hi; pn_mem_linger_remove_range(g_sg[k].lo, g_sg[k].hi);
-            if (heir_takes(k, true)) continue;   // (a hole in it, below)
+            if (heir_takes(k, !gb_later() || !maybe_written(g_sg[k].lo, g_sg[k].hi))) continue;   // (a hole in it, below)
             if (!detach(k, &v)) k++; else if (full) v.s[v.n - 1].drop_pages = 1; continue;
         }
         uint64_t clo, chi; int plan = pn_mem_holes_release(g_hole, g_sg[k].lo, g_sg[k].hi, lo, hi, release_part(), &clo, &chi);
