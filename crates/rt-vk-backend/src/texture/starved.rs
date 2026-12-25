@@ -8,7 +8,7 @@ use super::Tex;
 use super::registry::again_without_image;
 use rt_texture::cache::PnTexCache;
 use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_get};
-use std::sync::atomic::AtomicI32;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// Frames until the next try.
@@ -24,15 +24,14 @@ struct Starved {
 }
 
 impl Starved {
-    fn add(&mut self, serial: u64, frame: u64) -> bool {
+    fn add(&mut self, serial: u64, frame: u64) {
         if serial == 0 || self.serials.len() >= MOST || self.serials.contains(&serial) {
-            return false;
+            return;
         }
         if self.serials.is_empty() {
             self.again = frame + WAIT;
         }
         self.serials.push(serial);
-        true
     }
 
     /// Those to try again in `frame`.
@@ -50,19 +49,12 @@ static STARVED: Mutex<Starved> = Mutex::new(Starved {
 });
 
 impl Tex {
-    /// The texture `serial` got no memory: `what` it went without.
+    /// The texture `serial` got no memory for its image or its content.
     #[cold]
-    pub(super) fn starved(&self, serial: u64, what: &str) {
-        static SAID: AtomicI32 = AtomicI32::new(0);
+    pub(super) fn starved(&self, serial: u64) {
+        let frame = self.frame();
         let mut list = STARVED.lock().unwrap_or_else(PoisonError::into_inner);
-        if list.add(serial, self.frame()) {
-            drop(list);
-            self.red(&SAID, 16, || {
-                format!(
-                    "texture serial {serial}: no memory for its {what}, tried again in {WAIT} frames"
-                )
-            });
-        }
+        list.add(serial, frame);
     }
 
     /// The textures whose time has come are made or filled again at their next use; whether there were any.
@@ -70,6 +62,7 @@ impl Tex {
     /// # Safety
     /// The caller holds the cache's lock; `c` is the cache.
     pub(super) unsafe fn feed(&self, c: *mut PnTexCache, frame: u64) -> bool {
+        static SAID: AtomicU32 = AtomicU32::new(0);
         let due = STARVED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -91,6 +84,13 @@ impl Tex {
                 }
             }
         }
+        if !due.is_empty() && SAID.fetch_add(1, Relaxed) < 16 {
+            self.log(format!(
+                "{} textures that got no memory for their image or its content are tried again (first: serial {})",
+                due.len(),
+                due[0]
+            ));
+        }
         !due.is_empty()
     }
 }
@@ -102,12 +102,15 @@ mod tests {
     #[test]
     fn a_starved_texture_is_due_once_after_the_wait() {
         let mut s = Starved::default();
-        assert!(!s.add(0, 5) && s.add(7, 5) && !s.add(7, 6) && s.add(8, 40));
+        for (serial, frame) in [(0, 5), (7, 5), (7, 6), (8, 40)] {
+            s.add(serial, frame);
+        }
         assert!(s.due(5 + WAIT - 1).is_empty());
         // the later one does not wait longer: one try, one prune
         assert_eq!(s.due(5 + WAIT), [7, 8]);
         assert!(s.due(9999).is_empty());
-        assert!(s.add(7, 100) && s.due(100).is_empty() && s.due(100 + WAIT) == [7]);
+        s.add(7, 100);
+        assert!(s.due(100).is_empty() && s.due(100 + WAIT) == [7]);
         for i in 0..2 * MOST as u64 {
             s.add(i + 1, 0);
         }

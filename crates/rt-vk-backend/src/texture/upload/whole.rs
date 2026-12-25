@@ -94,7 +94,7 @@ impl Tex {
             let size = image.pitch * image.down as usize * shape.z as usize;
             for layer in 0..layers {
                 let Some(s) = self.scratch(size, 16) else {
-                    self.starved(t.serial, "content");
+                    self.starved(t.serial);
                     return None;
                 };
                 let to = if decoded {
@@ -236,7 +236,7 @@ impl Tex {
             .map_while(|p| self.scratch(p.bytes as usize, 16))
             .collect();
         if spans.len() < plan.pieces.len() {
-            self.starved(t.serial, "content");
+            self.starved(t.serial);
         }
         let parts = plan
             .parts

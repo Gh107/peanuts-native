@@ -426,7 +426,7 @@ impl Tex {
             .bind(a, t, &mut im, &plan, &needs, kind, zeroed, family, bytes)
             .is_none()
         {
-            self.starved(t.serial, "image");
+            self.starved(t.serial);
             return Err(None);
         }
         if astc_asked && im.astc_transcode != 0 {
@@ -973,7 +973,7 @@ impl Tex {
                     im.samples
                 ));
                 if r == OUT_OF_HOST_MEMORY || r == OUT_OF_DEVICE_MEMORY {
-                    self.starved(t.serial, "image");
+                    self.starved(t.serial);
                 }
                 Err(None)
             }
