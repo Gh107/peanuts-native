@@ -232,6 +232,9 @@ impl PnNvnSync {
     pub const ACQUIRE: u32 = 2;
     /// From an OpenGL fence: the GL layer's handle.
     pub const GL: u32 = 3;
+    /// With one of the above: a command buffer has recorded a fence of the sync, and that was not submitted yet. `fence` is still
+    /// the one before.
+    pub const RECORDED: u32 = 0x100;
 }
 
 /// `NVNeventBuilder`.

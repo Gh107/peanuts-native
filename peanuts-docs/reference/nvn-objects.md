@@ -402,6 +402,14 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** a record (`OP_FENCE_SYNC`) fences the sync at replay with the fence value of the submission segment being encoded, so it signals once everything before it has completed (the replay fences the sync with the submission that reaches it).
 - **Found on:** [Pokémon Legends: Z-A](../../games/0100F43008C44000/README.md) (19.3.11; one boot); [Octopath Traveler 0](../../games/01005270232F2000/README.md) (new with Unreal).
 
+### A sync fenced in a command buffer that is not submitted yet
+
+- **Symptom:** torn geometry, broken menus and black frames when the game runs ahead of the GPU (Kingdom Come: Deliverance, seen on nxnative).
+- **Cause:** the game records `nvnCommandBufferFenceSync` on the sync of a ring of buffers and asks `nvnSyncWait` in the same frame, before it submits. The sync had no fence yet, so the answer was `ALREADY_SIGNALED`, and the game wrote over buffers the GPU still read.
+- **Fix:** recording the fence marks the sync (`PnNvnSync::RECORDED`, `crates/rt-nvn/src/syncs.rs`), and `nvnSyncWait` answers `FAILED` until a submission fences it. The idea is nxnative's (`94043e4b3`). `nvnQueueWaitSync` and a recorded wait still take the fence the sync had before. The replay fences the sync only where the submission did not (no worker thread): it runs later, when the game may have recorded the next fence.
+- **Check:** `cargo test -p rt-nvn record::sync`. No game was run with it here.
+- **Found on:** Kingdom Come: Deliverance (no profile here), nxnative issue 4278.
+
 ### A dependency scan only after recording a fence or wait
 
 - **Symptom:** an NVN title that never records fences or waits still spends submit-thread time walking every command list on Android.

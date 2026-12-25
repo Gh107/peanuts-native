@@ -3,7 +3,7 @@
 //! Events, fences and reports.
 
 use super::{Named, PnNvnImpl, PnNvnRecSwitch, Switch, implementations, log_first, named, record};
-use rt_ir::objects::{PnNvnCommandBuffer, PnNvnEvent};
+use rt_ir::objects::{PnNvnCommandBuffer, PnNvnEvent, PnNvnSync};
 use rt_ir::*;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,11 +71,13 @@ unsafe extern "C" fn wait_sync(c: &mut PnNvnCommandBuffer, sync: *const c_void) 
 /// way (Octopath Traveler 0); Pokémon Legends: Z-A fences once a frame so, and waits on it.
 unsafe extern "C" fn fence_sync(
     c: &mut PnNvnCommandBuffer,
-    sync: *const c_void,
+    sync: *mut PnNvnSync,
     _condition: c_int,
     _flags: c_int,
 ) {
     record::<PFenceSync>(c, OP_FENCE_SYNC).sync = sync.addr() as u64;
+    // SAFETY: the game's sync.
+    unsafe { crate::syncs::recorded(sync) };
     pn_nvn_rec_note_waits();
 }
 
@@ -117,3 +119,107 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnCommandBufferReportCounter" => report_counter,
     c"nvnCommandBufferReportValue" => report_value,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{HOST, PnNvnRecHost};
+    use crate::syncs::{
+        pn_nvn_sync_known, pn_nvn_sync_queue_wait, pn_nvn_sync_replayed, pn_nvn_sync_submitted,
+        pn_nvn_sync_wait,
+    };
+    use std::ffi::c_char;
+    use std::ptr::{null, null_mut};
+
+    const FAILED: c_int = 3;
+
+    unsafe extern "C" fn room(_: *mut PnNvnCommandBuffer, _: u32) {}
+    extern "C" fn named(_: c_int, _: u64, _: u64) {}
+    extern "C" fn place(_: *const c_void, _: u64, _: *const c_char) {}
+    unsafe extern "C" fn call_site(_: u64, _: *mut c_char, _: usize) {}
+    unsafe extern "C" fn unmapped(_: usize, _: usize) -> u64 {
+        0
+    }
+    extern "C" fn switch(_: PnNvnRecSwitch) -> c_int {
+        0
+    }
+
+    /// Records one fence of the sync.
+    fn fence(sync: *mut PnNvnSync) {
+        let _ = HOST.set(PnNvnRecHost {
+            room,
+            named,
+            place,
+            call_site,
+            unmapped,
+            switch,
+        });
+        let mut memory = [0u64; 16];
+        // SAFETY: a command buffer is numbers and pointers, null here.
+        let mut c: PnNvnCommandBuffer = unsafe { std::mem::zeroed() };
+        let all = memory.as_mut_ptr_range();
+        (c.cur, c.end) = (all.start.cast(), all.end.cast());
+        // SAFETY: the sync is null or the test's.
+        unsafe { fence_sync(&mut c, sync, 0, 0) };
+        assert_eq!(memory[0] as u32, OP_FENCE_SYNC);
+        assert_eq!(memory[1], sync.addr() as u64);
+    }
+
+    fn sync(fenced: u32, fence: u64) -> PnNvnSync {
+        PnNvnSync {
+            magic: PnNvnSync::MAGIC,
+            fenced,
+            fence,
+        }
+    }
+
+    #[test]
+    fn a_sync_whose_fence_is_not_submitted_cannot_be_waited_for() {
+        for before in [
+            PnNvnSync::UNFENCED,
+            PnNvnSync::SUBMISSION,
+            PnNvnSync::ACQUIRE,
+        ] {
+            let mut s = sync(before, 7);
+            fence(&mut s);
+            for timeout in [0, 1_000_000, u64::MAX] {
+                // SAFETY: the test's sync. (It answers before it needs the host, which the tests of this crate do not set.)
+                assert_eq!(unsafe { pn_nvn_sync_wait(&s, timeout, 0) }, FAILED);
+            }
+            // SAFETY: as above.
+            unsafe { pn_nvn_sync_submitted(&mut s, 8) };
+            assert_eq!((s.fenced, s.fence), (PnNvnSync::SUBMISSION, 8));
+            fence(&mut s);
+            // The worker's replay of the submission before comes to its fence only now.
+            // SAFETY: as above.
+            unsafe { pn_nvn_sync_replayed(&mut s, 8, 8) };
+            assert_eq!(
+                s.fenced,
+                PnNvnSync::SUBMISSION | PnNvnSync::RECORDED,
+                "recorded again"
+            );
+            // SAFETY: as above. Without a worker.
+            unsafe { pn_nvn_sync_replayed(&mut s, 0, 9) };
+            assert_eq!((s.fenced, s.fence), (PnNvnSync::SUBMISSION, 9));
+        }
+    }
+
+    #[test]
+    fn a_queue_still_waits_for_the_fence_before() {
+        let (mut never, mut old) = (sync(PnNvnSync::UNFENCED, 0), sync(PnNvnSync::SUBMISSION, 7));
+        fence(&mut never);
+        fence(&mut old);
+        // SAFETY: the test's syncs.
+        unsafe {
+            assert_eq!(pn_nvn_sync_known(&never), 0);
+            assert_eq!(pn_nvn_sync_known(&old), 7);
+            // passes at once: without a host, any other way panics
+            assert_eq!(pn_nvn_sync_queue_wait(null(), &never, 0), 1);
+        }
+    }
+
+    #[test]
+    fn a_null_sync_is_not_written() {
+        fence(null_mut());
+    }
+}

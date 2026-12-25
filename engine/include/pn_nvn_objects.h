@@ -296,6 +296,11 @@ typedef struct PnNvnSync {
  * From an OpenGL fence: the GL layer's handle.
  */
 #define PnNvnSync_GL 3
+/**
+ * With one of the above: a command buffer has recorded a fence of the sync, and that was not submitted yet. `fence` is still
+ * the one before.
+ */
+#define PnNvnSync_RECORDED 256
 
 /**
  * `NVNeventBuilder`.
