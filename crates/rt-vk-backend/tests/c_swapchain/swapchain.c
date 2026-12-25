@@ -57,10 +57,11 @@ static VkResult make(void *out, VkResult failure) {   // the calls numbered fail
 }
 static VkSurfaceCapabilitiesKHR caps; static VkSurfaceFormatKHR formats[80]; static uint32_t nformats; static VkPresentModeKHR modes[20]; static uint32_t nmodes;
 static uint32_t nimages; static VkBool32 supported[2]; static uint64_t refresh;
+static int lost;   // the next calls that find the surface lost, which only today's code gets over (lost_surfaces)
 static VkResult create_surface(VkInstance i, const VkAndroidSurfaceCreateInfoKHR *c, const VkAllocationCallbacks *a, VkSurfaceKHR *o) { call("surface"); put64(H(i)); put64(c->sType); put64(H(c->pNext)); put64(c->flags); put64((uint64_t)c->window->width); return make(o, -1000000001); }
 static void destroy_surface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks *a) { call("no surface"); put64(H(i)); put64(H(s)); }
 static VkResult surface_support(VkPhysicalDevice p, uint32_t family, VkSurfaceKHR s, VkBool32 *o) { call("support"); put64(H(p)); put64(family); put64(H(s)); *o = supported[family != 3]; return VK_SUCCESS; }
-static VkResult surface_caps(VkPhysicalDevice p, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *o) { call("capabilities"); put64(H(p)); put64(H(s)); *o = caps; return make(NULL, VK_ERROR_SURFACE_LOST_KHR); }
+static VkResult surface_caps(VkPhysicalDevice p, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *o) { call("capabilities"); put64(H(p)); put64(H(s)); *o = caps; if (lost) { lost--; return VK_ERROR_SURFACE_LOST_KHR; } return make(NULL, VK_ERROR_OUT_OF_HOST_MEMORY); }
 static VkResult surface_formats(VkPhysicalDevice p, VkSurfaceKHR s, uint32_t *n, VkSurfaceFormatKHR *o) {
     call("formats"); put64(H(p)); put64(H(s)); put64(o ? *n : 0);
     if (!o) { *n = nformats; return VK_SUCCESS; }
@@ -210,6 +211,7 @@ static void new_display(void) {
     static const uint32_t sizes[][2] = {{2400, 1080}, {1920, 1080}, {1280, 720}, {3120, 1440}, {1080, 1920}, {640, 480}};
     const uint32_t *s = sizes[rnd(6)]; caps.currentExtent = rnd(8) ? (VkExtent2D){s[1], s[0]} : (VkExtent2D){UINT32_MAX, UINT32_MAX};
     caps.minImageCount = 1 + (uint32_t)rnd(rnd(5) ? 4 : 12); caps.maxImageCount = rnd(2) ? 0 : caps.minImageCount + (uint32_t)rnd(64); nimages = caps.minImageCount < 3 ? 3 : caps.minImageCount; nimages += (uint32_t)rnd(2);
+    if (nimages > MAXIMG) nimages = MAXIMG;   // more is refused today (lost_surfaces)
     caps.supportedCompositeAlpha = 1 + (VkCompositeAlphaFlagsKHR)rnd(15); caps.supportedUsageFlags = rnd(12) ? 0xff : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     static const VkFormat some[] = {37, 44, 43, 50, 97, 64, 4}; nformats = (uint32_t)rnd(rnd(12) ? 7 : 80); for (uint32_t i = 0; i < nformats; i++) formats[i] = (VkSurfaceFormatKHR){some[rnd(7)], rnd(5) ? VK_COLOR_SPACE_SRGB_NONLINEAR_KHR : 1000104001};
     nmodes = (uint32_t)rnd(rnd(8) ? 5 : 20); for (uint32_t i = 0; i < nmodes; i++) modes[i] = (VkPresentModeKHR)rnd(rnd(2) ? 4 : 1);
@@ -218,6 +220,27 @@ static void new_display(void) {
     turn_phone();
 }
 static void set_refresh(void) { static const uint64_t panels[] = {16666667, 16710000, 8333333, 8450000, 11111111, 6944444, 33333333, 0}; refresh = panels[rnd(8)]; if (refresh) refresh += rnd(9000); }
+#ifdef NEW
+#define IS(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+static int again(void) { g_recreate = 0; swap_destroy(0); return swap_create(); }
+static void on_window(ANativeWindow *w) { w->held++; g_win_new = w; pthread_mutex_lock(&g_pmu); window_take(); pthread_mutex_unlock(&g_pmu); }
+static int lost_surfaces(void) {   // what the old C did not do
+    static ANativeWindow w = {1920, 1080, 0};
+    caps = (VkSurfaceCapabilitiesKHR){.minImageCount = 3, .currentExtent = {1920, 1080}, .supportedTransforms = 1, .currentTransform = 1, .supportedCompositeAlpha = 1, .supportedUsageFlags = 0xff};
+    formats[0] = (VkSurfaceFormatKHR){37, 0}; nformats = 1; nimages = MAXIMG; supported[0] = supported[1] = 1;
+    on_window(&w);
+    IS(g_surf && g_swap && g_sc.count == MAXIMG);
+    uint64_t was = g_surf;
+    lost = 1; IS(again() && g_surf && g_surf != was && g_swap);   // a new one on the same window
+    was = g_surf; lost = 1; IS(swap_create() && g_surf != was && g_swap && g_sc.count == MAXIMG);   // with its swapchain still there
+    nimages = MAXIMG + 1; IS(!again() && !g_surf && !g_swap && !g_sc.count);   // one could be acquired that has no place here: none, until there is another window
+    nimages = 3; on_window(&w); IS(g_surf && g_swap && g_sc.count == 3);
+    lost = 2; IS(!again() && !g_surf && !g_swap && !lost);   // lost again: none, until there is another window
+    on_window(&w); IS(g_surf && g_swap);
+    puts("lost surfaces: ok");
+    return 0;
+}
+#endif
 int main(int argc, char **argv) {
     trace = getenv("TRACE") != NULL;
     uint64_t run = strtoull(argv[1], NULL, 0); seed = (run + 1) * 0x9e3779b97f4a7c15ull;
@@ -225,6 +248,9 @@ int main(int argc, char **argv) {
     if (rnd(2)) { V.pq = (VkQueue)0x38; V.pqf = rnd(2) ? 3 : 5; }
     if (run % 3 == 1) for (int i = 0; i < 3; i++) fail_at[i] = 1 + rnd(i ? 2000 : 60);   // a third of the devices fail now and then
     init();
+#ifdef NEW
+    if (argc > 2) return lost_surfaces();
+#endif
     ANativeWindow *windows = mmap((void *)0x10000000, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);   // (a log line names the address)
     now = 1000000000ull * (1 + rnd(1000)); set_refresh(); new_display();
     for (int step = 0; step < 600; step++) {

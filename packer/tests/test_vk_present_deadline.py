@@ -134,7 +134,7 @@ int main(void) {
         wait = src.index('    VkResult rb_fw = VK_SUCCESS;', one)
         wait = src[wait:src.index('    if (vka_hung())', wait)]
         tail = src.index('    g_fr[k].held = im;', one)
-        tail = src[tail:src.index('    if (pr == VK_ERROR_OUT_OF_DATE_KHR)', tail)]
+        tail = src[tail:src.index('    if (pr == VK_ERROR_OUT_OF_DATE_KHR ', tail)]
         code = r'''
 #include <assert.h>
 #include <stdatomic.h>

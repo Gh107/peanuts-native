@@ -353,7 +353,7 @@ static int present_one(const pq_item *it) {
     uint64_t acq_dt = now_ns() - t0;
     g_drawable_ns += acq_dt;
     g_fg_acq_ns += acq_dt;   // per-game-frame swapchain acquire wait
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_sc.renew = true; vka_tex_drop(im); return 0; }
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) { g_sc.renew = true; vka_tex_drop(im); return 0; }
     if (r == VK_SUBOPTIMAL_KHR) pn_vkb_swapchain_suboptimal(g_vkp, &g_sc, g_win);   // presented this once; the next present recreates when the size or the rotation changed
     if (pn_sched_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (pn_scheduler.h)
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", PN_ACQ_TIMEOUTS);
@@ -588,7 +588,7 @@ static int present_one(const pq_item *it) {
         return 0;
     }
     if (!pr || pr == VK_SUBOPTIMAL_KHR) vka_wd_presented();   // (the watchdog's "no present" clock)
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR) g_sc.renew = true;
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) g_sc.renew = true;
     else if (pr == VK_SUBOPTIMAL_KHR) pn_vkb_swapchain_suboptimal(g_vkp, &g_sc, g_win);
     else if (pr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
     timing_poll();

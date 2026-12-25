@@ -32,6 +32,7 @@ const USAGE_COLOR: u32 = 0x10;
 const ALPHA_OPAQUE: u32 = 1;
 const ALPHA_INHERIT: u32 = 8;
 const INCOMPLETE: i32 = 5;
+const SURFACE_LOST: i32 = -1_000_000_000;
 
 structures! {
     AndroidSurface = 1_000_008_000 { flags: u32, window: *mut c_void, }
@@ -344,6 +345,72 @@ impl At<'_> {
         }
         sc.handle = 0;
     }
+
+    /// The surface goes, with the swapchain on it.
+    fn drop_surface(&self, sc: &mut PnVkbSwapchain) {
+        if sc.handle != 0 {
+            self.idle();
+            self.drop_images(sc);
+            self.drop_swapchain(sc);
+        }
+        // SAFETY: its swapchain is gone.
+        unsafe { (self.wsi.destroy_surface)(self.host.instance, sc.surface, null()) };
+        sc.surface = 0;
+    }
+
+    /// The surface on `window`, for a swapchain that has none.
+    fn make_surface(&self, sc: &mut PnVkbSwapchain, window: *mut c_void) -> bool {
+        let info = AndroidSurface {
+            window,
+            ..Default::default()
+        };
+        let made = make(self.host.instance, self.wsi.create_surface, &info);
+        let supports = |family: u32| {
+            let mut ok = 0;
+            // SAFETY: a surface of the instance, a family of the device and room for the answer.
+            unsafe { (self.wsi.support)(self.physical, family, made.unwrap_or(0), &mut ok) };
+            ok
+        };
+        let ok = if made.is_ok() {
+            supports(self.family)
+        } else {
+            0
+        };
+        sc.own_queue_ok = ok != 0
+            && !self.host.present_queue.is_null()
+            && supports(self.host.present_family) != 0;
+        if ok != 0 {
+            sc.surface = made.unwrap_or(0);
+            return true;
+        }
+        let r = made.err().unwrap_or(0);
+        self.gpu.red(format!(
+            "surface on window {window:p}: {r}, present support {ok}"
+        ));
+        if let Ok(surface) = made {
+            // SAFETY: nothing was made on it.
+            unsafe { (self.wsi.destroy_surface)(self.host.instance, surface, null()) };
+        }
+        false
+    }
+
+    /// What the surface says of itself. One that is lost is made again on its window, once: when that is lost, too, there is
+    /// none until the launcher has a new window.
+    fn asked(&self, sc: &mut PnVkbSwapchain, window: *mut c_void) -> Result<Capabilities, i32> {
+        let mut caps = self.capabilities(sc.surface);
+        if caps.is_err_and(|r| r == SURFACE_LOST) {
+            self.gpu
+                .log("the surface is lost: a new one on the same window".into());
+            self.drop_surface(sc);
+            if self.make_surface(sc, window) {
+                caps = self.capabilities(sc.surface);
+                if caps.is_err() {
+                    self.drop_surface(sc);
+                }
+            }
+        }
+        caps
+    }
 }
 
 impl PnVkbPresent {
@@ -384,7 +451,7 @@ impl PnVkbPresent {
     ) -> bool {
         let Some(at) = self.at() else { return false };
         let gpu = at.gpu;
-        let caps = match at.capabilities(sc.surface) {
+        let caps = match at.asked(sc, window) {
             Ok(caps) => caps,
             Err(r) => {
                 gpu.red(format!("surface capabilities {r}"));
@@ -466,7 +533,19 @@ impl PnVkbPresent {
         (sc.fsr, sc.mailbox) = (fsr, mailbox);
         sc.count = PN_VKB_SWAPCHAIN_IMAGES as u32;
         // SAFETY: a swapchain of the device and room for as many images as `count` says.
-        unsafe { (at.wsi.images)(gpu.device, sc.handle, &mut sc.count, sc.images.as_mut_ptr()) };
+        let r = unsafe {
+            (at.wsi.images)(gpu.device, sc.handle, &mut sc.count, sc.images.as_mut_ptr())
+        };
+        if r == INCOMPLETE {
+            // An image past the last one here could be acquired. Without its surface no present tries it again before
+            // there is another window.
+            gpu.red(format!(
+                "swapchain with more than {PN_VKB_SWAPCHAIN_IMAGES} images: not used"
+            ));
+            sc.count = 0;
+            at.drop_surface(sc);
+            return false;
+        }
         if turns(turn) || at.host.swap_rb {
             self.turned.ready(&gpu, &self.host, pick.format);
         }
@@ -551,33 +630,7 @@ pub unsafe extern "C" fn pn_vkb_swapchain_surface(
         return false;
     };
     let Some(at) = p.at() else { return false };
-    let info = AndroidSurface {
-        window,
-        ..Default::default()
-    };
-    let made = make(at.host.instance, at.wsi.create_surface, &info);
-    let supports = |family: u32| {
-        let mut ok = 0;
-        // SAFETY: a surface of the instance, a family of the device and room for the answer.
-        unsafe { (at.wsi.support)(at.physical, family, made.unwrap_or(0), &mut ok) };
-        ok
-    };
-    let ok = if made.is_ok() { supports(at.family) } else { 0 };
-    sc.own_queue_ok =
-        ok != 0 && !at.host.present_queue.is_null() && supports(at.host.present_family) != 0;
-    if ok != 0 {
-        sc.surface = made.unwrap_or(0);
-        return true;
-    }
-    let r = made.err().unwrap_or(0);
-    at.gpu.red(format!(
-        "surface on window {window:p}: {r}, present support {ok}"
-    ));
-    if let Ok(surface) = made {
-        // SAFETY: nothing was made on it.
-        unsafe { (at.wsi.destroy_surface)(at.host.instance, surface, null()) };
-    }
-    false
+    at.make_surface(sc, window)
 }
 
 /// A swapchain on the surface in place of the one there is, if any. `own_queue`: images are presented from the queue for

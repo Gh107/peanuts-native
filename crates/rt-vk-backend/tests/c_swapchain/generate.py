@@ -11,7 +11,7 @@ one), and git with BASE in its history but for --new.
 
   generate.py LIB            write sums.txt
   generate.py --check LIB    exit 1 if sums.txt is not what the C of BASE makes
-  generate.py --new LIB      exit 1 if today's vka_present.c with LIB makes something else
+  generate.py --new LIB      exit 1 if today's vka_present.c with LIB makes something else, or does not get over a lost surface
   TRACE=<run>                print what that run did instead"""
 import os
 import runpy
@@ -56,6 +56,8 @@ def generate(lib: str, new: bool) -> str:
 
         def one(run: int) -> str:
             return subprocess.run([str(exe), str(run)], stdout=subprocess.PIPE, check=True, env=env).stdout.decode('utf-8')
+        if new:
+            subprocess.run([str(exe), '0', 'lost'], check=True, env=env, stdout=sys.stderr)
         if run := os.environ.get('TRACE'):
             return one(int(run))
         with ThreadPoolExecutor(4) as pool:
