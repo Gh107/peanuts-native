@@ -1673,7 +1673,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) drv_stamp;
     /**
-     * `DM_VK_BIND_REUSE`: stage-level descriptor reuse cache (default `true`).
+     * `DM_VK_BIND_REUSE`: stage-level descriptor reuse cache (default `false`).
      */
     PN_ATOMIC(bool) bind_reuse;
     /**

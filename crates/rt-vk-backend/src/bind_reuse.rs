@@ -1300,7 +1300,10 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         };
         cache().store_with_imgs(stage as usize, &k, rslice, eslice, |out| {
             crate::texture::collect_image_ptrs(
-                rslice.iter().filter(|r| is_sampled_tex_res(r)).map(|r| r.tid),
+                rslice
+                    .iter()
+                    .filter(|r| is_sampled_tex_res(r))
+                    .map(|r| r.tid),
                 out,
             );
         })
@@ -1694,7 +1697,11 @@ mod tests {
             "expected >=120/128 hits on 32-shader working set, got {hits} (evicts={})",
             c.stats().evicts
         );
-        assert!(c.stats().evicts <= 2, "unexpected thrashing: {} evicts", c.stats().evicts);
+        assert!(
+            c.stats().evicts <= 2,
+            "unexpected thrashing: {} evicts",
+            c.stats().evicts
+        );
     }
 
     #[test]
@@ -1901,7 +1908,8 @@ mod tests {
         // Outside a pass (fb_count == 0): fast-path hit.
         assert_eq!(c.fb_count, 0);
         assert_eq!(
-            c.lookup_with(true, 1, &k, &r, out.len(), |es| out[..es.len()].copy_from_slice(es)),
+            c.lookup_with(true, 1, &k, &r, out.len(), |es| out[..es.len()]
+                .copy_from_slice(es)),
             LookupOutcome::Hit(2, g)
         );
         assert_eq!(c.stats().hits, 1);
@@ -1920,7 +1928,9 @@ mod tests {
         // Open pass attaching IMG_A (including child/alias sharing IMG_A): bypass, slot preserved.
         c.set_fb_imgs(&[IMG_B, IMG_A]);
         assert_eq!(
-            c.lookup_with(true, 1, &k, &r, out.len(), |_| panic!("must not unpack on bypass")),
+            c.lookup_with(true, 1, &k, &r, out.len(), |_| panic!(
+                "must not unpack on bypass"
+            )),
             LookupOutcome::InPassBypass
         );
         assert_eq!(c.stats().hits, 2);
@@ -1931,7 +1941,8 @@ mod tests {
         c.set_fb_imgs(&[]);
         assert_eq!(c.fb_count, 0);
         assert_eq!(
-            c.lookup_with(true, 1, &k, &r, out.len(), |es| out[..es.len()].copy_from_slice(es)),
+            c.lookup_with(true, 1, &k, &r, out.len(), |es| out[..es.len()]
+                .copy_from_slice(es)),
             LookupOutcome::Hit(2, g)
         );
         assert_eq!(c.stats().hits, 3);
@@ -1963,8 +1974,18 @@ mod tests {
             }
             probe += 1;
         }
-        assert!(c.store_with_imgs(1, &colliding[0], &r, &sample_entries(0), |v| { v.clear(); v.push(IMG_OTHER); }) > 0);
-        assert!(c.store_with_imgs(1, &colliding[1], &r, &sample_entries(1), |v| { v.clear(); v.push(IMG_OTHER); }) > 0);
+        assert!(
+            c.store_with_imgs(1, &colliding[0], &r, &sample_entries(0), |v| {
+                v.clear();
+                v.push(IMG_OTHER);
+            }) > 0
+        );
+        assert!(
+            c.store_with_imgs(1, &colliding[1], &r, &sample_entries(1), |v| {
+                v.clear();
+                v.push(IMG_OTHER);
+            }) > 0
+        );
 
         // Pass 1 attaches IMG_TARGET. Cold miss on colliding[2] sampling IMG_TARGET must NOT store
         // (even though t_fb_loop == 0) and must NOT evict colliding[0] or colliding[1].

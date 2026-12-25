@@ -469,7 +469,7 @@ pub struct PnLiveControls {
     pub drv_memo: AtomicBool,
     /// `DM_VK_DRV_STAMP`: skip driver segment refill via stamp comparison (default `true`).
     pub drv_stamp: AtomicBool,
-    /// `DM_VK_BIND_REUSE`: stage-level descriptor reuse cache (default `true`).
+    /// `DM_VK_BIND_REUSE`: stage-level descriptor reuse cache (default `false`).
     pub bind_reuse: AtomicBool,
     /// `DM_VK_TBUF_GW`: track storage texel buffer writes across reads (default `true`).
     pub tbuf_gw: AtomicBool,
@@ -843,7 +843,7 @@ impl PnLiveControls {
             rd_gw: AtomicBool::new(true),
             drv_memo: AtomicBool::new(true),
             drv_stamp: AtomicBool::new(true),
-            bind_reuse: AtomicBool::new(true),
+            bind_reuse: AtomicBool::new(false),
             tbuf_gw: AtomicBool::new(true),
             sb_gw: AtomicBool::new(true),
             texu_elem: AtomicBool::new(true),
@@ -1338,7 +1338,7 @@ impl PnLiveControls {
                 self.drv_stamp.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BIND_REUSE" => {
-                self.bind_reuse.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bind_reuse.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TBUF" => {
                 self.tbuf_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);

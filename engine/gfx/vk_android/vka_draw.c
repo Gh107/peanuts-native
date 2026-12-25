@@ -2260,7 +2260,7 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     g_bs_fbl = g_bs_fast = 0;
     memset(g_bs_gens, 0, sizeof g_bs_gens);
     int any_pool = 0;
-    int reuse_on = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 1)
+    int reuse_on = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 0)
         && !g_diag && !g_rtl_pass && !g_tbuf_disp && !UB.q.n && !vka_nan_on();
     if (!reuse_on) pn_vkb_bind_reuse_note_bypass();
     int all_cached = reuse_on && !(sh[2] && sh[2]->gs_fx > 0) && !(sh[0] && sh[0]->memu == 2);
