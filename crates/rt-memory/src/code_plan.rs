@@ -666,7 +666,7 @@ mod tests {
     fn a_profiles_words_change_nothing_where_they_do_not_fit() {
         let mut m = Memory::new();
         let rows = spec(&["m0x100,33008052,05000000", "m0x110,01000000,06000000"]);
-        let mut write = |m: &mut Memory, build: &str| {
+        let write = |m: &mut Memory, build: &str| {
             let build = CString::new(build).unwrap();
             // SAFETY: C strings, and memory of 0xc000 bytes.
             unsafe { pn_mem_code_words(rows.as_ptr(), build.as_ptr(), m.0.as_mut_ptr(), 0x4000) }
