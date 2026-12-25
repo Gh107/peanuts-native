@@ -116,6 +116,26 @@ App window [F .. E]:   F-------------------E   (PN_EPOCH_FLOOR=0 .. PN_EPOCH_CUR
 
 New games start at `E`. Existing kits advance from an older baseline to `E` only via a `.pnk` kit update (requiring zero APK rebuild) once validated by byte-identical build output, unused subsystem telemetry, direct device smoke pass, or engine-family canary soak.
 
+## Layer Placement Decision Matrix
+
+Before adding a flag, branch, or profile key, place the behavior in the lowest layer that actually owns its scope. Putting a driver bug in a game profile hides it from every other title on that GPU; putting a title-specific workaround in the engine makes unrelated games pay for it.
+
+| Layer | Owns | Does Not Own | Real Examples |
+|---|---|---|---|
+| **Core Engine** (`crates/rt-*`) | Game-agnostic, driver-agnostic correctness, memory, and performance mechanisms that apply wherever the invariant holds | GPU vendor or driver bugs, single-title hacks, player preferences | `DM_VK_POOL_BLOCKS` (small pools share 1, 2, or 4 MiB blocks where pools use `AHardwareBuffer` memory), 64 KB reported page rounding for compressible textures, waiting on `GMEM_LOG` single-thread dispatches |
+| **GPU HAL** (`crates/rt-gpu-hal`) | Driver-, vendor-, or SoC-specific quirks, workarounds, and safe defaults selected from Vulkan device/driver identity (`PnBackendDefaults`) | Title IDs, binary patches, player-facing toggles | `scratch_depth` (`DM_VK_SCRATCH_DEPTH`: dummy depth attachment on Arm's proprietary driver for single-target passes that lose output without one), `arm_res_atomic` (`DM_VK_ARM_RES_ATOMIC`: suppresses mid-submission chunk splits after a `res scale: down` target swap on Arm's proprietary driver) |
+| **Game Kit** (`.pnk` / `profile/runtime.toml`, `profile/patches.toml`) | Declarative title facts, typed binary patch intents, `engine_baseline` / `engine_holds`, and verified policy enum values | Driver-wide workarounds, arbitrary host code, unpinned environment bags | `code_word` (per-game code words written at launch via `pn_mem_code_words`), holding `img_dead` off (`VkImgDead` / `DM_VK_IMG_DEAD=0`) for a game whose dead-image sweep breaks rendering |
+| **User Overrides** (`PnLiveControls` / env) | Interactive player choices, per-launch session preferences, and diagnostic switches | Correctness fixes required for a game to boot or render, permanent driver rules | `DM_RES_SCALE` (render resolution scale, including `auto`), `DM_FPS_LIMIT` (frame rate cap or `auto`) |
+
+### Four-question placement checklist
+
+Ask these in order for every new change:
+
+1. **Would removing this break or slow down multiple games on any GPU because of a host, NVN, or Vulkan invariant?** Yes: put it in **Core Engine** (`crates/rt-*`). Change an existing default behind a numbered `PnEpochGateId`.
+2. **Does it trigger only on a specific Vulkan driver, GPU family, or SoC?** Yes: put the default and quirk flag in **GPU HAL** (`crates/rt-gpu-hal`) keyed by driver/device identity, never by title ID.
+3. **Is it a property of one game build or a title-specific hold against a core default?** Yes: express it declaratively in the **Game Kit** (`.pnk` `profile/runtime.toml`, `profile/patches.toml`, or `engine_holds`).
+4. **Is it a choice the player can change safely, or a temporary diagnostic knob?** Yes: expose it as a **User Override** (`PnLiveControls` / `PnLaunchSession` or an `env_switches.tsv` diagnostic key).
+
 ## `.pnk` bundle anatomy and container security bounds
 
 A `.pnk` file is a bounded ZIP container (`format = "pnk/1"`) designed to travel safely between authoring tools, GitHub catalog feeds, and Android devices. `pnk-format` enforces structural hardening on both read and write:
