@@ -1668,8 +1668,7 @@ static void lazy_release_note(uintptr_t lo, uintptr_t hi) {
     }
     pthread_mutex_unlock(&g_pmu);
 }
-// The give-back thread: a segment no pool holds any more stays placed until this thread comes to it (crates/rt-memory seg_linger.rs). The game's thread that finalized the pool
-// waited for the GPU and the copy before (Shin Megami Tensei V: 10 s of copies in 1,952 give-backs). DM_VK_GIVEBACK_ASYNC=0: on the game's thread
+// The give-back thread: a segment no pool holds any more stays placed until this thread comes to it (crates/rt-memory seg_linger.rs). The game's thread that finalized the pool waited for the GPU and the copy before (Shin Megami Tensei V: 10 s of copies in 1,952 give-backs). Without it (DM_VK_GIVEBACK_ASYNC, the HAL's default): on the game's thread
 static bool g_gb_ok;
 static void gb_sweep(void) {
     t_gives = true;
@@ -1677,7 +1676,8 @@ static void gb_sweep(void) {
 }
 static void gb_start(void) {
     static const PnLingerHost host = {mono_ns, vka_fence_last, vka_done, vka_hung, gb_sweep};
-    g_gb_ok = MEM_CFG_I32(mem.giveback_async, -1) && pn_mem_linger_start(&host);
+    const int set = MEM_CFG_I32(mem.giveback_async, -1);
+    g_gb_ok = (set < 0 ? vka_hal_defaults()->pool_giveback_thread : set) && pn_mem_linger_start(&host);
 }
 static void gb_make(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, gb_start); }
 static bool gb_later(void) { return g_gb_ok && frees_late(); }   // (a driver not known yet, or one that takes the range down: on the game's thread, which waits)

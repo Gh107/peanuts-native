@@ -119,6 +119,8 @@ vka_fns vk;
 uint32_t g_diag;
 _Thread_local int vka_scr_up;
 static struct PnEngineConfig cfg;
+static PnBackendDefaults defaults = {.pool_giveback_thread = true};   // Turnip's
+const PnBackendDefaults *vka_hal_defaults(void) { return &defaults; }
 static PnLiveControls *live;
 static int shadow_on, hung;
 static uint64_t fence_last = 7;

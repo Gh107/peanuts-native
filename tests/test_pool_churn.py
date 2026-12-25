@@ -16,6 +16,7 @@ from native_tools import HOST_CC, ROOT, host_hal_lib  # noqa: E402
 
 PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'engine/gfx/nvn/nvn_dirty.c', 'tests/native/t_pool_churn.c')
 ON_ITS_THREAD, ON_THE_GAMES, WITHOUT_LINGERING = '1', '0', '2'
+NOT_MEASURED = ('6', '7')   # AHardwareBuffers (Arm's driver) and placed maps (PanVK), DM_VK_GIVEBACK_ASYNC not set
 OTHER_DRIVERS = ('3', '4', '5')   # vkFreeMemory takes the range down; exported memory; AHardwareBuffers
 
 
@@ -45,10 +46,16 @@ class PoolChurn(unittest.TestCase):
         before, waited, old = self.churn('150', WITHOUT_LINGERING)
         self.assertGreater(waited, 20)
         now, waits, said = self.churn('150', ON_ITS_THREAD)
+        self.assertIn('with the thread', said)
         self.assertLessEqual(waits, 4, said)   # (the first four show what the driver leaves of a range)
         self.assertLess(now * 5, before, said)
         allocations = [int(re.search(r'(\d+) allocations', text)[1]) for text in (old, said)]
         self.assertLess(allocations[1] * 3, allocations[0] * 2)   # (a segment's memory serves the next of its size)
+
+    def test_only_a_measured_driver_has_the_thread_by_itself(self):
+        for how in NOT_MEASURED:
+            with self.subTest(how=how):
+                self.assertIn('without the thread', self.churn('60', how)[2])
 
     def test_the_bytes_are_right_in_the_worlds_of_c_memory(self):
         os.environ['BESIDE'] = '1'   # (inputs.c: with the give-back thread)

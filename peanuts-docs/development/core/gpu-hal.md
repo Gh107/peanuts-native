@@ -192,6 +192,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `fill_split` | `DM_VK_FILL_SPLIT` | on with Qualcomm's own driver only (`rt-vk-backend` `lost_fill.rs`) |
 | `enc_two` | `DM_VK_ENC_THREADS` (live) | on `QualcommStock` only: two command encoder threads take the parts of a submission in turn |
 | `parts_timed` | (`DM_VK_GPL_GIVEUP=0` turns it off) | on with every driver but Turnip: a pre-rasterization part of a second or more is timed against the whole pipeline of its shader, and the quicker way is kept |
+| `pool_giveback_thread` | `DM_VK_GIVEBACK_ASYNC` | on `TurnipAdreno` only: finalized memory pools go back on a thread of their own and their Vulkan memory serves the next ones (`vka_mem.c` `gb_start`). Off elsewhere until a device shows it |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `precise_pos` | `DM_VK_PRECISE_POS` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |

@@ -100,6 +100,7 @@ fn today(
         fill_split: q, // rt-vk-backend lost_fill.rs
         enc_two: q,      // vka_enc.c vka_enc_start
         parts_timed: !t, // rt-vk-backend pipeline/slow_parts.rs
+        pool_giveback_thread: t, // vka_mem.c gb_start
         guarded_log2: m, // rt-pso module/chain.rs prepare
         fixed_topology_gs: m, // rt-vk-backend pipeline/make.rs fixed_topology
         precise_pos: m,  // rt-pso module/chain.rs prepare
@@ -343,6 +344,10 @@ fn layout_is_stable() {
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, fill_split), 70);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, enc_two), 71);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, parts_timed), 72);
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, pool_giveback_thread),
+        73
+    );
 }
 
 #[test]

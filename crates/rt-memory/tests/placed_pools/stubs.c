@@ -195,3 +195,5 @@ static uint64_t vka_hang_ns(void) { return 0; }
 static int vka_wait_done(uint64_t fence, uint64_t ns) { (void)fence; (void)ns; return 1; }
 static bool frees_late(void) { return true; }
 #define usleep(us) ((void)0)
+static struct { bool pool_giveback_thread; } hal_defaults = {true};
+#define vka_hal_defaults() (&hal_defaults)

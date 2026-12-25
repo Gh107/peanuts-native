@@ -175,7 +175,7 @@ static void world(uint64_t number, int steps) {
     cfg = pn_engine_config_default(), live = calloc(1, sizeof *live);
     atomic_store(&live->maps_cache, below(4) != 0), atomic_store(&live->coalesce_pct, below(3) ? 40 : 0), atomic_store(&live->vmirror, 0), atomic_store(&live->unplace_remap, !below(12));   // (maps_mode 0: no thread of its own)
     ram_mb = (long[]){4096, 8192, 16384}[below(3)];
-    cfg.mem.place_part_mb = below(2) ? 1024 : 32, cfg.mem.release_part = below(8) != 0, cfg.mem.defer_free = !below(6), cfg.mem.giveback_async = beside ? -1 : 0;
+    cfg.mem.place_part_mb = below(2) ? 1024 : 32, cfg.mem.release_part = below(8) != 0, cfg.mem.defer_free = !below(6), cfg.mem.giveback_async = beside;
     driver();
     takes_down = below(3) != 0, shadow_on = !below(10), V.bda = below(6) != 0, V.unmap_reserve = below(6) != 0, V.placed_range = below(6) != 0;
     if (below(5) == 0) V.max_alloc = 1 << 20;
