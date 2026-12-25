@@ -34,6 +34,7 @@ static void pipeline_device(uint32_t at) {
     cfg.pso.depth_only_blend = switched(); cfg.pso.pcache_disabled = one_in(10); cfg.pso.prewarm_why = (int)below(2) * 64;
 #ifdef NEW
     cfg.pso.pso_careful = true;   // (linking() has it off where the driver ends the process: the old C skipped the draws of a pipeline that is left out)
+    cfg.pso.prewarm_wait_s = 0;   // (the old C did not wait for a list that does not say what was used)
 #endif
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
