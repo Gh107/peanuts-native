@@ -24,7 +24,7 @@ final class CrashOffer {
             GpuDriver.Info picked = GpuDriver.selected(c, title, card);
             Map<String, String> f = Prefs.facts(c, Recommend.SYSTEM);
             CrashHelp.Step s = CrashHelp.step(error, rec.get("driver"), Readiness.tag(picked == null ? null : picked.dir.getName()), Readiness.customDriversFit(f),
-                    dev.peanuts.ui.MaliDriver.arm(f), ResScale.quarters(c, title) <= 3);
+                    dev.peanuts.ui.MaliDriver.arm(f), ResScale.small(c, title));
             return s == null ? null : new CrashOffer(s, CrashHelp.text(s, picked == null ? "" : picked.label()), title, card, picked == null ? null : picked.dir.getName());
         } catch (RuntimeException e) {   // the notice shows without it
             android.util.Log.w("nxnative", "crash offer: " + e);
