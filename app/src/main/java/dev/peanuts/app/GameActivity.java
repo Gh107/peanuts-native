@@ -287,7 +287,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             int total = (int) (progress >>> 32), done = (int) progress;
             if (prewarmCover == null) {
                 GpuDriver.Info drv = GpuDriver.selected(this, titleId(), driverFallbackId());
-                prewarmCover = new dev.peanuts.ui.PrepareCover(this, titleId(), getIntent().getStringExtra("name"), drv == null ? null : drv.label(),
+                prewarmCover = new dev.peanuts.ui.PrepareCover(this, titleId(), getIntent().getStringExtra("name"), rFacts != null ? driverRuns : drv == null ? null : drv.label(),
                         Native::prewarmSkip, this::end);
                 rootView.addView(prewarmCover, rootView.indexOfChild(pausedView), new FrameLayout.LayoutParams(-1, -1));
             }
@@ -871,6 +871,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return Recommend.probedChoice(line, own, i == null ? Recommend.SYSTEM : i.dir.getName());
     }
     private volatile boolean probeDone;
+    private volatile String driverRuns;   // the driver this game runs on, as the start-up check saw it (the overlay, the preparing screen); null: the system's, with no name known
 
     private List<String> quietEnv(File f) { return GameLaunchPolicy.readEnvFileQuiet(f); }
 
@@ -887,7 +888,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         readinessLine = Readiness.summary(id, f, l);
         GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
         String pickedLabel = picked == null ? null : picked.label(), system = Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM));
-        dev.peanuts.overlay.Hud.driver(Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system));   // PEANUTS: the overlay's DRV row
+        driverRuns = Readiness.running(f, picked == null ? null : picked.dir.getName(), pickedLabel, system);
+        dev.peanuts.overlay.Hud.driver(driverRuns);   // PEANUTS: the overlay's DRV row
         String ran = Readiness.customRuns(f, pickedLabel, system);
         if (ran != null) ExitWatch.driver(ran);
         ExitWatch.card(driverFallbackId());

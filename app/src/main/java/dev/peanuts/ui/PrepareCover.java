@@ -96,7 +96,7 @@ public final class PrepareCover extends FrameLayout {
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = PUi.dp(a, 6);
         col.addView(drv, dp);
-        TextView once = PUi.small(a, "This happens once for each graphics driver. After that the game starts right away.");
+        TextView once = PUi.small(a, "This happens once for each graphics driver, and once more after some app updates.");
         once.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-2, -2);
         op.topMargin = PUi.dp(a, 14);

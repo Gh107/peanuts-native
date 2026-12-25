@@ -28,7 +28,7 @@ The full notice, at the top of the picture, reads: "Preparing graphics: … pipe
 
 This is not an error. The GPU driver is still making the game's drawing pipelines in the background, and what needs one that is not ready is left out of the picture until it is: objects, ground or effects can be black or missing for a while. The notice counts down and goes when it reaches 0. As it says, this is for the first run; if it comes back at every start, see [below](#objects-are-black-or-missing-every-time).
 
-Before some games start, the app shows **Preparing shaders** with a count instead: "This happens once for each graphics driver. After that the game starts right away." ([A game does not start](start-and-crashes.md#preparing-shaders-before-the-game-shows)). After a change of GPU driver both come once more, for that driver: judge a new driver on its second start.
+Before some games start, the app shows **Preparing shaders** with a count instead: "This happens once for each graphics driver, and once more after some app updates." ([A game does not start](start-and-crashes.md#preparing-shaders-before-the-game-shows)). After a change of GPU driver both come once more, for that driver: judge a new driver on its second start.
 
 Settings › App › **Smooth Experience** with its **Preparing graphics notice** hides this notice ("On a first run parts of the picture may be missing for a moment.").
 
