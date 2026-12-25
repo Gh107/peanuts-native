@@ -1276,6 +1276,23 @@ bool pn_guard_open(const char *temp,
                    bool on);
 
 /**
+ * `asked` (`DM_RES_SCALE`), or for "auto" what an earlier run kept for this GPU and driver build ("1" without that, the game's
+ * own size). The images need it before the guard is open, so it reads the file itself. With "auto" the run finds out from
+ * here on what the next start should have. `on` as for [`pn_guard_open`]: off, "auto" is the game's own size.
+ *
+ * # Safety
+ * As for [`pn_guard_open`]; `asked` as the other strings.
+ */
+const char *pn_guard_scale_auto(const char *asked,
+                                const char *temp,
+                                const char *home,
+                                uint32_t vendor,
+                                uint32_t device,
+                                uint32_t driver,
+                                const char *tag,
+                                bool on);
+
+/**
  * The prewarm pauses while the app is in the background (`vka_pso_pause`): `on` lifts the mark, so the system ending
  * a backgrounded app is not a death; `off` sets it again. Cheap when nothing changes (called at every submission).
  */
@@ -1294,6 +1311,16 @@ void pn_guard_stop(void);
  */
 void pn_hal_live_heat(int32_t status,
                       float headroom);
+
+/**
+ * One window of the pace line, for Auto: see [`Play::window`]; `frame_ns`: the period the game asks for, or the longer one of
+ * the frame limit in force. Nothing when the scale is not Auto's.
+ */
+void pn_hal_live_load(double seconds,
+                      double came,
+                      int64_t frame_ns,
+                      double gpu_ms,
+                      double recording_ms);
 
 PnGpuBackend pn_hal_classify_backend(int32_t driver_id, uint32_t vendor_id, uint32_t api_version);
 

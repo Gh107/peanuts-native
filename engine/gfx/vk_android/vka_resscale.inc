@@ -55,7 +55,7 @@ static void vka_rs_init(void) {
         k += (size_t)snprintf(b + k, sizeof b - k, "%s%s %s", i ? ", " : "", df[i].n, !at ? "no attachment" : s && d ? "blit" : s ? "blit source only" : d ? "blit destination only" : "no blit");
     }
     VLOG("res scale: depth and stencil formats of this device: %s (a scaled depth target keeps its content across a change of scale only with a blit)", b);
-    const char *e = RS_ENV_STR(ResScale); uint32_t q = pn_tex_rs_parse(e);
+    const char *vka_hal_res_scale(void), *e = vka_hal_res_scale(); uint32_t q = pn_tex_rs_parse(e);
     if (e && *e && q == PN_TEX_RS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not one of 0.5, 0.75, 1, 1.25, 1.5, 2: off", e);
     if (q == PN_TEX_RS_ONE) return;
     vka_rs_q = q;

@@ -15,6 +15,9 @@
 #include "vka.h"
 #include "../../include/pn_engine_config.h"
 #include <pthread.h>
+const char *vka_hal_res_scale(void) {   // DM_RES_SCALE; for "auto" what an earlier run found on this GPU and driver build (rt-gpu-hal/src/scale.rs)
+    return pn_guard_scale_auto(vka_rt_str(PnConfigStrId_ResScale), vka_rt_str(PnConfigStrId_Temp), vka_rt_str(PnConfigStrId_Home), V.props.vendorID, V.props.deviceID, V.props.driverVersion, vka_driver_tag(), vka_rt_cfg() && vka_rt_cfg()->pso.adapt);
+}
 #else
 #ifndef VK_DRIVER_ID_MESA_RADV
 #define VK_DRIVER_ID_MESA_RADV 3

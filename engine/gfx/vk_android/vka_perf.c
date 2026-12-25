@@ -307,6 +307,7 @@ static void pace_tick(double period_s) {
          "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
          (unsigned long long)f, s, itv, nf / s, pn_sched_pace_pct(P.gpu_us, P.ng, 50), pn_sched_pace_pct(P.gpu_us, P.ng, 90), pn_sched_pace_pct(P.span_us, P.ns, 50), pn_sched_pace_pct(P.span_us, P.ns, 90),
          nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
+    pn_hal_live_load(s, nf / s, vka_cap_period_clamp((int64_t)(period_s * 1e9)), pn_sched_pace_pct(P.gpu_us, P.ng, 50), nf ? (rec - P.rec0) / 1e6 / nf : 0.0);   // what the resolution scale Auto goes by
     if (vka_shadow_on()) {
         static uint64_t sh_sync0, sh_skip0, sh_pg0;
         uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0;
