@@ -269,6 +269,17 @@
 #define PN_WATCHDOG_DEFAULT_PERIOD_MS 1000
 
 /**
+ * Minimum spacing between queue-call hang looks (matches `PN_WATCHDOG_IDLE_SLICE_MS`).
+ */
+#define PN_QCALL_LOOK_STEP_MS (uint64_t)PN_WATCHDOG_IDLE_SLICE_MS
+
+/**
+ * Consecutive looks seeing the same active queue call before declaring a GPU hang.
+ * Counting looks rather than elapsed time avoids false alarms when Android freezes the app.
+ */
+#define PN_QCALL_HANG_LOOKS 12
+
+/**
  * The different yields of one loop that are remembered.
  */
 #define PN_YIELD_SITES 4
@@ -2314,6 +2325,23 @@ enum PnWatchdogAction pn_sched_watchdog_look(struct PnWatchdog *w,
                                              const struct PnWatchdogInput *input);
 
 uint32_t pn_sched_watchdog_slice_ms(bool on, bool test_period_set);
+
+/**
+ * Installs lightweight in-flight tracking wrappers on `vkQueueSubmit` and `vkQueuePresentKHR`.
+ * Call once the Vulkan device table is loaded and before `wd_wrap()` or other threads use it.
+ *
+ * # Safety
+ * Each pointer is null or points to a writable table slot holding null or a Vulkan function of
+ * the matching signature (`PFN_vkQueueSubmit` / `PFN_vkQueuePresentKHR`).
+ */
+void pn_sched_qcall_install(void **queue_submit, void **queue_present);
+
+/**
+ * Checks whether an active `vkQueueSubmit` or `vkQueuePresentKHR` call has been observed for
+ * `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`. Returns a static
+ * NUL-terminated call name when stuck, else null.
+ */
+const char *pn_sched_qcall_check(uint64_t now_ms, bool hung);
 
 /**
  * [`PnWindowRate::vote`]; 0 = the window has that rate.

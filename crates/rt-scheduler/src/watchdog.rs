@@ -4,12 +4,23 @@
 // whether a look starts a stall episode that gets one dump. The C side stamps the blocking calls,
 // keeps the thread and writes the dump.
 
+use core::ffi::{CStr, c_char, c_void};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicPtr, AtomicU64, Ordering},
+};
+
 /// Sleep between looks while the watchdog is on (a new test period takes effect at once).
 pub const PN_WATCHDOG_FAST_SLICE_MS: u32 = 50;
 /// Sleep between looks while it is off: an idle game is not woken 20 times a second for nothing.
 pub const PN_WATCHDOG_IDLE_SLICE_MS: u32 = 500;
 /// The period between checks when no test period is set.
 pub const PN_WATCHDOG_DEFAULT_PERIOD_MS: u64 = 1000;
+/// Minimum spacing between queue-call hang looks (matches `PN_WATCHDOG_IDLE_SLICE_MS`).
+pub const PN_QCALL_LOOK_STEP_MS: u64 = PN_WATCHDOG_IDLE_SLICE_MS as u64;
+/// Consecutive looks seeing the same active queue call before declaring a GPU hang.
+/// Counting looks rather than elapsed time avoids false alarms when Android freezes the app.
+pub const PN_QCALL_HANG_LOOKS: u32 = 12;
 
 /// The watchdog's state between looks.
 #[repr(C)]
@@ -113,4 +124,342 @@ pub unsafe extern "C" fn pn_sched_watchdog_look(
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_watchdog_slice_ms(on: bool, test_period_set: bool) -> u32 {
     watchdog_slice_ms(on, test_period_set)
+}
+
+/// In-flight state of one Vulkan queue call kind (high 48 bits: enter sequence, low 16: depth).
+struct QCallSlot {
+    state: AtomicU64,
+}
+
+impl QCallSlot {
+    const fn new() -> Self {
+        Self {
+            state: AtomicU64::new(0),
+        }
+    }
+
+    fn enter(&self) -> bool {
+        let mut cur = self.state.load(Ordering::Acquire);
+        loop {
+            let depth = cur & 0xffff;
+            let Some(new_depth) = depth.checked_add(1) else {
+                return false;
+            };
+            let seq = cur >> 16;
+            let new_seq = if depth == 0 { seq.wrapping_add(1) } else { seq };
+            let next = (new_seq << 16) | new_depth;
+            match self
+                .state
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn leave(&self) {
+        let mut cur = self.state.load(Ordering::Acquire);
+        loop {
+            let depth = cur & 0xffff;
+            if depth == 0 {
+                return;
+            }
+            let next = (cur & !0xffff) | (depth - 1);
+            match self
+                .state
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Option<u64> {
+        let cur = self.state.load(Ordering::Acquire);
+        if (cur & 0xffff) == 0 {
+            None
+        } else {
+            Some(cur >> 16)
+        }
+    }
+}
+
+struct SlotGuard {
+    slot: &'static QCallSlot,
+    entered: bool,
+}
+
+impl SlotGuard {
+    fn enter(slot: &'static QCallSlot) -> Self {
+        Self {
+            slot,
+            entered: slot.enter(),
+        }
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if self.entered {
+            self.slot.leave();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct QCallTrack {
+    seq: Option<u64>,
+    looks: u32,
+}
+
+impl QCallTrack {
+    fn observe(&mut self, snap: Option<u64>) -> bool {
+        match snap {
+            None => {
+                self.seq = None;
+                self.looks = 0;
+                false
+            }
+            Some(seq) if self.seq == Some(seq) => {
+                self.looks = self.looks.saturating_add(1);
+                self.looks >= PN_QCALL_HANG_LOOKS
+            }
+            Some(seq) => {
+                self.seq = Some(seq);
+                self.looks = 1;
+                false
+            }
+        }
+    }
+}
+
+/// Tracks active `vkQueueSubmit` and `vkQueuePresentKHR` calls across watchdog looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QCallWatch {
+    last_look_ms: Option<u64>,
+    submit: QCallTrack,
+    present: QCallTrack,
+}
+
+impl QCallWatch {
+    pub const fn new() -> Self {
+        Self {
+            last_look_ms: None,
+            submit: QCallTrack {
+                seq: None,
+                looks: 0,
+            },
+            present: QCallTrack {
+                seq: None,
+                looks: 0,
+            },
+        }
+    }
+
+    /// Evaluates active queue calls at `now_ms`. Returns the name of the stuck call once it has
+    /// been observed for `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`.
+    pub fn check(
+        &mut self,
+        now_ms: u64,
+        hung: bool,
+        submit: Option<u64>,
+        present: Option<u64>,
+    ) -> Option<&'static CStr> {
+        if hung || (submit.is_none() && present.is_none()) {
+            self.last_look_ms = Some(now_ms);
+            self.submit.observe(None);
+            self.present.observe(None);
+            return None;
+        }
+        if let Some(last) = self.last_look_ms
+            && now_ms.saturating_sub(last) < PN_QCALL_LOOK_STEP_MS
+        {
+            return None;
+        }
+        self.last_look_ms = Some(now_ms);
+        let submit_stuck = self.submit.observe(submit);
+        let present_stuck = self.present.observe(present);
+        if submit_stuck {
+            Some(c"vkQueueSubmit")
+        } else if present_stuck {
+            Some(c"vkQueuePresentKHR")
+        } else {
+            None
+        }
+    }
+}
+
+type QueueSubmitFn = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32;
+type QueuePresentFn = unsafe extern "C" fn(*mut c_void, *const c_void) -> i32;
+
+static REAL_SUBMIT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static REAL_PRESENT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SUBMIT_SLOT: QCallSlot = QCallSlot::new();
+static PRESENT_SLOT: QCallSlot = QCallSlot::new();
+static QCALL_WATCH: Mutex<QCallWatch> = Mutex::new(QCallWatch::new());
+
+unsafe extern "C" fn qcall_submit(q: *mut c_void, n: u32, info: *const c_void, fence: u64) -> i32 {
+    let real = REAL_SUBMIT.load(Ordering::Acquire);
+    if real.is_null() {
+        return -13; // VK_ERROR_UNKNOWN
+    }
+    let _g = SlotGuard::enter(&SUBMIT_SLOT);
+    // SAFETY: `pn_sched_qcall_install` stores the matching `PFN_vkQueueSubmit` pointer.
+    let f = unsafe { core::mem::transmute::<*mut c_void, QueueSubmitFn>(real) };
+    unsafe { f(q, n, info, fence) }
+}
+
+unsafe extern "C" fn qcall_present(q: *mut c_void, info: *const c_void) -> i32 {
+    let real = REAL_PRESENT.load(Ordering::Acquire);
+    if real.is_null() {
+        return -13; // VK_ERROR_UNKNOWN
+    }
+    let _g = SlotGuard::enter(&PRESENT_SLOT);
+    // SAFETY: `pn_sched_qcall_install` stores the matching `PFN_vkQueuePresentKHR` pointer.
+    let f = unsafe { core::mem::transmute::<*mut c_void, QueuePresentFn>(real) };
+    unsafe { f(q, info) }
+}
+
+/// Installs lightweight in-flight tracking wrappers on `vkQueueSubmit` and `vkQueuePresentKHR`.
+/// Call once the Vulkan device table is loaded and before `wd_wrap()` or other threads use it.
+///
+/// # Safety
+/// Each pointer is null or points to a writable table slot holding null or a Vulkan function of
+/// the matching signature (`PFN_vkQueueSubmit` / `PFN_vkQueuePresentKHR`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_qcall_install(
+    queue_submit: *mut *mut c_void,
+    queue_present: *mut *mut c_void,
+) {
+    let entries = [
+        (queue_submit, &REAL_SUBMIT, qcall_submit as *mut c_void),
+        (queue_present, &REAL_PRESENT, qcall_present as *mut c_void),
+    ];
+    for (entry, real, ours) in entries {
+        if entry.is_null() {
+            continue;
+        }
+        // SAFETY: caller guarantees `entry` is valid and points to the matching function pointer.
+        unsafe {
+            if !(*entry).is_null() && *entry != ours {
+                real.store(*entry, Ordering::Release);
+                *entry = ours;
+            }
+        }
+    }
+}
+
+/// Checks whether an active `vkQueueSubmit` or `vkQueuePresentKHR` call has been observed for
+/// `PN_QCALL_HANG_LOOKS` consecutive looks spaced by `PN_QCALL_LOOK_STEP_MS`. Returns a static
+/// NUL-terminated call name when stuck, else null.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_qcall_check(now_ms: u64, hung: bool) -> *const c_char {
+    let Ok(mut w) = QCALL_WATCH.lock() else {
+        return core::ptr::null();
+    };
+    match w.check(
+        now_ms,
+        hung,
+        SUBMIT_SLOT.snapshot(),
+        PRESENT_SLOT.snapshot(),
+    ) {
+        Some(name) => name.as_ptr(),
+        None => core::ptr::null(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qcall_declares_after_twelve_spaced_looks() {
+        let mut w = QCallWatch::new();
+        for i in 0..PN_QCALL_HANG_LOOKS - 1 {
+            assert_eq!(w.check(i as u64 * 500, false, Some(1), None), None);
+        }
+        assert_eq!(
+            w.check((PN_QCALL_HANG_LOOKS - 1) as u64 * 500, false, Some(1), None),
+            Some(c"vkQueueSubmit")
+        );
+
+        let mut p = QCallWatch::new();
+        for i in 0..PN_QCALL_HANG_LOOKS - 1 {
+            assert_eq!(p.check(i as u64 * 500, false, None, Some(7)), None);
+        }
+        assert_eq!(
+            p.check((PN_QCALL_HANG_LOOKS - 1) as u64 * 500, false, None, Some(7)),
+            Some(c"vkQueuePresentKHR")
+        );
+    }
+
+    #[test]
+    fn qcall_ignores_fast_slices_and_process_freeze_jumps() {
+        let mut w = QCallWatch::new();
+        // Rapid 50 ms looks (DM_VK_WATCHDOG on) only advance once per 500 ms.
+        assert_eq!(w.check(1000, false, Some(1), None), None);
+        for t in (1050..1500).step_by(50) {
+            assert_eq!(w.check(t, false, Some(1), None), None);
+        }
+        // A 30 s jump while Android froze the process counts as one look, not a hang.
+        assert_eq!(w.check(31_000, false, Some(1), None), None);
+        // Call completes right after thaw: state resets.
+        assert_eq!(w.check(31_500, false, None, None), None);
+        assert_eq!(w.submit.looks, 0);
+    }
+
+    #[test]
+    fn qcall_resets_on_new_sequence_and_when_hung() {
+        let mut w = QCallWatch::new();
+        for i in 0..10u64 {
+            assert_eq!(w.check(i * 500, false, Some(1), None), None);
+        }
+        assert_eq!(w.check(10 * 500, false, Some(2), None), None);
+        assert_eq!(w.submit.looks, 1);
+        assert_eq!(w.check(11 * 500, true, Some(2), None), None);
+        assert_eq!(w.submit.looks, 0);
+        assert_eq!(w.present.looks, 0);
+    }
+
+    #[test]
+    fn qcall_slot_tracks_nested_calls_and_unique_seq() {
+        let slot = QCallSlot::new();
+        assert_eq!(slot.snapshot(), None);
+        assert!(slot.enter());
+        let first = slot.snapshot().unwrap();
+        assert!(slot.enter());
+        assert_eq!(slot.snapshot(), Some(first));
+        slot.leave();
+        assert_eq!(slot.snapshot(), Some(first));
+        slot.leave();
+        assert_eq!(slot.snapshot(), None);
+        assert!(slot.enter());
+        assert_ne!(slot.snapshot(), Some(first));
+        slot.leave();
+        assert_eq!(slot.snapshot(), None);
+    }
+
+    #[test]
+    fn qcall_install_keeps_real_pointer_on_reinstall() {
+        unsafe extern "C" fn fake_submit(
+            _q: *mut c_void,
+            _n: u32,
+            _info: *const c_void,
+            _fence: u64,
+        ) -> i32 {
+            assert!(SUBMIT_SLOT.snapshot().is_some());
+            42
+        }
+        let mut entry = fake_submit as *mut c_void;
+        unsafe {
+            pn_sched_qcall_install(&mut entry, core::ptr::null_mut());
+            // Re-installing with the wrapper pointer must not replace REAL_SUBMIT with itself.
+            pn_sched_qcall_install(&mut entry, core::ptr::null_mut());
+            let f = core::mem::transmute::<*mut c_void, QueueSubmitFn>(entry);
+            assert_eq!(f(core::ptr::null_mut(), 0, core::ptr::null(), 0), 42);
+        }
+        assert_eq!(SUBMIT_SLOT.snapshot(), None);
+    }
 }
