@@ -46,14 +46,14 @@ fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
 }
 
 fn proactive_sweep_due(next_at: u64, frame: u64) -> bool {
-    frame >= next_at
+    frame >= next_at || next_at.saturating_sub(frame) > PROACTIVE_BACKOFF_FRAMES
 }
 
 fn next_proactive_frame(frame: u64, found_dead: bool) -> u64 {
     if found_dead {
-        frame + 1
+        frame.saturating_add(1)
     } else {
-        frame + PROACTIVE_BACKOFF_FRAMES
+        frame.saturating_add(PROACTIVE_BACKOFF_FRAMES)
     }
 }
 
@@ -1064,6 +1064,10 @@ mod tests {
             );
         }
         assert!(proactive_sweep_due(empty, 110));
+        // Backwards frame reset beyond the backoff window is treated as due again.
+        assert!(proactive_sweep_due(110, 99));
+        assert_eq!(next_proactive_frame(u64::MAX, false), u64::MAX);
+        assert_eq!(next_proactive_frame(u64::MAX, true), u64::MAX);
         assert_eq!(next_proactive_frame(110, true), 111);
         assert!(proactive_sweep_due(111, 111));
     }

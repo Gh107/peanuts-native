@@ -267,8 +267,18 @@ impl Tex {
     /// Lets go of `im` whatever refers to it. A texture that had it gets another one when it is used again.
     pub(super) unsafe fn give_up(&self, c: *mut PnTexCache, im: *mut PnTexImg) {
         // SAFETY: as the methods say.
+        unsafe { self.give_up_impl(c, im, true) };
+    }
+
+    /// Shared eviction path. `restore_early` is false for finalized pools so `pdead` stays untouched
+    /// for `PnTexCache::unfollowed()` (which must still unprotect tracked pool pages) while `early`
+    /// is not re-marked.
+    unsafe fn give_up_impl(&self, c: *mut PnTexCache, im: *mut PnTexImg, restore_early: bool) {
+        // SAFETY: as the methods say.
         unsafe {
-            Self::restore_early(c, im);
+            if restore_early {
+                Self::restore_early(c, im);
+            }
             (*c).cancel(im);
             (*im).refs = 1;
             self.unref(c, im);
@@ -444,8 +454,7 @@ pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
             }
             bytes += (*im).m.size;
             n += 1;
-            (*im).pdead = 1;
-            t.give_up(c, im);
+            t.give_up_impl(c, im, false);
         }
         // also when every image is held: the recording memo does not ask whether a registration's pool is there
         (*c).views_change();

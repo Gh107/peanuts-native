@@ -99,7 +99,13 @@ pub extern "C" fn pn_vkb_chunks(
     no_midpass: bool,
 ) -> PnVkbChunks {
     use rt_gpu_hal::defaults::pn_hal_set_or;
-    let _ = ARM_RES_HOLD.fetch_update(Relaxed, Relaxed, |v| Some(v.saturating_sub(1)));
+    let mut cur = ARM_RES_HOLD.load(Relaxed);
+    while cur > 0 {
+        match ARM_RES_HOLD.compare_exchange_weak(cur, cur - 1, Relaxed, Relaxed) {
+            Ok(_) => break,
+            Err(next) => cur = next,
+        }
+    }
     let draws = pn_hal_set_or(draws, default_draws) as u32;
     let first = pn_hal_set_or(first, default_first) as u32;
     PnVkbChunks {

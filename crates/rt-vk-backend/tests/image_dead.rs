@@ -4,11 +4,15 @@
 // or the images are over their limit, not over the device's budget for them. A device that makes nothing.
 use rt_config::PnLiveControls;
 use rt_gpu_hal::live::PnMemorySample;
+use rt_ir::objects::PnNvnTexture;
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::{pn_tex_live_add, pn_tex_live_del};
+use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_put};
+use rt_texture::texown::{pn_tex_own_new, pn_tex_own_set};
 use rt_vk_backend::texture::*;
 use std::ffi::c_int;
 use std::mem::{MaybeUninit, size_of};
+use std::ptr::null;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, Once};
 
@@ -66,6 +70,10 @@ unsafe extern "C" fn available_mb() -> u32 {
     AVAILABLE_MB.load(Relaxed)
 }
 
+unsafe extern "C" fn is_texture_gone(_object: usize, _serial: u64) -> c_int {
+    0
+}
+
 fn setup(cap_bytes: u64, budget: u32, avail: u32) -> u64 {
     INIT.call_once(|| {
         let mut host: PnVkbTexHost = all_nothing();
@@ -73,6 +81,7 @@ fn setup(cap_bytes: u64, budget: u32, avail: u32) -> u64 {
         host.segments = SEGMENTS.as_ptr().cast();
         (host.frame, host.limit.memory, host.limit.cap) = (frame, memory, cap);
         (host.limit.budget_mb, host.limit.available_mb) = (budget_mb, available_mb);
+        host.lifetime.is_texture = Some(is_texture_gone);
         // SAFETY: numbers, flags and null pointers. The driver does not say its memory budget.
         let mut dev: PnVkbTexDevice = unsafe { std::mem::zeroed() };
         let live: &PnLiveControls = Box::leak(Box::default());
@@ -232,20 +241,48 @@ fn double_budget_threshold_triggers_sweep_below_high_limit() {
 }
 
 #[test]
-fn urgent_prune_evicts_dead_image_with_free_system_ram() {
+fn urgent_prune_evicts_named_dead_image_with_free_system_ram() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let base = setup(2048 << 20, 512, 2200);
+    let base = setup(768 << 20, 512, 2200);
 
-    let old = image(0x31000, base - 300, 10, true);
-    let new = image(0x31000, base, 20, true);
+    // A pool-registered named dead image: its texture object is gone (`is_texture_gone` returns 0),
+    // but live pool slot 10 still names its serial. Total is 810 MiB (> 768 MiB limit) with 2200 MiB free RAM.
+    const SERIAL: u64 = 42;
+    let named = image(0x31000, base - 300, 10, true);
+    let live_other = image(0x35000, base, 800, true);
+    // SAFETY: serialized by TEST_LOCK.
+    unsafe {
+        (*named).serial = SERIAL;
+        let cache = &raw mut pn_vkb_tex_cache;
+        if (*cache).owners.is_null() {
+            (*cache).owners = pn_tex_own_new();
+        }
+        pn_tex_own_set((*cache).owners, SERIAL, 0x1234);
+        assert!(pn_tex_map_put(&raw mut (*cache).images, SERIAL, named));
+        let mut t: PnNvnTexture = std::mem::zeroed();
+        t.serial = SERIAL;
+        assert!(pn_vkb_reg_set(10, &t, null(), false, 0));
+    }
+
+    // Over cache limit (force=true, urgent=false): kept because a live pool slot names it and RAM is free.
     assert_eq!(
-        there_urgent(base, false, [old, new]),
+        there_urgent(base, false, [named, live_other]),
         [true, true],
-        "well below budget and limit with 2200 MiB free"
+        "named dead image stays on proactive over-limit sweep with >1536 MiB free RAM"
     );
+
+    // Urgent prune (VRAM starvation / trim warning): evicts the named dead image even with >1536 MiB free RAM.
+    used(live_other, base + 1);
     assert_eq!(
-        there_urgent(base + 1, true, [old, new]),
+        there_urgent(base + 1, true, [named, live_other]),
         [false, true],
-        "urgent prune evicts dead image even when >1536 MiB system RAM is free"
+        "urgent prune evicts named dead image even when >1536 MiB system RAM is free"
     );
+
+    // SAFETY: clean up pool slot and serial map entry.
+    unsafe {
+        pn_vkb_reg_set(10, null(), null(), false, 0);
+        let cache = &raw mut pn_vkb_tex_cache;
+        pn_tex_map_del(&raw mut (*cache).images, SERIAL);
+    }
 }
