@@ -966,5 +966,14 @@ Games read this count as a position in their own command memory and size their h
 <!-- an entry of this fork. -->
 - **Symptom:** game render thread spins indefinitely on an `NVNsync` wait before its first `nvnWindowAcquireTexture` instead of proceeding with frame submission.
 - **Cause:** `nvnSyncWait()` (`engine/gfx/nvn/nvn_sync.c`, today `crates/rt-nvn/src/syncs.rs`) returned `NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED` when called on a sync object that had never been fenced (`!o->fenced`), inconsistent with `nvnQueueWaitSync()` and real NVN semantics where an unfenced/initialized sync is already signaled.
-- **Fix:** return `NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED` when `!o->fenced` in `nvnSyncWait()`. Checked in `tests/test_nvn_old_c.py` (`test_sync`).
+- **Fix:** return `NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED` when `!o->fenced` in `nvnSyncWait()`. Checked in `tests/test_nvn_old_c.py` (`test_sync`). A poll (timeout 0) is answered as not reached yet, see the next entry.
 - **Found on:** DOOM (2016) (1.4.1, profile pending).
+
+### A poll of a sync never fenced reads as done
+
+- **Symptom:** a null read in the game's render thread when it locks the staging buffer of a GPU readback. Little Nightmares II 1.4 stops at `main+0x4110634` as the room with the TV loads.
+- **Cause:** the game asks `nvnSyncWait(sync, 0)` from one thread while another still has to submit the copy, give the staging buffer its memory and fence the sync. Every sync never fenced was answered with `ALREADY_SIGNALED`.
+- **Fix:** `pn_nvn_sync_wait` (`crates/rt-nvn/src/syncs.rs`) answers `TIMEOUT_EXPIRED` for such a sync when the timeout is 0. A real wait is signaled at once, as before. After igawa6/peanuts-native PR 3685.
+- **Check:** `cargo test -p rt-nvn --test sync_threads`. No game was run with it here.
+- **Open:** what the console answers is concluded from the two games, not known. The timeout of DOOM's early wait is not known either: if it is 0, DOOM spins there again.
+- **Found on:** Little Nightmares II (1.4, no profile here), upstream issue 2503.
