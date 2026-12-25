@@ -53,6 +53,7 @@ final class SiteLink {
     static final String TAG = "peanuts-site";
     private static final String DIR = "site", RECORDS_KEY = "peanuts_site_records", PREFS = "peanuts_site";
     private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static final SiteRules.Attempts ATTEMPTS = new SiteRules.Attempts();
 
     /** The build has the site link (-PnxSiteLink=true) */
     static boolean on() { return BuildConfig.NX_SITE_LINK; }
@@ -289,6 +290,7 @@ final class SiteLink {
     static void link(Activity a, String uid, String intro, Runnable done) {
         AlertDialog wait = new dev.peanuts.ui.Sheet(a).setMessage((intro == null ? "" : intro + "\n\n") + "Asking peanuts-native.dev for a code…").setCancelable(false).show();
         new Thread(() -> {
+            Object mine = ATTEMPTS.start(uid);   // before the site is asked: a slow answer to an older attempt finds that it is not the newest
             String err;
             try {
                 SiteApi api = api(a);
@@ -296,14 +298,18 @@ final class SiteLink {
                 SiteApi.Reply s = api.call("POST", "/api/v1/device/start", null, null, name, "application/json", null);
                 if (s.code != 200 || s.str("nonce").isEmpty()) err = s.code == 200 ? "Linking is not available yet." : why(s);
                 else {
-                    Map<String, Object> proof = attest(a, uid, s.str("device_code"), s.str("nonce"));
+                    Map<String, Object> proof = new LinkedHashMap<>();
+                    if (!ATTEMPTS.run(uid, mine, () -> proof.putAll(attest(a, uid, s.str("device_code"), s.str("nonce"))))) {   // Link was tapped again meanwhile
+                        UI.post(() -> { if (!Ui.gone(a)) wait.dismiss(); });
+                        return;
+                    }
                     byte[] body = SiteRules.json(proof).getBytes(StandardCharsets.UTF_8);
                     SiteApi.Reply at = api.call("POST", "/api/v1/device/attest", null, null, body, "application/json", null);
-                    if (at.code != 200) { forget(a, uid); err = SiteRules.selfRefused(proof.containsKey("self"), at.code, at.error()) ? SiteRules.SELF_REFUSED : why(at); }
+                    if (at.code != 200) { ATTEMPTS.run(uid, mine, () -> forget(a, uid)); err = SiteRules.selfRefused(proof.containsKey("self"), at.code, at.error()) ? SiteRules.SELF_REFUSED : why(at); }
                     else { UI.post(() -> {
                         if (Ui.gone(a)) { note(a, "Not linked: the screen changed meanwhile. Tap Link again."); return; }
                         wait.dismiss();
-                        code(a, uid, s, intro, done);
+                        code(a, uid, mine, s, intro, done);
                     }); return; }
                 }
             } catch (Exception e) {
@@ -354,7 +360,7 @@ final class SiteLink {
     }
 
     /** The code to approve, big, with Open in browser; polls /device/token at the site's interval until the token comes, the code runs out or Cancel */
-    private static void code(Activity a, String uid, SiteApi.Reply s, String intro, Runnable done) {
+    private static void code(Activity a, String uid, Object mine, SiteApi.Reply s, String intro, Runnable done) {
         dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
         if (intro != null) box.text(intro);
         box.text("On peanuts-native.dev, sign in and enter this code. Open in browser fills it in for you; on another phone or a PC, go to " + s.str("verification_uri") + ".");
@@ -374,14 +380,15 @@ final class SiteLink {
         new Thread(() -> {
             String err = "The code ran out. Tap Link to get a new one.";
             byte[] body = SiteRules.json(java.util.Collections.singletonMap("device_code", s.str("device_code"))).getBytes(StandardCharsets.UTF_8);
-            while (!stop[0] && System.currentTimeMillis() < until) {
+            while (!stop[0] && ATTEMPTS.isNewest(uid, mine) && System.currentTimeMillis() < until) {
                 try { Thread.sleep(every); } catch (InterruptedException e) { return; }
                 if (stop[0]) break;
                 try {
                     SiteApi.Reply t = api(a).call("POST", "/api/v1/device/token", null, null, body, "application/json", null);
                     if (t.code == 428 || t.code == 429) continue;
                     if (t.code == 200 && !t.str("token").isEmpty()) {
-                        write(a, uid, new JSONObject().put("token", t.str("token")));
+                        JSONObject rec = new JSONObject().put("token", t.str("token"));
+                        if (!ATTEMPTS.run(uid, mine, () -> write(a, uid, rec))) return;   // its key is gone: the newer attempt has its own
                         refresh(a, uid);
                         try { syncDevice(a, uid, true); } catch (IOException e) { Log.w(TAG, "device profile: " + e.getClass().getSimpleName()); }
                         SiteUpload.kick(a);   // reports that waited for a link
@@ -394,7 +401,7 @@ final class SiteLink {
                     Log.w(TAG, "link poll: " + e.getClass().getSimpleName());   // the network came and went: the next poll
                 }
             }
-            forget(a, uid);   // the key of a code that was not approved goes
+            if (!ATTEMPTS.run(uid, mine, () -> forget(a, uid))) return;   // the key of a code that was not approved goes, never a newer attempt's
             if (stop[0]) return;
             String msg = err;
             UI.post(() -> { state.setText(msg); d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false); d.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Close"); });

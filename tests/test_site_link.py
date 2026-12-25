@@ -80,6 +80,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('"Link this user to peanuts-native.dev to send reports. It takes one sign-in."', send)
         self.assertIn('static void link(Activity a, String uid, String intro, Runnable done)', link)
         self.assertIn('UI.post(() -> { if (!Ui.gone(a)) d.dismiss(); done.run();', link, 'done runs only when the token came')
+        body = link[link.index('static void link(Activity a, String uid, String intro, Runnable done)'):]
+        self.assertEqual(body.count('forget(a, uid)'), body.count('ATTEMPTS.run(uid, mine, () -> forget(a, uid))'), 'an older attempt never removes the key of a newer one')
+        self.assertLess(body.index('ATTEMPTS.start(uid)'), body.index('"/api/v1/device/start"'), 'the order of the taps, not of the answers')
+        self.assertIn('if (!ATTEMPTS.run(uid, mine, () -> proof.putAll(attest(', body, 'nor replaces its key')
+        self.assertIn('if (!ATTEMPTS.run(uid, mine, () -> write(a, uid, rec))) return;', body, 'nor writes over its token')
         self.assertNotIn('Link this user to peanuts-native.dev first', main, 'no dead end in Send log')
         for f in ('SiteReports.java', 'ExitWatch.java', 'MainActivity.java'):
             self.assertNotIn('SiteSend.sheet(', read(APP / f), f + ' opens Send report through SiteSend.open')

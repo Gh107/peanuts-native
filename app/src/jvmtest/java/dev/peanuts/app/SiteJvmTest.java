@@ -27,6 +27,7 @@ public final class SiteJvmTest {
         selfCheck();
         target();
         actions();
+        attempts();
         device();
         report();
         autofill();
@@ -36,6 +37,18 @@ public final class SiteJvmTest {
         myReports();
         outbox(Files.createTempDirectory("site-outbox").toFile());
         System.out.println("ok");
+    }
+
+    /** Cancel, then Link again at once: the first attempt's late end leaves the second one's key alone; another user's attempt is its own */
+    private static void attempts() throws Exception {
+        SiteRules.Attempts at = new SiteRules.Attempts();
+        StringBuilder ran = new StringBuilder();
+        Object first = at.start("a"), other = at.start("b");
+        same("true", "" + at.run("a", first, () -> ran.append("1")), "the only attempt");
+        Object second = at.start("a");
+        same("false false", at.isNewest("a", first) + " " + at.run("a", first, () -> ran.append("x")), "an older attempt");
+        same("true true", at.run("a", second, () -> ran.append("2")) + " " + at.run("b", other, () -> ran.append("3")), "the newest of each user");
+        same("123", ran.toString(), "the steps that ran");
     }
 
     private static void signing() throws Exception {

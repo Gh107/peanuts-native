@@ -65,6 +65,23 @@ final class SiteRules {
     /** The site turned down the self-check (422 attestation_failed), which it does until it accepts phones without attestation keys */
     static boolean selfRefused(boolean self, int status, String code) { return self && status == 422 && "attestation_failed".equals(code); }
 
+    /**
+     * The newest link attempt of each user in this process. An attempt before it may still wait for the site or poll (Cancel is seen at its next poll, a
+     * screen made anew never stops it): it must not replace or remove the key, or write over the token, of the newest one
+     */
+    static final class Attempts {
+        interface Step<X extends Exception> { void run() throws X; }
+        private final Map<String, Object> newest = new java.util.HashMap<>();
+        synchronized Object start(String uid) { Object mine = new Object(); newest.put(uid, mine); return mine; }
+        synchronized boolean isNewest(String uid, Object mine) { return newest.get(uid) == mine; }
+        /** Runs step only for the newest attempt; no other can start meanwhile. False when it did not run */
+        synchronized <X extends Exception> boolean run(String uid, Object mine, Step<X> step) throws X {
+            if (!isNewest(uid, mine)) return false;
+            step.run();
+            return true;
+        }
+    }
+
     /** The words for a link that failed on the phone: only a network error is the site not being reached */
     static String linkFailed(Exception e) {
         return e instanceof java.io.IOException ? "peanuts-native.dev could not be reached. Check the connection and try again."
