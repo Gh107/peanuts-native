@@ -168,7 +168,10 @@ final class SavesFolder {
      * once it is complete and checked (copyPart), so a copy that stopped leaves nothing that looks like a save, and the next try goes on. A part the new place
      * already holds must be the same one: another save there is never mixed with this one
      */
-    static void copySave(File from, File to) throws IOException {
+    static void copySave(File from, File to) throws IOException { copySave(from, to, false); }
+
+    /** keepThere: the parts the place holds are the game's own newer ones and stay (a game's folder made again in the saves folder, DefaultSaves.refill); only what is missing is copied */
+    static void copySave(File from, File to, boolean keepThere) throws IOException {
         try (SaveStore.Lock lf = SaveStore.lock(from); SaveStore.Lock lt = SaveStore.lock(to)) {
             if (SaveStore.pending(to)) throw new IOException("an unfinished restore is beside " + to);
             SaveStore.recoverLocked(from);
@@ -179,11 +182,22 @@ final class SavesFolder {
             }
             parts.put(SaveStore.device(from), SaveStore.device(to));
             parts.put(from, to);
-            for (Map.Entry<File, File> p : parts.entrySet())
+            for (File u : UserSaveDirs.others(to).values()) {
+                if (SaveStore.pending(u)) throw new IOException("an unfinished restore is beside " + u);   // the next start would play it over the copy
+                if (!keepThere && SaveStore.hasFiles(u) && !parts.containsValue(u)) throw new IOException(u + " holds another save. Pick another folder");
+            }
+            if (!keepThere) for (Map.Entry<File, File> p : parts.entrySet())
                 if (SaveStore.hasFiles(p.getValue()) && (!SaveStore.hasFiles(p.getKey()) || SaveStore.scan(p.getKey()).diff(SaveStore.scan(p.getValue())) != null))
                     throw new IOException(p.getValue() + " holds another save. Pick another folder");
             for (Map.Entry<File, File> p : parts.entrySet()) copyPart(p.getKey(), p.getValue());
         }
+    }
+
+    /** Whether a folder is one of a save's parts (the main save, the device save, another user's) or lies in one: a copy into it would run into itself, or into the save that plays */
+    static boolean insidePart(File dir, File save) {
+        if (SaveStore.inside(dir, save) || SaveStore.inside(dir, SaveStore.device(save))) return true;
+        for (File u : UserSaveDirs.others(save).values()) if (SaveStore.inside(dir, u)) return true;
+        return false;
     }
 
     /** One part into place through a staging folder beside it; a part with no file is skipped, and so is a target part that holds a file already */

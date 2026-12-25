@@ -157,7 +157,7 @@ class ThirdReview(unittest.TestCase):
         self.assertIn('if (gone(a)) { after.accept(false); return; }', ask)
         commit = between(s, 'private static void commit(', 'private static void ask(') if 'private static void commit(' in s else ''
         self.assertIn('if (from != null) lives(c, id, from, false);', commit)
-        self.assertIn('if (to != null && SavesFolder.holds(targetFor(c, to, id))) lives(c, id, to, true);', commit)
+        self.assertIn('if (SavesFolder.holds(there) && (there.isDirectory() || there.mkdirs())) lives(c, id, to, true);', commit)
         k = (PEANUTS / 'folders/FolderKinds.java').read_text(encoding='utf-8')
         added = between(k, '@Override public void added(Activity a, String path, Runnable done) {', '@Override public void removing(')
         self.assertLess(added.index('PeanutsPrefs.saveDir(a, before);'), added.index('DefaultSaves.changed(a, before, path'), 'the old folder stays stored until the answer')
@@ -217,13 +217,13 @@ class Copies(unittest.TestCase):
         """copySave: both locks, a stopped commit or restore finished first, the device save and the other users' too. Folders › Save folder copied the main folder
         alone, and a copy that failed half way counted as the save when the folder was picked again"""
         ds, folders = read('DefaultSaves.java'), read('Folders.java')
-        self.assertIn('SavesFolder.copySave(app, dst);', between(ds, 'static void refill(', '// ---- a change of the saves folder'))
+        self.assertIn('SavesFolder.copySave(app, dst, true);', between(ds, 'static void refill(', '// ---- a change of the saves folder'))
         self.assertIn('SavesFolder.copySave(src, dst);', between(ds, 'private static Result copyAll(', 'private static void compare('))
         self.assertIn('SavesFolder.copySave(old, dir);', folders)
         self.assertNotIn('copyTree', folders)
         picked = between(folders, 'private static void savePicked(', 'private static boolean isEmpty(')
         self.assertIn('holds another save. Pick another folder', read('SavesFolder.java'), 'never beside parts of another save; the parts of a copy that stopped are the same ones')
-        self.assertIn('SaveStore.inside(dir, old)', picked)
+        self.assertIn('SavesFolder.insidePart(dir, old)', picked)
         cmp = between(ds, 'private static void compare(', 'private static AlertDialog.Builder summary(')
         self.assertLess(cmp.index('SaveStore.pending(u.getValue())'), cmp.index('SavesFolder.copyPart(u.getValue(), du)'))
 

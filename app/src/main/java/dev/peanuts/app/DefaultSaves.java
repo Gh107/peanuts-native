@@ -143,7 +143,7 @@ public final class DefaultSaves {
                 if (why != null) throw new IOException(why);
                 File app = AppStorage.appSave(a, id), dst = SavesFolder.folderIn(new File(root), id);
                 if (dst.isDirectory()) return;   // back already
-                SavesFolder.copySave(app, dst);
+                SavesFolder.copySave(app, dst, true);
                 if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException("cannot create " + dst);
             } catch (IOException | RuntimeException x) {
                 err = Ui.why(x);
@@ -245,7 +245,9 @@ public final class DefaultSaves {
     private static void commit(Context c, String from, String to, java.util.Set<String> ids) {
         for (String id : ids) {
             if (from != null) lives(c, id, from, false);
-            if (to != null && SavesFolder.holds(targetFor(c, to, id))) lives(c, id, to, true);
+            if (to == null) continue;
+            File there = targetFor(c, to, id);
+            if (SavesFolder.holds(there) && (there.isDirectory() || there.mkdirs())) lives(c, id, to, true);   // the folder also where only another user has played: a start takes a missing one for gone
         }
     }
 

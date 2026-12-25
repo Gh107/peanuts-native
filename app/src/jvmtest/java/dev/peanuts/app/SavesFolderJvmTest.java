@@ -32,6 +32,7 @@ public final class SavesFolderJvmTest {
             copies(saves, root);
             stopped(saves, root);
             overlaps(t, root);
+            insideParts(saves);
         } finally {
             SaveStore.deleteTree(t);
         }
@@ -136,6 +137,16 @@ public final class SavesFolderJvmTest {
         check(SaveStore.scan(src).diff(SaveStore.scan(picked)) == null && SaveStore.scan(SaveStore.device(src)).diff(SaveStore.scan(SaveStore.device(picked))) == null
                 && SaveStore.scan(user).diff(SaveStore.scan(new File(picked.getPath() + SaveStore.USER_SUFFIX + UID))) == null, "the main save, the device save and the other user's");
         SavesFolder.copySave(src, picked);   // all there already: nothing to do
+        // a game's folder gone from the saves folder, another user's save beside it played since: that one stays, the main save comes back (refill)
+        File gone = new File(t(root), "gone"), goneUser = new File(gone.getPath() + SaveStore.USER_SUFFIX + UID);
+        write(new File(goneUser, "newer.bin"), "played since", when);
+        SavesFolder.copySave(src, gone, true);
+        check(SaveStore.scan(src).diff(SaveStore.scan(gone)) == null && read(new File(goneUser, "newer.bin")).equals("played since") && !new File(goneUser, "save").exists(), "what is there stays, what is missing comes");
+        File other = new File(t(root), "other-user");
+        write(new File(other.getPath() + SaveStore.USER_SUFFIX + UID.replace('a', 'b').replace('1', '2') + "/x.bin"), "someone's", when);
+        String refusal = null;
+        try { SavesFolder.copySave(new File(t(root), "gone"), other); } catch (IOException e) { refusal = e.getMessage(); }
+        check(refusal != null && !SaveStore.hasFiles(other), "a user's save that is only in the new place would become that user's: refused");
         File taken = new File(t(root), "taken");
         write(new File(SaveStore.device(taken), "ghost.bin"), "another game's", when);
         String no = null;
@@ -148,6 +159,13 @@ public final class SavesFolderJvmTest {
         write(new File(src2, "a.bin"), "a", when);
         SavesFolder.copyPart(src2, empty);
         check(read(new File(empty, "a.bin")).equals("a") && !new File(empty, "sub").exists(), "empty folders in the way are taken, a save is not");
+    }
+
+    /** A folder in any part of the save is no place for its copy (Folders.savePicked) */
+    private static void insideParts(File saves) {
+        File src = new File(saves, "0100A3D008C5C000"), user = new File(src.getPath() + SaveStore.USER_SUFFIX + UID);   // copies made them
+        check(SavesFolder.insidePart(new File(src, "in/it"), src) && SavesFolder.insidePart(new File(SaveStore.device(src), "in"), src) && SavesFolder.insidePart(user, src), "in a part, or a part itself");
+        check(!SavesFolder.insidePart(new File(src.getPath() + "2"), src) && !SavesFolder.insidePart(saves, src), "beside it, or around it");
     }
 
     /** A folder of its own beside the test's saves folder */

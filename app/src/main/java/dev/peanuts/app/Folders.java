@@ -328,7 +328,7 @@ public final class Folders {
                 && SavesFolder.gameOverlap(old, gameFile) == null
                 && SavesFolder.gameOverlap(old, packFile) == null;
         if (isEmpty(dir) && oldSafe && (!isEmpty(old) || SavesFolder.holds(old))) {
-            if (SaveStore.inside(dir, old)) {   // it would be copied into itself without an end
+            if (SavesFolder.insidePart(dir, old)) {
                 Ui.explain(a, "Pick another folder", "This folder is inside your current save. Pick a new folder for " + g.name + "'s save.", dir.getPath()).setPositiveButton("OK", (x, w) -> dialog(a, g)).show();
                 return;
             }
@@ -344,6 +344,12 @@ public final class Folders {
                         }
                         String fe = err;
                         a.runOnUiThread(() -> {
+                            if (a.isFinishing() || a.isDestroyed()) {   // the screen made anew meanwhile (dark mode, a fold): no dialog can open on the old one
+                                if (fe == null) Prefs.folder(a, key, dir.getPath());
+                                dev.peanuts.ui.Toasts.makeText(a.getApplicationContext(), fe == null ? "Save copied. " + g.name + " plays it from the new folder." : "The copy failed (" + fe + "); the save folder was not changed.",
+                                        android.widget.Toast.LENGTH_LONG).show();
+                                return;
+                            }
                             if (fe != null) { a.error("The copy failed (" + fe + "); the save folder was not changed."); return; }
                             Prefs.folder(a, key, dir.getPath());
                             dialog(a, g);
