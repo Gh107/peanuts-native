@@ -451,6 +451,9 @@ pub unsafe extern "C" fn pn_vkb_tex_encode(
         let done = tex().and_then(|x| x.encode(&*im, &*t, &mut *cmd));
         if let Some(n) = done {
             *bytes = n;
+        } else if let Some(x) = tex() {
+            // the caller goes on with an uncompressed image: four times the memory, which may not be there either
+            x.starved((*t).serial);
         }
         done.is_some()
     }
