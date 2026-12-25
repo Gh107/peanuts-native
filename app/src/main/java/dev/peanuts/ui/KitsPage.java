@@ -264,6 +264,11 @@ public final class KitsPage extends Activity {
 
     private String checked() {
         long at = companions ? KitShelf.catalogAt() : KitsUi.fetchedAt();
+        return ago(at);
+    }
+
+    /** How long ago a list was fetched, in words */
+    static String ago(long at) {
         if (at <= 0) return "Not checked yet";
         long min = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
         return min < 1 ? "Just now" : min == 1 ? "1 minute ago" : min < 60 ? min + " minutes ago" : min < 120 ? "1 hour ago" : min < 48 * 60 ? min / 60 + " hours ago" : min / 1440 + " days ago";

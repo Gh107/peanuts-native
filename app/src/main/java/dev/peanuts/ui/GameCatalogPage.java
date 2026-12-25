@@ -30,10 +30,12 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.build.KitNotes;
+import dev.peanuts.build.KitStage;
 import dev.peanuts.build.Kits;
 import dev.peanuts.build.ModKits;
 import dev.peanuts.local.LdnGames;
@@ -278,7 +280,7 @@ public final class GameCatalogPage extends Activity {
 
     private void sections(LinearLayout column, boolean wide) {
         sections.clear();
-        List<KitNotes.Version> history = Kits.history(this, game.titleId);
+        List<KitNotes.Version> history = GameCatalog.history(this, game);
         Section need = need();
         Section runs = runs(history);
         Section supported = supported();
@@ -294,7 +296,8 @@ public final class GameCatalogPage extends Activity {
         if ("Wrong version".equals(state)) {   // the files are a version this app does not build
             LinearLayout w = PUi.inner(this, R.color.pn_warn_tint);
             w.addView(PUi.text(this, "Your files have an update this app does not build", 15, R.color.pn_text, 700));
-            PUi.add(w, PUi.body(this, "Dump update " + GameCatalog.or(game.updates()) + " (title ID " + game.updateId() + ") and add it, then build again."), 4);
+            PUi.add(w, PUi.body(this, game.updates().isEmpty() && !game.unnumbered().isEmpty() ? "Dump version " + GameCatalog.or(game.unnumbered()) + " and add it, then build again."
+                    : "Dump update " + GameCatalog.or(game.updates()) + " (title ID " + game.updateId() + ") and add it, then build again."), 4);
             LinearLayout.LayoutParams lp = PUi.fill();
             if (wide) lp.bottomMargin = PUi.dp(this, 10); else lp.topMargin = PUi.dp(this, 14);
             column.addView(w, wide ? 0 : column.indexOfChild(need.card) - 1, lp);
@@ -312,9 +315,10 @@ public final class GameCatalogPage extends Activity {
     /** What you need: the base game, the update this app builds, DLC, and the player's own files */
     private Section need() {
         Section s = new Section("What you need");
-        List<String> ups = game.updates();
+        List<String> ups = game.updates(), other = game.unnumbered();
         String base = "Title ID " + game.titleId;
-        if (ups.isEmpty()) {
+        if (ups.isEmpty() && !other.isEmpty()) s.row("The base game", base);
+        else if (ups.isEmpty()) {
             String v = game.versions.isEmpty() ? "" : game.versions.get(0);
             s.row("The base game", base + (v.isEmpty() ? ". No update." : ". Version " + v + ", no update."));
         } else {
@@ -323,6 +327,7 @@ public final class GameCatalogPage extends Activity {
             String more = (ups.size() > 1 ? " " + newest + " is the newest." : "") + (game.baseAlone() ? " Without it, the base game builds too." : "");
             s.row("Update " + GameCatalog.or(ups), "Title ID " + game.updateId() + (more.isEmpty() ? "" : "." + more));   // a title ID alone ends as the base game's does
         }
+        if (!other.isEmpty()) s.row("Version " + GameCatalog.or(other), "The build kit builds " + (other.size() == 1 ? "it" : "them") + (ups.isEmpty() ? "" : " too") + ". An update has the title ID " + game.updateId() + ".");
         s.row("DLC", "Optional. DLC you own goes with the game into the build.");
         if (state != null) s.row("Your files", yours(state));
         return s;
@@ -348,6 +353,8 @@ public final class GameCatalogPage extends Activity {
             for (KitNotes.Version v : h) for (KitNotes.Note n : v.notes) if (n.kind.equals(KitNotes.GAME)) s.row(stripDot(n.text), "Build kit " + v.version);
             if (said == null) s.row(kit, null);
         }
+        if (game.kit != null) for (Map.Entry<String, KitStage> t : game.kit.newest().stages.entrySet())   // how far the kit was tried with each game version
+            s.row(t.getKey().matches("\\d.*") ? "Version " + t.getKey() + ", " + t.getValue().word.toLowerCase(Locale.ROOT) : t.getValue().word, t.getValue().words);
         GameCatalog.Facts f = GameCatalog.facts(game.titleId);
         if (f.status.equals("bring-up")) s.row("Still being brought up on Android", "It may stop or draw wrongly on any device.");
         String mem = GameCatalog.memory(f.reqs);
@@ -460,7 +467,8 @@ public final class GameCatalogPage extends Activity {
         if (s == null) {
             e.icon = "dlc";
             e.title = "What you need";
-            e.text = game.updates().isEmpty() ? "Dump the base game. This app builds it without an update."
+            e.text = !game.unnumbered().isEmpty() ? "Dump the game in a version its build kit builds. An update's title ID ends in 800."
+                    : game.updates().isEmpty() ? "Dump the base game. This app builds it without an update."
                     : "Dump the base game and one of its updates. Their title IDs differ in the last three digits only: 000 is the game, 800 its update.";
             e.rows = need == null ? new ArrayList<>() : need.rows;
             e.key = "need";

@@ -3176,6 +3176,7 @@ public final class Library {
         clear.setOnKeyListener(shoulders);
         focusRing(clear, PUi.col(a, R.color.pn_tint));
         track(clear, "find_clear", null);
+        if (KitsUi.feed() == null) KitsUi.refreshSummaryAsync(a, () -> { if (!find.isEmpty()) render(); });   // once: the kits' list of games is read now
         int supported = AboutPage.matches(a, find);   // games this app builds that the player has not added: Settings › About › Games finds them
         if (supported == 0) PUi.add(c, clear, 12, PUi.wrap());
         else {

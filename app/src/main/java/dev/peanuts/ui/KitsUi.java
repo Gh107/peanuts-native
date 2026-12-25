@@ -315,7 +315,8 @@ final class KitsUi {
         }
     }
 
-    private static void refreshSummaryAsync(Activity a, Runnable onDone) {
+    /** Reads the feed as it was fetched last, off the main thread; onDone on it */
+    static void refreshSummaryAsync(Activity a, Runnable onDone) {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             PnkFeedClient.FeedSnapshot snap = PnkFeedClient.readCachedSnapshot(app);
@@ -528,6 +529,9 @@ final class KitsUi {
         invalidateFeedCache();
         Library.kitsChanged();
     }
+
+    /** The feed as it was read last, null before the first read in this process */
+    static PnkFeedClient.FeedSnapshot feed() { return lastFetched; }
 
     /** When the feed was fetched last, 0 for never */
     static long fetchedAt() { PnkFeedClient.FeedSnapshot s = lastFetched; return s == null ? 0 : s.fetchedAtMs; }

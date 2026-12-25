@@ -9,12 +9,19 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+
+import dev.peanuts.build.KitNotes;
+import dev.peanuts.build.Kits;
+import dev.peanuts.build.PnkFeedClient;
 
 /**
- * The games this app version includes: the game catalog (release/games.json, written by scripts/games_catalog.py and copied into the app as the raw
- * resource peanuts_games), read once a process. Settings › About › Games lists and searches it (GameSearch), and each game's page (GameCatalogPage) says what
+ * The games this app builds: every game with a build kit it can use in the feed, as it was fetched last (KitsUi.feed). The game catalog in the app
+ * (release/games.json, written by scripts/games_catalog.py and copied as the raw resource peanuts_games) adds what the feed does not say: update numbers, other
+ * names, contributors, companions. It is the whole list only until a feed was read. Settings › About › Games lists and searches it (GameSearch), and each game's page (GameCatalogPage) says what
  * to dump for it from here.
  */
 final class GameCatalog {
@@ -28,6 +35,7 @@ final class GameCatalog {
         final List<Long> numbers = new ArrayList<>();      // the same builds' version numbers (0: the base game alone)
         final List<String> contributors = new ArrayList<>(), aka = new ArrayList<>();
         GameSearch.Game search;
+        PnkFeedClient.FeedEntry kit;   // the feed's, null when the list is the app's own
 
         /** The title ID of the game's update: the game's with 800 at the end */
         String updateId() { return titleId.length() == 16 ? titleId.substring(0, 13) + "800" : titleId; }
@@ -45,6 +53,13 @@ final class GameCatalog {
             return out;
         }
 
+        /** The versions only the feed names, oldest first: nothing says whether one is the base game or an update */
+        List<String> unnumbered() {
+            List<String> out = new ArrayList<>();
+            for (int i = numbers.size() - 1; i >= 0; i--) if (numbers.get(i) == KitBuilds.UNKNOWN) out.add(versions.get(i));
+            return out;
+        }
+
         /** Whether this app builds the base game alone, without an update */
         boolean baseAlone() { return numbers.contains(0L); }
 
@@ -57,11 +72,60 @@ final class GameCatalog {
     }
 
     static String appVersion = "";
-    private static List<Entry> all;
+    private static List<Entry> own, all;
+    private static PnkFeedClient.FeedSnapshot from;   // the feed all was made from
 
-    /** Every game, in the catalog's order (by name); empty when the build has no catalog */
+    /** Every game by name: the feed's, or the app's own list until a feed was read; empty when there is neither */
     static synchronized List<Entry> all(Context c) {
-        if (all != null) return all;
+        PnkFeedClient.FeedSnapshot feed = KitsUi.feed();
+        if (all != null && feed == from) return all;
+        Map<String, Entry> known = new HashMap<>();
+        for (Entry e : own(c)) known.put(e.titleId, e);
+        List<Entry> out = new ArrayList<>();
+        if (feed != null) for (PnkFeedClient.FeedEntry k : feed.entries)
+            if (k.newest() != null && !"fixes".equals(k.titleId)) out.add(merged(known.get(k.titleId), k));
+        out.sort((x, y) -> x.search.folded.compareTo(y.search.folded));
+        from = feed;
+        all = out.isEmpty() ? own(c) : Collections.unmodifiableList(out);
+        return all;
+    }
+
+    /** Whether the list is the feed's */
+    static boolean fromFeed(Context c) { List<Entry> l = all(c); return !l.isEmpty() && l.get(0).kit != null; }
+
+    private static Entry merged(Entry own, PnkFeedClient.FeedEntry k) {
+        Entry x = new Entry();
+        x.titleId = k.titleId;
+        x.name = own == null ? k.name : own.name;   // the app's own: the name players know, its short names come from it
+        x.kit = k;
+        if (own != null) {
+            x.since = own.since;
+            x.isNew = own.isNew;
+            x.companion = own.companion;
+            x.versions.addAll(own.versions);
+            x.numbers.addAll(own.numbers);
+            x.contributors.addAll(own.contributors);
+            x.aka.addAll(own.aka);
+        }
+        KitBuilds.add(x.versions, x.numbers, k.newest().stages.keySet());
+        x.search = search(x);
+        return x;
+    }
+
+    private static GameSearch.Game search(Entry x) {
+        long[] v = new long[x.numbers.size()];
+        for (int k = 0; k < v.length; k++) v[k] = x.numbers.get(k);
+        return new GameSearch.Game(x.titleId, x.name, x.aka, v);
+    }
+
+    /** The game's kit versions with their notes, newest first: the history the app has, else the feed's */
+    static List<KitNotes.Version> history(Context c, Entry g) {
+        List<KitNotes.Version> h = Kits.history(c, g.titleId);
+        return h.isEmpty() && g.kit != null ? g.kit.history() : h;
+    }
+
+    private static List<Entry> own(Context c) {
+        if (own != null) return own;
         List<Entry> out = new ArrayList<>();
         int id = c.getResources().getIdentifier("peanuts_games", "raw", c.getPackageName());
         if (id != 0) try (InputStream in = c.getResources().openRawResource(id)) {
@@ -88,16 +152,14 @@ final class GameCatalog {
                 x.companion = g.optBoolean("companion", false);
                 strings(g.optJSONArray("contributors"), x.contributors);
                 strings(g.optJSONArray("aka"), x.aka);
-                long[] v = new long[x.numbers.size()];
-                for (int k = 0; k < v.length; k++) v[k] = x.numbers.get(k);
-                x.search = new GameSearch.Game(x.titleId, x.name, x.aka, v);
+                x.search = search(x);
                 out.add(x);
             }
         } catch (Exception e) {
             android.util.Log.w("peanuts", "games: the game catalog is not readable: " + e);
         }
-        all = Collections.unmodifiableList(out);
-        return all;
+        own = Collections.unmodifiableList(out);
+        return own;
     }
 
     private static void strings(JSONArray a, List<String> into) {

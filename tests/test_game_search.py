@@ -28,8 +28,22 @@ class Jvm(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout, r'^ok \d+')
 
+    def test_kit_builds(self):
+        with tempfile.TemporaryDirectory(prefix='kitbuilds_') as t:
+            subprocess.run(['javac', '-encoding', 'UTF-8', '-Xlint:all', '-Werror', '-d', t, str(UI / 'KitBuilds.java'),
+                            str(APP / 'jvmtest/java/dev/peanuts/ui/KitBuildsJvmTest.java')], check=True)
+            r = subprocess.run(['java', '-cp', t, 'dev.peanuts.ui.KitBuildsJvmTest'], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertRegex(r.stdout, r'^ok \d+')
+
 
 class Wiring(unittest.TestCase):
+    def test_the_list_is_the_kits(self):
+        cat = (UI / 'GameCatalog.java').read_text(encoding='utf-8')
+        self.assertIn('for (PnkFeedClient.FeedEntry k : feed.entries)', cat, 'every game with a kit in the feed is listed')
+        self.assertIn('all = out.isEmpty() ? own(c) : Collections.unmodifiableList(out);', cat, "the app's own list only until a feed was read")
+        self.assertIn('PnkFeedClient.syncFeedManual(app, null)', (UI / 'AboutPage.java').read_text(encoding='utf-8'), 'Check now works while downloads are off')
+
     def test_page(self):
         self.assertRegex((APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8'), r'<activity android:name="dev\.peanuts\.ui\.GameCatalogPage"[^\n]*android:exported="false"')
         self.assertIn('GameCatalogPage.class.getName()', (UI / 'AppScreens.java').read_text(encoding='utf-8'), 'the second screen follows the page')

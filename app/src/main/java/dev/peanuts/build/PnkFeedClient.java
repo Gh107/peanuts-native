@@ -204,6 +204,18 @@ public final class PnkFeedClient {
             for (KitVersion v : versions) if (v.usable) return v;
             return null;
         }
+
+        /** The versions this app can use with their notes, newest first, as the kits' own history has them */
+        public List<KitNotes.Version> history() {
+            List<KitNotes.Version> out = new ArrayList<>();
+            for (KitVersion v : versions) {
+                if (!v.usable || v.notes.isEmpty()) continue;
+                KitNotes.Version h = new KitNotes.Version(v.version, v.date, v.minAppVersion == null ? "" : v.minAppVersion);
+                h.notes.addAll(v.notes);
+                out.add(h);
+            }
+            return out;
+        }
     }
 
     /** Verified snapshot of the remote `.pnk` feed. */

@@ -221,7 +221,7 @@ short number such as v5.
 - Dump tools and file names often show the long form, for example `v327680`. Divide it by 65536 to get the short form:
   327680 is v5, 1507328 is v23.
 
-Settings › About › **Games** lists the games this app version includes. Open one: **What you need** names the base game and
+Settings › About › **Games** lists every game with a build kit. Open one: **What you need** names the base game and
 the updates it builds, with their title IDs.
 
 ### What does "Wrong version" mean, and how do I fix it?
@@ -273,7 +273,8 @@ often that is "This app version does not include … Import its .pnk kit on the 
 includes it." When your files hold only the Switch game of a game this app runs as its Nintendo Switch 2 Edition, the page
 says so: dump the game again with its upgrade.
 
-- To see which games this version includes: Settings › About › **Games**. Its filters show **All**, the games new in this
+- To see which games have a build kit: Settings › About › **Games**. **Check now** there gets the newest list, also while
+  kit downloads are off. Its filters show **All**, the games new in this
   version, and those **With a dual-screen companion**.
 - Do you have a `.pnk` build kit for the game? Tap **Import .pnk kit** on the game's page.
 - Look for a newer app version: Settings › App › **Check for updates**, or the project's releases page. See
@@ -313,7 +314,7 @@ and the game comes back when a scan finds its file again.
 ### Which games are supported?
 
 The [Supported games](../../../README.md#supported-games) table of the project's README lists every game, with the game
-version each one builds. Settings › About › **Games** lists the games of the app you have installed. A game's page there has
+version each one builds. Settings › About › **Games** lists every game with a build kit, also those added after your app version. A game's page there has
 **What you need**, **How it runs**, **Supported** and **Known issues**.
 
 ## Storage
