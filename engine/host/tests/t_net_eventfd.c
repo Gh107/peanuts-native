@@ -48,7 +48,7 @@ int main(void) {
     CHECK(now_ms() - t0 < 50, "a zero timeout does not wait");
     p[1].events = PN_SK_POLLIN;
     t0 = now_ms();
-    CHECK(dm_sk_poll(p, 2, 30) == 0 && now_ms() - t0 >= 25, "nothing ready: the timeout passes, 0");
+    CHECK(dm_sk_poll(p, 2, 350) == 0 && now_ms() - t0 >= 345, "nothing ready: the timeout passes whole, not only the first slice of the wait, 0");
     pthread_t th; pthread_create(&th, NULL, late_write, &fd);
     t0 = now_ms();
     CHECK(dm_sk_poll(p, 2, 2000) == 1 && p[0].revents == PN_SK_POLLIN && now_ms() - t0 < 1000, "a write from another thread wakes the poll");

@@ -8,6 +8,8 @@
 //! codes and the sockets of the co-op module stay in C.
 
 use std::ffi::{c_int, c_void};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 /// The first descriptor of an eventfd, and how many there are: below Select's 1024, and the host makes no other from here.
 pub const PN_EFD_BASE: i32 = 512;
@@ -217,6 +219,24 @@ pub unsafe extern "C" fn pn_hz_efd_poll(table: &PnEventFds, polls: *mut PnPollFd
     ready
 }
 
+/// Nanoseconds on a clock that only goes forward, for [`pn_hz_poll_left`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_clock() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+/// What is left of a Poll's timeout of `ms` milliseconds after it waited `ns`, 0 when it is over. The waits come in slices, one
+/// of which ends at every change of any counter. An endless wait (`ms` < 0) goes on after a change and is over after a slice
+/// without one: the caller looks around then, and asks again.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_poll_left(ms: i32, ns: u64, changed: bool) -> i64 {
+    match u64::try_from(ms) {
+        Ok(ms) => (ms * 1_000_000).saturating_sub(ns).div_ceil(1_000_000) as i64,
+        Err(_) => -i64::from(changed),
+    }
+}
+
 /// The three fd_sets of a Select, NULL for one that is not given: 1024 bits, of which only the words that hold descriptors below
 /// Select's count are touched.
 #[repr(C)]
@@ -348,6 +368,28 @@ mod tests {
                 Err(other)
             }
         }
+    }
+
+    #[test]
+    fn a_poll_waits_out_its_timeout() {
+        assert_eq!(
+            pn_hz_poll_left(2000, 100_200_000, false),
+            1900,
+            "not only its first slice"
+        );
+        assert_eq!(
+            pn_hz_poll_left(2000, 5_000, true),
+            2000,
+            "a change costs only the time that passed"
+        );
+        assert_eq!(pn_hz_poll_left(30, 29_999_999, false), 1);
+        assert_eq!(pn_hz_poll_left(30, 30_000_000, true), 0);
+        assert_eq!(pn_hz_poll_left(i32::MAX, 1, false), i64::from(i32::MAX));
+        assert_eq!(
+            (pn_hz_poll_left(-1, 9, true), pn_hz_poll_left(-1, 9, false)),
+            (-1, 0),
+            "endless"
+        );
     }
 
     #[test]

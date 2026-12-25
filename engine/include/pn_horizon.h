@@ -1357,6 +1357,20 @@ int16_t pn_hz_efd_events(const struct PnEventFds *table, int32_t fd, int16_t eve
 int pn_hz_efd_poll(const struct PnEventFds *table, struct PnPollFd *polls, uint64_t n);
 
 /**
+ * Nanoseconds on a clock that only goes forward, for [`pn_hz_poll_left`].
+ */
+uint64_t pn_hz_clock(void);
+
+/**
+ * What is left of a Poll's timeout of `ms` milliseconds after it waited `ns`, 0 when it is over. The waits come in slices, one
+ * of which ends at every change of any counter. An endless wait (`ms` < 0) goes on after a change and is over after a slice
+ * without one: the caller looks around then, and asks again.
+ */
+int64_t pn_hz_poll_left(int32_t ms,
+                        uint64_t ns,
+                        bool changed);
+
+/**
  * What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is neither an eventfd nor
  * `known`, or `room` is too small.
  *

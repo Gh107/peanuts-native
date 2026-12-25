@@ -219,11 +219,11 @@ int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain 
         static int once; if (!once++) LOG("socket: Poll of %llu descriptors with one the host never made (fd %d, events %#x; %d ms): nothing ready at the timeout", (unsigned long long)n, p[i].fd, p[i].events, ms);
     }
     if (!any) { pthread_mutex_unlock(&g_efd_mu); for (uint64_t i = 0; i < n; i++) p[i].revents = 0; return sk_idle(ms); }
+    uint64_t began = pn_hz_clock();
     int ready;
-    for (int64_t left = ms;;) {
-        ready = pn_hz_efd_poll(&g_efd, p, n);
-        if (ready || !left || !efd_wait(left)) break;   // ready, a zero timeout, or a slice passed with no change
-        if (left > 0) left = left > 100 ? left - 100 : 0;
+    for (int64_t left = ms; !(ready = pn_hz_efd_poll(&g_efd, p, n)) && left;) {
+        bool changed = efd_wait(left);
+        left = pn_hz_poll_left(ms, pn_hz_clock() - began, changed);
     }
     pthread_mutex_unlock(&g_efd_mu);
     return ready;
