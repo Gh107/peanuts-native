@@ -362,9 +362,9 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     pn_vkb_times_keep(k);   // the slot's segment timestamps, kept for reports whose effects run later (carried to a signal), before this use resets them
     uint64_t done = vka_done();
     for (unsigned i = 0; i < NSLOT; i++) if (g_slot[i].fence <= done) pn_vkb_times_done(i);
+    vka_enc_sync();   // the pools: the reset of this slot's command buffers (vka_enc_reset_ahead) is done; where there was none, the begin resets
     aux_sub_reset(k);
     g_cb = g_slot[k].cb;
-    vka_enc_sync();   // the pools: the reset of this slot's command buffers (vka_enc_reset_ahead) is done; where there was none, the begin resets
     vk.vkBeginCommandBuffer(g_cb, &g_once);
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     // The frame the GPU time goes to (gpb_gpu_ms: the frame step's GPU cost, the [longframe] lines, the GPU clock floor, the ADPF reports) is the frame the game
@@ -642,7 +642,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
              (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, (g_sub_t0 % 1000000000000ull) / 1e6, ms_now());
     g_cb = VK_NULL_HANDLE;
     unsigned kn = g_slot_i % NSLOT;   // the slot the next submission takes
-    if (!g_slot[kn].vf_on && g_slot[kn].fence <= vka_done()) vka_enc_reset_ahead(g_slot[kn].cb, g_slot[kn].x, NCHUNK);
+    if (!vka_hung() && !g_slot[kn].vf_on && g_slot[kn].fence <= vka_done()) vka_enc_reset_ahead(g_slot[kn].cb, g_slot[kn].x, NCHUNK);
     return fence;
 }
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
