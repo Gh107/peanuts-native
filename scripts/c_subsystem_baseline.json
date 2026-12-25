@@ -306,7 +306,7 @@
     "engine/host/hle_audren.c": 586,
     "engine/host/hle_audren_svc.c": 190,
     "engine/host/hle_bigstack.c": 129,
-    "engine/host/hle_cheats.c": 1717,
+    "engine/host/hle_cheats.c": 1495,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
