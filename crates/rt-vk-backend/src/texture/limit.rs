@@ -27,15 +27,59 @@ use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
 const SWEEP_FRAMES: u64 = 60;
+/// Frames to skip before another proactive dead-image sweep over the cache limit
+/// when the previous proactive sweep found no dead images.
+const PROACTIVE_BACKOFF_FRAMES: u64 = 10;
 /// On Arm's driver, cap non-urgent dead-image sweeps so a 200-image burst does not hit mid-race.
 const ARM_DEAD_SWEEP_CAP: usize = 16;
 
-fn sweep_dead_cap(arm_driver: bool, urgent: bool, count: usize) -> usize {
-    if arm_driver && !urgent {
+fn sweep_dead_cap(arm_driver: bool, force: bool, count: usize) -> usize {
+    if arm_driver && !force {
         count.min(ARM_DEAD_SWEEP_CAP)
     } else {
         count
     }
+}
+
+fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
+    !pressed && !urgent
+}
+
+fn proactive_sweep_due(next_at: u64, frame: u64) -> bool {
+    frame >= next_at
+}
+
+fn next_proactive_frame(frame: u64, found_dead: bool) -> u64 {
+    if found_dead {
+        frame + 1
+    } else {
+        frame + PROACTIVE_BACKOFF_FRAMES
+    }
+}
+
+/// Next frame eligible for a proactive dead-image sweep over the cache limit.
+static PROACTIVE_SWEEP_AT: AtomicU64 = AtomicU64::new(0);
+/// Cumulative dead GPU-written image evictions, independent of the 64-line log cap.
+static DEAD_EVICTED_N: AtomicU64 = AtomicU64::new(0);
+static DEAD_EVICTED_BYTES: AtomicU64 = AtomicU64::new(0);
+static DEAD_SUPERSEDED_EVICTED_N: AtomicU64 = AtomicU64::new(0);
+static DEAD_ORPHAN_EVICTED_N: AtomicU64 = AtomicU64::new(0);
+
+/// Snapshot of cumulative dead GPU-written image evictions:
+/// `(images, bytes, superseded, orphaned)`.
+pub fn dead_evicted_totals() -> (u64, u64, u64, u64) {
+    (
+        DEAD_EVICTED_N.load(Relaxed),
+        DEAD_EVICTED_BYTES.load(Relaxed),
+        DEAD_SUPERSEDED_EVICTED_N.load(Relaxed),
+        DEAD_ORPHAN_EVICTED_N.load(Relaxed),
+    )
+}
+
+#[derive(Default)]
+struct DeadSweep {
+    marked: Option<usize>,
+    found_dead: bool,
 }
 /// What sweeps gave back because the images were too many, and when: the GPU is done with it a few frames later.
 static GOING: AtomicU64 = AtomicU64::new(0);
@@ -331,21 +375,23 @@ impl Tex {
     /// draws its targets at a new size over the same memory (1530x861, 1361x766, ...), so every size made an image, and the old ones
     /// stayed until the GPU ran out of memory (issue #1499). `DM_VK_IMG_DEAD=0`: only counted.
     ///
-    /// `warned`: the system asks for memory. Returns how many images `mark_registered` marked, if it had to be asked.
+    /// `force`: bypass the sweep interval and the Arm burst cap.
+    /// `urgent`: the system asks for memory or VRAM allocation failed (`feed()`): evict kept named images too, even when
+    /// more than 1536 MiB of system RAM is free.
     unsafe fn sweep_dead(
         &self,
         c: *mut PnTexCache,
         frame: u64,
+        force: bool,
         urgent: bool,
-        warned: bool,
-    ) -> Option<usize> {
+    ) -> DeadSweep {
         let host = &self.host.limit;
         // SAFETY: the cache, here to the end.
         let b = unsafe { &raw mut (*c).budget };
         // SAFETY: as above.
         unsafe {
-            if !urgent && frame < (*b).sweep_at {
-                return None;
+            if !force && frame < (*b).sweep_at {
+                return DeadSweep::default();
             }
             (*b).sweep_at = frame + SWEEP_FRAMES;
         }
@@ -367,7 +413,7 @@ impl Tex {
                     (0, most) | (most, 0) => most,
                     (limit, budget) => limit.min(budget),
                 };
-                pressed || most != 0 && self.total_bytes(c, frame) > most
+                pressed || urgent || most != 0 && self.total_bytes(c, frame) > most
             };
             on = short;
         }
@@ -401,8 +447,8 @@ impl Tex {
             };
             let (last, size) = (im.last_frame, im.bytes);
             // the walk over the pools' textures is made once, at the first image whose object is gone. When the system is short of
-            // memory they go as before: Android would close the game next. The cache over its own limit is no such reason
-            let registered = gone && !pressed && !warned && {
+            // memory or VRAM is full they go as before: Android would close the game next. The cache over its own limit is no such reason
+            let registered = gone && keeps_named_image(pressed, urgent) && {
                 // SAFETY: the lock is held; it writes the images' `pool_frame`, and `im` is not used after it.
                 unsafe {
                     marked.get_or_insert_with(|| self.mark_registered(frame));
@@ -414,7 +460,7 @@ impl Tex {
                 0 if registered => &mut pooled,
                 0 => continue,
                 _ => {
-                    dead.push(at);
+                    dead.push((at, kind));
                     &mut found[kind as usize - 1]
                 }
             };
@@ -432,28 +478,41 @@ impl Tex {
             }
         }
         if dead.is_empty() {
-            return marked;
+            return DeadSweep {
+                marked,
+                found_dead: false,
+            };
         }
-        let evict_n = sweep_dead_cap(self.dev.arm_driver, urgent, dead.len());
+        let evict_n = sweep_dead_cap(self.dev.arm_driver, force, dead.len());
         let capped = evict_n < dead.len();
         // SAFETY: images found just now that nobody uses; evicting one leaves the others.
         let after = unsafe {
             let before = self.image_bytes(c);
             if on {
-                for &im in &dead[..evict_n] {
+                let (mut superseded_n, mut orphan_n) = (0u64, 0u64);
+                for &(im, kind) in &dead[..evict_n] {
+                    if kind == 1 {
+                        orphan_n += 1;
+                    } else {
+                        superseded_n += 1;
+                    }
                     self.evict_written(c, im, frame, PN_MEM_SH_DROP_DEAD);
                 }
                 if capped {
                     // Drain remaining dead images across subsequent frames instead of waiting SWEEP_FRAMES.
                     (*b).sweep_at = frame + 1;
                 }
+                let freed = before.saturating_sub(self.image_bytes(c));
                 if short && !pressed {
-                    let gone = before.saturating_sub(self.image_bytes(c));
-                    GOING.store(going(frame) + gone, Relaxed);
+                    GOING.store(going(frame) + freed, Relaxed);
                     GOING_AT.store(frame, Relaxed);
                 }
+                DEAD_EVICTED_N.fetch_add(evict_n as u64, Relaxed);
+                DEAD_EVICTED_BYTES.fetch_add(freed, Relaxed);
+                DEAD_SUPERSEDED_EVICTED_N.fetch_add(superseded_n, Relaxed);
+                DEAD_ORPHAN_EVICTED_N.fetch_add(orphan_n, Relaxed);
                 (*b).gone_n += evict_n as u64;
-                (*b).gone_bytes += before.saturating_sub(self.image_bytes(c));
+                (*b).gone_bytes += freed;
             }
             self.image_bytes(c)
         };
@@ -481,7 +540,10 @@ impl Tex {
                 i32::from(on)
             ));
         }
-        marked
+        DeadSweep {
+            marked,
+            found_dead: true,
+        }
     }
 
     /// Whether another image over the storage of `im` was used after it.
@@ -534,7 +596,7 @@ impl Tex {
         // SAFETY: the cache, here to the end. Dead targets go whatever the cache's size.
         let urgent = unsafe { self.feed(c, frame) } || warned;
         // SAFETY: as above.
-        let mut marked = unsafe { self.sweep_dead(c, frame, urgent, warned) };
+        let mut marked = unsafe { self.sweep_dead(c, frame, urgent, urgent) }.marked;
         let cfg = self.limit_cfg();
         // SAFETY: as above.
         unsafe { self.measure(c, &cfg, frame, urgent) };
@@ -546,18 +608,19 @@ impl Tex {
         // SAFETY: as above.
         let mut total = unsafe { self.total_bytes(c, frame) };
         // Over it the dead ones go before the textures below, which the game may need again. Not left to the sweep's turn: these
-        // would be back under the limit by then.
-        static SWEPT: AtomicU64 = AtomicU64::new(0);
+        // would be back under the limit by then. If a proactive sweep finds nothing dead, skip the next 10 frames.
         let switch = self.live().map_or(-1, |l| l.img_dead.load(Relaxed));
         if limit != 0
             && total > limit
             && switch < 0
             && !self.gated(switch, PnEpochGateId::VkImgDead)
-            && SWEPT.swap(frame, Relaxed) != frame
+            && proactive_sweep_due(PROACTIVE_SWEEP_AT.load(Relaxed), frame)
         {
             // SAFETY: as above.
             unsafe {
-                marked = self.sweep_dead(c, frame, true, warned).or(marked);
+                let extra = self.sweep_dead(c, frame, true, urgent);
+                PROACTIVE_SWEEP_AT.store(next_proactive_frame(frame, extra.found_dead), Relaxed);
+                marked = extra.marked.or(marked);
                 total = self.total_bytes(c, frame);
             }
         }
@@ -784,8 +847,9 @@ impl Tex {
         };
         let pressed = b.state.pressed;
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let (dead_n, dead_bytes, dead_sup, dead_orp) = dead_evicted_totals();
         format!(
-            "texture cache: limit {:.0} MiB, images {:.0} MiB in {n} (working set {:.0} MiB), MemAvailable {:.0} of {:.0} MiB (reserve {:.0}, {}), PSI some avg10 {:.1} % / full {:.1} % ({}); made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written evicted {} ({:.0} MiB), drawn once kept {} ({:.0} MiB)",
+            "texture cache: limit {:.0} MiB, images {:.0} MiB in {n} (working set {:.0} MiB), MemAvailable {:.0} of {:.0} MiB (reserve {:.0}, {}), PSI some avg10 {:.1} % / full {:.1} % ({}); made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written evicted {} ({:.0} MiB), drawn once kept {} ({:.0} MiB); dead GPU-written evicted {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
             mib(b.limit),
             mib(bytes),
             mib(b.ws),
@@ -817,7 +881,8 @@ impl Tex {
             b.gpu_gone_n,
             mib(b.gpu_gone_bytes),
             b.once_n,
-            mib(b.once_bytes)
+            mib(b.once_bytes),
+            mib(dead_bytes)
         )
     }
 }
@@ -973,5 +1038,26 @@ mod tests {
         assert_eq!(sweep_dead_cap(true, true, 200), 200);
         assert_eq!(sweep_dead_cap(false, false, 200), 200);
         assert_eq!(sweep_dead_cap(false, true, 200), 200);
+    }
+
+    #[test]
+    fn proactive_sweep_backs_off_10_frames_when_empty() {
+        assert!(proactive_sweep_due(0, 100));
+        let empty = next_proactive_frame(100, false);
+        assert_eq!(empty, 110);
+        for f in 100..110 {
+            assert!(!proactive_sweep_due(empty, f), "backoff active at frame {f}");
+        }
+        assert!(proactive_sweep_due(empty, 110));
+        assert_eq!(next_proactive_frame(110, true), 111);
+        assert!(proactive_sweep_due(111, 111));
+    }
+
+    #[test]
+    fn urgent_does_not_keep_named_dead_images() {
+        assert!(keeps_named_image(false, false));
+        assert!(!keeps_named_image(true, false));
+        assert!(!keeps_named_image(false, true));
+        assert!(!keeps_named_image(true, true));
     }
 }
