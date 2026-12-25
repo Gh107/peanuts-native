@@ -813,7 +813,7 @@ mod tests {
 
     #[test]
     fn write_cstr_truncates_at_utf8_boundary() {
-        let mut buf = [0i8; 8];
+        let mut buf = [0 as std::ffi::c_char; 8];
         // "abc\u{2192}d": arrow is 3 bytes (3..6), cap=6 gives room for 5 bytes -> cut at 3
         unsafe { write_cstr("abc\u{2192}d", buf.as_mut_ptr(), 6) };
         let s = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }

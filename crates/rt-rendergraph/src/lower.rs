@@ -224,7 +224,7 @@ pub struct QueueState {
     pub rt_key: Option<u64>,
     pub scissor: Option<[i32; 4]>,
     pub programs: [Option<ProgramFacts>; STAGES],
-    /// `programs` as the draws ask for them (`QueueState::rebound`).
+    /// `programs` as the draws ask for them (`QueueState::bind_program`).
     pub(crate) bound: Bound,
     /// A task or mesh program may be bound unseen, which a mesh draw would run. (No other draw
     /// does, and most games never bind one: it is no unknown program of theirs.)
@@ -252,20 +252,27 @@ pub struct QueueState {
     pub raster: Raster,
 }
 
-/// What the draws of a program binding share, worked out once a bind.
+/// What the draws of a program binding share, by stage (a bit each), worked out at its bind.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub(crate) struct Bound {
-    /// A stage's shaders were not resolved yet.
-    unknown: bool,
+    /// Its shaders were not resolved yet.
+    unknown: u8,
     /// Rule B3: a shader before the pixel shader reads an image or memory or writes memory, as
     /// far as the replay could tell (an unknown program does).
     /// shortcut: vertex fetch, index and indirect reads from memory that also holds a render target
     /// are not seen. Harmless while the replay keeps images in memory of their own: a target's
     /// bytes reach buffer memory only through its copies, which end a quiet stretch. Upgrade
     /// (render targets' memory ranges in `RtSet`) when images are bound on pool memory.
-    loud: bool,
-    /// Rule L8: a stage, the pixel shader's included, may read an image or write memory.
-    reads_images: bool,
+    loud: u8,
+    /// Rule L8: it, the pixel shader's included, may read an image or write memory.
+    reads_images: u8,
+}
+
+impl Bound {
+    /// What a draw's marks say of it.
+    fn marks(self) -> [bool; 3] {
+        [self.unknown, self.loud, self.reads_images].map(|b| b != 0)
+    }
 }
 
 /// The raw `OP_BIND_STATE` words and the first viewport (nvn_obj.h `color_st`, `ms_st`,
@@ -297,36 +304,44 @@ impl QueueState {
             mesh_unseen: true,
             ..Self::default()
         };
-        q.programs[..STAGE_COMPUTE as usize].fill(Some(ProgramFacts::default())); // (not known)
+        q.bind_program(!MESH_STAGES, Some(ProgramFacts::default())); // (not known)
         q.forget_draw_state();
-        q.rebound();
         q
     }
 
     /// The replay drops a finalized program from every queue's bindings (`vka_rp_prog_forget`);
     /// that is not in the record stream, so the replay's side calls this.
     pub fn forget_program(&mut self, key: u64) {
-        for p in &mut self.programs {
-            if p.is_some_and(|f| f.key == key) {
-                *p = None;
-            }
-        }
-        self.rebound();
+        let bound = |p: &Option<ProgramFacts>| p.is_some_and(|f| f.key == key);
+        let stages = (0..STAGES).filter(|&st| bound(&self.programs[st]));
+        self.bind_program(stages.fold(0, |m, st| m | 1 << st), None);
     }
 
-    /// `programs` changed.
-    fn rebound(&mut self) {
-        self.bound = Bound::default();
-        for (st, p) in self.programs.iter().enumerate() {
-            let Some(p) = p else { continue };
-            let fragment = st as u32 == STAGE_FRAGMENT;
-            self.bound.unknown |= !p.known;
-            self.bound.loud |= !fragment && !(p.known && p.pre_frag_quiet);
-            self.bound.reads_images |= !(p.known
-                && p.img_read_free
-                && p.writing_stages == 0
-                && (!fragment || p.fs.is_some_and(|fs| fs.unbounded_reads & 2 == 0)));
+    /// Binds a program for `stages`, or nothing. (The compute stage is none of a draw's.)
+    fn bind_program(&mut self, stages: u32, prog: Option<ProgramFacts>) {
+        let stages = stages & 0xff & !(1 << STAGE_COMPUTE);
+        for (st, p) in self.programs.iter_mut().enumerate() {
+            if stages >> st & 1 != 0 {
+                *p = prog;
+            }
         }
+        let (stages, fragment) = (stages as u8, 1u8 << STAGE_FRAGMENT);
+        let is = |set: bool, of: u8| if set { stages & of } else { 0 };
+        let mut now = Bound::default();
+        if let Some(p) = prog {
+            let quiet = p.known && p.pre_frag_quiet;
+            let no_images = p.known && p.img_read_free && p.writing_stages == 0;
+            let fs_no_images = no_images && p.fs.is_some_and(|fs| fs.unbounded_reads & 2 == 0);
+            now = Bound {
+                unknown: is(!p.known, 0xff),
+                loud: is(!quiet, !fragment),
+                reads_images: is(!no_images, !fragment) | is(!fs_no_images, fragment),
+            };
+        }
+        let b = &mut self.bound;
+        b.unknown = b.unknown & !stages | now.unknown;
+        b.loud = b.loud & !stages | now.loud;
+        b.reads_images = b.reads_images & !stages | now.reads_images;
     }
 
     /// The colour slots a draw may write: those its write mask enables and its pixel shader has an
@@ -433,7 +448,7 @@ impl QueueState {
     /// Rule L8: true only if no bound shader stage (including fragment) can read images/textures
     /// or write memory, the draw is not a mesh draw, and transform feedback is inactive.
     fn draw_img_safe(&self, mesh: bool) -> bool {
-        !(mesh || self.tf_active || self.bound.reads_images)
+        !(mesh || self.tf_active || self.bound.reads_images != 0)
     }
 
     /// Rule L7: what a draw does to the depth and stencil attachment (`DS_*`), as the replay sets
@@ -467,7 +482,7 @@ impl QueueState {
 }
 
 /// One submission, lowered.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Lowered {
     /// The ops that are not state, by record.
     pub ops: Vec<(u32, PlanOp)>,
@@ -507,13 +522,38 @@ pub struct Lowered {
     l8_breaks: Vec<u32>,
     /// Rule L6: overwrite candidate draws in op order.
     pub l6: Vec<L6Op>,
+    /// The render-target records met, each once: a game goes back to the same few targets many times a
+    /// submission, and what a record stands for is asked at one time for all of it.
+    resolved: Vec<Resolved>,
     /// Index of the queue's active `RtSet` in `targets` while lowering.
     cur_rt_idx: Option<u32>,
     /// The last op is a draw or a run of draws that a draw with the same marks goes on with
     /// ([`Lowered::again`]).
     run: bool,
-    /// No record since could change the marks of a plain draw ([`plain_draw`]).
+    /// No record since changed the marks of a plain draw ([`plain_draw`]).
     same: bool,
+}
+
+/// What one `OP_SET_RT` record stands for: its index in `Lowered::targets` and its keys
+/// (`QueueState::ds_key`, `rt_key`).
+#[derive(Copy, Clone, Debug)]
+struct Resolved {
+    rec: PSetRt,
+    rt: u32,
+    ds_key: u64,
+    rt_key: Option<u64>,
+}
+
+/// Two render-target records name the same targets: what a slot past the count holds says nothing.
+fn same_record(a: &PSetRt, b: &PSetRt) -> bool {
+    let n = usize::try_from(a.n).unwrap_or(0).min(8);
+    a.n == b.n
+        && a.color[..n] == b.color[..n]
+        && a.depth == b.depth
+        && a.has_cview[..n] == b.has_cview[..n]
+        && a.has_dview == b.has_dview
+        && a.cview[..n] == b.cview[..n]
+        && a.dview == b.dview
 }
 
 /// One draw recorded for rule L6 overwrite candidate proof lookup.
@@ -691,6 +731,7 @@ impl Lowered {
         let mut o = std::mem::take(self);
         o.ops.clear();
         o.targets.clear();
+        o.resolved.clear();
         o.cond_ops.clear();
         o.reads.clear();
         o.loud.clear();
@@ -701,6 +742,7 @@ impl Lowered {
         *self = Self {
             ops: o.ops,
             targets: o.targets,
+            resolved: o.resolved,
             cond_ops: o.cond_ops,
             reads: o.reads,
             loud: o.loud,
@@ -1653,7 +1695,7 @@ fn lower_one(
     gather: Gather,
     out: &mut Lowered,
 ) -> PlanOp {
-    out.same = false;
+    let same = std::mem::take(&mut out.same);
     if r.op == OP_SET_RT {
         q.stale = false;
     }
@@ -1686,35 +1728,44 @@ fn lower_one(
     match r.op {
         OP_SET_RT => {
             let p = r.read::<PSetRt>();
-            let rt = facts.targets(&p);
-            q.targets = Some(rt);
-            q.ds_key = Some(att_identity(
-                p.depth,
-                rt.depth.map_or(0, |d| d.serial),
-                p.has_dview != 0,
-                &p.dview,
-                facts.serial_keep(),
-            ));
-            q.rt_key = rt_key(&p, &rt, facts.serial_keep());
-            let idx = out.intern(rt);
-            out.cur_rt_idx = Some(idx);
-            PlanOp::SetRt(idx)
+            let t = out.resolved.iter().rev().find(|t| same_record(&t.rec, &p));
+            let t = t.copied().unwrap_or_else(|| {
+                let rt = facts.targets(&p);
+                let t = Resolved {
+                    rec: p,
+                    rt: out.intern(rt),
+                    ds_key: att_identity(
+                        p.depth,
+                        rt.depth.map_or(0, |d| d.serial),
+                        p.has_dview != 0,
+                        &p.dview,
+                        facts.serial_keep(),
+                    ),
+                    rt_key: rt_key(&p, &rt, facts.serial_keep()),
+                };
+                out.resolved.push(t);
+                t
+            });
+            if out.cur_rt_idx != Some(t.rt) {
+                q.targets = Some(out.targets[t.rt as usize]);
+            }
+            (q.ds_key, q.rt_key) = (Some(t.ds_key), t.rt_key);
+            out.cur_rt_idx = Some(t.rt);
+            PlanOp::SetRt(t.rt)
         }
         OP_SCISSOR => {
             let s = r.read::<PScissor>();
             q.scissor = Some([s.x, s.y, s.w, s.h]);
+            out.same = same;
             PlanOp::State
         }
         OP_BIND_PROGRAM => {
             let b = r.read::<PBindProgram>();
             let (mask, prog) = facts.bind(b.prog, b.stages as u32);
-            for st in 0..STAGES as u32 {
-                if st != STAGE_COMPUTE && mask >> st & 1 != 0 {
-                    q.programs[st as usize] = prog;
-                }
-            }
+            let before = q.bound.marks();
+            q.bind_program(mask, prog);
+            out.same = same && q.bound.marks() == before;
             q.mesh_unseen &= mask & MESH_STAGES == 0;
-            q.rebound();
             PlanOp::State
         }
         OP_BIND_VBUF | OP_BIND_VBUF1 => {
@@ -1780,7 +1831,11 @@ fn lower_one(
                 BIND_STATE_COLOR => q.raster.color = Some(word),
                 BIND_STATE_MS => q.raster.ms = b.bytes[..10].try_into().ok(),
                 BIND_STATE_POLY => q.raster.poly = Some(word),
-                BIND_STATE_DS => q.raster.ds = b.bytes[..8].try_into().ok().map(u64::from_le_bytes),
+                BIND_STATE_DS => {
+                    let before = q.ds_uses(false);
+                    q.raster.ds = b.bytes[..8].try_into().ok().map(u64::from_le_bytes);
+                    out.same = same && q.ds_uses(false) == before;
+                }
                 _ => {}
             }
             PlanOp::State
@@ -1878,7 +1933,7 @@ fn lower_one(
                         } else {
                             (None, Some(r.read::<PDrawIdx>()))
                         };
-                        if q.bound.unknown || q.mesh_unseen && mesh {
+                        if q.bound.unknown != 0 || q.mesh_unseen && mesh {
                             out.doubt(UNCERTAIN_PROGRAM);
                         }
                         // a draw the render condition may skip was just listed
@@ -1961,7 +2016,7 @@ fn lower_one(
                     key: q.ds_key,
                     uses,
                     targets: q.rt_key,
-                    loud: draw && q.bound.loud,
+                    loud: draw && q.bound.loud != 0,
                 };
                 let l8 = L8Op {
                     op: out.count,
@@ -1976,7 +2031,7 @@ fn lower_one(
                     && !gather.plan
                     && !gather.l6
                     && cond == RenderCond::Draw
-                    && !(q.stale || q.bound.unknown || q.tf_active && !q.tf_captured)
+                    && !(q.stale || q.bound.unknown != 0 || q.tf_active && !q.tf_captured)
                     && plain_draw(r);
                 if out.mark(ds, l8, goes_on) {
                     return PlanOp::State;
@@ -2720,6 +2775,61 @@ mod tests {
             (0, None, None)
         );
         assert_eq!(l.uncertain, 0);
+    }
+
+    #[test]
+    fn a_target_record_is_resolved_once_a_submission_unless_a_field_of_it_differs() {
+        struct Asked(Mock, u32);
+        impl Facts for Asked {
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                self.1 += 1;
+                self.0.targets(rt)
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                self.0.bind(prog, stages)
+            }
+        }
+        let base = || PSetRt {
+            n: 2,
+            color: [3, 4, 0, 0, 0, 0, 0, 0],
+            has_cview: [1, 1, 0, 0, 0, 0, 0, 0],
+            depth: 9,
+            has_dview: 1,
+            ..zeroed()
+        };
+        let asked = |change: fn(&mut PSetRt)| {
+            let mut other = base();
+            change(&mut other);
+            let mut seg = [&base(), &other, &base(), &other]
+                .map(|p| rec(OP_SET_RT, &bytes(p)))
+                .concat();
+            seg.extend(rec(OP_END, &[]));
+            let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+            let (handles, mut out) = ([0x1000u64], Lowered::default());
+            let mut times = [0; 2];
+            for n in &mut times {
+                let (mut facts, mut q) = (Asked(Mock, 0), QueueState::default());
+                let ops = SubmissionView::new(&handles, &segs);
+                lower_into(ops.ops(), &mut facts, &mut q, Gather::all(), 99, &mut out).unwrap();
+                assert_eq!(out.ops.len(), 4);
+                *n = facts.1;
+            }
+            assert_eq!(times[0], times[1], "the next submission asks again");
+            times[0]
+        };
+        assert_eq!(asked(|_| {}), 1);
+        assert_eq!(asked(|p| (p.color[2], p.cview[5][1]) = (7, 7)), 1);
+        let differ: [fn(&mut PSetRt); 8] = [
+            |p| p.n = 1,
+            |p| p.color[1] = 5,
+            |p| p.has_cview[1] = 0,
+            |p| p.cview[1][2] = 5,
+            |p| p.depth = 5,
+            |p| p.has_dview = 0,
+            |p| p.dview[3] = 5,
+            |p| p.dview[0] = 1,
+        ];
+        assert_eq!(differ.map(asked), [2; 8]);
     }
 
     #[test]
