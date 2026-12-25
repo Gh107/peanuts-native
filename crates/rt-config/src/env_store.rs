@@ -125,6 +125,12 @@ fn switch(key: &str) -> Option<bool> {
     Some(number.any(|d| d != b'0'))
 }
 
+/// `DM_THERMAL_CAP=0`, read once: nothing is taken back for the phone's headroom (`rt-gpu-hal` `heat.rs`).
+pub fn thermal_cap_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| switch("DM_THERMAL_CAP") == Some(false))
+}
+
 /// `DM_SPARSE3D_STD`, read once: 0 keeps the automatic layout of a sparse 3D texture, to compare (`rt-texture` `layout`).
 pub fn sparse_3d_standard() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

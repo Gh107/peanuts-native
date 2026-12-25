@@ -217,6 +217,7 @@ static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pth
 static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
     int s = th_status();
     *headroom = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
+    pn_hal_live_heat(s, *headroom);
     return s;
 }
 // the thermal state on iOS's scale (0 nominal, 1 fair, 2 serious, 3 critical) for nvn_present.c's thermal cap (frame rates above 30 hold 30 while serious or worse) and
@@ -235,9 +236,6 @@ int dm_thermal_now(void) {
         atomic_store_explicit(&cached, (int)pn_hal_thermal_scale(s), memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed);
     }
     return atomic_load_explicit(&cached, memory_order_relaxed);
-}
-static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
-    pn_hal_pace_cpu(b, n);
 }
 // "now/cap" MHz of the GPU (KGSL: gpuclk and max_gpuclk in Hz, the cap lowered by thermal limits; else devfreq's cur_freq / max_freq), "not readable" where neither is.
 // With the CPU's it tells a frame held by a clock cap (Forgejo #224, #248, #264: CPU caps of 1.7-2.0 GHz on a Galaxy S25 with Qualcomm's driver while the GPU clock floor
@@ -285,7 +283,8 @@ static void pace_cost(uint64_t f, double nf, double rec_ms) {
     rtid = rt; etid = et; if (rok) r0 = r1; if (eok) e0 = e1; b0 = bg; p0 = pr; c0 = cm; sl0 = sl; jn0 = jn; ji0 = ji; ce0 = ce; cu0 = cu; cs0 = cs; ql0 = ql; qc0 = qc; qn0 = qn; for (int i = 0; i < 4; i++) qh0[i] = qh[i];
 }
 static void pace_tick(double period_s) {
-    if (pn_hal_live_due()) vka_hal_live_adapt_tick(th_status(), 0u, 0u);   // the adaptive HAL's own tick, every 5 s whether or not the pace log is on (the status only: a second headroom read soon after one reads NaN)
+    static float head = __builtin_nanf("");   // read at the tick alone: a second read soon after one gives NaN
+    if (pn_hal_live_due()) vka_hal_live_adapt_tick(pace_thermal(&head), 0u, 0u);   // the adaptive HAL's own tick, every 5 s whether or not the pace log is on
     static PnPace P; static uint64_t sampled;
     int ms = PERF_LIVE_I32(pace_log_ms, 5000); if (ms <= 0) return;
     uint64_t now = now_ns(), f = vka_frame(), draws = 0, rec = 0, cpu = vka_worker_sub_cpu(); gpb_stats(NULL, &draws); vka_worker_waits(NULL, &rec);
@@ -297,9 +296,9 @@ static void pace_tick(double period_s) {
     if (f > 10 && f - 10 > sampled) sampled = f - 10;
     if (now - P.t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
-    char itv[96], cpus[160], gpus[48]; pn_sched_pace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
+    char itv[96], cpus[160], gpus[48]; pn_sched_pace_intervals(&P, itv, sizeof itv); pn_hal_pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
-    float head; int th = pace_thermal(&head);
+    int th = th_status();
     int pct = adpf_plan_now(0, adpf_gpu_ok()).span_pct;
     pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);

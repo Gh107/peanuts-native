@@ -17,7 +17,7 @@ use crate::frame_step::{
     PnFrameStepGpu,
 };
 use crate::rate_auto::{self, PN_FPS_LIMIT_AUTO};
-use rt_config::env_store::{auto_rates, game_clock};
+use rt_config::env_store::{auto_rates, game_clock, thermal_cap_off};
 use rt_config::log::{Lines, log};
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst,
@@ -601,6 +601,7 @@ pub extern "C" fn pn_sched_rate_chosen(limit: i32, own: i32) -> i32 {
 /// `DM_PRESENT_HZ` (0: presents are not paced) and `DM_PRESENT_INTERVAL` (`display`: one frame a vsync).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_rate_config(hz: i32, display: bool) {
+    rt_gpu_hal::heat::ignore(thermal_cap_off());
     RATE.hz.store(hz, Relaxed);
     RATE.display.store(display, Relaxed);
 }

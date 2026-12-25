@@ -1288,6 +1288,13 @@ void pn_guard_hold(bool on);
  */
 void pn_guard_stop(void);
 
+/**
+ * One tick, before [`crate::pn_hal_live_step`]'s: Android's thermal status (-1 unknown) and headroom (NaN unknown). Logs a
+ * line when the phone begins or ends to be about to throttle, or to hold its main cores.
+ */
+void pn_hal_live_heat(int32_t status,
+                      float headroom);
+
 PnGpuBackend pn_hal_classify_backend(int32_t driver_id, uint32_t vendor_id, uint32_t api_version);
 
 struct PnLsfgDefaults pn_hal_lsfg_defaults(PnGpuBackend backend,

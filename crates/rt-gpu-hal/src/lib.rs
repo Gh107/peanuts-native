@@ -17,6 +17,7 @@ pub mod defaults;
 pub mod device_facts;
 pub mod glattr;
 pub mod guard;
+pub mod heat;
 pub mod hal;
 pub mod live;
 pub mod panvk_hints;
@@ -66,6 +67,7 @@ pub use glattr::{
     PN_GLATTR_RENDERABLE_TYPE, PN_GLATTR_WIDE_REFUSED_COUNT, PN_GLATTR_WIDE_WRAPPED_COUNT,
     WIDE_REFUSED as GLATTR_WIDE_REFUSED, WIDE_WRAPPED as GLATTR_WIDE_WRAPPED,
 };
+pub use heat::pn_hal_live_heat;
 pub use live::{
     due_at, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim,
     pn_hal_live_due, pn_hal_live_reset, pn_hal_live_staging_burst_pct, pn_hal_live_step,

@@ -347,6 +347,7 @@ pub extern "C" fn pn_hal_live_reset() {
             thermal_retry_ticks: 0,
         };
     }
+    crate::heat::reset();
     TRIM.store(0, Ordering::Relaxed);
     STAGING.store(100, Ordering::Relaxed);
     FLOOR_CAP.store(100, Ordering::Relaxed);
@@ -411,7 +412,8 @@ pub unsafe extern "C" fn pn_hal_live_step(
     }
     let sample = PnAdaptiveSample {
         temp_c_tenths,
-        android_thermal_status: thermal_status.clamp(0, 5) as u8,
+        // (about to throttle counts as severe)
+        android_thermal_status: thermal_status.clamp(if crate::heat::near_severe() { 3 } else { 0 }, 5) as u8,
         avail_ram_mb: avail_mb,
         total_ram_mb: total_mb,
         frame_ms_tenths,

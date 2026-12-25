@@ -23,12 +23,16 @@
 //! profile): others would play in slow motion. Without that word the profile's own limit stays. `Rate::present` has the rest of
 //! the conditions.
 //!
+//! A phone about to throttle (`rt-gpu-hal` `heat.rs`) gets the next lower rate, another one after half a minute, and no higher
+//! one until it has cooled down. What it runs at then is not kept.
+//!
 //! The rate a game ran at longest is kept for this GPU and driver build (`rt-gpu-hal` `guard.rs`): the next start begins there,
 //! the first one at the limit its profile recommends (30 in heavy games).
 
 use rt_config::env_store::auto_rates;
 use rt_config::log::log;
 use rt_gpu_hal::guard::{learn_rate, learned_rate};
+use rt_gpu_hal::heat::near_severe;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
@@ -110,6 +114,7 @@ enum Why {
     Slow(u64, Option<u64>),
     Room(Option<u64>),
     Once,
+    Heat,
     Panel,
 }
 
@@ -131,6 +136,8 @@ struct Auto {
     changed: u64,
     patience: u64,
     why: Why,
+    /// The phone is about to throttle.
+    hot: bool,
     /// The one try without room on the GPU is made.
     tried: bool,
     /// The rates below 60 the game runs right at, each from and to.
@@ -175,6 +182,7 @@ impl Auto {
             changed: 0,
             patience: PATIENCE,
             why: Why::Panel,
+            hot: false,
             tried: false,
             allowed: &[(LOWEST, HIGHEST)],
             own: HIGHEST,
@@ -258,13 +266,23 @@ impl Auto {
             self.kept = self.look;
             self.quiet = self.quiet.max(now + SETTLE);
         }
+        if self.hot && play && now - self.changed >= PATIENCE {
+            // a step at a time, each with the time to show in the phone's heat
+            let lower = self.rates.into_iter().find(|&r| r != 0 && r < self.rate);
+            if let Some(to) = lower {
+                self.raised = None;
+                self.change(to, now, Why::Heat);
+            }
+        }
         if now < self.quiet {
             return self.rate;
         }
         self.look.frames += 1;
         self.look.time += took;
         self.raised = self.raised.map(|play| play + took);
-        self.played[self.place()] += took;
+        if !self.hot {
+            self.played[self.place()] += took;
+        }
         if gpu != 0 {
             self.look.gpu[((gpu / STEP) as usize).min(STEPS - 1)] += 1;
         }
@@ -303,7 +321,7 @@ impl Auto {
                 self.tried = false;
             }
         }
-        let higher = rates.take_while(|&r| r > self.rate).last();
+        let higher = rates.take_while(|&r| r > self.rate && !self.hot).last();
         let room = |r| if r > self.own { RESERVE_ABOVE } else { RESERVE };
         let held = now - self.changed;
         // At a lower rate some governors clock the GPU down until it fills that frame too, and its time then hides the room
@@ -372,6 +390,7 @@ pub(crate) fn frame(
         auto_.allowed = auto_rates();
         (auto_.kept_rate, auto_.own) = (learned_rate(), profile_rate(OWN.load(Relaxed)));
     }
+    auto_.hot = near_severe();
     let rate = auto_.frame(now(), gpu, refresh, play());
     let (why, learned) = (auto_.why, auto_.learned());
     drop(auto_);
@@ -416,6 +435,9 @@ fn said(was: u32, rate: u32, why: Why) -> String {
         ),
         Why::Room(t) => format!("{was} to {rate} fps, there is room for it{}", gpu(t)),
         Why::Once => format!("{was} to {rate} fps: tried once, {was} held for ten minutes"),
+        Why::Heat => format!(
+            "{was} to {rate} fps: the phone is about to throttle (DM_THERMAL_CAP=0 turns this off)"
+        ),
         Why::Panel => format!("{was} to {rate} fps: the display's refresh rate changed"),
     }
 }
@@ -749,6 +771,28 @@ mod tests {
         assert_eq!((a.rate, a.why), (60, Why::Once));
         play(&mut a, R60, &[(150, scene(60.0, 11.0, 12.0, 2.0))]);
         assert_eq!((a.rate, a.learned()), (60, Some(60)));
+    }
+
+    #[test]
+    fn a_phone_about_to_throttle_gets_a_lower_rate_step_by_step() {
+        let mut a = Auto::new();
+        play(&mut a, R120, &[(100, TITLE)]);
+        assert_eq!(a.learned(), Some(60));
+        a.hot = true;
+        let all = play(&mut a, R120, &[(300, TITLE)]);
+        let first = |rate| all.iter().position(|&r| r == rate).unwrap();
+        assert!(first(40) <= 1 && (30..=32).contains(&first(30)));
+        assert!(all[first(30)..].iter().all(|&r| r == 30));
+        assert!(said(40, 30, a.why).contains("about to throttle"));
+        assert_eq!(a.learned(), None, "the next start is a cool one");
+        a.hot = false;
+        play(&mut a, R120, &[(60, TITLE)]);
+        assert_eq!(a.rate, 60);
+        // not in a game that is right at 60 only
+        a.hot = true;
+        for _ in 0..6000 {
+            assert_eq!(a.frame(a.last + R60, 5 * MS, R120, false), 60);
+        }
     }
 
     #[test]
