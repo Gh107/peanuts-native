@@ -298,3 +298,49 @@ struct BufferRange {
     address: u64,
     size: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The records `call` makes in a command buffer with room for them: op and payload.
+    pub(super) fn commands(call: impl Fn(&mut PnNvnCommandBuffer)) -> Vec<(u32, Vec<u64>)> {
+        extern "C" fn named(_: c_int, _: u64, _: u64) {}
+        extern "C" fn place(_: *const c_void, _: u64, _: *const c_char) {}
+        extern "C" fn off(_: PnNvnRecSwitch) -> c_int {
+            0
+        }
+        unsafe extern "C" fn room(_: *mut PnNvnCommandBuffer, _: u32) {
+            unreachable!("there is room");
+        }
+        unsafe extern "C" fn call_site(_: u64, _: *mut c_char, _: usize) {}
+        unsafe extern "C" fn unmapped(_: usize, _: usize) -> u64 {
+            0
+        }
+        let host = PnNvnRecHost {
+            room,
+            named,
+            place,
+            call_site,
+            unmapped,
+            switch: off,
+        };
+        let mut memory = vec![0u64; 4096];
+        // SAFETY: zeros, as an Initialize leaves it; the host above.
+        let mut c = unsafe {
+            pn_nvn_rec_setup(&host);
+            std::mem::zeroed::<PnNvnCommandBuffer>()
+        };
+        let all = memory.as_mut_ptr_range();
+        (c.cur, c.end, c.recording) = (all.start.cast(), all.end.cast(), 2);
+        call(&mut c);
+        let words = (c.cur.addr() - all.start.addr()) / 8;
+        let (mut at, mut records) = (0, Vec::new());
+        while at < words {
+            let size = (memory[at] >> 32) as usize / 8;
+            records.push((memory[at] as u32, memory[at + 1..at + size].to_vec()));
+            at += size;
+        }
+        records
+    }
+}

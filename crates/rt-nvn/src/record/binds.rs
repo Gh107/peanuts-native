@@ -268,7 +268,20 @@ unsafe extern "C" fn bind_storage_buffers(
     }
 }
 
+/// The slots of a stage the replay keeps for the handles of `op` (`vka_bind.h`): images, samplers, or textures with the separate
+/// ones behind them.
+const fn slots(op: u32) -> c_int {
+    match op {
+        OP_BIND_IMG => 32,
+        OP_BIND_SAMP => 128,
+        _ => 2 * PN_NVN_SEPARATE_TEXTURES,
+    }
+}
+
 /// A bind of `n` handles from slot `first`; `src`, if not 0, is where the GPU reads them when it gets there.
+///
+/// NVN takes up to 128 in one call (MLB The Show 26 binds 119 and 121 textures at once), a record holds [`HANDLES`]: more go
+/// into records one behind the other. What is past the replay's table is left out.
 ///
 /// The driver writes each handle into the c2 table as a 32-bit word (texture ID in bits 0 to 19, sampler ID in 20 to 31), so the
 /// GPU never sees the upper half. EA SPORTS FC 27 binds separate textures with bit 32 set (0x1000001d1): read whole, its
@@ -284,9 +297,64 @@ unsafe fn bind_handles(
     handles: *const u64,
     src: u64,
 ) {
-    if !(0..=HANDLES).contains(&n) {
-        return log(format_args!("[RED] bind handle count {n}"));
+    // SAFETY: the game gives `n` handles.
+    unsafe {
+        if (0..=HANDLES).contains(&n) && (0..=slots(op) - n).contains(&first) {
+            bind_record(c, op, stage, first, n, handles, src);
+        } else {
+            bind_many(c, op, stage, first, n, handles, src);
+        }
     }
+}
+
+/// As [`bind_handles`], for a bind that takes more than one record or is past the replay's table.
+#[cold]
+#[inline(never)]
+unsafe fn bind_many(
+    c: &mut PnNvnCommandBuffer,
+    op: u32,
+    stage: c_int,
+    first: c_int,
+    n: c_int,
+    handles: *const u64,
+    src: u64,
+) {
+    let slots = slots(op);
+    let kept = if (0..slots).contains(&first) {
+        n.clamp(0, slots - first)
+    } else {
+        0
+    };
+    if kept != n {
+        let what = match op {
+            OP_BIND_IMG => "image",
+            OP_BIND_SAMP => "sampler",
+            _ => "texture",
+        };
+        log_first!(
+            8,
+            "[RED] {what} bind of stage {stage} first {first} count {n}: the host keeps {slots} a stage, the part past it is dropped"
+        );
+    }
+    for at in (0..kept).step_by(HANDLES as usize) {
+        let src = if src == 0 { 0 } else { src + 8 * at as u64 };
+        let n = HANDLES.min(kept - at);
+        // SAFETY: a part of the game's handles.
+        unsafe { bind_record(c, op, stage, first + at, n, handles.add(at as usize), src) };
+    }
+}
+
+/// One record of at most [`HANDLES`].
+#[inline(always)]
+unsafe fn bind_record(
+    c: &mut PnNvnCommandBuffer,
+    op: u32,
+    stage: c_int,
+    first: c_int,
+    n: c_int,
+    handles: *const u64,
+    src: u64,
+) {
     let before = offset_of!(PBindHandles, h);
     let at = start(c, op, before + 8 * n as usize);
     // SAFETY: room for them, aligned to 8; the game gives `n` handles.
@@ -439,3 +507,68 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnCommandBufferBindImage" => bind_image,
     c"nvnCommandBufferBindImages" => bind_images,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::tests::commands;
+
+    /// The binds a call records: op, first slot, handles, and where they are read from.
+    fn binds(call: impl Fn(&mut PnNvnCommandBuffer)) -> Vec<(u32, c_int, Vec<u64>, u64)> {
+        commands(call)
+            .into_iter()
+            .map(|(op, payload)| {
+                let (stage, first) = (payload[0] as u32, (payload[0] >> 32) as c_int);
+                let (n, defer) = (payload[1] as u32 as usize, payload[1] >> 32);
+                let src = payload[offset_of!(PBindHandles, src) / 8];
+                assert_eq!((stage, defer != 0), (1, src != 0));
+                let handles = &payload[offset_of!(PBindHandles, h) / 8..];
+                assert_eq!(handles.len(), n);
+                (op, first, handles.to_vec(), src)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_bind_of_many_handles_takes_several_records() {
+        let handles: Vec<u64> = (0..200).map(|i| 0x1_0000_0000 + i).collect();
+        let part = |a: u64, b: u64| (a..b).collect::<Vec<_>>();
+        let at = handles.as_ptr();
+        // SAFETY: as many handles as said.
+        let textures = binds(|c| unsafe { bind_textures(c, 1, 3, 70, at) });
+        assert_eq!(
+            textures,
+            [
+                (OP_BIND_TEX, 3, part(0, 32), 0),
+                (OP_BIND_TEX, 35, part(32, 64), 0),
+                (OP_BIND_TEX, 67, part(64, 70), 0)
+            ]
+        );
+        // SAFETY: as above.
+        let deferred = binds(|c| unsafe { bind_textures_deferred(c, 1, 0, 33, at) });
+        let src = at.addr() as u64;
+        assert_eq!((deferred[0].3, deferred[1].3), (src, src + 8 * 32));
+        // SAFETY: as above.
+        let one = binds(|c| unsafe { bind_textures(c, 1, 0, 32, at) });
+        assert_eq!(one, [(OP_BIND_TEX, 0, part(0, 32), 0)]);
+    }
+
+    #[test]
+    fn a_bind_past_the_replays_table_is_cut_there() {
+        let handles: Vec<u64> = (0..300).collect();
+        let at = handles.as_ptr();
+        let kept = |call: &dyn Fn(&mut PnNvnCommandBuffer)| {
+            binds(call).iter().map(|b| b.2.len()).sum::<usize>()
+        };
+        // SAFETY: as many handles as said, or fewer than none.
+        unsafe {
+            assert_eq!(kept(&|c| bind_images(c, 1, 30, 5, at)), 2);
+            assert_eq!(kept(&|c| bind_separate_samplers(c, 1, 100, 64, at)), 28);
+            assert_eq!(kept(&|c| bind_separate_textures(c, 1, 100, 64, at)), 28);
+            assert_eq!(kept(&|c| bind_textures(c, 1, 0, 300, at)), 256);
+            for (first, n) in [(-1, 4), (256, 1), (0, -3)] {
+                assert_eq!(binds(|c| bind_textures(c, 1, first, n, at)), []);
+            }
+        }
+    }
+}

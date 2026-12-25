@@ -75,7 +75,7 @@ static const NVNbufferRange *ranges(void) { static NVNbufferRange r[80]; for (in
 static const void *handles(void) { static uint64_t h[80]; for (int i = 0; i < 80; i++) h[i] = below(4) ? below(1ull << 32) : random_state; return h; }
 
 static void bind(NVNcommandBuffer *c) {
-    int st = small(), i = small(), n = small();
+    int st = small(), i = small(), n = small(), many = n < 0 || n > 32 ? 32 : n, slot = i < 0 ? 0 : i;   // many, slot: the old C left out a bind of more than 32 handles and recorded one past the replay's table; record/binds.rs holds what is done now
     switch (below(26)) {
         case 0: *(uint32_t *)&g->prog = (uint32_t)below(3); DO(BindProgram, c, below(3) ? (const NVNprogram *)&g->prog : NULL, st); break;
         case 1: DO(BindBlendState, c, (const NVNblendState *)&g->blend[below(STATES)]); break;
@@ -93,14 +93,14 @@ static void bind(NVNcommandBuffer *c) {
         case 13: DO(BindStorageBuffer, c, st, i, address(), size()); break;
         case 14: DO(BindStorageBuffers, c, st, i, n, ranges()); break;
         case 15: DO(BindTexture, c, st, i, below(1ull << 40)); break;
-        case 16: DO(BindTextures, c, st, i, n, handles()); break;
-        case 17: { const uint64_t *h = &g->data[below(100)]; RAW(CommandBufferBindTexturesDeferred, (NVNcommandBuffer *, NVNshaderStage, int, int, const uint64_t *), c, st, i, n, h); break; }
-        case 18: { NVNseparateTextureHandle h; memcpy(&h, handles(), 8); DO(BindSeparateTexture, c, st, i, h); break; }
-        case 19: DO(BindSeparateTextures, c, st, i, n, handles()); break;
-        case 20: { NVNseparateSamplerHandle h; memcpy(&h, handles(), 8); DO(BindSeparateSampler, c, st, i, h); break; }
-        case 21: DO(BindSeparateSamplers, c, st, i, n, handles()); break;
-        case 22: DO(BindImage, c, st, i, below(1ull << 40)); break;
-        case 23: DO(BindImages, c, st, i, n, handles()); break;
+        case 16: DO(BindTextures, c, st, slot, many, handles()); break;
+        case 17: { const uint64_t *h = &g->data[below(100)]; RAW(CommandBufferBindTexturesDeferred, (NVNcommandBuffer *, NVNshaderStage, int, int, const uint64_t *), c, st, slot, many, h); break; }
+        case 18: { NVNseparateTextureHandle h; memcpy(&h, handles(), 8); DO(BindSeparateTexture, c, st, slot, h); break; }
+        case 19: DO(BindSeparateTextures, c, st, slot, many, handles()); break;
+        case 20: { NVNseparateSamplerHandle h; memcpy(&h, handles(), 8); DO(BindSeparateSampler, c, st, slot, h); break; }
+        case 21: DO(BindSeparateSamplers, c, st, slot, many, handles()); break;
+        case 22: DO(BindImage, c, st, slot % 32, below(1ull << 40)); break;
+        case 23: DO(BindImages, c, st, slot % 8, many % 25, handles()); break;
         case 24: DO(BindTransformFeedbackBuffer, c, i, address(), size()); break;
         case 25: DO(BindTransformFeedbackBuffers, c, i, n, ranges()); break;
     }

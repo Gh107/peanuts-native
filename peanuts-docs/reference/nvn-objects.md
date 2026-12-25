@@ -230,6 +230,13 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Check:** `cargo test -p rt-nvn` (`programs.rs`: an unchanged program finds its copy again, later keys or changed stages make a new one, and copies stay in place over several chunks); `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: the record is 24 bytes, and a pipeline fits a 512-byte command buffer).
 - **Found on:** [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (1.0.4, build `1719AABFA5EAE42B`) on 0.2.2.1, every start, on Turnip and on Qualcomm's driver (#3283); with the fix a player's phone (motorola edge 50 pro, Turnip Gen8 V39) reaches the game again.
 
+### A bind of more than 32 handles was left out (every game)
+
+- **Symptom:** the log fills with `[RED] bind handle count 119` and `121`, and the game draws with missing textures.
+- **Cause:** NVN takes up to 128 handles in one `nvnCommandBufferBindTextures`, `BindTexturesDeferred`, `BindSeparateTextures`, `BindSeparateSamplers` or `BindImages`. The recorder refused every count over 32, the size of one record.
+- **Fix:** (upstream 0ab36941e8; `crates/rt-nvn` `record/binds.rs` `bind_many`) more than 32 go into records of 32 one behind the other, a deferred bind with the address of its part. What is past the replay's table of a stage (256 textures with the separate ones, 128 samplers, 32 images) is cut, with a `[RED]` line that names the kind, stage, first slot and count.
+- **Found on:** MLB The Show 26 1.0.17 on an AYN Thor: 22,080 such lines before, none after, by the upstream change. Not run here with this port.
+
 ### A copied command list read its textures from the game's next commands (Vulkan replay)
 
 - **Symptom:** Android: a list the game copied with `nvnCommandBufferCopyCommands` draws into, copies or clears textures that are none, or another texture than the game recorded.
