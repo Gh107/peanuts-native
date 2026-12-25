@@ -14,7 +14,7 @@ class FrameRateVote(unittest.TestCase):
     def test_cap_vote_preserves_generated_output(self):
         source = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text()
         start = source.index('    // the content-rate hint follows')
-        block = source[start:source.index('\n\n', start)]   # the block ends at its blank line
+        block = source[start:source.index('\n    // The frame done on the GPU', start)]
         preamble = r'''
 #include <assert.h>
 #include <math.h>

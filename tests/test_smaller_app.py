@@ -15,7 +15,7 @@ class SmallerApp(unittest.TestCase):
     def test_a_bundled_build_forgets_a_remote_ones_files(self):
         for f in ('BuildService.java', 'ModBuildService.java'):
             s = read(APP / 'main/java/dev/peanuts/build' / f)
-            self.assertRegex(s, r'if \(!Kits\.remote\(\)\) GenericProfile\.forget\(pack\);\n\s*try \{ Kits\.keep\(', f)
+            self.assertRegex(s, r'if \(!Kits\.remote\(\)( && PnkStore\.installedMeta\(this, r\.titleId\) == null)?\) GenericProfile\.forget\(pack\);[^\n]*\n\s*try \{ Kits\.keep\(', f)
 
     def test_the_smaller_app_asks_first(self):
         """The one question after an update from a bundled app: downloads start in its yes only"""

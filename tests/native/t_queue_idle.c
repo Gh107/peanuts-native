@@ -26,9 +26,9 @@ static void vka_worker_cpu_wait_end(int w) {   // (a part of a submission: nothi
     if (coming) coming--, gates++, reserved++;
 }
 static int vka_gate_pending(void) { return gates; }
-static int vka_gate_drain(uint64_t ns) {
+static int vka_gate_drain_until(uint64_t deadline) {
     assert(!pthread_mutex_trylock(&V.qmu) && !pthread_mutex_unlock(&V.qmu));
-    now += ns;
+    if (deadline > now) now = deadline;
     if (hung) hung = 1, gates = 0;
     if (blocked == reserved && !stuck) gates = 0;
     return gates;
