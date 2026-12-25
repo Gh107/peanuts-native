@@ -142,8 +142,15 @@ impl Lent {
         if o.recording == 0 {
             return (0, 0);
         }
+        if o.recording == 2 {
+            // Not a byte of the list is in guest memory (`lend` found no room for a JUMP). What lies behind `cur` is not known to be
+            // the game's for this list. The byte before it is the END of the list before, in the same grant.
+            // shortcut: a game that records only that list again frees the segment while this one lives; a segment that is never given
+            // back would end the game at the cap. Upgrade when a log shows such a game.
+            return if o.used != 0 { (cur - 1, cur) } else { (0, 0) };
+        }
         let begin = o.begin.addr();
-        let known = o.recording == 1 && begin != 0 && begin <= cur;
+        let known = begin != 0 && begin <= cur;
         let first = if known { begin } else { cur };
         // `AddCommandMemory` can switch to a disjoint guest block mid-list. `begin` still names the first block, but `used`
         // was reset at the last guest grant. A grant in the gap must not release the segment holding this list's tail.
@@ -220,8 +227,9 @@ fn set_size(o: &mut PnNvnCommandBuffer, size: u64) {
 
 /// Goes on in `size` bytes at `start`.
 ///
-/// A recording with records is linked by a JUMP. One with none yet starts here (its first record is its handle), and the
-/// bytes at the old write position are not its own: after an END that took the last bytes there is no room there at all.
+/// A recording with records is linked by a JUMP, as is one that goes on in a host segment before its first record, if there is
+/// room ([`lend`]). Another starts here (its first record is its handle): after an END that took the last bytes there is no
+/// room for a JUMP at the old write position.
 ///
 /// # Safety
 /// `o` must record in memory it was given, which has room for a JUMP at the write position of a recording with records.
@@ -258,6 +266,10 @@ unsafe fn switch(o: &mut PnNvnCommandBuffer, start: *mut u8, size: usize) {
 /// As for [`switch`].
 unsafe fn lend(o: &mut PnNvnCommandBuffer, need: usize, frame: u64, reuse_old: bool) -> bool {
     let size = segment_size(need);
+    if o.recording == 2 && !o.cur.is_null() && o.end.addr() - o.cur.addr() >= JUMP as usize {
+        // The list's first record, so that it has bytes of its own that the game gives out again once the list is dead.
+        (o.begin, o.recording) = (o.cur, 1);
+    }
     let mut l = lent();
     let start = l.segment(o, size, frame, reuse_old);
     l.times += 1;
@@ -686,6 +698,63 @@ mod tests {
         };
         assert!(add(&mut b, 2048) && busy());
         assert!(add(&mut b, 4096) && !busy());
+    }
+
+    /// A list whose first record does not fit goes to a host segment before it has a byte of its own. The memory behind its write
+    /// position may be another list's: giving that out must not free the segment.
+    #[test]
+    fn a_list_that_starts_in_a_host_segment_does_not_hang_off_its_neighbours_memory() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut memory = vec![0u64; 1024];
+        let game = pool(&mut memory);
+        // SAFETY: the objects and the memory are this test's.
+        let add = |o: &mut PnNvnCommandBuffer, at, n| unsafe {
+            assert!(pn_nvn_cmd_add(o, &game, at, n, 1, false, false));
+        };
+        // a list of `size` bytes with its END fills 128 bytes at 1024, the next one begins behind it
+        let lent_behind = |size: u32| {
+            let mut o = command_buffer();
+            add(&mut o, 1024, 128);
+            o.recording = 2;
+            record(&mut o, 27, size);
+            record(&mut o, OP_END, 8);
+            o.recording = 2;
+            // SAFETY: as above.
+            assert!(unsafe { pn_nvn_cmd_lend(&mut o, 512, 1, false) });
+            let tail = o.cur;
+            record(&mut o, 27, 512);
+            (o, tail)
+        };
+        let busy = |tail: *mut u8| {
+            let l = lent();
+            let mut held = l.segments.iter().filter(|s| s.busy);
+            held.any(|s| ptr::eq(s.start, tail))
+        };
+        // No byte is left: the memory behind the block is a neighbour's.
+        let (o, tail) = lent_behind(120);
+        assert_eq!((o.begin, o.used), (tail, 640));
+        let mut other = command_buffer();
+        add(&mut other, 1024 + 128, 512);
+        assert!(busy(tail), "the neighbour's memory is not the list's");
+        add(&mut other, 1024, 128);
+        assert!(!busy(tail));
+
+        // There is room for a JUMP: it is the list's first record, and its 16 bytes are the list's.
+        let (o, tail) = lent_behind(96);
+        let at = game.mem.wrapping_add(1024 + 104);
+        assert_eq!((o.begin, o.recording, o.used), (at, 1, 104 + 16 + 512));
+        extern "C" fn all_mapped(_: usize, _: usize) -> u64 {
+            0
+        }
+        let mut from = Source::new(o.begin);
+        // SAFETY: the list above.
+        assert_eq!(unsafe { next_record(&mut from, all_mapped) }, 512);
+        assert!(ptr::eq(from.at, tail));
+        add(&mut other, 1024 + 120, 512);
+        add(&mut other, 1024 - 64, 64 + 104);
+        assert!(busy(tail));
+        add(&mut other, 1024 + 104, 64);
+        assert!(!busy(tail));
     }
 
     /// Pokémon Mystery Dungeon: Rescue Team DX reads Used before `EndRecording` and adds its next memory there.
