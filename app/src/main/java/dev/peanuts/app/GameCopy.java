@@ -111,7 +111,7 @@ final class GameCopy {
                 done = dest;
                 Prefs.of(a).edit().putString("copied_from_" + dest.getName(), u.toString()).commit();   // where the copy came from (a later copy can read it again)
             } catch (IOException | RuntimeException e) {
-                err = e.getMessage();
+                err = Ui.why(e);
                 if (partF != null) deleteTree(partF);
             } finally {
                 running = false;

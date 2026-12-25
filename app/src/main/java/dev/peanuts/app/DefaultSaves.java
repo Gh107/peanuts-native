@@ -151,7 +151,7 @@ public final class DefaultSaves {
                     if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException("cannot create " + dst);
                 }
             } catch (IOException | RuntimeException x) {
-                err = x.getMessage();
+                err = Ui.why(x);
             } finally {
                 String e = err;
                 a.runOnUiThread(() -> {

@@ -1153,7 +1153,7 @@ public final class MainActivity extends Activity {
     private void relinkTo(Game g, File game) {
         new Thread(() -> {
             String id = null, err;
-            try { id = Pack.playableIdOf(game); err = GameFile.relinkProblem(g.titleId, g.name, id, game.getName()); } catch (IOException e) { err = e.getMessage(); }
+            try { id = Pack.playableIdOf(game); err = GameFile.relinkProblem(g.titleId, g.name, id, game.getName()); } catch (IOException e) { err = Ui.why(e); }
             if (err == null) {
                 synchronized (Game.class) {
                     List<Game> list = Game.load(this);
@@ -1180,7 +1180,7 @@ public final class MainActivity extends Activity {
             File f = null;
             String err = null;
             boolean streamed = false;
-            try { f = PickedNup.picked(this, u); } catch (PickedNup.Streamed e) { err = e.getMessage(); streamed = true; } catch (IOException e) { err = e.getMessage(); }
+            try { f = PickedNup.picked(this, u); } catch (PickedNup.Streamed e) { err = e.getMessage(); streamed = true; } catch (IOException e) { err = Ui.why(e); }
             File ff = f;
             String fe = err;
             boolean fs = streamed;
@@ -1328,7 +1328,7 @@ public final class MainActivity extends Activity {
                 out.add(k);
                 if (Nup.wrongCase(g)) { k.error = g.getName() + ": rename it so that its name ends in \".nup\" or \".nsp\" (lower case)."; continue; }
                 try { k.id = Pack.playableIdOf(g); } catch (IOException e) {   // playableIdOf: program 0, else a program n > 0 this APK runs (a Switch 2 Edition)
-                    k.error = e.getMessage();
+                    k.error = Ui.why(e);
                     if (e instanceof Nsp.Refused) k.plain = ((Nsp.Refused) e).plain;
                     android.util.Log.w("nxnative", "[RED] Add game: " + g.getName() + ": " + e);
                     continue;
@@ -1478,7 +1478,7 @@ public final class MainActivity extends Activity {
      */
     private String add(File game, String id, File packDir, List<String> replace) {
         Pack pack;
-        try { pack = Pack.read(packDir); } catch (IOException e) { return e.getMessage(); }
+        try { pack = Pack.read(packDir); } catch (IOException e) { return Ui.why(e); }
         if (!pack.titleId.equals(id)) return "The pack is for " + pack.titleId + ", the game " + (Nup.isNup(game) ? ".nup" : "folder") + " holds " + id + ".";
         String why = Profile.missing(id, pack.name.isEmpty() ? null : pack.name);
         if (why != null) return why;

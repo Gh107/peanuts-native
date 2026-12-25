@@ -178,6 +178,12 @@ public final class Ui {
 
     static Details details(Context c, CharSequence s) { return new Details(c).set(s); }
 
+    /** What went wrong, never null: an error without words of its own (a file that ends too early has none) read as "it went well" where null means that */
+    static String why(Exception e) {
+        if (e.getMessage() != null) return e.getMessage();
+        return e instanceof java.io.EOFException ? "the file ends too early: it was not copied or downloaded completely" : e.toString();
+    }
+
     /**
      * A message with its details apart: the plain text (what happened, what to do) and Details below it (closed). The caller adds the buttons; with none it gets OK
      */

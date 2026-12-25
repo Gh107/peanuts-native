@@ -551,9 +551,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (chosen == null) DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on
             if (chosen != null) { saveHow = GameLaunchPolicy.isEmptyDir(dir) ? "chosen, new" : "chosen"; return dir; }
             if (!GameLaunchPolicy.isEmptyDir(dir)) { saveHow = "existing"; return dir; }
-            if (!GameLaunchPolicy.isEmptyDir(priv)) { GameLaunchPolicy.copyTree(priv, dir); saveHow = "migrated"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(priv)) { SavesFolder.copyPart(priv, dir); saveHow = "migrated"; return dir; }
             File seed = new File(root, "save-seed/" + id);
-            if (!GameLaunchPolicy.isEmptyDir(seed)) { GameLaunchPolicy.copyTree(seed, dir); saveHow = "seeded"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(seed)) { SavesFolder.copyPart(seed, dir); saveHow = "seeded"; return dir; }
             return dir;
         } catch (IOException | RuntimeException e) {
             // a save in the saves folder of Settings › Library (shared storage, an SD card) that cannot be made or written stops the start, as a
