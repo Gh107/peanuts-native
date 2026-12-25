@@ -126,6 +126,10 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_shadow_sync_post(",
         ):
             self.assertIn(sym, mem_src)
+        # a joined slab is filled from the guest's memory: what the GPU wrote is copied back first, once the queue is idle
+        due = mem_src[mem_src.index("void vka_mem_join_due(void) {"):]
+        steps = [due.index(s) for s in ("if (!idle) return;", "vka_shadow_sync_post(UINT64_MAX);", "join_shadow(k0, b)")]
+        self.assertEqual(steps, sorted(steps))
 
         exec_src = (VKA_DIR / "vka_exec.c").read_text(encoding="utf-8")
         for sym in (

@@ -1889,16 +1889,15 @@ void vka_mem_join_due(void) {
         if (!any) {   // all for pools gone, placed whole, or being placed: drop the first two kinds
             int w = 0; for (int j = 0; j < g_njoin; j++) { int keep = 0; for (int i = 0; i < g_npool; i++) if (g_pool[i].id == g_join[j].id && g_pool[i].lazy == 2) keep = 1; if (keep) g_join[w++] = g_join[j]; }
             g_njoin = w; atomic_store(&g_join_n, w);
-            pthread_mutex_unlock(&g_pmu);
-            if (!has_rjoin && !has_contig) return;
-        } else {
-            pthread_mutex_unlock(&g_pmu);
         }
+        pthread_mutex_unlock(&g_pmu);
+        if (!any && !has_rjoin && !has_contig) return;
     }
     uint64_t t0 = mono_ns();
     vka_up_flush();   // an open upload batch to the queue: it may name a part's buffer
     int idle = vka_queue_idle(); g_join_idle_ns += mono_ns() - t0;
     if (!idle) return;   // (a GPU hang, or not idle in the hang time: tried again at the next submission)
+    vka_shadow_sync_post(UINT64_MAX);   // a joined slab is filled from the guest's memory: all the GPU wrote has to be there first
     uint64_t t1 = mono_ns();
     for (;;) {
         pthread_mutex_lock(&g_pmu);

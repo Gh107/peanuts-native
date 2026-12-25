@@ -150,7 +150,7 @@ int vka_rt_red_repeat(void) { return 1; }
 int vka_shadow_on(void) { return shadow_on; }
 void vka_shadow_note_read(uint64_t a, uint64_t n) { EVENT("shadow read", a, n); }
 void vka_shadow_note_read_all(void) { EVENT("shadow read all", 0ull); }
-void vka_shadow_sync_post(uint64_t f) { EVENT("shadow sync", f); }
+void vka_shadow_sync_post(uint64_t f) { if (f != UINT64_MAX) EVENT("shadow sync", f); }   // (UINT64_MAX: before joins, which the C of BASE left out)
 static uint64_t handles = 0x1000;
 int vka_shadow_alloc(uintptr_t lo, uintptr_t hi, VkBuffer *b, VkDeviceMemory *m, VkDeviceAddress *a, uint8_t **at) {
     EVENT("shadow alloc", lo, hi);
