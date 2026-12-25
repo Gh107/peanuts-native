@@ -975,7 +975,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) gpu_floor_pct;
     /**
-     * `DM_VK_GPU_FLOOR_AUTO`: `-1` = auto (`!perf_hint && kg_host ? 1 : 0`), `0` = fixed, `1` = auto, `2` = tail.
+     * `DM_VK_GPU_FLOOR_AUTO`: `-1` = the default (`!perf_hint && kg_host ? 1 : 0`), `0` = fixed, `1` = auto, `2` = tail.
      */
     PN_ATOMIC(int32_t) gpu_floor_auto;
     /**

@@ -217,14 +217,14 @@ int main(int argc, char **argv) {
         assert(fl == 100);
         feed_frames(361, 600, 15.8, 11.0, 16.5, &fl);
         assert(fl == 0);
-    } else if (!strcmp(sc, "non_host_stepped_unchanged")) {
-        // 18. Non-host-DCVS (g_kg_host=0) stepped floor is unchanged: steps by 25% on span p90 alone.
+    } else if (!strcmp(sc, "non_host_steps_by_the_gpus_time")) {
+        // 18. Non-host-DCVS (g_kg_host=0) stepped floor: steps by 25% while the GPU's time fits the lower clock.
         g_kg_host = 0;
-        feed_frames(1, 90, 10.0, 15.0, 20.0, &fl);
+        feed_frames(1, 90, 20.0, 7.0, 16.6, &fl);
         assert(fl == 75);
-        feed_frames(91, 160, 10.0, 15.0, 20.0, &fl);
+        feed_frames(91, 160, 20.0, 7.0, 16.6, &fl);
         assert(fl == 50);
-        feed_frames(161, 230, 15.0, 2.0, 16.5, &fl);
+        feed_frames(161, 230, 20.0, 15.5, 16.6, &fl);
         assert(fl == 100);
     } else {
         return 2;
@@ -251,7 +251,7 @@ int main(int argc, char **argv) {
             'runtime_boost_min_hold_180',
             'medium_interval_pingpong_and_backoff_reset',
             'cap_change_60_30_60',
-            'non_host_stepped_unchanged',
+            'non_host_steps_by_the_gpus_time',
         ]
         with tempfile.TemporaryDirectory() as td:
             src, exe = Path(td) / 'floor_auto.c', Path(td) / 'floor_auto'

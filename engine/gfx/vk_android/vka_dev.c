@@ -1836,10 +1836,10 @@ void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms) { if (bat
 // decides between its 20 and 30 fps: in one live session (CPU capped at 2.23 GHz) 85 % of the frames at 30 fps with the floor at 100, 0-16 % at 70 or with the
 // driver's governor. The cost is power while a frame's GPU work runs; a lower floor or 0 gives it back
 // A hint is the queue's state until changed; the kernel takes the highest of all queues' floors
-// DM_VK_GPU_FLOOR_AUTO=1 (live; default 0 = the fixed floor): the floor follows what the frame needs, between 0 and DM_VK_GPU_FLOOR. Each frame's span from the start of the replay's
+// DM_VK_GPU_FLOOR_AUTO=1 (live; its default: floor_mode; 0: the fixed floor): the floor follows what the frame needs, up to DM_VK_GPU_FLOOR. Each frame's span from the start of the replay's
 // recording of its first submission to the GPU end of its last (vka_exec.c, vka_floor_span: recording plus the GPU tail) is held against the period the frame aims at: the game's
-// shortest period (vka_floor_period_ns), not the period it presents at now. Over the last 30 frames: the 90th percentile within 2 ms of the period raises the floor a step (within
-// 0.5 ms: to DM_VK_GPU_FLOOR at once); more than 5 ms below it (DM_VK_GPU_FLOOR_LO; raise: DM_VK_GPU_FLOOR_HI, 2 ms) for 60 frames since the last change lowers it a step. Steps of 25 %
+// shortest period (vka_floor_period_ns), not the period it presents at now. With the GPU's own time and the present
+// intervals, over the last 30 frames, it decides the step: crates/rt-scheduler/src/gpu_floor.rs (DM_VK_GPU_FLOOR_HI, _LO, _OVER). Steps of 25 %
 enum { FSPAN = 64 };
 static _Atomic uint64_t g_fspan[FSPAN], g_fspan_f[FSPAN];   // per frame (mod FSPAN): its span in ns, and which frame it is
 static PnGpuFloorController g_floor_ctl;
@@ -2056,8 +2056,9 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // every such submission handed over has completed. A submission is counted when its span op is posted (vka_floor_tail_add) and the count is given back by that op on
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
-// DM_VK_GPU_FLOOR_AUTO's default is 1 on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host), where the fixed floor is the highest clock in
-// every scene (the beat, rt-scheduler gpu_floor/beat.rs) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
+// DM_VK_GPU_FLOOR_AUTO's default is 1: a fixed floor (0) is the highest clock in every scene, also where the game holds its rate with the GPU half idle, and phones ran
+// warmer from 0.1.8 (#606); on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host). 0 with the queue hint and on GMU kernels, until a phone run shows that a
+// game which picks its rate by the time to the GPU's end (above) keeps it with the steps
 static int floor_mode(void) {
     if (!V.perf_hint && !g_kg_n) return -1;
     int m = DEV_LIVE(gpu_floor_auto, -1);

@@ -112,7 +112,7 @@ pub struct PnLiveControls {
     pub upload_inflight_mb_bits: AtomicU32,
     /// `DM_VK_GPU_FLOOR`: target GPU clock floor % (`0..=100`, default `100`).
     pub gpu_floor_pct: AtomicI32,
-    /// `DM_VK_GPU_FLOOR_AUTO`: `-1` = auto (`!perf_hint && kg_host ? 1 : 0`), `0` = fixed, `1` = auto, `2` = tail.
+    /// `DM_VK_GPU_FLOOR_AUTO`: `-1` = the default (`!perf_hint && kg_host ? 1 : 0`), `0` = fixed, `1` = auto, `2` = tail.
     pub gpu_floor_auto: AtomicI32,
     /// `DM_VK_GPU_FLOOR_VIA`: `0` = auto, `1` = kgsl, `2` = adpf, `3` = off.
     pub gpu_floor_via: AtomicU32,

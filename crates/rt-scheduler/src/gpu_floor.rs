@@ -366,7 +366,6 @@ impl PnGpuFloorController {
         } else {
             5.0
         };
-        let step = if host_bin { top } else { 25 };
         let over = if cfg.over_ms_env >= 0.0 {
             cfg.over_ms_env
         } else {
@@ -421,11 +420,21 @@ impl PnGpuFloorController {
             300
         };
 
-        if if host_bin {
-            host_raise
-        } else {
-            p90 > per - 0.5
-        } {
+        // A floor in steps: the span may be longer than the period of a game that holds its rate (recording and GPU overlap),
+        // so the GPU's own time says how much clock is left over. A step lower is taken only where that time, stretched to
+        // the lower clock, still fits. (The governor may run above the floor: the time counts as the highest clock's.) The last step stays: a GPU woken by its governor alone takes several times as long for
+        // the first frames of a heavy scene.
+        let load = if has_gpu { gp90 } else { p90 };
+        let lower = (self.cur - 25).max(top.min(25));
+        let fits_lower = has_pres && load * f64::from(top) <= (per - cfg.hi_ms) * f64::from(lower);
+        if !host_bin {
+            // (0 after a critical temperature: the last step again once the cap allows it)
+            self.cur = self.cur.max(top.min(25));
+        }
+        // A late game may be one that waits for its own GPU end: every bit of clock counts, however short the GPU's time
+        let late = has_pres && pres_avg > per + over;
+
+        if host_raise || (!host_bin && late) {
             self.cur = top;
         } else if host_bin {
             if self.cur > 0
@@ -436,14 +445,14 @@ impl PnGpuFloorController {
                 self.cur = 0;
                 self.lowered_f = f;
             }
-        } else if p90 > per - cfg.hi_ms {
-            self.cur = (self.cur + step).min(top);
-        } else if self.cur > 0
-            && p90 < per - lo
+        } else if load > per - cfg.hi_ms {
+            self.cur = (self.cur + 25).min(top);
+        } else if self.cur > lower
+            && fits_lower
             && f.wrapping_sub(self.changed_f) >= 60
             && f >= self.hold_until
         {
-            self.cur = (self.cur - step).max(0);
+            self.cur = lower;
             self.lowered_f = f;
         }
 
@@ -883,36 +892,101 @@ mod tests {
         assert_eq!(ctl.backoff_frames(), 300);
     }
 
-    #[test]
-    fn stepped_backend_drops_and_raises_by_25_and_jumps_on_hard_over() {
-        let mut ctl = PnGpuFloorController::new();
-        let cfg = stepped_cfg(16.667);
+    /// A game whose frame takes `work` ms of the GPU at its highest clock, on a governor that stays at the floor. `serial`: the
+    /// CPU's ms of a game that waits for its own GPU end; else recording and GPU overlap, and the span is longer than the
+    /// period. Returns the floor after each frame, and how many frames were late.
+    fn play(
+        ctl: &mut PnGpuFloorController,
+        from: u64,
+        frames: u64,
+        (per, work, serial): (f64, f64, Option<f64>),
+    ) -> (Vec<i32>, u64) {
+        let (cfg, mut late, mut all) = (stepped_cfg(per), 0, vec![]);
+        let (mut gpu, mut shown, mut span) = (vec![work; 30], vec![per; 30], vec![work; 30]);
+        for f in from..from + frames {
+            let at = f as usize % 30;
+            // (before the first step the floor is the whole one)
+            let clock = match ctl.current_pct() {
+                ..0 => 100,
+                pct => pct.max(25),
+            };
+            let took = work * 100.0 / f64::from(clock);
+            let frame = took + serial.unwrap_or(0.0);
+            (gpu[at], shown[at]) = (took, frame.max(per));
+            span[at] = took + serial.unwrap_or(12.0);
+            late += u64::from(frame > per);
+            let p90 = |of: &[f64]| {
+                let mut sorted = of.to_vec();
+                sorted.sort_by(f64::total_cmp);
+                Some(sorted[27])
+            };
+            let mean = shown.iter().sum::<f64>() / 30.0;
+            let sample = PnGpuFloorSample::new(f, p90(&span), p90(&gpu), Some(mean));
+            all.push(ctl.step(cfg, sample).cur_pct);
+        }
+        (all, late)
+    }
 
-        assert_eq!(
-            ctl.step(cfg, PnGpuFloorSample::new(60, Some(8.0), None, None))
-                .cur_pct,
-            75
-        );
-        assert_eq!(
-            ctl.step(cfg, PnGpuFloorSample::new(119, Some(8.0), None, None))
-                .cur_pct,
-            75
-        );
-        assert_eq!(
-            ctl.step(cfg, PnGpuFloorSample::new(120, Some(8.0), None, None))
-                .cur_pct,
-            50
-        );
-        assert_eq!(
-            ctl.step(cfg, PnGpuFloorSample::new(121, Some(15.2), None, None))
-                .cur_pct,
-            75
-        );
-        assert_eq!(
-            ctl.step(cfg, PnGpuFloorSample::new(122, Some(16.4), None, None))
-                .cur_pct,
-            100
-        );
+    #[test]
+    fn a_floor_in_steps_goes_down_while_the_game_holds_its_rate() {
+        // half of the frame at the highest clock (43 minutes of a run on an Adreno 840): 75 %, and never a late frame
+        let mut ctl = PnGpuFloorController::new();
+        let (floor, late) = play(&mut ctl, 1, 3600, (16.667, 8.4, None));
+        assert_eq!((floor[30], late), (100, 0));
+        assert!(floor[70..].iter().all(|&p| p == 75));
+        // a menu: as far as its time fits, were it the highest clock's
+        let (floor, late) = play(&mut ctl, 4000, 600, (16.667, 2.0, None));
+        assert_eq!((floor[599], late), (50, 0));
+        // no room: nothing is taken
+        let mut ctl = PnGpuFloorController::new();
+        let (floor, _) = play(&mut ctl, 1, 3600, (16.667, 12.5, None));
+        assert!(floor.iter().all(|&p| p == 100));
+        // at a limit of 30 there is twice the time
+        let mut ctl = PnGpuFloorController::new();
+        let (floor, late) = play(&mut ctl, 1, 3600, (33.333, 12.5, None));
+        assert_eq!((floor[3599], late), (75, 0));
+        // under a thermal cap of 40 %, then of 0, then without
+        let mut ctl = PnGpuFloorController::new();
+        let cfg = PnGpuFloorConfig {
+            top_pct: 40,
+            ..stepped_cfg(16.667)
+        };
+        for f in 1..400 {
+            ctl.step(
+                cfg,
+                PnGpuFloorSample::new(f, Some(9.0), Some(3.0), Some(16.67)),
+            );
+        }
+        assert_eq!(ctl.current_pct(), 25);
+        let off = PnGpuFloorConfig { top_pct: 0, ..cfg };
+        for f in 400..800 {
+            let slow = PnGpuFloorSample::new(f, Some(28.0), Some(15.9), Some(25.0));
+            assert_eq!(ctl.step(off, slow).cur_pct, 0);
+        }
+        let calm = PnGpuFloorSample::new(800, Some(9.0), Some(3.0), Some(16.67));
+        assert_eq!(ctl.step(cfg, calm).cur_pct, 25);
+    }
+
+    #[test]
+    fn a_floor_in_steps_is_back_at_the_top_when_the_game_is_late() {
+        let mut ctl = PnGpuFloorController::new();
+        play(&mut ctl, 1, 600, (16.667, 1.5, None));
+        assert_eq!(ctl.current_pct(), 25);
+        let (floor, late) = play(&mut ctl, 601, 600, (16.667, 12.0, None));
+        let top = floor.iter().position(|&p| p == 100).unwrap();
+        assert!(top <= 10 && late <= 10, "{top} {late}");
+        assert!(floor[top..].iter().all(|&p| p == 100));
+        // a game that waits for its own GPU end, 11.5 ms of CPU and 1.5 of GPU: too slow at 25 %, though the GPU is hardly
+        // busy. Each try is further from the next
+        let mut ctl = PnGpuFloorController::new();
+        let (floor, late) = play(&mut ctl, 1, 36_000, (16.667, 1.5, Some(11.5)));
+        assert!(late < 400, "{late}");
+        let ends = &floor[floor.len() - 4000..];
+        assert!(ends.iter().filter(|&&p| p > 25).count() > 3000);
+        // late at any clock, as in a game that steps between rates by itself: the highest one stays
+        let mut ctl = PnGpuFloorController::new();
+        let (floor, _) = play(&mut ctl, 1, 3600, (16.667, 8.0, Some(14.0)));
+        assert!(floor[40..].iter().all(|&p| p == 100));
     }
 
     #[test]
