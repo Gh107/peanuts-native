@@ -2056,9 +2056,8 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // every such submission handed over has completed. A submission is counted when its span op is posted (vka_floor_tail_add) and the count is given back by that op on
 // completion, so the two always pair: before 2026-11-03 every completed submission with draws took one off, also those committed before a live switch to mode 2 or whose
 // end failed, and the floor could drop with a counted submission still on the GPU
-// DM_VK_GPU_FLOOR_AUTO's default is 1: a fixed floor (0) is the highest clock in every scene, also where the game holds its rate with the GPU half idle, and phones ran
-// warmer from 0.1.8 (#606); on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host). 0 with the queue hint and on GMU kernels, until a phone run shows that a
-// game which picks its rate by the time to the GPU's end (above) keeps it with the steps
+// DM_VK_GPU_FLOOR_AUTO's default is 1 on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host): a fixed floor is the highest clock in every scene, and phones ran
+// warmer from 0.1.8 (#606). 0 elsewhere, until a phone run shows that a game which picks its rate by the time to the GPU's end (above) keeps it with the steps
 static int floor_mode(void) {
     if (!V.perf_hint && !g_kg_n) return -1;
     int m = DEV_LIVE(gpu_floor_auto, -1);
