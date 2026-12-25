@@ -377,8 +377,9 @@ mod tests {
             samples: 1,
             ..Default::default()
         };
-        assert!(wanted(&pass));
-        let for_driver = |driver_id| {
+        assert!(wanted(&pass, Scope::Seen));
+        assert!(wanted(&pass, Scope::All));
+        let for_driver = |driver_id, scope| {
             let defaults = backend_defaults(&PnBackendDefaultsInput {
                 backend: 0,
                 driver_id,
@@ -388,23 +389,28 @@ mod tests {
                 adreno_735_750: false,
             });
             if defaults.scratch_depth {
-                with_scratch(key).dfmt
+                with_scratch(key, scope).dfmt
             } else {
                 key.dfmt
             }
         };
         assert_eq!(
-            for_driver(VK_DRIVER_ID_ARM_PROPRIETARY),
+            for_driver(VK_DRIVER_ID_ARM_PROPRIETARY, Scope::Seen),
             FORMAT_D16 as u32,
-            "Arm gets scratch depth for lone R16F pass"
+            "Arm gets scratch depth for lone R16F pass (default Scope::Seen)"
         );
         assert_eq!(
-            for_driver(VK_DRIVER_ID_MESA_TURNIP),
+            for_driver(VK_DRIVER_ID_ARM_PROPRIETARY, Scope::All),
+            FORMAT_D16 as u32,
+            "Arm gets scratch depth for lone R16F pass (Scope::All)"
+        );
+        assert_eq!(
+            for_driver(VK_DRIVER_ID_MESA_TURNIP, Scope::Seen),
             0,
             "Turnip does not get scratch depth for lone R16F pass"
         );
         assert_eq!(
-            for_driver(VK_DRIVER_ID_QUALCOMM_PROPRIETARY),
+            for_driver(VK_DRIVER_ID_QUALCOMM_PROPRIETARY, Scope::Seen),
             0,
             "Qualcomm does not get scratch depth for lone R16F pass"
         );
