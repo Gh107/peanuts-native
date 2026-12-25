@@ -266,10 +266,10 @@ struct Behind {
 }
 
 impl Behind {
-    /// The line for the log, at the first and then at most every 10 s.
+    /// The line for the log, at the first and then at most every 10 s. A queue without a submission so far does not count.
     fn add(&mut self, own: u64, all: u64, now: Instant) -> Option<String> {
         self.fences += 1;
-        if own >= all {
+        if own == 0 || own >= all {
             return None;
         }
         self.behind += 1;
@@ -619,7 +619,7 @@ fn a_line_only_where_another_queue_was_later() {
         said: None,
     };
     let start = Instant::now();
-    assert_eq!(b.add(4, 4, start), None);
+    assert_eq!(b.add(0, 4, start), None);
     assert!(b.add(4, 7, start).unwrap().contains("1 of 2 fences, 3.0 "));
     assert_eq!(b.add(6, 7, start + Duration::from_secs(9)), None);
     let line = b.add(5, 7, start + Duration::from_secs(10)).unwrap();
