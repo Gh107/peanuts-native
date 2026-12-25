@@ -219,6 +219,7 @@ final class SavesFolder {
         if (diff != null) throw new IOException("the copy of " + from + " does not match it (" + diff + ")");
         if (to.exists() && !deleteEmpty(to)) throw new IOException(to + " is in the way");
         if (!stage.renameTo(to)) throw new IOException("cannot rename " + stage + " to " + to);
+        SaveStore.dirSync(to);
     }
 
     /** Copies a tree, counting files and bytes; no attributes (FUSE /sdcard has no xattrs), but each file keeps its time (shown in the question: DefaultSaves.ask) */
@@ -229,7 +230,7 @@ final class SavesFolder {
             File[] l = from.listFiles();
             if (l != null) for (File f : l) copyTree(f, new File(to, f.getName()), n);
         } else {
-            Files.copy(from.toPath(), to.toPath());
+            SaveStore.copyTree(from, to);   // on the storage before the rename gives the copy its name
             to.setLastModified(from.lastModified());   // a filesystem that refuses keeps the copy's time
             n[0]++; n[1] += from.length();
         }

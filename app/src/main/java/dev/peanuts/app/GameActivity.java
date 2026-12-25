@@ -1188,6 +1188,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             ui.postDelayed(this::noteOwnRate, 30000);
             hostRunning = true;
             ProgramRelay.ranWith = new android.content.Intent(getIntent());
+            ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
+                    dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
             prewarmTick();   // startup shader progress
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
@@ -2012,7 +2014,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         deviceAxes.remove(id);
     }
     @Override public void onInputDeviceRemoved(int id) {
-        Native.deviceRemoved(id); deviceAxes.remove(id);
+        Native.deviceRemoved(id); deviceAxes.remove(id); gameKeys.remove(id);   // its held keys let go later would bring a player back for it
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
         if (pads.remove(id)) {   // reroute rumble when a gamepad disconnects
