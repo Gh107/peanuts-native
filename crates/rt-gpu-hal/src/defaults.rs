@@ -174,6 +174,9 @@ pub struct PnBackendDefaults {
     /// A pre-rasterization part that takes over a second is timed against the whole pipeline of its shader, and the quicker
     /// way is kept (`rt-vk-backend` `pipeline/slow_parts.rs`; `DM_VK_GPL_GIVEUP=0`: off).
     pub parts_timed: bool,
+    /// `DM_VK_GIVEBACK_ASYNC`: finalized memory pools go back on a thread of their own, and their memory serves the next ones
+    /// (`rt-memory` `seg_linger.rs`). Turnip only: no other driver has shown on a device that the bytes stay right.
+    pub pool_giveback_thread: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -326,6 +329,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         enc_two: qcom,
         // Turnip compiles one at a time and has shaders that take seconds either way: the question would hold up its draws
         parts_timed: !turnip,
+        pool_giveback_thread: turnip,
     }
 }
 

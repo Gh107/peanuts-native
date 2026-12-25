@@ -703,6 +703,11 @@ typedef struct PnBackendDefaults {
      * way is kept (`rt-vk-backend` `pipeline/slow_parts.rs`; `DM_VK_GPL_GIVEUP=0`: off).
      */
     bool parts_timed;
+    /**
+     * `DM_VK_GIVEBACK_ASYNC`: finalized memory pools go back on a thread of their own, and their memory serves the next ones
+     * (`rt-memory` `seg_linger.rs`). Turnip only: no other driver has shown on a device that the bytes stay right.
+     */
+    bool pool_giveback_thread;
 } PnBackendDefaults;
 
 /**
