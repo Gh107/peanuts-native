@@ -47,7 +47,7 @@ use crate::texture::PnVkbFn;
 use rt_config::{PnEngineConfig, PnLiveControls};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use vk::Device;
 pub use vk::PnVkbExecFns;
 
@@ -62,24 +62,30 @@ pub struct PnVkbChunks {
     pub pass_default: i32,
 }
 
-static ARM_RES_SWAPPED: AtomicBool = AtomicBool::new(false);
+/// Hold window (in subsequent submissions) kept unsplit after a `res scale: down` target swap on Arm's driver.
+const ARM_RES_HOLD_SUBS: u32 = 8;
+
+/// Remaining submissions with mid-submission chunk splitting suppressed (`ARM_RES_HOLD_SUBS + 1` covers
+/// the remainder of the current submission plus the next `ARM_RES_HOLD_SUBS` submissions).
+static ARM_RES_HOLD: AtomicU32 = AtomicU32::new(0);
 
 fn arm_res_atomic_enabled(arm_driver: bool, live: Option<&PnLiveControls>) -> bool {
     arm_driver && live.is_none_or(|l| l.arm_res_atomic.load(Relaxed))
 }
 
 /// Marks the current submission as having performed a `res scale: down` target swap on Arm's driver
-/// when `DM_VK_ARM_RES_ATOMIC` is enabled, suppressing mid-submission chunk splits until the next submission.
+/// when `DM_VK_ARM_RES_ATOMIC` is enabled, suppressing mid-submission chunk splits for the remainder
+/// of this submission and the next `ARM_RES_HOLD_SUBS` (8) submissions.
 pub(crate) fn note_arm_res_scale_down(arm_driver: bool, live: Option<&PnLiveControls>) {
     if arm_res_atomic_enabled(arm_driver, live) {
-        ARM_RES_SWAPPED.store(true, Relaxed);
+        ARM_RES_HOLD.store(ARM_RES_HOLD_SUBS + 1, Relaxed);
     }
 }
 
 /// Whether mid-submission chunk splitting is suppressed for the remainder of this submission.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_arm_res_swapped() -> bool {
-    ARM_RES_SWAPPED.load(Relaxed)
+    ARM_RES_HOLD.load(Relaxed) > 0
 }
 
 /// Resolve the submission settings once, using the same part sizes as the render graph.
@@ -93,7 +99,7 @@ pub extern "C" fn pn_vkb_chunks(
     no_midpass: bool,
 ) -> PnVkbChunks {
     use rt_gpu_hal::defaults::pn_hal_set_or;
-    ARM_RES_SWAPPED.store(false, Relaxed);
+    let _ = ARM_RES_HOLD.fetch_update(Relaxed, Relaxed, |v| Some(v.saturating_sub(1)));
     let draws = pn_hal_set_or(draws, default_draws) as u32;
     let first = pn_hal_set_or(first, default_first) as u32;
     PnVkbChunks {
@@ -105,13 +111,15 @@ pub extern "C" fn pn_vkb_chunks(
 }
 
 #[test]
-fn arm_res_swapped_sets_on_arm_and_resets_at_submission_begin() {
+fn arm_res_swapped_sets_on_arm_and_holds_for_eight_next_submissions() {
     let live = PnLiveControls::new();
+    ARM_RES_HOLD.store(0, Relaxed);
     pn_vkb_chunks(-1, -1, 150, 24, 0, true);
     assert!(!pn_vkb_arm_res_swapped());
 
     note_arm_res_scale_down(false, Some(&live));
     assert!(!pn_vkb_arm_res_swapped(), "non-Arm driver stays splittable");
+    assert_eq!(ARM_RES_HOLD.load(Relaxed), 0);
 
     live.arm_res_atomic.store(false, Relaxed);
     note_arm_res_scale_down(true, Some(&live));
@@ -119,16 +127,30 @@ fn arm_res_swapped_sets_on_arm_and_resets_at_submission_begin() {
         !pn_vkb_arm_res_swapped(),
         "DM_VK_ARM_RES_ATOMIC=0 leaves chunk splitting on"
     );
+    assert_eq!(ARM_RES_HOLD.load(Relaxed), 0);
 
     live.arm_res_atomic.store(true, Relaxed);
     note_arm_res_scale_down(true, Some(&live));
-    assert!(pn_vkb_arm_res_swapped());
+    assert_eq!(ARM_RES_HOLD.load(Relaxed), ARM_RES_HOLD_SUBS + 1);
+    assert!(
+        pn_vkb_arm_res_swapped(),
+        "active for remainder of current submission"
+    );
+
+    for sub in 1..=ARM_RES_HOLD_SUBS {
+        pn_vkb_chunks(-1, -1, 150, 24, 0, true);
+        assert!(
+            pn_vkb_arm_res_swapped(),
+            "hold stays active on next submission {sub}"
+        );
+    }
 
     pn_vkb_chunks(-1, -1, 150, 24, 0, true);
     assert!(
         !pn_vkb_arm_res_swapped(),
-        "flag resets at next submission begin"
+        "hold clears on the 9th subsequent submission"
     );
+    assert_eq!(ARM_RES_HOLD.load(Relaxed), 0);
 }
 
 #[test]
