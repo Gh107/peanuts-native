@@ -556,6 +556,16 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** a copy recorded in the same submission that places its parts still runs before the join (one 4 MiB copy while LEGO CITY UNDERCOVER's first level loads).
 - **Found on:** [LEGO CITY UNDERCOVER](../../games/010085500130A000/README.md#resolved) (its whole GPU heap is one 2 GiB pool): 1 MiB uploads asked for 272 MiB across 13 parts, and every frame was black until this.
 
+### Placing a small pool read all of the process's memory maps (Android)
+
+- **Symptom:** (Android) single frames about 10 ms longer in play, each with one small memory pool placed (`pool placement` in `[longframe]`), more of them the longer the game runs and the more lines `/proc/self/maps` has.
+- **Cause:** a pool's pages keep their protections when it is placed or given back. They came from a snapshot of `/proc/self/maps` that any change in the same 256 KiB made stale, and write tracking changes protections all the time, so most placements read the whole text again.
+- **Fix:** the host makes those changes itself, so it records them (`crates/rt-memory/src/prot_cache.rs`): one word per page, announced before the system call and settled after it. Pages on which two changes met without agreeing, a call failed, or a change came unannounced are unknown, and only for them the text is read. `DM_VK_MAPS=1,cache=0` reads it for every answer.
+- **Does not work:** asking the kernel for one range (`PROCMAP_QUERY`, Linux 6.11). Android 17 with a 6.12 kernel refuses it: its SELinux policy allows processes no such call on their own files in `/proc`.
+- **Check:** `cargo test -p rt-memory prot_cache` runs two changes and a read in every order of their steps. A `[RED]` line `the cached protections of … differ from /proc/self/maps` means a change the cache did not see; the text is read from then on.
+- **Open:** every 64th answer is still checked against the text, which takes as long as before. A run of the game with this is still to be made.
+- **Found on:** MELTY BLOOD: TYPE LUMINA, three phone logs of 2026-12-25: 42.9 s of reads in the longest.
+
 ### A log line inside a placed-memory swap stops every thread (Android)
 
 - **Symptom:** on the phone a game stops for good, not crashed: no more frames, and the log stops in the middle of the frame statistics (no audio lines, no control lines, no watchdog line either).

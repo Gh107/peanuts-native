@@ -3,7 +3,7 @@
 //! The protections of a range of guest memory, read from `/proc/self/maps`: a swap of the range (placed for the GPU, given
 //! back) puts them back afterwards.
 
-use std::io::BufRead;
+use std::io::{self, BufRead};
 
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
@@ -32,60 +32,105 @@ pub fn line(l: &[u8]) -> Option<PnMemProtRun> {
     })
 }
 
+/// The runs of a range, put together from its start on: neighbours with one protection are one run.
+pub(crate) struct Cut<'a> {
+    out: &'a mut [PnMemProtRun],
+    n: usize,
+    at: u64,
+    hi: u64,
+}
+
+impl<'a> Cut<'a> {
+    pub(crate) fn new(lo: u64, hi: u64, out: &'a mut [PnMemProtRun]) -> Self {
+        Self {
+            out,
+            n: 0,
+            at: lo,
+            hi,
+        }
+    }
+
+    /// Up to `end` the protection is `prot`; false: no room.
+    pub(crate) fn to(&mut self, end: u64, prot: i32) -> bool {
+        let end = end.min(self.hi);
+        if end <= self.at {
+            return true;
+        }
+        if self.n > 0 && self.out[self.n - 1].prot == prot {
+            self.out[self.n - 1].hi = end;
+        } else if self.n < self.out.len() {
+            self.out[self.n] = PnMemProtRun {
+                lo: self.at,
+                hi: end,
+                prot,
+            };
+            self.n += 1;
+        } else {
+            return false;
+        }
+        self.at = end;
+        true
+    }
+
+    /// The next mapping, as the text has them in order; false: no room.
+    fn map(&mut self, m: &PnMemProtRun) -> bool {
+        m.hi <= self.at || (self.to(m.lo, -1) && self.to(m.hi, m.prot))
+    }
+
+    /// How many runs, the rest of the range not mapped; 0: no room.
+    pub(crate) fn end(mut self) -> usize {
+        if self.to(self.hi, -1) { self.n } else { 0 }
+    }
+}
+
+/// Every mapping of the text to `take`, until it answers false. `lines` counts the lines read.
+pub(crate) fn each(
+    mut text: impl BufRead,
+    lines: &mut u64,
+    mut take: impl FnMut(PnMemProtRun) -> io::Result<bool>,
+) -> io::Result<()> {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if text.read_until(b'\n', &mut buf)? == 0 {
+            return Ok(());
+        }
+        *lines += 1;
+        if let Some(m) = line(&buf)
+            && !take(m)?
+        {
+            return Ok(());
+        }
+    }
+}
+
 /// The runs of `[lo, hi)` in order, without a gap, into `out`; how many, or 0 when the text could not be read or `out` is
 /// too short. `lines` counts the lines read.
 pub fn prot_runs(
-    mut text: impl BufRead,
+    text: impl BufRead,
     lo: u64,
     hi: u64,
     out: &mut [PnMemProtRun],
     lines: &mut u64,
 ) -> usize {
-    let (mut n, mut at, mut buf) = (0, lo, Vec::new());
-    while at < hi {
-        buf.clear();
-        match text.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => *lines += 1,
-            Err(_) => return 0,
-        }
-        let Some(m) = line(&buf).filter(|m| m.hi > at) else {
-            continue;
-        };
-        if m.lo >= hi {
-            break;
-        }
-        for (end, prot) in [(m.lo, -1), (m.hi.min(hi), m.prot)] {
-            if end <= at {
-                continue;
-            }
-            if n > 0 && out[n - 1].prot == prot {
-                out[n - 1].hi = end;
-            } else if n < out.len() {
-                out[n] = PnMemProtRun {
-                    lo: at,
-                    hi: end,
-                    prot,
-                };
-                n += 1;
-            } else {
-                return 0;
-            }
-            at = end;
-        }
+    let (mut cut, mut fits) = (Cut::new(lo, hi, out), true);
+    let read = each(text, lines, |m| {
+        fits = m.lo >= hi || cut.map(&m);
+        Ok(fits && m.hi < hi)
+    });
+    if read.is_ok() && fits { cut.end() } else { 0 }
+}
+
+/// [`prot_runs`] of mappings already read, in order.
+pub(crate) fn cut(maps: &[PnMemProtRun], lo: u64, hi: u64, out: &mut [PnMemProtRun]) -> usize {
+    let mut cut = Cut::new(lo, hi, out);
+    let from = maps.partition_point(|m| m.hi <= lo);
+    let mut maps = maps[from..].iter().take_while(|m| m.lo < hi);
+    if maps.all(|m| cut.map(m)) {
+        cut.end()
+    } else {
+        0
     }
-    if at < hi {
-        if n == out.len() {
-            return 0;
-        }
-        out[n] = PnMemProtRun {
-            lo: at,
-            hi,
-            prot: -1,
-        };
-        n += 1;
-    }
-    n
 }
 
 #[cfg(test)]

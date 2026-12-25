@@ -2539,12 +2539,47 @@ size_t pn_mem_prot_runs(uint64_t lo,
                         uint64_t *lines);
 
 /**
- * One line of `/proc/self/maps` as a run into `out`; false: it is not such a line.
+ * [`pn_mem_prot_runs`] from the cache of the guest block `[block, block + size)`, whose pages the text is read for only when
+ * they are not known. A line for the log goes to `note` (empty: none), `*red` when it tells of a fault.
  *
  * # Safety
- * `text` is NUL-terminated, `out` is valid.
+ * As [`pn_mem_prot_runs`]; `note` has room for `note_cap` bytes, at least one, and `red` is valid.
  */
-bool pn_mem_prot_line(const char *text, struct PnMemProtRun *out);
+size_t pn_mem_prot_cached_runs(uint64_t block,
+                               uint64_t size,
+                               uint64_t lo,
+                               uint64_t hi,
+                               struct PnMemProtRun *out,
+                               size_t max,
+                               uint64_t *lines,
+                               char *note,
+                               size_t note_cap,
+                               bool *red);
+
+/**
+ * Before a call that gives `[lo, lo + len)` the protection `prot` (`PROT_*`, -1: unmapped, -2: a swap, which passes through
+ * others). True: the call is counted, and [`pn_mem_prot_end`] or [`pn_mem_prot_end_runs`] is owed. Safe in a signal handler.
+ */
+bool pn_mem_prot_begin(uint64_t lo,
+                       uint64_t len,
+                       int32_t prot);
+
+/**
+ * After that call; `begun`: what [`pn_mem_prot_begin`] answered; `prot`: what the pages have now, -2: not known (it failed).
+ * Safe in a signal handler.
+ */
+void pn_mem_prot_end(uint64_t lo,
+                     uint64_t len,
+                     bool begun,
+                     int32_t prot);
+
+/**
+ * [`pn_mem_prot_end`] of a swap that left its range with these runs.
+ *
+ * # Safety
+ * `runs` points to `n` runs, which are the whole range `pn_mem_prot_begin` had.
+ */
+void pn_mem_prot_end_runs(bool begun, const struct PnMemProtRun *runs, size_t n);
 
 /**
  * Records that placed segment `[lo, hi)` dropped `refs 1 -> 0` at `now_ns`.
