@@ -452,3 +452,104 @@ fn a_capture_reads_the_copies_and_a_replay_makes_them_anew() {
     assert_eq!(next(), (1, 0));
     assert_eq!(m.slab(128), 0x11);
 }
+
+/// A storage buffer over page 1, the GPU's writes in it by `gpu`, the CPU's meanwhile by `cpu`.
+fn stores(m: &Memory, fence: u64, gpu: impl FnOnce(), cpu: impl FnOnce()) {
+    pn_vkb_shadow_begin();
+    pn_vkb_shadow_store(m.at(page()), page() as u64);
+    pn_vkb_shadow_read(m.at(page()), page() as u64);
+    pn_vkb_shadow_sync(fence - 1);
+    assert!(pn_vkb_shadow_commit(fence));
+    gpu();
+    cpu();
+    pn_vkb_shadow_done(fence);
+}
+
+#[test]
+fn what_the_cpu_writes_beside_a_shaders_stores_stays() {
+    for cached in [false, true] {
+        let m = Memory::new(cached);
+        m.track();
+        let p = page();
+        // SAFETY: this memory's, here and below.
+        let set = |at: usize, value: u8| unsafe { m.guest.add(p + at).write_volatile(value) };
+        let gpu = || {
+            m.gpu_writes(p + 4, 0x21, 4);
+            m.gpu_writes(p + 9, 0x22, 1);
+        };
+        stores(&m, 1, gpu, || {
+            set(0, 0x31);
+            set(8, 0x32);
+            set(100, 0x33);
+        });
+        let guest = |of: &[usize]| of.iter().map(|&i| m.guest(p + i)).collect::<Vec<_>>();
+        assert_eq!(guest(&[4, 7, 9]), [0x21, 0x21, 0x22], "the GPU's");
+        assert_eq!(guest(&[0, 8, 100]), [0x31, 0x32, 0x33], "the CPU's");
+        assert_eq!(guest(&[1, 10, 101]), [0x11; 3]);
+        // The next submission gets the CPU's bytes, and one that writes nothing brings nothing back.
+        stores(&m, 2, || (), || set(4, 0x41));
+        assert_eq!([p, p + 8, p + 100].map(|i| m.slab(i)), [0x31, 0x32, 0x33]);
+        assert_eq!(guest(&[4, 5]), [0x41, 0x21]);
+    }
+}
+
+#[test]
+fn a_copy_under_way_comes_back_whole_under_a_new_storage_buffer() {
+    let m = Memory::new(false);
+    pn_vkb_shadow_begin();
+    pn_vkb_shadow_write(m.at(page() + 16), 16);
+    assert!(pn_vkb_shadow_commit(1));
+    m.gpu_writes(page() + 16, 0x51, 16);
+    pn_vkb_shadow_store(m.at(page()), page() as u64);
+    pn_vkb_shadow_done(1);
+    assert_eq!(
+        [15, 16, 31, 32].map(|i| m.guest(page() + i)),
+        [0x11, 0x51, 0x51, 0x11]
+    );
+    pn_vkb_shadow_discard();
+}
+
+#[test]
+fn a_write_through_a_virtual_pool_comes_back_to_its_physical_memory() {
+    use rt_ir::objects::{PnNvnMappingRequest, PnNvnMemoryPool};
+    use rt_memory::virtual_pools::{pn_mem_vp_map, pn_mem_vp_release, pn_mem_vp_reserve};
+    let m = Memory::new(false);
+    let object = |flags, mem, size| PnNvnMemoryPool {
+        magic: PnNvnMemoryPool::MAGIC,
+        flags,
+        mem,
+        size,
+        vp: null_mut(),
+        vmode: 0,
+    };
+    let size = 2 * page() as u64;
+    let physical = object(0, m.guest.cast(), LEN as u64);
+    let mut sparse = object(0x200, null_mut(), 2 * size);
+    let request = PnNvnMappingRequest {
+        phys: &physical,
+        poff: 4 * page() as u64,
+        voff: size,
+        size,
+        storage_class: 0,
+        reserved: 0,
+    };
+    // SAFETY: the objects are this test's.
+    unsafe {
+        pn_mem_vp_reserve(&mut sparse, u64::MAX);
+        assert_eq!(pn_mem_vp_map(&mut sparse, &request, 1) as u32, 1, "mapped");
+    }
+    let at = sparse.mem.addr() as u64;
+    // From the part before it, which is not mapped.
+    pn_vkb_shadow_write(at + size - 8, 24);
+    pn_vkb_shadow_store(at + size + 64, 16);
+    assert!(pn_vkb_shadow_commit(1));
+    m.gpu_writes(4 * page(), 0x61, 16);
+    m.gpu_writes(4 * page() + 64, 0x62, 4);
+    pn_vkb_shadow_done(1);
+    assert_eq!(
+        [0, 15, 16, 64, 68].map(|i| m.guest(4 * page() + i)),
+        [0x61, 0x61, 0x11, 0x62, 0x11]
+    );
+    // SAFETY: as above.
+    unsafe { pn_mem_vp_release(&mut sparse) };
+}

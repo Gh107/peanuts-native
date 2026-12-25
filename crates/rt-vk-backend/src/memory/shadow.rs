@@ -8,6 +8,10 @@
 //! only copied when a page was written. A chunk written in [`HOT_AFTER`] submissions in a row is left unprotected, since the
 //! faults would cost more than the copies; it is copied for every submission until it is tried again after [`COOL_AFTER`].
 //!
+//! What a shader writes into a storage buffer is not known, only that it may be anything in it, and the CPU may write beside it
+//! meanwhile. A chunk with such a buffer keeps what the guest's memory and the slab last had in common ([`Chunk::common`]), and
+//! only what differs from it in the slab is copied back.
+//!
 //! The memory is coherent, or cached and not coherent (`DM_VK_SHADOW_CACHED`): then the host's writes are flushed, and its reads
 //! invalidated first.
 
@@ -16,13 +20,14 @@ use super::vk::*;
 use crate::texture::PnVkbFn;
 use rt_config::log::{Hex, log};
 use rt_memory::dirty;
+use rt_memory::virtual_pools::{pn_mem_vp_any_pool, pn_mem_vp_run, pn_mem_vp_touches};
 use std::ffi::c_void;
 use std::ops::Range;
 use std::ptr::{
     copy_nonoverlapping, from_ref, null, with_exposed_provenance, with_exposed_provenance_mut,
     without_provenance, without_provenance_mut,
 };
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -96,6 +101,10 @@ struct Chunk {
     epoch: u64,
     /// The newest of its pages' `written`.
     written: u64,
+    /// Its bytes as they were last copied one way or the other, once a storage buffer in it was written; else empty.
+    ///
+    /// shortcut: kept until the slab goes, though no shader may write there any more; costs its size and one more copy a sync.
+    common: Vec<u8>,
 }
 
 struct Slab {
@@ -185,6 +194,27 @@ fn end_of(at: u64, len: u64) -> u64 {
     at.saturating_add(len)
 }
 
+/// The physical memory `[at, end)` stands for, part by part: a slab is of physical memory, and the game may name it through a
+/// virtual pool. What is not mapped there is left out: the GPU cannot have written it.
+fn physical(mut at: u64, end: u64, mut each: impl FnMut(u64, u64)) {
+    while at < end && pn_mem_vp_any_pool() {
+        let mut to = 0;
+        // SAFETY: writable.
+        let run = unsafe { pn_mem_vp_run(at, end - at, &mut to) };
+        if run != 0 {
+            each(to, to + run);
+            at += run;
+        } else if pn_mem_vp_touches(at, 1) {
+            at = (at | (PAGE as u64 - 1)) + 1;
+        } else {
+            break;
+        }
+    }
+    if at < end {
+        each(at, end);
+    }
+}
+
 impl PnVkbShadowHost {
     /// Guest memory into a slab, which is only written: reading memory that is not cached crawls.
     fn read_guest(&self, to: *mut u8, at: usize, len: usize) {
@@ -219,6 +249,35 @@ impl PnVkbShadowHost {
         }
     }
 
+    /// The words of a slab that are no longer as in `common` into the guest's mapped pages, and into `common`. `at`: the guest's
+    /// address of both, on a word, as is their length.
+    fn merge_guest(&self, at: usize, from: *const u8, common: &mut [u8]) {
+        let mut now = [0u8; PAGE];
+        let mut done = 0;
+        while done < common.len() {
+            let len = (PAGE - (at + done) % PAGE).min(common.len() - done);
+            // Read once: the GPU may be at work on the page for a later submission.
+            // SAFETY: a part of a live slab, at most a page.
+            unsafe { copy_nonoverlapping(from.add(done), now.as_mut_ptr(), len) };
+            let (page, known) = (at + done, &mut common[done..done + len]);
+            done += len;
+            // SAFETY: the guest's page.
+            if now[..len] == *known || unsafe { (self.guest_unmapped)(page, len) } != 0 {
+                continue;
+            }
+            // SAFETY: as above; it is writable after this.
+            unsafe { (self.guest_write)(without_provenance_mut(page), len) };
+            for (i, (new, old)) in now.chunks_exact(4).zip(known.chunks_exact(4)).enumerate() {
+                if new != old {
+                    let word = |of: &[u8]| [of[0], of[1], of[2], of[3]];
+                    // SAFETY: a word of the page.
+                    unsafe { merge_word(page + 4 * i, word(new), word(old)) };
+                }
+            }
+            known.copy_from_slice(&now[..len]);
+        }
+    }
+
     /// The host's writes reach the GPU; the `VkResult`.
     fn flush(&self, ranges: &[MappedRange]) -> i32 {
         self.with(self.flush, ranges)
@@ -242,6 +301,24 @@ impl PnVkbShadowHost {
             let function = std::mem::transmute::<Any, Ranges>(function);
             function(self.device.device, ranges.len() as u32, ranges.as_ptr())
         })
+    }
+}
+
+/// The GPU made `new` of the guest's word `old`: in one go, so that nobody reads half of it, or, where the CPU has written into
+/// the same word, only the bytes the GPU changed.
+///
+/// # Safety
+/// `at` is a word of the guest's memory that can be written.
+unsafe fn merge_word(at: usize, new: [u8; 4], old: [u8; 4]) {
+    // SAFETY: as documented.
+    let word = unsafe { AtomicU32::from_ptr(with_exposed_provenance_mut(at)) };
+    let (from, to) = (u32::from_ne_bytes(old), u32::from_ne_bytes(new));
+    if word.compare_exchange(from, to, Relaxed, Relaxed).is_ok() {
+        return;
+    }
+    for i in (0..4).filter(|&i| new[i] != old[i]) {
+        // SAFETY: as documented.
+        unsafe { AtomicU8::from_ptr(with_exposed_provenance_mut(at + i)) }.store(new[i], Relaxed);
     }
 }
 
@@ -278,6 +355,40 @@ impl Slab {
 
     fn whole(&self) -> MappedRange {
         MappedRange::new(self.memory, 0, WHOLE_SIZE)
+    }
+
+    /// A shader may write anything in these bytes: their chunks keep what is there now.
+    /// `under_way`: what submissions write that are not done; the guest does not have it yet, so it is not in common.
+    fn store(
+        &mut self,
+        host: &PnVkbShadowHost,
+        bytes: &Range<usize>,
+        under_way: &[(u64, Range<u64>)],
+    ) {
+        for c in bytes.start / CHUNK..=(bytes.end - 1) / CHUNK {
+            if !self.chunks[c].common.is_empty() {
+                continue;
+            }
+            let all = c * CHUNK..(c * CHUNK + CHUNK).min(self.hi - self.lo);
+            if !self.coherent {
+                host.invalidate(self.range(all.clone(), host.atom));
+            }
+            let mut common = vec![0; all.len()];
+            // SAFETY: inside the slab.
+            unsafe {
+                copy_nonoverlapping(self.mapped.add(all.start), common.as_mut_ptr(), all.len());
+            }
+            let at = self.lo + all.start;
+            let end = (at + all.len()) as u64;
+            for (_, write) in under_way {
+                let (from, to) = (write.start.max(at as u64), write.end.min(end));
+                if from < to {
+                    let part = &mut common[from as usize - at..to as usize - at];
+                    host.read_guest(part.as_mut_ptr(), from as usize, part.len());
+                }
+            }
+            self.chunks[c].common = common;
+        }
     }
 
     /// The GPU reads these bytes.
@@ -431,7 +542,16 @@ impl Sync<'_> {
             let end = (start + run * PAGE).min(s.hi - s.lo);
             // SAFETY: inside the slab.
             let to = unsafe { s.mapped.add(start) };
-            self.host.read_guest(to, s.lo + start, end - start);
+            let common = &mut s.chunks[c].common;
+            if common.is_empty() {
+                self.host.read_guest(to, s.lo + start, end - start);
+            } else {
+                let common = &mut common[start - c * CHUNK..end - c * CHUNK];
+                self.host
+                    .read_guest(common.as_mut_ptr(), s.lo + start, end - start);
+                // SAFETY: as above.
+                unsafe { copy_nonoverlapping(common.as_ptr(), to, common.len()) };
+            }
             if !s.coherent {
                 self.flush(s.range(start..end, self.host.atom));
             }
@@ -483,6 +603,16 @@ impl Pool {
         self.stats.ns += start.elapsed().as_nanos() as u64;
     }
 
+    /// The submission being recorded writes there.
+    fn record(&mut self, at: u64, end: u64) {
+        match self.recorded.last_mut() {
+            Some(last) if at <= last.end && end >= last.start => {
+                *last = at.min(last.start)..end.max(last.end);
+            }
+            _ => self.recorded.push(at..end),
+        }
+    }
+
     /// The recorded writes' pages are the GPU's until `fence` is done.
     fn mark(&mut self, fence: u64) {
         for write in &self.recorded {
@@ -508,9 +638,24 @@ impl Pool {
                 if !s.coherent {
                     host.invalidate(s.range(bytes.clone(), host.atom));
                 }
-                // SAFETY: inside the slab.
-                let from = unsafe { s.mapped.add(bytes.start) };
-                host.write_guest(s.lo + bytes.start, from, bytes.len());
+                let mut at = bytes.start;
+                while at < bytes.end {
+                    let c = at / CHUNK;
+                    let left = &s.chunks[c..=(bytes.end - 1) / CHUNK];
+                    let whole = left.iter().take_while(|c| c.common.is_empty());
+                    let end = bytes.end.min((c + whole.count().max(1)) * CHUNK);
+                    let common = &mut s.chunks[c].common;
+                    // SAFETY: inside the slab, as whole words of it are.
+                    let slab = |at: usize| unsafe { s.mapped.add(at) };
+                    if common.is_empty() {
+                        host.write_guest(s.lo + at, slab(at), end - at);
+                    } else {
+                        let words = at & !3..end.next_multiple_of(4);
+                        let common = &mut common[words.start - c * CHUNK..words.end - c * CHUNK];
+                        host.merge_guest(s.lo + words.start, slab(words.start), common);
+                    }
+                    at = end;
+                }
             }
             false
         });
@@ -745,20 +890,25 @@ pub extern "C" fn pn_vkb_shadow_read_all() {
     pool().slabs.iter_mut().for_each(Slab::read_all);
 }
 
-/// The submission being recorded writes these bytes.
+/// The submission being recorded writes these bytes, all of them.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_shadow_write(at: u64, len: u64) {
-    if len == 0 {
-        return;
-    }
-    let end = end_of(at, len);
-    let mut pool = pool();
-    match pool.recorded.last_mut() {
-        Some(last) if at <= last.end && end >= last.start => {
-            *last = at.min(last.start)..end.max(last.end);
+    physical(at, end_of(at, len), |at, end| pool().record(at, end));
+}
+
+/// A shader of the submission being recorded may write any of these bytes, a storage buffer's: what it leaves alone stays the
+/// CPU's.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shadow_store(at: u64, len: u64) {
+    physical(at, end_of(at, len), |at, end| {
+        let mut pool = pool();
+        let pool = &mut *pool;
+        let Some(host) = &pool.host else { return };
+        for (s, bytes) in within(&mut pool.slabs, at, end) {
+            s.store(host, &bytes, &pool.under_way);
         }
-        _ => pool.recorded.push(at..end),
-    }
+        pool.record(at, end);
+    });
 }
 
 /// Copies what the GPU reads and the guest has written, before a submission or a part of one. `done`: the newest fence the GPU is
@@ -854,6 +1004,7 @@ pub extern "C" fn pn_vkb_shadow_reset() {
         s.written.fill(0);
         for chunk in &mut s.chunks {
             (chunk.synced, chunk.stamp, chunk.written) = (0, None, 0);
+            chunk.common = Vec::new();
         }
     }
 }

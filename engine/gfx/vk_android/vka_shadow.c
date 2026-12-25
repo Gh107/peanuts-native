@@ -58,6 +58,10 @@ void vka_shadow_note_write(uint64_t addr, uint64_t len) {   // (called whether t
     if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_write(addr, len);
     if (vka_shadow_on()) pn_vkb_shadow_write(addr, len);
 }
+void vka_shadow_note_store(uint64_t addr, uint64_t len) {   // (as well: a shader's writes, which may leave out any of it)
+    if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_write(addr, len);
+    if (vka_shadow_on()) pn_vkb_shadow_store(addr, len);
+}
 void vka_shadow_sync_pre(void) { if (vka_shadow_on()) pn_vkb_shadow_sync(vka_done()); }
 void vka_shadow_mark_pending(uint64_t pending_fence) { if (vka_shadow_on()) pn_vkb_shadow_mark(pending_fence); }
 int vka_shadow_commit(uint64_t fence) { return vka_shadow_on() && pn_vkb_shadow_commit(fence); }
@@ -66,7 +70,7 @@ void vka_shadow_sync_post(uint64_t fence) { if (vka_shadow_on() && !vka_hung()) 
 void vka_shadow_cap_prepare(void) { if (vka_shadow_on()) pn_vkb_shadow_capture(vka_done()); }
 const uint8_t *vka_shadow_cap_page(uintptr_t addr, size_t len) { return vka_shadow_on() ? pn_vkb_shadow_page(addr, len) : NULL; }
 void vka_shadow_replay_reset(void) { if (vka_shadow_on()) pn_vkb_shadow_reset(); }
-void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks) {
+void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks, uint64_t *ns) {
     PnVkbShadowStats s;
     pn_vkb_shadow_stats(&s);
     *slabs = s.slabs;
@@ -74,11 +78,6 @@ void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skip
     *fast_skips = s.skipped;
     *pages_copied = s.pages;
     *hot_chunks = s.hot_chunks;
-}
-void vka_shadow_cost(uint64_t *bytes, uint64_t *ns) {   // of the copies into the slabs, and of the syncs
-    PnVkbShadowStats s;
-    pn_vkb_shadow_stats(&s);
-    *bytes = s.pages << 12;
     *ns = s.ns;
 }
 #endif

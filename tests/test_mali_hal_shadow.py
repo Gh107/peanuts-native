@@ -173,7 +173,7 @@ class TestMaliHalShadow(unittest.TestCase):
 
         # A storage buffer the shader writes (DMSH_VK_BF_RW): its stores are copied back to guest memory on ShadowBufferPool, when it is bound with a size (test_sb_gw.py has the ranges)
         draw_src = (VKA_DIR / "vka_draw.c").read_text(encoding="utf-8")
-        self.assertIn("if (r[i].size) vka_shadow_note_write(r[i].addr, gw_bytes);", draw_src)
+        self.assertIn("if (r[i].size) vka_shadow_note_store(r[i].addr, gw_bytes);", draw_src)
 
         tex_src = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         for sym in (

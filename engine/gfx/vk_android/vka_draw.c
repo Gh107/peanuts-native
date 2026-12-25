@@ -1916,7 +1916,7 @@ static int tbuf_ssbo_desc(const vka_shader *sh, const vka_res *r, VkDescriptorBu
     if (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) {
         if (DRAW_LIVE_BOOL(tbuf_gw, 1)) vka_tex_gw_tbuf(addr, range);
         else vka_tex_gw_opaque(addr, range);
-        vka_shadow_note_write(addr, range);
+        vka_shadow_note_store(addr, range);
     }
     *bi = (VkDescriptorBufferInfo){b, o, range};
     return 1;
@@ -1952,7 +1952,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                     // An unsized buffer (r[i].size == 0) still tracks the full bound range as an opaque write.
                     uint64_t gw_bytes = r[i].size && r[i].size < bi->range ? r[i].size : bi->range;
                     if (DRAW_LIVE_BOOL(sb_gw, 1) && r[i].size) vka_tex_gw_tbuf(r[i].addr, gw_bytes); else vka_tex_gw_opaque(r[i].addr, gw_bytes);
-                    if (r[i].size) vka_shadow_note_write(r[i].addr, gw_bytes);   // ShadowBufferPool's copy back; not an unsized buffer's: that range holds other allocations, whose newer CPU bytes it would overwrite
+                    if (r[i].size) vka_shadow_note_store(r[i].addr, gw_bytes);   // ShadowBufferPool's copy back; not an unsized buffer's: that range holds other allocations, whose newer CPU bytes it would overwrite
                 }
                 if (ok && (g_diag & PN_VKB_DIAG_BUFFERS)) pn_vkb_diag_binding(g_diag, sh->key, (uint32_t)st, (const PnVkbRes *)&r[i], storage, (uint64_t)(uintptr_t)bi->buffer);
                 break;

@@ -12,3 +12,4 @@ function	queue_flush_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/sh
 function	sh_range		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::range	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
 function	shadow_cached_wanted		6eb43bedc2	gone			replaced by the same check in vka_shadow_alloc
 function	sync_chunk_pages		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::copy	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_tracked_slab_costs_nothing_until_it_is_written	
+function	vka_shadow_cost		3f1d42f1a4	gone			replaced by the time in vka_shadow_stats, and its pages

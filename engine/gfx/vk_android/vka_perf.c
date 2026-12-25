@@ -151,7 +151,6 @@ static int adpf_gpu_ok(void) { return H.report2 && H.wd_create && H.wd_gpu && PE
 static PnAdpfPlan adpf_plan_now(int64_t pres_ns, int with_gpu) { int vka_floor_adpf(void), vka_floor_kgsl(void); int64_t vka_floor_period_ns(void); return pn_hal_adpf_plan(vka_floor_period_ns(), pres_ns, vka_floor_adpf(), !V.perf_hint && !vka_floor_kgsl(), PERF_LIVE_I32(adpf_span_pct, -1), with_gpu != 0); }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
-void vka_shadow_cost(uint64_t *bytes, uint64_t *ns);   // vka_shadow.c: bytes copied into the shadow slabs and the time spent in their syncs ("shadow pool" in pace_tick)
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
@@ -310,10 +309,10 @@ static void pace_tick(double period_s) {
     pn_hal_live_load(s, nf / s, vka_cap_period_clamp((int64_t)(period_s * 1e9)), pn_sched_pace_pct(P.gpu_us, P.ng, 50), nf ? (rec - P.rec0) / 1e6 / nf : 0.0);   // what the resolution scale Auto goes by
     if (vka_shadow_on()) {
         static uint64_t sh_sync0, sh_skip0, sh_pg0;
-        uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0;
-        vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks);
+        uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0, ns = 0;
+        vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks, &ns);
         uint64_t dsyncs = syncs - sh_sync0, dskips = fast_skips - sh_skip0, dpages = pages_copied - sh_pg0;
-        static uint64_t sh_b0, sh_ns0; static int sh_seen; uint64_t b = 0, ns = 0; vka_shadow_cost(&b, &ns);
+        static uint64_t sh_b0, sh_ns0; static int sh_seen; uint64_t b = pages_copied << 12;
         if (!sh_seen) { sh_seen = 1; sh_sync0 = syncs; sh_skip0 = fast_skips; sh_pg0 = pages_copied; sh_b0 = b; sh_ns0 = ns; dsyncs = dskips = dpages = 0; }   // the first window counts from here, not from the start of the process
         if (dsyncs > 0 || slabs > 0) {
             VLOG("shadow pool (%.1f s): slabs=%llu syncs=%llu fast_skips=%llu (%.1f slabs a sync) pages_copied=%llu hot_chunks=%llu; a frame: copied %.2f MB, sync %.2f ms",

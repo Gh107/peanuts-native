@@ -104,10 +104,10 @@ PROG = r'''
 #define DRAW_LIVE_BOOL(field, def) LIVE_##field(def)   // the live control vka_draw.c reads (rt-config fills it from the environment)
 #define LIVE_sb_gw(def) VKA_ENV("DM_VK_SB_GW", def)
 static int tb;   // 1: the store was kept as a storage texel buffer's (vka_tex_gw_tbuf), 0: as an opaque write (vka_tex_gw_opaque)
-static uint64_t tracked, copied;   // copied: the bytes ShadowBufferPool copies back to guest memory after the fence (vka_shadow_note_write)
+static uint64_t tracked, copied;   // copied: the bytes ShadowBufferPool copies back to guest memory after the fence (vka_shadow_note_store)
 static void vka_tex_gw_tbuf(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 1; }
 static void vka_tex_gw_opaque(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 0; }
-static void vka_shadow_note_write(uint64_t a, uint64_t n) { if (a == 0x1000) copied += n; }
+static void vka_shadow_note_store(uint64_t a, uint64_t n) { if (a == 0x1000) copied += n; }
 static void now(uint64_t size) {
     struct { uint64_t addr, size; } r_[1] = {{0x1000, size}}, *r = r_;
     struct { uint64_t range; } bi_ = {4038272}, *bi = &bi_; int i = 0;

@@ -205,7 +205,7 @@
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
-    "engine/gfx/vk_android/vka_perf.c": 473,
+    "engine/gfx/vk_android/vka_perf.c": 472,
     "engine/gfx/vk_android/vka_present.c": {
       "ceiling": 791,
       "exception": "upstream/dev intake cd676cc6d6"
@@ -238,7 +238,7 @@
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": 365,
-    "engine/gfx/vk_android/vka_shadow.c": 84,
+    "engine/gfx/vk_android/vka_shadow.c": 83,
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,

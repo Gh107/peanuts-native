@@ -221,13 +221,13 @@ void vka_shadow_free_seg(uintptr_t lo, uintptr_t hi, VkBuffer buf, VkDeviceMemor
 void vka_shadow_begin_sub(void);
 void vka_shadow_note_read(uint64_t addr, uint64_t len);
 void vka_shadow_note_read_all(void);
-void vka_shadow_note_write(uint64_t addr, uint64_t len);
+void vka_shadow_note_write(uint64_t addr, uint64_t len), vka_shadow_note_store(uint64_t addr, uint64_t len);
 void vka_shadow_sync_pre(void);
 void vka_shadow_mark_pending(uint64_t pending_fence);
 int vka_shadow_commit(uint64_t fence);
 void vka_shadow_discard(void);
 void vka_shadow_sync_post(uint64_t fence);
-void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks);
+void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks, uint64_t *ns);
 void vka_shadow_cap_prepare(void);
 const uint8_t *vka_shadow_cap_page(uintptr_t addr, size_t len);
 void vka_shadow_replay_reset(void);

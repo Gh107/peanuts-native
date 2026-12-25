@@ -6424,9 +6424,16 @@ void pn_vkb_shadow_read(uint64_t at, uint64_t len);
 void pn_vkb_shadow_read_all(void);
 
 /**
- * The submission being recorded writes these bytes.
+ * The submission being recorded writes these bytes, all of them.
  */
 void pn_vkb_shadow_write(uint64_t at, uint64_t len);
+
+/**
+ * A shader of the submission being recorded may write any of these bytes, a storage buffer's: what it leaves alone stays the
+ * CPU's.
+ */
+void pn_vkb_shadow_store(uint64_t at,
+                         uint64_t len);
 
 /**
  * Copies what the GPU reads and the guest has written, before a submission or a part of one. `done`: the newest fence the GPU is
