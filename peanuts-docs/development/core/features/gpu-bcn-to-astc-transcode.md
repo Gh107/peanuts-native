@@ -21,6 +21,8 @@ ASTC has the source formats' weights, so most blocks change their layout and not
 
 The others (BC7 with several subsets, BC2, BC1 blocks with black among three colours) are decoded and fitted as the shader does: a line through the colours, and a second plane for one channel where that is closer. `astc_encoder_tests.rs` holds both to the same decoder: over random blocks the CPU's squared error is at most 1 % over the shader's, and on blocks of Super Mario Odyssey, Super Mario Bros. Wonder and Mario vs. Donkey Kong the CPU's are as close as the shader's or closer (BC1 54.5 against 53.5 dB).
 
+A texture the CPU writes again has only the written bands of its storage encoded (`DM_VK_BANDS`, storages from 64 KiB on); the shader encodes all of it.
+
 ## The Compute Shader
 
 This feature provides a single-pass GLSL 450 compute transcoder that decodes BC1, BC2, BC3, and BC7 blocks in registers and encodes valid 128-bit ASTC 4x4 LDR blocks directly from the public Khronos Data Format Specification. The shader source and validated Vulkan 1.1 SPIR-V binaries live in `crates/rt-texture`. The pipelines and the dispatch live in `crates/rt-vk-backend` (`pn_vkb_astc_ready`, `pn_vkb_astc_prewarm`, `pn_vkb_astc_dispatch`, `pn_vkb_astc_destroy`).

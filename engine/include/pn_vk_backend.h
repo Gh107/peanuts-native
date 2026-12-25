@@ -8126,7 +8126,14 @@ bool pn_vkb_tex_upload_elements(const vka_img *im,
                                 uint64_t *bytes);
 
 /**
- * The bands of the texture `t` (`pn_tex_takes_bands`) the CPU wrote after `stamp`, all of them among bytes `[lo, hi)` of
+ * Whether an image whose storage the CPU wrote in part takes the written bands alone: as `pn_tex_takes_bands` has it, or one
+ * of ASTC blocks that the CPU encodes. The GPU encodes a texture whole.
+ */
+bool pn_vkb_tex_takes_bands(const vka_img *im,
+                            const PnNvnTexDesc *d);
+
+/**
+ * The bands of the texture `t` (`pn_vkb_tex_takes_bands`) the CPU wrote after `stamp`, all of them among bytes `[lo, hi)` of
  * its storage, into its image. false: it was cut short; `bytes`: those copied.
  *
  * # Safety

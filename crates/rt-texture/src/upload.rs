@@ -247,16 +247,18 @@ pub unsafe extern "C" fn pn_tex_written_rows(
 /// frame: the whole texture was deswizzled and copied 9 to 10 times a frame (850 MB, 255 ms) for a few 64 KiB blocks.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_takes_bands(im: &PnTexImg, d: &PnNvnTexDesc) -> bool {
-    im.astc_transcode == 0
-        && !is_decoded(d, &im.f)
-        && im.vpool.is_null()
+    im.astc_transcode == 0 && !is_decoded(d, &im.f) && has_bands(im, d) && im.L.size >= 1 << 20
+}
+
+/// Whether the image's levels are filled from bands of its storage that can be read one by one ([`Bands`]).
+pub fn has_bands(im: &PnTexImg, d: &PnNvnTexDesc) -> bool {
+    im.vpool.is_null()
         && im.m.z == 0
         && im.is_video == 0
         && im.f.kind < 3
         && !matches!(d.target, target::D3 | target::BUFFER)
         && im.depth <= 1
         && d.flags & (LINEAR | LINEAR_RENDER_TARGET) == 0
-        && im.L.size >= 1 << 20
 }
 
 /// A texture upload as the texture cache sees it. Sizes are the image's (a CPU-decoded BCn texture
@@ -545,6 +547,7 @@ mod tests {
             encoded.astc_transcode = 1;
             for im in [decoded, encoded] {
                 assert!(!rows(&im) && !pn_tex_takes_bands(&im, &d));
+                assert_eq!(has_bands(&im, &d), flags == 0);
             }
         }
     }

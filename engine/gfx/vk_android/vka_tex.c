@@ -653,7 +653,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
 // Only the bands of a block-linear texture (upload.rs takes_bands) with a page written since old, within bytes [lo, hi). DM_VK_BANDS=0 = whole texture again. 0 = not such a
 // texture, or content the GPU has pending writes over (the caller uploads all of it)
 static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, uint64_t old) {
-    if (!TEX_LIVE_BOOL(bands, 1) || vka_nan_on() || !pn_tex_takes_bands(im, &t->d)) return 0;
+    if (!TEX_LIVE_BOOL(bands, 1) || vka_nan_on() || !pn_vkb_tex_takes_bands(im, &t->d)) return 0;
     uint64_t seen, up;
     size_t cn = 0;
     uint8_t *c = gw_content(t->mem, t->L.size, &seen, &cn);

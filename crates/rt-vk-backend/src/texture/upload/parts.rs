@@ -4,18 +4,24 @@
 
 use super::super::vk::*;
 use super::super::{Tex, tex};
+use super::encoded::in_parts;
 use super::rows_region;
 use super::tracked::pn_mem_dirty_since_span;
 use super::whole::copy_rows;
+use super::workers::{Part, Work};
+use rt_ir::objects::PnNvnTexDesc;
 use rt_ir::objects::PnNvnTexture;
+use rt_texture::format::nvn_block;
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
 use rt_texture::sparse::level_range;
-use rt_texture::upload::{Bands, LevelShape, Rows, row_bytes};
+use rt_texture::upload::{Bands, LevelShape, Rows, has_bands, pn_tex_takes_bands, row_bytes};
 use std::ffi::c_void;
 
 /// The most bytes of a buffer texture in one copy.
 const BUFFER_PIECE: usize = 4 << 20;
+/// The smallest storage of BCn blocks whose bands are encoded one by one.
+const ENCODED_MIN: u64 = 64 << 10;
 
 impl Tex {
     /// Block rows `[y0, y1)` of level 0; the bytes copied, 0: none was.
@@ -107,6 +113,44 @@ impl Tex {
         true
     }
 
+    /// Rows of a level to `to`, as the image has them: taken out of the storage, or encoded as ASTC as well.
+    ///
+    /// # Safety
+    /// The storage has the rows, `to` room for them.
+    unsafe fn band(
+        &self,
+        im: &PnTexImg,
+        t: &PnNvnTexture,
+        shape: &LevelShape,
+        rows: Rows,
+        to: *mut u8,
+    ) -> bool {
+        if im.astc_transcode == 0 {
+            // SAFETY: the caller's contract.
+            return unsafe { rows.take(t.mem, to) };
+        }
+        let (block, ..) = nvn_block(t.d.format);
+        let pitch = shape.image.pitch;
+        let all = Part {
+            rows: Rows {
+                pitch: shape.image.across as usize * usize::from(block),
+                ..rows
+            },
+            from: t.mem,
+            to: to.wrapping_sub(rows.y0 as usize * pitch),
+            pitch,
+            piece: 0,
+            work: Work::Encoded {
+                format: t.d.format,
+                size: [shape.w, shape.h],
+                linear: None,
+            },
+        };
+        let room = (rows.y1 - rows.y0) as usize * pitch;
+        // SAFETY: the parts have different rows; the caller's contract.
+        unsafe { self.encode_parts(in_parts(all).collect(), 1, room) }
+    }
+
     /// The bands with a page written after `stamp` among bytes `[lo, hi)` of the storage, in runs. None: it was cut short.
     fn upload_bands(
         &self,
@@ -158,7 +202,7 @@ impl Tex {
                         pitch: shape.image.pitch,
                     };
                     // SAFETY: the storage, and scratch for these rows.
-                    if !unsafe { rows.take(t.mem, s.ptr) } {
+                    if !unsafe { self.band(im, t, &shape, rows, s.ptr) } {
                         self.not_taken_out(t);
                         return None;
                     }
@@ -212,7 +256,15 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_elements(
     unsafe { tex().is_some_and(|x| x.buffer_rows(&*im, cmd, from, len, [y0, y1], &mut *bytes)) }
 }
 
-/// The bands of the texture `t` (`pn_tex_takes_bands`) the CPU wrote after `stamp`, all of them among bytes `[lo, hi)` of
+/// Whether an image whose storage the CPU wrote in part takes the written bands alone: as `pn_tex_takes_bands` has it, or one
+/// of ASTC blocks that the CPU encodes. The GPU encodes a texture whole.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_tex_takes_bands(im: &PnTexImg, d: &PnNvnTexDesc) -> bool {
+    let encoded = im.astc_transcode != 0 && im.L.size >= ENCODED_MIN && has_bands(im, d);
+    pn_tex_takes_bands(im, d) || encoded && tex().is_some_and(|t| t.converts_bcn())
+}
+
+/// The bands of the texture `t` (`pn_vkb_tex_takes_bands`) the CPU wrote after `stamp`, all of them among bytes `[lo, hi)` of
 /// its storage, into its image. false: it was cut short; `bytes`: those copied.
 ///
 /// # Safety

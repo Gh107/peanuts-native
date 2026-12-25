@@ -70,6 +70,20 @@ struct Encoding<'a> {
     room: usize,
 }
 
+/// The rows of `all` in parts, each as much as a helper takes at a time.
+pub(super) fn in_parts(all: Part) -> impl Iterator<Item = Part> {
+    let each = (PART_BYTES / all.rows.pitch).max(1) as u32;
+    let (first, end) = (all.rows.y0, all.rows.y1);
+    (first..end).step_by(each as usize).map(move |y0| Part {
+        rows: Rows {
+            y0,
+            y1: (y0 + each).min(end),
+            ..all.rows
+        },
+        ..all
+    })
+}
+
 /// A level of a layer, in texels and in blocks of 16.
 #[derive(Clone, Copy)]
 struct Slice {
@@ -256,22 +270,19 @@ impl Tex {
         let to = self.scratch(size, 16)?;
         let d = &e.t.d;
         let linear = is_linear(d).then(|| row_bytes(e.im, d, &e.t.L, s.pitch));
-        let each = (PART_BYTES / s.pitch).max(1);
-        for y0 in (0..s.down).step_by(each) {
-            let rows = e.rows(s, y0, (y0 + each as u32).min(s.down));
-            e.parts.push(Part {
-                rows,
-                from: e.from,
-                to: to.ptr,
-                pitch,
-                piece: e.pieces,
-                work: Work::Encoded {
-                    format: d.format,
-                    size: [s.w, s.h],
-                    linear,
-                },
-            });
-        }
+        let all = Part {
+            rows: e.rows(s, 0, s.down),
+            from: e.from,
+            to: to.ptr,
+            pitch,
+            piece: e.pieces,
+            work: Work::Encoded {
+                format: d.format,
+                size: [s.w, s.h],
+                linear,
+            },
+        };
+        e.parts.extend(in_parts(all));
         e.pieces += 1;
         e.room += size;
         e.copy(s, &to);
@@ -280,6 +291,18 @@ impl Tex {
 
     /// The helpers and this thread encode what was handed out. None: some of it cannot be.
     fn run_parts(&self, e: &mut Encoding) -> Option<()> {
+        let parts = std::mem::take(&mut e.parts);
+        let (pieces, room) = (std::mem::take(&mut e.pieces), std::mem::take(&mut e.room));
+        // SAFETY: the storage, or its copy, stays while this runs, and the scratch is this upload's.
+        unsafe { self.encode_parts(parts, pieces, room) }.then_some(())
+    }
+
+    /// `pieces` pieces, of `room` bytes of ASTC blocks in all, encoded by the helpers and this thread. false: some of it cannot
+    /// be.
+    ///
+    /// # Safety
+    /// As for [`Batch::new`], while this runs.
+    pub(super) unsafe fn encode_parts(&self, parts: Vec<Part>, pieces: usize, room: usize) -> bool {
         let threads = self.live().map_or(3, |l| l.upload_mt.load(Relaxed));
         let least = self
             .live()
@@ -287,12 +310,10 @@ impl Tex {
         // a block that has to be fitted takes far longer than one that is only taken out: 256 KiB of them are 14 ms on one
         // thread of a T820, in a frame that may have 16
         let least = least as usize / 8;
-        let helpers = if e.room < least { 0 } else { threads };
-        // SAFETY: the storage, or its copy, stays while this runs, and the scratch is this upload's.
-        let batch = unsafe { Batch::new(std::mem::take(&mut e.parts), e.pieces) };
-        let bad = batch.run(helpers, self.host.upload.helper);
-        (e.pieces, e.room) = (0, 0);
-        (!bad.contains(&true)).then_some(())
+        let helpers = if room < least { 0 } else { threads };
+        // SAFETY: the caller's contract.
+        let batch = unsafe { Batch::new(parts, pieces) };
+        !batch.run(helpers, self.host.upload.helper).contains(&true)
     }
 
     /// One level of a layer; `last`: what comes next reads the results.
