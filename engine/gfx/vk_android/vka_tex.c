@@ -1190,7 +1190,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
         // draws it again, and a large depth buffer is not made twice), but not one whose content came from the storage: the new pool's storage is the new texture's content,
         // and its pages were never protected for that image, so its tracking would not see the CPU's writes there and it kept the old pool's texels (tiles of the scene
         // before; peanuts-docs/reference/nvn-objects.md "An image of a finalized pool taken over with its old content")
-        int lk; for (vka_img *o = t->mem ? live_first(t->mem, &lk) : NULL; o && !im; o = live_next(o, t->mem, &lk)) if (same_shape(o, t, &f, 1) && !(o->base && sparse_gpu(t, &f)) && (!pn_vkb_tex_pool_gone(o) || o->gpu_owned)) {
+        int lk; for (vka_img *o = t->mem ? live_first(t->mem, &lk) : NULL; o && !im; o = live_next(o, t->mem, &lk)) if (same_shape(o, t, &f, 1) && !(o->base && sparse_gpu(t, &f)) && pn_vkb_tex_handed_on(o, t->serial)) {
             im = o; if (im->linger) pn_vkb_tex_linger_take(im); else im->refs++;   // PEANUTS: a lingering image's reference becomes this texture's (pn_vkb_tex_end)
             int revived = im->pdead;
             if (revived) {

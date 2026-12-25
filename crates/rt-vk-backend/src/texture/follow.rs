@@ -11,6 +11,7 @@ use crate::diag::cfmt::{Hex, Ptr};
 use rt_texture::cache::PnTexCache;
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
+use rt_texture::serial_map::pn_tex_map_get;
 use rt_texture::texfollow::{PN_TF_REUP, PN_TF_SKIP_GPU, pn_tex_tf_mode, pn_tex_tf_reupload_ok};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -148,6 +149,35 @@ pub unsafe extern "C" fn pn_vkb_tex_pool_gone(im: *mut PnTexImg) -> bool {
     tex().is_some_and(|t| unsafe { t.pool_gone(im) })
 }
 
+/// Whether a new texture may take over a live image of its storage and shape. `gone`: the image's pool was finalized,
+/// `left`: so were the textures it had; `drawn`: its content is the GPU's; `written`: the CPU wrote the new texture already.
+fn handed_on(gone: bool, left: bool, drawn: bool, written: impl FnOnce() -> bool) -> bool {
+    if drawn {
+        !left || !written() // what the CPU wrote would never be seen
+    } else {
+        !gone // the content is another pool's
+    }
+}
+
+/// Whether the new texture `serial` may take over the live image `im` of its storage and shape.
+///
+/// # Safety
+/// As for [`pn_vkb_tex_pool_gone`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_handed_on(im: *mut PnTexImg, serial: u64) -> bool {
+    // SAFETY: the caller's contract, here to the end.
+    unsafe {
+        let gone = pn_vkb_tex_pool_gone(im);
+        let left = gone || (*im).linger != 0 || (*im).pdead != 0;
+        handed_on(gone, left, (*im).gpu_owned != 0, || {
+            let c = cache();
+            // (a flush's mark says no more than that the CPU may have written it)
+            !pn_tex_map_get(&raw mut (*c).early, serial).is_null()
+                && pn_tex_map_get(&raw mut (*c).early_followed, serial).is_null()
+        })
+    }
+}
+
 /// Whether an image the GPU wrote starts at `mem`.
 ///
 /// # Safety
@@ -189,4 +219,21 @@ pub unsafe extern "C" fn pn_vkb_tex_follow_gpu_wrote(im: *mut PnTexImg) {
 pub unsafe extern "C" fn pn_vkb_tex_follow_ends(im: *mut PnTexImg) -> bool {
     // SAFETY: the caller's contract.
     tex().is_some_and(|t| unsafe { t.follow_ends(cache(), im) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handed_on;
+
+    #[test]
+    fn what_the_cpu_wrote_is_not_lost_to_an_old_drawn_image() {
+        let of = |gone, left, drawn, written| handed_on(gone, left, drawn, || written);
+        // content of the storage: as long as the pool is there
+        assert!(of(false, false, false, true) && !of(true, true, false, false));
+        // the GPU's: also from a pool that went, but not over the CPU's own content
+        assert!(of(true, true, true, false) && !of(true, true, true, true));
+        assert!(of(false, true, true, false) && !of(false, true, true, true));
+        // another texture still has it
+        assert!(of(false, false, true, true));
+    }
 }

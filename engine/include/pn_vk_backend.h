@@ -6614,6 +6614,14 @@ PnTexFirst pn_vkb_tex_first_use(const PnTexFirstUse *u,
 bool pn_vkb_tex_pool_gone(vka_img *im);
 
 /**
+ * Whether the new texture `serial` may take over the live image `im` of its storage and shape.
+ *
+ * # Safety
+ * As for [`pn_vkb_tex_pool_gone`].
+ */
+bool pn_vkb_tex_handed_on(vka_img *im, uint64_t serial);
+
+/**
  * Whether an image the GPU wrote starts at `mem`.
  *
  * # Safety
