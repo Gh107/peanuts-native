@@ -163,7 +163,7 @@ final class ModsPanel {
      * starts once per process, so a mod's files or code take effect only in a new one
      */
     static void restart(Activity a) {
-        Intent again = new Intent(a.getIntent()).setClass(a, a.getClass()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent again = new Intent(ProgramRelay.startedWith(a)).setClass(a, a.getClass()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(a, 4711, again, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
         AlarmManager am = (AlarmManager) a.getSystemService(Context.ALARM_SERVICE);
         if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 800, pi);

@@ -29,16 +29,17 @@ public final class ProgramSwitchActivity extends Activity {
         int oldPid = req.getIntExtra("old_pid", 0), to = req.getIntExtra("to_program", 0);
         String cardId = req.getStringExtra("card_id"), gameDir = req.getStringExtra("game");
         // the old process: it exits by itself once the switch is taken (hle_oe.c, 1.5 s at most); killed after 1 s, given up after 3.5 s. After a lost GPU it may
-        // take 3 s to end a save it writes (vka_dev.c hang_save_wait): killed after 5 s, given up after 8 s
+        // take 3 s to end a save it writes (vka_dev.c hang_save_wait): killed after 5 s, and the system may need longer to take the GPU's work from it: given up after 15 s
         boolean lost = req.getBooleanExtra("gpu_lost", false);
         long t0 = System.currentTimeMillis();
         boolean killed = false;
         while (oldPid > 0 && ExitWatch.alive(this, oldPid)) {
             long ms = System.currentTimeMillis() - t0;
             if (!killed && ms >= (lost ? 5000 : 1000)) { Process.killProcess(oldPid); killed = true; }
-            if (ms >= (lost ? 8000 : 3500)) break;
+            if (ms >= (lost ? 15000 : 3500)) break;
             try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
         }
+        if (lost && oldPid > 0 && ExitWatch.alive(this, oldPid)) { showError(req, null, "", "it does not end. Restart the device, then start it from Home."); return; }   // (a start now would land in it)
         Game card = null;
         for (Game g : Game.load(this)) if (g.titleId.equalsIgnoreCase(cardId) || card == null && g.gameDir.equals(gameDir)) card = g;
         if (card == null) { showError(req, null, "Cannot switch game", "The game is no longer on Home."); return; }

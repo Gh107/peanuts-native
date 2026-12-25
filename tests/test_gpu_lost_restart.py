@@ -28,6 +28,13 @@ class GpuLostRestart(unittest.TestCase):
         kill = int(re.search(r'ms >= \(lost \? (\d+) : 1000\)', p).group(1))
         self.assertGreater(kill, 3000, 'vka_dev.c hang_save_wait gives a save 3 s')
 
+    def test_the_start_after_it_has_the_player_of_this_one(self):
+        g, a = read(APP / 'ProgramRelay.java'), read(APP / 'GameActivity.java')
+        self.assertIn('hostRunning = true;\n            ProgramRelay.ranWith = new android.content.Intent(getIntent());', a, 'the intent the host was started with')
+        self.assertEqual(a.count('ProgramRelay.ranWith = '), 1, 'a screen that comes back to a running host does not replace it')
+        self.assertEqual(g.count('.getIntent()'), 1, 'only startedWith reads the screen\'s own, which a return by the app\'s icon cuts short')
+        self.assertIn('new Intent(ProgramRelay.startedWith(a))', read(APP / 'ModsPanel.java'), 'the in-game Restart too')
+
 
 if __name__ == '__main__':
     unittest.main()

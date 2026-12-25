@@ -10,6 +10,10 @@ import java.io.IOException;
 final class ProgramRelay {
     private ProgramRelay() {}
 
+    /** What the host was started with (GameActivity.start). A return by the app's icon (GameReturn) makes a new screen with a shorter intent, without the player: the game would start on another one's save */
+    static volatile android.content.Intent ranWith;
+    static android.content.Intent startedWith(android.app.Activity a) { android.content.Intent i = ranWith; return i != null ? i : a.getIntent(); }
+
     private static final java.util.concurrent.atomic.AtomicInteger execSeq = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
@@ -28,7 +32,7 @@ final class ProgramRelay {
             if (!tmp.renameTo(dst)) { android.util.Log.w("nxnative", "ExecuteProgram: cannot rename " + tmp); return false; }
             paramPath = dst.getPath();
         }
-        return relay(a, index, paramPath, (int) (Long.parseUnsignedLong(a.getIntent().getStringExtra("title_id"), 16) & 0xF), false);   // DM_PREV_PROGRAM of the next program
+        return relay(a, index, paramPath, (int) (Long.parseUnsignedLong(startedWith(a).getStringExtra("title_id"), 16) & 0xF), false);   // DM_PREV_PROGRAM of the next program
     }
 
     /**
@@ -39,7 +43,7 @@ final class ProgramRelay {
     static boolean restartAfterLoss() {
         final GameActivity a = GameActivity.activeInstance;
         if (a == null || a.isFinishing() || GameActivity.hostInBackground || dev.peanuts.build.ShaderCapture.active(a) || dev.peanuts.local.LocalStart.active()) return false;
-        android.content.Intent cur = a.getIntent();
+        android.content.Intent cur = startedWith(a);
         String param = cur.getStringExtra("oe_launch_param");
         return relay(a, (int) (Long.parseUnsignedLong(cur.getStringExtra("title_id"), 16) & 0xF), "none".equals(param) ? null : param, cur.getIntExtra("oe_prev_program", -1), true);
     }
@@ -57,7 +61,7 @@ final class ProgramRelay {
                 dev.peanuts.launch.PlayTime.flush(a);
                 dev.peanuts.companion.Companion.stop(a);
                 if (!again) GameActivity.dropLock();   // again: a save may still be written, its lock goes with the process
-                android.content.Intent cur = a.getIntent();
+                android.content.Intent cur = startedWith(a);
                 String card = cur.getStringExtra("peanuts_driver_fallback_id");
                 if (card == null || card.isEmpty()) card = cur.getStringExtra("peanuts_list_id");
                 int display = a.getDisplay() != null ? a.getDisplay().getDisplayId() : android.view.Display.DEFAULT_DISPLAY;
