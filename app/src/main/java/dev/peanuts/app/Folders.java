@@ -334,7 +334,7 @@ public final class Folders {
                             SavesFolder.copySave(old, dir);
                             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
                         } catch (IOException | RuntimeException e) {
-                            err = e.getMessage();
+                            err = Ui.why(e);
                         }
                         String fe = err;
                         a.runOnUiThread(() -> {
