@@ -7,7 +7,7 @@
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError, RwLock};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::bounds::{self, BoundsTable, PnBoundHit};
@@ -19,6 +19,7 @@ use crate::guest::{
 };
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
+use crate::prot_cache::{ProtCache, Reader};
 use crate::prot_runs::{self, PnMemProtRun};
 use crate::scratch_keep::{self, ScratchKeep};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
@@ -1609,19 +1610,112 @@ pub unsafe extern "C" fn pn_mem_prot_runs(
     n
 }
 
-/// One line of `/proc/self/maps` as a run into `out`; false: it is not such a line.
+/// The guest block's protections, from the first answer on (prot_cache.rs). The dirty tracker's fault handler reads it.
+static PROT_CACHE: OnceLock<Option<ProtCache>> = OnceLock::new();
+static PROT_READER: Mutex<Reader> = Mutex::new(Reader::new());
+
+fn prot_cache() -> Option<&'static ProtCache> {
+    PROT_CACHE.get().and_then(Option::as_ref)
+}
+
+fn system_page() -> u64 {
+    #[cfg(unix)]
+    // SAFETY: a question to libc.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    #[cfg(not(unix))]
+    let page = 4096;
+    u64::try_from(page).unwrap_or(4096)
+}
+
+/// [`pn_mem_prot_runs`] from the cache of the guest block `[block, block + size)`, whose pages the text is read for only when
+/// they are not known. A line for the log goes to `note` (empty: none), `*red` when it tells of a fault.
 ///
 /// # Safety
-/// `text` is NUL-terminated, `out` is valid.
+/// As [`pn_mem_prot_runs`]; `note` has room for `note_cap` bytes, at least one, and `red` is valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_prot_line(text: *const c_char, out: *mut PnMemProtRun) -> bool {
+pub unsafe extern "C" fn pn_mem_prot_cached_runs(
+    block: u64,
+    size: u64,
+    lo: u64,
+    hi: u64,
+    out: *mut PnMemProtRun,
+    max: usize,
+    lines: *mut u64,
+    note: *mut c_char,
+    note_cap: usize,
+    red: *mut bool,
+) -> usize {
     // SAFETY: as documented.
-    let run = prot_runs::line(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes());
-    if let Some(r) = run {
-        // SAFETY: as documented.
-        unsafe { *out = r };
+    let (runs, total, note) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(out, max),
+            AtomicU64::from_ptr(lines),
+            core::slice::from_raw_parts_mut(note.cast::<u8>(), note_cap),
+        )
+    };
+    note[0] = 0;
+    guard(0, || {
+        let cache = PROT_CACHE.get_or_init(|| ProtCache::new(block, size, system_page()));
+        let Some(cache) = cache else {
+            // SAFETY: as documented.
+            return unsafe { pn_mem_prot_runs(lo, hi, out, max, lines) };
+        };
+        let mut read = 0;
+        let (n, said) = PROT_READER
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .runs(
+                cache,
+                (lo, hi),
+                runs,
+                &mut read,
+                || std::fs::File::open("/proc/self/maps").map(std::io::BufReader::new),
+                || std::thread::sleep(Duration::from_micros(50)),
+            );
+        total.fetch_add(read, Ordering::Relaxed);
+        if let Some(said) = said {
+            let len = said.text.len().min(note.len() - 1);
+            note[..len].copy_from_slice(&said.text.as_bytes()[..len]);
+            note[len] = 0;
+            // SAFETY: as documented.
+            unsafe { *red = said.red };
+        }
+        n
+    })
+}
+
+/// Before a call that gives `[lo, lo + len)` the protection `prot` (`PROT_*`, -1: unmapped, -2: a swap, which passes through
+/// others). True: the call is counted, and [`pn_mem_prot_end`] or [`pn_mem_prot_end_runs`] is owed. Safe in a signal handler.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_prot_begin(lo: u64, len: u64, prot: i32) -> bool {
+    let cache = prot_cache();
+    if let Some(c) = cache {
+        c.begin(lo, len, prot);
     }
-    run.is_some()
+    cache.is_some()
+}
+
+/// After that call; `begun`: what [`pn_mem_prot_begin`] answered; `prot`: what the pages have now, -2: not known (it failed).
+/// Safe in a signal handler.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_prot_end(lo: u64, len: u64, begun: bool, prot: i32) {
+    match prot_cache() {
+        Some(c) if begun => c.end(lo, len, prot),
+        Some(c) => c.mark(lo, len),
+        None => {}
+    }
+}
+
+/// [`pn_mem_prot_end`] of a swap that left its range with these runs.
+///
+/// # Safety
+/// `runs` points to `n` runs, which are the whole range `pn_mem_prot_begin` had.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_prot_end_runs(begun: bool, runs: *const PnMemProtRun, n: usize) {
+    // SAFETY: as documented.
+    for r in unsafe { core::slice::from_raw_parts(runs, n) } {
+        pn_mem_prot_end(r.lo, r.hi - r.lo, begun, r.prot);
+    }
 }
 
 // ---------- placed-segment linger cache (seg_linger.rs) ----------
