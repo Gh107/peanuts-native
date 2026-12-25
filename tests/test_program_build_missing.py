@@ -38,7 +38,7 @@ class ProgramBuildMissing(unittest.TestCase):
         up = read(BUILD / 'Upstream.java')
         self.assertIn('Ondevice.Panel.programDue((dev.peanuts.app.DumpCheck.Result) dumpResult, c);', up, "the panel's own rule")
         self.assertIn('return j == null ? null : j.file;', up)
-        self.assertIn('Job next = nextProgram(j);', read(ONDEVICE / 'PackService.java'), 'the packer still builds the next program after a run of the game\'s own')
+        self.assertIn('Job next = stopReason != null ? null : nextProgram(j);', read(ONDEVICE / 'PackService.java'), 'the packer still builds the next program after a run of the game\'s own')
 
 
 if __name__ == '__main__':

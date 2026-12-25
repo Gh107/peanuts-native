@@ -862,7 +862,8 @@ public final class PackService extends Service {
         worker = null;
         publish(j, true);
         // the next program of a multi-program .nup (NUP.md, Programs), built after the game's own, while the service is still in the foreground
-        Job next = nextProgram(j);
+        // (not after a stop that came as the job ended: at Android's daily limit no foreground service may start, and the try would end this process)
+        Job next = stopReason != null ? null : nextProgram(j);
         if (next != null) {
             stepLog(j, "done; program " + next.program() + " (" + next.titleId() + ") of the same game files is built next");
             startForegroundService(new Intent(this, PackService.class).setAction(ACTION_START).putExtra(EXTRA_JOB, next.file.getPath()));
