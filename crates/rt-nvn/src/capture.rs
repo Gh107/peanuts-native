@@ -247,6 +247,39 @@ pub unsafe extern "C" fn pn_nvn_cap_record(
     walk.record(op).unwrap_or(false).into()
 }
 
+/// A copy of a record: the object pointers that named a copy inside the source's payload (the textures of render targets, of
+/// texture copies and clears and of DLSS, `record/targets.rs` `copied`) name the same copy in the new payload. `CopyCommands`
+/// copies a list record by record, and the game may record over the source as soon as the copy is made, as NVN allows; the
+/// replay reads up to a frame later. A pointer elsewhere is kept: the host's copy of a program, or a texture that was invalid
+/// while recording and is named itself.
+///
+/// # Safety
+/// `payload` must have `size - 8` bytes, copied from those at `from`.
+pub(crate) unsafe fn moved(op: u32, payload: *mut u8, from: *const u8, size: usize) {
+    unsafe extern "C" fn addr(_: *mut c_void, _: *mut u64, _: u64, _: c_int) -> c_int {
+        1
+    }
+    unsafe extern "C" fn obj(
+        from: *mut c_void,
+        _: c_int,
+        field: *mut u64,
+        payload: *mut u8,
+        size: u32,
+    ) -> c_int {
+        // SAFETY: a field of the walked record.
+        unsafe {
+            let at = field.read_unaligned().wrapping_sub(from.addr() as u64);
+            if at < size.into() {
+                field.write_unaligned(payload.addr() as u64 + at);
+            }
+        }
+        1
+    }
+    let ops = PnNvnCapOps { addr, obj };
+    // SAFETY: the caller's contract.
+    unsafe { pn_nvn_cap_record(op, payload, size as u32, &ops, from.cast_mut().cast()) };
+}
+
 /// Visits the storage's address and the pool's pointer of a texture object.
 ///
 /// # Safety

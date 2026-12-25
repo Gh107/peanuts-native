@@ -230,6 +230,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Check:** `cargo test -p rt-nvn` (`programs.rs`: an unchanged program finds its copy again, later keys or changed stages make a new one, and copies stay in place over several chunks); `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: the record is 24 bytes, and a pipeline fits a 512-byte command buffer).
 - **Found on:** [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (1.0.4, build `1719AABFA5EAE42B`) on 0.2.2.1, every start, on Turnip and on Qualcomm's driver (#3283); with the fix a player's phone (motorola edge 50 pro, Turnip Gen8 V39) reaches the game again.
 
+### A copied command list read its textures from the game's next commands (Vulkan replay)
+
+- **Symptom:** Android: a list the game copied with `nvnCommandBufferCopyCommands` draws into, copies or clears textures that are none, or another texture than the game recorded.
+- **Cause:** a record with textures carries its own copies of them and points at those copies inside the record: SetRenderTargets, the texture copies and clears and DLSS (`crates/rt-nvn` `record/targets.rs` `copied`). `CopyCommands` copied the source list's records byte for byte (`record/lists.rs` `copy_commands`), so each copy still pointed into the source. NVN lets the game record over the source as soon as the copy is made, and the replay, up to a frame behind, read the game's next commands there.
+- **Fix:** every game (igawa6#3326; `capture.rs` `moved`). A copied record's object pointers that named a copy inside the source's payload name the same copy inside the new payload. The fields are the ones the capture's field walk names, so a new record that carries a copy is covered once the walk knows it. A pointer elsewhere is kept: the host's copy of a program, or a texture named itself because it was invalid when recorded.
+- **Check:** `cargo test -p rt-nvn a_copied_record_has_its_own_textures`: five kinds of record are copied and their source is filled as the game's next recording would fill it. The copy reads the textures as bound; a buffer address and a texture of the game's stay as they were.
+- **Found on:** reading the code, while looking into the [Mario Tennis Aces](../../games/0100BDE00862A000/README.md) log of [GitHub issue #3304](https://github.com/igawa6/peanuts-native/issues/3304). The game copies command lists. No game is known yet whose copied lists showed a wrong texture.
+
 ### Dead texture serials kept in a ghost table
 
 - **Symptom:** the serial table grows by about 10 entries a frame (276,000 after 25,000 frames).

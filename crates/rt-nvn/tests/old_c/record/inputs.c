@@ -53,6 +53,9 @@ static void read_list(uint64_t handle) {
         if (h.op == OP_DRAW) p[2] = (uint32_t)p[2];
         if (h.op == OP_UPDATE_UB) memset((uint8_t *)p + 16 + p[1], 0, whole - 16 - p[1]);
         if (h.op == OP_DISPATCH) { if (!p[2]) die("no caller"); p[2] = 1; }
+        // A record's textures are its own: the old C left a copied record (CopyCommands) with the source's. Where they are is held by record/lists.rs, here only that there are some
+        if (h.op == OP_SET_RT || h.op == OP_COPY_B2T || h.op == OP_COPY_T2B || h.op == OP_COPY_T2T || h.op == OP_CLEAR_TEX || h.op == OP_DLSS)
+            for (size_t i = 0; i < whole / 8; i++) if (p[i] - GUEST < GUEST_SIZE || p[i] - LENT < 2ull << 30) p[i] = 1;
         mix(p, whole);
         s += h.size;
     }
