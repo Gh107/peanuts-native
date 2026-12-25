@@ -5,7 +5,7 @@
 use rt_gpu_hal::device_facts::PN_HAL_NO_QUEUE;
 use rt_gpu_hal::present_queue::{offered, pick, pn_hal_create_device, pn_hal_present_queue};
 use rt_gpu_hal::{VK_DRIVER_ID_MESA_TURNIP, VK_DRIVER_ID_QUALCOMM_PROPRIETARY};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
@@ -85,6 +85,7 @@ thread_local! {
     /// What each call asked for, and the results still to give.
     static ASKED: RefCell<Vec<Queues>> = const { RefCell::new(Vec::new()) };
     static ANSWERS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    static ON_TURNIP: Cell<bool> = const { Cell::new(false) };
 }
 
 unsafe extern "C" fn create(
@@ -93,7 +94,7 @@ unsafe extern "C" fn create(
     allocator: *const c_void,
     device: *mut *mut c_void,
 ) -> i32 {
-    assert!(gpu as usize == 11 && allocator.is_null());
+    assert!(gpu as usize == 11 && allocator.is_null() != ON_TURNIP.get(), "Turnip's allocations alone are ours");
     // SAFETY: what pn_hal_create_device made.
     let queues = unsafe {
         let i = &*info.cast::<DeviceInfo>();
@@ -132,6 +133,7 @@ fn make(
     answers: &[i32],
 ) -> Made {
     ANSWERS.set(answers.to_vec());
+    ON_TURNIP.set(driver == TURNIP);
     let info = DeviceInfo {
         s_type: 3,
         p_next: (&raw const REST).cast(),

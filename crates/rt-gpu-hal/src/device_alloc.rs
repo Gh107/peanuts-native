@@ -46,8 +46,10 @@ fn nothing() -> *mut c_void {
     NOTHING.0.as_ptr().cast_mut().cast()
 }
 
-/// What `malloc` aligns to.
-const MALLOC_ALIGN: usize = 16;
+/// Whether `malloc` aligns to it by itself.
+fn plain(align: usize) -> bool {
+    align <= 16
+}
 
 unsafe extern "C" fn alloc(_: *mut c_void, size: usize, align: usize, _: i32) -> *mut c_void {
     if size == 0 {
@@ -55,7 +57,7 @@ unsafe extern "C" fn alloc(_: *mut c_void, size: usize, align: usize, _: i32) ->
     }
     // SAFETY: a plain allocation.
     unsafe {
-        if align <= MALLOC_ALIGN {
+        if plain(align) {
             c::malloc(size)
         } else {
             c::aligned(align, size)
@@ -83,7 +85,7 @@ unsafe extern "C" fn realloc(
             c::free(old);
             return core::ptr::null_mut();
         }
-        if align <= MALLOC_ALIGN {
+        if plain(align) {
             return c::realloc(old, size);
         }
         // `realloc` would drop the alignment. The old block stays when there is no memory for the new one.
