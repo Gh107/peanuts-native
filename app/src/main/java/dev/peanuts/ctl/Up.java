@@ -134,6 +134,9 @@ final class Up {
 
     static Object panelJob(Object panel) throws ReflectiveOperationException { return ((dev.peanuts.app.Ondevice.Panel) panel).job; }
 
+    /** Whether the card has read its job since Home came up */
+    static boolean panelLooked(Object panel) throws ReflectiveOperationException { return ((dev.peanuts.app.Ondevice.Panel) panel).looked; }
+
     /** The card's first button as it reads now: Pause, Resume, Retry or Start; "" while it is hidden */
     static String panelButton(Object panel) throws ReflectiveOperationException {
         android.widget.Button go = ((dev.peanuts.app.Ondevice.Panel) panel).go;

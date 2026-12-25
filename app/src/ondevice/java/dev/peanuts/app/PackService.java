@@ -187,7 +187,7 @@ public final class PackService extends Service {
                 logPause(w, (from != null ? from : "an intent without \"from\"") + ", a job that waited for the full check");
                 if (w != null && !"done".equals(w.state())) {
                     w.state("paused", "user", null);
-                    try { w.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); }   // its file at once: a build that waits for it (Prepare) stops
+                    write(w);   // its file, on the way at once: a build that waits for it (Prepare) stops
                     pausedWaiting = w;   // the clients and its notification once the check's worker has ended (checkKept's post): with a worker alive, publish and
                                          // note take a paused job for one the policy holds ("Waiting", ongoing, alive), which nothing removed then
                 }
@@ -198,8 +198,7 @@ public final class PackService extends Service {
             if (worker == null && job != null && afterShortTool.remove(job.file) != null) {
                 logPause(job, (from != null ? from : "an intent without \"from\"") + ", a job that waited for " + shortTool);
                 job.state("paused", "user", null);
-                try { job.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); }
-                publish(job, true);
+                save(job, true);
                 if (afterShortTool.isEmpty()) {
                     stopForeground(STOP_FOREGROUND_REMOVE);
                     stopSelf(startId);
@@ -301,9 +300,8 @@ public final class PackService extends Service {
                         Job w = Job.read(jf);
                         if (upgradedPack != null && GameList.samePath(w.pack().getPath(), upgradedPack)
                                 && Pack.libraryProblem(w.pack(), w.titleId()) == null && w.doneByUpgrade()) {
-                            w.save();
                             Log.i(TAG, "upgrade: " + w.titleId() + ": the job that waited had only the shaders left, which the upgrade made: it is done (" + jf + ")");
-                            publish(w, true);
+                            save(w, true);
                             if (afterShortTool.isEmpty()) {
                                 stopForeground(STOP_FOREGROUND_REMOVE);
                                 stopSelf();
@@ -386,10 +384,11 @@ public final class PackService extends Service {
             try {
                 Job waiting = Job.read(file);
                 waiting.state("paused", "timeout", null);
-                waiting.save();
+                write(waiting);
             } catch (IOException e) { Log.w(TAG, "timeout: " + file + ": " + e); }
         }
         afterShortTool.clear();
+        // the writes below go on after stopSelf: Android ends an app that does not stop in time, so the main thread does not wait for the card
 
         stepLog(j, "pausing: timeout: Android's daily limit for background work (6 h of dataSync) is reached; " + readings());
         if (j != null && j == checkJob) {   // the full check stops and goes on another time; no notification stays (note() says "Checking ..." and is ongoing: found in review)
@@ -436,14 +435,31 @@ public final class PackService extends Service {
         int i = j.current();
         if (i < 0) return;
         File logs = new File(j.dir(), "logs");
-        try {
-            logs.mkdirs();
-            Files.write(new File(logs, Job.STEPS[i] + ".log").toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8),
-                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            Log.w(TAG, "step log: " + e);
-        }
+        onFiles(() -> {
+            try {
+                logs.mkdirs();
+                Files.write(new File(logs, Job.STEPS[i] + ".log").toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8),
+                        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                Log.w(TAG, "step log: " + e);
+            }
+        });
     }
+
+    private static final java.util.concurrent.ExecutorService files = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "nxpack-files"));
+
+    /**
+     * Writes in the job's folder: at once on a worker, and from the main thread handed on to one, in their order. The folder may be on a memory card that is busy for
+     * seconds, and Android ends an app whose service does not answer meanwhile ("isn't responding")
+     */
+    private void onFiles(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) files.execute(r);
+        else r.run();
+    }
+
+    private void write(Job j) { onFiles(() -> writeNow(j)); }
+
+    private static void writeNow(Job j) { try { j.save(); } catch (IOException e) { Log.e(TAG, "job.json: " + e); } }
 
     private void requestStop(String reason) {
         stopReason = reason;
@@ -462,7 +478,7 @@ public final class PackService extends Service {
                     stopForeground(STOP_FOREGROUND_DETACH);
                     nm.notify(NOTE, note(j));
                 }
-                Process.killProcess(Process.myPid());
+                files.execute(() -> { if (w.isAlive()) Process.killProcess(Process.myPid()); });   // after the job's file and log line; a worker that ended meanwhile needs no end
             }
         }, 20_000);
     }
@@ -1167,17 +1183,15 @@ public final class PackService extends Service {
         if (autoReason == null) return stopReason == null;
         if (wake.isHeld()) wake.release();
         String shown = null;
-        synchronized (lock) {
-            String r;
-            while ((r = autoReason) != null && stopReason == null) {
-                if (!r.equals(shown)) {   // the card and the notification: why, the readings, and whether Go on anyway applies
-                    shown = r;
-                    j.state("paused", r, null);
-                    j.reasonDetail(PackPolicy.plainReadings(batteryPct, charging, thermal), PackPolicy.canOverride(r, thermal));   // build text in the player's words (0.1.8)
-                    save(j, true);
-                }
-                lock.wait(30_000);
+        String r;
+        while ((r = autoReason) != null && stopReason == null) {
+            if (!r.equals(shown)) {   // the card and the notification: why, the readings, and whether Go on anyway applies
+                shown = r;
+                j.state("paused", r, null);
+                j.reasonDetail(PackPolicy.plainReadings(batteryPct, charging, thermal), PackPolicy.canOverride(r, thermal));   // build text in the player's words (0.1.8)
+                save(j, true);   // not under the lock: the main thread takes it (policy, requestStop), and the write waits for the card
             }
+            synchronized (lock) { if (r.equals(autoReason) && stopReason == null) lock.wait(30_000); }
         }
         if (stopReason != null) return false;
         wake.acquire(7 * 3600_000L);
@@ -2155,18 +2169,14 @@ public final class PackService extends Service {
     /** Writes job.json (at most every 2 s unless forced) and tells the notification and the launcher */
     private void save(Job j, boolean force) {
         if (j != null && j == checkJob) return;   // the full check's done job: its job.json may be a new job's by now (checkKept)
-        long now = SystemClock.elapsedRealtime();
+        boolean due;
         synchronized (this) {
-            if (force || now - lastSave >= 2000) {
-                lastSave = now;
-                try {
-                    j.save();
-                } catch (IOException e) {
-                    Log.e(TAG, "job.json: " + e);
-                }
-            }
+            long now = SystemClock.elapsedRealtime();
+            due = force || now - lastSave >= 2000;
+            if (due) lastSave = now;
         }
-        main.post(() -> publish(j, force));
+        if (due && j != null) onFiles(() -> { writeNow(j); main.post(() -> publish(j, force)); });   // told after it is written: who reads the file then finds the same
+        else main.post(() -> publish(j, force));
     }
 
     private void publish(Job j, boolean force) {

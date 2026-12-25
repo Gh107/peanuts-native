@@ -821,7 +821,7 @@ public final class StatsView extends FrameLayout {
             level = l >= 0 && sc > 0 ? l * 100 / sc : -1;
             temp = tc != Integer.MIN_VALUE ? tc / 10f : Float.NaN;
             mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            charging = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
         }
         if (level < 0) { watts.set(Float.NaN); lab.setText("Battery"); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
         BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);

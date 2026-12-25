@@ -19,6 +19,8 @@ public final class PrepareText {   // Home and Prepare use the same failure summ
      * (this build is broken: no Retry; the release app offers Check for updates)
      */
     static final String FIX_RETRY = "retry", FIX_ANYWAY = "anyway", FIX_NONE = "none", FIX_UPDATE = "update";
+    /** Whether a failure's fix (Job.fix) says that only another version of the app can mend it */
+    public static boolean fixIsUpdate(String fix) { return FIX_UPDATE.equals(fix); }
 
     /**
      * The start of vk_android_build.py check_translator's refusal after "[RED] ": the APK's translator library is not the one its own tools expect (a library from

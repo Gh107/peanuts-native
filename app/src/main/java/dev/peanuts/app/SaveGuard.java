@@ -127,7 +127,7 @@ final class SaveGuard {
             }
             if (b != null) {
                 SaveBack.picture(a, id, b.name, picture);
-                for (String gone : prune(to, SaveBack.kept(a, id))) SaveBack.forget(a, id, gone);
+                for (String gone : prune(to, b.user, SaveBack.kept(a, id))) SaveBack.forget(a, id, gone);
                 Native.note("save guard: the game saved, backed up (" + b.files + " files, " + b.bytes + " bytes)");
             } else {
                 Native.note("[RED] [peanuts] save guard: " + err);
@@ -162,11 +162,11 @@ final class SaveGuard {
         return -1;
     }
 
-    /** The newest KEEP guard backups stay; older guard backups go, their names returned (the player's own backups and those kept for good never) */
-    static List<String> prune(File dir, java.util.Set<String> kept) {
+    /** The newest KEEP guard backups of this user's save stay (the users' backups share the folder); older guard backups go, their names returned (the player's own backups and those kept for good never) */
+    static List<String> prune(File dir, String user, java.util.Set<String> kept) {
         List<String> gone = new ArrayList<>();
         List<SaveStore.Backup> guard = new ArrayList<>();
-        for (SaveStore.Backup b : SaveStore.list(dir)) if (b.name.endsWith(SUFFIX) && !kept.contains(b.name)) guard.add(b);   // newest first
+        for (SaveStore.Backup b : SaveStore.list(dir)) if (b.name.endsWith(SUFFIX) && b.user.equals(user) && !kept.contains(b.name)) guard.add(b);   // newest first
         for (int i = KEEP; i < guard.size(); i++) {
             File d = guard.get(i).dir;
             SaveStore.deleteTree(d);

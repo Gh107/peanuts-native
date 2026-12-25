@@ -181,7 +181,7 @@ public final class PackUi {
         new Thread(() -> {
             String err = null;
             Object r = null;
-            try { r = work.run(); } catch (IOException | RuntimeException e) { err = e.getMessage(); }
+            try { r = work.run(); } catch (IOException | RuntimeException e) { err = Ui.why(e); }
             String fe = err;
             Object fr = r;
             a.runOnUiThread(() -> {

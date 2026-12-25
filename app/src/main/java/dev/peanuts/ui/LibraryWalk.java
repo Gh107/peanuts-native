@@ -48,6 +48,7 @@ final class LibraryWalk {
      * instead of the dump
      */
     static boolean isDump(File d) {
+        if (new File(d, "nsp-direct.tsv").isFile()) return true;   // a direct game (NspDirect.MANIFEST), also while a stopped import has its code aside
         if (new File(root(new File(d, "base")), "exefs/main").isFile()) return true;
         File[] ups = new File(d, "updates").listFiles(File::isDirectory);
         if (ups != null) for (File u : ups) if (u.getName().matches("\\d+") && new File(root(u), "exefs/main").isFile()) return true;

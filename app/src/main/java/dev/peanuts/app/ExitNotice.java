@@ -124,9 +124,12 @@ final class ExitNotice {
     static String message(String name, String cause) { return message(name, cause, null); }
 
     /** The same with the log's likely cause (LogDigest.likely: what a line of the log means, from packer/log_rules.tsv), when one was found */
-    static String message(String name, String cause, String likely) {
+    static String message(String name, String cause, String likely) { return message(name, cause, likely, null); }
+
+    /** The same with what to do (CrashHelp.text), null for none */
+    static String message(String name, String cause, String likely, String todo) {
         String n = name == null || name.isEmpty() || name.equals("null") ? "The game" : name;
-        return n + ": " + cause + (likely == null || likely.isEmpty() ? "" : "\n\nLikely cause: " + likely) + "\n\nShare log sends the log of that run, which says more.";
+        return n + ": " + cause + (likely == null || likely.isEmpty() ? "" : "\n\nLikely cause: " + likely) + (todo == null ? "" : "\n\n" + todo) + "\n\nShare log sends the log of that run, which says more.";
     }
 
     /**

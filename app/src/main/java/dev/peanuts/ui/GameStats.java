@@ -83,6 +83,18 @@ public final class GameStats {
         return a < 20000 ? a / 1e3f : a / 1e6f;
     }
 
+    /**
+     * Whether the battery is on the charger, from ACTION_BATTERY_CHANGED's status and plugged: a cable (plugged not 0), or the status CHARGING (2). The status FULL (5)
+     * alone is not: many devices keep it for a while after the cable is out, and the run then had no power reading
+     */
+    public static boolean charging(int status, int plugged) { return plugged > 0 || status == 2; }
+
+    /** The log's line on the power, one for each change of it: a log without watts then says why. charging as {@link #charging} */
+    public static String powerNote(boolean charging, float watts) {
+        return charging ? "power: on the charger, no watts" : Float.isNaN(watts) ? "power: on battery, but this device does not report its battery's current: no watts"
+                : "power: on battery, watts are read";
+    }
+
     /** Watts from amperes and the battery's voltage in millivolts (BatteryManager.EXTRA_VOLTAGE); NaN without either */
     public static float watts(float amps, int millivolts) {
         return amps > 0f && millivolts > 0 ? amps * millivolts / 1000f : Float.NaN;

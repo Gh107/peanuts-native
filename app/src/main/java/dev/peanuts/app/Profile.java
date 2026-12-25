@@ -654,7 +654,7 @@ public final class Profile {
             return "These game files hold only the Switch game. This app version runs " + other.name + ", which they do not hold. Dump the game again with its "   // build text in the player's words (0.1.8)
                     + "Nintendo Switch 2 Edition upgrade, then add the new game files.";
         String notAdded = kitNotAdded(titleId);   // a game the build kit index names and does not add (a profile with code): say why
-        if (notAdded != null) return "This app version does not include " + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ": " + notAdded + ".";
+        if (notAdded != null) return NOT_INCLUDED + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ": " + notAdded + ".";
         return notIncluded(titleId, name);
     }
 
@@ -666,9 +666,12 @@ public final class Profile {
         catch (RuntimeException | LinkageError e) { return null; }
     }
 
+    /** How missing's sentences begin where another app version may include the game */
+    static final String NOT_INCLUDED = "This app version does not include ";
+
     /** missing's sentence for a title this APK has no profile of, whatever else it has (a dump that holds the other program says only this: DumpLayout.find) */
     static String notIncluded(String titleId, String name) {
-        return "This app version does not include " + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ". Install an app version that includes it.";   // build text in the player's words (0.1.8)
+        return NOT_INCLUDED + (name == null || name.isEmpty() || name.equals(titleId) ? "this game, " + titleId : name) + ". Install an app version that includes it.";   // build text in the player's words (0.1.8)
     }
 
     /** A title ID without its platform byte (01 Switch, 04 Switch 2): scripts/pack_dump.py TITLE_NUMBER */

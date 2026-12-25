@@ -584,8 +584,9 @@ public final class InGamePanel {
     private static String lastBackup(Activity a) {
         try {
             File dir = SaveUi.target(a, game(a));
+            File save = GameActivity.runSave();
             long newest = 0;
-            for (SaveStore.Backup b : SaveStore.list(dir)) newest = Math.max(newest, b.dir.lastModified());
+            for (SaveStore.Backup b : SaveStore.list(dir)) if (save == null || b.user.equals(SaveStore.userOf(save))) newest = Math.max(newest, b.dir.lastModified());
             if (newest == 0) return null;
             Calendar now = Calendar.getInstance(), then = Calendar.getInstance();
             then.setTimeInMillis(newest);

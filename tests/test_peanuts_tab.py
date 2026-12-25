@@ -59,7 +59,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('!SaveStore.same(new File(r[1]), save)', apply, "only the save it was made for: never another user's")
         self.assertIn('InGamePanel.backingUp || SaveStore.pending(save)', b, 'not while the game writes its save')
         d = ga.split('private File saveDir(')[1]
-        self.assertLess(d.index('SaveBack.apply(this, dir)'), d.index('holdLock(dir);'), 'before the game has its save')
+        self.assertLess(d.index('SaveBack.apply(this, dir, played)'), d.index('holdLock(dir, played);'), 'before the game has its save')
         self.assertIn('not at the exact moment', read(INGAME / 'SaveTimeline.java'), 'the dialog says what it is not')
 
     def test_bottom_screen_off(self):

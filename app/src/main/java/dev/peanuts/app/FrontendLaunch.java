@@ -107,6 +107,7 @@ public final class FrontendLaunch extends Activity {
      */
     private Game ready(File game, String id) {
         if (Profile.missing(id, "This game") != null) return null;
+        if (dev.peanuts.build.NspDirect.isDirect(game) && !dev.peanuts.PeanutsPrefs.hasKeys(this)) return null;   // Home asks for them (MainActivity.launch)
         List<Game> list = Game.load(this);
         List<Integer> same = GameList.matches(list, id, game.getPath(), Game.key(game.getPath(), id), Game::key);   // its card: the same file (any spelling), or the same title and build
         Game card = same.isEmpty() ? null : list.get(same.get(0));
@@ -146,7 +147,7 @@ public final class FrontendLaunch extends Activity {
 
     private void play(Game g) {
         // use Home's launch warning and per-game driver picker when a choice is needed.
-        if (GpuDriver.launchesSystem(this, g.titleId)) { home(new File(g.gameDir)); return; }
+        if (!GpuDriver.left(this, g.titleId) && GpuDriver.launchesSystem(this, g.titleId)) { home(new File(g.gameDir)); return; }
         // a shortcut or a frontend plays the build with mods too, as Home's Play does (MainActivity.launch): it started the normal pack, so a game
         // with code mods on ran without them (GitHub issue #12: a Luminescent Platinum save read by the unmodded game). The same rule as there: the variant when
         // it is built and fits. When it is not (not made yet, or made by another version of the app), Home's Play takes over (home: its question says when the

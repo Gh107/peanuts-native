@@ -85,6 +85,14 @@ public final class GpuDriver {
         else Prefs.of(c).edit().putString(k, v).commit();
     }
 
+    /** The game goes to the system driver after a custom one crashed it (CrashOffer): its own choice from now on, which the start then does not advise against */
+    static void leave(Context c, String titleId, String folder) {
+        Prefs.of(c).edit().putString(Prefs.gameKey("gpu_driver_left", titleId), folder).commit();
+        choice(c, titleId, SYSTEM);
+    }
+
+    static boolean left(Context c, String titleId) { return SYSTEM.equals(choice(c, titleId)) && Prefs.of(c).getString(Prefs.gameKey("gpu_driver_left", titleId), null) != null; }
+
     /** Pure resolution of a program's driver choice before global fallback: target choice, fallback card choice, target recommended, then fallback recommended. */
     static String resolveChoice(String titleId, String fallbackTitleId,
             java.util.function.Function<String, String> choiceOf,

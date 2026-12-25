@@ -330,6 +330,7 @@ class CtlTest(unittest.TestCase):
         self.assertEqual(self.set('res_scale', '0.5'), 'ok res_scale false 2 next_start')
         self.assertEqual(self.set('res_scale', '1.5x', own=True), 'ok res_scale true 6 next_start')
         self.assertEqual(self.set('res_scale', '2'), 'ok res_scale false 8 next_start')
+        self.assertEqual(self.set('res_scale', 'auto', own=True), 'ok res_scale true 0 next_start')
         self.assertEqual(self.set('res_scale', 'default'), 'ok res_scale false 4 next_start')
         self.assertEqual(self.set('res_scale', 'default', own=True), 'ok res_scale true null next_start')
         self.assertEqual(self.set('res_scale', '3'), 'bad bad_value')

@@ -151,7 +151,7 @@ class Wiring(unittest.TestCase):
         timeout = method(read(PACK), '    @Override public void onTimeout(int startId, int fgsType) {')
         self.assertIn('for (File file : afterShortTool.keySet())', timeout)
         self.assertIn('waiting.state("paused", "timeout", null);', timeout)
-        self.assertLess(timeout.index('waiting.save();'), timeout.index('afterShortTool.clear();'))
+        self.assertLess(timeout.index('write(waiting);'), timeout.index('afterShortTool.clear();'))
 
     def test_the_build_settings_that_make_its_bytes(self):
         up = method(read(PACK), '    private void upgrade(Message m) {')

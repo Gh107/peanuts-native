@@ -214,7 +214,11 @@ public final class NspDirectJvmTest {
         check(!NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp)), "upToDate false when DLC list changed");
         File killed = new File(direct, NspDirect.MANIFEST + ".partial");
         check(killed.createNewFile() && !NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate false after an import killed in its swap");
+        check(NspDirect.unfinished(direct), "Home asks for a build after an import killed in its swap");
         check(killed.delete() && NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "and true once it is right again");
+        File code = new File(direct, "updates/131072/exefs/main"), aside = new File(root, "main-aside");
+        check(!NspDirect.unfinished(direct) && code.renameTo(aside) && NspDirect.unfinished(direct) && aside.renameTo(code) && !NspDirect.unfinished(direct), "unfinished without the version's code");
+        check(!NspDirect.unfinished(root), "a folder that is no direct game is not unfinished");
         Set<String> refs = NspDirect.referencedFiles(direct);
         check(refs.contains(NspDirect.canon(baseNsp)) && refs.contains(NspDirect.canon(updNsp)) && refs.contains(NspDirect.canon(dlcNsp)),
                 "referencedFiles protects base, update, and DLC");

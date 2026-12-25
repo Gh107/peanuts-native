@@ -54,7 +54,7 @@ final class BuildSteps {
             if (it != null && n.name.isEmpty()) n.name = it.name();
             n.importing = r != null && r.needsImport();
             n.companion = r != null && r.companionPackage != null;
-            n.estimate = estimate(c, n.titleId, r == null || !r.needsImport() ? 0 : BuildPipeline.importBytes(r), n.companion);
+            n.estimate = estimate(c, n.titleId, r == null || !r.needsImport() ? 0 : BuildPipeline.importBytesShown(r), n.companion);
             n.stage = BuildPipeline.stage();
             n.times = BuildPipeline.stageTimes();
             double f = BuildPipeline.stageFraction();
@@ -127,6 +127,7 @@ final class BuildSteps {
             case BuildListener.WRONG_VERSION: return "Stopped: untested game version";
             case BuildListener.INVALID_DUMP: return "Stopped: the game files cannot be used";
             case BuildListener.VERSION_UNPLAYABLE: return "Stopped: it needs another game version";   // a guest Vulkan game's other version (#2184)
+            case BuildListener.APP_UPDATE: return "Stopped: this app version cannot finish it";
             case BuildListener.STALLED: return "Stopped: it made no progress";
             default: return "Stopped";
         }
