@@ -214,7 +214,7 @@ mod tests {
             assert_eq!(pn_nvn_sync_known(&never), 0);
             assert_eq!(pn_nvn_sync_known(&old), 7);
             // passes at once: without a host, any other way panics
-            assert_eq!(pn_nvn_sync_queue_wait(null(), &never, 0), 1);
+            assert_eq!(pn_nvn_sync_queue_wait(null(), null_mut(), &never, 0), 1);
         }
     }
 
