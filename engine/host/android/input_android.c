@@ -17,7 +17,6 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
-
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;   // pads, slots, touch, shake
 static pad_slots g_slots;
 static int g_labelled[DM_PLAYERS];
@@ -36,15 +35,15 @@ static pthread_cond_t g_join_cv = PTHREAD_COND_INITIALIZER;
 static const char g_handheld_tag;
 #define HANDHELD ((const void *)&g_handheld_tag)   // the on-screen controls as the console's handheld controller: player 1's when no controller holds it
 // The connected devices' names and labels: a controller the game let go (DisconnectNpad) or the join screen left out has no player until its next press, which connects it again as it was
-static struct { int device, labelled; char name[64]; } g_known[32];
+static struct { int device, labelled; char name[64]; bool down; } g_known[32];
 static void known_set(int device, const char *name, int labelled) {   // under g_mu
     int k = -1; for (int i = 0; i < 32; i++) if (g_known[i].name[0] && g_known[i].device == device) k = i;
     for (int i = 0; k < 0 && i < 32; i++) if (!g_known[i].name[0]) k = i;
     if (k < 0) return;
+    g_known[k].down = false;
     g_known[k].device = device; g_known[k].labelled = labelled; snprintf(g_known[k].name, sizeof g_known[k].name, "%s", name && *name ? name : "unnamed");
 }
 static int known_of(int device) { for (int i = 0; i < 32; i++) if (g_known[i].name[0] && g_known[i].device == device) return i; return -1; }
-
 static void touch_once(void) { if (!g_touch_init) { nxin_touch_init(&g_touch); g_touch_init = 1; } }
 static const void *owner(int device) { return (const void *)(intptr_t)((int64_t)device + 0x100000000ll); }   // never NULL, even for device 0
 // Each controller's own setup (the launcher's Controllers page, nxhost_input_device_setup): its button map and sticks, by Android device id, set before or after it
@@ -56,7 +55,6 @@ static float deadzone(void) {
     if (g_dz < 0) { const char *e = pn_env_get("DM_PAD_DEADZONE"); g_dz = e ? (float)atof(e) : 0.1f; }
     return g_dz;
 }
-
 static void anti_deadzone(float *l, float *r) {
     if (g_adz_l < 0) {
         const char *e = pn_env_get("DM_PAD_ANTI_DEADZONE");
@@ -86,7 +84,6 @@ static void publish_pad(int p) {   // under g_mu
     dm_pad_set_player(p, b, lx, ly, rx, ry);
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_pad((uint32_t)p, b, lx, ly, rx, ry, now_ns()), (void)0);
 }
-
 static void publish_touch_pad(void) {   // under g_mu
     uint64_t b; int32_t lx, ly, rx, ry;
     nxin_touch_pad(&g_touch, &b, &lx, &ly, &rx, &ry);
@@ -133,16 +130,19 @@ static void fill(const void *only) {   // under g_mu
 static void on_usable(void) { pthread_mutex_lock(&g_mu); fill(NULL); pthread_mutex_unlock(&g_mu); }
 // The game's own assignments (hle_hid.c): SwapNpadAssignment trades two players' controllers with their state (a game that makes the controller pressing at its title player 1
 // swaps it there); DisconnectNpad lets a player's controller go: it has no player until its next press, which connects it again (take, pad_slot_take: its kept player first)
+static void swap_state(int a, int b) {   // under g_mu: what two players' controllers have learned goes with them
+    nxin_pad tp = g_pad[a]; g_pad[a] = g_pad[b]; g_pad[b] = tp;
+    int tl = g_labelled[a]; g_labelled[a] = g_labelled[b]; g_labelled[b] = tl;
+    pad_motion_cal tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
+    int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
+    uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
+    dm_motion_clear(a); dm_motion_clear(b);
+}
 static void on_assign(int op, int a, int b) {
     pthread_mutex_lock(&g_mu);
     if (op == DM_PAD_SWAP && a >= 0 && b >= 0 && a < DM_PLAYERS && b < DM_PLAYERS && a != b) {
         pad_slot_swap(&g_slots, a, b);
-        nxin_pad tp = g_pad[a]; g_pad[a] = g_pad[b]; g_pad[b] = tp;
-        int tl = g_labelled[a]; g_labelled[a] = g_labelled[b]; g_labelled[b] = tl;
-        pad_motion_cal tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
-        int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
-        uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
-        dm_motion_clear(a); dm_motion_clear(b);
+        swap_state(a, b);
         dm_pad_players(pad_slot_mask(&g_slots));
         if (g_slots.owner[a]) publish_pad(a); else dm_pad_set_player(a, 0, 0, 0, 0, 0);
         if (g_slots.owner[b]) publish_pad(b); else dm_pad_set_player(b, 0, 0, 0, 0, 0);
@@ -150,7 +150,8 @@ static void on_assign(int op, int a, int b) {
             a + 1, g_slots.owner[a] ? (int)((intptr_t)g_slots.owner[a] - 0x100000000ll) : -1, g_slots.owner[a] ? g_slots.last[a] : "none",
             b + 1, g_slots.owner[b] ? (int)((intptr_t)g_slots.owner[b] - 0x100000000ll) : -1, g_slots.owner[b] ? g_slots.last[b] : "none");
     } else if (op == DM_PAD_DISCONNECT && a >= 0 && a < DM_PLAYERS && g_slots.owner[a]) {
-        int device = (int)((intptr_t)g_slots.owner[a] - 0x100000000ll);
+        int device = (int)((intptr_t)g_slots.owner[a] - 0x100000000ll), k = known_of(device);
+        if (k >= 0) g_known[k].down = g_pad[a].keys != 0;
         pad_slot_free(&g_slots, g_slots.owner[a]);
         memset(&g_pad[a], 0, sizeof g_pad[a]); dm_pad_set_player(a, 0, 0, 0, 0, 0);
         dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(a); pad_motion_cal_reset(&g_pm_cal[a]); g_pm_log[a] = 0;
@@ -201,7 +202,7 @@ int nxhost_input_device_first(int device, const char *name) {
     pthread_mutex_lock(&g_mu);
     int p = take(device, name, 0), from = p, moved = -1;   // take: connected (labels as its added call gave them, or none)
     if (p > 0) {
-        int lab = g_labelled[0]; g_labelled[0] = g_labelled[p]; g_labelled[p] = lab;
+        swap_state(0, p);
         p = pad_slot_first(&g_slots, owner(device), name, &moved);
         for (int q = 0; q < DM_PLAYERS; q++) if (q == 0 || q == from) { memset(&g_pad[q], 0, sizeof g_pad[q]); g_pad[q].map = map_for(g_slots.owner[q]); publish_pad(q); }
         dm_pad_players(pad_slot_mask(&g_slots));
@@ -228,7 +229,12 @@ bool nxhost_input_key(int device, int keycode, bool down) {
         pthread_mutex_unlock(&g_mu); return true;
     }
     if (g_held) { pthread_mutex_unlock(&g_mu); return true; }
-    int p = take(device, NULL, 0);
+    int p = pad_slot_of(&g_slots, owner(device)), k = known_of(device);
+    bool held = k >= 0 && g_known[k].down, press = down && !held;
+    if (held && !down) g_known[k].down = false;
+    // only a new press connects: a release from a pad that went away made a player of nobody, and one the game let go was back as its button came up (or was repeated)
+    if (p < 0 && press)
+        p = take(device, NULL, 0);
     if (p >= 0 && down) {   // a press: on a player the game does not read, the controller takes a free one it reads (its press goes on to the game there)
         pad_slot_press(&g_slots, owner(device), now_ns());
         if (!(dm_pad_usable() >> p & 1)) { fill(owner(device)); p = pad_slot_of(&g_slots, owner(device)); }
@@ -271,7 +277,6 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
         inverted(invert_right), p >= 0 ? ", on its player now" : "");
     if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
 }
-
 // The launcher lays the controls out and sends the feel before the host's environment and log exist (Native.start): both are logged with the next touch.
 // DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
 // set the game's environment (nxhost_input_env_changed): a touch before that (the controls exist during the GPU check) is not logged, and a getenv on the UI thread could
@@ -380,7 +385,6 @@ void nxhost_touch_controls_state(uint64_t *pressed, int max, float stick[4]) {
     if (stick) { stick[0] = g_touch.sx[0]; stick[1] = g_touch.sy[0]; stick[2] = g_touch.sx[1]; stick[3] = g_touch.sy[1]; }
     pthread_mutex_unlock(&g_mu);
 }
-
 // ---- Text input: the launcher's input box for the keyboard applet (front_text_input) ----
 // The box takes the window's focus, so the game screen never gets the key-up of the pad button or the touch-up of the tap that opened it: everything the game saw held
 // is let go when the box comes up, and pad and touch events are dropped until it goes (on the Mac the input box clears the keys the same way, front_mac.m), so nothing
@@ -423,7 +427,6 @@ int android_user_select(const char *const *names, const int *offered, int n, int
     input_hold(0);
     return r;
 }
-
 // ---- Controller applet: the join screen (pad_join.h), drawn by the launcher (CtrlScreen.java), fed here by the pad keys (nxhost_input_key) and the screen's buttons ----
 static nxhost_ctrl_fn _Atomic g_ctrl_fn; static void *_Atomic g_ctrl_ctx;
 void nxhost_ctrl_callback(nxhost_ctrl_fn fn, void *ctx) {
@@ -529,7 +532,6 @@ void nxhost_ctrl_button(int what) {
     }
     pthread_mutex_unlock(&g_mu);
 }
-
 // ---- Motion: ASensorManager on a looper thread of its own ----
 static pthread_mutex_t g_mo_mu = PTHREAD_MUTEX_INITIALIZER;   // start / stop
 static pthread_t g_mo_th; static _Atomic int g_mo_run; static ALooper *_Atomic g_mo_looper; static int g_mo_on;
@@ -537,7 +539,6 @@ static _Atomic int g_rotation = 1;   // a phone held in landscape, its top to th
 void nxhost_motion_sens(float f) { dm_motion_sens(f); }
 void nxhost_motion_rotation(int r) { atomic_store(&g_rotation, r & 3); }
 static int env_off(const char *n) { const char *e = pn_env_get(n); return e && !strcmp(e, "0"); }
-
 // ---- A controller's own motion sensors (the launcher's PadMotion.java reads them): the six-axis sensor of the player the device has ----
 static int pad_motion_off(void) {
     int off = atomic_load_explicit(&g_pad_motion_off, memory_order_relaxed);
@@ -776,7 +777,6 @@ void nxhost_codecs_log(void) {
         if (c) { if (name) AMediaCodec_releaseName(c, name); AMediaCodec_delete(c); }
     }
 }
-
 // ---- Frame rate cap ----
 void dm_fps_target_set(int t, const char *src); int dm_fps_target(void); int dm_fps_lock_rates(void); int nvn_game_fps(void); int nxhost_fps_limit_get(void);
 int dm_thermal_capped(void);   // nvn_present.c

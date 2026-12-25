@@ -155,6 +155,11 @@
 #define PN_PAD_PLAYERS 8
 
 /**
+ * [`pn_hz_pad_motion_from`]: the device's own sensor.
+ */
+#define PN_PAD_DEVICE (int32_t)PN_PAD_PLAYERS
+
+/**
  * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
  */
 #define PN_SWKBD_TEXT 2004
@@ -1329,6 +1334,38 @@ void pn_hz_mii_shape_file(uint8_t *out);
  * What the game finds on npad `id`.
  */
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);
+
+/**
+ * Whether player 1 is on the Handheld npad: in handheld mode, unless the game supports No1 and not Handheld (Orbitals: No1
+ * and No2). It never looks at Handheld then, and player 1 had no controller while player 2's worked.
+ */
+bool pn_hz_pad_handheld(bool handheld,
+                        uint32_t ids);
+
+/**
+ * What a read takes of the presses kept since the last one, so that a tap between two reads is not lost. Kept from before the
+ * game read this controller at all (another menu, a long load), they would all come at once: a player who joins later paused
+ * the game or left again by what they had pressed minutes ago. `last` is when it was last read or connected, 0 for never.
+ */
+uint64_t pn_hz_pad_presses(uint64_t kept,
+                           uint64_t last,
+                           uint64_t now);
+
+/**
+ * Whose motion a player's reads get: a controller's player, `PN_PAD_DEVICE` for the device's own sensor, -1 for none.
+ * `sources` are the players the reads are made of, `fresh` those whose controller reports motion now, `device` whether the
+ * device's own sensor stands in for player 1. It is the controller used last (`used`: when each last changed, 0 for never):
+ * a second one that only lies there took the aim from the device in the player's hands, and two in use gave turns of each.
+ * When it has no sensor the device's own comes next, then another controller's.
+ *
+ * # Safety
+ *
+ * `used` must point to `PN_PAD_PLAYERS` times.
+ */
+int32_t pn_hz_pad_motion_from(uint32_t sources,
+                              uint32_t fresh,
+                              const uint64_t *used,
+                              bool device);
 
 /**
  * The npad ID of player `player`: 0 (or less) is player 1.

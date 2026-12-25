@@ -15,26 +15,23 @@
 #include <math.h>
 #include "motion_fusion.h"
 #include "pad_join.h"
-
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
 enum { STYLE_FULLKEY = 1u << 0, STYLE_HANDHELD = 1u << 1, STYLE_JOYDUAL = 1u << 2, STYLE_JOYLEFT = 1u << 3, STYLE_JOYRIGHT = 1u << 4 };
 enum { ATTR_CONNECTED = 1u << 0, ATTR_WIRED = 1u << 1, ATTR_LEFT_CONN = 1u << 2, ATTR_LEFT_WIRED = 1u << 3, ATTR_RIGHT_CONN = 1u << 4, ATTR_RIGHT_WIRED = 1u << 5 };
 _Static_assert(DM_PLAYERS == PN_PAD_PLAYERS, "the players of pads.rs");
-
 // nn::hid::NpadFullKeyState / Handheld / JoyDual / JoyLeft / JoyRight share one layout (0x28)
 typedef struct { int64_t sampling; uint64_t buttons; int32_t lx, ly, rx, ry; uint32_t attributes, _pad; } NpadState;
 _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
-
 // Front-end publishing: the keyboard / touch path (dm_input_set), the scripted path (script_set: DM_KEYS and DM_CTL) and player 1's physical controller path (dm_pad_set) are ORed;
 // each further player has a controller path of its own (dm_pad_set_player). Press edges are latched until the game's next read so short presses are not lost. Scripted presses have
 // their own path because a connected controller publishes its whole state on every change (a DualShock 4's sticks change all the time), which overwrote them on the shared one;
 // the separate paths also keep scripted input out of DM_REC, which records the physical ones (rec_read)
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_sc_btn, g_sc_axes, g_sc_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS];
+static _Atomic uint64_t g_pad_used[DM_PLAYERS], g_pad_read[DM_PLAYERS];   // when a player's controller last changed, and when the game last read it (or it connected)
 // the companion's virtual pad (engine/peanuts: the runtime's buttons and sticks for player 1) has a path of its own, ORed with the keyboard / touch one. On the
 // shared path each of its updates (a stick back to the centre, a button let go: whole states, as a connected controller publishes) wrote over a button held on the
 // on-screen controls, which the game then no longer read while the controls still drew it held, until the finger moved again
 static _Atomic uint64_t g_cp_btn, g_cp_axes, g_cp_latch;
-
 static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
 static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     return (uint64_t)(uint16_t)lx | (uint64_t)(uint16_t)ly << 16 | (uint64_t)(uint16_t)rx << 32 | (uint64_t)(uint16_t)ry << 48;
@@ -58,7 +55,9 @@ void dm_input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t 
 }
 void dm_pad_set_player(int p, uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     if (p < 0 || p >= DM_PLAYERS) return;
-    uint64_t old = atomic_exchange(&g_pad_btn[p], buttons); atomic_fetch_or(&g_pad_latch[p], buttons & ~old); atomic_store(&g_pad_axes[p], pack(lx, ly, rx, ry));
+    uint64_t axes = pack(lx, ly, rx, ry), was = atomic_load(&g_pad_axes[p]);
+    uint64_t old = atomic_exchange(&g_pad_btn[p], buttons); atomic_fetch_or(&g_pad_latch[p], buttons & ~old); atomic_store(&g_pad_axes[p], axes);
+    if (old != buttons || was != axes) atomic_store(&g_pad_used[p], now_ns());
     if (!p) shake_note();
 }
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { dm_pad_set_player(0, buttons, lx, ly, rx, ry); }
@@ -210,7 +209,6 @@ void hid_keys_init(void) {
     if (keys_framed()) { atomic_store(&g_sync_on, 1); LOG("DM_KEYS: %d steps, all in frames: applied at the game's input reads of their frames", g_nsteps); return; }
     pthread_t th; if (g_nsteps && !pthread_create(&th, NULL, keys_main, NULL)) { pthread_detach(th); LOG("DM_KEYS: %d steps", g_nsteps); }
 }
-
 // DM_CTL=<file> (for driving a game step by step from a shell): the host reads the lines appended to the file (polled every 100 ms) and acts on each at once:
 //   "key[+key][~hold]" presses as a DM_KEYS step does (hold 0.15 s by default), "shot <path>" saves the next presented frame as a PNG (dm_gfx_shot_at), "env KEY=VALUE" sets a switch for the replay, not in the process environment (dm_gfx_ctl_env, below), "cvarf <main offset> <value>" sets an Unreal float console variable
 //   (hle_fpslock.c dm_ctl_cvar_f32; "cvari" an int one), "peek <address> <count>" logs that many floats of guest memory, "memdump <address> <bytes> <path>" saves guest memory
@@ -299,13 +297,13 @@ static void ctl_start(void) {
     const char *e = pn_env_get("DM_CTL"); if (!e || !*e) return;
     pthread_t th; if (!pthread_create(&th, NULL, ctl_main, strdup(e))) { pthread_detach(th); LOG("DM_CTL: reading key presses and screenshot requests from %s", e); }
 }
-
-static uint32_t connected_id(void) { return pn_hz_pad_npad(dm_opmode() == 0, 0); }
-uint32_t hle_hid_connected_npad(void) { return connected_id(); }   // nfp's NFC device sits on player 1's controller (hle_sdk16.c)
-uint32_t dm_player_npad(int p) { return pn_hz_pad_npad(dm_opmode() == 0, p); }
 // The players with a controller (bit p = player p + 1, from the front end's dm_pad_players; player 1 always) and the npads the game supports (bit id for No1..No8, bit 8
 // Handheld, bit 9 Other: all of them until SetSupportedNpadIdType, as the hid service starts)
 static _Atomic uint32_t g_players = 1, g_ids_supported = 0x3ff;
+static bool on_handheld(void) { return pn_hz_pad_handheld(dm_opmode() == 0, atomic_load(&g_ids_supported)); }   // player 1 is on the Handheld npad, not on No1
+static uint32_t connected_id(void) { return pn_hz_pad_npad(on_handheld(), 0); }
+uint32_t hle_hid_connected_npad(void) { return connected_id(); }   // nfp's NFC device sits on player 1's controller (hle_sdk16.c)
+uint32_t dm_player_npad(int p) { return pn_hz_pad_npad(on_handheld(), p); }
 // who the game is told of, and the players p is read from
 static uint32_t reported(void) {
     uint32_t players = atomic_load(&g_players);
@@ -323,14 +321,12 @@ static uint32_t player_sources(int p) {
 static _Atomic int g_styles_set;
 static int styles_set(void) { return atomic_load(&g_styles_set); }
 static PnPad pad_on(uint32_t id) {   // the reported player on npad id, its style and the players it is read from, all of one look at the state
-    PnPads s = {.handheld = dm_opmode() == 0};
-    s.players = atomic_load(&g_players);
-    s.ids = atomic_load(&g_ids_supported);
+    PnPads s = {.players = atomic_load(&g_players), .ids = atomic_load(&g_ids_supported)};
+    s.handheld = pn_hz_pad_handheld(dm_opmode() == 0, s.ids);
     s.styles_set = styles_set();
     return pn_hz_pad_on(s, id);
 }
 static uint32_t style_of(uint32_t id) { return pad_on(id).style; }
-
 // Style update events bound per npad (BindNpadStyleSetUpdateEvent, No1..No8 by id): signalled when a player's controller comes or goes, as the hid
 // service does. The front end reports from its own thread, where an event cannot be bound, so only a bound one is signalled (one the game destroyed is not bound any more)
 // the Handheld npad's event is kept too (slot DM_PLAYERS): it was signalled only at its binding, which with no style before the supported styles are set
@@ -344,8 +340,10 @@ static void style_changed(uint32_t id) { int k = style_ev_slot(id); void *ev = k
 // when the mode changed, for the controller applet a game opens because of it (ctrl_support)
 static _Atomic uint64_t g_mode_change_ns; static _Atomic int g_mode_changed;
 #define MODE_APPLET_NS 5000000000ull
-
-void dm_hid_opmode_changed(void) { atomic_store(&g_mode_change_ns, now_ns()); atomic_store(&g_mode_changed, 1); /* for ctrl_support */ style_changed(NPAD_NO1); style_changed(NPAD_HANDHELD); }
+void dm_hid_opmode_changed(void) {
+    dm_haptics_clear(0);   // player 1's vibration handles are another npad's now: a stop sent to the old one no longer reached a motor that was on
+    atomic_store(&g_mode_change_ns, now_ns()); atomic_store(&g_mode_changed, 1); /* for ctrl_support */ style_changed(NPAD_NO1); style_changed(NPAD_HANDHELD);
+}
 // the controllers appear (styles_set above): the style events bound before fire, as on a connect. why: what lifted it, for the log
 static void styles_now(const char *why) {
     if (styles_set() || atomic_exchange(&g_styles_set, 1) == 1) return;   // once, whichever thread comes first
@@ -372,6 +370,8 @@ static void players_apply(void) {
     uint32_t old = atomic_exchange(&g_players, mask);
     for (int p = 1; p < DM_PLAYERS; p++) if ((old ^ mask) >> p & 1) {
         if (!(mask >> p & 1)) dm_pad_set_player(p, 0, 0, 0, 0, 0);   // a controller that went away leaves nothing pressed
+        atomic_store(&g_pad_read[p], now_ns());
+        atomic_store(&g_pad_latch[p], 0);   // nor a press for the one that comes
         if (atomic_load(&g_ids_supported) >> p & 1) style_changed((uint32_t)p);
     }
     note_merged();
@@ -388,7 +388,6 @@ static void players_script(int p, char *keys) {
     LOG("DM_CTL: player %d press %#llx (hold %.2f s)", p + 1, (unsigned long long)st.btn, st.hold);
     dm_pad_set_player(p, st.btn, st.lx, st.ly, st.rx, st.ry); usleep((useconds_t)(st.hold * 1e6)); dm_pad_set_player(p, 0, 0, 0, 0, 0);
 }
-
 // The players the game reads (bit p: player p + 1's npad is supported; all of them in a one-player game, where further controllers feed player 1), for the front end's
 // pad_slot_fill. The front end's callback moves its controllers on players the game does not read to free ones it reads: when the supported npads change and when the
 // controller applet opens (on a Switch the applet is where controllers are assigned to players)
@@ -396,7 +395,6 @@ uint32_t dm_pad_usable(void) { return pn_hz_pad_usable(atomic_load(&g_ids_suppor
 static void (*_Atomic g_usable_fn)(void);
 void dm_pad_usable_callback(void (*fn)(void)) { atomic_store(&g_usable_fn, fn); }
 static void usable_changed(void) { void (*fn)(void) = atomic_load(&g_usable_fn); if (fn) fn(); }
-
 // DM_REC=<file>: player 1's physical input (keyboard / touch, its controller and the controllers merged into it, as fill reads them) written as DM_KEYS steps, so a run plays again
 // with DM_KEYS=@<file> from the same save and build: a bug report's path without the game's data, or a regress route recorded instead of written. DM_KEYS and DM_CTL have
 // paths of their own (script_set, dm_touch_script) and are never recorded. Each step is one state of player 1, from the presented frame it began to the frame it ended:
@@ -500,7 +498,6 @@ static void rec_start(void) {
     atexit(dm_rec_finish);
     LOG("DM_REC: recording player 1's input to %s as DM_KEYS steps in presented frames", e);
 }
-
 static void fill(NpadState *s, uint32_t id, uint32_t style) {
     styles_now("[RED] the game reads a controller's state without having set its supported styles");   // a no-op once they are set
     memset(s, 0, sizeof *s);
@@ -517,7 +514,9 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
         axes[n++] = atomic_load(&g_axes); axes[n++] = atomic_load(&g_cp_axes);
     }
     for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
-        b |= atomic_load(&g_pad_btn[p]) | atomic_exchange(&g_pad_latch[p], 0);
+        uint64_t now = now_ns(), last = atomic_exchange(&g_pad_read[p], now);
+        uint64_t tapped = atomic_exchange(&g_pad_latch[p], 0);
+        b |= atomic_load(&g_pad_btn[p]) | pn_hz_pad_presses(tapped, last, now);
         axes[n++] = atomic_load(&g_pad_axes[p]);
     }
     if (!pl) {   // the physical sources so far (DM_REC records them, DM_BTN_SHAKE only from player 1's own controller and the keyboard, as shake_note), then the scripted path
@@ -530,7 +529,6 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     // the companion's pad gate (dm_pad_gate, below fill): while the second screen has the controller's focus the game reads a neutral pad
     { void (*gate)(int, uint64_t *, int32_t *) = atomic_load_explicit(&dm_pad_gate, memory_order_acquire);
       if (gate) { int32_t g[4] = {s->lx, s->ly, s->rx, s->ry}; gate(id == NPAD_HANDHELD ? 8 : (int)id, &b, g); s->lx = g[0]; s->ly = g[1]; s->rx = g[2]; s->ry = g[3]; } }
-
     s->buttons = b;
     s->attributes = ATTR_CONNECTED | (id == NPAD_HANDHELD ? ATTR_WIRED | ATTR_LEFT_CONN | ATTR_LEFT_WIRED | ATTR_RIGHT_CONN | ATTR_RIGHT_WIRED : ATTR_LEFT_CONN | ATTR_RIGHT_CONN);
 }
@@ -550,7 +548,6 @@ void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
     if (buttons) *buttons = styles_set() ? r.buttons : 0;
     if (axes) for (int i = 0; i < 4; i++) axes[i] = styles_set() ? r.axes[i] : 0;
 }
-
 // The cheat VM's key mask (hle_cheats.c "all keys of the mask held"): the OR of every player's controller buttons
 // (the keyboard / touch source's bits included) plus the eight stick-direction pseudo buttons of the merged axes —
 // one flat bitset, not exactly any one npad read (fill() publishes per-npad states with attributes, merges and
@@ -573,16 +570,19 @@ static int states(NpadState *out, int n, uint32_t id, uint32_t style) {
     for (int i = 1; i < n; i++) { out[i] = out[0]; out[i].sampling = out[0].sampling - i; }
     return n;
 }
-
 HLE_FORCE("_ZN2nn3hid14InitializeNpadEv", "connect to the hid service; the host takes input from the front-end state", void, h_hid_InitNpad, void) {}
 // Supported npad ids: players 2..8 are reported only on supported npads; a one-player game ({No1, Handheld}) gets every controller as player 1 (pads.rs); a four-player
 // game ({No1..No4, Handheld}) gets players 1..4, and a fifth controller is not used
 HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; the host records them and reports further players only on supported ids", void, h_hid_SetIds, const uint32_t *ids, uint64_t n) {
-    uint32_t m = pn_hz_pad_ids(ids, n), was = reported();
+    uint32_t m = pn_hz_pad_ids(ids, n), was = reported(), one = connected_id();
     if (atomic_exchange(&g_ids_supported, m) == m) return;
     for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
     LOG("hid supported controller ids %#x (bit n: No n+1, bit 8 Handheld, bit 9 Other)", m);
     for (int p = 1; p < DM_PLAYERS; p++) if ((reported() ^ was) >> p & 1) style_changed((uint32_t)p);
+    if (connected_id() != one) {   // player 1 is on the other of its two npads now
+        style_changed(NPAD_NO1);
+        style_changed(NPAD_HANDHELD);
+    }
     note_merged();
     usable_changed();   // controllers on players the game no longer reads move to free ones it reads
 }
@@ -603,7 +603,7 @@ HLE_FORCE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj", "right Joy-
 // controller, so neither drove what the game expected. The player of an npad: player 1 on the connected one (Handheld in handheld mode, else No1), player n on No n
 static void (*_Atomic g_assign_fn)(int op, int a, int b);
 void dm_pad_assign_callback(void (*fn)(int op, int a, int b)) { atomic_store(&g_assign_fn, fn); }
-static int player_of_npad(uint32_t id) { return pn_hz_pad_player(dm_opmode() == 0, id); }
+static int player_of_npad(uint32_t id) { return pn_hz_pad_player(on_handheld(), id); }
 HLE_FORCE("_ZN2nn3hid14DisconnectNpadERKj", "disconnect a controller: the front end lets its controller go until it presses again", void, h_hid_Disconnect, const uint32_t *id) {
     int p = id ? player_of_npad(*id) : -1;
     // the Handheld npad is the console's own controls, which a console does not disconnect (its Disconnect Controllers setting leaves the
@@ -669,7 +669,6 @@ static Result ctrl_support(int32_t *info, const int8_t *arg) {
           if (info) { info[0] = 1; info[1] = (int32_t)connected_id(); }
           return RES_OK;
       } }
-
     int joined = 0, r = front_controller_support(&a, &joined);
     if (r != -2) {
         LOG("hid controller applet: %d to %d players wanted%s%s: %s, %d player%s", a.min, a.single ? 1 : a.max, a.single ? ", single mode" : "", a.take_over ? "" : ", no take over",
@@ -768,20 +767,29 @@ static uint64_t motion_copy(live_motion *m, motion_state *out) {   // copies a s
     pthread_mutex_unlock(&m->mu);
     return t;
 }
-static int motion_live(int p, motion_state *out) {
-    if (p < 0 || p >= DM_PLAYERS) return 0;
+// The source of player p's motion (pn_hz_pad_motion_from), a copy of its state in *out; NULL for none
+static live_motion *motion_source(int p, motion_state *out) {
+    if (p < 0 || p >= DM_PLAYERS) return NULL;
     pthread_once(&g_motion_once, motion_env);
-    if (!p && g_phone_mode > 0) return motion_copy(&g_phone_motion, out) != 0;
+    motion_state phone, st[DM_PLAYERS];
+    bool own = !p && g_phone_mode && motion_copy(&g_phone_motion, &phone);
+    if (!p && g_phone_mode > 0) { *out = phone; return own ? &g_phone_motion : NULL; }
     // Match the button path: in a one-player game, a controller in another slot also drives player 1.
-    uint32_t src = player_sources(p); uint64_t newest = 0;
-    for (int i = 0; i < DM_PLAYERS; i++) if (src >> i & 1) {
-        motion_state st; uint64_t t = motion_copy(&g_motion[i], &st);
-        if (!t) t = motion_copy(&g_hid_motion[i], &st);
-        if (t > newest) { newest = t; *out = st; }
+    uint32_t src = player_sources(p), fresh = 0; live_motion *of[DM_PLAYERS];
+    uint64_t used[DM_PLAYERS];
+    for (int i = 0; i < DM_PLAYERS; i++) {
+        used[i] = atomic_load(&g_pad_used[i]);
+        of[i] = &g_motion[i];
+        if (!(src >> i & 1)) continue;
+        if (!motion_copy(of[i], &st[i])) of[i] = &g_hid_motion[i];
+        if (of[i] == &g_motion[i] || motion_copy(of[i], &st[i])) fresh |= 1u << i;
     }
-    if (newest) return 1;
-    return !p && g_phone_mode < 0 && motion_copy(&g_phone_motion, out);
+    int from = pn_hz_pad_motion_from(src, fresh, used, own);
+    if (from < 0) return NULL;
+    *out = from == PN_PAD_DEVICE ? phone : st[from];
+    return from == PN_PAD_DEVICE ? &g_phone_motion : of[from];
 }
+static int motion_live(int p, motion_state *out) { return motion_source(p, out) != NULL; }
 // the history of a player's live motion, as a console's six-axis history holds it: out[i] is the sample that was current i * SIX_PERIOD_NS ago (out[0] the
 // newest; times before the oldest kept sample give that one). Every entry used to be the newest sample, so a game that reads the states since its last frame (The Legend
 // of Zelda: Breath of the Wild: GetSixAxisSensorStates once a frame at 30 fps, the phone's gyroscope at 109 Hz on an AYN Thor) got one of the three or four samples of the
@@ -802,17 +810,9 @@ static int motion_hist(live_motion *m, motion_state *out, int n) {
     return ok ? n : 0;
 }
 static int motion_live_hist(int p, motion_state *out, int n) {
-    if (p < 0 || p >= DM_PLAYERS || n <= 0) return 0;
-    pthread_once(&g_motion_once, motion_env);
-    if (!p && g_phone_mode > 0) return motion_hist(&g_phone_motion, out, n);
-    uint32_t src = player_sources(p); uint64_t newest = 0; live_motion *best = NULL;
-    for (int i = 0; i < DM_PLAYERS; i++) if (src >> i & 1) {
-        motion_state st; live_motion *m = &g_motion[i]; uint64_t t = motion_copy(m, &st);
-        if (!t) { m = &g_hid_motion[i]; t = motion_copy(m, &st); }
-        if (t > newest) { newest = t; best = m; }
-    }
-    if (best) return motion_hist(best, out, n);
-    return !p && g_phone_mode < 0 ? motion_hist(&g_phone_motion, out, n) : 0;
+    motion_state now;
+    live_motion *m = n > 0 ? motion_source(p, &now) : NULL;
+    return m ? motion_hist(m, out, n) : 0;
 }
 
 static void six_sample_live(SixAxisState *s, int64_t samp, const motion_state *ms, int shakes) {

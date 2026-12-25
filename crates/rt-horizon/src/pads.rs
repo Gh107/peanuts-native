@@ -28,6 +28,12 @@ const HANDHELD: u32 = 0x20;
 const STYLE_FULLKEY: u32 = 1 << 0;
 const STYLE_HANDHELD: u32 = 1 << 1;
 
+/// A controller the game has not read for this long has nothing to say of what was pressed meanwhile.
+const UNREAD_NS: u64 = 2_000_000_000;
+
+/// [`pn_hz_pad_motion_from`]: the device's own sensor.
+pub const PN_PAD_DEVICE: i32 = PN_PAD_PLAYERS as i32;
+
 const EVERY_PLAYER: u32 = (1 << PN_PAD_PLAYERS) - 1;
 const PLAYER_1: u32 = 1;
 
@@ -171,6 +177,56 @@ pub extern "C" fn pn_hz_pad_on(pads: PnPads, id: u32) -> PnPad {
     pads.on(id)
 }
 
+/// Whether player 1 is on the Handheld npad: in handheld mode, unless the game supports No1 and not Handheld (Orbitals: No1
+/// and No2). It never looks at Handheld then, and player 1 had no controller while player 2's worked.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_handheld(handheld: bool, ids: u32) -> bool {
+    handheld && (ids & id_bit(HANDHELD) != 0 || ids & PLAYER_1 == 0)
+}
+
+/// What a read takes of the presses kept since the last one, so that a tap between two reads is not lost. Kept from before the
+/// game read this controller at all (another menu, a long load), they would all come at once: a player who joins later paused
+/// the game or left again by what they had pressed minutes ago. `last` is when it was last read or connected, 0 for never.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_presses(kept: u64, last: u64, now: u64) -> u64 {
+    if last != 0 && now.saturating_sub(last) > UNREAD_NS {
+        0
+    } else {
+        kept
+    }
+}
+
+/// Whose motion a player's reads get: a controller's player, `PN_PAD_DEVICE` for the device's own sensor, -1 for none.
+/// `sources` are the players the reads are made of, `fresh` those whose controller reports motion now, `device` whether the
+/// device's own sensor stands in for player 1. It is the controller used last (`used`: when each last changed, 0 for never):
+/// a second one that only lies there took the aim from the device in the player's hands, and two in use gave turns of each.
+/// When it has no sensor the device's own comes next, then another controller's.
+///
+/// # Safety
+///
+/// `used` must point to `PN_PAD_PLAYERS` times.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_pad_motion_from(
+    sources: u32,
+    fresh: u32,
+    used: *const u64,
+    device: bool,
+) -> i32 {
+    // SAFETY: the caller's contract above.
+    let used = unsafe { &*used.cast::<[u64; PN_PAD_PLAYERS]>() };
+    let last = |of: u32| {
+        (0..PN_PAD_PLAYERS)
+            .filter(|&p| of >> p & 1 != 0)
+            .max_by_key(|&p| (used[p], std::cmp::Reverse(p)))
+    };
+    let with_motion = sources & fresh;
+    match last(sources) {
+        Some(p) if with_motion >> p & 1 != 0 => p as i32,
+        _ if device => PN_PAD_DEVICE,
+        _ => last(with_motion).map_or(-1, |p| p as i32),
+    }
+}
+
 /// The npad ID of player `player`: 0 (or less) is player 1.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_pad_npad(handheld: bool, player: i32) -> u32 {
@@ -237,6 +293,42 @@ pub unsafe extern "C" fn pn_hz_pad_merge(buttons: u64, axes: *const u64, n: u32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_for_no1_and_no2_finds_player_1_on_no1_in_handheld_mode() {
+        let ids = |list: &[u32]| list.iter().fold(0, |m, &id| m | id_bit(id));
+        assert!(!pn_hz_pad_handheld(true, ids(&[NO1, 1])));
+        assert!(pn_hz_pad_handheld(true, ids(&[NO1, 1, HANDHELD])));
+        assert!(pn_hz_pad_handheld(true, ids(&[HANDHELD])));
+        assert!(pn_hz_pad_handheld(true, 0), "a game that names none");
+        assert!(!pn_hz_pad_handheld(false, ids(&[NO1, HANDHELD])));
+    }
+
+    #[test]
+    fn old_presses_of_a_controller_nobody_read_are_dropped() {
+        assert_eq!(pn_hz_pad_presses(3, 1_000, 34_000_000), 3);
+        assert_eq!(pn_hz_pad_presses(3, 1_000, 2_000_001_000), 3, "a hitch");
+        assert_eq!(pn_hz_pad_presses(3, 1_000, 2_000_001_001), 0);
+        assert_eq!(pn_hz_pad_presses(3, 0, u64::MAX), 3, "the first read");
+        assert_eq!(pn_hz_pad_presses(3, 5, 4), 3);
+    }
+
+    #[test]
+    fn the_controller_used_last_turns_the_view() {
+        let from = |sources, fresh, used: [u64; 8], device| {
+            // SAFETY: 8 times.
+            unsafe { pn_hz_pad_motion_from(sources, fresh, used.as_ptr(), device) }
+        };
+        let used = |a, b| [a, b, 0, 0, 0, 0, 0, 0];
+        assert_eq!(from(0b11, 0b11, used(9, 5), true), 0);
+        assert_eq!(from(0b11, 0b11, used(9, 10), true), 1);
+        assert_eq!(from(0b11, 0b10, used(9, 5), true), PN_PAD_DEVICE);
+        assert_eq!(from(0b11, 0b10, used(9, 5), false), 1);
+        assert_eq!(from(0b11, 0b11, used(0, 0), false), 0);
+        assert_eq!(from(0b01, 0b10, used(1, 2), false), -1, "not this player's");
+        assert_eq!(from(0b01, 0, used(1, 0), true), PN_PAD_DEVICE);
+        assert_eq!(from(0, 0b11, used(1, 2), false), -1);
+    }
 
     const ALL_IDS: u32 = 0x3ff;
     const NONE: PnPad = PnPad {

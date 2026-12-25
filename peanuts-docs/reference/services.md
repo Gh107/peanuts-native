@@ -393,6 +393,13 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ## Input
 
+### Two controllers: a player who cannot leave, old presses, no player 1, and aim that jumps (Android)
+
+- **Symptom:** (1) a player leaves a lobby with a button and is back in it as the button comes up. (2) After a controller went away with a button held, the game sees one player more than there are. (3) A player who joins later pauses the game or leaves again at once. (4) On a handheld, player 1 has no controller while player 2's works, in a game that shows no handheld mode in its controller settings. (5) In a one-player game with a second controller connected, the gyroscope of the device does nothing, or the aim jumps.
+- **Cause:** a release, or Android's repeat of a held press, connected a controller as a new press does (`nxhost_input_key`). Presses kept for the next read never aged, so a controller nobody read for minutes delivered all of them at once. Player 1 was on the Handheld npad in handheld mode, also in a game that supports No1 and not Handheld. And a one-player game got the motion of whichever controller had reported last.
+- **Fix:** every game. Only a new press connects a controller. Presses are dropped when the game has not read that controller for 2 s, and when one goes or comes (`pn_hz_pad_presses`). Player 1 is on No1 in handheld mode when the game supports No1 and not Handheld (`pn_hz_pad_handheld`). Motion comes from the controller used last, else from the device's own sensor (`pn_hz_pad_motion_from`; all three in `rt-horizon` `pads.rs`). A change of the console mode also stops player 1's vibration, and "Player 1" in the panel takes a controller's gyroscope calibration along.
+- **Check:** `tests/test_two_pads.py`: two controllers from the launcher's calls to what the game reads. Not played with two controllers on a phone yet.
+
 ### Controller disconnect between style and player lookup
 
 - **Symptom:** clang reports a negative shift in `fill` or `vib_targets` (`hle_hid.c`).
