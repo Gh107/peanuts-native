@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""The socket calls that wait (engine/host/hle_net.c): the eventfd, Poll and Select rules of engine/host/tests/t_net_eventfd.c, and that each call that waits on
-those runs on the host's big stack, without which a game's garbage collector cannot stop a thread that waits in one (hle_thread.c nat_ctx_ok, engine/host/tests/t_pause_native_wait.c)."""
+"""The socket calls that wait (engine/host/hle_net.c): the eventfd, Poll and Select rules of engine/host/tests/t_net_eventfd.c, and that each such call runs on the host's big
+stack, without which a game's garbage collector cannot stop a thread that waits in one (hle_thread.c nat_ctx_ok, engine/host/tests/t_pause_native_wait.c)."""
 
 import re
 import shutil
@@ -32,6 +32,13 @@ class NetWaits(unittest.TestCase):
                     waits += 1
                     self.assertRegex(hook, r"^(SKW|HLE_FORCE_BIG)\(", f"{name}: a call that waits: {hook[:90]}")
         self.assertEqual(waits, 8, "Poll and Select in their four and two forms, EventFdRead and EventFdWrite")
+
+    def test_every_call_on_the_big_stack_has_a_name_of_its_own(self) -> None:
+        # HLE_FORCE_BIG (hle.h) makes a global symbol of it: the library does not link when two files have the same one
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(HOST.glob("*.c")))
+        names = re.findall(r'^(?:SKW\("[^"]*"|HLE_FORCE_BIG\("[^"]*", "(?:[^"\\]|\\.)*", [^,\n]+), (\w+)[,)]', source, re.M)
+        self.assertGreater(len(names), 20)
+        self.assertEqual([n for n in set(names) if names.count(n) > 1], [])
 
     @unittest.skipUnless(sys.platform == "linux" and HOST_CC, "the host's files build as if for Android on Linux")
     def test_eventfd_poll_and_select(self) -> None:
