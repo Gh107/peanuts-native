@@ -576,6 +576,8 @@ pub struct PnLiveControls {
     pub ubm_hash: AtomicBool,
     /// `DM_VK_GAR_MEMO`: memoize the replay thread's GPU address range translations (default `true`).
     pub gar_memo: AtomicBool,
+    /// `DM_VK_IMG_COLD`: images from storage that nothing used for 600 frames go although the cache is under its limit (default `false`).
+    pub img_cold: AtomicBool,
     /// `DM_VK_TEX_WRITE_OWNED`: a `WriteTexels` into a texture whose content is the GPU's reaches its image too, the written region only (default `false`).
     pub tex_write_owned: AtomicBool,
     /// `DM_VK_WATCHDOG`: IEEE-754 f32 bits for the stall watchdog's threshold in seconds; `0` = off (default `0.0`).
@@ -781,6 +783,7 @@ impl PnLiveControls {
             ub_stats_ms: AtomicI32::new(0),
             ub_inc: AtomicI32::new(-1),
             ub_round: AtomicBool::new(false),
+            img_cold: AtomicBool::new(false),
             tex_write_owned: AtomicBool::new(false),
             draw_texture: AtomicBool::new(false),
             reup_same: AtomicI32::new(-1),
@@ -1832,6 +1835,9 @@ impl PnLiveControls {
             "DM_VK_UBM_HASH" => {
                 self.ubm_hash.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
+            "DM_VK_IMG_COLD" => {
+                self.img_cold.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
             "DM_VK_TEX_WRITE_OWNED" => {
                 self.tex_write_owned.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
@@ -2172,6 +2178,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_UBM_HASH",
     "DM_VK_UB_INC",
     "DM_VK_UB_ROUND",
+    "DM_VK_IMG_COLD",
     "DM_VK_TEX_WRITE_OWNED",
     "DM_VK_REUP_SAME",
     "DM_VK_REUP_LOG",

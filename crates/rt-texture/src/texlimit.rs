@@ -702,7 +702,7 @@ pub fn evict_order(
     prune_plan(cands, cur_frame, done_fence, c, pinned, false, out);
 }
 
-/// Whether images unused for long go although the cache is under its limit: always when the driver does not say its memory
+/// Whether images unused for long go although the cache is under its limit, where that is asked for (`DM_VK_IMG_COLD`): always when the driver does not say its memory
 /// budget, else from three quarters of the limit on.
 pub fn cold_due(total: u64, limit: u64, knows_budget: bool, pinned: bool) -> bool {
     !pinned && limit != 0 && (!knows_budget || total > (u128::from(limit) * 3 / 4) as u64)

@@ -514,7 +514,7 @@ int main(int argc, char **argv) {
     static PnMemDirtySetup dirty_setup = {.skip_chunks = skips};
     pn_mem_dirty_start(&dirty_setup);
     pn_mem_dirty_add(space, SPACE);
-    atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1);
+    atomic_store(&live.mem_lifetime, -1), atomic_store(&live.img_upgrade, 1), atomic_store(&live.img_cold, 1);   // (the C of BASE had no switch for the unused ones)
     float marks[] = {10, 3, 25};
     memcpy(&live.img_psi_hold_bits, &marks[0], 4), memcpy(&live.img_psi_ease_bits, &marks[1], 4), memcpy(&live.img_psi_shrink_bits, &marks[2], 4);
     for (int round = 0; round < 24; round++) {

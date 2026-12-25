@@ -459,6 +459,7 @@ DM_VK_HANG_S	developer	Graphics			text			both
 DM_VK_HOOKDIR	developer	Diagnostics			text			both						
 DM_VK_I64_ADDR_LOWER	developer	Graphics			text			both						
 DM_VK_IMGMEM	developer	Memory			text			both						
+DM_VK_IMG_COLD	developer	Memory			text			both						For tests: a texture made again can come back empty
 DM_VK_IMG_DEAD	developer	Memory			text			both						
 DM_VK_IMG_DECL	developer	Graphics			text		0 with Qualcomm's driver before 512.800, 1 with others	both						
 DM_VK_IMG_DECL_REMAKE	developer	Graphics			text			both						

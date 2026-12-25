@@ -1414,6 +1414,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_UBM_HASH", "0"),
         ("DM_VK_UB_INC", "0"),
         ("DM_VK_UB_ROUND", "1"),
+        ("DM_VK_IMG_COLD", "1"),
         ("DM_VK_TEX_WRITE_OWNED", "1"),
         ("DM_VK_DRAW_TEXTURE", "1"),
         ("DM_VK_REUP_SAME", "0"),
@@ -1569,6 +1570,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.ubm_hash.load(Ordering::Acquire));
     assert_eq!(live.ub_inc.load(Ordering::Acquire), 0);
     assert!(live.ub_round.load(Ordering::Acquire));
+    assert!(live.img_cold.load(Ordering::Acquire));
     assert!(live.tex_write_owned.load(Ordering::Acquire));
     assert!(live.draw_texture.load(Ordering::Acquire));
     assert_eq!(live.reup_same.load(Ordering::Acquire), 0);
@@ -1624,6 +1626,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(f32::from_bits(live.gsr2_ovr_vrej_bits.load(Ordering::Acquire)).is_nan());
     assert_eq!(live.ub_inc.load(Ordering::Acquire), -1);
     assert!(!live.ub_round.load(Ordering::Acquire));
+    assert!(!live.img_cold.load(Ordering::Acquire));
     assert!(!live.tex_write_owned.load(Ordering::Acquire));
     assert!(!live.draw_texture.load(Ordering::Acquire));
     assert_eq!(live.reup_same.load(Ordering::Acquire), -1);

@@ -1886,6 +1886,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) gar_memo;
     /**
+     * `DM_VK_IMG_COLD`: images from storage that nothing used for 600 frames go although the cache is under its limit (default `false`).
+     */
+    PN_ATOMIC(bool) img_cold;
+    /**
      * `DM_VK_TEX_WRITE_OWNED`: a `WriteTexels` into a texture whose content is the GPU's reaches its image too, the written region only (default `false`).
      */
     PN_ATOMIC(bool) tex_write_owned;

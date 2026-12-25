@@ -27,7 +27,8 @@ use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
 const SWEEP_FRAMES: u64 = 60;
-/// Frames an image is unused before it goes although the cache is under its limit, and the time a frame gives to that.
+/// `DM_VK_IMG_COLD`: frames an image is unused before it goes although the cache is under its limit, and the time a frame gives
+/// to that. Off: that the CPU wrote a texture is known up to its first use only, so one made again can start empty.
 const COLD_FRAMES: u64 = 600;
 const COLD_NS: u64 = 2_000_000;
 /// `PnLiveControls::debug_flags`: `DM_VK_MEMLOG` `img=` and `DM_VK_EAGER_TEX` are in force.
@@ -469,7 +470,9 @@ impl Tex {
             (*b).more &= set != 0;
             if !prune_due(total, limit, to, (*b).more) {
                 (*b).more = false;
-                if !cold_due(total, limit, self.dev.memory_budget, pinned) || (*b).cold_dry == frame
+                if !self.live().is_some_and(|l| l.img_cold.load(Relaxed))
+                    || !cold_due(total, limit, self.dev.memory_budget, pinned)
+                    || (*b).cold_dry == frame
                 {
                     return;
                 }
