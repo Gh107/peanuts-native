@@ -1407,20 +1407,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    private static long saveFailedSaid = -60_000;
-
-    /** nxlaunch.c save_failed, on a plain thread: the game could not save, err is the errno of the first write that failed. Said every 30 s at most: a game may try again and again */
+    /** nxlaunch.c save_failed, on a plain thread: the game could not save, err is the errno of the first write that failed */
     static void saveFailed(int err) {
         final GameActivity a = activeInstance;
-        if (a == null) return;
-        a.ui.post(() -> {
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (a.isFinishing() || now - saveFailedSaid < 30_000) return;
-            saveFailedSaid = now;
-            boolean full = err == android.system.OsConstants.ENOSPC || err == android.system.OsConstants.EDQUOT;
-            dev.peanuts.ui.Toasts.makeText(a, "The game could not save: " + (full ? "the storage is full. Free some space, then save again." : "the storage gave an error (" + err + ").")
-                + " Your last save is kept.", Toast.LENGTH_LONG).show();
-        });
+        if (a != null) a.ui.post(() -> SaveFailedNotice.show(a, err));
     }
 
     /**
