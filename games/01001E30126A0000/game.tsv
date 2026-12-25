@@ -1,0 +1,37 @@
+# MELTY BLOOD: TYPE LUMINA (French-Bread's in-house engine on NVN, SDK 11.4.9), 1.4.6.
+# The memory rows are the survey's guess (peanuts-docs/reference/game-profile.md), not measured on a device yet.
+
+# ---- Identity ----
+title_id	01001E30126A0000
+program_id	01001E30126A0000
+
+# ---- App ----
+name	MELTY BLOOD: TYPE LUMINA
+ipa	MeltyBloodTypeLumina.ipa
+app_category	public.app-category.action-games
+
+# ---- Versions ----
+build	v1966080	1.4.6	main=9e47b9fa25c29c68a34782283ae10960	subsdk0=cc5159d2f4b4d255a387f1411abb5807	sdk=5bb30f7980902b19b8babdc891061ef2
+package	v1966080
+shader_versions	v1966080
+
+# ---- Files ----
+# every module main imports from; subsdk0 is Nintendo's movie library (NintendoSDK_movie 11.4.9)
+modules	main subsdk0 sdk
+romfs_marker	Movie/MB_OP.mp4
+zip_store	.lopus:.mp4:.pac:.png:.metallib
+
+# ---- Memory ----
+# guess: main sets a heap of at most the pool less 64 MB less 173 MB of bss (counted as used memory), a 3072 MB heap region
+mem_reserve	0xf0000000
+# guess
+mem_alias	0x10000000
+# the NPDM declares 0 MB of system resource
+sys_resource	0x0
+# the NPDM declares a 39-bit address space
+address_space	39
+
+# ---- Shader split ----
+# every shader is a loose BNSH file of the Shader folder
+shader_groups	/Shader/=shader
+shader_note	MELTY BLOOD: TYPE LUMINA shaders
