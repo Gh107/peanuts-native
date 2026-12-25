@@ -227,17 +227,109 @@ mod tests {
     #[test]
     fn keep_pass_candidate_checks_every_precondition() {
         let buf = crate::layout::target::BUFFER;
-        assert!(keep_pass_candidate(1, 42, buf, true, false, 1, false, Some(0)));
-        assert!(keep_pass_candidate(1, 42, buf, true, false, 2, false, Some(2)));
-        assert!(!keep_pass_candidate(0, 42, buf, true, false, 1, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 0, buf, true, false, 1, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf + 1, true, false, 1, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf, false, false, 1, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf, true, true, 1, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf, true, false, 0, false, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, true, Some(0)));
-        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, false, None));
-        assert!(!keep_pass_candidate(1, 42, buf, true, false, 1, false, Some(3)));
+        assert!(keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            false,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            false,
+            2,
+            false,
+            Some(2)
+        ));
+        assert!(!keep_pass_candidate(
+            0,
+            42,
+            buf,
+            true,
+            false,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            0,
+            buf,
+            true,
+            false,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf + 1,
+            true,
+            false,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf,
+            false,
+            false,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            true,
+            1,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            false,
+            0,
+            false,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            false,
+            1,
+            true,
+            Some(0)
+        ));
+        assert!(!keep_pass_candidate(
+            1, 42, buf, true, false, 1, false, None
+        ));
+        assert!(!keep_pass_candidate(
+            1,
+            42,
+            buf,
+            true,
+            false,
+            1,
+            false,
+            Some(3)
+        ));
     }
 
     #[test]
