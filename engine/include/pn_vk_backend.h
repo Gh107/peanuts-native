@@ -7414,9 +7414,9 @@ uint64_t pn_vkb_dispatch_pipeline(const struct PnVkbPipelineShader *cs,
 
 /**
  * Whether what a dispatch of `x` by `y` by `z` groups writes is read as a value, so that it is never skipped: one invocation
- * that writes a storage buffer or a storage texel buffer sets counters the CPU reads back (Unravel Two's particles, whose old
- * count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess Peach: Showtime!). The
- * counts of an `indirect` one are not known here.
+ * that writes a storage buffer, a storage texel buffer or raw global memory sets counters the CPU reads back (Unravel Two's
+ * particles, whose old count led past the end of their buffer) or the group counts of a later indirect dispatch (Princess
+ * Peach: Showtime!). The counts of an `indirect` one are not known here.
  *
  * # Safety
  * `cs` is a shader that lives as long as the process.
