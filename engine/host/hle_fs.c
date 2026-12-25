@@ -1662,17 +1662,9 @@ static int labels_on(void) {
     return on;
 }
 static __thread int g_labels_busy;
-// An anonymous file for the patched archive: a memfd on Linux and Android; elsewhere (the Mac host has no memfd_create) an unlinked temporary file
+// An anonymous file for the patched archive
 static int lb_anon_fd(void) {
-#ifdef __linux__
     return memfd_create("xbox-labels", MFD_CLOEXEC);
-#else
-    const char *td = pn_env_get("TMPDIR"); char t[1024];
-    if (snprintf(t, sizeof t, "%s/xbox-labels-XXXXXX", td && *td ? td : "/tmp") >= (int)sizeof t) return -1;
-    int fd = mkstemp(t); if (fd < 0) return -1;
-    unlink(t); fcntl(fd, F_SETFD, FD_CLOEXEC);
-    return fd;
-#endif
 }
 static int labels_open(const char *path, int mode) {
     if (g_labels_busy || !labels_on() || (mode & (MODE_WRITE | MODE_APPEND))) return -1;
