@@ -870,7 +870,7 @@ void vka_shadow_sync_post(uint64_t fence) {
     pthread_mutex_unlock(&g_shmu);
 }
 
-void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks) {
+void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks, uint64_t *ns) {   // (the time came from a function of its own, as the bytes did)
     pthread_mutex_lock(&g_shmu);
     if (slabs) *slabs = (uint64_t)g_nslabs;
     if (sync_calls) *sync_calls = g_stat_sync_calls;
@@ -881,13 +881,6 @@ void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skip
         for (int i = 0; i < g_nslabs; i++) h += g_slabs[i].n_hot;
         *hot_chunks = h;
     }
-    pthread_mutex_unlock(&g_shmu);
-}
-
-/* What the shadow copies cost so far: bytes copied into the shadow slabs (whole 4 KiB pages) and the time spent in vka_shadow_sync_pre. */
-void vka_shadow_cost(uint64_t *bytes, uint64_t *ns) {
-    pthread_mutex_lock(&g_shmu);
-    *bytes = g_stat_pages_copied << 12;
     *ns = g_stat_sync_ns;
     pthread_mutex_unlock(&g_shmu);
 }

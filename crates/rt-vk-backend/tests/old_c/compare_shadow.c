@@ -158,8 +158,8 @@ static void gpu_to(uint64_t fence) {   // the GPU runs up to that fence
 static uint64_t hash(const uint8_t *p, size_t n) { uint64_t h = 7; for (size_t i = 0; i < n; i += 8) h = (h ^ *(const uint64_t *)(p + i)) * 0x9E3779B97F4A7C15ull; return h; }
 static void state(void) {
     uint64_t slabs, syncs, skips, copied, hot, bytes, ns, h = 0;
-    vka_shadow_stats(&slabs, &syncs, &skips, &copied, &hot);
-    vka_shadow_cost(&bytes, &ns);
+    vka_shadow_stats(&slabs, &syncs, &skips, &copied, &hot, &ns);
+    bytes = copied << 12;
     for (int i = 0; i < g_nseg; i++) h = h * 31 + hash(g_seg[i].mapped, g_seg[i].hi - g_seg[i].lo);
     SAY("  slabs %d syncs %d skips %d copied %d hot %d bytes %lld, copies %#llx", (int)slabs, (int)syncs, (int)skips, (int)copied, (int)hot, (long long)bytes, (unsigned long long)h);
     h = 0;
