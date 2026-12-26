@@ -193,7 +193,16 @@ def promote_locals(m): m.call(P_PROMOTE_LOCALS)
 def loop_pool_search(m): return m.call(P_LOOP_POOL_SEARCH)
 def buffer_textures_split(m): return m.call(P_BUFFER_TEXTURES_SPLIT)
 def nonuniform_arrays(m): return m.call(P_NONUNIFORM_ARRAYS)
-def cache_raw_loads(m, tables): return m.call(P_CACHE_RAW_LOADS, len(tables))
+def rawload_mode():
+    v = os.environ.get('DM_VK_RAWLOAD')
+    if v is None or v == '': return 1
+    try: m = int(v, 0)
+    except ValueError: return 1
+    return m if m in (0, 1, 2) else 1
+def cache_raw_loads(m, tables):
+    mode = rawload_mode()
+    if mode == 0 or not tables: return 0
+    return m.call(P_CACHE_RAW_LOADS, len(tables), mode)
 def init_outputs(m, extra_locations=()): m.call(P_INIT_OUTPUTS, *sorted(set(extra_locations))); return m.res()
 def gl_depth(m, spec_id): return bool(m.call(P_GL_DEPTH, spec_id))
 def alpha_test(m, spec_id): return bool(m.call(P_ALPHA_TEST, spec_id))

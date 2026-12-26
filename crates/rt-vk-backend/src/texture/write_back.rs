@@ -121,6 +121,12 @@ pub(super) fn idle_tiled_wb_kind_ok(kind: &PnTiledWbKindIn) -> bool {
     idle_tiled_wb_kind_check(kind) == IdleWbCheck::Ok
 }
 
+/// Whether opt-in mip/tiled write-back is active via startup `DM_VK_TEX_MIP_WRITEBACK`
+/// or live `DM_VK_IMG_IDLE_WB`.
+pub(super) fn tex_mip_writeback_enabled(cfg_enabled: bool, live_idle_wb: bool) -> bool {
+    cfg_enabled || live_idle_wb
+}
+
 /// Every method here needs valid images and the cache's lock, but for [`Tex::write_back`].
 impl Tex {
     /// Whether rendered levels of `im` can go back into block-linear storage. The pool, behind a lock, is asked only for an
@@ -217,6 +223,16 @@ impl Tex {
     pub(super) unsafe fn is_tiled_back_idle(&self, im: &PnTexImg) -> bool {
         // SAFETY: caller's contract.
         unsafe { self.check_tiled_back_idle(im) == IdleWbCheck::Ok }
+    }
+
+    /// Whether opt-in mip write-back (`DM_VK_TEX_MIP_WRITEBACK` or live `DM_VK_IMG_IDLE_WB`) is
+    /// active and `im` qualifies for CPU-accessible GPU-painted write-back.
+    #[allow(dead_code)]
+    pub(super) unsafe fn is_mip_writeback_idle(&self, im: &PnTexImg, cfg_enabled: bool) -> bool {
+        let live_on = self.live().is_some_and(|l| l.img_idle_wb.load(Relaxed));
+        // SAFETY: caller's contract.
+        tex_mip_writeback_enabled(cfg_enabled, live_on)
+            && unsafe { self.check_tiled_back_idle(im) == IdleWbCheck::Ok }
     }
 
     /// The GPU wrote `im`: `level` of it as a colour target, `part` of it, or all.
@@ -977,5 +993,58 @@ pub unsafe extern "C" fn pn_vkb_tex_write_back(cmd: *mut c_void) {
     if let Some(t) = tex() {
         // SAFETY: the caller's contract.
         unsafe { t.write_back(cache(), cmd) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tex_mip_writeback_gate_and_cpu_accessible_pool_check() {
+        assert!(!tex_mip_writeback_enabled(false, false));
+        assert!(tex_mip_writeback_enabled(true, false));
+        assert!(tex_mip_writeback_enabled(false, true));
+        assert!(tex_mip_writeback_enabled(true, true));
+
+        // Normal CPU-accessible pools (0x0, 0x22 CPU_UNCACHED|GPU_CACHED, 0x24 CPU_CACHED|GPU_CACHED).
+        for flags in [0x0, 0x22, 0x24, 0xa4] {
+            assert!(idle_wb_pool_ok(true, false, flags), "flags={flags:#x}");
+        }
+        // Disallowed pool flags and non-live/sparse pools.
+        for bad in [0x1, 0x8, 0x40, 0x100, 0x200] {
+            assert!(!idle_wb_pool_ok(true, false, bad), "bad={bad:#x}");
+        }
+        assert!(!idle_wb_pool_ok(false, false, 0x24));
+        assert!(!idle_wb_pool_ok(true, true, 0x24));
+
+        // Valid CPU-accessible GPU-painted tiled texture passes idle check even with track=true.
+        let mut kind = PnTiledWbKindIn {
+            track: true,
+            tf: false,
+            tf_key: false,
+            has_mem: true,
+            samples: 1,
+            layers: 1,
+            target: 1, // 2D
+            im_w: 256,
+            im_h: 256,
+            desc_w: 256,
+            desc_h: 256,
+            fmt_kind: 1,
+            bw: 1,
+            bh: 1,
+            bpb: 4,
+            is_bcn_nvn: false,
+            tex_flags: 0,
+            pgen_live_match: true,
+            pool_sparse: false,
+            pool_flags: 0x24,
+        };
+        assert_eq!(idle_tiled_wb_kind_check(&kind), IdleWbCheck::Ok);
+        assert!(idle_tiled_wb_kind_ok(&kind));
+
+        kind.pool_flags = 0x1; // CPU_NO_ACCESS
+        assert_eq!(idle_tiled_wb_kind_check(&kind), IdleWbCheck::Pool);
     }
 }
