@@ -26,6 +26,7 @@ pub mod panvk_hints;
 pub mod present_queue;
 pub mod push_storage;
 pub mod timeline_wait;
+pub mod turnip_hints;
 pub mod vertex_layer;
 
 pub use adaptive::{
