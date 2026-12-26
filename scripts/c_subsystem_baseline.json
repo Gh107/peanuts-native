@@ -394,6 +394,7 @@
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/plat/plat_guestmap.h": 8,
+    "engine/host/plat/plat_thread_name.h": 14,
     "engine/host/probe.c": {
       "ceiling": 633,
       "exception": "upstream/dev intake ba5eb6f58a"
