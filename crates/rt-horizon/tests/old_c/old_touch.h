@@ -36,7 +36,9 @@ static void touch_apply(const dm_touch *t, int n) {
     }
     pthread_mutex_unlock(&g_tl);
 }
-static int32_t clampi(float v, int hi) { int32_t r = (int32_t)(v * (float)(hi + 1)); return r < 0 ? 0 : r > hi ? hi : r; }
+// C leaves a float too large for int32_t open, and x86 answers INT32_MIN: this is what arm64, the only CPU it ran on, does (and Rust everywhere)
+static int32_t to_int(float f) { return f >= 2147483648.f ? INT32_MAX : f < -2147483648.f ? INT32_MIN : (int32_t)f; }
+static int32_t clampi(float v, int hi) { int32_t r = to_int(v * (float)(hi + 1)); return r < 0 ? 0 : r > hi ? hi : r; }
 int touch_fill_n(void *out, int max, uint64_t now_ns) {
     if (max < 1) max = 1; else if (max > 16) max = 16;
     uint8_t *o = out; memset(o, 0, 0x10 + 0x28 * (size_t)max);
