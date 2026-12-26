@@ -241,6 +241,31 @@ extern int g_vattr_clear;
 #define PN_VKB_STAGES 8
 
 /**
+ * The bytes of a pass's description, the NUL among them.
+ */
+#define PN_VKB_GP_DESC 96
+
+/**
+ * [`PnVkbGpMark::kind`]: a full barrier.
+ */
+#define PN_VKB_GP_BARRIER 0
+
+/**
+ * [`PnVkbGpMark::kind`]: a submission's start.
+ */
+#define PN_VKB_GP_SUBMISSION 1
+
+/**
+ * [`PnVkbGpMark::kind`]: the start of a part of a submission.
+ */
+#define PN_VKB_GP_PART 2
+
+/**
+ * [`PnVkbGpMark::kind`]: the end of a submission.
+ */
+#define PN_VKB_GP_COMMIT 3
+
+/**
  * The submissions whose results the result memory holds.
  */
 #define PN_VKB_NAN_BATCHES 16
@@ -1617,6 +1642,67 @@ typedef struct PnVkbEncStats {
 } PnVkbEncStats;
 
 /**
+ * A shader pair of a step: `k` is 'v' for vertex draws, 'm' for mesh draws, 'c' for dispatches.
+ */
+typedef struct PnVkbGpKey {
+    char k;
+    uint64_t key;
+    uint64_t pkey;
+    /**
+     * Draws or dispatches, and their vertices or workgroups.
+     */
+    uint32_t n;
+    uint64_t work;
+} PnVkbGpKey;
+
+/**
+ * What was recorded between two timestamps of `DM_VK_GPUPROF`.
+ */
+typedef struct PnVkbGpStep {
+    uint32_t nv;
+    uint32_t nm;
+    uint32_t nc;
+    uint32_t nk;
+    struct PnVkbGpKey key[PN_VKB_GP_KEYS];
+} PnVkbGpStep;
+
+/**
+ * What a report is asked for beside its timestamps.
+ */
+typedef struct PnVkbGpFrame {
+    uint64_t frame;
+    /**
+     * A timestamp's unit in ns.
+     */
+    double tick_ns;
+    /**
+     * `DM_VK_GPUPROF_SPLIT`, 0 when it is off.
+     */
+    int split;
+    /**
+     * `DM_VK_GPUPROF_LIST`: every step in order as well.
+     */
+    bool list;
+} PnVkbGpFrame;
+
+/**
+ * A timestamp of the profiled frame: where it was recorded, what had been recorded in all by then, and the step it ends.
+ */
+typedef struct PnVkbGpMark {
+    const char *file;
+    int line;
+    int kind;
+    uint64_t draws;
+    uint64_t passes;
+    uint64_t ops;
+    /**
+     * The pass opened in the step; empty without one.
+     */
+    char desc[PN_VKB_GP_DESC];
+    struct PnVkbGpStep w;
+} PnVkbGpMark;
+
+/**
  * One scan to record: a level of a 3D texture, or one layer of a level.
  */
 typedef struct PnVkbNanScan {
@@ -1760,31 +1846,6 @@ typedef struct PnVkbDrawProfile {
     uint64_t pushes_skipped;
     uint64_t pushes;
 } PnVkbDrawProfile;
-
-/**
- * A shader pair of a step: `k` is 'v' for vertex draws, 'm' for mesh draws, 'c' for dispatches.
- */
-typedef struct PnVkbGpKey {
-    char k;
-    uint64_t key;
-    uint64_t pkey;
-    /**
-     * Draws or dispatches, and their vertices or workgroups.
-     */
-    uint32_t n;
-    uint64_t work;
-} PnVkbGpKey;
-
-/**
- * What was recorded between two timestamps of `DM_VK_GPUPROF`.
- */
-typedef struct PnVkbGpStep {
-    uint32_t nv;
-    uint32_t nm;
-    uint32_t nc;
-    uint32_t nk;
-    struct PnVkbGpKey key[PN_VKB_GP_KEYS];
-} PnVkbGpStep;
 
 /**
  * The last report to an address: the submission that made it and its counter.
@@ -5606,6 +5667,29 @@ void pn_vkb_fault_report(void *device,
                          const char *off);
 
 /**
+ * A draw (`k` 'v', or 'm' for a mesh draw) or dispatch ('c') recorded in the open step.
+ *
+ * # Safety
+ *
+ * `s` is null or valid, and no other thread uses it meanwhile.
+ */
+void pn_vkb_gp_note(struct PnVkbGpStep *s, char k, uint64_t key, uint64_t pkey, uint64_t work);
+
+/**
+ * Logs a profiled frame: its `n` marks and what the GPU wrote at each.
+ *
+ * # Safety
+ *
+ * `f` is null or valid, `marks` and `times` null or `n` elements. Each mark's `file` is null or a string, its `desc` ends
+ * at a NUL. `log` takes a line and does not keep it.
+ */
+void pn_vkb_gp_report(const struct PnVkbGpFrame *f,
+                      const struct PnVkbGpMark *marks,
+                      const uint64_t *times,
+                      size_t n,
+                      void (*log)(const char *line));
+
+/**
  * Before the device is made: reads what the runs before left and sets this one's path in `defaults`.
  * `temp`: the game's temporary folder, or `home` without one; `on` = `DM_VK_ADAPT`; `tag`: the driver's name when it is
  * one of the player's.
@@ -5942,15 +6026,6 @@ double pn_vkb_draw_pace(const struct PnVkbDrawTimes *t,
  * `p` is null or valid, `out` null or `size` bytes.
  */
 void pn_vkb_draw_profile(const struct PnVkbDrawProfile *p, char *out, size_t size);
-
-/**
- * A step's draws and its two most used shader pairs.
- *
- * # Safety
- *
- * `s` is null or valid, `out` null or `size` bytes.
- */
-void pn_vkb_gp_step(const struct PnVkbGpStep *s, char *out, size_t size);
 
 /**
  * `DM_VK_RC_LOG`: submission `sub` reports counter `type` to `addr`.
