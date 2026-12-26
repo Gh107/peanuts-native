@@ -12,7 +12,7 @@ public final class RunningDisplayPolicy {
         }
     }
 
-    /** The rates of the second native status field's bits (hle_fpslock.c k_rates) */
+    /** The rates of the second native status field's bits (crates/rt-horizon/src/fps_lock.rs CAPS) */
     private static final int[] RATES = {15, 20, 30, 40, 45, 60};
 
     /**

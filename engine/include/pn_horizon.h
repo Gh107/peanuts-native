@@ -347,6 +347,39 @@ typedef enum PnEfd {
 } PnEfd;
 
 /**
+ * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ */
+enum PnFpsKind
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnFpsKind_FpsF32,
+    PnFpsKind_VsyncsI32,
+    PnFpsKind_MsF32,
+    PnFpsKind_FpsI32,
+    PnFpsKind_TicksU32,
+    PnFpsKind_SecsF32,
+    PnFpsKind_ModeU32,
+    PnFpsKind_FpsF64,
+    PnFpsKind_MinVsyncsI32,
+    /**
+     * A framework's step count: the profile's `fps_steps` rows, never a row here.
+     */
+    PnFpsKind_StepsI32,
+    PnFpsKind_ExtraVsyncsU8,
+    PnFpsKind_IntervalI32,
+    PnFpsKind_IntervalModeU32,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnFpsKind PnFpsKind;
+#else
+typedef uint8_t PnFpsKind;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * What a memory row writes, or reads.
  */
 enum PnFpwKind
@@ -413,39 +446,6 @@ enum PnFpwKind
 typedef enum PnFpwKind PnFpwKind;
 #else
 typedef uint32_t PnFpwKind;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-/**
- * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
- */
-enum PnFpsKind
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    PnFpsKind_FpsF32,
-    PnFpsKind_VsyncsI32,
-    PnFpsKind_MsF32,
-    PnFpsKind_FpsI32,
-    PnFpsKind_TicksU32,
-    PnFpsKind_SecsF32,
-    PnFpsKind_ModeU32,
-    PnFpsKind_FpsF64,
-    PnFpsKind_MinVsyncsI32,
-    /**
-     * A framework's step count: the profile's `fps_steps` rows, never a row here.
-     */
-    PnFpsKind_StepsI32,
-    PnFpsKind_ExtraVsyncsU8,
-    PnFpsKind_IntervalI32,
-    PnFpsKind_IntervalModeU32,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnFpsKind PnFpsKind;
-#else
-typedef uint8_t PnFpsKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -1621,6 +1621,41 @@ int pn_hz_select_polls(const struct PnEventFds *table,
 bool pn_hz_select_answer(struct PnFdSets sets,
                          const struct PnPollFd *polls,
                          size_t n);
+
+/**
+ * Whether a player can choose the cap `fps`: 0 (the game's own), 15, 20, 30, 40, 45 or 60.
+ */
+bool pn_hz_fps_cap_ok(int fps);
+
+/**
+ * The cap of bit `i` in the set the front end reads (`dm_fps_lock_rates`); 0 past the last.
+ */
+int pn_hz_fps_cap_at(uint32_t i);
+
+/**
+ * Whether the game still sets its present interval itself beside a field of `kind`: at or above the floor, by the step count, or
+ * within the range written there.
+ */
+bool pn_hz_fps_lock_follows_game(PnFpsKind kind);
+
+/**
+ * Whether a field of `kind` can hold `fps`, which for a count of refreshes is a rate that divides 60, of at most `most` refreshes
+ * a frame (0: no such limit, or not known yet).
+ */
+bool pn_hz_fps_lock_holds(PnFpsKind kind,
+                          int fps,
+                          int most);
+
+/**
+ * What to write into a field of `kind` that holds `now` (the field's own bytes, zeros above them), for `fps`; `scale` is the
+ * ticks a second of a ticks row. False: nothing, because it is there already, the game has not set the field yet, or the kind
+ * cannot hold the rate.
+ */
+bool pn_hz_fps_lock_value(PnFpsKind kind,
+                          uint32_t scale,
+                          int fps,
+                          uint64_t now,
+                          uint64_t *value);
 
 /**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
