@@ -14,6 +14,7 @@ use super::nca::{CRYPT_BKTR, CRYPT_CTR, CRYPT_NONE, CRYPT_XTS, FS_ROMFS, Nca};
 use super::read_at::{u32le, u64le};
 use super::titles::{Title, TitleKind, titles};
 use super::{NxError, Result};
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::Path;
 
 /// The files a spec may name (nx_direct.c DIRECT_MAX_FILES)
@@ -29,26 +30,23 @@ pub struct DirectRomfs {
     _containers: Vec<Container>,
 }
 
+#[derive(Default)]
 struct Node {
-    name: Vec<u8>,
     dir: bool,
     off: u64,
     size: u64,
-    kids: Vec<Node>,
+    // Keep byte order without shifting every later sibling on each insertion.
+    kids: BTreeMap<Vec<u8>, Node>,
 }
 
 impl Node {
-    /// A child in name order (bytes compared, a shorter prefix first); a repeated name is an error
-    fn add(&mut self, k: Node) -> Result<&mut Node> {
-        match self.kids.binary_search_by(|x| x.name.cmp(&k.name)) {
-            Ok(_) => Err(NxError(format!(
+    fn add(&mut self, name: Vec<u8>, node: Node) -> Result<&mut Node> {
+        match self.kids.entry(name) {
+            Entry::Vacant(e) => Ok(e.insert(node)),
+            Entry::Occupied(e) => Err(NxError(format!(
                 "repeated name {}",
-                String::from_utf8_lossy(&k.name)
+                String::from_utf8_lossy(e.key())
             ))),
-            Err(i) => {
-                self.kids.insert(i, k);
-                Ok(&mut self.kids[i])
-            }
         }
     }
 }
@@ -88,16 +86,18 @@ fn walk(c: &mut Walk, dir: &mut Node, d: u32, depth: u32) -> Result<()> {
         if f + 0x20 + nl > c.fm.len() {
             return Err(err("RomFS file name out of range"));
         }
-        dir.add(Node {
-            name: cstr(&c.fm[f + 0x20..f + 0x20 + nl]),
-            dir: false,
-            off: c
-                .data
-                .checked_add(u64le(c.fm, f + 8))
-                .ok_or_else(|| err("RomFS file entry out of range"))?,
-            size: u64le(c.fm, f + 16),
-            kids: vec![],
-        })?;
+        dir.add(
+            cstr(&c.fm[f + 0x20..f + 0x20 + nl]),
+            Node {
+                dir: false,
+                off: c
+                    .data
+                    .checked_add(u64le(c.fm, f + 8))
+                    .ok_or_else(|| err("RomFS file entry out of range"))?,
+                size: u64le(c.fm, f + 16),
+                ..Node::default()
+            },
+        )?;
         file = u32le(c.fm, f + 4);
     }
     while child != u32::MAX {
@@ -113,13 +113,13 @@ fn walk(c: &mut Walk, dir: &mut Node, d: u32, depth: u32) -> Result<()> {
         if s + 0x18 + nl > c.dm.len() {
             return Err(err("RomFS directory name out of range"));
         }
-        let k = dir.add(Node {
-            name: cstr(&c.dm[s + 0x18..s + 0x18 + nl]),
-            dir: true,
-            off: 0,
-            size: 0,
-            kids: vec![],
-        })?;
+        let k = dir.add(
+            cstr(&c.dm[s + 0x18..s + 0x18 + nl]),
+            Node {
+                dir: true,
+                ..Node::default()
+            },
+        )?;
         walk(c, k, child, depth + 1)?;
         child = u32le(c.dm, s + 4);
     }
@@ -160,11 +160,8 @@ fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
     n.read(s, at(dmo)?, &mut dm)?;
     n.read(s, at(fmo)?, &mut fm)?;
     let mut root = Node {
-        name: vec![],
         dir: true,
-        off: 0,
-        size: 0,
-        kids: vec![],
+        ..Node::default()
     };
     let mut c = Walk {
         dm: &dm,
@@ -178,9 +175,9 @@ fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
 }
 
 fn kids(d: &Node) -> impl Iterator<Item = Kid<'_, &Node>> {
-    d.kids.iter().map(|k| Kid {
+    d.kids.iter().map(|(name, k)| Kid {
         node: k,
-        name: &k.name,
+        name,
         dir: k.dir,
         size: k.size,
         off: k.off,
@@ -401,6 +398,27 @@ mod tests {
     use super::super::testdump::{self, Sec};
     use super::super::titles::cnmt;
     use super::*;
+
+    #[test]
+    fn directory_index_orders_bytes_and_rejects_file_directory_collisions() {
+        let mut root = Node {
+            dir: true,
+            ..Node::default()
+        };
+        for name in [b"\xff".as_slice(), b"ab", b"a"] {
+            root.add(name.to_vec(), Node::default()).unwrap();
+        }
+        let duplicate = Node {
+            dir: true,
+            ..Node::default()
+        };
+        assert!(matches!(root.add(b"a".to_vec(), duplicate), Err(e) if e.0 == "repeated name a"));
+        let (entries, _, names) = flatten(&root).unwrap();
+        for (i, name) in [b"a".as_slice(), b"ab", b"\xff"].iter().enumerate() {
+            assert_eq!(flat_raw::find(&entries, &names, name), Some(i + 1));
+            assert_eq!(entries[i + 1].is_dir, 0);
+        }
+    }
 
     /// A base game's NSP with these RomFS files, written to a temporary file
     fn game(dir: &Path, files: &[(&str, &[u8])], crypt: u8) -> String {
