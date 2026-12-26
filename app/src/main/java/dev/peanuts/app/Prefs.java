@@ -649,6 +649,9 @@ public final class Prefs {
     static boolean adbControl(Context c) { return AdbControl.allowed(BuildConfig.NX_RELEASE, of(c).getBoolean("adb_control", false)); }
     static void adbControl(Context c, boolean on) { of(c).edit().putBoolean("adb_control", on).commit(); }
 
+    static boolean lowMemoryBuild(Context c) { return of(c).getBoolean("low_memory_build", false); }
+    static void lowMemoryBuild(Context c, boolean on) { of(c).edit().putBoolean("low_memory_build", on).commit(); }
+
     /** Keep the screen on while a game is prepared (Settings › System, on by default): Home keeps it on while the job runs and its card shows (Ondevice) */
     public static boolean keepScreenPreparing(Context c) { return of(c).getBoolean("keep_screen_preparing", true); }
     public static void keepScreenPreparing(Context c, boolean on) { of(c).edit().putBoolean("keep_screen_preparing", on).commit(); }

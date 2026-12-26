@@ -463,6 +463,8 @@ public final class MainActivity extends Activity {
         sys.addView(advRow.view);
         sys.addView(new Ui.Setting(this, "📁", "Folders", v -> Folders.dialog(this)).value("Game, pack and save folders").chevron(this).view);
         sys.addView(new Ui.Setting(this, "🧹", "Storage", v -> StorageUi.dialog(this)).value("Remove leftovers and old files; never saves").chevron(this).view);   // (StorageUi.java)
+        sys.addView(new Ui.Setting(this, "💾", "Low-memory build mode", null).toggle(this, Prefs.lowMemoryBuild(this), (b, on) -> Prefs.lowMemoryBuild(this, on))
+                .value("Prepare uses less RAM for all games. Builds may take longer and need extra temporary storage.").view);
         // some phones stop or slow a background job once the screen is off (GitHub discussion 58): Home keeps the screen on while preparing (Ondevice), the service its wake lock
         sys.addView(new Ui.Setting(this, "🔆", "Keep the screen on while preparing", null).toggle(this, Prefs.keepScreenPreparing(this), (b, on) -> Prefs.keepScreenPreparing(this, on))
                 .value("While Home shows a game being prepared").view);   // the game, pack and save folders, kept across updates (Folders.java)
