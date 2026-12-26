@@ -155,6 +155,8 @@ static struct PnPoolPolicyCfg mem_pool_policy_cfg(void) {
 static uint64_t join_cap(void) { return 0; }
 static _Atomic uint64_t g_pend_n, g_pend_ns, g_gb_pl_ns;
 
+static bool in_block(uintptr_t lo, uintptr_t hi) { (void)lo; (void)hi; return true; }   // the pools here are the guest block's
+
 // ---------- The give-backs under way ----------
 // crates/rt-memory pending_givebacks.rs with these threads' locks: a wait in Rust would stop them all, as only one runs at a time
 static struct { uint64_t lo, hi; } pending[256]; static int npending;

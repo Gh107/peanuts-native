@@ -904,7 +904,8 @@ static void uncover(seglist *l, segvec *v) {
     for (int j = 0; j < l->n; j++) {
         int k = sg_find(l->lo[j]); if (k < 0 || g_sg[k].lo != l->lo[j] || --g_sg[k].refs > 0) continue;
         if (heir_takes(k, false)) continue;
-        if ((g_sg[k].fd_alias && !gb_later()) || g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) { detach(k, v); continue; }
+        // Outside the guest block the game's free() comes next, and the host's allocator has the range for others: nothing may stay placed there
+        if (!in_block(g_sg[k].lo, g_sg[k].hi) || (g_sg[k].fd_alias && !gb_later()) || g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) { detach(k, v); continue; }
         if (gb_later()) { if (!pn_mem_linger_later(g_sg[k].lo, g_sg[k].hi, now, &cfg)) detach(k, v); continue; }
         struct PnSegLingerDecision d = pn_mem_linger_on_release(g_sg[k].lo, g_sg[k].hi, now, &cfg, vic, 64);
         if (!d.keep) detach(k, v);
