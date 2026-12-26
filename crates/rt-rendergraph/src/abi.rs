@@ -1228,6 +1228,10 @@ fn fold_mask(plan: u16, c: &[PnRgQueuedClear], w: u32, h: u32) -> u16 {
         .enumerate()
         .filter(|&(k, q)| plan >> k & 1 != 0 && exact(q))
         .fold(0u16, |m, (k, _)| m | 1 << k);
+    // Only a mixed queue can leave a folded clear sharing an image with a late clear.
+    if m == 0 || m.count_ones() as usize == c.len() {
+        return m;
+    }
     c.iter()
         .enumerate()
         .filter(|&(k, q)| {
@@ -2509,6 +2513,24 @@ mod tests {
         assert_eq!((old.clear_fold, old.clears_queued), (0xbeef, 0x77));
         unsafe { pn_rg_shadow_done(rg2, 42) };
         unsafe { pn_rg_destroy(rg2) };
+    }
+
+    #[test]
+    fn clear_fold_handles_the_full_queue_and_the_highest_slot() {
+        let clear = PnRgQueuedClear {
+            image: 1,
+            w: 10,
+            h: 10,
+            ..Default::default()
+        };
+        let mut queue = [clear; PENDING_CLEAR_CAP];
+        assert_eq!(fold_mask(u16::MAX, &[], 10, 10), 0);
+        assert_eq!(fold_mask(0, &queue, 10, 10), 0);
+        assert_eq!(fold_mask(u16::MAX, &queue, 10, 10), u16::MAX);
+        // A shifted clear keeps its aliases late but leaves the last image independent.
+        queue[0].x = 1;
+        queue[PENDING_CLEAR_CAP - 1].image = 2;
+        assert_eq!(fold_mask(u16::MAX, &queue, 10, 10), 1 << 15);
     }
 
     #[test]
