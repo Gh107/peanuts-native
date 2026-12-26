@@ -200,6 +200,17 @@
 #define PN_MII_SHAPE_FILE 85515
 
 /**
+ * The layouts of a ByteBuffer output picture: none the host can read, planar, and semi-planar with U or V first.
+ */
+#define PN_HZ_YUV_NONE 0
+
+#define PN_HZ_YUV_I420 1
+
+#define PN_HZ_YUV_NV12 2
+
+#define PN_HZ_YUV_NV21 3
+
+/**
  * The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
  */
 #define PN_PAD_PLAYERS 8
@@ -1115,6 +1126,25 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
+ */
+typedef struct PnHzYuvLayout {
+    /**
+     * `PN_HZ_YUV_*`.
+     */
+    int32_t kind;
+    /**
+     * The format's "stride" and "slice-height".
+     */
+    int32_t stride;
+    int32_t slice;
+    int32_t left;
+    int32_t top;
+    int32_t width;
+    int32_t height;
+} PnHzYuvLayout;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -1985,6 +2015,34 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *gyro,
                        float *angle,
                        float *direction);
+
+/**
+ * The layout (`PN_HZ_YUV_*`) of a MediaCodec colour format: COLOR_FormatYUV420Planar 19 and PackedPlanar 20; SemiPlanar 21,
+ * PackedSemiPlanar 39, Flexible 0x7f420888 when 21 was asked for and Qualcomm's 32m 0x7fa30c04; Qualcomm's NV21 0x7fa30c00.
+ */
+int32_t pn_hz_movie_yuv_kind(int32_t color_format);
+
+/**
+ * The bytes a buffer with a picture of this layout has at least, 0 for a layout that cannot be.
+ *
+ * # Safety
+ * `layout` points to a layout.
+ */
+size_t pn_hz_movie_yuv_bytes(const struct PnHzYuvLayout *layout);
+
+/**
+ * The cropped picture as tight NV12 at `out`: width and height rounded up to even (the last column and row repeated), the
+ * luma, then the chroma, both with the width as their stride. False, with `out` as it was, when the buffer is smaller than
+ * the layout says or `room` than the picture.
+ *
+ * # Safety
+ * `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both.
+ */
+bool pn_hz_movie_yuv_to_nv12(const uint8_t *src,
+                             size_t n,
+                             const struct PnHzYuvLayout *layout,
+                             uint8_t *out,
+                             size_t room);
 
 /**
  * The picture size a VP9 key frame declares; false, with `w` and `h` as they were, for any other packet.

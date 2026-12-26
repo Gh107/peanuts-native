@@ -42,8 +42,7 @@ such as `dm_guest_*`, `dm_mod_*`, `dm_thread_*`), so:
   `dm_`).
 
 `nx_` is the same: it stays the importer's prefix in `engine/peanuts/import/` (all 64 of its functions other files call
-are there; the `nx_yuv_` helpers of `engine/host/android/av_android.h` are the one other use), and new code elsewhere
-does not use it.
+are there), and new code elsewhere does not use it.
 
 ## C: case and words
 
