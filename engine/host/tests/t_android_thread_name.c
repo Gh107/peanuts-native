@@ -3,9 +3,6 @@
 // On Linux each name also goes through the kernel and is read back from /proc/thread-self/comm, the file MediaTek's boostfwk reads over JNI on a touch
 #define _GNU_SOURCE 1
 #include "../../include/pn_scheduler.h"
-#ifdef __linux__
-#include <pthread.h>
-#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -26,6 +23,7 @@ static void name_is(const char *in, const char *want) {
     CHECK(!strcmp(b, want), "%s: '%s', expected '%s'", in ? in : "(null)", b, want);
 }
 #ifdef __linux__
+#include <pthread.h>
 static void kernel_keeps(const char *name) {   // set as plat_thread_set_name does, read back as boostfwk does
     char comm[32] = "";
     CHECK(!pthread_setname_np(pthread_self(), name), "pthread_setname_np '%s'", name);
