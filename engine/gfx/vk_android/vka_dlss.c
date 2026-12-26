@@ -94,7 +94,7 @@ static int dlss_wimg_get(void *cb, uint32_t slot, uint32_t width, uint32_t heigh
     *img = (uint64_t)(uintptr_t)w->img;
     return 2;
 }
-static void dlss_dpass(void *cb, int pipe, const uint64_t in[4], const uint8_t linear[4], uint64_t o0, uint64_t o1, const uint32_t pc[32], uint32_t w, uint32_t h) {
+static void dpass(void *cb, int pipe, const uint64_t in[4], const uint8_t linear[4], uint64_t o0, uint64_t o1, const uint32_t pc[32], uint32_t w, uint32_t h) {
     VkDescriptorImageInfo ii[6];
     VkWriteDescriptorSet wr[6];
     for (int i = 0; i < 6; i++) {
@@ -108,7 +108,7 @@ static void dlss_dpass(void *cb, int pipe, const uint64_t in[4], const uint8_t l
     vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.lay, 0, 6, wr);
     vk.vkCmdPushConstants(cb, D.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 128, pc);
     vk.vkCmdDispatch(cb, (w + 7) / 8, (h + 7) / 8, 1);
-    vka_dyn_invalidate();
+    vka_dyn_invalidate();   // recorded between the game's dispatches (vka_exec.c dlss_eval): the next dispatch pushes again (vka_draw.c push_same), as after nf_pass
     vka_barrier(cb);
 }
 static void dlss_blit(void *cb, uint64_t src, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh) {
@@ -137,7 +137,7 @@ static const PnVkbDlssHost dlss_host = {
     .init = dlss_init,
     .format_features = dlss_format_features,
     .wimg_get = dlss_wimg_get,
-    .dpass = dlss_dpass,
+    .dpass = dpass,
     .blit = dlss_blit,
     .barrier = dlss_barrier,
     .src_view = dlss_src_view,
