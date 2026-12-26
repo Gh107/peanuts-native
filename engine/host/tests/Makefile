@@ -294,8 +294,8 @@ $(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_h
 	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon memory) $(PLAT_LIB)
 $(B)/t_fps_pace: t_fps_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)   # t_fps_pace (#887)
 	$(CLANG) -O1 -Wall -o $@ t_fps_pace.c $(call RT_LINK,scheduler)
-$(B)/t_uecvar: t_uecvar.c ../hle_uecvar.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_uecvar.c $(PLAT_LIB)
+$(B)/t_uecvar: t_uecvar.c ../hle_uecvar.c ../hle.h ../dm.h ../../include/pn_memory.h $(RT_LIB) $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_uecvar.c $(call RT_LINK,memory) $(PLAT_LIB)
 # Mod libraries (hle_mod.c, dm_mod.h): the host against the CTGP and DRAGON BALL FighterZ mod libraries (engine/mods/ctgp, engine/mods/dbfz) built for this machine.
 # No Apple or Android header: it builds on Linux too
 run: $(B)/t_mod $(B)/libpn_mod_ctgp.so $(B)/libpn_mod_dbfz.so

@@ -1,9 +1,7 @@
 // Unreal console variables found by packer/ue_cvar.py (UE_CVAR:<name> fixups; value pointers at +0x10 for game/render thread) and ue_texture_pool (r.Streaming.PoolSize).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../include/pn_memory.h"
-#endif
 static int rd(uint64_t a, void *out, size_t n) { return a >= 0x1000 && !plat_mem_read(a, out, n); }
 // main's offset of the TAutoConsoleVariable registered under `name`, 0 if the rewriter found none (not an Unreal main, not one of ue_cvar.py's NAMES, or registered at two objects)
 uint64_t dm_ue_cvar(const char *name) {
@@ -18,12 +16,8 @@ void dm_ue_cvar_tick(void) {
     if (state < 0) {
         state = 0;
         const char *e = pn_env_get("DM_UE_TEXTURE_POOL");
-        target = e ? atoi(e) : DM_GAME_UE_TEXTURE_POOL; src = e ? "DM_UE_TEXTURE_POOL" : "game profile ue_texture_pool";
-#if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
-        int raw = target;
-        if (target > 0) target = (int)pn_mem_ue_texture_pool_mb((uint32_t)target, e != NULL, pn_mem_total_mb_cached());
-        if (!e && target < raw) src = "game profile ue_texture_pool (RAM-capped)";
-#endif
+        target = pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, e != NULL, e ? atoi(e) : 0);
+        src = e ? "DM_UE_TEXTURE_POOL" : target < DM_GAME_UE_TEXTURE_POOL ? "game profile ue_texture_pool (RAM-capped)" : "game profile ue_texture_pool";
         if (target <= 0) { if (DM_GAME_UE_TEXTURE_POOL) LOG("main: Unreal r.Streaming.PoolSize left as the game sets it (%s)", src); return; }
         obj_off = dm_ue_cvar("r.Streaming.PoolSize");
         if (!obj_off) { LOG("[RED] main: Unreal r.Streaming.PoolSize not found in main by the rewriter (ue_cvar.py; %s %d MB not applied)", src, target); return; }

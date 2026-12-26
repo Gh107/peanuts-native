@@ -343,3 +343,14 @@ fn ue_texture_pool_ram_tier_scaling() {
     assert_eq!(pn_mem_ue_texture_pool_mb(0, false, 4096), 0);
     assert_eq!(pn_mem_ue_texture_pool_mb(250, false, 4096), 250);
 }
+
+#[test]
+fn ue_pool_override_replaces_the_profile_even_when_disabled() {
+    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, 0), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, -1), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(0, true, 1200), 1200);
+    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, 250), 250);
+    assert_eq!(pn_mem_ue_pool_target_mb(0, false, 1200), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(-1, false, 1200), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(250, false, 0), 250);
+}

@@ -928,6 +928,27 @@ pub extern "C" fn pn_mem_join_floor_mb(tier: PnRamTier) -> u64 {
     pool_policy::low_mem_join_floor_mb(tier)
 }
 
+/// Resolve the startup pool target. An explicit value replaces the profile even
+/// when it disables the raise. Only a positive profile needs a RAM measurement.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_ue_pool_target_mb(
+    profile_mb: i32,
+    explicit: bool,
+    override_mb: i32,
+) -> i32 {
+    if explicit {
+        return override_mb.max(0);
+    }
+    if profile_mb <= 0 {
+        return 0;
+    }
+    pn_mem_ue_texture_pool_mb(
+        profile_mb as u32,
+        false,
+        crate::stats::pn_mem_total_mb_cached(),
+    ) as i32
+}
+
 /// Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_ue_texture_pool_mb(
