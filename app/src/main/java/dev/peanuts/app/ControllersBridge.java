@@ -26,5 +26,8 @@ public final class ControllersBridge {
 
     /** The in-game panel's Player 1: the chosen controller's descriptor, "" for automatic */
     public static String padFirst(Context c) { return Prefs.padFirst(c); }
-    public static void padFirst(Context c, String key) { Prefs.padFirst(c, key); }
+
+    /** The players' order a swap on the page made (descriptors, player 1's first), and a list of controllers put in it */
+    public static void padOrder(Context c, java.util.List<String> keys) { Prefs.padOrder(c, keys); }
+    public static <T> void inPadOrder(Context c, java.util.List<T> l, java.util.function.Function<T, String> key) { PadOrder.arranged(l, key, Prefs.padOrder(c)); }
 }

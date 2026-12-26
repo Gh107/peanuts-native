@@ -77,7 +77,17 @@ public final class Prefs {
 
     /** The in-game panel's Player 1 (PadOrder): the chosen gamepad's InputDevice descriptor, for every game; "" = automatic */
     static String padFirst(Context c) { return of(c).getString("pad_first", ""); }
-    static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).commit(); }
+    static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).remove("pad_order").commit(); }
+    /** The Controllers page's Swap: the gamepads' descriptors in the players' order (one a line), the first also the Player 1 choice; empty until a swap, and again after a Player 1 choice */
+    static java.util.List<String> padOrder(Context c) {
+        String s = of(c).getString("pad_order", "");
+        return s.isEmpty() ? java.util.Collections.emptyList() : java.util.Arrays.asList(s.split("\n"));
+    }
+    static void padOrder(Context c, java.util.List<String> keys) {
+        of(c).edit().putString("pad_first", keys.get(0)).putString("pad_order", String.join("\n", keys)).putLong("pad_order_at", System.nanoTime()).commit();
+    }
+    /** Another value after every swap: a running game takes each one, also one back to an order it had (its controller screen may have moved the players since) */
+    static long padOrderAt(Context c) { return of(c).getLong("pad_order_at", 0); }
 
     /** Button mapping (PadMap, DM_PAD_MAP): Settings' default ("" = none: the host's default), then each game's own (unset = Settings'; "" = none for this game) */
     static String padMap(Context c) { return of(c).getString("pad_map", appPadMap()); }

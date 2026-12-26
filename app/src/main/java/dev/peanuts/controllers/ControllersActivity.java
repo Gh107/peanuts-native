@@ -284,6 +284,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             int rx = ranks.get(x.getId()), ry = ranks.get(y.getId());
             return rx != ry ? Integer.compare(rx, ry) : Integer.compare(x.getId(), y.getId());
         });
+        ControllersBridge.inPadOrder(a, all, InputDevice::getDescriptor);
     }
 
     /** Gamepad buttons plus a left stick (as GameActivity.pad) */
@@ -436,7 +437,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         card.setPadding(PUi.dp(this, 16), PUi.dp(this, 12), PUi.dp(this, 16), PUi.dp(this, 14));
         card.addView(PUi.small(this, "Player " + (player + 1)));
         int cardW = land ? (dual ? 300 : 340) : column();
-        card.addView(padView(this, d), padSize(cardW - 32, 280));   // as wide as the card
+        card.addView(padView(this, d), padSize(cardW - 32, land ? Math.min(280, getResources().getConfiguration().screenHeightDp - 210) : 280));   // as wide as the card; on a low screen the buttons under it still show
         if (land) body.addView(card, new LinearLayout.LayoutParams(PUi.dp(this, cardW), ViewGroup.LayoutParams.WRAP_CONTENT));
         else PUi.add(body, card, 12);
 
@@ -468,9 +469,10 @@ public final class ControllersActivity extends Activity implements InputManager.
             LinearLayout row = PUi.row(this);
             row.setGravity(Gravity.CENTER);
             row.addView(PUi.button(this, "Rumble to find", PUi.Kind.TONAL, v -> find(d)), PUi.weight());
-            if (player == 0 && others() > 0 && gamePlayers == null) {
+            int[] others = others();
+            if (others.length > 0 && slots[0] != null) {   // over a game player 1 can be the on-screen controls: a running game trades only over a controller there
                 row.addView(PUi.spacer(this), new LinearLayout.LayoutParams(PUi.dp(this, 8), 1));
-                row.addView(PUi.button(this, "Change", PUi.Kind.TONAL, v -> change()), PUi.weight());
+                row.addView(PUi.button(this, "Swap players", PUi.Kind.TONAL, v -> { if (others.length == 1) swap(others[0]); else pickSwap(others); }), PUi.weight());
             }
             PUi.add(card, row, 10);
 
@@ -525,7 +527,12 @@ public final class ControllersActivity extends Activity implements InputManager.
         return lp;
     }
 
-    private void step(int delta) { player = ((player + delta) % slots.length + slots.length) % slots.length; mode = PAGE; render(); }
+    /** The next player with a controller (the next tab with none connected) */
+    private void step(int delta) {
+        do player = (player + delta + slots.length) % slots.length; while (slots[player] == null && others().length > 0);
+        mode = PAGE;
+        render();
+    }
 
     private PUi.Setting setting(String title, String value, View.OnClickListener l) {
         PUi.Setting r = new PUi.Setting(this, "", title, l == null ? null : Feel.row(l));
@@ -537,7 +544,8 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private View item(String title, String value, View.OnClickListener l) { return setting(title, value, l).view; }
 
-    private int others() { int n = 0; for (InputDevice s : slots) if (s != null) n++; return n - 1; }
+    /** The other players that have a controller */
+    private int[] others() { return java.util.stream.IntStream.range(0, slots.length).filter(p -> p != player && slots[p] != null).toArray(); }
 
     private String type(InputDevice d, PadKind k) {
         if (k == PadKind.HANDHELD) return "Handheld, the console's own controls";
@@ -720,7 +728,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         return n == null || n.isEmpty() ? "Controller" : n;
     }
 
-    // ---- Rumble, Find, Change ----
+    // ---- Rumble, Find, Swap ----
 
     /** The controller's vibrator; the handheld's own controls use the device's */
     private Vibrator vibrator(InputDevice d) {
@@ -741,15 +749,27 @@ public final class ControllersActivity extends Activity implements InputManager.
     /** Sent on by the AYN Thor's mapping service: AYN's IDs with the controller's own name. Its copy carries no rumble (peanuts-docs/reference/services.md) */
     private static boolean sentOnByAyn(InputDevice d) { return d.getVendorId() == PadKind.AYN && PadPrefs.kind(d) != PadKind.HANDHELD; }
 
-    private void change() {
-        List<InputDevice> ds = new ArrayList<>();
-        for (InputDevice s : slots) if (s != null) ds.add(s);
-        String[] names = new String[ds.size()];
-        for (int i = 0; i < names.length; i++) names[i] = name(ds.get(i));
-        new dev.peanuts.ui.Sheet(this).setTitle("Player 1").setItems(names, (x, w) -> {
-            String desc = ds.get(w).getDescriptor();
-            ControllersBridge.padFirst(this, desc == null ? "" : desc);   // as the in-game panel's Player 1
-            scan(); player = 0; render();
+    /** The shown controller and another player's trade players: kept for every game, a running one takes it when it comes back to the screen (GameActivity.onResume) */
+    private void swap(int other) {
+        InputDevice d = slots[player];
+        slots[player] = slots[other];
+        slots[other] = d;
+        if (gamePlayers != null) { int id = gamePlayers[player]; gamePlayers[player] = gamePlayers[other]; gamePlayers[other] = id; }
+        List<String> keys = new ArrayList<>();
+        for (InputDevice s : slots) if (s != null) keys.add(s.getDescriptor());
+        ControllersBridge.padOrder(this, keys);
+        player = other;   // the same controller stays shown
+        render();
+    }
+
+    private void pickSwap(int[] others) {
+        String[] names = new String[others.length];
+        int[] ids = new int[others.length];
+        for (int i = 0; i < names.length; i++) { names[i] = "Player " + (others[i] + 1) + ": " + name(slots[others[i]]); ids[i] = slots[others[i]].getId(); }
+        int id = shown().getId();
+        new dev.peanuts.ui.Sheet(this).setTitle("Swap with").setItems(names, (x, w) -> {
+            if (slots[0] == null || shown() == null || shown().getId() != id) return;   // it, or player 1, went meanwhile
+            for (int p : others()) if (slots[p].getId() == ids[w]) { swap(p); return; }
         }).setNegativeButton("Cancel", null).show();
     }
 
@@ -1347,8 +1367,13 @@ public final class ControllersActivity extends Activity implements InputManager.
         if (f != null && !f.isInTouchMode() && f.dispatchKeyEvent(dn)) { f.dispatchKeyEvent(KeyEvent.changeAction(dn, KeyEvent.ACTION_UP)); return; }   // a slider takes left and right
         int dir = key == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : key == KeyEvent.KEYCODE_DPAD_RIGHT ? View.FOCUS_RIGHT : key == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN;
         View next = f == null || f.isInTouchMode() ? f : f.focusSearch(dir);
-        if (next == null) { ArrayList<View> all = content.getFocusables(View.FOCUS_FORWARD); next = all.isEmpty() ? null : all.get(0); }
-        if (next != null) next.requestFocusFromTouch();   // as a D-pad key does: out of touch mode, the frame on it
+        if (next == null) {   // nothing had the focus, also after a touch: the page's default row, not Back
+            ArrayList<View> all = new ArrayList<>();
+            content.addFocusables(all, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+            if (!all.isEmpty()) { all.get(0).requestFocusFromTouch(); content.restoreDefaultFocus(); }
+            return;
+        }
+        next.requestFocusFromTouch();   // as a D-pad key does: out of touch mode, the frame on it
     }
 
     /** The axis pushed past half that was not before (a stick, a trigger as BUTTON_L2 / R2, the hat as DPAD_*), else null */

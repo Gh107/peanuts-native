@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 
 /**
@@ -75,6 +76,7 @@ final class PadOrder {
     private final Map<Integer, Pad> pads = new LinkedHashMap<>();   // gamepad-like devices connected
     private final Set<Integer> playing = new LinkedHashSet<>();   // those that have a player
     private String chosen;
+    private List<String> order = new ArrayList<>();   // the Controllers page's swaps: descriptors in the players' order, empty for none
     private boolean tv;
     private final LongSupplier clock;   // milliseconds, only going forward
     private final Map<Integer, Long> used = new HashMap<>();   // each device's last press (clock)
@@ -119,6 +121,46 @@ final class PadOrder {
         for (Pad p : l) connected(p);
     }
 
+    /** The players' order a swap on the Controllers page made (Prefs.padOrder), empty for none. now: a new swap, taken at once; else it only counts for a built-in pad's first press (active) */
+    void order(List<String> keys, boolean now) {
+        order = keys;
+        if (!now || keys.isEmpty()) return;
+        chosen = keys.get(0);
+        arrange();
+    }
+
+    /** The items the order names trade their places in the list to follow it; the others stay where they are */
+    static <T> void arranged(List<T> l, Function<T, String> key, List<String> order) {
+        List<T> named = new ArrayList<>();
+        for (T t : l) if (order.contains(key.apply(t))) named.add(t);
+        named.sort(Comparator.comparingInt(t -> order.indexOf(key.apply(t))));
+        int n = 0;
+        for (int i = 0; i < l.size(); i++) if (order.contains(key.apply(l.get(i)))) l.set(i, named.get(n++));
+    }
+
+    /** The devices that have a player, player 1's first */
+    private List<Pad> players() {
+        List<Pad> l = new ArrayList<>();
+        for (int i = 0; i < 8; i++) { Pad p = holder(i); if (p != null) l.add(p); }
+        return l;
+    }
+
+    private List<Pad> wanted() { List<Pad> l = players(); arranged(l, p -> p.key, order); return l; }
+
+    /** The devices the order names trade players among themselves, so no player opens up or closes. The host only trades with player 1 (Host.first), so the trades go over it */
+    private void arrange() {
+        if (holder(0) == null) return;   // player 1 is not a gamepad's (the on-screen controls): nothing to trade over
+        List<Pad> want = wanted();
+        int[] at = players().stream().mapToInt(p -> host.player(p.id)).toArray();
+        for (int i = at.length - 1; i > 0; i--) {
+            if (holder(at[i]) == want.get(i)) continue;
+            host.first(want.get(i));
+            Pad there = holder(at[i]);
+            if (there == null) return;   // the host moved it meanwhile
+            host.first(there);
+        }
+    }
+
     /** A gamepad-like device connected; true when it has a player now. At a TV AYN's own controls, which say they are external, take one only with no controller
      *  connected: there is nothing else to play with, and the on-screen controls stay hidden as before; the first controller then takes it (forFirstController) */
     boolean connected(Pad p) {
@@ -138,7 +180,10 @@ final class PadOrder {
     boolean active(Pad p) {
         if (playing.contains(p.id)) return true;
         pads.put(p.id, p);
-        return join(p, true);
+        boolean kept = players().equals(wanted());   // else the game's own controller screen moved them since: they stay
+        if (!join(p, true)) return false;
+        if (kept && order.contains(p.key)) arrange();   // a built-in pad gets its player only now
+        return true;
     }
 
     private boolean join(Pad p, boolean byInput) {
@@ -151,13 +196,13 @@ final class PadOrder {
     /** Player 1 for p when it is free or its device ranks worse; joining by its input, also when player 1's device is no controller (BUILT_IN or OTHER) */
     private void takeFirst(Pad p, boolean byInput) {
         if (host.player(p.id) == 0) return;
-        Pad one = holderOfFirst();
+        Pad one = holder(0);
         int r1 = one == null ? Integer.MAX_VALUE : rank(one, chosen, tv), r = rank(p, chosen, tv);
         if (r1 > r || byInput && r1 >= BUILT_IN && r1 == r) host.first(p);
     }
 
-    private Pad holderOfFirst() {
-        for (int id : playing) if (host.player(id) == 0) return pads.get(id);
+    private Pad holder(int player) {
+        for (int id : playing) if (host.player(id) == player) return pads.get(id);
         return null;
     }
 
@@ -165,7 +210,7 @@ final class PadOrder {
     List<Pad> known() { return new ArrayList<>(pads.values()); }
 
     /** The device on player 1, null for none */
-    Pad first() { return holderOfFirst(); }
+    Pad first() { return holder(0); }
 
     /** The Player 1 choice: a descriptor ("" = automatic). The chosen device, if it is connected, becomes player 1; automatic gives it to the best-ranked one */
     void choose(String key) {

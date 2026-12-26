@@ -194,6 +194,44 @@ public final class PadOrderJvmTest {
         o.start(Arrays.asList(XIAOMI, GAMESIR));
         o.choose("d-uinput");
         check(h.player(3) == 0 && h.player(22) == 1 && o.plays(3), "a silent device chosen: player 1");
+
+        // The Controllers page's Swap: the order kept, at once and at the start; only the connected ones trade, on the players they have
+        PadOrder.Pad ps = new PadOrder.Pad(35, "d-ps", "DualSense", true, true, 0x054c);
+        h = new Slots(); o = new PadOrder(h, "", false);
+        o.start(Arrays.asList(GAMESIR, XBOX));
+        o.order(Arrays.asList("d-xbox", "d-gamesir"), true);
+        check(h.player(30) == 0 && h.player(22) == 1, "two controllers swapped: players 1 and 2");
+        o.order(Arrays.asList("d-gamesir", "d-xbox"), true);
+        check(h.player(22) == 0 && h.player(30) == 1, "and back");
+        o.connected(ps);
+        o.order(Arrays.asList("d-gamesir", "d-ps", "d-xbox"), true);
+        check(h.player(22) == 0 && h.player(35) == 1 && h.player(30) == 2, "players 2 and 3 swapped, player 1 stays");
+        o.order(Arrays.asList("d-ps", "d-xbox", "d-gamesir"), true);
+        check(h.player(35) == 0 && h.player(30) == 1 && h.player(22) == 2, "all three moved");
+        int before = h.firsts;
+        o.order(Arrays.asList("d-ps", "d-xbox", "d-gamesir"), true);
+        check(h.firsts == before, "the same order again: nothing moves");
+        o.order(Arrays.asList("d-xbox", "d-gone", "d-gamesir"), true);
+        check(h.player(35) == 0 && h.player(30) == 1 && h.player(22) == 2, "a controller the order does not name keeps its player");
+        h = new Slots(); o = new PadOrder(h, "d-ps", false);
+        o.start(Arrays.asList(GAMESIR, XBOX, ps));
+        o.order(Arrays.asList("d-ps", "d-xbox", "d-gamesir"), true);
+        check(h.player(35) == 0 && h.player(30) == 1 && h.player(22) == 2, "the same at the next start");
+        h = new Slots(); o = new PadOrder(h, "d-xbox", false);
+        o.start(Arrays.asList(BUILT_IN, XBOX, ps));
+        o.order(Arrays.asList("d-xbox", "d-builtin", "d-ps"), true);
+        check(h.player(30) == 0 && h.player(35) == 1, "a built-in pad named between two controllers: no player before its press");
+        o.active(BUILT_IN);
+        check(h.player(30) == 0 && h.player(5) == 1 && h.player(35) == 2, "pressed: the player the page shows");
+        o.order(java.util.Collections.emptyList(), false); o.choose("d-ps"); o.removed(5); h.owner[1] = -1;
+        o.active(BUILT_IN);
+        check(h.player(35) == 0 && h.player(5) == 1, "a Player 1 choice after a swap: the old order is gone");
+        h = new Slots(); o = new PadOrder(h, "d-xbox", false);
+        o.start(Arrays.asList(BUILT_IN, GAMESIR, XBOX, ps));
+        o.order(Arrays.asList("d-xbox", "d-ps", "d-builtin", "d-gamesir"), true);
+        h.owner[1] = 22; h.owner[2] = 35;   // the game's own controller screen moved players 2 and 3
+        o.active(BUILT_IN);
+        check(h.player(30) == 0 && h.player(22) == 1 && h.player(35) == 2 && h.player(5) == 3, "a built-in pad's first press after that: the game's players stay");
         System.out.println("ok");
     }
 }
