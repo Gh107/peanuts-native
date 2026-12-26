@@ -352,6 +352,12 @@ fn idle_wb_fence_for_queue(recorded: u64, fence_last: u64) -> u64 {
     recorded.max(fence_last)
 }
 
+fn idle_wb_tf_blocked(tf: u8) -> bool {
+    // Only skip images actively following CPU writes under tex-follow (`im.tf != 0`),
+    // not every GPU-owned image registered in `g_tfgw` (`im.tf_in != 0`).
+    tf != 0
+}
+
 fn idle_wb_can_queue(pending_len: usize, queued_this_sweep: usize, already_pending: bool) -> bool {
     queued_this_sweep < IDLE_WB_CAP && pending_len < IDLE_WB_MAX_PENDING && !already_pending
 }
@@ -989,6 +995,7 @@ impl Tex {
                             (*at).gpu_owned = 0;
                             (*at).from_mem = 1;
                             (*at).sb_ok = 0;
+                            (*c).unfollow_gpu(at);
                             (*at).gw_seen = idle_wb_complete_gw_seen((*at).gw_seen, entry.gw_seq);
                             if (*at).mode == PnTexContent::Zero as u8 {
                                 (*at).mode = PnTexContent::Fill as u8;
@@ -1081,7 +1088,7 @@ impl Tex {
                 skips.note_top(im.serial, im.bytes, "z", false);
                 continue;
             }
-            if im.tf != 0 || im.tf_in != 0 {
+            if idle_wb_tf_blocked(im.tf) {
                 skips.tf += 1;
                 skips.note_top(im.serial, im.bytes, "tf", false);
                 continue;
@@ -1992,6 +1999,11 @@ mod tests {
         assert_eq!(idle_wb_complete_gw_seen(0, 42), 42);
         assert_eq!(idle_wb_complete_gw_seen(50, 42), 50);
         assert_eq!(idle_wb_complete_gw_seen(10, 0), 10);
+
+        // `tf_in` marks membership in `g_tfgw` for all GPU-owned images and must not block
+        // idle write-back; only active tex-follow (`tf != 0`) blocks it.
+        assert!(!idle_wb_tf_blocked(0));
+        assert!(idle_wb_tf_blocked(1));
 
         let mut skips = IdleWbSkips {
             frame: 600,

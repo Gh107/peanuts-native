@@ -129,8 +129,7 @@ impl PnTexCache {
             pn_tex_relist_forget(&mut self.relist, im.cast());
             self.relist_pending.store(self.relist.npend, Relaxed);
             if image.tf_in != 0 {
-                pn_tex_gwr_drop(self.followed, im.cast());
-                image.tf_in = 0;
+                self.unfollow_gpu(im);
             }
             if image.cpu_dirty != 0 {
                 self.redo_forget(im);
@@ -255,6 +254,20 @@ impl PnTexCache {
         // SAFETY: made above, or before.
         let ranges = unsafe { &mut *self.followed };
         image.tf_in = ranges.add(at, at + image.L.size, im.cast()).into();
+    }
+
+    /// Removes `im` from the GPU-written guest range set (`followed`) and clears `tf_in`.
+    ///
+    /// # Safety
+    /// `im` is a valid image, and the caller holds the cache's lock.
+    pub unsafe fn unfollow_gpu(&mut self, im: *mut PnTexImg) {
+        // SAFETY: a valid image and the cache's own range set.
+        let image = unsafe { &mut *im };
+        if image.tf_in != 0 {
+            // SAFETY: `self.followed` is null or a valid `PnTexGwr` serialized by the cache lock.
+            unsafe { pn_tex_gwr_drop(self.followed, im.cast()) };
+            image.tf_in = 0;
+        }
     }
 
     unsafe fn redo_forget(&mut self, im: *mut PnTexImg) {
@@ -494,6 +507,18 @@ mod tests {
             assert_eq!(im.tf_in != 0, i == 0);
         }
         // SAFETY: made by the first write.
+        assert_eq!(unsafe { (*c.followed).len() }, 1);
+        // SAFETY: valid image; dropping removes it from `followed` and clears `tf_in`.
+        unsafe { c.unfollow_gpu(&mut *images[0]) };
+        assert_eq!(images[0].tf_in, 0);
+        // SAFETY: `followed` was created by the first write.
+        assert_eq!(unsafe { (*c.followed).len() }, 0);
+        // Calling unfollow_gpu again is a safe no-op.
+        unsafe { c.unfollow_gpu(&mut *images[0]) };
+        assert_eq!(images[0].tf_in, 0);
+        // Re-writing on the GPU cleanly re-registers the range.
+        unsafe { c.gpu_wrote(&mut *images[0], true) };
+        assert_eq!(images[0].tf_in, 1);
         assert_eq!(unsafe { (*c.followed).len() }, 1);
     }
 
