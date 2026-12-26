@@ -26,6 +26,7 @@ WITHOUT = {
     'the replay thread passing a give-back by': ('if (!on_replay_thread()) return pend_wait_as(', 'return pend_wait_as(', RECORDING),
     'the replay thread passing a placement by': ('busy && on_replay_thread() && pn_mem_pend_busy(0, UINT64_MAX)', '0', RECORDING),
     'the news of a give-back to who waits for a placement': ('    pthread_cond_broadcast(&g_lzcv);   // (the replay thread does not', '    // (the replay thread does not', RECORDING),
+    'the pages going back under the lock': ('        taken = mmap((void *)lo, hi - lo, PROT_NONE, PLAT_GUEST_MAP | MAP_FIXED, -1, 0) != MAP_FAILED;', '        taken = 0;', BETWEEN),   # (the host's own map, after the hook)
     'the asks put off': ('        if (!placed) pn_mem_late_push(', '        if (0) pn_mem_late_push(', RECORDING),
     'a pool that found no memory staying open': ('if (whole && placed) {', 'if (whole && (placed || !pe.part)) {', NO_MEMORY),
     'the rounds trying a pool that found none': ('waits && (!t_round || g_pool[i].waits == t_round))', 'waits)', NO_MEMORY),

@@ -5,17 +5,16 @@
 // when it is allocated, so placing the whole 9 GiB heap of Donkey Kong Bananza (the earlier design: 1 GiB chunks of every opened region) made the low-memory killer end the game.
 // Each placed range is a segment: one VkDeviceMemory, one VkBuffer over it, its device address. A pool is normally one segment; parts of a pool another pool's segment already covers
 // are shared (counted), and a pool the driver cannot allocate in one piece is split at maxMemoryAllocationSize. Lookups (vka_addr, vka_addr_run) answer for one segment.
-// The swap. A pool's pages may hold data (the game fills storage before it makes the pool) and other threads may touch them meanwhile, so neither copy may lose a write or show
-// a reader zeros: placing, the range is made read-only, the new memory is mapped where the driver likes and filled from the range, unmapped, then mapped placed over the range in one
-// mmap (readers see the old pages or the new ones, both with the bytes); giving back, the bytes go to fresh anonymous pages elsewhere (zero pages skipped, so they stay uncommitted)
-// and those are moved over the range with mremap. A thread that writes during a swap faults, waits in the fault hook (or, for the host's own writes, in the pre-write hook) and retries
+// The swap. A pool's pages may hold data (the game fills storage before it makes the pool) and other threads may touch them meanwhile, so neither copy may lose a write or show a reader zeros: placing, the
+// range is made read-only, the new memory is mapped where the driver likes and filled from the range, unmapped, then mapped placed over the range in one mmap (readers see the old pages or the new ones, both
+// with the bytes); giving back, the bytes go to fresh anonymous pages elsewhere (zero pages skipped, so they stay uncommitted) and those are moved over the range with mremap. A thread that writes during a
+// swap faults, waits in the fault hook (or, for the host's own writes, in the pre-write hook) and retries
 // Locks. g_pl (a mutex) is held by whoever changes the segment table: placing (gpb_pool_need), dropping references (gpb_pool_del, vka_mem_release); one placement at a time.
-// g_rw (a reader-writer lock) guards the table against the lookups (vka_addr, vka_addr_run, vka_mem_chunks: the replay thread and the game's NVN calls); its write side is
-// taken only for the table's own edits (an insert, a reference count, a removal), never across the work of a placement. A placement's Vulkan allocation, copy, placed map
-// and prefault take about 0.7 ms a MiB on the Adreno 840, and they ran under the write lock: every lookup that missed its cache meanwhile waited (DKB's level load places
-// pools of 100-500 MiB; the replay thread stood 300-500 ms in one submission, the game waited that long on its GPU fences with 3-4 ms of GPU work, and its render thread
-// that long in its own NVN calls). A lookup misses no segment by this: a pool's range is not in the table until its placement ends, and no command can use the pool before
-// gpb_pool_need returns.
+// g_rw (a reader-writer lock) guards the table against the lookups (vka_addr, vka_addr_run, vka_mem_chunks: the replay thread and the game's NVN calls); its write side is taken only for the table's own edits
+// (an insert, a reference count, a removal), never across the work of a placement. A placement's Vulkan allocation, copy, placed map and prefault take about 0.7 ms a MiB on the Adreno 840, and they ran under
+// the write lock: every lookup that missed its cache meanwhile waited (DKB's level load places pools of 100-500 MiB; the replay thread stood 300-500 ms in one submission, the game waited that long on its GPU
+// fences with 3-4 ms of GPU work, and its render thread that long in its own NVN calls). A lookup misses no segment by this: a pool's range is not in the table until its placement ends, and no command can
+// use the pool before gpb_pool_need returns.
 #include "vka.h"
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_dirty.h"
@@ -424,25 +423,23 @@ static PnVkbSegDevice seg_dev(void) {
 }
 static void unmap_placed(VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_unplace(&d, U64(m)); }
 static void seg_destroy(VkBuffer b, VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_free(&d, U64(b), U64(m)); }
-// Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes,
-// several times its segments in count): whether the driver keeps the CPU map of a memory (the one a placement or a join copies through, made where the driver likes)
-// after vkUnmapMemory. Its first page still mapped (msync answers 0, ENOMEM when nothing is mapped there) counts as kept. Counted, never changed: a map the driver keeps
-// is the driver's to reuse. Reported in the maps thread's line ("CPU maps kept after vkUnmapMemory K of N")
+// Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes, several times its segments in count):
+// whether the driver keeps the CPU map of a memory (the one a placement or a join copies through, made where the driver likes) after vkUnmapMemory. Its first page still mapped (msync answers 0, ENOMEM when
+// nothing is mapped there) counts as kept. Counted, never changed: a map the driver keeps is the driver's to reuse. Reported in the maps thread's line ("CPU maps kept after vkUnmapMemory K of N")
 static _Atomic uint64_t g_um_n, g_um_kept;
 static void unmap_note(const void *p) { if (!p) return; atomic_fetch_add(&g_um_n, 1); if (!msync((void *)((uintptr_t)p & ~(uintptr_t)4095), 4096, MS_ASYNC)) atomic_fetch_add(&g_um_kept, 1); }
 static void copy_readable(uint8_t *to, uintptr_t lo, const prun *r, int n) {   // the readable runs of [lo, ...) into to; the rest zero
     for (int i = 0; i < n; i++) { uint8_t *d = to + (r[i].lo - lo); size_t k = r[i].hi - r[i].lo; if (r[i].prot >= 0 && (r[i].prot & PROT_READ)) memcpy(d, (const void *)r[i].lo, k); else memset(d, 0, k); }
 }
-// Every page of a new placed map is faulted in at once, while the map is still one mapping. The Adreno 840's kernel driver (kgsl) fills a page of its mapping on the first
-// touch, and in a mapping that mprotect has split it takes the page at the touch's distance from the start of that piece, not from the start of the allocation: after the dirty
-// tracker had write-protected a texture's pages (nvn_dirty.c; each protection splits the mapping), the first touch of a page past such a split read and wrote the allocation's
-// first pages instead of its own. The game's writes went to the wrong memory, the GPU read zeros where the CPU had written, and the CPU read another texture's bytes: Donkey Kong
-// Bananza's textures uploaded with blocks of other textures (ASTC 5x4 storage holding 8x8 blocks, which the Adreno decodes to NaN: black cores with white bloom on lamps, rocks
-// and signs; magenta and wrong colours elsewhere). A page already in the page table keeps its page through any split, so none is left to be filled later (measured with
-// DM_VK_NANSCAN's placed memory test, vka_tex_gw.c ptest). The driver's memory is committed when allocated, so this commits nothing more
-// No log line here: it runs inside the swap, with the dirty tracker held (nvn_dirty_hold), and a log line takes stderr's lock, which another thread may hold while it waits
-// for the tracker: the game thread's frame statistics hold it while their arguments are read (the texture counts wait for the replay's texture lock), and the replay thread
-// holds that lock while it waits for the tracker (nvn_dirty_protect). Pokemon Pokopia stopped there, every thread and the log with it. prefault_line logs after the swap
+// Every page of a new placed map is faulted in at once, while the map is still one mapping. The Adreno 840's kernel driver (kgsl) fills a page of its mapping on the first touch, and in a mapping that
+// mprotect has split it takes the page at the touch's distance from the start of that piece, not from the start of the allocation: after the dirty tracker had write-protected a texture's pages (nvn_dirty.c;
+// each protection splits the mapping), the first touch of a page past such a split read and wrote the allocation's first pages instead of its own. The game's writes went to the wrong memory, the GPU read
+// zeros where the CPU had written, and the CPU read another texture's bytes: Donkey Kong Bananza's textures uploaded with blocks of other textures (ASTC 5x4 storage holding 8x8 blocks, which the Adreno
+// decodes to NaN: black cores with white bloom on lamps, rocks and signs; magenta and wrong colours elsewhere). A page already in the page table keeps its page through any split, so none is left to be filled
+// later (measured with DM_VK_NANSCAN's placed memory test, vka_tex_gw.c ptest). The driver's memory is committed when allocated, so this commits nothing more No log line here: it runs inside the swap, with
+// the dirty tracker held (nvn_dirty_hold), and a log line takes stderr's lock, which another thread may hold while it waits for the tracker: the game thread's frame statistics hold it while their arguments
+// are read (the texture counts wait for the replay's texture lock), and the replay thread holds that lock while it waits for the tracker (nvn_dirty_protect). Pokemon Pokopia stopped there, every thread and
+// the log with it. prefault_line logs after the swap
 static uint64_t g_pf_ns, g_pf_bytes; static int g_pf_nlog, g_pf_refused;
 static void prefault_line(void) {
     static int nr; if (g_pf_refused && !nr++) VLOG("placed memory: MADV_POPULATE_READ refused (errno %d): pages touched one by one", g_pf_refused);
@@ -589,11 +586,10 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
 }
 // Segments taken out of the table, to be given back once the lock is dropped
 typedef struct { seg_t *s; int n, cap; } segvec;
-// Ranges detached and not yet given back (unplace_all runs without g_pl; the list is rt-memory pending_givebacks.rs). A placement over one of them (a pool sharing an alignment granule with a finalized one, the
-// grow path) would put new memory there that the pending give-back then copies from, unmaps and frees (the free takes the new placed range down). cover waits until the
-// give-backs over its range end (pend_wait). It drops g_pl while it waits (a give-back waits for fences: other placements must not stall behind it) and cover looks at
-// the table again afterwards. vka_mem_release waits the same way (#1334). Lock order g_pl, g_rw, the list's own lock
-// Caller holds g_pl; 1 = it waited, with it dropped meanwhile and taken again: the table may have changed
+// Ranges detached and not yet given back (unplace_all runs without g_pl; the list is rt-memory pending_givebacks.rs). A placement over one of them (a pool sharing an alignment granule with a finalized one,
+// the grow path) would put new memory there that the pending give-back then copies from, unmaps and frees (the free takes the new placed range down). cover waits until the give-backs over its range end
+// (pend_wait). It drops g_pl while it waits (a give-back waits for fences: other placements must not stall behind it) and cover looks at the table again afterwards. vka_mem_release waits the same way
+// (#1334). Lock order g_pl, g_rw, the list's own lock Caller holds g_pl; 1 = it waited, with it dropped meanwhile and taken again: the table may have changed
 static int pend_wait_as(uintptr_t lo, uintptr_t hi, const char *what) {
     if (!pn_mem_pend_busy(lo, hi)) return 0;
     uint64_t t0 = mono_ns();
@@ -634,13 +630,12 @@ static int detach(int i, segvec *v) {   // caller holds g_pl, g_pmu and g_rw for
     memmove(&g_sg[i], &g_sg[i + 1], (size_t)(g_nsg - i - 1) * sizeof *g_sg); g_nsg--;
     return 1;
 }
-// Give a detached segment back: anonymous memory with its bytes and protection over its range. Called without g_rw (a submission being recorded may hold it while its fence
-// is reserved). The Vulkan memory is freed before the anonymous pages move in: the Adreno driver's vkFreeMemory takes the placed range down even after an unmap with
-// VK_MEMORY_UNMAP_RESERVE_BIT_EXT, so freeing it later (once the GPU was past it) unmapped the game's heap pages there and the next access faulted (DKB, after its
-// accessibility screen). So the GPU is waited for first; the game finalizes a pool only once its GPU work is done, so the wait is short. It comes before the range turns
-// read-only: the completion thread writes events and counter reports into pools, and one that faults on this range would wait for the swap while the swap waits for it.
-// Memory the GPU is not known to be done with (the wait ran into the hang time, or a GPU hang was declared) is never freed: it stays allocated (leaked) behind the anonymous pages,
-// since a free under work the GPU still runs faults the GPU (freed anyway after 2 s before, on the way to a system restart on the phone)
+// Give a detached segment back: anonymous memory with its bytes and protection over its range. Called without g_rw (a submission being recorded may hold it while its fence is reserved). The Vulkan memory is
+// freed before the anonymous pages move in: the Adreno driver's vkFreeMemory takes the placed range down even after an unmap with VK_MEMORY_UNMAP_RESERVE_BIT_EXT, so freeing it later (once the GPU was past
+// it) unmapped the game's heap pages there and the next access faulted (DKB, after its accessibility screen). So the GPU is waited for first; the game finalizes a pool only once its GPU work is done, so the
+// wait is short. It comes before the range turns read-only: the completion thread writes events and counter reports into pools, and one that faults on this range would wait for the swap while the swap waits
+// for it. Memory the GPU is not known to be done with (the wait ran into the hang time, or a GPU hang was declared) is never freed: it stays allocated (leaked) behind the anonymous pages, since a free under
+// work the GPU still runs faults the GPU (freed anyway after 2 s before, on the way to a system restart on the phone)
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (rt-vk-backend texture/buffers.rs) are made again
 static void seg_end(const seg_t *s) {   // the GPU is done with it, and no placed map is left
     const PnVkbSegDevice d = seg_dev();
@@ -658,15 +653,14 @@ static void seg_free(const seg_t *s, int waited, uint64_t fence) {
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
 // PEANUTS begin: Ranges given back inside placed memory (holes; the arithmetic is rt-memory guest.rs PnHoles).
-// The replay joins segments that lie end to end into one (vka_mem_join_due, "placed memory coalesced"), and a joined segment stays while any of its pools lives: it
-// still covers the range of a pool the game has finalized. The game then frees that memory and its allocator hands the pages back to the system (UnmapPhysicalMemory:
-// Pokemon Brilliant Diamond does when a MapPhysicalMemory is refused with the application pool full), and vka_mem_release gave back every segment the range touched,
-// whole: 256 KiB given back under a 208 MiB joined segment took all of it from the GPU, and nothing placed it again (its pools count as placed, gpb_pool_need skips
-// them): vertex streams read zeros, storage buffers were not bound, draws were skipped for their index buffers, and models were missing for the rest of the session.
-// Now only the range given back leaves: it is noted as a hole (g_hole) and the segment stays as it is, with its Vulkan memory, its buffer and its device address. So
-// nothing the GPU or a command buffer being recorded uses is freed or made again (a split into two segments would need new buffers, and with them the replay thread
-// and an idle queue, as a join does), and the release waits for no fence. The host then maps fresh inaccessible pages over the hole (hle_svc.c guest_release), which
-// replaces that part of the driver's placed map; the Vulkan memory under it stays allocated until the segment goes or is joined. What a hole changes:
+// The replay joins segments that lie end to end into one (vka_mem_join_due, "placed memory coalesced"), and a joined segment stays while any of its pools lives: it still covers the range of a pool the game
+// has finalized. The game then frees that memory and its allocator hands the pages back to the system (UnmapPhysicalMemory: Pokemon Brilliant Diamond does when a MapPhysicalMemory is refused with the
+// application pool full), and vka_mem_release gave back every segment the range touched, whole: 256 KiB given back under a 208 MiB joined segment took all of it from the GPU, and nothing placed it again (its
+// pools count as placed, gpb_pool_need skips them): vertex streams read zeros, storage buffers were not bound, draws were skipped for their index buffers, and models were missing for the rest of the session.
+// Now only the range given back leaves: it is noted as a hole (g_hole) and the segment stays as it is, with its Vulkan memory, its buffer and its device address. So nothing the GPU or a command buffer being
+// recorded uses is freed or made again (a split into two segments would need new buffers, and with them the replay thread and an idle queue, as a join does), and the release waits for no fence. The host then
+// maps fresh inaccessible pages over the hole (hle_svc.c guest_release), which replaces that part of the driver's placed map; the Vulkan memory under it stays allocated until the segment goes or is joined.
+// What a hole changes:
 // - lookups (vka_addr, vka_addr_run, vka_mem_chunks) answer for the part of the segment between two holes, and "not placed" for an address in one: its CPU pages are
 //   no longer the GPU's, whatever the game writes there after it maps the range again;
 // - the hole is placed again (compact: the segment's CPU map taken down and mapped placed again in one piece, the hole filled with the bytes the CPU had there, zeros
@@ -1015,17 +1009,15 @@ void *vka_mem_mapped(size_t n) {
     if (!in) { VRED("mapped memory %p+%#zx: no memory for the segment table", p, n); pn_vkb_seg_unmap(&d, made.memory); seg_destroy(s.buf, s.mem); return NULL; }
     return p;
 }
-// The host gives [lo, hi) back (heap shrink, UnmapPhysicalMemory). A segment there stays, with what the range covers of it noted as a hole ("Ranges given back inside
-// placed memory", above), also when the range covers all of it: a segment in the table is referenced by a pool that is live or being finalized, and it goes at that
-// pool's finalize (gpb_pool_del), through the pool's own references. Xenoblade Chronicles X makes small pools (0x2000-0x5000) in a block it maps with
-// MapPhysicalMemory, then its main thread unmaps the block while another thread finalizes the pools, in either order. Giving such a segment back here (as before)
-// left the pools' references naming a segment that had gone: the finalize then dropped a reference on whatever segment sat at that address. Kept, the segment's Vulkan
-// memory (a few pages there) stays allocated until the finalize; lookups answer "not placed" for all of it meanwhile.
-// Before it looks, the release waits for give-backs over the range that another thread has started (gpb_pool_del: the segment left the table, unplace runs without
-// g_pl): returning at once let the host map inaccessible pages over a range that unplace was still reading and mapping read-write again (#1334: SIGSEGV in unplace,
-// a read of a page given back). The wait drops g_pl and g_rw. Lock order: the host holds its map lock (hle_svc.c g_map_lock) here, then g_pl, then the list's lock; a
-// give-back takes g_rw, g_swmu, g_pl (holes_gone) and the list's lock, never the host's map lock, and its fence wait needs only the replay thread, which never takes the
-// host's map lock either (hle_svc.c dm_guest_read_mapped). DM_VK_RELEASE_PART=0: every segment the range touches is taken from the GPU, as before holes
+// The host gives [lo, hi) back (heap shrink, UnmapPhysicalMemory). A segment there stays, with what the range covers of it noted as a hole ("Ranges given back inside placed memory", above), also when the
+// range covers all of it: a segment in the table is referenced by a pool that is live or being finalized, and it goes at that pool's finalize (gpb_pool_del), through the pool's own references. Xenoblade
+// Chronicles X makes small pools (0x2000-0x5000) in a block it maps with MapPhysicalMemory, then its main thread unmaps the block while another thread finalizes the pools, in either order. Giving such a
+// segment back here (as before) left the pools' references naming a segment that had gone: the finalize then dropped a reference on whatever segment sat at that address. Kept, the segment's Vulkan memory (a
+// few pages there) stays allocated until the finalize; lookups answer "not placed" for all of it meanwhile. Before it looks, the release waits for give-backs over the range that another thread has started
+// (gpb_pool_del: the segment left the table, unplace runs without g_pl): returning at once let the host map inaccessible pages over a range that unplace was still reading and mapping read-write again (#1334:
+// SIGSEGV in unplace, a read of a page given back). The wait drops g_pl and g_rw. Lock order: the host holds its map lock (hle_svc.c g_map_lock) here, then g_pl, then the list's lock; a give-back takes g_rw,
+// g_swmu, g_pl (holes_gone) and the list's lock, never the host's map lock, and its fence wait needs only the replay thread, which never takes the host's map lock either (hle_svc.c dm_guest_read_mapped).
+// DM_VK_RELEASE_PART=0: every segment the range touches is taken from the GPU, as before holes
 static void lazy_release_note(uintptr_t lo, uintptr_t hi);
 int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     if (!vka_ok() || hi <= lo) return 0;
@@ -1051,26 +1043,35 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
         }
         VRED_FEW("guest memory %#lx+%#lx is given back under pool memory %#lx+%#lx (%s): that memory leaves the GPU, and a later finalize of its pool finds the segment gone",
                                                                           (unsigned long)lo, (unsigned long)(hi - lo), (unsigned long)g_sg[k].lo, (unsigned long)(g_sg[k].hi - g_sg[k].lo), release_part() ? "no memory to note it as a range given back" : "DM_VK_RELEASE_PART=0");
-        int detached = detach(k, &v);
-        if (!detached)
+        if (!detach(k, &v))
             k++;   // (no memory to give it back: it stays, and the walk goes on past it)
     }
     atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); nholes = (int)pn_mem_holes_len(g_hole); hbytes = pn_mem_holes_bytes(g_hole);   // PEANUTS
-    table_written(); pthread_mutex_unlock(&g_pl);
+    table_written();
+    // The pages go before g_pl does: a finalize that came between the two read the old protections, then pages that had gone (SIGSEGV in unplace), or made them read-write
+    // again. What this call has to give back itself goes first, then it looks once more (at its end)
+    const int again = v.n;
+    int taken = 0;
+    if (!again) {
+        fb_gone(lo, hi, 0);          // file-backed pieces there: dropped (fresh pages are mapped over the range next)
+        taken = mmap((void *)lo, hi - lo, PROT_NONE, PLAT_GUEST_MAP | MAP_FIXED, -1, 0) != MAP_FAILED;   // (as hle_svc.c guest_release, which tries again after a 0)
+        if (taken) plat_mem_name_guest((void *)lo, hi - lo);
+        else mprotect((void *)lo, hi - lo, PROT_NONE);
+    }
+    pthread_mutex_unlock(&g_pl);
     unplace_all(&v);
-    // the lines of the holes made (outside the table's lock). Under a pool that is still live the game gave back memory its pool still names: the
-    // segment stays until the pool is finalized (counted); with no live pool there it is the range of a finalized pool that a joined segment still held, or of a pool
-    // being finalized right now
+    // the lines of the holes made (outside the table's lock). Under a pool that is still live the game gave back memory its pool still names: the segment stays until the pool is finalized (counted); with no live
+    // pool there it is the range of a finalized pool that a joined segment still held, or of a pool being finalized right now
     for (int i = 0; i < npart; i++) {
         uint64_t pm = 0; uint64_t psz = 0;
         int live = part[i].whole ? pn_mem_pool_over(part[i].slo, part[i].shi, &pm, &psz) : pn_mem_pool_over(part[i].lo, part[i].hi, &pm, &psz);
         if (pn_mem_format_release_hole(live != 0, part[i].whole != 0, lo, hi - lo, pm, psz, part[i].lo, part[i].hi - part[i].lo, part[i].slo, part[i].shi - part[i].slo, nholes, hbytes, t_msg, sizeof t_msg))
             VLOG("%s", t_msg);
     }
+    if (again) return vka_mem_release(lo, hi);
     lazy_release_note(lo, hi);   // pools not placed yet over the range: their storage leaves the guest too
-    fb_gone(lo, hi, 0);          // file-backed pieces there: dropped (the host maps fresh pages over the range next)
     pn_mem_bounds_remove_range((uint64_t)lo, (uint64_t)hi);   // strict leaf lock: all host locks released
-    return 0;
+    return taken;
 }
 
 // Per-thread segment lookup cache keyed by g_sg_gen (includes negative gap intervals [ng[0], ng[1]) hashed by 64 KiB block).
@@ -1800,11 +1801,10 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt) {
     pthread_rwlock_wrlock(&g_rw); sg_insert(&s); pthread_rwlock_unlock(&g_rw);   // (the placed bytes are the same)
     free(old);
 }
-// Joining parts on a driver without placed maps (the exported alias, crates/rt-vk-backend src/memory/alias.rs: the host maps the memory's fd at the guest address itself): one new exported
-// allocation over the range, the bytes copied into its driver map, its fd mapped over the range (MAP_FIXED replaces the parts' own maps), then the parts freed (their
-// driver maps live elsewhere, so freeing them takes nothing in the guest range down). The swap as in join. Before this, a range the GPU is given across two parts of a
-// pool placed by parts stayed apart on such a driver: Kirby and the Forgotten Land on the Adreno 740's system driver skipped the draws of textures in its 1.4 GiB pool
-// that lie across a 16 MiB part's end (missing background textures; `which are not joined (a part is an exported alias)`, 2026-11-13)
+// Joining parts on a driver without placed maps (the exported alias, crates/rt-vk-backend src/memory/alias.rs: the host maps the memory's fd at the guest address itself): one new exported allocation over the
+// range, the bytes copied into its driver map, its fd mapped over the range (MAP_FIXED replaces the parts' own maps), then the parts freed (their driver maps live elsewhere, so freeing them takes nothing in
+// the guest range down). The swap as in join. Before this, a range the GPU is given across two parts of a pool placed by parts stayed apart on such a driver: Kirby and the Forgotten Land on the Adreno 740's
+// system driver skipped the draws of textures in its 1.4 GiB pool that lie across a 16 MiB part's end (missing background textures; `which are not joined (a part is an exported alias)`, 2026-11-13)
 static int join_alias(int k0, int k1) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
     const PnVkbSegDevice d = seg_dev(); PnVkbAlias ex; VkResult r = pn_vkb_alias_new(&d, n, 0, &ex);
@@ -2124,9 +2124,8 @@ static int compact(uintptr_t lo, uintptr_t hi) {
 
     return 1;
 }
-// The largest groups of maps outside the guest block (PnMemMbHist), from DM_VK_MAPS_HIST percent of vm.max_map_count (40, the share where the dirty
-// tracker starts coarsening; 0 off): when the count climbs past it, at each further 10 % step, and every 30 s while it stays over. The count falls and climbs again
-// in cycles, so each climb past the share gets its own lines
+// The largest groups of maps outside the guest block (PnMemMbHist), from DM_VK_MAPS_HIST percent of vm.max_map_count (40, the share where the dirty tracker starts coarsening; 0 off): when the count climbs
+// past it, at each further 10 % step, and every 30 s while it stays over. The count falls and climbs again in cycles, so each climb past the share gets its own lines
 static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint64_t now) {
     if (!pn_mem_maps_hist_due(pct, step, hist_pct, now)) return;
     const PnMemMbHist *h = &g_ms_hist;
@@ -2250,6 +2249,7 @@ void dm_gfx_guest_open(void *lo, size_t n) {
         if (pn_mem_pool_over((uintptr_t)hl, (uintptr_t)he, NULL, NULL) && !compact(g_sg[k].lo, g_sg[k].hi)) { VRED_FEW("guest memory %#lx+%#lx is mapped again under a live pool, inside placed memory %#lx+%#lx, and could not be placed again: the GPU does not see it",
                                                                (unsigned long)hl, (unsigned long)(he - hl), (unsigned long)g_sg[k].lo, (unsigned long)(g_sg[k].hi - g_sg[k].lo)); }
     }
+    mprotect(lo, n, PROT_READ | PROT_WRITE);   // (before g_pl goes, as in vka_mem_release: a finalize from here on keeps the pages open. The host's own call follows, and says what failed)
     pthread_mutex_unlock(&g_pl);
 }
 
