@@ -10,6 +10,136 @@ use crate::panel::{
 
 const S: u64 = 1_000_000_000;
 
+/// Minimum time an image must finish on the GPU before the refresh that shows it (3 ms).
+pub const PN_FG_PHASE_LATCH_NS: u64 = 3_000_000;
+/// Spare margin left when pulling the metered framegen timeline earlier (4 ms).
+pub const PN_FG_PHASE_SPARE_NS: u64 = 4_000_000;
+/// Consecutive calm game frames before pulling the timeline one refresh earlier.
+pub const PN_FG_PHASE_CALM_FRAMES: u32 = 300;
+/// Shorter calm stretch allowed when images finish far too early (over 2.5 refreshes ahead).
+pub const PN_FG_PHASE_EARLY_CALM_FRAMES: u32 = 90;
+/// A late image within one refresh shifts the timeline only if another was late within this many game frames.
+pub const PN_FG_PHASE_AGAIN_FRAMES: u32 = 60;
+const SINCE_MAX: u32 = 1 << 20;
+
+/// GPU-completion lateness phase tracker for metered frame generation (`DM_VK_FG_GRID`).
+///
+/// Tracks whether the first image of each game frame finished with at least [`PN_FG_PHASE_LATCH_NS`]
+/// before its assigned refresh. Late completions push the timeline later in whole refreshes; a calm
+/// stretch with [`PN_FG_PHASE_SPARE_NS`] of extra headroom pulls it back by one refresh. All zero is
+/// a valid start.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PnFgPhase {
+    /// Refresh timestamp assigned to this game frame's first image (`0`: none recorded yet).
+    pub first: u64,
+    /// Worst (least negative) `done + LATCH - first` seen during the current calm stretch.
+    pub worst_late: i64,
+    /// Game frames accumulated in the current calm stretch.
+    pub calm: u32,
+    /// Game frames elapsed since the last late first image.
+    pub since: u32,
+    /// Non-zero once `worst_late` holds a sample in the current calm stretch.
+    pub has_worst: u8,
+    /// Non-zero once `on_done` or `reset` has initialized `since`.
+    pub initialized: u8,
+    /// Diagnostic counters for timeline shifts (preserved across [`Self::reset`]).
+    pub moved_later: u32,
+    pub moved_earlier: u32,
+}
+
+impl PnFgPhase {
+    /// Resets transient state while preserving shift counters.
+    pub fn reset(&mut self) {
+        let (later, earlier) = (self.moved_later, self.moved_earlier);
+        *self = Self {
+            since: SINCE_MAX,
+            initialized: 1,
+            moved_later: later,
+            moved_earlier: earlier,
+            ..Self::default()
+        };
+    }
+
+    /// Records the refresh assigned to the current game frame's first image.
+    pub fn record_first(&mut self, refresh_ts: u64) {
+        self.first = refresh_ts;
+    }
+
+    /// Feeds the GPU completion time of the current game frame's first image.
+    ///
+    /// Returns the signed timeline adjustment in ns (`> 0` later, `< 0` earlier, `0` unchanged).
+    pub fn on_done(&mut self, done_ns: u64, refresh_ns: u64) -> i64 {
+        if self.first == 0 || refresh_ns == 0 {
+            return 0;
+        }
+        let r = i128::from(refresh_ns);
+        let late =
+            i128::from(done_ns) + i128::from(PN_FG_PHASE_LATCH_NS) - i128::from(self.first);
+        // Zero-initialized `since` represents "no prior late image yet" (same as `reset`).
+        if self.initialized == 0 {
+            self.since = SINCE_MAX;
+            self.initialized = 1;
+        }
+        self.since = self.since.saturating_add(1).min(SINCE_MAX);
+        if late > 0 {
+            let shift = if late > r || self.since <= PN_FG_PHASE_AGAIN_FRAMES {
+                let steps = (late + r - 1) / r;
+                self.moved_later = self.moved_later.saturating_add(1);
+                (steps * r).clamp(i64::MIN as i128, i64::MAX as i128) as i64
+            } else {
+                0
+            };
+            self.since = 0;
+            self.calm = 0;
+            self.has_worst = 0;
+            self.worst_late = 0;
+            return shift;
+        }
+        let late_i64 = late.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        if self.has_worst == 0 || late_i64 > self.worst_late {
+            self.worst_late = late_i64;
+            self.has_worst = 1;
+        }
+        self.calm = self.calm.saturating_add(1);
+        let worst = i128::from(self.worst_late);
+        let very_early = self.calm >= PN_FG_PHASE_EARLY_CALM_FRAMES && worst * 2 < -5 * r;
+        if self.calm >= PN_FG_PHASE_CALM_FRAMES || very_early {
+            let shift = if worst < -(r + i128::from(PN_FG_PHASE_SPARE_NS)) {
+                self.moved_earlier = self.moved_earlier.saturating_add(1);
+                (-r).clamp(i64::MIN as i128, i64::MAX as i128) as i64
+            } else {
+                0
+            };
+            self.calm = 0;
+            self.has_worst = 0;
+            self.worst_late = 0;
+            return shift;
+        }
+        0
+    }
+}
+
+fn apply_phase_shift(grid: &mut PnPanelGrid, shift: i64) {
+    if shift > 0 {
+        let delta = shift as u64;
+        if grid.last != 0 {
+            grid.last = grid.last.saturating_add(delta);
+        }
+        if grid.ideal != 0 {
+            grid.ideal = grid.ideal.saturating_add(delta);
+        }
+    } else if shift < 0 {
+        let delta = shift.unsigned_abs();
+        if grid.last != 0 {
+            grid.last = grid.last.saturating_sub(delta);
+        }
+        if grid.ideal != 0 {
+            grid.ideal = grid.ideal.saturating_sub(delta);
+        }
+    }
+}
+
 /// What the present thread knows about the display. All zero is a valid start.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -18,6 +148,8 @@ pub struct PnPresentClock {
     pub grid: PnPanelGrid,
     /// How long before a refresh frame generation's images must be queued, learned.
     pub lead: PnMeterLead,
+    /// GPU-completion lateness phase adjustment for metered frame generation.
+    pub phase: PnFgPhase,
     /// The last image's desired time where the grid gave none.
     pub last_desired: u64,
 }
@@ -126,6 +258,9 @@ pub fn present_time(clock: &mut PnPresentClock, image: &PnPresentImage) -> PnPre
         at.want = at.grid - r / 2;
         clock.last_desired = 0;
         if meter {
+            if clock.grid.before == 1 {
+                clock.phase.record_first(at.grid);
+            }
             // SAFETY: as above.
             unsafe { pn_sched_meter_queued(&mut clock.lead, at.want, now) };
         }
@@ -140,6 +275,28 @@ pub fn present_time(clock: &mut PnPresentClock, image: &PnPresentImage) -> PnPre
         clock.last_desired = 0;
     }
     at
+}
+
+/// Record GPU completion of the current game frame's first image and shift the metered timeline
+/// if it finished past `first - PN_FG_PHASE_LATCH_NS` or stayed early through a calm stretch.
+///
+/// Returns the signed shift applied in ns (`0` if unchanged or `clock` is null).
+///
+/// # Safety
+/// `clock` must be null or point to a valid, writable [`PnPresentClock`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_fg_phase_done(
+    clock: *mut PnPresentClock,
+    done_ns: u64,
+    refresh_ns: u64,
+) -> i64 {
+    // SAFETY: the caller keeps the contract above.
+    let Some(clock) = (unsafe { clock.as_mut() }) else {
+        return 0;
+    };
+    let shift = clock.phase.on_done(done_ns, refresh_ns);
+    apply_phase_shift(&mut clock.grid, shift);
+    shift
 }
 
 /// [`present_time`] for the C side.

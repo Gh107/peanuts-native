@@ -91,7 +91,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
 const char *nxhost_framegen_backend(void) { return ""; }
 void nxhost_framegen_backend_set(const char *name) { (void)name; }
 #else
-enum { NFG = 3 };
+enum { NFG = 4 };
 static struct {
     int state;                         // 0 not tried, 1 ready (a backend loaded: be), -1 unavailable
     int ask;                           // the ask be was picked with (VKA_FG_ASK_*), valid while state is not 0: a different one chosen in game picks again

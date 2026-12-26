@@ -106,7 +106,9 @@ pub use present_policy::{
     pn_sched_pick_present_mode, pn_sched_present_prewait,
 };
 pub use present_time::{
-    PnPresentClock, PnPresentImage, PnPresentTime, pn_sched_present_time, present_time,
+    PN_FG_PHASE_AGAIN_FRAMES, PN_FG_PHASE_CALM_FRAMES, PN_FG_PHASE_EARLY_CALM_FRAMES,
+    PN_FG_PHASE_LATCH_NS, PN_FG_PHASE_SPARE_NS, PnFgPhase, PnPresentClock, PnPresentImage,
+    PnPresentTime, pn_sched_fg_phase_done, pn_sched_present_time, present_time,
 };
 pub use rate_auto::PN_FPS_LIMIT_AUTO;
 pub use thread_name::pn_sched_thread_name_ascii;

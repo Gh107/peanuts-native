@@ -2,7 +2,11 @@
 // Copyright (C) 2026 davdxpx
 //! When an image is due (`present_time.rs`).
 
-use rt_scheduler::{PnPresentClock, PnPresentImage, PnPresentTime, present_pace, present_time};
+use rt_scheduler::{
+    PN_FG_PHASE_AGAIN_FRAMES, PN_FG_PHASE_CALM_FRAMES, PN_FG_PHASE_EARLY_CALM_FRAMES,
+    PN_FG_PHASE_LATCH_NS, PN_FG_PHASE_SPARE_NS, PnFgPhase, PnPresentClock, PnPresentImage,
+    PnPresentTime, pn_sched_fg_phase_done, present_pace, present_time,
+};
 
 const MS: u64 = 1_000_000;
 const S: u64 = 1000 * MS;
@@ -175,4 +179,103 @@ fn the_frame_limit_counts_while_frame_generation_makes_nothing() {
     assert_eq!(shown(false, true, 240), R120, "never under a refresh");
     assert_eq!(shown(true, true, 60), R120, "the pair's own hold");
     assert_eq!(shown(true, false, 60), R120);
+}
+
+#[test]
+fn fg_phase_hysteresis_and_latch_feedback() {
+    assert_eq!(PN_FG_PHASE_LATCH_NS, 3 * MS);
+    assert_eq!(PN_FG_PHASE_SPARE_NS, 4 * MS);
+    assert_eq!(PN_FG_PHASE_CALM_FRAMES, 300);
+
+    // One isolated small miss (<= 1 refresh) is absorbed without shifting the timeline.
+    let mut p = PnFgPhase::default();
+    p.record_first(ANCHOR);
+    assert_eq!(p.on_done(ANCHOR - MS, R120), 0); // late by 2 ms (< 1 refresh)
+    assert_eq!(p.moved_later, 0);
+
+    // A second small miss within AGAIN frames shifts later by one refresh.
+    p.record_first(ANCHOR);
+    assert_eq!(p.on_done(ANCHOR - MS, R120), R120 as i64);
+    assert_eq!(p.moved_later, 1);
+
+    // Once past AGAIN frames, a small miss is ignored again.
+    for _ in 0..PN_FG_PHASE_AGAIN_FRAMES {
+        p.record_first(ANCHOR);
+        assert_eq!(p.on_done(ANCHOR - 10 * MS, R120), 0);
+    }
+    p.record_first(ANCHOR);
+    assert_eq!(p.on_done(ANCHOR - MS, R120), 0);
+    assert_eq!(p.moved_later, 1);
+
+    // A large miss (> 1 refresh) always shifts later immediately by ceil(late / refresh).
+    p.record_first(ANCHOR);
+    assert_eq!(p.on_done(ANCHOR + 10 * MS, R120), (2 * R120) as i64);
+    assert_eq!(p.moved_later, 2);
+
+    // Early frames without enough spare headroom do NOT pull earlier after 300 calm frames.
+    p.reset();
+    for _ in 0..PN_FG_PHASE_CALM_FRAMES {
+        p.record_first(ANCHOR);
+        // late = -R120 - 2 ms (less than SPARE = 4 ms)
+        assert_eq!(p.on_done(ANCHOR - R120 - 5 * MS, R120), 0);
+    }
+    assert_eq!(p.moved_earlier, 0);
+
+    // Early frames with >= SPARE headroom pull earlier by one refresh after 300 calm frames.
+    for i in 0..PN_FG_PHASE_CALM_FRAMES {
+        p.record_first(ANCHOR);
+        let shift = p.on_done(ANCHOR - R120 - 8 * MS, R120);
+        if i + 1 < PN_FG_PHASE_CALM_FRAMES {
+            assert_eq!(shift, 0);
+        } else {
+            assert_eq!(shift, -(R120 as i64));
+        }
+    }
+    assert_eq!(p.moved_earlier, 1);
+
+    // Far too early (< -2.5 * refresh) pulls earlier after just 90 calm frames.
+    for i in 0..PN_FG_PHASE_EARLY_CALM_FRAMES {
+        p.record_first(ANCHOR);
+        let shift = p.on_done(ANCHOR - 3 * R120 - 3 * MS, R120);
+        if i + 1 < PN_FG_PHASE_EARLY_CALM_FRAMES {
+            assert_eq!(shift, 0);
+        } else {
+            assert_eq!(shift, -(R120 as i64));
+        }
+    }
+    assert_eq!(p.moved_earlier, 2);
+}
+
+#[test]
+fn present_time_records_first_image_and_c_phase_shifts_grid() {
+    let mut c = clock(R120);
+    let img = PnPresentImage {
+        framegen: true,
+        generated: true,
+        limit: 30,
+        ..game_frame(R120, 2 * R120, ANCHOR + MS)
+    };
+    let first = present_time(&mut c, &img);
+    assert_eq!(c.phase.first, first.grid);
+    // Second image in the same game frame must not overwrite `phase.first`.
+    let second = present_time(
+        &mut c,
+        &PnPresentImage {
+            generated: false,
+            ..img
+        },
+    );
+    assert_eq!(c.phase.first, first.grid);
+    assert_ne!(second.grid, first.grid);
+
+    // Large GPU completion miss pushes grid.last and grid.ideal later by exact whole refreshes.
+    let (last_before, ideal_before) = (c.grid.last, c.grid.ideal);
+    // SAFETY: valid local clock pointer.
+    let shift = unsafe { pn_sched_fg_phase_done(&mut c, first.grid + 10 * MS, R120) };
+    assert_eq!(shift, (2 * R120) as i64);
+    assert_eq!(c.grid.last, last_before + 2 * R120);
+    assert_eq!(c.grid.ideal, ideal_before + 2 * R120);
+    // Null clock pointer is safe and returns 0.
+    // SAFETY: null is documented as safe.
+    assert_eq!(unsafe { pn_sched_fg_phase_done(std::ptr::null_mut(), 0, R120) }, 0);
 }

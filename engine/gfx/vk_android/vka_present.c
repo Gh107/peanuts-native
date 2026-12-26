@@ -105,7 +105,7 @@ void vka_guest_end_wsi(void) {
 }
 
 // ---------- Swapchain ----------
-enum { NFRAME = 3, PQ = 8, PRING = 512 };
+enum { NFRAME = 6, PQ = 8, PRING = 512 };
 static ANativeWindow *g_win; static PnVkbSwapchain g_sc;   // the window, the surface and swapchain on it, and its rate: present thread (rt-vk-backend, swapchain.rs)
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted; VkFence acqf; bool acqf_taken; } g_fr[NFRAME];   // acqf: acq_fence
 static VkCommandPool g_ppool; static unsigned g_fi;
@@ -226,7 +226,7 @@ static void swap_destroy(bool surface_too) {
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
 }
 static bool swap_create(void) {
-    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), fsr_wanted())) return false;
+    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), fsr_wanted(), g_fg_on || nxhost_framegen_enabled())) return false;
     g_clock.last_desired = 0;
     return true;
 }

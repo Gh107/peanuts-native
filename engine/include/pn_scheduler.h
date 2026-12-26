@@ -174,6 +174,31 @@
 #define PN_SCHED_PRESENT_ORDER 16
 
 /**
+ * Minimum time an image must finish on the GPU before the refresh that shows it (3 ms).
+ */
+#define PN_FG_PHASE_LATCH_NS 3000000
+
+/**
+ * Spare margin left when pulling the metered framegen timeline earlier (4 ms).
+ */
+#define PN_FG_PHASE_SPARE_NS 4000000
+
+/**
+ * Consecutive calm game frames before pulling the timeline one refresh earlier.
+ */
+#define PN_FG_PHASE_CALM_FRAMES 300
+
+/**
+ * Shorter calm stretch allowed when images finish far too early (over 2.5 refreshes ahead).
+ */
+#define PN_FG_PHASE_EARLY_CALM_FRAMES 90
+
+/**
+ * A late image within one refresh shifts the timeline only if another was late within this many game frames.
+ */
+#define PN_FG_PHASE_AGAIN_FRAMES 60
+
+/**
  * Logical queues with a place of their own.
  */
 #define PN_QUEUE_COUNT 16
@@ -857,6 +882,66 @@ typedef struct PnWindowImage {
 } PnWindowImage;
 
 /**
+ * GPU-completion lateness phase tracker for metered frame generation (`DM_VK_FG_GRID`).
+ *
+ * Tracks whether the first image of each game frame finished with at least [`PN_FG_PHASE_LATCH_NS`]
+ * before its assigned refresh. Late completions push the timeline later in whole refreshes; a calm
+ * stretch with [`PN_FG_PHASE_SPARE_NS`] of extra headroom pulls it back by one refresh. All zero is
+ * a valid start.
+ */
+typedef struct PnFgPhase {
+    /**
+     * Refresh timestamp assigned to this game frame's first image (`0`: none recorded yet).
+     */
+    uint64_t first;
+    /**
+     * Worst (least negative) `done + LATCH - first` seen during the current calm stretch.
+     */
+    int64_t worst_late;
+    /**
+     * Game frames accumulated in the current calm stretch.
+     */
+    uint32_t calm;
+    /**
+     * Game frames elapsed since the last late first image.
+     */
+    uint32_t since;
+    /**
+     * Non-zero once `worst_late` holds a sample in the current calm stretch.
+     */
+    uint8_t has_worst;
+    /**
+     * Non-zero once `on_done` or `reset` has initialized `since`.
+     */
+    uint8_t initialized;
+    /**
+     * Diagnostic counters for timeline shifts (preserved across [`Self::reset`]).
+     */
+    uint32_t moved_later;
+    uint32_t moved_earlier;
+} PnFgPhase;
+
+/**
+ * What the present thread knows about the display. All zero is a valid start.
+ */
+typedef struct PnPresentClock {
+    struct PnPanel panel;
+    struct PnPanelGrid grid;
+    /**
+     * How long before a refresh frame generation's images must be queued, learned.
+     */
+    struct PnMeterLead lead;
+    /**
+     * GPU-completion lateness phase adjustment for metered frame generation.
+     */
+    struct PnFgPhase phase;
+    /**
+     * The last image's desired time where the grid gave none.
+     */
+    uint64_t last_desired;
+} PnPresentClock;
+
+/**
  * The image's desired time and how it came about.
  */
 typedef struct PnPresentTime {
@@ -878,22 +963,6 @@ typedef struct PnPresentTime {
      */
     bool late;
 } PnPresentTime;
-
-/**
- * What the present thread knows about the display. All zero is a valid start.
- */
-typedef struct PnPresentClock {
-    struct PnPanel panel;
-    struct PnPanelGrid grid;
-    /**
-     * How long before a refresh frame generation's images must be queued, learned.
-     */
-    struct PnMeterLead lead;
-    /**
-     * The last image's desired time where the grid gave none.
-     */
-    uint64_t last_desired;
-} PnPresentClock;
 
 /**
  * One image on its way to the display. Times in ns, `CLOCK_MONOTONIC`.
@@ -2234,6 +2303,17 @@ void pn_sched_fit_rect(int32_t ew,
                        int32_t place_x,
                        int32_t place_y,
                        int32_t *out_r);
+
+/**
+ * Record GPU completion of the current game frame's first image and shift the metered timeline
+ * if it finished past `first - PN_FG_PHASE_LATCH_NS` or stayed early through a calm stretch.
+ *
+ * Returns the signed shift applied in ns (`0` if unchanged or `clock` is null).
+ *
+ * # Safety
+ * `clock` must be null or point to a valid, writable [`PnPresentClock`].
+ */
+int64_t pn_sched_fg_phase_done(struct PnPresentClock *clock, uint64_t done_ns, uint64_t refresh_ns);
 
 /**
  * [`present_time`] for the C side.

@@ -221,14 +221,15 @@ fn size(caps: &Capabilities, turn: u32, window: [i32; 2]) -> [u32; 2] {
     }
 }
 
-fn image_count(caps: &Capabilities) -> u32 {
+fn image_count(caps: &Capabilities, framegen: bool) -> u32 {
     let most = if caps.max_images == 0 {
         u32::MAX
     } else {
         caps.max_images
     };
+    let want = if framegen { 5 } else { 3 };
     caps.min_images
-        .max(3)
+        .max(want)
         .min(most)
         .min(PN_VKB_SWAPCHAIN_IMAGES as u32)
 }
@@ -448,6 +449,7 @@ impl PnVkbPresent {
         window: *mut c_void,
         own_queue: bool,
         fsr: bool,
+        framegen: bool,
     ) -> bool {
         let Some(at) = self.at() else { return false };
         let gpu = at.gpu;
@@ -493,7 +495,7 @@ impl PnVkbPresent {
         let shared = own_queue && families[0] != families[1];
         let info = SwapchainInfo {
             surface: sc.surface,
-            images: image_count(&caps),
+            images: image_count(&caps, framegen),
             format: pick.format,
             colors: pick.colors,
             size,
@@ -647,12 +649,13 @@ pub unsafe extern "C" fn pn_vkb_swapchain_make(
     window: *mut c_void,
     own_queue: bool,
     fsr: bool,
+    framegen: bool,
 ) -> bool {
     // SAFETY: as documented.
     let (Some(p), Some(sc)) = (unsafe { (present.as_mut(), swapchain.as_mut()) }) else {
         return false;
     };
-    p.make(sc, window, own_queue, fsr)
+    p.make(sc, window, own_queue, fsr, framegen)
 }
 
 /// Waits until nothing uses the swapchain, and destroys it; with `surface_too` the surface goes, too, and what was made at
@@ -803,15 +806,20 @@ mod tests {
 
     #[test]
     fn three_images_where_the_surface_lets_it() {
-        let count = |min_images, max_images| {
-            image_count(&Capabilities {
-                min_images,
-                max_images,
-                ..Default::default()
-            })
+        let count = |min_images, max_images, framegen| {
+            image_count(
+                &Capabilities {
+                    min_images,
+                    max_images,
+                    ..Default::default()
+                },
+                framegen,
+            )
         };
-        assert_eq!((count(1, 0), count(2, 2), count(4, 0)), (3, 2, 4));
-        assert_eq!((count(12, 0), count(3, 64)), (8, 3));
+        assert_eq!((count(1, 0, false), count(2, 2, false), count(4, 0, false)), (3, 2, 4));
+        assert_eq!((count(12, 0, false), count(3, 64, false)), (8, 3));
+        assert_eq!((count(1, 0, true), count(3, 4, true), count(6, 0, true)), (5, 4, 6));
+        assert_eq!((count(12, 0, true), count(3, 64, true)), (8, 5));
     }
 
     #[test]

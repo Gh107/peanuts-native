@@ -37,7 +37,7 @@ use swapchain::Wsi;
 use vk::Vk;
 
 /// Frames in flight: descriptor sets, FSR's images and the overlay's uploads are there once for each (`NFRAME`).
-pub const PN_VKB_PRESENT_SLOTS: usize = 3;
+pub const PN_VKB_PRESENT_SLOTS: usize = 6;
 
 /// What the steps ask the replay for beyond [`PnVkbTexHost`].
 #[repr(C)]

@@ -872,7 +872,7 @@ extern int g_vattr_clear;
 /**
  * Frames in flight: descriptor sets, FSR's images and the overlay's uploads are there once for each (`NFRAME`).
  */
-#define PN_VKB_PRESENT_SLOTS 3
+#define PN_VKB_PRESENT_SLOTS 6
 
 /**
  * The most images a swapchain has here (`MAXIMG`).
@@ -8079,7 +8079,8 @@ bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
                            struct PnVkbSwapchain *swapchain,
                            void *window,
                            bool own_queue,
-                           bool fsr);
+                           bool fsr,
+                           bool framegen);
 
 /**
  * Waits until nothing uses the swapchain, and destroys it; with `surface_too` the surface goes, too, and what was made at
