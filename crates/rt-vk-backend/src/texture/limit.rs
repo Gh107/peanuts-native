@@ -16,7 +16,10 @@ use rt_gpu_hal::live::PnMemorySample;
 use rt_memory::shadow::{PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE};
 use rt_memory::{pn_mem_sh_gpu_dropped, pn_mem_sh_line, pn_mem_sh_tick};
 use rt_texture::cache::PnTexCache;
-use rt_texture::census::{Around, Now, alias_line, census, pressure_takes, way_back_line};
+use rt_texture::census::{
+    Around, Now, alias_line, census, pressure_takes, top_resting_written_lines, way_back_line,
+};
+use rt_texture::content::PnTexContent;
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
 use rt_texture::pn_tex_own_get;
@@ -106,6 +109,17 @@ const IDLE_WB_SWEEP_FRAMES: u64 = 60;
 const IDLE_WB_CAP: usize = 8;
 const IDLE_WB_MAX_PENDING: usize = 128;
 const IDLE_WB_LEVELS: usize = u32::BITS as usize;
+const IDLE_WB_LAYERS: u32 = u32::BITS;
+
+fn bit_mask(count: u32) -> u32 {
+    if count == 0 {
+        0
+    } else if count >= u32::BITS {
+        u32::MAX
+    } else {
+        (1u32 << count) - 1
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IdleWbKind {
@@ -121,7 +135,9 @@ struct IdleWbPending {
     wb_fence: u64,
     prev_wb_fence: u64,
     expected_levels: u32,
+    expected_layers: u32,
     tiled_done_mask: u32,
+    tiled_done_layers: u32,
     kind: IdleWbKind,
 }
 
@@ -148,16 +164,38 @@ static IDLE_WB_DONE_N: AtomicU64 = AtomicU64::new(0);
 static IDLE_WB_BYTES: AtomicU64 = AtomicU64::new(0);
 static IDLE_WB_CANCELLED_N: AtomicU64 = AtomicU64::new(0);
 
-/// Records levels actually emitted by `tiled_back` for an in-flight idle write-back entry.
+/// Returns `Some(expected_layer_count)` if a tiled idle write-back entry matches `(serial, im_addr, last_frame)`.
 /// Fast-paths on a single atomic load when no idle write-back entries are pending.
-pub(super) fn note_idle_wb_tiled_done(
+pub(super) fn idle_wb_pending_tiled(serial: u64, im_addr: usize, last_frame: u64) -> Option<u32> {
+    if !IDLE_WB_HAS_PENDING.load(Acquire) {
+        return None;
+    }
+    let state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+    state
+        .pending
+        .iter()
+        .find(|e| {
+            e.kind == IdleWbKind::Tiled
+                && e.serial == serial
+                && e.im_addr == im_addr
+                && e.last_frame == last_frame
+        })
+        .map(|e| e.expected_layers.count_ones())
+}
+
+/// Records levels actually emitted by `tiled_back` for one `layer` of an in-flight idle write-back entry.
+/// For `layer == 0`, `tiled_done_mask` accumulates across split calls; for every layer, its bit in
+/// `tiled_done_layers` is set only when ALL `expected_levels` succeeded in that layer.
+/// Fast-paths on a single atomic load when no idle write-back entries are pending.
+pub(super) fn note_idle_wb_tiled_layer_done(
     serial: u64,
     im_addr: usize,
     last_frame: u64,
+    layer: u32,
     done_mask: u32,
     wb_fence: u64,
 ) {
-    if done_mask == 0 || !IDLE_WB_HAS_PENDING.load(Acquire) {
+    if done_mask == 0 || layer >= IDLE_WB_LAYERS || !IDLE_WB_HAS_PENDING.load(Acquire) {
         return;
     }
     let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
@@ -167,7 +205,17 @@ pub(super) fn note_idle_wb_tiled_done(
             && entry.im_addr == im_addr
             && entry.last_frame == last_frame
         {
-            entry.tiled_done_mask |= done_mask;
+            if layer == 0 {
+                entry.tiled_done_mask |= done_mask;
+            }
+            if entry.expected_levels != 0
+                && ((done_mask & entry.expected_levels) == entry.expected_levels
+                    || (layer == 0
+                        && (entry.tiled_done_mask & entry.expected_levels)
+                            == entry.expected_levels))
+            {
+                entry.tiled_done_layers |= 1u32 << layer;
+            }
             entry.wb_fence = entry.wb_fence.max(wb_fence);
             break;
         }
@@ -224,7 +272,10 @@ fn idle_wb_step(
         return IdleWbDecision::Cancel;
     }
     if entry.kind == IdleWbKind::Tiled
-        && (entry.expected_levels == 0 || entry.tiled_done_mask != entry.expected_levels)
+        && (entry.expected_levels == 0
+            || entry.tiled_done_mask != entry.expected_levels
+            || entry.expected_layers == 0
+            || entry.tiled_done_layers != entry.expected_layers)
     {
         return IdleWbDecision::Cancel;
     }
@@ -725,20 +776,18 @@ impl Tex {
         }
     }
 
-    /// Whether every mip level `0..im.levels` of a block-linear candidate can be packed into placed storage.
-    fn tiled_wb_covers_all(&self, im: &PnTexImg) -> bool {
+    /// Whether every layer `0..im.layers` and every mip level `0..im.levels` of a block-linear
+    /// candidate can be packed into placed storage.
+    fn tiled_wb_covers_all_idle(&self, im: &PnTexImg) -> bool {
         if !super::tiled_wb::tiled_wb_ready() {
             return false;
         }
         let n_lv = im.levels as usize;
-        if n_lv == 0 || n_lv > IDLE_WB_LEVELS {
+        let n_layers = im.layers;
+        if n_lv == 0 || n_lv > IDLE_WB_LEVELS || n_layers == 0 || n_layers > IDLE_WB_LAYERS {
             return false;
         }
         let mem = im.mem.addr() as u64;
-        let mut asked = [PnTiledWbLevelIn::default(); IDLE_WB_LEVELS];
-        for (lv, slot) in asked[..n_lv].iter_mut().enumerate() {
-            *slot = self.level_back((&im.d, &im.L), mem, [lv as u32, 0], im.f.bpb.into());
-        }
         let limits = PnTiledWbPlanIn {
             im_bpb: im.f.bpb.into(),
             storage_size: im.L.size,
@@ -747,10 +796,19 @@ impl Tex {
             max_wg_x: self.dev.max_groups,
             is_switch2: im.L.is_switch2,
         };
-        let mut plans = [PnTiledWbLevelPlan::default(); IDLE_WB_LEVELS];
-        let mut groups = [PnTiledWbGroupPlan::default(); IDLE_WB_LEVELS];
-        let plan = plan_tiled_wb(&limits, &asked[..n_lv], &mut plans, &mut groups);
-        plan.valid && plan.miss_mask == 0 && plan.n_levels as usize == n_lv
+        for layer in 0..n_layers {
+            let mut asked = [PnTiledWbLevelIn::default(); IDLE_WB_LEVELS];
+            for (lv, slot) in asked[..n_lv].iter_mut().enumerate() {
+                *slot = self.level_back((&im.d, &im.L), mem, [lv as u32, layer], im.f.bpb.into());
+            }
+            let mut plans = [PnTiledWbLevelPlan::default(); IDLE_WB_LEVELS];
+            let mut groups = [PnTiledWbGroupPlan::default(); IDLE_WB_LEVELS];
+            let plan = plan_tiled_wb(&limits, &asked[..n_lv], &mut plans, &mut groups);
+            if !plan.valid || plan.miss_mask != 0 || plan.n_levels as usize != n_lv {
+                return false;
+            }
+        }
+        true
     }
 
     /// Opt-in two-phase idle GPU-written texture write-back (`DM_VK_IMG_IDLE_WB=1`).
@@ -807,8 +865,16 @@ impl Tex {
                             continue;
                         };
                         // SAFETY: matched live, idle, copy-completed image under cache lock.
+                        // Set `from_mem = 1` so `restore_early` inserts `serial` into `g_tc.early`
+                        // when evicted (even when `im.track == 0` started as `ST_ZERO`), ensuring
+                        // recreation re-uploads the written-back bytes via `Rule::CpuWrote`.
                         let (bytes, w, h, fmt) = unsafe {
                             (*at).gpu_owned = 0;
+                            (*at).from_mem = 1;
+                            (*at).sb_ok = 0;
+                            if (*at).mode == PnTexContent::Zero as u8 {
+                                (*at).mode = PnTexContent::Fill as u8;
+                            }
                             ((*at).bytes, (*at).w, (*at).h, (*at).d.format as u32)
                         };
                         IDLE_WB_DONE_N.fetch_add(1, Relaxed);
@@ -857,6 +923,7 @@ impl Tex {
                 || im.tiled_wb_levels != 0
                 || im.rsc != 0;
             let unsupported = im.m.z != 0
+                || im.m.fam != 0
                 || im.gl_ahb != 0
                 || im.vbind != 0
                 || !im.vpool.is_null()
@@ -864,7 +931,6 @@ impl Tex {
                 || im.astc_transcode != 0
                 || im.soft != 0
                 || im.pdead != 0
-                || im.track == 0
                 || im.tf != 0
                 || im.tf_in != 0
                 || im.base != 0;
@@ -890,17 +956,19 @@ impl Tex {
                 IdleWbKind::Linear
             } else if im.levels != 0
                 && im.levels <= u32::BITS
+                && im.layers != 0
+                && im.layers <= IDLE_WB_LAYERS
                 && im.d.levels == im.levels
                 // SAFETY: cache lock is held and `im` is valid.
-                && unsafe { self.is_tiled_back(im) }
-                && self.tiled_wb_covers_all(im)
+                && unsafe { self.is_tiled_back_idle(im) }
+                && self.tiled_wb_covers_all_idle(im)
             {
                 IdleWbKind::Tiled
             } else {
                 continue;
             };
-            let (serial, last_frame, prev_wb_fence, levels) =
-                (im.serial, im.last_frame, im.wb_fence, im.levels);
+            let (serial, last_frame, prev_wb_fence, levels, layers) =
+                (im.serial, im.last_frame, im.wb_fence, im.levels, im.layers);
             // SAFETY: cache lock is held and `at` is a valid live image.
             unsafe {
                 (*c).write_back_due(at);
@@ -908,16 +976,12 @@ impl Tex {
                     continue;
                 }
                 crate::tail::writes_back();
-                let expected_levels = if kind == IdleWbKind::Tiled {
-                    let mask = if levels == u32::BITS {
-                        u32::MAX
-                    } else {
-                        (1u32 << levels) - 1
-                    };
+                let (expected_levels, expected_layers) = if kind == IdleWbKind::Tiled {
+                    let mask = bit_mask(levels);
                     (*at).tiled_wb_levels |= mask;
-                    mask
+                    (mask, bit_mask(layers))
                 } else {
-                    0
+                    (0, 0)
                 };
                 let wb_fence = idle_wb_fence_for_queue(
                     (*c).recorded.load(Relaxed),
@@ -930,7 +994,9 @@ impl Tex {
                     wb_fence,
                     prev_wb_fence,
                     expected_levels,
+                    expected_layers,
                     tiled_done_mask: 0,
+                    tiled_done_layers: 0,
                     kind,
                 });
                 IDLE_WB_HAS_PENDING.store(true, Release);
@@ -1365,11 +1431,19 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
         };
         let mut lines = census(t.images(c), &now);
         lines.push(way_back_line(t.images(c), t.frame(), around));
+        lines.extend(top_resting_written_lines(t.images(c), t.frame(), around));
         let (dead_n, dead_bytes, dead_sup, dead_orp) = dead_evicted_totals();
         lines.push(format!(
             "dead GPU-written evicted total: {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
             dead_bytes as f64 / 1_048_576.0
         ));
+        if t.live().is_some_and(|l| l.img_idle_wb.load(Relaxed)) {
+            let (wb_q, wb_d, wb_b, wb_c) = idle_wb_totals();
+            lines.push(format!(
+                "ctl: idle write-back total: queued={wb_q}, done={wb_d} ({:.1} MiB), cancelled={wb_c}",
+                wb_b as f64 / 1_048_576.0
+            ));
+        }
         lines
     };
     lines.into_iter().for_each(|line| t.log(line));
@@ -1464,7 +1538,9 @@ mod tests {
             wb_fence: 50,
             prev_wb_fence: 10,
             expected_levels: 0,
+            expected_layers: 0,
             tiled_done_mask: 0,
+            tiled_done_layers: 0,
             kind: IdleWbKind::Linear,
         };
         // Must wait while write-back is still queued or copy submission fence is not yet past wb_fence.
@@ -1511,7 +1587,9 @@ mod tests {
         let tiled = IdleWbPending {
             kind: IdleWbKind::Tiled,
             expected_levels: 0b111,
+            expected_layers: 0b1,
             tiled_done_mask: 0,
+            tiled_done_layers: 0,
             ..linear
         };
         // Failed tiled write-back (cmd.is_null(), scratch==None, bind_buffers==false, etc.) -> Cancel.
@@ -1522,6 +1600,7 @@ mod tests {
         // Partial tiled write-back -> Cancel (never clear gpu_owned).
         let tiled_partial = IdleWbPending {
             tiled_done_mask: 0b011,
+            tiled_done_layers: 0b0,
             ..tiled
         };
         assert_eq!(
@@ -1531,6 +1610,7 @@ mod tests {
         // Full tiled write-back still waiting on fence -> Wait; past fence -> Complete.
         let tiled_full = IdleWbPending {
             tiled_done_mask: 0b111,
+            tiled_done_layers: 0b1,
             ..tiled
         };
         assert_eq!(
@@ -1545,8 +1625,125 @@ mod tests {
             idle_wb_step(&tiled_full, true, 100, true, false, 0, 0, 51, false, 50),
             IdleWbDecision::Complete
         );
+        // Multi-layer tiled write-back: ANY missing layer cancels and keeps gpu_owned=1.
+        let multi = IdleWbPending {
+            expected_levels: 0b11,
+            expected_layers: 0b111,
+            tiled_done_mask: 0b11,
+            tiled_done_layers: 0b101,
+            ..tiled
+        };
+        assert_eq!(
+            idle_wb_step(&multi, true, 100, true, false, 0, 0, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        let multi_full = IdleWbPending {
+            tiled_done_layers: 0b111,
+            ..multi
+        };
+        assert_eq!(
+            idle_wb_step(&multi_full, true, 100, true, false, 0, 0, 51, false, 50),
+            IdleWbDecision::Complete
+        );
         // Backoff: full pending list does not spin every frame; per-sweep cap drains next frame.
         assert_eq!(idle_wb_next_sweep_frame(100, false), 160);
         assert_eq!(idle_wb_next_sweep_frame(100, true), 101);
+    }
+
+    #[test]
+    fn idle_wb_multilayer_tracking_and_untracked_eligibility() {
+        use rt_texture::writeback::PnTiledWbKindIn;
+
+        // bit_mask handles 0, normal counts, and 32 without shift overflow.
+        assert_eq!(bit_mask(0), 0);
+        assert_eq!(bit_mask(1), 0b1);
+        assert_eq!(bit_mask(6), 0b11_1111);
+        assert_eq!(bit_mask(32), u32::MAX);
+
+        // Multi-layer recording helper requires ALL expected levels per layer.
+        {
+            let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+            state.pending.clear();
+            state.pending.push(IdleWbPending {
+                serial: 99,
+                im_addr: 0xDEAD_0000,
+                last_frame: 50,
+                wb_fence: 10,
+                prev_wb_fence: 0,
+                expected_levels: 0b11,
+                expected_layers: 0b111,
+                tiled_done_mask: 0,
+                tiled_done_layers: 0,
+                kind: IdleWbKind::Tiled,
+            });
+            IDLE_WB_HAS_PENDING.store(true, Release);
+        }
+        assert_eq!(idle_wb_pending_tiled(99, 0xDEAD_0000, 50), Some(3));
+        assert_eq!(idle_wb_pending_tiled(99, 0xDEAD_0000, 51), None);
+        // Layer 0 gets all mips; layer 1 misses mip 1; layer 2 gets all mips.
+        note_idle_wb_tiled_layer_done(99, 0xDEAD_0000, 50, 0, 0b11, 20);
+        note_idle_wb_tiled_layer_done(99, 0xDEAD_0000, 50, 1, 0b01, 21);
+        note_idle_wb_tiled_layer_done(99, 0xDEAD_0000, 50, 2, 0b11, 22);
+        {
+            let state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+            let e = state.pending[0];
+            assert_eq!(e.tiled_done_layers, 0b101);
+            assert_eq!(e.wb_fence, 22);
+            assert_eq!(
+                idle_wb_step(&e, true, 50, true, false, 0, 0, 30, false, 15),
+                IdleWbDecision::Cancel
+            );
+            // Completing the missing mip on layer 1 makes all 3 layers complete.
+            drop(state);
+            note_idle_wb_tiled_layer_done(99, 0xDEAD_0000, 50, 1, 0b11, 23);
+            let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+            let e = state.pending[0];
+            assert_eq!(e.tiled_done_layers, 0b111);
+            assert_eq!(
+                idle_wb_step(&e, true, 50, true, false, 0, 0, 30, false, 15),
+                IdleWbDecision::Complete
+            );
+            state.pending.clear();
+            IDLE_WB_HAS_PENDING.store(false, Release);
+        }
+
+        // Untracked image (`track: true` passed by is_tiled_back_idle) accepts normal Switch pools
+        // (0x0, 0x22, 0x24, 0xa4) and rejects disallowed pool/texture flags.
+        let base = PnTiledWbKindIn {
+            track: true,
+            has_mem: true,
+            samples: 1,
+            layers: 4,
+            target: 0x4, // NVN_TEXTURE_TARGET_2D_ARRAY
+            im_w: 64,
+            im_h: 64,
+            desc_w: 64,
+            desc_h: 64,
+            fmt_kind: 0,
+            bw: 1,
+            bh: 1,
+            bpb: 4,
+            pgen_live_match: true,
+            pool_flags: 0x24,
+            ..Default::default()
+        };
+        for ok_pf in [0x0, 0x2, 0x4, 0x22, 0x24, 0xa2, 0xa4] {
+            assert!(
+                super::super::write_back::idle_tiled_wb_kind_ok(&PnTiledWbKindIn {
+                    pool_flags: ok_pf,
+                    ..base
+                }),
+                "pool_flags {ok_pf:#x} should be allowed"
+            );
+        }
+        for bad_pf in [0x1, 0x8, 0x40, 0x100, 0x200, 0x24 | 0x1, 0x24 | 0x200] {
+            assert!(
+                !super::super::write_back::idle_tiled_wb_kind_ok(&PnTiledWbKindIn {
+                    pool_flags: bad_pf,
+                    ..base
+                }),
+                "pool_flags {bad_pf:#x} must be rejected"
+            );
+        }
     }
 }

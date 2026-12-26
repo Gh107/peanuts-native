@@ -225,13 +225,14 @@ pub struct Around {
     pub pool_sparse: bool,
 }
 
-const WAYS: [&str; 13] = [
+const WAYS: [&str; 14] = [
     "over by a newer image",
     "linear",
     "block-linear",
     "block-linear but for its flags",
     "without storage or its pool",
-    "in a sparse or virtual pool",
+    "in a sparse texture",
+    "in a virtual pool",
     "in a CPU_NO_ACCESS pool",
     "in another flagged pool",
     "depth",
@@ -270,6 +271,7 @@ fn way_back(im: &PnTexImg, around: &Around) -> usize {
     match () {
         () if around.newer => 0,
         () if !k.has_mem || !k.pgen_live_match => 4,
+        () if !im.rs.is_null() => 5,
         () if img_wb_kind(flags, true, k.samples, k.fmt_kind, k.bw, k.is_bcn_nvn) => 1,
         () if tiled_wb_kind(&k) => 2,
         () if tiled_wb_kind(&kind(
@@ -278,14 +280,14 @@ fn way_back(im: &PnTexImg, around: &Around) -> usize {
         {
             3
         }
-        () if k.fmt_kind >= 3 => 8,
-        () if k.samples != 1 || (k.im_w, k.im_h) != (k.desc_w, k.desc_h) => 9,
-        () if k.is_bcn_nvn || k.bw != 1 => 10,
-        () if k.layers != 1 => 11,
-        () if k.pool_sparse || (k.pool_flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0 => 5,
-        () if (k.pool_flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0 => 6,
-        () if k.pool_flags != 0 => 7,
-        () => 12,
+        () if k.fmt_kind >= 3 => 9,
+        () if k.samples != 1 || (k.im_w, k.im_h) != (k.desc_w, k.desc_h) => 10,
+        () if k.is_bcn_nvn || k.bw != 1 => 11,
+        () if k.layers != 1 => 12,
+        () if k.pool_sparse || (k.pool_flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0 => 6,
+        () if (k.pool_flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0 => 7,
+        () if k.pool_flags != 0 => 8,
+        () => 13,
     }
 }
 
@@ -321,6 +323,51 @@ pub fn way_back_line<'a>(
     }
     line.pop();
     line
+}
+
+/// Top 6 largest resting GPU-written images (unused for [`PN_TEX_TL_GPU_FRAMES`]+ frames,
+/// `gpu_owned != 0 && holds == 0 && par.is_null()`), prefixed with `"ctl: GPU-written images unused"`
+/// so `lifetime.c` skips these diagnostic lines untouched.
+pub fn top_resting_written_lines<'a>(
+    images: impl Iterator<Item = &'a PnTexImg>,
+    frame: u64,
+    around: impl Fn(&PnTexImg) -> Around,
+) -> Vec<String> {
+    let resting = |im: &&PnTexImg| {
+        im.gpu_owned != 0
+            && im.holds == 0
+            && im.par.is_null()
+            && im.last_frame != 0
+            && frame.saturating_sub(im.last_frame) >= PN_TEX_TL_GPU_FRAMES
+    };
+    let mut all: Vec<(&PnTexImg, Around)> =
+        images.filter(resting).map(|im| (im, around(im))).collect();
+    all.sort_by_key(|(im, _)| std::cmp::Reverse(im.bytes));
+    all.into_iter()
+        .take(6)
+        .enumerate()
+        .map(|(i, (im, a))| {
+            let way = WAYS[way_back(im, &a)];
+            format!(
+                "ctl: GPU-written images unused {}: serial {} {}x{}x{} layers {} levels {} fmt {:#x} {:.1} MiB [{way}], track={} vpool={} rs={} flags={:#x} pflags={:#x} wr_run={}",
+                i + 1,
+                im.serial,
+                im.w,
+                im.h,
+                im.depth,
+                im.layers,
+                im.levels,
+                im.d.format,
+                im.bytes as f64 / MIB,
+                im.track,
+                u8::from(!im.vpool.is_null()),
+                u8::from(!im.rs.is_null()),
+                im.d.flags as u32,
+                a.pool_flags,
+                im.wr_run,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -379,11 +426,15 @@ mod tests {
             way(&|_| {}, Around::default()),
             "without storage or its pool"
         );
-        assert_eq!(way(&|_| {}, sparse), "in a sparse or virtual pool");
-        assert_eq!(way(&|_| {}, virtual_pool), "in a sparse or virtual pool");
+        assert_eq!(way(&|_| {}, sparse), "in a virtual pool");
+        assert_eq!(way(&|_| {}, virtual_pool), "in a virtual pool");
+        assert_eq!(way(&|_| {}, virtual_and_cpu_no_access), "in a virtual pool");
         assert_eq!(
-            way(&|_| {}, virtual_and_cpu_no_access),
-            "in a sparse or virtual pool"
+            way(
+                &|im| im.rs = std::ptr::without_provenance_mut(0x2000),
+                sparse
+            ),
+            "in a sparse texture"
         );
         assert_eq!(way(&|_| {}, cpu_no_access), "in a CPU_NO_ACCESS pool");
         assert_eq!(
@@ -410,5 +461,53 @@ mod tests {
             way_back_line(images.iter(), 300, |_| live),
             "ctl: GPU-written images unused for 120 frames, by the way back into their storage: 2 MiB (2); block-linear 1 MiB (1); block-linear but for its flags 1 MiB (1)"
         );
+    }
+
+    #[test]
+    fn top_resting_written_lines_sorts_caps_at_six_and_keeps_skipped_prefix() {
+        let live = Around {
+            pool_live: true,
+            pool_flags: 0x24,
+            ..Default::default()
+        };
+        let mut images: Vec<PnTexImg> = (0..10u64)
+            .map(|i| {
+                // SAFETY: integers and pointers: all zero is an image of nothing.
+                let mut im: PnTexImg = unsafe { std::mem::zeroed() };
+                im.serial = 100 + i;
+                im.mem = std::ptr::without_provenance(0x1000);
+                (im.w, im.h, im.depth, im.layers, im.levels, im.samples) = (64, 64, 1, 1, 2, 1);
+                (im.d.width, im.d.height, im.d.target, im.d.format) = (64, 64, 1, 0x25);
+                (im.f.bw, im.f.bh, im.f.bpb) = (1, 1, 4);
+                (im.gpu_owned, im.last_frame, im.bytes) = (1, 10, (i + 1) << 20);
+                im.wr_run = i as u32;
+                im
+            })
+            .collect();
+        // Exclude: too recent, held, child, non-gpu-owned
+        images[9].last_frame = 290;
+        images[8].holds = 1;
+        images[7].par = std::ptr::without_provenance_mut(0x3000);
+        images[6].gpu_owned = 0;
+        // Mark image 5 as sparse texture so its way prints "in a sparse texture"
+        images[5].rs = std::ptr::without_provenance_mut(0x4000);
+
+        let lines = top_resting_written_lines(images.iter(), 300, |_| live);
+        assert_eq!(lines.len(), 6);
+        for line in &lines {
+            assert!(
+                line.starts_with("ctl: GPU-written images unused"),
+                "must match lifetime.c skipped prefix: {line}"
+            );
+        }
+        assert_eq!(
+            lines[0],
+            "ctl: GPU-written images unused 1: serial 105 64x64x1 layers 1 levels 2 fmt 0x25 6.0 MiB [in a sparse texture], track=0 vpool=0 rs=1 flags=0x0 pflags=0x24 wr_run=5"
+        );
+        assert_eq!(
+            lines[1],
+            "ctl: GPU-written images unused 2: serial 104 64x64x1 layers 1 levels 2 fmt 0x25 5.0 MiB [block-linear], track=0 vpool=0 rs=0 flags=0x0 pflags=0x24 wr_run=4"
+        );
+        assert!(lines[5].contains("serial 100") && lines[5].contains("1.0 MiB"));
     }
 }

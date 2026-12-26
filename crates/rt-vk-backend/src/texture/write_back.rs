@@ -86,6 +86,16 @@ pub(super) fn is_linear_back(im: &PnTexImg) -> bool {
     )
 }
 
+/// Pool flags disallowed for idle block-linear write-back of untracked images:
+/// CPU_NO_ACCESS (0x1), GPU_NO_ACCESS (0x8), SHADER_CODE (0x40), PHYSICAL (0x100), VIRTUAL (0x200).
+/// Normal CPU-accessible pools (e.g. CPU_UNCACHED/CPU_CACHED | GPU_CACHED = 0x22/0x24) stay eligible.
+pub(super) const IDLE_POOL_DISALLOWED: u32 = 0x1 | 0x8 | 0x40 | 0x100 | 0x200;
+
+/// Pure eligibility predicate for idle block-linear write-back of an image (including `track == 0`).
+pub(super) fn idle_tiled_wb_kind_ok(kind: &PnTiledWbKindIn) -> bool {
+    (kind.pool_flags & IDLE_POOL_DISALLOWED) == 0 && tiled_wb_kind_layered(kind)
+}
+
 /// Every method here needs valid images and the cache's lock, but for [`Tex::write_back`].
 impl Tex {
     /// Whether rendered levels of `im` can go back into block-linear storage. The pool, behind a lock, is asked only for an
@@ -122,6 +132,43 @@ impl Tex {
             unsafe { (self.host.images.pool_live)(im.pool, &mut kind.pool_flags, &mut sparse) };
         kind.pool_sparse = sparse != 0;
         live == im.pgen && tiled_wb_kind(&kind)
+    }
+
+    /// Whether `im` (including untracked `track == 0` and multi-layer 2D array / cubemap textures
+    /// up to 32 layers) qualifies for opt-in idle block-linear write-back into its live CPU-accessible
+    /// storage pool. Live per-frame write-back keeps using [`Self::is_tiled_back`].
+    pub(super) unsafe fn is_tiled_back_idle(&self, im: &PnTexImg) -> bool {
+        let mut kind = PnTiledWbKindIn {
+            track: true,
+            tf: false,
+            tf_key: false,
+            has_mem: !im.mem.is_null(),
+            samples: im.game_samples(),
+            layers: im.layers,
+            target: im.d.target as u32,
+            im_w: im.w,
+            im_h: im.h,
+            desc_w: im.d.width,
+            desc_h: im.d.height,
+            fmt_kind: im.f.kind,
+            bw: im.f.bw,
+            bh: im.f.bh,
+            bpb: im.f.bpb,
+            is_bcn_nvn: is_bcn_nvn_format(im.d.format),
+            tex_flags: im.d.flags as u32,
+            pgen_live_match: im.pgen != 0,
+            pool_sparse: false,
+            pool_flags: 0,
+        };
+        if !idle_tiled_wb_kind_ok(&kind) {
+            return false;
+        }
+        let mut sparse = 0;
+        // SAFETY: a plain query with room for its answers.
+        let live =
+            unsafe { (self.host.images.pool_live)(im.pool, &mut kind.pool_flags, &mut sparse) };
+        kind.pool_sparse = sparse != 0;
+        live == im.pgen && idle_tiled_wb_kind_ok(&kind)
     }
 
     /// The GPU wrote `im`: `level` of it as a colour target, `part` of it, or all.
@@ -289,26 +336,33 @@ impl Tex {
         at
     }
 
-    /// Records the way back of the `levels` of `im`: those recorded, and those whose storage the GPU has no address for.
-    /// `last`: nothing more is done for these.
-    unsafe fn levels_back(
+    /// Records the way back of the `levels` of `layer` of `im`: those recorded, and those whose storage the GPU has no address for.
+    /// `last`: nothing more is done for these. `idle_ok`: use [`Self::is_tiled_back_idle`] for a pending idle write-back entry.
+    unsafe fn levels_back_layer(
         &self,
         cmd: Handle,
         im: &PnTexImg,
         levels: u32,
+        layer: u32,
+        idle_ok: bool,
         last: bool,
     ) -> (u32, u32) {
         static MISSED: AtomicU32 = AtomicU32::new(0);
         static BACK: AtomicU32 = AtomicU32::new(0);
         // SAFETY: a valid image.
-        if !unsafe { self.is_tiled_back(im) } || !super::tiled_wb::tiled_wb_ready() {
+        let ok = if idle_ok {
+            unsafe { self.is_tiled_back_idle(im) }
+        } else {
+            unsafe { self.is_tiled_back(im) }
+        };
+        if !ok || !super::tiled_wb::tiled_wb_ready() {
             return (0, 0);
         }
         let mem = im.mem.addr() as u64;
         let mut asked = [PnTiledWbLevelIn::default(); LEVELS];
         let mut n = 0;
         for level in (0..im.levels.min(LEVELS as u32)).filter(|l| levels >> l & 1 != 0) {
-            asked[n] = self.level_back((&im.d, &im.L), mem, [level, 0], im.f.bpb.into());
+            asked[n] = self.level_back((&im.d, &im.L), mem, [level, layer], im.f.bpb.into());
             n += 1;
         }
         if n == 0 {
@@ -332,7 +386,7 @@ impl Tex {
             && some(&MISSED, 8)
         {
             self.log(format!(
-                "block-linear texture serial {} {}x{} format {format} mips {}: storage not in one placed segment ({}): not written back",
+                "block-linear texture serial {} {}x{} format {format} layer {layer} mips {}: storage not in one placed segment ({}): not written back",
                 im.serial,
                 im.w,
                 im.h,
@@ -359,11 +413,11 @@ impl Tex {
             n_groups: plan.n_groups,
         };
         // SAFETY: the plan for this image, with its arrays.
-        let done = unsafe { super::tiled_wb::tiled_wb_record(cmd, &w) };
+        let done = unsafe { super::tiled_wb::tiled_wb_record_layer(cmd, &w, layer) };
         let k = BACK.fetch_add(1, Relaxed);
         if k < 16 || k % 256 == 0 {
             self.log(format!(
-                "block-linear write-back #{} serial {} {}x{} format {format} mips {} of {} at {}",
+                "block-linear write-back #{} serial {} {}x{} format {format} layer {layer} mips {} of {} at {}",
                 k.wrapping_add(1),
                 im.serial,
                 im.w,
@@ -420,9 +474,65 @@ impl Tex {
         // SAFETY: an image its entry keeps, here to the end; it is held, too, while the lock is let go of.
         unsafe {
             let levels = std::mem::take(&mut (*im).tiled_wb_levels);
-            let (mut done, missed) = self.levels_back(cmd, &*im, levels, false);
             let (mem, len, serial, last_frame) =
                 ((*im).mem, (*im).L.size, (*im).serial, (*im).last_frame);
+            let idle_layers = super::limit::idle_wb_pending_tiled(serial, im.addr(), last_frame);
+            if let Some(n_layers) = idle_layers.filter(|&n| n > 1) {
+                let at = mem.addr() as u64;
+                let mut any_went = false;
+                let mut any_lost = 0u32;
+                let mut still = true;
+                for layer in 0..n_layers {
+                    if !still || cmd.is_null() {
+                        any_lost |= levels;
+                        break;
+                    }
+                    let (mut layer_done, missed) =
+                        self.levels_back_layer(cmd, &*im, levels, layer, true, false);
+                    if missed != 0 && !mem.is_null() && len != 0 && !self.is_placed(at, len) {
+                        (*im).holds += 1;
+                        (host.lock)(0);
+                        (host.place)(mem.cast(), len, c"block-linear texture writeback".as_ptr());
+                        (host.lock)(1);
+                        self.unhold(&mut *im);
+                        still = self.is_still(c, im, serial, (mem, len));
+                        if still {
+                            layer_done |= self
+                                .levels_back_layer(
+                                    cmd,
+                                    &*im,
+                                    levels & !layer_done,
+                                    layer,
+                                    true,
+                                    true,
+                                )
+                                .0;
+                        }
+                    }
+                    if layer_done != 0 && still {
+                        any_went = true;
+                        let wb_fence =
+                            (*c).recorded
+                                .load(Relaxed)
+                                .max((self.host.images.fence_last)());
+                        super::limit::note_idle_wb_tiled_layer_done(
+                            serial,
+                            im.addr(),
+                            last_frame,
+                            layer,
+                            layer_done,
+                            wb_fence,
+                        );
+                    }
+                    any_lost |= levels & !layer_done;
+                }
+                if any_lost != 0 {
+                    super::tiled_wb::tiled_wb_lost(im, any_lost, host.lost);
+                }
+                return (cmd, any_went);
+            }
+            let idle_ok = idle_layers.is_some();
+            let (mut done, missed) = self.levels_back_layer(cmd, &*im, levels, 0, idle_ok, false);
             let at = mem.addr() as u64;
             let mut still = true;
             if missed != 0 && !mem.is_null() && len != 0 && !self.is_placed(at, len) {
@@ -433,7 +543,9 @@ impl Tex {
                 self.unhold(&mut *im);
                 still = self.is_still(c, im, serial, (mem, len));
                 if still {
-                    done |= self.levels_back(cmd, &*im, levels & !done, true).0;
+                    done |= self
+                        .levels_back_layer(cmd, &*im, levels & !done, 0, idle_ok, true)
+                        .0;
                     if levels & !done != 0
                         && self.live().is_some_and(|l| l.tiled_wb.load(Relaxed) > 1)
                         && (host.may_wait)() != 0
@@ -454,10 +566,11 @@ impl Tex {
                     .recorded
                     .load(Relaxed)
                     .max((self.host.images.fence_last)());
-                super::limit::note_idle_wb_tiled_done(
+                super::limit::note_idle_wb_tiled_layer_done(
                     serial,
                     im.addr(),
                     last_frame,
+                    0,
                     done,
                     wb_fence,
                 );

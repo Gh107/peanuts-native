@@ -245,6 +245,36 @@ pub fn tiled_wb_kind(input: &PnTiledWbKindIn) -> bool {
         && (input.pool_flags & POOL_DISALLOWED_FLAGS) == 0
 }
 
+/// Returns whether a block-linear 2D, 2D-array, or cubemap texture (up to 32 layers)
+/// qualifies for opt-in idle compute write-back.
+#[inline]
+pub fn tiled_wb_kind_layered(input: &PnTiledWbKindIn) -> bool {
+    let wb_tracked = (input.track && !input.tf) || input.tf_key;
+    let target_ok = match input.target {
+        NVN_TEXTURE_TARGET_2D => input.layers == 1,
+        NVN_TEXTURE_TARGET_2D_ARRAY | NVN_TEXTURE_TARGET_CUBEMAP => {
+            (1..=32).contains(&input.layers)
+        }
+        _ => false,
+    };
+    wb_tracked
+        && input.has_mem
+        && input.samples == 1
+        && target_ok
+        && input.im_w == input.desc_w
+        && input.im_h == input.desc_h
+        && input.fmt_kind < 3
+        && input.bw == 1
+        && input.bh == 1
+        && !input.is_bcn_nvn
+        && input.bpb != 0
+        && input.bpb.is_power_of_two()
+        && (input.tex_flags & TILED_DISALLOWED_FLAGS) == 0
+        && input.pgen_live_match
+        && !input.pool_sparse
+        && (input.pool_flags & POOL_DISALLOWED_FLAGS) == 0
+}
+
 /// Device and image parameters for [`plan_tiled_wb`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1079,4 +1109,105 @@ fn wbf_follow_visit_and_view_rules() {
         PN_TEX_VIEW_STORAGE | PN_TEX_VIEW_RO
     ));
     assert!(pn_tex_wbf_view_writes(PN_TEX_VIEW_STORAGE));
+}
+
+#[test]
+fn tiled_wb_kind_layered_allows_arrays_and_cubemaps_only() {
+    let base = PnTiledWbKindIn {
+        track: true,
+        has_mem: true,
+        samples: 1,
+        layers: 1,
+        target: NVN_TEXTURE_TARGET_2D,
+        im_w: 128,
+        im_h: 128,
+        desc_w: 128,
+        desc_h: 128,
+        fmt_kind: 0,
+        bw: 1,
+        bh: 1,
+        bpb: 4,
+        pgen_live_match: true,
+        pool_flags: 0x24,
+        ..Default::default()
+    };
+    assert!(tiled_wb_kind(&base));
+    assert!(tiled_wb_kind_layered(&base));
+
+    let two_d_multi = PnTiledWbKindIn { layers: 2, ..base };
+    assert!(!tiled_wb_kind(&two_d_multi));
+    assert!(!tiled_wb_kind_layered(&two_d_multi));
+
+    let arr1 = PnTiledWbKindIn {
+        target: NVN_TEXTURE_TARGET_2D_ARRAY,
+        layers: 1,
+        ..base
+    };
+    let arr6 = PnTiledWbKindIn { layers: 6, ..arr1 };
+    let arr32 = PnTiledWbKindIn { layers: 32, ..arr1 };
+    let arr33 = PnTiledWbKindIn { layers: 33, ..arr1 };
+    let arr0 = PnTiledWbKindIn { layers: 0, ..arr1 };
+    assert!(!tiled_wb_kind(&arr6));
+    assert!(tiled_wb_kind_layered(&arr1));
+    assert!(tiled_wb_kind_layered(&arr6));
+    assert!(tiled_wb_kind_layered(&arr32));
+    assert!(!tiled_wb_kind_layered(&arr33));
+    assert!(!tiled_wb_kind_layered(&arr0));
+
+    let cube6 = PnTiledWbKindIn {
+        target: NVN_TEXTURE_TARGET_CUBEMAP,
+        layers: 6,
+        ..base
+    };
+    let cube33 = PnTiledWbKindIn {
+        layers: 33,
+        ..cube6
+    };
+    assert!(!tiled_wb_kind(&cube6));
+    assert!(tiled_wb_kind_layered(&cube6));
+    assert!(!tiled_wb_kind_layered(&cube33));
+
+    let cube_arr = PnTiledWbKindIn {
+        target: NVN_TEXTURE_TARGET_CUBEMAP_ARRAY,
+        layers: 12,
+        ..base
+    };
+    assert!(!tiled_wb_kind_layered(&cube_arr));
+
+    for bad in [
+        PnTiledWbKindIn {
+            tex_flags: NVN_TEXTURE_FLAGS_COMPRESSIBLE,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            tex_flags: NVN_TEXTURE_FLAGS_IMAGE,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            tex_flags: NVN_TEXTURE_FLAGS_SPARSE,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            pool_sparse: true,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            pool_flags: NVN_MEMORY_POOL_FLAGS_VIRTUAL,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            pool_flags: NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            pgen_live_match: false,
+            ..arr6
+        },
+        PnTiledWbKindIn {
+            is_bcn_nvn: true,
+            ..arr6
+        },
+    ] {
+        assert!(!tiled_wb_kind_layered(&bad), "must reject {bad:?}");
+    }
 }

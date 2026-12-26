@@ -79,13 +79,17 @@ pub(super) fn tiled_wb_ready() -> bool {
     tex().is_some_and(|t| t.tiled_kernel().is_some())
 }
 
-/// Records the levels' write-back into `cmd`, outside a render pass; the levels done, by bit. The caller made the staging
-/// buffer after [`tiled_wb_ready`].
+/// Records the levels' write-back for `base_layer` into `cmd`, outside a render pass; the levels
+/// done, by bit. The caller made the staging buffer after [`tiled_wb_ready`].
 ///
 /// # Safety
 ///
 /// `cmd` is being recorded by this thread; `w` is a plan for its image, with its arrays.
-pub(super) unsafe fn tiled_wb_record(cmd: *mut c_void, w: *const PnVkbTiledWb) -> u32 {
+pub(super) unsafe fn tiled_wb_record_layer(
+    cmd: *mut c_void,
+    w: *const PnVkbTiledWb,
+    base_layer: u32,
+) -> u32 {
     // SAFETY: as documented.
     let w = unsafe { &*w };
     // SAFETY: as documented.
@@ -106,6 +110,7 @@ pub(super) unsafe fn tiled_wb_record(cmd: *mut c_void, w: *const PnVkbTiledWb) -
             row_length: l.buf_row_len,
             aspect: ASPECT_COLOR,
             level: l.lv,
+            layer: base_layer,
             layers: 1,
             extent: [l.img_w, l.img_h, 1],
             ..Default::default()
