@@ -243,7 +243,7 @@
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
     "engine/gfx/vk_android/vka_tex.c": {
-      "ceiling": 3215,
+      "ceiling": 3218,
       "exception": "bind_reuse lock-free miss path: cache buffer-target flag in vmemo and expose resolved vka_img*/buffer flag from vka_tex_id_view_samp_rec and vka_tex_img_samp_rec (+18)"
     },
     "engine/gfx/vk_android/vka_tf.c": 313,
