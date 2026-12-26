@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! NVN2 task and mesh programs drawn through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute").
 //!
 //! Ported from `engine/gfx/vk_android/vka_memu_spv.c`, whose notices are:

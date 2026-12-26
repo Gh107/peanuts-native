@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! New words for a module: types, constants and variables made once, annotations, and function code.
 //!
 //! Every method takes `&self`, so calls nest as the expression they stand for. Ids are taken in that order, left to right, as

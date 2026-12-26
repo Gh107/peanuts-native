@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! The pixel shaders drawn behind a generated vertex shader: per-primitive inputs, and which locations they read.
 
 use super::build::put;

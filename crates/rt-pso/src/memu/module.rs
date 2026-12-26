@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! A module read for the conversion: what each id is, by its declaration.
 
 use crate::spv::*;

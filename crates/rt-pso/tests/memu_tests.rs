@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 // Task and mesh modules through compute: the fixtures of engine/host/tests/memu and changed ones (tests/test_memu_old_c.py
 // holds the words to the C this was).
 

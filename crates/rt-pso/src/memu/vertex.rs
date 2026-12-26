@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! The vertex shader that draws what a mesh module's compute form wrote.
 
 use super::abi;

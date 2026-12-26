@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! What a task or mesh module puts into the arena, and where.
 
 use super::abi;

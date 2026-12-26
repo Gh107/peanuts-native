@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 davdxpx
 //! The numbers of `engine/gfx/vk_android/vka_memu_abi.h` the modules made here use, by its names: the helper passes in GLSL
 //! include that file, so it stays the one place they are written (the test below compares them).
 
