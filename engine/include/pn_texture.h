@@ -3050,6 +3050,16 @@ int32_t pn_tex_raw32_class(int32_t on,
                            int32_t color);
 
 /**
+ * Layer count for a storage alias copy after cube expansion. Zero rejects the view.
+ * Both the dispatch probe and the copy must cover the same subresource.
+ */
+uint32_t pn_tex_storage_view_layers(int32_t view,
+                                    uint32_t layers,
+                                    uint32_t first,
+                                    uint32_t requested,
+                                    bool square);
+
+/**
  * Convert NVN cubes to Vulkan faces (1), or expand a shader cube (2).
  * Already complete face ranges and invalid requests leave both outputs untouched.
  * # Safety
