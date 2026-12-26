@@ -773,37 +773,6 @@ pub unsafe extern "C" fn pn_tex_gw_overlaps_range_locked(
     .unwrap_or(true)
 }
 
-/// Extends `*lo`/`*hi` and lowers `*cap` across all pending entries overlapping `[a, a + size)`
-/// (caller holds `g_tmu`).
-///
-/// # Safety
-/// `gw` must be valid with `g_tmu` held; `lo`, `hi`, and `cap` must be valid writable pointers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_gw_rows_extend_locked(
-    gw: *const PnTexGw,
-    a: u64,
-    size: u64,
-    done: u64,
-    lo: *mut u64,
-    hi: *mut u64,
-    cap: *mut u64,
-) {
-    let (Some(g), Some(lo), Some(hi), Some(cap)) = (
-        unsafe { gw.as_ref() },
-        unsafe { lo.as_mut() },
-        unsafe { hi.as_mut() },
-        unsafe { cap.as_mut() },
-    ) else {
-        return;
-    };
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let (nlo, nhi, ncap) = unsafe { g.rows_extend_locked(a, size, done, *lo, *hi, *cap) };
-        *lo = nlo;
-        *hi = nhi;
-        *cap = ncap;
-    }));
-}
-
 /// Applies pending writes newest-first over `out` (or validates readability when `out` is null;
 /// caller holds `g_tmu`).
 ///

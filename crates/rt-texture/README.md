@@ -7,8 +7,8 @@ Textures for the Vulkan replay: one format plan per NVN format and device (the V
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_texture.h` (cbindgen) |
-| Takes the place of | the format table and choice, the blocks, bands and runs an upload is split into, the serial map, the live images list and the other lists of the cache's images, and the sampler table, what an image is made as, its format list and its remakes, the levels of a sparse texture it holds, the soft textures' rules, the resolution scale's factor, sizes, rectangles and shapes kept at 1x (`res_scale.rs`, once in `vka_resscale.h`), and the cache's limit and eviction rules in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, `vka_tbuf.h` (how a buffer texture is read) and `vka_csalias.h` (compute storage aliasing) there, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
-| Switches | `DM_VK_UPLOAD_MT_BCN` (on by default when full native BCn is unavailable), `DM_SPARSE3D_STD` (`layout.rs`, read by `rt-config`) |
+| Takes the place of | the format table and choice, the blocks, bands and runs an upload is split into, the serial map, the live images list and the other lists of the cache's images, and the sampler table, what an image is made as, its format list and its remakes, the levels of a sparse texture it holds, the soft textures' rules, the resolution scale's factor, sizes, rectangles and shapes kept at 1x (`res_scale.rs`, once in `vka_resscale.h`), and the cache's limit and eviction rules in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, `vka_tbuf.h` (how a buffer texture is read), `vka_gwrows.h` (which of its rows a done GPU write uploads again, `upload_rows.rs`) and `vka_csalias.h` (compute storage aliasing) there, and `engine/gfx/nvn/nvn_tex.c` (`nvn_tex.h` has its names for C) |
+| Switches | `DM_VK_UPLOAD_MT_BCN` (on by default when full native BCn is unavailable), `DM_VK_GW_ROWS` (`upload_rows.rs`; read by `vka_tex.c`), `DM_SPARSE3D_STD` (`layout.rs`, read by `rt-config`) |
 
 ## Tests
 
@@ -18,7 +18,7 @@ python3 -m unittest tests/test_check_driver_branches.py
 ```
 
 `tests/layout_tests.rs` holds the storage to the original driver's and to the games' own data; `tests/test_nvn_old_c.py` (`tex_layout`) to the C it was.
-`tests/test_texel_buffers_old_c.py` compares the texel buffer and storage alias rules with theirs (`tests/old_c`).
+`tests/test_texel_buffers_old_c.py` compares the texel buffer and storage alias rules with theirs, `tests/test_gw_rows.py` the rows a done GPU write uploads again (`tests/old_c`).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 
