@@ -197,8 +197,8 @@ $(B)/t_audren_hold: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h ../../inclu
 .PHONY: audren-hold
 audren-hold: $(B)/t_audren_hold
 	$(B)/t_audren_hold
-$(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../hle_misc.c ../hle_bigstack.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c ../hle_misc.c ../hle_bigstack.c $(call RT_LINK,scheduler) $(PLAT_LIB)
+$(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../hle_misc.c ../hle_bigstack.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c ../hle_misc.c ../hle_bigstack.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: system-event
 system-event: $(B)/t_system_event
 	$(B)/t_system_event
@@ -321,24 +321,24 @@ $(B)/t_pctl: t_pctl.c ../hle_misc.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PL
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_pctl.c $(PLAT_LIB)
 $(B)/t_sf: t_sf.c ../hle_sf.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_sf.c -lpthread -lm
-$(B)/t_shared_font: t_shared_font.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_shared_font.c $(PLAT_LIB)
+$(B)/t_shared_font: t_shared_font.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_shared_font.c $(call RT_LINK,horizon) $(PLAT_LIB)
 run: $(B)/t_nv
 $(B)/t_nv: t_nv.c ../../gfx/hle_nv.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_nv.c -lpthread -lm
 # nn::nfc answered without nfc:user (NFC disabled), beside the nfp no-tag answers
-$(B)/t_nfc: t_nfc.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_nfc.c $(PLAT_LIB)
-$(B)/t_diag_dedup: t_diag_dedup.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_diag_dedup.c $(PLAT_LIB)
+$(B)/t_nfc: t_nfc.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_nfc.c $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_diag_dedup: t_diag_dedup.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_diag_dedup.c $(call RT_LINK,horizon) $(PLAT_LIB)
 .PHONY: nfc
 nfc: $(B)/t_nfc
 	$(B)/t_nfc
 $(B)/t_opus_hw: t_opus_hw.c ../hle_codec.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(GINC) -o $@ t_opus_hw.c $(PLAT_LIB)
 
-$(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -fsanitize=address,undefined -I.. $(GINC) -o $@ t_language.c $(PLAT_LIB)
+$(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -fsanitize=address,undefined -I.. $(GINC) -o $@ t_language.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_motion.c $(call RT_LINK,horizon)
 run: $(B)/t_pad_motion
@@ -358,8 +358,8 @@ $(B)/t_haptics: t_haptics.c ../hle_haptics.c ../hle_haptics.h ../dm_input.h | $(
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c ../hle_haptics.c -lm
 $(B)/t_time: t_time.c ../hle_time.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_time.c $(PLAT_LIB)
-$(B)/t_oe: t_oe.c ../hle_oe.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_oe.c $(PLAT_LIB)
+$(B)/t_oe: t_oe.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_oe.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_condvar: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wno-unused-function -DDM_TEST_HOOKS -I.. $(GINC) -o $@ t_condvar.c t_condvar_stub.c ../hle_thread.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 $(B)/t_condvar_old: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
@@ -444,8 +444,8 @@ memory-profile: $(B)/t_svc_memory
 	DM_TEST_BUILD=$(B) $(PYTHON) test_memory_profile.py
 
 # A native blocking notification wait must release the thread's guest core.
-$(B)/t_notify_sched: t_notify_sched.c t_condvar_stub.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_notify_sched.c t_condvar_stub.c $(call RT_LINK,scheduler) $(PLAT_LIB)
+$(B)/t_notify_sched: t_notify_sched.c t_condvar_stub.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_notify_sched.c t_condvar_stub.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: notify-scheduler
 notify-scheduler: $(B)/t_notify_sched
 	$(B)/t_notify_sched
@@ -938,5 +938,5 @@ $(B)/t_peanuts_audren_svc: t_peanuts_audren_svc.c ../hle_audren_svc.c ../hle_sf.
 pause-native-wait: $(B)/t_pause_native_wait
 	$(B)/t_pause_native_wait
 peanuts-host: pause-native-wait
-$(B)/t_pause_native_wait: t_pause_native_wait.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_pause_native_wait.c $(call RT_LINK,scheduler) $(PLAT_LIB)
+$(B)/t_pause_native_wait: t_pause_native_wait.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_pause_native_wait.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)

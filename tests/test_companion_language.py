@@ -8,6 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .native_tools import host_hal_lib
+else:
+    from native_tools import host_hal_lib
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # By hand: the console's code, the runtime's Settings::Language name for it, and the number PnRtConfig.language carries
@@ -17,7 +22,7 @@ EXPECTED = [
     ('es-419', 'SpanishLatin', 15), ('zh-Hans', 'ChineseSimplified', 16), ('zh-Hant', 'ChineseTraditional', 17), ('pt-BR', 'PortugueseBrazilian', 18),
     ('pl', 'Polish', 19), ('th', 'Thai', 20),
 ]
-# Tags as a phone or a player writes them, mapped by dm_lang_code first
+# Tags as a phone or a player writes them, mapped to a code first (crates/rt-horizon/src/language.rs)
 TAGS = [('fr-FR', 3), ('de_DE', 4), ('zh-TW', 17), ('zh-CN', 16), ('es-MX', 15), ('pt-br', 18), ('en-AU', 13), ('xx', 2), ('', 2)]
 
 
@@ -25,23 +30,25 @@ TAGS = [('fr-FR', 3), ('de_DE', 4), ('zh-TW', 17), ('zh-CN', 16), ('es-MX', 15),
 class CompanionLanguage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        lib = host_hal_lib()
         cls.temp = tempfile.TemporaryDirectory(prefix='companion-language-')
         src = (ROOT / 'engine/host/hle_oe.c').read_text(encoding='utf-8')
-        begin = src.index('static int dm_lang_code(')
+        begin = src.index('static int dm_lang(void) {')
         end = src.index('int dm_lang_index(void) {', begin)
         end = src.index('\n}\n', end) + 3
         harness = Path(cls.temp.name) / 'lang.c'
-        harness.write_text('''#include <ctype.h>
-#include <stdio.h>
+        harness.write_text('''#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pn_horizon.h"
 #define LOG(...) ((void)0)
 #define pn_env_get getenv
 ''' + src[begin:end] + '''
 int main(void) { printf("%d\\n", dm_lang_index()); return 0; }
 ''', encoding='utf-8')
         cls.exe = Path(cls.temp.name) / 'lang'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Wno-unused-function', str(harness), '-o', str(cls.exe)], check=True)
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Wno-unused-function', '-I', str(ROOT / 'engine/include'), str(harness), str(lib), '-lpthread', '-ldl', '-lm',
+                        '-o', str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):

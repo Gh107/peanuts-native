@@ -188,6 +188,16 @@
 #define PN_KEY_STEPS (1 << 20)
 
 /**
+ * How many languages the console has.
+ */
+#define PN_LANGUAGES 20
+
+/**
+ * American English, which a game gets when `DM_LANG` asks for nothing the console has.
+ */
+#define PN_LANGUAGE_DEFAULT 1
+
+/**
  * The default Miis of a console.
  */
 #define PN_MII_DEFAULTS 6
@@ -1843,6 +1853,46 @@ void pn_hz_keys_sort_steps(struct PnKeyStep *steps,
  */
 bool pn_hz_keys_all_framed(const struct PnKeyStep *steps,
                            size_t count);
+
+/**
+ * The language a tag asks for, its place in the list; -1 when the console has none for it.
+ *
+ * # Safety
+ * `tag` must be a NUL-terminated string.
+ */
+int32_t pn_hz_language_of_tag(const char *tag);
+
+/**
+ * The code of a language as a string, "" for a place not in the list.
+ */
+const char *pn_hz_language_name(int32_t language);
+
+/**
+ * The same as `nn::settings::LanguageCode`, a `char[8]` the SDK returns by value, filled up with zeros.
+ */
+uint64_t pn_hz_language_code(int32_t language);
+
+/**
+ * `nn::settings::operator==` of a language and a code (up to 8 bytes; a 0 ends it earlier).
+ *
+ * The real operators compare bytes with the language's own code. Older games (Super Mario Odyssey, SDK 7.3.2) compare
+ * GetDesiredLanguage's code for Chinese only with Language::Chinese (6) and Taiwanese (11), so the system must hand them zh-CN /
+ * zh-TW, while `DM_LANG` carries zh-Hans / zh-Hant (the NSP script's spelling for the control data's Simplified and Traditional
+ * Chinese). Which spelling the system picks for a title is not known: both spellings of one script match here instead, in both
+ * operator directions. Do not rewrite GetDesiredLanguage or collapse the list: newer games use the distinct entries and their
+ * places (SimplifiedChinese 15 / TraditionalChinese 16).
+ *
+ * # Safety
+ * `text` must be readable for 8 bytes or up to its 0.
+ */
+bool pn_hz_language_is(int32_t language,
+                       const char *text);
+
+/**
+ * The region of a console that speaks the language, `nn::settings::system::RegionCode`: 0 Japan, 1 the Americas, 2 Europe, 4 Hong
+ * Kong, Taiwan and Korea. 3 (Australia) and 5 (China) are left out: no language points at them alone.
+ */
+int32_t pn_hz_language_region(int32_t language);
 
 /**
  * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.

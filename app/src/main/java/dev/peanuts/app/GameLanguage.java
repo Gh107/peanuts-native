@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * The game's language (Game settings › Game language): one of the console's language codes (nn::settings::LanguageCode), passed to the host as DM_LANG, or the
- * phone's language (the default), mapped to the console's code as the host maps DM_LANG (hle_oe.c dm_lang_code: fr-FR is fr, pl-PL is pl, th-TH is th, es-MX is es-419, zh-TW is zh-Hant).
+ * phone's language (the default), mapped to the console's code as the host maps DM_LANG (rt-horizon language.rs: fr-FR is fr, pl-PL is pl, th-TH is th, es-MX is es-419, zh-TW is zh-Hant).
  * A phone language the console has no code for sets nothing: the host's default, en-US. A DM_LANG line of env.txt or the game's extra environment comes later and
  * wins. A language the game's NACP lacks becomes one it has (supported), as the console does. No Android classes: GameLanguageJvmTest runs it.   // #639
  */

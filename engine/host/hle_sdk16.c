@@ -1,6 +1,7 @@
 // What Horizon's system services (IPC) answer on newer SDKs (16.x): oe / time / pl (shared font) / vi vsync / diag. The host gives the values itself or says "unavailable".
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"
 #include "../include/pn_scheduler.h"   // DM_VK_PRESENT_DRAIN
 #include <fcntl.h>
 #include <pthread.h>
@@ -507,46 +508,26 @@ HLE_FORCE("_ZN2nn4diag6detail10VAbortImplEPKcS3_S3_iPKNS_6ResultEPKNS_2os17UserE
 HLE_FORCE("_ZN2nn4diag13GetSymbolNameEPcmm", "symbol name; the host provides none (empty string)", uint64_t, h_diag_SymName, char *buf, size_t n, uint64_t addr) { (void)addr; if (buf && n) buf[0] = 0; return 0; }
 
 // ---------- settings: language enum <-> language code ----------
-// On the real device MakeLanguageCode asks the settings service; the table is public and fixed (nn::settings::Language order, then Polish and Thai: the list SDK 21 holds itself has 18 codes and ends pt-BR, pl, th, at sdk+0xc62b5c in Ocarina of Time). LanguageCode = char[8]
-static const char *const k_lang_code[] = {"ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt", "ru", "zh-TW", "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR", "pl", "th"};
-// The real operators compare bytes with MakeLanguageCode(lang). Older games (Super Mario Odyssey, SDK 7.3.2) compare
-// GetDesiredLanguage's code for Chinese only with Language::Chinese (6) and Taiwanese (11), so the system must hand
-// them zh-CN / zh-TW, while DM_LANG carries zh-Hans / zh-Hant (the NSP script's spelling for the control data's
-// Simplified and Traditional Chinese). Which spelling the system picks for a title is not known: both spellings of
-// one script match here instead, in both operator directions. Do not rewrite GetDesiredLanguage or collapse Make /
-// the available list: newer games use the distinct entries and their indices (SimplifiedChinese 15 / TraditionalChinese 16).
-static unsigned language_code_matches(int32_t lang, const char *code) {
-    if ((unsigned)lang >= sizeof k_lang_code / sizeof *k_lang_code) return 0;
-    if (!strncmp(k_lang_code[lang], code, 8)) return 1;
-    switch (lang) {
-        case 6:  return !strncmp(code, "zh-Hans", 8);
-        case 15: return !strncmp(code, "zh-CN", 8);
-        case 11: return !strncmp(code, "zh-Hant", 8);
-        case 16: return !strncmp(code, "zh-TW", 8);
-        default: return 0;
-    }
-}
+// On the real device MakeLanguageCode asks the settings service; the table is public and fixed. It and the comparison are in crates/rt-horizon/src/language.rs
 HLE_FORCE("_ZN2nn8settingseqERKNS0_8LanguageERKNS0_12LanguageCodeE", "language enum vs. language code comparison (returns bool)", unsigned, h_set_LangEq, const int32_t *lang, const char *code) {
-    return language_code_matches(*lang, code);
+    return pn_hz_language_is(*lang, code);
 }
 // The reversed comparison and making a code from the enum (Super Mario 3D World + Bowser's Fury, SDK 10: its first comparison in nnMain connected to the settings service)
 HLE_FORCE("_ZN2nn8settingseqERKNS0_12LanguageCodeERKNS0_8LanguageE", "language code vs. language enum comparison (returns bool)", unsigned, h_set_LangEq2, const char *code, const int32_t *lang) {
-    return language_code_matches(*lang, code);
+    return pn_hz_language_is(*lang, code);
 }
 HLE_FORCE("_ZN2nn8settings12LanguageCode4MakeENS0_8LanguageE", "language enum → language code (8 bytes returned by value)", uint64_t, h_set_LangMake, int lang) {
-    char code[8] = {0};
-    if ((unsigned)lang < sizeof k_lang_code / sizeof *k_lang_code) strncpy(code, k_lang_code[lang], sizeof code);
-    uint64_t v; memcpy(&v, code, 8); return v;
+    return pn_hz_language_code(lang);
 }
 // Every language code the system offers, in nn::settings::Language order, as the settings service lists them; returns how many were written (Paper Mario: The Thousand-Year Door, SDK 15:
 // nnMain asks for 32 and takes the index of GetDesiredLanguage's code in the list as its language, main+0x327888; the SDK's own version aborted in sm::Initialize)
 HLE_FORCE("_ZN2nn8settings25GetAvailableLanguageCodesEPNS0_12LanguageCodeEi", "available language codes (the fixed system table)", int, h_set_AvailLang, char *out, int count) {
     int n = 0;
-    for (; n < count && n < (int)(sizeof k_lang_code / sizeof *k_lang_code); n++) { memset(out + 8 * n, 0, 8); strncpy(out + 8 * n, k_lang_code[n], 8); }
+    for (; n < count && n < PN_LANGUAGES; n++) { uint64_t code = pn_hz_language_code(n); memcpy(out + 8 * n, &code, 8); }
     return n;
 }
 // How many codes that list holds (Catherine: Full Body, SDK 8.2.1: nnMain compares LanguageCode::Make(0 … count − 1) with GetDesiredLanguage's code and keeps the matching index,
 // main+0x117590; the SDK's own version aborted in sm::Initialize)
 HLE_FORCE("_ZN2nn8settings29GetAvailableLanguageCodeCountEv", "number of available language codes (the fixed system table)", int, h_set_AvailLangN, void) {
-    return (int)(sizeof k_lang_code / sizeof *k_lang_code);
+    return PN_LANGUAGES;
 }

@@ -1,5 +1,5 @@
 """Game settings › Game language (app GameLanguage.java) on the JVM: the phone's language (the default) mapped to the console's language code as the host maps
-DM_LANG (hle_oe.c dm_lang_code, tested by engine/host/tests/t_oe.c), a picked code passed as it is, and nothing set for a phone language the console does not have.
+DM_LANG (crates/rt-horizon/src/language.rs, tested by engine/host/tests/t_oe.c), a picked code passed as it is, and nothing set for a phone language the console does not have.
 The tag pairs of t_oe.c are read from it and must map alike here. Skipped without a JDK."""
 import re
 import shutil
@@ -55,12 +55,12 @@ class GameLanguage(unittest.TestCase):
         got = self.run_on(*[f'- {t}' for t, _ in pairs])
         self.assertEqual([g[0] for g in got], [f'DM_LANG={c}' for _, c in pairs])
 
-    def test_codes_are_the_hosts(self):   # the picker offers only codes the host's settings table has (hle_sdk16.c k_lang_code, zh-CN / zh-TW as zh-Hans / zh-Hant)
+    def test_codes_are_the_hosts(self):   # the picker offers only codes the host's settings table has (rt-horizon language.rs CODES, zh-CN / zh-TW as zh-Hans / zh-Hant)
         src = SRC.read_text(encoding='utf-8')
         match = re.search(r'CODES = \{([^}]*)\}', src)
         assert match is not None   # require the source pattern before reading it.
         codes = re.findall(r'"([^"]+)"', match.group(1))
-        match = re.search(r'k_lang_code\[\] = \{([^}]*)\}', (REPO / 'engine/host/hle_sdk16.c').read_text(encoding='utf-8'))
+        match = re.search(r'static CODES: [^=]*= \[([^\]]*)\];', (REPO / 'crates/rt-horizon/src/language.rs').read_text(encoding='utf-8'))
         assert match is not None   # require the source pattern before reading it.
         table = re.findall(r'"([^"]+)"', match.group(1))
         self.assertEqual(sorted(set(codes) - set(table)), [])

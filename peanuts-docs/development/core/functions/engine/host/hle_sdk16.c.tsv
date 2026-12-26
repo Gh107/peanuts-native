@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
+function	language_code_matches			moved	crates/rt-horizon/src/language.rs::pn_hz_language_is	crates/rt-horizon/src/language.rs::both_spellings_of_a_chinese_match_and_nothing_else_does	
 function	mtl_link_wait_vsync		ba5eb6f58a	gone			replaced by gpb_link_wait_vsync in upstream #3446
