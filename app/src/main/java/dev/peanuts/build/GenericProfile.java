@@ -60,7 +60,7 @@ public final class GenericProfile {
             // Brand-new .pnk-only game before --own-profile writes the host profile.bin; skip DM_PROFILE_PATH cleanly.
             return Collections.emptyList();
         }
-        File seed = kept ? Kits.kept(packDir, Kits.SEED) : kit != null ? kit[1] : asset(c, new File(dir, titleId + ".seed"), installed, false);
+        File seed = seed(c, new File(dir, titleId + ".seed"), installed, titleId, packDir, pnkInstalled, kept, kit);
         // The game's programs (vertex and pixel shader pairs): their shader parts are compiled before the game starts (rt-vk-backend pipeline/prepare.rs).
         File pairs = pairs(c, new File(dir, titleId + ".pairs"), installed, titleId, packDir);
         File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : kit != null ? kit[2] : asset(c, new File(dir, titleId + ".programs"), installed, false);
@@ -231,6 +231,10 @@ public final class GenericProfile {
         Files.createDirectories(d.toPath());
         // What a build with a kit of the releases page left (Kits.keep): this one used none of it, and its record may say "unsigned", which stops a start
         for (String old : new String[] {Kits.RECORD, Kits.PROFILE, Kits.SEED, Kits.PROGRAMS}) Files.deleteIfExists(new File(d, old).toPath());
+        File pnkSeed = new File(game, "vk_prewarm.bin");
+        if (pnkSeed.isFile() && pnkSeed.length() > 0) {
+            Files.copy(pnkSeed.toPath(), new File(d, Kits.SEED).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
         InputStream[] t = new InputStream[ProfilePairs.TABLES.length];
         try {
             for (int i = 0; i < t.length; i++) { File f = new File(game, ProfilePairs.TABLES[i]); t[i] = f.isFile() ? new FileInputStream(f) : null; }
@@ -242,6 +246,20 @@ public final class GenericProfile {
 
     /** A list the pack keeps of the .pnk kit it was built with (keepLists), else null */
     private static File ofPnk(File packDir, String name) { return packDir == null || "none".equals(PnkStore.builtWith(packDir)) ? null : Kits.kept(packDir, name); }
+
+    /**
+     * Resolves the prewarm seed: the seed kept in `&lt;pack&gt;/kit/seed.bin` by keepLists, else `seeds/vk_prewarm.bin`
+     * from an installed `.pnk` kit, else the release kit's or APK asset's seed.
+     */
+    private static File seed(Context c, File dest, long installed, String titleId, File packDir, boolean pnkInstalled, boolean kept, File[] kit) throws IOException {
+        File of = ofPnk(packDir, Kits.SEED);
+        if (of != null && of.length() > 0) return of;
+        if (pnkInstalled) {
+            File fromPnk = PnkStore.extractSeed(c, titleId, new File(dest.getParentFile(), titleId + ".pnk.seed"));
+            if (fromPnk != null && fromPnk.length() > 0) return fromPnk;
+        }
+        return kept ? Kits.kept(packDir, Kits.SEED) : kit != null ? kit[1] : asset(c, dest, installed, false);
+    }
 
     /**
      * The game's pairs, made from its profile's tables in the APK's tools.zip (ProfilePairs) once per installed APK, as an asset is copied;

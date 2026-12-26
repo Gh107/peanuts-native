@@ -272,6 +272,429 @@ public final class RuntimeEnvBridgeJvmTest {
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("ok runtime_env_bridge", run.stdout)
 
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_generic_profile_pnk_seed_resolution(self) -> None:
+        from tests import test_pnk_importer as imp
+
+        sources = {
+            "android/content/pm/PackageManager.java": """package android.content.pm;
+public class PackageManager {
+    public static class NameNotFoundException extends Exception {}
+    public long lastUpdateTime = 1700000000123L;
+    public PackageManager getPackageInfo(String pkg, int flags) throws NameNotFoundException { return this; }
+}
+""",
+            "android/content/res/AssetFileDescriptor.java": """package android.content.res;
+import java.io.*;
+public class AssetFileDescriptor implements Closeable {
+    private final File file;
+    private final long start, length;
+    public AssetFileDescriptor(File file, long start, long length) { this.file = file; this.start = start; this.length = length; }
+    public long getStartOffset() { return start; }
+    public long getLength() { return length; }
+    public FileInputStream createInputStream() throws IOException { return new FileInputStream(file); }
+    public void close() {}
+}
+""",
+            "android/content/Context.java": """package android.content;
+import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
+import java.io.*;
+public class Context {
+    public final PackageManager pm = new PackageManager();
+    public PackageManager getPackageManager() { return pm; }
+    public String getPackageName() { return "test"; }
+    public File getFilesDir() { return new File("private"); }
+    public File getCacheDir() { return new File("private/cache"); }
+    public Context getAssets() { return this; }
+    public Context getApplicationContext() { return this; }
+    public String[] list(String dir) { return new String[0]; }
+    public InputStream open(String path) throws IOException { throw new FileNotFoundException(path); }
+    public AssetFileDescriptor openFd(String path) throws IOException { throw new FileNotFoundException(path); }
+}
+""",
+            "android/util/Log.java": "package android.util; public class Log { public static int i(String t, String m) { return 0; } }\n",
+            "dev/peanuts/build/ModdedBuild.java": "package dev.peanuts.build; class ModdedBuild { static boolean isVariantPack(java.io.File f) { return false; } }\n",
+            "dev/peanuts/app/BuildConfig.java": """package dev.peanuts.app;
+public class BuildConfig {
+    public static boolean NX_GENERIC_HOST = true;
+    public static String NX_KITS = "bundled", VERSION_NAME = "0.2.0", NX_KITS_KEY = "", NX_PROFILES = "", NX_DMSH_VK_CHAIN = "";
+    public static boolean NX_MOD_KITS = false;
+}
+""",
+            "org/json/JSONException.java": imp.ORG_JSON_EXCEPTION,
+            "org/json/JsonParser.java": imp.ORG_JSON_SHIM,
+            "org/json/JSONObject.java": imp.ORG_JSON_OBJECT_JAVA,
+            "org/json/JSONArray.java": imp.ORG_JSON_ARRAY_JAVA,
+            "PnkSeedJvmTest.java": """import android.content.Context;
+import dev.peanuts.build.GenericProfile;
+import dev.peanuts.build.Kits;
+import dev.peanuts.build.PnkImporter;
+import dev.peanuts.build.PnkStore;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+
+public final class PnkSeedJvmTest {
+    private static final String TITLE = "0100112233445566";
+
+    private static void check(boolean ok, String msg) {
+        if (!ok) throw new AssertionError(msg);
+    }
+
+    private static Path envPath(List<String> env, String key) {
+        String prefix = key + "=";
+        for (String line : env) {
+            if (line.startsWith(prefix)) {
+                String v = line.substring(prefix.length());
+                return v.isEmpty() ? null : Path.of(v);
+            }
+        }
+        throw new AssertionError("missing " + key + " in " + env);
+    }
+
+    private static void writeMeta(File pnkRoot) throws Exception {
+        PnkImporter.ProbeResult probe = new PnkImporter.ProbeResult(
+                "kit.test", TITLE, "Test Game", "1.0.0", "summary",
+                java.util.Collections.emptyList(), "GPL-3.0-only",
+                0, java.util.Collections.emptyList(), "in_window", PnkImporter.BaselineStatus.IN_WINDOW,
+                "signed", PnkImporter.Tier.OFFICIAL, java.util.Collections.emptyList(),
+                new PnkImporter.Capabilities(
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        PnkImporter.CapabilityState.NOT_REQUESTED,
+                        false, false, false),
+                java.util.Collections.emptyMap(), "playable", "high",
+                false, false, false);
+        PnkImporter.InstallResult result = new PnkImporter.InstallResult(
+                "kit.test", TITLE, "1.0.0", PnkImporter.Tier.OFFICIAL, 0, null, 0, 0);
+        PnkStore.recordInstall(pnkRoot, probe, result);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Context c = new Context();
+        File pack = Files.createDirectories(Path.of("pack")).toFile();
+        Files.write(new File(pack, "profile.bin").toPath(), new byte[] {'R', 'P', 'N', 'P', 1, 0, 0, 0});
+        PnkStore.recordBuilt(pack, "kit.test 1.0.0 abcdef");
+
+        // 1. keepLists copies vk_prewarm.bin -> <pack>/kit/seed.bin and envLines prefers it.
+        File gameWithSeed = Files.createDirectories(Path.of("placed-with-seed")).toFile();
+        byte[] keptSeedBytes = new byte[] {11, 22, 33, 44};
+        Files.write(new File(gameWithSeed, "vk_prewarm.bin").toPath(), keptSeedBytes);
+        GenericProfile.keepLists(pack, gameWithSeed);
+        File keptSeed = new File(new File(pack, Kits.PACK_KIT), Kits.SEED);
+        check(keptSeed.isFile() && Arrays.equals(Files.readAllBytes(keptSeed.toPath()), keptSeedBytes), "keepLists must copy vk_prewarm.bin to kit/seed.bin");
+        Path resolvedKept = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED");
+        check(resolvedKept != null && resolvedKept.toFile().getCanonicalPath().equals(keptSeed.getCanonicalPath()),
+                "envLines must use kit/seed.bin: " + resolvedKept);
+
+        // 2. keepLists without vk_prewarm.bin clears stale kit/seed.bin.
+        File gameNoSeed = Files.createDirectories(Path.of("placed-no-seed")).toFile();
+        GenericProfile.keepLists(pack, gameNoSeed);
+        check(!keptSeed.exists(), "stale kit/seed.bin must be removed when game has no vk_prewarm.bin");
+
+        // 3. No kit/seed.bin and no installed .pnk seed -> DM_PROFILE_SEED=.
+        check(envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED") == null,
+                "expected empty DM_PROFILE_SEED when neither kept nor installed seed exists");
+
+        // 4. Installed .pnk with seeds/vk_prewarm.bin -> extracted and emitted.
+        File pnkRoot = PnkStore.dir(c);
+        File kitSeeds = new File(PnkStore.kitDir(pnkRoot, TITLE), "seeds");
+        Files.createDirectories(kitSeeds.toPath());
+        byte[] pnkSeedBytes = new byte[] {55, 66, 77, 88, 99};
+        Files.write(new File(kitSeeds, "vk_prewarm.bin").toPath(), pnkSeedBytes);
+        writeMeta(pnkRoot);
+
+        Path extracted = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED");
+        check(extracted != null && Arrays.equals(Files.readAllBytes(extracted), pnkSeedBytes),
+                "envLines must extract seeds/vk_prewarm.bin from installed .pnk");
+        check(extracted.getFileName().toString().equals(TITLE + ".pnk.seed"),
+                "unexpected extracted seed filename: " + extracted);
+
+        // 5. Updating seeds/vk_prewarm.bin refreshes cached extraction.
+        byte[] updatedSeedBytes = new byte[] {1, 3, 5, 7, 9, 11};
+        Files.write(new File(kitSeeds, "vk_prewarm.bin").toPath(), updatedSeedBytes);
+        writeMeta(pnkRoot);
+        Path refreshed = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED");
+        check(refreshed != null && Arrays.equals(Files.readAllBytes(refreshed), updatedSeedBytes),
+                "envLines must refresh cached .pnk.seed when kit content changes");
+
+        // 6. Removing seeds/vk_prewarm.bin cleans up stale .pnk.seed and returns empty DM_PROFILE_SEED=.
+        Files.delete(new File(kitSeeds, "vk_prewarm.bin").toPath());
+        writeMeta(pnkRoot);
+        check(envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED") == null,
+                "expected empty DM_PROFILE_SEED after seed removal");
+        check(!Files.exists(refreshed), "stale .pnk.seed must be deleted when seed disappears");
+
+        // 7. Re-check keepLists + envLines when both kept and installed seed exist: kept wins.
+        Files.write(new File(kitSeeds, "vk_prewarm.bin").toPath(), pnkSeedBytes);
+        writeMeta(pnkRoot);
+        GenericProfile.keepLists(pack, gameWithSeed);
+        Path prefersKept = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_PROFILE_SEED");
+        check(prefersKept != null && prefersKept.toFile().getCanonicalPath().equals(keptSeed.getCanonicalPath()),
+                "kit/seed.bin must take precedence over installed .pnk seed");
+
+        System.out.println("ok pnk_seed_resolution");
+    }
+}
+""",
+        }
+        build = ROOT / "app/src/main/java/dev/peanuts/build"
+        mods = ROOT / "app/src/main/java/dev/peanuts/mods"
+        with tempfile.TemporaryDirectory(prefix="pnk-phase3-seed-") as td:
+            work = Path(td)
+            for rel, code in sources.items():
+                p = work / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(code, encoding="utf-8", newline="\n")
+            comp = subprocess.run(
+                [
+                    "javac",
+                    "-d",
+                    ".",
+                    *sources.keys(),
+                    *(
+                        str(build / n)
+                        for n in (
+                            "GenericProfile.java",
+                            "ProfileForm.java",
+                            "ProfilePairs.java",
+                            "ProfileManifest.java",
+                            "Kits.java",
+                            "ModKits.java",
+                            "KitNotes.java",
+                            "BuildListener.java",
+                            "BuildLogBundle.java",
+                            "BuildLog.java",
+                            "PnkStore.java",
+                            "PnkImporter.java",
+                            "PnkNative.java",
+                        )
+                    ),
+                    *(
+                        str(mods / n)
+                        for n in ("ModPort.java", "PortInstall.java", "ModStore.java", "Bflan.java", "Bflyt.java", "Bntx.java", "Msbt.java", "Sarc.java")
+                    ),
+                ],
+                cwd=str(work),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+            run = subprocess.run(["java", "-ea", "PnkSeedJvmTest"], cwd=str(work), capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("ok pnk_seed_resolution", run.stdout)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK required")
+    def test_job_state_clears_stale_error_id(self) -> None:
+        from tests import test_pnk_importer as imp
+
+        sources = {
+            "android/content/pm/PackageManager.java": """package android.content.pm;
+public class PackageManager {
+    public long lastUpdateTime = 1L;
+    public PackageManager getPackageInfo(String pkg, int flags) { return this; }
+}
+""",
+            "android/content/Context.java": """package android.content;
+import android.content.pm.PackageManager;
+import java.io.File;
+public class Context {
+    public PackageManager getPackageManager() { return new PackageManager(); }
+    public String getPackageName() { return "test"; }
+    public File getFilesDir() { return new File("private"); }
+    public File getCacheDir() { return new File("private/cache"); }
+    public File getNoBackupFilesDir() { return new File("private/nobackup"); }
+}
+""",
+            "android/os/Process.java": "package android.os; public class Process { public static int myPid() { return 42; } }\n",
+            "org/json/JSONException.java": "package org.json; public class JSONException extends Exception { public JSONException(String m) { super(m); } }\n",
+            "org/json/JSONArray.java": """package org.json;
+import java.util.*;
+public class JSONArray {
+    private final List<Object> items = new ArrayList<>();
+    public JSONArray() {}
+    public JSONArray(Collection<?> c) { if (c != null) items.addAll(c); }
+    public int length() { return items.size(); }
+    public JSONArray put(Object v) { items.add(v); return this; }
+    public JSONArray put(int v) { items.add(v); return this; }
+    public JSONArray put(long v) { items.add(v); return this; }
+    public String optString(int i, String d) { return i < items.size() ? String.valueOf(items.get(i)) : d; }
+    public int optInt(int i, int d) { return i < items.size() && items.get(i) instanceof Number ? ((Number) items.get(i)).intValue() : d; }
+    public long optLong(int i, long d) { return i < items.size() && items.get(i) instanceof Number ? ((Number) items.get(i)).longValue() : d; }
+    public String optString(int i) { return optString(i, ""); }
+    public int optInt(int i) { return optInt(i, 0); }
+    public long optLong(int i) { return optLong(i, 0L); }
+}
+""",
+            "org/json/JSONObject.java": """package org.json;
+import java.util.*;
+public class JSONObject {
+    public static final Object NULL = new Object();
+    private final Map<String, Object> m = new LinkedHashMap<>();
+    public JSONObject() {}
+    public JSONObject(String s) throws JSONException {}
+    public JSONObject put(String k, Object v) throws JSONException { m.put(k, v); return this; }
+    public JSONObject put(String k, int v) throws JSONException { m.put(k, v); return this; }
+    public JSONObject put(String k, long v) throws JSONException { m.put(k, v); return this; }
+    public JSONObject put(String k, boolean v) throws JSONException { m.put(k, v); return this; }
+    public Object remove(String k) { return m.remove(k); }
+    public boolean has(String k) { return m.containsKey(k); }
+    public boolean isNull(String k) { return !m.containsKey(k) || m.get(k) == NULL; }
+    public String optString(String k) { return optString(k, ""); }
+    public String optString(String k, String d) { Object v = m.get(k); return v == null || v == NULL ? d : String.valueOf(v); }
+    public int optInt(String k) { return optInt(k, 0); }
+    public int optInt(String k, int d) { Object v = m.get(k); return v instanceof Number ? ((Number) v).intValue() : d; }
+    public long optLong(String k) { return optLong(k, 0L); }
+    public long optLong(String k, long d) { Object v = m.get(k); return v instanceof Number ? ((Number) v).longValue() : d; }
+    public boolean optBoolean(String k) { return optBoolean(k, false); }
+    public boolean optBoolean(String k, boolean d) { Object v = m.get(k); return v instanceof Boolean ? (Boolean) v : d; }
+    public JSONObject optJSONObject(String k) { Object v = m.get(k); return v instanceof JSONObject ? (JSONObject) v : null; }
+    public JSONObject getJSONObject(String k) throws JSONException { JSONObject o = optJSONObject(k); if (o == null) throw new JSONException(k); return o; }
+    public JSONArray optJSONArray(String k) { Object v = m.get(k); return v instanceof JSONArray ? (JSONArray) v : null; }
+    public Iterator<String> keys() { return m.keySet().iterator(); }
+    public String toString(int indent) throws JSONException { return m.toString(); }
+    public String toString() { return m.toString(); }
+}
+""",
+            "dev/peanuts/app/BuildConfig.java": """package dev.peanuts.app;
+public class BuildConfig {
+    public static String NX_PACK_ENGINE = "native", NX_DMSH_CHAIN = "a", NX_DMSH_VK_CHAIN = "b", NX_XLATE_SOURCE = "c";
+    public static int VERSION_CODE = 1;
+}
+""",
+            "dev/peanuts/app/DumpCheck.java": """package dev.peanuts.app;
+import java.io.File;
+public class DumpCheck {
+    public static class Result {
+        public String titleId = "0100112233445566", version = "1.0.0";
+        public File dump = new File("dump"), work = new File("work");
+        public boolean untested = false;
+        public int program = 0;
+    }
+}
+""",
+            "dev/peanuts/app/Profile.java": """package dev.peanuts.app;
+public class Profile {
+    public String name = "Test";
+    public long shaderTotal = 0;
+    public static Profile of(String id) { return null; }
+    public static String versionName(long v) { return String.valueOf(v); }
+}
+""",
+            "dev/peanuts/app/PrepareText.java": """package dev.peanuts.app;
+public class PrepareText {
+    public static final String FIX_RETRY = "retry", FIX_UPDATE = "update", CAUSE_ADDON = "addon";
+    public static class Failure {
+        public final String text, detail, fix, id, cause;
+        public final int lacks, of;
+        public Failure(String text, String detail, String fix, String id) {
+            this.text = text; this.detail = detail; this.fix = fix; this.id = id; this.cause = ""; this.lacks = 0; this.of = 0;
+        }
+    }
+    public static String lower(String s) { return s; }
+    public static String capital(String s) { return s; }
+    public static String withNote(String a, String b, String c) { return a; }
+    public static String failedText(String a, String b, boolean c) { return b; }
+    public static String failedDetail(String a, String b, boolean c) { return b; }
+    public static String failureSummary(String a, String b, String c) { return b; }
+    public static String keepText(long a, long b) { return ""; }
+    public static String progressLine(long a, boolean b, long c, long d, String e, long f) { return ""; }
+    public static String stepCountText(String a, boolean b, long c, long d, String e) { return ""; }
+    public static String countText(boolean a, long b, long c, String d) { return ""; }
+    public static String quietText(long s) { return ""; }
+}
+""",
+            "dev/peanuts/app/Outputs.java": """package dev.peanuts.app;
+import java.io.File;
+import java.util.*;
+public class Outputs {
+    public static boolean[] redo(boolean[] a, boolean[] b, int[][] u) { return new boolean[a.length]; }
+    public static List<File> resultFolders(File a, File b, String c) { return Collections.emptyList(); }
+    public static File results(File a, File b, String c) { return new File(a, "res"); }
+    public static boolean codeComplete(File a, List<String> m) { return false; }
+    public static boolean libraryComplete(File a, String v) { return false; }
+    public static boolean complete(File a, boolean d) { return false; }
+    public static void deleteTree(File f) {}
+}
+""",
+            "dev/peanuts/app/Pack.java": "package dev.peanuts.app; public class Pack { public static boolean guestVulkan(String id) { return false; } }\n",
+            "dev/peanuts/app/PackPolicy.java": "package dev.peanuts.app; public class PackPolicy { public static final String HOT_AGAIN = \"\"; public static final int HOT_AGAIN_AT = 2; }\n",
+            "dev/peanuts/app/Prefs.java": """package dev.peanuts.app;
+import android.content.Context;
+public class Prefs {
+    public static Prefs open(Context c, String n) { return new Prefs(); }
+    public String getString(String k, String d) { return d; }
+    public Prefs edit() { return this; }
+    public Prefs putString(String k, String v) { return this; }
+    public boolean commit() { return true; }
+}
+""",
+            "dev/peanuts/build/ShaderUpgrade.java": """package dev.peanuts.build;
+import java.util.function.Function;
+public class ShaderUpgrade {
+    public static boolean onlyVkChainDiffers(Function<String, String> a, Function<String, String> b) { return false; }
+}
+""",
+            "dev/peanuts/build/NspDirect.java": "package dev.peanuts.build; import java.io.File; public class NspDirect { public static boolean isDirect(File f) { return false; } }\n",
+            "JobErrorIdJvmTest.java": """package dev.peanuts.app;
+import java.nio.file.Files;
+public final class JobErrorIdJvmTest {
+    private static void check(boolean ok, String msg) { if (!ok) throw new AssertionError(msg); }
+    public static void main(String[] args) throws Exception {
+        java.io.File pack = Files.createTempDirectory("job-pack").toFile();
+        Job job = Job.create(new DumpCheck.Result(), pack);
+
+        job.fail(new PrepareText.Failure("boom", "stack", PrepareText.FIX_RETRY, "E_TEST_1"));
+        check("failed".equals(job.o.optString("state")), "expected failed");
+        check("E_TEST_1".equals(job.o.optString("error_id")), "expected error_id E_TEST_1");
+        check("stack".equals(job.o.optString("error_detail")), "expected error_detail");
+
+        job.state("running", null, null);
+        check(!job.o.has("error_id"), "running must clear stale error_id");
+        check(!job.o.has("error_detail"), "running must clear stale error_detail");
+
+        job.fail(new PrepareText.Failure("boom2", "stack2", PrepareText.FIX_RETRY, "E_TEST_2"));
+        check("E_TEST_2".equals(job.o.optString("error_id")), "expected error_id E_TEST_2");
+
+        job.state("done", null, null);
+        check(!job.o.has("error_id"), "done must clear stale error_id");
+        check(!job.o.has("error_detail"), "done must clear stale error_detail");
+
+        System.out.println("ok job_error_id_cleared");
+    }
+}
+""",
+        }
+        job_java = ROOT / "app/src/ondevice/java/dev/peanuts/app/Job.java"
+        with tempfile.TemporaryDirectory(prefix="pnk-phase3-job-") as td:
+            work = Path(td)
+            for rel, code in sources.items():
+                p = work / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(code, encoding="utf-8", newline="\n")
+            comp = subprocess.run(
+                ["javac", "-d", ".", *sources.keys(), str(job_java)],
+                cwd=str(work),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+            run = subprocess.run(
+                ["java", "-ea", "dev.peanuts.app.JobErrorIdJvmTest"],
+                cwd=str(work),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("ok job_error_id_cleared", run.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

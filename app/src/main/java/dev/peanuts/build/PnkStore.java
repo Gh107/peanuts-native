@@ -556,6 +556,60 @@ public final class PnkStore {
         return null;
     }
 
+    /**
+     * Copies `seeds/vk_prewarm.bin` from the installed `.pnk` kit directory into `dest`, using a small
+     * sidecar key (content SHA-256, source length, and mtime) to avoid redundant copies. Removes any
+     * stale `dest` and sidecar and returns `null` when the kit is missing or lacks a non-empty seed.
+     */
+    public static File extractSeed(File pnkRoot, String titleId, File dest) throws IOException {
+        if (pnkRoot == null || dest == null || !isValidTitleId(titleId)) return null;
+        File parent = dest.getAbsoluteFile().getParentFile();
+        File sidecar = new File(parent, dest.getName() + ".key");
+        InstalledKit meta = installedMeta(pnkRoot, titleId);
+        if (meta == null) {
+            deleteQuietly(dest);
+            deleteQuietly(sidecar);
+            return null;
+        }
+        File dir = kitDir(pnkRoot, meta.titleId);
+        File src = firstReadableInside(dir, new File(dir, "seeds/vk_prewarm.bin"));
+        if (src == null) {
+            deleteQuietly(dest);
+            deleteQuietly(sidecar);
+            return null;
+        }
+        String key = (meta.contentSha256 != null && !meta.contentSha256.isEmpty() ? meta.contentSha256 : "no-sha")
+                + ":" + src.length() + ":" + src.lastModified();
+        if (dest.isFile() && dest.length() == src.length() && sidecar.isFile()) {
+            try {
+                String cached = new String(Files.readAllBytes(sidecar.toPath()), StandardCharsets.UTF_8);
+                if (key.equals(cached)) return dest;
+            } catch (IOException ignored) { }
+        }
+        if (parent != null) Files.createDirectories(parent.toPath());
+        File tmp = File.createTempFile(dest.getName(), ".tmp", parent);
+        boolean moved = false;
+        try {
+            try (InputStream in = new FileInputStream(src)) {
+                Files.copy(in, tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            moveReplacing(tmp, dest);
+            moved = true;
+        } finally {
+            if (!moved) deleteQuietly(tmp);
+        }
+        File keyTmp = File.createTempFile(sidecar.getName(), ".tmp", parent);
+        boolean keyMoved = false;
+        try {
+            Files.write(keyTmp.toPath(), key.getBytes(StandardCharsets.UTF_8));
+            moveReplacing(keyTmp, sidecar);
+            keyMoved = true;
+        } finally {
+            if (!keyMoved) deleteQuietly(keyTmp);
+        }
+        return dest;
+    }
+
     /** Removes `<pnkRoot>/<TITLE_ID>` and all contents. */
     public static boolean remove(File pnkRoot, String titleId) {
         if (pnkRoot == null || !isValidTitleId(titleId)) return false;
@@ -1653,6 +1707,10 @@ public final class PnkStore {
 
     public static File profileBinOf(Context c, String titleId) {
         return profileBinOf(dir(c), titleId);
+    }
+
+    public static File extractSeed(Context c, String titleId, File dest) throws IOException {
+        return extractSeed(dir(c), titleId, dest);
     }
 
     public static boolean remove(Context c, String titleId) {
