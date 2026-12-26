@@ -58,6 +58,9 @@ static int wait_for(int (*cond)(void), int ms) { for (int i = 0; i < ms / 10; i+
 static NfpDeviceHandle dev;
 static int state_is_removed(void) { return h_nfp_State(&dev) == ST_REMOVED; }
 static int state_is_found(void) { return h_nfp_State(&dev) == ST_FOUND; }
+// The host's own thread changes the state first and signals just after, so a check that saw the state waits for the event as a game does
+static int deactivated_once(void) { return sig(1) >= 1; }
+static int activated_twice(void) { return sig(0) >= 2; }
 static char dir[512];
 static int file_size(const char *name) { char p[600]; struct stat st; snprintf(p, sizeof p, "%s/%s", dir, name); return stat(p, &st) == 0 ? (int)st.st_size : -1; }
 static int area_written(void) { return file_size("area-0a0b0c0d.bin") == 0xd8 && file_size("common.txt") > 0; }
@@ -193,7 +196,7 @@ int main(int argc, char **argv) {
     CHECK(h_nfp_Unmount(&dev) == RES_OK, "unmounted");
     CHECK(h_nfp_State(&dev) == ST_FOUND, "still on the stand at first");
     CHECK(wait_for(state_is_removed, 2500), "lifted off on its own");
-    CHECK(sig(1) == 1, "deactivate signalled once");
+    CHECK(wait_for(deactivated_once, 1000) && sig(1) == 1, "deactivate signalled once");
     nxhost_peanuts_amiibo_status(st, sizeof st);
     CHECK(strstr(st, "on=\n") && strstr(st, "reads=2\n") && strstr(st, "access=0a0b0c0d\n"), "status: nothing on the stand, two mounts, the area opened last");
 
@@ -205,7 +208,7 @@ int main(int argc, char **argv) {
     CHECK(strstr(st, "ready=test-one\n") != NULL, "status: ready");
     CHECK(h_nfp_Start(&dev) == RES_OK && h_nfp_State(&dev) == ST_SEARCH, "the next search");
     CHECK(wait_for(state_is_found, 1500), "found by it");
-    CHECK(sig(0) == 2, "activate signalled again");
+    CHECK(wait_for(activated_twice, 1000) && sig(0) == 2, "activate signalled again");
     CHECK(h_nfp_Mount(&dev, 0, 3) == RES_OK && h_nfp_OpenArea(&dev, 0x0a0b0c0d) == NFP_RES(128), "the app's description had no area: this game has none");
     nxhost_peanuts_amiibo_remove();
     CHECK(h_nfp_State(&dev) == ST_REMOVED && sig(1) == 2 && h_nfp_TagInfo(&ti, &dev) == NFP_RES(97), "taken off by the app");
