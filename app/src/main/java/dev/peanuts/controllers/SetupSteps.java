@@ -19,7 +19,7 @@ public final class SetupSteps {
         Step(String part, boolean stick, String sw) { this.part = part; this.stick = stick; this.sw = sw; }
     }
 
-    // The keys the host can map (input_map.h's sources)
+    // The keys the host can map (gamepad.rs's sources)
     static final String[] MAPPABLE = {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2", "BUTTON_THUMBL", "BUTTON_THUMBR",
             "BUTTON_START", "BUTTON_SELECT", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "BUTTON_C", "BUTTON_Z"};
 

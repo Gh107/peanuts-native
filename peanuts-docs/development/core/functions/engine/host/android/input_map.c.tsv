@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	clamp1			moved	crates/rt-horizon/src/gamepad.rs::unit	crates/rt-horizon/src/gamepad.rs::a_right_stick_on_z_keeps_rx_out	
+function	mapped			moved	crates/rt-horizon/src/gamepad.rs::entry	crates/rt-horizon/src/gamepad.rs::a_controllers_own_map_wins_over_the_base	
+function	name_is			moved	crates/rt-horizon/src/gamepad.rs::add	crates/rt-horizon/src/gamepad.rs::a_map_is_read_entry_by_entry	
+function	nxin_key_button			moved	crates/rt-horizon/src/gamepad.rs::default_button	crates/rt-horizon/src/gamepad.rs::face_buttons_go_by_position_or_by_label	
+function	nxin_map_over			moved	crates/rt-horizon/src/gamepad.rs::pn_hz_gamepad_map_over	crates/rt-horizon/src/gamepad.rs::a_controllers_own_map_wins_over_the_base	
+function	nxin_map_parse			moved	crates/rt-horizon/src/gamepad.rs::pn_hz_gamepad_map_parse	crates/rt-horizon/src/gamepad.rs::an_unread_entry_is_cut_to_the_buffer	
+function	nxin_pad_axes			moved	crates/rt-horizon/src/gamepad.rs::axes	crates/rt-horizon/src/gamepad.rs::a_right_stick_on_z_keeps_rx_out	
+function	nxin_pad_axis			moved	crates/rt-horizon/src/gamepad.rs::axis	crates/rt-horizon/src/gamepad.rs::a_right_stick_on_z_keeps_rx_out	
+function	nxin_pad_button			moved	crates/rt-horizon/src/gamepad.rs::button	crates/rt-horizon/src/gamepad.rs::a_controllers_own_map_wins_over_the_base	
+function	nxin_pad_key			moved	crates/rt-horizon/src/gamepad.rs::key	crates/rt-horizon/src/gamepad.rs::a_key_mapped_to_nothing_is_still_the_pads	
+function	nxin_pad_out			moved	crates/rt-horizon/src/gamepad.rs::read	crates/rt-horizon/src/gamepad.rs::triggers_hold_until_well_released	
+function	nxin_pad_out_ex			moved	crates/rt-horizon/src/gamepad.rs::read	crates/rt-horizon/src/gamepad.rs::triggers_hold_until_well_released	
+function	nxin_pad_out_sticks			moved	crates/rt-horizon/src/gamepad.rs::read	crates/rt-horizon/src/gamepad.rs::only_the_right_stick_turns_over	
+function	nxin_src_of_key			moved	crates/rt-horizon/src/gamepad.rs::source_of	crates/rt-horizon/src/gamepad.rs::a_key_mapped_to_nothing_is_still_the_pads	
+function	nxin_stick			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
+function	nxin_stick_ex			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
+function	nxin_stick_range			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
