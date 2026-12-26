@@ -32,15 +32,15 @@ public final class Bridge {
     public static native int haptic();
     /** The newest game frame times in ms into out, oldest first: how many were written (0 before the first frame; engine/peanuts/peanuts_jni.c) */
     public static native int frameTimes(float[] out);
-    /** Where the frame-time bars sit in the overlay's top-right bitmap, in its pixels: the host paints a new bar there on every game frame (engine/peanuts/peanuts_graph.c); 0 size = none */
+    /** Where the frame-time bars sit in the overlay's top-right bitmap, in its pixels: the host paints a new bar there on every game frame (rt-companion graph.rs); 0 size = none */
     public static native void graphRect(int x, int y, int w, int h);
-    /** The columns the host splits that box into, 1..48 (engine/peanuts/peanuts_graph.c pn_graph_bars): the table's 48, the pill's fewer */
+    /** The columns the host splits that box into, 1..48 (rt-companion graph.rs): the table's 48, the pill's fewer */
     public static native void graphBars(int n);
-    /** On-pace bars light grey (the pill) or green (the table): peanuts_graph.c pn_graph_plain */
+    /** On-pace bars light grey (the pill) or green (the table): rt-companion graph.rs */
     public static native void graphPlain(boolean on);
-    /** The table's bars: on pace in the menu's yellow, slow orange, solid (peanuts_graph.c pn_graph_solid) */
+    /** The table's bars: on pace in the menu's yellow, slow orange, solid (rt-companion graph.rs) */
     public static native void graphSolid(boolean on);
-    /** The corner of the screen for the overlay's stats block (slot 1), as rt-vk-backend present/overlay.rs: 0 top left, 1 top right, 2 bottom left, 3 bottom right (engine/peanuts/peanuts_graph.c) */
+    /** The corner of the screen for the overlay's stats block (slot 1), as rt-vk-backend present/overlay.rs: 0 top left, 1 top right, 2 bottom left, 3 bottom right (rt-companion graph.rs) */
     public static native void overlayCorner(int corner);
 
     /** The console mode the game sees now: 1 docked, 0 handheld (engine/peanuts/peanuts_services.c, the host's oe::GetOperationMode); it can change while the game runs */

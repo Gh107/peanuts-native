@@ -1,18 +1,18 @@
-// the host side of the overlay's frame-time graph (peanuts_graph.h). The launcher's block (slot 1) is kept packed; every game frame the bars are painted into
-// the copy and the copy is given back to the host's overlay, so the graph moves at the game's frame rate while the rest of the block still changes twice a second.
-#include "peanuts_graph.h"
-#include "peanuts_frametime.h"
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/peanuts/peanuts_graph.c as it was in C, without its JNI. compare_graph.c checks crates/rt-companion/src/graph.rs against it.
+#pragma once
+#include <stdint.h>
+#include "../../../../engine/peanuts/peanuts_frametime.h"
+#define PN_GRAPH_BARS 48
+static int old_state(void);
+static int old_set(int slot, const void *px, int w, int h, int stride);
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define WINDOW PN_FT_CAP   // the frames the target is the median of (Hud.WINDOW)
-#define VIS __attribute__((visibility("default")))
-
-// A host without the overlay (Mac, tests) links without it
-__attribute__((weak)) int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
-__attribute__((weak)) int nxhost_overlay_state(void);   // below 0: the present does not draw the overlay (DM_VK_OVERLAY=0, or its pipeline failed) and the launcher's views do
+#define VIS static
 
 static pthread_mutex_t gr_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *gr_copy;       // the slot-1 block, w * h * 4 bytes
@@ -33,7 +33,7 @@ static void put(uint8_t *p, uint32_t rgb, int alpha) {
     p[3] = (uint8_t)alpha;
 }
 
-void pn_graph_draw(uint8_t *px, int stride, int x, int y, int w, int h, const float *ms, int n) {
+static void pn_graph_draw(uint8_t *px, int stride, int x, int y, int w, int h, const float *ms, int n) {
     if (!px || !ms || n <= 0 || w <= 0 || h <= 0 || x < 0 || y < 0) return;
     int sx = x >= 2 ? x - 2 : 0;
     for (int r = 0; r < h; r++) {   // each row from the background left of it, so a background that changes from top to bottom (the pill's sheen, PillBg) shows no box
@@ -91,7 +91,7 @@ static int lead_rows(const uint8_t *px, int stride, int w, int h) {
 }
 
 // The first `lead` rows moved below the others (a rotation of the rows), in place
-void pn_graph_rotate_rows(uint8_t *px, int stride, int w, int h, int lead) {
+static void pn_graph_rotate_rows(uint8_t *px, int stride, int w, int h, int lead) {
     if (!px || lead <= 0 || lead >= h || w <= 0) return;
     size_t rb = (size_t)w * 4;
     uint8_t *tmp = malloc(rb * (size_t)lead);
@@ -102,7 +102,7 @@ void pn_graph_rotate_rows(uint8_t *px, int stride, int w, int h, int lead) {
     free(tmp);
 }
 
-VIS void peanuts_ovl_block(int slot, void *px, int w, int h, int stride) {
+VIS void old_ovl_block(int slot, void *px, int w, int h, int stride) {
     if (slot != 1) return;
     pthread_mutex_lock(&gr_mu);
     if (!px || w <= 0 || h <= 0 || stride < w * 4) { free(gr_copy); gr_copy = NULL; gr_w = gr_h = 0; gr_shift = 0; pthread_mutex_unlock(&gr_mu); return; }
@@ -122,58 +122,33 @@ VIS void peanuts_ovl_block(int slot, void *px, int w, int h, int stride) {
     pthread_mutex_unlock(&gr_mu);
 }
 
-void pn_graph_plain(int on) { atomic_store(&gr_plain, on ? 1 : 0); }
-void pn_graph_solid(int on) { atomic_store(&gr_solid, on ? 1 : 0); }
-void pn_graph_bars(int n) { atomic_store(&gr_bars, n >= 1 && n <= PN_GRAPH_BARS ? n : PN_GRAPH_BARS); }
+static void pn_graph_plain(int on) { atomic_store(&gr_plain, on ? 1 : 0); }
+static void pn_graph_solid(int on) { atomic_store(&gr_solid, on ? 1 : 0); }
+static void pn_graph_bars(int n) { atomic_store(&gr_bars, n >= 1 && n <= PN_GRAPH_BARS ? n : PN_GRAPH_BARS); }
 
-void pn_graph_corner(int corner) { atomic_store(&gr_corner, (corner >= 0 && corner <= 4) || corner == 6 ? corner : 1); }
+static void pn_graph_corner(int corner) { atomic_store(&gr_corner, (corner >= 0 && corner <= 4) || corner == 6 ? corner : 1); }
 
 // The corner of an overlay slot for the host's present (vka_present.c): the stats block (slot 1) where the launcher says; the build tag (slot 0, top left) moves to the
 // top right when the stats block is top left
-VIS int peanuts_ovl_corner(int slot, int dflt) {
+VIS int old_ovl_corner(int slot, int dflt) {
     int c = atomic_load(&gr_corner);
     if (slot == 1) return c;
     if (slot == 0 && c == 0) return 1;
     return dflt;
 }
 
-void pn_graph_rect(int x, int y, int w, int h) {
+static void pn_graph_rect(int x, int y, int w, int h) {
     pthread_mutex_lock(&gr_mu);
     g_rx = x; g_ry = y; g_rw = w; g_rh = h;
     pthread_mutex_unlock(&gr_mu);
 }
 
-void pn_graph_frame(void) {
-    if (!nxhost_overlay_set) return;
-    if (nxhost_overlay_state && nxhost_overlay_state() < 0) return;   // nobody shows this copy: the launcher's views draw the block, with the bars peanuts_ovl_block painted
+static void pn_graph_frame_old(void) {
+    if (old_state() < 0) return;   // nobody shows this copy: the launcher's views draw the block, with the bars peanuts_ovl_block painted
     pthread_mutex_lock(&gr_mu);
     if (gr_copy && rect_ok()) {
         draw_current(gr_copy, gr_w * 4);
-        nxhost_overlay_set(1, gr_copy, gr_w, gr_h, gr_w * 4);   // copies the pixels itself; under the lock so the launcher cannot replace the copy meanwhile
+        old_set(1, gr_copy, gr_w, gr_h, gr_w * 4);   // copies the pixels itself; under the lock so the launcher cannot replace the copy meanwhile
     }
     pthread_mutex_unlock(&gr_mu);
 }
-
-#if defined(__ANDROID__)
-#include <jni.h>
-JNIEXPORT void JNICALL Java_dev_peanuts_Bridge_graphRect(JNIEnv *env, jclass cls, jint x, jint y, jint w, jint h) {
-    (void)env; (void)cls;
-    pn_graph_rect(x, y, w, h);
-}
-JNIEXPORT void JNICALL Java_dev_peanuts_Bridge_graphPlain(JNIEnv *env, jclass cls, jboolean on) {
-    (void)env; (void)cls;
-    pn_graph_plain(on);
-}
-JNIEXPORT void JNICALL Java_dev_peanuts_Bridge_graphSolid(JNIEnv *env, jclass cls, jboolean on) {
-    (void)env; (void)cls;
-    pn_graph_solid(on);
-}
-JNIEXPORT void JNICALL Java_dev_peanuts_Bridge_graphBars(JNIEnv *env, jclass cls, jint n) {
-    (void)env; (void)cls;
-    pn_graph_bars(n);
-}
-JNIEXPORT void JNICALL Java_dev_peanuts_Bridge_overlayCorner(JNIEnv *env, jclass cls, jint corner) {
-    (void)env; (void)cls;
-    pn_graph_corner(corner);
-}
-#endif

@@ -51,7 +51,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('public static native void graphRect(int x, int y, int w, int h);', b)
         self.assertIn('public static native void graphBars(int n);', b)
         self.assertIn('Bridge.graphBars(bars)', (OV / 'HistogramSpan.java').read_text())
-        self.assertIn('Java_dev_peanuts_Bridge_graphBars', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
+        self.assertIn('Java_dev_peanuts_Bridge_graphBars', (REPO / 'crates/rt-companion/src/graph.rs').read_text())
         self.assertIn('dev.peanuts.overlay.Hud.generator(gen);', o)   # the generator's name for the table and the pill (Native.frameGenBackend)
         self.assertIn('PILL_BARS = 6, PILL_FRAMES = 20;', (OV / 'Hud.java').read_text())
         self.assertIn('SECONDARY_SIZE = 1f, GRAPH_SIZE = 1f;', (OV / 'Hud.java').read_text())   # the pill in the in-game menu's look (#1201)
@@ -65,8 +65,11 @@ class Wiring(unittest.TestCase):
         self.assertRegex(n, r'if \(peanuts_ovl_block\) peanuts_ovl_block\(slot, \(void \*\)p, p \? w : 0, p \? h : 0, stride\);')
         self.assertLess(n.index('if (peanuts_ovl_block)'), n.index('return nxhost_overlay_set(slot'))
         self.assertRegex((REPO / 'app' / 'host' / 'libnxhost.map').read_text(), r'peanuts_ovl_block;')
-        self.assertIn('peanuts_graph.c', (REPO / 'app' / 'host' / 'CMakeLists.txt').read_text())
-        self.assertIn('pn_graph_frame();', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
+        cm = (REPO / 'app' / 'host' / 'CMakeLists.txt').read_text()
+        for f in ('graphRect', 'graphPlain', 'graphSolid', 'graphBars', 'overlayCorner'):   # looked up by name: the link must keep them
+            self.assertIn('Java_dev_peanuts_Bridge_' + f, cm)
+        self.assertRegex(cm, r'peanuts_ovl_block peanuts_ovl_corner\)')
+        self.assertIn('pn_graph_frame(nxhost_overlay_set, nxhost_overlay_state);', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
         v = (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_present.c').read_text()
         self.assertRegex(v, r'__attribute__\(\(weak\)\) int peanuts_ovl_corner\(int slot, int dflt\);')
         self.assertIn('.corner = peanuts_ovl_corner,', v)
@@ -74,13 +77,13 @@ class Wiring(unittest.TestCase):
         h = (OV / 'Hud.java').read_text()
         for k in ('"pn_overlay_corner"', '"pn_overlay_scale"', '{"tl", "tr", "bl", "br", "tc", "bc"}', '{0, 1, 2, 3, 4, 6}', 'Bridge.overlayCorner(c)', 'new RelativeSizeSpan(scale / 100f)'):
             self.assertIn(k, h)
-        self.assertIn('Java_dev_peanuts_Bridge_overlayCorner', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
-        self.assertIn('Java_dev_peanuts_Bridge_graphRect', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
+        self.assertIn('Java_dev_peanuts_Bridge_overlayCorner', (REPO / 'crates/rt-companion/src/graph.rs').read_text())
+        self.assertIn('Java_dev_peanuts_Bridge_graphRect', (REPO / 'crates/rt-companion/src/graph.rs').read_text())
         # the host's side of these values: place() and its tests in the same file
         o = (REPO / 'crates/rt-vk-backend/src/present/overlay.rs').read_text(encoding='utf-8')
         for k in ('const RIGHT: c_int = 1;', 'const BOTTOM: c_int = 2;', 'const CENTER: c_int = 4;'):
             self.assertIn(k, o)
-        self.assertIn('corner == 6', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
+        self.assertIn('matches!(corner, 0..=4 | 6)', (REPO / 'crates/rt-companion/src/graph.rs').read_text())
 
     def test_pill_tag_keeps_the_table_tag(self):
         # #538 landing: the pill hides the build tag without writing overlay_tag=false for the table
@@ -123,7 +126,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('{0xFF4CAF50, 0xFFFFC107, 0xFFF44336}', span)
         self.assertIn('PLAIN = 0xFFBDBDBD', span)                       # light grey bars for the pill and the table
         self.assertIn('new HistogramSpan(PILL_BARS, true)', (OV / 'Hud.java').read_text())
-        self.assertIn('(solid ? 0xFFD54F : plain ? 0xBDBDBD : 0x4CAF50)', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())   # the pill in the in-game menu's look (#1201)
+        self.assertRegex((REPO / 'crates/rt-companion/src/graph.rs').read_text(), r'\(true, _\) => 0xFFD54F,\s+\(_, true\) => 0xBDBDBD,\s+_ => 0x4CAF50,')   # the pill in the in-game menu's look (#1201)
         s = (OV / 'HudSettings.java').read_text()
         self.assertIn('PILL_MINIMAL = {"fps"}', s)
         self.assertIn('PILL_NORMAL = {"fps", "soc"}', s)   # the pill in the in-game menu's look (#1201)
@@ -147,7 +150,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('new HistogramSpan(tableEm / GRAPH_LINE, RowSpan.PAD / GRAPH_LINE, BARS, first, last)', h)
         self.assertIn('Bridge.graphSolid(solid)', (OV / 'HistogramSpan.java').read_text())
         self.assertIn('public static native void graphSolid(boolean on);', (PEA / 'Bridge.java').read_text())
-        self.assertIn('Java_dev_peanuts_Bridge_graphSolid', (REPO / 'engine' / 'peanuts' / 'peanuts_graph.c').read_text())
+        self.assertIn('Java_dev_peanuts_Bridge_graphSolid', (REPO / 'crates/rt-companion/src/graph.rs').read_text())
         rs = (OV / 'RowSpan.java').read_text()
         self.assertNotIn('BIG', rs)   # the fps value is the rows' size, medium
         self.assertIn('static int edge(float size)', rs)   # the same room above, below and at the sides
@@ -174,7 +177,7 @@ class Wiring(unittest.TestCase):
     def test_peanuts_md(self):
         # the hook list and the status log were one file, PEANUTS.md: Bridge.frameTimes is named in the log only
         t = (REPO / 'peanuts-docs/development/hooks.md').read_text() + (REPO / 'peanuts-docs/project/status-log.md').read_text()
-        for w in ('Hud.extra', 'Hud.table', 'HudSettings.rows', 'Hud.driver', 'SidePanel.java', 'Bridge.frameTimes', 'peanuts_ovl_block', 'peanuts_graph.c', 'peanuts_ovl_corner'):
+        for w in ('Hud.extra', 'Hud.table', 'HudSettings.rows', 'Hud.driver', 'SidePanel.java', 'Bridge.frameTimes', 'peanuts_ovl_block', 'graph.rs', 'peanuts_ovl_corner'):
             self.assertIn(w, t)
 
     def test_prefs_file_name(self):

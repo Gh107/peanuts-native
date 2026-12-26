@@ -369,7 +369,7 @@ public final class Hud {
      * (Overlay.Block.draw calls it for slot 1 before drawing). A left place takes the corner's side margin on its left, a centred one on both sides, so it is centred;
      * the pill and the table add FLOAT_DP all round and get their own background (PillBg: round ends, the table's TABLE_CORNER_DP corners); classic gets
      * GameActivity.overlayText's back (black at 50 %, 3 dp corners). The top
-     * margin is the bottom one for a bottom place (peanuts_graph.c moves the leading transparent rows below).
+     * margin is the bottom one for a bottom place (rt-companion graph.rs moves the leading transparent rows below).
      */
     public static int[] margins(android.view.View view, int h, int l, int t, int r) {
         SharedPreferences p = prefs(view.getContext());

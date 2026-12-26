@@ -4,7 +4,7 @@
 //! before its count. A reader racing a wrap may see a newer sample in that slot.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
-const CAP: usize = 512; // PN_FT_CAP
+pub(crate) const CAP: usize = 512; // PN_FT_CAP
 static SAMPLES: [AtomicU32; CAP] = [const { AtomicU32::new(0) }; CAP];
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);

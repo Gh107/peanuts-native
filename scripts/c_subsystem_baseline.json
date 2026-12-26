@@ -595,7 +595,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_peanuts_frametime.c": 64,
-    "engine/host/tests/t_peanuts_graph.c": 150,
     "engine/host/tests/t_peanuts_hid_stubs.c": 5,
     "engine/host/tests/t_peanuts_host.c": {
       "ceiling": 252,
@@ -764,8 +763,7 @@
     "engine/peanuts/peanuts_cheats.h": 20,
     "engine/peanuts/peanuts_cheats.inc": 431,
     "engine/peanuts/peanuts_frametime.h": 18,
-    "engine/peanuts/peanuts_graph.c": 179,
-    "engine/peanuts/peanuts_graph.h": 32,
+    "engine/peanuts/peanuts_graph.h": 13,
     "engine/peanuts/peanuts_jni.c": 123,
     "engine/peanuts/peanuts_local.c": 129,
     "engine/peanuts/peanuts_local.h": 58,

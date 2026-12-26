@@ -81,8 +81,11 @@ function(pn_rt_link tgt)
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
-  # The VM looks these up by name, so no C reference pulls them from the archive.
-  target_link_options(${tgt} PRIVATE -Wl,-u,Java_dev_peanuts_Bridge_frameTimes -Wl,-u,Java_dev_peanuts_Bridge_power)
+  # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
+  foreach(sym Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
+      Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner peanuts_ovl_block peanuts_ovl_corner)
+    target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
+  endforeach()
 endfunction()
 if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop.h" AND EXISTS "${ROOT}/engine/peanuts/coop/coop.h")   # PEANUTS: a build tree configured with an earlier default
   set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)" FORCE)   # PEANUTS
@@ -110,7 +113,6 @@ list(APPEND HOST_C ${HOST_ANDROID_C})
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader (PEANUTS.md)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_nup.c)   # the companion runtime's RomFS provider over a .nup (peanuts_nup.h)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_graph.c)   # the overlay graph's bars painted by the host on every game frame (Bridge.graphRect)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiosync.c)   # the audio renderer's output follows the game's pace (peanuts_audiosync.h)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiovoice.c)   # the game's voice play-state changes for the audio follower (peanuts_audiovoice.c)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)

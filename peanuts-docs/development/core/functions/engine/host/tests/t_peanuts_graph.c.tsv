@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	at			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	check			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	fill_bg			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	is			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	main			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	nxhost_overlay_set			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
+function	nxhost_overlay_state			gone			replaced by the tests in crates/rt-companion/src/graph.rs and tests/test_graph_old_c.py
