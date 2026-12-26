@@ -2986,6 +2986,15 @@ int32_t pn_tex_dimension_view(uint8_t dim);
 
 int32_t pn_tex_sampler_pin(bool mip, float min, float max, bool draw);
 
+/**
+ * The format a shader binding of another numeric class views a texture in. `raw32` is `pn_tex_raw32_class`'s answer and `twin`
+ * `pn_tex_class_twin`'s: a raw storage load reads the whole texel even when a per-channel twin exists. UNDEFINED rejects the
+ * binding: a depth or stencil image (`kind` over 2), or no twin.
+ */
+int32_t pn_tex_reinterpret_format(uint8_t kind,
+                                  int32_t raw32,
+                                  int32_t twin);
+
 int32_t pn_tex_class_twin(int32_t format, int32_t class_, bool raw);
 
 /**
