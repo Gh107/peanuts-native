@@ -523,6 +523,12 @@ extern int g_vattr_clear;
 #define PN_VKB_PRIM_MESH 256
 
 /**
+ * `PDraw::instances` marker on an indirect mesh draw (`prim == PN_VKB_PRIM_MESH`, `ind != 0`) indicating a 3D `{x, y, z}`
+ * record (12 bytes) instead of a 1D `{count, first}` record (8 bytes). Matches `MESH_INDIRECT_3D` in `rt-nvn`.
+ */
+#define PN_VKB_MESH_IND_3D 3
+
+/**
  * `DrawTexture` was recorded (or had nothing to draw).
  */
 #define PN_VKB_TEXTURE_DRAWN 16
@@ -6285,13 +6291,43 @@ void pn_vkb_mesh_before_draw(const struct PnVkbMeshDraw *d);
 void pn_vkb_mesh_write(void);
 
 /**
- * Where an indirect mesh draw's {count, 1, 1} is; false: it was not copied.
+ * Where an indirect mesh draw's `{count, 1, 1}` (1D) or `{x, y, z}` (3D) copy is; false: it was not copied.
+ *
+ * # Safety
+ *
+ * `buffer` and `offset` are valid.
+ */
+bool pn_vkb_mesh_arguments_for(uint64_t record,
+                               int32_t instances,
+                               uint64_t *buffer,
+                               uint64_t *offset);
+
+/**
+ * Where a 1D indirect mesh draw's `{count, 1, 1}` copy is; false: it was not copied.
  *
  * # Safety
  *
  * `buffer` and `offset` are valid.
  */
 bool pn_vkb_mesh_arguments(uint64_t record, uint64_t *buffer, uint64_t *offset);
+
+/**
+ * Direct mesh draw workgroup counts `{x, y, z}` extracted from `PDraw` (`prim == PN_VKB_PRIM_MESH`, `ind == 0`).
+ * Returns `false` when any count is invalid or exceeds `maxg`.
+ *
+ * # Safety
+ *
+ * `draw` must point to a readable `PDraw`, and `out` must be null or point to writable storage for `[u32; 3]`.
+ */
+bool pn_vkb_mesh_direct_dims(const void *draw,
+                             uint32_t maxg,
+                             uint32_t (*out)[3]);
+
+/**
+ * Bytes to copy from an indirect mesh record into compute mesh emulation's `{COUNT, FIRST}` words:
+ * 8 for 1D `{count, first}`, 4 for 3D `{x, y, z}` so `y` is never copied into `VKA_MEMU_R_FIRST`.
+ */
+uint64_t pn_vkb_mesh_memu_copy_bytes(int32_t instances);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.

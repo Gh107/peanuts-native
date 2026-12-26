@@ -500,11 +500,18 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         );
         let d1 = RecBuf::read_draw(&recs[1].1);
         assert_eq!(
-            (d1.prim, d1.first, d1.count, d1.ind),
-            (NVN_PRIM_MESH, 1, 7, 0)
+            (
+                d1.prim,
+                d1.first,
+                d1.count,
+                d1.instances,
+                d1.base_instance,
+                d1.ind
+            ),
+            (NVN_PRIM_MESH, 1, 7, 3, 2, 0)
         );
         let d2 = RecBuf::read_draw(&recs[2].1);
-        assert_eq!((d2.prim, d2.ind), (NVN_PRIM_MESH, 0x1000));
+        assert_eq!((d2.prim, d2.instances, d2.ind), (NVN_PRIM_MESH, 3, 0x1000));
 
         // 1D multi-draw default stride 8
         assert_eq!(RecBuf::read_draw(&recs[3].1).ind, 0x2000);
@@ -539,18 +546,34 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
             (NVN_PRIM_MESH, 0x5008, 0x6000, 1, 0, 0)
         );
         // 3D multi-draw default stride 12
-        assert_eq!(RecBuf::read_draw(&recs[10].1).ind, 0x7000);
-        assert_eq!(RecBuf::read_draw(&recs[11].1).ind, 0x700c);
+        let md0 = RecBuf::read_draw(&recs[10].1);
+        let md1 = RecBuf::read_draw(&recs[11].1);
+        assert_eq!((md0.instances, md0.ind), (3, 0x7000));
+        assert_eq!((md1.instances, md1.ind), (3, 0x700c));
         // 3D multi-draw indirect count default stride 12
         let m0 = RecBuf::read_draw(&recs[12].1);
         let m1 = RecBuf::read_draw(&recs[13].1);
         assert_eq!(
-            (m0.ind, m0.mdi_cnt, m0.mdi_i, m0.mdi_n, m0.mdi_stride),
-            (0x8000, 0x9000, 0, 0, 0)
+            (
+                m0.instances,
+                m0.ind,
+                m0.mdi_cnt,
+                m0.mdi_i,
+                m0.mdi_n,
+                m0.mdi_stride
+            ),
+            (3, 0x8000, 0x9000, 0, 0, 0)
         );
         assert_eq!(
-            (m1.ind, m1.mdi_cnt, m1.mdi_i, m1.mdi_n, m1.mdi_stride),
-            (0x800c, 0x9000, 1, 0, 0)
+            (
+                m1.instances,
+                m1.ind,
+                m1.mdi_cnt,
+                m1.mdi_i,
+                m1.mdi_n,
+                m1.mdi_stride
+            ),
+            (3, 0x800c, 0x9000, 1, 0, 0)
         );
 
         // Cap at MULTI_DRAWS (1024).

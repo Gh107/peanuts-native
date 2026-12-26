@@ -25,6 +25,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 const HERE: &CStr = c"meshes.rs";
 /// `NVN_PRIM_MESH`.
 pub const PN_VKB_PRIM_MESH: i32 = 0x100;
+/// `PDraw::instances` marker on an indirect mesh draw (`prim == PN_VKB_PRIM_MESH`, `ind != 0`) indicating a 3D `{x, y, z}`
+/// record (12 bytes) instead of a 1D `{count, first}` record (8 bytes). Matches `MESH_INDIRECT_3D` in `rt-nvn`.
+pub const PN_VKB_MESH_IND_3D: i32 = 3;
 /// Return points of a look: the replay follows calls 16 deep.
 const RETURNS: usize = 17;
 /// Records a look goes over at most.
@@ -115,10 +118,11 @@ pub struct PnVkbMeshDraw {
 static COPIES_HOLD: AtomicBool = AtomicBool::new(false);
 
 struct Copies {
-    /// The records' addresses, and where their copies are.
-    made: Vec<(u64, (u64, u64))>,
+    /// The records' addresses (with whether each is 3D `{x, y, z}`), and where their copies are.
+    made: Vec<((u64, bool), (u64, u64))>,
     submission: u64,
     copies: u64,
+    copies_3d: u64,
     looks: u64,
     splits: u64,
 }
@@ -128,6 +132,7 @@ static COPIES: Mutex<Copies> = Mutex::new(Copies {
     made: Vec::new(),
     submission: u64::MAX,
     copies: 0,
+    copies_3d: 0,
     looks: 0,
     splits: 0,
 });
@@ -245,13 +250,13 @@ pub extern "C" fn pn_vkb_mesh_crosses() -> bool {
 
 // The callbacks take what they are given here, on the replay thread.
 impl Copies {
-    fn place(&self, record: u64) -> Option<(u64, u64)> {
+    fn place(&self, record: u64, is_3d: bool) -> Option<(u64, u64)> {
         let holds = COPIES_HOLD.load(Relaxed);
-        let made = self.made.iter().find(|m| holds && m.0 == record);
+        let made = self.made.iter().find(|m| holds && m.0 == (record, is_3d));
         made.map(|m| m.1)
     }
 
-    fn copy(&mut self, x: &Copying<'_>, host: &PnVkbMeshHost, records: &[u64]) {
+    fn copy(&mut self, x: &Copying<'_>, host: &PnVkbMeshHost, records: &[(u64, bool)]) {
         if self.made.len() + records.len() > COPIED {
             static SAID: AtomicI32 = AtomicI32::new(0);
             x.h.red_once(&SAID, || {
@@ -268,16 +273,24 @@ impl Copies {
         };
         // after what wrote the records
         x.barrier((HERE, line!()));
-        for (i, &record) in records.iter().enumerate() {
-            let Some(from) = x.whole(record, 8).filter(|p| p.1 & 3 == 0) else {
+        for (i, &(record, is_3d)) in records.iter().enumerate() {
+            let need = if is_3d { 12 } else { 8 };
+            let Some(from) = x.whole(record, need).filter(|p| p.1 & 3 == 0) else {
                 continue;
             };
             let at = to.offset + 16 * i as u64;
+            if is_3d {
+                x.copy(from, (to.buffer, at), 12);
+                self.made.push(((record, true), (to.buffer, at)));
+                self.copies += 1;
+                self.copies_3d += 1;
+                continue;
+            }
             x.copy(from, (to.buffer, at), 4);
             let f = &x.d.fns;
             // SAFETY: scratch memory of this submission, outside a pass.
             unsafe { call!(f.fill_buffer(x.cmd(), to.buffer, at + 4, 8, 1)) };
-            self.made.push((record, (to.buffer, at)));
+            self.made.push(((record, false), (to.buffer, at)));
             self.copies += 1;
             let mut words = [0u32; 2];
             // SAFETY: a result of its own, of as many bytes.
@@ -297,16 +310,23 @@ impl Copies {
         x.barrier((HERE, line!()));
         let n = self.looks + self.splits;
         if n == 1 || n % 20_000 == 0 {
-            x.h.log(format!(
-                "indirect mesh draws: {{count, first}} records copied as {{count, 1, 1}}: {} copies, {} look-aheads, {} render passes split for one",
-                self.copies, self.looks, self.splits
-            ));
+            if self.copies_3d == 0 {
+                x.h.log(format!(
+                    "indirect mesh draws: {{count, first}} records copied as {{count, 1, 1}}: {} copies, {} look-aheads, {} render passes split for one",
+                    self.copies, self.looks, self.splits
+                ));
+            } else {
+                x.h.log(format!(
+                    "indirect mesh draws: {} copies ({} 3D {{x, y, z}}), {} look-aheads, {} render passes split for one",
+                    self.copies, self.copies_3d, self.looks, self.splits
+                ));
+            }
         }
     }
 
     /// The indirect mesh draws from here on, up to the next write that could change a record.
     fn look(&mut self, x: &Copying<'_>, host: &PnVkbMeshHost, d: &PnVkbMeshDraw) {
-        let mut found: Vec<u64> = Vec::new();
+        let mut found: Vec<(u64, bool)> = Vec::new();
         let mut look = Look::from(host, d);
         while found.len() < FOUND {
             let Some(r) = look.record() else {
@@ -320,10 +340,16 @@ impl Copies {
                 break;
             }
             if r.op == OP_DRAW {
-                let PDraw { prim, ind, .. } = r.draw();
-                let known = || self.place(ind).is_some() || found.contains(&ind);
+                let PDraw {
+                    prim,
+                    instances,
+                    ind,
+                    ..
+                } = r.draw();
+                let is_3d = instances == PN_VKB_MESH_IND_3D;
+                let known = || self.place(ind, is_3d).is_some() || found.contains(&(ind, is_3d));
                 if prim == PN_VKB_PRIM_MESH && ind != 0 && !known() {
-                    found.push(ind);
+                    found.push((ind, is_3d));
                 }
             }
             if r.size < 8 {
@@ -348,7 +374,10 @@ impl Copies {
         // SAFETY: null or the draw.
         let draw = unsafe { d.draw.cast::<PDraw>().as_ref() };
         let indirect = draw.filter(|d| d.prim == PN_VKB_PRIM_MESH && d.ind != 0);
-        let missing = indirect.is_some_and(|d| self.place(d.ind).is_none());
+        let missing = indirect.is_some_and(|d| {
+            self.place(d.ind, d.instances == PN_VKB_MESH_IND_3D)
+                .is_none()
+        });
         // SAFETY: a plain query.
         if unsafe { (x.p.pass_open)() } == 0 {
             if missing || !COPIES_HOLD.load(Relaxed) {
@@ -507,7 +536,28 @@ pub extern "C" fn pn_vkb_mesh_write() {
     COPIES_HOLD.store(false, Relaxed);
 }
 
-/// Where an indirect mesh draw's {count, 1, 1} is; false: it was not copied.
+/// Where an indirect mesh draw's `{count, 1, 1}` (1D) or `{x, y, z}` (3D) copy is; false: it was not copied.
+///
+/// # Safety
+///
+/// `buffer` and `offset` are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mesh_arguments_for(
+    record: u64,
+    instances: i32,
+    buffer: *mut u64,
+    offset: *mut u64,
+) -> bool {
+    let copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+    let place = copies.place(record, instances == PN_VKB_MESH_IND_3D);
+    if let Some(p) = place {
+        // SAFETY: as documented.
+        unsafe { (*buffer, *offset) = p };
+    }
+    place.is_some()
+}
+
+/// Where a 1D indirect mesh draw's `{count, 1, 1}` copy is; false: it was not copied.
 ///
 /// # Safety
 ///
@@ -518,11 +568,465 @@ pub unsafe extern "C" fn pn_vkb_mesh_arguments(
     buffer: *mut u64,
     offset: *mut u64,
 ) -> bool {
-    let copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
-    let place = copies.place(record);
-    if let Some(p) = place {
-        // SAFETY: as documented.
-        unsafe { (*buffer, *offset) = p };
+    // SAFETY: as documented.
+    unsafe { pn_vkb_mesh_arguments_for(record, 1, buffer, offset) }
+}
+
+/// Direct mesh draw workgroup counts `{x, y, z}` extracted from `PDraw` (`prim == PN_VKB_PRIM_MESH`, `ind == 0`).
+/// Returns `false` when any count is invalid or exceeds `maxg`.
+///
+/// # Safety
+///
+/// `draw` must point to a readable `PDraw`, and `out` must be null or point to writable storage for `[u32; 3]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mesh_direct_dims(
+    draw: *const c_void,
+    maxg: u32,
+    out: *mut [u32; 3],
+) -> bool {
+    // SAFETY: caller guarantees `draw` points to a readable `PDraw`.
+    let Some(d) = (unsafe { draw.cast::<PDraw>().as_ref() }) else {
+        return false;
+    };
+    if d.count <= 0 || d.instances < 0 || d.base_instance < 0 || out.is_null() {
+        return false;
     }
-    place.is_some()
+    let dims = [
+        d.count as u32,
+        if d.instances > 0 {
+            d.instances as u32
+        } else {
+            1
+        },
+        if d.base_instance > 0 {
+            d.base_instance as u32
+        } else {
+            1
+        },
+    ];
+    // SAFETY: checked non-null.
+    unsafe { out.write(dims) };
+    dims[0] <= maxg && dims[1] <= maxg && dims[2] <= maxg
+}
+
+/// Bytes to copy from an indirect mesh record into compute mesh emulation's `{COUNT, FIRST}` words:
+/// 8 for 1D `{count, first}`, 4 for 3D `{x, y, z}` so `y` is never copied into `VKA_MEMU_R_FIRST`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_mesh_memu_copy_bytes(instances: i32) -> u64 {
+    if instances == PN_VKB_MESH_IND_3D {
+        4
+    } else {
+        8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::PnVkbExecHost;
+    use crate::exec::clears::PnVkbClearHost;
+    use crate::exec::copies::{PnVkbCopyHost, PnVkbScratch};
+    use crate::exec::vk::{Device, Handle};
+    use std::cell::RefCell;
+
+    #[test]
+    fn direct_dims_and_memu_copy_bytes() {
+        let mut g = [0u32; 3];
+        let mk = |count, instances, base_instance| PDraw {
+            prim: PN_VKB_PRIM_MESH,
+            first: 0,
+            count,
+            instances,
+            base_instance,
+            ind: 0,
+            mdi_cnt: 0,
+            mdi_i: 0,
+            mdi_n: 0,
+            mdi_stride: 0,
+        };
+        // SAFETY: `g` and `d` are valid storage.
+        unsafe {
+            let d = mk(5, 1, 0);
+            assert!(pn_vkb_mesh_direct_dims((&raw const d).cast(), 64, &mut g));
+            assert_eq!(g, [5, 1, 1]);
+            let d = mk(7, 3, 2);
+            assert!(pn_vkb_mesh_direct_dims((&raw const d).cast(), 64, &mut g));
+            assert_eq!(g, [7, 3, 2]);
+            assert!(!pn_vkb_mesh_direct_dims((&raw const d).cast(), 6, &mut g));
+            assert_eq!(g, [7, 3, 2]);
+            let d = mk(0, 1, 0);
+            assert!(!pn_vkb_mesh_direct_dims((&raw const d).cast(), 64, &mut g));
+            let d = mk(4, -1, 0);
+            assert!(!pn_vkb_mesh_direct_dims((&raw const d).cast(), 64, &mut g));
+            let d = mk(4, 1, -1);
+            assert!(!pn_vkb_mesh_direct_dims((&raw const d).cast(), 64, &mut g));
+            let d = mk(4, 1, 0);
+            assert!(!pn_vkb_mesh_direct_dims(
+                (&raw const d).cast(),
+                64,
+                std::ptr::null_mut()
+            ));
+            assert!(!pn_vkb_mesh_direct_dims(std::ptr::null(), 64, &mut g));
+        }
+        assert_eq!(pn_vkb_mesh_memu_copy_bytes(1), 8);
+        assert_eq!(pn_vkb_mesh_memu_copy_bytes(0), 8);
+        assert_eq!(pn_vkb_mesh_memu_copy_bytes(PN_VKB_MESH_IND_3D), 4);
+    }
+
+    thread_local! {
+        static TRACE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "C" fn stub_cmd() -> Handle {
+        std::ptr::without_provenance_mut(0x10)
+    }
+    unsafe extern "C" fn stub_log(_: *const std::ffi::c_char) {}
+    unsafe extern "C" fn stub_red(msg: *const std::ffi::c_char) {
+        // SAFETY: valid NUL-terminated string.
+        let s = unsafe { CStr::from_ptr(msg) }
+            .to_string_lossy()
+            .into_owned();
+        TRACE.with(|t| t.borrow_mut().push(format!("red:{s}")));
+    }
+    unsafe extern "C" fn stub_red_repeat() -> c_int {
+        1
+    }
+    unsafe extern "C" fn stub_barrier(_: Handle, _: *const std::ffi::c_char, _: c_int) {}
+    unsafe extern "C" fn stub_gpu_run(
+        addr: u64,
+        len: u64,
+        buffer: *mut u64,
+        offset: *mut u64,
+    ) -> u64 {
+        // SAFETY: valid output pointers.
+        unsafe {
+            *buffer = 0x500;
+            *offset = addr;
+        }
+        len
+    }
+    unsafe extern "C" fn stub_scratch(_: u64, _: u64, out: *mut PnVkbScratch) -> c_int {
+        // SAFETY: valid output pointer.
+        unsafe {
+            *out = PnVkbScratch {
+                buffer: 0x900,
+                bytes: std::ptr::null_mut(),
+                offset: 0x40,
+            };
+        }
+        1
+    }
+    unsafe extern "C" fn stub_copy_buffer(
+        _: Handle,
+        src: u64,
+        dst: u64,
+        count: u32,
+        regions: *const crate::texture::vk::BufferCopy,
+    ) {
+        assert_eq!(count, 1);
+        // SAFETY: `count == 1`.
+        let r = unsafe { &*regions };
+        TRACE.with(|t| {
+            t.borrow_mut().push(format!(
+                "copy:{src:#x}+{}->{dst:#x}+{}:{}",
+                r.from, r.to, r.size
+            ))
+        });
+    }
+    unsafe extern "C" fn stub_fill_buffer(_: Handle, dst: u64, off: u64, size: u64, val: u32) {
+        TRACE.with(|t| {
+            t.borrow_mut()
+                .push(format!("fill:{dst:#x}+{off}:{size}={val}"))
+        });
+    }
+    unsafe extern "C" fn stub_read(addr: u64, out: *mut c_void, bytes: usize) -> c_int {
+        // Return {count=4, first=9} for 0x1000 so 1D logs once and 3D must not.
+        if bytes == 8 && addr == 0x1000 {
+            // SAFETY: caller provides 8 bytes.
+            unsafe { out.cast::<[u32; 2]>().write([4, 9]) };
+            return 1;
+        }
+        0
+    }
+    unsafe extern "C" fn stub_no_rec(_: *const u8) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_noop() {}
+    unsafe extern "C" fn stub_state_takes(_: u32, _: *const c_void) {}
+    unsafe extern "C" fn stub_batch(
+        _: c_int,
+        _: *const c_void,
+        _: *const u8,
+        _: c_int,
+        _: c_int,
+    ) -> c_int {
+        1
+    }
+    unsafe extern "C" fn stub_has(_: *const u8) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_reached(_: *const u8) {}
+
+    extern "C" fn stub_cfg() -> *const rt_config::PnEngineConfig {
+        std::ptr::null()
+    }
+    extern "C" fn stub_live() -> *mut rt_config::PnLiveControls {
+        std::ptr::null_mut()
+    }
+    extern "C" fn stub_u64() -> u64 {
+        0
+    }
+    extern "C" fn stub_bool() -> bool {
+        false
+    }
+    extern "C" fn stub_cint() -> c_int {
+        0
+    }
+    extern "C" fn stub_done(_: c_int) {}
+    extern "C" fn stub_span(_: u64, _: u64) {}
+    extern "C" fn stub_shadow_done(_: u64) {}
+    extern "C" fn stub_report_times(_: *mut u32) -> *const std::ffi::c_char {
+        std::ptr::null()
+    }
+    unsafe extern "C" fn stub_store(_: u64, _: *const c_void, _: usize) {}
+    unsafe extern "C" fn stub_event(_: *const crate::diag::PnVkbEffect) {}
+    unsafe extern "C" fn stub_end_pass(_: u32) {}
+    unsafe extern "C" fn stub_in_pass(_: *const crate::exec::clears::PnVkbClear) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_img(
+        _: *const rt_ir::objects::PnNvnTexture,
+        _: Handle,
+    ) -> *mut rt_texture::image::PnTexImg {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn stub_img_copy(
+        _: *const rt_ir::objects::PnNvnTexture,
+        _: Handle,
+        _: c_int,
+    ) -> *mut rt_texture::image::PnTexImg {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn stub_own(_: *mut rt_texture::image::PnTexImg, _: Handle) {}
+    unsafe extern "C" fn stub_view(
+        _: *mut rt_texture::image::PnTexImg,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> u64 {
+        0
+    }
+    unsafe extern "C" fn stub_written(
+        _: *mut rt_texture::image::PnTexImg,
+        _: *const std::ffi::c_char,
+        _: c_int,
+    ) {
+    }
+    unsafe extern "C" fn stub_as_target(_: *mut rt_texture::image::PnTexImg, _: bool) {}
+    unsafe extern "C" fn stub_barrier_from(
+        _: Handle,
+        _: u32,
+        _: u32,
+        _: *const std::ffi::c_char,
+        _: c_int,
+    ) {
+    }
+    unsafe extern "C" fn stub_clear_only(_: Handle, _: *const rt_texture::image::PnTexImg) {}
+    unsafe extern "C" fn stub_clear_end(
+        _: Handle,
+        _: u32,
+        _: u32,
+        _: *const rt_texture::image::PnTexImg,
+    ) {
+    }
+    unsafe extern "C" fn stub_gpu_copies(_: u64, _: u64, _: u64) {}
+    unsafe extern "C" fn stub_gpu_fills(_: u64, _: u64, _: u32) {}
+    unsafe extern "C" fn stub_gpu_updates(_: u64, _: u64, _: *const c_void) {}
+    unsafe extern "C" fn stub_gpu_writes(_: u64, _: u64) {}
+    unsafe extern "C" fn stub_read_addr(_: u64, _: u64, _: *mut c_void) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_shadow(_: u64, _: u64) {}
+    unsafe extern "C" fn stub_make_plain(
+        _: *mut rt_texture::image::PnTexImg,
+        _: Handle,
+        _: *const std::ffi::c_char,
+    ) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_unscale(
+        _: *mut rt_texture::image::PnTexImg,
+        _: Handle,
+        _: u32,
+    ) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_scale(_: *mut rt_texture::image::PnTexImg, _: Handle) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_complete(_: *mut rt_texture::image::PnTexImg, _: c_int, _: Handle) {}
+    unsafe extern "C" fn stub_mirror(
+        _: Handle,
+        _: *const rt_texture::image::PnTexImg,
+        _: *const rt_ir::objects::PnNvnTexture,
+        _: u32,
+        _: u32,
+        _: *const [i32; 6],
+        _: u64,
+        _: u64,
+        _: usize,
+        _: usize,
+    ) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_mirror_copy(
+        _: *const c_void,
+        _: *mut rt_texture::image::PnTexImg,
+        _: *mut rt_texture::image::PnTexImg,
+    ) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_written_part(
+        _: *mut rt_texture::image::PnTexImg,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: *const crate::facts::PnVkbRect,
+        _: *const std::ffi::c_char,
+        _: c_int,
+    ) {
+    }
+    unsafe extern "C" fn stub_lay_out(_: Handle, _: u64) {}
+    unsafe extern "C" fn stub_decode(
+        _: c_int,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *mut u8,
+        _: usize,
+    ) -> c_int {
+        0
+    }
+    unsafe extern "C" fn stub_pass_open() -> c_int {
+        0
+    }
+
+    #[test]
+    fn copy_separates_1d_and_3d_indirect_records() {
+        TRACE.with(|t| t.borrow_mut().clear());
+        let exec = PnVkbExecHost {
+            cfg: stub_cfg,
+            live: stub_live,
+            log: stub_log,
+            red: stub_red,
+            red_repeat: stub_red_repeat,
+            now: stub_u64,
+            guest_now: stub_u64,
+            store: stub_store,
+            event: stub_event,
+            zero_counters: stub_bool,
+            report_times: stub_report_times,
+            floor_done: stub_done,
+            floor_span: stub_span,
+            sync_log: stub_bool,
+            shadow_on: stub_cint,
+            shadow_done: stub_shadow_done,
+        };
+        let clear = PnVkbClearHost {
+            cmd: stub_cmd,
+            end_pass: stub_end_pass,
+            prepare: stub_noop,
+            rescale: stub_pass_open,
+            in_pass: stub_in_pass,
+            image: stub_img,
+            own: stub_own,
+            view: stub_view,
+            written: stub_written,
+            operation: stub_noop,
+            as_target: stub_as_target,
+            barrier: stub_barrier,
+            barrier_from: stub_barrier_from,
+            clear_only: stub_clear_only,
+            clear_end: stub_clear_end,
+            pipeline_changed: stub_noop,
+        };
+        let copy_host = PnVkbCopyHost {
+            gpu_run: stub_gpu_run,
+            scratch: stub_scratch,
+            gpu_copies: stub_gpu_copies,
+            gpu_fills: stub_gpu_fills,
+            gpu_updates: stub_gpu_updates,
+            gpu_writes: stub_gpu_writes,
+            read_as_gpu: stub_read_addr,
+            read_now: stub_read_addr,
+            shadow_reads: stub_shadow,
+            shadow_writes: stub_shadow,
+            image: stub_img_copy,
+            make_plain: stub_make_plain,
+            unscale: stub_unscale,
+            scale: stub_scale,
+            complete: stub_complete,
+            mirror: stub_mirror,
+            mirror_copy: stub_mirror_copy,
+            written_part: stub_written_part,
+            lay_out: stub_lay_out,
+            decode: stub_decode,
+            pass_open: stub_pass_open,
+            flush_updates: stub_noop,
+            submit_and_wait: stub_pass_open,
+            decoded: std::ptr::null(),
+        };
+        let mut dev = Device {
+            // SAFETY: all fields are integers, raw pointers, or Option<fn>; only copy_buffer/fill_buffer are invoked.
+            ..unsafe { std::mem::zeroed::<Device>() }
+        };
+        dev.fns.copy_buffer = Some(stub_copy_buffer);
+        dev.fns.fill_buffer = Some(stub_fill_buffer);
+        let ctx = Copying {
+            h: &exec,
+            c: &clear,
+            p: &copy_host,
+            d: &dev,
+            t: Scale::default(),
+        };
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: stub_state_takes,
+            batch: stub_batch,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+        };
+        let mut copies = Copies {
+            made: Vec::new(),
+            submission: 1,
+            copies: 0,
+            copies_3d: 0,
+            looks: 1,
+            splits: 0,
+        };
+        COPIES_HOLD.store(true, Relaxed);
+        copies.copy(&ctx, &host, &[(0x1000, true), (0x1000, false)]);
+        assert_eq!(copies.place(0x1000, true), Some((0x900, 0x40)));
+        assert_eq!(copies.place(0x1000, false), Some((0x900, 0x50)));
+        assert_eq!(copies.copies, 2);
+        assert_eq!(copies.copies_3d, 1);
+        let trace = TRACE.with(|t| t.borrow().clone());
+        assert_eq!(trace[0], "copy:0x500+4096->0x900+64:12");
+        assert_eq!(trace[1], "copy:0x500+4096->0x900+80:4");
+        assert_eq!(trace[2], "fill:0x900+84:8=1");
+        assert!(
+            trace
+                .iter()
+                .any(|l| l.starts_with("red:") && l.contains("first workgroup 9"))
+        );
+        assert_eq!(trace.iter().filter(|l| l.starts_with("red:")).count(), 1);
+    }
 }

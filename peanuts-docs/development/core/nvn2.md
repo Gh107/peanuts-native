@@ -24,13 +24,13 @@ All existing Switch 1 object layouts and command IR payload structs remain uncha
 | Symbol(s) | Status | Notes |
 |---|---|---|
 | `nvnCommandBufferDrawMeshTasks` | Implemented | Direct 1D draw (`PDraw { prim: 0x100, first, count, ind: 0 }`). |
-| `nvnCommandBufferDrawMeshTasks3D` | Implemented (1D IR limit) | Signature inferred as `(c, first_x, first_y, first_z, count_x, count_y, count_z)`. Skips if any count is `<= 0`; logs `[RED]` once if `count_y > 1 || count_z > 1` and emits `count_x`. |
+| `nvnCommandBufferDrawMeshTasks3D` | Implemented | Signature inferred as `(c, first_x, first_y, first_z, count_x, count_y, count_z)`. Skips if any count is `<= 0`; encodes `count_x` in `PDraw::count` and `count_y` / `count_z` in `instances` / `base_instance` (when either exceeds 1). Non-zero `first_y` / `first_z` logs `[RED]` once because Vulkan's `vkCmdDrawMeshTasksEXT` has no first-workgroup offset. |
 | `nvnCommandBufferDrawMeshTasksIndirect` | Implemented | Indirect 1D draw (`{count, first}`). |
-| `nvnCommandBufferDrawMeshTasks3DIndirect` | Implemented (logged fallback) | Emits indirect mesh draw and logs `[RED]` once noting 3D `{x, y, z}` vs 1D `{count}` copy clamping. |
+| `nvnCommandBufferDrawMeshTasks3DIndirect` | Implemented | Indirect 3D draw (`{x, y, z}`), tagged with `MESH_INDIRECT_3D` (`PN_VKB_MESH_IND_3D = 3`) in `PDraw::instances` so `rt-vk-backend exec/meshes.rs` copies all 12 bytes. |
 | `nvnCommandBufferMultiDrawMeshTasksIndirect` | Implemented | Unrolls `0..count.min(1024)` with default stride `8` bytes when `stride == 0`. |
 | `nvnCommandBufferMultiDrawMeshTasksIndirectCount` | Implemented | Unrolls up to `1024` draws with default stride `8`, `mdi_cnt = parameter`, `mdi_n = 0`, `mdi_stride = 0` so `vka_draw.c` checks `mdi_cnt` on the CPU before `if (mesh)`. |
-| `nvnCommandBufferMultiDrawMeshTasks3DIndirect` | Implemented (logged fallback) | Same unrolling with default stride `12` bytes (`{x, y, z}`); logs `[RED]` once for y/z clamping. |
-| `nvnCommandBufferMultiDrawMeshTasks3DIndirectCount` | Implemented (logged fallback) | Same unrolling with default stride `12` bytes and CPU `mdi_cnt` check; logs `[RED]` once for y/z clamping. |
+| `nvnCommandBufferMultiDrawMeshTasks3DIndirect` | Implemented | Same unrolling with default stride `12` bytes (`{x, y, z}`) and `MESH_INDIRECT_3D` tagging. |
+| `nvnCommandBufferMultiDrawMeshTasks3DIndirectCount` | Implemented | Same unrolling with default stride `12` bytes, `MESH_INDIRECT_3D` tagging, and CPU `mdi_cnt` check. |
 | `nvnCommandBufferPushGraphicsConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 0`). |
 | `nvnCommandBufferPushComputeConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 1`). |
 | `nvnCommandBufferPushGraphicsConstantsDeferred` | Implemented (record-time snapshot) | Forwards host pointer `data` to `push_constants` (`compute = 0`); logs once that bytes are snapshotted at record time (no deferred pointer op in IR). |
@@ -78,11 +78,13 @@ NVN2's 1D indirect mesh command (`nvnCommandBufferDrawMeshTasksIndirect`) points
 In `crates/rt-vk-backend/src/exec/meshes.rs`:
 
 1. Before a render pass opens, the look-ahead scans forward until a command that could modify indirect records (`OP_DISPATCH`, `OP_COPY_B2B`, `OP_CLEAR_BUF`, `OP_COPY_T2B`, `OP_UPDATE_UB`).
-2. For each indirect mesh draw found, the replay copies 4 bytes (`count`) into a 16-byte-aligned scratch slot and fills the next 8 bytes (`y`, `z`) with `1`.
-3. A `[RED]` line is logged once if a record's CPU-visible `first` word is non-zero (not applied).
-4. Indirect multi-draw count (`MultiDrawMeshTasks*IndirectCount`) sets `mdi_n = 0` and `mdi_stride = 0`, causing `vka_mdi_gpu()` in `engine/gfx/vk_android/vka_draw.c` to return `0` (because `topology(0x100, &expand)` sets `expand = -1` before `mdi_n == 0` is even checked) and read `mdi_cnt` on the CPU before entering `if (mesh)`.
+2. Entries are keyed by `(record_address, is_3d)` so a 1D and 3D draw sharing an address never collide.
+3. For each 1D indirect mesh draw (`instances != PN_VKB_MESH_IND_3D`), the replay copies 4 bytes (`count`) into a 16-byte-aligned scratch slot, fills the next 8 bytes (`y`, `z`) with `1`, and logs `[RED]` once if a record's CPU-visible `first` word is non-zero (Vulkan's `VkDrawMeshTasksIndirectCommandEXT` has no `firstTask` field, and translated shaders read `WorkgroupID.x` with no base offset).
+4. For each 3D indirect mesh draw (`instances == PN_VKB_MESH_IND_3D`), the replay copies all 12 bytes (`{x, y, z}`) directly into the scratch slot with no fill and no `first`-word warning (word 1 is `groupCountY`).
+5. Under compute mesh emulation (`vka_memu_draw.inc`), 1D indirect draws copy all 8 bytes (`{count, first}`) into `{VKA_MEMU_R_COUNT, VKA_MEMU_R_FIRST}`, while 3D indirect draws copy only 4 bytes (`pn_vkb_mesh_memu_copy_bytes`) so `groupCountY` is never written into `VKA_MEMU_R_FIRST`.
+6. Indirect multi-draw count (`MultiDrawMeshTasks*IndirectCount`) sets `mdi_n = 0` and `mdi_stride = 0`, causing `vka_mdi_gpu()` in `engine/gfx/vk_android/vka_draw.c` to return `0` (because `topology(0x100, &expand)` sets `expand = -1` before `mdi_n == 0` is even checked) and read `mdi_cnt` on the CPU before entering `if (mesh)`.
 
-For 3D indirect commands (`DrawMeshTasks3DIndirect`, `MultiDrawMeshTasks3DIndirect*`), the default stride is 12 bytes (`{x, y, z}`), and `nvn2.rs` logs `[RED]` once noting that the current copy path reads only the first 4 bytes and forces `y = z = 1`. Extending the IR and `meshes.rs` to copy all 12 bytes when a 3D indirect flag is set is a clean future step without changing Switch 1 draws.
+Direct 3D mesh draws (`DrawMeshTasks3D`) encode `count_y` and `count_z` in `PDraw::instances` / `PDraw::base_instance` (when either exceeds 1). `vka_draw.c` zeroes `d->b.base_instance` for mesh draws so `count_z` never leaks into `DMSH_C0_BASE_INSTANCE` or descriptor reuse keys, and extracts `{x, y, z}` via `pn_vkb_mesh_direct_dims()`. Switch 1 draws never enter this path and `p_draw` stays unchanged at `schema_version = 1`.
 
 ## Deferred push-constant behavior
 
