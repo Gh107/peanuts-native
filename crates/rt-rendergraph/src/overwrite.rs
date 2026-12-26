@@ -64,23 +64,40 @@ impl OverwriteProofs {
     /// calls `verdict` and then this once per frame for every candidate, DONT_CARE frames
     /// included, so that a proof ages into its recheck.
     pub fn record(&mut self, pass: u64, draw: u64, samples: Option<u64>, expected: u64) {
+        self.record_outcome(pass, draw, samples, expected);
+    }
+
+    /// Return true only on the first refusal, so completion can update its counter
+    /// without looking the signature up again before and after the transition.
+    fn record_outcome(
+        &mut self,
+        pass: u64,
+        draw: u64,
+        samples: Option<u64>,
+        expected: u64,
+    ) -> bool {
         let key = (pass, draw);
-        if !self.states.contains_key(&key) && self.states.len() >= MAX_SIGNATURES {
-            return;
-        }
-        let covered = samples.map(|s| expected != 0 && s == expected);
-        let next = match (self.states.get(&key).copied(), covered) {
-            (Some(State::Refused), _) => State::Refused,
-            (_, Some(false)) => State::Refused,
-            (None, Some(true)) => State::Learning(1),
-            (Some(State::Learning(n)), Some(true)) if n + 1 >= PROOF_FRAMES => State::Proved(0),
-            (Some(State::Learning(n)), Some(true)) => State::Learning(n + 1),
-            (Some(State::Proved(_)), Some(true)) => State::Proved(0),
-            (Some(State::Proved(n)), None) => State::Proved(n.saturating_add(1)),
-            // no query while learning: the streak breaks
-            (Some(State::Learning(_)) | None, None) => State::Learning(0),
+        let state = if self.states.len() >= MAX_SIGNATURES {
+            // Keep existing proofs active without reserving space for an unknown signature.
+            let Some(state) = self.states.get_mut(&key) else {
+                return false;
+            };
+            state
+        } else {
+            self.states.entry(key).or_insert(State::Learning(0))
         };
-        self.states.insert(key, next);
+        let covered = samples.map(|s| expected != 0 && s == expected);
+        *state = match (*state, covered) {
+            (State::Refused, _) => return false,
+            (_, Some(false)) => State::Refused,
+            (State::Learning(n), Some(true)) if n + 1 >= PROOF_FRAMES => State::Proved(0),
+            (State::Learning(n), Some(true)) => State::Learning(n + 1),
+            (State::Proved(_), Some(true)) => State::Proved(0),
+            (State::Proved(n), None) => State::Proved(n.saturating_add(1)),
+            // no query while learning: the streak breaks
+            (State::Learning(_), None) => State::Learning(0),
+        };
+        *state == State::Refused
     }
 
     /// Permanently refuses a candidate for the rest of the session.
@@ -215,32 +232,24 @@ impl L6State {
             return;
         }
         self.pending.remove(&slot);
-        let was_refused = matches!(
-            self.proofs.states.get(&(p.pass, p.draw)),
-            Some(State::Refused)
-        );
         if samples.is_none() {
             self.stats.unavailable += 1;
         }
-        self.proofs.record(p.pass, p.draw, samples, p.expected);
         self.stats.completed += 1;
-        let is_refused = matches!(
-            self.proofs.states.get(&(p.pass, p.draw)),
-            Some(State::Refused)
-        );
-        if !was_refused && is_refused {
+        if self
+            .proofs
+            .record_outcome(p.pass, p.draw, samples, p.expected)
+        {
             self.stats.refused += 1;
         }
     }
 
     pub fn refuse_last(&mut self) {
         self.staged = None;
-        if let Some((pass, draw)) = self.last.take() {
-            let was_refused = matches!(self.proofs.states.get(&(pass, draw)), Some(State::Refused));
-            self.proofs.refuse(pass, draw);
-            if !was_refused {
-                self.stats.refused += 1;
-            }
+        if let Some((pass, draw)) = self.last.take()
+            && self.proofs.record_outcome(pass, draw, Some(0), 1)
+        {
+            self.stats.refused += 1;
         }
     }
 
@@ -372,6 +381,26 @@ mod tests {
             Verdict::Measure,
             "known ones keep learning"
         );
+        for _ in 1..PROOF_FRAMES {
+            p.record(0, 0, Some(AREA), AREA);
+        }
+        assert_eq!(p.verdict(0, 0), Verdict::DontCare);
+        assert_eq!(p.states.len(), MAX_SIGNATURES);
+    }
+
+    #[test]
+    fn overlapping_queries_count_only_the_first_refusal() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        for slot in 0..2 {
+            assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+            s.bind(slot).unwrap();
+        }
+        s.complete(1, s.epoch, Some(AREA - 1));
+        s.complete(0, s.epoch, Some(AREA + 1));
+        assert_eq!(s.stats().completed, 2);
+        assert_eq!(s.stats().refused, 1);
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Load);
     }
 
     #[test]
