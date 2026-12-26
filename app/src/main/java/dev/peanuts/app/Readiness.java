@@ -319,7 +319,7 @@ final class Readiness {
         return custom.equals(tag(folder)) ? label : word != null ? word : custom;
     }
 
-    /** A driver folder's name as the host writes it (vka_driver.c set_tag, 95 characters), "" for the system driver (null) */
+    /** A driver folder's name as the host writes it (rt-vk-backend custom_driver.rs pn_vkb_driver_tag, 95 characters), "" for the system driver (null) */
     static String tag(String folder) {
         String t = folder == null ? "" : folder.replaceAll("[^A-Za-z0-9._-]", "_");
         return t.length() > 95 ? t.substring(0, 95) : t;

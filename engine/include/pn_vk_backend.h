@@ -929,6 +929,29 @@ extern int g_vattr_clear;
 #define PN_VKB_TLSIG_SEMS 4
 
 /**
+ * What `DM_VK_DRIVER` names.
+ *
+ */
+typedef enum PnVkbDriverKind {
+    /**
+     * The system's driver.
+     */
+    PnVkbDriverKind_System,
+    /**
+     * A library with its path.
+     */
+    PnVkbDriverKind_Library,
+    /**
+     * A folder, whose `meta.json` names the library.
+     */
+    PnVkbDriverKind_Folder,
+    /**
+     * A library without its path, or with too long a one.
+     */
+    PnVkbDriverKind_NoPath,
+} PnVkbDriverKind;
+
+/**
  * What became of a new segment's memory.
  *
  */
@@ -1094,6 +1117,28 @@ typedef struct PnVkbVkWrite {
     const struct PnVkbVkBufInfo *p_buffer_info;
     const uint64_t *p_texel_buffer_view;
 } PnVkbVkWrite;
+
+/**
+ * Where a custom driver is.
+ */
+typedef struct PnVkbDriver {
+    /**
+     * Its folder, with the slash at the end.
+     */
+    char dir[1024];
+    /**
+     * The library's file name.
+     */
+    char name[256];
+    /**
+     * It is on shared storage, which is mounted without the right to load a library.
+     */
+    bool shared;
+    /**
+     * It is Turnip, Mesa's Adreno driver.
+     */
+    bool turnip;
+} PnVkbDriver;
 
 /**
  * A piece of the replay's scratch memory: the `VkBuffer` and where in it.
@@ -5279,6 +5324,35 @@ void pn_vkb_bind_reuse_stats_append(char *buf, size_t cap);
 void pn_vkb_bind_reuse_stats(char *buf, size_t cap);
 
 /**
+ * Takes `DM_VK_DRIVER` apart. `driver` has the folder afterwards, and for a library its name.
+ *
+ * # Safety
+ * `value` must be null or a NUL-terminated string, and `driver` a valid pointer.
+ */
+enum PnVkbDriverKind pn_vkb_driver_place(const char *value, struct PnVkbDriver *driver);
+
+/**
+ * Takes the library's name from the text of the folder's `meta.json`; false when it has none, or one that is not a file name.
+ *
+ * # Safety
+ * `meta` must be readable for `len` bytes and `driver` a valid pointer.
+ */
+bool pn_vkb_driver_library(const char *meta,
+                           size_t len,
+                           struct PnVkbDriver *driver);
+
+/**
+ * What the driver is called in a file's name, in `out` (`cap` bytes): its folder's name, else the library's, with a `_` for all but
+ * letters, digits, `-`, `_` and `.`. The launcher makes the same name (`Readiness.java`).
+ *
+ * # Safety
+ * `driver` must point to a driver and `out` be writable for `cap` bytes.
+ */
+void pn_vkb_driver_tag(const struct PnVkbDriver *driver,
+                       char *out,
+                       size_t cap);
+
+/**
  * Hands over the replay's callbacks. The first call counts; null is ignored.
  *
  * # Safety
@@ -6039,6 +6113,37 @@ const struct PnVkbEnv *pn_vkb_driver_env(const char *library,
                                          bool hints,
                                          char *note,
                                          size_t cap);
+
+/**
+ * Whether Turnip needs `FD_DEV_FEATURES` on the GPU of this name (the kernel's `gpu_model`), so that the system driver's version is
+ * worth looking for.
+ *
+ * # Safety
+ * `gpu_model` must be a NUL-terminated string.
+ */
+bool pn_vkb_ubwc_hint_needed(const char *gpu_model);
+
+/**
+ * The system driver's version in a piece of its `libGLESv2_adreno.so` (863 for 512.863), 0 when it is not in there. Pieces must
+ * overlap by 8 bytes.
+ *
+ * # Safety
+ * `piece` must be readable for `len` bytes.
+ */
+int32_t pn_vkb_adreno_version(const char *piece,
+                              size_t len);
+
+/**
+ * `FD_DEV_FEATURES` for Turnip on the GPU `gpu_model` beside a system driver of this version (0: not found), null to leave it alone.
+ * `note` (`cap` bytes) gets a line about it for the log.
+ *
+ * # Safety
+ * `gpu_model` must be a NUL-terminated string and `note` writable for `cap` bytes.
+ */
+const char *pn_vkb_ubwc_hint(const char *gpu_model,
+                             int32_t system_version,
+                             char *note,
+                             size_t cap);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.

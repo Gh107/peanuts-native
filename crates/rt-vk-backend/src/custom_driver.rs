@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_driver.c.
+//! Which custom GPU driver `DM_VK_DRIVER` names (`vka_driver.c`): its folder and library, the library a driver zip's `meta.json` names,
+//! and the name the driver goes by in the pipeline cache's file. The files, the hooks' folder and the loading stay in C.
+
+use core::ffi::{CStr, c_char};
+use core::slice;
+
+/// What `DM_VK_DRIVER` names.
+///
+/// cbindgen:prefix-with-name
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PnVkbDriverKind {
+    /// The system's driver.
+    System,
+    /// A library with its path.
+    Library,
+    /// A folder, whose `meta.json` names the library.
+    Folder,
+    /// A library without its path, or with too long a one.
+    NoPath,
+}
+
+/// Where a custom driver is.
+#[repr(C)]
+pub struct PnVkbDriver {
+    /// Its folder, with the slash at the end.
+    pub dir: [c_char; 1024],
+    /// The library's file name.
+    pub name: [c_char; 256],
+    /// It is on shared storage, which is mounted without the right to load a library.
+    pub shared: bool,
+    /// It is Turnip, Mesa's Adreno driver.
+    pub turnip: bool,
+}
+
+/// Writes as much of the parts as fits before a 0 at the end.
+fn put(out: &mut [c_char], parts: &[&[u8]]) {
+    let room = out.len().saturating_sub(1);
+    let mut n = 0;
+    for b in parts.iter().flat_map(|p| p.iter()).take(room) {
+        out[n] = *b as c_char;
+        n += 1;
+    }
+    if let Some(end) = out.get_mut(n) {
+        *end = 0;
+    }
+}
+
+fn text(field: &[c_char]) -> &[u8] {
+    // SAFETY: the same bytes; c_char and u8 have one size.
+    let bytes = unsafe { slice::from_raw_parts(field.as_ptr().cast::<u8>(), field.len()) };
+    bytes.split(|b| *b == 0).next().unwrap_or(&[])
+}
+
+impl PnVkbDriver {
+    fn set_dir(&mut self, parts: &[&[u8]]) {
+        put(&mut self.dir, parts);
+        let dir = text(&self.dir);
+        self.shared = dir.starts_with(b"/sdcard/") || dir.starts_with(b"/storage/");
+    }
+
+    fn set_name(&mut self, name: &[u8]) {
+        put(&mut self.name, &[name]);
+        self.turnip = rt_gpu_hal::turnip_hints::is_turnip(name);
+    }
+}
+
+/// Takes `DM_VK_DRIVER` apart. `driver` has the folder afterwards, and for a library its name.
+///
+/// # Safety
+/// `value` must be null or a NUL-terminated string, and `driver` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_driver_place(
+    value: *const c_char,
+    driver: *mut PnVkbDriver,
+) -> PnVkbDriverKind {
+    if value.is_null() {
+        return PnVkbDriverKind::System;
+    }
+    // SAFETY: a string and a driver per contract.
+    let (value, driver) = unsafe { (CStr::from_ptr(value).to_bytes(), &mut *driver) };
+    if value.is_empty() || value == b"system" {
+        return PnVkbDriverKind::System;
+    }
+    if value.len() > 3 && value.ends_with(b".so") {
+        let Some(slash) = value.iter().rposition(|b| *b == b'/') else {
+            return PnVkbDriverKind::NoPath;
+        };
+        let (dir, name) = value.split_at(slash + 1);
+        if dir.len() >= driver.dir.len() || name.len() >= driver.name.len() {
+            return PnVkbDriverKind::NoPath;
+        }
+        driver.set_dir(&[dir]);
+        driver.set_name(name);
+        return PnVkbDriverKind::Library;
+    }
+    let slash: &[u8] = if value.ends_with(b"/") { b"" } else { b"/" };
+    driver.set_dir(&[value, slash]);
+    PnVkbDriverKind::Folder
+}
+
+/// `"libraryName"` of a `meta.json`: the one string the loader needs of a small file, so no parser of JSON.
+fn library_name(meta: &[u8]) -> Option<&[u8]> {
+    const KEY: &[u8] = b"\"libraryName\"";
+    let meta = meta.split(|b| *b == 0).next()?;
+    let after = &meta[meta.windows(KEY.len()).position(|w| w == KEY)? + KEY.len()..];
+    let value = &after[after.iter().position(|b| *b == b':')?..];
+    let mut quoted = value.split(|b| *b == b'"').skip(1);
+    let name = quoted.next()?;
+    quoted.next()?; // the closing quote is there
+    Some(name)
+}
+
+/// Takes the library's name from the text of the folder's `meta.json`; false when it has none, or one that is not a file name.
+///
+/// # Safety
+/// `meta` must be readable for `len` bytes and `driver` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_driver_library(
+    meta: *const c_char,
+    len: usize,
+    driver: *mut PnVkbDriver,
+) -> bool {
+    // SAFETY: the bytes and a driver per contract.
+    let (meta, driver) = unsafe { (slice::from_raw_parts(meta.cast::<u8>(), len), &mut *driver) };
+    match library_name(meta) {
+        Some(name)
+            if !name.is_empty() && name.len() < driver.name.len() && !name.contains(&b'/') =>
+        {
+            driver.set_name(name);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// What the driver is called in a file's name, in `out` (`cap` bytes): its folder's name, else the library's, with a `_` for all but
+/// letters, digits, `-`, `_` and `.`. The launcher makes the same name (`Readiness.java`).
+///
+/// # Safety
+/// `driver` must point to a driver and `out` be writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_driver_tag(
+    driver: *const PnVkbDriver,
+    out: *mut c_char,
+    cap: usize,
+) {
+    // SAFETY: a driver per contract.
+    let driver = unsafe { &*driver };
+    let dir = text(&driver.dir);
+    let folder = dir[..dir.len().saturating_sub(1)]
+        .rsplit(|b| *b == b'/')
+        .next()
+        .unwrap_or(&[]);
+    let name = if folder.is_empty() {
+        text(&driver.name)
+    } else {
+        folder
+    };
+    let safe = |b: &u8| {
+        if b.is_ascii_alphanumeric() || b"-_.".contains(b) {
+            *b
+        } else {
+            b'_'
+        }
+    };
+    let name: Vec<u8> = name.iter().map(safe).collect();
+    if cap != 0 {
+        // SAFETY: `cap` bytes per contract.
+        put(unsafe { slice::from_raw_parts_mut(out, cap) }, &[&name]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn driver() -> PnVkbDriver {
+        PnVkbDriver {
+            dir: [0; 1024],
+            name: [0; 256],
+            shared: false,
+            turnip: false,
+        }
+    }
+
+    fn place(value: &str) -> (PnVkbDriverKind, PnVkbDriver) {
+        let (value, mut d) = (std::ffi::CString::new(value).unwrap(), driver());
+        // SAFETY: a string and a driver.
+        (unsafe { pn_vkb_driver_place(value.as_ptr(), &mut d) }, d)
+    }
+
+    fn library(meta: &[u8]) -> Option<String> {
+        let mut d = driver();
+        // SAFETY: the bytes and a driver.
+        unsafe { pn_vkb_driver_library(meta.as_ptr().cast(), meta.len(), &mut d) }
+            .then(|| String::from_utf8(text(&d.name).to_vec()).unwrap())
+    }
+
+    fn tag(d: &PnVkbDriver) -> String {
+        let mut out = [1; 96];
+        // SAFETY: a driver and 96 bytes.
+        unsafe { pn_vkb_driver_tag(d, out.as_mut_ptr(), out.len()) };
+        String::from_utf8(text(&out).to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_library_and_a_folder_are_told_apart() {
+        let (kind, d) = place("/data/drv/turnip-26/vulkan.ad07xx.so");
+        assert_eq!(
+            (kind, text(&d.dir), text(&d.name)),
+            (
+                PnVkbDriverKind::Library,
+                &b"/data/drv/turnip-26/"[..],
+                &b"vulkan.ad07xx.so"[..]
+            )
+        );
+        assert!(d.turnip && !d.shared);
+        for folder in ["/data/drv/a", "/data/drv/a/"] {
+            let (kind, d) = place(folder);
+            assert_eq!(
+                (kind, text(&d.dir)),
+                (PnVkbDriverKind::Folder, &b"/data/drv/a/"[..])
+            );
+        }
+        assert_eq!(place(".so").0, PnVkbDriverKind::Folder);
+    }
+
+    #[test]
+    fn the_systems_driver_is_no_custom_one() {
+        assert_eq!(
+            [place("").0, place("system").0],
+            [PnVkbDriverKind::System; 2]
+        );
+        // SAFETY: null is allowed.
+        assert_eq!(
+            unsafe { pn_vkb_driver_place(core::ptr::null(), &mut driver()) },
+            PnVkbDriverKind::System
+        );
+    }
+
+    #[test]
+    fn a_library_needs_a_path_that_fits() {
+        assert_eq!(place("vulkan.so").0, PnVkbDriverKind::NoPath);
+        assert_eq!(
+            place(&format!("/{}.so", "n".repeat(252))).0,
+            PnVkbDriverKind::Library
+        );
+        assert_eq!(
+            place(&format!("/{}.so", "n".repeat(253))).0,
+            PnVkbDriverKind::NoPath
+        );
+        assert_eq!(
+            place(&format!("/{}/a.so", "d".repeat(1021))).0,
+            PnVkbDriverKind::Library
+        );
+        assert_eq!(
+            place(&format!("/{}/a.so", "d".repeat(1022))).0,
+            PnVkbDriverKind::NoPath
+        );
+    }
+
+    #[test]
+    fn shared_storage_is_noticed() {
+        assert!(place("/sdcard/drv").1.shared && place("/storage/emulated/0/a.so").1.shared);
+        assert!(!place("/data/sdcard/drv").1.shared);
+    }
+
+    #[test]
+    fn the_library_is_the_one_meta_json_names() {
+        let meta = br#"{"schemaVersion": 1, "name": "Turnip", "libraryName" : "vulkan.ad07xx.so", "minApi": 27}"#;
+        assert_eq!(library(meta).as_deref(), Some("vulkan.ad07xx.so"));
+        for bad in [
+            &b""[..],
+            b"{}",
+            br#"{"libraryName"}"#,
+            br#"{"libraryName": ""}"#,
+            br#"{"libraryName": "a"#,
+            br#"{"libraryName": "../a.so"}"#,
+        ] {
+            assert_eq!(library(bad), None);
+        }
+        assert_eq!(
+            library(format!(r#"{{"libraryName": "{}"}}"#, "n".repeat(256)).as_bytes()),
+            None
+        );
+    }
+
+    #[test]
+    fn the_name_is_the_folders_and_safe_in_a_file() {
+        assert_eq!(
+            tag(&place("/data/drv/Turnip 26.3 (a7xx)/x.so").1),
+            "Turnip_26.3__a7xx_"
+        );
+        assert_eq!(tag(&place("/lib_x-1.so").1), "lib_x-1.so");
+        assert_eq!(
+            tag(&place(&format!("/data/{}", "a".repeat(120))).1),
+            "a".repeat(95)
+        );
+    }
+}
