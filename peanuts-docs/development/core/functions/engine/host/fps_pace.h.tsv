@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	fps_pace_next			moved	crates/rt-scheduler/src/frame_limit.rs::limit_next	crates/rt-scheduler/src/frame_limit.rs::a_raised_cap_holds_the_new_rate	
+branch	#ifndef DM_FPS_PACE_H			gone			dead: the include guard of a removed header

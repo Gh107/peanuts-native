@@ -1455,6 +1455,17 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
 uint64_t pn_sched_latency_slip(uint64_t *seen);
 
 /**
+ * Until when the frame at `now` waits, 0 = not at all. `next` is its deadline (0: no schedule yet) and becomes the next
+ * frame's, a `period` later. All in ns of one clock.
+ *
+ * # Safety
+ * `next` points to a writable `u64`.
+ */
+uint64_t pn_sched_limit_next(uint64_t *next,
+                             uint64_t now,
+                             uint64_t period);
+
+/**
  * The frame limit this main can hold at full speed, 0 = none. A game that makes a frame every vsync and whose profile names
  * a clock for its updates (`fps_step_elapsed`) counts frames as it shipped. In a main without that clock, one of a version the
  * profile has no rows for or one prepared before it had them, a limit under 60 would slow the game down by as much, so 60

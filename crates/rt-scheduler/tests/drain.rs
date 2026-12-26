@@ -4,6 +4,7 @@
 // they are: a game that is late catches up, and the pictures stay late behind it.
 
 use rt_scheduler::drain::Drain;
+use rt_scheduler::frame_limit::limit_next;
 use rt_scheduler::pacing::{DRAIN, Pacer};
 use rt_scheduler::panel::{PnPanelGrid, pn_sched_panel_grid_next_deadline};
 use rt_scheduler::present::present_pace;
@@ -125,19 +126,9 @@ fn play(clock: Clock, refresh: u64, period: u64, work: Work, mode: Mode, hitches
             late_until = t + 1000 * MS;
         }
         if clock == Clock::Limit {
-            // fps_pace_next (engine/host/fps_pace.h)
             let now = t;
-            let mut wake = 0;
-            next = next.min(now + period);
-            let due = if next > now {
-                wake = next;
-                next
-            } else if next != 0 && now - next < period / 2 {
-                next
-            } else {
-                now
-            };
-            next = due + period;
+            let mut wake;
+            (wake, next) = limit_next(next, now, period);
             if mode == Mode::On
                 && let Some(moved) = p.slipped(now, period)
             {

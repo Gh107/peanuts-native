@@ -139,7 +139,7 @@ fn play(game: Game, options: u32, seed: u64) -> Result {
         deliver(&mut p, &mut events, t);
         let mut wake = t;
         if game.limit != 0 {
-            // fps_pace_next: a late frame keeps the schedule within one period
+            // as limit_next: a late frame keeps the schedule within one period
             let due = if next == 0 || t > next + period {
                 t
             } else {
