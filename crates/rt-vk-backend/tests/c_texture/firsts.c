@@ -40,6 +40,14 @@ static uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *is_sparse)
     if (is_sparse) *is_sparse = live && asked.sparse;
     return (uint64_t)live;
 }
+#ifdef NEW
+// The registry of live pools is the crate's own (its tests hold it): here the input says which pools are live
+static bool family_shape(uint32_t target, uint32_t flags, uint32_t depth, uint32_t levels, uint32_t samples, uint32_t stride, int has_layout, const void *pool) {
+    unsigned pf = 0; int sp = 0;
+    return nvn_pool_live(pool, &pf, &sp) && pn_mem_if_shape(target, flags, depth, levels, samples, stride, has_layout, 1, pf, sp);
+}
+#define pn_mem_if_live_shape family_shape
+#endif
 static int nvn_flushed(const void *p, uint64_t n) { return asked.flushed; }
 static const void *nvn_dirty_span(const void *p, size_t n) { return asked.tracked ? storage : NULL; }
 static int dm_codec_is_video_mem(const void *p, uint64_t n, uint32_t *stride) {
