@@ -11,14 +11,14 @@ NVN(nvnTextureBuilderSetGLTextureName, void, NVNtextureBuilder *b, uint32_t name
     if (name && nvn_gl_tex_desc(name, &d)) { TB(b)->d = d; TB(b)->gl_name = name; }
 }
 #define TX(t) ((tex_t *)(t))
-// A profile upload can replace GPU content. Follow checks for GPU writes first, and mode 2 ignores the profile key.
-static PnNvnFlushRoute ft_route(void) { return pn_nvn_ft_route(nvn_tex_follow(), DM_GAME_TEX_FLUSH_UPLOAD); }
+// Textures the CPU fills in place. A profile's upload can replace GPU content; follow checks for GPU writes first, and mode 2 ignores the profile's key (crates/rt-nvn/src/flushed_textures.rs)
+static int tfu_key(void) { return DM_GAME_TEX_FLUSH_UPLOAD && nvn_tex_follow() < 2; }
+static PnNvnFlushRoute ft_route(void) { return pn_nvn_ft_route(nvn_tex_follow(), tfu_key()); }
 static void ft_add(const tex_t *t) { if (ft_route() != PnNvnFlushRoute_Off) pn_nvn_ft_add(t); }
-int nvn_ft_tracked(uint64_t serial) { return ft_route() != PnNvnFlushRoute_Off && pn_nvn_ft_has(serial); }
+int nvn_ft_tracked(uint64_t serial) { return ft_route() != PnNvnFlushRoute_Off && pn_nvn_ft_has(serial); }   // registered and not resolved yet (nvn_tex_mirror_t2t)
 void ft_flush(const uint8_t *a, uint64_t n) {
-    PnNvnFlushRoute route = ft_route();
-    if (route != PnNvnFlushRoute_Off) pn_nvn_ft_flush((uint64_t)(uintptr_t)a, n, route == PnNvnFlushRoute_CpuWritten ? gpb_tex_cpu_written : gpb_tex_flushed);
-}
+    PnNvnFlushRoute r = ft_route();
+    if (r != PnNvnFlushRoute_Off) pn_nvn_ft_flush((uint64_t)(uintptr_t)a, n, r == PnNvnFlushRoute_CpuWritten ? gpb_tex_cpu_written : gpb_tex_flushed); }
 void nvn_ft_stats(uint64_t *registered, uint64_t *marks) { pn_nvn_ft_stats(registered, marks); }
 __attribute__((weak)) int dm_codec_is_video_mem(const void *mem, uint64_t size, uint32_t *stride) { (void)mem; (void)size; (void)stride; return 0; }
 __attribute__((weak)) int vka_mem_tex_pool_deferred(uint64_t size) { (void)size; return 0; }

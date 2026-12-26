@@ -717,7 +717,7 @@ struct PnNvnVersion pn_nvn_api(int32_t sdk,
 struct PnNvnVersion pn_nvn_gpu_code(struct PnNvnVersion own);
 
 /**
- * Use the same live mode for registration policy and callback selection within a flush.
+ * Chosen once per flush, so whether it runs and which callback it uses agree.
  */
 enum PnNvnFlushRoute pn_nvn_ft_route(int32_t mode, int32_t profile_key);
 
