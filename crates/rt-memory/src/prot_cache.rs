@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 //! The protections of the guest block's pages, kept current by the changes this library makes itself, so that a swap of a
 //! pool need not read `/proc/self/maps` (about 10 ms with thousands of maps) for them (`vka_mem.c` `prot_runs`).
 //!

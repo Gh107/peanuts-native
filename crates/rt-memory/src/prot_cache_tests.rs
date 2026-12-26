@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 
