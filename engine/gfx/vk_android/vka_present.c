@@ -220,6 +220,7 @@ static int ovl_wanted(void) { return PRES_LIVE_BOOL(overlay_visible, 1); }
 int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) { return pn_vkb_present_overlay_set(slot, px, w, h, stride) && ovl_wanted(); }
 int nxhost_overlay_state(void) { return ovl_wanted() ? pn_vkb_present_overlay_state() : -1; }
 
+static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
 static bool pq_wanted(void) { return g_sc.own_queue_ok && nxhost_framegen_enabled() && PRES_LIVE_BOOL(present_queue, 1); }
 static void swap_destroy(bool surface_too) {
     pn_vkb_swapchain_destroy(g_vkp, &g_sc, surface_too);   // (waits until the queue is idle)
@@ -294,7 +295,6 @@ static void frame_rate(double period) {
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_sc.rate.fps; if (hz) *hz = g_sc.rate.refresh ? 1e9 / (double)g_sc.rate.refresh : 0; }   // the pace line (vka_perf.c)
 static int g_fg_n;    // generated images shown before the current game frame (present thread)
-static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
 static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     if (!im) return VK_FORMAT_UNDEFINED;
     VkFormat own = pn_tex_raw_unorm_twin(im->f.vk); vka_fmt wf;
