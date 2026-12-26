@@ -259,7 +259,7 @@ pub enum PnNvnFlushRoute {
     CpuWritten,
 }
 
-/// Use the same live mode for registration policy and callback selection within a flush.
+/// Chosen once per flush, so whether it runs and which callback it uses agree.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_ft_route(mode: i32, profile_key: i32) -> PnNvnFlushRoute {
     if rt_texture::pn_tex_tf_key(mode, profile_key) != 0 {

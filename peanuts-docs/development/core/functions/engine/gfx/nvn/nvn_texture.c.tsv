@@ -119,5 +119,4 @@ function	sparse_layout			moved	crates/rt-nvn/src/textures.rs::sparse	tests/test_
 function	tex_swz			moved	crates/rt-nvn/src/textures.rs::mapping	tests/test_nvn_old_c.py::NvnOldC.test_textures	
 function	write_region_bl			moved	crates/rt-texture/src/write_texels.rs::write_layer	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	
 function	zcull_size			moved	crates/rt-nvn/src/textures.rs::zcull_size	tests/test_nvn_old_c.py::NvnOldC.test_textures	
-function	ft_on			moved	crates/rt-nvn/src/flushed_textures.rs::pn_nvn_ft_route	crates/rt-nvn/src/flushed_textures.rs::flush_route_respects_the_profile_until_mode_two	One live mode read per flush
-function	tfu_key			moved	crates/rt-nvn/src/flushed_textures.rs::pn_nvn_ft_route	crates/rt-nvn/src/flushed_textures.rs::flush_route_respects_the_profile_until_mode_two	One live mode read per flush
+function	ft_on			moved	crates/rt-nvn/src/flushed_textures.rs::pn_nvn_ft_route	crates/rt-nvn/src/flushed_textures.rs::flush_route_respects_the_profile_until_mode_two	The route is chosen once per flush
