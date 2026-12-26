@@ -626,7 +626,21 @@ public final class Prefs {
      * file-backed for every game by default; this adds the texture kind), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into
      * zram. For phones short of RAM with free storage; it writes the pools' data to storage at each area load. Lines in env.txt or the game's own lines win
      */
-    static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), false); }
+    static long totalMemBytes(Context c) {
+        android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return 0L;
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(m);
+        return m.totalMem;
+    }
+    static boolean ramSaver(Context c, String titleId) {
+        SharedPreferences sp = of(c);
+        String key = gameKey("ram_saver", titleId);
+        boolean hasChoice = sp.contains(key);
+        boolean choice = hasChoice && sp.getBoolean(key, false);
+        Profile p = Profile.of(titleId);
+        return RamSaver.resolve(hasChoice, choice, p != null && p.ramSaver, hasChoice ? 0L : totalMemBytes(c));
+    }
     static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver", titleId), on).commit(); }
     static boolean ramSaverPromptDismissed(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver_prompt_dismissed", titleId), false); }
     static void ramSaverPromptDismissed(Context c, String titleId, boolean dismissed) { of(c).edit().putBoolean(gameKey("ram_saver_prompt_dismissed", titleId), dismissed).commit(); }

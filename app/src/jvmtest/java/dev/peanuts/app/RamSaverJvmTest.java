@@ -27,6 +27,20 @@ public final class RamSaverJvmTest {
         check(env.subList(1, 6).equals(expected), "appendEnv must emit RAM saver lines in order");
         check(env.get(6).equals("DM_VK_IMG_COLD=0"), "later user overrides must follow RAM saver");
 
+        long gib16 = 16L << 30;
+        check(RamSaver.AUTO_ON_MAX_BYTES == gib16, "auto-ON tier must be 16 GiB");
+        check(RamSaver.autoDefault(true, 12L << 30), "profile ram_saver=on auto-enables at 12 GiB");
+        check(RamSaver.autoDefault(true, gib16), "profile ram_saver=on auto-enables at exactly 16 GiB");
+        check(!RamSaver.autoDefault(true, gib16 + 1L), "profile ram_saver=on stays off above 16 GiB");
+        check(!RamSaver.autoDefault(true, 0L), "unknown RAM (0) must not auto-enable");
+        check(!RamSaver.autoDefault(false, 12L << 30), "profile without ram_saver=on must not auto-enable");
+
+        check(!RamSaver.resolve(true, false, true, 12L << 30), "explicit user OFF must beat profile auto-ON");
+        check(RamSaver.resolve(true, true, false, gib16 + 1L), "explicit user ON must win above 16 GiB");
+        check(RamSaver.resolve(false, false, true, gib16), "unset preference uses profile auto-ON on <= 16 GiB");
+        check(!RamSaver.resolve(false, false, true, gib16 + 1L), "unset preference stays off above 16 GiB");
+        check(!RamSaver.resolve(false, false, false, 12L << 30), "unset preference stays off without profile request");
+
         System.out.println("ok");
     }
 }

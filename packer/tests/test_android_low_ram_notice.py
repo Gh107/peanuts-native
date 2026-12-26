@@ -123,6 +123,13 @@ class Wiring(unittest.TestCase):
     def test_game_activity_ram_saver_wiring(self):
         game = read(APP / 'GameActivity.java')
         self.assertIn('RamSaver.appendEnv(env);', game)
+        prefs = read(APP / 'Prefs.java')
+        self.assertIn('RamSaver.resolve(hasChoice, choice, p != null && p.ramSaver', prefs)
+        profile = read(APP / 'Profile.java')
+        self.assertIn('p.ramSaver = c.length > 58 && c[58].equals("1");', profile)
+        gradle = read(REPO / 'app/build.gradle')
+        self.assertIn('def ramSaverOf =', gradle)
+        self.assertIn('ramSaverOf(g)', gradle)
 
     def test_documented(self):
         self.assertIn('LowRamNotice', read(REPO / 'app/README.md'))
