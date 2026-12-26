@@ -267,6 +267,17 @@ impl Exec {
             sampled: sampled::Sampled::new(),
         }
     }
+
+    #[cfg(test)]
+    const fn with_slots(rules: queries::Proofs, slots: usize) -> Self {
+        Self {
+            counter: queries::Counter::new(rules),
+            times: times::Times::with_slots(slots),
+            completion: completion::Completion::new(),
+            rects: rect::Rects::new(),
+            sampled: sampled::Sampled::new(),
+        }
+    }
 }
 
 static EXEC: Exec = Exec::new(queries::Proofs::RULE_L6);

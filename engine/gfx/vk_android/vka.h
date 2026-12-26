@@ -716,7 +716,7 @@ int vka_enc_on(void);
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n);   // fn on the encoder thread in order (1), or 0: encoder off
 void vka_enc_update_bind_set(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, VkDescriptorSet set, uint32_t n, const VkWriteDescriptorSet *w);
 // render conditions the GPU decides (DM_VK_RC_GPU, rt-vk-backend exec/conditions.rs)
-enum { VKA_RCG_SLOTS = 8 };   // the predicate buffer's regions: vka_exec.c's command buffer slots (NSLOT)
+enum { VKA_RCG_SLOTS = 16 };   // the predicate buffer's regions: vka_exec.c's command buffer slots (NSLOT)
 int vka_rcg_ready(void);   // vka_rcgpu.c: the predicate pass and buffer made (DM_VK_RC_GPU=1 on a device with conditional rendering and buffer device addresses)
 int vka_rcg_pred(VkCommandBuffer cb, unsigned slot, uint32_t idx, uint32_t flags, uint64_t a, uint64_t b, uint64_t ka, uint64_t kb, uint32_t *off);
 uint32_t vka_rcg_per(void);   // predicates a submission may have

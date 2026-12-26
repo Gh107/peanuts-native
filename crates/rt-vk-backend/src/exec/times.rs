@@ -20,7 +20,7 @@ use std::sync::atomic::{
 };
 
 /// The slots, and the parts one can have at most (`NCHUNK` and the first).
-const SLOTS: usize = 8;
+const SLOTS: usize = 16;
 const PARTS: u32 = 33;
 /// Queries a slot: a top and a bottom a part.
 const PER_SLOT: u32 = 2 * PARTS;
@@ -89,6 +89,8 @@ pub(super) struct Times {
     /// -1 before the first submission, then whether reports have their own times.
     segments: AtomicI32,
     slots: [Slot; SLOTS],
+    #[cfg(test)]
+    slot_count: usize,
     /// The slot in use, and how many of its parts were seen finished.
     slot: AtomicU32,
     seen: AtomicU32,
@@ -101,6 +103,15 @@ pub(super) struct Times {
 
 impl Times {
     pub const fn new() -> Self {
+        Self::with_slot_count(SLOTS)
+    }
+
+    #[cfg(test)]
+    pub(super) const fn with_slots(slot_count: usize) -> Self {
+        Self::with_slot_count(slot_count)
+    }
+
+    const fn with_slot_count(slot_count: usize) -> Self {
         Self {
             state: AtomicI32::new(-1),
             parts: AtomicU64::new(0),
@@ -122,6 +133,8 @@ impl Times {
                     ran: Ran::new(),
                 }
             }; SLOTS],
+            #[cfg(test)]
+            slot_count,
             slot: AtomicU32::new(0),
             seen: AtomicU32::new(0),
             first_top: AtomicU64::new(0),
@@ -139,8 +152,20 @@ impl Times {
         }
     }
 
+    #[inline]
+    fn slot_count(&self) -> usize {
+        #[cfg(test)]
+        {
+            self.slot_count
+        }
+        #[cfg(not(test))]
+        {
+            SLOTS
+        }
+    }
+
     fn slot(&self, k: u32) -> &Slot {
-        &self.slots[k as usize % SLOTS]
+        &self.slots[k as usize % self.slot_count()]
     }
 
     fn frame(&self, f: u64) -> &Frame {
@@ -166,7 +191,8 @@ impl Times {
         }
         let ready =
             d.own.cmd_reset.is_some() && d.own.cmd_time.is_some() && d.own.results.is_some();
-        let pool = ready.then(|| d.pool(QueryPoolInfo::TIMESTAMP, SLOTS as u32 * PER_SLOT));
+        let pool =
+            ready.then(|| d.pool(QueryPoolInfo::TIMESTAMP, self.slot_count() as u32 * PER_SLOT));
         let Some(Ok(pool)) = pool else {
             h.red("GPU time: no timestamp query pool".into());
             return false;
@@ -242,7 +268,7 @@ impl Times {
         s.reports.store(0, Relaxed);
         s.number.fetch_add(1, SeqCst);
         if self.segments(h) && self.reports.load(Relaxed) == 0 {
-            match d.pool(QueryPoolInfo::TIMESTAMP, SLOTS as u32 * REPORTS) {
+            match d.pool(QueryPoolInfo::TIMESTAMP, self.slot_count() as u32 * REPORTS) {
                 Ok(pool) => self.reports.store(pool, Relaxed),
                 Err(_) => {
                     self.segments.store(0, Relaxed);
@@ -487,7 +513,7 @@ impl Times {
             let parts = s.parts.load(Relaxed).min(PARTS);
             let part = (0..parts).filter(|_| on).find(|p| !ran(p))?;
             // (the slots are used in turn)
-            let age = u64::from(s.number.load(Relaxed)) * SLOTS as u64 + u64::from(k);
+            let age = u64::from(s.number.load(Relaxed)) * self.slot_count() as u64 + u64::from(k);
             Some((age, s.frame.load(Relaxed), s.ran.of(part + 1)))
         };
         let all = (0..).zip(&self.slots).filter_map(unfinished);
@@ -701,4 +727,24 @@ pub extern "C" fn pn_vkb_times_hang(slot: u32) {
     }
     let (ran, draws) = EXEC.times.unseen(slot);
     crate::diag::lost_part(ran, draws);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_16_do_not_alias() {
+        assert_eq!(SLOTS, 16);
+        let t = Times::new();
+        assert_eq!(t.slot_count(), 16);
+        for k in 0..16u32 {
+            t.slot(k).frame.store(u64::from(k) + 100, Relaxed);
+        }
+        for k in 0..16u32 {
+            assert_eq!(t.slot(k).frame.load(Relaxed), u64::from(k) + 100);
+        }
+        assert_eq!(t.slot(16).frame.load(Relaxed), 100);
+        assert_eq!(t.slot(24).frame.load(Relaxed), 108);
+    }
 }

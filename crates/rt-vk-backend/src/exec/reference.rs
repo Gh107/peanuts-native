@@ -423,7 +423,7 @@ fn begin(kind: u32) -> Option<Device> {
 fn run(kind: u32) -> Vec<String> {
     let made = begin(kind);
     let d = made.as_ref();
-    let x = Box::leak(Box::new(Exec::new(PROOFS)));
+    let x = Box::leak(Box::new(Exec::with_slots(PROOFS, 8)));
     let (h, all) = (&REPLAY, kind == 8);
     let mut r = Random(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(u64::from(kind) + 1));
     let mut q = Queue {
@@ -654,7 +654,7 @@ fn rare_reports_do_not_fill_the_ring() {
     // SAFETY: this thread's own configuration.
     world(|w| unsafe { (*w.config).exec.occlusion = true });
     let (d, h, cmd) = (made.as_ref(), &REPLAY, 0x1000 as Handle);
-    let x = Box::leak(Box::new(Exec::new(PROOFS)));
+    let x = Box::leak(Box::new(Exec::with_slots(PROOFS, 8)));
     let effects = std::cell::RefCell::new(Vec::new());
     let post = |e| effects.borrow_mut().push(e);
     let complete = || {
