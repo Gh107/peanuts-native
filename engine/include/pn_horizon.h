@@ -874,6 +874,27 @@ typedef struct PnCheatFault {
     char why[32];
 } PnCheatFault;
 
+/**
+ * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
+ */
+typedef struct PnMainImage {
+    const uint8_t *base;
+    size_t text_end;
+    size_t ro;
+    size_t ro_end;
+} PnMainImage;
+
+/**
+ * Oodle's functions in a main, as offsets: `decompress`, or the streaming decoder's four when that is 0.
+ */
+typedef struct PnOodle {
+    uint64_t decompress;
+    uint64_t memory_size_needed;
+    uint64_t create;
+    uint64_t destroy;
+    uint64_t decode_some;
+} PnOodle;
+
 typedef struct PnEventFd {
     uint64_t count;
     bool used;
@@ -1524,6 +1545,31 @@ bool pn_hz_cheat_value_word(const uint32_t *ins,
  * `out` must point to a writable handle (4 bytes).
  */
 void pn_hz_console_six_axis_handle(uint32_t *out);
+
+/**
+ * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).
+ *
+ * # Safety
+ *
+ * `m` is null or an image whose bytes up to `ro_end` can be read; `out` is null or valid, `why` null or `n` bytes.
+ */
+bool pn_hz_oodle_find(const struct PnMainImage *m,
+                      struct PnOodle *out,
+                      char *why,
+                      size_t n);
+
+/**
+ * The compressor an Oodle stream of `n` bytes names in its first block header, as the API's `OodleLZ_Compressor` (Kraken
+ * 8, Mermaid and Selkie 9, Leviathan 13); -1 when it is none of them. Byte 0 is 0x8C or 0xCC, byte 1 names the decoder in
+ * its low 7 bits. `OodleLZDecoder_Create` sizes its memory for it, and only these take `OodleLZ_Decompress`'s fuzz safe
+ * mode: it aborts on LZNA (5, NBA 2K26) with it, and Bitknit (11) does not take it either.
+ *
+ * # Safety
+ *
+ * `c` is null or `n` bytes.
+ */
+int pn_hz_oodle_compressor(const uint8_t *c,
+                           int64_t n);
 
 /**
  * Makes an eventfd: its descriptor, or -1 when all are open.

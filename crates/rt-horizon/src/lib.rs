@@ -11,6 +11,7 @@
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
+//! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
@@ -37,6 +38,7 @@ pub mod audren_svc;
 pub mod cheat_file;
 pub mod cheat_vm;
 pub mod console_six_axis;
+pub mod decoder_search;
 pub mod eventfd;
 pub mod fps_memory;
 pub mod fps_rows;
