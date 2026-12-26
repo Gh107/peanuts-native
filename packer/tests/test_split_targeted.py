@@ -171,6 +171,60 @@ class Targeted(unittest.TestCase):
         for f in os.listdir(a / 'pkg'): self.assertEqual((a / 'pkg' / f).read_bytes(), (b / 'pkg' / f).read_bytes(), f)
         for t in TABLES: self.assertEqual((a / t).read_bytes(), (b / t).read_bytes(), t)
 
+    def test_low_memory_full_targeted_and_resumed(self):
+        # Mix an Unreal archive with the loose BNSH, SARC, and duplicate in setUp.
+        records = []
+        for tag, freq, (ctl, code) in [(b'SV', 0, vs(10)), (b'SP', 3, ps(11)), (b'SP', 3, ps(11))]:
+            record = b'LSLG' + tag + b'\0name\0' + struct.pack('<I', len(code)) + code + struct.pack('<I', len(ctl)) + ctl + bytes(24)
+            records.append((record, freq))
+        head = bytearray(struct.pack('<5I', 2, 0, 0, 0, len(records)))
+        body = bytearray()
+        for record, freq in records:
+            head += struct.pack('<QIIB', len(body), len(record), len(record), freq)
+            body += record
+        archives = self.tmp / 'ue_shaders'
+        archives.mkdir()
+        (archives / 'test.ushaderbytecode').write_bytes(head + bytes(8) + body)
+        with mock.patch.dict(os.environ, DM_SPLIT_LOW_MEMORY='0'):
+            normal, log = self.split('normal', False, files=self.tmp / 'normal.tsv')
+            self.assertNotIn('temporary storage for shader records', log)
+        self.profile_from(normal)
+        with mock.patch.dict(os.environ, DM_SPLIT_LOW_MEMORY='1'):
+            for name, targeted in [('full', False), ('targeted', True), ('resumed', True)]:
+                out, log = self.split(name, targeted, self.tmp / 'cache', self.tmp / (name + '.tsv'))
+                self.assertIn('temporary storage for shader records', log)
+                self.assertNotIn('[RED]', log)
+                if name == 'resumed': self.assertIn('resuming the split', log)
+                self.same(normal, out)
+                if not targeted: self.assertEqual((self.tmp / 'normal.tsv').read_bytes(), (self.tmp / 'full.tsv').read_bytes())
+
+    def test_large_input_offsets_stay_out_of_resume_cache(self):
+        with mock.patch.dict(os.environ, DM_SPLIT_LOW_MEMORY='1'), mock.patch.object(ss, 'CACHE_BYTES', 1), ss.shader_storage():
+            shaders = ss.Shaders()
+            shaders.append(('/test', 'vs', *vs(1)))
+            cache = ss.ScanCache(str(self.tmp / 'cache'), 'test')
+            cache.add(0, [('test', shaders.uniq, set(), {})])
+            cache.flush()
+            self.assertFalse(cache.has_batch(0, 1))
+            first = next(iter(shaders.uniq.values()))[2]
+            self.assertEqual(ss.SHADER_STORE.read(first), vs(1))
+            second = ss.SHADER_STORE.append(*ps(2))
+            self.assertEqual(ss.SHADER_STORE.read(first), vs(1))
+            third = ss.SHADER_STORE.append(*ps(3))
+            self.assertEqual(ss.SHADER_STORE.read(second), ps(2))
+            self.assertEqual(ss.SHADER_STORE.read(third), ps(3))
+        self.assertIsNone(ss.SHADER_STORE)
+
+    def test_temporary_storage_error_stops_the_scan(self):
+        with mock.patch.dict(os.environ, DM_SPLIT_LOW_MEMORY='1'), mock.patch.object(ss, 'CACHE_BYTES', 1), ss.shader_storage():
+            def scan(_):
+                ss.Shaders().append(('/test', 'vs', *vs(1)))
+            with mock.patch.object(ss, 'DIRECT', None), mock.patch.object(ss, 'scan_file_in', scan), \
+                    mock.patch.object(ss.SHADER_STORE.file, 'write', side_effect=OSError('disk full')):
+                with self.assertRaisesRegex(OSError, 'disk full'), contextlib.redirect_stdout(io.StringIO()):
+                    ss.scan_file(('test', 'test'))
+        self.assertIsNone(ss.SHADER_STORE)
+
     def test_targeted_equals_full(self):
         full, said = self.split('full', False)
         self.assertNotIn('targeted split', said)

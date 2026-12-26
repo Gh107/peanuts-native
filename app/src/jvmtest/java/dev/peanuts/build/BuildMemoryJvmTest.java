@@ -16,6 +16,9 @@ public final class BuildMemoryJvmTest {
     }
 
     public static void main(String[] args) {
+        BuildMemory.Plan normal = BuildMemory.planShaders(16000, 8000, 0, 6);
+        check(normal.forBuild(false) == normal, "normal plan changed");
+        expectPlan("low memory", normal.forBuild(true), 1, 1, "low-memory build");
         // plan() stays unchanged for rewrite and split
         expectPlan("plan 16GB cpu4", BuildMemory.plan(16000, 8000, 0, 4), 4, 4, "memory ");
         expectPlan("plan 16GB cpu6", BuildMemory.plan(16000, 8000, 0, 6), 6, 4, "memory ");

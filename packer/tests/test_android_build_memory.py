@@ -30,6 +30,14 @@ class BuildMemoryJvm(unittest.TestCase):
 
 
 class PackServiceWiring(unittest.TestCase):
+    def test_low_memory_prepare(self):
+        src = SERVICE.read_text(encoding='utf-8')
+        self.assertIn('Prefs.lowMemoryBuild(this)', src)
+        self.assertIn('.forBuild(lowMemory)', src)
+        self.assertIn('boolean besideOk = !lowMemory', src)
+        self.assertIn('lowMemory ? engine.run(tool, argv, log.getPath()) : runSplitWithRustCutover', src)
+        self.assertIn('PackEngine.setenv("DM_SPLIT_LOW_MEMORY", lowMemory && s.equals("split") ? "1" : "0")', src)
+
     def test_uses_plan_shaders_and_no_val(self):
         src = SERVICE.read_text(encoding='utf-8')
         # modShaders() resets DMSH_VK_NO_VAL so a prior shaders step cannot leak into it
@@ -38,7 +46,7 @@ class PackServiceWiring(unittest.TestCase):
         self.assertIn('final int cpuWorkers = engine.simulated() ? 4 : CpuCores.shaderWorkers();', src)
         no_val_decl = 'final boolean noVal = s.equals("shaders") && !checking && !j.tryAnyway();'
         self.assertIn(no_val_decl, src)
-        self.assertIn('final BuildMemory.Plan mem = noVal', src)
+        self.assertIn('final BuildMemory.Plan mem = (noVal', src)
         self.assertIn('BuildMemory.planShaders(ramMb, availMb, j.memLevel(s), cpuWorkers)', src)
         self.assertIn('BuildMemory.plan(ramMb, availMb, j.memLevel(s), cpuWorkers)', src)
         val_line = 'PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");'

@@ -1135,7 +1135,7 @@ public final class PackService extends Service {
                 String w = pyLib == null ? "" : "/system/bin/linker64 " + new File(PackNative.repo().getParentFile(), "python/bin/nxpack_worker").getPath();
                 String workers = String.valueOf(pyLib == null ? 1 : mem.workers);
                 String[][] env = {{"DM_GAME", title}, {"J", workers}, {"DM_SPLIT_WORKER", w}, {"LD_LIBRARY_PATH", pyLib == null ? "" : new File(pyLib).getParent()},
-                        {"DM_NUP_FD", ""}, {"DM_SPLIT_RESUME", ""}, {"PN_HOLD_FILE", ""}, {"TMPDIR", getCacheDir().getPath()}, {"PN_MOD_SHADERS_WORK", new File(getCacheDir(), "mod_shaders").getPath()},
+                        {"DM_NUP_FD", ""}, {"DM_SPLIT_RESUME", ""}, {"DM_SPLIT_LOW_MEMORY", "0"}, {"PN_HOLD_FILE", ""}, {"TMPDIR", getCacheDir().getPath()}, {"PN_MOD_SHADERS_WORK", new File(getCacheDir(), "mod_shaders").getPath()},
                         {"XLATE", "libdmsh_xlate.so"}, {"SPIRV_VAL", "libSPIRV-Tools-shared.so"}, {"DMSH_VK_NO_VAL", "0"}, {"DMSH_VK_ZSTD_LEVEL", "3"}, {"DMSH_VK_XLATE_J", String.valueOf(Math.min(mem.xlate, 4))},
                         {"DMSH_VK_PROCS", String.valueOf(mem.workers)}, {"DMSH_VK_WORKER", w}, {"DMSH_VK_WORKERS", workers}};
                 for (String[] kv : env) PackEngine.setenv(kv[0], kv[1]);
@@ -1383,12 +1383,13 @@ public final class PackService extends Service {
         long availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
         final int cpuWorkers = engine.simulated() ? 4 : CpuCores.shaderWorkers();
         final boolean noVal = s.equals("shaders") && !checking && !j.tryAnyway();
-        final BuildMemory.Plan mem = noVal
+        final boolean lowMemory = Prefs.lowMemoryBuild(this);
+        final BuildMemory.Plan mem = (noVal
                 ? BuildMemory.planShaders(ramMb, availMb, j.memLevel(s), cpuWorkers)
-                : BuildMemory.plan(ramMb, availMb, j.memLevel(s), cpuWorkers);
+                : BuildMemory.plan(ramMb, availMb, j.memLevel(s), cpuWorkers)).forBuild(lowMemory);
         final boolean besideCap = beside != null && besideWorkers > 0 && beside.process.isAlive() && !s.equals("rewrite");   // PEANUTS: PN_REWRITE_BESIDE_MEASURED: the workers that fit beside the rewrite
         final int shaderWorkers = besideCap ? Math.min(mem.workers, besideWorkers) : mem.workers;
-        int workers = PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
+        int workers = lowMemory ? 1 : PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
         stepLog(j, s + ": " + mem.why + (besideCap ? "; beside the rewrite: " + shaderWorkers + " workers" : ""));
         if (j.memLevel(s) > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         PackEngine.setenv("DM_GAME", j.titleId());
@@ -1500,6 +1501,7 @@ public final class PackService extends Service {
             PackEngine.setenv(ea.key, capped(ea.key, ea.value, shaderWorkers, besideCap ? Math.min(mem.xlate, besideWorkers) : mem.xlate));   /* PEANUTS: an env.txt count never goes over the memory plan */
             Files.write(log.toPath(), ("[env.txt] " + ea.trimmedLine + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
+        PackEngine.setenv("DM_SPLIT_LOW_MEMORY", lowMemory && s.equals("split") ? "1" : "0");
         if (checking) PackEngine.setenv("DMSH_VK_NO_VAL", "0");   // keep checking validated even if env.txt sets DMSH_VK_NO_VAL=1
         if (s.equals("shaders") && !checking) { j.shadersMissing(0, 0); j.shadersFailed(0, 0); }   // the step's own count (Tail), not an earlier run's // shadersFailed; !checking
         Tail tail = new Tail(j, checking ? "check" : s, log);   // the check's progress goes to a step of its own, not the done shaders step's
@@ -1507,7 +1509,7 @@ public final class PackService extends Service {
         // PEANUTS begin: the rewrite beside the split and the shaders (RewriteBesidePlan); a start that fails runs it here as before
         long besideAvail = BuildMemory.meminfoMb(BuildMemory.readMeminfo(), "MemAvailable");   // PEANUTS: after env.txt, as the switch
         String measuredSw = PackEngine.ENV.get("PN_REWRITE_BESIDE_MEASURED");
-        boolean besideOk = s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(),
+        boolean besideOk = !lowMemory && s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(),
                 j.stepState("split"), j.stepState("shaders"), PackEngine.ENV.get("PN_REWRITE_BESIDE"), measuredSw);
         if (besideOk && rustRewrites(j, dump, upRomfs, upMain)) {   // PEANUTS: beside, the rewrite would be pack_android.py's instead of the Rust rewriter's seconds
             besideOk = false;
@@ -1535,7 +1537,8 @@ public final class PackService extends Service {
             if (autoReason != null || stopReason != null) return "interrupted";
             if (checking && (afterCheck != null || dev.peanuts.build.ReuseCheck.gameRunning(this))) return "interrupted";   // PEANUTS: a job or a game came while the check got ready (the interrupt reaches only a running tool)
             if (s.equals("split")) {
-                code = runSplitWithRustCutover(j, dump, upRomfs, upMain, split, tool, argv, log);
+                // The disk-backed collector lives in the Python splitter, including for Rust-eligible inputs.
+                code = lowMemory ? engine.run(tool, argv, log.getPath()) : runSplitWithRustCutover(j, dump, upRomfs, upMain, split, tool, argv, log);
             } else if (s.equals("rewrite")) {
                 code = runRewriteWithRustCutover(j, dump, upRomfs, upMain, pack, tool, argv, log);
             } else {

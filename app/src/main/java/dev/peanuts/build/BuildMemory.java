@@ -24,6 +24,10 @@ public final class BuildMemory {
     public static final class Plan {
         public final int workers, xlate;
         public final String why;
+        public Plan forBuild(boolean lowMemory) {
+            return lowMemory ? new Plan(1, 1, "low-memory build: 1 worker, 1 translator call") : this;
+        }
+
         Plan(int workers, int xlate, String why) { this.workers = workers; this.xlate = xlate; this.why = why; }
     }
 

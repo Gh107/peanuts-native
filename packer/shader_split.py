@@ -222,6 +222,57 @@ def keep_set():
 
 KEEP = keep_set()
 
+# Prepare's single-process split. Only the package writer needs the full records after
+# discovery. Keep the pixel input map in memory for pairing and fetch compute/mesh
+# records individually when making the facts table. No temporary offset enters a cache.
+SHADER_STORE = None
+CACHE_BYTES = 8 << 20
+
+class ShaderStore:
+    def __init__(self, file):
+        self.file, self.reading, self.failure = file, False, None
+
+    def append(self, ctl, code):
+        try:
+            if self.reading:
+                self.file.seek(0, os.SEEK_END)   # a targeted pass read facts before falling back
+                self.reading = False
+            offset = self.file.tell()
+            self.file.write(ctl)
+            self.file.write(code)
+            return StoredShader(offset, len(ctl), len(ctl) + len(code))
+        except OSError as e:
+            # A reader may catch a bad input and continue. A failed scratch write must stop the build.
+            self.failure = e
+            raise
+
+    def read(self, record):
+        self.reading = True
+        self.file.seek(record.offset)
+        data = self.file.read(record.size)
+        if len(data) != record.size: raise OSError('short read from temporary shader storage')
+        return data[:record.control], data[record.control:]
+
+StoredShader = collections.namedtuple('StoredShader', 'offset control size')
+
+def store_shader(v):
+    if SHADER_STORE is None or isinstance(v[2], (StoredShader, memoryview)): return v   # a view of a mapped archive (ue_entries) is on the disk already
+    where, st, ctl, code, meta = v
+    return where, st, SHADER_STORE.append(ctl, code), code[:0x80] if st == 'ps' else b'', meta
+
+@contextlib.contextmanager
+def shader_storage():
+    global SHADER_STORE
+    if os.environ.get('DM_SPLIT_LOW_MEMORY') != '1':
+        yield
+        return
+    import tempfile
+    print('split: using temporary storage for shader records', flush=True)
+    with tempfile.TemporaryFile(dir=os.environ.get('TMPDIR') or None) as f:
+        SHADER_STORE = ShaderStore(f)
+        try: yield
+        finally: SHADER_STORE = None
+
 def entry(where, st, ctl, code, key):
     """One key's value in a scan's results: (where, stage, control section, code area, (shader_sig, record_problem, kept)). A shader whose code the package does not keep
     (KEEP) keeps only what the tables need of it: the first 0x80 bytes of its code area (a pixel shader's SPH input map: ps_inputs, mesh_facts) and of its control section
@@ -234,12 +285,17 @@ class Shaders:
     """The shaders a scan finds, one entry per key as they come (entry): the readers append (where, stage, control, code) here as to a list, and a copy of a key already
     found is compared and dropped at once instead of kept until the file ends (Pokopia's .fdata: 203,120 outputs, 125,950 keys). len() counts what was appended,
     as a list's would. A key found twice with other bytes ends the split (as uniq_keys did). .uniq: {key: entry}; .seen: (where, stage, key) of every one, for var_pairs"""
-    def __init__(self): self.uniq, self.seen = {}, []
+    def __init__(self): self.uniq, self.seen, self.payload = {}, [], 0
     def append(self, item):
         where, st, ctl, code = item
         key = skey(ctl, code); self.seen.append((where, st, key))
         old = self.uniq.get(key)
-        if old is None: self.uniq[key] = entry(where, st, ctl, code, key)
+        if old is None:
+            v = entry(where, st, ctl, code, key)
+            if SHADER_STORE is not None:
+                self.payload += len(v[2]) + len(v[3])
+                if self.payload > CACHE_BYTES: v = store_shader(v)
+            self.uniq[key] = v
         elif old[4][0] != shader_sig(ctl, code): red(f'key {key} is the same but the control section or code area differs ({where})')
     def extend(self, items):
         for x in items: self.append(x)
@@ -4580,6 +4636,12 @@ def ue_shaders(d, label):
     """[(where, stage, control, code)] of an archive that is in memory (uepak.v1_archives)"""
     return [(where, st, ctl, code) for where, st, ctl, code, _, _ in ue_records(d, label)]
 
+def store_archive(entries, data, label):
+    # Low-memory split, an archive that is in memory (uepak.v1_archives): single programs, the last copy of each key as last_entries keeps it
+    for where, st, ctl, code, _, _ in ue_records(data, label):
+        key = skey(ctl, code)
+        entries[key] = store_shader(entry(where, st, ctl, code, key))
+
 def ue_entries(path, label):
     """{key: entry} of an archive file, the last copy of each key as last_entries keeps it. The control sections and code areas are views of the mapped file, so their
     bytes come from the disk when write_outputs writes the package, and the kernel can take the pages back: read whole and copied out, an archive
@@ -4674,6 +4736,8 @@ def scan_file(args):
         why = unreadable_why(e, args[1])
         print(f'[RED] {why} (its shaders are left out)', flush=True)
         return args[1], {}, set(), ('unreadable', why)
+    finally:
+        if SHADER_STORE is not None and SHADER_STORE.failure: raise SHADER_STORE.failure
 
 # PEANUTS(upstream-candidate) begin: REDengine 3 shader cache readers, ported from nxnative a4c82979 (The Witcher 3)
 RDHS, FZLC = b'RDHS', b'FZLC'
@@ -5032,6 +5096,7 @@ class ScanCache:
     def __init__(self, d, digest=''):
         self.d, self.have, self.on_disk, self.reuse_files, self.new, self.seq, self.last, self.checked = d, {}, {}, {}, {}, 0, time.monotonic(), False
         self._loaded = (None, None)
+        self.pending_bytes = 0
         if not d: return
         try: self._open(d, digest)
         except OSError as e: self._off(e)
@@ -5053,6 +5118,10 @@ class ScanCache:
                 if f != 'digest': _remove(os.path.join(d, f))   # a temporary file a stop left
                 continue
             full = os.path.join(d, f)
+            # A previous normal build may have cached hundreds of MiB in one pickle.
+            if SHADER_STORE is not None and os.path.getsize(full) > CACHE_BYTES * 2:
+                self.seq = max(self.seq, int(stem) + 1)
+                continue
             try:
                 with open(full, 'rb') as fh: part = ResultUnpickler(fh).load()
                 if not isinstance(part, dict) or not all(isinstance(k, int) for k in part): raise ValueError('not {job index: result}')
@@ -5083,10 +5152,21 @@ class ScanCache:
 
     def add(self, first, results):   # the results of jobs first, first + 1, ...
         if not self.d: return
+        if SHADER_STORE is not None:
+            # Never pickle process-local offsets. Large single inputs are rescanned on resume.
+            size = 0
+            for _, uniq, _, _ in results:
+                for _, _, ctl, code, _ in uniq.values():
+                    if isinstance(ctl, StoredShader): return
+                    size += len(ctl) + len(code)
+            if size > CACHE_BYTES: return
+            if self.pending_bytes + size > CACHE_BYTES: self.flush()
+            self.pending_bytes += size
         for i, r in enumerate(results): self.new[first + i] = r
         if time.monotonic() - self.last >= self.EVERY: self.flush()
 
     def flush(self):
+        self.pending_bytes = 0
         if self.d and self.new:
             name = f'{self.seq}.pkl'
             try:
@@ -5436,6 +5516,10 @@ def dlc_roots(arg):
 # PEANUTS begin: the split with the ooz Oodle decoder first, when one is given (ooz_split.py), and with the game's own decoder again when ooz's output is not
 # the profile's: its tables differ from the profile's, or the split stopped while ooz was in use. ooz's output is written only once its tables are the profile's
 def main():
+    with shader_storage():
+        return run_split()
+
+def run_split():
     import ooz_split
     prof, mains = GAME.table('shader_map.tsv'), path_list(sys.argv[2])
     try:
@@ -5539,10 +5623,13 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         # Unreal Engine shader code archives decoded on the Mac (uepak.py): <version dir>/ue_shaders, or DM_UE_SHADERS; needed when the RomFS has Unreal paks
         ued = os.environ.get('DM_UE_SHADERS') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'ue_shaders')
         names = sorted(f for f in os.listdir(ued) if f.endswith('.ushaderbytecode') and not f.startswith('._')) if os.path.isdir(ued) else []   # PEANUTS(upstream-candidate): AppleDouble metadata, not decoded shader archives
+        entries = {k: store_shader(v) for k, v in last_entries(found).items()} if SHADER_STORE is not None else None
         v1_names = []
         if not names:   # PEANUTS: version 1 archives (UE 4.20, Spyro Reignited Trilogy), zlib-compressed: decoded here, on the PC and on the phone alike (uepak.v1_archives)
             v1 = uepak.v1_archives(romfs, mains=[mainnso])
-            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
+            for nm, b in v1:
+                if entries is None: found += ue_shaders(b, f'/ue_shaders/{nm}')
+                else: store_archive(entries, b, f'/ue_shaders/{nm}')
             names = v1_names = [nm for nm, _ in v1]
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
@@ -5554,7 +5641,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
                 names = sorted(f for f in os.listdir(ued) if f.endswith('.ushaderbytecode') and not f.startswith('._'))
             if needs_archives and not names:
                 red(f'the RomFS has Unreal shader archives, but there are no decoded shader code archives in {ued} (the NSP script writes them)')
-        entries = last_entries(found)
+        if entries is None: entries = last_entries(found)
         for nm in names:
             if nm not in v1_names: entries.update(ue_entries(os.path.join(ued, nm), f'/ue_shaders/{nm}'))   # PEANUTS: v1_names were taken above; no variation pairs in them (var_pairs)
         ue_archived = ue_archived or bool(names)   # PEANUTS
@@ -5564,7 +5651,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         tag = 'aoc/' + (given or (name.removesuffix('.img') if is_image(romfs) else name))
         files += sorted(((os.path.join(dp, f), tag + '/' + posix_rel(os.path.join(dp, f), romfs)) for dp, _, fs in os.walk(romfs) for f in fs), key=lambda t: t[1])   # by the '/' path: the same order on every system
     zdicts = {k: v for r in romfs_v + dlc_v for k, v in zs_dicts(r).items()}   # Tears of the Kingdom's zstd dictionaries (zs_dicts)
-    J = int(os.environ.get('J', '8'))
+    J = 1 if SHADER_STORE is not None else int(os.environ.get('J', '8'))
     rd = os.environ.get('DM_SPLIT_RESUME')   # the phone's split (PackService): kept results from a stopped run
     # the inputs only (RomFS, main and DLC; not the output paths), and main's size and time with the jobs: main gives Unity's common strings to every scan. With --dump
     # (#1570) the add-ons it found, each with its index (the index tags their files); else the argument as given, so a kept split of such a call stays valid
@@ -5864,25 +5951,27 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
             if key in keys:
                 old = keys[key]
                 if old[4][0] != v[4][0]: red(f'key {key} is the same but the control section or code area differs ({v[0]} / {old[0]})')
-                if old[0].startswith('/aoc/') and not v[0].startswith('/aoc/'): per_src[group(old[0])] -= 1; keys[key] = v; per_src[group(v[0])] += 1
+                if old[0].startswith('/aoc/') and not v[0].startswith('/aoc/'): per_src[group(old[0])] -= 1; keys[key] = store_shader(v); per_src[group(v[0])] += 1
                 continue
-            keys[key] = v; per_src[group(v[0])] += 1
+            keys[key] = store_shader(v); per_src[group(v[0])] += 1
     for item in results: consume(item)
     del results
     # First pass: every file; Unity bundles carry type trees, and the Shader trees are collected on the way. Second pass: Unity serialized files without type trees are scanned again with the borrowed trees
-    pnm = pn_split()   # PEANUTS: split_reuse.py (issue #120): the plain files' kept results
+    # Cross-build reuse pickles a whole input at once. Keep only the bounded resume batches here.
+    chunk = 1 if SHADER_STORE is not None else 16
+    pnm = None if SHADER_STORE is not None else pn_split()   # PEANUTS: split_reuse.py (issue #120): the plain files' kept results
     pn = pnm.Context(common, zdicts, direct, KEEP, digest_sources(), ResultUnpickler) if pnm else None   # PEANUTS
     with pool(J, common, {}, zdicts, direct) as ex:   # PEANUTS: direct param above
         n = len(big) + len(files)
         pooled(ex, big, n, cache=cache, sink=consume, workers=J)   # PEANUTS begin: the files with pn; when a file scanned to check differs, all of them scanned again
         if pn and not pn.off:
             try:
-                pooled(ex, files, n, len(big), chunk=16, cache=cache, pn=pn, sink=consume, workers=J)
+                pooled(ex, files, n, len(big), chunk=chunk, cache=cache, pn=pn, sink=consume, workers=J)
             except Exception as e:
                 if not (pnm and isinstance(e, pnm.Stale)): raise
-                pn.forget(cache); pooled(ex, files, n, len(big), chunk=16, cache=cache, sink=consume, workers=J)
+                pn.forget(cache); pooled(ex, files, n, len(big), chunk=chunk, cache=cache, sink=consume, workers=J)
         else:
-            pooled(ex, files, n, len(big), chunk=16, cache=cache, sink=consume, workers=J)   # PEANUTS end
+            pooled(ex, files, n, len(big), chunk=chunk, cache=cache, sink=consume, workers=J)   # PEANUTS end
     stage('sorting the shaders found')
     # PEANUTS: targeted, the second pass is tried too (Fire Emblem Engage's unity default resources borrow a tree the targeted bundles or KNOWN_TREES hold: the targeted scan was
     # abandoned for all 206,874 files); only a file still without a tree falls back, and the tables are compared with the profile's afterwards as always (profile_differs)
@@ -5911,6 +6000,7 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
     recs = collections.Counter(); rows = []; facts = {}; stat = collections.Counter()
     for key in order:
         where, st, ctl, code, _ = keys[key]
+        if st in ('cs', 'ms', 'ts') and isinstance(ctl, StoredShader): ctl, code = SHADER_STORE.read(ctl)
         name = f'{st}_{group(where)}.bin'
         rows.append((name, recs[name], STAGE_NAME[st], key, where)); recs[name] += 1; stat[st] += 1
         if st == 'cs':
@@ -5963,6 +6053,7 @@ def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
     try:
         for (name, *_), key in zip(t['rows'], t['order']):
             _, _, ctl, code, (_, _, whole) = keys[key]
+            if whole and isinstance(ctl, StoredShader): ctl, code = SHADER_STORE.read(ctl)
             if name not in outs: outs[name] = open(os.path.join(pkg, name), 'wb')
             outs[name].write(package_record(ctl, code) if whole else EMPTY_RECORD); kept += whole
     finally:
