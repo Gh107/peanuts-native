@@ -7,11 +7,12 @@ license.workspace = true
 description = "Automated byte-exact equivalence and timing harness comparing patch_nso.py vs crates/rewriter"
 
 [dependencies]
-archives = { path = "../archives" }
 hex.workspace = true
-pnk-patchops.workspace = true
-pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
+sha2.workspace = true
+
+[dev-dependencies]
+archives = { path = "../archives" }
+pnk-patchops.workspace = true
 shader-split = { path = "../shader-split" }
 spv-passes = { path = "../spv-passes" }
-sha2.workspace = true

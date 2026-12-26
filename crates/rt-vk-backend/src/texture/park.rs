@@ -14,7 +14,7 @@ use rt_texture::image::{PN_TEX_LISTED, PnTexMemory};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::CStr;
 use std::ptr::null;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 /// Maximum retention window allowed for `DM_VK_IMG_PARK` (in frames).
@@ -238,12 +238,14 @@ impl ImagePark {
     }
 
     /// Sweeps expired entries first, then pops the most recently parked exact match for
-    /// `(key, view_list)`. Drains everything and returns `None` on pressure or disabled mode.
+    /// `(key, view_list)`. Drains everything and returns `None` on pressure or disabled mode,
+    /// and rejects reuse when the caller requires zeroed contents.
     pub(crate) fn take(
         &mut self,
         key: &ImageParkKey,
         view_list: &ImageParkViewList,
         current_frame: u64,
+        requires_zeroed: bool,
         pressed: bool,
     ) -> (Option<ParkedImage>, Vec<ParkedImage>) {
         if pressed {
@@ -253,6 +255,10 @@ impl ImagePark {
             return (None, self.drain());
         }
         let expired = self.sweep(current_frame, false);
+        if requires_zeroed {
+            // Parked images keep prior owner contents and must not satisfy zeroed allocations.
+            return (None, expired);
+        }
         let found = self
             .entries
             .iter()
@@ -337,6 +343,7 @@ pub fn park_frames_from_env() -> u64 {
 static PARK: OnceLock<Mutex<ImagePark>> = OnceLock::new();
 static PARK_ENABLED: AtomicBool = AtomicBool::new(false);
 static PARK_NONEMPTY: AtomicBool = AtomicBool::new(false);
+static PARK_TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
 
 fn global_park() -> &'static Mutex<ImagePark> {
     PARK.get_or_init(|| {
@@ -351,8 +358,27 @@ pub(super) fn is_enabled() -> bool {
     PARK_ENABLED.load(Relaxed)
 }
 
+/// Current total bytes retained across all parked `VkImage` allocations.
+pub(super) fn park_total_bytes() -> u64 {
+    PARK_TOTAL_BYTES.load(Relaxed)
+}
+
+/// Returns whether a newly created image may try reusing a parked image.
+pub(super) fn can_take_parked(
+    residency: bool,
+    has_family: bool,
+    plain: bool,
+    zeroed: bool,
+    depth: u32,
+    pressed: bool,
+    enabled: bool,
+) -> bool {
+    !residency && !has_family && !plain && !zeroed && depth == 1 && !pressed && enabled
+}
+
 fn update_nonempty(park: &ImagePark) {
     PARK_NONEMPTY.store(!park.is_empty(), Relaxed);
+    PARK_TOTAL_BYTES.store(park.total_bytes(), Relaxed);
 }
 
 fn destroy_parked_list(tex: &Tex, mut entries: Vec<ParkedImage>) {
@@ -387,14 +413,18 @@ pub(super) fn park_try_take(
     tex: &Tex,
     key: &ImageParkKey,
     view_list: &ImageParkViewList,
+    requires_zeroed: bool,
     pressed: bool,
 ) -> Option<ParkedImage> {
     if !is_enabled() || !PARK_NONEMPTY.load(Relaxed) {
         return None;
     }
+    if requires_zeroed && !pressed {
+        return None;
+    }
     let (hit, expired) = {
         let mut park = super::lock(global_park());
-        let out = park.take(key, view_list, tex.frame(), pressed);
+        let out = park.take(key, view_list, tex.frame(), requires_zeroed, pressed);
         update_nonempty(&park);
         out
     };
@@ -562,6 +592,7 @@ mod tests {
             &ImageParkViewList::empty(),
             10,
             false,
+            false,
         );
         assert!(hit.is_none());
         assert!(expired.is_empty());
@@ -598,18 +629,18 @@ mod tests {
         assert_eq!(park.total_bytes(), 2048);
 
         // Wrong format -> miss.
-        let (miss, expired) = park.take(&make_key(1280, 720, 44), &vl, 105, false);
+        let (miss, expired) = park.take(&make_key(1280, 720, 44), &vl, 105, false, false);
         assert!(miss.is_none());
         assert!(expired.is_empty());
 
         // Wrong view list -> miss.
-        let (miss_vl, _) = park.take(&k, &ImageParkViewList::empty(), 105, false);
+        let (miss_vl, _) = park.take(&k, &ImageParkViewList::empty(), 105, false, false);
         assert!(miss_vl.is_none());
 
         // Exact match -> LIFO hit (most recently retired image first).
-        let (hit1, _) = park.take(&k, &vl, 105, false);
+        let (hit1, _) = park.take(&k, &vl, 105, false, false);
         assert_eq!(hit1.map(|e| e.img), Some(20));
-        let (hit2, _) = park.take(&k, &vl, 106, false);
+        let (hit2, _) = park.take(&k, &vl, 106, false, false);
         assert_eq!(hit2.map(|e| e.img), Some(10));
         assert!(park.is_empty());
         assert_eq!(park.total_bytes(), 0);
@@ -648,6 +679,7 @@ mod tests {
             &make_key(64, 64, 37),
             &ImageParkViewList::empty(),
             120,
+            false,
             false,
         );
         assert_eq!(exp2.iter().map(|e| e.img).collect::<Vec<_>>(), vec![2]);
@@ -716,14 +748,100 @@ mod tests {
 
         // Take under pressure returns None and drains.
         assert!(park.park(make_entry(5, 64, 64, 1024, 14), false).is_empty());
-        let (hit, taken_drain) =
-            park.take(&make_key(64, 64, 37), &ImageParkViewList::empty(), 14, true);
+        let (hit, taken_drain) = park.take(
+            &make_key(64, 64, 37),
+            &ImageParkViewList::empty(),
+            14,
+            false,
+            true,
+        );
         assert!(hit.is_none());
         assert_eq!(
             taken_drain.iter().map(|e| e.img).collect::<Vec<_>>(),
             vec![5]
         );
         assert!(park.is_empty());
+    }
+
+    #[test]
+    fn take_rejects_when_caller_requires_zeroed() {
+        let mut park = ImagePark::with_defaults(10);
+        let k = make_key(64, 64, 37);
+        let vl = ImageParkViewList::empty();
+        assert!(park.park(make_entry(1, 64, 64, 1024, 10), false).is_empty());
+        assert!(park.park(make_entry(2, 64, 64, 1024, 25), false).is_empty());
+
+        // Caller requiring zeroed contents gets None while stale entry 1 still expires and
+        // live entry 2 stays parked for a non-zeroed caller.
+        let (hit, expired) = park.take(&k, &vl, 25, true, false);
+        assert!(hit.is_none());
+        assert_eq!(expired.iter().map(|e| e.img).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(park.len(), 1);
+        assert_eq!(park.total_bytes(), 1024);
+        assert_eq!(park.stats().hits, 0);
+        assert_eq!(park.stats().misses, 0);
+
+        let (hit2, expired2) = park.take(&k, &vl, 25, false, false);
+        assert_eq!(hit2.map(|e| e.img), Some(2));
+        assert!(expired2.is_empty());
+        assert!(park.is_empty());
+        assert_eq!(park.total_bytes(), 0);
+        assert!(!can_take_parked(false, false, false, true, 1, false, true));
+        assert!(can_take_parked(false, false, false, false, 1, false, true));
+    }
+
+    #[test]
+    fn bytes_accounting_conserves_total_across_park_take_evict_drain() {
+        let mut park = ImagePark::new(10, 2, 3000);
+        let mut cache_bytes = 2500u64; // live images 1000 + 1500
+        let k1 = make_key(64, 64, 37);
+        let vl = ImageParkViewList::empty();
+
+        // Park image 1 (1000): moves from cache_bytes to park.total_bytes.
+        cache_bytes -= 1000;
+        assert!(park.park(make_entry(1, 64, 64, 1000, 10), false).is_empty());
+        assert_eq!(cache_bytes + park.total_bytes(), 2500);
+
+        // Take image 1 back: moves from park.total_bytes back to cache_bytes.
+        let (hit, _) = park.take(&k1, &vl, 11, false, false);
+        let entry = hit.expect("parked hit");
+        cache_bytes += entry.bytes;
+        assert_eq!(cache_bytes, 2500);
+        assert_eq!(park.total_bytes(), 0);
+
+        // Fill to byte cap and evict oldest on overflow: only freed entries reduce total.
+        cache_bytes -= 1000;
+        assert!(park.park(make_entry(1, 64, 64, 1000, 12), false).is_empty());
+        cache_bytes -= 1500;
+        assert!(park.park(make_entry(2, 64, 64, 1500, 13), false).is_empty());
+        assert_eq!(cache_bytes + park.total_bytes(), 2500);
+
+        // Parking a 1000-byte entry evicts entry 1 (1000 bytes).
+        let ev = park.park(make_entry(3, 64, 64, 1000, 14), false);
+        let freed: u64 = ev.iter().map(|e| e.bytes).sum();
+        assert_eq!(freed, 1000);
+        assert_eq!(cache_bytes + park.total_bytes(), 2500);
+
+        // Drain releases the exact remaining parked bytes.
+        let drained = park.drain();
+        let drained_bytes: u64 = drained.iter().map(|e| e.bytes).sum();
+        assert_eq!(drained_bytes, 2500);
+        assert_eq!(park.total_bytes(), 0);
+        assert_eq!(cache_bytes + park.total_bytes(), 0);
+    }
+
+    #[test]
+    fn plain_handle_cleanup_prevents_recycled_handle_poisoning() {
+        let mut park = ImagePark::with_defaults(30);
+        // Handle 0x42 created plain, then bind fails and Draft::drop clears the mark.
+        park.mark_plain(0x42);
+        assert!(park.take_plain(0x42));
+        // Recycled handle 0x42 created later as a normal image is no longer marked plain.
+        let is_plain = park.take_plain(0x42);
+        assert!(!is_plain);
+        assert!(park.is_eligible(
+            false, true, true, true, 0x42, true, 0, 0, 0, 1, 1024, is_plain
+        ));
     }
 
     #[test]

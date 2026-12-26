@@ -189,8 +189,9 @@ impl FgPhaseSlots {
         Some(completed)
     }
 
-    /// Validates `fg_k0` completion and, when valid, forwards the GPU completion timestamp to
-    /// [`pn_sched_fg_phase_done`].
+    /// Validates `fg_k0` completion and, when valid, consumes the pending token even if `clock`
+    /// is `None` so duplicate notifications stay rejected; forwards to [`pn_sched_fg_phase_done`]
+    /// only when a clock is provided.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn on_k0_wait_done(
@@ -203,12 +204,10 @@ impl FgPhaseSlots {
         refresh_ns: u64,
         clock: Option<&mut PnPresentClock>,
     ) -> i64 {
-        if self
-            .validate_k0_done(slot, expected_gen, fence_done, wait_ok)
-            .is_none()
-        {
+        let Some(_completed) = self.validate_k0_done(slot, expected_gen, fence_done, wait_ok)
+        else {
             return 0;
-        }
+        };
         let Some(clock) = clock else {
             return 0;
         };
@@ -235,7 +234,7 @@ pub fn fg_live_toggle_needs_renew(
     }
     let was_on = prev_fg_on > 0;
     if was_on == fg_on {
-        return false;
+        return fg_on && has_own_queue && !pq_wanted;
     }
     // Turning FG off while holding a dedicated present queue renews cleanly back to shared queue.
     if !fg_on && has_own_queue {
@@ -454,6 +453,35 @@ mod tests {
     }
 
     #[test]
+    fn on_k0_wait_done_consumes_token_without_clock() {
+        const R120: u64 = 8_333_333;
+        let mut s = FgPhaseSlots::new();
+        let g = s.record_slot(2, 19, true, true);
+        assert_eq!(s.active_k0(), Some((2, 19, g)));
+
+        // Valid completion with no clock still consumes the pending token and records the fence.
+        assert_eq!(s.on_k0_wait_done(2, g, 19, true, 100_000_000, R120, None), 0);
+        assert_eq!(s.active_k0(), None);
+        assert_eq!(s.last_completed_fence(), 19);
+
+        // Subsequent notification with a clock must be rejected as a duplicate.
+        let mut clock = PnPresentClock::default();
+        clock.phase.record_first(100_000_000);
+        assert_eq!(
+            s.on_k0_wait_done(
+                2,
+                g,
+                19,
+                true,
+                100_000_000 + R120 + PN_FG_PHASE_LATCH_NS + 1_000_000,
+                R120,
+                Some(&mut clock),
+            ),
+            0
+        );
+    }
+
+    #[test]
     fn live_toggle_renew_transitions() {
         // Initial frame: off -> no renew; on without own queue when wanted -> renew.
         assert!(!fg_live_toggle_needs_renew(-1, false, false, false));
@@ -464,6 +492,11 @@ mod tests {
         // Steady state: no renew when unchanged and matching.
         assert!(!fg_live_toggle_needs_renew(0, false, false, false));
         assert!(!fg_live_toggle_needs_renew(1, true, true, true));
+        assert!(!fg_live_toggle_needs_renew(1, true, false, false));
+
+        // `pq_wanted` flip while FG stays on triggers renewal in both directions.
+        assert!(fg_live_toggle_needs_renew(1, true, false, true));
+        assert!(fg_live_toggle_needs_renew(1, true, true, false));
 
         // Off -> On with dedicated present queue wanted -> renew.
         assert!(fg_live_toggle_needs_renew(0, true, false, true));
