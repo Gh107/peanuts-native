@@ -73,3 +73,7 @@ branch	if (vka_tbuf_sb_tb(r[i].size, DRAW_LIVE_BOOL(sb_gw, 1)))	stage_writes		go
 function	rp_keeps_color_store			gone			replaced by a direct call of pn_rg_keeps_color_store, which it only passed on
 function	rt_range			gone			replaced by vka_img_rt_range, which it only passed on
 function	vka_rp_on			gone			replaced by vka_rp_is_open, the same test
+function	rp_miss_reset			moved	crates/rt-vk-backend/src/exec/same_pass.rs::pn_vkb_area_reset	crates/rt-vk-backend/src/exec/same_pass.rs::large_targets_are_narrowed_until_draws_keep_missing	
+function	tex_same			moved	crates/rt-vk-backend/src/exec/same_pass.rs::serial	crates/rt-vk-backend/src/exec/same_pass.rs::targets_are_the_same_by_texture_count_and_view	
+function	view_same			moved	crates/rt-vk-backend/src/exec/same_pass.rs::same_view	crates/rt-vk-backend/src/exec/same_pass.rs::a_view_differs_in_what_it_sets_only	
+branch	if (DRAW_LIVE_BOOL(rp_area, 1) && (uint64_t)w * h >= (16ull << 20) && !(g_miss_n >= 2 && has_rt && rt_same(rt, 1, &g_miss_rt, 1)) && !PC.n && has_sc && !d->rast_discard)	rp_begin		moved	crates/rt-vk-backend/src/exec/same_pass.rs::pn_vkb_area_narrow	crates/rt-vk-backend/src/exec/same_pass.rs::large_targets_are_narrowed_until_draws_keep_missing	the size and miss tests; rp_begin keeps the switch, the pending clears and the scissor

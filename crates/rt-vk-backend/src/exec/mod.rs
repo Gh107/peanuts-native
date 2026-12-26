@@ -9,7 +9,7 @@
 //! [`conditions`] decides whether the draws under a render condition are made, and [`meshes`] looks ahead for
 //! what a pass's mesh draws need before it opens.
 //! [`kept_targets`] keeps a queue's render targets between its submissions, and [`targets_once`] attaches a view once that
-//! a pass has in several slots.
+//! a pass has in several slots. [`same_pass`] says whether a draw goes on in the open pass, and how much of very large targets a pass covers.
 
 /// A command of the table, which has them all on a device that draws.
 macro_rules! call {
@@ -35,6 +35,7 @@ mod ran;
 mod rect;
 #[cfg(test)]
 mod reference;
+pub mod same_pass;
 pub mod sampled;
 pub mod targets_once;
 pub mod times;

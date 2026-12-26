@@ -221,7 +221,6 @@ static VkDescriptorPool g_dp[NSLOT][MAXPOOLS]; static int g_ndp[NSLOT], g_cur_dp
 void vka_dyn_invalidate(void);
 static void ds_forget(void);   // PEANUTS(upstream-candidate) (below)
 static void drv_memo_reset(void);
-static void rp_miss_reset(void);   // g_miss_n, below: a submission's draws start the render-area miss count again
 static void tbc_reset(void);   // PEANUTS: (below)
 static int g_tbs_on; static uint64_t g_tbs_sub = 1;   // PEANUTS: static texel buffers (tbuf_static): DM_VK_TBUF_STATIC as this submission read it, and the submissions recorded with it on
 // PEANUTS: track placed guest memory ranges read/written by GPU work since the last full barrier so ub_flush() can elide its pre-copy WAR barrier when untouched.
@@ -254,7 +253,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); pn_rg_ubtrk_set_mode(&g_ub_trk, !s ? 1 : atoi(s)); }
     ub_trk_reset_local();
     pn_rg_tf_begin(&vka_tf_q, DRAW_LIVE_I32(tf_pass, 1), DRAW_CFG_GET(sb_unbounded, 1));
-    rp_miss_reset();
+    pn_vkb_area_reset();   // a submission's draws start the render-area miss count again
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
     tbc_reset();   // PEANUTS: so do the copies of read-only texel buffers (tbuf_view)
@@ -418,25 +417,7 @@ enum { NPC = 16 };
 static struct { int n, bar; p_set_rt rt; vka_pclear c[NPC]; } PC;   // bar: a game barrier came after a clear in it (PN_RG_RULE_CLEAR_KEEP)
 static void pc_flush(void) { int n = PC.n; PC.n = PC.bar = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i]); }
 // The same targets: the same textures and the same views of them (field by field: the records' padding is not compared)
-static int view_same(const view_t *a, const view_t *b) {
-    return a->set_levels == b->set_levels && a->set_layers == b->set_layers && a->set_format == b->set_format && (!a->set_levels || (a->base_level == b->base_level && a->nlevels == b->nlevels)) &&
-           (!a->set_layers || (a->min_layer == b->min_layer && a->nlayers == b->nlayers)) && (!a->set_format || a->format == b->format);
-}
-static int tex_same(const tex_t *a, const tex_t *b, bool ser) {
-    uint64_t sa = ser && a && a->magic == MAGIC('T', 'E', 'X', 0) ? a->serial : 0;
-    uint64_t sb = ser && b && b->magic == MAGIC('T', 'E', 'X', 0) ? b->serial : 0;
-    return pn_rg_tex_same((uint64_t)(uintptr_t)a, sa, (uint64_t)(uintptr_t)b, sb, ser);
-}
-static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
-    if (!ha || !hb) return !ha && !hb;
-    bool ser = pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_RT_SERIAL_KEEP);
-    if (a->n != b->n || !tex_same(a->depth, b->depth, ser) || !!a->has_dview != !!b->has_dview || (a->has_dview && !view_same(&a->dview, &b->dview))) return 0;
-    for (int i = 0; i < a->n && i < 8; i++) {
-        if (!tex_same(a->color[i], b->color[i], ser) || !!a->has_cview[i] != !!b->has_cview[i]) return 0;
-        if (a->color[i] && a->has_cview[i] && !view_same(&a->cview[i], &b->cview[i])) return 0;
-    }
-    return 1;
-}
+static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) { return pn_vkb_targets_same(ha ? a : NULL, hb ? b : NULL, DRAW_LIVE_I32(rg_rules, -1)); }   // (rt-vk-backend exec/same_pass.rs)
 // ---------- Classic render passes (DM_VK_CLASSIC_RP) ----------
 // The game's passes as VkRenderPass objects begun with an imageless VkFramebuffer instead of dynamic rendering. Qualcomm's driver (Adreno 740, 512.863) spends 13 us of
 // CPU in a vkCmdBeginRendering + vkCmdEndRendering pair at the least and ~40 us in Donkey Kong Bananza's level (a quarter of the encoder thread, with ~110 passes a frame);
@@ -856,17 +837,12 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
     if (g_cb) vka_barrier(g_cb);
 }
 // Whether a draw's scissor fits inside a narrowed renderArea (R.area_cut): a draw outside it ends the pass so the next one opens over its own area
-static p_set_rt g_miss_rt; static int g_miss_n;   // draws that did not fit a narrowed area, over the same targets: from the 2nd, those targets keep the full area for the rest of the submission (each of the ink map's ~600 occlusion queries has its own scissor, so narrowing again would end the pass for every one); a miss on another 16M-pixel target replaces the record
-static void rp_miss_reset(void) { g_miss_n = 0; }   // a new submission starts the count again (a later pass on those targets may narrow once more)
 static inline void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0, int64_t *x1, int64_t *y1);   // PEANUTS: (below)
 static int rp_area_fits(const p_scissor *sc, int has_sc, const vka_dstate *d, const p_set_rt *rt, int has_rt) {
     if (!R.area_cut || d->rast_discard) return 1;
     if (!has_sc) return 0;
     int64_t x0_, y0_, x1, y1; rs_sc(sc, R.rsc, &x0_, &y0_, &x1, &y1);   // PEANUTS: in the pass's pixels (DM_RES_SCALE; the game's own at 1x, as before)
-    if (x1 > R.full_w) x1 = R.full_w; if (y1 > R.full_h) y1 = R.full_h;
-    if (x1 <= (int64_t)R.area.extent.width && y1 <= (int64_t)R.area.extent.height) return 1;
-    if (rt && has_rt) { if (g_miss_n && rt_same(rt, 1, &g_miss_rt, 1)) g_miss_n++; else { g_miss_rt = *rt; g_miss_n = 1; } }
-    return 0;
+    return pn_vkb_area_fits(x1, y1, (const uint32_t[]){R.area.extent.width, R.area.extent.height}, (const uint32_t[]){R.full_w, R.full_h}, has_rt ? rt : NULL, DRAW_LIVE_I32(rg_rules, -1));
 }
 // PEANUTS begin: resolution scale (vka_tex.c vka_resscale.inc). The targets of a pass are all scaled or all at 1x: all scaled when each is scaled already or can be
 // (then those that are not yet are scaled here, their first use as a target), else every scaled one goes back to 1x for good (RS_WHY_PASS_MIX; a pass whose targets
@@ -1010,17 +986,14 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         w = (uint32_t)fabsf(d->vp[0][2]); h = (uint32_t)fabsf(d->vp[0][3]); if (!w) w = 1; if (!h) h = 1; layers = 1;
     }
     R.full_w = w; R.full_h = h; R.area_cut = 0;
-    uint32_t aw = w, ah = h;
+    uint32_t ext[2] = {w, h};
     // Passes on very large targets (>= 16M pixels: Splatoon Raiders' 6400x6400 ink map) that load the attachments (no pending clears) and draw inside a scissor covering at most
     // half the target area bound their renderArea to the scissor's far corner (DM_VK_RP_AREA, default 1); a later draw or clear outside that area ends the pass
-    if (DRAW_LIVE_BOOL(rp_area, 1) && (uint64_t)w * h >= (16ull << 20) && !(g_miss_n >= 2 && has_rt && rt_same(rt, 1, &g_miss_rt, 1)) && !PC.n && has_sc && !d->rast_discard) {
-        int64_t x0, y0, x1, y1; rs_sc(sc, R.rsc, &x0, &y0, &x1, &y1);   // PEANUTS: in the pass's pixels (DM_RES_SCALE)
-        if (x1 > w) x1 = w; if (y1 > h) y1 = h;
-        if (x1 > x0 && y1 > y0 && (uint64_t)x1 * y1 * 2 <= (uint64_t)w * h && ((uint32_t)x1 < w || (uint32_t)y1 < h)) {
-            aw = (uint32_t)x1; ah = (uint32_t)y1; R.area_cut = 1;
-        }
+    if (DRAW_LIVE_BOOL(rp_area, 1) && !PC.n && has_sc && !d->rast_discard) {
+        int64_t e[4]; rs_sc(sc, R.rsc, &e[0], &e[1], &e[2], &e[3]);   // PEANUTS: in the pass's pixels (DM_RES_SCALE)
+        R.area_cut = pn_vkb_area_narrow(e, ext, has_rt ? rt : NULL, DRAW_LIVE_I32(rg_rules, -1));
     }
-    R.area = (VkRect2D){{0, 0}, {aw, ah}}; R.layers = layers; R.samples = samples ? samples : 1;
+    R.area = (VkRect2D){{0, 0}, {ext[0], ext[1]}}; R.layers = layers; R.samples = samples ? samples : 1;
     R.bc_full = R.rsc != 0; R.bc_x0 = w; R.bc_y0 = h; R.bc_x1 = 0; R.bc_y1 = 0;   // PEANUTS: dirty write box for BC alias sync
     // The pending clears of these targets (PC): loadOp CLEAR when one covers its attachment and the attachment is the render area, else vkCmdClearAttachments once the pass
     // begins when the rectangle is inside the render area and the attachment has the pass's layers, else outside before it begins

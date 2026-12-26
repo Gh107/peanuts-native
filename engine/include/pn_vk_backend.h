@@ -6555,6 +6555,48 @@ void pn_vkb_proof_end(void *cmd, int slot);
 void pn_vkb_proof_refuse(void);
 
 /**
+ * Whether two targets records name the same targets; without targets (null) only when both are.
+ *
+ * # Safety
+ *
+ * Each is null or a [`PSetRt`] whose textures can be read or are null. `rules` is `DM_VK_RG_RULES`.
+ */
+bool pn_vkb_targets_same(const void *a, const void *b, int32_t rules);
+
+/**
+ * A submission begins: its passes may be narrowed again.
+ */
+void pn_vkb_area_reset(void);
+
+/**
+ * Whether a scissor that ends at `right` and `bottom` lies inside the render area `area` of a pass over targets of `full`,
+ * each a width and a height. `targets`: a draw's that begins a new pass when it does not, which counts it; null otherwise.
+ *
+ * # Safety
+ *
+ * `area` and `full` have two values; `targets` is as for [`pn_vkb_targets_same`].
+ */
+bool pn_vkb_area_fits(int64_t right,
+                      int64_t bottom,
+                      const uint32_t *area,
+                      const uint32_t *full,
+                      const void *targets,
+                      int32_t rules);
+
+/**
+ * Narrows the render area `area`, a width and a height, of a pass about to begin over all of its targets to where the scissor
+ * `edges` (left, top, right, bottom) ends, and says whether it did: on very large targets, when that is at most half of them.
+ *
+ * # Safety
+ *
+ * `edges` has four values and `area` two; `targets` is as for [`pn_vkb_targets_same`].
+ */
+bool pn_vkb_area_narrow(const int64_t *edges,
+                        uint32_t *area,
+                        const void *targets,
+                        int32_t rules);
+
+/**
  * Hands over what these draws need of the replay. The first call counts.
  *
  * # Safety
