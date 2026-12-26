@@ -367,10 +367,41 @@ pub unsafe extern "C" fn pn_hz_pad_publish(
 
 /// How many vibration handles a game that has room for `room` gets of a controller of this style: a single Joy-Con has one
 /// motor, every other controller two.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_pad_motors(style: u32, room: i32) -> i32 {
+fn motors(style: u32, room: i32) -> i32 {
     let single = style & (single_joy::JOY_LEFT | single_joy::JOY_RIGHT) != 0;
     room.min(if single { 1 } else { 2 })
+}
+
+/// The style bit a vibration handle is for, or 0 for one no controller here has. Byte 0 of a handle is the SDK's style index
+/// (FullKey 3, Handheld 4, JoyLeft 6, JoyRight 7), byte 1 the npad id, byte 2 the motor (libnx hid.c
+/// `_hidGetVibrationDeviceHandles`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_vib_style(handle: u32) -> u32 {
+    let [style, _, motor, rest] = handle.to_le_bytes();
+    match (style, motor, rest) {
+        (3 | 4 | 6 | 7, 0 | 1, 0) => 1 << (style - 3),
+        _ => 0,
+    }
+}
+
+/// Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+///
+/// # Safety
+/// `out` holds `room` handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_pad_vib_handles(
+    out: *mut u32,
+    room: i32,
+    id: u32,
+    style: u32,
+) -> i32 {
+    let count = motors(style, room);
+    for motor in 0..count {
+        let handle = id << 8 | (3 + style.trailing_zeros()) | (motor as u32) << 16;
+        // SAFETY: motor < count <= room, and the caller's contract.
+        unsafe { out.add(motor as usize).write(handle) };
+    }
+    count
 }
 
 #[cfg(test)]
@@ -403,9 +434,9 @@ mod tests {
 
     #[test]
     fn a_single_joy_con_has_one_motor() {
-        assert_eq!(pn_hz_pad_motors(STYLE_FULLKEY, 8), 2);
-        assert_eq!(pn_hz_pad_motors(STYLE_HANDHELD, 1), 1);
-        assert_eq!(pn_hz_pad_motors(single_joy::JOY_RIGHT, 2), 1);
+        assert_eq!(motors(STYLE_FULLKEY, 8), 2);
+        assert_eq!(motors(STYLE_HANDHELD, 1), 1);
+        assert_eq!(motors(single_joy::JOY_RIGHT, 2), 1);
     }
 
     #[test]
@@ -612,5 +643,33 @@ mod tests {
             0x8001,
             "a shake is no button of the game"
         );
+    }
+
+    #[test]
+    fn vibration_handles_name_the_style_the_npad_and_the_motor() {
+        let handles = |style, id, room| {
+            let mut out = [0u32; 2];
+            // SAFETY: out holds two handles, and room is at most two.
+            let n = unsafe { pn_hz_pad_vib_handles(out.as_mut_ptr(), room, id, style) };
+            out[..n as usize].to_vec()
+        };
+        assert_eq!(handles(STYLE_FULLKEY, 1, 2), [0x103, 0x1_0103]);
+        assert_eq!(handles(STYLE_HANDHELD, 0x20, 2), [0x2004, 0x1_2004]);
+        assert_eq!(handles(STYLE_HANDHELD, 0x20, 1), [0x2004]);
+        assert_eq!(handles(single_joy::JOY_LEFT, 0, 2), [0x6]);
+        assert_eq!(handles(single_joy::JOY_RIGHT, 3, 2), [0x307]);
+        for style in [
+            STYLE_FULLKEY,
+            STYLE_HANDHELD,
+            single_joy::JOY_LEFT,
+            single_joy::JOY_RIGHT,
+        ] {
+            for handle in handles(style, 2, 2) {
+                assert_eq!(pn_hz_pad_vib_style(handle), style);
+            }
+        }
+        for none in [0, 2, 5, 8, 0x2_0003, 0x100_0003] {
+            assert_eq!(pn_hz_pad_vib_style(none), 0, "{none:#x}");
+        }
     }
 }
