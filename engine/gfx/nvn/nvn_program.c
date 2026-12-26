@@ -3,10 +3,10 @@
 
 // ---------- Programs ----------
 NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
-    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = PROG_MAGIC; return 1;
+    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = PN_NVN_PROG_MAGIC; return 1;
 }
 NVN(nvnProgramFinalize, void, NVNprogram *p) {
-    // the serial goes from the queues' bindings (record copies, nvn_progsnap.h) only when this object owns its keys: a copy's finalize leaves them to the owner
+    // the serial goes from the queues' bindings (record copies, crates/rt-nvn/src/programs.rs) only when this object owns its keys: a copy's finalize leaves them to the owner
     pthread_mutex_lock(&g_sub_mu); gpb_prog_forget((const prog_t *)p, pn_nvn_prog_owns((const prog_t *)p) ? ((const prog_t *)p)->serial : 0); pthread_mutex_unlock(&g_sub_mu);
     gpb_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; pn_nvn_prog_drop((const prog_t *)p);
 }

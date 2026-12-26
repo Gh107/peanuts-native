@@ -12,6 +12,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <pthread.h>
+#ifndef PROG_MAGIC
+#define PROG_MAGIC PN_NVN_PROG_MAGIC
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC
+#endif
 
 static uint64_t sum;
 static unsigned long events;

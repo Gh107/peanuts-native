@@ -151,17 +151,17 @@ static void vka_dstate_reset(vka_dstate *d) {
 int nvn_dpool_base(const void *pool, int tex);   // hle_nvn.c: where a descriptor pool's IDs start in the host table
 int nvn_dpool_base_first(const void *pool, int tex, int *first);   // PEANUTS(upstream-candidate): hle_nvn.c: the base and the first ID with host entries (256 for a small pool), under one lock
 static int prog_ps(const prog_t *p, vka_progsh *ps);   // PEANUTS: a program's shaders by its serial (below, beside resolve)
-// The binding a BindProgram record gives the queue: its own copy of the record's program (nvn_progsnap.h nvn_prog_own), one per bind
+// The binding a BindProgram record gives the queue: its own copy of the record's program (crates/rt-nvn/src/bindings.rs), one per bind
 static const prog_t *own_prog(vka_dstate *d, const prog_t *p) {
     const prog_t *refs[VKA_NSTAGE + 1];
     for (int st = 0; st < VKA_NSTAGE; st++) refs[st] = d->bst[st];
     refs[VKA_NSTAGE] = d->cprog;
-    return nvn_prog_own(d->pown, VKA_NSTAGE + 2, refs, VKA_NSTAGE + 1, p);
+    return pn_nvn_prog_own(d->pown, VKA_NSTAGE + 2, refs, VKA_NSTAGE + 1, p);
 }
 // After a queue state was copied whole from another (vka_exec.c): its bindings name the copies in its own pool, not in the one it was copied from
 void vka_dstate_moved(vka_dstate *to, const vka_dstate *from) {
-    for (int st = 0; st < VKA_NSTAGE; st++) to->bst[st] = nvn_prog_moved(to->bst[st], from->pown, to->pown, VKA_NSTAGE + 2);
-    to->cprog = nvn_prog_moved(to->cprog, from->pown, to->pown, VKA_NSTAGE + 2);
+    for (int st = 0; st < VKA_NSTAGE; st++) to->bst[st] = pn_nvn_prog_moved(to->bst[st], from->pown, to->pown, VKA_NSTAGE + 2);
+    to->cprog = pn_nvn_prog_moved(to->cprog, from->pown, to->pown, VKA_NSTAGE + 2);
 }
 // The pool a queue draws from: where its IDs start in the host table
 static void state_pool(vka_dstate *d, int tex, const p_set_pool *a) {

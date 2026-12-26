@@ -85,7 +85,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # the present's pin only on a serial miss (vka_presentpin.h)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
-# A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
+# A BindProgram record's own copy of the program and its keys (crates/rt-nvn/src/bindings.rs)
 	$(B)/t_nvn_progsnap
 	$(B)/t_android_t2tpath
 	$(B)/t_android_cmdhandle
@@ -534,8 +534,8 @@ run: $(B)/t_android_texfollow
 $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_mapbudget.c $(call RT_LINK,memory)
 # A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (nvn_progsnap.h)
-$(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_progsnap.h ../../gfx/nvn/nvn_obj.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c
+$(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_obj.h ../../include/pn_nvn.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c $(call RT_LINK,nvn)
 run: $(B)/t_nvn_progsnap
 # A scaled texture copy is a blit only into a blit destination; a depth one into a format that is none is a draw (rt-rendergraph/src/t2t_path.rs; rt-vk-backend exec/blits.rs)
 $(B)/t_android_t2tpath: t_android_t2tpath.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)

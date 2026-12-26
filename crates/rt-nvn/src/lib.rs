@@ -3,6 +3,7 @@
 //! `rt-nvn`: the NVN front end, part by part as it leaves `engine/gfx/nvn`. It knows a game's NVN objects and the records
 //! its commands become; it knows no Vulkan, and never depends on `rt-vk-backend`, which reads those records.
 //!
+//! - [`bindings`]: a queue's program bindings, which outlast the records that made them (`nvn_progsnap.h`).
 //! - [`cmd_memory`]: the segments command buffers record into, and the memory the host lends (`nvn_cmdmem.c`).
 //! - [`cmd_rooms`]: rooms for command memory grants from an empty pool (`cmd_memory`).
 //! - [`cmd_stats`]: how much command memory recording takes, for the log (`nvn_cmdmem.c`).
@@ -30,6 +31,7 @@
 //!
 //! The C side reaches this crate through `engine/include/pn_nvn.h`.
 
+pub mod bindings;
 pub mod capture;
 pub mod cmd_memory;
 pub mod cmd_rooms;

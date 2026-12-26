@@ -2,7 +2,12 @@
 // What vka_capture.c was before diag/capture, for compare_capture.c: all of its code. Only g_cap_where starts as "-", which it was from the first segment on.
 #include "vka_capture.h"
 #include "../nvn/nvn_hmap.h"
-#include "../nvn/nvn_progsnap.h"
+#include "../nvn/nvn_obj.h"
+#include "../../include/pn_nvn.h"
+#ifndef PROG_MAGIC
+#define PROG_MAGIC PN_NVN_PROG_MAGIC
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC
+#endif
 #include "../../host/plat/plat.h"
 #include <errno.h>
 #include <math.h>

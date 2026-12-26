@@ -3,7 +3,6 @@
 #include "vka.h"
 #include "../../include/pn_rendergraph.h"   // PN_RG_END_*: the cause each pass end names (vka_rp_end_why)
 #include "../nvn/nvn_gpu.h"
-#include "../nvn/nvn_progsnap.h"   // BindProgram records' program copies
 #include "../../include/pn_scheduler.h"   // GPU timestamps
 #include "vka_present_rot.h"
 #include "vka_depthcopy_spv.h"
@@ -169,11 +168,11 @@ void vka_rp_queue_forget(uint64_t serial) {
 // A finalized program leaves the bindings of every queue (upstream nxnative 1440a736, there for Metal): NVN reads a program only when it is bound, so a game may finalize one that a
 // queue still has bound and reuse its memory. Fire Emblem Fortune's Weave does this when its title screen hands over to the opening demo; a binding left in place made the next draw
 // read the program's stages from the reused memory. In submission order (the replay worker's job queue), so lists submitted before the finalize still draw with it.
-// Bindings are BindProgram records' copies now (nvn_progsnap.h): those of the serial the finalize retires go (serial 0: a copy's finalize, which leaves them)
+// Bindings are BindProgram records' copies now (crates/rt-nvn/src/bindings.rs): those of the serial the finalize retires go (serial 0: a copy's finalize, which leaves them)
 static int prog_unbind(vka_dstate *d, const prog_t *p, uint64_t serial) {
     int n = 0;
-    if (nvn_prog_bound_gone(d->cprog, p, serial)) d->cprog = NULL, n++;
-    for (int st = 0; st < VKA_NSTAGE; st++) if (nvn_prog_bound_gone(d->bst[st], p, serial)) d->bst[st] = NULL, n++;
+    if (pn_nvn_prog_unbinds(d->cprog, p, serial)) d->cprog = NULL, n++;
+    for (int st = 0; st < VKA_NSTAGE; st++) if (pn_nvn_prog_unbinds(d->bst[st], p, serial)) d->bst[st] = NULL, n++;
     return n;
 }
 void vka_rp_prog_forget(const prog_t *p, uint64_t serial) {

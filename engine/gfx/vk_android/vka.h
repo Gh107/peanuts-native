@@ -11,7 +11,7 @@
 #include <string.h>
 #include <stdlib.h>   // getenv/atoi (vka_red_repeat)
 #include "../nvn/nvn_obj.h"
-#include "../nvn/nvn_progsnap.h"   // vka_dstate.pown: the queue's own copies of the programs it binds
+#include "../../include/pn_nvn.h"   // the queues' program bindings (pn_nvn_prog_*)
 #include "../../host/dm.h"
 #include "../../include/pn_texture.h"   // PnTexImgLink, PnTexFormats
 #include "../../include/pn_vk_backend.h"
@@ -628,7 +628,7 @@ typedef struct {
     uint64_t s_vfmt, s_vbuf, s_ssbo[VKA_NSTAGE], s_tex[VKA_NSTAGE], s_push;
     // Up to here it is crates/rt-vk-backend's PnVkbState
     const prog_t *bst[VKA_NSTAGE], *cprog;   // the program bound per graphics stage (NVN stage bits; [5] unused, [6] / [7] NVN2's task and mesh bits), the compute program
-    prog_snap_t pown[VKA_NSTAGE + 2];   // the copies bst / cprog name: a BindProgram record's copy lives in the game's command memory (nvn_progsnap.h nvn_prog_own)
+    prog_snap_t pown[VKA_NSTAGE + 2];   // the copies bst / cprog name: a BindProgram record's copy lives in the game's command memory (crates/rt-nvn/src/bindings.rs)
 } vka_dstate;
 void vka_dstate_moved(vka_dstate *to, const vka_dstate *from);   // after a struct copy: the bindings name the copy's own program copies (vka_dstate.c)
 int vka_classic_rp(void);   // DM_VK_CLASSIC_RP: the game's passes as VkRenderPasses with imageless framebuffers (vka_draw.c)

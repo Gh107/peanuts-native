@@ -3,7 +3,12 @@
 // compares every file they leave: the captures, the pictures and the log. The game is made up: pools, textures, images, programs and segments of every record from a fixed seed.
 // Each configuration has a process and a folder of its own. Usage: <program> <the configurations>, in an empty folder.
 #include CAPTURE
-#include "../nvn/nvn_progsnap.h"
+#include "../nvn/nvn_obj.h"
+#include "../../include/pn_nvn.h"
+#ifndef PROG_MAGIC
+#define PROG_MAGIC PN_NVN_PROG_MAGIC
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC
+#endif
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
