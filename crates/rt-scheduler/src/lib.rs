@@ -6,7 +6,7 @@
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
-// the frame rate presentation follows and its frame step in whole vsyncs, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
+// the frame rate presentation follows and its frame step in whole vsyncs, the frame limiter's schedule, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
 // the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, and the yield and spin
 // waits of guest threads. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
@@ -17,6 +17,7 @@
 pub mod audio;
 pub mod conceal;
 pub mod drain;
+pub mod frame_limit;
 pub mod frame_rate;
 pub mod frame_step;
 pub mod gpu_floor;
@@ -55,6 +56,7 @@ pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,
     pn_sched_audio_conceal_fill,
 };
+pub use frame_limit::{limit_next, pn_sched_limit_next};
 pub use frame_rate::{
     PnRateHost, PnRatePresent, pn_sched_rate_config, pn_sched_rate_deadline, pn_sched_rate_fps,
     pn_sched_rate_hot, pn_sched_rate_interval, pn_sched_rate_period, pn_sched_rate_present,

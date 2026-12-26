@@ -8,7 +8,7 @@
 #include "hle.h"
 #include "../include/pn_horizon.h"   // the profile's rows (crates/rt-horizon/src/fps_rows.rs)
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // DM_VK_PRESENT_EARLY, DM_VK_PRESENT_DRAIN
+#include "../include/pn_scheduler.h"   // the limiter's schedule, DM_VK_PRESENT_EARLY, DM_VK_PRESENT_DRAIN
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../include/pn_memory.h"
 #endif
@@ -87,7 +87,6 @@ static const steps_row_t k_steps[] = DM_FPS_STEPS_ROWS;   // the per-title build
 static int rd(uint64_t a, void *out, size_t n) { return a >= 0x1000 && !plat_mem_read(a, out, n); }
 // preferred, reviewed Warehouse rows are build-gated and use the host presentation limiter's live target.
 #include "fpslocker_rows.h"
-#include "fps_pace.h"   // fps_pace_next, a deadline held within one period (GitHub issue #887)
 static void fpslocker_store(uint64_t a, uint32_t value) {
     uint32_t *p = (uint32_t *)(uintptr_t)a;
     dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, value, __ATOMIC_RELAXED);
@@ -650,9 +649,9 @@ static void fps_limit_wait(void) {
     uint64_t now = plat_abs_time(), period = 1000000000ull / (uint64_t)lim;   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only
     // DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
-    uint64_t wake = fps_pace_next(&next, now, period);   // fps_pace.h
+    uint64_t wake = pn_sched_limit_next(&next, now, period);   // rt-scheduler/src/frame_limit.rs
     if (!fixed && PN_SCHED(pn_sched_latency_on(), 0)) wake = PN_SCHED(pn_sched_latency_limit(now, &next, period, wake), wake);
-    if (wake) plat_wait_until(wake);   // fps_pace.h (#887)
+    if (wake) plat_wait_until(wake);
 }
 
 // A step count row (STEPS_I32, a profile's fps_steps): the cap, and the frame limit's whole-vsync rate if lower (dm_fps_limit_step), as the framework's steps a frame. n steps of
