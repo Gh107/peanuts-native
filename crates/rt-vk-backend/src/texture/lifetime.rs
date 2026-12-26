@@ -397,6 +397,19 @@ pub unsafe extern "C" fn pn_vkb_tex_unref(im: *mut PnTexImg) {
     }
 }
 
+/// Evicts `im`, whatever refers to it: it is made again when the game uses its texture.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`]; nobody holds it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_evict(im: *mut PnTexImg) {
+    if let Some(t) = tex() {
+        // SAFETY: the caller's contract.
+        unsafe { t.give_up(cache(), im) };
+        bump_image_epoch();
+    }
+}
+
 /// Drop older CPU uploads overwritten by a streaming pool that reuses guest storage
 /// without finalizing its textures. A later use rebuilds the image through the registry.
 ///
