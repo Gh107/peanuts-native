@@ -65,6 +65,12 @@ uint64_t dm_guest_unmapped(uintptr_t a, size_t n) {
     for (uintptr_t p = a & ~(uintptr_t)0xFFF; p < a + n; p += 0x1000) c += dm_guest_as_contains(p) && p - (uintptr_t)g_gb >= g_gb_open;
     return c;
 }
+static uint8_t *g_font_lo; static size_t g_font_len;
+int dm_shared_font_contains(uintptr_t addr, size_t len) {
+    if (!g_font_lo || !len || addr + (len - 1) < addr) return 0;
+    uintptr_t b = (uintptr_t)g_font_lo, last = addr + (len - 1);
+    return addr >= b && last - b < g_font_len;
+}
 static int g_ue_live; int dm_ue_heap_live(void) { return g_ue_live; }   // hle_uemalloc.c: the game's Unreal heap is on the host's malloc
 const char *dm_module_dir(void) { return g_pack; }
 const char *dm_main_dir(void) { return g_pack; }
@@ -228,6 +234,16 @@ int main(int argc, char **argv) {
         check(rt_mem_read(NULL, ho, &v, 4) == 1 && v == 0x77 && rt_mem_write(NULL, ho, &w, 4) == 1 && host_only[0] == 0x22 && rt_mem_pointer(NULL, ho, 4) == NULL,
               "with the Unreal heap on the host: host memory reads and writes, still no pointer");
         g_ue_live = 0;
+        // host-allocated shared font mappings (hle_sdk16.c): read-only access for companions, no writes and no direct pointers
+        static uint8_t fake_font[64] = {0x42, 0x46, 0x54, 0x54};
+        g_font_lo = fake_font; g_font_len = 32;
+        uint64_t sf = (uint64_t)(uintptr_t)fake_font;
+        v = 0; w = 0x33333333;
+        check(rt_mem_read(NULL, sf, &v, 4) == 1 && v == 0x54544642, "shared font memory: read allowed");
+        check(rt_mem_read(NULL, sf + 30, &v, 4) == 0, "shared font memory: span past end refused");
+        check(rt_mem_write(NULL, sf, &w, 4) == 0 && fake_font[0] == 0x42, "shared font memory: write refused");
+        check(rt_mem_pointer(NULL, sf, 4) == NULL, "shared font memory: no direct pointer");
+        g_font_lo = NULL; g_font_len = 0;
         munmap(gb, bl); g_gb = NULL;
     }
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); if (system(cmd)) {}

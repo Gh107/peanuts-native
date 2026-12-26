@@ -508,11 +508,14 @@ static uint64_t rt_code_block_find(size_t size) {
 //     only on pages the host's bookkeeping says are mapped now (dm_guest_unmapped: the heap's open size, the alias region's page bitmap): the read cache is up to 2 s old,
 //     a heap the game shrank or alias pages it unmapped are inaccessible host pages at once, and a module's loads through a pointer are its own (no fault hook takes them);
 //   - a loaded module's image, or the package's helper block (rt_code_block: the load plan's mailbox);
+//   - for a read only: the host's shared font mappings and oversized font-engine work buffers (hle_sdk16.c dm_shared_font_contains), which live outside the guest block
+//     so companions such as Echoes of Wisdom's font reader can inspect the game's loaded shared fonts;
 //   - for a read or a write only: the game's Unreal heap when the host runs it (hle_uemalloc.c: Unreal's allocator on the host's malloc, outside the guest block; Octopath
 //     Traveler 0's and Dragon Quest III's companions read and write their objects there). That heap is not told apart from the host's other malloc memory, so for those
 //     games this part stays as wide as before; no direct pointer into it is handed out
 // Anything else is refused: the read and the write fail, the pointer is NULL, and every caller skips the value or the page
 int dm_guest_as_contains(uintptr_t a);   // hle_svc.c
+__attribute__((weak)) int dm_shared_font_contains(uintptr_t addr, size_t len);   // hle_sdk16.c
 __attribute__((weak)) int dm_ue_heap_live(void);   // hle_uemalloc.c
 enum { RT_READ, RT_WRITE, RT_POINTER };
 static int rt_mem_allowed(uint64_t addr, size_t len, int how) {
@@ -525,6 +528,7 @@ static int rt_mem_allowed(uint64_t addr, size_t len, int how) {
     }
     uint64_t lo = atomic_load(&g_helper_lo), hi = atomic_load(&g_helper_hi);
     if (lo && addr >= lo && last < hi) return 1;
+    if (how == RT_READ && dm_shared_font_contains && dm_shared_font_contains((uintptr_t)addr, len)) return 1;
     return how != RT_POINTER && dm_ue_heap_live && dm_ue_heap_live() && !dm_guest_as_contains((uintptr_t)last);
 }
 static int rt_range_has(uint64_t addr, size_t len) {   // [addr, addr+len) inside one cached readable range

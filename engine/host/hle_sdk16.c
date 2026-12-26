@@ -245,6 +245,24 @@ HLE_FORCE("_ZN2nn6fontll18ScalableFontEngine22GetPointerToWorkBufferEv", "the ga
     pthread_mutex_unlock(&font_mu);
     return game ? game : get(self);
 }
+// Shared font mappings (type_f) and oversized font-engine work buffers (font_work) that the host allocates outside the guest address space;
+// companions (e.g. Echoes of Wisdom's font reader) read the game's font list and TTF bytes through rt_mem_read (read-only).
+int dm_shared_font_contains(uintptr_t addr, size_t len) {
+    if (!len || addr + (len - 1) < addr) return 0;
+    uintptr_t last = addr + (len - 1);
+    int ok = 0;
+    pthread_mutex_lock(&font_mu);
+    for (int i = 0; i < 6 && !ok; i++) {
+        uintptr_t b = (uintptr_t)type_f[i].p;
+        if (b && addr >= b && last - b < type_f[i].n) ok = 1;
+    }
+    for (int i = 0; i < FONT_ENGINES && !ok; i++) {
+        uintptr_t b = (uintptr_t)font_work[i].host;
+        if (b && addr >= b && last - b < FONT_WORK_MIN) ok = 1;
+    }
+    pthread_mutex_unlock(&font_mu);
+    return ok;
+}
 // The address points straight at the TTF (past the 8-byte header) and the size excludes the header, except for a game on SDK 11 or later whose main imports ScalableFontEngineHelper::Decode
 //   (dm_sdk_major, dm_game_imports). Super Mario 3D World + Bowser's Fury (SDK 10) records shared fonts as type 0 (main+0x975658), calls no Decode and hands the address
 //   as is to ScalableFontEngine::LoadFont; with the header LoadFont fails with error 403 and SetFont with 301, every lookup of the "?" glyph then misses, and main+0x6c73c0 crashes on a null pointer.

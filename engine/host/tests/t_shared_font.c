@@ -167,6 +167,10 @@ int main(void) {
     int cnt = 0; pl_font_data_t all[8]; memset(all, 0, sizeof all);
     CHECK(h_pl_GetSharedFont(&cnt, all, 8, 0) && cnt == 6, "GetSharedFont: six fonts");
     CHECK(all[4].type == 4 && all[4].address == k.p + 8 && all[4].size == kr_n && all[5].address == font_get(5).p + 8 && all[0].address == f0.p + 8 && all[0].size == std_n, "GetSharedFont: each type's TTF past the header");
+    CHECK(dm_shared_font_contains((uintptr_t)k.p, k.n), "shared font range: exact mapped font");
+    CHECK(dm_shared_font_contains((uintptr_t)k.p + 8, kr_n), "shared font range: TTF payload past header");
+    CHECK(!dm_shared_font_contains((uintptr_t)k.p, k.n + 1), "shared font range: refuses span past end");
+    CHECK(!dm_shared_font_contains((uintptr_t)&cnt, sizeof cnt), "shared font range: refuses stack address");
     // The switches win. DM_SHARED_FONT: one font for types 0-4 whatever DM_FONT_DIR holds, but a font beside it that is the type's own comes first; DM_SHARED_FONT_EXT for type 5
     memset(type_f, 0, sizeof type_f); memset(type_done, 0, sizeof type_done);
     setenv("DM_SHARED_FONT", IN("cjk_sc.ttf"), 1);
@@ -191,6 +195,8 @@ int main(void) {
         static char small[50 * 1024], big[0x80000]; int small_engine, big_engine;
         init(&small_engine, small, sizeof small);
         CHECK(inits == 1 && init_self == &small_engine && init_buf != small && init_size >= 0x80000, "a small work buffer is replaced by host memory");
+        CHECK(dm_shared_font_contains((uintptr_t)init_buf, 0x80000), "shared font range: covers host font engine work buffer");
+        CHECK(!dm_shared_font_contains((uintptr_t)init_buf, 0x80001), "shared font range: refuses span past work buffer");
         CHECK(work(&small_engine) == small, "the game gets its own small buffer back");
         init(&big_engine, big, sizeof big);
         CHECK(inits == 2 && init_buf == big && init_size == sizeof big, "a large enough work buffer is the game's");
