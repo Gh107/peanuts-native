@@ -2330,13 +2330,9 @@ static int storage_subres(const treg_ent *e, const vka_img *im, uint8_t dim, uin
     uint32_t na = v && v->set_layers && v->nlayers ? v->nlayers : (a0 < dmax ? dmax - a0 : 1);
     int vt = pn_tex_dimension_view(dim);
     cube_view_layers(v, im, v && v->set_target ? v->target : e->t.d.target, vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, &a0, &na);   // PEANUTS(upstream-candidate): as view_of
-    if (l0 >= im->levels || a0 >= dmax) return 0;
-    if (a0 + na > dmax) na = dmax - a0;
-    if (vt < 0 || vt == VK_IMAGE_VIEW_TYPE_1D || vt == VK_IMAGE_VIEW_TYPE_1D_ARRAY || vt == VK_IMAGE_VIEW_TYPE_3D) return 0;
-    if (vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) {
-        if (im->w != im->h || im->layers < 6 || im->layers % 6 || na < 6) return 0;
-        if (vt == VK_IMAGE_VIEW_TYPE_CUBE) na = 6; else na -= na % 6;
-    } else if (vt == VK_IMAGE_VIEW_TYPE_2D) na = 1;
+    if (l0 >= im->levels) return 0;
+    na = pn_tex_storage_view_layers(vt, dmax, a0, na, im->w == im->h);
+    if (!na) return 0;
     *lv = l0; *ly0 = a0; *nly = na; if (vt_out) *vt_out = vt;
     return 1;
 }

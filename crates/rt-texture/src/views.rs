@@ -319,6 +319,55 @@ pub extern "C" fn pn_tex_raw32_class(
     }
 }
 
+/// Layer count for a storage alias copy after cube expansion. Zero rejects the view.
+/// Both the dispatch probe and the copy must cover the same subresource.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_storage_view_layers(
+    view: i32,
+    layers: u32,
+    first: u32,
+    requested: u32,
+    square: bool,
+) -> u32 {
+    // Bound the count before forming an end index, even for a full-width NVN count.
+    let count = requested.min(layers.saturating_sub(first));
+    match view {
+        1 => count.min(1), // VK_IMAGE_VIEW_TYPE_2D
+        5 => count,        // VK_IMAGE_VIEW_TYPE_2D_ARRAY
+        3 | 6 if square && layers % 6 == 0 && count >= 6 => {
+            // A cube takes exactly six faces. An array takes only complete cubes.
+            if view == 3 { 6 } else { count - count % 6 }
+        }
+        _ => 0,
+    }
+}
+
+#[test]
+fn storage_layer_bounds() {
+    let layers = pn_tex_storage_view_layers;
+    assert_eq!(layers(1, 8, 2, 5, false), 1);
+    assert_eq!(layers(5, 8, 2, 5, false), 5);
+    assert_eq!(layers(5, 8, 2, u32::MAX, false), 6);
+    assert_eq!(layers(1, 8, 8, 1, true), 0);
+    assert_eq!(layers(5, 8, 9, 1, true), 0);
+    for view in [-1, 0, 2, 4] {
+        assert_eq!(layers(view, 12, 0, 12, true), 0);
+    }
+}
+
+#[test]
+fn storage_cubes_need_complete_faces() {
+    let layers = pn_tex_storage_view_layers;
+    assert_eq!(layers(3, 12, 0, 12, true), 6);
+    assert_eq!(layers(6, 18, 6, 13, true), 12);
+    assert_eq!(layers(6, 18, 6, 11, true), 6);
+    for view in [3, 6] {
+        assert_eq!(layers(view, 12, 7, 6, true), 0);
+        assert_eq!(layers(view, 12, 6, 6, false), 0);
+        assert_eq!(layers(view, 11, 0, 6, true), 0);
+    }
+}
+
 /// Convert NVN cubes to Vulkan faces (1), or expand a shader cube (2).
 /// Already complete face ranges and invalid requests leave both outputs untouched.
 /// # Safety
