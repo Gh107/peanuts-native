@@ -77,7 +77,7 @@ pub use live::{
     pn_hal_os_trim, pn_hal_os_trim_gen, pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
 };
 pub use guard::{
-    pn_guard_enter, pn_guard_hold, pn_guard_leave, pn_guard_line, pn_guard_open, pn_guard_prewarm_pick, pn_guard_prewarm_threads, pn_guard_stop,
+    pn_guard_enter, pn_guard_hold, pn_guard_leave, pn_guard_line, pn_guard_open, pn_guard_prewarm_threads, pn_guard_stop,
     PN_GUARD_PREWARM,
 };
 pub use hal::{
