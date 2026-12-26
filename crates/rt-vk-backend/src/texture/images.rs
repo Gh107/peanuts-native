@@ -214,6 +214,7 @@ impl Drop for Draft<'_> {
         // SAFETY: nothing else knows this image, and nothing is bound to it.
         unsafe {
             if !self.img.is_null() {
+                super::park::park_take_plain(self.img as u64);
                 (self.t.vk.destroy_image)(self.t.device(), self.img as u64, null());
             }
             free(self.im.cast());
@@ -409,7 +410,7 @@ impl Tex {
         let family = (!zeroed && !residency && !buffer)
             .then(|| self.family(a, t, &im))
             .flatten();
-        let (family, parked) = self.create(t, &mut im, &mut plan, family, residency)?;
+        let (family, parked) = self.create(t, &mut im, &mut plan, family, residency, zeroed)?;
         let mut needs = MemoryRequirements::default();
         // SAFETY: the image just made.
         unsafe { (self.vk.image_requirements)(self.device(), im.img as u64, &mut needs) };
@@ -425,8 +426,7 @@ impl Tex {
             return Ok(im);
         }
         if parked {
-            bytes.own = im.bytes;
-            bytes.made = 0;
+            *bytes = parked_image_bytes(im.bytes);
         } else if self
             .bind(a, t, &mut im, &plan, &needs, kind, zeroed, family, bytes)
             .is_none()
@@ -924,6 +924,7 @@ impl Tex {
         plan: &mut Plan,
         mut family: Option<(u32, u32)>,
         residency: bool,
+        zeroed: bool,
     ) -> CreateResult {
         let mut limits = ImageFormatProperties::default();
         for less in [
@@ -944,13 +945,15 @@ impl Tex {
         im.cflags = plan.flags;
         im.nvf = plan.views.n;
         im.vf = plan.views.list.map(|f| f as i32);
-        if !residency
-            && family.is_none()
-            && !plan.plain
-            && im.depth == 1
-            && !super::lifetime::lock_free_pressed()
-            && super::park::is_enabled()
-        {
+        if super::park::can_take_parked(
+            residency,
+            family.is_some(),
+            plan.plain,
+            zeroed,
+            im.depth,
+            super::lifetime::lock_free_pressed(),
+            super::park::is_enabled(),
+        ) {
             let key = super::park::ImageParkKey {
                 vk_format: im.f.vk,
                 width: im.w,
@@ -964,7 +967,8 @@ impl Tex {
                 image_type: plan.kind,
             };
             let view_list = super::park::ImageParkViewList::from_slice(im.nvf, &im.vf);
-            if let Some(parked) = super::park::park_try_take(self, &key, &view_list, false) {
+            if let Some(parked) = super::park::park_try_take(self, &key, &view_list, zeroed, false)
+            {
                 im.img = parked.img as *mut _;
                 im.m = parked.mem;
                 im.bytes = parked.bytes;
@@ -1526,6 +1530,10 @@ impl Tex {
     }
 }
 
+fn parked_image_bytes(bytes: u64) -> PnVkbNewImageBytes {
+    PnVkbNewImageBytes { own: bytes, made: 0 }
+}
+
 fn is_compressed(f: &PnFormatPlan) -> bool {
     f.bw > 1 || f.bh > 1
 }
@@ -1584,4 +1592,44 @@ pub unsafe extern "C" fn pn_vkb_tex_shares(
     // SAFETY: as documented.
     let (im, t, f) = unsafe { (&*im, &*t, &*f) };
     tex().is_some_and(|x| x.shares(im, t.mem, &t.d, f, learn, run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn can_take_parked_rejects_zeroed_and_ineligible_images() {
+        assert!(super::super::park::can_take_parked(
+            false, false, false, false, 1, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            true, false, false, false, 1, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, true, false, false, 1, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, false, true, false, 1, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, false, false, true, 1, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, false, false, false, 4, false, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, false, false, false, 1, true, true
+        ));
+        assert!(!super::super::park::can_take_parked(
+            false, false, false, false, 1, false, false
+        ));
+    }
+
+    #[test]
+    fn parked_image_bytes_counts_own_without_new_allocation() {
+        let out = parked_image_bytes(4 * 1024 * 1024);
+        assert_eq!(out.own, 4 * 1024 * 1024);
+        assert_eq!(out.made, 0);
+    }
 }

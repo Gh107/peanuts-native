@@ -29,12 +29,12 @@ use rt_texture::writeback::{
     PnTiledWbGroupPlan, PnTiledWbInvalid, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
     plan_tiled_wb, tiled_wb_invalid_reason,
 };
-use std::ffi::{c_char, c_int};
+use std::ffi::{CStr, c_char, c_int};
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// Frames between two looks at the dead images.
 const SWEEP_FRAMES: u64 = 60;
@@ -483,6 +483,39 @@ fn idle_wb_fence_for_queue(recorded: u64, fence_last: u64) -> u64 {
     recorded.max(fence_last)
 }
 
+/// Parses startup `DM_VK_TEX_MIP_WRITEBACK` using `parse_c_bool`-compatible values.
+fn parse_tex_mip_writeback(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    matches!(
+        s.to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
+}
+
+fn tex_mip_writeback_from_env() -> bool {
+    static CFG: OnceLock<bool> = OnceLock::new();
+    *CFG.get_or_init(|| {
+        // SAFETY: static NUL-terminated key owned by this binary; returned pointer is static.
+        let ptr = unsafe { rt_config::env_store::pn_rt_env_get(c"DM_VK_TEX_MIP_WRITEBACK".as_ptr()) };
+        if ptr.is_null() {
+            return false;
+        }
+        // SAFETY: non-null NUL-terminated string owned by `rt_config::env_store`.
+        let raw = unsafe { CStr::from_ptr(ptr) }.to_str().ok();
+        parse_tex_mip_writeback(raw)
+    })
+}
+
+fn idle_wb_should_sweep(cfg_enabled: bool, live_idle_wb: bool) -> bool {
+    super::write_back::tex_mip_writeback_enabled(cfg_enabled, live_idle_wb)
+}
+
+fn idle_wb_allows_linear(live_idle_wb: bool) -> bool {
+    live_idle_wb
+}
+
 fn idle_wb_tf_blocked(tf: u8) -> bool {
     // Only skip images actively following CPU writes under tex-follow (`im.tf != 0`),
     // not every GPU-owned image registered in `g_tfgw` (`im.tf_in != 0`).
@@ -631,10 +664,10 @@ impl Tex {
         images + waiting.saturating_sub(going(frame))
     }
 
-    /// The images' memory now.
+    /// The images' memory now (including live parked images retained in [`super::park`]).
     pub(super) unsafe fn image_bytes(&self, c: *const PnTexCache) -> u64 {
         // SAFETY: the cache, and a plain query.
-        unsafe { (*c).bytes + (self.host.limit.shared_bytes)() }
+        unsafe { (*c).bytes + (self.host.limit.shared_bytes)() + super::park::park_total_bytes() }
     }
 
     /// Measures the limit, when it is time or `urgent`.
@@ -1102,7 +1135,13 @@ impl Tex {
     ///
     /// Phase 1 queues up to `IDLE_WB_CAP` idle GPU-written images per sweep whose full content
     /// can be copied back into placed guest storage.
-    unsafe fn sweep_idle_wb(&self, c: *mut PnTexCache, frame: u64) {
+    unsafe fn sweep_idle_wb(
+        &self,
+        c: *mut PnTexCache,
+        frame: u64,
+        mip_wb_cfg: bool,
+        live_idle_wb: bool,
+    ) {
         let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: a plain query.
         let done = unsafe { (self.host.lifetime.done)() };
@@ -1292,6 +1331,9 @@ impl Tex {
                 && im.layers == 1
                 && im.d.levels <= 1
             {
+                if !idle_wb_allows_linear(live_idle_wb) {
+                    continue;
+                }
                 // SAFETY: cache lock is held and `im` is valid.
                 if !unsafe { self.is_linear_back_idle(im) } {
                     skips.lin_pool += 1;
@@ -1310,17 +1352,20 @@ impl Tex {
                 continue;
             } else {
                 // SAFETY: cache lock is held and `im` is valid.
-                match unsafe { self.check_tiled_back_idle(im) } {
-                    super::write_back::IdleWbCheck::Ok => {}
-                    super::write_back::IdleWbCheck::Pool => {
-                        skips.pflags += 1;
-                        skips.note_top(im.serial, im.bytes, "pflags", true);
-                        continue;
-                    }
-                    super::write_back::IdleWbCheck::Kind => {
-                        skips.kind += 1;
-                        skips.note_top(im.serial, im.bytes, "kind", false);
-                        continue;
+                if !unsafe { self.is_mip_writeback_idle(im, mip_wb_cfg) } {
+                    // SAFETY: cache lock is held and `im` is valid.
+                    match unsafe { self.check_tiled_back_idle(im) } {
+                        super::write_back::IdleWbCheck::Ok => continue,
+                        super::write_back::IdleWbCheck::Pool => {
+                            skips.pflags += 1;
+                            skips.note_top(im.serial, im.bytes, "pflags", true);
+                            continue;
+                        }
+                        super::write_back::IdleWbCheck::Kind => {
+                            skips.kind += 1;
+                            skips.note_top(im.serial, im.bytes, "kind", false);
+                            continue;
+                        }
                     }
                 }
                 if let Err(fail) = self.tiled_wb_covers_all_idle(im) {
@@ -1385,9 +1430,11 @@ impl Tex {
         let urgent = unsafe { self.feed(c, frame) } || warned;
         // SAFETY: as above.
         let mut marked = unsafe { self.sweep_dead(c, frame, urgent, urgent) }.marked;
-        if self.live().is_some_and(|l| l.img_idle_wb.load(Relaxed)) {
+        let mip_wb_cfg = tex_mip_writeback_from_env();
+        let live_idle_wb = self.live().is_some_and(|l| l.img_idle_wb.load(Relaxed));
+        if idle_wb_should_sweep(mip_wb_cfg, live_idle_wb) {
             // SAFETY: cache lock is held.
-            unsafe { self.sweep_idle_wb(c, frame) };
+            unsafe { self.sweep_idle_wb(c, frame, mip_wb_cfg, live_idle_wb) };
         }
         let vpool_on = self.live().is_some_and(|l| l.vpool_spill.load(Relaxed));
         if vpool_on || super::vpool_spill::has_work() {
@@ -1810,8 +1857,11 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
             "dead GPU-written evicted total: {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
             dead_bytes as f64 / 1_048_576.0
         ));
-        if t.live()
-            .is_some_and(|l| l.img_idle_wb.load(Relaxed) || l.vpool_spill.load(Relaxed))
+        let mip_wb_cfg = tex_mip_writeback_from_env();
+        if t.live().is_some_and(|l| {
+            idle_wb_should_sweep(mip_wb_cfg, l.img_idle_wb.load(Relaxed))
+                || l.vpool_spill.load(Relaxed)
+        }) || mip_wb_cfg
             || super::vpool_spill::has_spilled()
             || super::vpool_spill::has_work()
         {
@@ -2228,5 +2278,30 @@ mod tests {
             classify_tiled_wb_plan_out(&wg_fail, 1, || PnTiledWbInvalid::Wg),
             Err(IdleWbCoverFail::Invalid(PnTiledWbInvalid::Wg))
         );
+    }
+
+    #[test]
+    fn tex_mip_writeback_prune_gate_and_env_parsing() {
+        assert!(!parse_tex_mip_writeback(None));
+        assert!(!parse_tex_mip_writeback(Some("")));
+        assert!(!parse_tex_mip_writeback(Some("0")));
+        assert!(!parse_tex_mip_writeback(Some("false")));
+        assert!(!parse_tex_mip_writeback(Some("off")));
+        assert!(!parse_tex_mip_writeback(Some("no")));
+        assert!(!parse_tex_mip_writeback(Some("maybe")));
+        for on in ["1", "true", "TRUE", " on ", "Yes"] {
+            assert!(parse_tex_mip_writeback(Some(on)), "expected true for {on:?}");
+        }
+
+        // Disabled when both startup DM_VK_TEX_MIP_WRITEBACK and live DM_VK_IMG_IDLE_WB are off.
+        assert!(!idle_wb_should_sweep(false, false));
+        // Enabled when either startup config or live switch is active.
+        assert!(idle_wb_should_sweep(true, false));
+        assert!(idle_wb_should_sweep(false, true));
+        assert!(idle_wb_should_sweep(true, true));
+
+        // Startup mip write-back alone does not turn on linear idle write-back.
+        assert!(!idle_wb_allows_linear(false));
+        assert!(idle_wb_allows_linear(true));
     }
 }
