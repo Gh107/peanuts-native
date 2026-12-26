@@ -2253,17 +2253,11 @@ uint64_t pn_mem_pool_part_min(uint32_t cfg_mb, bool env_explicit, enum PnRamTier
 uint64_t pn_mem_join_floor_mb(enum PnRamTier tier);
 
 /**
- * Resolve the startup pool target. An explicit value replaces the profile even
- * when it disables the raise. Only a positive profile needs a RAM measurement.
+ * The Unreal `r.Streaming.PoolSize` target in MiB, 0 for none: `configured_mb` as it is when `explicit` (`DM_UE_TEXTURE_POOL`),
+ * a profile's scaled for the device's RAM.
  */
-int32_t pn_mem_ue_pool_target_mb(int32_t profile_mb, bool explicit_, int32_t override_mb);
-
-/**
- * Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
- */
-uint32_t pn_mem_ue_texture_pool_mb(uint32_t configured_mb,
-                                   bool env_explicit,
-                                   uint64_t total_ram_mb);
+int32_t pn_mem_ue_pool_target_mb(int32_t configured_mb,
+                                 bool explicit_);
 
 /**
  * Returns whether any shader has bound `gmem_map` in this session.

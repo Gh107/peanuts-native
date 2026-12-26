@@ -929,35 +929,15 @@ pub extern "C" fn pn_mem_join_floor_mb(tier: PnRamTier) -> u64 {
     pool_policy::low_mem_join_floor_mb(tier)
 }
 
-/// Resolve the startup pool target. An explicit value replaces the profile even
-/// when it disables the raise. Only a positive profile needs a RAM measurement.
+/// The Unreal `r.Streaming.PoolSize` target in MiB, 0 for none: `configured_mb` as it is when `explicit` (`DM_UE_TEXTURE_POOL`),
+/// a profile's scaled for the device's RAM.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_ue_pool_target_mb(
-    profile_mb: i32,
-    explicit: bool,
-    override_mb: i32,
-) -> i32 {
-    if explicit {
-        return override_mb.max(0);
+pub extern "C" fn pn_mem_ue_pool_target_mb(configured_mb: i32, explicit: bool) -> i32 {
+    if configured_mb <= 0 || explicit {
+        return configured_mb.max(0);
     }
-    if profile_mb <= 0 {
-        return 0;
-    }
-    pn_mem_ue_texture_pool_mb(
-        profile_mb as u32,
-        false,
-        crate::stats::pn_mem_total_mb_cached(),
-    ) as i32
-}
-
-/// Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_ue_texture_pool_mb(
-    configured_mb: u32,
-    env_explicit: bool,
-    total_ram_mb: u64,
-) -> u32 {
-    pool_policy::effective_ue_texture_pool_mb(configured_mb, env_explicit, total_ram_mb)
+    let total = crate::stats::pn_mem_total_mb_cached();
+    pool_policy::effective_ue_texture_pool_mb(configured_mb as u32, false, total) as i32
 }
 
 /// Returns whether any shader has bound `gmem_map` in this session.
