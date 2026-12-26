@@ -1862,38 +1862,70 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
 int pn_hz_fs_empty_dir(const char *p);
 
 /**
+ * Installs the output sink (NULL: none) and starts every player at rest. The sink gets each snapshot in order, on the
+ * sending thread and under the state lock: no hardware calls there. A changed epoch invalidates all older queued snapshots.
+ *
  * # Safety
  * The sink must remain callable until replaced. It must only enqueue or copy
  * the snapshot and never reenter the haptics API.
  */
-void dm_haptics_init(void (*sink)(struct PnHapticState), int32_t on);
-
-void dm_haptics_route(int32_t player, int32_t on);
-
-void dm_haptics_clear(int32_t player);
-
-uint64_t dm_haptics_epoch(int32_t player);
-
-int32_t dm_haptics_enabled(void);
-
-uint32_t dm_haptics_available(void);
-
-void dm_haptics_suspend(uint32_t reason, int32_t on);
+void dm_haptics_init(void (*sink)(struct PnHapticState),
+                     int32_t on);
 
 /**
+ * Whether a player has an output. Clears its old state even when availability stays the same.
+ */
+void dm_haptics_route(int32_t player, int32_t on);
+
+/**
+ * Engine reset: the player's motors stop and need a fresh game signal.
+ */
+void dm_haptics_clear(int32_t player);
+
+/**
+ * Changes whenever the player's state is cleared; 0 for no player.
+ */
+uint64_t dm_haptics_epoch(int32_t player);
+
+/**
+ * An output sink is installed and rumble is on, whether or not a controller has connected yet.
+ */
+int32_t dm_haptics_enabled(void);
+
+/**
+ * The players with an output (bit p: player p + 1); none while rumble is off or no sink is installed.
+ */
+uint32_t dm_haptics_available(void);
+
+/**
+ * Holds every motor still while any reason (`DM_HAPTICS_*` bits) is on. A change clears every player.
+ */
+void dm_haptics_suspend(uint32_t reason,
+                        int32_t on);
+
+/**
+ * One atomic batch: the sink gets at most one snapshot a player. A motor it does not name keeps its value.
+ *
  * # Safety
  * A non-null updates pointer must cover count readable updates for this call.
  */
-void dm_haptics_send(const struct PnVibrationUpdate *updates, int32_t count);
+void dm_haptics_send(const struct PnVibrationUpdate *updates,
+                     int32_t count);
 
+/**
+ * The value a motor holds; at rest for one without an output, or while suspended or off.
+ */
 struct PnVibration dm_haptics_actual(int32_t player, int32_t motor);
 
 /**
- * Mix motor power and its weighted log frequency for phone output.
+ * Mix motor power and its weighted log frequency for phone output: about Core Haptics' intensity and sharpness, for one motor or several.
+ *
  * # Safety
  * A non-null values pointer must cover count readable vibrations for this call.
  */
-struct PnHapticLevel dm_haptics_level(const struct PnVibration *values, int32_t count, float gain);
+struct PnHapticLevel dm_haptics_level(const struct PnVibration *values,
+                                      int32_t count,
+                                      float gain);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
