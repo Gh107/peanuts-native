@@ -2719,7 +2719,8 @@ size_t pn_hz_movie_yuv_bytes(const struct PnHzYuvLayout *layout);
  * the layout says or `room` than the picture.
  *
  * # Safety
- * `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both.
+ * `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both;
+ * its bytes need not be initialised.
  */
 bool pn_hz_movie_yuv_to_nv12(const uint8_t *src,
                              size_t n,

@@ -6,6 +6,8 @@
 //! A buffer's size, stride, slice height and crop are whatever the phone's decoder says: nothing here reads past the bytes it
 //! gave, and a layout that does not fit them gives no picture.
 
+use std::mem::MaybeUninit;
+
 /// The layouts of a ByteBuffer output picture: none the host can read, planar, and semi-planar with U or V first.
 pub const PN_HZ_YUV_NONE: i32 = 0;
 pub const PN_HZ_YUV_I420: i32 = 1;
@@ -36,6 +38,13 @@ pub extern "C" fn pn_hz_movie_yuv_kind(color_format: i32) -> i32 {
         21 | 39 | 0x7f42_0888 | 0x7fa3_0c04 => PN_HZ_YUV_NV12,
         0x7fa3_0c00 => PN_HZ_YUV_NV21,
         _ => PN_HZ_YUV_NONE,
+    }
+}
+
+/// Writes `bytes` into `out`, up to the end of the shorter one.
+fn put(out: &mut [MaybeUninit<u8>], bytes: &[u8]) {
+    for (o, b) in out.iter_mut().zip(bytes) {
+        o.write(*b);
     }
 }
 
@@ -94,7 +103,7 @@ impl Plan {
     }
 
     /// The crop as tight NV12 of an even size, in `out`; `None` when the buffer or `out` is too small for it.
-    fn copy_nv12(&self, src: &[u8], out: &mut [u8]) -> Option<()> {
+    fn copy_nv12(&self, src: &[u8], out: &mut [MaybeUninit<u8>]) -> Option<()> {
         let (w, h) = (
             self.width.next_multiple_of(2),
             self.height.next_multiple_of(2),
@@ -107,8 +116,9 @@ impl Plan {
         let (y, uv) = out.split_at_mut(w * h);
         for (r, row) in y.chunks_exact_mut(w).enumerate() {
             let at = (self.top + r.min(self.height - 1)) * self.stride + self.left;
-            row[..self.width].copy_from_slice(&luma[at..][..self.width]);
-            row[w - 1] = row[self.width - 1];
+            let line = &luma[at..][..self.width];
+            put(row, line);
+            row[w - 1].write(line[self.width - 1]);
         }
         let (stride, plane) = (self.chroma_stride(), self.slice.div_ceil(2));
         for (r, row) in uv.chunks_exact_mut(w).enumerate() {
@@ -117,15 +127,16 @@ impl Plan {
                 let u = &chroma[at + self.left / 2..][..w / 2];
                 let v = &chroma[plane * stride + at + self.left / 2..][..w / 2];
                 for ((o, u), v) in row.chunks_exact_mut(2).zip(u).zip(v) {
-                    (o[0], o[1]) = (*u, *v);
+                    o[0].write(*u);
+                    o[1].write(*v);
                 }
                 continue;
             }
             // an odd stride holds only the first byte of an odd crop's last pair: past the buffer's end the other is no colour
             let pairs = &chroma[at + self.left / 2 * 2..];
             let have = pairs.len().min(w);
-            row[..have].copy_from_slice(&pairs[..have]);
-            row[have..].fill(128);
+            put(row, pairs);
+            row[have..].fill(MaybeUninit::new(128));
             if self.kind == PN_HZ_YUV_NV21 {
                 for o in row.chunks_exact_mut(2) {
                     o.swap(0, 1);
@@ -151,7 +162,8 @@ pub unsafe extern "C" fn pn_hz_movie_yuv_bytes(layout: *const PnHzYuvLayout) -> 
 /// the layout says or `room` than the picture.
 ///
 /// # Safety
-/// `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both.
+/// `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both;
+/// its bytes need not be initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_movie_yuv_to_nv12(
     src: *const u8,
@@ -168,7 +180,7 @@ pub unsafe extern "C" fn pn_hz_movie_yuv_to_nv12(
         (
             std::slice::from_raw_parts(src, n),
             *layout,
-            std::slice::from_raw_parts_mut(out, room),
+            std::slice::from_raw_parts_mut(out.cast::<MaybeUninit<u8>>(), room),
         )
     };
     Plan::new(&layout)
@@ -186,7 +198,10 @@ mod tests {
         }
 
         fn to_nv12(self, src: &[u8], out: &mut [u8]) -> Option<()> {
-            Plan::new(&self)?.copy_nv12(src, out)
+            let (n, room) = (src.len(), out.len());
+            // SAFETY: live slices with their own lengths, and a live layout.
+            unsafe { pn_hz_movie_yuv_to_nv12(src.as_ptr(), n, &self, out.as_mut_ptr(), room) }
+                .then_some(())
         }
     }
 
@@ -369,6 +384,20 @@ mod tests {
         assert!(!call(0, 72));
         assert!(call(72, 72));
         assert_eq!(out, src);
+        // memory that was never written, as malloc gives it
+        let mut new = Vec::<u8>::with_capacity(72);
+        // SAFETY: a live slice, and 72 bytes of room, all written when the answer is true.
+        unsafe {
+            assert!(pn_hz_movie_yuv_to_nv12(
+                src.as_ptr(),
+                72,
+                &l,
+                new.as_mut_ptr(),
+                72
+            ));
+            new.set_len(72);
+        }
+        assert_eq!(new, src);
         // SAFETY: a live layout.
         assert_eq!(unsafe { pn_hz_movie_yuv_bytes(&l) }, 72);
     }
