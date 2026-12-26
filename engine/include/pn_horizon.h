@@ -2293,6 +2293,7 @@ int32_t pn_hz_pack_modules(const char *dir,
                            const char **names,
                            int32_t max);
 
+/**
  * One sample of a controller's sensors: `acc` in m/s² and `gyro` in rad/s, at `now` (ns, any steady clock). Gives the
  * acceleration in G and the rate without the rest offset, which it follows in `pad`.
  *

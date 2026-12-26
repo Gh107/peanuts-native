@@ -2879,6 +2879,7 @@ bool pn_mem_gmem_log_walk(const uint32_t *log,
                           PnMemGmemLogPage page,
                           void *arg);
 
+/**
  * The alias region's size and the block's. `reserve` and `profile_alias`: the profile's `mem_reserve` and `mem_alias`.
  * `as_bits`: its `address_space`, 0 when not stated. `ios`: the platform keeps the profile's size. `env`: `DM_ALIAS_SIZE`,
  * null or empty when not set. `page`: the host's page size.
