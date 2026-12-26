@@ -149,6 +149,27 @@ enum IdleWbDecision {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleWbCoverFail {
+    NotReady,
+    Shape,
+    Invalid,
+    Miss,
+    Count,
+}
+
+impl IdleWbCoverFail {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::NotReady => "cover_ready",
+            Self::Shape => "cover_shape",
+            Self::Invalid => "cover_invalid",
+            Self::Miss => "cover_miss",
+            Self::Count => "cover_count",
+        }
+    }
+}
+
 /// Zero-allocation per-sweep skip-reason tally for resting GPU-written images.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct IdleWbSkips {
@@ -170,6 +191,11 @@ struct IdleWbSkips {
     pflags: u32,
     kind: u32,
     cover: u32,
+    cover_ready: u32,
+    cover_shape: u32,
+    cover_invalid: u32,
+    cover_miss: u32,
+    cover_count: u32,
     wb_due: u32,
     top_serial: u64,
     top_bytes: u64,
@@ -178,6 +204,17 @@ struct IdleWbSkips {
 }
 
 impl IdleWbSkips {
+    fn note_cover_fail(&mut self, fail: IdleWbCoverFail) {
+        self.cover += 1;
+        match fail {
+            IdleWbCoverFail::NotReady => self.cover_ready += 1,
+            IdleWbCoverFail::Shape => self.cover_shape += 1,
+            IdleWbCoverFail::Invalid => self.cover_invalid += 1,
+            IdleWbCoverFail::Miss => self.cover_miss += 1,
+            IdleWbCoverFail::Count => self.cover_count += 1,
+        }
+    }
+
     /// Tracks the largest skipped resting GPU-written image, preferring non-`pflags` images so
     /// CPU-accessible candidates (e.g. `serial 188`) are never hidden behind virtual-pool targets.
     fn note_top(&mut self, serial: u64, bytes: u64, reason: &'static str, is_pflags: bool) {
@@ -203,8 +240,20 @@ impl IdleWbSkips {
         } else {
             String::new()
         };
+        let cover_detail = if self.cover != 0 {
+            format!(
+                "(r={},s={},i={},m={},c={})",
+                self.cover_ready,
+                self.cover_shape,
+                self.cover_invalid,
+                self.cover_miss,
+                self.cover_count,
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "ctl: idle write-back skips (frame {}): not_idle={} waits={} holds={} busy={} rsc={} fam={} z={} tf={} base={} special={} already={} cap={} lin_pool={} kind_lv={} pflags={} kind={} cover={} wb_due={}{top}",
+            "ctl: idle write-back skips (frame {}): not_idle={} waits={} holds={} busy={} rsc={} fam={} z={} tf={} base={} special={} already={} cap={} lin_pool={} kind_lv={} pflags={} kind={} cover={}{cover_detail} wb_due={}{top}",
             self.frame,
             self.not_idle,
             self.waits,
@@ -257,6 +306,11 @@ static IDLE_WB: Mutex<IdleWbState> = Mutex::new(IdleWbState {
         pflags: 0,
         kind: 0,
         cover: 0,
+        cover_ready: 0,
+        cover_shape: 0,
+        cover_invalid: 0,
+        cover_miss: 0,
+        cover_count: 0,
         wb_due: 0,
         top_serial: 0,
         top_bytes: 0,
@@ -900,15 +954,15 @@ impl Tex {
     }
 
     /// Whether every layer `0..im.layers` and every mip level `0..im.levels` of a block-linear
-    /// candidate can be packed into placed storage.
-    fn tiled_wb_covers_all_idle(&self, im: &PnTexImg) -> bool {
+    /// candidate can be packed into placed storage, or the exact reason it was rejected.
+    fn tiled_wb_covers_all_idle(&self, im: &PnTexImg) -> Result<(), IdleWbCoverFail> {
         if !super::tiled_wb::tiled_wb_ready() {
-            return false;
+            return Err(IdleWbCoverFail::NotReady);
         }
         let n_lv = im.levels as usize;
         let n_layers = im.layers;
         if n_lv == 0 || n_lv > IDLE_WB_LEVELS || n_layers == 0 || n_layers > IDLE_WB_LAYERS {
-            return false;
+            return Err(IdleWbCoverFail::Shape);
         }
         let mem = im.mem.addr() as u64;
         let limits = PnTiledWbPlanIn {
@@ -927,11 +981,17 @@ impl Tex {
                 *slot = self.level_back((&im.d, &im.L), mem, [lv as u32, layer], im.f.bpb.into());
             }
             let plan = plan_tiled_wb(&limits, &asked[..n_lv], &mut plans, &mut groups);
-            if !plan.valid || plan.miss_mask != 0 || plan.n_levels as usize != n_lv {
-                return false;
+            if !plan.valid {
+                return Err(IdleWbCoverFail::Invalid);
+            }
+            if plan.miss_mask != 0 {
+                return Err(IdleWbCoverFail::Miss);
+            }
+            if plan.n_levels as usize != n_lv {
+                return Err(IdleWbCoverFail::Count);
             }
         }
-        true
+        Ok(())
     }
 
     /// Opt-in two-phase idle GPU-written texture write-back (`DM_VK_IMG_IDLE_WB=1`).
@@ -1163,9 +1223,9 @@ impl Tex {
                         continue;
                     }
                 }
-                if !self.tiled_wb_covers_all_idle(im) {
-                    skips.cover += 1;
-                    skips.note_top(im.serial, im.bytes, "cover", false);
+                if let Err(fail) = self.tiled_wb_covers_all_idle(im) {
+                    skips.note_cover_fail(fail);
+                    skips.note_top(im.serial, im.bytes, fail.reason(), false);
                     continue;
                 }
                 IdleWbKind::Tiled
@@ -2040,5 +2100,12 @@ mod tests {
         assert!(line.contains("fam=1"), "{line}");
         assert!(line.contains("pflags=2"), "{line}");
         assert!(line.contains("(top: serial 188 reason=fam)"), "{line}");
+        skips.note_cover_fail(IdleWbCoverFail::Miss);
+        skips.note_cover_fail(IdleWbCoverFail::Invalid);
+        let with_cover = skips.format_line();
+        assert!(
+            with_cover.contains("cover=2(r=0,s=0,i=1,m=1,c=0)"),
+            "{with_cover}"
+        );
     }
 }
