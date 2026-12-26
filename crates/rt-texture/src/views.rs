@@ -350,6 +350,38 @@ pub extern "C" fn pn_tex_raw32_class(
     }
 }
 
+/// Whether the dispatch probe and alias copy can use this image as a transfer source.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_storage_copy_source(
+    samples: u32,
+    aspect: u32,
+    video: i32,
+    target: i32,
+    usage: u32,
+) -> bool {
+    use crate::layout::target;
+    const COLOR: u32 = 1; // VK_IMAGE_ASPECT_COLOR_BIT
+    samples <= 1
+        && aspect == COLOR
+        && video == 0
+        && !matches!(target, target::D3 | target::BUFFER)
+        && usage & crate::USAGE_TRANSFER_SRC != 0
+}
+
+#[test]
+fn storage_copy_requires_a_transferable_color_image() {
+    use crate::layout::target;
+    let eligible = pn_tex_storage_copy_source;
+    let src = crate::USAGE_TRANSFER_SRC;
+    assert!(eligible(1, 1, 0, target::D2, src | crate::USAGE_STORAGE));
+    assert!(!eligible(2, 1, 0, target::D2, src));
+    assert!(!eligible(1, 3, 0, target::D2, src));
+    assert!(!eligible(1, 1, 1, target::D2, src));
+    assert!(!eligible(1, 1, 0, target::D3, src));
+    assert!(!eligible(1, 1, 0, target::BUFFER, src));
+    assert!(!eligible(1, 1, 0, target::D2, crate::USAGE_STORAGE));
+}
+
 /// Layer count for a storage alias copy after cube expansion. Zero rejects the view.
 /// Both the dispatch probe and the copy must cover the same subresource.
 #[unsafe(no_mangle)]
