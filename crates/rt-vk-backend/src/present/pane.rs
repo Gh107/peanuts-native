@@ -1,0 +1,841 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Present-thread live-crop pane capture for secondary-screen display views.
+//!
+//! When a consumer polls [`nxhost_pane`], the present thread records one scaled `vkCmdBlitImage`
+//! plus `vkCmdCopyImageToBuffer` into the current frame's command buffer without waiting or making
+//! an extra submission. A captured frame becomes readable once the present thread returns to that
+//! frame slot after waiting on its fence ([`pn_vkb_pane_slot`]). While nobody asks, both present
+//! hooks exit on a single relaxed atomic load (`UNTIL == 0`) with zero locking or allocation.
+
+use super::{Gpu, PnVkbPresent};
+use crate::framegen::vk::{
+    AllocateInfo, BufferInfo, ImageInfo, LAYOUT_GENERAL, LAYOUT_UNDEFINED,
+    MEMORY_DEVICE_LOCAL, MemoryBarrier, MemoryRequirements, STAGE_TRANSFER, USAGE_TRANSFER_DST,
+    USAGE_TRANSFER_SRC, make,
+};
+use crate::texture::replay;
+use rt_texture::image::PnTexImg;
+use std::ffi::{c_int, c_void};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+/// Number of host-cached staging slots in the capture ring.
+pub const PANE_SLOTS: usize = 3;
+/// Maximum output dimension in pixels per side.
+pub const PANE_SIDE: i32 = 640;
+
+const ASPECT_COLOR: u32 = 1;
+const FORMAT_RGBA8_UNORM: i32 = 37;
+const FORMAT_RGBA8_SRGB: i32 = 43;
+const FORMAT_BGRA8_SRGB: i32 = 50;
+const LAYOUT_TRANSFER_SRC: i32 = 6;
+const LAYOUT_TRANSFER_DST: i32 = 7;
+const BUFFER_TRANSFER_DST: u32 = 2;
+const MEMORY_HOST_VISIBLE: u32 = 2;
+const MEMORY_HOST_COHERENT: u32 = 4;
+const MEMORY_HOST_CACHED: u32 = 8;
+const STAGE_HOST: u32 = 0x4000;
+const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
+const ACCESS_HOST_READ: u32 = 0x2000;
+const FILTER_LINEAR: i32 = 1;
+const WHOLE_SIZE: u64 = !0;
+const ASK_TTL_NS: u64 = 1_000_000_000;
+const PERIOD_SLACK_NS: u64 = 4_000_000;
+const STAGING_BYTES: u64 = (PANE_SIDE as u64) * (PANE_SIDE as u64) * 4;
+
+/// `VkImageSubresourceLayers`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SubresourceLayers {
+    aspect: u32,
+    level: u32,
+    layer: u32,
+    layers: u32,
+}
+
+/// `VkImageBlit`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct BlitRegion {
+    src: SubresourceLayers,
+    src_box: [[i32; 3]; 2],
+    dst: SubresourceLayers,
+    dst_box: [[i32; 3]; 2],
+}
+
+/// `VkBufferImageCopy`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct BufferCopyRegion {
+    offset: u64,
+    row_length: u32,
+    image_height: u32,
+    subresource: SubresourceLayers,
+    at: [i32; 3],
+    extent: [u32; 3],
+}
+
+const _: () = {
+    assert!(size_of::<SubresourceLayers>() == 16);
+    assert!(size_of::<BlitRegion>() == 80);
+    assert!(size_of::<BufferCopyRegion>() == 56);
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PaneState {
+    #[default]
+    Free,
+    Recorded,
+    Ready,
+    Read,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PaneAsk {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub max_w: i32,
+    pub max_h: i32,
+    pub period_ns: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PaneCrop {
+    pub src_x0: i32,
+    pub src_y0: i32,
+    pub src_x1: i32,
+    pub src_y1: i32,
+    pub crop_w: i32,
+    pub crop_h: i32,
+    pub out_w: i32,
+    pub out_h: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PaneSlotMeta {
+    pub state: PaneState,
+    pub w: i32,
+    pub h: i32,
+    pub swap_rb: bool,
+    pub frame_slot: u32,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub seq: u64,
+}
+
+/// Pure 3-slot ring state machine shared between the present thread and the consumer thread.
+#[derive(Debug, Default)]
+pub(crate) struct PaneRing {
+    pub slots: [PaneSlotMeta; PANE_SLOTS],
+    pub ask: PaneAsk,
+    pub last_ns: u64,
+    pub seq: u64,
+}
+
+impl PaneRing {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: [PaneSlotMeta {
+                state: PaneState::Free,
+                w: 0,
+                h: 0,
+                swap_rb: false,
+                frame_slot: 0,
+                seq: 0,
+            }; PANE_SLOTS],
+            ask: PaneAsk {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+                max_w: 0,
+                max_h: 0,
+                period_ns: 0,
+            },
+            last_ns: 0,
+            seq: 0,
+        }
+    }
+
+    pub(crate) fn has_recorded(&self) -> bool {
+        self.slots.iter().any(|s| s.state == PaneState::Recorded)
+    }
+
+    /// Picks a free slot if capture is due at `now_ns`, returning `(slot_index, ask)`.
+    pub(crate) fn reserve_if_due(&self, now_ns: u64) -> Option<(usize, PaneAsk)> {
+        if now_ns.saturating_sub(self.last_ns) < self.ask.period_ns {
+            return None;
+        }
+        let idx = self.slots.iter().position(|s| s.state == PaneState::Free)?;
+        Some((idx, self.ask))
+    }
+
+    /// Marks `idx` as recorded on `frame_slot`, returning its sequence number.
+    pub(crate) fn mark_recorded(
+        &mut self,
+        idx: usize,
+        frame_slot: u32,
+        w: i32,
+        h: i32,
+        swap_rb: bool,
+        now_ns: u64,
+    ) -> u64 {
+        self.seq = self.seq.saturating_add(1);
+        self.slots[idx] = PaneSlotMeta {
+            state: PaneState::Recorded,
+            w,
+            h,
+            swap_rb,
+            frame_slot,
+            seq: self.seq,
+        };
+        self.last_ns = now_ns;
+        self.seq
+    }
+
+    /// Promotes any slot recorded on `frame_slot` to `Ready`, dropping stale unread `Ready` slots.
+    pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32) {
+        for i in 0..PANE_SLOTS {
+            if self.slots[i].state == PaneState::Recorded
+                && self.slots[i].frame_slot == frame_slot
+            {
+                for s in &mut self.slots {
+                    if s.state == PaneState::Ready {
+                        s.state = PaneState::Free;
+                    }
+                }
+                self.slots[i].state = PaneState::Ready;
+            }
+        }
+    }
+
+    /// Moves a `Ready` slot into `Read` state and returns its index and metadata.
+    pub(crate) fn take_ready(&mut self) -> Option<(usize, PaneSlotMeta)> {
+        let idx = self.slots.iter().position(|s| s.state == PaneState::Ready)?;
+        self.slots[idx].state = PaneState::Read;
+        Some((idx, self.slots[idx]))
+    }
+
+    /// Releases a `Read` slot back to `Free`.
+    pub(crate) fn finish_read(&mut self, idx: usize) {
+        if self.slots.get(idx).is_some_and(|s| s.state == PaneState::Read) {
+            self.slots[idx].state = PaneState::Free;
+        }
+    }
+}
+
+/// Computes the minimum capture interval for `rate` frames per second (with 4 ms slack).
+pub(crate) fn compute_period_ns(rate: c_int) -> u64 {
+    if rate < 1 {
+        return 0;
+    }
+    (1_000_000_000u64 / rate as u64).saturating_sub(PERIOD_SLACK_NS)
+}
+
+/// Validates and computes source blit coordinates and clamped output dimensions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_crop(
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    ch: i32,
+    img_w: u32,
+    img_h: u32,
+    ask: PaneAsk,
+    bottom_up: bool,
+) -> Option<PaneCrop> {
+    if img_w == 0 || img_h == 0 || img_w > i32::MAX as u32 || img_h > i32::MAX as u32 {
+        return None;
+    }
+    if !ask.x.is_finite() || !ask.y.is_finite() || !ask.w.is_finite() || !ask.h.is_finite() {
+        return None;
+    }
+    let (mut cx, mut cy, mut cw, mut ch) = (cx, cy, cw, ch);
+    let in_bounds = cx >= 0
+        && cy >= 0
+        && cw > 0
+        && ch > 0
+        && cx.checked_add(cw).is_some_and(|e| e <= img_w as i32)
+        && cy.checked_add(ch).is_some_and(|e| e <= img_h as i32);
+    if !in_bounds {
+        (cx, cy, cw, ch) = (0, 0, img_w as i32, img_h as i32);
+    }
+    let x0 = cx.checked_add((ask.x * cw as f32) as i32)?;
+    let y0 = cy.checked_add((ask.y * ch as f32) as i32)?;
+    let w = (ask.w * cw as f32) as i32;
+    let h = (ask.h * ch as f32) as i32;
+    if w < 8 || h < 8 || x0 < cx || y0 < cy || x0.checked_add(w)? > cx + cw || y0.checked_add(h)? > cy + ch {
+        return None;
+    }
+    let max_w = ask.max_w.min(PANE_SIDE);
+    let max_h = ask.max_h.min(PANE_SIDE);
+    if max_w < 1 || max_h < 1 {
+        return None;
+    }
+    let mut scale = 1.0f64;
+    if max_w < w {
+        scale = f64::from(max_w) / f64::from(w);
+    }
+    if f64::from(max_h) < f64::from(h) * scale {
+        scale = f64::from(max_h) / f64::from(h);
+    }
+    let ow = (f64::from(w) * scale) as i32;
+    let oh = (f64::from(h) * scale) as i32;
+    if !(1..=PANE_SIDE).contains(&ow) || !(1..=PANE_SIDE).contains(&oh) {
+        return None;
+    }
+    let (src_y0, src_y1) = if bottom_up {
+        let top = 2 * cy + ch - y0;
+        (top, top - h)
+    } else {
+        (y0, y0 + h)
+    };
+    Some(PaneCrop {
+        src_x0: x0,
+        src_y0,
+        src_x1: x0 + w,
+        src_y1,
+        crop_w: w,
+        crop_h: h,
+        out_w: ow,
+        out_h: oh,
+    })
+}
+
+/// Copies packed pixels into `dst`, forcing opaque alpha and swapping R/B when `swap_rb` is set.
+pub(crate) fn convert_pixels(src: &[u32], dst: &mut [u32], swap_rb: bool) {
+    for (&v, out) in src.iter().zip(dst.iter_mut()) {
+        let rgb = if swap_rb {
+            (v & 0xff00) | ((v >> 16) & 0xff) | ((v & 0xff) << 16)
+        } else {
+            v & 0x00ff_ffff
+        };
+        *out = 0xff00_0000 | rgb;
+    }
+}
+
+struct StagingBuf {
+    buffer: u64,
+    mapped: usize,
+}
+
+/// Vulkan objects owned by the present thread (never destroyed while a recorded copy is in flight).
+#[derive(Default)]
+struct PaneGpu {
+    image: u64,
+    image_mem: u64,
+    format: i32,
+    bufs: [Option<StagingBuf>; PANE_SLOTS],
+}
+
+// SAFETY: `mapped` pointers are only read while the owning slot is in `PaneState::Read` after the
+// recording frame slot's fence has signalled.
+unsafe impl Send for PaneGpu {}
+
+struct PaneGlobal {
+    ring: PaneRing,
+    gpu: PaneGpu,
+}
+
+static PANE: Mutex<PaneGlobal> = Mutex::new(PaneGlobal {
+    ring: PaneRing::new(),
+    gpu: PaneGpu {
+        image: 0,
+        image_mem: 0,
+        format: 0,
+        bufs: [const { None }; PANE_SLOTS],
+    },
+});
+/// Single relaxed-load idle gate: `0` when nobody has polled [`nxhost_pane`] recently.
+static UNTIL: AtomicU64 = AtomicU64::new(0);
+/// Set permanently after a Vulkan allocation failure so present stops retrying.
+static BAD: AtomicBool = AtomicBool::new(false);
+
+fn pane_lock() -> std::sync::MutexGuard<'static, PaneGlobal> {
+    PANE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_ns() -> Option<u64> {
+    let (host, _) = replay()?;
+    // SAFETY: `host.limit.now` is a monotonic clock query.
+    Some(unsafe { (host.limit.now)() })
+}
+
+fn pick_pane_format(src_vk_format: i32) -> i32 {
+    if src_vk_format == FORMAT_RGBA8_SRGB || src_vk_format == FORMAT_BGRA8_SRGB {
+        FORMAT_RGBA8_SRGB
+    } else {
+        FORMAT_RGBA8_UNORM
+    }
+}
+
+fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
+    let mut g = pane_lock();
+    if g.gpu.image != 0 && g.gpu.format == fmt {
+        return true;
+    }
+    if g.gpu.image != 0 {
+        if g.ring.has_recorded() {
+            return false;
+        }
+        // SAFETY: no slot is in `Recorded`, so the GPU is done with the old image.
+        unsafe {
+            (gpu.vk.base.destroy_image)(gpu.device, g.gpu.image, null());
+            (gpu.vk.base.free_memory)(gpu.device, g.gpu.image_mem, null());
+        }
+        g.gpu.image = 0;
+        g.gpu.image_mem = 0;
+    }
+    let img_info = ImageInfo {
+        dimensions: 1,
+        format: fmt,
+        extent: [PANE_SIDE as u32, PANE_SIDE as u32, 1],
+        levels: 1,
+        layers: 1,
+        samples: 1,
+        usage: USAGE_TRANSFER_DST | USAGE_TRANSFER_SRC,
+        ..Default::default()
+    };
+    let mut res = make(gpu.device, gpu.vk.base.create_image, &img_info);
+    let mut image_mem = 0u64;
+    if let Ok(image) = res {
+        let mut req = MemoryRequirements::default();
+        // SAFETY: newly created image on `gpu.device`.
+        unsafe { (gpu.vk.base.image_requirements)(gpu.device, image, &mut req) };
+        // SAFETY: plain query.
+        let ty = unsafe { (gpu.replay.memory_type)(req.types, MEMORY_DEVICE_LOCAL, 0) };
+        if ty == !0 {
+            res = Err(-2);
+        } else {
+            let ai = AllocateInfo {
+                size: req.size,
+                memory_type: ty,
+                ..Default::default()
+            };
+            match make(gpu.device, gpu.vk.base.allocate_memory, &ai) {
+                Ok(mem) => {
+                    image_mem = mem;
+                    // SAFETY: newly created image and memory.
+                    let bind = unsafe { (gpu.vk.base.bind_image_memory)(gpu.device, image, mem, 0) };
+                    if bind != 0 {
+                        res = Err(bind);
+                    }
+                }
+                Err(r) => res = Err(r),
+            }
+        }
+        if res.is_err() {
+            // SAFETY: never used on the GPU.
+            unsafe {
+                (gpu.vk.base.destroy_image)(gpu.device, image, null());
+                if image_mem != 0 {
+                    (gpu.vk.base.free_memory)(gpu.device, image_mem, null());
+                }
+            }
+            image_mem = 0;
+        }
+    }
+    let Ok(image) = res else {
+        let code = res.err().unwrap_or(-2);
+        BAD.store(true, Ordering::Release);
+        drop(g);
+        gpu.red(format!("pane: no memory for capture image ({code})"));
+        return false;
+    };
+    g.gpu.image = image;
+    g.gpu.image_mem = image_mem;
+    for slot in 0..PANE_SLOTS {
+        if g.gpu.bufs[slot].is_some() {
+            continue;
+        }
+        let bi = BufferInfo {
+            size: STAGING_BYTES,
+            usage: BUFFER_TRANSFER_DST,
+            ..Default::default()
+        };
+        let buf = match make(gpu.device, gpu.vk.base.create_buffer, &bi) {
+            Ok(b) => b,
+            Err(r) => {
+                BAD.store(true, Ordering::Release);
+                drop(g);
+                gpu.red(format!("pane: no staging buffer {slot} ({r})"));
+                return false;
+            }
+        };
+        let mut req = MemoryRequirements::default();
+        // SAFETY: newly created buffer on `gpu.device`.
+        unsafe { (gpu.vk.base.buffer_requirements)(gpu.device, buf, &mut req) };
+        let coherent = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+        // SAFETY: plain query preferring host-cached coherent memory.
+        let mut ty = unsafe { (gpu.replay.memory_type)(req.types, coherent | MEMORY_HOST_CACHED, 0) };
+        if ty == !0 {
+            // SAFETY: plain fallback query.
+            ty = unsafe { (gpu.replay.memory_type)(req.types, coherent, 0) };
+        }
+        if ty == !0 {
+            // SAFETY: never bound or submitted.
+            unsafe { (gpu.vk.base.destroy_buffer)(gpu.device, buf, null()) };
+            BAD.store(true, Ordering::Release);
+            drop(g);
+            gpu.red(format!("pane: no host-visible memory type for slot {slot}"));
+            return false;
+        }
+        let ai = AllocateInfo {
+            size: req.size,
+            memory_type: ty,
+            ..Default::default()
+        };
+        let mem = match make(gpu.device, gpu.vk.base.allocate_memory, &ai) {
+            Ok(m) => m,
+            Err(r) => {
+                // SAFETY: never bound or submitted.
+                unsafe { (gpu.vk.base.destroy_buffer)(gpu.device, buf, null()) };
+                BAD.store(true, Ordering::Release);
+                drop(g);
+                gpu.red(format!("pane: no staging memory for slot {slot} ({r})"));
+                return false;
+            }
+        };
+        // SAFETY: newly created buffer and memory.
+        let bind = unsafe { (gpu.vk.base.bind_buffer_memory)(gpu.device, buf, mem, 0) };
+        let mut map = null_mut();
+        let mapped = if bind == 0 {
+            // SAFETY: host-visible allocation.
+            unsafe { (gpu.vk.base.map_memory)(gpu.device, mem, 0, WHOLE_SIZE, 0, &mut map) }
+        } else {
+            bind
+        };
+        if mapped != 0 || map.is_null() {
+            // SAFETY: never submitted.
+            unsafe {
+                (gpu.vk.base.destroy_buffer)(gpu.device, buf, null());
+                (gpu.vk.base.free_memory)(gpu.device, mem, null());
+            }
+            BAD.store(true, Ordering::Release);
+            drop(g);
+            gpu.red(format!("pane: failed to map staging slot {slot} ({mapped})"));
+            return false;
+        }
+        g.gpu.bufs[slot] = Some(StagingBuf {
+            buffer: buf,
+            mapped: map.addr(),
+        });
+    }
+    g.gpu.format = fmt;
+    true
+}
+
+/// Promotes any pane capture recorded on frame slot `slot` to `Ready` after its fence signalled.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_pane_slot(slot: u32) {
+    if UNTIL.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    pane_lock().ring.retire_frame_slot(slot);
+}
+
+/// Records one scaled live-crop capture into `cmd` if a consumer is actively polling.
+///
+/// # Safety
+/// `present` is null or from [`super::pn_vkb_present_new`], `cmd` is a primary command buffer
+/// being recorded on the present thread outside a render pass, and `image` is null or a live
+/// [`PnTexImg`] in `GENERAL` layout.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_vkb_pane_record(
+    present: *mut PnVkbPresent,
+    cmd: *mut c_void,
+    slot: u32,
+    image: *const PnTexImg,
+    cx: c_int,
+    cy: c_int,
+    cw: c_int,
+    ch: c_int,
+    bottom_up: bool,
+    swap_rb: bool,
+) {
+    let until = UNTIL.load(Ordering::Relaxed);
+    if until == 0 || BAD.load(Ordering::Relaxed) || cmd.is_null() {
+        return;
+    }
+    let Some(now) = now_ns() else { return };
+    if now > until {
+        return;
+    }
+    // SAFETY: documented by caller.
+    let (Some(p), Some(im)) = (unsafe { (present.as_mut(), image.as_ref()) }) else {
+        return;
+    };
+    if im.inited == 0
+        || im.game_samples() != 1
+        || im.aspect != ASPECT_COLOR
+        || (im.usage & USAGE_TRANSFER_SRC) == 0
+        || im.img.is_null()
+    {
+        return;
+    }
+    let (idx, ask) = {
+        let g = pane_lock();
+        let Some(pick) = g.ring.reserve_if_due(now) else {
+            return;
+        };
+        pick
+    };
+    let Some(gpu) = p.gpu() else { return };
+    let dst_fmt = pick_pane_format(im.f.vk);
+    if !ensure_gpu_resources(&gpu, dst_fmt) {
+        return;
+    }
+    let Some(crop) = compute_crop(cx, cy, cw, ch, im.w, im.h, ask, bottom_up) else {
+        return;
+    };
+    let (pane_img, dst_buf) = {
+        let g = pane_lock();
+        let Some(buf) = g.gpu.bufs[idx].as_ref() else {
+            return;
+        };
+        (g.gpu.image, buf.buffer)
+    };
+    if pane_img == 0 || dst_buf == 0 {
+        return;
+    }
+    gpu.barrier(cmd, line!());
+    gpu.image_barrier(cmd, pane_img, LAYOUT_UNDEFINED, LAYOUT_TRANSFER_DST);
+    let sub = SubresourceLayers {
+        aspect: ASPECT_COLOR,
+        level: 0,
+        layer: 0,
+        layers: 1,
+    };
+    let blit = BlitRegion {
+        src: sub,
+        src_box: [[crop.src_x0, crop.src_y0, 0], [crop.src_x1, crop.src_y1, 1]],
+        dst: sub,
+        dst_box: [[0, 0, 0], [crop.out_w, crop.out_h, 1]],
+    };
+    // SAFETY: `im.img` is live in `GENERAL` and `pane_img` is in `TRANSFER_DST`.
+    unsafe {
+        (gpu.vk.blit_image)(
+            cmd,
+            im.img as u64,
+            LAYOUT_GENERAL,
+            pane_img,
+            LAYOUT_TRANSFER_DST,
+            1,
+            &blit,
+            FILTER_LINEAR,
+        );
+    }
+    gpu.image_barrier(cmd, pane_img, LAYOUT_TRANSFER_DST, LAYOUT_TRANSFER_SRC);
+    let copy = BufferCopyRegion {
+        offset: 0,
+        row_length: 0,
+        image_height: 0,
+        subresource: sub,
+        at: [0, 0, 0],
+        extent: [crop.out_w as u32, crop.out_h as u32, 1],
+    };
+    // SAFETY: `pane_img` is in `TRANSFER_SRC` and `dst_buf` holds `STAGING_BYTES`.
+    unsafe {
+        (gpu.vk.copy_image_to_buffer)(cmd, pane_img, LAYOUT_TRANSFER_SRC, dst_buf, 1, &copy);
+    }
+    let mb = MemoryBarrier {
+        src_access: ACCESS_TRANSFER_WRITE,
+        dst_access: ACCESS_HOST_READ,
+        ..Default::default()
+    };
+    // SAFETY: valid barrier on recording command buffer.
+    unsafe {
+        (gpu.vk.base.cmd_pipeline_barrier)(
+            cmd,
+            STAGE_TRANSFER,
+            STAGE_HOST,
+            0,
+            1,
+            &mb,
+            0,
+            null(),
+            0,
+            null(),
+        );
+    }
+    let seq = pane_lock()
+        .ring
+        .mark_recorded(idx, slot, crop.out_w, crop.out_h, swap_rb, now);
+    if seq == 1 {
+        gpu.log(format!(
+            "pane: {}x{} of {}x{} copied to {}x{}",
+            crop.crop_w, crop.crop_h, cw, ch, crop.out_w, crop.out_h
+        ));
+    }
+}
+
+/// Polls the newest live-crop pane frame into `px` (RGBA8, `most_w * most_h * 4` bytes).
+///
+/// Returns `(width << 16) | height`, or `0` when no new frame is ready. Passing `rate < 1` disables
+/// further captures immediately.
+///
+/// # Safety
+/// `px` must be null or point to at least `most_w.min(640) * most_h.min(640) * 4` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nxhost_pane(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    most_w: c_int,
+    most_h: c_int,
+    rate: c_int,
+    px: *mut c_void,
+) -> c_int {
+    let max_w = most_w.min(PANE_SIDE);
+    let max_h = most_h.min(PANE_SIDE);
+    if rate < 1 {
+        UNTIL.store(0, Ordering::Relaxed);
+        return 0;
+    }
+    let Some(now) = now_ns() else {
+        return 0;
+    };
+    let period_ns = compute_period_ns(rate);
+    let (slot_idx, meta, mapped) = {
+        let mut g = pane_lock();
+        g.ring.ask = PaneAsk {
+            x,
+            y,
+            w,
+            h,
+            max_w,
+            max_h,
+            period_ns,
+        };
+        let Some((idx, meta)) = g.ring.take_ready() else {
+            UNTIL.store(now.saturating_add(ASK_TTL_NS), Ordering::Relaxed);
+            return 0;
+        };
+        let mapped = g.gpu.bufs[idx].as_ref().map_or(0, |b| b.mapped);
+        (idx, meta, mapped)
+    };
+    UNTIL.store(now.saturating_add(ASK_TTL_NS), Ordering::Relaxed);
+    let mut ret = 0;
+    if !px.is_null() && mapped != 0 && meta.w > 0 && meta.h > 0 && meta.w <= max_w && meta.h <= max_h
+    {
+        let n = (meta.w as usize) * (meta.h as usize);
+        // SAFETY: the slot is in `PaneState::Read` after fence completion, and `px` has room for
+        // `max_w * max_h` RGBA8 pixels as documented.
+        unsafe {
+            let src = std::slice::from_raw_parts(mapped as *const u32, n);
+            let dst = std::slice::from_raw_parts_mut(px.cast::<u32>(), n);
+            convert_pixels(src, dst, meta.swap_rb);
+        }
+        ret = (meta.w << 16) | meta.h;
+    }
+    pane_lock().ring.finish_read(slot_idx);
+    ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(x: f32, y: f32, w: f32, h: f32, max_w: i32, max_h: i32) -> PaneAsk {
+        PaneAsk {
+            x,
+            y,
+            w,
+            h,
+            max_w,
+            max_h,
+            period_ns: 0,
+        }
+    }
+
+    #[test]
+    fn crop_math_clamping_downscale_and_origin_flip() {
+        // Basic crop with downscale preserving aspect ratio.
+        let c = compute_crop(0, 0, 1280, 720, 1280, 720, ask(0.25, 0.25, 0.5, 0.5, 320, 320), false)
+            .expect("valid crop");
+        assert_eq!((c.src_x0, c.src_y0, c.src_x1, c.src_y1), (320, 180, 960, 540));
+        assert_eq!((c.out_w, c.out_h), (320, 180));
+
+        // Bottom-up origin flips Y vertically inside the source crop rectangle.
+        let bu = compute_crop(0, 0, 1280, 720, 1280, 720, ask(0.25, 0.25, 0.5, 0.5, 320, 320), true)
+            .expect("valid bottom-up crop");
+        assert_eq!((bu.src_y0, bu.src_y1), (540, 180));
+
+        // Out-of-bounds incoming crop falls back to full image extent.
+        let fb = compute_crop(-10, 0, 2000, 720, 1280, 720, ask(0.0, 0.0, 1.0, 1.0, 999, 999), false)
+            .expect("fallback crop");
+        assert_eq!((fb.crop_w, fb.crop_h, fb.out_w, fb.out_h), (1280, 720, 640, 360));
+
+        // Rejects too-small crops, out-of-bounds normalized rects, and non-finite inputs.
+        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.0, 0.0, 0.05, 0.5, 64, 64), false).is_none());
+        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.8, 0.0, 0.5, 0.5, 64, 64), false).is_none());
+        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(f32::NAN, 0.0, 0.5, 0.5, 64, 64), false).is_none());
+        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.0, 0.0, 0.5, 0.5, 0, 64), false).is_none());
+    }
+
+    #[test]
+    fn rate_limit_and_pixel_conversion() {
+        assert_eq!(compute_period_ns(0), 0);
+        assert_eq!(compute_period_ns(-5), 0);
+        assert_eq!(compute_period_ns(60), 16_666_666 - 4_000_000);
+        assert_eq!(compute_period_ns(1000), 0); // 1 ms - 4 ms saturates to 0
+
+        let src = [0x1122_3344u32, 0x00aa_bbccu32];
+        let mut dst = [0u32; 2];
+        convert_pixels(&src, &mut dst, false);
+        assert_eq!(dst, [0xff22_3344, 0xffaa_bbcc]);
+        convert_pixels(&src, &mut dst, true);
+        assert_eq!(dst, [0xff44_3322, 0xffcc_bbaa]);
+    }
+
+    #[test]
+    fn ring_state_transitions_and_stale_drop() {
+        let mut r = PaneRing::new();
+        r.ask.period_ns = 10_000_000;
+        r.last_ns = 100_000_000;
+
+        // Rate limiter blocks until period elapses.
+        assert!(r.reserve_if_due(105_000_000).is_none());
+        let (i0, _) = r.reserve_if_due(110_000_000).expect("slot 0 due");
+        assert_eq!(i0, 0);
+        assert_eq!(r.mark_recorded(i0, 2, 160, 90, false, 110_000_000), 1);
+        assert!(r.has_recorded());
+
+        // Second capture fills slot 1 on frame slot 3.
+        let (i1, _) = r.reserve_if_due(125_000_000).expect("slot 1 due");
+        assert_eq!(i1, 1);
+        assert_eq!(r.mark_recorded(i1, 3, 160, 90, true, 125_000_000), 2);
+
+        // Retiring frame slot 2 makes slot 0 Ready; retiring slot 3 drops unread slot 0 and promotes slot 1.
+        r.retire_frame_slot(2);
+        assert_eq!(r.slots[0].state, PaneState::Ready);
+        r.retire_frame_slot(3);
+        assert_eq!(r.slots[0].state, PaneState::Free);
+        assert_eq!(r.slots[1].state, PaneState::Ready);
+        assert!(!r.has_recorded());
+
+        // Consumer reads slot 1 and returns it to Free.
+        let (ri, meta) = r.take_ready().expect("ready slot");
+        assert_eq!((ri, meta.seq, meta.swap_rb), (1, 2, true));
+        assert_eq!(r.slots[1].state, PaneState::Read);
+        assert!(r.take_ready().is_none());
+        r.finish_read(ri);
+        assert_eq!(r.slots[1].state, PaneState::Free);
+    }
+
+    #[test]
+    fn idle_fast_path_leaves_until_zero() {
+        assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
+        pn_vkb_pane_slot(0);
+        // SAFETY: null pointers are explicitly safe on the idle fast path.
+        unsafe {
+            pn_vkb_pane_record(null_mut(), null_mut(), 0, null(), 0, 0, 0, 0, false, false);
+        }
+        assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
+    }
+}

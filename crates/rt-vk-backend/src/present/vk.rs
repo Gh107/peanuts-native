@@ -89,6 +89,12 @@ macro_rules! driver {
             pub begin_rendering: unsafe extern "C" fn(Handle, *const Rendering),
             pub end_rendering: unsafe extern "C" fn(Handle),
             pub copy_buffer_to_image: unsafe extern "C" fn(Handle, u64, u64, i32, u32, *const Upload),
+            pub blit_image: unsafe extern "C" fn(
+                Handle, u64, i32, u64, i32, u32, *const super::pane::BlitRegion, i32,
+            ),
+            pub copy_image_to_buffer: unsafe extern "C" fn(
+                Handle, u64, i32, u64, u32, *const super::pane::BufferCopyRegion,
+            ),
             // the driver's
             $(pub $name: $type,)*
         }
@@ -120,6 +126,18 @@ macro_rules! driver {
                             unsafe extern "C" fn(),
                             unsafe extern "C" fn(Handle, u64, u64, i32, u32, *const Upload),
                         >(own(table.cmd_copy_buffer_to_image, "vkCmdCopyBufferToImage")?),
+                        blit_image: transmute::<
+                            unsafe extern "C" fn(),
+                            unsafe extern "C" fn(
+                                Handle, u64, i32, u64, i32, u32, *const super::pane::BlitRegion, i32,
+                            ),
+                        >(own(table.cmd_blit_image, "vkCmdBlitImage")?),
+                        copy_image_to_buffer: transmute::<
+                            unsafe extern "C" fn(),
+                            unsafe extern "C" fn(
+                                Handle, u64, i32, u64, u32, *const super::pane::BufferCopyRegion,
+                            ),
+                        >(own(table.cmd_copy_image_to_buffer, "vkCmdCopyImageToBuffer")?),
                         $($name: transmute::<unsafe extern "C" fn(), $type>(driver($text)?),)*
                     })
                 }

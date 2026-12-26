@@ -8,6 +8,7 @@
 /// cbindgen:ignore
 mod crop;
 mod overlay;
+mod pane;
 mod passes;
 /// cbindgen:ignore
 mod shaders;
@@ -21,6 +22,7 @@ pub use crop::{
     pn_vkb_live_crop_resolve, pn_vkb_live_crop_set, resolve_crop,
 };
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
+pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
 pub use swapchain::{
     PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,
     pn_vkb_swapchain_refresh, pn_vkb_swapchain_suboptimal, pn_vkb_swapchain_surface,
