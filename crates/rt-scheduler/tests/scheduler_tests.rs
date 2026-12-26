@@ -445,6 +445,28 @@ fn conceal_fade_out_spans_short_callbacks() {
 }
 
 #[test]
+fn conceal_clears_only_the_requested_gap_after_the_fade() {
+    let mut c = PnAudioConceal {
+        out_pos: PN_AUDIO_CONCEAL_FRAMES - 2,
+        ..Default::default()
+    };
+    c.last[..2].copy_from_slice(&[1440, -2880]);
+    let mut buf = [123i16; 18];
+    c.fill(&mut buf, 0, 8, 2);
+    assert_eq!(&buf[..2], &[10, -20]);
+    assert_eq!(&buf[2..16], &[0; 14]);
+    assert_eq!(&buf[16..], &[123; 2]);
+    assert_eq!(c.out_pos, PN_AUDIO_CONCEAL_FRAMES + 6);
+    assert_eq!(c.ramp_in, PN_AUDIO_CONCEAL_FRAMES);
+
+    c.out_pos = u32::MAX;
+    buf.fill(123);
+    c.fill(&mut buf, 0, 9, 2);
+    assert_eq!(buf, [0; 18]);
+    assert_eq!(c.out_pos, u32::MAX);
+}
+
+#[test]
 fn conceal_ffi_refuses_overflowing_sizes() {
     let mut c = PnAudioConceal::default();
     let mut b = vec![5i16; 4];

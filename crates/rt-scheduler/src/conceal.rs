@@ -61,17 +61,18 @@ impl PnAudioConceal {
         if gap == 0 {
             return;
         }
-        for f in 0..gap {
-            let pos = self.out_pos as usize + f;
-            let k = if pos < n as usize {
-                n - 1 - pos as i32
-            } else {
-                0
-            }; // faded out: a longer gap stays silent
-            for c in 0..ch {
-                buf[(data + f) * ch + c] = (self.last[c] as i32 * k / n) as i16;
+        // Only the remaining fade needs per-channel arithmetic, even across callbacks.
+        let remaining = PN_AUDIO_CONCEAL_FRAMES.saturating_sub(self.out_pos) as usize;
+        let fade = gap.min(remaining);
+        let missing = &mut buf[data * ch..total];
+        let (ramp, silence) = missing.split_at_mut(fade * ch);
+        for (f, frame) in ramp.chunks_exact_mut(ch).enumerate() {
+            let k = (remaining - 1 - f) as i32;
+            for (sample, &last) in frame.iter_mut().zip(&self.last) {
+                *sample = (last as i32 * k / n) as i16;
             }
         }
+        silence.fill(0);
         self.out_pos = self
             .out_pos
             .saturating_add(gap.min(u32::MAX as usize) as u32);
