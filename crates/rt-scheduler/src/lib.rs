@@ -36,6 +36,7 @@ pub mod queue_waits;
 pub mod rate_auto;
 /// cbindgen:ignore
 pub mod tail;
+pub mod thread_name;
 pub mod watchdog;
 pub mod window_rate;
 pub mod yield_sites;
@@ -107,6 +108,7 @@ pub use present_time::{
     PnPresentClock, PnPresentImage, PnPresentTime, pn_sched_present_time, present_time,
 };
 pub use rate_auto::PN_FPS_LIMIT_AUTO;
+pub use thread_name::pn_sched_thread_name_ascii;
 pub use watchdog::{
     PN_QCALL_HANG_LOOKS, PN_QCALL_LOOK_STEP_MS, PN_WATCHDOG_DEFAULT_PERIOD_MS,
     PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS, PnWatchdog, PnWatchdogAction,

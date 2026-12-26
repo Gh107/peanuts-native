@@ -106,7 +106,7 @@ typedef uintptr_t plat_thread_t;
 PLAT_FN plat_thread_t plat_thread_of(pthread_t t);
 PLAT_FN plat_thread_t plat_thread_self(void);   // a reference the caller may drop with plat_thread_self_release
 PLAT_FN void plat_thread_self_release(plat_thread_t t);
-PLAT_FN void plat_thread_set_name(const char *name);   // this thread's name (Linux keeps 15 bytes of it; Android: printable ASCII, plat_thread_name.h)
+PLAT_FN void plat_thread_set_name(const char *name);   // this thread's name (Linux keeps 15 bytes of it; Android: printable ASCII, rt-scheduler/src/thread_name.rs)
 // Registers of a suspended thread (the subset the host reads)
 typedef struct { uint64_t x[29], fp, lr, sp, pc, cpsr; } plat_regs_t;
 // Stop a thread where it is and read its registers. Between suspend and resume only memory reads may run (the stopped thread may hold any lock): no malloc, no stdio

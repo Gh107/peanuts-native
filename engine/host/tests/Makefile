@@ -135,11 +135,11 @@ ARM64_OPEN = t_pollwait t_preempt t_svc_memory_dirty
 ARM64_CC = clang $(SAN) $(PN_ASIF) -D_GNU_SOURCE -Istub_android -Wno-format
 $(addprefix $(B)/,$(ARM64_T)): CLANG = $(ARM64_CC)
 PLAT_O = $(B)/plat_android.o $(B)/plat_bigstack.o
-$(B)/plat_android.o: ../plat/plat_android.c $(B)/stub/sys/system_properties.h
+$(B)/plat_android.o: ../plat/plat_android.c ../../include/pn_scheduler.h $(B)/stub/sys/system_properties.h
 $(B)/stub/sys/system_properties.h: | $(B)   # Bionic's, which a Linux computer lacks (the functions: stand_ins.rs)
 	mkdir -p $(@D)
 	printf '#include <pthread.h>\n#define PROP_VALUE_MAX 92\nint __system_property_get(const char *, char *);\nint pthread_gettid_np(pthread_t);\n' > $@
-$(B)/libstand_ins.a: stand_ins.rs | $(B)
+$(B)/libstand_ins.a: stand_ins.rs $(RT_CRATES)/rt-scheduler/src/thread_name.rs | $(B)
 	$(RUSTC) --edition 2024 --crate-type staticlib --crate-name stand_ins -C panic=abort -O $< -o $@
 $(B)/plat_bigstack.o: ../hle_bigstack.c
 $(PLAT_O): ../dm.h $(GAME_H) | $(B)
@@ -249,11 +249,11 @@ $(B)/t_fs: t_fs.c t_fs_stub.c ../hle_fs.c ../save_sync.c ../save_sync.h ../hle_b
 	$(CLANG) -O1 -Wno-unused-function -DDM_NUP_ZSTD -I.. $(GINC) -o $@ t_fs.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c $(B)/zstddec.o $(call RT_LINK,horizon)
 # Manual check of the NUP reader against a real dump (not in run): build/t_nup_dump <file>.nup:<selector> <RomFS folder>. The host builds only for Android arm64
 # (plat/plat.h), so CLANG must target it; plat_android.c is the platform layer save_sync.c and hle_fs.c call, and _GNU_SOURCE is what the Android build defines for every file
-# hle_fs.c's path rules for that target: librt_host.a is this computer's. They need no other file of the crate.
+# Build the path and thread name helpers for Android separately since librt_host.a targets the test computer.
 RUSTC ?= rustc
-$(B)/libpn_fs_paths.a: $(RT_CRATES)/rt-horizon/src/fs_paths.rs | $(B)
+$(B)/libpn_fs_paths.a: nup_host.rs $(RT_CRATES)/rt-horizon/src/fs_paths.rs $(RT_CRATES)/rt-scheduler/src/thread_name.rs | $(B)
 	$(RUSTC) --edition 2024 --crate-type staticlib --crate-name pn_fs_paths --target aarch64-linux-android -C panic=abort -O $< -o $@
-$(B)/t_nup_dump: t_nup_dump.c t_fs_stub.c ../hle_fs.c ../save_sync.c ../hle_bigstack.c ../plat/plat_android.c ../nup_image.h ../nsp_toc.h ../romfs_image.h $(B)/zstddec.o ../../include/pn_horizon.h $(GAME_H) $(B)/libpn_fs_paths.a | $(B)
+$(B)/t_nup_dump: t_nup_dump.c t_fs_stub.c ../hle_fs.c ../save_sync.c ../hle_bigstack.c ../plat/plat_android.c ../nup_image.h ../nsp_toc.h ../romfs_image.h $(B)/zstddec.o ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(B)/libpn_fs_paths.a | $(B)
 	$(CLANG) -O2 -Wno-unused-function -D_GNU_SOURCE -DDM_NUP_ZSTD -I.. $(GINC) -o $@ t_nup_dump.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c ../plat/plat_android.c $(B)/zstddec.o $(B)/libpn_fs_paths.a -ldl
 # Inject only the folder handle allocation; directory I/O remains real.
 $(B)/t_fs_directory: t_fs_directory.c t_fs_stub.c ../hle_fs.c ../romfs_image.h ../save_sync.c ../save_sync.h ../hle_bigstack.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
@@ -677,14 +677,14 @@ run: guestmap
 endif
 $(B)/t_android_guestmap: t_android_guestmap.c ../plat/plat_guestmap.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_guestmap.c
-# Thread names on Android are printable ASCII, 15 bytes at most (plat_thread_name.h; plat_android.c plat_thread_set_name, #2745). On a Linux host each name is also
+# Thread names on Android are printable ASCII, 15 bytes at most (rt-scheduler/src/thread_name.rs; plat_android.c plat_thread_set_name, #2745). On a Linux host each name is also
 # set and read back from /proc/thread-self/comm: make threadname, in `run`
 .PHONY: threadname
 threadname: $(B)/t_android_thread_name
 	$(B)/t_android_thread_name
 run: threadname
-$(B)/t_android_thread_name: t_android_thread_name.c ../plat/plat_thread_name.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_thread_name.c -lpthread
+$(B)/t_android_thread_name: t_android_thread_name.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_thread_name.c $(call RT_LINK,scheduler)
 # Raw global memory's pool table: the lookup hints and the sink (vka_gmem.h; vka_draw.c gmem_map, vka_mem.c vka_mem_sink)
 $(B)/t_android_gmem: t_android_gmem.c $(VKA)/vka_gmem.h ../../gfx/nvn/dmsh_abi.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_gmem.c

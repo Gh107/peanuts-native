@@ -15,7 +15,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include "plat_guestmap.h"
-#include "plat_thread_name.h"
+#include "../../include/pn_scheduler.h"
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -281,7 +281,7 @@ void plat_slot_check(uint64_t off) {   // the load the rewritten code makes: [[t
 plat_thread_t plat_thread_of(pthread_t t) { return (plat_thread_t)pthread_gettid_np(t); }
 plat_thread_t plat_thread_self(void) { return (plat_thread_t)gettid(); }
 void plat_thread_self_release(plat_thread_t t) { (void)t; }
-void plat_thread_set_name(const char *name) { char b[16]; plat_thread_name_ascii(b, name); pthread_setname_np(pthread_self(), b); }   // ASCII only (plat_thread_name.h)
+void plat_thread_set_name(const char *name) { char b[16]; pn_sched_thread_name_ascii(b, name); pthread_setname_np(pthread_self(), b); }   // ASCII only (rt-scheduler/src/thread_name.rs)
 // general host fix, not Peanuts-specific: excludes the guard page from the reported stack range.
 // Bionic's pthread_getattr_np range starts at the mapping base, so it includes the PROT_NONE guard below the stack (glibc and Darwin leave it out). svcQueryMemory reports this range
 // as the main thread stack and IL2CPP's GC scans all of it: Fire Emblem Engage faulted in the guard page (main+0x4731f4, GC_mark_from) ~1 s after nnMain. The guard is left out here

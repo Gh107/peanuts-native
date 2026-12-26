@@ -2394,6 +2394,15 @@ int32_t nxhost_auto_status(char *out,
                            int32_t n);
 
 /**
+ * Writes a terminated Android thread name. Keep ASCII prefixes used for thread placement.
+ *
+ * # Safety
+ * `out` must hold 16 writable bytes. A non-null `name` must be readable until
+ * the first NUL or until 15 output bytes have been produced.
+ */
+void pn_sched_thread_name_ascii(char *out, const char *name);
+
+/**
  * # Safety
  * Each pointer is null or points to a valid, initialized value of its type (for a buffer: as many samples as the call names).
  */

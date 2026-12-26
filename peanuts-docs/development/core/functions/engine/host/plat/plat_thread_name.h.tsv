@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	plat_thread_name_ascii			moved	crates/rt-scheduler/src/thread_name.rs::pn_sched_thread_name_ascii	crates/rt-scheduler/src/thread_name.rs::android_thread_names	Keep Linux comm printable for JNI readers after the 15-byte cut.

@@ -4,6 +4,9 @@
 //! definition is taken first): no modules, no guest Vulkan, no online hook, no gates, no guest address block, a clock that
 //! runs. A test that comes to a function which has no such answer stops with its name. And what plat_android.c takes from Bionic: the properties (none is set) and a thread's kernel id.
 
+#[path = "../../../crates/rt-scheduler/src/thread_name.rs"]
+mod thread_name;
+
 use std::ffi::{c_char, c_int, c_ulong, c_void};
 use std::ptr::{null_mut, write};
 

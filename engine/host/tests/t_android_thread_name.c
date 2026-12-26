@@ -1,9 +1,11 @@
-// Thread names on Android are printable ASCII (engine/host/plat/plat_thread_name.h; plat_android.c plat_thread_set_name, #2745). The old name, the first 15 bytes of the guest's,
+// Thread names on Android are printable ASCII (rt-scheduler/src/thread_name.rs; plat_android.c plat_thread_set_name, #2745). The old name, the first 15 bytes of the guest's,
 // is run too as the control: hle_thread.c names a guest thread "<handle> <guest name>", and Super Mario Odyssey's セーブスレッド cut at 15 bytes ended inside a character.
 // On Linux each name also goes through the kernel and is read back from /proc/thread-self/comm, the file MediaTek's boostfwk reads over JNI on a touch
 #define _GNU_SOURCE 1
-#include "../plat/plat_thread_name.h"
+#include "../../include/pn_scheduler.h"
+#ifdef __linux__
 #include <pthread.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +22,7 @@ static int utf8_ok(const char *s) {   // a whole UTF-8 string: each lead byte fo
 }
 static void name_is(const char *in, const char *want) {
     char b[16]; memset(b, 'x', sizeof b);
-    plat_thread_name_ascii(b, in);
+    pn_sched_thread_name_ascii(b, in);
     CHECK(!strcmp(b, want), "%s: '%s', expected '%s'", in ? in : "(null)", b, want);
 }
 #ifdef __linux__
@@ -49,7 +51,7 @@ int main(void) {
     name_is("0x41 a_スレッド", "0x41 a_");   // a '_' of the name's own followed by others: still one
     name_is("tab\tnl\ndel\x7f", "tab_nl_del_");   // control bytes and DEL
     name_is("0123456789abcdeé", "0123456789abcde");   // the 16th byte is never looked at
-    char b[16]; plat_thread_name_ascii(b, save);
+    char b[16]; pn_sched_thread_name_ascii(b, save);
     CHECK(utf8_ok(b), "'%s' is not UTF-8", b);
 #ifdef __linux__
     kernel_keeps(b);
