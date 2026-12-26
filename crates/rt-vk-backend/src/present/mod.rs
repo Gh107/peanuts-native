@@ -8,6 +8,7 @@
 /// cbindgen:ignore
 mod crop;
 mod fg_state;
+mod guest_ext;
 mod overlay;
 mod pane;
 mod passes;
@@ -25,6 +26,10 @@ pub use crop::{
 pub use fg_state::{
     fg_live_toggle_needs_renew, pn_vkb_fg_live_toggle_needs_renew, pn_vkb_fg_phase_slot_complete,
     pn_vkb_fg_phase_slot_record, pn_vkb_fg_phase_slots_reset,
+};
+pub use guest_ext::{
+    PnVkbVkAppInfo, PnVkbVkExtension, pn_vkb_guest_app_info, pn_vkb_guest_extension,
+    pn_vkb_guest_extensions, pn_vkb_guest_title,
 };
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
