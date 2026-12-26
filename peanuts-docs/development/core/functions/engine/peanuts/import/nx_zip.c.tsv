@@ -1,5 +1,9 @@
 kind	name	function	commit	fate	where	test	why
+function	add_entry			moved	crates/rt-host/src/nx_zip.rs::add	tests/test_importer_old_c.py::TestImporterOldC.test_same_members_and_errors_as_the_old_c	
 function	find_eocd			moved	crates/rt-host/src/nx_zip.rs::find	crates/rt-host/src/nx_zip.rs::the_last_end_record_counts	
+function	nx_zip_close			moved	crates/rt-host/src/nx_zip.rs::nx_zip_close	tests/test_importer_old_c.py::TestImporterOldC.test_same_members_and_errors_as_the_old_c	
+function	nx_zip_open			moved	crates/rt-host/src/nx_zip.rs::nx_zip_open	tests/test_importer_old_c.py::TestImporterOldC.test_same_members_and_errors_as_the_old_c	
 function	rd16			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	
 function	rd32			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	
 function	rd64			moved	crates/rt-host/src/nx_zip.rs::le	crates/rt-host/src/nx_zip.rs::keeps_the_nca_members	
+function	zip_refused			moved	crates/rt-host/src/nx_zip.rs::say	tests/test_importer_old_c.py::TestImporterOldC.test_same_members_and_errors_as_the_old_c	

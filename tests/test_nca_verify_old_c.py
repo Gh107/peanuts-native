@@ -24,7 +24,7 @@ class TestNcaVerifyOldC(unittest.TestCase):
             importer = ROOT / "engine/peanuts/import"
             # compare_verify.c by its full path: run_native looks in tests/native
             run_native(str(ROOT / "crates/rt-host/tests/old_c/compare_verify.c"), "-O2", f"-I{importer}", importer / "nx_verify.c",
-                       obj, "-lpthread")
+                       ROOT / "crates/rt-host/tests/importer_c_side.c", obj, "-lpthread")
 
 
 if __name__ == "__main__":

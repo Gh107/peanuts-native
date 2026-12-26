@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The importer's zip directory (engine/peanuts/import/nx_zip.c over crates/rt-host/src/nx_zip.rs) against the C it was (old_nx_zip.h): random archives, whole
-// and damaged, through both, and the same members, result and error text from each. It also fails when an outcome was not reached. Built and run by
+// The importer's zip directory (crates/rt-host/src/nx_zip.rs) against the C it was (old_nx_zip.h): random archives, whole and damaged, and paths that are
+// no file, through both, also with a read or an allocation that fails, and the same members, result, error text, errno and NxZip from each, nothing left open or
+// allocated. It also fails when an outcome was not reached. Built and run by
 // tests/test_importer_old_c.py; an argument is the number of archives.
 #include "nx_zip.h"
 #include "nx_internal.h"
@@ -14,16 +15,72 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// nx_nca.c's two, which need no keys and no containers here
+// The C library's heap, for both: the fail_alloc-th request from now fails (0: none), live counts the blocks. Not under a sanitizer, which has its own
+#if defined __has_feature
+#if __has_feature(address_sanitizer)
+#define NO_HEAP 1
+#endif
+#endif
+#if !defined NO_HEAP && !defined __SANITIZE_ADDRESS__ && (defined __GLIBC__ || defined __APPLE__)
+#define HEAP 1
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#define LIBC_MALLOC(n) malloc_zone_malloc(malloc_default_zone(), n)
+#define LIBC_REALLOC(p, n) malloc_zone_realloc(malloc_default_zone(), p, n)
+#define LIBC_FREE(p) malloc_zone_free(malloc_default_zone(), p)
+#else
+void *__libc_malloc(size_t n);
+void *__libc_realloc(void *p, size_t n);
+void __libc_free(void *p);
+#define LIBC_MALLOC __libc_malloc
+#define LIBC_REALLOC __libc_realloc
+#define LIBC_FREE __libc_free
+#endif
+static long fail_alloc, live;
+static int no_memory(void) {
+    if (!fail_alloc || --fail_alloc) return 0;
+    errno = ENOMEM;
+    return 1;
+}
+void *malloc(size_t n) {
+    void *p = no_memory() ? NULL : LIBC_MALLOC(n);
+    live += p != NULL;
+    return p;
+}
+void *realloc(void *p, size_t n) {
+    void *q = no_memory() ? NULL : LIBC_REALLOC(p, n);
+    live += q && !p;
+    return q;
+}
+void free(void *p) {
+    live -= p != NULL;
+    if (p) LIBC_FREE(p);
+}
+#else
+#define HEAP 0
+static long fail_alloc, live;
+#endif
+
+// nx_nca.c's three, which need no keys and no containers here
 static char err[1024];
+static long fail_read;   // the fail_read-th read from now fails (0: none)
 void nx_err(const char *fmt, ...) {
+    int saved = errno;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(err, sizeof err, fmt, ap);
     va_end(ap);
+    errno = saved;
+}
+int nx_file_size(int fd, const char *path, uint64_t *size) {
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { nx_err("%s is not a file", path); return -1; }
+    *size = (uint64_t)st.st_size;
+    return 0;
 }
 int nx_pread_all(int fd, void *buf, size_t n, uint64_t off) {
     uint8_t *p = buf;
+    if (fail_read && !--fail_read) { errno = EIO; nx_err("read failed at %llu: %s", (unsigned long long)off, strerror(errno)); return -1; }
     while (n) {
         ssize_t r = pread(fd, p, n, (off_t)off);
         if (r < 0) { nx_err("read failed at %llu: %s", (unsigned long long)off, strerror(errno)); return -1; }
@@ -191,9 +248,46 @@ static const char *const outcomes[] = {
 };
 enum { OUTCOMES = sizeof outcomes / sizeof *outcomes };
 
+static char old_err[sizeof err];
+static int members, result;   // of the last both()
+// Opens path with both, the bad_read-th read and the bad_alloc-th allocation failing (0: none); 1 if they differ in anything, or leave something behind
+static int both(const char *path, long bad_read, long bad_alloc) {
+    NxZip a, b;
+    memset(&a, 0x55, sizeof a);
+    memset(&b, 0xaa, sizeof b);
+    long before = live;
+    int fd = dup(0);
+    close(fd);
+    err[0] = 0, errno = 0, fail_read = bad_read, fail_alloc = bad_alloc;
+    int ra = old_zip_open(&a, path), ea = errno;
+    long left = fail_alloc;
+    memcpy(old_err, err, sizeof err);
+    long mid = live;
+    err[0] = 0, errno = 0, fail_read = bad_read, fail_alloc = bad_alloc;
+    int rb = nx_zip_open(&b, path), eb = errno;
+    int same = ra == rb && ea == eb && left == fail_alloc && !strcmp(old_err, err) && a.n == b.n && (a.fd < 0) == (b.fd < 0) && !a.e == !b.e && live - mid == mid - before;
+    fail_read = fail_alloc = 0;
+    if (ra) same = same && a.fd == -1 && b.fd == -1 && !b.e && !b.n;
+    for (int i = 0; same && i < a.n; i++) {
+        const NxZipEntry *x = &a.e[i], *y = &b.e[i];
+        same = !memcmp(x->name, y->name, sizeof x->name) && x->method == y->method && x->comp_size == y->comp_size && x->size == y->size && x->data_off == y->data_off;
+    }
+    if (!same) printf("DIFF: %d '%s' errno %d with %d members, was %d '%s' errno %d with %d\n", rb, err, eb, b.n, ra, old_err, ea, a.n);
+    members = a.n, result = ra;
+    for (int twice = 0; twice < 2; twice++) {
+        old_zip_close(&a);
+        nx_zip_close(&b);
+        if (b.fd != -1 || b.e || b.n) printf("a closed zip is not empty\n"), same = 0;
+    }
+    int after = dup(0);
+    close(after);
+    if (after != fd || live != before) printf("left behind: descriptor %d, was %d; %ld blocks\n", after, fd, live - before), same = 0;
+    return !same;
+}
+
 int main(int argc, char **argv) {
-    long count[OUTCOMES] = {0}, runs = argc > 1 ? atol(argv[1]) : 12000, bad = 0;
-    char path[1024], old_err[sizeof err];
+    long count[OUTCOMES] = {0}, runs = argc > 1 ? atol(argv[1]) : 12000, bad = 0, no_memory_seen = 0;
+    char path[1024], no_path[3000];
     const char *tmp = getenv("TMPDIR");
     snprintf(path, sizeof path, "%s/nx_zip_XXXXXX", tmp ? tmp : "/tmp");
     int fd = mkstemp(path);
@@ -202,26 +296,33 @@ int main(int argc, char **argv) {
         archive();
         if (R(3)) damage();
         if (ftruncate(fd, 0) || pwrite(fd, f, fn, 0) != (ssize_t)fn) { perror("write"); return 1; }
-        NxZip a, b;
-        err[0] = 0;
-        int ra = old_zip_open(&a, path);
-        memcpy(old_err, err, sizeof err);
-        err[0] = 0;
-        int rb = nx_zip_open(&b, path);
-        int same = ra == rb && !strcmp(old_err, err) && a.n == b.n && (a.fd < 0) == (b.fd < 0) && !a.e == !b.e;
-        for (int i = 0; same && i < a.n; i++) {
-            const NxZipEntry *x = &a.e[i], *y = &b.e[i];
-            same = !memcmp(x->name, y->name, sizeof x->name) && x->method == y->method && x->comp_size == y->comp_size && x->size == y->size && x->data_off == y->data_off;
-        }
-        if (!same) printf("DIFF in archive %ld: %d '%s' with %d members, was %d '%s' with %d\n", run, rb, err, b.n, ra, old_err, a.n), bad++;
-        int o = !ra ? (a.n > 0) + (a.n > 64) : 3;
+        int differs = both(path, 0, 0);
+        int ra = result, n = members;
+        int o = !ra ? (n > 0) + (n > 64) : 3;
         for (int i = 4; ra && old_err[0] && i < OUTCOMES; i++)
             if (strstr(old_err, outcomes[i])) o = i;
         if (ra && old_err[0] && o == 3) printf("an error of no known kind: %s\n", old_err), bad++;
         count[o]++;
-        if (!ra) old_zip_close(&a);
-        if (!rb) nx_zip_close(&b);
+        // a file too short for an end record is refused before it is read here, but after it by the C that called Rust for the directory, and so now
+        int long_enough = fn >= 22;
+        if (long_enough && R(4) == 0) differs |= both(path, 1 + R(6), 0);
+        if (HEAP && long_enough && R(4) == 0) {
+            differs |= both(path, 0, 1 + R(5));
+            no_memory_seen += result && !strcmp(old_err, "zip: out of memory");
+        }
+        if (differs) printf("in archive %ld\n", run), bad++;
     }
+    if (HEAP && !no_memory_seen) printf("never reached: out of memory\n"), bad++;
+    // no zip at all; the long path is cut in the text
+    memset(no_path, 'x', sizeof no_path - 1);
+    no_path[sizeof no_path - 1] = 0;
+    const char *const paths[] = {"", "/", ".", "/dev/null", "/no such folder/a.zip", no_path};
+    for (size_t i = 0; i < sizeof paths / sizeof *paths; i++) {
+        bad += both(paths[i], 0, 0);
+        if (!result || !strstr(old_err, i && i < 4 ? " is not a file" : "cannot open ")) printf("path %zu: '%s'\n", i, old_err), bad++;
+    }
+    if (ftruncate(fd, 0)) { perror("ftruncate"); return 1; }
+    bad += both(path, 0, 0);   // an empty file
     close(fd);
     unlink(path);
     for (int i = 0; i < OUTCOMES; i++) {

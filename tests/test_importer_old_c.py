@@ -24,7 +24,7 @@ class TestImporterOldC(unittest.TestCase):
                             ROOT / "crates/rt-host/src/importer.rs", "-o", obj], cwd=ROOT / "crates", check=True)
             # zip.c by its full path: run_native looks in tests/native
             run_native(str(ROOT / "crates/rt-host/tests/old_c/zip.c"), "-O2", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64",
-                       f"-I{importer}", importer / "nx_zip.c", obj)
+                       f"-I{importer}", obj)
 
 
 if __name__ == "__main__":

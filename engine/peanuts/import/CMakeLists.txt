@@ -50,14 +50,13 @@ set(NXIMPORT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_ncz.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_verify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_icon.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/nx_zip.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_direct.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nximport.c
     ${NX_ZSTD})
 if(ANDROID)
   add_library(nximport SHARED ${NXIMPORT_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/nximport_jni.c)
   target_link_options(nximport PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
-  target_link_libraries(nximport PRIVATE log z)   # z: zlib, for a deflated member of a firmware .zip (nx_zip.c / nximport.c font_try_zip_deflate); the NDK ships it
+  target_link_libraries(nximport PRIVATE log z)   # z: zlib, for a deflated member of a firmware .zip (nximport.c font_try_zip_deflate); the NDK ships it
 else()
   find_package(Threads REQUIRED)   # the writer's pipeline (pthreads; bionic has them in libc)
   find_package(ZLIB REQUIRED)      # a deflated member of a firmware .zip (nximport.c font_try_zip_deflate)
@@ -75,16 +74,18 @@ else()
   target_include_directories(comp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(comp_test PRIVATE Threads::Threads ZLIB::ZLIB)
   target_compile_options(comp_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
-  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_zip.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)   # nx_zip.c against a synthetic fixture (tests/make_zip_fixture.py); the rest only for nx_err/nx_pread_all (nx_nca.c references nx_lz4_decompress even unused here), no keys needed
+  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)   # nx_zip.rs against a synthetic fixture (tests/make_zip_fixture.py); nx_nca.c only for the C functions nx_zip.rs calls (nx_err, nx_file_size, nx_pread_all), no keys needed
   target_include_directories(zip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(zip_test PRIVATE Threads::Threads ZLIB::ZLIB)   # Threads: nx_nca.c's shared cache of decoded entries has locks
   target_compile_options(zip_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
   # the AES and LZ4 routines alone: known answers, the hardware cipher against the portable one, the LZ4 decoder against the plain one it replaced
   # (tests/nx_selftest.h); no keys and no game needed: ctest, or run them by hand (once under -DCMAKE_C_FLAGS=-fsanitize=address,undefined)
-  add_executable(crypto_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/crypto_test.c)
-  add_executable(lz4_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lz4_test.c)
+  # nx_nca.c: the importer's Rust is one object, and its nx_zip.rs calls nx_err, nx_file_size and nx_pread_all
+  add_executable(crypto_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/crypto_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
+  add_executable(lz4_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lz4_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
   foreach(t crypto_test lz4_test)
     target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${t} PRIVATE Threads::Threads ZLIB::ZLIB)
     target_compile_definitions(${t} PRIVATE NX_TEST_HOOKS)   # nx_aes_test_portable (and, below, the shared cache's size and counters): in the test programs only
     target_compile_options(${t} PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
     if(WIN32)

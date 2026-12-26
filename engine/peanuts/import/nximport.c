@@ -944,7 +944,7 @@ static int font_scan(FontJob *fj, const char *dir, int depth) {
     closedir(d); return rc;
 }
 
-// ---------------------------------------------------------------- firmware fonts, from a .zip (nx_zip.c)
+// ---------------------------------------------------------------- firmware fonts, from a .zip (nx_zip.rs)
 // A stored member's bytes already sit at a fixed offset in the zip file: font_try_nca_fd reads straight from the zip's own fd, no copy, no zlib.
 // A deflated member has to be decompressed before anything can look at its header (deflate is a sequential stream, not randomly seekable), so it is
 // inflated to one scratch file in out_dir (which nximport_firmware_fonts has already created and is known writable), reusing font_try_nca on that

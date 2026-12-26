@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! A firmware .zip's central directory (engine/peanuts/import/nx_zip.c, which owns the file, the memory and the error texts): where it is, ZIP64 records
-//! included, and which of its members are kept. The file is the player's and may be damaged: every offset and length is checked against the file, sums of
-//! 64-bit values from it wrap as the C's did, and the read then refuses an offset past the end.
-use core::{ffi::c_int, slice};
+//! A firmware .zip's kept members (engine/peanuts/import/nx_zip.h has the scope): where its central directory is, ZIP64 records included, and which of its
+//! members are kept. The descriptor and the entries go to a C caller, so both are the C library's. The file is the player's and may be damaged: every offset
+//! and length is checked against the file, sums of 64-bit values from it wrap as the C's did, and the read then refuses an offset past the end.
+use core::{
+    ffi::{c_char, c_int, c_void},
+    mem::offset_of,
+    ptr, slice,
+};
 
 /// The end record without its comment
 const END_LEN: usize = 22;
+/// The end record is the last thing in the file but for its comment, up to 64 KiB
+const TAIL: u64 = 0xFFFF + END_LEN as u64;
 /// A 32-bit field that says "see the ZIP64 record"
 const ESCAPE: u64 = 0xFFFF_FFFF;
 
-/// nx_zip.c's ZipDir; `file_size` is the caller's, the rest is written by nx_zip_find_dir. `pos` and `seen`: how far nx_zip_next is
-#[repr(C)]
-pub struct Dir {
+/// `file_size` is the caller's, the rest is written by `find`. `pos` and `seen`: how far `next` is
+#[derive(Default)]
+struct Dir {
     file_size: u64,
     off: u64,
     size: u64,
@@ -31,23 +37,24 @@ pub struct Entry {
     data_off: u64,
 }
 
-/// Why a zip is refused: nx_zip.c has the same numbers (ZIP_NO_TEXT, ...) and the texts
+/// Why a zip is refused; `say` has the texts
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Refused {
+enum Refused {
     /// A read failed, and set its own text; also a file too short for an end record and a ZIP64 record outside the file, which have none
-    NoText = -1,
-    NoEnd = -2,
-    NoLocator = -3,
-    BadLocator = -4,
-    BadRecord = -5,
-    DirOutside = -6,
-    BadEntry = -7,
-    EntryCut = -8,
-    NoExtra = -9,
-    HeaderOutside = -10,
-    NoHeader = -11,
-    DataOutside = -12,
-    Count = -13,
+    NoText,
+    NoMemory,
+    NoEnd,
+    NoLocator,
+    BadLocator,
+    BadRecord,
+    DirOutside,
+    BadEntry,
+    EntryCut,
+    NoExtra,
+    HeaderOutside,
+    NoHeader,
+    DataOutside,
+    Count,
 }
 
 /// The little-endian number of `n` bytes at `off` (0 for bytes that are not there: every caller has checked the length)
@@ -183,63 +190,246 @@ fn zip64_field(mut extra: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// nx_pread_all: `n` bytes at an offset, 0 if all were read
-type ReadAt = unsafe extern "C" fn(fd: c_int, buf: *mut u8, n: usize, off: u64) -> c_int;
+/// nx_zip.h's NxZip
+#[repr(C)]
+pub struct Zip {
+    fd: c_int,
+    e: *mut Entry,
+    n: c_int,
+}
+const _: () = assert!(
+    size_of::<Entry>() == 288
+        && offset_of!(Entry, method) == 256
+        && offset_of!(Entry, data_off) == 280
+);
+const _: () =
+    assert!(size_of::<Zip>() == 24 && offset_of!(Zip, e) == 8 && offset_of!(Zip, n) == 16);
 
-fn reader(fd: c_int, read: ReadAt) -> impl Fn(&mut [u8], u64) -> Result<(), Refused> {
+/// O_RDONLY (0) with O_CLOEXEC; on Windows what nx_compat.h makes of it, O_BINARY and O_NOINHERIT
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const OPEN: c_int = 0o2000000;
+#[cfg(target_vendor = "apple")]
+const OPEN: c_int = 0x0100_0000;
+#[cfg(windows)]
+const OPEN: c_int = 0x8000 | 0x80;
+
+unsafe extern "C" {
+    // nx_nca.c. nx_file_size and nx_pread_all: 0, or -1 with their own text set
+    fn nx_err(fmt: *const c_char, ...);
+    fn nx_file_size(fd: c_int, path: *const c_char, size: *mut u64) -> c_int;
+    fn nx_pread_all(fd: c_int, buf: *mut c_void, n: usize, off: u64) -> c_int;
+
+    #[cfg_attr(windows, link_name = "_open")]
+    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+    #[cfg_attr(windows, link_name = "_close")]
+    fn close(fd: c_int) -> c_int;
+    #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
+    #[cfg_attr(target_os = "android", link_name = "__errno")]
+    #[cfg_attr(target_vendor = "apple", link_name = "__error")]
+    #[cfg_attr(windows, link_name = "_errno")]
+    fn errno() -> *mut c_int;
+    fn strerror(e: c_int) -> *const c_char;
+    fn malloc(n: usize) -> *mut c_void;
+    fn realloc(p: *mut c_void, n: usize) -> *mut c_void;
+    fn free(p: *mut c_void);
+}
+
+fn read_at(fd: c_int, b: &mut [u8], off: u64) -> Result<(), Refused> {
     // SAFETY: the buffer is writable for its length
-    move |b, off| match unsafe { read(fd, b.as_mut_ptr(), b.len(), off) } {
+    match unsafe { nx_pread_all(fd, b.as_mut_ptr().cast(), b.len(), off) } {
         0 => Ok(()),
         _ => Err(Refused::NoText),
     }
 }
 
-/// Finds the central directory: `d`'s `off`, `size` (inside the file) and `count`. 0, or a `Refused`
-/// # Safety
-/// `d` valid with `file_size` set; `tail` the last `n` bytes of the file, readable; `read` as `ReadAt` says, for `fd`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nx_zip_find_dir(
-    d: *mut Dir,
-    tail: *const u8,
+/// A piece of the file in memory of the C library
+struct Piece {
+    p: *mut u8,
     n: usize,
-    fd: c_int,
-    read: ReadAt,
-) -> c_int {
-    // SAFETY: the caller's
-    let (d, tail) = unsafe { (&mut *d, slice::from_raw_parts(tail, n)) };
-    match d.find(tail, reader(fd, read)) {
-        Ok(()) => 0,
-        Err(e) => e as c_int,
+}
+
+impl Piece {
+    fn read(fd: c_int, n: usize, off: u64) -> Result<Piece, Refused> {
+        // SAFETY: malloc takes any size; a size of 0 may give null
+        let p = unsafe { malloc(n.max(1)) }.cast::<u8>();
+        if p.is_null() {
+            return Err(Refused::NoMemory);
+        }
+        let piece = Piece { p, n };
+        // SAFETY: writable for `n` bytes; nx_pread_all has written all of them when it says 0
+        match unsafe { nx_pread_all(fd, p.cast(), n, off) } {
+            0 => Ok(piece),
+            _ => Err(Refused::NoText),
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: read() has filled them
+        unsafe { slice::from_raw_parts(self.p, self.n) }
     }
 }
 
-/// The next kept member: 1 with `out` written, 0 after the last, or a `Refused`
-/// # Safety
-/// `d` set up by nx_zip_find_dir; `cd` readable for `d`'s `size` bytes (never null); `out` writable; `read` and `fd` as there.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nx_zip_next(
-    d: *mut Dir,
-    cd: *const u8,
-    fd: c_int,
-    read: ReadAt,
-    out: *mut Entry,
-) -> c_int {
-    // SAFETY: the caller's
-    let (d, cd) = unsafe { (&mut *d, slice::from_raw_parts(cd, (*d).size as usize)) };
-    match d.next(cd, reader(fd, read)) {
-        Ok(Some(e)) => {
-            // SAFETY: the caller's
-            unsafe { out.write(e) };
-            1
-        }
-        Ok(None) => 0,
-        Err(e) => e as c_int,
+impl Drop for Piece {
+    fn drop(&mut self) {
+        // SAFETY: malloc's, freed once
+        unsafe { free(self.p.cast()) }
     }
+}
+
+impl Zip {
+    /// Reads the directory of the open file; `d` has its size and says afterwards how far this came
+    fn load(&mut self, d: &mut Dir) -> Result<(), Refused> {
+        let fd = self.fd;
+        let read = |b: &mut [u8], off: u64| read_at(fd, b, off);
+        let want = d.file_size.min(TAIL);
+        d.find(
+            Piece::read(fd, want as usize, d.file_size - want)?.bytes(),
+            read,
+        )?;
+        let cd = Piece::read(fd, d.size as usize, d.off)?;
+        let mut cap = 0;
+        while let Some(e) = d.next(cd.bytes(), read)? {
+            self.add(&mut cap, e)?;
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, cap: &mut usize, e: Entry) -> Result<(), Refused> {
+        let n = self.n as usize;
+        if n == *cap {
+            let more = if n == 0 { 64 } else { n * 2 };
+            // SAFETY: null or realloc's own; on failure the old block stays, and close frees it
+            let p = unsafe { realloc(self.e.cast(), more * size_of::<Entry>()) };
+            if p.is_null() {
+                return Err(Refused::NoMemory);
+            }
+            (self.e, *cap) = (p.cast(), more);
+        }
+        // SAFETY: n is below the capacity
+        unsafe { self.e.add(n).write(e) };
+        self.n += 1;
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        // SAFETY: the zip's own descriptor and entries, given up here
+        unsafe {
+            if self.fd >= 0 {
+                close(self.fd);
+            }
+            free(self.e.cast());
+        }
+        (self.fd, self.e, self.n) = (-1, ptr::null_mut(), 0);
+    }
+}
+
+/// Sets the error text
+/// # Safety
+/// `path` a C string.
+unsafe fn say(why: Refused, path: *const c_char, d: &Dir) {
+    let text = match why {
+        Refused::NoText => return, // the read has set its text, if there is one
+        Refused::NoMemory => c"zip: out of memory",
+        Refused::NoEnd => {
+            c"zip: no end-of-central-directory record found (not a zip, or truncated)"
+        }
+        Refused::NoLocator => {
+            c"%s: zip64 locator missing before the end-of-central-directory record"
+        }
+        Refused::BadLocator => c"%s: zip64 sizes but no zip64 end-of-central-directory locator",
+        Refused::BadRecord => {
+            c"%s: zip64 end-of-central-directory record not where its locator points"
+        }
+        Refused::DirOutside => c"%s: central directory is outside the file (truncated zip?)",
+        Refused::BadEntry => {
+            // SAFETY: the arguments the format names
+            return unsafe {
+                nx_err(
+                    c"%s: bad central directory entry at +%llu".as_ptr(),
+                    path,
+                    d.pos,
+                )
+            };
+        }
+        Refused::EntryCut => c"%s: central directory entry runs past its end",
+        Refused::NoExtra => c"%s: entry needs a zip64 extra field that is not there",
+        Refused::HeaderOutside => c"%s: local header offset out of range",
+        Refused::NoHeader => {
+            c"%s: local header missing at the offset its central directory entry names"
+        }
+        Refused::DataOutside => c"%s: entry data runs past the end of the file",
+        Refused::Count => {
+            // SAFETY: the arguments the format names
+            return unsafe {
+                nx_err(
+                    c"%s: central directory has %llu entries, expected %llu".as_ptr(),
+                    path,
+                    d.seen,
+                    d.count,
+                )
+            };
+        }
+    };
+    // SAFETY: a format with one %s, or none: an argument left over is ignored
+    unsafe { nx_err(text.as_ptr(), path) }
+}
+
+/// nx_zip.h
+/// # Safety
+/// `z` writable, `path` a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nx_zip_open(z: *mut Zip, path: *const c_char) -> c_int {
+    // SAFETY: the caller's; `z` is written before it is borrowed
+    unsafe {
+        let fd = open(path, OPEN);
+        z.write(Zip {
+            fd,
+            e: ptr::null_mut(),
+            n: 0,
+        });
+        if fd < 0 {
+            nx_err(c"cannot open %s: %s".as_ptr(), path, strerror(*errno()));
+            return -1;
+        }
+        let z = &mut *z;
+        let mut d = Dir::default();
+        let done = match nx_file_size(fd, path, &mut d.file_size) {
+            0 => z.load(&mut d),
+            _ => Err(Refused::NoText),
+        };
+        if let Err(why) = done {
+            say(why, path, &d);
+            z.close();
+            return -1;
+        }
+        0
+    }
+}
+
+/// nx_zip.h; a second close does nothing
+/// # Safety
+/// `z` as nx_zip_open left it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nx_zip_close(z: *mut Zip) {
+    // SAFETY: the caller's
+    unsafe { (*z).close() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // nx_nca.c's three, for the link: these tests open no file (tests/old_c/zip.c does)
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn nx_err(_: *const c_char, _: ...) {}
+    #[unsafe(no_mangle)]
+    extern "C" fn nx_file_size(_: c_int, _: *const c_char, _: *mut u64) -> c_int {
+        -1
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn nx_pread_all(_: c_int, _: *mut c_void, _: usize, _: u64) -> c_int {
+        -1
+    }
 
     /// A zip with `members` (name, the sizes and the offset are ZIP64 when `wide`), `comment` after its end record
     fn zip(members: &[&str], wide: bool, comment: &[u8]) -> Vec<u8> {
@@ -314,7 +504,7 @@ mod tests {
             pos: 4,
             seen: 5,
         };
-        d.find(&file[file.len().saturating_sub(0xFFFF + END_LEN)..], read)?;
+        d.find(&file[file.len().saturating_sub(TAIL as usize)..], read)?;
         let cd = &file[d.off as usize..][..d.size as usize];
         let mut out = Vec::new();
         while let Some(e) = d.next(cd, read)? {

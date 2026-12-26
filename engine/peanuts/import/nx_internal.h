@@ -38,7 +38,7 @@ int nx_container_open(NxContainer *c, const char *path);
 int nx_container_open_rt(NxContainer *c, const char *path, int fd);
 void nx_container_close(NxContainer *c);
 const NxEntry *nx_container_find(const NxContainer *c, const char *name);
-int nx_pread_all(int fd, void *buf, size_t n, uint64_t off);   // 0 ok (short read = error)
+int nx_file_size(int fd, const char *path, uint64_t *size), nx_pread_all(int fd, void *buf, size_t n, uint64_t off);   // 0 ok (no regular file; a short read = error)
 
 // ---- NCA
 struct NxNca;

@@ -195,6 +195,7 @@ static int load_tickets(NxContainer *c) {
     return 0;
 }
 
+int nx_file_size(int fd, const char *path, uint64_t *size) { struct stat st; if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { nx_err("%s is not a file", path); return -1; } *size = (uint64_t)st.st_size; return 0; }   // also nx_zip.rs's
 // fd < 0: path is opened; else a duplicate of fd is read. stream: the importer's sequential read-ahead hint (a game's reads are random: none)
 static int container_open(NxContainer *c, const char *path, int fd, int stream) {
     memset(c, 0, sizeof *c); c->fd = -1;
@@ -208,7 +209,7 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
 #endif
     }
     if (c->fd < 0) { nx_err("cannot open %s: %s", path, strerror(errno)); return -1; }
-    struct stat st; if (fstat(c->fd, &st) || !S_ISREG(st.st_mode)) { nx_err("%s is not a file", path); goto fail; }
+    uint64_t size; if (nx_file_size(c->fd, path, &size)) goto fail;
     if (stream) {
 #ifdef POSIX_FADV_SEQUENTIAL
         (void)posix_fadvise(c->fd, 0, 0, POSIX_FADV_SEQUENTIAL);   // the importer streams: a larger readahead window
@@ -216,14 +217,13 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
         (void)fcntl(c->fd, F_RDAHEAD, 1);   // macOS has no posix_fadvise: its readahead switch (on by default; asked for all the same)
 #endif
     }
-    uint8_t h[0x400]; if ((uint64_t)st.st_size < 0x400) { nx_err("%s: too small", path); goto fail; }
+    uint8_t h[0x400]; if (size < 0x400) { nx_err("%s: too small", path); goto fail; }
     if (nx_pread_all(c->fd, h, sizeof h, 0)) goto fail;
     if (!memcmp(h, "PFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }
     else if (!memcmp(h + 0x100, "HEAD", 4)) {   // XCI: the root HFS0 at hfs0_offset, its partitions' entries relative to the end of the root header
-        c->kind = 1; uint64_t root = u64(h + 0x130), rsize = u64(h + 0x138);
+        c->kind = 1; uint64_t root = u64(h + 0x130);
         NxContainer r; memset(&r, 0, sizeof r); r.fd = c->fd; snprintf(r.path, sizeof r.path, "%s", path);
         uint64_t data; if (read_fs0(&r, root, 1, &data)) { free(r.e); goto fail; }
-        (void)rsize;
         // update, normal, secure, logo: the game is in the secure partition, on every card and in an XCI made from an NSP. The others hold the system update
         // and, on older cards in normal and on cards for firmware 4.0.0 and later in logo, a second meta NCA and the icon NCA under the secure partition's
         // names. Every partition but update was read before, so the meta NCA outside secure was opened too, and one that did not read as an NCA failed the
@@ -236,7 +236,7 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
             if (read_fs0(c, r.e[i].off, 1, NULL)) { free(r.e); goto fail; }
         }
         free(r.e);
-    } else if (!memcmp(h + 0x200, "NCA3", 4) || !memcmp(h + 0x200, "NCA2", 4)) { c->kind = 2; if (add_entry(c, "nca", 3, 0, (uint64_t)st.st_size)) goto fail; }
+    } else if (!memcmp(h + 0x200, "NCA3", 4) || !memcmp(h + 0x200, "NCA2", 4)) { c->kind = 2; if (add_entry(c, "nca", 3, 0, size)) goto fail; }
     else {   // an NCA is encrypted: decrypt its header to tell
         uint8_t hdr[0x400]; NxAes a1, a2;
         if (!nx_keys.has_header_key) { nx_err("%s: not an NSP or XCI (and no header key to try an NCA)", path); goto fail; }
@@ -244,7 +244,7 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
         nx_aes_init(&a1, nx_keys.header_key); nx_aes_init(&a2, nx_keys.header_key + 16);
         nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, hdr, hdr, 0x400);
         if (memcmp(hdr + 0x200, "NCA3", 4) && memcmp(hdr + 0x200, "NCA2", 4)) { nx_err("%s: not an NSP, XCI or NCA", path); goto fail; }
-        c->kind = 2; if (add_entry(c, "nca", 3, 0, (uint64_t)st.st_size)) goto fail;
+        c->kind = 2; if (add_entry(c, "nca", 3, 0, size)) goto fail;
     }
     load_tickets(c);
     return 0;

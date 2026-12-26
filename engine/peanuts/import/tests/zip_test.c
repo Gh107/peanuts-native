@@ -1,4 +1,4 @@
-// zip_test — checks nx_zip.c (the ZIP central-directory reader behind a firmware .zip) against a synthetic fixture built by make_zip_fixture.py:
+// zip_test — checks nx_zip.rs (the ZIP central-directory reader behind a firmware .zip) against a synthetic fixture built by make_zip_fixture.py:
 // one stored *.nca member, one deflated *.nca member, one non-.nca member that must be filtered out. Content is the deterministic pattern()
 // formula the fixture script also uses, so this test needs no second reference file — it recomputes the expected bytes itself.
 //   zip_test <fixture.zip>

@@ -1,4 +1,4 @@
-// nx_zip: just enough of the ZIP format to find named members and read their bytes — not a general unzip. Built for one job: a firmware .zip made of
+// nx_zip (nx_zip.rs): just enough of the ZIP format to find named members and read their bytes — not a general unzip. Built for one job: a firmware .zip made of
 // flat *.nca files (Nintendo's own distribution layout, stored or deflated; cnmt.nca entries too). Central directory + local headers only, ZIP64
 // fields read when a size/offset is the 0xFFFFFFFF escape (firmware zips are all well under 4 GiB today, but a user's zip tool may still write
 // ZIP64 records out of habit). No support for split archives, encryption, or any method but stored (0) and deflate (8); other methods are reported

@@ -29,7 +29,7 @@ class TestNxMapsOldC(unittest.TestCase):
                         "rt-host/src/importer.rs", "-o", cls.obj], cwd=ROOT / "crates", check=True)
 
     def test_same_entries_and_pieces_as_the_old_c(self) -> None:
-        run_native(str(SRC / "compare.c"), "-O2", self.obj)
+        run_native(str(SRC / "compare.c"), "-O2", ROOT / "crates/rt-host/tests/importer_c_side.c", self.obj)
 
     def test_headers_whose_sums_wrap_are_refused(self) -> None:
         if subprocess.run([HOST_CC, "-fsyntax-only", "-x", "c", "-"], input=b"#include <zlib.h>\n", capture_output=True).returncode:

@@ -22,7 +22,7 @@ class TestNxNczOldC(unittest.TestCase):
             obj = Path(tmp) / "importer.o"
             subprocess.run(["rustc", "--edition", "2024", "--crate-type", "lib", "--emit=obj", "-C", "panic=abort", "-O",
                             "rt-host/src/importer.rs", "-o", obj], cwd=ROOT / "crates", check=True)
-            run_native(str(ROOT / "crates/rt-host/tests/nx_ncz/compare.c"), "-O2", obj)
+            run_native(str(ROOT / "crates/rt-host/tests/nx_ncz/compare.c"), "-O2", ROOT / "crates/rt-host/tests/importer_c_side.c", obj)
 
 
 if __name__ == "__main__":
