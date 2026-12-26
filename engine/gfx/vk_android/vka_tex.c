@@ -1045,9 +1045,14 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     if (im->m.fam && cb) {
         VkBuffer zb; uint64_t zn; int fuse = vka_imem_fam_use(&im->m, &zb, &zn);
         if (fuse == PN_MEM_IF_USE_ALL) { vk.vkCmdFillBuffer(cb, zb, 0, zn, 0); vka_barrier(cb); }
-        if ((fuse == PN_MEM_IF_USE_KEEP && (mode == ST_ZERO || mode == ST_FILL)) || (fuse == PN_MEM_IF_USE_ALL && mode == ST_ZERO)) { im->mode = (uint8_t)mode; g_st_up[mode]++; vka_barrier(cb); return; }
+        if ((fuse == PN_MEM_IF_USE_KEEP && (mode == ST_ZERO || mode == ST_FILL)) || (fuse == PN_MEM_IF_USE_ALL && mode == ST_ZERO)) {
+            pn_vkb_vpool_spill_invalidate_serial(im->serial); if (im->mem) pn_vkb_vpool_spill_invalidate_range((uint64_t)(uintptr_t)im->mem, im->L.size, vka_frame());
+            im->mode = (uint8_t)mode; g_st_up[mode]++; vka_barrier(cb); return;
+        }
     }
-    if (mode != ST_ZERO) im->from_mem = 1;
+    if (mode != ST_ZERO) {
+        im->from_mem = 1; pn_vkb_vpool_spill_invalidate_serial(im->serial); if (im->mem) pn_vkb_vpool_spill_invalidate_range((uint64_t)(uintptr_t)im->mem, im->L.size, vka_frame());
+    }
     im->mode = (uint8_t)mode;
     if (im->rs && mode == ST_ZERO && sparse_gpu(t, &im->f)) { im->vbind = 1; sparse_bind(im, cb, 1); }   // (a GPU-written sparse texture: its tiles bound before the clear below)
     // (an upload into the upload batch may send it and go on in the next one: vka_up_cur is where it ended; NULL: none could be begun after a GPU hang)
@@ -1198,6 +1203,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             if (revived) {
                 im->pdead = 0; im->track = (im->mode == ST_TRACK);
                 im->serial = t->serial;
+                pn_vkb_vpool_spill_invalidate_serial(t->serial);
             }
             if (t->pool && (im->pool != t->pool || revived)) { uint64_t fin = nvn_pool_fin(), g = nvn_pool_live(t->pool, NULL, NULL); if (g) { im->pool = t->pool; im->pfin = fin; im->pgen = g; } } }
         if (!im) im = level_child(t, &f);   // (a texture over mip levels of a live image: that image)

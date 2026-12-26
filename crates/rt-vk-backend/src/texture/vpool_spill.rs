@@ -5,8 +5,8 @@
 //!
 //! Because these render targets have no CPU-accessible guest storage (`vpool=0`, `rs=0`),
 //! [`super::limit::Tex::sweep_idle_wb`] cannot write them back to guest RAM. When
-//! `DM_VK_VPOOL_SPILL=1` (default OFF), eviction runs in four non-blocking phases with no
-//! `vkQueueWaitIdle`, no synchronous `vkQueueSubmit`, and no file I/O under `g_tmu` or `g_pl_use`:
+//! `DM_VK_VPOOL_SPILL=1` (default OFF), spill write-out runs in four non-blocking phases with no
+//! `vkQueueWaitIdle`, no synchronous `vkQueueSubmit`, and no `pwrite()` under `g_tmu` or `g_pl_use`:
 //!
 //! 0. **Select (`sweep`)** under `g_tmu`: enqueue up to `VPOOL_SPILL_CAP` eligible idle targets.
 //! 1. **Record (`record_queued`)** from `Tex::write_back` (strictly outside a render pass):
@@ -17,13 +17,14 @@
 //!    resolved `DM_TEMP` (`O_TMPFILE`, falling back to `mkstemp` + `unlink`) and calls
 //!    `FileExt::write_all_at`. A staging buffer whose fence has not retired is never freed.
 //! 3. **Commit (`sweep`)** under `g_tmu`: destroy completed staging buffers on the replay thread,
-//!    re-verify every invariant (key, `last_frame`, `L.size`, `gpu_owned`, `!busy`, `m.z == 0`,
-//!    no overlapping live image with `last_frame >= spilled_frame`), insert the `SpilledEntry`,
-//!    and call `Tex::give_up`.
+//!    re-verify every invariant (key, `img_handle`, `usage`, `last_frame`, `L.size`, `gpu_owned`,
+//!    `!busy`, `m.z == 0`, no overlapping live image with `last_frame >= spilled_frame`), insert the
+//!    `SpilledEntry`, and call `Tex::give_up`.
 //!
 //! On recreation, `vka_tex.c` skips `g_zwant` (zero-sharing) whenever
 //! [`pn_vkb_vpool_spill_has`] returns true, and [`try_restore`] validates all invariants, copies
-//! pixels out of the unlinked file into a staging buffer before removing the entry, records
+//! pixels synchronously via `pread` on the texture-miss path after dropping the `SPILL` mutex
+//! (re-checking entry generation before removing it and recording the copy), emits
 //! `vkCmdCopyBufferToImage` with barriers before the `ST_ZERO` clear, retires the staging buffer
 //! via `pn_tex_retire_fence`, and sets `gpu_owned = 1`.
 
@@ -45,7 +46,7 @@ use std::io;
 use std::path::Path;
 use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 /// `NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS` (`0x1`).
 pub(super) const POOL_CPU_NO_ACCESS: u32 = 0x1;
@@ -770,6 +771,8 @@ unsafe extern "C" fn destroy_spill_staging(arg: *mut c_void) {
 struct SpillQueued {
     key: VpoolSpillKey,
     im_addr: usize,
+    img_handle: usize,
+    usage: u32,
     pool: u64,
     spilled_frame: u64,
     storage_size: u64,
@@ -780,6 +783,8 @@ struct SpillQueued {
 struct SpillInFlight {
     key: VpoolSpillKey,
     im_addr: usize,
+    img_handle: usize,
+    usage: u32,
     pool: u64,
     spilled_frame: u64,
     storage_size: u64,
@@ -803,6 +808,8 @@ struct WriteJob {
     job_id: u64,
     key: VpoolSpillKey,
     im_addr: usize,
+    img_handle: usize,
+    usage: u32,
     pool: u64,
     spilled_frame: u64,
     storage_size: u64,
@@ -814,28 +821,32 @@ struct WriteJob {
 struct ReadyToEvict {
     key: VpoolSpillKey,
     im_addr: usize,
+    img_handle: usize,
+    usage: u32,
     pool: u64,
     spilled_frame: u64,
     storage_size: u64,
     bytes: u64,
     plan: VpoolSpillPlan,
-    file: SpillFile,
+    file: Arc<SpillFile>,
 }
 
 struct SpilledEntry {
+    entry_gen: u64,
     key: VpoolSpillKey,
     pool: u64,
     spilled_frame: u64,
     storage_size: u64,
     bytes: u64,
     plan: VpoolSpillPlan,
-    file: SpillFile,
+    file: Arc<SpillFile>,
 }
 
 #[derive(Default)]
 struct SpillState {
     next_sweep_frame: u64,
     next_job_id: u64,
+    next_entry_gen: u64,
     queued: Vec<SpillQueued>,
     in_flight: Vec<SpillInFlight>,
     writing: Vec<WritingMeta>,
@@ -1053,7 +1064,18 @@ impl SpillState {
         dropped
     }
 
-    fn remove_entry_locked(&mut self, key: &VpoolSpillKey) -> Option<SpilledEntry> {
+    fn remove_entry_if_gen_locked(
+        &mut self,
+        key: &VpoolSpillKey,
+        entry_gen: u64,
+    ) -> Option<SpilledEntry> {
+        if self
+            .entries
+            .get(key)
+            .is_none_or(|e| e.entry_gen != entry_gen)
+        {
+            return None;
+        }
         let entry = self.entries.remove(key)?;
         self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
         self.sync_atomics();
@@ -1106,12 +1128,14 @@ fn writer_loop(rx: mpsc::Receiver<WriteJob>) {
                 state.ready_to_evict.push(ReadyToEvict {
                     key: job.key,
                     im_addr: job.im_addr,
+                    img_handle: job.img_handle,
+                    usage: job.usage,
                     pool: job.pool,
                     spilled_frame: job.spilled_frame,
                     storage_size: job.storage_size,
                     bytes: job.bytes,
                     plan: job.plan,
-                    file,
+                    file: Arc::new(file),
                 });
             }
             Ok(_) => {
@@ -1151,6 +1175,23 @@ pub extern "C" fn pn_vkb_vpool_spill_has(serial: u64) -> bool {
         .entries
         .values()
         .any(|e| e.key.serial == serial)
+}
+
+/// Lock-free-fast-pathed serial invalidation exported for `vka_tex.c` (`pdead` revive and
+/// early-return `img_first_use` paths).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_vpool_spill_invalidate_serial(serial: u64) {
+    invalidate_serial(serial);
+}
+
+/// Lock-free-fast-pathed range invalidation exported for `vka_tex.c` early-return
+/// `img_first_use` paths (`m.fam`, `ST_TRACK`, `ST_SPARSE`, `ST_FILL`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_vpool_spill_invalidate_range(addr: u64, size: u64, frame: u64) {
+    if size == 0 {
+        return;
+    }
+    invalidate_range(addr, addr.saturating_add(size), frame);
 }
 
 /// Invalidates any spilled or in-flight state for `serial`.
@@ -1214,6 +1255,8 @@ unsafe fn image_still_spillable(
     c: *mut PnTexCache,
     key: VpoolSpillKey,
     im_addr: usize,
+    img_handle: usize,
+    usage: u32,
     spilled_frame: u64,
     storage_size: u64,
     frame: u64,
@@ -1228,7 +1271,9 @@ unsafe fn image_still_spillable(
             return None;
         }
         let im = &*at;
-        if im.last_frame != spilled_frame
+        if im.img.addr() != img_handle
+            || im.usage != usage
+            || im.last_frame != spilled_frame
             || im.L.size != storage_size
             || VpoolSpillKey::from_img(im) != key
         {
@@ -1279,7 +1324,7 @@ pub(super) unsafe fn record_queued(t: &Tex, c: *mut PnTexCache, cmd: Handle) {
     // SAFETY: cache lock is held.
     let spill_fence = unsafe {
         (*c).recorded
-            .load(Ordering::Relaxed)
+            .load(Ordering::Acquire)
             .max((t.host.images.fence_last)())
     };
     let mut regions = Vec::new();
@@ -1296,6 +1341,8 @@ pub(super) unsafe fn record_queued(t: &Tex, c: *mut PnTexCache, cmd: Handle) {
                 c,
                 q.key,
                 q.im_addr,
+                q.img_handle,
+                q.usage,
                 q.spilled_frame,
                 q.storage_size,
                 frame,
@@ -1340,6 +1387,8 @@ pub(super) unsafe fn record_queued(t: &Tex, c: *mut PnTexCache, cmd: Handle) {
         new_in_flight.push(SpillInFlight {
             key: q.key,
             im_addr: q.im_addr,
+            img_handle: q.img_handle,
+            usage: q.usage,
             pool: q.pool,
             spilled_frame: q.spilled_frame,
             storage_size: q.storage_size,
@@ -1426,6 +1475,8 @@ pub(super) unsafe fn sweep(t: &Tex, c: *mut PnTexCache, frame: u64, enabled: boo
                     c,
                     inf.key,
                     inf.im_addr,
+                    inf.img_handle,
+                    inf.usage,
                     inf.spilled_frame,
                     inf.storage_size,
                     frame,
@@ -1454,6 +1505,8 @@ pub(super) unsafe fn sweep(t: &Tex, c: *mut PnTexCache, frame: u64, enabled: boo
                 job_id,
                 key: inf.key,
                 im_addr: inf.im_addr,
+                img_handle: inf.img_handle,
+                usage: inf.usage,
                 pool: inf.pool,
                 spilled_frame: inf.spilled_frame,
                 storage_size: inf.storage_size,
@@ -1517,6 +1570,8 @@ pub(super) unsafe fn sweep(t: &Tex, c: *mut PnTexCache, frame: u64, enabled: boo
                 c,
                 r.key,
                 r.im_addr,
+                r.img_handle,
+                r.usage,
                 r.spilled_frame,
                 r.storage_size,
                 frame,
@@ -1537,12 +1592,15 @@ pub(super) unsafe fn sweep(t: &Tex, c: *mut PnTexCache, frame: u64, enabled: boo
                 if let Some(old) = state.entries.remove(&r.key) {
                     state.total_bytes = state.total_bytes.saturating_sub(old.bytes);
                 }
+                state.next_entry_gen += 1;
+                let entry_gen = state.next_entry_gen;
                 state.total_bytes = state.total_bytes.saturating_add(r.bytes);
                 state.spilled_n += 1;
                 state.spilled_bytes = state.spilled_bytes.saturating_add(r.bytes);
                 state.entries.insert(
                     r.key,
                     SpilledEntry {
+                        entry_gen,
                         key: r.key,
                         pool: r.pool,
                         spilled_frame: r.spilled_frame,
@@ -1658,6 +1716,8 @@ pub(super) unsafe fn sweep(t: &Tex, c: *mut PnTexCache, frame: u64, enabled: boo
             state.queued.push(SpillQueued {
                 key: VpoolSpillKey::from_img(im),
                 im_addr: at.addr(),
+                img_handle: im.img.addr(),
+                usage: im.usage,
                 pool: im.pool.addr() as u64,
                 spilled_frame: im.last_frame,
                 storage_size: im.L.size,
@@ -1695,11 +1755,17 @@ pub(super) unsafe fn try_restore(
     let key = VpoolSpillKey::from_img(image);
     let frame = t.frame();
 
-    // Check exact entry metadata before mutating `state.entries`.
+    // Check exact entry metadata and clone `Arc<SpillFile>` before dropping `SPILL`.
     let meta = {
         let mut state = lock(spill_state());
         if let Some(e) = state.entries.get(&key) {
-            Some((e.spilled_frame, e.storage_size, e.bytes, e.plan.clone()))
+            Some((
+                e.entry_gen,
+                e.spilled_frame,
+                e.bytes,
+                e.plan.clone(),
+                Arc::clone(&e.file),
+            ))
         } else {
             // A different image is being initialized with the same serial or overlapping storage.
             if image.serial != 0 {
@@ -1712,12 +1778,12 @@ pub(super) unsafe fn try_restore(
             None
         }
     };
-    let Some((spilled_frame, _storage_size, bytes, plan)) = meta else {
+    let Some((entry_gen, spilled_frame, bytes, plan, file)) = meta else {
         return false;
     };
 
     if cmd.is_null() || !restore_guards_ok(image) {
-        lock(spill_state()).remove_entry_locked(&key);
+        lock(spill_state()).remove_entry_if_gen_locked(&key, entry_gen);
         t.red_once(&LOST_RED, || {
             format!(
                 "vpool spill restore skipped (incompatible image/cmd): serial {} {}x{} VkFormat {} m.z={} m.fam={} rsc={} base={}",
@@ -1737,17 +1803,17 @@ pub(super) unsafe fn try_restore(
     // SAFETY: caller holds `g_tmu`.
     if unsafe { has_overlapping_live(c, im, spilled_frame) } {
         let mut state = lock(spill_state());
-        if state.remove_entry_locked(&key).is_some() {
+        if state.remove_entry_if_gen_locked(&key, entry_gen).is_some() {
             state.invalidated_n += 1;
         }
         return false;
     }
 
-    // Allocate staging and read spilled pixels BEFORE popping the entry.
+    // Allocate staging and read spilled pixels synchronously WITHOUT holding `SPILL`.
     let Ok(mut staging) = SpillStaging::alloc(t, plan.staging_size, BUFFER_TRANSFER_SRC, false)
     else {
         let mut state = lock(spill_state());
-        if state.remove_entry_locked(&key).is_some() {
+        if state.remove_entry_if_gen_locked(&key, entry_gen).is_some() {
             state.failed_n += 1;
         }
         t.red_once(&LOST_RED, || {
@@ -1762,29 +1828,19 @@ pub(super) unsafe fn try_restore(
         return false;
     };
 
+    // SAFETY: `staging.mapped` is a host-visible allocation of `plan.staging_size` bytes.
     let read_res = {
-        let state = lock(spill_state());
-        if let Some(entry) = state.entries.get(&key) {
-            // SAFETY: `staging.mapped` is a host-visible allocation of `plan.staging_size` bytes.
-            let dst = unsafe {
-                std::slice::from_raw_parts_mut(
-                    staging.mapped as *mut u8,
-                    plan.staging_size as usize,
-                )
-            };
-            entry.file.read_exact(dst)
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "spilled entry disappeared before read",
-            ))
-        }
+        let dst = unsafe {
+            std::slice::from_raw_parts_mut(staging.mapped as *mut u8, plan.staging_size as usize)
+        };
+        file.read_exact(dst)
     };
+    drop(file);
     if let Err(err) = read_res {
         staging.safe_to_free = true;
         staging.destroy_now(t);
         let mut state = lock(spill_state());
-        if state.remove_entry_locked(&key).is_some() {
+        if state.remove_entry_if_gen_locked(&key, entry_gen).is_some() {
             state.failed_n += 1;
         }
         t.red_once(&LOST_RED, || {
@@ -1799,12 +1855,22 @@ pub(super) unsafe fn try_restore(
         return false;
     }
 
-    // Data is safely staged; pop the entry and record GPU restore.
-    {
+    // Re-lock `SPILL` and commit only if the exact entry generation is still live.
+    let still_live = {
         let mut state = lock(spill_state());
-        state.remove_entry_locked(&key);
-        state.restored_n += 1;
-        state.restored_bytes = state.restored_bytes.saturating_add(bytes);
+        if state.remove_entry_if_gen_locked(&key, entry_gen).is_some() {
+            state.restored_n += 1;
+            state.restored_bytes = state.restored_bytes.saturating_add(bytes);
+            true
+        } else {
+            state.cancelled_n += 1;
+            false
+        }
+    };
+    if !still_live {
+        staging.safe_to_free = true;
+        staging.destroy_now(t);
+        return false;
     }
 
     let mut regions = Vec::new();
@@ -2051,13 +2117,14 @@ mod tests {
             vk_fmt: 37,
         };
         SpilledEntry {
+            entry_gen: 1,
             key,
             pool,
             spilled_frame,
             storage_size,
             bytes: storage_size,
             plan,
-            file,
+            file: Arc::new(file),
         }
     }
 
@@ -2293,6 +2360,20 @@ mod tests {
         assert!(state.entries.is_empty());
         assert!(state.writing[0].cancelled);
         state.writing.clear();
+        state.sync_atomics();
+
+        // Guarded removal must reject a stale generation and succeed only on exact match.
+        let mut e = make_test_entry(801, 0x40_0000, 4096, 100, 0x9999);
+        e.entry_gen = 42;
+        let key = e.key;
+        state.total_bytes = e.bytes;
+        state.entries.insert(key, e);
+        state.sync_atomics();
+        assert!(state.remove_entry_if_gen_locked(&key, 41).is_none());
+        assert_eq!(state.entries.len(), 1);
+        assert!(state.remove_entry_if_gen_locked(&key, 42).is_some());
+        assert!(state.entries.is_empty());
+        assert_eq!(state.total_bytes, 0);
         state.sync_atomics();
     }
 

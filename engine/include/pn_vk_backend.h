@@ -9002,6 +9002,18 @@ bool pn_vkb_tex_takes_view(int32_t format, int32_t view, uint32_t w, uint32_t h,
 bool pn_vkb_vpool_spill_has(uint64_t serial);
 
 /**
+ * Lock-free-fast-pathed serial invalidation exported for `vka_tex.c` (`pdead` revive and
+ * early-return `img_first_use` paths).
+ */
+void pn_vkb_vpool_spill_invalidate_serial(uint64_t serial);
+
+/**
+ * Lock-free-fast-pathed range invalidation exported for `vka_tex.c` early-return
+ * `img_first_use` paths (`m.fam`, `ST_TRACK`, `ST_SPARSE`, `ST_FILL`).
+ */
+void pn_vkb_vpool_spill_invalidate_range(uint64_t addr, uint64_t size, uint64_t frame);
+
+/**
  * The GPU writes `im`, null = nothing, in what is being recorded.
  *
  * # Safety
