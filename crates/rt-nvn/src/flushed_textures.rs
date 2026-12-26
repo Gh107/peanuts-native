@@ -250,6 +250,27 @@ fn filled_in_place(t: &PnNvnTexture, pool: &PnNvnMemoryPool) -> bool {
         && t.d.flags & GPU_ONLY == 0
 }
 
+/// How a flush publishes registered textures. Follow checks for GPU writes before uploading.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PnNvnFlushRoute {
+    Off,
+    Follow,
+    CpuWritten,
+}
+
+/// Use the same live mode for registration policy and callback selection within a flush.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_nvn_ft_route(mode: i32, profile_key: i32) -> PnNvnFlushRoute {
+    if rt_texture::pn_tex_tf_key(mode, profile_key) != 0 {
+        PnNvnFlushRoute::CpuWritten
+    } else if mode != 0 {
+        PnNvnFlushRoute::Follow
+    } else {
+        PnNvnFlushRoute::Off
+    }
+}
+
 /// A texture is initialized: registered, if the CPU may fill it in place.
 ///
 /// # Safety
@@ -325,6 +346,19 @@ pub unsafe extern "C" fn pn_nvn_ft_stats(registered: *mut u64, marks: *mut u64) 
 mod tests {
     use super::*;
     use rt_ir::objects::PnNvnTexLayout;
+
+    #[test]
+    fn flush_route_respects_the_profile_until_mode_two() {
+        use PnNvnFlushRoute::*;
+        for (mode, without_key, with_key) in [
+            (0, Off, CpuWritten),
+            (1, Follow, CpuWritten),
+            (2, Follow, Follow),
+        ] {
+            assert_eq!(pn_nvn_ft_route(mode, 0), without_key);
+            assert_eq!(pn_nvn_ft_route(mode, 1), with_key);
+        }
+    }
 
     struct Random(u64);
 
