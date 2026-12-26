@@ -1222,6 +1222,13 @@ typedef struct PnFilePiece {
     uint64_t off;
 } PnFilePiece;
 
+/**
+ * What is called for each table entry, and for each page's address.
+ */
+typedef void (*PnMemGmemLogEntry)(void *arg, int entry);
+
+typedef void (*PnMemGmemLogPage)(void *arg, uint64_t address);
+
 typedef struct PnGuestAlias {
     /**
      * The alias region's size.
@@ -1233,13 +1240,6 @@ typedef struct PnGuestAlias {
     uint64_t reserve;
     PnGuestAliasFrom from;
 } PnGuestAlias;
-
-/**
- * What is called for each table entry, and for each page's address.
- */
-typedef void (*PnMemGmemLogEntry)(void *arg, int entry);
-
-typedef void (*PnMemGmemLogPage)(void *arg, uint64_t address);
 
 /**
  * One live texture description matching the image-family shape.
