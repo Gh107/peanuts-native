@@ -4050,6 +4050,27 @@ typedef struct PnVkbPresentPicture {
 } PnVkbPresentPicture;
 
 /**
+ * `VkExtensionProperties`.
+ */
+typedef struct PnVkbVkExtension {
+    char name[256];
+    uint32_t version;
+} PnVkbVkExtension;
+
+/**
+ * `VkApplicationInfo`. Zeroed, it is one that says nothing (`VK_STRUCTURE_TYPE_APPLICATION_INFO` is 0).
+ */
+typedef struct PnVkbVkAppInfo {
+    uint32_t kind;
+    const void *next;
+    const char *app_name;
+    uint32_t app_version;
+    const char *engine_name;
+    uint32_t engine_version;
+    uint32_t api_version;
+} PnVkbVkAppInfo;
+
+/**
  * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
  */
 typedef struct PnVkbSwapchain {
@@ -7773,6 +7794,45 @@ void pn_vkb_present_fsr_free(struct PnVkbPresent *present, uint32_t slot);
  */
 void pn_vkb_present_overlay(struct PnVkbPresent *present,
                             const struct PnVkbPresentTarget *target);
+
+/**
+ * Whether the switch names this game: `selected` is its title ID. Null or empty names none.
+ *
+ * # Safety
+ * `selected` must be null or a string, `title` a string.
+ */
+bool pn_vkb_guest_title(const char *selected, const char *title);
+
+/**
+ * The extension Android's loader is asked for when the game asks for `name`: `name` itself, but for VI's surface.
+ *
+ * # Safety
+ * `name` must be a string.
+ */
+const char *pn_vkb_guest_extension(const char *name);
+
+/**
+ * Android's `count` instance extensions as the game is told of them: its surface as Nintendo's.
+ *
+ * # Safety
+ * `extensions` must point to `count` extensions, as the loader filled them in.
+ */
+void pn_vkb_guest_extensions(struct PnVkbVkExtension *extensions, uint32_t count);
+
+/**
+ * The application info for Android's loader, whose highest version is `loader`: the game's own, or that with version 1.1 in `raised`
+ * if the game asks for less and the loader has it.
+ *
+ * Android 17's `libvulkan.so` calls `vkGetPhysicalDeviceImageFormatProperties2` from `vkGetPhysicalDeviceSurfaceFormatsKHR` without a
+ * look at whether the driver has it (Android issue 558150893), and Mesa's drivers, as the specification says, have no 1.1 function on
+ * a 1.0 instance.
+ *
+ * # Safety
+ * `info` must be null or valid.
+ */
+const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *info,
+                                                   uint32_t loader,
+                                                   struct PnVkbVkAppInfo *raised);
 
 /**
  * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no

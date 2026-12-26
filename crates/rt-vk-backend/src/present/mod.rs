@@ -7,6 +7,7 @@
 
 /// cbindgen:ignore
 mod crop;
+mod guest_ext;
 mod overlay;
 mod passes;
 /// cbindgen:ignore
@@ -19,6 +20,10 @@ mod vk;
 pub use crop::{
     PnVkbCropBlit, PnVkbLiveCropRect, pn_vkb_live_crop_active, pn_vkb_live_crop_clear,
     pn_vkb_live_crop_resolve, pn_vkb_live_crop_set, resolve_crop,
+};
+pub use guest_ext::{
+    PnVkbVkAppInfo, PnVkbVkExtension, pn_vkb_guest_app_info, pn_vkb_guest_extension,
+    pn_vkb_guest_extensions, pn_vkb_guest_title,
 };
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use swapchain::{

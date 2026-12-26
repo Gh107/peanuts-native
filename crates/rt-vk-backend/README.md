@@ -91,6 +91,8 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/old_c/compare_skipwarn.c` runs the skipped-work warning against the C it was on 200,000 random runs (`python3 -m unittest tests/test_skipwarn_old_c.py`).
 
+`tests/old_c/compare_guest_ext.c` does the same for the extensions and the instance version a game that draws with Vulkan itself sees (`python3 -m unittest tests/test_guest_ext_old_c.py`).
+
 `tests/old_c/compare_warmnote.c` does the same for the "Preparing graphics" notice (`python3 -m unittest tests/test_warmnote_old_c.py`).
 
 `tests/old_c/compare_nanscan.c` does the same for the NaN scan and the texture statistics: random submissions under 64 sets of switches, with the same scans, answers and log lines (`python3 -m unittest tests/test_nanscan_old_c.py`).
