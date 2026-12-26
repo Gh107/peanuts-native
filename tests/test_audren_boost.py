@@ -117,7 +117,7 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
         self.assertIn("int depth = (int)dm_pcmout_depth(out);", main)
         self.assertIn("while (NBUF - nfree >= depth) {", main)
         self.assertIn("if (NBUF - nfree >= depth) break;", main)
-        self.assertIn("if (t > next + (uint64_t)FRAME_NS * depth) next = t;", main)
+        self.assertIn("next = pn_sched_audio_deadline(next, t, depth, held);", main)
         self.assertNotIn("while (!nfree)", main)
 
     def test_fallback_compiles_no_call(self) -> None:

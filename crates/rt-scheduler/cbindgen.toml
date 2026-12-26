@@ -21,6 +21,8 @@ trailer = """
 include = [
     "PN_AUDIO_CONCEAL_FRAMES",
     "PN_AUDIO_CONCEAL_MAX_CHANNELS",
+    "PN_AUDIO_RENDER_FRAME_NS",
+    "PN_AUDIO_RENDER_STEP_NS",
     "PN_AUDIO_DEPTH_DEFAULT_MIN",
     "PN_AUDIO_DEPTH_DEFAULT_MAX",
     "PnAudioUpdateInput",

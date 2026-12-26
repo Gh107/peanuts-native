@@ -47,10 +47,11 @@ pub use audio::{
     PN_AUDIO_FRAME_WAIT_MS, PN_AUDIO_RENDER_NICE, PN_AUDIO_ROOM_WAIT_MS, PnAudioDepth,
     PnAudioGapReport, PnAudioGapStats, PnAudioUpdateInput, PnAudioUpdateStep,
     audio_depth_in_effect, audio_feed_target, audio_update_boost, audio_update_holds,
-    audio_update_step, audio_update_unboost, pn_sched_audio_depth_in_effect,
-    pn_sched_audio_depth_init, pn_sched_audio_depth_window, pn_sched_audio_feed_target,
-    pn_sched_audio_gap_appended, pn_sched_audio_gap_lock_wait, pn_sched_audio_gap_report,
-    pn_sched_audio_update_boost, pn_sched_audio_update_step, pn_sched_audio_update_unboost,
+    audio_update_step, audio_update_unboost, pn_sched_audio_deadline,
+    pn_sched_audio_depth_in_effect, pn_sched_audio_depth_init, pn_sched_audio_depth_window,
+    pn_sched_audio_feed_target, pn_sched_audio_gap_appended, pn_sched_audio_gap_lock_wait,
+    pn_sched_audio_gap_report, pn_sched_audio_update_boost, pn_sched_audio_update_step,
+    pn_sched_audio_update_unboost,
 };
 pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,

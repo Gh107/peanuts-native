@@ -529,3 +529,22 @@ fn feeder_ring_covers_what_the_device_takes_at_once() {
     // values no stream should report do not panic
     assert_eq!(audio_feed_target(-1, false, true, -1, 0), 0);
 }
+
+#[test]
+fn render_deadline_resets_only_after_backpressure_or_a_queue_of_delay() {
+    let next = 100_000_000;
+    for depth in [PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_DEFAULT_MAX] {
+        let limit = next + 5_000_000 * u64::from(depth);
+        assert_eq!(pn_sched_audio_deadline(next, next - 1, depth, true), next);
+        assert_eq!(pn_sched_audio_deadline(next, next, depth, true), next);
+        assert_eq!(
+            pn_sched_audio_deadline(next, next + 1, depth, true),
+            next + 1
+        );
+        assert_eq!(pn_sched_audio_deadline(next, limit, depth, false), next);
+        assert_eq!(
+            pn_sched_audio_deadline(next, limit + 1, depth, false),
+            limit + 1
+        );
+    }
+}

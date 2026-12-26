@@ -6,6 +6,23 @@
 // and the gap statistics behind the underrun line. Pure decisions: the C side keeps the locks, the
 // waits and the SDK calls, and asks here what to do next.
 
+pub const PN_AUDIO_RENDER_FRAME_NS: i32 = 5_000_000;
+/// The renderer runs 0.5% fast to keep the output queue supplied.
+pub const PN_AUDIO_RENDER_STEP_NS: i32 = PN_AUDIO_RENDER_FRAME_NS - PN_AUDIO_RENDER_FRAME_NS / 200;
+
+/// Keep the clock through small delays. After a full output queue releases several
+/// blocks together, restart at release instead of rendering a burst of catch-up frames.
+/// A delay longer than the whole output queue also restarts the clock.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_audio_deadline(next: u64, now: u64, depth: u32, held: bool) -> u64 {
+    let late = now.saturating_sub(next);
+    if late > 0 && (held || late > PN_AUDIO_RENDER_FRAME_NS as u64 * u64::from(depth)) {
+        now
+    } else {
+        next
+    }
+}
+
 /// Wait for the render thread's next frame at most this long before a catch-up render (hle_audren.c `h_ars_Update`).
 pub const PN_AUDIO_FRAME_WAIT_MS: u32 = 15;
 /// Wait at most this long for room in the catch-up queue (an output that stopped never makes room).

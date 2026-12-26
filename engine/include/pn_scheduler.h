@@ -7,6 +7,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define PN_AUDIO_RENDER_FRAME_NS 5000000
+
+/**
+ * The renderer runs 0.5% fast to keep the output queue supplied.
+ */
+#define PN_AUDIO_RENDER_STEP_NS (PN_AUDIO_RENDER_FRAME_NS - (PN_AUDIO_RENDER_FRAME_NS / 200))
+
 /**
  * Wait for the render thread's next frame at most this long before a catch-up render (hle_audren.c `h_ars_Update`).
  */
@@ -1370,6 +1377,13 @@ typedef struct PnYieldWait {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Keep the clock through small delays. After a full output queue releases several
+ * blocks together, restart at release instead of rendering a burst of catch-up frames.
+ * A delay longer than the whole output queue also restarts the clock.
+ */
+uint64_t pn_sched_audio_deadline(uint64_t next, uint64_t now, uint32_t depth, bool held);
 
 /**
  * # Safety

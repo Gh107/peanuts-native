@@ -39,7 +39,7 @@ __attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int ca
 // PEANUTS(upstream-candidate): clock-paced render thread, general fix for AAudio's bursty release cadence, not Peanuts-specific.
 // NBUF: the render thread's blocks; dm_pcmout_depth says how many are in flight (8, or rt-scheduler's depth rule with DM_AUDIO_DEPTH=1). Android's AAudio stream without a fast track
 // releases a 20 ms burst (four blocks at once), so more than one burst must be queued for the clock-paced renders below to run ahead of the output
-enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = PN_AUDREN_FRAME_MAX, NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX, FRAME_NS = 5000000 };
+enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = PN_AUDREN_FRAME_MAX, NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX };
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
@@ -164,13 +164,9 @@ static void render_main(void *arg) {
         }
         if (NBUF - nfree >= depth) break;
         uint64_t t = now_ns();   // PEANUTS: clock pacing (see above)
-        if (t > next + (uint64_t)FRAME_NS * depth) next = t;   // far behind (the output stopped, the thread held off): render now, the cadence starts afresh
-        // PEANUTS: held back by a full output, the cadence starts afresh too. The clock is 0.5 % fast, so the output's queue fills in the end; Android's output then hands
-        // back four blocks at once every 20 ms, and the thread, behind its clock by the wait, rendered them back to back and stalled again: frames and renderer events in
-        // bursts, the game's updates in the gaps (300 catch-up frames per 2000 in Fire Emblem: Three Houses). From the release on it renders one frame per 5 ms again
-        else if (held && t > next) next = t;
-        else if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
-        next += FRAME_NS - FRAME_NS / 200;
+        next = pn_sched_audio_deadline(next, t, depth, held);
+        if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
+        next += PN_AUDIO_RENDER_STEP_NS;
         const int16_t *src; int got;
         uint64_t tl = now_ns(); render_lock(); PN_SCHED(pn_sched_audio_gap_lock_wait(&st, now_ns() - tl), ((void)st, (void)tl));   // PEANUTS: render lock (see above), its wait counted
         uint32_t h = atomic_load(&a->cq_head);   // PEANUTS: the renderer's own queue and frame (a->), here and in the two lines below
@@ -182,7 +178,7 @@ static void render_main(void *arg) {
         int n = got ? got : 240;
         gbuf *b = free_list[--nfree];
         if (got) memcpy(b->ptr, src, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);
-        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * (FRAME_NS - FRAME_NS / 200) / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
+        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * (PN_AUDIO_RENDER_STEP_NS) / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
         b->size = (uint64_t)n * 4;
         render_unlock();   // render lock (see above)
         if (!n) { free_list[nfree++] = b; continue; }   // nothing to play yet (the stretch fills its look-ahead, peanuts_audiosync.c)
