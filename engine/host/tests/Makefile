@@ -883,7 +883,7 @@ $(B)/t_peanuts_syncstress_old: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(
 peanuts-fontll: $(B)/t_peanuts_fontll
 	$(B)/t_peanuts_fontll
 peanuts-host: peanuts-fontll
-$(B)/t_peanuts_fontll: t_peanuts_fontll.c ../hle_thread.c ../hle_fontll.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_peanuts_fontll: t_peanuts_fontll.c ../hle_thread.c ../hle_fontll.c ../hle.h ../dm.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_fontll.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 # t_lockspin (ArbitrateLock's short spin, hle_thread.c lock_spin, GitHub issue #392) on a Linux PC: the test unit as on the Mac, hle_thread.c through
 # t_peanuts_lockspin_host.c (the x86 setup and stubs of t_peanuts_syncstress.c)

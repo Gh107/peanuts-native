@@ -47,6 +47,8 @@ include = [
     "PnSpinRules",
     "PnYieldStep",
     "PnYieldWait",
+    "PN_FONT_ENGINES",
+    "PnFontEngines",
 ]
 
 [enum]

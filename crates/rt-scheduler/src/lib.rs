@@ -8,7 +8,7 @@
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, the frame limiter's schedule, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
 // the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, and the yield and spin
-// waits of guest threads. New: when a fence may
+// waits of guest threads, and which thread has a font engine of the SDK's. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
@@ -17,6 +17,7 @@
 pub mod audio;
 pub mod conceal;
 pub mod drain;
+pub mod font_engines;
 pub mod frame_limit;
 pub mod frame_rate;
 pub mod frame_step;
@@ -55,6 +56,11 @@ pub use audio::{
 pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,
     pn_sched_audio_conceal_fill,
+};
+pub use font_engines::{
+    PN_FONT_ENGINES, PnFontAnswer, PnFontEngine, PnFontEngines, PnFontRelease, PnFontStep,
+    pn_sched_font_ask, pn_sched_font_leave, pn_sched_font_place, pn_sched_font_release,
+    pn_sched_font_wait,
 };
 pub use frame_limit::{limit_next, pn_sched_limit_next};
 pub use frame_rate::{

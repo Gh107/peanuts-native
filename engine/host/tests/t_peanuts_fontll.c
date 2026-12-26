@@ -238,11 +238,11 @@ int main(void) {
         static fake_eng_t e;
         h_fontll_GetAdvance(&e, 0, 0, 0, 0, 0, 0, 0);
         int had = 0, has = 0;
-        for (int i = 0; i < font_eng_n; i++) had |= font_eng[i].self == &e;
+        for (unsigned i = 0; i < font_engs.n; i++) had |= font_engs.engines[i].engine == (uintptr_t)&e;
         h_fontll_Finalize(&e, 0, 0, 0, 0, 0, 0, 0);
-        for (int i = 0; i < font_eng_n; i++) has |= font_eng[i].self == &e;
+        for (unsigned i = 0; i < font_engs.n; i++) has |= font_engs.engines[i].engine == (uintptr_t)&e;
         h_fontll_GetAdvance(&e, 0, 0, 0, 0, 0, 0, 0);
-        int again = 0; for (int i = 0; i < font_eng_n; i++) again |= font_eng[i].self == &e;
+        int again = 0; for (unsigned i = 0; i < font_engs.n; i++) again |= font_engs.engines[i].engine == (uintptr_t)&e;
         check(had && !has && again, "7 Finalize frees the engine's slot, and the engine takes one again on its next call");
     }
     printf("%s\n", g_fail ? "FAILED" : "all passed");
