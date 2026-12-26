@@ -312,7 +312,13 @@ mod tests {
             dm_haptics_send(updates.as_ptr(), 4);
             assert_eq!(CALLS.load(Relaxed), 1);
             for motor in 0..2 {
-                assert_eq!(dm_haptics_actual(1, motor), PnVibration { amplitude_high: 1.0, ..IDLE });
+                assert_eq!(
+                    dm_haptics_actual(1, motor),
+                    PnVibration {
+                        amplitude_high: 1.0,
+                        ..IDLE
+                    }
+                );
             }
             dm_haptics_route(1, 1);
             assert_ne!(dm_haptics_epoch(1), epoch);
@@ -341,7 +347,10 @@ mod tests {
             let mix = dm_haptics_level(values.as_ptr(), 2, 1.0);
             assert_eq!(mix.intensity, 0.5f32.sqrt());
             assert_eq!(mix.sharpness, 0.5);
-            assert_eq!(dm_haptics_level(values.as_ptr(), 2, f32::NAN).intensity, 0.0);
+            assert_eq!(
+                dm_haptics_level(values.as_ptr(), 2, f32::NAN).intensity,
+                0.0
+            );
         }
     }
 }
