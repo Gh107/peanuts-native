@@ -397,16 +397,40 @@ pub unsafe extern "C" fn pn_vkb_tex_unref(im: *mut PnTexImg) {
     }
 }
 
-/// Evicts `im`, whatever refers to it: it is made again when the game uses its texture.
+/// Drop older CPU uploads overwritten by a streaming pool that reuses guest storage
+/// without finalizing its textures. A later use rebuilds the image through the registry.
 ///
 /// # Safety
-/// As [`pn_vkb_tex_hold`]; nobody holds it.
+/// The caller holds the cache lock. `im` is a new CPU-filled image, not yet on the live list.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tex_evict(im: *mut PnTexImg) {
-    if let Some(t) = tex() {
-        // SAFETY: the caller's contract.
-        unsafe { t.give_up(cache(), im) };
-        bump_image_epoch();
+pub unsafe extern "C" fn pn_vkb_tex_reuse_storage(im: *const PnTexImg) {
+    use rt_texture::texlimit::{overwritten_upload, upload_storage};
+
+    // SAFETY: the caller keeps the new image alive throughout the sweep.
+    let Some(storage) = upload_storage(unsafe { &*im }) else {
+        return;
+    };
+    let Some(t) = tex() else { return };
+    let c = cache();
+    let frame = t.frame();
+    // SAFETY: the lock protects the list. Removing an image swaps in the last entry,
+    // already visited. No slice or image reference survives give_up.
+    unsafe {
+        for i in (0..(*c).live().len()).rev() {
+            let old = (*c).live()[i];
+            if !overwritten_upload(&*old, &storage, frame) {
+                continue;
+            }
+            t.give_up(c, old);
+            bump_image_epoch();
+            static EVICTED: AtomicU64 = AtomicU64::new(0);
+            let n = EVICTED.fetch_add(1, Relaxed) + 1;
+            if n <= 4 || n.is_power_of_two() {
+                t.log(format!(
+                    "image cache: evicted {n} overwritten CPU-filled compressed texture(s) on storage reuse"
+                ));
+            }
+        }
     }
 }
 

@@ -1482,3 +1482,62 @@ fn the_trim_in_a_limit() {
         "normal again: the floor is kept again"
     );
 }
+
+fn upload() -> rt_texture::image::PnTexImg {
+    // SAFETY: the cache creates images zeroed. The guest address is never dereferenced.
+    let mut im: rt_texture::image::PnTexImg = unsafe { std::mem::zeroed() };
+    im.mem = std::ptr::without_provenance(100);
+    im.L.size = 20;
+    im.layers = 1;
+    im.from_mem = 1;
+    im.f.bw = 4;
+    im.last_frame = 7;
+    im
+}
+
+#[test]
+fn reuse_requires_intersecting_guest_bytes() {
+    let mut im = upload();
+    assert_eq!(upload_storage(&im), Some(100..120));
+    for new in [80..100, 120..140] {
+        assert!(!overwritten_upload(&im, &new, 8));
+    }
+    for new in [99..101, 119..121, 105..110, 90..130, 100..120] {
+        assert!(overwritten_upload(&im, &new, 8));
+    }
+    im.f.bw = 1;
+    assert!(upload_storage(&im).is_none());
+    im.d.format = 0x41; // BCn decoded to an uncompressed host format
+    assert_eq!(upload_storage(&im), Some(100..120));
+    im.L.size = u64::MAX;
+    assert!(upload_storage(&im).is_none());
+    im.L.size = 0;
+    assert!(upload_storage(&im).is_none());
+}
+
+#[test]
+fn reuse_keeps_busy_or_shared_images() {
+    let im = upload();
+    let new = 100..120;
+    assert!(overwritten_upload(&im, &new, 0));
+    assert!(!overwritten_upload(&im, &new, 6));
+    assert!(!overwritten_upload(&im, &new, 7));
+    let protections: [fn(&mut rt_texture::image::PnTexImg); 11] = [
+        |i| i.gpu_owned = 1,
+        |i| i.from_mem = 0,
+        |i| i.is_video = 1,
+        |i| i.nkids = 1,
+        |i| i.par = std::ptr::dangling_mut(),
+        |i| i.holds = 1,
+        |i| i.rw_pend = 1,
+        |i| i.cpu_dirty = 1,
+        |i| i.layers = 2,
+        |i| i.vpool = std::ptr::dangling(),
+        |i| i.mem = std::ptr::null(),
+    ];
+    for protect in protections {
+        let mut old = upload();
+        protect(&mut old);
+        assert!(!overwritten_upload(&old, &new, 8));
+    }
+}

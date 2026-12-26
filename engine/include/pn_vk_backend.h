@@ -8489,12 +8489,13 @@ void pn_vkb_tex_unhold(vka_img *im);
 void pn_vkb_tex_unref(vka_img *im);
 
 /**
- * Evicts `im`, whatever refers to it: it is made again when the game uses its texture.
+ * Drop older CPU uploads overwritten by a streaming pool that reuses guest storage
+ * without finalizing its textures. A later use rebuilds the image through the registry.
  *
  * # Safety
- * As [`pn_vkb_tex_hold`]; nobody holds it.
+ * The caller holds the cache lock. `im` is a new CPU-filled image, not yet on the live list.
  */
-void pn_vkb_tex_evict(vka_img *im);
+void pn_vkb_tex_reuse_storage(const vka_img *im);
 
 /**
  * Images that linger past their frames go.

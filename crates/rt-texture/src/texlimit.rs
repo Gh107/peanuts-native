@@ -726,3 +726,38 @@ pub fn cold_plan(cands: &[PnEvictCand], cur_frame: u64, cold_frames: u64, out: &
     out.extend((0u32..).zip(cands).filter(|(_, e)| cold(e)).map(|(i, _)| i));
     out.sort_by_key(|&i| cands[i as usize].last_frame);
 }
+
+/// Guest bytes occupied by a single-layer compressed upload. A decoded BCn image
+/// still occupies compressed storage in the guest even when its host format is RGBA.
+pub fn upload_storage(im: &crate::image::PnTexImg) -> Option<std::ops::Range<u64>> {
+    if im.mem.is_null() || !im.vpool.is_null() || im.layers != 1 || im.L.size == 0 {
+        return None;
+    }
+    if im.f.bw <= 1 && im.f.bh <= 1 && !crate::bcn::is_bcn_nvn_format(im.d.format) {
+        return None;
+    }
+    let start = im.mem.addr() as u64;
+    Some(start..start.checked_add(im.L.size)?)
+}
+
+/// Pool reuse can discard an older upload even if texture registrations still
+/// refer to it. Keep GPU content, pending work, shared images and this frame's uses.
+pub fn overwritten_upload(
+    old: &crate::image::PnTexImg,
+    new: &std::ops::Range<u64>,
+    frame: u64,
+) -> bool {
+    if old.gpu_owned != 0
+        || old.from_mem == 0
+        || old.is_video != 0
+        || old.nkids != 0
+        || !old.par.is_null()
+        || old.holds != 0
+        || old.rw_pend != 0
+        || old.cpu_dirty != 0
+        || (frame != 0 && old.last_frame >= frame)
+    {
+        return false;
+    }
+    upload_storage(old).is_some_and(|r| r.start < new.end && new.start < r.end)
+}

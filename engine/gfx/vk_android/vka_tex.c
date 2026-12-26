@@ -1239,28 +1239,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
         }
         if (im && !im->inited) {
             im->vmin = vmin;
-            // PEANUTS begin: when a new CPU-filled compressed texture is created over guest pool memory whose storage overlaps an older
-            // CPU-filled compressed image not used this frame (e.g. a streaming texture pool reusing memory without nvnTextureFinalize, which is
-            // a no-op on Switch NVN), evict the overwritten zombie image now so it neither leaks VRAM until LMK nor keeps mprotect/re-upload
-            // tracking alive over the new texture's pages. pn_vkb_reg_again() ensures any future use recreates it transparently.
-            if (is_comp_nvn(&im->d, &im->f) && (mode == ST_TRACK || mode == ST_FILL) && im->mem && !im->vpool && im->layers == 1) {
-                uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
-                uint64_t cf = vka_frame();
-                static uint64_t g_over_evict;
-                for (int i = g_nlive - 1; i >= 0; i--) {
-                    vka_img *o = g_live[i];
-                    if (o->gpu_owned || !o->from_mem || !is_comp_nvn(&o->d, &o->f) || o->vpool || o->layers != 1 || o->is_video) continue;
-                    if (o->nkids || o->par || o->holds || o->rw_pend || o->cpu_dirty || !o->mem) continue;
-                    if (cf && o->last_frame >= cf) continue;
-                    uintptr_t oa = (uintptr_t)o->mem, oe = oa + o->L.size;
-                    if (oe <= a || oa >= e) continue;
-                    pn_vkb_tex_evict(o);
-                    g_over_evict++;
-                    if (g_over_evict <= 4 || !(g_over_evict & (g_over_evict - 1)))
-                        VLOG("image cache: evicted %llu overwritten CPU-filled compressed texture(s) on storage reuse", (unsigned long long)g_over_evict);
-                }
-            }
-            // PEANUTS end
+            if (mode == ST_TRACK || mode == ST_FILL) pn_vkb_tex_reuse_storage(im);
             live_add(im);
             if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_created_locked(im);   // PEANUTS: texture readback: nothing of it is copied out before this batch is on the queue (vka_readback.inc)
             pn_vkb_tex_alias_made(im);   // PEANUTS (PR #167): what the GPU wrote over its storage before goes into it
