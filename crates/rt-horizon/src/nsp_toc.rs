@@ -76,7 +76,7 @@ struct Extent {
 impl Extent {
     /// The part of this extent at `off`; None if it is not all inside.
     fn part(self, off: u64, size: u64) -> Option<Self> {
-        (off <= self.size && size <= self.size - off).then_some(Self {
+        (off <= self.size && size <= self.size - off).then(|| Self {
             off: self.off + off,
             size,
         })
