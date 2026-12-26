@@ -526,6 +526,20 @@ typedef struct PnTiledLevel {
 } PnTiledLevel;
 
 /**
+ * Half-open byte ranges for a texture sharing dirty blocks with its neighbors.
+ */
+typedef struct PnTexEdgeRanges {
+    /**
+     * Hash these partial blocks. With no whole block, hash the texture once.
+     */
+    size_t edges[2][2];
+    /**
+     * Whole blocks tracked by the dirty bitmap.
+     */
+    size_t inner[2];
+} PnTexEdgeRanges;
+
+/**
  * Callback asking whether guest page `k` starting at `pa0` was written since the image's stamp.
  */
 typedef bool (*PnPageWrittenFn)(void *ctx, size_t pa0, uint32_t k);
@@ -1719,6 +1733,12 @@ int32_t pn_tex_move_tiled(struct PnTiledLevel l,
                           uint32_t end);
 
 uint64_t nvn_tiled_level_bytes(uint32_t gobs, uint32_t rows, uint32_t th);
+
+/**
+ * Split a mapped texture at dirty block boundaries. Invalid ranges return
+ * all zeros so the caller skips the edge optimization.
+ */
+struct PnTexEdgeRanges pn_tex_edge_ranges(size_t start, size_t len, size_t block);
 
 /**
  * C ABI wrapper for [`edge_hash`].
