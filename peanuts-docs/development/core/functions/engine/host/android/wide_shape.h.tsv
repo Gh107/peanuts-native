@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	ws_aspect			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_bits			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_close_to			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_main_base			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_margin			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_parse_aspect			gone			replaced by crates/rt-memory/src/aspect_plan.rs shape, the same rule for the aspect plan
+function	ws_rdf			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_seen_has			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_seen_set			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_slot			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_squeeze			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_squeeze_rows			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_vertplus_half			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it
+function	ws_wrf			gone			dead: only the Switch 2 camera gates (scripts/dropped.py) used it

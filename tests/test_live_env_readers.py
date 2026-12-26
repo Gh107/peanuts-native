@@ -11,7 +11,6 @@ VK = ROOT / 'engine/gfx/vk_android'
 # getenv readers of a live-table switch that run once, at start (the switch is not live there, and never was)
 START_ONLY = {
     ('engine/host/loader.c', 'DM_VK_PICTURE_ASPECT'),            # the aspect plan, when main is loaded
-    ('engine/host/android/wide_shape.h', 'DM_VK_PICTURE_ASPECT'),  # the cameras' shape, read once ("restart to change")
     ('engine/gfx/vk_android/vka_framegen.c', 'DM_LSFG'),          # settings_init: the start's settings; live lines go through nxhost_framegen_set
     ('engine/gfx/vk_android/vka_framegen.c', 'DM_LSFG_MULT'),
     ('engine/gfx/vk_android/vka_framegen.c', 'DM_LSFG_TARGET'),

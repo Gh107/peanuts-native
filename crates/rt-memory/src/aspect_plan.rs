@@ -104,8 +104,7 @@ fn number(s: &[u8]) -> Option<(i32, &[u8])> {
     Some((n, &s[end..]))
 }
 
-/// `<w>:<h>` as w / h. `None` for anything else, a shape outside 0.4..4, and one within 0.02 of 16:9 (the game as shipped):
-/// the rule of `engine/host/android/wide_shape.h`.
+/// `<w>:<h>` as w / h. `None` for anything else, a shape outside 0.4..4, and one within 0.02 of 16:9 (the game as shipped).
 pub fn shape(spec: &[u8]) -> Option<f64> {
     let (w, rest) = number(spec)?;
     let (h, rest) = number(rest.strip_prefix(b":")?)?;

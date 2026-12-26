@@ -230,7 +230,7 @@ them as host callbacks on rewriter gates and adds the vertical field-of-view cor
 The idea of changing the scene camera's aspect and of scaling the UI projection where it is copied into the draw info (two of their four sites, `main+0x45f9dc` and `main+0x803c94`, are the layout projection setups gated here) come from the `dkbwide` patch set of Lucas-blip-png's
 [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp) (`recomp/patches-dkb458752.txt`, GPL-3.0). The Android file re-expresses them as host callbacks on rewriter gates, reads the camera's
 values where the game uses them, squeezes the UI into the middle of the unchanged 16:9 frame instead of widening it, and adds the vertical field-of-view correction for pictures narrower than 16:9.
-It lives under `engine/host/android/` so the Mac and iPhone builds do not include it. The shared parts of both games' callbacks are in `engine/host/android/wide_shape.h`.
+It lives under `engine/host/android/` so the Mac and iPhone builds do not include it.
 
 **The optional Pokopia world-camera correction is GPL-3.0-or-later.**
 [`engine/host/android/pkp_aspect.c`](../engine/host/android/pkp_aspect.c) adapts the camera/FOV handling in

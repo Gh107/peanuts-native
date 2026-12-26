@@ -16,6 +16,7 @@ DROPPED = (   # (pattern, reason)
     ('engine/host/android/dkb_wide.c', 'Donkey Kong Bananza (Switch 2) aspect gates, OBS_DKB_WIDE'),
     ('engine/host/android/mkw_wide.c', 'Mario Kart World (Switch 2) aspect gates, OBS_MKW_WIDE'),
     ('engine/host/android/oot_wide.c', 'Ocarina of Time (Switch 2 profile 0400486024DEC000) aspect gates, OBS_OOT_WIDE'),
+    ('engine/host/android/wide_shape.h', 'what those three shared'),
     ('engine/host/android/mtf_size.c', 'Mario Tennis Fever (Switch 2) scene size gate, OBS_MTF_SIZE'),
     ('engine/host/android/pkp_aspect.c', 'Pokopia (Switch 2) camera gates, OBS_PKP_*'),
     ('engine/host/tests/t_dkb_wide.c', 'test of dkb_wide.c'),
