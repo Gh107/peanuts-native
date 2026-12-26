@@ -1797,6 +1797,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) b2t_mirror;
     /**
+     * `DM_VK_IMG_IDLE_WB`: opt-in two-phase idle GPU-written texture write-back before eviction (default `false`).
+     */
+    PN_ATOMIC(bool) img_idle_wb;
+    /**
      * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
      * giving the storage back).
      */
