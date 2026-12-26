@@ -2173,11 +2173,22 @@ void pn_hz_pad_publish(struct PnNpadState *state,
                        uint64_t buttons);
 
 /**
- * How many vibration handles a game that has room for `room` gets of a controller of this style: a single Joy-Con has one
- * motor, every other controller two.
+ * The style bit a vibration handle is for, or 0 for one no controller here has. Byte 0 of a handle is the SDK's style index
+ * (FullKey 3, Handheld 4, JoyLeft 6, JoyRight 7), byte 1 the npad id, byte 2 the motor (libnx hid.c
+ * `_hidGetVibrationDeviceHandles`).
  */
-int32_t pn_hz_pad_motors(uint32_t style,
-                         int32_t room);
+uint32_t pn_hz_pad_vib_style(uint32_t handle);
+
+/**
+ * Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+ *
+ * # Safety
+ * `out` holds `room` handles.
+ */
+int32_t pn_hz_pad_vib_handles(uint32_t *out,
+                              int32_t room,
+                              uint32_t id,
+                              uint32_t style);
 
 /**
  * The launcher says whom to tell; NULL for nobody.

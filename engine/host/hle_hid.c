@@ -891,14 +891,11 @@ HLE_FORCE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_1
           int, h_hid_SixStates, SixAxisState *out, int n, const uint32_t *h) {
     { static _Atomic int said; if (n > 0 && !atomic_exchange(&said, 1)) LOG("hid: the game reads %d six-axis state%s at a time%s", n, n == 1 ? "" : "s", n == 1 ? "" : " (each the sample of its time)"); }   // once, for a motion report
     return six_states(out, n, *h); }
-// Vibration handles: byte 0 = SDK style index (FullKey 3, Handheld 4, JoyLeft 6, JoyRight 7), byte 1 = npad id, byte 2 = motor.
-// See libnx hid.c _hidGetVibrationDeviceHandles. Only the styles this host connects are exposed.
+// Vibration handles as libnx hid.c _hidGetVibrationDeviceHandles makes them (pads.rs). Only the styles this host connects are exposed.
 static uint32_t vib_targets(uint32_t h) {
-    unsigned type = h & 0xff, id = h >> 8 & 0xff, motor = h >> 16 & 0xff;
-    if (h >> 24 || motor > 1 || (type != 3 && type != 4 && type != 6 && type != 7)) return 0;
-    PnPad pad = pad_on(id);
-    if (pad.style != (1u << (type - 3))) return 0;
-    return dm_haptics_available() & pad.sources;
+    uint32_t style = pn_hz_pad_vib_style(h);
+    PnPad pad = pad_on(h >> 8 & 0xff);
+    return style && pad.style == style ? dm_haptics_available() & pad.sources : 0;
 }
 static void vib_send(const uint32_t *handles, const dm_vibration *values, int n) {
     if (!handles || !values || n <= 0) return;
@@ -936,9 +933,7 @@ HLE_FORCE("_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiR
         if (pn_env_get("DM_RUMBLE_LOG") && id) LOG("rumble: game asked for vibration handles of npad %u style %#x: none (connected style %#x, rumble %s)", *id, style, style_of(*id), dm_haptics_enabled() ? "on" : "off");
         return 0;
     }
-    uint32_t base = (*id << 8) | (3u + (uint32_t)__builtin_ctz(have));
-    int count = pn_hz_pad_motors(have, n);
-    for (int i = 0; i < count; i++) h[i] = base | (uint32_t)i << 16;
+    int count = pn_hz_pad_vib_handles(h, n, *id, have);
     if (pn_env_get("DM_RUMBLE_LOG")) LOG("rumble: game asked for vibration handles of npad %u style %#x: %d, first %#x", *id, style, count, h[0]);
     return count;
 }
