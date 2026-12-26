@@ -42,6 +42,15 @@ static void stable_sort(void *base, size_t n, size_t size, int (*cmp)(const void
 }
 #include "old_gpu_profile.h"
 static PnVkbGpMark marks[NQ]; static uint64_t times[NQ];
+// Field by field: a key has padding after its letter, which neither side sets
+static int same_step(const PnVkbGpStep *a, const PnVkbGpStep *b) {
+    if (a->nv != b->nv || a->nm != b->nm || a->nc != b->nc || a->nk != b->nk) return 0;
+    for (uint32_t i = 0; i < a->nk; i++) {
+        const PnVkbGpKey *x = &a->key[i], *y = &b->key[i];
+        if (x->k != y->k || x->key != y->key || x->pkey != y->pkey || x->n != y->n || x->work != y->work) return 0;
+    }
+    return 1;
+}
 
 int main(void) {
     static const char *const files[] = {"vka_draw.c", "vka_exec.c", "part end", "fsr3-pass", "vka_tex.c"};
@@ -62,7 +71,7 @@ int main(void) {
                 char c = what < 2 ? 'v' : what == 2 ? 'c' : "vmc"[R(3)]; uint64_t key = R(keys), pkey = R(keys) / 3, work = R(100000);
                 old_note(c, key, pkey, work); pn_vkb_gp_note(&w, c, key, pkey, work); if (c != 'c') draws++;
             }
-            if (memcmp(&w, &g_w, sizeof w)) { printf("a step differs\n"); return 1; }
+            if (!same_step(&w, &g_w)) { printf("a step differs\n"); return 1; }
             if (!R(3)) { passes++; if (R(8)) snprintf(o->desc, DESC, "%ux%u c%u %s", 64 + R(shapes), 360u, R(2), R(20) ? "" : "a description that is longer than the room a mark has for it, so that it ends early in the log"); }
             ops += !R(4);
             const char *file = files[R(5)]; int line = (int)R(lines);
