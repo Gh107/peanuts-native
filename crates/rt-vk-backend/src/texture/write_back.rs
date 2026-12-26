@@ -86,14 +86,39 @@ pub(super) fn is_linear_back(im: &PnTexImg) -> bool {
     )
 }
 
-/// Pool flags disallowed for idle block-linear write-back of untracked images:
+/// Pool flags disallowed for idle write-back of resting GPU-written images:
 /// CPU_NO_ACCESS (0x1), GPU_NO_ACCESS (0x8), SHADER_CODE (0x40), PHYSICAL (0x100), VIRTUAL (0x200).
 /// Normal CPU-accessible pools (e.g. CPU_UNCACHED/CPU_CACHED | GPU_CACHED = 0x22/0x24) stay eligible.
 pub(super) const IDLE_POOL_DISALLOWED: u32 = 0x1 | 0x8 | 0x40 | 0x100 | 0x200;
 
+/// Outcome of checking whether an image qualifies for idle write-back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IdleWbCheck {
+    Ok,
+    Pool,
+    Kind,
+}
+
+/// Pure pool eligibility predicate shared by linear and block-linear idle write-back.
+pub(super) fn idle_wb_pool_ok(pgen_live_match: bool, pool_sparse: bool, pool_flags: u32) -> bool {
+    pgen_live_match && !pool_sparse && (pool_flags & IDLE_POOL_DISALLOWED) == 0
+}
+
+/// Pure eligibility check for idle block-linear write-back (including `track == 0`).
+pub(super) fn idle_tiled_wb_kind_check(kind: &PnTiledWbKindIn) -> IdleWbCheck {
+    if !idle_wb_pool_ok(kind.pgen_live_match, kind.pool_sparse, kind.pool_flags) {
+        IdleWbCheck::Pool
+    } else if !tiled_wb_kind_layered(kind) {
+        IdleWbCheck::Kind
+    } else {
+        IdleWbCheck::Ok
+    }
+}
+
 /// Pure eligibility predicate for idle block-linear write-back of an image (including `track == 0`).
+#[cfg(test)]
 pub(super) fn idle_tiled_wb_kind_ok(kind: &PnTiledWbKindIn) -> bool {
-    (kind.pool_flags & IDLE_POOL_DISALLOWED) == 0 && tiled_wb_kind_layered(kind)
+    idle_tiled_wb_kind_check(kind) == IdleWbCheck::Ok
 }
 
 /// Every method here needs valid images and the cache's lock, but for [`Tex::write_back`].
@@ -134,10 +159,21 @@ impl Tex {
         live == im.pgen && tiled_wb_kind(&kind)
     }
 
-    /// Whether `im` (including untracked `track == 0` and multi-layer 2D array / cubemap textures
-    /// up to 32 layers) qualifies for opt-in idle block-linear write-back into its live CPU-accessible
-    /// storage pool. Live per-frame write-back keeps using [`Self::is_tiled_back`].
-    pub(super) unsafe fn is_tiled_back_idle(&self, im: &PnTexImg) -> bool {
+    /// Whether a linear texture's pool is live, non-sparse, and CPU-accessible for idle write-back.
+    pub(super) unsafe fn is_linear_back_idle(&self, im: &PnTexImg) -> bool {
+        if im.pgen == 0 {
+            return false;
+        }
+        let (mut pool_flags, mut sparse) = (0u32, 0);
+        // SAFETY: a plain query with room for its answers.
+        let live = unsafe { (self.host.images.pool_live)(im.pool, &mut pool_flags, &mut sparse) };
+        idle_wb_pool_ok(live == im.pgen, sparse != 0, pool_flags)
+    }
+
+    /// Classifies whether `im` (including untracked `track == 0` and multi-layer 2D array / cubemap
+    /// textures up to 32 layers) qualifies for opt-in idle block-linear write-back into its live
+    /// CPU-accessible storage pool. Checks image shape before taking the pool lock.
+    pub(super) unsafe fn check_tiled_back_idle(&self, im: &PnTexImg) -> IdleWbCheck {
         let mut kind = PnTiledWbKindIn {
             track: true,
             tf: false,
@@ -160,15 +196,28 @@ impl Tex {
             pool_sparse: false,
             pool_flags: 0,
         };
-        if !idle_tiled_wb_kind_ok(&kind) {
-            return false;
+        if !tiled_wb_kind_layered(&kind) {
+            return if im.pgen == 0 {
+                IdleWbCheck::Pool
+            } else {
+                IdleWbCheck::Kind
+            };
         }
         let mut sparse = 0;
         // SAFETY: a plain query with room for its answers.
         let live =
             unsafe { (self.host.images.pool_live)(im.pool, &mut kind.pool_flags, &mut sparse) };
         kind.pool_sparse = sparse != 0;
-        live == im.pgen && idle_tiled_wb_kind_ok(&kind)
+        kind.pgen_live_match = live == im.pgen;
+        idle_tiled_wb_kind_check(&kind)
+    }
+
+    /// Whether `im` (including untracked `track == 0` and multi-layer 2D array / cubemap textures
+    /// up to 32 layers) qualifies for opt-in idle block-linear write-back into its live CPU-accessible
+    /// storage pool. Live per-frame write-back keeps using [`Self::is_tiled_back`].
+    pub(super) unsafe fn is_tiled_back_idle(&self, im: &PnTexImg) -> bool {
+        // SAFETY: caller's contract.
+        unsafe { self.check_tiled_back_idle(im) == IdleWbCheck::Ok }
     }
 
     /// The GPU wrote `im`: `level` of it as a colour target, `part` of it, or all.

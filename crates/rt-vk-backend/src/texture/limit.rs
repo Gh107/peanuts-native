@@ -134,6 +134,7 @@ struct IdleWbPending {
     last_frame: u64,
     wb_fence: u64,
     prev_wb_fence: u64,
+    gw_seq: u64,
     expected_levels: u32,
     expected_layers: u32,
     tiled_done_mask: u32,
@@ -148,15 +149,120 @@ enum IdleWbDecision {
     Cancel,
 }
 
+/// Zero-allocation per-sweep skip-reason tally for resting GPU-written images.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct IdleWbSkips {
+    frame: u64,
+    not_idle: u32,
+    waits: u32,
+    holds: u32,
+    busy: u32,
+    rsc: u32,
+    fam: u32,
+    z: u32,
+    tf: u32,
+    base: u32,
+    special: u32,
+    already: u32,
+    cap: u32,
+    lin_pool: u32,
+    kind_lv: u32,
+    pflags: u32,
+    kind: u32,
+    cover: u32,
+    wb_due: u32,
+    top_serial: u64,
+    top_bytes: u64,
+    top_reason: &'static str,
+    top_is_pflags: bool,
+}
+
+impl IdleWbSkips {
+    /// Tracks the largest skipped resting GPU-written image, preferring non-`pflags` images so
+    /// CPU-accessible candidates (e.g. `serial 188`) are never hidden behind virtual-pool targets.
+    fn note_top(&mut self, serial: u64, bytes: u64, reason: &'static str, is_pflags: bool) {
+        let replace = match (self.top_is_pflags, is_pflags) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => bytes > self.top_bytes,
+        };
+        if replace || self.top_serial == 0 {
+            self.top_serial = serial;
+            self.top_bytes = bytes;
+            self.top_reason = reason;
+            self.top_is_pflags = is_pflags;
+        }
+    }
+
+    fn format_line(&self) -> String {
+        let top = if self.top_serial != 0 {
+            format!(
+                " (top: serial {} reason={})",
+                self.top_serial, self.top_reason
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "ctl: idle write-back skips (frame {}): not_idle={} waits={} holds={} busy={} rsc={} fam={} z={} tf={} base={} special={} already={} cap={} lin_pool={} kind_lv={} pflags={} kind={} cover={} wb_due={}{top}",
+            self.frame,
+            self.not_idle,
+            self.waits,
+            self.holds,
+            self.busy,
+            self.rsc,
+            self.fam,
+            self.z,
+            self.tf,
+            self.base,
+            self.special,
+            self.already,
+            self.cap,
+            self.lin_pool,
+            self.kind_lv,
+            self.pflags,
+            self.kind,
+            self.cover,
+            self.wb_due,
+        )
+    }
+}
+
 #[derive(Default)]
 struct IdleWbState {
     pending: Vec<IdleWbPending>,
     next_sweep_frame: u64,
+    last_skips: IdleWbSkips,
 }
 
 static IDLE_WB: Mutex<IdleWbState> = Mutex::new(IdleWbState {
     pending: Vec::new(),
     next_sweep_frame: 0,
+    last_skips: IdleWbSkips {
+        frame: 0,
+        not_idle: 0,
+        waits: 0,
+        holds: 0,
+        busy: 0,
+        rsc: 0,
+        fam: 0,
+        z: 0,
+        tf: 0,
+        base: 0,
+        special: 0,
+        already: 0,
+        cap: 0,
+        lin_pool: 0,
+        kind_lv: 0,
+        pflags: 0,
+        kind: 0,
+        cover: 0,
+        wb_due: 0,
+        top_serial: 0,
+        top_bytes: 0,
+        top_reason: "",
+        top_is_pflags: false,
+    },
 });
 static IDLE_WB_HAS_PENDING: AtomicBool = AtomicBool::new(false);
 static IDLE_WB_QUEUED_N: AtomicU64 = AtomicU64::new(0);
@@ -231,6 +337,15 @@ pub fn idle_wb_totals() -> (u64, u64, u64, u64) {
         IDLE_WB_BYTES.load(Relaxed),
         IDLE_WB_CANCELLED_N.load(Relaxed),
     )
+}
+
+fn idle_wb_complete_gw_seen(current: u64, queued_gw_seq: u64) -> u64 {
+    current.max(queued_gw_seq)
+}
+
+fn idle_wb_skips_line() -> String {
+    let state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+    state.last_skips.format_line()
 }
 
 fn idle_wb_fence_for_queue(recorded: u64, fence_last: u64) -> u64 {
@@ -317,6 +432,8 @@ pub struct PnVkbLimitHost {
     pub try_lock: Option<unsafe extern "C" fn() -> c_int>,
     /// Returns empty image memory blocks to Vulkan after background trim, null = none.
     pub trim_blocks: Option<unsafe extern "C" fn(drop_all_empty: c_int)>,
+    /// Current `PnTexGw::seq` sequence number for idle write-back `gw_seen` monotonicity, null = none.
+    pub gw_seq: Option<unsafe extern "C" fn() -> u64>,
 }
 
 /// The first `times` calls.
@@ -796,13 +913,13 @@ impl Tex {
             max_wg_x: self.dev.max_groups,
             is_switch2: im.L.is_switch2,
         };
+        let mut asked = [PnTiledWbLevelIn::default(); IDLE_WB_LEVELS];
+        let mut plans = [PnTiledWbLevelPlan::default(); IDLE_WB_LEVELS];
+        let mut groups = [PnTiledWbGroupPlan::default(); IDLE_WB_LEVELS];
         for layer in 0..n_layers {
-            let mut asked = [PnTiledWbLevelIn::default(); IDLE_WB_LEVELS];
             for (lv, slot) in asked[..n_lv].iter_mut().enumerate() {
                 *slot = self.level_back((&im.d, &im.L), mem, [lv as u32, layer], im.f.bpb.into());
             }
-            let mut plans = [PnTiledWbLevelPlan::default(); IDLE_WB_LEVELS];
-            let mut groups = [PnTiledWbGroupPlan::default(); IDLE_WB_LEVELS];
             let plan = plan_tiled_wb(&limits, &asked[..n_lv], &mut plans, &mut groups);
             if !plan.valid || plan.miss_mask != 0 || plan.n_levels as usize != n_lv {
                 return false;
@@ -872,6 +989,7 @@ impl Tex {
                             (*at).gpu_owned = 0;
                             (*at).from_mem = 1;
                             (*at).sb_ok = 0;
+                            (*at).gw_seen = idle_wb_complete_gw_seen((*at).gw_seen, entry.gw_seq);
                             if (*at).mode == PnTexContent::Zero as u8 {
                                 (*at).mode = PnTexContent::Fill as u8;
                             }
@@ -902,6 +1020,16 @@ impl Tex {
         }
         let mut queued = 0usize;
         let mut cap_hit = false;
+        let mut skips = IdleWbSkips {
+            frame,
+            ..Default::default()
+        };
+        let gw_seq = self
+            .host
+            .limit
+            .gw_seq
+            // SAFETY: a plain query.
+            .map_or(0, |f| unsafe { f() });
         // SAFETY: the live images while holding the cache lock.
         for &at in unsafe { (*c).live() } {
             if state.pending.len() >= IDLE_WB_MAX_PENDING {
@@ -909,32 +1037,70 @@ impl Tex {
             }
             // SAFETY: as above.
             let im = unsafe { &*at };
+            if im.gpu_owned == 0 || !im.par.is_null() {
+                continue;
+            }
             let rest =
                 im.last_frame != 0 && frame.saturating_sub(im.last_frame) >= PN_TEX_TL_GPU_FRAMES;
-            let waits = im.last_fence != 0 && done < im.last_fence;
-            let busy = im.holds != 0
-                || im.nkids != 0
-                || im.linger != 0
-                || im.is_video != 0
+            if !rest {
+                skips.not_idle += 1;
+                continue;
+            }
+            if im.last_fence != 0 && done < im.last_fence {
+                skips.waits += 1;
+                skips.note_top(im.serial, im.bytes, "waits", false);
+                continue;
+            }
+            if im.holds != 0 || im.nkids != 0 || im.linger != 0 {
+                skips.holds += 1;
+                skips.note_top(im.serial, im.bytes, "holds", false);
+                continue;
+            }
+            if im.rsc != 0 {
+                skips.rsc += 1;
+                skips.note_top(im.serial, im.bytes, "rsc", false);
+                continue;
+            }
+            if im.is_video != 0
                 || im.rw_pend != 0
                 || im.cpu_dirty != 0
-                || !im.par.is_null()
                 || im.wb_pending != 0
                 || im.tiled_wb_levels != 0
-                || im.rsc != 0;
-            let unsupported = im.m.z != 0
-                || im.m.fam != 0
-                || im.gl_ahb != 0
+            {
+                skips.busy += 1;
+                skips.note_top(im.serial, im.bytes, "busy", false);
+                continue;
+            }
+            if im.m.fam != 0 {
+                skips.fam += 1;
+                skips.note_top(im.serial, im.bytes, "fam", false);
+                continue;
+            }
+            if im.m.z != 0 {
+                skips.z += 1;
+                skips.note_top(im.serial, im.bytes, "z", false);
+                continue;
+            }
+            if im.tf != 0 || im.tf_in != 0 {
+                skips.tf += 1;
+                skips.note_top(im.serial, im.bytes, "tf", false);
+                continue;
+            }
+            if im.base != 0 {
+                skips.base += 1;
+                skips.note_top(im.serial, im.bytes, "base", false);
+                continue;
+            }
+            if im.gl_ahb != 0
                 || im.vbind != 0
                 || !im.vpool.is_null()
                 || !im.rs.is_null()
                 || im.astc_transcode != 0
                 || im.soft != 0
                 || im.pdead != 0
-                || im.tf != 0
-                || im.tf_in != 0
-                || im.base != 0;
-            if im.gpu_owned == 0 || !rest || waits || busy || unsupported {
+            {
+                skips.special += 1;
+                skips.note_top(im.serial, im.bytes, "special", false);
                 continue;
             }
             let already = state
@@ -942,6 +1108,12 @@ impl Tex {
                 .iter()
                 .any(|e| e.serial == im.serial || e.im_addr == at.addr());
             if !idle_wb_can_queue(state.pending.len(), queued, already) {
+                if already {
+                    skips.already += 1;
+                    skips.note_top(im.serial, im.bytes, "already", false);
+                    continue;
+                }
+                skips.cap += 1;
                 if queued >= IDLE_WB_CAP && state.pending.len() < IDLE_WB_MAX_PENDING {
                     cap_hit = true;
                     break;
@@ -953,19 +1125,43 @@ impl Tex {
                 && im.layers == 1
                 && im.d.levels <= 1
             {
-                IdleWbKind::Linear
-            } else if im.levels != 0
-                && im.levels <= u32::BITS
-                && im.layers != 0
-                && im.layers <= IDLE_WB_LAYERS
-                && im.d.levels == im.levels
                 // SAFETY: cache lock is held and `im` is valid.
-                && unsafe { self.is_tiled_back_idle(im) }
-                && self.tiled_wb_covers_all_idle(im)
+                if !unsafe { self.is_linear_back_idle(im) } {
+                    skips.lin_pool += 1;
+                    skips.note_top(im.serial, im.bytes, "lin_pool", true);
+                    continue;
+                }
+                IdleWbKind::Linear
+            } else if im.levels == 0
+                || im.levels > u32::BITS
+                || im.layers == 0
+                || im.layers > IDLE_WB_LAYERS
+                || im.d.levels != im.levels
             {
-                IdleWbKind::Tiled
-            } else {
+                skips.kind_lv += 1;
+                skips.note_top(im.serial, im.bytes, "kind_lv", false);
                 continue;
+            } else {
+                // SAFETY: cache lock is held and `im` is valid.
+                match unsafe { self.check_tiled_back_idle(im) } {
+                    super::write_back::IdleWbCheck::Ok => {}
+                    super::write_back::IdleWbCheck::Pool => {
+                        skips.pflags += 1;
+                        skips.note_top(im.serial, im.bytes, "pflags", true);
+                        continue;
+                    }
+                    super::write_back::IdleWbCheck::Kind => {
+                        skips.kind += 1;
+                        skips.note_top(im.serial, im.bytes, "kind", false);
+                        continue;
+                    }
+                }
+                if !self.tiled_wb_covers_all_idle(im) {
+                    skips.cover += 1;
+                    skips.note_top(im.serial, im.bytes, "cover", false);
+                    continue;
+                }
+                IdleWbKind::Tiled
             };
             let (serial, last_frame, prev_wb_fence, levels, layers) =
                 (im.serial, im.last_frame, im.wb_fence, im.levels, im.layers);
@@ -973,6 +1169,8 @@ impl Tex {
             unsafe {
                 (*c).write_back_due(at);
                 if (*at).wb_pending == 0 {
+                    skips.wb_due += 1;
+                    skips.note_top(serial, (*at).bytes, "wb_due", false);
                     continue;
                 }
                 crate::tail::writes_back();
@@ -993,6 +1191,7 @@ impl Tex {
                     last_frame,
                     wb_fence,
                     prev_wb_fence,
+                    gw_seq,
                     expected_levels,
                     expected_layers,
                     tiled_done_mask: 0,
@@ -1004,6 +1203,7 @@ impl Tex {
             IDLE_WB_QUEUED_N.fetch_add(1, Relaxed);
             queued += 1;
         }
+        state.last_skips = skips;
         state.next_sweep_frame = idle_wb_next_sweep_frame(frame, cap_hit);
     }
 
@@ -1443,6 +1643,23 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
                 "ctl: idle write-back total: queued={wb_q}, done={wb_d} ({:.1} MiB), cancelled={wb_c}",
                 wb_b as f64 / 1_048_576.0
             ));
+            lines.push(idle_wb_skips_line());
+        }
+        if super::vpool_spill::vpool_spill_enabled() {
+            let mut vc = super::vpool_spill::VpoolSpillCensus::default();
+            for im in t.images(c) {
+                let a = around(im);
+                let input = super::vpool_spill::VpoolSpillIn::from_img(
+                    im,
+                    now.frame,
+                    now.done,
+                    a.pool_live,
+                    a.pool_flags,
+                    a.pool_sparse,
+                );
+                vc.record(im, &input);
+            }
+            lines.push(vc.format_line());
         }
         lines
     };
@@ -1537,6 +1754,7 @@ mod tests {
             last_frame: 100,
             wb_fence: 50,
             prev_wb_fence: 10,
+            gw_seq: 33,
             expected_levels: 0,
             expected_layers: 0,
             tiled_done_mask: 0,
@@ -1670,6 +1888,7 @@ mod tests {
                 last_frame: 50,
                 wb_fence: 10,
                 prev_wb_fence: 0,
+                gw_seq: 0,
                 expected_levels: 0b11,
                 expected_layers: 0b111,
                 tiled_done_mask: 0,
@@ -1744,6 +1963,57 @@ mod tests {
                 }),
                 "pool_flags {bad_pf:#x} must be rejected"
             );
+            assert!(
+                !super::super::write_back::idle_wb_pool_ok(true, false, bad_pf),
+                "linear idle wb must reject pool_flags {bad_pf:#x}"
+            );
         }
+        assert!(super::super::write_back::idle_wb_pool_ok(true, false, 0x24));
+        assert!(!super::super::write_back::idle_wb_pool_ok(
+            false, false, 0x24
+        ));
+        assert!(!super::super::write_back::idle_wb_pool_ok(true, true, 0x24));
+        assert_eq!(
+            super::super::write_back::idle_tiled_wb_kind_check(&PnTiledWbKindIn {
+                pool_flags: 0x2a1,
+                ..base
+            }),
+            super::super::write_back::IdleWbCheck::Pool
+        );
+        assert_eq!(
+            super::super::write_back::idle_tiled_wb_kind_check(&PnTiledWbKindIn {
+                layers: 64,
+                ..base
+            }),
+            super::super::write_back::IdleWbCheck::Kind
+        );
+    }
+
+    #[test]
+    fn idle_wb_gw_seen_and_skip_tally() {
+        assert_eq!(idle_wb_complete_gw_seen(0, 42), 42);
+        assert_eq!(idle_wb_complete_gw_seen(50, 42), 50);
+        assert_eq!(idle_wb_complete_gw_seen(10, 0), 10);
+
+        let mut skips = IdleWbSkips {
+            frame: 600,
+            ..Default::default()
+        };
+        // Larger virtual-pool target must NOT hide a smaller CPU-accessible target (e.g. serial 188).
+        skips.pflags += 2;
+        skips.note_top(10, 20 << 20, "pflags", true);
+        skips.fam += 1;
+        skips.note_top(188, 6 << 20, "fam", false);
+        skips.note_top(11, 40 << 20, "pflags", true);
+        assert_eq!(skips.top_serial, 188);
+        assert_eq!(skips.top_reason, "fam");
+        let line = skips.format_line();
+        assert!(
+            line.contains("ctl: idle write-back skips (frame 600):"),
+            "{line}"
+        );
+        assert!(line.contains("fam=1"), "{line}");
+        assert!(line.contains("pflags=2"), "{line}");
+        assert!(line.contains("(top: serial 188 reason=fam)"), "{line}");
     }
 }

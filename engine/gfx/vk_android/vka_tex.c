@@ -1745,7 +1745,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .limit = {
             .now = now_ns, .memory = pn_hal_memory_sample, .image_heap = limit_heap, .trim = pn_hal_live_cache_trim, .cap = vka_hal_tex_cache_cap_bytes, .budget_mb = vka_hal_tex_cache_budget_mb,
             .available_mb = vka_hal_mem_avail_mb, .shared_bytes = vka_imem_zbytes, .file_backed = fb && *fb && !atoi(fb) ? NULL : vka_fileback_bytes, .movie = dm_movie_playing,
-            .gate = (int (*)(enum PnEpochGateId))tex_epoch_default, .try_lock = tex_trylock, .trim_blocks = vka_imem_trim,
+            .gate = (int (*)(enum PnEpochGateId))tex_epoch_default, .try_lock = tex_trylock, .trim_blocks = vka_imem_trim, .gw_seq = vka_tex_gw_seq,
         },
     };
     const VkPhysicalDeviceLimits *l = &V.props.limits;

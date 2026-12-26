@@ -4293,6 +4293,10 @@ typedef struct PnVkbLimitHost {
      * Returns empty image memory blocks to Vulkan after background trim, null = none.
      */
     void (*trim_blocks)(int drop_all_empty);
+    /**
+     * Current `PnTexGw::seq` sequence number for idle write-back `gw_seen` monotonicity, null = none.
+     */
+    uint64_t (*gw_seq)(void);
 } PnVkbLimitHost;
 
 /**

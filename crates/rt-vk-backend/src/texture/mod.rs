@@ -31,6 +31,7 @@ mod tiled_wb;
 mod upload;
 mod view_formats;
 pub(crate) mod vk;
+mod vpool_spill;
 mod write_back;
 
 pub use aliases::*;
