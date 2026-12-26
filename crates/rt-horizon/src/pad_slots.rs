@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/pad_slots.h.
 //! Which physical controller is which player (`engine/host/android/input_android.c` keeps the slots, under its lock).
 //!
