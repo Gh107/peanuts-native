@@ -36,6 +36,8 @@ static void log_line(const char *format, ...) {
     vsnprintf(text, sizeof text, format, a);
     va_end(a);
     if (!strncmp(text, "memory lifetime table", 21)) return;   // (rt-memory's own, whose words change with it)
+    if (!strncmp(text, "ctl: GPU-written images unused", 30)) return;   // (census diagnostic added later)
+    if (!strncmp(text, "dead GPU-written evicted total", 30)) return;   // (cumulative evicted counter diagnostic)
     for (char *s = text; *s; s++) {
         if (!strncmp(s, "0x", 2)) strtoull(s, &s, 16);   // (an address)
         put((uint8_t)*s);

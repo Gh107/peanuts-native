@@ -46,7 +46,7 @@ fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
 }
 
 fn proactive_sweep_due(next_at: u64, frame: u64) -> bool {
-    frame >= next_at || next_at.saturating_sub(frame) > PROACTIVE_BACKOFF_FRAMES
+    frame != 0 && (frame >= next_at || next_at.saturating_sub(frame) > PROACTIVE_BACKOFF_FRAMES)
 }
 
 fn next_proactive_frame(frame: u64, found_dead: bool) -> u64 {
@@ -413,7 +413,7 @@ impl Tex {
                     (0, most) | (most, 0) => most,
                     (limit, budget) => limit.min(budget),
                 };
-                pressed || urgent || most != 0 && self.total_bytes(c, frame) > most
+                pressed || most != 0 && self.total_bytes(c, frame) > most
             };
             on = short;
         }
@@ -847,9 +847,8 @@ impl Tex {
         };
         let pressed = b.state.pressed;
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
-        let (dead_n, dead_bytes, dead_sup, dead_orp) = dead_evicted_totals();
         format!(
-            "texture cache: limit {:.0} MiB, images {:.0} MiB in {n} (working set {:.0} MiB), MemAvailable {:.0} of {:.0} MiB (reserve {:.0}, {}), PSI some avg10 {:.1} % / full {:.1} % ({}); made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written evicted {} ({:.0} MiB), drawn once kept {} ({:.0} MiB); dead GPU-written evicted {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
+            "texture cache: limit {:.0} MiB, images {:.0} MiB in {n} (working set {:.0} MiB), MemAvailable {:.0} of {:.0} MiB (reserve {:.0}, {}), PSI some avg10 {:.1} % / full {:.1} % ({}); made {} images ({:.0} MiB), evicted {} ({:.0} MiB); GPU-written evicted {} ({:.0} MiB), drawn once kept {} ({:.0} MiB)",
             mib(b.limit),
             mib(bytes),
             mib(b.ws),
@@ -881,8 +880,7 @@ impl Tex {
             b.gpu_gone_n,
             mib(b.gpu_gone_bytes),
             b.once_n,
-            mib(b.once_bytes),
-            mib(dead_bytes)
+            mib(b.once_bytes)
         )
     }
 }
@@ -1008,6 +1006,11 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
         };
         let mut lines = census(t.images(c), &now);
         lines.push(way_back_line(t.images(c), t.frame(), around));
+        let (dead_n, dead_bytes, dead_sup, dead_orp) = dead_evicted_totals();
+        lines.push(format!(
+            "dead GPU-written evicted total: {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
+            dead_bytes as f64 / 1_048_576.0
+        ));
         lines
     };
     lines.into_iter().for_each(|line| t.log(line));
