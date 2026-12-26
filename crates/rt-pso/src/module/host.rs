@@ -157,6 +157,18 @@ impl Host {
         let out = unsafe { self.c.capture?(key, w.as_ptr(), w.len(), &mut n) };
         taken(out, n)
     }
+
+    /// Whether `DM_VK_FS_NAN_ZERO` requests finite-output sanitization for fragment shader `key`.
+    pub fn fs_nan_zero_wanted(&self, key: u64) -> bool {
+        match self.cfg.fs_nan_zero_mode {
+            1 => true,
+            2 => {
+                let n = (self.cfg.fs_nan_zero_nkeys as usize).min(self.cfg.fs_nan_zero_keys.len());
+                self.cfg.fs_nan_zero_keys[..n].contains(&key)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The words a function of the replay made, its memory given back.

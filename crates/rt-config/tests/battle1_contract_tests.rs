@@ -571,6 +571,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(cfg.tex.pool_fb);
     assert!(!cfg.tex.share_miss);
     assert!(cfg.tex.sparse_res);
+    assert!(!cfg.tex.tex_mip_writeback);
 
     // PnExecConfig
     assert_eq!(cfg.exec.nanscan_serial, 0);
@@ -629,7 +630,47 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(!cfg.shader.spec_fold, "off until measured");
     assert!(!cfg.shader.pos_invariant, "off until measured");
     assert_eq!(cfg.shader.fold, 1);
+    assert_eq!(cfg.shader.fs_nan_zero_mode, 0);
+    assert_eq!(cfg.shader.fs_nan_zero_nkeys, 0);
     assert_eq!(cfg.pso.adapt, 1, "on by default");
+}
+
+#[test]
+fn fs_nan_zero_and_tex_mip_writeback_parse() {
+    let parse = |key: &'static str, val: &'static str| {
+        let mut cfg = PnEngineConfig::cool_baseline();
+        cfg.apply_env_with(|k| (k == key).then(|| val.to_owned()));
+        cfg
+    };
+
+    assert!(!parse("DM_VK_TEX_MIP_WRITEBACK", "0").tex.tex_mip_writeback);
+    assert!(parse("DM_VK_TEX_MIP_WRITEBACK", "1").tex.tex_mip_writeback);
+
+    let off = parse("DM_VK_FS_NAN_ZERO", "0");
+    assert_eq!(off.shader.fs_nan_zero_mode, 0);
+    assert_eq!(off.shader.fs_nan_zero_nkeys, 0);
+
+    let all1 = parse("DM_VK_FS_NAN_ZERO", "1");
+    assert_eq!(all1.shader.fs_nan_zero_mode, 1);
+
+    let all_star = parse("DM_VK_FS_NAN_ZERO", "*");
+    assert_eq!(all_star.shader.fs_nan_zero_mode, 1);
+
+    let keys = parse("DM_VK_FS_NAN_ZERO", "0xdeadbeef, 0123456789abcdef");
+    assert_eq!(keys.shader.fs_nan_zero_mode, 2);
+    assert_eq!(keys.shader.fs_nan_zero_nkeys, 2);
+    assert_eq!(keys.shader.fs_nan_zero_keys[0], 0xdead_beef);
+    assert_eq!(keys.shader.fs_nan_zero_keys[1], 0x0123_4567_89ab_cdef);
+
+    let many_str = (1..=40u64)
+        .map(|i| format!("{i:016x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut cfg = PnEngineConfig::cool_baseline();
+    cfg.apply_env_with(|k| (k == "DM_VK_FS_NAN_ZERO").then(|| many_str.clone()));
+    assert_eq!(cfg.shader.fs_nan_zero_mode, 2);
+    assert_eq!(cfg.shader.fs_nan_zero_nkeys, 32);
+    assert_eq!(cfg.shader.fs_nan_zero_keys[31], 32);
 }
 
 #[test]

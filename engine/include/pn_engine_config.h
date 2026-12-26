@@ -2618,6 +2618,10 @@ typedef struct PnTexConfig {
      * `DM_VK_SPARSE_RES`: enable sparse residency for large sparse-pool textures (default `true`).
      */
     bool sparse_res;
+    /**
+     * `DM_VK_TEX_MIP_WRITEBACK`: opt-in idle mip/tiled write-back for CPU-accessible GPU-painted textures (default `false`).
+     */
+    bool tex_mip_writeback;
 } PnTexConfig;
 
 /**
@@ -2867,6 +2871,18 @@ typedef struct PnShaderConfig {
      * 4 `pos_invariant`.
      */
     int32_t fold;
+    /**
+     * `DM_VK_FS_NAN_ZERO`: up to 32 explicit hex fragment shader keys whose color outputs sanitize NaN/Inf to `0.0`.
+     */
+    uint64_t fs_nan_zero_keys[32];
+    /**
+     * `DM_VK_FS_NAN_ZERO`: `0` = off (default), `1` = all fragment shaders (`1`/`*`), `2` = explicit `fs_nan_zero_keys`.
+     */
+    int32_t fs_nan_zero_mode;
+    /**
+     * Number of valid entries in `fs_nan_zero_keys` (`0..=32`).
+     */
+    uint32_t fs_nan_zero_nkeys;
 } PnShaderConfig;
 
 /**

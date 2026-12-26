@@ -66,6 +66,7 @@ pub(super) struct Said {
     quads_refused: Few,
     quads: Few,
     log2: Few,
+    nan_zero: Few,
     precise: Few,
     bypassed: Few,
     bypass_refused: Few,
@@ -333,6 +334,25 @@ impl Maker {
                     "pixel shader {:016x}: {n} log2 that only a condition uses kept from a negative operand (DM_VK_GUARDED_LOG2)",
                     sh.key
                 ));
+            }
+        }
+        // DM_VK_FS_NAN_ZERO (fout_finite.rs): sanitize NaN/Inf fragment color output stores to 0.0
+        if stage == FS && h.fs_nan_zero_wanted(sh.key) {
+            match step(|| fout_finite(&w)) {
+                Ok(Some(o)) => {
+                    w = o;
+                    if self.said.nan_zero.within(8) {
+                        h.log(&format!(
+                            "pixel shader {:016x}: non-finite colour outputs replaced with 0.0 (DM_VK_FS_NAN_ZERO)",
+                            sh.key
+                        ));
+                    }
+                }
+                Err(why) if self.said.nan_zero.within(8) => h.red(&format!(
+                    "pixel shader {:016x}: colour output finite check failed: {why}",
+                    sh.key
+                )),
+                _ => {}
             }
         }
         // DM_VK_PRECISE_POS (precise_pos.rs has the why): Arm's driver left parts of Super Mario Odyssey's ground undrawn
