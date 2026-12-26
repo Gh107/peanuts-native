@@ -33,6 +33,7 @@ static void not_here(void) { abort(); }
 #define tex_epoch_default not_here
 #define pn_env_get(name) NULL
 static void vka_imem_trim(int drop_all_empty) { (void)drop_all_empty; }
+static uint64_t vka_tex_gw_seq(void) { return 0; }
 #endif
 // An image's end, which the swaps bring about
 static _Atomic uint64_t g_retiring_bytes;
