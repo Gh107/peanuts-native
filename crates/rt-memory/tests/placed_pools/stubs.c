@@ -178,6 +178,22 @@ static void sim_pend_wait(uint64_t lo, uint64_t hi) {
 #define pn_mem_pend_done sim_pend_done
 #define pn_mem_pend_wait sim_pend_wait
 
+// Pages that go back to the system: how often each has gone, by its number in the simulated range (inputs.c SPACE)
+static uint32_t gone[256];
+static uint32_t *gone_at(uintptr_t a) { return &gone[(a - 0x40a0800000ull) >> 12 & 255]; }
+static void pages_go(uintptr_t lo, uintptr_t hi) { for (uintptr_t a = lo; a < hi; a += 4096) ++*gone_at(a); }
+static void *sim_mmap(uintptr_t lo, uint64_t n) {   // vka_mem_release's
+    uintptr_t hi = lo + n;
+    if (lock_of(&g_pl)->owner != self) die("pages go back to the system without the table's lock");
+    if (pending_over(lo, hi)) die("pages go back to the system while a give-back reads them");
+    pages_go(lo, hi); return (void *)lo;
+}
+#define PROT_NONE 0
+#define MAP_FAILED ((void *)-1)
+#define mmap(at, n, prot, flags, fd, offset) sim_mmap((uintptr_t)(at), n)
+#define mprotect(at, n, prot) ((void)0)
+#define plat_mem_name_guest(at, n) ((void)0)
+
 // The give-back thread (crates/rt-memory ffi.rs pn_mem_linger_start), likewise: it looks whenever it has its turn, and now and then it sweeps
 static const PnLingerHost *linger_host;
 static void *linger_thread(void *arg) {

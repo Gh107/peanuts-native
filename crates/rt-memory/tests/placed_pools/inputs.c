@@ -5,7 +5,7 @@
 // 2: it does not ask; 4: nothing is given back to the system; 8: there is no memory now and then)
 enum { PAGES = 128, POOLS = 64, ASKS = 6 };
 #define SPACE 0x40a0800000ull
-typedef struct { uintptr_t mem; uint64_t size; int live, dying, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off, rounds; } asked[ASKS]; } game_pool;
+typedef struct { uintptr_t mem; uint64_t size; int live, dying, ending, busy, nasks; struct { uintptr_t a, e; const char *by; int put_off, rounds; } asked[ASKS]; } game_pool;
 static game_pool pools[POOLS];
 static int joining; static uint64_t steps, turns, looked, counts[9]; static int seed, while_recording, no_replay_asks, no_releases, no_memory, never_memory;
 static _Noreturn void die(const char *fmt, ...) {
@@ -50,7 +50,9 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
 static void unplace(const seg_t *s) {   // waits for the GPU: for the submission that is being recorded, too
     (void)s; if (recording == self) die("the replay thread waits for the submission it records");
     if (recording >= 0) wait_for(FOR_GPU, NULL, submission);
+    uint32_t was[256]; memcpy(was, gone, sizeof was);   // the protections are read here, the bytes after the turn: no page may go in between (SIGSEGV)
     event("gave back %#lx-%#lx", (unsigned long)s->lo, (unsigned long)s->hi); turn(); counts[1]++;
+    for (uintptr_t a = s->lo; a < s->hi; a += 4096) if (*gone_at(a) != was[gone_at(a) - gone]) die("page %#lx went back to the system while a give-back reads it", (unsigned long)a);
 }
 static int compact(uintptr_t lo, uintptr_t hi) { holes_cut(lo, hi); return 1; }
 // ---------- What must hold ----------
@@ -68,9 +70,9 @@ static void check(void) {
     }
 }
 static struct { uintptr_t lo, hi; } returned[THREADS];   // the memory each thread is giving back to the system
-static int taken(uintptr_t lo, uintptr_t hi) {
+static int taken(uintptr_t lo, uintptr_t hi, int but_ending) {
     for (int i = 0; i < THREADS; i++) if (returned[i].lo < hi && lo < returned[i].hi) return 1;
-    for (int i = 0; i < POOLS; i++) if ((pools[i].live || pools[i].dying) && pools[i].mem < hi && lo < pools[i].mem + pools[i].size) return 1;
+    for (int i = 0; i < POOLS; i++) if ((pools[i].live || (pools[i].dying && !(but_ending && pools[i].ending))) && pools[i].mem < hi && lo < pools[i].mem + pools[i].size) return 1;
     return 0;
 }
 // ---------- The game ----------
@@ -91,7 +93,7 @@ static game_pool *any(int unused) {
 static void make(void) {
     game_pool *p = NULL; for (int i = 0; i < POOLS && !p; i++) if (!pools[i].live && !pools[i].dying) p = &pools[i];
     uint64_t n = below(8) ? 1 + below(16) : 1 + below(48), at = below(PAGES - n);
-    if (!p || (taken(SPACE + at * 4096, SPACE + (at + n) * 4096) && (below(8) || returned[1].hi || returned[2].hi))) return;   // (now and then over one that is still there, or goes just now)
+    if (!p || (taken(SPACE + at * 4096, SPACE + (at + n) * 4096, 0) && (below(8) || returned[1].hi || returned[2].hi))) return;   // (now and then over one that is still there, or goes just now)
     for (int i = 0; i < POOLS; i++) if ((pools[i].live || pools[i].dying) && pools[i].mem == SPACE + at * 4096) return;
     *p = (game_pool){.mem = SPACE + at * 4096, .size = n * 4096, .dying = 1};
     event("makes %#lx-%#lx", (unsigned long)p->mem, (unsigned long)(p->mem + p->size)); gpb_pool_add((void *)p->mem, p->size); p->dying = 0; p->live = 1; counts[3]++;
@@ -99,7 +101,7 @@ static void make(void) {
 }
 static void finalize(void) {
     game_pool *p = any(1); if (!p) return;
-    p->live = 0; p->dying = 1; event("ends %#lx-%#lx", (unsigned long)p->mem, (unsigned long)(p->mem + p->size)); POOL_DEL((void *)p->mem, p->size); p->dying = 0; event("ended %#lx-%#lx", (unsigned long)p->mem, (unsigned long)(p->mem + p->size)); counts[4]++;
+    p->live = 0; p->dying = p->ending = 1; event("ends %#lx-%#lx", (unsigned long)p->mem, (unsigned long)(p->mem + p->size)); POOL_DEL((void *)p->mem, p->size); p->dying = p->ending = 0; event("ended %#lx-%#lx", (unsigned long)p->mem, (unsigned long)(p->mem + p->size)); counts[4]++;
 }
 static void *game_thread(void *arg) {
     (void)arg;
@@ -109,8 +111,10 @@ static void *game_thread(void *arg) {
         if (what < 7 || live < 3) make();
         else if (what < 12 || live > 20) finalize();
         else if (what < 19) { game_pool *p = any(0); if (p) ask(p, "game's"); }
-        else {   // the game's allocator gives pages no pool is over back to the system
-            uint64_t n = 1 + below(12); uintptr_t lo = SPACE + below(PAGES - n) * 4096; if (!taken(lo, lo + n * 4096)) { event("releases %#lx-%#lx", (unsigned long)lo, (unsigned long)(lo + n * 4096)); returned[self].lo = lo; returned[self].hi = lo + n * 4096; vka_mem_release(lo, lo + n * 4096); returned[self].hi = 0; counts[5]++; }
+        else {   // the game's allocator gives pages back to the system that no pool is over, or one that another thread ends right now (Xenoblade Chronicles X)
+            uint64_t n = 1 + below(12); uintptr_t lo = SPACE + below(PAGES - n) * 4096;
+            for (int k = 0; k < POOLS; k++) if (pools[k].ending && below(2)) { lo = pools[k].mem; n = pools[k].size >> 12; break; }
+            if (!taken(lo, lo + n * 4096, 1)) { event("releases %#lx-%#lx", (unsigned long)lo, (unsigned long)(lo + n * 4096)); returned[self].lo = lo; returned[self].hi = lo + n * 4096; if (!vka_mem_release(lo, lo + n * 4096)) { turn(); pages_go(lo, lo + n * 4096); } returned[self].hi = 0; counts[5]++; }
         }
         turn();
     }
