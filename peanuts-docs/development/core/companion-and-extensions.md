@@ -315,7 +315,7 @@ The dual-screen state machine supports three modes shared identically between Ru
 - `(false, true)`: `LIVE_CROP -> APPS -> LIVE_CROP` (`COMPANION -> LIVE_CROP`)
 - `(false, false)`: always `APPS`
 
-In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state behavior when `liveCropAvailable` is `false`, and cycles `COMPANION -> LIVE_CROP -> APPS -> COMPANION` when `liveCropAvailable` is `true`.
+In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state behavior when `liveCropAvailable` is `false`, and cycles `COMPANION -> LIVE_CROP -> APPS -> COMPANION` when `liveCropAvailable` is `true`. Before enabling `liveCropAvailable` in production, align `GameLive.secondScreen`, `GameActivity.fourFingerTap`, and `BottomScreen` with the `"live_crop"` state broadcast and three-mode cycle.
 
 ### Declarative kit crop presets
 
@@ -325,11 +325,11 @@ In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state beha
 crop <id> <x> <y> <w> <h> [fit|fill] [label...]
 ```
 
-Identifiers must be non-empty ASCII (`[A-Za-z0-9_.-]`, max `64` bytes, rejecting `.` and `..`). Coordinates and sizes must be finite with `x >= 0`, `y >= 0`, `w > 0`, `h > 0`, `x + w <= 1.0`, and `y + h <= 1.0`. The optional mode token defaults to `fit` (centered aspect-ratio letterboxing/pillarboxing).
+Identifiers must be non-empty ASCII (`[A-Za-z0-9_.-]`, max `64` bytes, rejecting `.` and `..`). Coordinates and sizes must be finite with `x >= 0`, `y >= 0`, `w > 0`, `h > 0`, `x + w <= 1.0`, and `y + h <= 1.0` (with a `2.5e-7`, ~2 ULP tolerance for `f32` decimal sums such as `0.8 + 0.2`; `-0.0` origins normalize to `+0.0`). The optional mode token defaults to `fit` (centered aspect-ratio letterboxing/pillarboxing).
 
 ### Zero-idle live-crop present core (`crates/rt-vk-backend/src/present/crop.rs`)
 
-`PnVkbLiveCropRect` carries normalized `[0.0, 1.0]` source bounds (`enabled`, `x`, `y`, `w`, `h`, `aspect_fit`) and resolves into pixel-space `PnVkbCropBlit` (`src_part`, `dst_place`) via `resolve_crop` with clamping, `bottom_up` Y inversion, and `i32::MAX` bounds checks. When inactive, `pn_vkb_live_crop_resolve` fast-paths on a single `Relaxed` atomic load (`LIVE_CROP_ACTIVE`) without locking. `vka_present.c` remains at its 791-line ceiling, so live-crop blit hook wiring is staged next once C headroom or a Rust present path replaces it; `CompanionDisplayController.setMode(LIVE_CROP)` currently performs a stub hide/log transition.
+`PnVkbLiveCropRect` carries normalized `[0.0, 1.0]` source bounds (`enabled`, `x`, `y`, `w`, `h`, `aspect_fit`) and resolves into pixel-space `PnVkbCropBlit` (`src_part`, `dst_place`) via `resolve_crop` with clamping, `bottom_up` Y inversion, and `i32::MAX` bounds checks. When inactive, `pn_vkb_live_crop_resolve` fast-paths on a single `Acquire` atomic load (`LIVE_CROP_ACTIVE`) without locking. `vka_present.c` remains at its 791-line ceiling, so live-crop blit hook wiring is staged next once C headroom or a Rust present path replaces it; `CompanionDisplayController.setMode(LIVE_CROP)` currently performs a stub hide/log transition.
 
 ## Authorship and credits
 

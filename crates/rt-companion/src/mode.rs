@@ -120,6 +120,8 @@ pub fn parse_crop_preset_line(line: &str) -> Option<PnLiveCropPreset> {
 
     let x = xs.parse::<f32>().ok()?;
     let y = ys.parse::<f32>().ok()?;
+    let x = if x == 0.0 { 0.0 } else { x };
+    let y = if y == 0.0 { 0.0 } else { y };
     let w = ws.parse::<f32>().ok()?;
     let h = hs.parse::<f32>().ok()?;
 
@@ -225,6 +227,11 @@ mod tests {
         let bare = parse_crop_preset_line("crop top 0 0 1 0.5").expect("bare preset");
         assert!(bare.aspect_fit);
         assert_eq!(bare.label, "");
+
+        let neg_zero =
+            parse_crop_preset_line("crop origin -0.0 -0.0 0.5 0.5").expect("normalized -0.0");
+        assert_eq!(neg_zero.x.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(neg_zero.y.to_bits(), 0.0_f32.to_bits());
 
         for bad in [
             "",

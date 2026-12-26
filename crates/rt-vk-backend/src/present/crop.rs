@@ -180,12 +180,12 @@ pub extern "C" fn pn_vkb_live_crop_clear() {
 /// Returns whether a valid live-crop rectangle is currently active (single atomic load).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_live_crop_active() -> bool {
-    LIVE_CROP_ACTIVE.load(Ordering::Relaxed)
+    LIVE_CROP_ACTIVE.load(Ordering::Acquire)
 }
 
 /// Resolves the active live crop into `out` when enabled.
 ///
-/// Fast-paths on a single `Relaxed` atomic load without locking when inactive.
+/// Fast-paths on a single `Acquire` atomic load without locking when inactive.
 ///
 /// # Safety
 ///
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn pn_vkb_live_crop_resolve(
     bottom_up: bool,
     out: *mut PnVkbCropBlit,
 ) -> bool {
-    if out.is_null() || !LIVE_CROP_ACTIVE.load(Ordering::Relaxed) {
+    if out.is_null() || !LIVE_CROP_ACTIVE.load(Ordering::Acquire) {
         return false;
     }
     let rect = *LIVE_CROP.lock().unwrap_or_else(PoisonError::into_inner);
