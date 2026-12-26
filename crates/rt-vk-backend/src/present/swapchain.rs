@@ -821,7 +821,14 @@ mod tests {
             (count(1, 0, false), count(2, 2, false), count(4, 0, false)),
             (3, 2, 4)
         );
-        assert_eq!((count(12, 0, false), count(3, 64, false)), (8, 3));
+        assert_eq!(
+            (
+                count(12, 0, false),
+                count(3, 64, false),
+                count(100, 0, false)
+            ),
+            (12, 3, 64)
+        );
         assert_eq!(
             (count(1, 0, true), count(3, 4, true), count(6, 0, true)),
             (5, 4, 6)
