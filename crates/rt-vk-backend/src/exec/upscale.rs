@@ -23,6 +23,9 @@ use rt_config::PnLiveControls;
 use rt_ir::objects::PnNvnTexture;
 use rt_ir::{DLSS_COLOR, DLSS_DEPTH, DLSS_MOTION, DLSS_OUTPUT, PDlss};
 use rt_rendergraph::t2t_path::{PnRgRectPair, pn_rg_clamp_rect_pair};
+use rt_texture::format::{
+    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_STORAGE_IMAGE, vk::R16G16B16A16_SFLOAT,
+};
 use rt_texture::image::PnTexImg;
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr::null_mut;
@@ -432,11 +435,6 @@ pub const PN_VKB_DLSS_W_LUMA1: u32 = 8;
 pub const PN_VKB_DLSS_W_H0: u32 = 9;
 pub const PN_VKB_DLSS_W_H1: u32 = 10;
 pub const PN_VKB_DLSS_W_COUNT: u32 = 11;
-
-const VK_FORMAT_R16G16B16A16_SFLOAT: i32 = 97;
-const FORMAT_FEATURE_STORAGE_IMAGE: u32 = 0x20;
-const FORMAT_FEATURE_BLIT_SRC: u32 = 0x400;
-const FORMAT_FEATURE_BLIT_DST: u32 = 0x800;
 
 /// Snapdragon GSR2 3-pass tuning parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1039,8 +1037,8 @@ impl DlssState {
             ));
             return false;
         }
-        let features = (host.format_features)(VK_FORMAT_R16G16B16A16_SFLOAT);
-        if features & FORMAT_FEATURE_STORAGE_IMAGE == 0 || features & FORMAT_FEATURE_BLIT_SRC == 0 {
+        let features = (host.format_features)(R16G16B16A16_SFLOAT);
+        if features & FEAT_STORAGE_IMAGE == 0 || features & FEAT_BLIT_SRC == 0 {
             log.red("DLSS stand-in: RGBA16F is no storage image / blit source here: the bilinear blit instead");
             return false;
         }
@@ -1053,7 +1051,7 @@ impl DlssState {
         if self.blit_fmt != fmt {
             let features = (host.format_features)(fmt);
             self.blit_fmt = fmt;
-            self.blit_ok = features & FORMAT_FEATURE_BLIT_DST != 0;
+            self.blit_ok = features & FEAT_BLIT_DST != 0;
             if !self.blit_ok {
                 log.red(&format!(
                     "DLSS stand-in: the output's VkFormat {fmt} is no blit destination: the bilinear blit instead"
@@ -1706,7 +1704,7 @@ mod tests {
     extern "C" fn fake_format_features(fmt: i32) -> u32 {
         FAKE.with(|f| {
             let f = f.borrow();
-            if fmt == VK_FORMAT_R16G16B16A16_SFLOAT {
+            if fmt == 97 {
                 f.features_rgba16f
             } else {
                 f.features_other
@@ -1913,8 +1911,8 @@ mod tests {
             *f.borrow_mut() = FakeDlss {
                 push_desc: true,
                 init_rc: 0,
-                features_rgba16f: FORMAT_FEATURE_STORAGE_IMAGE | FORMAT_FEATURE_BLIT_SRC,
-                features_other: FORMAT_FEATURE_BLIT_DST,
+                features_rgba16f: 0x0000_0002 | 0x0000_0400, // STORAGE_IMAGE | BLIT_SRC
+                features_other: 0x0000_0800,                 // BLIT_DST
                 depth_img: d_img,
                 motion_img: m_img,
                 ..FakeDlss::default()
@@ -2415,11 +2413,22 @@ mod tests {
         assert_eq!(FAKE.with(|f| f.borrow().init_count), 1);
 
         reset_fake(0, 0);
-        FAKE.with(|f| f.borrow_mut().features_rgba16f = FORMAT_FEATURE_STORAGE_IMAGE);
+        FAKE.with(|f| f.borrow_mut().features_rgba16f = 0x0000_0002); // STORAGE_IMAGE only
         let mut st = DlssState::new();
         assert!(!st.ready(&host, &log));
 
         reset_fake(0, 0);
+        FAKE.with(|f| f.borrow_mut().features_rgba16f = 0x0000_0400); // BLIT_SRC only
+        let mut st = DlssState::new();
+        assert!(!st.ready(&host, &log));
+
+        reset_fake(0, 0);
+        FAKE.with(|f| f.borrow_mut().features_rgba16f = 0x0000_0020 | 0x0000_0400); // wrong bit (0x20), must reject
+        let mut st = DlssState::new();
+        assert!(!st.ready(&host, &log));
+
+        reset_fake(0, 0);
+        FAKE.with(|f| f.borrow_mut().features_rgba16f = 0x0000_0002 | 0x0000_0400); // STORAGE_IMAGE | BLIT_SRC
         let mut st = DlssState::new();
         assert!(st.ready(&host, &log));
         assert!(st.ready(&host, &log)); // cached success
