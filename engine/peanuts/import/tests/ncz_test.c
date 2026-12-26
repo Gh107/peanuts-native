@@ -95,7 +95,7 @@ int main(void) {
     snprintf(keys, sizeof keys, "%s/prod.keys", dir); fx_keys_make(&k, keys);
     if (nximport_keys(keys)) { printf("the fixture's keys do not load: %s\n", nximport_last_error()); return 2; }
     fx_game(&k, dir, "plain", TID, 0, 0, &g); fx_game(&k, dir, "lz4", TID_LZ4, 1, 0, &gl); fx_game(&k, dir, "card", TID_CARD, 0, 1, &gc);
-    fx_ivfc_order = 25; fx_game(&k, dir, "odd", TID_ODD, 0, 0, &go); fx_ivfc_order = 0;   // a RomFS whose hash layers nx_verify.c does not know (32 MiB blocks)
+    fx_ivfc_order = 25; fx_game(&k, dir, "odd", TID_ODD, 0, 0, &go); fx_ivfc_order = 0;   // a RomFS whose hash layers nx_verify.rs does not know (32 MiB blocks)
     fx_addon(&k, dir, "dlc", TID, 1, FX_TIK_COMMON, 3, &a);
     printf("1 the uncompressed dumps: the reference .nup files\n");
     snprintf(ref, sizeof ref, "%s/ref.nup", dir); snprintf(ref_lz4, sizeof ref_lz4, "%s/ref-lz4.nup", dir); snprintf(ref_card, sizeof ref_card, "%s/ref-card.nup", dir);

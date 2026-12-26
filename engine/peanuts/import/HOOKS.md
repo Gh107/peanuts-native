@@ -69,7 +69,7 @@ there) and compares each `.nup` with the uncompressed dumps' byte for byte: comp
 an XCZ, 1 and 8 reader threads. Then damaged, cut-off and unreadable files and Stop: each refused with its reason, no `.nup` and nothing left beside
 it. Run under AddressSanitizer, UBSan and ThreadSanitizer as well (2026-11-19: clean).
 
-## Plain NCAs checked against their hash layers (nx_verify.c, issue #561)
+## Plain NCAs checked against their hash layers (nx_verify.rs, issue #561)
 
 Before 2026-11-24 a plain NCA's bytes were compared with nothing, so a damaged update (Pokémon Legends: Z-A 2.0.2: `data.trpfs` of the right size with a
 garbled index) became a `.nup` with a garbled file, and the build stopped later at the shader split with a raw `struct.error`. Now `job_nca` compares each

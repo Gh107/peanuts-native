@@ -170,7 +170,7 @@ static void fx_compress(const FxBuf *img, const FxSeg *seg, int nseg, FxBuf *phy
     free(e);
 }
 
-// ---- hash layers as an NCA's (nx_verify.c reads them): written into a section image's bytes before its data level (img[0, data_off)), and the fs header's
+// ---- hash layers as an NCA's (nx_verify.rs reads them): written into a section image's bytes before its data level (img[0, data_off)), and the fs header's
 // hash info (fs header + 8) into info. A RomFS gets IVFC: five hash levels one after the other from offset 0 (16-byte aligned), 512-byte blocks for them, and
 // for the data the smallest block size from 512 up whose levels fit before data_off (a fixture's data has many blocks and a short last one); every block
 // hashed zero-padded to its block size. A PFS0 gets one hash table at 0, the smallest block size from 64 up whose table fits, the last block hashed as it is

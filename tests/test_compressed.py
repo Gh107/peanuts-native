@@ -95,7 +95,7 @@ class Logic(unittest.TestCase):
         })
         bad = (' is damaged, so Kart was not imported. Nothing was changed. Its contents do not match the checksums inside it, so it changed when it was copied or'
                ' downloaded. Copy the file again, or dump it again from your console, then build the game again.')
-        cases.update({   # an uncompressed file whose bytes do not match its own hash layers (nx_verify.c, nximport.c; issue #561): the cut-off file's sentence shape
+        cases.update({   # an uncompressed file whose bytes do not match its own hash layers (nx_verify.rs, nximport.c; issue #561): the cut-off file's sentence shape
             'Z-A Update [0100F43008C44800][v393216].nsp: the update v393216 is damaged: the bytes at 0x11b5a0000 of its RomFS do not match their checksum':
                 'Z-A Update [0100F43008C44800][v393216].nsp' + bad,
             'Base.xci: the base game is damaged: hash level 1 of its RomFS does not match its checksum': 'Base.xci' + bad,

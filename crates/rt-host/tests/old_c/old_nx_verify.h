@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The checks of an NCA's hash layers as they were in C (engine/peanuts/import/nx_verify.c), kept as the reference of compare_verify.c.
+// engine/peanuts/import/nx_verify.c as it was in C, checks, reads and error texts, kept as the reference of compare_verify.c.
 // The importer uses crates/rt-host/src/nx_verify.rs, which holds the rules and the reasons for them.
 #pragma once
 #include <stdarg.h>
@@ -27,6 +27,7 @@ static int damaged(const char *what, const char *fmt, ...) {
     nx_err("%s is damaged: %s", what, why);
     return -1;
 }
+static int names_its_file(const char *err) { return strstr(err, " is damaged: ") || strstr(err, "the file is damaged"); }
 static const uint8_t zeros[4096];
 static void block_hash(const uint8_t *p, size_t n, size_t len, uint8_t out[32]) {
     NxSha256 h; nx_sha256_init(&h); nx_sha256_update(&h, p, n);
@@ -45,7 +46,7 @@ static int v_read(NxCheck *k, NxNca *n, int s, uint64_t off, const uint8_t *buf,
         const uint8_t *p;
         if (bo < off || bo + bl > end) {
             if (!tmp && !(tmp = malloc(v->bs))) { nx_err("out of memory"); rc = -1; break; }
-            if (nx_sec_read_unchecked(n, s, bo, tmp, bl)) { char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error()); rc = damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)bo, why); break; }
+            if (nx_sec_read_unchecked(n, s, bo, tmp, bl)) { if (names_its_file(nximport_last_error())) { rc = -1; break; } char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error()); rc = damaged(v->what, "its %s cannot be read at %#llx (%s)", v->part, (unsigned long long)bo, why); break; }
             p = tmp;
         } else p = buf + (bo - off);
         uint8_t h[32]; block_hash(p, bl, v->pad ? v->bs : bl, h);
@@ -60,7 +61,7 @@ static uint8_t *level_read(NxNca *n, int s, const Verify *v, uint64_t off, uint6
     if (!b) { nx_err("out of memory"); return NULL; }
     if (nx_sec_read_unchecked(n, s, off, b, (size_t)size)) {
         char why[256]; snprintf(why, sizeof why, "%s", nximport_last_error());
-        damaged(v->what, "hash level %d of its %s cannot be read (%s)", level, v->part, why); free(b); return NULL;
+        if (!names_its_file(nximport_last_error())) damaged(v->what, "hash level %d of its %s cannot be read (%s)", level, v->part, why); free(b); return NULL;
     }
     return b;
 }
@@ -122,6 +123,7 @@ int old_sec_verify(NxNca *n, int s, const char *what) {
     v->hash = prev;
     if (!(v->done = calloc((size_t)((v->nblocks + 63) / 64) + 1, sizeof *v->done))) { nx_err("out of memory"); v_free(&v->k); return -1; }
     v->k.read = v_read; v->k.free = v_free;
+    v->k.at = v->doff; v->k.block = v->bs;
     S->check = &v->k;
     if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s: section %d (%s) is checked as it is read: %llu blocks of %u bytes from %#llx\n", what, s, v->part,
                                     (unsigned long long)v->nblocks, v->bs, (unsigned long long)v->doff);
