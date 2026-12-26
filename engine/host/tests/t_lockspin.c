@@ -60,7 +60,7 @@ static uint64_t g_busy_ns, g_t_unlock, g_t_enter;   // g_t_enter: when main ente
 static int g_owner_hostwork, g_tag_is_id, g_close_owner;   // g_close_owner (case h): the owner's handle is closed as soon as the wait returns
 
 // One lock word per case and per round, so a case never shares a word (and its spin_skip) with another
-static _Atomic uint32_t g_locks[256];
+static _Atomic uint32_t g_locks[320];
 static _Atomic uint32_t *g_lockp;        // the lock word of the current case
 static int g_nlock;
 static void new_lock(void) { if (g_nlock >= 256) abort(); g_lockp = &g_locks[g_nlock++]; atomic_store(g_lockp, 0); }
@@ -101,12 +101,14 @@ static void spin_case(char letter, const char *what, int hostwork, int tag_is_id
     int64_t ret, lat; uint32_t word; char d[200];
     g_owner_hostwork = hostwork; g_tag_is_id = tag_is_id;
     uint64_t hits = 0; int n, ok = 0;
-    for (n = 1; n <= 20; n++) {   // a round whose spin timed out because the owner got no CPU in time (a loaded machine) took the handoff correctly: run it again
+    // On a loaded machine a round can end correctly without the spin this case is about: the owner got no CPU in time, the spin timed out and the handoff came (MAIN_TAG); or
+    // this thread got none, and the owner had unlocked before it spun or before it was queued (word 0, no hit). Run such a round again; if all 20 end so, the case fails
+    for (n = 1; n <= 20; n++) {
         new_lock(); counts_mark();
         owner_case(2000000, 200000, &ret, &word, &lat);
         hits = counts_since(LS_HITS);
         ok = ret == 0 && lat >= 0 && lat < 50000000 && word == 0 && hits == 1;
-        if (ok || !(ret == 0 && word == MAIN_TAG && hits == 0)) break;
+        if (ok || !(ret == 0 && hits == 0 && (word == MAIN_TAG || word == 0))) break;
     }
     g_owner_hostwork = 0; g_tag_is_id = 0;
     snprintf(d, sizeof d, "returned %lld, %lld us after the owner's unlock, word %#x (expected 0), %llu spins ended by the unlock (expected 1), round %d", (long long)ret, (long long)(lat / 1000), word, (unsigned long long)hits, n > 20 ? 20 : n);
@@ -228,30 +230,39 @@ static void exit_case_h(void) {
     verdict('h', "owner unlocks then exits at once", good == 200, d);
 }
 
-// Case i: one word. The first wait spins and ends early (word 0); the next wait skips the spin and gets the handoff (MAIN_TAG); the third spins again (word 0)
+// Case i: one word. The first wait spins and ends early (word 0); the next wait skips the spin and gets the handoff (MAIN_TAG); the third spins again (word 0). The counters say
+// whether a wait spun. On a loaded machine a wait can miss its spin or time out: up to 20 rounds, each on a fresh word; a broken rule fails every one
 static void skip_case_i(void) {
-    new_lock();
-    int64_t ret[3], lat[3]; uint32_t word[3];
-    // The first wait must end by the spin: retry while the owner unlocked before main reached the spin loop (then nothing was spun and nothing is skipped)
-    for (int n = 0; n < 20; n++) { owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (g_t_unlock > g_t_enter + 50000) break; }
-    for (int k = 1; k < 3; k++) owner_case(2000000, 200000, &ret[k], &word[k], &lat[k]);
-    int ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == MAIN_TAG && ret[2] == 0 && word[2] == 0;
-    char d[160];
-    snprintf(d, sizeof d, "words %#x, %#x, %#x (expected 0, MAIN_TAG %#x, 0)", word[0], word[1], word[2], MAIN_TAG);
+    int64_t ret[3], lat[3]; uint32_t word[3]; uint64_t spins = 0, hits = 0; int round, ok = 0;
+    for (round = 1; round <= 20 && !ok; round++) {
+        new_lock();
+        // The first wait must end by the spin: retry while it did not (then nothing is skipped)
+        for (int n = 0; n < 20; n++) { counts_mark(); owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (counts_since(LS_HITS)) break; }
+        counts_mark(); owner_case(2000000, 200000, &ret[1], &word[1], &lat[1]); spins = counts_since(LS_SPINS);
+        counts_mark(); owner_case(2000000, 200000, &ret[2], &word[2], &lat[2]); hits = counts_since(LS_HITS);
+        ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == MAIN_TAG && spins == 0 && ret[2] == 0 && word[2] == 0 && hits == 1;
+        if (ret[0] || ret[1] || ret[2]) break;
+    }
+    char d[240];
+    snprintf(d, sizeof d, "words %#x, %#x, %#x (expected 0, MAIN_TAG %#x, 0), %llu spins in the second wait (expected 0), %llu ended by the unlock in the third (expected 1)", word[0], word[1], word[2], MAIN_TAG,
+             (unsigned long long)spins, (unsigned long long)hits);
     verdict('i', "after an early spin the next wait is queued, the one after spins", ok, d);
 }
 
 // Case j: as case i with a skip window of 1 ns: the skip has run out by the next wait, which spins again (words 0, 0)
 static void skip_expiry_case_j(void) {
-    new_lock();
-    int64_t ret[2], lat[2]; uint32_t word[2];
+    int64_t ret[2], lat[2]; uint32_t word[2]; uint64_t hits = 0; int round, ok = 0;
     g_skip_ns = 1;
-    for (int n = 0; n < 20; n++) { owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (g_t_unlock > g_t_enter + 50000) break; }
-    owner_case(2000000, 200000, &ret[1], &word[1], &lat[1]);
+    for (round = 1; round <= 20 && !ok; round++) {
+        new_lock();
+        for (int n = 0; n < 20; n++) { counts_mark(); owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (counts_since(LS_HITS)) break; }
+        counts_mark(); owner_case(2000000, 200000, &ret[1], &word[1], &lat[1]); hits = counts_since(LS_HITS);
+        ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == 0 && hits == 1;
+        if (ret[0] || ret[1]) break;
+    }
     g_skip_ns = 10000000000ull;
-    int ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == 0;
     char d[160];
-    snprintf(d, sizeof d, "words %#x, %#x (expected 0, 0)", word[0], word[1]);
+    snprintf(d, sizeof d, "words %#x, %#x (expected 0, 0), %llu spins ended by the unlock in the second wait (expected 1)", word[0], word[1], (unsigned long long)hits);
     verdict('j', "the skip after an early spin runs out", ok, d);
 }
 
