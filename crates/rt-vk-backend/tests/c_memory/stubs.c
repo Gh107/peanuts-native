@@ -183,6 +183,7 @@ static void log_lines(void) {
         out[k] = 0;
         char *at = strstr(out, " at 0x7");   // (where the driver likes: another place each time)
         if (at) *at = 0;
+        if (strstr(out, "placed memory: protections from the ")) continue;   // (how often the text was read is no part of the sums: a cache is there to change it)
         event(out, 0);
     }
 }
