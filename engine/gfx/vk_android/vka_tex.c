@@ -30,7 +30,6 @@
 #include "../../include/pn_pso.h"
 #include "game_profile.h"
 #include "vka_presentpin.h"   // PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)
-#include "vka_gwrows.h"   // DM_VK_GW_ROWS (upload_gw_rows)
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all, on by default (first_mode, vka_tex_mirror_mip)
 #include "../nvn/nvn_tex.h"
 _Static_assert(PN_MEM_IF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && PN_MEM_IF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
@@ -619,16 +618,14 @@ static int gw_rows_on(void) { int v = TEX_LIVE_I32(gw_rows, -1); return v >= 0 ?
 static int upload_gw_rows(vka_img *im, const tex_t *t, VkCommandBuffer cb, const PnGwEntryView *w, uint64_t done) {
     if (t->d.target != NVN_TEXTURE_TARGET_BUFFER || !im->track || im->vpool || im->rsc || im->m.z || vka_nan_on() || !gw_rows_on()) return 0;
     if (nvn_dirty_since_span(im->span, im->mem, im->L.size, im->stamp)) return 0;
-    uint64_t a = (uint64_t)(uintptr_t)t->mem, size = t->L.size, lo = UINT64_MAX, hi = 0, off, n, cap = w->seq; uint32_t r0, r1;
-    gwr_add(&lo, &hi, a, size, w->lo, w->hi);
-    pn_tex_gw_rows_extend_locked(gw_get(), a, size, done, &lo, &hi, &cap);
-    if (!gwr_rows(lo, hi, (uint64_t)im->w * im->f.bpb, im->h, size, &r0, &r1, &off, &n)) return 0;
-    if (dm_guest_unmapped((uintptr_t)(a + off), n)) return 0;   // (unmapped_content: the whole texture)
+    uint64_t a = (uint64_t)(uintptr_t)t->mem, size = t->L.size, cap = w->seq; PnTexRows r;
+    if (!pn_tex_gw_rows_locked(gw_get(), a, size, done, w->lo, w->hi, (uint64_t)im->w * im->f.bpb, im->h, &cap, &r)) return 0;
+    if (dm_guest_unmapped((uintptr_t)(a + r.offset), r.bytes)) return 0;   // (unmapped_content: the whole texture)
     uint64_t seen;
     size_t cn = 0;
-    uint8_t *c = gw_content(t->mem + off, n, &seen, &cn);
+    uint8_t *c = gw_content(t->mem + r.offset, r.bytes, &seen, &cn);
     if (seen < cap) cap = seen;
-    int ok = pn_vkb_tex_upload_elements(im, cb, c ? c : t->mem + off, (size_t)n, r0, r1, &g_gw_rows_up);
+    int ok = pn_vkb_tex_upload_elements(im, cb, c ? c : t->mem + r.offset, (size_t)r.bytes, r.first, r.end, &g_gw_rows_up);
     pn_tex_gw_buf_free(c, cn);
     if (!ok) return 1;   // no scratch or no command buffer after a hang: the write is lost to this image, as when upload_tracked's copy fails
     im->sb_ok = 0; im->edged = 0;   // (the content changed: DM_VK_REUP_SAME's page hashes and the edge hashes no longer describe it, as after upload)
@@ -636,7 +633,7 @@ static int upload_gw_rows(vka_img *im, const tex_t *t, VkCommandBuffer cb, const
     im->gw_seen = cap;   // (not the larger of the two: an older upload may have applied a pending write this slice had to leave out, as upload_tracked sets gw_content's seen)
     if (++g_gw_rows_n <= 8 || !(g_gw_rows_n & (g_gw_rows_n - 1)))
         VLOG("buffer textures given only the rows a done GPU write covers: %llu (%llu MiB; texture serial %llu, rows %u-%u of %u)", (unsigned long long)g_gw_rows_n,
-             (unsigned long long)(g_gw_rows_up >> 20), (unsigned long long)im->serial, r0, r1, im->h);
+             (unsigned long long)(g_gw_rows_up >> 20), (unsigned long long)im->serial, r.first, r.end, im->h);
     return 1;
 }
 // Only the rows of a linear or buffer texture that hold bytes [lo, hi), which the CPU wrote (rt-texture upload.rs written_rows). 0 = the caller uploads all of it

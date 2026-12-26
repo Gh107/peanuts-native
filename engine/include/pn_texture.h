@@ -1260,6 +1260,28 @@ typedef uint64_t (*PnTexGwrEpochFn)(const void *owner, void *ctx);
 typedef int32_t (*PnTexHoldsFn)(size_t obj, uint64_t serial);
 
 /**
+ * Rows of a buffer texture and the storage bytes they take.
+ */
+typedef struct PnTexRows {
+    /**
+     * The first row.
+     */
+    uint32_t first;
+    /**
+     * The row after the last one.
+     */
+    uint32_t end;
+    /**
+     * Where the first row starts in the storage.
+     */
+    uint64_t offset;
+    /**
+     * The bytes of the rows; the last one may end at the storage's end.
+     */
+    uint64_t bytes;
+} PnTexRows;
+
+/**
  * A texture's storage and a region of one of its levels.
  */
 typedef struct PnTexStored {
@@ -2077,21 +2099,6 @@ bool pn_tex_gw_overlaps_range_locked(struct PnTexGw *gw,
                                      uint64_t addr,
                                      uint64_t n,
                                      bool check_copy_src);
-
-/**
- * Extends `*lo`/`*hi` and lowers `*cap` across all pending entries overlapping `[a, a + size)`
- * (caller holds `g_tmu`).
- *
- * # Safety
- * `gw` must be valid with `g_tmu` held; `lo`, `hi`, and `cap` must be valid writable pointers.
- */
-void pn_tex_gw_rows_extend_locked(const struct PnTexGw *gw,
-                                  uint64_t a,
-                                  uint64_t size,
-                                  uint64_t done,
-                                  uint64_t *lo,
-                                  uint64_t *hi,
-                                  uint64_t *cap);
 
 /**
  * Applies pending writes newest-first over `out` (or validates readability when `out` is null;
@@ -2928,6 +2935,25 @@ bool pn_tex_written_rows(const struct vka_img *im,
  */
 bool pn_tex_takes_bands(const struct vka_img *im,
                         const PnNvnTexDesc *d);
+
+/**
+ * A buffer texture of `rows` rows of `pitch` bytes over the storage `[at, at + size)`, and a write `[write, write_end)` there that is done, as every
+ * write up to fence `done` is: the rows that it and the writes of `gw` still pending over the storage cover, in `out`. `*cap` comes down to just
+ * before the oldest of those pending ones: the newest write the rows can hold. False when there is nothing to upload.
+ *
+ * # Safety
+ * `gw` is null or live with `g_tmu` held; `cap` and `out` are null or writable.
+ */
+bool pn_tex_gw_rows_locked(const struct PnTexGw *gw,
+                           uint64_t at,
+                           uint64_t size,
+                           uint64_t done,
+                           uint64_t write,
+                           uint64_t write_end,
+                           uint64_t pitch,
+                           uint32_t rows,
+                           uint64_t *cap,
+                           struct PnTexRows *out);
 
 /**
  * Whether an image of format `own` with the list `l` takes views in `v`.

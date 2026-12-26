@@ -13,6 +13,7 @@
 //! - [`pool`]: the texture pool shaders read by ID: the tables' lengths, what each slot holds, which IDs were read.
 //! - [`upload`]: how a storage becomes an image's content: blocks, bands, and the parallel upload's plan: whether the helper
 //!   threads take a texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
+//! - [`upload_rows`]: the rows of a buffer texture uploaded again once a GPU write into its storage is done.
 //! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
 //! - [`content`]: where a new image's content comes from: its storage, once or followed, or the GPU.
@@ -80,6 +81,7 @@ pub mod texfollow;
 pub mod texlimit;
 pub mod texown;
 pub mod upload;
+pub mod upload_rows;
 pub mod view_formats;
 pub mod viewlearn;
 pub mod views;

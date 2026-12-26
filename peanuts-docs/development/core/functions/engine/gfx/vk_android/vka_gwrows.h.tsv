@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	gwr_add			moved	crates/rt-texture/src/upload_rows.rs::within	crates/rt-texture/src/upload_rows.rs::only_the_part_inside_the_storage_counts	
+function	gwr_rows			moved	crates/rt-texture/src/upload_rows.rs::covering	crates/rt-texture/src/upload_rows.rs::whole_rows_that_hold_the_bytes	

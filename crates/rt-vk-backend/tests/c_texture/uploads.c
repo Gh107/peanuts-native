@@ -3,7 +3,9 @@
 // What copying a texture's storage into its image uses of the replay (generate.py): upload batches, the CPU's writes and a page table, real ones for the Rust and
 // the same by hand for the C, and the content of every copy from scratch (stubs.c)
 #include <sys/mman.h>
+#ifndef NEW
 #include "vka_gwrows.h"
+#endif
 static int nan_on;
 static struct { int upload_mt_bcn, mem_lifetime; } hal = {1};
 static int vka_nan_on(void) { return nan_on; }
