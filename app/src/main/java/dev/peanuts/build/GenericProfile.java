@@ -29,6 +29,11 @@ public final class GenericProfile {
 
     /** A modded pack can supply its own module list in profile.bin. Its pipeline seed still comes from the APK. */
     public static List<String> envLines(Context c, String titleId, File packDir) throws IOException {
+        return envLines(c, titleId, packDir, Collections.emptySet());
+    }
+
+    /** Same as {@link #envLines(Context, String, File)}, omitting `.pnk` `profile/runtime.toml` keys present in {@code existingKeys}. */
+    public static List<String> envLines(Context c, String titleId, File packDir, java.util.Set<String> existingKeys) throws IOException {
         if (!BuildConfig.NX_GENERIC_HOST || titleId == null || titleId.isEmpty()) return Collections.emptyList();
         File dir = new File(c.getFilesDir(), "peanuts/profiles");
         Files.createDirectories(dir.toPath());
@@ -66,11 +71,15 @@ public final class GenericProfile {
         File programs = kept ? Kits.kept(packDir, Kits.PROGRAMS) : kit != null ? kit[2] : asset(c, new File(dir, titleId + ".programs"), installed, false);
         // and the programs recorded in real play (pso_manifest.tsv's R rows), 64-byte records of the host's program list
         File manifest = manifest(c, new File(dir, titleId + ".manifest"), installed, titleId, packDir);
-        return java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
+        List<String> out = new java.util.ArrayList<>(java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
                 "DM_PROFILE_SEED=" + (seed != null && seed.length() > 0 ? seed.getPath() : ""),
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
                 "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""),
-                "DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : ""));
+                "DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : "")));
+        if (pnkInstalled) {
+            out.addAll(PnkStore.runtimeEnvLines(PnkStore.dir(c), titleId, existingKeys));
+        }
+        return out;
     }
 
     /**
