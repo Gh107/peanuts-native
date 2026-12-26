@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // Based on igawa6's Vulkan format probes in engine/gfx/vk_android/vka_dev.c.
 //! Native BC families and software fallback for partial Vulkan implementations.
 use crate::hal::{PN_BCN_MASK_ALL, PN_BCN_MASK_NONE, PnHalProbeInput};
