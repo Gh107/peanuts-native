@@ -3111,6 +3111,15 @@ int32_t pn_tex_raw32_class(int32_t on,
                            int32_t color);
 
 /**
+ * Whether the dispatch probe and alias copy can use this image as a transfer source.
+ */
+bool pn_tex_storage_copy_source(uint32_t samples,
+                                uint32_t aspect,
+                                int32_t video,
+                                int32_t target,
+                                uint32_t usage);
+
+/**
  * Layer count for a storage alias copy after cube expansion. Zero rejects the view.
  * Both the dispatch probe and the copy must cover the same subresource.
  */

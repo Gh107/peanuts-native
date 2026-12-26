@@ -2316,9 +2316,7 @@ static int dim_view_fmt_ovr(const vka_fmt *vf, uint8_t dim, int storage, VkImage
 }
 // Computes the storage subresource (level, layer range) and view type for a registered texture ID on an image.
 static int storage_subres(const treg_ent *e, const vka_img *im, uint8_t dim, uint32_t *lv, uint32_t *ly0, uint32_t *nly, int *vt_out) {
-    if (!im || im->samples > 1 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT || im->is_video ||
-        im->d.target == NVN_TEXTURE_TARGET_3D || im->d.target == NVN_TEXTURE_TARGET_BUFFER ||
-        !(im->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+    if (!im || !pn_tex_storage_copy_source(im->samples, im->aspect, im->is_video, im->d.target, im->usage))
         return 0;
     const view_t *v = e->has_v ? &e->v : NULL;
     uint32_t l0 = v && v->set_levels ? v->base_level : 0, nl = 1;
