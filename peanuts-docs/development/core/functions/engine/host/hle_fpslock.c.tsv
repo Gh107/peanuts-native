@@ -1,3 +1,7 @@
 kind	name	function	commit	fate	where	test	why
 function	fb_name_at			moved	crates/rt-memory/src/fb_set.rs::cstr_eq	crates/rt-memory/src/fb_set.rs::find_sim_time_locates_force_sim_rate_and_max_sim_fps	
 function	fb_pair			moved	crates/rt-memory/src/fb_set.rs::decode_aarch64_adrp_add	crates/rt-memory/src/fb_set.rs::decode_aarch64_adrp_add_resolves_positive_and_negative_page_offsets	
+function	ms_want			moved	crates/rt-horizon/src/fps_lock.rs::value	crates/rt-horizon/src/fps_lock.rs::a_frame_time_leaves_presentation_the_pace_at_60_only	
+function	vsync_kind			moved	crates/rt-horizon/src/fps_lock.rs::vsyncs	crates/rt-horizon/src/fps_lock.rs::whole_refreshes_hold_only_rates_that_divide_60	
+function	follows_game			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_lock_follows_game	crates/rt-horizon/src/fps_lock.rs::some_fields_leave_the_interval_to_the_game	
+function	target_ok			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_cap_ok	crates/rt-horizon/src/fps_lock.rs::the_caps_are_the_ones_offered	

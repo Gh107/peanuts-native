@@ -129,7 +129,7 @@ final class FrameRateCaps {
      * The fps_target list's caps a game offers (0 = Game owned, always). hostRates: the rates the host holds (the mask above: its answer while the game runs, else the last
      * run's, else what it will hold by startRates), -1 when that is not known before a run: Game owned alone then, the menus say the others are unknown until the first run
      * (GitHub issue #2238: a cap offered before then could do nothing). 0: none, the game picks its own rate. Nothing above 60 on this list: the host's target takes 15 to
-     * 60 only (hle_fpslock.c target_ok). A profile's fps_modes restricts the list as it does the frame limit list (DRAGON BALL: Sparking! ZERO: 60 only, its battle step is
+     * 60 only (crates/rt-horizon/src/fps_lock.rs pn_hz_fps_cap_ok). A profile's fps_modes restricts the list as it does the frame limit list (DRAGON BALL: Sparking! ZERO: 60 only, its battle step is
      * fixed at 1/60 s).
      */
     static int[] targetCaps(Profile p, int hostRates) {

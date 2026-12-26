@@ -15,6 +15,7 @@
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
+//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
@@ -50,6 +51,7 @@ pub mod console_six_axis;
 pub mod decoder_search;
 pub mod eventfd;
 pub mod font_file;
+pub mod fps_lock;
 pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;

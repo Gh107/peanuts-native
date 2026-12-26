@@ -19,10 +19,7 @@
 // What a field holds: the frame rate as a float, double or int32, vsyncs per frame (60 / frame rate) as an int32, or the frame time in milliseconds as a float. Copies: consecutive copies of the
 // value (Unreal keeps one for the game thread, one for the render thread). A row with no pointer (ptr_off 0) has its field at main + field: a constant in main's read-only data, which the loader
 // leaves writable (the image's data block on iOS too, loader.c map_image).
-// At 60 a frame time gets MS_MARGIN less than the vsync: such a limiter counts from the frame's start, and the work after it (the GPU fence wait, the next frame's start) adds to the
-// period, so frames at exactly 16.667 ms came 0.11 ms late each on the Mac (59.6 fps, every 150th frame shown two vsyncs). Slightly shorter, the host's present pacing sets the pace
-// (the acquire waits): Luigi's Mansion 3's display interval p99 18.69 → 16.67 ms, 60.0 fps. Not at 30: with present_interval display the presents follow every vsync and hold no
-// frame for two, so a shorter time showed some frames for one (30.4 fps); 30 writes the game's own 33.333 ms
+// What each kind holds at a rate, and which rates it can hold, is crates/rt-horizon/src/fps_lock.rs
 // Also: a frame time in ticks as a uint32 (scale / frame rate: 19,200,000 for the Switch's 19.2 MHz system tick), a frame step in seconds as a float (1 / frame rate), and a mode
 // switch an engine reads before it takes those fields at all (written 1 at any target)
 // And a floor: the least vsyncs per frame (60 / frame rate) a dynamic present interval controller may pick (sead's, Donkey Kong Bananza). Unlike the others it does not fix the
@@ -35,22 +32,18 @@
 // new EXTRA_VSYNCS_U8 lock kind (Link's Awakening's and Echoes of Wisdom's fps_lock rows use it).
 // And a frame controller's range of extra vsyncs as two bytes, the least then the most it may wait (Link's Awakening's Grezzo controller: its 30 fps mode is one extra vsync with two
 // world steps a frame; a late frame takes it there, a quick one back, no hysteresis). Target 60 writes 0, 0 (never 30: a late frame shows one vsync late instead), 30 writes 1, 1.
-// The game rewrites both itself (boost on and off, a level's own least), so the row is re-asserted at every present; the game keeps setting its present interval (follows_game)
+// The game rewrites both itself (boost on and off, a level's own least), so the row is re-asserted at every present; the game keeps setting its present interval (pn_hz_fps_lock_follows_game)
 // And a game's own present interval (1 = 60 fps, 2 = 30 fps) and its interval mode (vsyncs - 1), which the game sets itself (NieR:Automata's display object, its fps_lock
 // rows): written 60 / rate (and that - 1) only while the game holds one of its own two values, never put back at the game's own (the game sets them again), and
 // the interval's change logged as "<name> <was> → <now> (<rate> fps; <source>)" (the mode's not at all)
 enum { FPS_F32 = PnFpsKind_FpsF32, VSYNCS_I32 = PnFpsKind_VsyncsI32, MS_F32 = PnFpsKind_MsF32, FPS_I32 = PnFpsKind_FpsI32, TICKS_U32 = PnFpsKind_TicksU32,
        SECS_F32 = PnFpsKind_SecsF32, MODE_U32 = PnFpsKind_ModeU32, FPS_F64 = PnFpsKind_FpsF64, MIN_VSYNCS_I32 = PnFpsKind_MinVsyncsI32, STEPS_I32 = PnFpsKind_StepsI32,
        EXTRA_VSYNCS_U8 = PnFpsKind_ExtraVsyncsU8, INTERVAL_I32 = PnFpsKind_IntervalI32, INTERVAL_MODE_U32 = PnFpsKind_IntervalModeU32 };
-#define MS_MARGIN 0.5f
-static float ms_want(int fps) { return 1000.0f / (float)fps - (fps == 60 ? MS_MARGIN : 0); }
 // deref: after [main + ptr_off], nderef more pointers, each at the object reached so far + deref[i] (an object behind a global, then members)
 typedef struct { const char *build, *what; uint64_t ptr_off; uint32_t field; uint8_t kind, copies; uint32_t scale; uint8_t nderef; uint16_t deref[3]; } lock_t;
-static int vsync_kind(int kind) { return kind == VSYNCS_I32 || kind == MIN_VSYNCS_I32 || kind == STEPS_I32 || kind == EXTRA_VSYNCS_U8 || kind == INTERVAL_I32 || kind == INTERVAL_MODE_U32; }   // EXTRA_VSYNCS_U8 (see enum above)
-static int follows_game(int kind) { return kind == MIN_VSYNCS_I32 || kind == STEPS_I32 || kind == EXTRA_VSYNCS_U8; }   // the game still sets its present interval itself (dm_fps_lock_engine leaves these out): EXTRA_VSYNCS_U8
-// TICKS_U32 too: the frame time it writes is any rate's, but the game presents in whole vsyncs (Pokemon Sword at a 45 or 40 cap: 33.4 ms frames, the same
+// TICKS_U32 is held to whole vsyncs too: the frame time it writes is any rate's, but the game presents in whole vsyncs (Pokemon Sword at a 45 or 40 cap: 33.4 ms frames, the same
 // as at 30; AYN Thor, 2026-11-24), so 45 and 40 were applied and shown as caps the game did not run at
-static int rate_ok(int kind, int target) { return !(vsync_kind(kind) || kind == TICKS_U32) || 60 % target == 0; }
+static int rate_ok(int kind, int target) { return pn_hz_fps_lock_holds((PnFpsKind)kind, target, 0); }
 // The rows themselves are the profile's (game.tsv fps_lock rows, one set per main build; the launcher passes them as DM_FPS_LOCK_ROWS, read by
 // crates/rt-horizon/src/fps_rows.rs): each names its kind, its place (a field at main + offset, or behind a global pointer and up to three members), its copies, its scale (a ticks row's
 // ticks a second) and its name in the log. What a row's addresses are and how they were found is in its game's README.md
@@ -305,16 +298,15 @@ static void lock_find(void) {
 // Without one, and without a frame step state page, nothing makes the game follow the cap, so the graphics layer keeps the game's own present interval (rt-scheduler frame_rate.rs):
 // presenting at a cap the game does not step by runs a fixed-step game fast or slow (Tears of the Kingdom 1.4.2 at 2x with DM_FPS_TARGET=60)
 // A floor or a step count does not fix the rate on its own terms: the game still sets its present interval (at or above the floor; the step count, which at a cap below 60 is the cap's)
-static int floor_only(void) { for (int r = 0; r < nrow; r++) if (!follows_game(rows[r]->kind)) return 0; return nrow > 0 && !fb.n; }
+static int floor_only(void) { for (int r = 0; r < nrow; r++) if (!pn_hz_fps_lock_follows_game(rows[r]->kind)) return 0; return nrow > 0 && !fb.n; }
 int dm_fps_lock_engine(void) { lock_found(); return (nrow || fb.n) && !floor_only(); }
 // Whether main is an Unreal main (the rewriter found its variables). Unreal advances its world by the time between frames, so its game time is real time at any cap and
 // whatever the frame rate it presents (peanuts.c, the game's pace for the audio output)
 int dm_fps_lock_unreal(void) { lock_found(); return ue[0].what != NULL || ue_missing; }
-int dm_fps_lock_floor(void) { lock_found(); for (int r = 0; r < nrow; r++) if (follows_game(rows[r]->kind)) return 1; return 0; }   // the game picks its interval at or above a floor the host writes, or by the step count it writes
+int dm_fps_lock_floor(void) { lock_found(); for (int r = 0; r < nrow; r++) if (pn_hz_fps_lock_follows_game(rows[r]->kind)) return 1; return 0; }   // the game picks its interval at or above a floor the host writes, or by the step count it writes
 static int steps_row(void) { lock_found(); for (int r = 0; r < nrow; r++) if (rows[r]->kind == STEPS_I32) return 1; return 0; }
 // The cap: DM_FPS_TARGET or the profile's fps_target at start, then whatever the front end sets while the game runs (dm_fps_target_set: the Android launcher's in-game panel,
 // DM_CTL "fps <n>"). 0 = the game's own; else 15, 20, 30, 40, 45 or 60, each applied by the limiters that can hold it (rate_ok)
-static int target_ok(int t) { return t == 0 || t == 15 || t == 20 || t == 30 || t == 40 || t == 45 || t == 60; }
 static _Atomic int g_target = -1, g_target_gen; static const char *g_target_src;
 __attribute__((weak)) uint8_t *dm_fps_state;   // loader.c: the frame step state page (NULL without a frame step); the unit tests have no loader
 __attribute__((weak)) uint32_t *dm_fps_limit_state;   // independent of the engine clock and vsync pacing
@@ -323,14 +315,14 @@ int dm_fps_target(void) {
     int t = atomic_load(&g_target);
     if (t >= 0) return t;
     const char *e = pn_env_get("DM_FPS_TARGET"); t = e ? atoi(e) : DM_GAME_FPS_TARGET;
-    if (!target_ok(t)) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 15, 20, 30, 40, 45 or 60; leaving the game's frame limit", e); t = 0; }
+    if (!pn_hz_fps_cap_ok(t)) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 15, 20, 30, 40, 45 or 60; leaving the game's frame limit", e); t = 0; }
     int was = -1;
     if (atomic_compare_exchange_strong(&g_target, &was, t)) g_target_src = e ? "DM_FPS_TARGET" : "game profile fps_target";
     return atomic_load(&g_target);
 }
 int dm_fps_target_gen(void) { return atomic_load(&g_target_gen); }
 void dm_fps_target_set(int t, const char *src) {
-    if (!target_ok(t)) { LOG("[RED] frame rate cap %d (%s): must be 0, 15, 20, 30, 40, 45 or 60; unchanged", t, src); return; }
+    if (!pn_hz_fps_cap_ok(t)) { LOG("[RED] frame rate cap %d (%s): must be 0, 15, 20, 30, 40, 45 or 60; unchanged", t, src); return; }
     dm_fps_target(); g_target_src = src; atomic_store(&g_target, t); atomic_fetch_add(&g_target_gen, 1);
     LOG("frame rate cap %d%s (%s)", t, t ? " fps" : " (the game's own)", src);
     // A frame step (loader.c dm_fps_state_apply) reads its cap from the state page at every frame: 0, 30 and 60 go there too (with the frame limit folded in, dm_fps_step_fold)
@@ -355,9 +347,8 @@ static int floor_max(const lock_t *L) {
 }
 // Whether a row can hold cap t: its kind's rates (rate_ok), and for a floor no more vsyncs than the controller's own maximum (while that is unknown, the write waits for it)
 static int row_holds(const lock_t *L, int t) {
-    if (!rate_ok(L->kind, t)) return 0;
     int mx = L->kind == MIN_VSYNCS_I32 ? floor_max(L) : L->kind == STEPS_I32 ? STEPS_MAX : 0;
-    return !mx || 60 / t <= mx;
+    return pn_hz_fps_lock_holds((PnFpsKind)L->kind, t, mx);
 }
 static int holds(int t) {
     int ok = fb.n;
@@ -365,11 +356,10 @@ static int holds(int t) {
     return ok;
 }
 // Which caps this main's limiters hold, as a bit per rate (bit 0: 15, 1: 20, 2: 30, 3: 40, 4: 45, 5: 60); 0 = none, the game keeps its own frame rate
-static const int k_rates[] = {15, 20, 30, 40, 45, 60};
 int dm_fps_lock_rates(void) {
     lock_found();
     int m = 0;
-    for (int i = 0; i < 6; i++) if (holds(k_rates[i])) m |= 1 << i;   // a floor's maximum is read each time: the panel asks again while the game runs
+    for (int i = 0; pn_hz_fps_cap_at(i); i++) if (holds(pn_hz_fps_cap_at(i))) m |= 1 << i;   // a floor's maximum is read each time: the panel asks again while the game runs
     return m;
 }
 // sead's dynamic interval controller (a floor row's object: Donkey Kong Bananza main+0x204a18) at a 60 cap, on a device whose GPU clocks up only under steady load (the
@@ -782,66 +772,50 @@ void dm_fps_lock_tick(void) {
         if (L->kind == MIN_VSYNCS_I32) { sead_pin(obj + L->field, 0); sead_ctl_tune(obj + L->field, target, src); }
         if (L->kind == FPS_F64) {
             for (int c = 0; c < L->copies; c++) {
-                uint64_t a = obj + L->field + 8 * (uint64_t)c; double cur, want = target;
+                uint64_t a = obj + L->field + 8 * (uint64_t)c, bits, want; double cur;
                 if (!rd(a, &cur, sizeof cur)) break;
-                if (cur == want || !(cur >= 10 && cur <= 120)) continue;   // already set, or not set yet
+                memcpy(&bits, &cur, sizeof bits);
+                if (!pn_hz_fps_lock_value(L->kind, 0, target, bits, &want)) continue;   // already set, or not set yet
                 double *p = (double *)(uintptr_t)a;
-                dm_guest_write_prepare(p, sizeof *p); __atomic_store_n((uint64_t *)p, *(uint64_t *)&want, __ATOMIC_RELAXED);
+                dm_guest_write_prepare(p, sizeof *p); __atomic_store_n((uint64_t *)p, want, __ATOMIC_RELAXED);
                 if (nlog[r] < 8) { nlog[r]++; LOG("main: %s%s %g → %d fps (%s)", L->what, L->copies > 1 ? (c ? " (reported rate)" : " (target)") : "", cur, target, src); }
             }
             continue;
         }
         // EXTRA_VSYNCS_U8 write path
         if (L->kind == EXTRA_VSYNCS_U8) {   // the least and the most extra vsyncs, two bytes, re-asserted every frame (the game rewrites them)
-            uint64_t a = obj + L->field; uint16_t cur, want = target == 60 ? 0x0000 : target == 30 ? 0x0101 : 0xffff;
-            if (want == 0xffff || !rd(a, &cur, sizeof cur) || cur == want) continue;
+            uint64_t a = obj + L->field, value; uint16_t cur;
+            if (!rd(a, &cur, sizeof cur) || !pn_hz_fps_lock_value(L->kind, 0, target, cur, &value)) continue;
+            uint16_t want = (uint16_t)value;
             if (!have_orig[r][0]) { orig[r][0] = cur; have_orig[r][0] = 1; }
             uint16_t *p = (uint16_t *)(uintptr_t)a; dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED);
             if (nlog[r] < 8) { nlog[r]++; LOG("main: %s least %u most %u → least %u most %u (%d fps; %s)", L->what, cur & 0xff, cur >> 8, want & 0xff, want >> 8, target, src); }
             continue;
         }
         for (int c = 0; c < L->copies; c++) {
-            uint64_t a = obj + L->field + 4 * (uint64_t)c; uint32_t cur, want; char was[16];
+            uint64_t a = obj + L->field + 4 * (uint64_t)c, value; uint32_t cur, want; char was[16];
             if (!rd(a, &cur, sizeof cur)) break;
-            if (L->kind == FPS_F32 || L->kind == MS_F32) {
-                int ms = L->kind == MS_F32; float f, w = ms ? ms_want(target) : (float)target; memcpy(&f, &cur, sizeof f); memcpy(&want, &w, sizeof want);
-                if (cur == want || !(ms ? f >= 8 && f <= 100 : f >= 10 && f <= 120)) continue;   // already set, or not set yet (RE Engine: 6000 at boot; Unreal: 0 = no limit until the config sets it)
-                snprintf(was, sizeof was, ms ? "%.3f ms" : "%g", f);
-            } else if (L->kind == SECS_F32) {
-                float f, w = 1.0f / (float)target; memcpy(&f, &cur, sizeof f); memcpy(&want, &w, sizeof want);
-                if (cur == want || !(f >= 1.0f / 120 && f <= 0.1f)) continue;   // not set yet (0 before the game's first frame)
-                snprintf(was, sizeof was, "%.5f s", f);
-            } else if (L->kind == TICKS_U32) {
-                want = L->scale / (uint32_t)target;
-                if (cur == want || cur < L->scale / 120 || cur > L->scale / 10) continue;
-                snprintf(was, sizeof was, "%u", cur);
-            } else if (L->kind == INTERVAL_I32 || L->kind == INTERVAL_MODE_U32) {   // the game's own 1 or 2 (mode 0 or 1) only; never put back (no orig)
-                int mode = L->kind == INTERVAL_MODE_U32;
-                want = 60 / (uint32_t)target - (uint32_t)mode;
-                if (cur == want || cur < 1u - (uint32_t)mode || cur > 2u - (uint32_t)mode) continue;
+            if (!pn_hz_fps_lock_value(L->kind, L->scale, target, cur, &value)) continue;   // already set, or not set yet (RE Engine: 6000 at boot; Unreal: 0 = no limit until the config sets it)
+            want = (uint32_t)value;
+            if (L->kind == INTERVAL_I32 || L->kind == INTERVAL_MODE_U32) {   // the game's own 1 or 2 (mode 0 or 1) only; never put back (no orig)
                 uint32_t *p = (uint32_t *)(uintptr_t)a;
                 dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED);
-                if (!mode && nlog[r] < 8) { nlog[r]++; LOG("main: %s %u → %u (%d fps; %s)", L->what, cur, want, target, src); }
+                if (L->kind == INTERVAL_I32 && nlog[r] < 8) { nlog[r]++; LOG("main: %s %u → %u (%d fps; %s)", L->what, cur, want, target, src); }
                 continue;
-            } else if (L->kind == MODE_U32) {
-                want = 1;
-                if (cur) continue;   // already 1, or not this switch: 0 is the engine's default
-                snprintf(was, sizeof was, "%u", cur);
-            } else {
-                int fps = L->kind == FPS_I32;
-                want = fps ? (uint32_t)target : 60 / (uint32_t)target;
-                if (cur == want || cur < (fps ? 10u : 1u) || cur > (fps ? 120u : 4u)) continue;
-                if (L->kind == MIN_VSYNCS_I32) {   // never above the controller's own maximum (row_holds)
-                    int mx = floor_max(L); if (!mx) continue;   // not set yet
-                    if (want > (uint32_t)mx) { if (!over[r]) { over[r] = 1; LOG("main: %s left at %u: %d fps needs %u vsyncs, above the controller's maximum %d (%s)", L->what, cur, target, want, mx, src); } continue; }
-                }
-                snprintf(was, sizeof was, "%u", cur);
             }
+            if (L->kind == MIN_VSYNCS_I32) {   // never above the controller's own maximum (row_holds)
+                int mx = floor_max(L); if (!mx) continue;   // not set yet
+                if (want > (uint32_t)mx) { if (!over[r]) { over[r] = 1; LOG("main: %s left at %u: %d fps needs %u vsyncs, above the controller's maximum %d (%s)", L->what, cur, target, want, mx, src); } continue; }
+            }
+            float f, w; memcpy(&f, &cur, sizeof f); memcpy(&w, &want, sizeof w);
+            if (L->kind == FPS_F32 || L->kind == MS_F32) snprintf(was, sizeof was, L->kind == MS_F32 ? "%.3f ms" : "%g", f);
+            else if (L->kind == SECS_F32) snprintf(was, sizeof was, "%.5f s", f);
+            else snprintf(was, sizeof was, "%u", cur);
             if (c < 2 && !have_orig[r][c]) { orig[r][c] = cur; have_orig[r][c] = 1; }
             uint32_t *p = (uint32_t *)(uintptr_t)a;
             dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, want, __ATOMIC_RELAXED);
             if (nlog[r] < 8) { nlog[r]++; char now[24];
-                if (L->kind == MS_F32) snprintf(now, sizeof now, "%.3f ms (%d fps)", ms_want(target), target);
+                if (L->kind == MS_F32) snprintf(now, sizeof now, "%.3f ms (%d fps)", w, target);
                 else if (L->kind == SECS_F32) snprintf(now, sizeof now, "%.5f s (%d fps)", 1.0 / target, target);
                 else if (L->kind == TICKS_U32) snprintf(now, sizeof now, "%u (%d fps)", want, target);
                 else if (L->kind == MODE_U32) snprintf(now, sizeof now, "1 (%d fps)", target);
