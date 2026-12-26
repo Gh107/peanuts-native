@@ -93,6 +93,15 @@ typedef enum PnNvnDeviceFrom {
 } PnNvnDeviceFrom;
 
 /**
+ * How a flush publishes registered textures. Follow checks for GPU writes before uploading.
+ */
+typedef enum PnNvnFlushRoute {
+    PnNvnFlushRoute_Off,
+    PnNvnFlushRoute_Follow,
+    PnNvnFlushRoute_CpuWritten,
+} PnNvnFlushRoute;
+
+/**
  * What a pool is used for.
  */
 typedef enum PnNvnPoolUse {
@@ -706,6 +715,11 @@ struct PnNvnVersion pn_nvn_api(int32_t sdk,
  * Catherine: Full Body), whose outputs the build also translates.
  */
 struct PnNvnVersion pn_nvn_gpu_code(struct PnNvnVersion own);
+
+/**
+ * Use the same live mode for registration policy and callback selection within a flush.
+ */
+enum PnNvnFlushRoute pn_nvn_ft_route(int32_t mode, int32_t profile_key);
 
 /**
  * A texture is initialized: registered, if the CPU may fill it in place.
