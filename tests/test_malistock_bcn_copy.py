@@ -89,20 +89,20 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("|| input.astc_transcode", rw_rs)
 
     def test_tiled_write_back_looks_up_each_level(self) -> None:
-        level, rec, wb = _method("level_back("), _method("levels_back("), _method("tiled_back(")
+        level, rec, wb = _method("level_back("), _method("levels_back_layer("), _method("tiled_back(")
         self.assertIn("let (start, len) = (mem + at.base, at.bytes);", level)
         self.assertIn("(self.host.images.placed)(start, len, buffer, offset, null_mut())", level)
         self.assertLess(rec.index("self.level_back("), rec.index("plan_tiled_wb("))
         self.assertIn("self.placement(mem)", rec)
-        self.assertIn("super::tiled_wb::tiled_wb_record(cmd, &w)", rec)
+        self.assertIn("super::tiled_wb::tiled_wb_record_layer(cmd, &w, layer)", rec)
         tiled = (ROOT / "crates/rt-vk-backend/src/texture/tiled_wb.rs").read_text(encoding="utf-8")
         self.assertIn("(t.host.storage_written)(w.storage + l.base, l.bytes)", tiled)
         self.assertIn(".storage_written = vka_shadow_note_write,", self.tex_c)
         # storage without an address is asked for without the lock and tried again; what another thread is giving back the CPU writes, without the lock (the
         # wait takes it), and never for a later submission; then the missing levels are logged and counted
         self.assertIn(".place = gpb_pool_need,", self.tex_c)
-        order = ["self.levels_back(cmd, &*im, levels, false)",
-                 "(*im).holds += 1;", "(host.lock)(0);", "(host.place)(", "(host.lock)(1);", "self.unhold(", "self.is_still(", "self.levels_back(cmd, &*im, levels & !done, true)",
+        order = ["self.levels_back_layer(cmd, &*im, levels, 0, idle_ok, false)",
+                 "(*im).holds += 1;", "(host.lock)(0);", "(host.place)(", "(host.lock)(1);", "self.unhold(", "self.is_still(", ".levels_back_layer(cmd, &*im, levels & !done, 0, idle_ok, true)",
                  "l.tiled_wb.load(Relaxed) > 1", "(host.may_wait)()", "pn_mem_late_over(at, at + len)", "(*im).holds += 1;", "(host.lock)(0);", "pn_vkb_tiled_wb_by_cpu(", "cmd = (host.recording)();", "(host.lock)(1);", "self.unhold(",
                  "if levels & !done != 0 {", "tiled_wb_lost(im, levels & !done, host.lost)"]
         at = 0

@@ -385,14 +385,25 @@ impl Tex {
             && (last || im.L.size == 0 || self.is_placed(mem, im.L.size))
             && some(&MISSED, 8)
         {
-            self.log(format!(
-                "block-linear texture serial {} {}x{} format {format} layer {layer} mips {}: storage not in one placed segment ({}): not written back",
-                im.serial,
-                im.w,
-                im.h,
-                Hex(missed.into()),
-                self.placement(mem)
-            ));
+            if layer == 0 {
+                self.log(format!(
+                    "block-linear texture serial {} {}x{} format {format} mips {}: storage not in one placed segment ({}): not written back",
+                    im.serial,
+                    im.w,
+                    im.h,
+                    Hex(missed.into()),
+                    self.placement(mem)
+                ));
+            } else {
+                self.log(format!(
+                    "block-linear texture serial {} {}x{} format {format} layer {layer} mips {}: storage not in one placed segment ({}): not written back",
+                    im.serial,
+                    im.w,
+                    im.h,
+                    Hex(missed.into()),
+                    self.placement(mem)
+                ));
+            }
         }
         if !plan.valid {
             return (0, missed);
@@ -416,16 +427,29 @@ impl Tex {
         let done = unsafe { super::tiled_wb::tiled_wb_record_layer(cmd, &w, layer) };
         let k = BACK.fetch_add(1, Relaxed);
         if k < 16 || k % 256 == 0 {
-            self.log(format!(
-                "block-linear write-back #{} serial {} {}x{} format {format} layer {layer} mips {} of {} at {}",
-                k.wrapping_add(1),
-                im.serial,
-                im.w,
-                im.h,
-                Hex(done.into()),
-                Hex(levels.into()),
-                Ptr(mem)
-            ));
+            if layer == 0 {
+                self.log(format!(
+                    "block-linear write-back #{} serial {} {}x{} format {format} mips {} of {} at {}",
+                    k.wrapping_add(1),
+                    im.serial,
+                    im.w,
+                    im.h,
+                    Hex(done.into()),
+                    Hex(levels.into()),
+                    Ptr(mem)
+                ));
+            } else {
+                self.log(format!(
+                    "block-linear write-back #{} serial {} {}x{} format {format} layer {layer} mips {} of {} at {}",
+                    k.wrapping_add(1),
+                    im.serial,
+                    im.w,
+                    im.h,
+                    Hex(done.into()),
+                    Hex(levels.into()),
+                    Ptr(mem)
+                ));
+            }
         }
         (done, missed)
     }
