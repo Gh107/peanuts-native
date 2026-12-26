@@ -772,7 +772,7 @@ void dm_fps_lock_tick(void) {
         if (L->kind == MIN_VSYNCS_I32) { sead_pin(obj + L->field, 0); sead_ctl_tune(obj + L->field, target, src); }
         if (L->kind == FPS_F64) {
             for (int c = 0; c < L->copies; c++) {
-                uint64_t a = obj + L->field + 8 * (uint64_t)c, bits, want; double cur;
+                uint64_t a = obj + L->field + 8 * (uint64_t)c, bits, want = 0; double cur;
                 if (!rd(a, &cur, sizeof cur)) break;
                 memcpy(&bits, &cur, sizeof bits);
                 if (!pn_hz_fps_lock_value(L->kind, 0, target, bits, &want)) continue;   // already set, or not set yet
@@ -784,7 +784,7 @@ void dm_fps_lock_tick(void) {
         }
         // EXTRA_VSYNCS_U8 write path
         if (L->kind == EXTRA_VSYNCS_U8) {   // the least and the most extra vsyncs, two bytes, re-asserted every frame (the game rewrites them)
-            uint64_t a = obj + L->field, value; uint16_t cur;
+            uint64_t a = obj + L->field, value = 0; uint16_t cur;
             if (!rd(a, &cur, sizeof cur) || !pn_hz_fps_lock_value(L->kind, 0, target, cur, &value)) continue;
             uint16_t want = (uint16_t)value;
             if (!have_orig[r][0]) { orig[r][0] = cur; have_orig[r][0] = 1; }
@@ -793,7 +793,7 @@ void dm_fps_lock_tick(void) {
             continue;
         }
         for (int c = 0; c < L->copies; c++) {
-            uint64_t a = obj + L->field + 4 * (uint64_t)c, value; uint32_t cur, want; char was[16];
+            uint64_t a = obj + L->field + 4 * (uint64_t)c, value = 0; uint32_t cur, want; char was[16];
             if (!rd(a, &cur, sizeof cur)) break;
             if (!pn_hz_fps_lock_value(L->kind, L->scale, target, cur, &value)) continue;   // already set, or not set yet (RE Engine: 6000 at boot; Unreal: 0 = no limit until the config sets it)
             want = (uint32_t)value;
