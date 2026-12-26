@@ -17,7 +17,7 @@ All existing Switch 1 object layouts and command IR payload structs remain uncha
 
 ## NVN2 symbol status table
 
-`engine/gfx/nvn/nvn_protos.h` carries NVN2 symbols only as commented names (lines 513 to 739). Where a prototype is absent, signatures follow existing implemented calls and standard NVN ABI conventions.
+`engine/gfx/nvn/nvn_protos.h` carries NVN2 symbols only as commented names (lines 513 to 745). Where a prototype is absent, signatures follow existing implemented calls and standard NVN ABI conventions.
 
 ### Command recording (`crates/rt-nvn/src/record/nvn2.rs`)
 
@@ -80,7 +80,7 @@ In `crates/rt-vk-backend/src/exec/meshes.rs`:
 1. Before a render pass opens, the look-ahead scans forward until a command that could modify indirect records (`OP_DISPATCH`, `OP_COPY_B2B`, `OP_CLEAR_BUF`, `OP_COPY_T2B`, `OP_UPDATE_UB`).
 2. For each indirect mesh draw found, the replay copies 4 bytes (`count`) into a 16-byte-aligned scratch slot and fills the next 8 bytes (`y`, `z`) with `1`.
 3. A `[RED]` line is logged once if a record's CPU-visible `first` word is non-zero (not applied).
-4. Indirect multi-draw count (`MultiDrawMeshTasks*IndirectCount`) sets `mdi_n = 0` and `mdi_stride = 0`, causing `vka_mdi_gpu()` in `engine/gfx/vk_android/vka_draw.c` to return `0` and read `mdi_cnt` on the CPU before entering `if (mesh)`.
+4. Indirect multi-draw count (`MultiDrawMeshTasks*IndirectCount`) sets `mdi_n = 0` and `mdi_stride = 0`, causing `vka_mdi_gpu()` in `engine/gfx/vk_android/vka_draw.c` to return `0` (because `topology(0x100, &expand)` sets `expand = -1` before `mdi_n == 0` is even checked) and read `mdi_cnt` on the CPU before entering `if (mesh)`.
 
 For 3D indirect commands (`DrawMeshTasks3DIndirect`, `MultiDrawMeshTasks3DIndirect*`), the default stride is 12 bytes (`{x, y, z}`), and `nvn2.rs` logs `[RED]` once noting that the current copy path reads only the first 4 bytes and forces `y = z = 1`. Extending the IR and `meshes.rs` to copy all 12 bytes when a 3D indirect flag is set is a clean future step without changing Switch 1 draws.
 

@@ -67,8 +67,15 @@ fn multi_draw_cap(count: c_int, kind: &str) -> c_int {
     count.min(MULTI_DRAWS)
 }
 
-fn effective_stride(stride: i64, default: i64) -> u64 {
-    (if stride == 0 { default } else { stride }) as u64
+fn effective_stride(stride: i64, default: i64, kind: &str) -> Option<u64> {
+    if stride < 0 {
+        log_first!(
+            1,
+            "[nvn] [RED] {kind}: negative stride {stride}, draw dropped"
+        );
+        return None;
+    }
+    Some((if stride == 0 { default } else { stride }) as u64)
 }
 
 fn draw_mesh_indirect_count(
@@ -83,7 +90,16 @@ fn draw_mesh_indirect_count(
     if max_count <= 0 {
         return;
     }
-    let step = effective_stride(stride, default_stride);
+    if parameter == 0 {
+        log_first!(
+            1,
+            "[nvn] [RED] {kind}: null parameter address, draw dropped"
+        );
+        return;
+    }
+    let Some(step) = effective_stride(stride, default_stride, kind) else {
+        return;
+    };
     let n = multi_draw_cap(max_count, kind);
     // `vka_draw.c` checks `mdi_cnt` on the CPU before `if (mesh)` when `mdi_n == 0` and `mdi_stride == 0`.
     mark_meshes();
@@ -155,7 +171,13 @@ unsafe extern "C" fn multi_draw_mesh_tasks_indirect(
     if count <= 0 {
         return;
     }
-    let step = effective_stride(stride, MESH_INDIRECT_STRIDE);
+    let Some(step) = effective_stride(
+        stride,
+        MESH_INDIRECT_STRIDE,
+        "nvnCommandBufferMultiDrawMeshTasksIndirect",
+    ) else {
+        return;
+    };
     let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasksIndirect");
     for i in 0..n {
         draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
@@ -189,8 +211,14 @@ unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect(
     if count <= 0 {
         return;
     }
+    let Some(step) = effective_stride(
+        stride,
+        MESH_INDIRECT_3D_STRIDE,
+        "nvnCommandBufferMultiDrawMeshTasks3DIndirect",
+    ) else {
+        return;
+    };
     warn_mesh_3d_indirect();
-    let step = effective_stride(stride, MESH_INDIRECT_3D_STRIDE);
     let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasks3DIndirect");
     for i in 0..n {
         draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
@@ -242,7 +270,7 @@ unsafe fn push_constants(
             Hex(word)
         );
     }
-    if offset.wrapping_add(size) > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK || data.is_null() {
+    if offset > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK - offset || data.is_null() {
         log_first!(
             8,
             "[RED] push constants at {} + {}: beyond the host's {PN_NVN_PUSH_BLOCK:#x}-byte block, dropped",
@@ -287,6 +315,7 @@ unsafe extern "C" fn push_compute_constants(
 /// Deferred graphics push constants. `nvn_protos.h` carries only the name; by NVN's `*Deferred` convention (as
 /// `BindTexturesDeferred`), `data` is a host pointer whose bytes may change before submit. The IR has no deferred push-constant
 /// pointer op, so bytes are snapshotted at record time and a notice is logged once.
+/// Passing a raw GPU virtual address instead of a host pointer would fault at `copy_from_nonoverlapping`.
 unsafe extern "C" fn push_graphics_constants_deferred(
     c: &mut PnNvnCommandBuffer,
     word: u64,
@@ -303,6 +332,7 @@ unsafe extern "C" fn push_graphics_constants_deferred(
 }
 
 /// Deferred compute push constants; see [`push_graphics_constants_deferred`].
+/// Passing a raw GPU virtual address instead of a host pointer would fault at `copy_from_nonoverlapping`.
 unsafe extern "C" fn push_compute_constants_deferred(
     c: &mut PnNvnCommandBuffer,
     word: u64,

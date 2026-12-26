@@ -471,6 +471,12 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         multi_ind(&mut buf.c, 0x3000, 2, 16);
         multi_ind(&mut buf.c, 0x4000, 0, 8);
 
+        // Negative stride and null parameter address are dropped cleanly.
+        multi_ind(&mut buf.c, 0x2000, 2, -8);
+        multi_3d_ind(&mut buf.c, 0x7000, 2, -12);
+        multi_ind_cnt(&mut buf.c, 0x5000, 0, 2, 8);
+        multi_3d_ind_cnt(&mut buf.c, 0x8000, 0x9000, 2, -12);
+
         // Multi-draw indirect count: mdi_n == 0 && mdi_stride == 0 so C checks mdi_cnt on CPU before `if (mesh)`.
         multi_ind_cnt(&mut buf.c, 0x5000, 0x6000, 2, 0);
 
@@ -527,6 +533,7 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         push_cs_def(&mut push_buf.c, 0, 32, 8, payload.as_ptr());
         push_gfx_def(&mut push_buf.c, 0, 0, 8, null()); // dropped
         push_cs_def(&mut push_buf.c, 0, PN_NVN_PUSH_BLOCK, 4, payload.as_ptr()); // dropped
+        push_gfx_def(&mut push_buf.c, 0, u64::MAX, 8, payload.as_ptr()); // wrapped overflow dropped
 
         let precs = push_buf.records();
         assert_eq!(precs.len(), 2);
