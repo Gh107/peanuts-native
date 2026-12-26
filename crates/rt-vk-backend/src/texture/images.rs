@@ -157,6 +157,8 @@ pub struct PnVkbImageHost {
 }
 
 /// Why there is no residency image.
+type CreateResult = Result<(Option<(u32, u32)>, bool), Option<Refused>>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refused {
     /// Its address space, so many bytes, is not free: a coarser start may fit.
@@ -922,7 +924,7 @@ impl Tex {
         plan: &mut Plan,
         mut family: Option<(u32, u32)>,
         residency: bool,
-    ) -> Result<(Option<(u32, u32)>, bool), Option<Refused>> {
+    ) -> CreateResult {
         let mut limits = ImageFormatProperties::default();
         for less in [
             USAGE_STORAGE,

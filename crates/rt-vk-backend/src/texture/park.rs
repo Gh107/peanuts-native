@@ -130,10 +130,12 @@ impl ImagePark {
         Self::new(max_frames, IMG_PARK_MAX_COUNT, IMG_PARK_MAX_BYTES)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn max_frames(&self) -> u64 {
         self.max_frames
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -142,10 +144,12 @@ impl ImagePark {
         self.entries.is_empty()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn total_bytes(&self) -> u64 {
         self.total_bytes
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn stats(&self) -> ImageParkStats {
         ImageParkStats {
             current_count: self.entries.len(),
@@ -166,6 +170,7 @@ impl ImagePark {
 
     /// Returns whether an image satisfies all safety and budget requirements to be parked.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_eligible(
         &self,
         pressed: bool,

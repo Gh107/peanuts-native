@@ -192,6 +192,7 @@ impl FgPhaseSlots {
     /// Validates `fg_k0` completion and, when valid, forwards the GPU completion timestamp to
     /// [`pn_sched_fg_phase_done`].
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn on_k0_wait_done(
         &mut self,
         slot: u32,
@@ -251,6 +252,7 @@ pub(crate) struct FgToggleTracker {
 }
 
 impl FgToggleTracker {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn new() -> Self {
         Self { prev_fg_on: None }
     }
@@ -258,6 +260,7 @@ impl FgToggleTracker {
     /// Evaluates whether the swapchain must be renewed for the current frame.
     ///
     /// Returns `(needs_renew, toggled)`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn update(
         &mut self,
         fg_on: bool,

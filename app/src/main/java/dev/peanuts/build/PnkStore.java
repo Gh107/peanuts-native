@@ -2544,6 +2544,8 @@ public final class PnkStore {
         return sections;
     }
 
+    private static final char DQUOTE = 34;
+
     private static boolean hasClosingBracketOutsideQuotes(String s) {
         boolean inDouble = false;
         boolean inSingle = false;
@@ -2553,7 +2555,7 @@ public final class PnkStore {
                 i++;
                 continue;
             }
-            if (c == '"' && !inSingle) inDouble = !inDouble;
+            if (c == DQUOTE && !inSingle) inDouble = !inDouble;
             else if (c == '\'' && !inDouble) inSingle = !inSingle;
             else if (c == ']' && !inDouble && !inSingle) return true;
         }
@@ -2574,7 +2576,7 @@ public final class PnkStore {
                 char c = s.charAt(i);
                 if (c == '\\' && i + 1 < s.length() - 1) {
                     char next = s.charAt(++i);
-                    if (next == '\\' || next == '"') out.append(next);
+                    if (next == '\\' || next == DQUOTE) out.append(next);
                     else if (next == 'n') out.append('\n');
                     else if (next == 'r') out.append('\r');
                     else if (next == 't') out.append('\t');
