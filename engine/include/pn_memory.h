@@ -100,6 +100,11 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_GS_HOLE 2
 
 /**
+ * The larger format's bytes: each log's buffer has room for either and is bound at its own format's size.
+ */
+#define PN_MEM_GMEM_LOG_MAX_BYTES 4100
+
+/**
  * 4 KiB page shift (`1 << 12 = 4096`).
  */
 #define PN_MEM_RADIX_PAGE_SHIFT 12
@@ -578,6 +583,30 @@ typedef enum PnFlushDecision {
      */
     PnFlushDecision_Skip = 1,
 } PnFlushDecision;
+
+/**
+ * Where the alias region's size comes from.
+ */
+enum PnGuestAliasFrom
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnGuestAliasFrom_Profile = 0,
+    PnGuestAliasFrom_Switch = 1,
+    PnGuestAliasFrom_Env = 2,
+    /**
+     * `DM_ALIAS_SIZE` is not a size the host can use: under 256 MB, or not in whole host pages. The host stops.
+     */
+    PnGuestAliasFrom_BadEnv = 3,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnGuestAliasFrom PnGuestAliasFrom;
+#else
+typedef uint8_t PnGuestAliasFrom;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 /**
  * Why an ask is put off.
@@ -1192,6 +1221,25 @@ typedef struct PnFilePiece {
     size_t hi;
     uint64_t off;
 } PnFilePiece;
+
+/**
+ * What is called for each table entry, and for each page's address.
+ */
+typedef void (*PnMemGmemLogEntry)(void *arg, int entry);
+
+typedef void (*PnMemGmemLogPage)(void *arg, uint64_t address);
+
+typedef struct PnGuestAlias {
+    /**
+     * The alias region's size.
+     */
+    uint64_t alias;
+    /**
+     * The block's: the profile's `mem_reserve`, grown or shrunk with the alias region.
+     */
+    uint64_t reserve;
+    PnGuestAliasFrom from;
+} PnGuestAlias;
 
 /**
  * One live texture description matching the image-family shape.
@@ -2253,17 +2301,11 @@ uint64_t pn_mem_pool_part_min(uint32_t cfg_mb, bool env_explicit, enum PnRamTier
 uint64_t pn_mem_join_floor_mb(enum PnRamTier tier);
 
 /**
- * Resolve the startup pool target. An explicit value replaces the profile even
- * when it disables the raise. Only a positive profile needs a RAM measurement.
+ * The Unreal `r.Streaming.PoolSize` target in MiB, 0 for none: `configured_mb` as it is when `explicit` (`DM_UE_TEXTURE_POOL`),
+ * a profile's scaled for the device's RAM.
  */
-int32_t pn_mem_ue_pool_target_mb(int32_t profile_mb, bool explicit_, int32_t override_mb);
-
-/**
- * Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
- */
-uint32_t pn_mem_ue_texture_pool_mb(uint32_t configured_mb,
-                                   bool env_explicit,
-                                   uint64_t total_ram_mb);
+int32_t pn_mem_ue_pool_target_mb(int32_t configured_mb,
+                                 bool explicit_);
 
 /**
  * Returns whether any shader has bound `gmem_map` in this session.
@@ -2605,7 +2647,8 @@ size_t pn_mem_prot_runs(uint64_t lo,
 
 /**
  * [`pn_mem_prot_runs`] from the cache of the guest block `[block, block + size)`, whose pages the text is read for only when
- * they are not known. A line for the log goes to `note` (empty: none), `*red` when it tells of a fault.
+ * they are not known. For a range that is not all inside the block (0: there is none) the text is read. A line for the log
+ * goes to `note` (empty: none), `*red` when it tells of a fault.
  *
  * # Safety
  * As [`pn_mem_prot_runs`]; `note` has room for `note_cap` bytes, at least one, and `red` is valid.
@@ -2816,6 +2859,53 @@ void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
  * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
  */
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
+
+/**
+ * The bytes a log is bound with; `pages` = it is a set of pages, else a bitmap.
+ */
+uint32_t pn_mem_gmem_log_bytes(bool pages);
+
+/**
+ * Reads a done log: `entry(arg, i)` for each table entry `i` >= 1 of a bitmap, `page(arg, address)` for each 4 KiB guest page of
+ * a set. True when the set ran out of slots, so some stores are not in it.
+ *
+ * # Safety
+ * `log` must point to [`pn_mem_gmem_log_bytes`] readable bytes, aligned for a `uint32_t`, that nothing writes meanwhile; `entry`
+ * and `page` must be good to call with `arg`.
+ */
+bool pn_mem_gmem_log_walk(const uint32_t *log,
+                          bool pages,
+                          PnMemGmemLogEntry entry,
+                          PnMemGmemLogPage page,
+                          void *arg);
+
+/**
+ * The alias region's size and the block's. `reserve` and `profile_alias`: the profile's `mem_reserve` and `mem_alias`.
+ * `as_bits`: its `address_space`, 0 when not stated. `ios`: the platform keeps the profile's size. `env`: `DM_ALIAS_SIZE`,
+ * null or empty when not set. `page`: the host's page size.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated.
+ */
+struct PnGuestAlias pn_mem_guest_alias(uint64_t reserve,
+                                       uint64_t profile_alias,
+                                       uint32_t as_bits,
+                                       bool ios,
+                                       const char *env,
+                                       uint64_t page);
+
+/**
+ * SDK 0.12.17 makes its stack allocator at the resource manager + 0x40 in `nnosInitialize`: the bounds, in pages, are
+ * `[0x8000000, 0x80000000)` with four guard pages added to the end, then the four. Its four words when `resource`, the
+ * resource manager, holds just that in the writable data `[data_off, key_page_off)` of the module at `base`; null otherwise.
+ *
+ * # Safety
+ * `base` must be the start of a module whose bytes `[data_off, key_page_off)` can be read. `resource` may be any address.
+ */
+uint64_t *pn_mem_legacy_stack(uint8_t *base,
+                              size_t data_off,
+                              size_t key_page_off,
+                              const void *resource);
 
 /**
  * Check the texture before locking the live pool registry. A finalized pool is ineligible.

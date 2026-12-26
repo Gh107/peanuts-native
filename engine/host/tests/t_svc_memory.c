@@ -509,10 +509,9 @@ static void guest_helper(void) {
 }
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
 
-// a run with an exlaunch-style hook module (hle_svc.c process_view, process_perm, host_free_span; hle_hooks.c; loader.c rtld_standin): exlaunch's walk of the address
+// a run with an exlaunch-style hook module (hle_svc.c process_view, process_perm, host_free_span; rt-horizon hook_guard.rs; loader.c rtld_standin): exlaunch's walk of the address
 // space from 0 ends in a few calls and meets the stand-in rtld first, then main; GetInfo 65001 is the pseudo handle; a view of main is writable and shares its pages; at
 // unmap a one-word hook stays, on a word changed in place too, and a far hook over a rewritten word is written back
-#include "../hle_hooks.c"
 int g_hook_pack; uint8_t *g_rtld;
 static char hook_dir[256];
 const char *dm_main_dir(void) { return hook_dir; }

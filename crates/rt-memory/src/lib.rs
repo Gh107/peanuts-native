@@ -28,6 +28,7 @@
 //! - [`pool_parts`]: large memory pools placed by parts, and joining the parts (`vka_mem.c`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
+//! - [`gmem_log`]: the reader of the raw global memory write log, which says where the GPU stored.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
 //!   flush skip policy.
 //! - [`tail`]: the guest ranges of a frame's tail (`DM_NVN_TAIL_RELEASE`, through `rt-vk-backend`).
@@ -41,6 +42,7 @@
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
 //! - `fd_log`: the file descriptors the process has open, for the log (`DM_FD_LOG`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
+//! - [`guest_layout`]: the size of the guest block's alias region (`hle_svc.c`).
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
 //!   (`vka_tex.c`, `vka_imgmem.c`).
 //! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
@@ -71,9 +73,11 @@ pub mod fd_log;
 pub mod ffi;
 pub mod file_pieces;
 pub mod flushed;
+pub mod gmem_log;
 pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
+pub mod guest_layout;
 pub mod imgfam;
 pub mod join_cap;
 pub mod lifetime;
@@ -122,6 +126,10 @@ pub use fb_set::{
 
 pub use extents::*;
 pub use ffi::*;
+pub use gmem_log::{
+    PN_MEM_GMEM_LOG_MAX_BYTES, PnMemGmemLogEntry, PnMemGmemLogPage, pn_mem_gmem_log_bytes,
+    pn_mem_gmem_log_walk,
+};
 pub use gmem_radix::{
     GmemRadix, PN_MEM_RADIX_ENTRIES, PN_MEM_RADIX_LEVEL_BITS, PN_MEM_RADIX_LEVEL_MASK,
     PN_MEM_RADIX_PAGE_MASK, PN_MEM_RADIX_PAGE_SHIFT, PN_MEM_RADIX_PAGE_SIZE, PN_MEM_RADIX_VA_BITS,
@@ -133,6 +141,7 @@ pub use gml_coalesce::{
     strategy_supports_alias_flush_skip, total_bytes,
 };
 pub use guest::{GuestMap, PnChunksExport, PnHoles, PnMemRange};
+pub use guest_layout::{PnGuestAlias, PnGuestAliasFrom, pn_mem_guest_alias, pn_mem_legacy_stack};
 pub use imgfam::*;
 pub use lifetime::{Fence, Lifetimes, PnResHandle, ReleaseError};
 pub use mapbudget::*;

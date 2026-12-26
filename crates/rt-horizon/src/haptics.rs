@@ -146,6 +146,9 @@ impl Haptics {
     }
 }
 
+/// Installs the output sink (NULL: none) and starts every player at rest. The sink gets each snapshot in order, on the
+/// sending thread and under the state lock: no hardware calls there. A changed epoch invalidates all older queued snapshots.
+///
 /// # Safety
 /// The sink must remain callable until replaced. It must only enqueue or copy
 /// the snapshot and never reenter the haptics API.
@@ -159,6 +162,7 @@ pub unsafe extern "C" fn dm_haptics_init(sink: Option<extern "C" fn(PnHapticStat
     h.clear_all();
 }
 
+/// Whether a player has an output. Clears its old state even when availability stays the same.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_route(player: i32, on: i32) {
     let p = player as usize;
@@ -174,22 +178,26 @@ pub extern "C" fn dm_haptics_route(player: i32, on: i32) {
     h.clear(p);
 }
 
+/// Engine reset: the player's motors stop and need a fresh game signal.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_clear(player: i32) {
     lock().clear(player as usize);
 }
 
+/// Changes whenever the player's state is cleared; 0 for no player.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_epoch(player: i32) -> u64 {
     lock().states.get(player as usize).map_or(0, |s| s.epoch)
 }
 
+/// An output sink is installed and rumble is on, whether or not a controller has connected yet.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_enabled() -> i32 {
     let h = lock();
     i32::from(h.enabled && h.output.is_some())
 }
 
+/// The players with an output (bit p: player p + 1); none while rumble is off or no sink is installed.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_available() -> u32 {
     let h = lock();
@@ -200,6 +208,7 @@ pub extern "C" fn dm_haptics_available() -> u32 {
     }
 }
 
+/// Holds every motor still while any reason (`DM_HAPTICS_*` bits) is on. A change clears every player.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_suspend(reason: u32, on: i32) {
     let mut h = lock();
@@ -214,6 +223,8 @@ pub extern "C" fn dm_haptics_suspend(reason: u32, on: i32) {
     }
 }
 
+/// One atomic batch: the sink gets at most one snapshot a player. A motor it does not name keeps its value.
+///
 /// # Safety
 /// A non-null updates pointer must cover count readable updates for this call.
 #[unsafe(no_mangle)]
@@ -225,6 +236,7 @@ pub unsafe extern "C" fn dm_haptics_send(updates: *const PnVibrationUpdate, coun
     lock().send(unsafe { std::slice::from_raw_parts(updates, count as usize) });
 }
 
+/// The value a motor holds; at rest for one without an output, or while suspended or off.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_haptics_actual(player: i32, motor: i32) -> PnVibration {
     let h = lock();
@@ -240,7 +252,8 @@ pub extern "C" fn dm_haptics_actual(player: i32, motor: i32) -> PnVibration {
     }
 }
 
-/// Mix motor power and its weighted log frequency for phone output.
+/// Mix motor power and its weighted log frequency for phone output: about Core Haptics' intensity and sharpness, for one motor or several.
+///
 /// # Safety
 /// A non-null values pointer must cover count readable vibrations for this call.
 #[unsafe(no_mangle)]
@@ -320,6 +333,24 @@ mod tests {
                     }
                 );
             }
+            CALLS.store(0, Relaxed);
+            for none in [-1, PN_PAD_PLAYERS as i32, i32::MIN, i32::MAX] {
+                dm_haptics_route(none, 1);
+                dm_haptics_clear(none);
+                let update = PnVibrationUpdate {
+                    player: none,
+                    motor: 0,
+                    value: PnVibration {
+                        amplitude_low: 1.0,
+                        ..IDLE
+                    },
+                };
+                dm_haptics_send(&update, 1);
+                assert_eq!(dm_haptics_epoch(none), 0);
+                assert_eq!(dm_haptics_actual(none, 0), IDLE);
+            }
+            assert_eq!((CALLS.load(Relaxed), dm_haptics_available()), (0, 2));
+            assert_eq!(dm_haptics_epoch(1), epoch, "no player, nobody's state");
             dm_haptics_route(1, 1);
             assert_ne!(dm_haptics_epoch(1), epoch);
             assert_eq!(dm_haptics_actual(1, 0), IDLE);

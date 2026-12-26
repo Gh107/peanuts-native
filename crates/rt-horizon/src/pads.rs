@@ -16,6 +16,8 @@
 //! The C side keeps the state in atomics, takes one value of each for a question, and does the rest: events, logs, press
 //! latches, scripts and the states the game reads. Players are counted from 0 here, and a mask has bit p for player p + 1.
 
+use crate::single_joy;
+
 /// The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
 pub const PN_PAD_PLAYERS: usize = 8;
 
@@ -55,6 +57,8 @@ pub struct PnPads {
     pub handheld: bool,
     /// The game has set its supported styles, or read a controller without: until then no npad has a style.
     pub styles_set: bool,
+    /// The styles the game supports (SetSupportedNpadStyleSet).
+    pub supported: u32,
 }
 
 /// What the game finds on one npad.
@@ -77,6 +81,39 @@ pub struct PnPadRead {
     pub buttons: u64,
     /// Left x and y, right x and y.
     pub axes: [i32; 4],
+}
+
+/// nn::hid::NpadFullKeyState / Handheld / JoyDual / JoyLeft / JoyRight: one layout (0x28).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnNpadState {
+    pub sampling: i64,
+    pub buttons: u64,
+    pub lx: i32,
+    pub ly: i32,
+    pub rx: i32,
+    pub ry: i32,
+    pub attributes: u32,
+    pub _pad: u32,
+}
+
+/// NpadAttribute bits.
+const CONNECTED: u32 = 1 << 0;
+const WIRED: u32 = 1 << 1;
+const LEFT_CONNECTED: u32 = 1 << 2;
+const LEFT_WIRED: u32 = 1 << 3;
+const RIGHT_CONNECTED: u32 = 1 << 4;
+const RIGHT_WIRED: u32 = 1 << 5;
+
+/// The attributes of a connected controller of this style.
+fn attributes(style: u32) -> u32 {
+    CONNECTED
+        | match style {
+            single_joy::JOY_LEFT => LEFT_CONNECTED,
+            single_joy::JOY_RIGHT => RIGHT_CONNECTED,
+            STYLE_HANDHELD => WIRED | LEFT_CONNECTED | LEFT_WIRED | RIGHT_CONNECTED | RIGHT_WIRED,
+            _ => LEFT_CONNECTED | RIGHT_CONNECTED,
+        }
 }
 
 /// The supported npads' bit of an npad ID: 0 to 7 for No1 to No8, 8 for Handheld, 9 for Other.
@@ -143,6 +180,7 @@ impl PnPads {
         }
         let style = match id {
             _ if !self.styles_set => 0,
+            _ if single_joy::style(self.supported) != 0 => single_joy::style(self.supported),
             HANDHELD => STYLE_HANDHELD,
             _ => STYLE_FULLKEY,
         };
@@ -164,14 +202,18 @@ fn merge(buttons: u64, axes: &[u64]) -> PnPadRead {
             *best = if v.abs() > best.abs() { v } else { *best };
         }
     }
-    let [lx, ly, rx, ry] = a;
-    // NpadButton 16 to 23: left, up, right and down of the left stick, then of the right one
-    let directions = [-lx, ly, lx, -ly, -rx, ry, rx, -ry];
-    let mut buttons = buttons & 0xffff;
-    for (i, v) in directions.into_iter().enumerate() {
-        buttons |= u64::from(v > STICK_THRESH) << (16 + i);
+    PnPadRead {
+        buttons: buttons & 0xffff | directions(a),
+        axes: a,
     }
-    PnPadRead { buttons, axes: a }
+}
+
+/// NpadButton 16 to 23: left, up, right and down of the left stick, then of the right one.
+pub(crate) fn directions([lx, ly, rx, ry]: [i32; 4]) -> u64 {
+    [-lx, ly, lx, -ly, -rx, ry, rx, -ry]
+        .into_iter()
+        .enumerate()
+        .fold(0, |b, (i, v)| b | u64::from(v > STICK_THRESH) << (16 + i))
 }
 
 /// What the game finds on npad `id`.
@@ -301,9 +343,103 @@ pub unsafe extern "C" fn pn_hz_pad_merge(buttons: u64, axes: *const u64, n: u32)
     })
 }
 
+/// Completes the state of a connected controller the game finds with `style`: `state` holds the sticks, `buttons` are what is
+/// pressed. A single Joy-Con's are turned into its own; `hold` is the NpadJoyHoldType the game set, 0 upright, 1 sideways.
+///
+/// # Safety
+///
+/// `state` must point to a writable state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_pad_publish(
+    state: *mut PnNpadState,
+    style: u32,
+    hold: u32,
+    buttons: u64,
+) {
+    // SAFETY: the caller's contract above.
+    let state = unsafe { &mut *state };
+    let axes = [state.lx, state.ly, state.rx, state.ry];
+    let read = single_joy::turn(style, hold == 1, PnPadRead { buttons, axes });
+    state.buttons = read.buttons;
+    [state.lx, state.ly, state.rx, state.ry] = read.axes;
+    state.attributes = attributes(style);
+}
+
+/// How many vibration handles a game that has room for `room` gets of a controller of this style: a single Joy-Con has one
+/// motor, every other controller two.
+fn motors(style: u32, room: i32) -> i32 {
+    let single = style & (single_joy::JOY_LEFT | single_joy::JOY_RIGHT) != 0;
+    room.min(if single { 1 } else { 2 })
+}
+
+/// The style bit a vibration handle is for, or 0 for one no controller here has. Byte 0 of a handle is the SDK's style index
+/// (FullKey 3, Handheld 4, JoyLeft 6, JoyRight 7), byte 1 the npad id, byte 2 the motor (libnx hid.c
+/// `_hidGetVibrationDeviceHandles`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_vib_style(handle: u32) -> u32 {
+    let [style, _, motor, rest] = handle.to_le_bytes();
+    match (style, motor, rest) {
+        (3 | 4 | 6 | 7, 0 | 1, 0) => 1 << (style - 3),
+        _ => 0,
+    }
+}
+
+/// Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+/// A single right Joy-Con's one motor is the right one, 1.
+///
+/// # Safety
+/// `out` holds `room` handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_pad_vib_handles(
+    out: *mut u32,
+    room: i32,
+    id: u32,
+    style: u32,
+) -> i32 {
+    let count = motors(style, room);
+    let first = u32::from(style == single_joy::JOY_RIGHT);
+    for motor in 0..count {
+        let handle = id << 8 | (3 + style.trailing_zeros()) | (first + motor as u32) << 16;
+        // SAFETY: motor < count <= room, and the caller's contract.
+        unsafe { out.add(motor as usize).write(handle) };
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_says_which_halves_are_connected() {
+        let publish = |style| {
+            let mut state = PnNpadState {
+                sampling: 7,
+                lx: 100,
+                ly: -5,
+                ..PnNpadState::default()
+            };
+            // SAFETY: a state of its own.
+            unsafe { pn_hz_pad_publish(&mut state, style, 1, 1) };
+            state
+        };
+        let full = publish(STYLE_FULLKEY);
+        assert_eq!((full.buttons, full.lx, full.ly), (1, 100, -5));
+        assert_eq!((full.sampling, full.attributes), (7, 0b1_0101));
+        assert_eq!(publish(STYLE_HANDHELD).attributes, 0b11_1111);
+        assert_eq!(publish(single_joy::JOY_LEFT).attributes, 0b101);
+        let right = publish(single_joy::JOY_RIGHT);
+        assert_eq!((right.buttons, right.attributes), (1 << 2, 0b1_0001));
+        assert_eq!((right.lx, right.ly, right.rx, right.ry), (0, 0, 5, 100));
+        assert_eq!(size_of::<PnNpadState>(), 0x28);
+    }
+
+    #[test]
+    fn a_single_joy_con_has_one_motor() {
+        assert_eq!(motors(STYLE_FULLKEY, 8), 2);
+        assert_eq!(motors(STYLE_HANDHELD, 1), 1);
+        assert_eq!(motors(single_joy::JOY_RIGHT, 2), 1);
+    }
 
     #[test]
     fn a_game_for_no1_and_no2_finds_player_1_on_no1_in_handheld_mode() {
@@ -362,6 +498,7 @@ mod tests {
             ids,
             handheld: false,
             styles_set: true,
+            supported: u32::MAX,
         }
     }
 
@@ -508,5 +645,33 @@ mod tests {
             0x8001,
             "a shake is no button of the game"
         );
+    }
+
+    #[test]
+    fn vibration_handles_name_the_style_the_npad_and_the_motor() {
+        let handles = |style, id, room| {
+            let mut out = [0u32; 2];
+            // SAFETY: out holds two handles, and room is at most two.
+            let n = unsafe { pn_hz_pad_vib_handles(out.as_mut_ptr(), room, id, style) };
+            out[..n as usize].to_vec()
+        };
+        assert_eq!(handles(STYLE_FULLKEY, 1, 2), [0x103, 0x1_0103]);
+        assert_eq!(handles(STYLE_HANDHELD, 0x20, 2), [0x2004, 0x1_2004]);
+        assert_eq!(handles(STYLE_HANDHELD, 0x20, 1), [0x2004]);
+        assert_eq!(handles(single_joy::JOY_LEFT, 0, 2), [0x6]);
+        assert_eq!(handles(single_joy::JOY_RIGHT, 3, 2), [0x1_0307]);
+        for style in [
+            STYLE_FULLKEY,
+            STYLE_HANDHELD,
+            single_joy::JOY_LEFT,
+            single_joy::JOY_RIGHT,
+        ] {
+            for handle in handles(style, 2, 2) {
+                assert_eq!(pn_hz_pad_vib_style(handle), style);
+            }
+        }
+        for none in [0, 2, 5, 8, 0x2_0003, 0x100_0003] {
+            assert_eq!(pn_hz_pad_vib_style(none), 0, "{none:#x}");
+        }
     }
 }

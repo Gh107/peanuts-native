@@ -300,7 +300,6 @@ fn low_mem_part_min_and_join_floor_helpers() {
     assert_eq!(low_mem_join_floor_mb(PnRamTier::Mid), 256);
     assert_eq!(low_mem_join_floor_mb(PnRamTier::High), 256);
 
-    // C ABI parity
     assert_eq!(
         pn_mem_pool_part_min(1024, false, PnRamTier::LowMem),
         256 << 20
@@ -334,23 +333,15 @@ fn ue_texture_pool_ram_tier_scaling() {
     assert_eq!(effective_ue_texture_pool_mb(250, false, 8192), 250);
     assert_eq!(effective_ue_texture_pool_mb(1000, true, 4096), 1000);
     assert_eq!(effective_ue_texture_pool_mb(1000, true, 8192), 1000);
-    // C ABI parity
-    assert_eq!(pn_mem_ue_texture_pool_mb(1000, false, 5147), 300);
-    assert_eq!(pn_mem_ue_texture_pool_mb(1000, false, 7391), 400);
-    assert_eq!(pn_mem_ue_texture_pool_mb(1000, false, 11265), 1000);
-    assert_eq!(pn_mem_ue_texture_pool_mb(1000, true, 4096), 1000);
-    assert_eq!(pn_mem_ue_texture_pool_mb(1000, false, 0), 1000);
-    assert_eq!(pn_mem_ue_texture_pool_mb(0, false, 4096), 0);
-    assert_eq!(pn_mem_ue_texture_pool_mb(250, false, 4096), 250);
 }
 
 #[test]
-fn ue_pool_override_replaces_the_profile_even_when_disabled() {
-    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, 0), 0);
-    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, -1), 0);
-    assert_eq!(pn_mem_ue_pool_target_mb(0, true, 1200), 1200);
-    assert_eq!(pn_mem_ue_pool_target_mb(1000, true, 250), 250);
-    assert_eq!(pn_mem_ue_pool_target_mb(0, false, 1200), 0);
-    assert_eq!(pn_mem_ue_pool_target_mb(-1, false, 1200), 0);
-    assert_eq!(pn_mem_ue_pool_target_mb(250, false, 0), 250);
+fn ue_pool_target_is_the_explicit_value_or_the_profiles() {
+    assert_eq!(pn_mem_ue_pool_target_mb(1200, true), 1200);
+    assert_eq!(pn_mem_ue_pool_target_mb(0, true), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(-1, true), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(0, false), 0);
+    assert_eq!(pn_mem_ue_pool_target_mb(-1, false), 0);
+    // under the cap of every RAM tier
+    assert_eq!(pn_mem_ue_pool_target_mb(250, false), 250);
 }

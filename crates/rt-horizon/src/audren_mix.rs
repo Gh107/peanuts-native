@@ -123,9 +123,7 @@ fn write(out: &mut [[i16; 2]], samples: impl Iterator<Item = [i32; 2]>) -> bool 
     loud != 0
 }
 
-/// Mixes the inputs down to stereo.
-///
-/// Horizon's Q15 mix keeps the full sum until the arithmetic shift.
+/// One 5.1 frame to stereo, unclamped. Horizon's Q15 mix keeps the full sum until the arithmetic shift.
 fn stereo([fl, fr, c, lfe, bl, br]: [i32; 6]) -> [i32; 2] {
     const FRONT: i64 = 32768;
     const CENTER: i64 = 23167;
@@ -158,6 +156,8 @@ pub unsafe extern "C" fn pn_hz_audioout_downmix(src: *const i16, dst: *mut i16, 
     }
 }
 
+/// Mixes the inputs down to stereo.
+///
 /// Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients
 /// (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15). Two to five inputs: the first two; one: both sides.
 fn downmix<'a>(out: &mut [[i32; 2]], inputs: u32, input: impl Fn(usize) -> &'a [i32]) {

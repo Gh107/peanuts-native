@@ -10,6 +10,7 @@
 //! - [`audren_svc`]: the audio renderer for an SDK with none of its own, its updates and mix (`hle_audren_svc.c`).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
+//! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
@@ -18,13 +19,18 @@
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
+//! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
+//!   (`hle_hooks.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
+//! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
+//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
+//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
@@ -38,6 +44,7 @@ pub mod audren_mix;
 pub mod audren_svc;
 pub mod cheat_file;
 pub mod cheat_vm;
+pub mod clock;
 pub mod console_six_axis;
 pub mod eventfd;
 pub mod font_file;
@@ -45,13 +52,17 @@ pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
+pub mod hook_guard;
 pub mod keys;
 pub mod mii;
 pub mod motion;
 pub mod movie_stream;
+pub mod pack_modules;
+pub mod pad_gyro;
 pub mod pads;
 mod rows;
 pub mod save_notice;
+pub mod single_joy;
 pub mod swkbd;
 pub mod udp_local;
 pub mod ue_malloc;

@@ -2,6 +2,7 @@
 // Layout follows the public Horizon ABI: PosixTime = int64 seconds; CalendarTime = {s16 year, s8 month/day/hour/minute/second};
 // CalendarAdditionalInfo = {u32 day of week, u32 day of year, char time zone name[8], u32 DST, s32 UTC offset in seconds}.
 #include "hle.h"
+#include "../include/pn_horizon.h"
 #include "../include/pn_rt_env.h"
 #include <stdatomic.h>
 #include <time.h>
@@ -188,7 +189,6 @@ HLE_FORCE("_ZN2nn4time13ClockSnapshot31CreateWithAdjustableSystemClockEPS1_", "a
 // true when the span was stored (SDK 12 to 20 end it with `cset w0, eq` on the service's result, Metroid Dread's sdk+0x3ab540, Tears of the Kingdom's sdk+0x440f60); a Result 0 read as false
 // (Super Smash Bros. Ultimate's Spirit Board refilled at every visit, found by MacNativeGames)
 static int64_t snap64(const uint8_t *s, int off) { int64_t v; memcpy(&v, s + off, 8); return v; }
-static int same_source(const uint8_t *a, const uint8_t *b, int tp) { return !memcmp(a + tp + 8, b + tp + 8, 16); }   // the source IDs of the steady time points at +tp
 // a line for the first few snapshot comparisons a game cannot take at face value (issue #329): two steady clocks, or a user clock change. A save from
 // another console or emulator, or from a host before issue #329's fix, has another source ID; the game decides what a change means (Tomodachi Life warns and holds its shops)
 static void time_note(const char *what, const uint8_t *a, const uint8_t *b, int tp) {
@@ -200,21 +200,19 @@ static void time_note(const char *what, const uint8_t *a, const uint8_t *b, int 
 }
 HLE_FORCE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_", "span between two snapshots (time service): their steady time points, else their network times",
           unsigned, h_time_SpanBetween, int64_t *out, const uint8_t *a, const uint8_t *b) {
-    int64_t s;
-    if (same_source(a, b, 0x90)) s = snap64(b, 0x90) - snap64(a, 0x90);
-    else if (snap64(a, 0x48) && snap64(b, 0x48)) { s = snap64(b, 0x48) - snap64(a, 0x48); time_note("CalculateSpanBetween: two steady clocks, the span comes from the network times", a, b, 0x90); }   // issue #329
-    else { time_note("CalculateSpanBetween: two steady clocks and no network time, the span is unknown", a, b, 0x90); return 0; }   // issue #329. No common clock: the service answers "not found", *out untouched (as the SDK leaves it)
-    *out = s * 1000000000; return 1;
+    PnClockSource source = pn_clock_span(a, b, out);
+    if (source == PnClockSource_Network) time_note("CalculateSpanBetween: two steady clocks, the span comes from the network times", a, b, 0x90);
+    if (source == PnClockSource_Unknown) time_note("CalculateSpanBetween: two steady clocks and no network time, the span is unknown", a, b, 0x90);
+    return source != PnClockSource_Unknown;
 }
 // How far the user moved the user clock between two snapshots (asked at Pokémon: Let's Go's first save, PR #36): the change of the user clock offset, 0 when the two contexts' steady
 // sources differ or both snapshots have automatic correction on. The snapshots carry h_time_GetContext's context, whose offset is the custom time's (DM_TIME,
 // DM_TIME_OFFSET; 0 on the phone's clock, issue #329), so setting or changing a custom time shows up here and sleep or a restart does not
 HLE_FORCE("_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockSnapshotES3_", "user clock change between two snapshots (time service): from their user clock offsets",
           int64_t, h_time_UserDiff, const uint8_t *a, const uint8_t *b) {
-    if (!same_source(a, b, 0x08) || (a[0xcc] && b[0xcc])) return 0;
-    int64_t d = snap64(b, 0x00) - snap64(a, 0x00);   // issue #329
-    if (d) { char w[96]; snprintf(w, sizeof w, "the user clock was moved %+lld s between two snapshots", (long long)d); time_note(w, a, b, 0x08); }   // issue #329
-    return d * 1000000000;   // issue #329
+    PnClockChange change = pn_clock_user_change(a, b);
+    if (change.seconds) { char w[96]; snprintf(w, sizeof w, "the user clock was moved %+lld s between two snapshots", (long long)change.seconds); time_note(w, a, b, 0x08); }   // issue #329
+    return change.nanoseconds;
 }
 // The reverse: local calendar → absolute seconds (13 Sentinels). Around a daylight-saving switch one local time maps to 0 or 2 absolute seconds; the host's mktime gives one
 HLE_FORCE("_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeE",

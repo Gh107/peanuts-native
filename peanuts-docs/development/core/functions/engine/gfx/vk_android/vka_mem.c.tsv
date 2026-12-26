@@ -44,3 +44,6 @@ function	snap_valid			moved	crates/rt-memory/src/prot_cache.rs::called	crates/rt
 function	swap_nomark_begin			moved	crates/rt-memory/src/prot_cache.rs::begin	crates/rt-memory/src/prot_cache_tests.rs::a_swap_leaves_what_it_put_back_and_not_what_was_known_before	
 function	swap_nomark_end			moved	crates/rt-memory/src/prot_cache.rs::end	crates/rt-memory/src/prot_cache_tests.rs::a_swap_leaves_what_it_put_back_and_not_what_was_known_before	
 branch	if (!MEM_LIVE_BOOL(maps_cache, 1))	prot_runs		gone			replaced by the same switch in prot_runs, now in one test with the guest range; what it turns on is crates/rt-memory/src/prot_cache.rs
+function	in_block			moved	crates/rt-memory/src/ffi.rs::pn_mem_prot_cached_runs	crates/rt-memory/src/prot_cache_tests.rs::pages_outside_the_block_that_went_away_unseen_are_not_mapped	
+function	prot_runs_placed			gone			replaced by prot_runs of vka_mem.c: placed memory outside the guest block is no longer answered from the cache, so there is one way to ask
+branch	if (!MEM_LIVE_BOOL(maps_cache, 1) || !gb || !gs)	prot_runs_placed		moved	crates/rt-memory/src/ffi.rs::pn_mem_prot_cached_runs	crates/rt-memory/src/prot_cache_tests.rs::pages_outside_the_block_that_went_away_unseen_are_not_mapped	

@@ -42,7 +42,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 
 run: $(B)/t_audren_hold $(B)/t_android_compwake   # (prerequisites of run; their lines in the recipe below run them)
 run: $(B)/t_touch_hist   # hle_touch.c touch_history (a prerequisite of run; its line in the recipe below runs it)
-run: $(B)/t_guest_layout   # guest_layout.h, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
+run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
 	$(B)/t_touch
 	$(B)/t_touch_hist
@@ -223,14 +223,14 @@ cheats: $(B)/t_cheats
 # Regenerated on every make (FORCE), by the host Makefile: a header from an older game.py lacks newer defines; game.py writes it only when it changes, so an unchanged header rebuilds no test
 $(GAME_H): FORCE
 	$(MAKE) -C .. game_profile GAME=$(GAME)
-$(B)/t_pack_modules: t_pack_modules.c ../pack_modules.h | $(B)
-	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_pack_modules.c
+$(B)/t_pack_modules: t_pack_modules.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_pack_modules.c $(call RT_LINK,horizon)
 # DM_GAME_ARGS_ADD's words after the game's arguments (game_args.h, main.c)
 $(B)/t_game_args: t_game_args.c ../game_args.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_game_args.c
 
-$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h ../../include/pn_memory.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c $(call RT_LINK,memory) $(PLAT_LIB)
+$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 .PHONY: heap_size
 heap_size: $(B)/t_heap_size
 	$(B)/t_heap_size
@@ -342,8 +342,8 @@ $(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_h
 $(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_motion.c $(call RT_LINK,horizon)
 run: $(B)/t_pad_motion
-$(B)/t_pad_motion: t_pad_motion.c ../android/pad_motion.h | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c -lm
+$(B)/t_pad_motion: t_pad_motion.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c $(call RT_LINK,horizon)
 # nxnative 84e63860, account::GetUserId takes any handle
 $(B)/t_account: t_account.c ../hle_account.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_account.c $(call RT_LINK,horizon) $(PLAT_LIB)
@@ -356,8 +356,8 @@ $(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.
 	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c $(call RT_LINK,horizon)
 $(B)/t_haptics: t_haptics.c ../hle_haptics.h ../dm_input.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c $(call RT_LINK,horizon)
-$(B)/t_time: t_time.c ../hle_time.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_time.c $(PLAT_LIB)
+$(B)/t_time: t_time.c ../hle_time.c ../../include/pn_horizon.h $(RT_LIB) ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_time.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_oe: t_oe.c ../hle_oe.c ../hle.h ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_oe.c $(PLAT_LIB)
 $(B)/t_condvar: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
@@ -398,9 +398,9 @@ FORCE:
 $(B):
 	mkdir -p $@
 .PHONY: run tsan
-# guest_layout.h (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
-$(B)/t_guest_layout: t_guest_layout.c ../guest_layout.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c
+# rt-memory/src/guest_layout.rs (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
+$(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c $(call RT_LINK,memory)
 .PHONY: guest-layout
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout
@@ -417,19 +417,19 @@ tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
-MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h ../../include/pn_memory.h $(RT_LIB)
+MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(RT_LIB)
 $(B)/t_svc_memory: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_unlimited: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_switchpool: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_16k: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_tsan: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory horizon)
 $(B)/t_svc_memory_dirty: $(MEM_DEPS) ../../gfx/nvn/nvn_dirty.c ../../gfx/nvn/nvn_dirty.h $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 .PHONY: memory memory-tsan memory-dirty memory-profile
 memory: $(B)/t_svc_memory $(B)/t_svc_memory_unlimited $(B)/t_svc_memory_16k $(B)/t_svc_memory_switchpool
 	$(B)/t_svc_memory
@@ -506,12 +506,12 @@ android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)
 $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,scheduler)
-# The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
+# The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
-$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h $(VKA)/vka_gml.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
+$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h ../../include/pn_memory.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso memory)
 # The image memory blocks' extent allocator (rt-memory/src/extents.rs, vka_imgmem.c)
 $(B)/t_android_imgmem: t_android_imgmem.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_imgmem.c $(call RT_LINK,memory)
@@ -533,7 +533,7 @@ run: $(B)/t_android_texfollow
 # The memory maps budget: the dirty tracker's block size by share of vm.max_map_count, compaction's picks, the lines of /proc/self/maps (crates/rt-memory/src/mapbudget.rs; vka_mem.c maps_tick)
 $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_mapbudget.c $(call RT_LINK,memory)
-# A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (nvn_progsnap.h)
+# A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (crates/rt-nvn/src/bindings.rs)
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_obj.h ../../include/pn_nvn.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c $(call RT_LINK,nvn)
 run: $(B)/t_nvn_progsnap
@@ -868,8 +868,8 @@ $(B)/t_peanuts_eoswire: t_peanuts_eoswire.c t_pn_force_none.c ../hle.c ../loader
 peanuts-time: $(B)/t_peanuts_time
 	$(B)/t_peanuts_time 2> $(B)/t_peanuts_time.log
 peanuts-host: peanuts-time
-$(B)/t_peanuts_time: t_peanuts_time.c ../hle_time.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_time.c -lpthread
+$(B)/t_peanuts_time: t_peanuts_time.c ../hle_time.c ../../include/pn_horizon.h $(RT_LIB) ../hle.h ../dm.h $(GAME_H) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_time.c $(call RT_LINK,horizon) -lpthread
 $(B)/t_peanuts_nroarena: t_peanuts_nroarena.c t_pn_force_none.c ../loader.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_nroarena.c t_pn_force_none.c $(call RT_LINK,memory)
 $(B)/t_peanuts_syncstress: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)

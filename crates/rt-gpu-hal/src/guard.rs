@@ -465,11 +465,6 @@ pub fn pn_guard_prewarm_plan(set: i32, explicit: bool, hal: u32, learned: bool) 
     )
 }
 
-/// [`prewarm_pick`] with this start's step.
-pub fn pn_guard_prewarm_pick(set: i32, explicit: bool, hal: u32) -> i32 {
-    prewarm_pick(set, explicit, step_of(PN_GUARD_PREWARM as usize), hal)
-}
-
 /// Prewarm threads for this start: `hal` when the guard is closed or on step 0.
 pub fn pn_guard_prewarm_threads(hal: u32) -> u32 {
     prewarm_threads(step_of(PN_GUARD_PREWARM as usize), hal)

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
 """Two controllers in one game, from the launcher's calls to what the game reads (tests/native/t_two_pads.c, with engine/host/hle_hid.c and
-engine/host/android/input_android.c), and the checks of engine/host/tests/t_hid.c."""
+engine/host/android/input_android.c), a game for single Joy-Cons only,
+and the checks of engine/host/tests/t_hid.c."""
 
 import shutil
 import subprocess

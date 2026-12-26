@@ -19,8 +19,9 @@ use std::mem::transmute;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 
-/// The most images a swapchain has here (`MAXIMG`).
-pub const PN_VKB_SWAPCHAIN_IMAGES: usize = 8;
+/// The most images a swapchain has here: as many as an Android window has buffers (`NUM_BUFFER_SLOTS`). PanVK on a Mali phone
+/// makes more than 8.
+pub const PN_VKB_SWAPCHAIN_IMAGES: usize = 64;
 
 const FORMAT_RGBA8: i32 = base::FORMAT_R8G8B8A8_UNORM;
 const FORMAT_BGRA8: i32 = 44;
@@ -820,12 +821,19 @@ mod tests {
             (count(1, 0, false), count(2, 2, false), count(4, 0, false)),
             (3, 2, 4)
         );
-        assert_eq!((count(12, 0, false), count(3, 64, false)), (8, 3));
+        assert_eq!(
+            (
+                count(12, 0, false),
+                count(3, 64, false),
+                count(100, 0, false)
+            ),
+            (12, 3, 64)
+        );
         assert_eq!(
             (count(1, 0, true), count(3, 4, true), count(6, 0, true)),
             (5, 4, 6)
         );
-        assert_eq!((count(12, 0, true), count(3, 64, true)), (8, 5));
+        assert_eq!((count(12, 0, true), count(3, 64, true)), (12, 5));
     }
 
     #[test]

@@ -10,7 +10,7 @@
 
 // What an older ABI's modules do otherwise (bits of a row's differs)
 #define VKA_ABI_LOG_PAGES 1u   // the raw global memory write log is the page-hash set (word 0 an overflow flag, then 1 << 10 slots of guest pages, 8 probes), not the bitmap of
-                               // table entries (vka_gml.h)
+                               // table entries (rt-memory gmem_log.rs)
 
 // The host ABI the rows were checked against: when DMSH_VK_ABI moves, the table is not used (vka_abi_compat_of) until its rows are checked again against the new
 // headers and this line is raised (the unit test t_android_shlib fails meanwhile)

@@ -323,6 +323,12 @@ typedef enum PnCheatEnd {
     PnCheatEnd_BadSkip,
 } PnCheatEnd;
 
+typedef enum PnClockSource {
+    PnClockSource_Unknown,
+    PnClockSource_Steady,
+    PnClockSource_Network,
+} PnClockSource;
+
 /**
  * What a read or a write came to.
  */
@@ -874,6 +880,11 @@ typedef struct PnCheatFault {
     char why[32];
 } PnCheatFault;
 
+typedef struct PnClockChange {
+    int64_t seconds;
+    int64_t nanoseconds;
+} PnClockChange;
+
 typedef struct PnEventFd {
     uint64_t count;
     bool used;
@@ -1139,6 +1150,36 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * The rest offset of one controller's gyroscope, zeroed for a new controller.
+ */
+typedef struct PnPadGyro {
+    /**
+     * The offset, in rad/s.
+     */
+    float offset[3];
+    /**
+     * An offset was found.
+     */
+    bool found;
+    /**
+     * The samples of the wait so far; 0 when there is none.
+     */
+    uint32_t samples;
+    /**
+     * Their rates added up, as the sensor gave them.
+     */
+    double sum[3];
+    /**
+     * When the wait began.
+     */
+    uint64_t since;
+    /**
+     * The last sample, 0 before the first.
+     */
+    uint64_t last;
+} PnPadGyro;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -1176,6 +1217,10 @@ typedef struct PnPads {
      * The game has set its supported styles, or read a controller without: until then no npad has a style.
      */
     bool styles_set;
+    /**
+     * The styles the game supports (SetSupportedNpadStyleSet).
+     */
+    uint32_t supported;
 } PnPads;
 
 /**
@@ -1191,6 +1236,20 @@ typedef struct PnPadRead {
      */
     int32_t axes[4];
 } PnPadRead;
+
+/**
+ * nn::hid::NpadFullKeyState / Handheld / JoyDual / JoyLeft / JoyRight: one layout (0x28).
+ */
+typedef struct PnNpadState {
+    int64_t sampling;
+    uint64_t buttons;
+    int32_t lx;
+    int32_t ly;
+    int32_t rx;
+    int32_t ry;
+    uint32_t attributes;
+    uint32_t _pad;
+} PnNpadState;
 
 /**
  * The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left), negative when the
@@ -1560,6 +1619,23 @@ bool pn_hz_cheat_value_word(const uint32_t *ins,
                             size_t k);
 
 /**
+ * Compare steady points first. Across sources both network times must be present.
+ * An unknown span leaves the SDK output untouched (issue #329).
+ *
+ * # Safety
+ * Both inputs must point to readable 0xd0-byte snapshots. On success out must
+ * accept an i64, possibly unaligned. It may overlap a snapshot.
+ */
+enum PnClockSource pn_clock_span(const uint8_t *a, const uint8_t *b, int64_t *out);
+
+/**
+ * User offset change in seconds for the host log and nanoseconds for the SDK.
+ * # Safety
+ * Both inputs must point to readable 0xd0-byte snapshots.
+ */
+struct PnClockChange pn_clock_user_change(const uint8_t *a, const uint8_t *b);
+
+/**
  * nn::hid::GetSixAxisSensorHandle for a `ConsoleSixAxisSensorHandle`.
  *
  * # Safety
@@ -1862,38 +1938,89 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
 int pn_hz_fs_empty_dir(const char *p);
 
 /**
+ * Installs the output sink (NULL: none) and starts every player at rest. The sink gets each snapshot in order, on the
+ * sending thread and under the state lock: no hardware calls there. A changed epoch invalidates all older queued snapshots.
+ *
  * # Safety
  * The sink must remain callable until replaced. It must only enqueue or copy
  * the snapshot and never reenter the haptics API.
  */
-void dm_haptics_init(void (*sink)(struct PnHapticState), int32_t on);
-
-void dm_haptics_route(int32_t player, int32_t on);
-
-void dm_haptics_clear(int32_t player);
-
-uint64_t dm_haptics_epoch(int32_t player);
-
-int32_t dm_haptics_enabled(void);
-
-uint32_t dm_haptics_available(void);
-
-void dm_haptics_suspend(uint32_t reason, int32_t on);
+void dm_haptics_init(void (*sink)(struct PnHapticState),
+                     int32_t on);
 
 /**
+ * Whether a player has an output. Clears its old state even when availability stays the same.
+ */
+void dm_haptics_route(int32_t player, int32_t on);
+
+/**
+ * Engine reset: the player's motors stop and need a fresh game signal.
+ */
+void dm_haptics_clear(int32_t player);
+
+/**
+ * Changes whenever the player's state is cleared; 0 for no player.
+ */
+uint64_t dm_haptics_epoch(int32_t player);
+
+/**
+ * An output sink is installed and rumble is on, whether or not a controller has connected yet.
+ */
+int32_t dm_haptics_enabled(void);
+
+/**
+ * The players with an output (bit p: player p + 1); none while rumble is off or no sink is installed.
+ */
+uint32_t dm_haptics_available(void);
+
+/**
+ * Holds every motor still while any reason (`DM_HAPTICS_*` bits) is on. A change clears every player.
+ */
+void dm_haptics_suspend(uint32_t reason,
+                        int32_t on);
+
+/**
+ * One atomic batch: the sink gets at most one snapshot a player. A motor it does not name keeps its value.
+ *
  * # Safety
  * A non-null updates pointer must cover count readable updates for this call.
  */
-void dm_haptics_send(const struct PnVibrationUpdate *updates, int32_t count);
+void dm_haptics_send(const struct PnVibrationUpdate *updates,
+                     int32_t count);
 
+/**
+ * The value a motor holds; at rest for one without an output, or while suspended or off.
+ */
 struct PnVibration dm_haptics_actual(int32_t player, int32_t motor);
 
 /**
- * Mix motor power and its weighted log frequency for phone output.
+ * Mix motor power and its weighted log frequency for phone output: about Core Haptics' intensity and sharpness, for one motor or several.
+ *
  * # Safety
  * A non-null values pointer must cover count readable vibrations for this call.
  */
-struct PnHapticLevel dm_haptics_level(const struct PnVibration *values, int32_t count, float gain);
+struct PnHapticLevel dm_haptics_level(const struct PnVibration *values,
+                                      int32_t count,
+                                      float gain);
+
+/**
+ * What a writable view changed in main at [`off`, `off` + `n`), against the rewriter's tables: `view` holds the words now, `before`
+ * what they were. Writes back the far hooks it refuses and returns their words, and logs every piece written. A rest of `n` that is
+ * no whole word is not looked at.
+ *
+ * `dir` is the folder main was loaded from and `build` its build ID; its tables are read once, at the first call, and these two
+ * count only then. `text_end` is where main's code ends.
+ *
+ * # Safety
+ * `dir` and `build` are NULL or C strings. `view` has `n` bytes to read and write, `before` `n` to read, and they do not overlap.
+ */
+int pn_hz_hook_guard(const char *dir,
+                     const char *build,
+                     uint64_t text_end,
+                     uint64_t off,
+                     uint8_t *view,
+                     const uint8_t *before,
+                     size_t n);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
@@ -2153,6 +2280,36 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             bool first);
 
 /**
+ * Fills `names` (at most `max` pointers into `buf`) from `<dir>/pack.tsv` and returns how many. 0 when the row cannot be
+ * trusted, or is not there: the caller then takes the profile's list.
+ *
+ * # Safety
+ *
+ * `dir` must be a C string, `buf` valid for writes of `len` bytes and `names` for writes of `max` pointers.
+ */
+int32_t pn_hz_pack_modules(const char *dir,
+                           char *buf,
+                           size_t len,
+                           const char **names,
+                           int32_t max);
+
+/**
+ * One sample of a controller's sensors: `acc` in m/s² and `gyro` in rad/s, at `now` (ns, any steady clock). Gives the
+ * acceleration in G and the rate without the rest offset, which it follows in `pad`.
+ *
+ * # Safety
+ *
+ * `pad` must be valid and used by nothing else during the call, `acc` and `gyro` must each point to 3 values, and `acc_g` and
+ * `rate` must each be valid for writes of 3.
+ */
+void pn_hz_pad_gyro_sample(struct PnPadGyro *pad,
+                           const float *acc,
+                           const float *gyro,
+                           uint64_t now,
+                           float *acc_g,
+                           float *rate);
+
+/**
  * What the game finds on npad `id`.
  */
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);
@@ -2247,6 +2404,38 @@ struct PnPadRead pn_hz_pad_merge(uint64_t buttons,
                                  uint32_t n);
 
 /**
+ * Completes the state of a connected controller the game finds with `style`: `state` holds the sticks, `buttons` are what is
+ * pressed. A single Joy-Con's are turned into its own; `hold` is the NpadJoyHoldType the game set, 0 upright, 1 sideways.
+ *
+ * # Safety
+ *
+ * `state` must point to a writable state.
+ */
+void pn_hz_pad_publish(struct PnNpadState *state,
+                       uint32_t style,
+                       uint32_t hold,
+                       uint64_t buttons);
+
+/**
+ * The style bit a vibration handle is for, or 0 for one no controller here has. Byte 0 of a handle is the SDK's style index
+ * (FullKey 3, Handheld 4, JoyLeft 6, JoyRight 7), byte 1 the npad id, byte 2 the motor (libnx hid.c
+ * `_hidGetVibrationDeviceHandles`).
+ */
+uint32_t pn_hz_pad_vib_style(uint32_t handle);
+
+/**
+ * Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+ * A single right Joy-Con's one motor is the right one, 1.
+ *
+ * # Safety
+ * `out` holds `room` handles.
+ */
+int32_t pn_hz_pad_vib_handles(uint32_t *out,
+                              int32_t room,
+                              uint32_t id,
+                              uint32_t style);
+
+/**
  * The launcher says whom to tell; NULL for nobody.
  */
 void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
@@ -2255,6 +2444,12 @@ void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
  * Tells the launcher, if it asked for it; whether it did.
  */
 bool pn_hz_save_failed(int err);
+
+/**
+ * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1
+ * in such a game, in handheld mode too.
+ */
+uint32_t pn_hz_single_joy_style(uint32_t supported);
 
 /**
  * Reads the layout off the code of the SDK's SetInitialText, SetTextCheckCallback and SetTextCheckCallback with user data, each
