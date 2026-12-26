@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/pad_join.h.
 //! The controller applet's join screen (nn::hid::ShowControllerSupport): the game's ControllerSupportArg and the rules by which
 //! controllers become its players. The front end draws the screen, feeds it the controllers' L, R, A and B and holds the lock
