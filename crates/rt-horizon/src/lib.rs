@@ -21,6 +21,7 @@
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
+//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
@@ -45,6 +46,7 @@ pub mod keys;
 pub mod mii;
 pub mod motion;
 pub mod movie_stream;
+pub mod pad_gyro;
 pub mod pads;
 mod rows;
 pub mod save_notice;

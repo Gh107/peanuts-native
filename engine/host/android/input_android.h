@@ -26,7 +26,7 @@ NXHOST_API void nxhost_input_deadzone(float dz);   // radial stick dead zone, 0.
 // each stick's dead zone (0..0.9, < 0: the default) and range (0.5..1.5, <= 0: 1), and the right stick's inverted axes (NXIN_INVERT_RX 1 | NXIN_INVERT_RY 2). Forgotten when the device goes
 NXHOST_API void nxhost_input_device_setup(int device, const char *map, float dz_left, float dz_right, float range_left, float range_right, int invert_right);
 // A gamepad's own motion sensors (the launcher reads them with InputDevice.getSensorManager, PadMotion.java): one sample of the device's accelerometer (m/s², Android's specific force)
-// and gyroscope (rad/s) in the controller's frame, as player n's six-axis sensor (dm_motion_set), a rest offset taken off the gyro (pad_motion.h). DM_MOTION_AXES maps the controller's
+// and gyroscope (rad/s) in the controller's frame, as player n's six-axis sensor (dm_motion_set), a rest offset taken off the gyro (rt-horizon/src/pad_gyro.rs). DM_MOTION_AXES maps the controller's
 // axes to the Switch's, DM_MOTION_LOG=1 logs the result. False when controller motion is off (DM_MOTION=0 or DM_PAD_MOTION=0): the launcher then stops reading the sensors.
 // A device without a player yet is dropped (true); the phone's own sensors (nxhost_motion_start) stay the fallback for player 1 while no controller motion arrives
 NXHOST_API bool nxhost_input_motion(int device, const float acc_ms2[3], const float gyro_rads[3]);

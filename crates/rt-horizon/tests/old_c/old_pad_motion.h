@@ -1,3 +1,4 @@
+// The rest offset of a controller's gyroscope as it was in engine/host/android/pad_motion.h, for compare_pad_gyro.c
 // A controller's own motion sensors (Android InputDevice.getSensorManager: a DualSense's gyroscope and accelerometer) on their way to the host's six-axis sensor.
 // Pure C, no host state, so a host build checks it without a phone (tests/t_pad_motion.c).
 // In: acceleration in m/s² as the specific force (+9.81 on the axis pointing up at rest, Android's convention) and rotation rate in rad/s, in the controller's own frame.

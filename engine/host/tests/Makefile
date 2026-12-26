@@ -342,8 +342,8 @@ $(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) $(filter
 $(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_motion.c $(call RT_LINK,horizon)
 run: $(B)/t_pad_motion
-$(B)/t_pad_motion: t_pad_motion.c ../android/pad_motion.h | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c -lm
+$(B)/t_pad_motion: t_pad_motion.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c $(call RT_LINK,horizon)
 # nxnative 84e63860, account::GetUserId takes any handle
 $(B)/t_account: t_account.c ../hle_account.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_account.c $(call RT_LINK,horizon) $(PLAT_LIB)

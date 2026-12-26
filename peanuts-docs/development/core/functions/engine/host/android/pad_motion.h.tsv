@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	pad_motion_cal_reset			gone			dead: a zeroed PnPadGyro is a new controller's
+function	pad_motion_feed			moved	crates/rt-horizon/src/pad_gyro.rs::sample	crates/rt-horizon/src/pad_gyro.rs::the_offset_is_found_at_rest_and_kept_in_a_turn	

@@ -1115,6 +1115,36 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * The rest offset of one controller's gyroscope, zeroed for a new controller.
+ */
+typedef struct PnPadGyro {
+    /**
+     * The offset, in rad/s.
+     */
+    float offset[3];
+    /**
+     * An offset was found.
+     */
+    bool found;
+    /**
+     * The samples of the wait so far; 0 when there is none.
+     */
+    uint32_t samples;
+    /**
+     * Their rates added up, as the sensor gave them.
+     */
+    double sum[3];
+    /**
+     * When the wait began.
+     */
+    uint64_t since;
+    /**
+     * The last sample, 0 before the first.
+     */
+    uint64_t last;
+} PnPadGyro;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -2046,6 +2076,22 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             uint32_t sequence,
                             int64_t granule,
                             bool first);
+
+/**
+ * One sample of a controller's sensors: `acc` in m/s² and `gyro` in rad/s, at `now` (ns, any steady clock). Gives the
+ * acceleration in G and the rate without the rest offset, which it follows in `pad`.
+ *
+ * # Safety
+ *
+ * `pad` must be valid and used by nothing else during the call, `acc` and `gyro` must each point to 3 values, and `acc_g` and
+ * `rate` must each be valid for writes of 3.
+ */
+void pn_hz_pad_gyro_sample(struct PnPadGyro *pad,
+                           const float *acc,
+                           const float *gyro,
+                           uint64_t now,
+                           float *acc_g,
+                           float *rate);
 
 /**
  * What the game finds on npad `id`.
