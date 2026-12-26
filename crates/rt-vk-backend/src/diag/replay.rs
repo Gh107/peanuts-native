@@ -455,7 +455,8 @@ pub struct PnVkbGpStep {
 }
 
 impl PnVkbGpStep {
-    fn text(&self) -> String {
+    /// A step's draws and its two most used shader pairs.
+    pub(super) fn text(&self) -> String {
         let mut line = format!("; {}v {}m {}c", self.nv, self.nm, self.nc);
         let n = (self.nk as usize).min(PN_VKB_GP_KEYS);
         let mut keys = self.key;
@@ -483,23 +484,6 @@ impl PnVkbGpStep {
             line += " +more";
         }
         line
-    }
-}
-
-/// A step's draws and its two most used shader pairs.
-///
-/// # Safety
-///
-/// `s` is null or valid, `out` null or `size` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_gp_step(s: *const PnVkbGpStep, out: *mut c_char, size: usize) {
-    // SAFETY: as documented.
-    unsafe {
-        put(
-            s.as_ref().map_or(String::new(), PnVkbGpStep::text),
-            out,
-            size,
-        )
     }
 }
 

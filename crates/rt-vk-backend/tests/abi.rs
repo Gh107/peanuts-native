@@ -79,7 +79,8 @@ fn nulls() {
         pn_vkb_ts_log(null());
         pn_vkb_overlap_times(null(), 4, 1.0);
         pn_vkb_draw_profile(null(), null_mut(), 9);
-        pn_vkb_gp_step(null(), null_mut(), 9);
+        pn_vkb_gp_note(null_mut(), 0, 0, 0, 0);
+        pn_vkb_gp_report(null(), null(), null(), 4, None);
         assert!(!pn_vkb_rc_last(1, null_mut()));
     }
 }

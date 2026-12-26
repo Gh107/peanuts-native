@@ -1,2 +1,6 @@
 kind	name	function	commit	fate	where	test	why
-function	what_str			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_gp_step	crates/rt-vk-backend/src/diag/replay.rs::a_timed_step_names_its_most_used_shaders	
+function	what_str			moved	crates/rt-vk-backend/src/diag/replay.rs::text	crates/rt-vk-backend/src/diag/replay.rs::a_timed_step_names_its_most_used_shaders	
+function	by_ms			moved	crates/rt-vk-backend/src/diag/gpu_profile.rs::pn_vkb_gp_report	crates/rt-vk-backend/src/diag/gpu_profile.rs::a_frame_is_told_by_kind_step_shader_and_site	
+function	sp_by_over			moved	crates/rt-vk-backend/src/diag/gpu_profile.rs::split_lines	crates/rt-vk-backend/src/diag/gpu_profile.rs::a_split_frame_is_told_above_each_shapes_floor	
+function	split_report			moved	crates/rt-vk-backend/src/diag/gpu_profile.rs::split_lines	crates/rt-vk-backend/src/diag/gpu_profile.rs::a_split_frame_is_told_above_each_shapes_floor	
+branch	if (GPROF_DBG(PN_DBG_GPUPROF_LIST) && GPROF_LIVE_BOOL(gpuprof_list, 0))	report		moved	crates/rt-vk-backend/src/diag/gpu_profile.rs::report	crates/rt-vk-backend/src/diag/gpu_profile.rs::a_frame_is_told_by_kind_step_shader_and_site	
