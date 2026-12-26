@@ -52,12 +52,12 @@ VARIANT_MASK = 0x11111111, 0x22222223, 0x33333333, 0x44444445, 0x55555555, 0x666
 M64 = (1 << 64) - 1
 
 
-CRA_LIB_ENV = 'DM_CRA_LIB'   # the path (or a bare name the dynamic linker finds) of libcra, packer/cra_unscramble.c
+CRA_LIB_ENV = 'DM_CRA_LIB'   # the path (or a bare name the dynamic linker finds) of libcra, crates/archives/src/cra/worker.rs
 _libs = {}   # path → the library's unscramble, each loaded once
 
 
 def native():
-    """libcra's unscramble loop (cra_unscramble.c) through ctypes, or None: $DM_CRA_LIB, else libcra.so on Android (the APK's lib/ has it), else none
+    """libcra's unscramble loop (crates/archives/src/cra/worker.rs) through ctypes, or None: $DM_CRA_LIB, else libcra.so on Android (the APK's lib/ has it), else none
     (the Python loop below; a PC or Mac runs the split in several processes). A $DM_CRA_LIB that does not load is an Error, not a fallback, so a test or the
     phone never runs the slow loop unnoticed"""
     path = os.environ.get(CRA_LIB_ENV) or ('libcra.so' if sys.platform == 'android' else '')

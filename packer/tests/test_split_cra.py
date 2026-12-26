@@ -106,15 +106,14 @@ _libcra = []
 
 
 def libcra():
-    """A build of libcra (packer/cra_unscramble.c, as packer/android/build.sh builds it, with this machine's cc) in a temporary folder, made once;
-    None without a compiler"""
+    """A build of libcra (crates/archives/src/cra/worker.rs) in a temporary folder, made once; None without rustc"""
     if not _libcra:
         lib = None
-        if shutil.which('cc'):
+        if shutil.which('rustc'):
             tmp = tempfile.mkdtemp(); atexit.register(shutil.rmtree, tmp, True)
             lib = os.path.join(tmp, 'libcra.dylib' if sys.platform == 'darwin' else 'libcra.so')
-            src = os.path.join(os.path.dirname(os.path.abspath(cra.__file__)), 'cra_unscramble.c')
-            r = subprocess.run(['cc', '-dynamiclib' if sys.platform == 'darwin' else '-shared', '-fPIC', '-O2', '-Wall', '-Werror', '-o', lib, src], capture_output=True, text=True)
+            src = os.path.join(os.path.dirname(os.path.abspath(cra.__file__)), '../crates/archives/src/cra/worker.rs')
+            r = subprocess.run(['rustc', '--edition=2021', '--crate-type=cdylib', '-O', '-D', 'warnings', '-o', lib, src], capture_output=True, text=True)
             if r.returncode: raise AssertionError(f'libcra does not build:\n{r.stdout}{r.stderr}')
         _libcra.append(lib)
     return _libcra[0]
@@ -125,7 +124,7 @@ class Native(unittest.TestCase):
     the Python's bytes and sum for every variant, whole blocks only (a tail shorter than a block is left out, as in Python)"""
     def setUp(self):
         self.lib = libcra()
-        if not self.lib: self.skipTest('no C compiler for libcra')
+        if not self.lib: self.skipTest('no rustc for libcra')
 
     def both(self, path, raw):
         with mock.patch.dict(os.environ, {}, clear=False):

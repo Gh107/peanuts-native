@@ -771,7 +771,7 @@ tasks.register('apk', Copy) {
 //   lib/arm64-v8a/libpython3.14.so, libnxpack.so      (jniLibs: loaded by PackNative in the :pack process only)
 //   lib/arm64-v8a/libdmsh_xlate.so, libSPIRV-Tools-shared.so   the translator and the validator, which vk_android_build.py loads through ctypes in that process
 //   lib/arm64-v8a/libzbicdec.so   the ZBIC decoder (third_party/zstd-zbic), which nso.py loads through ctypes for the segments of system 22.0.0+ modules
-//   lib/arm64-v8a/libcra.so       the unscramble of Camelot's archive (packer/cra_unscramble.c), which cra.py loads through ctypes in the shader split
+//   lib/arm64-v8a/libcra.so       the unscramble of Camelot's archive (crates/archives/src/cra/worker.rs), which cra.py loads through ctypes in the shader split
 //   lib/arm64-v8a/libdmsh_rwspin.so PEANUTS: the rewriter's spin wait search (packer/rwspin_native/rwspin.c), which patch_nso.py loads through ctypes
 //   lib/arm64-v8a/libunoodle.so   PEANUTS: the split's Oodle decoder (third_party/ooz, GPL-3.0-or-later), loaded by ctypes in a worker process (ooz_split.py)
 //   assets/pack/python.zip   the Python home (lib/python3.14 with lib-dynload, capstone, lz4), unpacked to filesDir by PackNative
