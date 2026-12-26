@@ -282,6 +282,7 @@ public final class Job {
             o.remove("reason_detail");
             o.remove("go_on");
             o.remove("error_detail");
+            o.remove("error_id");
             o.remove("fix");
             o.remove("cause");   // a failure's cause goes with it (fail below)
             o.remove("fail_apk");

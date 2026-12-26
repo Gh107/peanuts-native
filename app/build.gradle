@@ -599,6 +599,50 @@ def nxDigest = tasks.register('nxDigestAssets', Sync) {
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxdigest/assets'))
 tasks.named('preBuild') { dependsOn nxDigest }
 
+// Read-only guard: fail fast if engine/gfx/nvn/dmsh_chain_vk.h is stale before native or Java compile.
+def nxCheckDmshChain = tasks.register('nxCheckDmshChain') {
+    def script = new File(repo, 'packer/vk_android_build.py')
+    def header = new File(repo, 'engine/gfx/nvn/dmsh_chain_vk.h')
+    doLast {
+        if (!script.isFile() || !header.isFile()) {
+            logger.info('nxCheckDmshChain: skipped (packer/vk_android_build.py or dmsh_chain_vk.h missing)')
+            return
+        }
+        def pyExe = ['python3', 'python'].find { exe ->
+            try {
+                def probe = new ProcessBuilder(exe, '-c', 'import sys; assert sys.version_info >= (3, 8)').redirectErrorStream(true).start()
+                probe.inputStream.text
+                probe.waitFor() == 0
+            } catch (IOException ignored) { false }
+        }
+        if (pyExe == null) {
+            logger.info('nxCheckDmshChain: skipped (python3 unavailable)')
+            return
+        }
+        def runFlag = { String flag ->
+            def pb = new ProcessBuilder(pyExe, script.path, flag).directory(repo).redirectErrorStream(true)
+            pb.environment().put('PYTHONDONTWRITEBYTECODE', '1')
+            def p = pb.start()
+            def out = p.inputStream.text.trim()
+            if (p.waitFor() != 0) throw new GradleException("nxCheckDmshChain: ${pyExe} packer/vk_android_build.py ${flag} failed:\n${out}")
+            out
+        }
+        def headerText = header.getText('UTF-8')
+        def stale = []
+        [['DMSH_VK_CHAIN', '--version'], ['DMSH_VK_ABI', '--abi']].each { pair ->
+            def name = pair[0], flag = pair[1]
+            def want = runFlag(flag)
+            def m = (headerText =~ /#define\s+${name}\s+"([0-9a-f]+)"/)
+            def got = m.find() ? m.group(1) : 'missing'
+            if (got != want) stale << "${name} (header=${got}, expected=${want})"
+        }
+        if (!stale.isEmpty()) {
+            throw new GradleException("engine/gfx/nvn/dmsh_chain_vk.h is stale for ${stale.join(', ')}: run python packer/vk_android_build.py --header")
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn nxCheckDmshChain }
+
 def cratesDir = new File(repo, 'crates')
 def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'archives/src'))

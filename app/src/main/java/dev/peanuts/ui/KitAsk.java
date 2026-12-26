@@ -52,12 +52,21 @@ final class KitAsk {
         return this;
     }
 
-    /** The player vouches for the file: the yes stays off until this is on */
+    /** The player vouches for the file: the yes stays off until this is on, pinned above the buttons so it never clips while the body scrolls */
     KitAsk trust() {
         trust = new PUi.Setting(a, "", "I trust this file", null).value("Only this file. The app asks for each one").toggle(a, false, (b, on) -> Feel.toggled(b, on));
         trust.view.setOnClickListener(v -> trust.toggle.toggle());
         Icons.tile((android.widget.TextView) trust.view.getChildAt(0), "info");
-        box.row(trust.view);
+        LinearLayout foot = new LinearLayout(a);
+        foot.setOrientation(LinearLayout.VERTICAL);
+        foot.addView(PUi.divider(a));
+        int side = Sheet.dp(a, Sheet.SIDE);
+        LinearLayout pad = new LinearLayout(a);
+        pad.setOrientation(LinearLayout.VERTICAL);
+        pad.setPadding(Math.max(0, side - trust.view.getPaddingLeft()), Sheet.dp(a, 4), Math.max(0, side - trust.view.getPaddingRight()), Sheet.dp(a, 4));
+        pad.addView(trust.view, PUi.fill());
+        foot.addView(pad, PUi.fill());
+        sheet.foot(foot);
         return this;
     }
 
