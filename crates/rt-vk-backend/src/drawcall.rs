@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 //! The draw call itself, once the pass, the pipeline, the bindings and the dynamic state are the draw's: its index buffer
 //! ([`crate::index`]), the indices the CPU makes for what Vulkan has no draw for (quads, line loops, triangle lists it does
 //! not restart, 8-bit indices), its indirect arguments, and the `vkCmdDraw*` that fits.
