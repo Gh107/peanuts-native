@@ -158,7 +158,7 @@ def _movs_of(text, lo):
 
 def _cbc_decrypt(key, data):
     if len(data) % 16: raise Error(f'EASF body of {len(data)} bytes is not whole blocks')
-    import uepak   # AES ECB: CommonCrypto on the Mac, _nxaes on the phone (uepak.aes_decrypt); shader_split.py puts this folder on the path
+    import uepak   # AES ECB: CommonCrypto on the Mac, _nxaes_rs.so on the phone (uepak.aes_decrypt); shader_split.py puts this folder on the path
     ecb = uepak.aes_decrypt(key, data)
     prev = key + data[:-16]
     return (int.from_bytes(ecb, 'big') ^ int.from_bytes(prev, 'big')).to_bytes(len(data), 'big')

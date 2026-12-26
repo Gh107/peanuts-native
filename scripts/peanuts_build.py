@@ -16,14 +16,14 @@
 # Keys: --keys, else NX_KEYS, else ~/.switch/prod.keys: the importer needs your own prod.keys (the import only; packs need none).
 # Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cmake, rustc and a C compiler).
 # Oodle and Unreal games (games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (third_party/ooz, a GPL-3.0-or-later program
-# of its own, built into .build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the _nxaes module (.build/pymod, a C compiler
-# and Python's headers; macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
+# of its own, built into .build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the AES library _nxaes_rs.so (.build/pymod, rustc;
+# macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
 # as before (peanuts-docs/development/BUILDER.md).
 # --any-version packs an update the game's profile (games/<titleID>/game.tsv) has no build row for. --force-nup rebuilds a .nup that is already there.
 # The icon: for .nsp/.xci/.nsz/.xcz inputs the title's icon is written beside the .nup as "<the .nup's name without .nup>.png" (the app and push-pack.py use it; a failure only warns).
 # Output: the .nup (beside the first input unless --nup) and the pack (<titleID>-work/android-pack beside the .nup, as pack_android.py writes it).
 # --dry-run prints each command instead of importing, packing or pushing; probing and the importer build still run. Errors print [RED] and exit 1.
-import argparse, os, platform, re, shlex, shutil, subprocess, sys, sysconfig, time
+import argparse, os, platform, re, shlex, shutil, subprocess, sys, time
 from collections import namedtuple
 from pathlib import Path
 
@@ -34,7 +34,7 @@ PACK_SCRIPT = REPO / 'scripts' / 'pack_android.py'
 PUSH_SCRIPT = REPO / 'scripts' / 'push-pack.py'
 OOZ_SRC = REPO / 'third_party' / 'ooz'
 OOZ_BUILD = REPO / '.build' / 'ooz'
-NXAES_SRC = REPO / 'engine' / 'peanuts' / 'pack_worker' / 'nxaes.c'
+NXAES_SRC = REPO / 'crates/archives/src/aes256/worker.rs'
 NXYAZ0_SRC = REPO / 'crates/archives/src/yaz0/worker.rs'
 PYMOD_BUILD = REPO / '.build' / 'pymod'
 WINDOWS = sys.platform == 'win32'
@@ -310,45 +310,29 @@ def build_unoodle():
 
 
 def build_nxaes():
-    """-> (.build/pymod, '') holding _nxaes for this Python (uepak.py reads an Unreal pak's encrypted index with it off the Mac), built from
-    engine/peanuts/pack_worker/nxaes.c when it is missing or older than its source, or (None, why this computer has none)"""
-    return build_pymod('_nxaes', NXAES_SRC)
+    """-> (.build/pymod, '') holding _nxaes_rs.so (uepak.py reads an Unreal pak's encrypted index with it off the Mac), or (None, why this computer has none)"""
+    return build_rust_lib('_nxaes_rs', NXAES_SRC, ['aes256/cipher.rs', 'aes_raw.rs'], 'AES library')
 
 
 def build_nxyaz0():
-    """Optional Rust library for the Linux split, built from crates/, whose rust-toolchain.toml names the Rust. Rebuilt when a source or that file changes."""
-    if not LINUX: return None, 'the native Yaz0 decoder is built on Linux only'
-    out = PYMOD_BUILD / '_nxyaz0_rs.so'
-    if not stale(out, [NXYAZ0_SRC, REPO / 'crates/archives/src/yaz0/decode.rs', REPO / 'crates/rust-toolchain.toml']): return PYMOD_BUILD, ''
+    """Optional Rust library for the Linux split -> as build_nxaes"""
+    return build_rust_lib('_nxyaz0_rs', NXYAZ0_SRC, ['yaz0/decode.rs'], 'native Yaz0 decoder')
+
+
+def build_rust_lib(name, src, deps, what):
+    """One library of crates/archives for the packer's Python, built from crates/, whose rust-toolchain.toml names the Rust. Rebuilt when a source (src, or deps in
+    crates/archives/src) or that file changes."""
+    if not LINUX: return None, f'the {what} is built on Linux only'
+    out = PYMOD_BUILD / f'{name}.so'
+    if not stale(out, [src, *(REPO / 'crates/archives/src' / d for d in deps), REPO / 'crates/rust-toolchain.toml']): return PYMOD_BUILD, ''
     rustc = shutil.which(os.environ.get('RUSTC') or 'rustc')
-    if not rustc: return None, 'the native Yaz0 decoder needs rustc'
+    if not rustc: return None, f'the {what} needs rustc'
     PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp.so')
-    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', f'--remap-path-prefix={REPO}{os.sep}=', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build', cwd=REPO / 'crates')
+    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', f'--remap-path-prefix={REPO}{os.sep}=', '-o', str(tmp), str(src)], False, f'the {what} build', cwd=REPO / 'crates')
     if rc or not tmp.is_file():
         tmp.unlink(missing_ok=True)
-        return None, f'the Yaz0 build failed (exit code {rc})'
-    os.replace(tmp, out)
-    return PYMOD_BUILD, ''
-
-
-def build_pymod(name, src):
-    """A module of engine/peanuts/pack_worker for this Python, in .build/pymod: (that folder, '') or (None, why this computer has none)"""
-    if not LINUX: return None, f'the {name} module ({src.relative_to(REPO).as_posix()}) is built on Linux only'
-    inc, suffix = sysconfig.get_paths().get('include') or '', sysconfig.get_config_var('EXT_SUFFIX') or '.so'
-    out = PYMOD_BUILD / (name + suffix)
-    if not stale(out, [src]): return PYMOD_BUILD, ''
-    cc = os.environ.get('CC') or next((c for c in ('gcc', 'clang', 'cc') if shutil.which(c)), None)
-    if not cc: return None, f'the {name} module needs a C compiler (gcc or clang) on PATH'
-    if not os.path.isfile(os.path.join(inc, 'Python.h')):
-        return None, f'the {name} module needs the headers of {sys.executable} (no Python.h in {inc or "its include folder"}: python3-dev or python3-devel)'
-    PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
-    say(f'building {name} into {PYMOD_BUILD}')
-    tmp = PYMOD_BUILD / (name + '.tmp' + suffix)
-    rc, _ = run([cc, '-O2', '-Wall', '-fPIC', '-shared', f'-ffile-prefix-map={src.parent}=engine/peanuts/pack_worker', '-I', inc, '-o', str(tmp), str(src)], False, f'the {name} build')
-    if rc or not tmp.is_file():
-        tmp.unlink(missing_ok=True)
-        return None, f'the {name} build failed (exit code {rc}; its messages are above)'
+        return None, f'the {what} build failed (exit code {rc}; its messages are above)'
     os.replace(tmp, out)
     return PYMOD_BUILD, ''
 
@@ -359,7 +343,7 @@ def pc_decode(app, name=None):
       DM_OODLE_OOZ   the unoodle worker, for a game whose pc_build.tsv says decode oodle on Linux or macOS when the worker builds; one already set (your own worker) is used
                      for any game. pack_android.py takes that decoder's output only when the split's shader keys are exactly the profile's.
       DM_UE_DECODE   for a game with /ue_shaders/ rows: the split decodes the Unreal archives itself, as the phone's does ('' here; main() names the folder);
-                     with PYTHONPATH naming the folder of _nxaes.
+                     with PYTHONPATH naming the folder of _nxaes_rs.so.
     A decode oodle game without /ue_shaders/ rows (Arceus and Z-A) whose worker cannot be had stops here, before the import, unless the game's own decoder is set (DM_OODLE_HOST)."""
     label = f'{name or app} ({app})'
     given = os.environ.get('DM_OODLE_OOZ')
@@ -384,7 +368,7 @@ def pc_decode(app, name=None):
         say(f'{label}: its Oodle streams are decoded here by {exe} (the open-source ooz decoder, not the game\'s own; third_party/ooz); '
             'the pack is made only if every shader key is the profile\'s')
     if ue and not folder_given('DM_UE_SHADERS', '*.ushaderbytecode') and MAC:
-        env['DM_UE_DECODE'] = ''   # uepak.py reads the pak index's AES through macOS's own CommonCrypto: no _nxaes
+        env['DM_UE_DECODE'] = ''   # uepak.py reads the pak index's AES through macOS's own CommonCrypto: no _nxaes_rs.so
     elif ue and not folder_given('DM_UE_SHADERS', '*.ushaderbytecode'):
         pymod, why = build_nxaes()
         if not pymod:
@@ -694,7 +678,7 @@ def main():
         ue = target.resolve().parent / f'{app}-work' / 'android-shaders' / 'ue_shaders'
         pc['DM_UE_DECODE'] = str(ue)
         if not args.dry_run: ue.parent.mkdir(parents=True, exist_ok=True)
-    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in Rust, in the folder an Unreal game's _nxaes is in too
+    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in Rust, in the folder an Unreal game's AES is in too
     if pymod and 'PYTHONPATH' not in pc: pc['PYTHONPATH'] = str(pymod) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')
     elif not pymod and LINUX: say(f'note: {why}; the split decodes Yaz0 in Python, which is many times slower')
     for k, v in pc.items():

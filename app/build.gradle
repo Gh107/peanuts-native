@@ -742,9 +742,12 @@ if (nxPackEngine == 'native') {
     need += ['lib/libunoodle.so']   // PEANUTS: the split's Oodle decoder (zbic makes it too); without it the split waits for the rewrite beside it at its first Oodle stream
     // PEANUTS: HAL's .cmp containers need lz4.frame; an older stage silently lost Kirby's 9,693 particle shaders (issue #78).
     need += ['python/lib/python3.14/site-packages/lz4/frame/__init__.py', 'python/lib/python3.14/site-packages/lz4/frame/_frame.cpython-314-aarch64-linux-android.so']
-    // shader_split.py's Rust Yaz0 decoder (crates/archives/src/yaz0/worker.rs); a stage without it splits in Python, many times slower (scripts/ondevice-stage.sh <work dir> zbic adds it)
-    if (!new File(stage, 'python/lib/python3.14/lib-dynload/_nxyaz0_rs.so').isFile()) {
-        throw new GradleException("$stage lacks the Rust Yaz0 decoder. Run rustup target add aarch64-linux-android and scripts/ondevice-stage.sh <work dir> zbic")
+    // The packer's Rust libraries (crates/archives/src/{yaz0,aes256}/worker.rs; scripts/ondevice-stage.sh <work dir> zbic adds them): a stage without the first splits
+    // in Python, many times slower; without the second an Unreal game with an encrypted pak index stops at the split
+    [_nxyaz0_rs: 'Yaz0', _nxaes_rs: 'AES'].each { lib, what ->
+        if (!new File(stage, "python/lib/python3.14/lib-dynload/${lib}.so").isFile()) {
+            throw new GradleException("$stage lacks the Rust $what decoder. Run rustup target add aarch64-linux-android and scripts/ondevice-stage.sh <work dir> zbic")
+        }
     }
     need.each { if (!new File(stage, it).isFile()) throw new GradleException("$stage has no $it: run packer/android/build.sh <work dir> (it makes <work dir>/stage)") }
     // The stage's translator must be built from this tree: vk_android_build.py check_translator refuses any other on the phone, so an APK with a stale one fails

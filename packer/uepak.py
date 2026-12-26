@@ -53,13 +53,30 @@ DELETED = -0x80000000
 JOB_MAGIC, OUT_MAGIC = 0x4a4f4d44, 0x524f4d44   # "DMOJ", "DMOR" (hle_oodle.c)
 FREQ = {0: 'vs', 1: 'hs', 2: 'ds', 3: 'ps', 4: 'gs', 5: 'cs'}   # EShaderFrequency (the archive's frequency census: 0 vertex, 3 pixel, 5 compute)
 
+# PEANUTS begin
+def _load_aes():
+    """ecb_decrypt(key, data) -> bytes, for keys of 16 or 32 bytes, from the Rust library in lib-dynload or the PC builder's PYTHONPATH (crates/archives/src/aes256/worker.rs)"""
+    lib = next((f for d in sys.path if os.path.isfile(f := os.path.abspath(os.path.join(d, '_nxaes_rs.so')))), None)
+    if not lib: raise ImportError('no _nxaes_rs.so')
+    try: decrypt = ctypes.CDLL(lib).pn_aes_ecb_decrypt
+    except (OSError, AttributeError) as e: raise ImportError(f'_nxaes_rs.so: {e}') from e
+    decrypt.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t]
+    decrypt.restype = ctypes.c_bool
+
+    def ecb_decrypt(key, data):
+        key, data = bytes(key), bytes(data)
+        out = (ctypes.c_char * len(data))()   # create_string_buffer is slower, and find_key calls this for one block at a time
+        if not decrypt(key, len(key), data, out, len(data)): raise ValueError('AES takes a key of 16 or 32 bytes and whole 16-byte blocks')
+        return out.raw
+    return ecb_decrypt
+# PEANUTS end
+
 _cc = None
 def aes_decrypt(key, data):
     """AES-256 ECB decryption through CommonCrypto (every Mac has it; no Python package needed)"""
     global _cc
-    if _cc is None and sys.platform != 'darwin':   # PEANUTS: off the Mac (the on-device packer: no CommonCrypto, no OpenSSL) through _nxaes, engine/peanuts/pack_worker/nxaes.c
-        import _nxaes; _cc = _nxaes
-    if _cc is not None and not hasattr(_cc, 'argtypes'): return _cc.ecb_decrypt(key, data)   # PEANUTS
+    if _cc is None and sys.platform != 'darwin': _cc = _load_aes()   # PEANUTS: off the Mac (the on-device packer: no CommonCrypto, no OpenSSL)
+    if _cc is not None and not hasattr(_cc, 'argtypes'): return _cc(key, data)   # PEANUTS
     if _cc is None:
         _cc = ctypes.CDLL('/usr/lib/libSystem.B.dylib').CCCrypt
         _cc.restype = ctypes.c_int32

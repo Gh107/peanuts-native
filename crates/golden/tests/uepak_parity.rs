@@ -32,7 +32,7 @@ fn temp_work_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// Pure-Python FIPS-197 AES-256 ECB fallback shim used only when `_nxaes` is not built on Windows.
+/// Pure-Python FIPS-197 AES-256 ECB fallback shim used off the Mac when Python finds no `_nxaes_rs.so`.
 const PY_AES_SHIM: &str = r#"
 class _PyAesShim:
     SBOX = (
@@ -114,9 +114,9 @@ class _PyAesShim:
 def _install_aes_shim(uepak_mod):
     if sys.platform != 'darwin':
         try:
-            import _nxaes
+            uepak_mod._load_aes()
         except ImportError:
-            uepak_mod._cc = _PyAesShim
+            uepak_mod._cc = _PyAesShim.ecb_decrypt
 "#;
 
 #[test]

@@ -146,20 +146,20 @@ class Build(unittest.TestCase):
         self.assertEqual(got['0100000000000004'], {})
 
     def test_pc_decode_not_available(self):
-        """Neither Linux nor macOS: nothing changes. No worker: the Oodle game stops before the import, the Unreal one is left to check_device_steps' refusal. No _nxaes: the same"""
+        """Neither Linux nor macOS: nothing changes. No worker: the Oodle game stops before the import, the Unreal one is left to check_device_steps' refusal. No _nxaes_rs.so: the same"""
         self.assertEqual(self.decode_case(self.ROWS, linux=False), {app: {} for app in self.ROWS})
         got = self.decode_case(self.ROWS, unoodle=(None, 'no C++ compiler'))
         self.assertTrue(got['0100000000000001'].startswith('[RED] ')); self.assertIn('no C++ compiler', got['0100000000000001']); self.assertIn('Build in the Peanuts app', got['0100000000000001'])
         self.assertEqual(got['0100000000000002'], {})
         self.assertEqual(got['0100000000000003'], {'PYTHONPATH': '/w/pymod', 'DM_UE_DECODE': ''})
-        got = self.decode_case(self.ROWS, nxaes=(None, 'no Python.h'))
+        got = self.decode_case(self.ROWS, nxaes=(None, 'needs rustc'))
         self.assertEqual((got['0100000000000002'], got['0100000000000003']), ({}, {}))
         # the game's own decoder is set for the Oodle game (a Mac host): the worker is not added
         got = self.decode_case(self.ROWS, env={'DM_OODLE_HOST': 'h', 'DM_OODLE_MODULES': 'm'}, unoodle=(None, 'x'))
         self.assertEqual(got['0100000000000001'], {})
 
     def test_pc_decode_mac(self):
-        """macOS (x86-64 or arm64): the worker as on Linux; the Unreal games without _nxaes (uepak.py has CommonCrypto there), so its build is not needed"""
+        """macOS (x86-64 or arm64): the worker as on Linux; the Unreal games without _nxaes_rs.so (uepak.py has CommonCrypto there), so its build is not needed"""
         got = self.decode_case(self.ROWS, linux=False, mac=True, nxaes=(None, 'not on macOS'))
         self.assertEqual(got['0100000000000001'], {'DM_OODLE_OOZ': '/w/unoodle'})
         self.assertEqual(got['0100000000000002'], {'DM_OODLE_OOZ': '/w/unoodle', 'DM_UE_DECODE': ''})

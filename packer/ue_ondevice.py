@@ -3,7 +3,7 @@
 # the shader code archives out of the paks, and the game's own Oodle decodes their shaders in the Mac host, DM_OODLE_JOB). The on-device packer has no NSP script, so shader_split.py stopped
 # with "no decoded shader code archives" for every Unreal game (Octopath Traveler 0, DRAGON QUEST III HD-2D Remake). This does the same work from the split, when PackService sets
 # DM_UE_DECODE (the output folder):
-#   - the archives come out of the paks with uepak.job (its AES through _nxaes off the Mac, engine/peanuts/pack_worker/nxaes.c); LZ4 shaders (Unreal 4.26 and later) are decoded there already;
+#   - the archives come out of the paks with uepak.job (its AES through _nxaes_rs.so off the Mac, crates/archives/src/aes256/worker.rs); LZ4 shaders (Unreal 4.26 and later) are decoded there already;
 #   - Oodle shaders (Octopath Traveler 0) go to the game's own OodleLZ_Decompress in the title's Android host, libnxhost_<title ID>.so, in its tool mode (DM_OODLE_SERVE, hle_oodle.c:
 #     served before the SDK starts, no boot): a process of its own, nxpack_worker under the linker (DM_UE_HOST, as the split's pool workers) loading the library (DM_UE_HOST_LIB) and calling
 #     nxhost_main with the rewritten modules (DM_UE_MODULES, the pack folder), requests over its stdin / stdout (uepak.OodleHost's protocol). The results are the job output uepak.finish reads.

@@ -265,12 +265,12 @@
 
 ## Packing on the phone
 
-### An older packer stage lacks the Rust Yaz0 decoder
+### An older packer stage lacks a Rust decoder
 
-- **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder.
-- **Cause:** The stage contains the former CPython extension. The shader split now loads [the shared Rust decoder](../development/BUILDER.md#yaz0) through ctypes.
+- **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder or the Rust AES decoder.
+- **Cause:** The stage contains the former CPython extensions. The shader split now loads [the shared Rust Yaz0 decoder](../development/BUILDER.md#yaz0) and `uepak.py` the shared AES one (`_nxaes_rs.so`, for encrypted Unreal pak indexes) through ctypes.
 - **Fix:** Install the target with `rustup target add aarch64-linux-android` and refresh the existing stage with `scripts/ondevice-stage.sh <work dir> zbic`.
-- **Found on:** Android pack worker stages built before the Yaz0 migration.
+- **Found on:** Android pack worker stages built before the Yaz0 and AES migrations.
 
 ### Control reports a Play refusal and the game starts seconds later
 

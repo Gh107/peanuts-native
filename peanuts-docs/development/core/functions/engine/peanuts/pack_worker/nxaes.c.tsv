@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	PyInit__nxaes			gone			replaced by ctypes loading the library in uepak.py; the tables are made at compile time
+function	decrypt_block			moved	crates/archives/src/aes256/cipher.rs::decrypt_block_in_place	packer/tests/test_uepak_aes.py::Aes.test_as_the_c_module	The packer's Python and archives share one cipher; 128-bit keys use aes_raw.rs.
+function	ecb_decrypt			moved	crates/archives/src/aes256/worker.rs::pn_aes_ecb_decrypt	packer/tests/test_uepak_aes.py::Aes.test_as_the_c_module	uepak.py _load_aes checks the lengths and words the errors.
+function	expand			moved	crates/archives/src/aes256/cipher.rs::new	packer/tests/test_uepak_aes.py::Aes.test_as_the_c_module	The packer's Python and archives share one cipher; 128-bit keys use aes_raw.rs.
+function	mul			moved	crates/archives/src/aes256/cipher.rs::gf_mul	packer/tests/test_uepak_aes.py::Aes.test_as_the_c_module	
+function	xt			moved	crates/archives/src/aes256/cipher.rs::xtime	packer/tests/test_uepak_aes.py::Aes.test_as_the_c_module	

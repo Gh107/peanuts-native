@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! AES-128 (FIPS-197) with only `core`, for the archive reader (nx::crypto) and the importer's C (rt-host nx_aes.rs): blocks, CTR, and XTS with
+//! AES-128 (FIPS-197) with only `core`, for the archive reader (nx::crypto), the importer's C (rt-host nx_aes.rs) and the packer's Python (aes256/worker.rs): blocks, CTR, and XTS with
 //! Nintendo's tweak. The CPU's AES instructions (AES-NI, ARMv8 Crypto Extensions) are picked at run time where it has them, else a portable cipher.
-//! No crate and no `std`, because the standalone importer compiles this file with a bare rustc and links the one object (engine/peanuts/import/CMakeLists.txt).
+//! No crate and no `std`, because the last two compile this file with a bare rustc, and the standalone importer links the one object (engine/peanuts/import/CMakeLists.txt).
 //! So nothing here may panic: indices are constants or loop bounds of fixed arrays.
 //! Safe from any thread: the CPU is asked by whoever comes first, and two that ask at once store the same answer.
 use core::ffi::{CStr, c_char};
