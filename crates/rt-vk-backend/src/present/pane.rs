@@ -10,15 +10,16 @@
 
 use super::{Gpu, PnVkbPresent};
 use crate::framegen::vk::{
-    AllocateInfo, BufferInfo, ImageInfo, LAYOUT_GENERAL, LAYOUT_UNDEFINED,
+    AllocateInfo, BufferInfo, FormatProperties, ImageInfo, LAYOUT_GENERAL, LAYOUT_UNDEFINED,
     MEMORY_DEVICE_LOCAL, MemoryBarrier, MemoryRequirements, STAGE_TRANSFER, USAGE_TRANSFER_DST,
     USAGE_TRANSFER_SRC, make,
 };
 use crate::texture::replay;
+use rt_texture::format::FEAT_BLIT_SRC;
 use rt_texture::image::PnTexImg;
 use std::ffi::{c_int, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// Number of host-cached staging slots in the capture ring.
@@ -197,7 +198,9 @@ impl PaneRing {
     }
 
     /// Promotes any slot recorded on `frame_slot` to `Ready`, dropping stale unread `Ready` slots.
-    pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32) {
+    /// Returns the number of slots promoted out of `Recorded`.
+    pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32) -> u32 {
+        let mut promoted = 0u32;
         for i in 0..PANE_SLOTS {
             if self.slots[i].state == PaneState::Recorded
                 && self.slots[i].frame_slot == frame_slot
@@ -208,8 +211,10 @@ impl PaneRing {
                     }
                 }
                 self.slots[i].state = PaneState::Ready;
+                promoted += 1;
             }
         }
+        promoted
     }
 
     /// Moves a `Ready` slot into `Read` state and returns its index and metadata.
@@ -288,10 +293,11 @@ pub(crate) fn compute_crop(
         return None;
     }
     let (src_y0, src_y1) = if bottom_up {
-        let top = 2 * cy + ch - y0;
-        (top, top - h)
+        let top = i64::from(cy) + i64::from(cy) + i64::from(ch) - i64::from(y0);
+        let bot = top - i64::from(h);
+        (i32::try_from(top).ok()?, i32::try_from(bot).ok()?)
     } else {
-        (y0, y0 + h)
+        (y0, y0.checked_add(h)?)
     };
     Some(PaneCrop {
         src_x0: x0,
@@ -305,15 +311,16 @@ pub(crate) fn compute_crop(
     })
 }
 
-/// Copies packed pixels into `dst`, forcing opaque alpha and swapping R/B when `swap_rb` is set.
-pub(crate) fn convert_pixels(src: &[u32], dst: &mut [u32], swap_rb: bool) {
-    for (&v, out) in src.iter().zip(dst.iter_mut()) {
+/// Copies packed pixels into `dst` byte-wise, forcing opaque alpha and swapping R/B when `swap_rb`
+/// is set. Safe for arbitrarily aligned caller buffers.
+pub(crate) fn convert_pixels_to_bytes(src: &[u32], dst: &mut [u8], swap_rb: bool) {
+    for (&v, out) in src.iter().zip(dst.chunks_exact_mut(4)) {
         let rgb = if swap_rb {
             (v & 0xff00) | ((v >> 16) & 0xff) | ((v & 0xff) << 16)
         } else {
             v & 0x00ff_ffff
         };
-        *out = 0xff00_0000 | rgb;
+        out.copy_from_slice(&(0xff00_0000 | rgb).to_ne_bytes());
     }
 }
 
@@ -328,6 +335,8 @@ struct PaneGpu {
     image: u64,
     image_mem: u64,
     format: i32,
+    last_src_fmt: i32,
+    last_src_feats: u32,
     bufs: [Option<StagingBuf>; PANE_SLOTS],
 }
 
@@ -346,11 +355,15 @@ static PANE: Mutex<PaneGlobal> = Mutex::new(PaneGlobal {
         image: 0,
         image_mem: 0,
         format: 0,
+        last_src_fmt: 0,
+        last_src_feats: 0,
         bufs: [const { None }; PANE_SLOTS],
     },
 });
 /// Single relaxed-load idle gate: `0` when nobody has polled [`nxhost_pane`] recently.
 static UNTIL: AtomicU64 = AtomicU64::new(0);
+/// Count of slots currently in `Recorded` so disabling capture never wedges in-flight slots.
+static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// Set permanently after a Vulkan allocation failure so present stops retrying.
 static BAD: AtomicBool = AtomicBool::new(false);
 
@@ -370,6 +383,29 @@ fn pick_pane_format(src_vk_format: i32) -> i32 {
     } else {
         FORMAT_RGBA8_UNORM
     }
+}
+
+fn blit_src_supported(gpu: &Gpu, src_vk_format: i32) -> bool {
+    let cached = {
+        let g = pane_lock();
+        (g.gpu.last_src_fmt == src_vk_format).then_some(g.gpu.last_src_feats)
+    };
+    let feats = match cached {
+        Some(f) => f,
+        None => {
+            let Some((_, dev)) = replay() else {
+                return false;
+            };
+            let mut props = FormatProperties::default();
+            // SAFETY: valid physical device and output struct.
+            unsafe { (gpu.vk.base.format_properties)(dev.physical, src_vk_format, &mut props) };
+            let mut g = pane_lock();
+            g.gpu.last_src_fmt = src_vk_format;
+            g.gpu.last_src_feats = props.optimal;
+            props.optimal
+        }
+    };
+    (feats & FEAT_BLIT_SRC) != 0
 }
 
 fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
@@ -531,10 +567,14 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
 /// Promotes any pane capture recorded on frame slot `slot` to `Ready` after its fence signalled.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pane_slot(slot: u32) {
-    if UNTIL.load(Ordering::Relaxed) == 0 {
+    if UNTIL.load(Ordering::Relaxed) == 0 && IN_FLIGHT.load(Ordering::Acquire) == 0 {
         return;
     }
-    pane_lock().ring.retire_frame_slot(slot);
+    let mut g = pane_lock();
+    let retired = g.ring.retire_frame_slot(slot);
+    if retired != 0 {
+        IN_FLIGHT.fetch_sub(retired, Ordering::Release);
+    }
 }
 
 /// Records one scaled live-crop capture into `cmd` if a consumer is actively polling.
@@ -572,6 +612,7 @@ pub unsafe extern "C" fn pn_vkb_pane_record(
     if im.inited == 0
         || im.game_samples() != 1
         || im.aspect != ASPECT_COLOR
+        || im.f.kind != 0
         || (im.usage & USAGE_TRANSFER_SRC) == 0
         || im.img.is_null()
     {
@@ -584,14 +625,17 @@ pub unsafe extern "C" fn pn_vkb_pane_record(
         };
         pick
     };
+    let Some(crop) = compute_crop(cx, cy, cw, ch, im.w, im.h, ask, bottom_up) else {
+        return;
+    };
     let Some(gpu) = p.gpu() else { return };
+    if !blit_src_supported(&gpu, im.f.vk) {
+        return;
+    }
     let dst_fmt = pick_pane_format(im.f.vk);
     if !ensure_gpu_resources(&gpu, dst_fmt) {
         return;
     }
-    let Some(crop) = compute_crop(cx, cy, cw, ch, im.w, im.h, ask, bottom_up) else {
-        return;
-    };
     let (pane_img, dst_buf) = {
         let g = pane_lock();
         let Some(buf) = g.gpu.bufs[idx].as_ref() else {
@@ -662,9 +706,14 @@ pub unsafe extern "C" fn pn_vkb_pane_record(
             null(),
         );
     }
-    let seq = pane_lock()
-        .ring
-        .mark_recorded(idx, slot, crop.out_w, crop.out_h, swap_rb, now);
+    let seq = {
+        let mut g = pane_lock();
+        let seq = g
+            .ring
+            .mark_recorded(idx, slot, crop.out_w, crop.out_h, swap_rb, now);
+        IN_FLIGHT.fetch_add(1, Ordering::Release);
+        seq
+    };
     if seq == 1 {
         gpu.log(format!(
             "pane: {}x{} of {}x{} copied to {}x{}",
@@ -691,12 +740,15 @@ pub unsafe extern "C" fn nxhost_pane(
     rate: c_int,
     px: *mut c_void,
 ) -> c_int {
-    let max_w = most_w.min(PANE_SIDE);
-    let max_h = most_h.min(PANE_SIDE);
     if rate < 1 {
         UNTIL.store(0, Ordering::Relaxed);
         return 0;
     }
+    if most_w <= 0 || most_h <= 0 {
+        return 0;
+    }
+    let max_w = most_w.min(PANE_SIDE);
+    let max_h = most_h.min(PANE_SIDE);
     let Some(now) = now_ns() else {
         return 0;
     };
@@ -728,8 +780,8 @@ pub unsafe extern "C" fn nxhost_pane(
         // `max_w * max_h` RGBA8 pixels as documented.
         unsafe {
             let src = std::slice::from_raw_parts(mapped as *const u32, n);
-            let dst = std::slice::from_raw_parts_mut(px.cast::<u32>(), n);
-            convert_pixels(src, dst, meta.swap_rb);
+            let dst = std::slice::from_raw_parts_mut(px.cast::<u8>(), n * 4);
+            convert_pixels_to_bytes(src, dst, meta.swap_rb);
         }
         ret = (meta.w << 16) | meta.h;
     }
@@ -786,11 +838,92 @@ mod tests {
         assert_eq!(compute_period_ns(1000), 0); // 1 ms - 4 ms saturates to 0
 
         let src = [0x1122_3344u32, 0x00aa_bbccu32];
-        let mut dst = [0u32; 2];
-        convert_pixels(&src, &mut dst, false);
-        assert_eq!(dst, [0xff22_3344, 0xffaa_bbcc]);
-        convert_pixels(&src, &mut dst, true);
-        assert_eq!(dst, [0xff44_3322, 0xffcc_bbaa]);
+        // Unaligned destination slice verifies byte-wise writes avoid UB.
+        let mut raw = [0u8; 9];
+        convert_pixels_to_bytes(&src, &mut raw[1..], false);
+        assert_eq!(&raw[1..5], &0xff22_3344u32.to_ne_bytes());
+        assert_eq!(&raw[5..9], &0xffaa_bbccu32.to_ne_bytes());
+        convert_pixels_to_bytes(&src, &mut raw[1..], true);
+        assert_eq!(&raw[1..5], &0xff44_3322u32.to_ne_bytes());
+        assert_eq!(&raw[5..9], &0xffcc_bbaa_u32.to_ne_bytes());
+    }
+
+    #[test]
+    fn bottom_up_crop_handles_large_coords_without_overflow() {
+        // cy=1_100_000_000 would overflow `2 * cy` in i32.
+        let c = compute_crop(
+            0,
+            1_100_000_000,
+            100,
+            100,
+            100,
+            1_200_000_000,
+            ask(0.0, 0.2, 0.5, 0.5, 64, 64),
+            true,
+        )
+        .expect("large bottom-up coords must compute without i32 overflow");
+        assert_eq!((c.src_y0, c.src_y1), (1_100_000_080, 1_100_000_030));
+    }
+
+    static GLOBAL_TEST_MU: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn disable_retire_reenable_does_not_wedge_slots() {
+        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
+        IN_FLIGHT.store(0, Ordering::Release);
+        {
+            let mut g = pane_lock();
+            g.ring = PaneRing::new();
+            g.ring.ask.period_ns = 0;
+            for frame_slot in 0..PANE_SLOTS as u32 {
+                let (idx, _) = g.ring.reserve_if_due(100).expect("slot free");
+                g.ring.mark_recorded(idx, frame_slot, 16, 16, false, 100);
+                IN_FLIGHT.fetch_add(1, Ordering::Release);
+            }
+            assert!(g.ring.reserve_if_due(200).is_none());
+        }
+        // Disable capture (rate < 1) while all 3 slots are still in Recorded state.
+        // SAFETY: null px is safe when disabling capture.
+        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, 64, 0, null_mut()) }, 0);
+        assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
+        assert_eq!(IN_FLIGHT.load(Ordering::Acquire), PANE_SLOTS as u32);
+
+        // Retiring each frame slot must still drain IN_FLIGHT even while UNTIL == 0.
+        for frame_slot in 0..PANE_SLOTS as u32 {
+            pn_vkb_pane_slot(frame_slot);
+        }
+        assert_eq!(IN_FLIGHT.load(Ordering::Acquire), 0);
+        let mut g = pane_lock();
+        assert!(!g.ring.has_recorded());
+        let (ri, _) = g.ring.take_ready().expect("last retired slot ready");
+        g.ring.finish_read(ri);
+        // All slots are Free again after re-enabling.
+        assert!(g.ring.slots.iter().all(|s| s.state == PaneState::Free));
+    }
+
+    #[test]
+    fn non_positive_max_size_returns_zero_without_draining_or_refreshing() {
+        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
+        UNTIL.store(0, Ordering::Relaxed);
+        IN_FLIGHT.store(0, Ordering::Release);
+        {
+            let mut g = pane_lock();
+            g.ring = PaneRing::new();
+            g.ring.slots[0] = PaneSlotMeta {
+                state: PaneState::Ready,
+                w: 16,
+                h: 16,
+                swap_rb: false,
+                frame_slot: 0,
+                seq: 1,
+            };
+        }
+        // SAFETY: null px is documented safe.
+        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 0, 64, 30, null_mut()) }, 0);
+        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, -1, 30, null_mut()) }, 0);
+        assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
+        assert_eq!(pane_lock().ring.slots[0].state, PaneState::Ready);
+        pane_lock().ring = PaneRing::new();
     }
 
     #[test]
@@ -830,6 +963,7 @@ mod tests {
 
     #[test]
     fn idle_fast_path_leaves_until_zero() {
+        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
         pn_vkb_pane_slot(0);
         // SAFETY: null pointers are explicitly safe on the idle fast path.
