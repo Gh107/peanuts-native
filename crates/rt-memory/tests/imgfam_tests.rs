@@ -600,3 +600,21 @@ fn null_pointers_and_empty_inputs_are_safe() {
         assert_eq!(pn_mem_if_heap_unref(&mut h, 1, core::ptr::null_mut()), 1);
     }
 }
+
+#[test]
+fn family_eligibility_tracks_pool_reuse_and_finalize() {
+    use rt_memory::live_pools::{pn_mem_pool_gone, pn_mem_pool_init};
+    let mut storage = std::mem::MaybeUninit::uninit();
+    let pool = storage.as_mut_ptr();
+    let eligible = |levels| pn_mem_if_live_shape(1, IMG_RT, 1, levels, 1, 0, 0, pool);
+    assert!(!eligible(1));
+    // SAFETY: storage holds one pool and remains live until removal.
+    unsafe { pn_mem_pool_init(pool, 1, std::ptr::null_mut(), 0) };
+    assert!(eligible(1));
+    assert!(!eligible(2));
+    // SAFETY: reinitialize the same storage with CPU access.
+    unsafe { pn_mem_pool_init(pool, 0, std::ptr::null_mut(), 0) };
+    assert!(!eligible(1));
+    assert!(pn_mem_pool_gone(pool));
+    assert!(!eligible(1));
+}

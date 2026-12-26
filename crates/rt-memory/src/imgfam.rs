@@ -312,6 +312,45 @@ impl PnMemIfHeaps {
     }
 }
 
+fn family_shape(
+    target: u32,
+    flags: u32,
+    depth: u32,
+    levels: u32,
+    samples: u32,
+    stride: u32,
+    has_layout: i32,
+) -> bool {
+    has_layout == 0
+        && flags == PN_MEM_IF_NVN_FLAGS
+        && target == PN_MEM_IF_NVN_TARGET_2D
+        && depth <= 1
+        && levels <= 1
+        && samples <= 1
+        && stride == 0
+}
+
+fn family_pool(flags: u32, sparse: i32) -> bool {
+    flags & PN_MEM_IF_NVN_POOL_CPU_NO_ACCESS != 0 && sparse == 0
+}
+
+/// Check the texture before locking the live pool registry. A finalized pool is ineligible.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_if_live_shape(
+    target: u32,
+    flags: u32,
+    depth: u32,
+    levels: u32,
+    samples: u32,
+    stride: u32,
+    has_layout: i32,
+    pool: *const rt_ir::objects::PnNvnMemoryPool,
+) -> bool {
+    family_shape(target, flags, depth, levels, samples, stride, has_layout)
+        && crate::live_pools::pool_snapshot(pool)
+            .is_some_and(|(_, flags, sparse)| family_pool(flags, sparse.into()))
+}
+
 /// Pure shape predicate: returns `1` if a texture may share an allocation with its resolution
 /// variants, or `0` otherwise.
 #[unsafe(no_mangle)]
@@ -329,15 +368,8 @@ pub extern "C" fn pn_mem_if_shape(
 ) -> i32 {
     i32::from(
         has_pool != 0
-            && has_layout == 0
-            && flags == PN_MEM_IF_NVN_FLAGS
-            && target == PN_MEM_IF_NVN_TARGET_2D
-            && depth <= 1
-            && levels <= 1
-            && samples <= 1
-            && stride == 0
-            && (pool_flags & PN_MEM_IF_NVN_POOL_CPU_NO_ACCESS) != 0
-            && pool_sparse == 0,
+            && family_shape(target, flags, depth, levels, samples, stride, has_layout)
+            && family_pool(pool_flags, pool_sparse),
     )
 }
 

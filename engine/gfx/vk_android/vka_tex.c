@@ -238,9 +238,7 @@ static PnMemIfCensus *g_ifam;
 static int ifam_on(void) { return TEX_CFG_BOOL(tex.img_family, 1); }
 static int ifam_shape(const tex_t *t) {
     const nvn_texdesc *d = &t->d;
-    if (!t->pool || !pn_mem_if_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, 0xffffffffu, 0)) return 0;   // (the cheap checks first)
-    int sp = 0; unsigned fl = 0; if (!nvn_pool_live(t->pool, &fl, &sp)) return 0;
-    return pn_mem_if_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, fl, sp);
+    return pn_mem_if_live_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, t->pool);
 }
 uint64_t nvn_sparse_gen(void); uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n);   // hle_nvn.c: sparse virtual pools
 int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp); void nvn_sparse_protect(const void *pool, uint64_t a, uint64_t n);

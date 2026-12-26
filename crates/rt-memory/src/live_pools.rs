@@ -160,6 +160,16 @@ pub extern "C" fn pn_mem_pool_gone_count() -> u64 {
     GONE.load(Ordering::Acquire)
 }
 
+pub(crate) fn pool_snapshot(pool: *const PnNvnMemoryPool) -> Option<(u64, u32, bool)> {
+    if pool.is_null() {
+        return None;
+    }
+    let live = live();
+    let &serial = live.pools.get(&pool.addr())?;
+    // SAFETY: the game keeps a pool object until its Finalize returns, which waits for this lock.
+    Some(unsafe { (serial, (*pool).flags, !(*pool).vp.is_null()) })
+}
+
 /// A live pool's serial, its flags and whether it reads through a page table; 0 and zeros when it is not live. `flags` and
 /// `sparse` may be null.
 ///
@@ -171,22 +181,14 @@ pub unsafe extern "C" fn pn_mem_pool_live(
     flags: *mut u32,
     sparse: *mut c_int,
 ) -> u64 {
-    let (mut serial, mut fields) = (0, (0, false));
-    if !pool.is_null() {
-        let live = live();
-        if let Some(&s) = live.pools.get(&pool.addr()) {
-            // SAFETY: the game keeps a pool object until its Finalize returns, which waits for this lock.
-            fields = unsafe { ((*pool).flags, !(*pool).vp.is_null()) };
-            serial = s;
-        }
-    }
+    let (serial, pool_flags, is_sparse) = pool_snapshot(pool).unwrap_or_default();
     // SAFETY: the caller's contract.
     unsafe {
         if let Some(flags) = flags.as_mut() {
-            *flags = fields.0;
+            *flags = pool_flags;
         }
         if let Some(sparse) = sparse.as_mut() {
-            *sparse = fields.1.into();
+            *sparse = is_sparse.into();
         }
     }
     serial

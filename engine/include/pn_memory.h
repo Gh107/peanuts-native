@@ -2718,6 +2718,18 @@ void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
 
 /**
+ * Check the texture before locking the live pool registry. A finalized pool is ineligible.
+ */
+bool pn_mem_if_live_shape(uint32_t target,
+                          uint32_t flags,
+                          uint32_t depth,
+                          uint32_t levels,
+                          uint32_t samples,
+                          uint32_t stride,
+                          int32_t has_layout,
+                          const PnNvnMemoryPool *pool);
+
+/**
  * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution
  * variants, or `0` otherwise.
  */
