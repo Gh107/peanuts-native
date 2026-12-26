@@ -178,7 +178,7 @@ static void render_main(void *arg) {
         int n = got ? got : 240;
         gbuf *b = free_list[--nfree];
         if (got) memcpy(b->ptr, src, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);
-        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * (PN_AUDIO_RENDER_STEP_NS) / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
+        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * PN_AUDIO_RENDER_STEP_NS / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
         b->size = (uint64_t)n * 4;
         render_unlock();   // render lock (see above)
         if (!n) { free_list[nfree++] = b; continue; }   // nothing to play yet (the stretch fills its look-ahead, peanuts_audiosync.c)
