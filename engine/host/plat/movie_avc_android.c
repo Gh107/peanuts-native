@@ -1,13 +1,13 @@
 // H.264 for the movie and video codec decoders (hle_movie_avc.h) on Android: the phone's AMediaCodec "video/avc" decoder, ByteBuffer output asked as NV12 (COLOR_FormatYUV420SemiPlanar),
-// copied out through the output format's stride, slice height and crop (av_android.h). The interface is the one hle_movie_avc.c gives on VideoToolbox: SPS / PPS from Configure
+// copied out through the output format's stride, slice height and crop (rt-horizon movie_picture.rs). The interface is the one hle_movie_avc.c gives on VideoToolbox: SPS / PPS from Configure
 // (csd-0 / csd-1, Annex B or length-prefixed) or the avcC box, or from the stream; one access unit per mavc_decode; pictures in presentation order from mavc_take, all of them with flush.
-// MediaCodec reorders by itself and its pictures come in presentation order, so no reorder queue is needed: a picture is handed out as soon as the decoder gives it. The decoder is
-// asynchronous inside: mavc_decode waits briefly for a picture while none is held, and a flush sends end-of-stream and drains. A new SPS / PPS makes a new decoder, as on Apple
+// MediaCodec reorders by itself, so no reorder queue is needed. mavc_decode waits briefly for a picture while none is held; a flush sends end-of-stream and drains. A new SPS / PPS: a new decoder
 #include "../dm.h"
 #include "../../include/pn_rt_env.h"
 #include "../hle_movie_avc.h"
 #include "../movie_vui.h"   // mavc_colour
 #include "../android/av_android.h"
+#include "../../include/pn_horizon.h"   // how a picture lies in the decoder's buffer (rt-horizon movie_picture.rs)
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
 #include <stdatomic.h>
@@ -17,7 +17,7 @@
 struct mavc {
     uint8_t sps[512], pps[512]; int nsps, npps, dirty;
     AMediaCodec *c; int cw, chh; char name[64];
-    nx_yuv_layout L; int bt709, full;
+    PnHzYuvLayout L; int bt709, full;
     struct { uint8_t *nv12; int w, h; int64_t pts; } q[QMAX]; int nq;
     int pending, eos_sent, eos_done;
     uint8_t *au; size_t aucap;
@@ -122,7 +122,7 @@ static int open_codec(mavc *a, int bound) {   // bound: the measured reorder bou
     if (st != AMEDIA_OK) { if (!a->red++) LOG("[RED] movie: AMediaCodec refuses the AVC configuration (%d, %d×%d), no pictures", (int)st, w, h); AMediaCodec_delete(a->c); a->c = NULL; return 0; }
     char *name = NULL; AMediaCodec_getName(a->c, &name); snprintf(a->name, sizeof a->name, "%s", name ? name : "AMediaCodec"); if (name) AMediaCodec_releaseName(a->c, name);
     a->cw = w; a->chh = h;
-    a->L = (nx_yuv_layout){NXYUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0;
+    a->L = (PnHzYuvLayout){PN_HZ_YUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0;
     LOG("[movie] AVC: %s decoding %d×%d, profile %d%s", a->name, w, h, a->nsps > 1 ? a->sps[1] : 0, a->in_order ? ", output order = decode order: low latency" : avc_sps_in_order(a->sps, (size_t)a->nsps) ? ", output order = decode order: low latency off (avc_low_latency)" : "");
     LOG("[movie] AVC: reorder %s", a->rm_state == RM_BOUND ? a->why : a->why[0] ? a->why : "as the stream's SPS gives it");
     a->why[0] = 0; a->dirty = 0; return 1;
@@ -138,21 +138,21 @@ static void out_format(mavc *a) {
         AMediaFormat_getInt32(f, "crop-left", &l); AMediaFormat_getInt32(f, "crop-top", &t); AMediaFormat_getInt32(f, "crop-right", &r); AMediaFormat_getInt32(f, "crop-bottom", &b);
     }
     if (l < 0 || t < 0 || r < l || b < t || r >= stride || b >= slice) { l = t = 0; r = w - 1; b = h - 1; }
-    a->L = (nx_yuv_layout){nx_yuv_kind(cf), stride, slice, l, t, r - l + 1, b - t + 1};
-    a->bt709 = a->L.ch >= 720; if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_STANDARD, &v)) a->bt709 = v == 1;   // COLOR_STANDARD_BT709
+    a->L = (PnHzYuvLayout){pn_hz_movie_yuv_kind(cf), stride, slice, l, t, r - l + 1, b - t + 1};
+    a->bt709 = a->L.height >= 720; if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_STANDARD, &v)) a->bt709 = v == 1;   // COLOR_STANDARD_BT709
     a->full = AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_RANGE, &v) && v == 1;      // COLOR_RANGE_FULL
     AMediaFormat_delete(f);
-    if (a->L.kind == NXYUV_NONE && !a->red_fmt++) LOG("[RED] movie: %s outputs colour format %#x, which the host cannot read: no pictures", a->name, cf);
-    LOG("[movie] AVC output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
+    if (a->L.kind == PN_HZ_YUV_NONE && !a->red_fmt++) LOG("[RED] movie: %s outputs colour format %#x, which the host cannot read: no pictures", a->name, cf);
+    LOG("[movie] AVC output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.width, a->L.height, stride, slice, cf,
         a->bt709 ? "BT.709" : "BT.601", a->full ? "full" : "limited");
 }
 static void keep_picture(mavc *a, const uint8_t *p, size_t n, int64_t pts) {
-    nx_yuv_layout L = a->L;
-    if (L.kind == NXYUV_NONE) return;
-    if (n < nx_yuv_bytes(&L) && L.slice > L.ct + L.ch) L.slice = L.ct + L.ch;   // a decoder whose slice height overstates its buffer: try the picture's own height
-    int W = (L.cw + 1) & ~1, H = (L.ch + 1) & ~1;
+    PnHzYuvLayout L = a->L;
+    if (L.kind == PN_HZ_YUV_NONE) return;
+    if (n < pn_hz_movie_yuv_bytes(&L) && L.slice > L.top + L.height) L.slice = L.top + L.height;   // a decoder whose slice height overstates its buffer: try the picture's own height
+    int W = (L.width + 1) & ~1, H = (L.height + 1) & ~1;
     uint8_t *f = malloc((size_t)W * H * 3 / 2); if (!f) return;
-    if (nx_yuv_to_nv12(p, n, &L, f)) { free(f); if (!a->red_fmt++) LOG("[RED] movie: %s gave a %zu-byte picture, smaller than its format (stride %d, slice height %d)", a->name, n, L.stride, L.slice); return; }
+    if (!pn_hz_movie_yuv_to_nv12(p, n, &L, f, (size_t)W * H * 3 / 2)) { free(f); if (!a->red_fmt++) LOG("[RED] movie: %s gave a %zu-byte picture, smaller than its format (stride %d, slice height %d)", a->name, n, L.stride, L.slice); return; }
     if (a->nq == QMAX) { if (!a->red++) LOG("[RED] movie: AVC picture queue full, dropping the oldest picture"); free(a->q[0].nv12); memmove(a->q, a->q + 1, --a->nq * sizeof a->q[0]); }
     a->q[a->nq].nv12 = f; a->q[a->nq].w = W; a->q[a->nq].h = H; a->q[a->nq].pts = pts; a->nq++;
 }

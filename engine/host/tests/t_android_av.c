@@ -1,6 +1,7 @@
 // The Android host's pure audio / picture helpers (android/av_android.h), on the Mac: the AAudio fallback resampler, AAC channel mapping, the SPS size MediaCodec is configured
 // with, MediaCodec output layouts into NV12 / RGBA, and what a stream keeps for a hardware decoder that fails inside it
 #include "android/av_android.h"
+#include "../../include/pn_horizon.h"   // MediaCodec output layouts (crates/rt-horizon/src/movie_picture.rs)
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -106,7 +107,7 @@ static void t_sps(void) {
     CHECK(!avc_sps_with_bound(b0, 6, 1, 0, out, sizeof out), "a truncated SPS (reorder)");
 }
 static void t_yuv(void) {
-    CHECK(nx_yuv_kind(21) == NXYUV_NV12 && nx_yuv_kind(19) == NXYUV_I420 && nx_yuv_kind(0x7fa30c04) == NXYUV_NV12 && nx_yuv_kind(0x7f000789) == NXYUV_NONE, "colour formats");
+    CHECK(pn_hz_movie_yuv_kind(21) == PN_HZ_YUV_NV12 && pn_hz_movie_yuv_kind(19) == PN_HZ_YUV_I420 && pn_hz_movie_yuv_kind(0x7fa30c04) == PN_HZ_YUV_NV12 && pn_hz_movie_yuv_kind(0x7f000789) == PN_HZ_YUV_NONE, "colour formats");
     // a 6×4 picture cropped at (2, 2) from an 8-stride, 6-row buffer: Y = row * 10 + col, U = 100 + ..., V = 200 + ...
     enum { S = 8, SL = 6 };
     uint8_t nv12[S * SL + S * SL / 2], i420[S * SL + 2 * (S / 2) * (SL / 2)], out[6 * 4 * 3 / 2];
@@ -115,26 +116,25 @@ static void t_yuv(void) {
         nv12[S * SL + r * S + 2 * c] = (uint8_t)(100 + r * 10 + c); nv12[S * SL + r * S + 2 * c + 1] = (uint8_t)(200 + r * 10 + c);
         i420[S * SL + r * (S / 2) + c] = (uint8_t)(100 + r * 10 + c); i420[S * SL + (S / 2) * (SL / 2) + r * (S / 2) + c] = (uint8_t)(200 + r * 10 + c);
     }
-    nx_yuv_layout L = {NXYUV_NV12, S, SL, 2, 2, 6, 4};
-    CHECK(!nx_yuv_to_nv12(nv12, sizeof nv12, &L, out), "NV12 copy");
+    PnHzYuvLayout L = {PN_HZ_YUV_NV12, S, SL, 2, 2, 6, 4};
+    CHECK(pn_hz_movie_yuv_to_nv12(nv12, sizeof nv12, &L, out, sizeof out), "NV12 copy");
     CHECK(out[0] == 22 && out[5] == 27 && out[6] == 32 && out[23] == 57, "NV12 luma crop: %d %d %d %d", out[0], out[5], out[6], out[23]);
     CHECK(out[24] == 111 && out[25] == 211 && out[28] == 113 && out[30] == 121 && out[31] == 221, "NV12 chroma crop: %d %d %d %d %d", out[24], out[25], out[28], out[30], out[31]);
-    uint8_t out2[sizeof out]; L.kind = NXYUV_I420;
-    CHECK(!nx_yuv_to_nv12(i420, sizeof i420, &L, out2) && !memcmp(out, out2, sizeof out), "I420 gives the same NV12");
-    L.kind = NXYUV_NV12;
-    CHECK(nx_yuv_to_nv12(nv12, sizeof nv12 - 5, &L, out) == -1, "a short buffer is refused");
+    uint8_t out2[sizeof out]; L.kind = PN_HZ_YUV_I420;
+    CHECK(pn_hz_movie_yuv_to_nv12(i420, sizeof i420, &L, out2, sizeof out2) && !memcmp(out, out2, sizeof out), "I420 gives the same NV12");
+    L.kind = PN_HZ_YUV_NV12;
+    CHECK(!pn_hz_movie_yuv_to_nv12(nv12, sizeof nv12 - 5, &L, out, sizeof out), "a short buffer is refused");
     // odd crop width 5: padded to 6 by repeating the last column
-    nx_yuv_layout O = {NXYUV_NV12, S, SL, 0, 0, 5, 4}; uint8_t o3[6 * 4 * 3 / 2];
-    CHECK(!nx_yuv_to_nv12(nv12, sizeof nv12, &O, o3) && o3[4] == 4 && o3[5] == 4, "odd width padded: %d %d", o3[4], o3[5]);
-    // Qualcomm's AV1 first picture: a 4x4 picture whose luma is padded to a slice height of 6 (two zero rows), then only the 2 chroma rows the picture has (4 * 6 + 4 * 2 bytes,
-    // not 4 * 6 + 4 * 3): taken at slice height 6, its chroma read after the padding (at 4 rows the chroma would come from the zero padding: green)
+    PnHzYuvLayout O = {PN_HZ_YUV_NV12, S, SL, 0, 0, 5, 4}; uint8_t o3[6 * 4 * 3 / 2];
+    CHECK(pn_hz_movie_yuv_to_nv12(nv12, sizeof nv12, &O, o3, sizeof o3) && o3[4] == 4 && o3[5] == 4, "odd width padded: %d %d", o3[4], o3[5]);
+    // Qualcomm's AV1 first picture (movie_picture.rs): 4x4 with its luma padded to 6 rows, then only the 2 chroma rows the picture has: the chroma is read after the padding
     {   uint8_t q[4 * 6 + 4 * 2], qo[4 * 4 * 3 / 2]; memset(q, 0, sizeof q);
         for (int i = 0; i < 16; i++) q[i] = 80;
         for (int i = 24; i < 32; i++) q[i] = (uint8_t)(120 + i - 24);
-        nx_yuv_layout Q = {NXYUV_NV12, 4, 6, 0, 0, 4, 4};
-        CHECK(nx_yuv_bytes(&Q) == sizeof q, "the bytes the crop reads: %zu", nx_yuv_bytes(&Q));
-        CHECK(!nx_yuv_to_nv12(q, sizeof q, &Q, qo) && qo[0] == 80 && qo[16] == 120 && qo[23] == 127, "chroma after the padding: %d %d", qo[16], qo[23]);
-        CHECK(nx_yuv_to_nv12(q, sizeof q - 1, &Q, qo) == -1, "one byte short is refused");
+        PnHzYuvLayout Q = {PN_HZ_YUV_NV12, 4, 6, 0, 0, 4, 4};
+        CHECK(pn_hz_movie_yuv_bytes(&Q) == sizeof q, "the bytes the crop reads: %zu", pn_hz_movie_yuv_bytes(&Q));
+        CHECK(pn_hz_movie_yuv_to_nv12(q, sizeof q, &Q, qo, sizeof qo) && qo[0] == 80 && qo[16] == 120 && qo[23] == 127, "chroma after the padding: %d %d", qo[16], qo[23]);
+        CHECK(!pn_hz_movie_yuv_to_nv12(q, sizeof q - 1, &Q, qo, sizeof qo), "one byte short is refused");
     }
 }
 static void t_rgba(void) {
