@@ -15,7 +15,6 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -37,8 +36,19 @@ interface PackEngine {
     /** Exit code of a tool stopped by interrupt() (128 + SIGINT, as a shell reports it) */
     int INTERRUPTED = 130;
 
+    /** The variables set for the tools, in the process too (native code's getenv) */
+    ToolEnv TOOL_ENV = new ToolEnv(new ToolEnv.Access() {
+        public String get(String key) { return Os.getenv(key); }
+        public void set(String key, String value) {
+            try { Os.setenv(key, value, true); } catch (ErrnoException e) { throw new IllegalStateException(e); }
+        }
+        public void unset(String key) {
+            try { Os.unsetenv(key); } catch (ErrnoException e) { throw new IllegalStateException(e); }
+        }
+    });
+
     /** The tools' environment as the service set it: the native engine passes it with each run (Python reads the process environment only once, at its start) */
-    Map<String, String> ENV = new LinkedHashMap<>();
+    Map<String, String> ENV = TOOL_ENV.vars;
 
     static PackEngine create(Context c) {
         if ("fake".equals(BuildConfig.NX_PACK_ENGINE)) return new FakeEngine();
@@ -47,18 +57,16 @@ interface PackEngine {
             public int run(String tool, String[] argv, String logPath) { return PackNative.packRun(tool, argv, logPath); }
             public void interrupt() { PackNative.packInterrupt(); }
             public boolean simulated() { return false; }
+            // Python starts first: the copy of the environment it takes at its start stays for every run, so no tool's variable may be in it (dm_pack.c RUNNER)
+            public void clearenv() { PackNative.startEarly(); PackEngine.super.clearenv(); }
         };
     }
 
     /** Environment the tools read, set before a run: in ENV (the native engine's runs) and in the process (Os.setenv: native code's getenv) */
-    static void setenv(String key, String value) {
-        synchronized (ENV) { ENV.put(key, value); }
-        try {
-            Os.setenv(key, value, true);
-        } catch (ErrnoException e) {
-            throw new IllegalStateException(e);
-        }
-    }
+    static void setenv(String key, String value) { TOOL_ENV.set(key, value); }
+
+    /** Before the first setenv for a tool: what was set for the tools before it goes, so a job never gets another job's settings (ToolEnv) */
+    default void clearenv() { TOOL_ENV.clear(); }
 }
 
 /**
@@ -110,6 +118,11 @@ final class PackNative {
             env = PackEngine.ENV.entrySet().stream().map(x -> x.getKey() + "=" + x.getValue()).toArray(String[]::new);
         }
         return run0(new File(new File(r, "repo"), tool).getPath(), argv, env, logPath);
+    }
+
+    /** Starts the packer when it has not started in this process; a failure is left to the run, which says it in its log */
+    static void startEarly() {
+        try { start(); } catch (IOException | RuntimeException | UnsatisfiedLinkError e) { Log.w(TAG, "the packer did not start: " + e); }
     }
 
     /** The repository's tools as unpacked from the APK (starts the packer when it has not started in this process) */

@@ -4,6 +4,7 @@ shows (PackService's Tail reads only [RED] lines; before, an exception left only
 or red() is passed on as it was."""
 import codecs
 import json
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +24,18 @@ TOOLS = {
     'exit_code.py': 'import sys\nsys.exit(3)\n',
     'ok.py': 'print("done")\n',
 }
+
+# prints what the tool and a process it starts (the split's and the translator's workers) see of two variables
+SEES = '''import os, subprocess, sys
+code = 'import os; print(os.environ.get("DM_GLSLC_CAPTURE"), os.environ.get("AT_START"))'
+print(os.environ.get('DM_GLSLC_CAPTURE'), os.environ.get('AT_START'), flush=True)
+subprocess.run([sys.executable, '-c', code], stdout=sys.stdout)
+'''
+ENV_DRIVER = '''import os, sys
+ns = {}
+exec(compile(sys.argv[1], 'dm_pack.c RUNNER', 'exec'), ns)
+for env in (['DM_GLSLC_CAPTURE=/A'], []): ns['run'](sys.argv[2], [], env, sys.argv[2] + '.log')
+'''
 
 DRIVER = '''import json, os, sys
 ns = {}
@@ -77,6 +90,15 @@ class Runner(unittest.TestCase):
     def test_exit_text_is_a_red_line(self):
         self.assertEqual(self.runs['exit_text.py'], [1, ['[RED] usage: exit_text.py <in> <out>']])
         self.assertEqual(self.runs['exit_red.py'], [1, ['[RED] the dump has no RomFS']], 'red() is not prefixed twice')
+
+    def test_a_variable_is_gone_in_the_next_run(self):
+        """issue #3928: PackEngine.ENV is what a run gets. A variable it no longer holds is gone for the next tool and for the processes that tool starts; one that
+        was there when Python started stays for good, so the app starts Python before it sets the first tool's (PackEngine.clearenv)"""
+        with tempfile.TemporaryDirectory(prefix='packrunner_') as d:
+            tool = Path(d, 'sees.py'); tool.write_text(SEES, encoding='utf-8')
+            r = subprocess.run([sys.executable, '-c', ENV_DRIVER, runner_source(), str(tool)], env={**os.environ, 'AT_START': 'x'}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(Path(f'{tool}.log').read_text(encoding='utf-8').splitlines(), ['/A x', '/A x', 'None x', 'None x'])
 
     def test_codes_pass_through(self):
         self.assertEqual(self.runs['exit_code.py'], [3, []])
