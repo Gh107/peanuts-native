@@ -1011,6 +1011,30 @@ typedef struct PnRomfsTables {
     size_t file_bytes;
 } PnRomfsTables;
 
+typedef struct PnVibration {
+    float amplitude_low;
+    float frequency_low;
+    float amplitude_high;
+    float frequency_high;
+} PnVibration;
+
+typedef struct PnHapticState {
+    int32_t player;
+    uint64_t epoch;
+    struct PnVibration motor[2];
+} PnHapticState;
+
+typedef struct PnVibrationUpdate {
+    int32_t player;
+    int32_t motor;
+    struct PnVibration value;
+} PnVibrationUpdate;
+
+typedef struct PnHapticLevel {
+    float intensity;
+    float sharpness;
+} PnHapticLevel;
+
 /**
  * One scripted input step (`engine/host/hle_hid.c` `key_step`).
  */
@@ -1789,6 +1813,40 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * # Safety
+ * The sink must remain callable until replaced. It must only enqueue or copy
+ * the snapshot and never reenter the haptics API.
+ */
+void dm_haptics_init(void (*sink)(struct PnHapticState), int32_t on);
+
+void dm_haptics_route(int32_t player, int32_t on);
+
+void dm_haptics_clear(int32_t player);
+
+uint64_t dm_haptics_epoch(int32_t player);
+
+int32_t dm_haptics_enabled(void);
+
+uint32_t dm_haptics_available(void);
+
+void dm_haptics_suspend(uint32_t reason, int32_t on);
+
+/**
+ * # Safety
+ * A non-null updates pointer must cover count readable updates for this call.
+ */
+void dm_haptics_send(const struct PnVibrationUpdate *updates, int32_t count);
+
+struct PnVibration dm_haptics_actual(int32_t player, int32_t motor);
+
+/**
+ * Mix motor power and its weighted log frequency for phone output.
+ * # Safety
+ * A non-null values pointer must cover count readable vibrations for this call.
+ */
+struct PnHapticLevel dm_haptics_level(const struct PnVibration *values, int32_t count, float gain);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).

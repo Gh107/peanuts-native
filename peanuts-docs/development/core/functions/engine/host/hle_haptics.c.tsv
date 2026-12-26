@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	amplitude			moved	crates/rt-horizon/src/haptics.rs::amplitude	crates/rt-horizon/src/haptics.rs::mix_uses_power_and_log_frequency	
+function	clear_locked			moved	crates/rt-horizon/src/haptics.rs::clear	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_actual			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_actual	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_available			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_available	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_clear			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_clear	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_enabled			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_enabled	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_epoch			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_epoch	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_init			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_init	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_level			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_level	crates/rt-horizon/src/haptics.rs::mix_uses_power_and_log_frequency	
+function	dm_haptics_route			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_route	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_send			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_send	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	dm_haptics_suspend			moved	crates/rt-horizon/src/haptics.rs::dm_haptics_suspend	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	
+function	frequency			moved	crates/rt-horizon/src/haptics.rs::frequency	crates/rt-horizon/src/haptics.rs::mix_uses_power_and_log_frequency	
+function	valid			moved	crates/rt-horizon/src/haptics.rs::routed	crates/rt-horizon/src/haptics.rs::batches_persist_until_a_route_or_suspend_change	

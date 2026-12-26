@@ -17,7 +17,7 @@ else:
 
 HOST = ROOT / "engine/host"
 INCLUDES = ("tests/native/stub_input", "crates/desktop-host/include", "engine/host/tests/stub_aaudio", ".", "engine/host", "engine/host/tests", "engine/peanuts/profile", "engine/include")
-SOURCES = (ROOT / "tests/native/t_two_pads.c", HOST / "tests/t_hid_stubs.c", HOST / "hle_haptics.c", HOST / "android/input_android.c", HOST / "android/input_map.c")
+SOURCES = (ROOT / "tests/native/t_two_pads.c", HOST / "tests/t_hid_stubs.c", HOST / "android/input_android.c", HOST / "android/input_map.c")
 
 
 @unittest.skipUnless(sys.platform == "linux" and HOST_CC, "the host's files build as if for Android on Linux")
