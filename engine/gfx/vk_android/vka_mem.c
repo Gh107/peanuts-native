@@ -975,9 +975,21 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
 
 // Per-thread segment lookup cache keyed by g_sg_gen (includes negative gap intervals [ng[0], ng[1]) hashed by 64 KiB block).
 enum { NLC = 1024 };   // direct-mapped by 64 KiB block of the address: the level's ~8,000 draws read buffers in ~1,000 segments
-typedef struct { uint64_t gen; seg_t s[NLC]; uintptr_t ng[NLC][2]; } lcache;
+typedef struct lcache { uint64_t gen; seg_t s[NLC]; uintptr_t ng[NLC][2]; struct lcache *next; } lcache;
 _Static_assert(NLC == 1 << (64 - 54), "lookup hashes into the top 10 bits");
 static __thread lcache *t_lc;
+// A thread that ends leaves its cache here for the next new one (88 KiB each: MELTY BLOOD starts a thread for every texture it loads, and each left one behind until the maps ran out).
+// What the cache holds stays right under g_sg_gen, whichever thread reads it, so it is not cleared
+static pthread_mutex_t g_lc_mu = PTHREAD_MUTEX_INITIALIZER; static lcache *g_lc_free; static pthread_key_t g_lc_key; static pthread_once_t g_lc_once = PTHREAD_ONCE_INIT; static int g_lc_keyed;
+static void lc_give(void *p) { lcache *c = p; t_lc = NULL; pthread_mutex_lock(&g_lc_mu); c->next = g_lc_free; g_lc_free = c; pthread_mutex_unlock(&g_lc_mu); }
+static void lc_key_init(void) { g_lc_keyed = !pthread_key_create(&g_lc_key, lc_give); }
+static __attribute__((noinline)) lcache *lc_take(void) {   // NULL: no memory, or no key to give it back by; the lookup then asks the table each time
+    pthread_once(&g_lc_once, lc_key_init); if (!g_lc_keyed) return NULL;
+    pthread_mutex_lock(&g_lc_mu); lcache *c = g_lc_free; if (c) g_lc_free = c->next; pthread_mutex_unlock(&g_lc_mu);
+    if (!c) c = calloc(1, sizeof *c);
+    if (c && pthread_setspecific(g_lc_key, c)) { lc_give(c); c = NULL; }
+    return t_lc = c;
+}
 // The recording thread's cache outside TLS: a __thread variable of a dlopen'ed library is reached through the dynamic TLS descriptor resolver at every access, and the
 // lookups run ~10 times a draw (profile p2: the lookup 8 % of the replay thread, the resolver in it). The first thread that records a submission (vka_mem_rec_thread) owns it
 // for the life of the process; any other thread keeps its own TLS cache, so the global one is only ever touched by its owner (DM_VK_LC_GLOBAL=0: TLS for every thread)
@@ -989,7 +1001,7 @@ void vka_mem_rec_thread(void) {
 static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a, or NULL
     lcache *c;
     if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) c = &g_rlc;
-    else { c = t_lc; if (!c) c = t_lc = calloc(1, sizeof *c); }
+    else { c = t_lc; if (!c) c = lc_take(); }
     uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
     unsigned li = (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54);
     seg_t *e = c ? &c->s[li] : NULL;

@@ -192,7 +192,7 @@
     "engine/gfx/vk_android/vka_hal.h": 238,
     "engine/gfx/vk_android/vka_imgmem.c": 295,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
-    "engine/gfx/vk_android/vka_mem.c": 2421,
+    "engine/gfx/vk_android/vka_mem.c": {"ceiling": 2433, "exception": "a thread's segment lookup cache goes to the next thread when it ends (it leaked 88 KiB a thread); the cache is this file's own __thread state"},
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
     "engine/gfx/vk_android/vka_memu_abi.h": 57,
