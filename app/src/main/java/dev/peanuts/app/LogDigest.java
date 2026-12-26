@@ -232,6 +232,9 @@ final class LogDigest {
     static final Pattern ADV_RX = Pattern.compile("^(?:\\[nxlaunch\\] )*\\[adv\\] (.*)$");
     static final int MAX_ADV = 300;
     static final String ADV_TITLE = "Settings changed from the defaults";
+    /** The run's DM_MEM_FILEBACK and DM_MEM_FILEBACK_KINDS (the last env line of each; "" without one): what the launcher sets for RAM saver (GameActivity) */
+    private String fileback = "", filebackKinds = "";
+    private static final Pattern FILEBACK_RX = Pattern.compile("^\\[nxlaunch\\] env DM_MEM_FILEBACK(_KINDS)?=(.*)$", FLAGS), POSITIVE = Pattern.compile("0*[1-9]");
 
     LogDigest(List<Row> rules, List<Row> noise) { this.rules = rules; this.noise = noise; }
 
@@ -262,7 +265,7 @@ final class LogDigest {
         context(line);
     }
 
-    /** The lines a crash's facts need: the guest address space, the modules (the game's, a mod's) and the readiness check's result */
+    /** The lines the facts need: the guest address space, the modules (the game's, a mod's), the readiness check's result and RAM saver's two env lines */
     void context(String line) {
         if (line.startsWith("[dm] ")) {
             Matcher m = GUEST_AS_RX.matcher(line);
@@ -276,7 +279,14 @@ final class LogDigest {
             Matcher m = READY_RX.matcher(line);
             if (m.find()) ready = m.group(1).toLowerCase(Locale.ROOT);
         }
+        if (line.startsWith("[nxlaunch] env DM_MEM_FILEBACK")) {
+            Matcher m = FILEBACK_RX.matcher(line);
+            if (m.find()) { if (m.group(1) == null) fileback = m.group(2); else filebackKinds = m.group(2); }
+        }
     }
+
+    /** The log says that RAM saver is on (the tool's ram_saver): the texture kind too, since the shader kind alone is the host's default on a phone with little RAM */
+    boolean ramSaver() { return POSITIVE.matcher(fileback).lookingAt() && filebackKinds.contains("texture"); }
 
     /** An [adv] line of the log: kept (redacted) unless it says none; a log without any has no block */
     private void advLine(String line) {
@@ -464,8 +474,9 @@ final class LogDigest {
     static String reasonName(int reason) { return reason == ExitNotice.NONE ? "none" : reason >= 0 && reason < REASON_NAMES.length ? REASON_NAMES[reason] : String.valueOf(reason); }
 
     /** errors.tsv's fact line for an end without a crash block (the tool's end_fact) */
-    static String endFact(String kind, String rule, int reason, int status, boolean background) {
-        return "end kind=" + kind + " rule=" + (rule == null ? "-" : rule) + " android=" + reasonName(reason) + " status=" + status + " bg=" + (background ? 1 : 0);
+    static String endFact(String kind, String rule, int reason, int status, boolean ramSaver, boolean background) {
+        return "end kind=" + kind + " rule=" + (rule == null ? "-" : rule) + " android=" + reasonName(reason) + " status=" + status + (ramSaver ? " ramsaver=on" : "")
+                + " bg=" + (background ? 1 : 0);
     }
 
     private static String sigName(Integer sig) {
@@ -484,7 +495,7 @@ final class LogDigest {
     private Errors.Error error(Verdict v, int reason, int status, boolean background) {
         if (errors.isEmpty() || v.kind.equals("stopped") || v.kind.equals("normal_exit")) return null;
         boolean crashed = v.kind.equals("crashed");
-        Errors.Error e = Errors.match(errors, crashed ? crashFact() : endFact(v.kind, v.rule, reason, status, background));
+        Errors.Error e = Errors.match(errors, crashed ? crashFact() : endFact(v.kind, v.rule, reason, status, ramSaver(), background));
         if (e == null) return null;
         StringBuilder t = new StringBuilder(e.id).append(": ");
         if (crashed) {
@@ -540,10 +551,12 @@ final class LogDigest {
         if (e != null)
             o.append("-- error\n  ").append(e.id).append(": ").append(e.player).append("\n  do: ").append(e.todo).append("\n  tech: ").append(e.tech)
                     .append("\n  fact: ").append(e.fact).append('\n');
-        if (advSeen) {
-            if (adv.isEmpty()) o.append("-- ").append(ADV_TITLE).append(": none\n");
+        boolean saver = ramSaver();   // a game setting, so it has no [adv] line
+        if (advSeen || saver) {
+            if (adv.isEmpty() && !saver) o.append("-- ").append(ADV_TITLE).append(": none\n");
             else {
-                o.append("-- ").append(ADV_TITLE).append(" (").append(adv.size()).append(")\n");
+                o.append("-- ").append(ADV_TITLE).append(" (").append(adv.size() + (saver ? 1 : 0)).append(")\n");
+                if (saver) o.append("  RAM saver: on\n");
                 for (String a : adv) o.append("  ").append(a).append('\n');
             }
         }

@@ -635,8 +635,14 @@ def exit_info(rec):
     return reason, status, bg
 
 
-def end_fact(kind, rule, reason, status, bg):
-    return f"end kind={kind} rule={rule or '-'} android={REASON_NAMES.get(reason, str(reason))} status={status} bg={1 if bg else 0}"
+def ram_saver(env):
+    """True when the run's env lines say that RAM saver is on: the launcher sets DM_MEM_FILEBACK=1 and DM_MEM_FILEBACK_KINDS=shader,texture for it (GameActivity), and the last line of a
+    key counts, as in the host. The shader kind alone is the host's default on a phone with little RAM (vka_mem.c fb_kinds), not RAM saver. False: off, or the log does not say"""
+    return bool(re.match(r'0*[1-9]', env.get('DM_MEM_FILEBACK', ''))) and 'texture' in env.get('DM_MEM_FILEBACK_KINDS', '')
+
+
+def end_fact(kind, rule, reason, status, bg, saver=False):
+    return f"end kind={kind} rule={rule or '-'} android={REASON_NAMES.get(reason, str(reason))} status={status}{' ramsaver=on' if saver else ''} bg={1 if bg else 0}"
 
 
 def match_error(errors, fact):
@@ -890,7 +896,7 @@ class Digest:
         if v['kind'] in ('stopped', 'normal_exit'): return None
         reason, status, bg = exit_info(rec)
         c = self.crash
-        fact = crash_fact(c, self.ctx) if v['kind'] == 'crashed' else end_fact(v['kind'], v['rule'], reason, status, bg)
+        fact = crash_fact(c, self.ctx) if v['kind'] == 'crashed' else end_fact(v['kind'], v['rule'], reason, status, bg, ram_saver(self.env))
         e = match_error(self.errors, fact)
         if e is None: return None
         if v['kind'] == 'crashed':
@@ -963,14 +969,17 @@ class Digest:
         v = self.verdict(rec)
         return {'file': name, 'bytes': size, 'lines': self.n, 'key_lines_dropped': self.dropped_keys, 'header': header, 'stage': stage,
                 'error': self.error(v, rec), 'verdict': v, 'crash': crash, 'errors': errors, 'symptoms': self.symptom_matches(), 'rules': rules,
-                'adv': self.adv if self.adv_seen else None, 'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
+                'adv': self.adv if self.adv_seen else None, 'ram_saver': ram_saver(self.env),
+                'perf': self.perf.summary(), 'graphics': self.gfx.summary(), 'tail': [{'line': n, 'text': redact(t)} for n, t in self.tail]}
 
 
 ADV_TITLE = 'Settings changed from the defaults'
 
 
-def adv_lines(adv):
-    """The block of the player's overrides ([adv] lines of the log); nothing for a log without them (an older build), "none" once for a run with none"""
+def adv_lines(adv, saver=False):
+    """The block of the player's overrides ([adv] lines of the log), RAM saver first when it is on (a game setting: it has no [adv] line); nothing for a log without them (an older
+    build), "none" once for a run with none"""
+    if saver: adv = ['RAM saver: on'] + (adv or [])
     if adv is None: return []
     if not adv: return [f'-- {ADV_TITLE}: none']
     return [f'-- {ADV_TITLE} ({len(adv)})'] + [f'  {x}' for x in adv]
@@ -993,7 +1002,7 @@ def render(d):
                          ('host_build', 'host'), ('sdk', 'SDK'), ('shader_library', 'shader library')):
             if k in h: o.append(f'  {label}: {h[k]}')
         if 'switches' in h: o.append('  switches: ' + ' '.join(h['switches']))
-    o += adv_lines(d.get('adv'))
+    o += adv_lines(d.get('adv'), d.get('ram_saver', False))
     s = d['stage']
     if s:
         o.append('-- stage')

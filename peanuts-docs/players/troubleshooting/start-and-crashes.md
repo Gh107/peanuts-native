@@ -109,6 +109,7 @@ For the codes below the notice also names a next step for your phone and this ga
 |---|---|---|
 | `oom-android`, `oom-android-log` | "Android closed the game to free memory." | Close other apps before playing. Take the notice's **Try: Soft textures** when it shows. Turn on **RAM saver** for this game (hold its cover › **Advanced** › **RAM saver**: "Keeps texture data in a file instead of compressed memory. Needs gigabytes free."). Lower **Resolution** (hold its cover › **Graphics**). |
 | `oom-alloc` | "The game ran out of memory." | The same as `oom-android`. |
+| `oom-android-saver`, `oom-android-log-saver`, `oom-alloc-saver` | The same as the code without `-saver`. **RAM saver** was on in that run. | The same as `oom-android`, without **RAM saver**: it is on already. |
 | `oom-background` | "Android closed the game in the background to free memory. Unsaved progress is lost." | Save in the game before you switch to another app, and close other apps first ([below](#the-game-closes-when-you-switch-away-and-come-back)). |
 | `killed-unknown` | "Android closed the game without saying why, often to free memory." | Close other apps before playing, then as for `oom-android`. |
 | `address-space` | "The app could not reserve the memory the game needs." | Close other apps, or restart the phone, then start the game again. |
