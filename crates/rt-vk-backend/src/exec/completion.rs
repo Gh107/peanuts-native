@@ -85,6 +85,16 @@ struct Run<'a> {
     times: &'a [u64],
     latest: u64,
     tick_ns: f64,
+    /// `DM_VK_TS_GAIN`: percentage scale for segment timestamp deltas (`10..=400`, default `100`).
+    ts_gain_pct: u32,
+}
+
+fn report_back_ns(ahead: u64, tick_ns: f64, gain_pct: u32) -> u64 {
+    let base = ahead as f64 * tick_ns;
+    if gain_pct == 100 {
+        return base as u64;
+    }
+    (base * (f64::from(gain_pct.clamp(10, 400)) / 100.0)) as u64
 }
 
 impl Run<'_> {
@@ -100,7 +110,7 @@ impl Run<'_> {
             // a timestamp of its own: the end less the GPU time from this report to the last
             2 if e.v != 0 => {
                 let ahead = self.latest - times.next().unwrap_or(self.latest);
-                let back = (ahead as f64 * self.tick_ns) as u64;
+                let back = report_back_ns(ahead, self.tick_ns, self.ts_gain_pct);
                 h.store_report(
                     e.addr,
                     pn_sched_gpu_ticks_from_ns(self.ended.saturating_sub(back)),
@@ -222,6 +232,7 @@ pub(super) fn run(x: &Exec, h: &PnVkbExecHost, d: Option<&Device>, effects: &mut
         times: &times,
         latest,
         tick_ns,
+        ts_gain_pct: h.live().map_or(100, |l| l.ts_gain_pct.load(Relaxed)),
     };
     run.all(effects);
 }
@@ -375,4 +386,24 @@ pub unsafe extern "C" fn pn_vkb_effects_release(effects: *const c_void, count: c
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_reports_written() -> u64 {
     EXEC.completion.written()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ts_gain_scales_and_clamps_segment_deltas() {
+        let base = (1_000u64 as f64 * 52.083_333) as u64;
+        assert_eq!(report_back_ns(1_000, 52.083_333, 100), base);
+        let scaled = report_back_ns(1_000, 52.083_333, 53);
+        assert_eq!(scaled, ((1_000u64 as f64 * 52.083_333) * 0.53) as u64);
+        assert!(scaled < base);
+        let lo = report_back_ns(1_000, 52.083_333, 10);
+        assert_eq!(report_back_ns(1_000, 52.083_333, 0), lo);
+        assert_eq!(report_back_ns(1_000, 52.083_333, 5), lo);
+        let hi = report_back_ns(1_000, 52.083_333, 400);
+        assert_eq!(report_back_ns(1_000, 52.083_333, 999), hi);
+        assert!(hi > base);
+    }
 }

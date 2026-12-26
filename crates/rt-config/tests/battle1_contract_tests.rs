@@ -1432,6 +1432,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_DRAW_TEXTURE", "1"),
         ("DM_VK_REUP_SAME", "0"),
         ("DM_VK_REUP_LOG", "500"),
+        ("DM_VK_TS_GAIN", "53"),
         ("DM_VK_PSO_MISS_BUDGET_MS", "8"),
         ("DM_VK_GAR_MEMO", "0"),
         ("DM_VK_RG_SHADOW", "1"),
@@ -1593,6 +1594,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.draw_texture.load(Ordering::Acquire));
     assert_eq!(live.reup_same.load(Ordering::Acquire), 0);
     assert_eq!(live.reup_log_ms.load(Ordering::Acquire), 500);
+    assert_eq!(live.ts_gain_pct.load(Ordering::Acquire), 53);
     assert_eq!(live.pso_miss_budget_ms.load(Ordering::Acquire), 8);
     assert!(!live.gar_memo.load(Ordering::Acquire));
     assert!(live.rg_shadow.load(Ordering::Acquire));

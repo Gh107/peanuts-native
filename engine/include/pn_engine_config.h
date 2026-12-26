@@ -1441,6 +1441,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) reup_log_ms;
     /**
+     * `DM_VK_TS_GAIN`: percentage scale for GPU segment timestamp deltas (`10..=400`, default `100`).
+     */
+    PN_ATOMIC(uint32_t) ts_gain_pct;
+    /**
      * `DM_VK_PSO_MISS_BUDGET_MS`: frame time in ms a frame may spend making pipelines that background threads
      * were to make, instead of skipping their draws (unset or negative = the HAL's per-backend default, `0` = off).
      */

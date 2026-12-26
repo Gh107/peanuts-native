@@ -729,4 +729,22 @@ thermal_cap_30fps = true
         assert!(!parse_mailbox(Some("0")));
         assert!(!parse_mailbox(Some("invalid")));
     }
+
+    #[test]
+    fn ts_gain_pct_defaults_and_clamps() {
+        let ctl = PnLiveControls::new();
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 100);
+        assert!(ctl.apply_kv("DM_VK_TS_GAIN", Some("53")));
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 53);
+        ctl.apply_kv("DM_VK_TS_GAIN", Some("1"));
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 10);
+        ctl.apply_kv("DM_VK_TS_GAIN", Some("-5"));
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 10);
+        ctl.apply_kv("DM_VK_TS_GAIN", Some("999"));
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 400);
+        ctl.apply_kv("DM_VK_TS_GAIN", None);
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 100);
+        ctl.apply_kv("DM_VK_TS_GAIN", Some("bad"));
+        assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 100);
+    }
 }
