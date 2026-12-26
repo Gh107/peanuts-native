@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // Based on igawa6's snapshot comparisons in engine/host/hle_time.c.
 //! Horizon clock snapshots. Steady points can only be compared within one source.
 //! A user's clock context has its own source, independent of the snapshot's point.
