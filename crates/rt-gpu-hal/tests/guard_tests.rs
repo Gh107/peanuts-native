@@ -144,3 +144,19 @@ fn the_player_s_prewarm_wins_and_is_capped() {
     assert_eq!(prewarm_pick(0, true, 0, 4), 0);
     assert_eq!(prewarm_pick(-1, true, 0, 4), -1, "set to below 0: off");
 }
+
+#[test]
+fn learned_pipelines_respect_the_guard_and_explicit_switch() {
+    use rt_gpu_hal::guard::{PrewarmPlan, prewarm_plan};
+    let off = PrewarmPlan { threads: 0, used_only: false };
+    let learned = |threads| PrewarmPlan { threads, used_only: true };
+    let full = |threads| PrewarmPlan { threads, used_only: false };
+    assert_eq!(prewarm_plan(-1, false, 0, 0, false), off);
+    assert_eq!(prewarm_plan(-1, false, 0, 0, true), learned(2));
+    assert_eq!(prewarm_plan(-1, false, 1, 0, true), learned(1));
+    assert_eq!(prewarm_plan(-1, false, 2, 4, true), off);
+    assert_eq!(prewarm_plan(0, true, 0, 4, true), off);
+    assert_eq!(prewarm_plan(-1, true, 0, 4, true), off);
+    assert_eq!(prewarm_plan(7, true, 2, 0, true), full(4));
+    assert_eq!(prewarm_plan(-1, false, 1, 4, true), full(1));
+}

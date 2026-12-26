@@ -549,11 +549,11 @@ fn make_list(host: &'static Host) {
     }
 }
 
-/// How many threads make the list on this driver, 0 or less: it does not.
-fn list_threads(host: &Host, set: bool) -> i32 {
+/// Pass learned=false when querying whether the full list runs.
+fn list_plan(host: &Host, set: bool, learned: bool) -> guard::PrewarmPlan {
     let asked = host.cfg().map_or(-1, |c| c.pso.prewarm);
     let own = host.defaults().map_or(0, |d| d.prewarm_threads);
-    guard::pn_guard_prewarm_pick(asked, set, own)
+    guard::pn_guard_prewarm_plan(asked, set, own, learned)
 }
 
 fn most(host: &Host, now: &PnVkbAheadNow) -> u32 {
@@ -565,18 +565,18 @@ fn most(host: &Host, now: &PnVkbAheadNow) -> u32 {
 fn begin(host: &'static Host, cold: bool) {
     let now = host.c.ahead.now();
     let (known, learning) = (prewarm::known(), prewarm::learning());
-    let mut threads = list_threads(host, now.set);
+    let learned = learning && known.used > 0 && known.records > 0;
+    let guard::PrewarmPlan {
+        threads,
+        used_only: only,
+    } = list_plan(host, now.set, learned);
     let captures = if learning && host.c.ahead.captures {
         known.captures
     } else {
         0
     };
-    let only = threads <= 0 && !now.set && learning && known.used > 0 && known.records > 0;
-    if only {
-        threads = guard::pn_guard_prewarm_threads(2) as i32;
-    }
     let most = most(host, &now);
-    if threads <= 0 || known.records == 0 || most == 0 {
+    if threads == 0 || known.records == 0 || most == 0 {
         if known.records > 0 {
             log(&format!(
                 "prewarm: off ({}): {} keys not made ahead",
@@ -760,7 +760,7 @@ pub unsafe extern "C" fn pn_vkb_ahead_watch(out: *mut c_int) {
     if let Some(host) = host().filter(|_| prewarm::is_ready()) {
         one(|| {
             let now = host.c.ahead.now();
-            let ahead = list_threads(host, now.set) > 0;
+            let ahead = list_plan(host, now.set, false).threads > 0;
             all = prewarm::watch(ahead, now.set, most(host, &now), used_made());
         });
     }

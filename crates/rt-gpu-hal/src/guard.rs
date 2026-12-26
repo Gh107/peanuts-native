@@ -430,6 +430,41 @@ pub fn prewarm_pick(set: i32, explicit: bool, step: u8, hal: u32) -> i32 {
     set.min(4)
 }
 
+/// Workers for the whole prewarm list or just the pipelines learned on earlier runs.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrewarmPlan {
+    pub threads: u32,
+    pub used_only: bool,
+}
+
+/// A driver that skips the full list may still prepare learned pipelines. An explicit
+/// switch wins, and the same crash guard step limits both choices.
+pub fn prewarm_plan(set: i32, explicit: bool, step: u8, hal: u32, learned: bool) -> PrewarmPlan {
+    let full = prewarm_pick(set, explicit, step, hal);
+    if full <= 0 && !explicit && learned {
+        let threads = prewarm_threads(step, 2);
+        return PrewarmPlan {
+            threads,
+            used_only: threads > 0,
+        };
+    }
+    PrewarmPlan {
+        threads: full.max(0) as u32,
+        used_only: false,
+    }
+}
+
+/// Decide both paths from a single snapshot of this start's guard.
+pub fn pn_guard_prewarm_plan(set: i32, explicit: bool, hal: u32, learned: bool) -> PrewarmPlan {
+    prewarm_plan(
+        set,
+        explicit,
+        step_of(PN_GUARD_PREWARM as usize),
+        hal,
+        learned,
+    )
+}
+
 /// [`prewarm_pick`] with this start's step.
 pub fn pn_guard_prewarm_pick(set: i32, explicit: bool, hal: u32) -> i32 {
     prewarm_pick(set, explicit, step_of(PN_GUARD_PREWARM as usize), hal)
