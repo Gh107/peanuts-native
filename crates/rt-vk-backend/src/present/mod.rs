@@ -7,6 +7,7 @@
 
 /// cbindgen:ignore
 mod crop;
+mod fg_state;
 mod overlay;
 mod pane;
 mod passes;
@@ -20,6 +21,10 @@ mod vk;
 pub use crop::{
     PnVkbCropBlit, PnVkbLiveCropRect, pn_vkb_live_crop_active, pn_vkb_live_crop_clear,
     pn_vkb_live_crop_resolve, pn_vkb_live_crop_set, resolve_crop,
+};
+pub use fg_state::{
+    fg_live_toggle_needs_renew, pn_vkb_fg_live_toggle_needs_renew, pn_vkb_fg_phase_slot_complete,
+    pn_vkb_fg_phase_slot_record, pn_vkb_fg_phase_slots_reset,
 };
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};

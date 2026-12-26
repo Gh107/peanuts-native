@@ -128,10 +128,57 @@ impl Tex {
                     (host.free_tiles)(image.rs);
                     (self.host.images.sparse_give)(image.va);
                 }
-                if !image.img.is_null() {
-                    (self.vk.destroy_image)(self.device(), image.img as u64, null());
+                let img_handle = image.img as u64;
+                let is_plain = !image.img.is_null() && super::park::park_take_plain(img_handle);
+                let pressed = lock_free_pressed();
+                let park_eligible = super::park::is_enabled()
+                    && !pressed
+                    && image.rs.is_null()
+                    && image.zold.is_null()
+                    && !image.img.is_null()
+                    && !image.m.dm.is_null()
+                    && image.m.z == 0
+                    && image.m.fam == 0
+                    && image.gl_ahb == 0
+                    && image.depth == 1
+                    && !is_plain
+                    && image.bytes > 0
+                    && image.bytes <= super::park::IMG_PARK_MAX_BYTES;
+                if park_eligible {
+                    let key = super::park::ImageParkKey {
+                        vk_format: image.f.vk,
+                        width: image.w,
+                        height: image.h,
+                        mips: image.levels,
+                        layers: image.layers,
+                        samples: image.samples,
+                        tiling: 0,
+                        usage: image.usage,
+                        flags: image.cflags,
+                        image_type: if image.d.target == rt_texture::layout::target::D3 {
+                            super::vk::IMAGE_3D
+                        } else {
+                            super::vk::IMAGE_2D
+                        },
+                    };
+                    let view_list =
+                        super::park::ImageParkViewList::from_slice(image.nvf, &image.vf);
+                    super::park::park_or_destroy(
+                        self,
+                        key,
+                        view_list,
+                        img_handle,
+                        image.m,
+                        image.bytes,
+                        self.frame(),
+                        pressed,
+                    );
+                } else {
+                    if !image.img.is_null() {
+                        (self.vk.destroy_image)(self.device(), img_handle, null());
+                    }
+                    (host.free_memory)(&mut image.m);
                 }
-                (host.free_memory)(&mut image.m);
                 if image.retiring != 0 {
                     (*cache()).retiring.fetch_sub(image.bytes, Relaxed);
                 }

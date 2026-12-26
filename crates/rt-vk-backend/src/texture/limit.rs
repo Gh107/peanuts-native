@@ -1715,6 +1715,7 @@ pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
                 }
             }
             t.prune(c, urgent);
+            super::park::park_sweep(t, t.frame(), urgent || lock_free_pressed());
         }
     }
 }

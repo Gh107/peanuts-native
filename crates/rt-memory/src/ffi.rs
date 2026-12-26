@@ -1852,6 +1852,20 @@ fn linger_wait(now_ns: u64) -> bool {
     false
 }
 
+/// Resolves whether GPU-retired pool unplace/give-back should run asynchronously on the
+/// give-back thread, combining `DM_VK_GIVEBACK_ASYNC` (`-1` = auto, `0` = sync, `1` = async),
+/// the HAL default, and `DM_VK_UNPLACE_ASYNC` read from `rt_config::env_store`.
+///
+/// Explicit `DM_VK_GIVEBACK_ASYNC=0` always wins over `DM_VK_UNPLACE_ASYNC=1`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_giveback_async_enabled(giveback_async: i32, hal_default: bool) -> bool {
+    seg_linger::resolve_giveback_async(
+        giveback_async,
+        hal_default,
+        seg_linger::unplace_async_from_env().then_some("1"),
+    )
+}
+
 /// Starts the give-back thread; `false`: there is none (logged).
 ///
 /// It lets the GPU finish what it has before it takes a segment: until then the segment is there for a new pool. It only looks

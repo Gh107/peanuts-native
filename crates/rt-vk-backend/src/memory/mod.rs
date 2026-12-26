@@ -18,6 +18,54 @@ pub use segment::*;
 pub use shadow::*;
 pub use windows::*;
 
+/// Returns whether GPU-retired pool unplace/give-back should run asynchronously on the
+/// give-back thread, delegating to `rt-memory` with `DM_VK_UNPLACE_ASYNC` read via
+/// `rt_config::env_store`.
+pub fn unplace_async_enabled(giveback_async: i32, hal_default: bool) -> bool {
+    let unplace_env = rt_memory::seg_linger::unplace_async_from_env().then_some("1");
+    rt_memory::seg_linger::resolve_giveback_async(giveback_async, hal_default, unplace_env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rt_config::env_store::pn_rt_env_set_override;
+    use std::ffi::CString;
+    use std::ptr::null;
+
+    #[test]
+    fn unplace_async_respects_giveback_override_via_env_store() {
+        let key = CString::new("DM_VK_UNPLACE_ASYNC").unwrap();
+        let zero = CString::new("0").unwrap();
+        let one = CString::new("1").unwrap();
+        // SAFETY: valid NUL-terminated CStrings.
+        unsafe {
+            // Unset: falls back to HAL default when giveback_async is auto (-1).
+            pn_rt_env_set_override(key.as_ptr(), null());
+            assert!(!unplace_async_enabled(-1, false));
+            assert!(unplace_async_enabled(-1, true));
+            assert!(unplace_async_enabled(1, false));
+            assert!(!unplace_async_enabled(0, true));
+
+            // DM_VK_UNPLACE_ASYNC=1 enables async on auto (-1), but explicit GIVEBACK_ASYNC=0 wins.
+            pn_rt_env_set_override(key.as_ptr(), one.as_ptr());
+            assert!(unplace_async_enabled(-1, false));
+            assert!(unplace_async_enabled(-1, true));
+            assert!(!unplace_async_enabled(0, false));
+            assert!(!unplace_async_enabled(0, true));
+
+            // DM_VK_UNPLACE_ASYNC=0 leaves auto (-1) at HAL default.
+            pn_rt_env_set_override(key.as_ptr(), zero.as_ptr());
+            assert!(!unplace_async_enabled(-1, false));
+            assert!(unplace_async_enabled(-1, true));
+            assert!(unplace_async_enabled(1, false));
+            assert!(!unplace_async_enabled(0, true));
+
+            pn_rt_env_set_override(key.as_ptr(), null());
+        }
+    }
+}
+
 use crate::texture::{PnVkbTexHost, replay};
 use rt_memory::pool_policy::PnRamTier;
 use rt_memory::strategy::PnMemChoice;
