@@ -898,6 +898,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `python3 -m unittest tests.test_placed_memory_probe` maps the freed range again at once, as that thread did, and reads it after the probe; before the fix it faults as the phone did.
 - **Found on:** AYN Thor, the first start after an install (2026-12-24), with Turnip for the game and Qualcomm's GL driver for the window.
 
+### Every ended thread left its lookup cache behind (Android)
+
+- **Symptom:** (Android) the `memory maps` log line climbs for as long as the game runs, and `DM_VK_MAPS_HIST` puts thousands of `[anon:scudo:secondary]` maps of one size (76 or 92 KiB) at the top. At `vm.max_map_count` the next map fails.
+- **Cause:** `lookup` (`vka_mem.c`) gives each thread that asks it a cache of about 88 KiB. Nothing freed it when the thread ended, so a game that starts a short thread for each thing it loads left one behind every time.
+- **Fix:** `pn_mem_thread_block` (`crates/rt-memory/src/thread_blocks.rs`) lends the block to the thread and gives it to the next new one when the thread ends. It is not cleared: the cache is checked by the segment table's generation.
+- **Check:** `cargo test -p rt-memory thread_blocks`.
+- **Found on:** MELTY BLOOD: TYPE LUMINA 1.4.6: 12,939 blocks (974 MiB) in a player's log.
+
 ### Relocate the legacy SDK thread-stack allocator
 
 - **Symptom:** The game aborts when its first worker thread tries to map a stack outside the Android guest reservation.
