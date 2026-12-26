@@ -371,6 +371,7 @@ DM_VK_CS_IMG_ALIAS	developer	Graphics			text			both
 DM_VK_CS_IMG_UBO	developer	Graphics			text			both						
 DM_VK_CS_LANE	developer	Performance			text			both						
 DM_VK_CS_WARM	developer	Performance			text		1 on Turnip, 0 elsewhere; DM_VK_CS_WARM=1 forces it on	both						
+DM_VK_CUBE_EVERY	developer	Graphics			text		1 (off)	both						
 DM_VK_CUBE_VIEW_FIX	developer	Diagnostics			text			both						
 DM_VK_DEFER_FREE	developer	Graphics			text			both						
 DM_VK_DEMOTE_KILL	developer	Graphics			toggle		1 (on) where the device can	both						

@@ -46,7 +46,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
     pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (158 fields: generation, 22 quick-menu, the Vulkan live controls) ----
+    // ---- 32-bit atomic controls (159 fields: generation, 22 quick-menu, the Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
@@ -350,6 +350,8 @@ pub struct PnLiveControls {
     pub reup_log_ms: AtomicI32,
     /// `DM_VK_TS_GAIN`: percentage scale for GPU segment timestamp deltas (`10..=400`, default `100`).
     pub ts_gain_pct: AtomicU32,
+    /// `DM_VK_CUBE_EVERY`: cubemap face update stride (`1` = off, `>= 2` draws each face every Nth visit).
+    pub cube_every: AtomicU32,
     /// `DM_VK_PSO_MISS_BUDGET_MS`: frame time in ms a frame may spend making pipelines that background threads
     /// were to make, instead of skipping their draws (unset or negative = the HAL's per-backend default, `0` = off).
     pub pso_miss_budget_ms: AtomicI32,
@@ -806,6 +808,7 @@ impl PnLiveControls {
             reup_same: AtomicI32::new(-1),
             reup_log_ms: AtomicI32::new(0),
             ts_gain_pct: AtomicU32::new(100),
+            cube_every: AtomicU32::new(1),
             pso_miss_budget_ms: AtomicI32::new(-1),
             readback_log: AtomicI32::new(0),
             nvn_overlap_stats: AtomicI32::new(0),
@@ -1598,6 +1601,10 @@ impl PnLiveControls {
                 self.ts_gain_pct
                     .store(v.and_then(parse_c_u32).unwrap_or(100).clamp(10, 400), Ordering::Release);
             }
+            "DM_VK_CUBE_EVERY" => {
+                self.cube_every
+                    .store(v.and_then(parse_c_u32).unwrap_or(1).max(1), Ordering::Release);
+            }
             "DM_VK_PSO_MISS_BUDGET_MS" => {
                 self.pso_miss_budget_ms
                     .store(v.and_then(parse_c_i32).map_or(-1, |x| x.max(-1)), Ordering::Release);
@@ -2239,6 +2246,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_REUP_SAME",
     "DM_VK_REUP_LOG",
     "DM_VK_TS_GAIN",
+    "DM_VK_CUBE_EVERY",
     "DM_VK_PSO_MISS_BUDGET_MS",
     "DM_VK_GAR_MEMO",
     "DM_VK_RG_SHADOW",

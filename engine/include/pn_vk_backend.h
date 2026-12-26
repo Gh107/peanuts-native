@@ -5480,6 +5480,18 @@ void pn_vkb_bind_reuse_stats_append(char *buf, size_t cap);
 void pn_vkb_bind_reuse_stats(char *buf, size_t cap);
 
 /**
+ * Returns `true` when draws into this render target should be skipped under `DM_VK_CUBE_EVERY`.
+ */
+bool pn_vkb_cube_face_rest(uint32_t every,
+                           uint64_t frame,
+                           int32_t n_color,
+                           bool has_depth,
+                           uint32_t w,
+                           uint32_t h,
+                           uint64_t mem,
+                           uint32_t layer);
+
+/**
  * Hands over the replay's callbacks. The first call counts; null is ignored.
  *
  * # Safety

@@ -14,6 +14,7 @@
 //! command the replay records itself. It reaches this crate through `engine/include/pn_vk_backend.h`.
 
 pub mod bind_reuse;
+pub mod cube_throttle;
 pub mod diag;
 pub mod driver_env;
 pub mod dynamic;

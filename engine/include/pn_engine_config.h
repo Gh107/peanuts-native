@@ -1445,6 +1445,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) ts_gain_pct;
     /**
+     * `DM_VK_CUBE_EVERY`: cubemap face update stride (`1` = off, `>= 2` draws each face every Nth visit).
+     */
+    PN_ATOMIC(uint32_t) cube_every;
+    /**
      * `DM_VK_PSO_MISS_BUDGET_MS`: frame time in ms a frame may spend making pipelines that background threads
      * were to make, instead of skipping their draws (unset or negative = the HAL's per-backend default, `0` = off).
      */
