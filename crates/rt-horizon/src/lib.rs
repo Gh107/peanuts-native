@@ -22,8 +22,9 @@
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
-//!   (`hle_hooks.c`).
+//! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`hle_sf.c`).
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
+//!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
@@ -59,6 +60,7 @@ pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
+pub mod hipc;
 pub mod hook_guard;
 pub mod inline_keyboard;
 pub mod keys;
