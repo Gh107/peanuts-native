@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 //! Raw global memory's table (`dmsh_abi.h` `DMSH_GMEM_MAP_*`): the placed chunks by address, as the translator's helper reads
 //! them (`GlobalToStorage.cs` `TryGenerateRawStorageOp`; `vka_draw.c` `gmem_map` binds it).
 //!
