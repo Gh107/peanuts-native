@@ -38,6 +38,14 @@ public final class DualScreenModeJvmTest {
         check(DualScreenMode.LIVE_CROP.next(false, false) == DualScreenMode.APPS, "ff LIVE_CROP");
         check(DualScreenMode.APPS.next(false, false) == DualScreenMode.APPS, "ff APPS");
 
+        // effective(hasLiveCrop): LIVE_CROP falls back to APPS when unavailable; others unchanged.
+        check(DualScreenMode.COMPANION.effective(true) == DualScreenMode.COMPANION, "eff COMPANION t");
+        check(DualScreenMode.COMPANION.effective(false) == DualScreenMode.COMPANION, "eff COMPANION f");
+        check(DualScreenMode.LIVE_CROP.effective(true) == DualScreenMode.LIVE_CROP, "eff LIVE_CROP t");
+        check(DualScreenMode.LIVE_CROP.effective(false) == DualScreenMode.APPS, "eff LIVE_CROP f");
+        check(DualScreenMode.APPS.effective(true) == DualScreenMode.APPS, "eff APPS t");
+        check(DualScreenMode.APPS.effective(false) == DualScreenMode.APPS, "eff APPS f");
+
         System.out.println("ok");
     }
 }

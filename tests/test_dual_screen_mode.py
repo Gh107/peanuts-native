@@ -27,9 +27,19 @@ def body(src, start, end):
 class Wiring(unittest.TestCase):
     def test_controller_mode_name_and_screen_shown(self):
         ctrl = read(COMPANION / 'CompanionDisplayController.java')
+        set_avail = body(ctrl, 'public void setLiveCropAvailable(boolean available)', '\n    }')
+        for snippet in (
+            'liveCropAvailable = available;',
+            'if (!available && mode == DualScreenMode.LIVE_CROP)',
+            'mode = DualScreenMode.APPS;',
+            'if (canToggle()) tell(game, "none");',
+        ):
+            self.assertIn(snippet, set_avail, snippet)
+
         mode_name = body(ctrl, 'public String screenModeName()', '\n    }')
         for snippet in (
             'if (!canToggle()) return null;',
+            'switch (mode.effective(liveCropAvailable))',
             'case LIVE_CROP: return "live_crop";',
             'case APPS: return "apps";',
             'default: return "companion";',

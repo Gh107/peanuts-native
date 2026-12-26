@@ -454,14 +454,21 @@ public final class CompanionDisplayController {
         } catch (RuntimeException e) { return false; }
     }
 
-    public void setLiveCropAvailable(boolean available) { liveCropAvailable = available; }
+    public void setLiveCropAvailable(boolean available) {
+        liveCropAvailable = available;
+        if (!available && mode == DualScreenMode.LIVE_CROP) {
+            mode = DualScreenMode.APPS;
+            if (canToggle()) tell(game, "none");
+            Log.i(Companion.TAG, "live crop unavailable: dual-screen mode LIVE_CROP -> APPS");
+        }
+    }
     public boolean isLiveCropAvailable() { return liveCropAvailable; }
     public DualScreenMode currentMode() { return mode; }
 
     /** The active dual-screen mode name ({@code "companion"}, {@code "live_crop"}, {@code "apps"}), or {@code null} when unavailable. */
     public String screenModeName() {
         if (!canToggle()) return null;
-        switch (mode) {
+        switch (mode.effective(liveCropAvailable)) {
             case LIVE_CROP: return "live_crop";
             case APPS: return "apps";
             default: return "companion";

@@ -31,6 +31,14 @@ public enum DualScreenMode {
     }
 
     /**
+     * Returns the effective mode given whether live crop is currently available.
+     * Falls back from {@link #LIVE_CROP} to {@link #APPS} when live crop becomes unavailable.
+     */
+    public DualScreenMode effective(boolean hasLiveCrop) {
+        return this == LIVE_CROP && !hasLiveCrop ? APPS : this;
+    }
+
+    /**
      * Advances to the next available mode. {@link #APPS} is always available:
      * <ul>
      *   <li>{@code (true, true)}: COMPANION &rarr; LIVE_CROP &rarr; APPS &rarr; COMPANION</li>

@@ -315,7 +315,7 @@ The dual-screen state machine supports three modes shared identically between Ru
 - `(false, true)`: `LIVE_CROP -> APPS -> LIVE_CROP` (`COMPANION -> LIVE_CROP`)
 - `(false, false)`: always `APPS`
 
-In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state behavior when `liveCropAvailable` is `false`, and cycles `COMPANION -> LIVE_CROP -> APPS -> COMPANION` when `liveCropAvailable` is `true`. Before enabling `liveCropAvailable` in production, align `GameLive.secondScreen`, `GameActivity.fourFingerTap`, and `BottomScreen` with the `"live_crop"` state broadcast and three-mode cycle.
+In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state behavior when `liveCropAvailable` is `false`, and cycles `COMPANION -> LIVE_CROP -> APPS -> COMPANION` when `liveCropAvailable` is `true`. Calling `setLiveCropAvailable(false)` while in `LIVE_CROP` falls back to `APPS` and broadcasts `"none"` when active, and `screenModeName()` uses `DualScreenMode.effective(liveCropAvailable)` so it stays aligned with `screenShown()`. `GameActivity.fourFingerTap` and `BottomScreen` already handle `LIVE_CROP` / `"live_crop"`; before enabling `liveCropAvailable` in production, align `GameLive.secondScreen` (keeping `tests/test_ctl.py` compatibility) and hook the secondary-display live-crop present blit.
 
 ### Declarative kit crop presets
 
