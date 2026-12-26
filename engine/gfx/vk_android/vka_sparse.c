@@ -13,26 +13,26 @@
 // bound before the copies that fill them and the draws that read them. A batch that fails keeps its binds (and the slots its unbinds free) for the next one. A slot unbound is reused only by a later batch; a tile block is freed once empty and the batch that emptied it has run. No aliasing (a slot is one tile of one image):
 // the phone has no sparseResidencyAliased.
 // DM_VK_SPARSE_RES=0: dense images as before (read once); options res_mb= and dense_mb= (vka_tex.c)
+// The slots of the tile blocks and where an image's tiles lie are Rust's (pn_mem_tile_*, crates/rt-memory/src/sparse_tiles.rs); here are the memory, the binds and the queue
 #include "vka.h"
+#include "../../include/pn_memory.h"
 #include <stdlib.h>
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #endif
 
-#define TILE 65536u
-#define BLOCK_TILES 1024u                     // 64 MiB tile blocks
-typedef struct { VkDeviceMemory dm; uint32_t type, used; uint64_t bits[BLOCK_TILES / 64]; uint64_t free_at; } tblock;   // free_at: the sparse value after which, empty, it may be freed
+#define TILE PN_MEM_TILE
+#define BLOCK_TILES PN_MEM_TILE_BLOCK_TILES   // 64 MiB tile blocks
 struct vks_img {
-    VkImage img; uint32_t type, w, h, levels, layers, tiled, mtfl, tw, th;
-    uint32_t lofs[16], ntx[16], nty[16], per_layer;   // levels < mtfl: first tile of the level in a layer's run of slot[], tiles across and down; tiles a layer
-    uint32_t *slot;                            // per tile of levels < mtfl, layer-major: slot id + 1, 0 = unbound
+    VkImage img; uint32_t type, tiled;
+    PnTileLevels l;                            // the levels before the mip tail, and their tiles in slot[]
+    uint32_t *slot;                            // per tile of l, layer after layer: its slot id, 0 = unbound
     uint32_t ntail, tail_each, *tail;          // mip tails (one, or one a layer) of tail_each slots each
     VkSparseImageMemoryRequirements sr;
     uint64_t last;                             // the last sparse value whose batch binds into it (under g_ks)
     uint32_t bound;                            // slots bound (tiles and tails)
 };
 static pthread_mutex_t g_ks = PTHREAD_MUTEX_INITIALIZER;
-static tblock **g_tb; static uint32_t g_ntb, g_ctb;
 static VkSemaphore g_stl; static uint64_t g_sval, g_sig;   // the sparse timeline: g_sval = the last bind batch's value handed to the queue, g_sig = the last value anything signals
                                                              // (the empty submissions before each batch take values too: a value >= a batch's means it has run)
 typedef struct { vks_img *s; uint64_t seq; VkSparseImageMemoryBind b; } pimg;   // pending binds, with the image they bind into and their order
@@ -93,52 +93,33 @@ uint64_t vks_va_free(void) {
 
 static uint64_t stl_now(void) { uint64_t v = 0; if (vka_hung()) return UINT64_MAX; if (g_stl) vk.vkGetSemaphoreCounterValue(V.dev, g_stl, &v); return v; }
 // Empty blocks whose last unbind has run are freed while another block of their type has room (caller holds g_ks)
-static void blocks_trim(void) {
-    uint64_t now = 0; int got = 0;
-    for (uint32_t i = 0; i < g_ntb; i++) {
-        tblock *b = g_tb[i]; if (!b || b->used) continue;
-        int other = 0; for (uint32_t j = 0; j < g_ntb && !other; j++) other = j != i && g_tb[j] && g_tb[j]->type == b->type && g_tb[j]->used < BLOCK_TILES;
-        if (!other) continue;
-        if (!got) { now = stl_now(); got = 1; }
-        if (b->free_at > now) continue;
-        vk.vkFreeMemory(V.dev, b->dm, NULL); free(b); g_tb[i] = NULL; g_bytes -= (uint64_t)BLOCK_TILES * TILE;
-    }
-}
-// A free 64 KiB slot of memory type type: its id + 1, 0 = none (caller holds g_ks)
+static void block_free(uint64_t m) { vk.vkFreeMemory(V.dev, (VkDeviceMemory)(uintptr_t)m, NULL); g_bytes -= (uint64_t)BLOCK_TILES * TILE; }
+static void blocks_trim(void) { pn_mem_tile_trim(stl_now, block_free); }
+// A free 64 KiB slot of memory type type: its id, 0 = none (caller holds g_ks)
 static uint32_t slot_take(uint32_t type) {
-    tblock *b = NULL; uint32_t bi = 0;
-    for (uint32_t i = 0; i < g_ntb && !b; i++) if (g_tb[i] && g_tb[i]->type == type && g_tb[i]->used < BLOCK_TILES) { b = g_tb[i]; bi = i; }
-    if (!b) {
-        for (bi = 0; bi < g_ntb && g_tb[bi]; bi++) {}
-        if (bi == g_ntb && !grow((void **)&g_tb, &g_ctb, g_ntb, sizeof *g_tb)) return 0;
-        if (!(b = calloc(1, sizeof *b))) return 0;
-        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = (uint64_t)BLOCK_TILES * TILE, .memoryTypeIndex = type};
-        VkResult r = vk.vkAllocateMemory(V.dev, &ai, NULL, &b->dm);
-        if (r) { free(b); static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("sparse tile block of 64 MiB not allocated (%d; %.0f MiB of tiles): its tiles stay unbound (read 0)", r, g_bytes / 1048576.0); return 0; }
-        b->type = type; g_tb[bi] = b; if (bi == g_ntb) g_ntb++;
-        g_bytes += (uint64_t)BLOCK_TILES * TILE; vka_mem_grew((uint64_t)BLOCK_TILES * TILE);
-    }
-    for (uint32_t w = 0; w < BLOCK_TILES / 64; w++) if (~b->bits[w]) {
-        uint32_t k = (uint32_t)__builtin_ctzll(~b->bits[w]); b->bits[w] |= 1ull << k; b->used++;
-        return bi * BLOCK_TILES + w * 64 + k + 1;
-    }
-    return 0;
+    uint32_t id = pn_mem_tile_take(type);
+    if (id) return id;
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = (uint64_t)BLOCK_TILES * TILE, .memoryTypeIndex = type};
+    VkDeviceMemory dm;
+    VkResult r = vk.vkAllocateMemory(V.dev, &ai, NULL, &dm);
+    if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("sparse tile block of 64 MiB not allocated (%d; %.0f MiB of tiles): its tiles stay unbound (read 0)", r, g_bytes / 1048576.0); return 0; }
+    pn_mem_tile_add(type, (uint64_t)(uintptr_t)dm);
+    g_bytes += (uint64_t)BLOCK_TILES * TILE; vka_mem_grew((uint64_t)BLOCK_TILES * TILE);
+    return pn_mem_tile_take(type);
 }
 static void slot_give(uint32_t id, uint64_t at) {   // caller holds g_ks; at: the sparse value after which no binding uses it
-    id--; tblock *b = id / BLOCK_TILES < g_ntb ? g_tb[id / BLOCK_TILES] : NULL; uint32_t k = id % BLOCK_TILES;
-    if (!b || !(b->bits[k / 64] >> (k % 64) & 1)) { VRED_ONCE("sparse tile slot %u given back twice", id); return; }
-    b->bits[k / 64] &= ~(1ull << (k % 64)); b->used--; if (at > b->free_at) b->free_at = at;
+    if (!pn_mem_tile_give(id, at)) VRED_ONCE("sparse tile slot %u given back twice", id - 1);
 }
-static VkDeviceMemory slot_mem(uint32_t id, VkDeviceSize *off) { id--; *off = (VkDeviceSize)(id % BLOCK_TILES) * TILE; return g_tb[id / BLOCK_TILES]->dm; }
+static VkDeviceMemory slot_mem(uint32_t id, VkDeviceSize *off) { return (VkDeviceMemory)(uintptr_t)pn_mem_tile_memory(id, off); }
 
 // One tile's bind (id 0: unbind) queued (caller holds g_ks)
 static int push_tile(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty, uint32_t id) {
     if (!grow((void **)&g_pi, &g_cpi, g_npi, sizeof *g_pi)) return 0;
-    uint32_t lw = s->w >> lv ? s->w >> lv : 1, lh = s->h >> lv ? s->h >> lv : 1, x = tx * s->tw, y = ty * s->th;
+    PnTileRect t = pn_mem_tile_rect(&s->l, lv, tx, ty);   // a tile at the level's edge ends there
     pimg *p = &g_pi[g_npi++]; memset(p, 0, sizeof *p); p->s = s; p->seq = g_seq++;
     p->b.subresource = (VkImageSubresource){VK_IMAGE_ASPECT_COLOR_BIT, lv, ly};
-    p->b.offset = (VkOffset3D){(int32_t)x, (int32_t)y, 0};
-    p->b.extent = (VkExtent3D){x + s->tw <= lw ? s->tw : lw - x, y + s->th <= lh ? s->th : lh - y, 1};   // a tile at the level's edge ends there
+    p->b.offset = (VkOffset3D){(int32_t)t.x, (int32_t)t.y, 0};
+    p->b.extent = (VkExtent3D){t.width, t.height, 1};
     if (id) p->b.memory = slot_mem(id, &p->b.memoryOffset);
     return 1;
 }
@@ -148,9 +129,12 @@ static int push_opaque(vks_img *s, VkDeviceSize at, VkDeviceSize n, uint32_t id)
     if (id) p->b.memory = slot_mem(id, &p->b.memoryOffset);
     return 1;
 }
-static uint32_t *tile_at(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty) { return &s->slot[(size_t)ly * s->per_layer + s->lofs[lv] + (size_t)ty * s->ntx[lv] + tx]; }
+static uint32_t *tile_at(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty) {   // NULL: outside the image
+    int64_t i = pn_mem_tile_index(&s->l, lv, ly, tx, ty); return i < 0 ? NULL : &s->slot[i];
+}
 static int bind_tile(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty) {   // caller holds g_ks: 1 = bound
     uint32_t *t = tile_at(s, lv, ly, tx, ty);
+    if (!t) return 0;
     if (*t) return 1;
     uint32_t id = slot_take(s->type);
     if (!id) return 0;
@@ -177,18 +161,13 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
     }
     vks_img *s = calloc(1, sizeof *s);
     if (!s) return NULL;
-    s->img = img; s->type = type; s->w = w; s->h = h; s->levels = levels; s->layers = layers; s->tw = tw; s->th = th; s->sr = sr[k];
-    s->mtfl = sr[k].imageMipTailFirstLod < levels ? sr[k].imageMipTailFirstLod : levels;
-    if (s->mtfl > 16) { free(s); return NULL; }
-    s->tiled = tiled < s->mtfl ? tiled : s->mtfl;
-    for (uint32_t lv = 0; lv < s->mtfl; lv++) {
-        uint32_t lw = w >> lv ? w >> lv : 1, lh = h >> lv ? h >> lv : 1;
-        s->ntx[lv] = (lw + tw - 1) / tw; s->nty[lv] = (lh + th - 1) / th; s->lofs[lv] = s->per_layer; s->per_layer += s->ntx[lv] * s->nty[lv];
-    }
+    s->img = img; s->type = type; s->sr = sr[k];
+    if (!pn_mem_tile_levels(&s->l, w, h, tw, th, layers, sr[k].imageMipTailFirstLod < levels ? sr[k].imageMipTailFirstLod : levels)) { free(s); return NULL; }
+    s->tiled = tiled < s->l.levels ? tiled : s->l.levels;
     int single = (sr[k].formatProperties.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT) != 0;
-    s->ntail = s->mtfl < levels && sr[k].imageMipTailSize ? (single ? 1 : layers) : 0;
+    s->ntail = s->l.levels < levels && sr[k].imageMipTailSize ? (single ? 1 : layers) : 0;
     s->tail_each = (uint32_t)((sr[k].imageMipTailSize + TILE - 1) / TILE);
-    s->slot = calloc((size_t)s->per_layer * layers + 1, sizeof *s->slot);
+    s->slot = calloc((size_t)s->l.layer_tiles * layers + 1, sizeof *s->slot);
     s->tail = calloc((size_t)s->ntail * s->tail_each + 1, sizeof *s->tail);
     if (!s->slot || !s->tail) { free(s->slot); free(s->tail); free(s); return NULL; }
     int ok = 1;
@@ -199,8 +178,8 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
         if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_stl)) { g_stl = VK_NULL_HANDLE; ok = 0; VRED("sparse timeline not made: dense images instead"); }
     }
     for (uint32_t ly = 0; ly < layers && ok; ly++)   // levels NVN keeps in its mip tail but Vulkan tiles: bound whole
-        for (uint32_t lv = s->tiled; lv < s->mtfl && ok; lv++)
-            for (uint32_t ty = 0; ty < s->nty[lv] && ok; ty++) for (uint32_t tx = 0; tx < s->ntx[lv] && ok; tx++) ok = bind_tile(s, lv, ly, tx, ty);
+        for (uint32_t lv = s->tiled; lv < s->l.levels && ok; lv++)
+            for (uint32_t ty = 0; ty < s->l.down[lv] && ok; ty++) for (uint32_t tx = 0; tx < s->l.across[lv] && ok; tx++) ok = bind_tile(s, lv, ly, tx, ty);
     for (uint32_t t = 0; t < s->ntail && ok; t++)
         for (uint32_t j = 0; j < s->tail_each && ok; j++) {
             uint32_t id = slot_take(type); VkDeviceSize at = sr[k].imageMipTailOffset + t * sr[k].imageMipTailStride + (VkDeviceSize)j * TILE;
@@ -217,9 +196,9 @@ vks_img *vks_new(VkImage img, uint32_t type, uint32_t w, uint32_t h, uint32_t le
 // The tile of level lv, layer ly at (tx, ty) bound (want) or unbound, as the page table has it: 1 = bound now. Levels at or past the tiled ones are always bound
 int vks_tile(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty, int want) {
     if (lv >= s->tiled) return 1;
-    if (ly >= s->layers || tx >= s->ntx[lv] || ty >= s->nty[lv]) return 0;
     pthread_mutex_lock(&g_ks);
     uint32_t *t = tile_at(s, lv, ly, tx, ty); int r;
+    if (!t) { pthread_mutex_unlock(&g_ks); return 0; }
     if (want) r = bind_tile(s, lv, ly, tx, ty);
     else {
         if (*t && grow((void **)&g_rel, &g_crel, g_nrel, sizeof *g_rel) && push_tile(s, lv, ly, tx, ty, 0)) { g_rel[g_nrel++] = *t; *t = 0; s->bound--; }
@@ -230,8 +209,11 @@ int vks_tile(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty, int
 }
 int vks_tile_bound(vks_img *s, uint32_t lv, uint32_t ly, uint32_t tx, uint32_t ty) {
     if (lv >= s->tiled) return 1;
-    if (ly >= s->layers || tx >= s->ntx[lv] || ty >= s->nty[lv]) return 0;
-    pthread_mutex_lock(&g_ks); int r = *tile_at(s, lv, ly, tx, ty) != 0; pthread_mutex_unlock(&g_ks); return r;
+    pthread_mutex_lock(&g_ks);
+    const uint32_t *t = tile_at(s, lv, ly, tx, ty);
+    int r = t && *t;
+    pthread_mutex_unlock(&g_ks);
+    return r;
 }
 uint32_t vks_tiled(const vks_img *s) { return s->tiled; }
 uint64_t vks_img_bytes(vks_img *s) { pthread_mutex_lock(&g_ks); uint64_t b = (uint64_t)s->bound * TILE; pthread_mutex_unlock(&g_ks); return b; }
@@ -251,7 +233,7 @@ void vks_free(vks_img *s) {
     }
     pthread_mutex_lock(&g_ks);
     uint64_t at = g_sval;   // (an unbind of one of its tiles may still be queued behind: a slot freed by the image's end is not reused before the next batch)
-    for (size_t i = 0; i < (size_t)s->per_layer * s->layers; i++) if (s->slot[i]) slot_give(s->slot[i], at);
+    for (size_t i = 0; i < (size_t)s->l.layer_tiles * s->l.layers; i++) if (s->slot[i]) slot_give(s->slot[i], at);
     for (size_t i = 0; i < (size_t)s->ntail * s->tail_each; i++) if (s->tail[i]) slot_give(s->tail[i], at);
     if (g_nimg) g_nimg--;
     blocks_trim();
@@ -329,7 +311,7 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
 
 void vks_stats(char *o, size_t n) {
     pthread_mutex_lock(&g_ks);
-    uint64_t used = 0; uint32_t nb = 0; for (uint32_t i = 0; i < g_ntb; i++) if (g_tb[i]) { nb++; used += g_tb[i]->used; }
+    uint32_t nb; uint64_t used = pn_mem_tile_used(&nb);
     snprintf(o, n, "sparse images: %llu, %.0f MiB of address space; tiles %.1f MiB bound in %u blocks (%.0f MiB); %llu bind batches, %llu binds",
              (unsigned long long)g_nimg, g_va / 1048576.0, used * (double)TILE / 1048576.0, nb, g_bytes / 1048576.0, (unsigned long long)g_nbatch, (unsigned long long)g_nbinds);
     pthread_mutex_unlock(&g_ks);

@@ -316,6 +316,18 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_SH_DROP_PRESSURE 1
 
 /**
+ * The bytes of a tile, and the tiles of a block.
+ */
+#define PN_MEM_TILE 65536
+
+#define PN_MEM_TILE_BLOCK_TILES 1024
+
+/**
+ * The most levels of an image that are bound tile by tile.
+ */
+#define PN_MEM_TILE_LEVELS 16
+
+/**
  * Default maximum number of coalesced ranges retained before reporting overflow.
  */
 #define PN_MEM_TEX_DEFER_CAP 512
@@ -1356,6 +1368,44 @@ typedef struct PnSaCounts {
      */
     uint64_t unused_max;
 } PnSaCounts;
+
+/**
+ * Where the tiles of an image's levels lie in its list of slots, layer after layer.
+ */
+typedef struct PnTileLevels {
+    /**
+     * The image and a tile, in texels.
+     */
+    uint32_t width;
+    uint32_t height;
+    uint32_t tile_width;
+    uint32_t tile_height;
+    uint32_t layers;
+    /**
+     * The levels made of tiles: the later ones lie in the mip tail.
+     */
+    uint32_t levels;
+    /**
+     * By level: its first tile in a layer's run, and its tiles across and down.
+     */
+    uint32_t first[PN_MEM_TILE_LEVELS];
+    uint32_t across[PN_MEM_TILE_LEVELS];
+    uint32_t down[PN_MEM_TILE_LEVELS];
+    /**
+     * The tiles of a layer.
+     */
+    uint32_t layer_tiles;
+} PnTileLevels;
+
+/**
+ * The texels of a level that a tile holds.
+ */
+typedef struct PnTileRect {
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+} PnTileRect;
 
 #ifdef __cplusplus
 extern "C" {
@@ -3359,6 +3409,87 @@ size_t pn_mem_sa_align_for(size_t size, bool on);
  * `out` must be writable.
  */
 bool pn_mem_sa_note(size_t size, PnSaResult result, struct PnSaCounts *out);
+
+/**
+ * Takes a free 64 KiB slot of memory type `kind`: its ID, 0 when the caller has to add a block first.
+ */
+uint32_t pn_mem_tile_take(uint32_t kind);
+
+/**
+ * Adds a block of `PN_MEM_TILE_BLOCK_TILES` tiles, the device memory `memory` of type `kind`.
+ */
+void pn_mem_tile_add(uint32_t kind, uint64_t memory);
+
+/**
+ * Gives slot `id` back; `at`: the value of the sparse timeline after which nothing is bound to it. `false`: it was not taken.
+ */
+bool pn_mem_tile_give(uint32_t id,
+                      uint64_t at);
+
+/**
+ * The device memory of slot `id`, and where it starts there into `offset`. 0 for a slot that is none.
+ *
+ * # Safety
+ * `offset` must be writable.
+ */
+uint64_t pn_mem_tile_memory(uint32_t id,
+                            uint64_t *offset);
+
+/**
+ * Hands `free` the memory of each empty block whose last unbind has run, while another block of its type has room. `now` gives
+ * the sparse timeline's value, and is asked once and only when there is such a block.
+ *
+ * # Safety
+ * Neither may call back into the tiles.
+ */
+void pn_mem_tile_trim(uint64_t (*now)(void),
+                      void (*free)(uint64_t memory));
+
+/**
+ * The slots taken, and how many blocks there are into `count`.
+ *
+ * # Safety
+ * `count` must be writable.
+ */
+uint64_t pn_mem_tile_used(uint32_t *count);
+
+/**
+ * Lays out the tiles of an image into `out`: `levels` of them, `width` x `height` texels at level 0, in tiles of `tile_width` x
+ * `tile_height`. `false`: more than `PN_MEM_TILE_LEVELS`.
+ *
+ * # Safety
+ * `out` must be writable.
+ */
+bool pn_mem_tile_levels(struct PnTileLevels *out,
+                        uint32_t width,
+                        uint32_t height,
+                        uint32_t tile_width,
+                        uint32_t tile_height,
+                        uint32_t layers,
+                        uint32_t levels);
+
+/**
+ * The tile (`x`, `y`) of a level and layer in the image's list of slots, -1 outside the image.
+ *
+ * # Safety
+ * `l` must point to an image's levels.
+ */
+int64_t pn_mem_tile_index(const struct PnTileLevels *l,
+                          uint32_t level,
+                          uint32_t layer,
+                          uint32_t x,
+                          uint32_t y);
+
+/**
+ * The texels of a level that its tile (`x`, `y`) holds.
+ *
+ * # Safety
+ * `l` must point to an image's levels.
+ */
+struct PnTileRect pn_mem_tile_rect(const struct PnTileLevels *l,
+                                   uint32_t level,
+                                   uint32_t x,
+                                   uint32_t y);
 
 /**
  * Updates cumulative give-back stats and formats a log line into `out` when due
