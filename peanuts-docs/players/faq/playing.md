@@ -230,13 +230,18 @@ The quick menu's **Display** tab has the same rows while you play. More: [Settin
 
 ### Can I play on a TV or monitor?
 
-Yes. By default Android decides what a connected TV or monitor shows, as for any other app, and Peanuts Native never puts its own pages there:
-a TV is never taken for the second screen. Tap Settings › Screens › **TV and monitors** so it says **Play on the TV**: a game then starts full
-screen on the TV or monitor. The screen the game left goes black while it plays there, and a companion stays on the device. Tap the row again to
-follow the system.
+Yes, and on a projector. Connect it before or during a game: the game asks what the new screen should show, on the device, and the new screen says
+what it would get.
 
-To keep the game on the device and show its companion on the TV instead, use Settings › Screens › **Companion on a TV** (see
-[Companions](companions.md)).
+- **Game on the TV**: the game plays there and its companion is on the device. Without a companion the device's screen is off meanwhile.
+- **Companion on the TV**: the game stays on the device (only for a game with a companion).
+- **Same picture on both**: Android copies the device's screen, as for any other app.
+
+If you do nothing, the game goes to the TV after 15 seconds. Your choice is kept for that screen, so you are asked once. While it is connected, the
+in-game menu's **TV** row opens the choice again. A change applies at once, and when you unplug the screen the game comes back to the device.
+
+For the same choice on every screen without a question, tap Settings › Screens › **TV and monitors**: **Play on the TV**, **Companion** or **System**
+(Android decides). **Ask** is the default. A change there forgets the choices kept so far.
 
 ## Settings
 

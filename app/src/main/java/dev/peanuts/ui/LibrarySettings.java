@@ -37,7 +37,7 @@ public final class LibrarySettings {
     public static final int REQ_MOD_FOLDER = 69, REQ_MOD_ZIP = 70;
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static String fontsState;   // "Reading the firmware…" and what came of it, while the rows show
-    private static PUi.Setting keysRow, fontsRow, directNspRow, companionsRow, themeRow, hapticsRow, motionRow, soundsRow, swapRow, tvRow, tvCompanionRow, besideRow, bottomRow, gamesRow, smoothRow, mixAudioRow, devRow, homeViewRow, rescanRow;
+    private static PUi.Setting keysRow, fontsRow, directNspRow, companionsRow, themeRow, hapticsRow, motionRow, soundsRow, swapRow, tvRow, besideRow, bottomRow, gamesRow, smoothRow, mixAudioRow, devRow, homeViewRow, rescanRow;
     private static Activity rowsOf;
     private static boolean rescanAsked;   // Rescan was tapped: its row says what the scan found
 
@@ -111,9 +111,9 @@ public final class LibrarySettings {
         });
         card.addView(soundsRow.view);
         Popups.rows(a, card);   // the pop-ups over the game (SettingsSections puts the rows under App › Pop-ups)
-        // Swap screens: only where there is a second display to swap with (dev.peanuts.screens.Screens)
+        // Swap screens: only where there is a second display to swap with, or a small one on a cable, which this row makes the device's own (dev.peanuts.screens.Screens)
         swapRow = null;
-        if (dev.peanuts.companion.Companion.hasSecondDisplay(a)) {
+        if (dev.peanuts.companion.Companion.hasSecondDisplay(a) || dev.peanuts.screens.Screens.smallOnCable(a)) {
             swapRow = new PUi.Setting(a, "🔃", "Swap screens", v -> {
                 PeanutsPrefs.swapScreens(a, !PeanutsPrefs.swapScreens(a));
                 Haptics.play(v, Haptics.Word.CLICK);
@@ -121,9 +121,10 @@ public final class LibrarySettings {
             });
             card.addView(swapRow.view);
         }
-        // TV and monitors: the system decides what a TV shows (the default), or a game plays on it (dev.peanuts.screens.Screens, #358)
+        // TV and monitors: a game asks at each new screen (the default) and keeps the answer for it, or one choice for every screen: the game plays there (#358),
+        // it shows the companion (#1087), or the system decides. The in-game menu's TV row changes one screen's answer (dev.peanuts.app.InGamePanel)
         tvRow = new PUi.Setting(a, "", "TV and monitors", v -> {   // no emoji: its tile is Peanuts' "tv" icon (SettingsSections, SettingsPage.rowIcon)
-            PeanutsPrefs.tvPlay(a, !PeanutsPrefs.tvPlay(a));
+            PeanutsPrefs.tvShows(a, PeanutsPrefs.tvNext(PeanutsPrefs.tvShows(a)));
             Haptics.play(v, Haptics.Word.CLICK);
             refreshRows();
         });
@@ -158,11 +159,6 @@ public final class LibrarySettings {
             bright.view.setOnClickListener(v -> bright.toggle.toggle());
             card.addView(bright.view);
         }
-        // Companion on a TV (#1087): while a game plays on this device, a connected TV or monitor shows its companion (dev.peanuts.companion.Companion.companionDisplay).
-        // No emoji: its tile is Peanuts' "tv-companion" icon, "tv" while it is off (SettingsSections)
-        tvCompanionRow = new PUi.Setting(a, "", "Companion on a TV", null).toggle(a, PeanutsPrefs.tvCompanion(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.tvCompanion(a, on); refreshRows(); });
-        tvCompanionRow.view.setOnClickListener(v -> { if (tvCompanionRow.toggle.isEnabled()) tvCompanionRow.toggle.toggle(); });
-        card.addView(tvCompanionRow.view);
         // Companion beside the game (dev.peanuts.companion.CompanionBeside): only on a device without a second screen, where it shares the one screen with the game.
         // No emoji: its tile is Peanuts' "beside" icon, "screen-landscape" while it is off (SettingsSections)
         besideRow = null;
@@ -309,22 +305,16 @@ public final class LibrarySettings {
         if (swapRow != null) swapRow.value(PeanutsPrefs.swapScreens(a)
                 ? "On: games start on the other screen, the companion is on this one. Tap to swap back. Takes effect at the next game start."
                 : "Off: games start on this screen, the companion is on the other one. Tap to swap, for a clip-on top screen. Takes effect at the next game start.");
-        if (tvRow != null) tvRow.value(PeanutsPrefs.tvPlay(a)
-                ? "Play on the TV: a game starts full screen on a TV or monitor. Tap to follow the system."
-                : "System: a TV or monitor shows what Android sends it. Tap to start games on the TV instead.");
+        if (tvRow != null) { String tv = PeanutsPrefs.tvShows(a); tvRow.value(PeanutsPrefs.TV_GAME.equals(tv)
+                ? "Play on the TV: a game plays on any TV, monitor or projector, its companion on this device. Tap to show the companion there instead."
+                : PeanutsPrefs.TV_COMPANION.equals(tv) ? "Companion: any TV, monitor or projector shows the game's companion while you play on this device. Tap to follow the system."
+                : PeanutsPrefs.TV_SYSTEM.equals(tv) ? "System: a TV, monitor or projector shows what Android sends it. Tap to be asked at each new screen."
+                : "Ask: a game asks once what a new TV, monitor or projector shows, and remembers it. Tap to always play on the TV."); }
         if (bottomRow != null) bottomRow.value(PeanutsPrefs.bottomScreen(a) ? "On: a second screen shows the game you are on, with Play and its page. Tap to leave that screen to Android."
                 : "Off: a second screen shows Android's own launcher while you are here. Tap to turn it on.");
         if (besideRow != null) besideRow.value(PeanutsPrefs.beside(a)
                 ? "On: with a controller connected, the game shares this screen with its companion. Arrange screens in the in-game menu moves them."
                 : "Off: the game keeps the whole screen; Companion in the in-game menu opens the companion over it.");
-        if (tvCompanionRow != null) {   // Play on the TV has the game there, and the companion on this device
-            boolean play = PeanutsPrefs.tvPlay(a);
-            tvCompanionRow.view.setAlpha(play ? 0.5f : 1f);
-            tvCompanionRow.toggle.setEnabled(!play);
-            tvCompanionRow.value(play ? "Play on the TV is on: the game goes to the TV, its companion stays on this device."
-                    : PeanutsPrefs.tvCompanion(a) ? "On: while you play on this device, a connected TV or monitor shows the companion."
-                    : "Off: the companion stays on this device.");
-        }
         if (gamesRow != null) {
             boolean on = PeanutsPrefs.bottomScreen(a);
             gamesRow.view.setAlpha(on ? 1f : 0.5f);

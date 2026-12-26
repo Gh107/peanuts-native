@@ -1,5 +1,5 @@
 # The loads of Unity 2018 ThreadedStreamBuffer handshakes that the game profiles recorded as cut rows, when the rewriter rule
-# (patch_nso.py unity_tsb_sites) took over on every Unity 2018 module: test_unity_tsb.py ListedSites checks the rule finds exactly these in each main.
+# (patch_nso.py unity_tsb_sites) took over on every Unity 2018 module: test_unity_tsb.py ListedSites checks the rule finds these in each main, and besides them only last checks through a stack slot.
 # title ID, main build ID, offset, original word, ldar word
 01003D200BAA2000	ca19d0695861144b8a0fd0c438264a76	0x1684440	080140b9	08fddf88
 01003D200BAA2000	ca19d0695861144b8a0fd0c438264a76	0x16851b8	290140b9	29fddf88

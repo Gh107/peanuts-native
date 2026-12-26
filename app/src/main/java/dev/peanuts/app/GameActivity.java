@@ -1200,6 +1200,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             ProgramRelay.ranWith = new android.content.Intent(getIntent());
             ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
                     dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
+            dev.peanuts.companion.Companion.hostUp(this);   // a TV or monitor that is there: the game goes there, or asks
             prewarmTick();   // startup shader progress
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
@@ -1375,7 +1376,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /** A game a frontend started (FrontendLaunch): the app's task goes behind the frontend, so its stop shows the frontend, not Home */
-    public void backToFrontend() { if (getIntent().getBooleanExtra("frontend", false)) moveTaskToBack(true); }
+    public void backToFrontend() {
+        if (getIntent().getBooleanExtra("frontend", false)) { moveTaskToBack(true); return; }
+        // the game's task is its own: after Recents another app is under it, and its stop should show Home as ever (on a TV the device's screen has Home already)
+        android.view.Display d = getDisplay();
+        if (d == null || d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) return;
+        try { startActivity(new android.content.Intent(this, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
+        catch (RuntimeException e) { Native.note("Home was not brought up: " + e); }
+    }
 
     /**
      * The screen goes (Stop, or Android recreating the activity while the game runs, which then attaches a new one): what hostSetup registered is let go, and the
@@ -1873,7 +1881,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (hasFocus && controls != null) controls.refreshPrefs();   // back from Settings (on-screen controller page): its changes
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
         else {
-            if (!dev.peanuts.companion.Companion.hasSecondDisplay(this)) releaseGameInput();   // (a second screen that has the focus hands the controller's keys on: ScreenKeys)
+            if (!dev.peanuts.companion.Companion.hasSecondDisplay(this) || dev.peanuts.ingame.Pop.showing()) releaseGameInput();   // (a second screen that has the focus hands the controller's keys on: ScreenKeys; a dialog over the game does not)
             combo.reset(); if (controls != null) controls.releaseTimed();   // a dialog or the background: keys and sticks may come up elsewhere, and the game would hold them
         }
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next

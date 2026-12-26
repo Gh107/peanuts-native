@@ -54,7 +54,7 @@ public final class InGamePanel {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static GameMenu menu;
     private static SidePanel panelOf;
-    private static GameMenu.Item backupRow, companionRow, arrangeRow, controllersRow;   // companionRow and arrangeRow, the game's companion on one screen
+    private static GameMenu.Item backupRow, companionRow, arrangeRow, tvRow, controllersRow;   // companionRow and arrangeRow, the game's companion on one screen
     private static boolean fromGame;     // the quick menu was opened from the game menu: B goes back there
     private static boolean padOpened;    // ... with a controller
     private static final java.util.Map<SidePanel, Rail> rails = new java.util.WeakHashMap<>();
@@ -103,6 +103,14 @@ public final class InGamePanel {
             menu.close(() -> dev.peanuts.companion.ArrangeScreens.open(a));
         });
         rows.add(arrangeRow);
+        // What a connected TV, monitor or projector shows: opens the question again (dev.peanuts.ui.ScreenAsk); only while one is there (tvRow())
+        tvRow = new GameMenu.Item("display", "TV", true, () -> {
+            if (dev.peanuts.screens.Screens.outside(a) == null) { tvRow.value("No TV", false); return; }
+            SidePanel open = one();
+            if (open != null) open.close();
+            menu.close(() -> dev.peanuts.companion.Companion.askScreen(a));
+        });
+        rows.add(tvRow);
         quickRow = new GameMenu.Item("panel", "Quick menu", true, () -> quick(a, true, padOpened));
         rows.add(quickRow);
         int qk = dev.peanuts.PeanutsPrefs.quickKey(a);
@@ -227,7 +235,7 @@ public final class InGamePanel {
         if (holdRun != null) UI.removeCallbacks(holdRun);
         if (backRun != null) UI.removeCallbacks(backRun);
         release();
-        menu = null; panelOf = null; backupRow = null; companionRow = null; arrangeRow = null; quickRow = null; menuRows = null; menuStop = null;   // companionRow, arrangeRow
+        menu = null; panelOf = null; backupRow = null; companionRow = null; arrangeRow = null; tvRow = null; quickRow = null; menuRows = null; menuStop = null;   // companionRow, arrangeRow
         rightPanel = null; bottomPanel = null; bottomScreen = null; topDim = null; rightRows = null; gameRows = null; cover = null; version = null;
         fromGame = false; padOpened = false; homeHeld = false; bottomKeys = false; backDown = false; backHeld = false; shownTab = -1; quickKey = -1; layoutMode = -1;
         stickDir = PadPanel.NONE;
@@ -430,6 +438,7 @@ public final class InGamePanel {
         if (one() != null) one().close();   // one menu at a time
         if (p != null && p.onOpen != null) p.onOpen.run();   // the game's held buttons released (GameActivity.releaseGameInput)
         padOpened = pad;
+        tvRow(a);
         menu.open(pad);
         if (backupRow != null && !backingUp) new Thread(() -> { String v = lastBackup(a); UI.post(() -> backupRow.value(v, false)); }, "peanuts-menu-backups").start();
     }
@@ -786,9 +795,17 @@ public final class InGamePanel {
         return p;
     }
 
+    /** The TV row as it is now, at each opening of a menu: hidden without a TV or monitor, else what the TV shows */
+    private static void tvRow(Activity a) {
+        if (tvRow == null) return;
+        tvRow.hidden(dev.peanuts.screens.Screens.outside(a) == null);
+        tvRow.value(dev.peanuts.ui.ScreenAsk.word(dev.peanuts.screens.Screens.shows(a)), false);
+    }
+
     /** A one menu slides in, on Game (onGame) or on the tab shown last; with the controller (pad) the focus on Game's first row or the panel's */
     private static void show(SidePanel p, GameRows g, boolean onGame, boolean pad) {
         g.refresh();
+        if (menu != null) tvRow((Activity) menu.getContext());
         if (pad) p.padToggle(); else p.open();
         Rail r = rails.get(p);
         if (onGame && r != null) {

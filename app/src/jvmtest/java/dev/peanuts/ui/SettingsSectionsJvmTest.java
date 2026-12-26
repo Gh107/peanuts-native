@@ -134,14 +134,13 @@ public final class SettingsSectionsJvmTest {
         // Screens' groups: the second screen's rows, then where the companion goes, the TV, the display
         eq("[Second screen, Companion, TV, Display, More]", SettingsSections.groupOrder(SettingsSections.section("screens")));
         eq("screens/Companion", SettingsSections.place("Companion beside the game", null));
-        eq("screens/Companion", SettingsSections.place("Companion on a TV", null));
         eq("app/For your games", SettingsSections.place("Companions", null));
         eq("app/For your games", SettingsSections.place("Build kits", null));
         eq("screens/TV", SettingsSections.place("TV and monitors", null));
         eq("beside", SettingsSections.icon(SettingsSections.place("Companion beside the game", null), "Companion beside the game", "On", true));
         eq("screen-landscape", SettingsSections.icon(SettingsSections.place("Companion beside the game", null), "Companion beside the game", "Off", false));
-        eq("tv-companion", SettingsSections.icon(SettingsSections.place("Companion on a TV", null), "Companion on a TV", "On", true));
-        eq("tv", SettingsSections.icon(SettingsSections.place("Companion on a TV", null), "Companion on a TV", "Off", false));
+        eq("tv-companion", SettingsSections.icon(SettingsSections.place("TV and monitors", null), "TV and monitors", "Companion: a TV", null));
+        eq("tv", SettingsSections.icon(SettingsSections.place("TV and monitors", null), "TV and monitors", "System: a TV", null));
 
         // a phone's cards (SettingsPage's overview): the values a section is set to, short ones only; else its few words
         java.util.Map<String, String> now = new java.util.HashMap<>();

@@ -48,15 +48,15 @@ public final class DeviceScreensJvmTest {
         yes(DeviceScreens.line(TWO, s).contains("on the bottom screen and its companion on the top one"), "swapped, the line");
         s.swap = false;
 
-        // a TV: what Android sends it; Play on the TV: the game there, the companion below, the top screen off; Companion on a TV: the companion there
+        // a TV: what Android sends it; Play on the TV: the game there, the companion below, the top screen off; Companion: the companion there
         s.tv = true;
         eq("Game > Second screen, Companion > Companion, Android > TV", screens(TWO, s));
         s.tvPlay = true;
         eq("Off > TV, Companion > Companion, Game > TV", screens(TWO, s));
-        s.tvCompanion = true;   // Play on the TV comes first (Companion.companionOnTv)
+        s.tvCompanion = true;   // Play on the TV comes first (CompanionDisplayController.companionDisplay)
         eq("Off > TV, Companion > Companion, Game > TV", screens(TWO, s));
         s.tvPlay = false;
-        eq("Game > Second screen, Android > Second screen, Companion > Companion", screens(TWO, s));
+        eq("Game > Second screen, Android > Second screen, Companion > TV", screens(TWO, s));
         yes(DeviceScreens.line(TWO, s).endsWith("its companion on the TV."), "the companion on the TV, the line");
 
         // a clip-on screen sits above the built-in one: games start on the built-in screen below it, Swap screens puts them on the clip-on screen
@@ -91,15 +91,26 @@ public final class DeviceScreensJvmTest {
         p = DeviceScreens.picture(FOLD, s);
         yes(p.get(2).t > p.get(1).b - 0.001f && Math.abs((p.get(1).r - p.get(1).l) - (p.get(2).r - p.get(2).l)) < 0.001f, "a foldable: the companion below the game");
         yes(p.get(3).look == DeviceScreens.Look.FOLD, "a foldable has its fold");
-        // a TV on a phone: Play on the TV takes the phone's whole screen for the companion, Companion on a TV leaves the game alone on it
+        // a TV on a phone: Play on the TV takes the phone's whole screen for the companion, Companion leaves the game alone on it
         s.tv = true;
         s.tvPlay = true;
         eq("Companion > Companion, Game > TV", screens(PHONE, s));
         eq("While you play, the game is on the TV and its companion on this phone.", DeviceScreens.line(PHONE, s));
         s.tvPlay = false;
         s.tvCompanion = true;
-        eq("Game > Display, Companion > Companion", screens(PHONE, s));
+        eq("Game > Display, Companion > TV", screens(PHONE, s));
         eq("While you play, the game is on this phone and its companion on the TV.", DeviceScreens.line(PHONE, s));
+        // a screen without an answer yet, and the pictures of the question (ScreenAsk)
+        s.tvCompanion = false;
+        s.tvPlay = s.tvAsk = true;
+        yes(DeviceScreens.line(PHONE, s).startsWith("When a game plays, Peanuts asks what the TV shows"), "not answered, the line");
+        s.tvAsk = false;
+        s.noCompanion = true;
+        eq("Off > Display, Game > TV", screens(PHONE, s));
+        s.tvPlay = false;
+        s.beside = false;
+        s.tvSame = true;
+        eq("Game > Display, Game > TV", screens(PHONE, s));
 
         // every box inside the picture, every screen with words to say and a group of Screens
         for (DeviceScreens.Kind k : DeviceScreens.Kind.values()) for (int bits = 0; bits < 64; bits++) {

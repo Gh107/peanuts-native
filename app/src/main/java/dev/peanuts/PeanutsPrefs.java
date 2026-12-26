@@ -364,14 +364,28 @@ public final class PeanutsPrefs {
     public static int homeZoom(Context c, String view) { return of(c).getInt("home_zoom_" + view, 0); }
     public static void homeZoom(Context c, String view, int d) { of(c).edit().putInt("home_zoom_" + view, d).apply(); }
 
-    /** Settings › TV and monitors (dev.peanuts.screens.Screens, #358): true a game plays on a connected TV or monitor; false (the default) the system decides what the TV
-     *  shows (Android mirrors the screen, a handheld's firmware may turn its own screens off), and Peanuts only keeps its pages off the TV */
-    public static boolean tvPlay(Context c) { return of(c).getBoolean("tv_play", false); }
-    public static void tvPlay(Context c, boolean on) { of(c).edit().putBoolean("tv_play", on).apply(); }
-    /** Settings › Screens › Companion on a TV (#1087): while a game plays on the device, its companion goes to a connected TV or monitor. Play on the TV
-     *  ({@link #tvPlay}) comes first: with it on, the game goes to the TV and the companion stays on the device */
-    public static boolean tvCompanion(Context c) { return of(c).getBoolean("tv_companion", false); }
-    public static void tvCompanion(Context c, boolean on) { of(c).edit().putBoolean("tv_companion", on).apply(); }
+    /** What a connected TV, monitor or projector shows (#358, #1087). GAME: the game plays there, its companion stays on the device; COMPANION: the game stays on the
+     *  device, its companion goes there; SYSTEM: the system decides (Android mirrors the screen, a handheld's firmware may turn its own screens off), and Peanuts
+     *  keeps its pages off it; ASK (the default): the game asks at a screen it does not know (dev.peanuts.ui.ScreenAsk), and the answer is kept for that screen */
+    public static final String TV_ASK = "ask", TV_SYSTEM = "system", TV_GAME = "game", TV_COMPANION = "companion";
+    /** The answer for one screen (dev.peanuts.screens.Screens.key), null: none yet */
+    public static String tvAnswer(Context c, String screen) { return tvPrefs(c).getString("screen:" + screen, null); }
+    public static void tvAnswer(Context c, String screen, String what) { tvPrefs(c).edit().putString("screen:" + screen, what).commit(); }
+    /** Settings › Screens › TV and monitors: one choice for every screen, or ASK; a screen's own answer comes first (dev.peanuts.screens.Screens.shows).
+     *  A file of its own, as both processes write it ({@link #besideLayout}). Until it is set, the two switches it replaced count, Play on the TV first */
+    public static String tvShows(Context c) {
+        String v = tvPrefs(c).getString("shows", null);
+        if (v != null) return v;
+        return of(c).getBoolean("tv_play", false) ? TV_GAME : of(c).getBoolean("tv_companion", false) ? TV_COMPANION : TV_ASK;
+    }
+    /** Set for every screen: the answers kept so far go, so Ask asks again at each */
+    public static void tvShows(Context c, String what) { tvPrefs(c).edit().clear().putString("shows", what).commit(); }
+    /** The choice a tap on the row in Settings goes on to */
+    public static String tvNext(String now) {
+        return TV_ASK.equals(now) ? TV_GAME : TV_GAME.equals(now) ? TV_COMPANION : TV_COMPANION.equals(now) ? TV_SYSTEM : TV_ASK;
+    }
+    @SuppressWarnings("deprecation")
+    private static SharedPreferences tvPrefs(Context c) { return c.getSharedPreferences("peanuts_tv", Context.MODE_MULTI_PROCESS); }
 
     /** Settings › Screens › Companion beside the game (CompanionBeside, #1013): on a device with one screen, with a controller connected, the companion shows
      *  beside the game. On by default only on a handheld with controls of its own: elsewhere the on-screen controls are how most play, and the game keeps

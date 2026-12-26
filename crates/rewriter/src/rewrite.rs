@@ -349,6 +349,21 @@ fn has_unity_2018(img: &[u8]) -> bool {
     false
 }
 
+/// How far after a found handshake load the last check of its function may store (`patch_nso.py` `UNITY_TSB_TAIL`).
+const UNITY_TSB_TAIL: usize = 0x400;
+
+/// The five words after an stlr are the check that reads its flag through an address kept on the stack:
+/// cmp wN, #1; b.eq; ldr xM, [sp, #slot]; ldr wT, [xM]; cbz wT.
+fn unity_tsb_tail(w: [u32; 5]) -> bool {
+    let xm = w[2] & 31;
+    (w[0] & 0xFFFF_FC1F) == 0x7100_041F
+        && (w[1] & 0xFF00_001F) == 0x5400_0000
+        && (w[2] & 0xFFC0_03E0) == 0xF940_03E0
+        && xm != 31
+        && (w[3] & 0xFFFF_FFE0) == (0xB940_0000 | (xm << 5))
+        && (w[4] & 0xFF00_001F) == (0x3400_0000 | (w[3] & 31))
+}
+
 fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
     let pairs = |f1: u32| -> Option<u32> {
         match f1 {
@@ -359,7 +374,9 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
             _ => None,
         }
     };
-    let mut hits: Vec<(usize, usize)> = Vec::new();
+    // (the stlr, the load, the base register and the field stored)
+    let mut hits: Vec<(usize, usize, (u32, u32))> = Vec::new();
+    let mut tails = Vec::new();
     for &(s, e) in ranges {
         let mut o = s;
         while o + 4 <= e {
@@ -391,12 +408,15 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
                         let mut xm: Option<u32> = None;
                         let limit = (o + 68).min(e);
                         let mut a = o + 4;
+                        if o + 24 <= e && unity_tsb_tail([4, 8, 12, 16, 20].map(|k| word_at(img, o + k))) {
+                            tails.push((o, o + 16, (base, f1)));
+                        }
                         while a + 4 <= limit {
                             let q2 = word_at(img, a);
                             if let Some(xm_r) = xm
                                 && (q2 & 0xFFFF_FFE0) == (0xB940_0000 | (xm_r << 5))
                             {
-                                hits.push((o, a));
+                                hits.push((o, a, (base, f1)));
                                 break;
                             }
                             if xm.is_none()
@@ -428,7 +448,7 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
         }
     }
     if !hits.is_empty() {
-        let inside: BTreeSet<usize> = hits.iter().flat_map(|&(o, l)| (o + 4..=l).step_by(4)).collect();
+        let inside: BTreeSet<usize> = hits.iter().flat_map(|&(o, l, _)| (o + 4..=l).step_by(4)).collect();
         let mut targets = BTreeSet::new();
         for &(s, e) in ranges {
             let mut o = s;
@@ -443,9 +463,12 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
                 o += 4;
             }
         }
-        hits.retain(|&(o, l)| !(o + 4..=l).step_by(4).any(|a| targets.contains(&a)));
+        hits.retain(|&(o, l, _)| !(o + 4..=l).step_by(4).any(|a| targets.contains(&a)));
+        // The slot does not say which field it holds: only after a load found above for the same field of the same buffer
+        tails.retain(|&(o, _, field)| hits.iter().any(|h| h.2 == field && o > h.0 && o - h.0 <= UNITY_TSB_TAIL));
+        hits.append(&mut tails);
     }
-    let mut out: Vec<usize> = hits.into_iter().map(|(_, l)| l).collect();
+    let mut out: Vec<usize> = hits.into_iter().map(|(_, l, _)| l).collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -852,8 +875,14 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     let ro_seg = (module.segments[1].0, module.segments[1].1);
     let merged = x18fn::analyse_all(&img, &funcs, &sites18, ro_seg, &fde_map, &func_of, &code_ranges)
         .map_err(RewriteError::Internal)?;
-    let mut windows: Vec<Vec<usize>> = merged.windows;
-    let retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)> = merged.retries;
+    let windows: Vec<Vec<usize>> = merged.windows;
+    let retries: Vec<x18fn::TwoParts> = merged.retries;
+    // [start, end) of each window, a split one's two parts apart
+    let mut win_spans: Vec<(usize, usize)> = windows
+        .iter()
+        .chain(merged.splits.iter().flat_map(|(head, tail)| [head, tail]))
+        .map(|w| (w[0], *w.last().unwrap() + 4))
+        .collect();
     let jumps: Vec<(usize, (usize, usize))> = merged.jumps;
     let tabjumps: Vec<(usize, Vec<usize>)> = merged.tabjumps;
     let tailcalls: BTreeSet<usize> = merged.tailcalls;
@@ -863,6 +892,9 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
     for (rb, _, _, _) in &retries {
         done.extend(rb.iter().copied());
+    }
+    for (_, tail) in &merged.splits {
+        done.extend(tail.iter().copied());
     }
     let jump_map: HashMap<usize, (usize, usize)> = jumps.iter().cloned().collect();
     let tabjump_map: HashMap<usize, Vec<usize>> = tabjumps.iter().cloned().collect();
@@ -963,22 +995,28 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
         let mut pos: HashMap<usize, i64> = HashMap::new();
         let mut at = emitter.here();
-        for (seg, _) in [(rb, *ft), (tail, *wft)] {
+        for (seg, seg_ft) in [(rb, *ft), (tail, Some(*wft))] {
             for &a in seg {
                 pos.insert(a, at);
                 at += 4;
             }
-            at += 16;
+            if seg_ft.is_some() {
+                at += 16;
+            }
         }
         let exits = at;
         let mut ex_targets: Vec<usize> = Vec::new();
-        for (seg, seg_ft) in [(rb, *ft), (tail, *wft)] {
+        for (seg, seg_ft) in [(rb, *ft), (tail, Some(*wft))] {
             for &a in seg {
                 let orig_w = word_at(&img, a);
                 let dec = decode_insn(orig_w, a as u64);
                 let mut w = cs_subst_if18(&img, a, s_reg)?;
                 let pc = emitter.here();
-                if matches!(dec.kind, InsnKind::BranchCond | InsnKind::BranchCbz | InsnKind::BranchTbz) {
+                if dec.kind == InsnKind::BranchUncond {
+                    let to = pos.get(&(dec.target(a as i64) as usize));
+                    let to = to.ok_or_else(|| RewriteError::Internal(format!("branch leaves split window {a:x}")))?;
+                    w = enc_b(pc, *to).map_err(RewriteError::Internal)?;
+                } else if matches!(dec.kind, InsnKind::BranchCond | InsnKind::BranchCbz | InsnKind::BranchTbz) {
                     let tgt = dec.target(a as i64) as usize;
                     let newt = if let Some(&p) = pos.get(&tgt) {
                         p
@@ -1003,6 +1041,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                 }
                 emitter.emit(w);
             }
+            let Some(seg_ft) = seg_ft else { continue };
             emitter.emit(enc_strx(s_reg, t_reg, 0));
             emitter.emit(enc_ldp(s_reg, t_reg, 31, -16));
             let b_ft = enc_b(emitter.here(), seg_ft as i64).map_err(RewriteError::Internal)?;
@@ -1042,7 +1081,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, lo, b_entry);
         bump("spill_loop");
         done.extend(seg.iter().copied()); // from here on as a window: its words run from the copy
-        windows.push(seg);
+        win_spans.push((lo, hi));
     }
 
     // ---- Emit sites in sorted address order ----
@@ -1326,7 +1365,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates), FMallocBinned3, and ue_region ----
     {
-        let in_window = |o: usize| windows.iter().any(|w| w[0] <= o && o < *w.last().unwrap() + 4);
+        let in_window = |o: usize| win_spans.iter().any(|&(lo, hi)| lo <= o && o < hi);
         let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
         obs_list.extend(extra);
         if let Some(ref um) = ue_malloc {
@@ -1431,7 +1470,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             emitter: &'a mut PatchEmitter,
             cuts: &'a mut Vec<AppliedCut>,
             kinds: &'a BTreeMap<usize, SiteKind>,
-            windows: &'a [Vec<usize>],
+            win_spans: &'a [(usize, usize)],
             stats: &'a mut BTreeMap<String, usize>,
             put_kind: &'static str,
             fs_state_off: Option<i64>,
@@ -1455,7 +1494,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     });
                 }
                 for o in (offset..offset + ob.len()).step_by(4) {
-                    let in_win = self.windows.iter().any(|seg| seg[0] <= o && o < *seg.last().unwrap() + 4);
+                    let in_win = self.win_spans.iter().any(|&(lo, hi)| lo <= o && o < hi);
                     if self.kinds.contains_key(&o) || in_win {
                         return Err(PatchError::Invalid(format!("frame step site is a rewrite site {o:#x}")));
                     }
@@ -1494,7 +1533,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             emitter: &mut emitter,
             cuts: &mut cuts,
             kinds: &kinds,
-            windows: &windows,
+            win_spans: &win_spans,
             stats: &mut stats,
             put_kind,
             fs_state_off: if fs_clock { Some(fs_state_off as i64) } else { None },
@@ -1767,8 +1806,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             let _ = writeln!(sites_tsv, "{:#x}\t{}", a, k.tag());
         }
     }
-    for wseg in &windows {
-        let _ = writeln!(sites_tsv, "{:#x}\tW\t{:#x}", wseg[0], *wseg.last().unwrap() + 4);
+    for (lo, hi) in &win_spans {
+        let _ = writeln!(sites_tsv, "{lo:#x}\tW\t{hi:#x}");
     }
     for &(a, (b, c)) in &jumps {
         let _ = writeln!(sites_tsv, "{:#x}\tJ\t{:#x}\t{}", a, b, c);
@@ -1799,8 +1838,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             changed_words.insert(w);
         }
     }
-    for wseg in &windows {
-        for o in (wseg[0]..=*wseg.last().unwrap()).step_by(4) {
+    for &(lo, hi) in &win_spans {
+        for o in (lo..hi).step_by(4) {
             changed_words.insert(o);
         }
     }

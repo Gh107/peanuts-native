@@ -54,7 +54,8 @@ class Page(unittest.TestCase):
         add = body(read('LibrarySettings.java'), 'public static void add(Activity a, LinearLayout content)')
         for title in ('Swap screens', 'Bottom screen', 'Games without a companion'):
             at = add.index(f'"{title}"')
-            guard = add.rfind('if (dev.peanuts.companion.Companion.hasSecondDisplay(a)) {', 0, at)
+            small = ' || dev.peanuts.screens.Screens.smallOnCable(a)' if title == 'Swap screens' else ''   # a clip-on screen counts as one only once this row is on
+            guard = add.rfind(f'if (dev.peanuts.companion.Companion.hasSecondDisplay(a){small}) {{', 0, at)
             self.assertGreater(guard, 0, f'{title} only with a second screen')
             self.assertEqual(add.count('\n        }\n', guard, at), 0, f'{title} inside the guard')
         self.assertIn('"Companion beside the game"', add[add.index('if (!dev.peanuts.companion.Companion.hasSecondDisplay(a)) {'):])

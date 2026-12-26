@@ -452,6 +452,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `packer/tests/test_split_stream.py`. Pokopia's split of update 655360 from a `.nup` on the Mac, J=1: before 109 s, peak footprint 15.49 GB (max RSS 7.49 GB); after, a full package 69 s, 6.41 GB (byte-identical tables and package); with `DM_SPLIT_SELECTED=1` 72 s, 0.91 GB footprint (max RSS 2.80 GB, mostly the files' mapped pages), identical tables, 8,161 records byte-identical to the full package's and 123,265 empty ones (a 206 MB package instead of 4.3 GB).
 - **Found on:** [Pokémon Pokopia](../../games/0400A3A01EE4C000/README.md#android) (GitHub issues #33, #39, #68 and two discussions).
 
+### An Unreal shader archive held twice by the split (Android)
+
+- **Symptom:** the phone's Prepare of an Unreal game stops in the split; the build log says `the phone ran out of memory`, the summary has the `:pack` process ended with `low_memory` at 3.4 to 4.1 GB and the job at `split: running, 0 of 0`. Resume, with fewer workers, ends the same way.
+- **Cause:** (from the code; the tester's zip was read without its `split.log`) `shader_split.py` read each decoded `.ushaderbytecode` archive whole and copied every shader out of it while it was held, about twice the archive's size, and kept the copies until the package was written. That runs in the packer's own process before the scan's workers start, so halving the workers changes nothing.
+- **Fix:** general, for every Unreal game with decoded archives in files: `ue_entries` maps the archive and copies one shader at a time to check and key it; the entries hold views of the map, so `write_outputs` reads each shader's bytes from the disk as it writes the record. The map's pages belong to the file, and the kernel can take them back. The step before it does the same: `uepak.job` takes an archive out of the pak in pieces of 4 MiB into a file, reads that through a map and writes the Oodle job as its records come; `uepak.finish` reads the decoder's results through a map.
+- **Check:** `packer/tests/test_split_ue_mapped.py`. A synthetic archive of 70,000 shaders (1,757 MB) on a Windows PC, archive to package, three runs each: private memory at its peak 3,651 MB before, 117 MB after; 5.7 to 6.0 s before, 5.4 to 5.7 s after; the same package and tables byte for byte. `packer/tests/test_uepak_archive.py` for the step before: a synthetic archive of 45,000 shaders (302 MB, 593 MB decoded), private memory at its peak 327 MB before and 27 MB after with LZ4 shaders (0.7 s and 0.9 s), 1,549 MB and 43 MB with Oodle ones, the same files byte for byte.
+- **Open:** not run on a phone yet. Version 1 archives (`uepak.v1_archives`) are still decoded in memory.
+- **Found on:** [DRAGON QUEST I & II HD-2D Remake](../../games/0100D7C01F254000/README.md) on a Xiaomi M2012K11AG with 8 GB (0.2.3).
+
 ### Comparing large shader maps runs out of Java heap (Android)
 
 - **Symptom:** Prepare finishes the split and the pack process stops before translation. Android reports `OutOfMemoryError` in `String.split` from `PackService.tableRows`.

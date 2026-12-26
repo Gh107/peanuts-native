@@ -21,7 +21,7 @@ public final class ScreenRole {
     /** android.view.Display.TYPE_* (hidden constants, the same since Android 4.2); UNKNOWN: the type could not be read */
     static final int UNKNOWN = 0, INTERNAL = 1, EXTERNAL = 2, WIFI = 3, OVERLAY = 4, VIRTUAL = 5;
 
-    /** A screen on a cable up to this diagonal is a device's own (a clip-on screen), larger is a TV or monitor. Handhelds stop near 7 inches, monitors start near 13 */
+    /** A screen on a cable up to this diagonal can be a device's own (a clip-on screen), larger is a TV or monitor. Handhelds stop near 7 inches, monitors start near 13 */
     static final double CLIP_ON_MAX_INCHES = 9.0;
 
     private ScreenRole() {}
@@ -32,18 +32,19 @@ public final class ScreenRole {
      * @param productInfo   Display.getDeviceProductInfo() is there: a physical display that tells its maker (EDID). Wi-Fi, overlay and virtual displays have none
      * @param inches        the diagonal from the display's size and dots per inch, 0 or less when not known (a monitor without a size in its EDID)
      * @param clipOnSetup   Swap screens is on: the player has a clip-on screen, so a screen on a cable is that one
+     * @param companionScreen the player said this screen shows the companion (dev.peanuts.ui.ScreenAsk)
      * @param emulatorScreen the Android emulator's extra display, which stands in for a second built-in screen in development
      */
-    static int of(int type, boolean isPrivate, boolean productInfo, double inches, boolean clipOnSetup, boolean emulatorScreen) {
+    static int of(int type, boolean isPrivate, boolean productInfo, double inches, boolean clipOnSetup, boolean companionScreen, boolean emulatorScreen) {
         if (isPrivate) return NONE;
         switch (type) {
             case INTERNAL: return DEVICE;
-            case EXTERNAL: return byCable(inches, clipOnSetup);
+            case EXTERNAL: return byCable(inches, clipOnSetup, companionScreen);
             case WIFI: case OVERLAY: return TV;   // Miracast and Smart View; an overlay is a simulated one (Developer options)
             case VIRTUAL: return emulatorScreen ? DEVICE : NONE;
             default:   // the type could not be read: what a public reading tells
                 if (!productInfo) return emulatorScreen ? DEVICE : NONE;   // a Wi-Fi TV or another app's display: not ours to fill
-                return byCable(inches, clipOnSetup);
+                return byCable(inches, clipOnSetup, companionScreen);
         }
     }
 
@@ -57,10 +58,14 @@ public final class ScreenRole {
         return w == dw && h == dh || w == dh && h == dw;
     }
 
-    /** A screen on a cable: with Swap screens on it is the clip-on screen whatever size it reports (a missing EDID size reads as Android's fallback density) */
-    private static int byCable(double inches, boolean clipOnSetup) {
+    /**
+     * A screen on a cable: with Swap screens on it is the clip-on screen whatever size it reports (a missing EDID size reads as Android's fallback density).
+     * Without, its size alone does not tell: a projector reports its panel (152 x 86 mm, 6.9 inches, "T749-fHD720"), the size of a clip-on screen, and got the
+     * companion. So a small one is the device's own only once the player said it shows the companion
+     */
+    private static int byCable(double inches, boolean clipOnSetup, boolean companionScreen) {
         if (clipOnSetup) return DEVICE;
-        return inches > 0 && inches <= CLIP_ON_MAX_INCHES ? DEVICE : TV;
+        return companionScreen && inches > 0 && inches <= CLIP_ON_MAX_INCHES ? DEVICE : TV;
     }
 
     /** The diagonal in inches from the size in pixels and the dots per inch on each axis; 0 when the dots per inch are not real (below 20, a missing EDID size) */

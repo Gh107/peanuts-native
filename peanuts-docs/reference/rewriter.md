@@ -250,6 +250,14 @@ To enroll a cut for any game's own module:
 - **Fix:** Keep the zero-value branch inside the relocated window. Route the unconditional skip through an exit stub only when no branch can bypass its `clrex`. Outside branches still cannot enter a window midstream except through the existing retry-block rule.
 - **Check:** `test_exclusive_window.py` inspects the emitted Android code for both paths and rejects external entry and branches that bypass `clrex`.
 
+### An exclusive window in two pieces
+
+- **Symptom:** preparing a game stops with `branch into window <addr>`, where the branch goes to a block that lies between the exclusive load and the store.
+- **Cause:** the compiler did not put the store after its load. Either the load's part ends in a `b` over an unrelated block to the store's part (`ldxp; cmp; b.ne; b <tail>; …; ret; <tail>: add; stxp; cbnz`), or the store comes first (`stlxr; cbnz <load>; …; <load>: ldaxr; cmp; b.eq <the stlxr>; b <a clrex>`). The search for the store went on in address order, so the window took in the block between, or a later store that is not its own. Without a later store, the `x18` instructions in the window got stubs of their own, whose stores can end the reservation: the store fails each time.
+- **Fix:** `split_window` follows the branch, and `site_retry_window` copies both parts under one prologue; the block between stays where it is. A part is taken only when nothing falls into it, the parts have at most 16 instructions together, and in the second form the store has the load's address register and size and the unequal path runs a `clrex`. A branch or a jump table that goes to the inside of a part, from any function, still stops the rewrite. `sites.tsv` has a `W` row for each part. The Rust rewriter has the same rule (`x18fn.rs`).
+- **Found on:** Plants vs. Zombies: Battle for Neighborville 1.0.2 and 1.0.4 (`main+0x4e9064`, `main+0x4e91dc`) and Super Mario Party 1.0.0 (`main+0x36560c`), by upstream nxnative (`58a6b06c`, `5eb15eaa`) and Banana Native (`c08348c8`, `868d382b`). Neither game was on hand here.
+- **Check:** `test_exclusive_window.py` and `cargo test -p rewriter`. Modules without such windows are rewritten byte for byte as before.
+
 ### adrp inside an exclusive window
 
 - **Symptom:** `AssertionError: 0x…` in `site_window` on an `adrp` inside an exclusive window (`ldaxr x9,[x9]; cmp x9,x25; b.ne out; adrp x10 + add x10` (the same address again, for the store); `mov x18,x26; stlxr w9,x8,[x10]`, then loads and `cbnz w9` back).

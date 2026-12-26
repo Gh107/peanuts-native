@@ -194,6 +194,24 @@ public final class Companion {
         if (controller != null && controller.owns(game)) controller.openHere();
     }
 
+    /** Whether the game has a companion a TV can show (ScreenAsk): installed, its Second screen not Off */
+    public static boolean forTv(Activity game) {
+        String id = CompanionDisplayController.titleId(game);
+        return !CompanionSection.secondScreen(game, id).equals(CompanionSection.OFF) && CompanionDisplayController.companionInstalled(game, id);
+    }
+
+    /** GameActivity.start: the host runs, so the game may move to a TV from now on */
+    public static void hostUp(Activity game) {
+        CompanionDisplayController controller = active;
+        if (controller != null && controller.owns(game)) controller.hostUp();
+    }
+
+    /** The in-game menu's TV row: what the connected screen shows is asked */
+    public static void askScreen(Activity game) {
+        CompanionDisplayController controller = active;
+        if (controller != null && controller.owns(game)) controller.askAgain();
+    }
+
     /** Whether the device has a second screen of its own now (dev.peanuts.screens.Screens; a TV or a cast does not count): the in-game menu's Companion row is for a
      * device without one (inMenu), and Settings show their second-screen rows only with one. True when the displays cannot be read: the old default */
     public static boolean hasSecondDisplay(android.content.Context c) {

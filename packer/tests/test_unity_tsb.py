@@ -15,8 +15,8 @@ import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
 tree = ast.parse((TOOLS / 'patch_nso.py').read_text(encoding='utf-8'))   # the program loads and rewrites an image: compile only the rule
-NAMES = {'unity_tsb_sites', 'unity_2018_version', 'ldar_word', 'unity_tsb_on', 'unity_tsb_red'}
-CONSTS = {'UNITY_VERSION', 'UNITY_TSB_PAIRS', 'STLR_W_B', 'BRANCH_B3'}
+NAMES = {'unity_tsb_sites', 'unity_tsb_tail', 'unity_2018_version', 'ldar_word', 'unity_tsb_on', 'unity_tsb_red'}
+CONSTS = {'UNITY_VERSION', 'UNITY_TSB_PAIRS', 'UNITY_TSB_TAIL', 'STLR_W_B', 'BRANCH_B3'}
 ns: dict[str, Any] = {'struct': struct, 're': re}
 exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in NAMES
                          or isinstance(n, ast.Assign) and any(getattr(t, 'id', None) in CONSTS for t in n.targets)], []), 'patch_nso.py', 'exec'), ns)
@@ -110,6 +110,20 @@ class Sites(unittest.TestCase):
         to_stlr = code[:-4] + img(b((at - 12 - (len(code) - 4)) // 4))   # a jump to the stlr itself: that path stores
         self.assertEqual(find(to_stlr), [at])
 
+    def test_last_check_through_the_stack(self):   # Unity 2018.1.2f1 (Katamari Damacy REROLL) and 2018.4.2f1: two checks in the function, then one whose address is in a stack slot
+        def tail(f1, slot, load=ldr(8, 8), test=cbz(8, 2)): return [add(9, 19, f1), stlr(8, 9), 0x7100069F, 0x54000080, 0xF94003E8 | slot // 8 << 10, load, test, NOP]
+        for f1, f2, slot in ((0x40, 0xD8, 0x10), (0x80, 0x118, 0x18), (0x40, 0xD8, 0x18), (0x80, 0x118, 0x10)):
+            check = [add(9, 19, f1), stlr(8, 9), add(8, 19, f2), ldr(8, 8), NOP]
+            self.assertEqual(find(img(NOP, *check, *check, *tail(f1, slot))), [16, 36, 64])
+            got = []
+            self.assertEqual(find(img(NOP, *check, *check, *tail(f1, slot, ldar(8, 8))), got), [16, 36])
+            self.assertEqual(got, [64])
+            self.assertEqual(find(img(NOP, *tail(f1, slot))), [])   # no check before it: the slot could hold any address
+            self.assertEqual(find(img(NOP, *check, *([NOP] * 0x100), *tail(f1, slot))), [16])   # too far after one
+            self.assertEqual(find(img(NOP, *check, *tail({0x40: 0x80, 0x80: 0x40}[f1], slot))), [16])   # it stores another field
+            self.assertEqual(find(img(NOP, *check, *tail(f1, slot, ldr(8, 9)))), [16])   # not the address from the slot
+            self.assertEqual(find(img(NOP, *check, *tail(f1, slot, test=cbz(9, 2)))), [16])   # another word is tested
+
     def test_many_and_range(self):
         one, at = handshake(0x80, 0x118)
         code = one + one + img(NOP, add(8, 19, 0x118), stlr(9, 8), add(8, 19, 0x80), ldr(8, 8), NOP)
@@ -131,10 +145,11 @@ class Fingerprint(unittest.TestCase):
 
 
 def unity_2018_module():
-    """(the raw image of a made-up Unity 2018 module, the offset of its one handshake load): the fingerprint strings and the writer's stlr then plain ldr.
-    Also in test_rewriter_equiv.py's corpus, so a kept copy of a patch_nso.py from before the rule ran on every Unity 2018 module fails its Proof"""
+    """(the raw image of a made-up Unity 2018 module, the offset of its first handshake load): the fingerprint strings, the writer's stlr then plain ldr, and the last check through a stack slot.
+    Also in test_rewriter_equiv.py's corpus, so a kept copy of a patch_nso.py from before the rule found both fails its Proof"""
     from test_nso_match import image
-    raw = image({0x100: [NOP, add(9, 19, 0x80), stlr(8, 9), add(8, 19, 0x118), ldr(8, 8), cbz(8, 2), NOP, 0xD65F03C0]})
+    raw = image({0x100: [NOP, add(9, 19, 0x80), stlr(8, 9), add(8, 19, 0x118), ldr(8, 8), cbz(8, 2), NOP,
+                         add(9, 19, 0x80), stlr(8, 9), 0x7100069F, 0x54000080, 0xF9400FE8, ldr(8, 8), cbz(8, 2), NOP, 0xD65F03C0]})
     strings = b'UnityGfxDeviceWorker\0' + b'2018.4.23f1\0'; raw[0x2800:0x2800 + len(strings)] = strings
     return raw, 0x100 + 4 * 4   # NOP, add x9, x19, #0x80; stlr w8, [x9]; add x8, x19, #0x118; ldr w8, [x8]
 
@@ -179,14 +194,14 @@ class EveryUnity2018Module(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-600:])
                 return r.stdout, out
             got, out = run()
-            self.assertIn('Unity 2018.4.23f1 ThreadedStreamBuffer: 1 plain loads after a store-release → ldar', got)
+            self.assertIn('Unity 2018.4.23f1 ThreadedStreamBuffer: 2 plain loads after a store-release → ldar', got)
             self.assertNotIn('[RED]', got)
             self.assertEqual(struct.unpack_from('<I', (out / 'main.patched.bin').read_bytes(), at)[0], ldar(8, 8))
-            # a profile's count: the rule changes 1 load here, so a row asking for 1 is quiet and one asking for 3 names the shortfall
-            got, _ = run('0100000000000a01', 'rule\tunity_tsb\t1\tmade up: one load')
+            # a profile's count: the rule changes 2 loads here, so a row asking for 2 is quiet and one asking for 3 names the shortfall
+            got, _ = run('0100000000000a01', 'rule\tunity_tsb\t2\tmade up: two loads')
             self.assertNotIn('[RED]', got)
             got, out = run('0100000000000a03', 'rule\tunity_tsb\t3\tmade up: three loads')
-            self.assertIn('[RED] main: Unity 2018.4.23f1: rule unity_tsb: the profile asks for 3 loads changed, 1 changed: 2 short', got)
+            self.assertIn('[RED] main: Unity 2018.4.23f1: rule unity_tsb: the profile asks for 3 loads changed, 2 changed: 1 short', got)
             self.assertEqual(struct.unpack_from('<I', (out / 'main.patched.bin').read_bytes(), at)[0], ldar(8, 8))   # the check only reports
         finally: shutil.rmtree(t, ignore_errors=True)
 
@@ -204,8 +219,8 @@ def game_main(var):
 
 
 class ListedSites(unittest.TestCase):
-    """The rule against the sites the profiles recorded as cut rows (unity_tsb_listed.tsv beside this file): it must find exactly
-    them (a contributor with the game closes this). NX_TEST_PMD_MAIN: Pokémon Mystery Dungeon DX 1.0.0's main (131 sites); NX_TEST_FFCC_MAIN: FINAL FANTASY
+    """The rule against the sites the profiles recorded as cut rows (unity_tsb_listed.tsv beside this file): it must find
+    them, and past them only last checks through a stack slot, which it did not know when Katamari's were listed (a contributor with the game closes this). NX_TEST_PMD_MAIN: Pokémon Mystery Dungeon DX 1.0.0's main (131 sites); NX_TEST_FFCC_MAIN: FINAL FANTASY
     CRYSTAL CHRONICLES Remastered Edition 1.0.3's main (8 sites); NX_TEST_DAMACY_MAIN: Katamari Damacy REROLL 1.2 (94 sites)"""
     def check(self, var, gid, count):
         listed = [c for c in (l.split('\t') for l in (Path(__file__).resolve().parent / 'unity_tsb_listed.tsv').read_text(encoding='utf-8').splitlines() if l and not l.startswith('#')) if c[0] == gid]
@@ -217,7 +232,9 @@ class ListedSites(unittest.TestCase):
         self.assertEqual(len(rows), count, f'{var}: build {bid} is not the listed one')
         self.assertIsNotNone(version(image), 'no Unity 2018 fingerprint')
         found = sites(image, ranges)
-        self.assertEqual(found, sorted(o for o, _, _, _ in rows))
+        listed_at = {o for o, _, _, _ in rows}
+        self.assertEqual(sorted(listed_at - set(found)), [])
+        for o in set(found) - listed_at: self.assertTrue(ns['unity_tsb_tail'](struct.unpack_from('<5I', image, o - 12)), f'{o:#x}: not listed, and no check through a stack slot')
         for o, old, new, _ in rows:
             w = struct.unpack_from('<I', image, o)[0]
             self.assertEqual((struct.pack('<I', w).hex(), struct.pack('<I', ldar_word(w)).hex()), (old, new), f'{o:#x}')
