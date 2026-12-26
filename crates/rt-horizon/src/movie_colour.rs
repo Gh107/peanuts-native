@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rule is based on igawa6's C implementation in engine/host/movie_vui.h.
 //! The colour space an H.264 stream declares in its SPS's VUI, for the movie key `nv12-colorspace` (`hle_movie.c`
 //! `md_colorspace`), by the rule of the SDK's own decoder.
