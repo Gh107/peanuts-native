@@ -1,16 +1,16 @@
-// pack_modules (pack_modules.h): the module list of an Android pack, from the "modules" row of its pack.tsv. No game files.
-#include "../pack_modules.h"
+// pn_hz_pack_modules (crates/rt-horizon/src/pack_modules.rs): the module list of an Android pack, from the "modules" row of its pack.tsv. No game files.
+#include "../../include/pn_horizon.h"
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
-
 static char dir[256];
-
 static void put(const char *text) {
     char path[300]; snprintf(path, sizeof path, "%s/pack.tsv", dir);
     FILE *f = fopen(path, "w"); assert(f); fputs(text, f); fclose(f);
 }
-static int get(const char **names, int max) { static char buf[512]; return pack_modules(dir, buf, sizeof buf, names, max); }
+static int get(const char **names, int max) { static char buf[512]; return pn_hz_pack_modules(dir, buf, sizeof buf, names, max); }
 
 int main(void) {
     snprintf(dir, sizeof dir, "%s/pm_XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");

@@ -19,7 +19,7 @@ import dev.peanuts.mods.ModStore;
  * <p>
  * The cap below is {@code DM_PROFILE_MODULES_CAP} (engine/peanuts/profile/profile_rt.h): the generic host's runtime profile (-PnxGenericHost=true, which
  * Peanuts builds with by default) has eight fixed module-name slots. The per-title (non-generic) host instead compiles {@code DM_GAME_NMOD} as a fixed
- * constant equal to the profile's own module count (games/game.py, engine/host/pack_modules.h) with *no* spare slots at all — on that build, a mod that
+ * constant equal to the profile's own module count (games/game.py, rt-horizon/src/pack_modules.rs) with *no* spare slots at all: on that build, a mod that
  * adds a module the shipped profile does not already list cannot be loaded at all, modded pack or not, without recompiling the host. This class assumes
  * the generic host's eight slots (Peanuts' own default); the caller must refuse a "code" mod outright on a non-generic build whose module list does not
  * already include every module the mod adds.
