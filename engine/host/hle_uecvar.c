@@ -16,8 +16,10 @@ void dm_ue_cvar_tick(void) {
     if (state < 0) {
         state = 0;
         const char *e = pn_env_get("DM_UE_TEXTURE_POOL");
-        target = pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, e != NULL, e ? atoi(e) : 0);
-        src = e ? "DM_UE_TEXTURE_POOL" : target < DM_GAME_UE_TEXTURE_POOL ? "game profile ue_texture_pool (RAM-capped)" : "game profile ue_texture_pool";
+        target = e ? atoi(e) : DM_GAME_UE_TEXTURE_POOL; src = e ? "DM_UE_TEXTURE_POOL" : "game profile ue_texture_pool";
+        int raw = target;
+        target = pn_mem_ue_pool_target_mb(raw, e != NULL, raw);
+        if (!e && target < raw) src = "game profile ue_texture_pool (RAM-capped)";
         if (target <= 0) { if (DM_GAME_UE_TEXTURE_POOL) LOG("main: Unreal r.Streaming.PoolSize left as the game sets it (%s)", src); return; }
         obj_off = dm_ue_cvar("r.Streaming.PoolSize");
         if (!obj_off) { LOG("[RED] main: Unreal r.Streaming.PoolSize not found in main by the rewriter (ue_cvar.py; %s %d MB not applied)", src, target); return; }
