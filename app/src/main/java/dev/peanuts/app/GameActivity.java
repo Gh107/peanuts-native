@@ -386,7 +386,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Boolean shown = dev.peanuts.companion.Companion.toggleScreen(this);
         if (shown == null) return;
         if (rootView != null) rootView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
-        dev.peanuts.ui.Popups.info(this, shown ? "Second screen back. Four-finger tap to hide it." : "Second screen hidden. Four-finger tap to show it.", "second-screen");   // a pop-up over the game, not a toast
+        dev.peanuts.companion.DualScreenMode mode = dev.peanuts.companion.Companion.currentMode(this);
+        String msg = mode == dev.peanuts.companion.DualScreenMode.LIVE_CROP
+                ? "Second screen: live crop. Four-finger tap to hide it."
+                : shown ? "Second screen back. Four-finger tap to hide it." : "Second screen hidden. Four-finger tap to show it.";
+        dev.peanuts.ui.Popups.info(this, msg, "second-screen");   // a pop-up over the game, not a toast
     }
 
     /**

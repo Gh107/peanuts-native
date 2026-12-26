@@ -362,7 +362,7 @@ public final class BottomScreen {
         UI.removeCallbacks(launchStuck);
         UI.removeCallbacks(launchDialog);
         if (started || !showing()) return;
-        boolean covered = "loading".equals(l.said) || "playing".equals(l.said) || "shown".equals(l.said);
+        boolean covered = "loading".equals(l.said) || "playing".equals(l.said) || "shown".equals(l.said) || "live_crop".equals(l.said);
         if (covered) UI.postDelayed(() -> { if (!started && launch == null) hide(); }, COVERED_MS);   // its window has drawn by then
         else leave();
     }

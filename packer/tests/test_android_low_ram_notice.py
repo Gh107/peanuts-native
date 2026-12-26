@@ -1,5 +1,6 @@
-"""Low-memory RAM saver launch notice (LowRamNotice.java with LowRamNoticeJvmTest) and its wiring in MainActivity, Prefs, and Ctl.
-The JVM part is skipped without a JDK."""
+"""Low-memory RAM saver launch notice (LowRamNotice.java with LowRamNoticeJvmTest), RamSaver.java with RamSaverJvmTest,
+and their wiring in MainActivity, GameActivity, Prefs, and Ctl.
+The JVM parts are skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ APP = REPO / 'app/src/main/java/dev/peanuts/app'
 BUILD = REPO / 'app/src/main/java/dev/peanuts/build'
 CTL = REPO / 'app/src/main/java/dev/peanuts/ctl'
 TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/LowRamNoticeJvmTest.java'
+RAM_SAVER_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/RamSaverJvmTest.java'
 
 
 def read(path):
@@ -118,6 +120,10 @@ class Wiring(unittest.TestCase):
         ):
             self.assertIn(snippet, helper, snippet)
 
+    def test_game_activity_ram_saver_wiring(self):
+        game = read(APP / 'GameActivity.java')
+        self.assertIn('RamSaver.appendEnv(env);', game)
+
     def test_documented(self):
         self.assertIn('LowRamNotice', read(REPO / 'app/README.md'))
 
@@ -134,6 +140,24 @@ class LowRamNoticeJvm(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run(
                 ['java', '-Dstdout.encoding=UTF-8', '-cp', tmp, 'dev.peanuts.app.LowRamNoticeJvmTest'],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.strip(), 'ok')
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class RamSaverJvm(unittest.TestCase):
+    def test_jvm(self):
+        with tempfile.TemporaryDirectory(prefix='ram_saver_') as tmp:
+            srcs = [APP / 'RamSaver.java', RAM_SAVER_TEST]
+            r = subprocess.run(
+                ['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', tmp, *map(str, srcs)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r = subprocess.run(
+                ['java', '-Dstdout.encoding=UTF-8', '-cp', tmp, 'dev.peanuts.app.RamSaverJvmTest'],
                 capture_output=True, text=True, encoding='utf-8',
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

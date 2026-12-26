@@ -458,6 +458,16 @@ public final class CompanionDisplayController {
     public boolean isLiveCropAvailable() { return liveCropAvailable; }
     public DualScreenMode currentMode() { return mode; }
 
+    /** The active dual-screen mode name ({@code "companion"}, {@code "live_crop"}, {@code "apps"}), or {@code null} when unavailable. */
+    public String screenModeName() {
+        if (!canToggle()) return null;
+        switch (mode) {
+            case LIVE_CROP: return "live_crop";
+            case APPS: return "apps";
+            default: return "companion";
+        }
+    }
+
     /** Transitions the secondary display to {@code target}; returns whether Peanuts owns the screen, or {@code null} when unavailable. */
     public Boolean setMode(DualScreenMode target) {
         if (!canToggle() || target == null) return null;
@@ -531,7 +541,11 @@ public final class CompanionDisplayController {
     private boolean screenIsUp() { return (shown != null && shown.isShowing() && !shown.isPaused()) || GameScreen.mode() >= 0 || screenUp && screenPage; }
 
     /** Whether the second display shows the companion or Peanuts' page now (what {@link #toggleScreen} would hide); null when toggleScreen could do nothing. The adb control's game command */
-    Boolean screenShown() { return canToggle() ? !hidden && screenIsUp() : null; }
+    Boolean screenShown() {
+        if (!canToggle()) return null;
+        if (liveCropAvailable && mode == DualScreenMode.LIVE_CROP) return true;
+        return !hidden && screenIsUp();
+    }
 
     /** Starts the game hold and, once the host has decided whether a companion loaded, shows it (or leaves the display alone). Keeps trying as displays come and go. */
     public void start() {

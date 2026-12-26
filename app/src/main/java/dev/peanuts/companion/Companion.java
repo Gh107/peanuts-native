@@ -152,6 +152,12 @@ public final class Companion {
         return controller != null && controller.owns(game) ? controller.screenShown() : null;
     }
 
+    /** The active dual-screen mode for {@code game}; null when there is no active controller owned by {@code game}. */
+    public static DualScreenMode currentMode(Activity game) {
+        CompanionDisplayController controller = active;
+        return controller != null && controller.owns(game) ? controller.currentMode() : null;
+    }
+
     static Display secondDisplay(Activity game, DisplayManager dm) {
         return CompanionDisplayController.secondDisplay(game, dm);
     }
