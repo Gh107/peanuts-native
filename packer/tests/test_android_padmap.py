@@ -1,5 +1,5 @@
 """The launcher's Button mapping (PadMap.java with app/src/jvmtest's PadMapJvmTest): the host's default by position, DM_PAD_MAP specs read and written
-as engine/host/android/input_map.c reads them, and the editor's swap. The source and Switch button names must match the host's. The JVM part is skipped without a JDK."""
+as crates/rt-horizon/src/gamepad.rs reads them, and the editor's swap. The source and Switch button names must match the host's. The JVM part is skipped without a JDK."""
 import re
 import shutil
 import subprocess
@@ -10,7 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / 'app/src/main/java/dev/peanuts/app/PadMap.java'
 TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/PadMapJvmTest.java'
-HOST = REPO / 'engine/host/android/input_map.c'
+HOST = REPO / 'crates/rt-horizon/src/gamepad.rs'
 
 
 def names(text, var):
@@ -18,11 +18,16 @@ def names(text, var):
     return re.findall(r'"([A-Z0-9_]+)"', m.group(1))
 
 
+def rust_names(text, const):
+    m = re.search(r'\nconst ' + const + r': \[.*?\] = \[(.*?)\];', text, re.S)
+    return re.findall(r'"([A-Z0-9_]+)"', m.group(1))
+
+
 class Names(unittest.TestCase):
     def test_same_as_host(self):
-        j, c = SRC.read_text(), HOST.read_text()
-        self.assertEqual(names(j, 'SOURCES'), names(c, 'nxin_src_names'))
-        self.assertEqual(names(j, 'SWITCH'), names(c, 'nxin_switch_names'))
+        j, r = SRC.read_text(), HOST.read_text(encoding='utf-8')
+        self.assertEqual(names(j, 'SOURCES'), rust_names(r, 'SOURCES'))
+        self.assertEqual(names(j, 'SWITCH'), rust_names(r, 'SWITCH'))
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

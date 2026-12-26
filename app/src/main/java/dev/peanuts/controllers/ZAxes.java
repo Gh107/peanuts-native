@@ -5,7 +5,7 @@ import java.util.HashMap;
 /**
  * What a controller's Z / RZ axes are when it also has RX / RY and no trigger axis: the right stick (Android's key layouts put it there) or the two triggers (a pad
  * Android has no key layout for, the kernel's "Generic X-Box pad": Generic.kl leaves the triggers on Z / RZ and the right stick on RX / RY). Android centres Z / RZ,
- * so such a trigger rests at -1 and reaches 1 fully pressed. Decided by where the axes rest, as the host does (nxin_pad_axes in engine/host/android/input_map.c):
+ * so such a trigger rests at -1 and reaches 1 fully pressed. Decided by where the axes rest, as the host does (pn_hz_gamepad_axes, crates/rt-horizon/src/gamepad.rs):
  * both at -1 are two released triggers, both near 0 a resting stick; until one of the two is seen they are the stick. Plain Java, so ControllerPageJvmTest checks it.
  */
 public final class ZAxes {
