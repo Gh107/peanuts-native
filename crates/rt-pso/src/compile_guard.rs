@@ -479,13 +479,23 @@ mod os {
         ME.with(|m| *m)
     }
 
+    /// The last change is in the file once every thread is back from here: the page is read under the lock, and whoever
+    /// finds it taken leaves the change to its holder, which looks again after letting go.
     pub fn sync(p: &Page) {
-        let w: Vec<u64> = p.0.iter().map(|x| x.load(Ordering::Relaxed)).collect();
-        // (try_lock: a crash handler calls this too)
-        if let Ok(f) = FILE.try_lock()
-            && let Some(f) = f.as_ref()
-        {
-            put(f, &bytes(&w), 0);
+        static CHANGES: AtomicU64 = AtomicU64::new(0);
+        CHANGES.fetch_add(1, Ordering::SeqCst);
+        loop {
+            // (try_lock: a crash handler calls this too)
+            let Ok(file) = FILE.try_lock() else { return };
+            let seen = CHANGES.load(Ordering::SeqCst);
+            if let Some(f) = file.as_ref() {
+                let w: Vec<u64> = p.0.iter().map(|x| x.load(Ordering::Relaxed)).collect();
+                put(f, &bytes(&w), 0);
+            }
+            drop(file);
+            if CHANGES.load(Ordering::SeqCst) == seen {
+                return;
+            }
         }
     }
 }
@@ -895,8 +905,43 @@ pub fn new_process() {
 mod tests {
     use super::*;
 
+    /// The guard is process-wide: one test at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn the_file_ends_as_the_page_does_whatever_threads_wrote_it() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("pn-compile-threads-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let base = d.join("pc.bin").to_str().unwrap().to_owned();
+        open(&base, 1, String::new(), |_| true);
+        for round in 0..200 {
+            std::thread::scope(|s| {
+                for k in 0..8 {
+                    s.spawn(move || {
+                        let what = Compile::of(PN_COMPILE_PIPELINE, &[k], &[]);
+                        for _ in 0..5 {
+                            clear(claim(&what).unwrap());
+                        }
+                    });
+                }
+            });
+            let file: Vec<u64> =
+                words(&std::fs::read(format!("{base}.inflight")).unwrap()).collect();
+            assert!(
+                file[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT]
+                    .chunks_exact(SLOT)
+                    .all(|slot| slot[0] == 0),
+                "round {round}: a cleared slot is still in the file"
+            );
+        }
+        PAGE.store(std::ptr::null_mut(), Ordering::Release);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_hang_counts_even_when_the_player_stops_the_game() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!("pn-compile-hung-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let base = d.join("pc.bin").to_str().unwrap().to_owned();
