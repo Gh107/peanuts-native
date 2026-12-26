@@ -1705,6 +1705,15 @@ bool pn_tex_sparse_filled(int32_t target,
                           uint8_t kind);
 
 /**
+ * Whether first use needs to upload any bytes from this mapped range.
+ *
+ * # Safety
+ * For nonzero lengths, the range must be readable for `len` bytes. Guest storage
+ * may be unaligned. The caller handles holes before passing a page here.
+ */
+bool pn_tex_mem_any(const uint8_t *data, uint64_t len);
+
+/**
  * For the test of the addresses (`engine/gfx/tex/tests/t_tex.c`) alone: where byte `x` of row `y` in slice `z` is, from the
  * start of the level.
  *

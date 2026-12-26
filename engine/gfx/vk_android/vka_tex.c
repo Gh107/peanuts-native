@@ -287,7 +287,7 @@ static VkFormat class_twin(VkFormat v, int cls);
 // PEANUTS(upstream-candidate): GPU-only writes end tracking. A streamed mip mirrored into guest storage is not GPU-only.
 enum { ST_ZERO = PnTexContent_Zero, ST_FILL = PnTexContent_Fill, ST_TRACK = PnTexContent_Track, ST_SPARSE = PnTexContent_Sparse };
 int nvn_flushed(const void *p, uint64_t n);   // hle_nvn.c
-static int mem_any(const uint8_t *p, uint64_t n) { uint64_t i = 0, v; for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; } for (; i < n; i++) if (p[i]) return 1; return 0; }
+static int mem_any(const uint8_t *p, uint64_t n) { return pn_tex_mem_any(p, n); }
 static uint64_t g_st_up[4], g_reup;
 // Time and bytes of uploads from guest memory (deswizzle / row copy into scratch and the copy commands), on the replay thread: the [longframe] line's "texture uploads ... MB / ms"
 // (hle_nvn.c gpb_upload_ns_take, gpb_upload_bytes; stubs that said 0 until 2026-11-03)
