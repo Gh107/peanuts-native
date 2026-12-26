@@ -1,3 +1,4 @@
+// The alias region's size and an old SDK's stack bounds as they were in engine/host/guest_layout.h, for compare_guest_layout.c
 // The guest block's alias region size (hle_svc.c mem_init_once). Horizon gives a process with a 39-bit address space a 64 GB alias region; games size their own reservations
 // for it (Monolith's 60 GB malloc region, the nu:: engine's 62 GB one, Snowdrop's three 4 GB ranges). The host gives a game whose profile states that type (address_space 39, the
 // NPDM's address space type) the same size, reserved without commit: only address space grows, the application pool still bounds what is mapped (mem_map_limit), and the heap

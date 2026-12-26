@@ -1,10 +1,9 @@
 """The profile key address_space (games/README.md): the address space type the game's NPDM declares. With 39 the host gives the alias region the Switch's own 64 GB,
-reserved without commit, on Android and the Mac (engine/host/guest_layout.h, hle_svc.c mem_init_once); the heap region stays as the profile has it and the block grows
+reserved without commit, on Android and the Mac (crates/rt-memory/src/guest_layout.rs, hle_svc.c mem_init_once); the heap region stays as the profile has it and the block grows
 by the difference (the stack region: tests/test_stack_region.py). Without the key (or with 36) the alias region is the profile's mem_alias, as before. DM_ALIAS_SIZE sets the size for one run over both.
 
-Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), the size rule itself
-(engine/host/tests/t_guest_layout.c, compiled and run), and that the shared host code which needs the alias region's range takes the run's region (dm_guest_alias_range), not the
-profile's mem_alias."""
+Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), and that the shared host code which needs the alias region's range takes the run's region (dm_guest_alias_range), not the
+profile's mem_alias. The size rule itself: tests/test_guest_layout_old_c.py."""
 from pathlib import Path
 import os
 import re
@@ -83,16 +82,6 @@ class RuntimeProfile(unittest.TestCase):   # the generic host's profile.bin carr
                 subprocess.run([sys.executable, str(GEN), 'profile', title, str(out)], check=True, capture_output=True)
                 got = subprocess.run([str(Path(d, 'read')), str(out)], check=True, capture_output=True, text=True).stdout
                 self.assertEqual(int(got), SET.get(title, 0), title)
-
-
-@unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
-class SizeRule(unittest.TestCase):   # guest_layout.h over the profile's sizes, the key, the platform and DM_ALIAS_SIZE
-    def test_rule(self):
-        with tempfile.TemporaryDirectory() as d:
-            b = Path(d, 't_guest_layout')
-            subprocess.run(['cc', '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', '-o', str(b), str(HOST / 'tests/t_guest_layout.c')], check=True)
-            r = subprocess.run([str(b)], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
 
 class RunRegion(unittest.TestCase):   # the host's partition and the code that needs the alias region's range agree on it
