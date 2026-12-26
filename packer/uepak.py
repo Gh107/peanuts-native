@@ -41,9 +41,9 @@
 #        uepak.py job <RomFS> <main NSO> <work dir> [<Mac host> <rewritten modules>]   the shader code archives of every pak, and an Oodle job of their Oodle-compressed shaders (LZ4 ones
 #                                                                       decoded at once); IoStore shader libraries (UE 5.6) decoded at once through the game's Oodle in the host (OodleHost)
 #        uepak.py finish <work dir> <out dir>                           after the host has run the job: the archives with every shader decoded
-import ctypes, json, os, posixpath, re, struct, sys   # PEANUTS(upstream-candidate): posixpath for container paths on Windows
+import contextlib, ctypes, json, os, posixpath, re, struct, sys   # PEANUTS(upstream-candidate): posixpath for container paths on Windows
 sys.path.insert(0, os.path.dirname(__file__))
-from romfs import os, open
+from romfs import mmap, os, open
 
 PAK_MAGIC, ARCHIVE_VERSION = 0x5A6F12E1, 2
 # PEANUTS(upstream-candidate): a version 11 patch pak (name ending in _P.pak) lists the files the update removes in its directory index with the location INT32_MIN (FPakEntryLocation::Invalid),
@@ -395,25 +395,33 @@ class Pak:
         if meth > len(self.methods) or meth and not self.methods[meth - 1]: raise ValueError(f'{self.path}: {path} names compression method {meth}, which the footer does not')
         return dict(off=off, raw=raw, size=size, method=self.methods[meth - 1] if meth else '', encrypted=enc, block_size=bsz, blocks=blocks)
     def read(self, path, decode=None):
-        """A file's bytes, block by block (each block holds block_size raw bytes, the last one the rest). Zlib and LZ4 blocks are decoded here (OCTOPATH TRAVELER II: Zlib); any other
+        """A file's bytes (pieces)"""
+        return b''.join(self.pieces(path, decode))
+    def pieces(self, path, decode=None, step=None):
+        """A file's bytes, one piece after the other: a file the pak stores plain in pieces of step bytes (a multiple of 16, AES's block; None: whole), a compressed one block by block (each block holds block_size raw bytes, the last one the rest). Zlib and LZ4 blocks are decoded here (OCTOPATH TRAVELER II: Zlib); any other
         method needs decode(block bytes, raw length) → bytes: the game's own decoder in the Mac host (shader_split.py oodle); Octopath Traveler 0's archives go through the Oodle job instead"""
         e = self.entry(path)
         head = e['blocks'][0][0] if e['blocks'] else 53   # PEANUTS(upstream-candidate): serialized entry size (PAK v6: 18 bytes, not 53)
-        if not e['method']: return self.read_at(e['off'] + head, e['size'], e['encrypted'])
+        if not e['method']:
+            at, n = e['off'] + head, e['size']
+            if not step or n <= step: yield self.read_at(at, n, e['encrypted']); return
+            stored = (n + 15) & ~15 if e['encrypted'] else n
+            if at < 0 or at + stored > self.f.seek(0, 2): raise ValueError(f'{self.path}: {stored:#x} bytes at {at:#x} do not lie inside the file')   # before a piece is written
+            for o in range(0, n, step): yield self.read_at(at + o, min(step, n - o), e['encrypted'])
+            return
         import zlib
         bad = (zlib.error,)   # a block its decoder refuses
         if e['method'] == 'Zlib': decode = zlib_block
         elif e['method'] == 'LZ4': import lz4.block; decode = lambda b, k: lz4.block.decompress(b, uncompressed_size=lz4_raw(b, k, path)); bad = (lz4.block.LZ4BlockError,)
         elif e['method'].lower() == 'zstd': decode = zstd_block; bad = (zstd_mod().ZstdError,)
         elif not decode: raise ValueError(f'{path} is {e["method"]}-compressed in the pak')
-        out, left = [], e['raw']
+        left = e['raw']
         for i, (s, n) in enumerate(e['blocks']):
             k = min(left, e['block_size'])
             try: b = decode(self.read_at(e['off'] + s, n, e['encrypted']), k)
             except bad as x: raise ValueError(f'{self.path}: {path} block {i} does not decode ({x})') from None
             if len(b) != k: raise ValueError(f'{self.path}: {path} block {i} decodes to {len(b):#x} bytes, not {k:#x}')
-            out.append(b); left -= k
-        return b''.join(out)
+            yield b; left -= k
 
 def zlib_block(b, k):
     """A Zlib block of k raw bytes: inflated no further than k (a damaged stream could inflate about 1,000 times its size), short when the stream ends early"""
@@ -840,12 +848,17 @@ def unreal_paks(romfs, inline=None, mains=()):
         if inline is None or inl == inline: out.append(p)
     return out
 
+PIECE = 4 << 20   # the bytes of a stored archive read, decrypted and written at a time
+def mapped(path):
+    """A file's map: a slice of it is a copy of those bytes only. Close it before the file is replaced or deleted (Windows)"""
+    with open(path, 'rb') as f: return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+
 def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_decode (version 9 archives the pak compressed with LZ5)
     """The shader code archives of every pak under the RomFS into <work>/archives, and one Oodle job (<work>/oodle.job) of every compressed shader in them; <work>/job.json lists them.
     The shader libraries of IoStore containers (Unreal Engine 5.6, FINAL FANTASY RESONANCE: no archive in the pak) go there already decoded: their container blocks and shader groups are
     Oodle-compressed, two layers, so they need decode (OodleHost: the game's decoder over a pipe) rather than the job"""
     os.makedirs(os.path.join(work, 'archives'), exist_ok=True)
-    keys = Keys([main_nso]); listing, recs = [], []
+    keys = Keys([main_nso]); listing, recs = [], []   # recs: (archive, shader) of each record of the Oodle job
     tocs = io_tocs(romfs, keys)   # an encrypted container with the key of the pak beside it (container_key)
     libs = [t for t in tocs if t.of_type(IO_SHADER_LIBRARY)]
     if libs and not decode: raise ValueError(f'{libs[0].path}: IoStore shader libraries need the game\'s decoder (decode)')
@@ -865,42 +878,52 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
                 n = write_io_archive(f, t, i, decode, chunk.get)
             listing.append(dict(name=name, pak=os.path.relpath(t.path, romfs), path=f'chunk {t.ids[i].hex()}', shaders=n, compressed=0, compression='IoStore, decoded'))
             # PEANUTS end
-    for pak in unreal_paks(romfs, inline=False, mains=[main_nso]):
-        p = Pak(pak, keys(pak))
-        for path in sorted(x for x in p.files if x.endswith('.ushaderbytecode')):
-            b = p.read(path, decode=pak_decode); a = archive(b, f'{pak}: {path}'); name = os.path.basename(path)   # PEANUTS: pak_decode, an archive the pak compressed with the game's codec (LZ5)
-            comp = [i for i, (_, size, raw, _) in enumerate(a['shaders']) if size != raw]
-            # PEANUTS begin: the work file is private until finish succeeds. On an Oodle block, replace the partial LZ4 attempt with the original archive.
-            target = os.path.join(work, 'archives', name)
-            how = 'Oodle' if comp else ''
-            if comp:
-                try:
-                    with open(target, 'wb') as f: write_decoded_archive(f, b, a, lz4_records(b, a))
-                    comp, how = [], 'LZ4'
-                except NotLz4: pass
-            if how != 'LZ4':
-                with open(target, 'wb') as f: f.write(b)
-            # PEANUTS end
-            for i in comp:
-                off, size, raw, _ = a['shaders'][i]; recs.append((name, i, b[a['code'] + off:a['code'] + off + size], raw))
-            listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path=path, shaders=len(a['shaders']), compressed=len(comp), compression=how))
-    with open(os.path.join(work, 'oodle.job'), 'wb') as f:
-        f.write(struct.pack('<II', JOB_MAGIC, len(recs)))
-        for _, _, c, raw in recs: f.write(struct.pack('<II', len(c), raw)); f.write(c)
-    json.dump(dict(archives=listing, records=[(n, i) for n, i, _, _ in recs]), open(os.path.join(work, 'job.json'), 'w'), indent=1)
+    # PEANUTS begin: an archive goes from the pak to a file piece by piece and is read through its map, and the Oodle job is written as its records come: an archive held whole
+    # with its decrypted copy, or every compressed shader kept to the end, takes a phone of 8 GB several times the archive
+    with open(os.path.join(work, 'oodle.job'), 'wb') as jf:
+        jf.write(struct.pack('<II', JOB_MAGIC, 0))   # the count is written at the end
+        for pak in unreal_paks(romfs, inline=False, mains=[main_nso]):
+            p = Pak(pak, keys(pak))
+            for path in sorted(x for x in p.files if x.endswith('.ushaderbytecode')):
+                name = os.path.basename(path); target = os.path.join(work, 'archives', name); packed = target + '.packed'
+                with open(packed, 'wb') as f:
+                    for c in p.pieces(path, decode=pak_decode, step=PIECE): f.write(c)   # PEANUTS: pak_decode, an archive the pak compressed with the game's codec (LZ5)
+                if not os.path.getsize(packed): raise ValueError(f'{pak}: {path} is empty')
+                with mapped(packed) as b:
+                    a = archive(b, f'{pak}: {path}')
+                    comp = [i for i, (_, size, raw, _) in enumerate(a['shaders']) if size != raw]
+                    # the work file is private until finish succeeds. On an Oodle block, the original archive replaces the partial LZ4 attempt.
+                    how = 'Oodle' if comp else ''
+                    if comp:
+                        try:
+                            with open(target, 'wb') as f: write_decoded_archive(f, b, a, lz4_records(b, a))
+                            comp, how = [], 'LZ4'
+                        except NotLz4: pass
+                    for i in comp:
+                        off, size, raw, _ = a['shaders'][i]; c = b[a['code'] + off:a['code'] + off + size]
+                        recs.append((name, i)); jf.write(struct.pack('<II', len(c), raw)); jf.write(c)
+                if how == 'LZ4': os.unlink(packed)
+                else: os.replace(packed, target)
+                listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path=path, shaders=len(a['shaders']), compressed=len(comp), compression=how))
+        jf.seek(4); jf.write(struct.pack('<I', len(recs)))
+    # PEANUTS end
+    with open(os.path.join(work, 'job.json'), 'w') as f: json.dump(dict(archives=listing, records=recs), f, indent=1)
     return listing, len(recs)
 
 def finish(work, out):
     """The decoded archives into out, from <work>/oodle.job.out (the host's results, in job order)"""
-    meta = json.load(open(os.path.join(work, 'job.json')))
-    b = open(os.path.join(work, 'oodle.job.out'), 'rb').read() if meta['records'] else struct.pack('<II', OUT_MAGIC, 0)   # no Oodle shader: no host run
+    with open(os.path.join(work, 'job.json')) as f: meta = json.load(f)
+    # PEANUTS: without an Oodle shader no host ran. Else the results stay in their file, read through its map: dec has the place of each
+    with mapped(os.path.join(work, 'oodle.job.out')) if meta['records'] else contextlib.nullcontext(struct.pack('<II', OUT_MAGIC, 0)) as b: return finish_archives(meta, b, work, out)
+
+def finish_archives(meta, b, work, out):
     magic, n = struct.unpack_from('<II', b)
     if magic != OUT_MAGIC or n != len(meta['records']): raise ValueError('the job output does not match the job')
     o, dec = 8, {}
     for name, i in meta['records']:
         l = struct.unpack_from('<I', b, o)[0]; o += 4
         if not l: raise ValueError(f'{name}: shader {i} was not decoded')
-        dec[(name, i)] = b[o:o + l]; o += l
+        dec[(name, i)] = (o, l); o += l
     os.makedirs(out, exist_ok=True)
     for x in meta['archives']:
         # PEANUTS begin: the job already wrote decoded LZ4 and IoStore archives in the final layout.
@@ -915,10 +938,11 @@ def finish(work, out):
                 import shutil
                 shutil.copyfile(source, tmp)
         else:
-            with open(source, 'rb') as f: src = f.read()
-            a = archive(src, x['name'])
-            raws = (dec.get((x['name'], i)) or src[a['code'] + off:a['code'] + off + size] for i, (off, size, _, _) in enumerate(a['shaders']))
-            with open(tmp, 'wb') as f: write_decoded_archive(f, src, a, raws)
+            with mapped(source) as src:
+                a = archive(src, x['name'])
+                places = (dec.get((x['name'], i)) for i in range(len(a['shaders'])))
+                raws = (b[d[0]:d[0] + d[1]] if d else src[a['code'] + off:a['code'] + off + size] for d, (off, size, _, _) in zip(places, a['shaders']))
+                with open(tmp, 'wb') as f: write_decoded_archive(f, src, a, raws)
         os.replace(tmp, os.path.join(out, x['name']))
         # PEANUTS end
     return [x['name'] for x in meta['archives']]
