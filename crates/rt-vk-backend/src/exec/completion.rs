@@ -394,10 +394,10 @@ mod tests {
 
     #[test]
     fn ts_gain_scales_and_clamps_segment_deltas() {
-        let base = (1_000u64 as f64 * 52.083_333) as u64;
+        let base = (1_000_f64 * 52.083_333) as u64;
         assert_eq!(report_back_ns(1_000, 52.083_333, 100), base);
         let scaled = report_back_ns(1_000, 52.083_333, 53);
-        assert_eq!(scaled, ((1_000u64 as f64 * 52.083_333) * 0.53) as u64);
+        assert_eq!(scaled, ((1_000_f64 * 52.083_333) * 0.53) as u64);
         assert!(scaled < base);
         let lo = report_back_ns(1_000, 52.083_333, 10);
         assert_eq!(report_back_ns(1_000, 52.083_333, 0), lo);

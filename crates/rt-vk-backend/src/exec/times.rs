@@ -111,7 +111,7 @@ impl Times {
         Self::with_slot_count(slot_count)
     }
 
-    const fn with_slot_count(slot_count: usize) -> Self {
+    const fn with_slot_count(#[cfg_attr(not(test), allow(unused_variables))] slot_count: usize) -> Self {
         Self {
             state: AtomicI32::new(-1),
             parts: AtomicU64::new(0),
