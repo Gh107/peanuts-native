@@ -1,6 +1,7 @@
 // nn::audio AudioOut: the game (FMOD nx output layer) appends PCM buffers block by block; once played the system puts them back on the "released" queue and signals the event. Host: AAudio, or with DM_AUDIO=0 a silent sink that consumes them in real time.
 // The contents of AudioOut / AudioOutBuffer / AudioOutParameter are read and written only through the interfaces below; the host defines its own internal layout and only writes the front part of the structs (AudioOut: the SDK's own fields, au_info).
 #include "hle.h"
+#include "../include/pn_horizon.h"
 #include "../include/pn_rt_env.h"
 #include "../include/pn_scheduler.h"   // PEANUTS: the buffer depth rule in Rust (stats_take, dm_pcmout_depth) and underrun concealment; PN_SCHED keeps them out where rt-scheduler is not linked
 // PEANUTS: DM_AUDIO_CONCEAL=1 (read once; off by default, and nothing without rt-scheduler): an underrun's gap fades out from the last frame over 3 ms and the data after it fades back in, instead of a step to silence and back (heard as a crackle; a game throttled below 30 fps underran 184 times in 49 minutes)
@@ -136,21 +137,15 @@ static void pull(aout *a, uint8_t *dst, uint64_t n) { pull_x(a, dst, n, 1); }
 static int device_channels(const aout *a) { return a->ch == 6 ? 2 : a->ch; }
 static uint64_t pull_device_x(aout *a, uint8_t *dst, uint64_t bytes, int pad) {   // pad as pull_x; returns the device bytes made (whole frames)
     if (a->ch != 6) return pull_x(a, dst, bytes, pad);
-    enum { BLOCK = 128, CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
+    enum { BLOCK = 128 };
     int16_t scratch[BLOCK * 6], *out = (int16_t *)dst;
     uint64_t frames = bytes / (2 * sizeof *out), done = 0;
     while (frames) {
         uint64_t n = frames < BLOCK ? frames : BLOCK;
         uint64_t got = pull_x(a, (uint8_t *)scratch, n * 6 * sizeof *scratch, pad) / (6 * sizeof *scratch);   // frames taken
         const int short_ = got < n; n = got;   // fewer than asked: nothing more is queued (pad 0), these are the last frames made
-        for (uint64_t i = 0; i < n; i++) {
-            const int16_t *p = scratch + 6 * i;
-            int64_t c = (int64_t)p[2] * CC + (int64_t)p[3] * CL;
-            int64_t l = ((int64_t)p[0] * CF + c + (int64_t)p[4] * CB) >> 15;
-            int64_t r = ((int64_t)p[1] * CF + c + (int64_t)p[5] * CB) >> 15;
-            *out++ = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
-            *out++ = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
-        }
+        pn_hz_audioout_downmix(scratch, out, n);
+        out += 2 * n;
         frames -= n; done += n;
         if (short_) break;
     }

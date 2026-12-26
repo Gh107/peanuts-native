@@ -177,12 +177,12 @@ $(B)/t_audren_layout: t_audren_layout.c ../hle_audren.c ../hle.h ../dm.h ../../i
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_layout.c $(call RT_LINK,horizon)
 # the Android output path of hle_audio.c built for Linux: the NDK and arm64 headers are stand-ins in stub_aaudio/, GAME only picks a profile header
 run: $(B)/t_audio_feed
-$(B)/t_audio_feed: t_audio_feed.c ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_feed.c -lpthread
+$(B)/t_audio_feed: t_audio_feed.c ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_feed.c $(call RT_LINK,horizon)
 # the lock-free queue under three threads, and SDK 21's OutputStream on the silent sink (with the channel counts an AudioOut takes), built the same way under ASan and UBSan
 run: $(B)/t_audio_spsc $(B)/t_output_stream   # (prerequisites of run; their lines in the recipe above run them)
-$(B)/t_audio_spsc $(B)/t_output_stream: $(B)/%: %.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=undefined -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ $< -lpthread
+$(B)/t_audio_spsc $(B)/t_output_stream: $(B)/%: %.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=undefined -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ $< $(call RT_LINK,horizon)
 .PHONY: audio-feed
 audio-feed: $(B)/t_audio_feed
 	$(B)/t_audio_feed
@@ -278,17 +278,17 @@ $(B)/t_save_sync_metadata: t_save_sync_metadata.c ../save_sync.c ../save_sync.h 
 save-sync: $(B)/t_save_sync $(B)/t_save_sync_metadata
 	TMPDIR="$(abspath $(B))" $(B)/t_save_sync $(QUIET)
 	TMPDIR="$(abspath $(B))" $(B)/t_save_sync_metadata $(QUIET)
-$(B)/t_audio: t_audio.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_audio.c ../hle_bigstack.c -framework AudioToolbox
-$(B)/t_audio_stats: t_audio_stats.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_stats.c ../hle_bigstack.c -framework AudioToolbox
-$(B)/t_audio_device: t_audio_device.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_device.c ../hle_bigstack.c -framework AudioToolbox
+$(B)/t_audio: t_audio.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_audio.c ../hle_bigstack.c -framework AudioToolbox $(call RT_LINK,horizon)
+$(B)/t_audio_stats: t_audio_stats.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_stats.c ../hle_bigstack.c -framework AudioToolbox $(call RT_LINK,horizon)
+$(B)/t_audio_device: t_audio_device.c ../hle_audio.c ../hle_bigstack.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_device.c ../hle_bigstack.c -framework AudioToolbox $(call RT_LINK,horizon)
 .PHONY: audio-device
 audio-device: $(B)/t_audio_device
 	$(B)/t_audio_device
-$(B)/t_audio_spsc_tsan: t_audio_spsc.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -fsanitize=thread -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_spsc.c -lpthread
+$(B)/t_audio_spsc_tsan: t_audio_spsc.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -fsanitize=thread -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_spsc.c $(call RT_LINK,horizon)
 run: $(B)/t_fps_pace   # t_fps_pace (#887)
 $(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon memory) $(PLAT_LIB)

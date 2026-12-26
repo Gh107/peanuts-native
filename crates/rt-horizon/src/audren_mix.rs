@@ -125,21 +125,48 @@ fn write(out: &mut [[i16; 2]], samples: impl Iterator<Item = [i32; 2]>) -> bool 
 
 /// Mixes the inputs down to stereo.
 ///
-/// Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients
-/// (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15). Two to five inputs: the first two; one: both sides.
-fn downmix<'a>(out: &mut [[i32; 2]], inputs: u32, input: impl Fn(usize) -> &'a [i32]) {
+/// Horizon's Q15 mix keeps the full sum until the arithmetic shift.
+fn stereo([fl, fr, c, lfe, bl, br]: [i32; 6]) -> [i32; 2] {
     const FRONT: i64 = 32768;
     const CENTER: i64 = 23167;
     const LFE: i64 = 8224;
     const BACK: i64 = 23167;
+    let c = i64::from(c) * CENTER + i64::from(lfe) * LFE;
+    let side = |f, b| ((i64::from(f) * FRONT + c + i64::from(b) * BACK) >> 15) as i32;
+    [side(fl, bl), side(fr, br)]
+}
+
+/// Mix interleaved AudioOut PCM16 from 5.1 to stereo.
+///
+/// # Safety
+/// For nonzero frames, src and dst must be disjoint, aligned buffers with
+/// six readable and two writable samples per frame respectively.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_audioout_downmix(src: *const i16, dst: *mut i16, frames: usize) {
+    if frames == 0 {
+        return;
+    }
+    // SAFETY: the caller supplies the two nonoverlapping frame buffers above.
+    let (input, output) = unsafe {
+        (
+            std::slice::from_raw_parts(src.cast::<[i16; 6]>(), frames),
+            std::slice::from_raw_parts_mut(dst.cast::<std::mem::MaybeUninit<[i16; 2]>>(), frames),
+        )
+    };
+    for (frame, out) in input.iter().zip(output) {
+        out.write(stereo(frame.map(i32::from)).map(|v| v.clamp(-32768, 32767) as i16));
+    }
+}
+
+/// Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients
+/// (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15). Two to five inputs: the first two; one: both sides.
+fn downmix<'a>(out: &mut [[i32; 2]], inputs: u32, input: impl Fn(usize) -> &'a [i32]) {
     let front = out.iter_mut().zip(input(0));
     if inputs >= 6 {
         let rest = input(1).iter().zip(input(2)).zip(input(3));
         let back = input(4).iter().zip(input(5));
         for (((out, &fl), ((&fr, &c), &lfe)), (&bl, &br)) in front.zip(rest).zip(back) {
-            let c = i64::from(c) * CENTER + i64::from(lfe) * LFE;
-            let side = |f, b| ((i64::from(f) * FRONT + c + i64::from(b) * BACK) >> 15) as i32;
-            *out = [side(fl, bl), side(fr, br)];
+            *out = stereo([fl, fr, c, lfe, bl, br]);
         }
     } else {
         let right = input(if inputs > 1 { 1 } else { 0 });
@@ -231,6 +258,33 @@ pub unsafe extern "C" fn pn_hz_audren_mix(
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn audioout_routes_shifts_and_saturates_whole_frames() {
+        let input: [[i16; 6]; 5] = [
+            [15, -23, 0, 0, 0, 0],
+            [0, 0, 16384, 8192, 0, -16384],
+            [0, 0, 0, 0, -1, 1],
+            [i16::MAX; 6],
+            [i16::MIN; 6],
+        ];
+        let mut out = [[42_i16; 2]; 6];
+        // SAFETY: distinct arrays with room for all five frames.
+        unsafe {
+            pn_hz_audioout_downmix(input.as_ptr().cast(), out.as_mut_ptr().cast(), input.len())
+        };
+        assert_eq!(
+            out,
+            [
+                [15, -23],
+                [13639, 2056],
+                [-1, 0],
+                [32767; 2],
+                [-32768; 2],
+                [42; 2]
+            ]
+        );
+    }
 
     fn mixer() -> Box<PnAudrenMixer> {
         Box::new(PnAudrenMixer {

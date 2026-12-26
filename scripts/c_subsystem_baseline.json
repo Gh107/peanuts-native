@@ -303,7 +303,7 @@
     "engine/host/hle.h": 113,
     "engine/host/hle_account.c": 237,
     "engine/host/hle_audio.c": {
-      "ceiling": 843,
+      "ceiling": 838,
       "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_audren.c": 586,

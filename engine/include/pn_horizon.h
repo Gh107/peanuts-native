@@ -1383,6 +1383,15 @@ uint32_t pn_hz_audren_list(struct PnAudrenLists *lists,
                            struct PnAudrenFrame *frame);
 
 /**
+ * Mix interleaved AudioOut PCM16 from 5.1 to stereo.
+ *
+ * # Safety
+ * For nonzero frames, src and dst must be disjoint, aligned buffers with
+ * six readable and two writable samples per frame respectively.
+ */
+void pn_hz_audioout_downmix(const int16_t *src, int16_t *dst, size_t frames);
+
+/**
  * Makes the output's 48 kHz stereo frame from the mix buffers `frame` names, into `out`. Returns its samples and sets `loud`
  * when one of them is not 0; below 0 (`PN_AUDREN_NOT_MIXED`, `PN_AUDREN_BAD_RATE`) nothing is written.
  *
