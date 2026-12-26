@@ -2544,8 +2544,6 @@ public final class PnkStore {
         return sections;
     }
 
-    private static final char DQUOTE = 34;
-
     private static boolean hasClosingBracketOutsideQuotes(String s) {
         boolean inDouble = false;
         boolean inSingle = false;
