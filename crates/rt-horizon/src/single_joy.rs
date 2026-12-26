@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 //! A controller read as one single Joy-Con, for a game that supports nothing else (engine/host/hle_hid.c).
 //!
 //! Super Mario Party supports only the left and the right Joy-Con (styles 0x18). It was told of a full controller all the
