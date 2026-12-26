@@ -86,7 +86,7 @@ impl CubeFaceThrottle {
             if f.used && f.mem == mem && f.layer == layer {
                 match_idx = Some(i);
             }
-            if f.used && frame.saturating_sub(f.frame) <= WINDOW_FRAMES {
+            if f.used && f.mem == mem && frame.saturating_sub(f.frame) <= WINDOW_FRAMES {
                 active_faces += 1;
             }
             let oldest = &self.faces[oldest_idx];
@@ -231,5 +231,20 @@ mod tests {
         assert!(t.faces.iter().all(|f| !(f.mem == BASE_MEM && f.layer == 0)));
         assert!(t.faces.iter().any(|f| f.mem == BASE_MEM + 0x1000 && f.layer == 0));
         assert!(t.faces.iter().any(|f| f.mem == BASE_MEM && f.layer == 1));
+    }
+
+    #[test]
+    fn distinct_storages_do_not_throttle() {
+        let mut t = CubeFaceThrottle::new();
+        for i in 0..6u64 {
+            assert!(!t.should_rest(2, i + 1, 1, true, 128, 128, BASE_MEM + (i << 16), 0));
+        }
+        // Re-visiting each distinct storage must keep drawing because none has 6 active faces of its own.
+        for round in 0..4u64 {
+            for i in 0..6u64 {
+                let frame = 10 + round * 6 + i;
+                assert!(!t.should_rest(2, frame, 1, true, 128, 128, BASE_MEM + (i << 16), 0));
+            }
+        }
     }
 }

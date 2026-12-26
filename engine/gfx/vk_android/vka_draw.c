@@ -3099,7 +3099,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (d->rast_discard && d->tf_on && !tfc) SKIP("transform feedback not captured (the reason is logged once, above): the draw is skipped");
         if (d->tf_on && !tfc) VRED_ONCE("transform feedback not captured (the reason is logged once, above): the draw is drawn without capture");
     }
-    if (has_rt && rt->color[0] && pn_vkb_cube_face_rest(DRAW_LIVE_U32(cube_every, 1), vka_frame(), rt->n, rt->depth != NULL, rt->color[0]->d.width, rt->color[0]->d.height, (uint64_t)(uintptr_t)rt->color[0]->mem, rt->has_cview[0] && rt->cview[0].set_layers ? rt->cview[0].min_layer : 0)) { g_skipped++; return; }
+    uint32_t ce_ = DRAW_LIVE_U32(cube_every, 1); if (ce_ > 1 && has_rt && rt->color[0] && pn_vkb_cube_face_rest(ce_, vka_frame(), rt->n, rt->depth != NULL, rt->color[0]->d.width, rt->color[0]->d.height, (uint64_t)(uintptr_t)rt->color[0]->mem, rt->has_cview[0] && rt->cview[0].set_layers ? rt->cview[0].min_layer : 0)) { g_skipped++; return; }
     if (sh[1] && (draw_skip_key_hit(sh[1]->key) || pn_compat_draw_skip(sh[1]->key))) { g_skipped++; return; }   // and the fix table's draw_skip rows (rt-gpu-hal compat.rs)
     if (d->poly.cull == NVN_FACE_FRONT_AND_BACK && !d->rast_discard) { vka_rtlog_skip(rt, has_rt, d, "not drawn: both faces culled"); return; }
     int prim = dw ? dw->prim : di->prim, expand = 0;
