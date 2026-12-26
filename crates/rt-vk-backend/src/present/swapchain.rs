@@ -812,7 +812,7 @@ mod tests {
             })
         };
         assert_eq!((count(1, 0), count(2, 2), count(4, 0)), (3, 2, 4));
-        assert_eq!((count(12, 0), count(3, 64)), (8, 3));
+        assert_eq!((count(12, 0), count(3, 64), count(100, 0)), (12, 3, 64));
     }
 
     #[test]
