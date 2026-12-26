@@ -1623,6 +1623,34 @@ bool pn_hz_select_answer(struct PnFdSets sets,
                          size_t n);
 
 /**
+ * Why the SDK's font engine cannot be handed this font file, for the log; NULL when it can: a single font, not a
+ * collection, with TrueType outlines, whose tables lie inside the file.
+ *
+ * # Safety
+ * `font` has `size` readable bytes.
+ */
+const char *pn_hz_font_unusable(const uint8_t *font,
+                                size_t size);
+
+/**
+ * Whether this font file is a variable font.
+ *
+ * # Safety
+ * `font` has `size` readable bytes.
+ */
+bool pn_hz_font_variable(const uint8_t *font, size_t size);
+
+/**
+ * Writes the 8 bytes a shared font has before its file of `size` bytes: a BFTTF header that says the file is decoded
+ * already. Without it `Decode` would take the file for a hidden one and turn it to garbage.
+ *
+ * # Safety
+ * `out` has 8 writable bytes.
+ */
+void pn_hz_font_header(uint8_t *out,
+                       size_t size);
+
+/**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
  */
 bool pn_hz_fpw_rate_ok(const struct PnFpwRows *rows, int fps);

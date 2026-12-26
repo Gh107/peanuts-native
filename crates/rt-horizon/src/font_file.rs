@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The rules are based on igawa6's C implementation in engine/host/hle_sdk16.c.
+//! What the host reads of a font file before it serves it as one of the console's shared fonts (`nn::pl`,
+//! `engine/host/hle_sdk16.c`): whether the SDK's font engine can be handed the file, whether it is a variable font, and
+//! the header a shared font has on the console. Which files are tried, the mappings and the log stay in C.
+
+use std::ffi::{CStr, c_char};
+use std::ptr;
+
+/// An sfnt header: the version, the number of tables, and three words for a search.
+const HEADER: usize = 12;
+/// A table's record: its tag, checksum, offset and length.
+const RECORD: usize = 16;
+
+/// The tables a TrueType renderer needs.
+const NEEDED: [&[u8; 4]; 5] = [b"head", b"cmap", b"glyf", b"loca", b"maxp"];
+
+/// A BFTTF's first word once decoded, as `nn::fontll::ScalableFontEngineHelper::Decode` looks for it.
+const DECODED: u32 = 0x1802_9a7f;
+/// The key its second word, the file's length, stays hidden with.
+const LENGTH_KEY: u32 = 0x4962_1806;
+
+fn word(b: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// The number of tables the header of `font` gives.
+fn tables(font: &[u8]) -> usize {
+    usize::from(u16::from_be_bytes([font[4], font[5]]))
+}
+
+/// Why the font engine cannot be handed `font`, `None` for a plain single TrueType font.
+///
+/// A collection is not unpacked: Android's CJK one holds CFF faces, which would not do either, and no CJK collection with
+/// TrueType outlines has been seen on a phone.
+fn unusable(font: &[u8]) -> Option<&'static CStr> {
+    if font.len() < HEADER {
+        return Some(c"shorter than an sfnt header");
+    }
+    match &font[..4] {
+        b"ttcf" => return Some(c"a font collection (.ttc)"),
+        b"OTTO" => return Some(c"CFF outlines (OpenType, not TrueType)"),
+        b"\0\x01\0\0" | b"true" => {}
+        _ => return Some(c"not an sfnt font"),
+    }
+    let count = tables(font);
+    let Some(directory) = font.get(HEADER..HEADER + RECORD * count) else {
+        return Some(c"table directory outside the file");
+    };
+    if directory.is_empty() {
+        return Some(c"table directory outside the file");
+    }
+    let mut seen = [false; NEEDED.len()];
+    for record in directory.chunks_exact(RECORD) {
+        let end = u64::from(word(record, 8)) + u64::from(word(record, 12));
+        if end > font.len() as u64 {
+            return Some(c"a table lies outside the file");
+        }
+        if let Some(i) = NEEDED.iter().position(|tag| record[..4] == tag[..]) {
+            seen[i] = true;
+        }
+    }
+    (seen != [true; NEEDED.len()]).then_some(c"no TrueType outlines (head, cmap, glyf, loca, maxp)")
+}
+
+/// Whether `font` has variations (an `fvar` table). Its outlines are the default instance then, which a renderer without
+/// variation support may still not draw. A table directory cut short counts as far as the tags go.
+fn variable(font: &[u8]) -> bool {
+    if font.len() < HEADER {
+        return false;
+    }
+    font[HEADER..]
+        .chunks(RECORD)
+        .take(tables(font))
+        .any(|record| record.starts_with(b"fvar"))
+}
+
+/// The header of a shared font of `size` bytes that `Decode` leaves alone, as the two words of it in memory: the mark of
+/// a decoded one, then the length, hidden as in the original.
+fn header(size: u32) -> [u8; 8] {
+    let mut h = [0; 8];
+    h[..4].copy_from_slice(&DECODED.to_le_bytes());
+    h[4..].copy_from_slice(&(size ^ LENGTH_KEY).to_be_bytes());
+    h
+}
+
+/// # Safety
+/// `font` has `size` readable bytes for as long as the slice is used.
+unsafe fn bytes<'a>(font: *const u8, size: usize) -> &'a [u8] {
+    if font.is_null() || size == 0 {
+        return &[];
+    }
+    // SAFETY: the caller's contract.
+    unsafe { std::slice::from_raw_parts(font, size) }
+}
+
+/// Why the SDK's font engine cannot be handed this font file, for the log; NULL when it can: a single font, not a
+/// collection, with TrueType outlines, whose tables lie inside the file.
+///
+/// # Safety
+/// `font` has `size` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_unusable(font: *const u8, size: usize) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unusable(unsafe { bytes(font, size) }).map_or(ptr::null(), CStr::as_ptr)
+}
+
+/// Whether this font file is a variable font.
+///
+/// # Safety
+/// `font` has `size` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_variable(font: *const u8, size: usize) -> bool {
+    // SAFETY: the caller's contract.
+    variable(unsafe { bytes(font, size) })
+}
+
+/// Writes the 8 bytes a shared font has before its file of `size` bytes: a BFTTF header that says the file is decoded
+/// already. Without it `Decode` would take the file for a hidden one and turn it to garbage.
+///
+/// # Safety
+/// `out` has 8 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_header(out: *mut u8, size: usize) {
+    // SAFETY: the caller's contract. A length is 32 bits in the format.
+    unsafe { out.cast::<[u8; 8]>().write_unaligned(header(size as u32)) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A font with these tables, each of 4 bytes after the directory.
+    fn font(version: &[u8; 4], tags: &[&[u8; 4]]) -> Vec<u8> {
+        let mut f = version.to_vec();
+        f.extend((tags.len() as u16).to_be_bytes());
+        f.extend([0; 6]);
+        let end = (HEADER + RECORD * tags.len()) as u32;
+        for tag in tags {
+            f.extend(*tag);
+            f.extend([0; 4]);
+            f.extend(end.to_be_bytes());
+            f.extend(4u32.to_be_bytes());
+        }
+        f.extend([0; 4]);
+        f
+    }
+
+    fn why(f: &[u8]) -> &str {
+        unusable(f).map_or("", |w| w.to_str().unwrap())
+    }
+
+    #[test]
+    fn a_plain_truetype_font_is_taken() {
+        assert_eq!(why(&font(b"\0\x01\0\0", &NEEDED)), "");
+        assert_eq!(why(&font(b"true", &NEEDED)), "");
+    }
+
+    #[test]
+    fn collections_cff_and_other_files_are_not() {
+        assert!(why(&font(b"ttcf", &NEEDED)).starts_with("a font collection"));
+        assert!(why(&font(b"OTTO", &NEEDED)).starts_with("CFF outlines"));
+        assert_eq!(why(&font(b"wOFF", &NEEDED)), "not an sfnt font");
+        assert_eq!(why(b"\0\x01\0\0\0\x05"), "shorter than an sfnt header");
+        assert_eq!(why(b""), "shorter than an sfnt header");
+    }
+
+    #[test]
+    fn every_needed_table_must_be_there() {
+        for left_out in NEEDED {
+            let tags: Vec<_> = NEEDED.into_iter().filter(|t| *t != left_out).collect();
+            assert!(why(&font(b"true", &tags)).starts_with("no TrueType outlines"));
+        }
+    }
+
+    #[test]
+    fn tables_must_lie_inside_the_file() {
+        let whole = font(b"true", &NEEDED);
+        let end = whole.len();
+        assert_eq!(why(&whole[..end - 1]), "a table lies outside the file");
+        let directory = HEADER + RECORD * NEEDED.len();
+        assert_eq!(
+            why(&whole[..directory - 1]),
+            "table directory outside the file"
+        );
+        assert_eq!(why(&font(b"true", &[])), "table directory outside the file");
+        let mut far = whole;
+        far[HEADER + 8..HEADER + 16].fill(0xff);
+        assert_eq!(why(&far), "a table lies outside the file");
+    }
+
+    #[test]
+    fn an_fvar_table_makes_a_variable_font() {
+        assert!(!variable(&font(b"true", &NEEDED)));
+        let f = font(b"true", &[b"glyf", b"fvar"]);
+        assert!(variable(&f));
+        assert!(variable(&f[..HEADER + RECORD + 4]), "its tag is enough");
+        assert!(!variable(&f[..HEADER + RECORD + 3]) && !variable(&f[..5]));
+        let mut one = f;
+        one[5] = 1;
+        assert!(!variable(&one), "past the tables the header counts");
+    }
+
+    #[test]
+    fn the_header_is_a_decoded_bfttf() {
+        let mut h = [0; 9];
+        // SAFETY: nine bytes, of which it writes eight.
+        unsafe { pn_hz_font_header(h.as_mut_ptr(), 0x1234) };
+        assert_eq!(h, [0x7f, 0x9a, 0x02, 0x18, 0x49, 0x62, 0x0a, 0x32, 0]);
+    }
+}

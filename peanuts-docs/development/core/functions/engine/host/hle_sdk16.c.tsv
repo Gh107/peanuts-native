@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	mtl_link_wait_vsync		ba5eb6f58a	gone			replaced by gpb_link_wait_vsync in upstream #3446
+function	font_unusable			moved	crates/rt-horizon/src/font_file.rs::unusable	crates/rt-horizon/src/font_file.rs::tables_must_lie_inside_the_file	
+function	font_variable			moved	crates/rt-horizon/src/font_file.rs::variable	crates/rt-horizon/src/font_file.rs::an_fvar_table_makes_a_variable_font	

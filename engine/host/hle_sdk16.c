@@ -1,5 +1,6 @@
 // What Horizon's system services (IPC) answer on newer SDKs (16.x): oe / time / pl (shared font) / vi vsync / diag. The host gives the values itself or says "unavailable".
 #include "hle.h"
+#include "../include/pn_horizon.h"   // pn_hz_font_*: what a font file is (crates/rt-horizon/src/font_file.rs)
 #include "../include/pn_rt_env.h"
 #include "../include/pn_scheduler.h"   // DM_VK_PRESENT_DRAIN
 #include <fcntl.h>
@@ -75,39 +76,10 @@ static font_t font_map(const char *p) {
     size_t got = 0; while (got < n) { ssize_t r = pread(fd, m + 8 + got, n - got, (off_t)got); if (r <= 0) break; got += (size_t)r; }
     close(fd);
     if (got != n) { LOG("[RED] shared font read short: %s (%zu / %zu bytes)", p, got, n); munmap(m, n + 8); return f; }
-    uint32_t done = 0x18029a7fu, len = __builtin_bswap32((uint32_t)n ^ 0x49621806u);
-    memcpy(m, &done, 4); memcpy(m + 4, &len, 4);
+    pn_hz_font_header(m, n);
     f.p = m; f.n = n + 8; snprintf(f.src, sizeof f.src, "%s", p); return f;
 }
-// A TrueType font with variations (an 'fvar' table): its glyf outlines are the default instance, which a renderer without variation support may still not draw
-static int font_variable(const font_t *f) {
-    const uint8_t *t = f->p + 8; size_t n = f->n - 8;
-    if (n < 12) return 0;
-    unsigned k = (unsigned)t[4] << 8 | t[5];
-    for (unsigned i = 0; i < k && 12 + 16 * (size_t)i + 4 <= n; i++) if (!memcmp(t + 12 + 16 * i, "fvar", 4)) return 1;
-    return 0;
-}
-// Whether the file is a plain single TrueType font the SDK's font engine can be handed: an sfnt header (0x00010000 or 'true'), not a collection ('ttcf': the phones' CJK fonts, which the engine is not known
-//   to take) and not CFF outlines ('OTTO': Noto Sans CJK .otf), a table directory that lies inside the file, and the tables a TrueType renderer needs (head, cmap, glyf, loca, maxp). Returns NULL, or why not.
-//   A TTC is not unpacked: Android's CJK collection holds CFF faces, which this would reject anyway, and no TrueType-flavoured CJK face has been seen on a phone to test one with.
-static const char *font_unusable(const font_t *f) {
-    const uint8_t *t = f->p + 8; size_t n = f->n - 8;
-    if (n < 12) return "shorter than an sfnt header";
-    if (!memcmp(t, "ttcf", 4)) return "a font collection (.ttc)";
-    if (!memcmp(t, "OTTO", 4)) return "CFF outlines (OpenType, not TrueType)";
-    if (memcmp(t, "\0\1\0\0", 4) && memcmp(t, "true", 4)) return "not an sfnt font";
-    unsigned k = (unsigned)t[4] << 8 | t[5], seen = 0;
-    if (k == 0 || 12 + 16 * (size_t)k > n) return "table directory outside the file";
-    static const char *need[] = {"head", "cmap", "glyf", "loca", "maxp"};
-    for (unsigned i = 0; i < k; i++) {
-        const uint8_t *r = t + 12 + 16 * (size_t)i;
-        uint64_t off = (uint64_t)r[8] << 24 | r[9] << 16 | r[10] << 8 | r[11], len = (uint64_t)r[12] << 24 | r[13] << 16 | r[14] << 8 | r[15];
-        if (off + len > n) return "a table lies outside the file";
-        for (unsigned j = 0; j < 5; j++) if (!memcmp(r, need[j], 4)) seen |= 1u << j;
-    }
-    return seen == 31 ? NULL : "no TrueType outlines (head, cmap, glyf, loca, maxp)";
-}
-// The first of: the switch env (taken as the player's choice, not checked), $DM_FONT_DIR/file, then each of fallback's paths (separated by ':') that opens and is usable (font_unusable)
+// The first of: the switch env (taken as the player's choice, not checked), $DM_FONT_DIR/file, then each of fallback's paths (separated by ':') that opens and is usable (pn_hz_font_unusable)
 static font_t font_first(const char *env, const char *file, const char *fallback) {
     char buf[1024], fb[1024]; const char *dir = pn_env_get("DM_FONT_DIR"), *c[2] = {env ? pn_env_get(env) : NULL, NULL};
     if (dir && *dir) { snprintf(buf, sizeof buf, "%s/%s", dir, file); c[1] = buf; }
@@ -119,9 +91,9 @@ static font_t font_first(const char *env, const char *file, const char *fallback
         if (!p || !*p) continue;
         font_t f = font_map(p);
         if (!f.p) continue;
-        const char *why = i == 0 ? NULL : font_unusable(&f);
+        const char *why = i == 0 ? NULL : pn_hz_font_unusable(f.p + 8, f.n - 8);
         if (why) { LOG("shared font (%s): %s not used: %s", file, p, why); munmap(f.p, f.n); continue; }
-        LOG("shared font (%s): %s (%zu bytes, BFTTF 'decrypted' header + TTF as is%s)", file, p, f.n - 8, font_variable(&f) ? "; a variable font" : "");
+        LOG("shared font (%s): %s (%zu bytes, BFTTF 'decrypted' header + TTF as is%s)", file, p, f.n - 8, pn_hz_font_variable(f.p + 8, f.n - 8) ? "; a variable font" : "");
         return f;
     }
     return (font_t){0};
@@ -161,7 +133,7 @@ static font_t font_resolve(int t) {
             snprintf(p, sizeof p, "%.*s/%s", (int)(sl - sf), sf, cand[i]);
             font_t g = font_map(p);
             if (!g.p) continue;
-            const char *why = font_unusable(&g);
+            const char *why = pn_hz_font_unusable(g.p + 8, g.n - 8);
             if (why) { LOG("shared font (%s): %s not used: %s", cand[i], p, why); munmap(g.p, g.n); continue; }
             f = g;
         }
