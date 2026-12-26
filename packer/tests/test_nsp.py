@@ -320,7 +320,7 @@ def clang_targets_the_host():
 
 @unittest.skipUnless(clang_targets_the_host(), 'the C host builds only for Android arm64 (engine/host/plat/plat.h), and clang here targets another platform')
 class Host(Base):
-    """The C host's reader (engine/host/nsp_toc.h through nup_image.h) mounts an NSP's RomFS as the folder nsp_extract.py unpacks it to: engine/host/tests t_nup_dump reads every
+    """The C host's reader (crates/rt-horizon/src/nsp_toc.rs through nup_image.h) mounts an NSP's RomFS as the folder nsp_extract.py unpacks it to: engine/host/tests t_nup_dump reads every
     file through hle_fs.c and compares it with the folder's (a second reader of the NSP, written separately)"""
     def test_every_file_equal(self):
         tests = REPO / 'engine/host/tests'

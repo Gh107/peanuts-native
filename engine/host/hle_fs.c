@@ -262,7 +262,7 @@ static romfs_img *img_open(const char *path) {
     if (nup_is_spec(path)) {
         char why[256] = ""; romfs_img *m = nup_image_open(path, why, sizeof why);
 #ifdef DM_NSP_DIRECT
-        // DM_AOC_DIR's <index>.nsp (aoc_dir) is upstream's plaintext NSP first (nsp_toc.h); one that is not is the add-on's own dump (NSP or XCI), read
+        // DM_AOC_DIR's <index>.nsp (aoc_dir) is upstream's plaintext NSP first (rt-horizon nsp_toc.rs); one that is not is the add-on's own dump (NSP or XCI), read
         // where it is through the dumps' reader (peanuts_nsp.h "nsp:<file>|aoc/<index>"; <file> may be fd:<n>/<name>, the launcher's descriptor)
         if (!m) { const char *c = strstr(path, ".nsp:aoc/"); char alt[1100];
             if (c && !strstr(c + 1, ".nsp:") && snprintf(alt, sizeof alt, "nsp:%.*s|%s", (int)(c + 4 - path), path, c + 5) < (int)sizeof alt) {
@@ -737,7 +737,7 @@ static int aoc_dir(char *dir, size_t n, int index) {
     const char *base = pn_env_get("DM_AOC_DIR"); struct stat st;
     // <index>.nup: a NUP container (or a link to one) holding the add-on as an addon package; the mount picks it by index (nup_image.h "aoc/<index>").
     // A link whose target is fd:<n>/<name> names the launcher's descriptor of a .nup used where it is (nup_image.h nup_fd_spec): nothing is at that target
-    for (int x = 0; x < 2; x++) {   // .nup, or .nsp: a plaintext NSP is read as a NUP file (nsp_toc.h)
+    for (int x = 0; x < 2; x++) {   // .nup, or .nsp: a plaintext NSP is read as a NUP file (rt-horizon nsp_toc.rs)
         const char *ext = x ? "nsp" : "nup";
         if (!(base && *base && snprintf(dir, n, "%s/%d.%s", base, index, ext) < (int)n)) break;
         if (!stat(dir, &st) && S_ISREG(st.st_mode)) return snprintf(dir, n, "%s/%d.%s:aoc/%d", base, index, ext, index) < (int)n;
