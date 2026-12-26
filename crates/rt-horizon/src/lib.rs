@@ -27,6 +27,7 @@
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
+//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
@@ -57,6 +58,7 @@ pub mod mii;
 pub mod motion;
 pub mod movie_stream;
 pub mod pack_modules;
+pub mod pad_gyro;
 pub mod pads;
 mod rows;
 pub mod save_notice;

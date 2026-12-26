@@ -6,7 +6,7 @@
 #include "../pad_slots.h"
 #include "../pad_join.h"
 #include "input_android.h"
-#include "pad_motion.h"
+#include "../../include/pn_horizon.h"   // a controller's own motion sensors
 #include "../../include/pn_rt_env.h"
 #include "../../include/pn_scheduler.h"   // DM_VK_LATENCY
 #include <android/looper.h>
@@ -25,7 +25,7 @@ static float g_dz = -1, g_adz_l = -1, g_adz_r = -1;   // PEANUTS(upstream-candid
 static _Atomic int g_pad_motion_off = -1;
 static nxin_touch g_touch; static int g_touch_init;
 static uint64_t g_shake_btn;
-static pad_motion_cal g_pm_cal[DM_PLAYERS];   // each controller's rest offset of the gyro (pad_motion.h), under g_mu
+static PnPadGyro g_pm_cal[DM_PLAYERS];   // each controller's rest offset of the gyro (rt-horizon/src/pad_gyro.rs), under g_mu
 static int g_pm_log[DM_PLAYERS];
 static int g_held;   // the text input box is up: pad and touch events are dropped (android_text_input)
 static uint64_t g_since[DM_PLAYERS];   // when each player's controller connected (now_ns), for pad_slot_back
@@ -115,7 +115,7 @@ static const nxin_map *map_for(const void *o) {   // under g_mu
 // nxhost_input_device_player (its rumble follows: GameActivity.padPlayers)
 static void move_state(int from, int to) {   // under g_mu: a controller's state follows it from player from to player to (pad_slots has moved it already)
     g_pad[to] = g_pad[from]; g_labelled[to] = g_labelled[from]; g_pm_cal[to] = g_pm_cal[from]; g_pm_log[to] = g_pm_log[from]; g_since[to] = g_since[from];
-    memset(&g_pad[from], 0, sizeof g_pad[from]); g_labelled[from] = 0; pad_motion_cal_reset(&g_pm_cal[from]); g_pm_log[from] = 0;
+    memset(&g_pad[from], 0, sizeof g_pad[from]); g_labelled[from] = 0; g_pm_cal[from] = (PnPadGyro){0}; g_pm_log[from] = 0;
     dm_pad_set_player(from, 0, 0, 0, 0, 0); dm_motion_clear(from);
     dm_pad_players(pad_slot_mask(&g_slots)); publish_pad(to);
 }
@@ -133,7 +133,7 @@ static void on_usable(void) { pthread_mutex_lock(&g_mu); fill(NULL); pthread_mut
 static void swap_state(int a, int b) {   // under g_mu: what two players' controllers have learned goes with them
     nxin_pad tp = g_pad[a]; g_pad[a] = g_pad[b]; g_pad[b] = tp;
     int tl = g_labelled[a]; g_labelled[a] = g_labelled[b]; g_labelled[b] = tl;
-    pad_motion_cal tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
+    PnPadGyro tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
     int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
     uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
     dm_motion_clear(a); dm_motion_clear(b);
@@ -154,7 +154,7 @@ static void on_assign(int op, int a, int b) {
         if (k >= 0) g_known[k].held = g_pad[a].keys;
         pad_slot_free(&g_slots, g_slots.owner[a]);
         memset(&g_pad[a], 0, sizeof g_pad[a]); dm_pad_set_player(a, 0, 0, 0, 0, 0);
-        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(a); pad_motion_cal_reset(&g_pm_cal[a]); g_pm_log[a] = 0;
+        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(a); g_pm_cal[a] = (PnPadGyro){0}; g_pm_log[a] = 0;
         LOG("input: the game disconnects player %d: device %d (%s) has no player until it presses a button", a + 1, device, g_slots.last[a]);
     }
     pthread_mutex_unlock(&g_mu);
@@ -183,7 +183,7 @@ void nxhost_input_device_removed(int device) {
     int p = pad_slot_free(&g_slots, owner(device));
     if (p >= 0) {
         memset(&g_pad[p], 0, sizeof g_pad[p]); dm_pad_set_player(p, 0, 0, 0, 0, 0);
-        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(p); pad_motion_cal_reset(&g_pm_cal[p]); g_pm_log[p] = 0;
+        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(p); g_pm_cal[p] = (PnPadGyro){0}; g_pm_log[p] = 0;
         LOG("input: device %d (player %d) removed", device, p + 1);
         // The same controller listed again as a new device a moment before this one went (Bluetooth): it takes this player back (pad_slot_back)
         int q = pad_slot_back(&g_slots, p, g_since, now_ns(), 3000000000ull);
@@ -443,9 +443,9 @@ static const char *name_of(const void *o) {   // under g_mu
 // press again. Their buttons start released (the input was held), motion calibrations go with them
 static void join_apply(void) {   // under g_mu
     pad_slots ns; memset(&ns, 0, sizeof ns);
-    int lab[DM_PLAYERS] = {0}, plog[DM_PLAYERS] = {0}; pad_motion_cal cal[DM_PLAYERS]; uint64_t since[DM_PLAYERS] = {0};
+    int lab[DM_PLAYERS] = {0}, plog[DM_PLAYERS] = {0}; PnPadGyro cal[DM_PLAYERS]; uint64_t since[DM_PLAYERS] = {0};
     for (int p = 0; p < DM_PLAYERS; p++) {
-        pad_motion_cal_reset(&cal[p]);
+        cal[p] = (PnPadGyro){0};
         const void *o = g_join.player[p]; int q = o && o != HANDHELD ? pad_slot_of(&g_slots, o) : -1;
         if (q < 0) continue;
         ns.owner[p] = o; memcpy(ns.last[p], g_slots.last[q], sizeof ns.last[p]); ns.pressed[p] = g_slots.pressed[q];
@@ -553,7 +553,7 @@ bool nxhost_input_motion(int device, const float acc[3], const float gyro[3]) {
     pthread_mutex_lock(&g_mu);
     int p = pad_slot_of(&g_slots, owner(device));
     if (p >= 0 && !g_held) {
-        float a[3], w[3]; pad_motion_feed(&g_pm_cal[p], acc, gyro, now_ns(), a, w);
+        float a[3], w[3]; pn_hz_pad_gyro_sample(&g_pm_cal[p], acc, gyro, now_ns(), a, w);
         if (!g_pm_log[p]) { g_pm_log[p] = 1; LOG("input: player %d: six-axis sensor from the controller's own gyroscope and accelerometer", p + 1); }
         dm_motion_set(p, a, w);   // GameController's path: DM_MOTION_AXES / DM_MOTION_ACC_SIGN apply, and the controller's motion outranks the phone's
     }
