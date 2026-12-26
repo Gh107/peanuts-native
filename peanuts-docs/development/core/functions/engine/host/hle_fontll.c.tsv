@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	font_slot			moved	crates/rt-scheduler/src/font_engines.rs::place	crates/rt-scheduler/src/font_engines.rs::there_is_no_place_for_one_engine_too_many	
