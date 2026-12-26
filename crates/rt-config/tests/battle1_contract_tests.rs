@@ -1427,6 +1427,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_BG_TRIM", "0"),
         ("DM_VK_IMG_COLD", "1"),
         ("DM_VK_IMG_IDLE_WB", "1"),
+        ("DM_VK_VPOOL_SPILL", "1"),
         ("DM_VK_TEX_WRITE_OWNED", "1"),
         ("DM_VK_DRAW_TEXTURE", "1"),
         ("DM_VK_REUP_SAME", "0"),
@@ -1587,6 +1588,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.bg_trim.load(Ordering::Acquire));
     assert!(live.img_cold.load(Ordering::Acquire));
     assert!(live.img_idle_wb.load(Ordering::Acquire));
+    assert!(live.vpool_spill.load(Ordering::Acquire));
     assert!(live.tex_write_owned.load(Ordering::Acquire));
     assert!(live.draw_texture.load(Ordering::Acquire));
     assert_eq!(live.reup_same.load(Ordering::Acquire), 0);
@@ -1646,6 +1648,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.bg_trim.load(Ordering::Acquire));
     assert!(!live.img_cold.load(Ordering::Acquire));
     assert!(!live.img_idle_wb.load(Ordering::Acquire));
+    assert!(!live.vpool_spill.load(Ordering::Acquire));
     assert!(!live.tex_write_owned.load(Ordering::Acquire));
     assert!(!live.draw_texture.load(Ordering::Acquire));
     assert_eq!(live.reup_same.load(Ordering::Acquire), -1);

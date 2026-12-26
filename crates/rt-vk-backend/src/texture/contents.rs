@@ -222,6 +222,12 @@ struct Was {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_tex_image_clear(im: *const PnTexImg, cmd: *mut c_void) {
     if let Some(t) = tex() {
+        // SAFETY: `vka_tex.c` passes a live mutable image under the cache lock in GENERAL layout.
+        if unsafe {
+            super::vpool_spill::try_restore(t, super::lifetime::cache(), im.cast_mut(), cmd)
+        } {
+            return;
+        }
         // SAFETY: as documented.
         t.clear(unsafe { &*im }, cmd);
     }

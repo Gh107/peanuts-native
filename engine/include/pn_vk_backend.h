@@ -8996,6 +8996,12 @@ uint32_t pn_vkb_tex_view_formats(int32_t format,
 bool pn_vkb_tex_takes_view(int32_t format, int32_t view, uint32_t w, uint32_t h, bool any_size);
 
 /**
+ * Lock-free-fast-pathed check used by `vka_tex.c` to skip zero-sharing (`g_zwant`) when a
+ * texture serial has a spilled virtual-pool image awaiting restore.
+ */
+bool pn_vkb_vpool_spill_has(uint64_t serial);
+
+/**
  * The GPU writes `im`, null = nothing, in what is being recorded.
  *
  * # Safety

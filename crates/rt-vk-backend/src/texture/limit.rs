@@ -860,7 +860,7 @@ impl Tex {
     }
 
     /// Whether another image over the storage of `im` was used after it.
-    unsafe fn newer_over(&self, c: *mut PnTexCache, im: *mut PnTexImg) -> bool {
+    pub(super) unsafe fn newer_over(&self, c: *mut PnTexCache, im: *mut PnTexImg) -> bool {
         // SAFETY: the live images.
         unsafe {
             let (mem, mut place) = ((*im).mem, 0);
@@ -1228,6 +1228,11 @@ impl Tex {
         if self.live().is_some_and(|l| l.img_idle_wb.load(Relaxed)) {
             // SAFETY: cache lock is held.
             unsafe { self.sweep_idle_wb(c, frame) };
+        }
+        let vpool_on = self.live().is_some_and(|l| l.vpool_spill.load(Relaxed));
+        if vpool_on || super::vpool_spill::has_work() {
+            // SAFETY: cache lock is held.
+            unsafe { super::vpool_spill::sweep(self, c, frame, vpool_on) };
         }
         let cfg = self.limit_cfg();
         // SAFETY: as above.
@@ -1644,7 +1649,11 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
             "dead GPU-written evicted total: {dead_n} ({:.0} MiB: {dead_sup} superseded, {dead_orp} orphaned)",
             dead_bytes as f64 / 1_048_576.0
         ));
-        if t.live().is_some_and(|l| l.img_idle_wb.load(Relaxed)) {
+        if t.live()
+            .is_some_and(|l| l.img_idle_wb.load(Relaxed) || l.vpool_spill.load(Relaxed))
+            || super::vpool_spill::has_spilled()
+            || super::vpool_spill::has_work()
+        {
             let (wb_q, wb_d, wb_b, wb_c) = idle_wb_totals();
             lines.push(format!(
                 "ctl: idle write-back total: queued={wb_q}, done={wb_d} ({:.1} MiB), cancelled={wb_c}",
@@ -1665,6 +1674,12 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
                 vc.record(im, &input);
             }
             lines.push(vc.format_line());
+            if t.live().is_some_and(|l| l.vpool_spill.load(Relaxed))
+                || super::vpool_spill::has_spilled()
+                || super::vpool_spill::has_work()
+            {
+                lines.push(super::vpool_spill::stats_line());
+            }
         }
         lines
     };

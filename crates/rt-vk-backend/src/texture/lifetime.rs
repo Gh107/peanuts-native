@@ -446,6 +446,7 @@ pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
     // SAFETY: the caller's contract; an image that goes leaves its place in the list to the last one.
     unsafe {
         let c = cache();
+        super::vpool_spill::invalidate_pool(pool.addr() as u64);
         let (mut i, mut n, mut bytes) = (0, 0, 0);
         while let Some(&im) = (*c).live().get(i) {
             if (*im).pool != pool || (*im).holds != 0 || (*im).nkids != 0 {
@@ -511,9 +512,18 @@ pub unsafe extern "C" fn pn_vkb_tex_end(
         bump_image_epoch();
         pn_tex_map_del(&raw mut (*c).early, serial);
         pn_tex_map_del(&raw mut (*c).early_followed, serial);
+        super::vpool_spill::invalidate_serial(serial);
         let Some(image) = im.as_ref() else {
             return true;
         };
+        if !image.mem.is_null() && image.L.size != 0 {
+            let start = image.mem.addr() as u64;
+            super::vpool_spill::invalidate_range(
+                start,
+                start.saturating_add(image.L.size),
+                image.last_frame,
+            );
+        }
         let frame = t.frame();
         let zeros = image.mode == rt_texture::content::PnTexContent::Zero as u8;
         let [linger, stored, fresh, lingers, zeros] =

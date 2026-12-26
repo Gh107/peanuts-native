@@ -465,7 +465,7 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // Field sizes grew by 4 AtomicBool live toggles (928 -> 936 with group alignment).
+        // PnLiveControls layout lock (936 bytes, align 8; covers opt-in bool toggles).
         assert_eq!(align_of::<PnLiveControls>(), 8);
         assert_eq!(size_of::<PnLiveControls>(), 936);
 

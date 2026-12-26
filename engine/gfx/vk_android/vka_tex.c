@@ -1225,7 +1225,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             int cw = pn_tex_map_del(&g_tc.early, t->serial), tfcw = pn_tex_map_del(&g_tc.early_followed, t->serial);   // (tfcw: the follow rule's flush mark put it in g_tc.early)
             first = first_mode(t, &f, cw, tfcw); mode = first.content;
             soft = !base && soft_want(t, &f, mode);
-            g_zwant = mode == ST_ZERO && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);   // (size: pn_mem_zshare_candidate)
+            g_zwant = mode == ST_ZERO && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && !pn_vkb_vpool_spill_has(t->serial);   // (size: pn_mem_zshare_candidate)
             im = img_create_gl(t, &f);   // PEANUTS: GL interop
             if (!im) { im = img_create(t, &f, soft ? soft_levels(d_levels_of(t)) : base); if (im && t->mem) MEM_SH(pn_mem_sh_made((uint64_t)(uintptr_t)t->mem, vka_frame())); }
             g_zwant = 0;

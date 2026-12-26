@@ -58,6 +58,7 @@ pub use tiled_wb::*;
 pub use upload::*;
 pub use view_formats::*;
 pub use vk::{PnVkbFn, PnVkbTexFns};
+pub use vpool_spill::pn_vkb_vpool_spill_has;
 pub use write_back::*;
 
 use rt_config::PnLiveControls;

@@ -742,6 +742,9 @@ impl Tex {
                 }
                 self.unref(c, im);
             }
+            if !cmd.is_null() && super::vpool_spill::has_queued() {
+                super::vpool_spill::record_queued(self, c, cmd);
+            }
             (self.host.write_back.lock)(0);
         }
     }
@@ -961,6 +964,7 @@ pub unsafe extern "C" fn pn_vkb_tex_mirror_copy(
 pub extern "C" fn pn_vkb_tex_write_back_due() -> bool {
     // SAFETY: the queue is made with the device and stays; how many wait is an atomic.
     unsafe { (*cache()).write_backs.as_ref() }.is_some_and(|q| !q.is_empty())
+        || super::vpool_spill::has_queued()
 }
 
 /// Records the way back of the images that wait into `cmd`, after the last pass of a submission: before what makes the GPU's writes

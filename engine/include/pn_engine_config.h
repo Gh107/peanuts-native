@@ -1801,6 +1801,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) img_idle_wb;
     /**
+     * `DM_VK_VPOOL_SPILL`: opt-in lossless async unlinked-file spill and restore of resting virtual-pool color targets (default `false`).
+     */
+    PN_ATOMIC(bool) vpool_spill;
+    /**
      * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
      * giving the storage back).
      */
