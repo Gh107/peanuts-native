@@ -119,24 +119,24 @@ int main(void) {
     CHECK(put(tmp, sf, sn), "stand-in system font written");
     font_t sys = font_first("T_SHARED_FONT_UNSET", "standard.ttf", tmp);
     CHECK(sys.p && sys.n == sn + 8 && !memcmp(sys.p + 8, sf, sn), "the system font is taken when nothing else is set");
-    CHECK(!font_variable(&sys), "a font without an fvar table is not variable");
+    CHECK(!pn_hz_font_variable(sys.p + 8, sys.n - 8), "a font without an fvar table is not variable");
     // A list of system fonts: the first that opens (Android: RobotoStatic before the variable Roboto)
     char list[2048]; snprintf(list, sizeof list, "/nonexistent/a.ttf:%s:/nonexistent/b.ttf", tmp);
     font_t l = font_first("T_SHARED_FONT_UNSET", "standard.ttf", list);
     CHECK(l.p && l.n == sn + 8, "the first font of the list that opens is taken");
     // An sfnt header with an fvar table record is a variable font
     uint8_t vf[8 + 12 + 32] = {0}; memcpy(vf + 8, "\0\1\0\0\0\2", 6); memcpy(vf + 8 + 12, "glyf", 4); memcpy(vf + 8 + 28, "fvar", 4);
-    font_t v = {vf, sizeof vf}; CHECK(font_variable(&v), "an fvar table makes a variable font");
+    font_t v = {vf, sizeof vf}; CHECK(pn_hz_font_variable(v.p + 8, v.n - 8), "an fvar table makes a variable font");
     for (const char *p = SYSTEM_FONT; p; p = strchr(p, ':') ? strchr(p, ':') + 1 : NULL) CHECK(!strncmp(p + strcspn(p, ":") - 4, ".ttf", 4), "each system font is one TTF, not a collection");
     // What a usable font is
     uint8_t bad[512]; font_t b;
-    size_t bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 1); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) == NULL, "a plain TrueType font is usable");
-    bn = mk_sfnt(bad + 8, "true", 31, 1); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) == NULL, "an Apple 'true' font is usable");
-    bn = mk_sfnt(bad + 8, "ttcf", 31, 1); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) != NULL, "a font collection is not used");
-    bn = mk_sfnt(bad + 8, "OTTO", 31, 1); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) != NULL, "CFF outlines are not used");
-    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31 & ~4, 1); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) != NULL, "no glyf table: not used");
-    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 0); b = (font_t){bad, bn + 8}; CHECK(font_unusable(&b) != NULL, "a table outside the file: not used");
-    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 1); b = (font_t){bad, 8 + 10}; CHECK(font_unusable(&b) != NULL, "shorter than a header: not used");
+    size_t bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 1); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) == NULL, "a plain TrueType font is usable");
+    bn = mk_sfnt(bad + 8, "true", 31, 1); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) == NULL, "an Apple 'true' font is usable");
+    bn = mk_sfnt(bad + 8, "ttcf", 31, 1); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) != NULL, "a font collection is not used");
+    bn = mk_sfnt(bad + 8, "OTTO", 31, 1); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) != NULL, "CFF outlines are not used");
+    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31 & ~4, 1); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) != NULL, "no glyf table: not used");
+    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 0); b = (font_t){bad, bn + 8}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) != NULL, "a table outside the file: not used");
+    bn = mk_sfnt(bad + 8, "\0\1\0\0", 31, 1); b = (font_t){bad, 8 + 10}; CHECK(pn_hz_font_unusable(b.p + 8, b.n - 8) != NULL, "shorter than a header: not used");
     // The order of choice, per type. Folder with the standard font and a Korean one only
     uint8_t std_b[512], kr_b[512], sc_b[512], ext_b[512], tc_b[512];
     size_t std_n = mk_sfnt(std_b, "\0\1\0\0", 31, 1), kr_n = mk_sfnt(kr_b, "\0\1\0\0", 31, 1), sc_n = mk_sfnt(sc_b, "\0\1\0\0", 31, 1), ext_n = mk_sfnt(ext_b, "\0\1\0\0", 31, 1);
