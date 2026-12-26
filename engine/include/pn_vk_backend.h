@@ -806,9 +806,10 @@ extern int g_vattr_clear;
 #define PN_VKB_PRESENT_SLOTS 3
 
 /**
- * The most images a swapchain has here (`MAXIMG`).
+ * The most images a swapchain has here: as many as an Android window has buffers (`NUM_BUFFER_SLOTS`). PanVK on a Mali phone
+ * makes more than 8.
  */
-#define PN_VKB_SWAPCHAIN_IMAGES 8
+#define PN_VKB_SWAPCHAIN_IMAGES 64
 
 /**
  * Mesh draws on a device without `VK_EXT_mesh_shader`.

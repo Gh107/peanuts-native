@@ -19,8 +19,9 @@ use std::mem::transmute;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 
-/// The most images a swapchain has here (`MAXIMG`).
-pub const PN_VKB_SWAPCHAIN_IMAGES: usize = 8;
+/// The most images a swapchain has here: as many as an Android window has buffers (`NUM_BUFFER_SLOTS`). PanVK on a Mali phone
+/// makes more than 8.
+pub const PN_VKB_SWAPCHAIN_IMAGES: usize = 64;
 
 const FORMAT_RGBA8: i32 = base::FORMAT_R8G8B8A8_UNORM;
 const FORMAT_BGRA8: i32 = 44;
