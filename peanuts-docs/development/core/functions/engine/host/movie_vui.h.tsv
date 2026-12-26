@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	h264_sps_colour			moved	crates/rt-horizon/src/movie_colour.rs::sps_colour	crates/rt-horizon/src/movie_colour.rs::bt709_only_when_all_three_say_so	
+function	vui_scaling			moved	crates/rt-horizon/src/movie_colour.rs::skip_scaling_list	crates/rt-horizon/src/movie_colour.rs::a_scaling_list_of_noise_does_not_overflow	
+function	vui_u			moved	crates/rt-horizon/src/movie_colour.rs::u	crates/rt-horizon/src/movie_colour.rs::an_encoder_s_own_sps	
+function	vui_ue			moved	crates/rt-horizon/src/movie_colour.rs::ue	crates/rt-horizon/src/movie_colour.rs::an_sps_cut_short_gives_nothing	

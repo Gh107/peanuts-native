@@ -1,5 +1,5 @@
-// movie_vui.h, the colour space an H.264 SPS declares, by the SDK decoder's rule (nv12-colorspace): SPS built here bit by bit
-#include "../movie_vui.h"
+// crates/rt-horizon/src/movie_colour.rs, the colour space an H.264 SPS declares, by the SDK decoder's rule (nv12-colorspace): SPS built here bit by bit
+#include "../../include/pn_horizon.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,7 +31,7 @@ static size_t sps(uint8_t *out, int high, int vui, int sig, int full, int desc, 
 }
 static void check(int high, int vui, int sig, int full, int desc, int prim, int trc, int mat, int want_cs, int want_full) {
     uint8_t b[300]; size_t n = sps(b, high, vui, sig, full, desc, prim, trc, mat); int cs = -1, f = -1;
-    int ok = h264_sps_colour(b, n, &cs, &f);
+    int ok = pn_hz_movie_h264_colour(b, n, &cs, &f);
     if (!ok || cs != want_cs || f != want_full) { printf("FAIL high %d vui %d sig %d full %d desc %d %d/%d/%d: ok %d cs %d full %d\n", high, vui, sig, full, desc, prim, trc, mat, ok, cs, f); assert(0); }
 }
 int main(void) {
@@ -45,7 +45,7 @@ int main(void) {
         check(high, 1, 1, 0, 1, 9, 14, 9, 2, 0);      // BT.2020
         check(high, 1, 0, 0, 0, 0, 0, 0, 0, 0);       // a VUI without signal type
     }
-    uint8_t cut[4] = {0x67, 100, 0, 0}; int cs, f; assert(!h264_sps_colour(cut, sizeof cut, &cs, &f));   // too short: not read
+    uint8_t cut[4] = {0x67, 100, 0, 0}; int cs, f; assert(!pn_hz_movie_h264_colour(cut, sizeof cut, &cs, &f));   // too short: not read
     puts("movie VUI: the SPS colour space by the SDK decoder's rule (BT.601 unless all three say 709, range from the flag, no size rule), scaling lists, emulation prevention, short SPS passed");
     return 0;
 }

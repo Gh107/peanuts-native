@@ -2700,6 +2700,18 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
+ * 1 for the full range. False, with nothing written, when it cannot be read: the caller keeps its own default.
+ *
+ * # Safety
+ * `sps` is readable for `n` bytes; `matrix` and `full` are writable.
+ */
+bool pn_hz_movie_h264_colour(const uint8_t *sps,
+                             size_t n,
+                             int32_t *matrix,
+                             int32_t *full);
+
+/**
  * The layout (`PN_HZ_YUV_*`) of a MediaCodec colour format: COLOR_FormatYUV420Planar 19 and PackedPlanar 20; SemiPlanar 21,
  * PackedSemiPlanar 39, Flexible 0x7f420888 when 21 was asked for and Qualcomm's 32m 0x7fa30c04; Qualcomm's NV21 0x7fa30c00.
  */
