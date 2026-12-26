@@ -207,6 +207,8 @@ static void *linger_thread(void *arg) {
 }
 static bool sim_linger_start(const PnLingerHost *host) { linger_host = host; return spawn("give-back", linger_thread, NULL) >= 0; }
 #define pn_mem_linger_start sim_linger_start
+static bool sim_giveback_async_enabled(int32_t set, bool hal_default) { return set < 0 ? hal_default : set != 0; }
+#define pn_mem_giveback_async_enabled sim_giveback_async_enabled
 static uint64_t vka_fence_last(void) { return 0; }
 static uint64_t vka_done(void) { return 0; }
 static int vka_hung(void) { return 0; }

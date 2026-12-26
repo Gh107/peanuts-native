@@ -38,6 +38,54 @@ pub const PN_MEM_LINGER_TRIM_CUTOFF: i32 = 10;
 /// Map-count percentage at or above which lingering is disabled and all entries are evicted.
 pub const PN_MEM_LINGER_MAP_PRESSURE_CUTOFF: u32 = 65;
 
+/// Parses an integer boolean environment switch (`0` or non-numeric = `false`, non-zero integer
+/// = `true`), matching `rt_config::env_store::switch`.
+pub fn parse_unplace_async_env(raw: Option<&str>) -> bool {
+    let Some(value) = raw else {
+        return false;
+    };
+    let digits = value.trim_start().trim_start_matches(['+', '-']);
+    let mut number = digits.bytes().take_while(u8::is_ascii_digit);
+    number.any(|d| d != b'0')
+}
+
+/// Reads `DM_VK_UNPLACE_ASYNC` from `rt_config::env_store`.
+pub fn unplace_async_from_env() -> bool {
+    // SAFETY: static NUL-terminated UTF-8 key; pointer remains valid for process lifetime.
+    let ptr = unsafe { rt_config::env_store::pn_rt_env_get(c"DM_VK_UNPLACE_ASYNC".as_ptr()) };
+    if ptr.is_null() {
+        return false;
+    }
+    // SAFETY: non-null NUL-terminated string owned by `rt_config::env_store`.
+    let raw = unsafe { core::ffi::CStr::from_ptr(ptr) }.to_str().ok();
+    parse_unplace_async_env(raw)
+}
+
+/// Resolves whether GPU-retired pool unplace/give-back runs asynchronously on the give-back thread.
+///
+/// Harmonized precedence:
+/// - Explicit `DM_VK_GIVEBACK_ASYNC=0` always wins and forces synchronous give-back (even when
+///   `DM_VK_UNPLACE_ASYNC=1`).
+/// - Explicit `DM_VK_GIVEBACK_ASYNC=1` always enables async give-back.
+/// - When `DM_VK_GIVEBACK_ASYNC` is unset/auto (`< 0`), `DM_VK_UNPLACE_ASYNC=1` enables async
+///   give-back; otherwise `hal_default` applies.
+pub fn resolve_giveback_async(
+    giveback_async: i32,
+    hal_default: bool,
+    unplace_async_env: Option<&str>,
+) -> bool {
+    if giveback_async == 0 {
+        return false;
+    }
+    if giveback_async > 0 {
+        return true;
+    }
+    if parse_unplace_async_env(unplace_async_env) {
+        return true;
+    }
+    hal_default
+}
+
 /// Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps
 /// `[req_lo, req_hi)` and does not match it exactly.
 ///
@@ -846,5 +894,41 @@ mod tests {
         assert!(!should_evict_for_cover(0x3000, 0x1000, 0x1000, 0x3000));
         assert!(!should_evict_for_cover(0x1000, 0x2000, 0x2000, 0x2000));
         assert!(!should_evict_for_cover(0x1000, 0x2000, 0x3000, 0x1000));
+    }
+
+    #[test]
+    fn resolve_giveback_async_combinations() {
+        // Default (DM_VK_UNPLACE_ASYNC unset): follows giveback_async, else HAL default.
+        assert!(!resolve_giveback_async(-1, false, None));
+        assert!(resolve_giveback_async(-1, true, None));
+        assert!(!resolve_giveback_async(0, true, None));
+        assert!(resolve_giveback_async(1, false, None));
+
+        // DM_VK_UNPLACE_ASYNC=1 enables async when giveback_async is unset/auto (-1).
+        assert!(resolve_giveback_async(-1, false, Some("1")));
+        assert!(resolve_giveback_async(-1, true, Some("1")));
+        assert!(resolve_giveback_async(1, false, Some("1")));
+
+        // Explicit DM_VK_GIVEBACK_ASYNC=0 wins over DM_VK_UNPLACE_ASYNC=1.
+        assert!(!resolve_giveback_async(0, false, Some("1")));
+        assert!(!resolve_giveback_async(0, true, Some("1")));
+
+        // DM_VK_UNPLACE_ASYNC=0 leaves auto (-1) at HAL default and does not disable explicit 1.
+        assert!(!resolve_giveback_async(-1, false, Some("0")));
+        assert!(resolve_giveback_async(-1, true, Some("0")));
+        assert!(resolve_giveback_async(1, false, Some("0")));
+        assert!(!resolve_giveback_async(0, true, Some("0")));
+    }
+
+    #[test]
+    fn parse_unplace_async_env_cases() {
+        assert!(!parse_unplace_async_env(None));
+        assert!(!parse_unplace_async_env(Some("")));
+        assert!(!parse_unplace_async_env(Some("0")));
+        assert!(!parse_unplace_async_env(Some(" 0 ")));
+        assert!(!parse_unplace_async_env(Some("abc")));
+        assert!(parse_unplace_async_env(Some("1")));
+        assert!(parse_unplace_async_env(Some(" 1 ")));
+        assert!(parse_unplace_async_env(Some("2")));
     }
 }

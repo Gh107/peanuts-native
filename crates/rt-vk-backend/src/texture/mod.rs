@@ -20,6 +20,7 @@ mod formats;
 mod images;
 mod lifetime;
 mod limit;
+mod park;
 mod pool;
 mod read;
 mod registry;
@@ -48,6 +49,10 @@ pub use images::*;
 pub(crate) use lifetime::image_epoch;
 pub use lifetime::*;
 pub use limit::*;
+pub use park::{
+    IMG_PARK_MAX_BYTES, IMG_PARK_MAX_COUNT, IMG_PARK_MAX_FRAMES, park_frames_from_env,
+    parse_park_frames, pn_vkb_img_park_drain,
+};
 pub(crate) use pool::tail_begins;
 pub use pool::*;
 pub use read::*;

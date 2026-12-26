@@ -1594,7 +1594,7 @@ static void gb_sweep(void) {
 static void gb_start(void) {
     static const PnLingerHost host = {mono_ns, vka_fence_last, vka_done, vka_hung, gb_sweep};
     const int set = MEM_CFG_I32(mem.giveback_async, -1);
-    g_gb_ok = (set < 0 ? vka_hal_defaults()->pool_giveback_thread : set) && pn_mem_linger_start(&host);
+    g_gb_ok = pn_mem_giveback_async_enabled(set, vka_hal_defaults()->pool_giveback_thread) && pn_mem_linger_start(&host);
 }
 static void gb_make(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, gb_start); }
 static bool gb_later(void) { return g_gb_ok && frees_late(); }   // (a driver not known yet, or one that takes the range down: on the game's thread, which waits)

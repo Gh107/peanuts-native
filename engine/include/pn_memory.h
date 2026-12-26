@@ -2673,6 +2673,15 @@ bool pn_mem_linger_later(uint64_t lo,
                          const struct PnSegLingerCfg *cfg);
 
 /**
+ * Resolves whether GPU-retired pool unplace/give-back should run asynchronously on the
+ * give-back thread, combining `DM_VK_GIVEBACK_ASYNC` (`-1` = auto, `0` = sync, `1` = async),
+ * the HAL default, and `DM_VK_UNPLACE_ASYNC` read from `rt_config::env_store`.
+ *
+ * Explicit `DM_VK_GIVEBACK_ASYNC=0` always wins over `DM_VK_UNPLACE_ASYNC=1`.
+ */
+bool pn_mem_giveback_async_enabled(int32_t giveback_async, bool hal_default);
+
+/**
  * Starts the give-back thread; `false`: there is none (logged).
  *
  * It lets the GPU finish what it has before it takes a segment: until then the segment is there for a new pool. It only looks

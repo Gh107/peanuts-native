@@ -407,7 +407,7 @@ impl Tex {
         let family = (!zeroed && !residency && !buffer)
             .then(|| self.family(a, t, &im))
             .flatten();
-        let family = self.create(t, &mut im, &mut plan, family, residency)?;
+        let (family, parked) = self.create(t, &mut im, &mut plan, family, residency)?;
         let mut needs = MemoryRequirements::default();
         // SAFETY: the image just made.
         unsafe { (self.vk.image_requirements)(self.device(), im.img as u64, &mut needs) };
@@ -422,7 +422,10 @@ impl Tex {
                 .map_err(Some)?;
             return Ok(im);
         }
-        if self
+        if parked {
+            bytes.own = im.bytes;
+            bytes.made = 0;
+        } else if self
             .bind(a, t, &mut im, &plan, &needs, kind, zeroed, family, bytes)
             .is_none()
         {
@@ -910,7 +913,8 @@ impl Tex {
         (found != 0).then_some((w, h))
     }
 
-    /// Creates the image, without the usage the driver does not take; the family it may still join.
+    /// Creates the image (or reuses a parked exact match), without the usage the driver does not
+    /// take; returns the family it may still join and whether the image came from [`super::park`].
     fn create(
         &self,
         t: &PnNvnTexture,
@@ -918,7 +922,7 @@ impl Tex {
         plan: &mut Plan,
         mut family: Option<(u32, u32)>,
         residency: bool,
-    ) -> Result<Option<(u32, u32)>, Option<Refused>> {
+    ) -> Result<(Option<(u32, u32)>, bool), Option<Refused>> {
         let mut limits = ImageFormatProperties::default();
         for less in [
             USAGE_STORAGE,
@@ -938,6 +942,33 @@ impl Tex {
         im.cflags = plan.flags;
         im.nvf = plan.views.n;
         im.vf = plan.views.list.map(|f| f as i32);
+        if !residency
+            && family.is_none()
+            && !plan.plain
+            && im.depth == 1
+            && !super::lifetime::lock_free_pressed()
+            && super::park::is_enabled()
+        {
+            let key = super::park::ImageParkKey {
+                vk_format: im.f.vk,
+                width: im.w,
+                height: im.h,
+                mips: im.levels,
+                layers: im.layers,
+                samples: im.samples,
+                tiling: 0,
+                usage: im.usage,
+                flags: plan.flags,
+                image_type: plan.kind,
+            };
+            let view_list = super::park::ImageParkViewList::from_slice(im.nvf, &im.vf);
+            if let Some(parked) = super::park::park_try_take(self, &key, &view_list, false) {
+                im.img = parked.img as *mut _;
+                im.m = parked.mem;
+                im.bytes = parked.bytes;
+                return Ok((None, true));
+            }
+        }
         let size = [im.w, im.h];
         let mut made = self.create_image(im, plan, size, plan.plain || family.is_some());
         if made.is_err() && family.is_some() {
@@ -947,7 +978,10 @@ impl Tex {
         match made {
             Ok(img) => {
                 im.img = img as *mut _;
-                Ok(family)
+                if self.dev.compression_control && (plan.plain || family.is_some()) {
+                    super::park::park_mark_plain(img);
+                }
+                Ok((family, false))
             }
             Err(r) if residency => {
                 static SAID: AtomicI32 = AtomicI32::new(0);
