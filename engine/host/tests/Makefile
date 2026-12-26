@@ -380,9 +380,9 @@ $(B)/t_vorbis: t_vorbis.c ../../../third_party/stb_vorbis/stb_vorbis.c | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare -o $@ t_vorbis.c -lm
 $(B)/t_vorbis_divides: t_vorbis.c ../../../third_party/stb_vorbis/stb_vorbis.c | $(B)
 	$(CLANG) -O1 -g -DSTB_VORBIS_DIVIDES_IN_RESIDUE -Wno-unused-function -Wno-tautological-compare -o $@ t_vorbis.c -lm
-run: $(B)/t_movie_vui   # nv12-colorspace from the SPS (movie_vui.h)
-$(B)/t_movie_vui: t_movie_vui.c ../movie_vui.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_movie_vui.c
+run: $(B)/t_movie_vui   # nv12-colorspace from the SPS (rt-horizon movie_colour.rs)
+$(B)/t_movie_vui: t_movie_vui.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_movie_vui.c $(call RT_LINK,horizon)
 $(B)/t_movie_avc: t_movie_avc.c ../hle_movie.c ../hle_movie_avc.c ../hle_movie_avc.h $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis -Wl,-dead_strip $(WEAK_HOST) -o $@ t_movie_avc.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) \
 		-framework AudioToolbox -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
@@ -498,9 +498,9 @@ $(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c
 # plat/movie_avc_android.c on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
 run: $(B)/t_android_mavc
-MAVC_DEPS = t_android_mavc.c ../plat/movie_avc_android.c ../android/av_android.h ../hle_movie_avc.h ../movie_vui.h stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h stub_media/game_profile.h
+MAVC_DEPS = t_android_mavc.c ../plat/movie_avc_android.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_horizon.h $(RT_LIB) stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h stub_media/game_profile.h
 $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -Istub_media -D_GNU_SOURCE -Istub_aaudio -I.. -o $@ t_android_mavc.c
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -Istub_media -D_GNU_SOURCE -Istub_aaudio -I.. -o $@ t_android_mavc.c $(call RT_LINK,horizon)
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)

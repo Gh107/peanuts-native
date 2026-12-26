@@ -1987,6 +1987,18 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
+ * 1 for the full range. False, with nothing written, when it cannot be read: the caller keeps its own default.
+ *
+ * # Safety
+ * `sps` is readable for `n` bytes; `matrix` and `full` are writable.
+ */
+bool pn_hz_movie_h264_colour(const uint8_t *sps,
+                             size_t n,
+                             int32_t *matrix,
+                             int32_t *full);
+
+/**
  * The picture size a VP9 key frame declares; false, with `w` and `h` as they were, for any other packet.
  *
  * # Safety

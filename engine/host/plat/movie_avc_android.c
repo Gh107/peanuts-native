@@ -6,7 +6,7 @@
 #include "../dm.h"
 #include "../../include/pn_rt_env.h"
 #include "../hle_movie_avc.h"
-#include "../movie_vui.h"   // mavc_colour
+#include "../../include/pn_horizon.h"   // mavc_colour
 #include "../android/av_android.h"
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -53,7 +53,7 @@ void mavc_drop(mavc *a) {
 void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->held); free(a->au); free(a); }
 int mavc_queued(const mavc *a) { return a->nq; }
 void mavc_set_rgba(mavc *a) { if (a) a->rgba = 1; }   // converted at mavc_take: the decoder stays as it is
-int mavc_colour(const mavc *a, int *bt709, int *full) { return a && a->nsps && h264_sps_colour(a->sps, (size_t)a->nsps, bt709, full); }   // hle_movie.c's nv12-colorspace, from the SPS as the SDK's decoder reads it (movie_vui.h), not MediaCodec's default by size
+int mavc_colour(const mavc *a, int *bt709, int *full) { return a && a->nsps && pn_hz_movie_h264_colour(a->sps, (size_t)a->nsps, bt709, full); }   // hle_movie.c's nv12-colorspace, from the SPS as the SDK's decoder reads it (rt-horizon movie_colour.rs), not MediaCodec's default by size
 
 static void keep_ps(mavc *a, const uint8_t *nal, size_t n) {
     int t = nal[0] & 31; uint8_t *dst = t == 7 ? a->sps : a->pps; int *dn = t == 7 ? &a->nsps : &a->npps;

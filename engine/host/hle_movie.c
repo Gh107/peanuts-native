@@ -809,7 +809,7 @@ HLE_FORCE("_ZN5movie7Decoder24AcquireOutputBufferIndexEPiPlPjS1_", "movie decode
     if (!r) MD_TRACE(d, 8, "AcquireOutputBufferIndex → index %d time %lld flags %#x left %d", *idx, (long long)*pts, *flags, *left);
     return r;
 }
-// nv12-colorspace, the YUV → RGB matrix of an NV12 output, as the SDK sets it (movie_vui.h): 1 BT.601 limited range, 2 BT.601 full, 3 BT.709 limited,
+// nv12-colorspace, the YUV → RGB matrix of an NV12 output, as the SDK sets it (rt-horizon movie_colour.rs): 1 BT.601 limited range, 2 BT.601 full, 3 BT.709 limited,
 // 4 BT.709 full, 5 BT.2020 (the first four are the matrices of Kirby Star Allies' movie player, main+0x1529d8 on 4.0.0a, which indexes them by the key minus 1). Without the key
 // FindInt32 leaves 0, and that player takes its default matrix, all zeros: every movie drew black, its sound playing. The stream's declared colour space and range (the
 // SPS's VUI for H.264, the VP9 header); a stream that declares none is BT.601 limited, as with the SDK's decoder, whatever its size
