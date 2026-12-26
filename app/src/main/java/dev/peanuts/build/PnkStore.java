@@ -753,8 +753,8 @@ public final class PnkStore {
     /** The tables a kit's shader set may place (shaders/<set>/, at its top), the names shader_split.py and the shader tools write; anything else is not placed */
     static final Set<String> SHADER_TABLES = new HashSet<>(Arrays.asList(
             "shader_map.tsv", "shader_map.tsv.conflicts.tsv", "shader_facts.tsv", "shader_facts_manual.tsv", "shader_pairs.tsv", "shader_pairs_optional.tsv",
-            "shader_files.tsv", "shader_optional.tsv", "pso_manifest.tsv", "pso_pairs.tsv", "pso_pairs_optional.tsv", "bf_want.tsv", "dual_want.tsv",
-            "gl_capture.tsv", "vk_capture.tsv", "vk_delta.tsv", "geo_mesh.tsv"));
+            "shader_files.tsv", "shader_optional.tsv", "shader_edits.bin", "shader_edits_optional.bin", "shader_first.tsv", "pso_manifest.tsv", "pso_pairs.tsv",
+            "pso_pairs_optional.tsv", "bf_want.tsv", "dual_want.tsv", "gl_capture.tsv", "vk_capture.tsv", "vk_delta.tsv", "geo_mesh.tsv"));
     /** The seeds a kit may place (seeds/, at its top): the Vulkan replay's prewarm seed */
     static final Set<String> SEEDS = new HashSet<>(Arrays.asList("vk_prewarm.bin"));
 

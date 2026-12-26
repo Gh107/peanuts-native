@@ -16,7 +16,7 @@ use pnk_format::{
 use pnk_profile::RuntimeProfile;
 
 /// The tables of the shader chain, which a kit carries in `shaders/base/` (PnkStore.SHADER_TABLES).
-const SHADER_TABLES: [&str; 17] = [
+const SHADER_TABLES: [&str; 20] = [
     "shader_facts.tsv",
     "shader_facts_manual.tsv",
     "shader_map.tsv",
@@ -25,6 +25,9 @@ const SHADER_TABLES: [&str; 17] = [
     "shader_pairs_optional.tsv",
     "shader_files.tsv",
     "shader_optional.tsv",
+    "shader_edits.bin",
+    "shader_edits_optional.bin",
+    "shader_first.tsv",
     "pso_pairs.tsv",
     "pso_pairs_optional.tsv",
     "pso_manifest.tsv",
@@ -377,6 +380,39 @@ mod tests {
         assert_eq!(pnk.manifest.source, None);
         let builds: Vec<&str> = pnk.manifest.builds.keys().map(String::as_str).collect();
         assert_eq!(builds, ["1.0.0", "1.0.0 (1)"]);
+    }
+
+    #[test]
+    fn shader_edits_and_first_tables_go_to_shaders_base() {
+        let extra = [
+            (format!("dm/games/{ID}/shader_edits.bin"), "ed"),
+            (format!("dm/games/{ID}/shader_edits_optional.bin"), "eo"),
+            (format!("dm/games/{ID}/shader_first.tsv"), "a\tb\n"),
+        ];
+        let refs: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let kit = Kit::new("shader-edits-first", &refs);
+        let answer: serde_json::Value = serde_json::from_str(&kit.convert().unwrap()).unwrap();
+        assert_eq!(answer["ok"], true);
+        let pnk = pnk::load(&fs::read(kit.out()).unwrap(), &TrustPolicy::default()).unwrap();
+        assert_eq!(
+            pnk.container.get("shaders/base/shader_edits.bin"),
+            Some(&b"ed"[..])
+        );
+        assert_eq!(
+            pnk.container.get("shaders/base/shader_edits_optional.bin"),
+            Some(&b"eo"[..])
+        );
+        assert_eq!(
+            pnk.container.get("shaders/base/shader_first.tsv"),
+            Some(&b"a\tb\n"[..])
+        );
+        for name in [
+            "profile/shader_edits.bin",
+            "profile/shader_edits_optional.bin",
+            "profile/shader_first.tsv",
+        ] {
+            assert_eq!(pnk.container.get(name), None, "{name}");
+        }
     }
 
     #[test]
