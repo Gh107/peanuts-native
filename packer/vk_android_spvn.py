@@ -12,7 +12,7 @@ import ctypes, hashlib, os, subprocess, sys
 import vk_android_spv as spv
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUST_SOURCE = '3b43f8d9e50341cde243cad25cd404f6daabbe06378ee6b1e7699482290be69c'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
+RUST_SOURCE = 'dba2dc655abf5f88bb534c25878f009dd51a85e5159abf222d45fb510a1bbaf2'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
 CRATES = os.path.join(HERE, '..', 'crates')
 RUST_SRC = os.path.join(CRATES, 'spv-passes', 'src')
 
@@ -198,7 +198,7 @@ def rawload_mode():
     if v is None or v == '': return 1
     try: m = int(v, 0)
     except ValueError: return 1
-    return m if m in (0, 1, 2) else 1
+    return 0 if m == 0 else 1
 def cache_raw_loads(m, tables):
     mode = rawload_mode()
     if mode == 0 or not tables: return 0

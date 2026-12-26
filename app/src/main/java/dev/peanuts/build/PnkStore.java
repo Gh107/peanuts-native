@@ -2455,10 +2455,6 @@ public final class PnkStore {
             if (!fsNanZero.isEmpty() && !blocked.contains("DM_VK_FS_NAN_ZERO")) {
                 out.put("DM_VK_FS_NAN_ZERO", fsNanZero);
             }
-            String meshOcc = parseHexKeyListValue(hints.get("mesh_occlusion"));
-            if (!meshOcc.isEmpty() && !blocked.contains("DM_VK_MESH_OCCLUSION")) {
-                out.put("DM_VK_MESH_OCCLUSION", meshOcc);
-            }
         }
 
         Map<String, String> gpu = sections.get("policies.gpu");
@@ -2600,6 +2596,8 @@ public final class PnkStore {
         return s != null && "true".equalsIgnoreCase(s.trim());
     }
 
+    private static final int MAX_SHADER_HINT_KEYS = 32;
+
     private static String parseHexKeyListValue(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
@@ -2608,12 +2606,13 @@ public final class PnkStore {
         if (inner.isEmpty()) return "";
         List<String> keys = new ArrayList<>();
         for (String part : inner.split(",")) {
+            if (keys.size() >= MAX_SHADER_HINT_KEYS) break;
             String tok = unquoteTomlScalar(part);
             if (tok == null) continue;
             tok = tok.trim();
             if (tok.isEmpty()) continue;
             String hex = tok.startsWith("0x") || tok.startsWith("0X") ? tok.substring(2) : tok;
-            if (hex.isEmpty() || hex.length() > 16) continue;
+            if (hex.length() < 8 || hex.length() > 16) continue;
             boolean valid = true;
             for (int i = 0; i < hex.length(); i++) {
                 char c = hex.charAt(i);

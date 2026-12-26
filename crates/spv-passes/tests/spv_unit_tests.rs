@@ -414,7 +414,7 @@ fn fallback_shapes_return_err_and_spvn_fallback() {
     ));
     assert!(matches!(
         m2.call_pass(P_CACHE_RAW_LOADS, &[1, 2]),
-        Err(SpvError::Fallback { ref detail, .. }) if detail.contains("extended")
+        Err(SpvError::Fallback { ref detail, .. }) if detail.contains("raw GlobalToStorage helper")
     ));
     assert!(matches!(
         m2.promote_locals(),

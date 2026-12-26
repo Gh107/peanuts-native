@@ -1078,6 +1078,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             String outdated = dev.peanuts.build.GenericProfile.outdated(this, id, packDir);
             if (outdated != null) throw new IOException(outdated);
             env.addAll(dev.peanuts.build.GenericProfile.envLines(this, id, packDir));   // PEANUTS: packDir: a modded variant's own profile.bin (GenericProfile)   // PEANUTS: -PnxGenericHost=true DM_PROFILE_PATH/DM_PROFILE_SEED; empty list otherwise
+            java.util.Set<String> userKeys = new java.util.HashSet<>();
+            for (String line : user) {
+                int eq = line.indexOf('=');
+                if (eq > 0) userKeys.add(line.substring(0, eq).trim());
+            }
+            boolean ramSaverExplicit = Prefs.of(this).contains(Prefs.gameKey("ram_saver", id));
+            env.addAll(dev.peanuts.build.GenericProfile.runtimeEnvLines(this, id, userKeys, ramSaverExplicit));
             dev.peanuts.build.PnkStore.Compat compat = dev.peanuts.build.PnkStore.compat(this, id);   // the signed .pnk kits' fix tables (pnk-kits.md "Fix table"): the host loads them before any device
             if (!compat.load.isEmpty()) env.add("DM_COMPAT_KITS=" + compat.env());
             if (Pack.guestVulkan(id)) {  // PEANUTS: authorize guest Vulkan only for a verified build, not an env.txt override.

@@ -140,6 +140,9 @@ public final class RuntimeEnvBridgeJvmTest {
         String toml = ""
             + "[shader_hints]\\n"
             + "fs_nan_zero = [\\n"
+            + "  \\"0\\",\\n"
+            + "  \\"1\\",\\n"
+            + "  \\"dead\\",\\n"
             + "  \\"0xDEADBeef00001111\\", # inline comment\\n"
             + "  \\"0123456789ABCDEF\\",\\n"
             + "  \\"not-hex\\",\\n"
@@ -155,7 +158,7 @@ public final class RuntimeEnvBridgeJvmTest {
             + "[legacy_env]\\n"
             + "DM_VK_OCCLUSION = \\"1\\"\\n"
             + "DM_VK_RC_GPU = \\"1\\"\\n"
-            + "DM_VK_RAWLOAD = \\"2\\"\\n"
+            + "DM_VK_RAWLOAD = \\"1\\"\\n"
             + "DM_VK_PROFILE_EDITS = \\"1\\"\\n"
             + "DM_VK_MESH_PAYLOAD_DIRECT = \\"1\\"\\n"
             + "DM_VK_IMG_PARK = \\"1\\"\\n"
@@ -171,18 +174,30 @@ public final class RuntimeEnvBridgeJvmTest {
 
         List<String> lines = PnkStore.parseRuntimeEnvLines(toml, Collections.emptySet());
         check(lines.contains("DM_VK_FS_NAN_ZERO=deadbeef00001111,0123456789abcdef"), "fs_nan_zero: " + lines);
-        check(lines.contains("DM_VK_MESH_OCCLUSION=aabbccdd00112233,445566778899aabb"), "mesh_occlusion: " + lines);
         check(lines.contains("DM_VK_TEX_MIP_WRITEBACK=1"), "tex_mip_writeback: " + lines);
         check(lines.contains("DM_MEM_FILEBACK=1"), "ram_saver fileback: " + lines);
         check(lines.contains("DM_VK_IMG_DEAD=1"), "ram_saver img_dead: " + lines);
-        check(lines.contains("DM_VK_RAWLOAD=2"), "legacy rawload: " + lines);
+        check(lines.contains("DM_VK_RAWLOAD=1"), "legacy rawload: " + lines);
         check(lines.contains("DM_VK_PRESENT_SCALE=1.25"), "legacy present_scale: " + lines);
         check(lines.contains("DM_QOS_MAP=1"), "legacy qos_map: " + lines);
         for (String l : lines) {
+            check(!l.startsWith("DM_VK_MESH_OCCLUSION="), "must not emit DM_VK_MESH_OCCLUSION: " + l);
             check(!l.startsWith("DM_OOT_"), "rejected DM_OOT_*: " + l);
             check(!l.startsWith("DM_SAVE="), "rejected DM_SAVE: " + l);
             check(!l.startsWith("UNLISTED_KEY="), "rejected UNLISTED_KEY: " + l);
         }
+
+        // Enforce 32-key cap and reject short hex entries (< 8 chars).
+        StringBuilder capToml = new StringBuilder("[shader_hints]\\nfs_nan_zero = [");
+        for (int i = 1; i <= 40; i++) {
+            if (i > 1) capToml.append(", ");
+            capToml.append('"').append(String.format(java.util.Locale.ROOT, "%016x", i)).append('"');
+        }
+        capToml.append("]\\n");
+        List<String> capLines = PnkStore.parseRuntimeEnvLines(capToml.toString(), Collections.emptySet());
+        check(capLines.size() == 1 && capLines.get(0).startsWith("DM_VK_FS_NAN_ZERO="), "cap line: " + capLines);
+        String[] emittedKeys = capLines.get(0).substring("DM_VK_FS_NAN_ZERO=".length()).split(",");
+        check(emittedKeys.length == 32, "expected 32 keys, got " + emittedKeys.length);
 
         // User-override precedence: caller/user keys are never overwritten.
         Set<String> overrides = new HashSet<>();
@@ -196,7 +211,7 @@ public final class RuntimeEnvBridgeJvmTest {
             check(!l.startsWith("DM_VK_TEX_MIP_WRITEBACK="), "override writeback: " + l);
             check(!l.startsWith("DM_MEM_FILEBACK="), "override ram_saver: " + l);
         }
-        check(filtered.contains("DM_VK_MESH_OCCLUSION=aabbccdd00112233,445566778899aabb"), "kept mesh_occlusion");
+        check(filtered.contains("DM_VK_PREWARM=2"), "kept DM_VK_PREWARM");
 
         // File-based kit directory test.
         File kitDir = Files.createTempDirectory("pnk-rt-kit").toFile();

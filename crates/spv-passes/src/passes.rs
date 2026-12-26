@@ -1854,12 +1854,11 @@ impl SpvModule {
             return Ok(0);
         }
         if self.has_raw_helper()? {
-            let msg = if mode == 2 {
-                "extended raw GlobalToStorage helper caching requires Python lowering"
-            } else {
-                "raw GlobalToStorage helper requires Python lowering"
-            };
-            return Err(SpvError::fallback("cache_raw_loads", line!(), msg));
+            return Err(SpvError::fallback(
+                "cache_raw_loads",
+                line!(),
+                "raw GlobalToStorage helper requires Python lowering",
+            ));
         }
         Ok(0)
     }
