@@ -10,17 +10,19 @@
 //! # Wave 12 C hook specification (not yet active; default OFF)
 //!
 //! This module currently implements only the pure eligibility classifier, overflow-safe
-//! subresource copy planner, backing-store compression/file-back policy, and opt-in census
-//! accounting. No image is evicted here without a restore path.
+//! subresource copy planner, backing-store compression/file-back policy, and opt-in dry-run census
+//! accounting (currently emitted alongside `DM_VK_IMG_IDLE_WB` in `pn_vkb_tex_census()`). No image
+//! is evicted here without a restore path; Wave 12 will register `DM_VK_VPOOL_SPILL` through
+//! `rt-config` + `env_switches.tsv` when eviction is implemented.
 //!
 //! Activating lossless spill/restore in Wave 12 needs:
-//! 1. **Spill (evict)** in `limit.rs` (when `vpool_spill_enabled()` and under memory pressure):
+//! 1. **Spill (evict)** in `limit.rs` (under memory pressure when the Wave 12 switch is enabled):
 //!    - Allocate a staging buffer sized to `plan.staging_size` (capped at `VPOOL_SPILL_MAX_BYTES`).
 //!    - Record `vkCmdCopyImageToBuffer` for each `VpoolSpillSubres` in `plan.copies` (from
 //!      `VK_IMAGE_LAYOUT_GENERAL` for `VK_IMAGE_ASPECT_COLOR_BIT`).
 //!    - After the copy fence completes, read staging bytes into either an unlinked flash file
 //!      (`pread`/`pwrite`) or an LZ4-compressed host buffer, rejecting entries that fail
-//!      `VpoolBackingPolicy::accepts(raw_bytes, stored_bytes, file_backed)`.
+//!      `VpoolBackingPolicy::accepts(&self, raw_bytes, stored_bytes)`.
 //!    - Store metadata keyed by `(serial, mem_addr, w, h, depth, levels, layers, vk_fmt)` and
 //!      evict the Vulkan image with `give_up`.
 //! 2. **Restore (recreate)** in `vka_tex.c` (`first_mode` / image creation before `ST_ZERO` clear):
@@ -32,13 +34,10 @@
 //!      its pool is finalized so host backing storage never leaks.
 
 use crate::diag::cfmt::Hex;
-use rt_config::pn_rt_env_get;
 use rt_texture::bcn::is_bcn_nvn_format;
 use rt_texture::image::PnTexImg;
 use rt_texture::texlimit::PN_TEX_TL_GPU_FRAMES;
-use std::ffi::CStr;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// `NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS` (`0x1`).
 pub(super) const POOL_CPU_NO_ACCESS: u32 = 0x1;
@@ -52,39 +51,6 @@ pub(super) const VPOOL_SPILL_MAX_COPIES: usize = 96;
 pub(super) const VPOOL_SPILL_MAX_BYTES: u64 = 32 << 20;
 /// Staging offset alignment matching Vulkan buffer copy requirements.
 pub(super) const VPOOL_SPILL_ALIGN: u64 = 16;
-
-/// Cached `DM_VK_VPOOL_SPILL` switch: `0` = uninitialized, `1` = off, `2` = on.
-static VPOOL_SPILL_ENV: AtomicU8 = AtomicU8::new(0);
-
-/// Returns whether the opt-in `DM_VK_VPOOL_SPILL` switch is enabled (default `false`).
-pub(super) fn vpool_spill_enabled() -> bool {
-    match VPOOL_SPILL_ENV.load(Relaxed) {
-        1 => return false,
-        2 => return true,
-        _ => {}
-    }
-    let on = parse_spill_env();
-    VPOOL_SPILL_ENV.store(if on { 2 } else { 1 }, Relaxed);
-    on
-}
-
-fn parse_spill_env() -> bool {
-    // SAFETY: static NUL-terminated ASCII key.
-    let ptr = unsafe { pn_rt_env_get(c"DM_VK_VPOOL_SPILL".as_ptr()) };
-    if ptr.is_null() {
-        return false;
-    }
-    // SAFETY: `pn_rt_env_get` returns a NUL-terminated string valid for the process lifetime.
-    let s = unsafe { CStr::from_ptr(ptr) }.to_bytes();
-    parse_spill_flag(s)
-}
-
-fn parse_spill_flag(val: &[u8]) -> bool {
-    matches!(
-        val,
-        b"1" | b"true" | b"TRUE" | b"on" | b"ON" | b"yes" | b"YES"
-    )
-}
 
 /// Classification of an eligible virtual-pool GPU render target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,6 +288,7 @@ pub(super) fn plan_vpool_spill(
         || geom.depth == 0
         || geom.layers == 0
         || geom.levels == 0
+        || (geom.depth > 1 && geom.layers > 1)
     {
         return Err(VpoolSpillSkip::InvalidGeometry);
     }
@@ -499,7 +466,7 @@ impl VpoolSpillCensus {
     pub(super) fn format_line(&self) -> String {
         let mib = |b: u64| b as f64 / 1_048_576.0;
         let mut line = format!(
-            "ctl: vpool spill candidates (DM_VK_VPOOL_SPILL, dry-run): color={:.1} MiB ({}), depth={:.1} MiB ({}), msaa={:.1} MiB ({}), shared={:.1} MiB ({}), over_cap={:.1} MiB ({}), other={:.1} MiB ({})",
+            "ctl: vpool spill candidates (dry-run): color={:.1} MiB ({}), depth={:.1} MiB ({}), msaa={:.1} MiB ({}), shared={:.1} MiB ({}), over_cap={:.1} MiB ({}), other={:.1} MiB ({})",
             mib(self.eligible_bytes),
             self.eligible_n,
             mib(self.depth_bytes),
@@ -553,17 +520,6 @@ mod tests {
             levels: 1,
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn vpool_spill_env_defaults_off_and_parses_booleans() {
-        assert!(!parse_spill_flag(b""));
-        assert!(!parse_spill_flag(b"0"));
-        assert!(!parse_spill_flag(b"false"));
-        assert!(parse_spill_flag(b"1"));
-        assert!(parse_spill_flag(b"true"));
-        assert!(parse_spill_flag(b"on"));
-        assert!(!vpool_spill_enabled());
     }
 
     #[test]
@@ -708,6 +664,21 @@ mod tests {
         assert_eq!(
             plan_vpool_spill(&huge, VPOOL_SPILL_MAX_BYTES),
             Err(VpoolSpillSkip::ExceedsCap)
+        );
+        // Combined 3D depth > 1 and array layers > 1 is invalid in Vulkan.
+        assert_eq!(
+            plan_vpool_spill(
+                &VpoolSpillGeom {
+                    w: 16,
+                    h: 16,
+                    depth: 2,
+                    layers: 2,
+                    levels: 1,
+                    bpb: 4,
+                },
+                VPOOL_SPILL_MAX_BYTES
+            ),
+            Err(VpoolSpillSkip::InvalidGeometry)
         );
     }
 

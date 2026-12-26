@@ -192,16 +192,15 @@ impl Tex {
             bpb: im.f.bpb,
             is_bcn_nvn: is_bcn_nvn_format(im.d.format),
             tex_flags: im.d.flags as u32,
-            pgen_live_match: im.pgen != 0,
+            pgen_live_match: true,
             pool_sparse: false,
             pool_flags: 0,
         };
         if !tiled_wb_kind_layered(&kind) {
-            return if im.pgen == 0 {
-                IdleWbCheck::Pool
-            } else {
-                IdleWbCheck::Kind
-            };
+            return IdleWbCheck::Kind;
+        }
+        if im.pgen == 0 {
+            return IdleWbCheck::Pool;
         }
         let mut sparse = 0;
         // SAFETY: a plain query with room for its answers.

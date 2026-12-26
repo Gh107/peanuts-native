@@ -1644,8 +1644,6 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
                 wb_b as f64 / 1_048_576.0
             ));
             lines.push(idle_wb_skips_line());
-        }
-        if super::vpool_spill::vpool_spill_enabled() {
             let mut vc = super::vpool_spill::VpoolSpillCensus::default();
             for im in t.images(c) {
                 let a = around(im);
