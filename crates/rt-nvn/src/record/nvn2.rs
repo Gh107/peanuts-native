@@ -180,7 +180,12 @@ unsafe extern "C" fn multi_draw_mesh_tasks_indirect(
     };
     let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasksIndirect");
     for i in 0..n {
-        draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
+        draw_mesh(
+            c,
+            0,
+            0,
+            indirect.wrapping_add((i as u64).wrapping_mul(step)),
+        );
     }
 }
 
@@ -221,7 +226,12 @@ unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect(
     warn_mesh_3d_indirect();
     let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasks3DIndirect");
     for i in 0..n {
-        draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
+        draw_mesh(
+            c,
+            0,
+            0,
+            indirect.wrapping_add((i as u64).wrapping_mul(step)),
+        );
     }
 }
 
@@ -564,11 +574,7 @@ extern "C" fn builder_get_preset(b: &Dlss) -> c_int {
 
 /// Copies up to `max_count` stored texture IDs into `ids` and returns the count written (or the stored count when `ids` is null).
 /// Logs `[RED]` once if more than [`DLSS_MAX_TEXTURE_IDS`] IDs were originally passed to `SetTextureIDs`.
-unsafe extern "C" fn builder_get_texture_ids(
-    b: &Dlss,
-    ids: *mut c_int,
-    max_count: c_int,
-) -> c_int {
+unsafe extern "C" fn builder_get_texture_ids(b: &Dlss, ids: *mut c_int, max_count: c_int) -> c_int {
     if b.texture_id_overflow != 0 {
         log_first!(
             1,
@@ -729,11 +735,7 @@ unsafe extern "C" fn set_input_size(p: &mut Parameters, w: c_int, h: c_int) {
     (p.width, p.height) = (w, h);
 }
 
-unsafe extern "C" fn get_input_size(
-    p: &Parameters,
-    w: Option<&mut c_int>,
-    h: Option<&mut c_int>,
-) {
+unsafe extern "C" fn get_input_size(p: &Parameters, w: Option<&mut c_int>, h: Option<&mut c_int>) {
     if let Some(w) = w {
         *w = p.width;
     }
@@ -746,11 +748,7 @@ unsafe extern "C" fn set_motion_scale(p: &mut Parameters, x: f32, y: f32) {
     p.motion_scale = [x, y];
 }
 
-unsafe extern "C" fn get_motion_scale(
-    p: &Parameters,
-    x: Option<&mut f32>,
-    y: Option<&mut f32>,
-) {
+unsafe extern "C" fn get_motion_scale(p: &Parameters, x: Option<&mut f32>, y: Option<&mut f32>) {
     if let Some(x) = x {
         *x = p.motion_scale[0];
     }
@@ -763,11 +761,7 @@ unsafe extern "C" fn set_jitter(p: &mut Parameters, x: f32, y: f32) {
     p.jitter = [x, y];
 }
 
-unsafe extern "C" fn get_jitter(
-    p: &Parameters,
-    x: Option<&mut f32>,
-    y: Option<&mut f32>,
-) {
+unsafe extern "C" fn get_jitter(p: &Parameters, x: Option<&mut f32>, y: Option<&mut f32>) {
     if let Some(x) = x {
         *x = p.jitter[0];
     }

@@ -438,15 +438,18 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
     // SAFETY: calling real `nvnCommandBuffer*` symbols with matching C ABI signatures.
     unsafe {
         let draw_3d: Draw3D = transmute(lookup_cmd(c"nvnCommandBufferDrawMeshTasks3D"));
-        let draw_3d_ind: DrawInd = transmute(lookup_cmd(c"nvnCommandBufferDrawMeshTasks3DIndirect"));
+        let draw_3d_ind: DrawInd =
+            transmute(lookup_cmd(c"nvnCommandBufferDrawMeshTasks3DIndirect"));
         let multi_ind: MultiInd =
             transmute(lookup_cmd(c"nvnCommandBufferMultiDrawMeshTasksIndirect"));
-        let multi_ind_cnt: MultiIndCount =
-            transmute(lookup_cmd(c"nvnCommandBufferMultiDrawMeshTasksIndirectCount"));
+        let multi_ind_cnt: MultiIndCount = transmute(lookup_cmd(
+            c"nvnCommandBufferMultiDrawMeshTasksIndirectCount",
+        ));
         let multi_3d_ind: MultiInd =
             transmute(lookup_cmd(c"nvnCommandBufferMultiDrawMeshTasks3DIndirect"));
-        let multi_3d_ind_cnt: MultiIndCount =
-            transmute(lookup_cmd(c"nvnCommandBufferMultiDrawMeshTasks3DIndirectCount"));
+        let multi_3d_ind_cnt: MultiIndCount = transmute(lookup_cmd(
+            c"nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
+        ));
         let push_gfx_def: PushDeferred =
             transmute(lookup_cmd(c"nvnCommandBufferPushGraphicsConstantsDeferred"));
         let push_cs_def: PushDeferred =
@@ -491,9 +494,15 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         }
 
         let d0 = RecBuf::read_draw(&recs[0].1);
-        assert_eq!((d0.prim, d0.first, d0.count, d0.ind), (NVN_PRIM_MESH, 2, 5, 0));
+        assert_eq!(
+            (d0.prim, d0.first, d0.count, d0.ind),
+            (NVN_PRIM_MESH, 2, 5, 0)
+        );
         let d1 = RecBuf::read_draw(&recs[1].1);
-        assert_eq!((d1.prim, d1.first, d1.count, d1.ind), (NVN_PRIM_MESH, 1, 7, 0));
+        assert_eq!(
+            (d1.prim, d1.first, d1.count, d1.ind),
+            (NVN_PRIM_MESH, 1, 7, 0)
+        );
         let d2 = RecBuf::read_draw(&recs[2].1);
         assert_eq!((d2.prim, d2.ind), (NVN_PRIM_MESH, 0x1000));
 
@@ -507,16 +516,42 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         // 1D multi-draw indirect count (default stride 8)
         let c0 = RecBuf::read_draw(&recs[8].1);
         let c1 = RecBuf::read_draw(&recs[9].1);
-        assert_eq!((c0.prim, c0.ind, c0.mdi_cnt, c0.mdi_i, c0.mdi_n, c0.mdi_stride), (NVN_PRIM_MESH, 0x5000, 0x6000, 0, 0, 0));
-        assert_eq!((c1.prim, c1.ind, c1.mdi_cnt, c1.mdi_i, c1.mdi_n, c1.mdi_stride), (NVN_PRIM_MESH, 0x5008, 0x6000, 1, 0, 0));
+        assert_eq!(
+            (
+                c0.prim,
+                c0.ind,
+                c0.mdi_cnt,
+                c0.mdi_i,
+                c0.mdi_n,
+                c0.mdi_stride
+            ),
+            (NVN_PRIM_MESH, 0x5000, 0x6000, 0, 0, 0)
+        );
+        assert_eq!(
+            (
+                c1.prim,
+                c1.ind,
+                c1.mdi_cnt,
+                c1.mdi_i,
+                c1.mdi_n,
+                c1.mdi_stride
+            ),
+            (NVN_PRIM_MESH, 0x5008, 0x6000, 1, 0, 0)
+        );
         // 3D multi-draw default stride 12
         assert_eq!(RecBuf::read_draw(&recs[10].1).ind, 0x7000);
         assert_eq!(RecBuf::read_draw(&recs[11].1).ind, 0x700c);
         // 3D multi-draw indirect count default stride 12
         let m0 = RecBuf::read_draw(&recs[12].1);
         let m1 = RecBuf::read_draw(&recs[13].1);
-        assert_eq!((m0.ind, m0.mdi_cnt, m0.mdi_i, m0.mdi_n, m0.mdi_stride), (0x8000, 0x9000, 0, 0, 0));
-        assert_eq!((m1.ind, m1.mdi_cnt, m1.mdi_i, m1.mdi_n, m1.mdi_stride), (0x800c, 0x9000, 1, 0, 0));
+        assert_eq!(
+            (m0.ind, m0.mdi_cnt, m0.mdi_i, m0.mdi_n, m0.mdi_stride),
+            (0x8000, 0x9000, 0, 0, 0)
+        );
+        assert_eq!(
+            (m1.ind, m1.mdi_cnt, m1.mdi_i, m1.mdi_n, m1.mdi_stride),
+            (0x800c, 0x9000, 1, 0, 0)
+        );
 
         // Cap at MULTI_DRAWS (1024).
         let mut cap_buf = RecBuf::new(16384);
@@ -524,7 +559,10 @@ fn mesh_3d_multi_draw_and_deferred_push_constants() {
         let cap_recs = cap_buf.records();
         assert_eq!(cap_recs.len(), 1024);
         assert_eq!(RecBuf::read_draw(&cap_recs[0].1).ind, 0x1_0000);
-        assert_eq!(RecBuf::read_draw(&cap_recs[1023].1).ind, 0x1_0000 + 1023 * 8);
+        assert_eq!(
+            RecBuf::read_draw(&cap_recs[1023].1).ind,
+            0x1_0000 + 1023 * 8
+        );
 
         // Deferred push constants forward cleanly to OP_PUSH_CONST and enforce bounds/null guards.
         let mut push_buf = RecBuf::new(1024);

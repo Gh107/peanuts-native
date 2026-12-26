@@ -26,7 +26,10 @@ use rt_texture::writeback::{
     PnTiledWbGroupPlan, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, plan_tiled_wb,
 };
 use std::ffi::{c_char, c_int};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
@@ -826,7 +829,9 @@ impl Tex {
             state.pending = keep;
             IDLE_WB_HAS_PENDING.store(!state.pending.is_empty(), Release);
         }
-        if frame < state.next_sweep_frame && state.next_sweep_frame.saturating_sub(frame) <= IDLE_WB_SWEEP_FRAMES {
+        if frame < state.next_sweep_frame
+            && state.next_sweep_frame.saturating_sub(frame) <= IDLE_WB_SWEEP_FRAMES
+        {
             return;
         }
         let mut queued = 0usize;
