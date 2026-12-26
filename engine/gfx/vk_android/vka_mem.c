@@ -155,8 +155,7 @@ static int swap_fault(void *addr, int is_write, void *uc) {
     return 0;
 }
 static void swap_prep(void *addr, size_t len) { uintptr_t a = (uintptr_t)addr; if (atomic_load(&g_sw_owner) == (long)gettid()) return; while (len && in_swap(a, a + len)) sched_yield(); }
-static uint64_t g_sw_reads;   // g_snap_reads at the swap's start (under g_swmu)
-static void swap_nomark_begin(void);
+static bool g_sw_begun; static int g_sw_fail;   // the swap is counted in the protections' cache; a memory call of it failed (sw_*, below). Under g_swmu
 // The swap's hooks go in before nvn_dirty's (hooks run in the order they were registered): gpb_pool_add registers them, and nvn_pool.c tracks a pool only after gpb_pool_add.
 // A pool is no longer placed at gpb_pool_add, so the first swap can come long after the tracker's hooks
 // The last swaps for the crash report (fault_explain): range, end time and the function that ran it (under g_swmu; read without a lock by the crash report only)
@@ -169,10 +168,13 @@ static __attribute__((noinline)) void swap_begin(uintptr_t lo, uintptr_t hi) {
     swap_hooks();
     pthread_mutex_lock(&g_swmu); atomic_store(&g_sw_hi, 0); atomic_store(&g_sw_lo, lo); atomic_store(&g_sw_owner, (long)gettid()); atomic_store(&g_sw_hi, hi);
     g_sw_by = __builtin_return_address(0);
-    swap_nomark_begin();
+    g_sw_fail = 0; g_sw_begun = pn_mem_prot_begin(lo, hi - lo, -2);
 }
-static void swap_nomark_end(uintptr_t lo, uintptr_t hi, int exact);
-static void swap_end_ok(int exact) { swap_nomark_end(atomic_load(&g_sw_lo), atomic_load(&g_sw_hi), exact); }
+// The swap left its range with these runs (all of it, every run mapped). left 0, or a call failed: with what is not known, and the next look reads the text
+static void swap_end_ok(int left, const struct PnMemProtRun *r, int n) {
+    uintptr_t lo = atomic_load(&g_sw_lo), hi = atomic_load(&g_sw_hi);
+    if (left && !g_sw_fail) pn_mem_prot_end_runs(g_sw_begun, r, (size_t)n); else pn_mem_prot_end(lo, hi - lo, g_sw_begun, -2);
+}
 static void swap_end(void) {
     unsigned k = atomic_fetch_add(&g_nrecent, 1) % NRECENT;
     atomic_store(&g_recent[k].end, 0); atomic_store(&g_recent[k].lo, atomic_load(&g_sw_lo)); atomic_store(&g_recent[k].hi, atomic_load(&g_sw_hi)); atomic_store(&g_recent[k].end, mono_ns());
@@ -199,27 +201,13 @@ static void fault_explain(void *addr) {
     }
     if (!shown) fprintf(stderr, "[dm] fault placed: none of the last %u swaps (of %u) covered it\n", n < NHIST ? n : NHIST, n);
 }
-// Reads [lo, hi) protections page by page from /proc/self/maps via a block-generation snapshot (DM_VK_MAPS=1,cache=0 disables caching).
-// Swaps update pages through sw_* syscalls and invalidate only when the end state may differ (swap_end_ok); hits are spot-checked against procfs.
+// The guest block's protections come from a cache (crates/rt-memory prot_cache.rs) that this library's own memory calls (mmap, mprotect, ... below) and the swaps keep current;
+// the text of /proc/self/maps is read only for pages it does not know (DM_VK_MAPS=1,cache=0: for every answer), and some answers are checked against it.
 typedef struct PnMemProtRun prun;
-enum { MAXRUN = 64, MAXRUN_ = MAXRUN, PBLK_SHIFT = 18 };
-static _Atomic uint64_t g_pgen = 1;
-static _Atomic(_Atomic uint64_t *) g_pblk; static uintptr_t g_pg_lo, g_pg_hi;   // the guest block's generation per 256 KiB block (allocated at the first read)
-// Snapshot reads begun and ended (+1 each: odd while one runs)
-static _Atomic uint64_t g_snap_reads;
-static void prot_mark(uintptr_t a, size_t n) {   // async-signal-safe (the dirty tracker unprotects in its fault handler): atomics only
-    uint64_t g = atomic_fetch_add_explicit(&g_pgen, 1, memory_order_acq_rel) + 1;
-    _Atomic uint64_t *b = atomic_load_explicit(&g_pblk, memory_order_acquire);
-    if (!b || !n) return;
-    uintptr_t lo = a > g_pg_lo ? a : g_pg_lo, hi = a + n < g_pg_hi ? a + n : g_pg_hi;
-    for (uintptr_t x = lo; x < hi; x = ((x >> PBLK_SHIFT) + 1) << PBLK_SHIFT) {   // the block's generation only rises: a thread that took an older one and stores late must not hide a newer change
-        _Atomic uint64_t *e = &b[(x - g_pg_lo) >> PBLK_SHIFT]; uint64_t o = atomic_load_explicit(e, memory_order_relaxed);
-        while (o < g && !atomic_compare_exchange_weak_explicit(e, &o, g, memory_order_release, memory_order_relaxed)) {}
-    }
-}
-// The swap's own memory calls (under g_swmu): the system calls without the mark. A failed one (a protection not put back, a range not mapped) sets g_sw_fail, and the swap
-// marks its range at its end
-static int g_sw_fail;
+enum { MAXRUN = 64 };
+static __attribute__((unused)) void prot_mark(uintptr_t a, size_t n) { pn_mem_prot_end(a, n, false, -2); }   // changed by a call that was not announced
+// The swap's own memory calls (under g_swmu): the system calls alone, the swap tells the cache at its end. A failed one (a protection not put back, a range not mapped)
+// sets g_sw_fail: the range's protections are not known then
 static long sw_mprotect(uintptr_t a, size_t n, int prot) { long r = syscall(__NR_mprotect, a, n, prot); if (r) g_sw_fail = 1; return r; }
 // Anonymous pages over [a, a + n) of the guest block with the block's flags and name (plat_guestmap.h): they merge with their neighbours. Without MAP_NORESERVE the map had
 // VM_ACCOUNT and no VM_NORESERVE, so every give-back left a mapping of its own for the process's life
@@ -279,127 +267,54 @@ static void sw_hole_check(uintptr_t lo, size_t n, int freed, const char *what) {
         VRED("%s %#lx+%#zx: the range is not as the driver left it (another mapping took all or part of it while it was not mapped; first odd piece %#lx-%#lx prot %d, %d pieces): the guest's pages replace it",
              what, (unsigned long)lo, n, i < k ? (unsigned long)pr[i].lo : 0ul, i < k ? (unsigned long)pr[i].hi : 0ul, i < k ? pr[i].prot : -2, k);
 }
-static void swap_nomark_begin(void) { g_sw_reads = atomic_load(&g_snap_reads); g_sw_fail = 0; }
-// exact = the swap knows the range's protections and put them all back. Marked otherwise, when a call failed, or when a snapshot read ran during any part of the swap
-// (it may hold the swap's passing read-only state): one began or ended meanwhile (the count moved), or one runs now (odd: it began before the swap and is still reading)
-static void swap_nomark_end(uintptr_t lo, uintptr_t hi, int exact) {
-    uint64_t r = atomic_load(&g_snap_reads);
-    if (!exact || g_sw_fail || r != g_sw_reads || (r & 1)) prot_mark(lo, hi - lo);
-}
-// The memory calls of this library: the system call, then the mark (after it, so a snapshot read meanwhile is older than the mark)
-// (A failed MAP_FIXED mmap or MREMAP_FIXED mremap may have unmapped its target already: marked too)
+// The memory calls of this library: announced to the cache, the system call, then settled with what the pages have now (-2: not known). The dirty tracker calls mprotect in its
+// fault handler. (A failed MAP_FIXED mmap or MREMAP_FIXED mremap may have unmapped its target already)
 #if !defined(__APPLE__)   // the macOS desktop replay keeps the system's calls: nothing reads /proc/self/maps there
 void *mmap(void *a, size_t n, int prot, int fl, int fd, off_t off) {
+    bool fixed = fl & MAP_FIXED, b = fixed && pn_mem_prot_begin((uintptr_t)a, n, prot & 7);
     long r = syscall(__NR_mmap, a, n, prot, fl, fd, off);
-    if (r == -1) { if (fl & MAP_FIXED) prot_mark((uintptr_t)a, n); return MAP_FAILED; }
-    prot_mark((uintptr_t)r, n); return (void *)r;
+    if (fixed) pn_mem_prot_end((uintptr_t)a, n, b, r == -1 ? -2 : prot & 7); else if (r != -1) prot_mark((uintptr_t)r, n);
+    return r == -1 ? MAP_FAILED : (void *)r;
 }
 void *mmap64(void *a, size_t n, int prot, int fl, int fd, off64_t off) { return mmap(a, n, prot, fl, fd, (off_t)off); }
-int munmap(void *a, size_t n) { long r = syscall(__NR_munmap, a, n); prot_mark((uintptr_t)a, n); return (int)r; }
-int mprotect(void *a, size_t n, int prot) { long r = syscall(__NR_mprotect, a, n, prot); prot_mark((uintptr_t)a, n); return (int)r; }
+int munmap(void *a, size_t n) {
+    bool b = pn_mem_prot_begin((uintptr_t)a, n, -1);
+    long r = syscall(__NR_munmap, a, n);
+    pn_mem_prot_end((uintptr_t)a, n, b, r ? -2 : -1);
+    return (int)r;
+}
+int mprotect(void *a, size_t n, int prot) {
+    bool b = pn_mem_prot_begin((uintptr_t)a, n, prot & 7); long r = syscall(__NR_mprotect, a, n, prot);
+    pn_mem_prot_end((uintptr_t)a, n, b, r ? -2 : prot & 7); return (int)r;
+}
 void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
     void *to = NULL; if (fl & MREMAP_FIXED) { va_list ap; va_start(ap, fl); to = va_arg(ap, void *); va_end(ap); }
-    long r = syscall(__NR_mremap, a, n, nn, fl, to); prot_mark((uintptr_t)a, n);
-    if (r == -1) { if (to) prot_mark((uintptr_t)to, nn); return MAP_FAILED; }
-    prot_mark((uintptr_t)r, nn); return (void *)r;
+    bool b = pn_mem_prot_begin((uintptr_t)a, n, -2), t = to && pn_mem_prot_begin((uintptr_t)to, nn, -2);
+    long r = syscall(__NR_mremap, a, n, nn, fl, to); pn_mem_prot_end((uintptr_t)a, n, b, -2);
+    if (to) pn_mem_prot_end((uintptr_t)to, nn, t, -2); else if (r != -1) prot_mark((uintptr_t)r, nn);
+    return r == -1 ? MAP_FAILED : (void *)r;
 }
 #endif
-static struct { prun *r; int n, cap; uint64_t gen; int ok, off; } g_snap;   // under g_snapmu
-static pthread_mutex_t g_snapmu = PTHREAD_MUTEX_INITIALIZER;
-// One line of /proc/self/maps into ln (a line longer than ln: its start, the rest skipped); 0 at the end or on an error (*err)
-static int maps_line(FILE *f, char *ln, int n, int *err) {
-    if (!fgets(ln, n, f)) { *err = ferror(f) != 0; return 0; }
-    if (!strchr(ln, '\n')) { int c; while ((c = getc(f)) != EOF && c != '\n') {} if (ferror(f)) { *err = 1; return 0; } }
-    return 1;
-}
-static int snap_read(void) {   // the guest block's runs from the text; caller holds g_snapmu. 0 = no snapshot (none is used until a read succeeds)
-    g_snap.ok = 0;
-    if (!atomic_load(&g_pblk)) {
-        uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
-        if (!gb || !gs) return 0;
-        g_pg_lo = (uintptr_t)gb & ~(((uintptr_t)1 << PBLK_SHIFT) - 1); g_pg_hi = (uintptr_t)gb + gs;
-        _Atomic uint64_t *b = calloc(((g_pg_hi - g_pg_lo) >> PBLK_SHIFT) + 1, sizeof *b); if (!b) return 0;
-        atomic_store_explicit(&g_pblk, b, memory_order_release);
-    }
-    atomic_fetch_add(&g_snap_reads, 1);
-    uint64_t g0 = atomic_load_explicit(&g_pgen, memory_order_acquire);
-    FILE *f = fopen("/proc/self/maps", "re"); if (!f) { atomic_fetch_add(&g_snap_reads, 1); return 0; }
-    char ln[512]; prun m; int err = 0, ok = 1; g_snap.n = 0;
-    while (maps_line(f, ln, sizeof ln, &err)) {
-        if (!pn_mem_prot_line(ln, &m) || m.hi <= g_pg_lo) continue;
-        if (m.lo >= g_pg_hi) break;
-        if (g_snap.n && g_snap.r[g_snap.n - 1].prot == m.prot && g_snap.r[g_snap.n - 1].hi == m.lo) { g_snap.r[g_snap.n - 1].hi = m.hi; continue; }
-        if (g_snap.n == g_snap.cap) { int nc = g_snap.cap ? 2 * g_snap.cap : 4096; prun *nr = realloc(g_snap.r, (size_t)nc * sizeof *nr); if (!nr) { ok = 0; break; } g_snap.r = nr; g_snap.cap = nc; }
-        g_snap.r[g_snap.n++] = m;
-    }
-    fclose(f);
-    atomic_fetch_add(&g_snap_reads, 1);
-    if (!ok || err) { g_snap.n = 0; return 0; }   // a truncated snapshot would answer "unmapped" for the rest (and the copy would zero those bytes)
-    // A mark of generation g <= g0 took its number before g0 was loaded, after its call (prot_mark runs after the system call; the fetch_add and this acquire load are
-    // ordered on g_pgen), so the text read after the load already shows that change: only marks above g0 make the snapshot stale. (With g0 itself the bound, the mark
-    // that took g0 made every snapshot read right after it stale: a second read for nothing.)
-    g_snap.gen = g0 + 1; g_snap.ok = 1;
-    return 1;
-}
-static int snap_valid(uintptr_t lo, uintptr_t hi) {   // no block of [lo, hi) changed since the snapshot began (marked g_snap.gen or later)
-    _Atomic uint64_t *b = atomic_load_explicit(&g_pblk, memory_order_acquire);
-    if (!g_snap.ok || !b || lo < g_pg_lo || hi > g_pg_hi) return 0;
-    for (uintptr_t x = lo; x < hi; x = ((x >> PBLK_SHIFT) + 1) << PBLK_SHIFT) if (atomic_load_explicit(&b[(x - g_pg_lo) >> PBLK_SHIFT], memory_order_acquire) >= g_snap.gen) return 0;
-    return 1;
-}
-static int snap_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {   // [lo, hi) from the snapshot; 0 = more than max runs
-    int a = 0, z = g_snap.n;   // the first run ending after lo
-    while (a < z) { int m = (a + z) / 2; if (g_snap.r[m].hi <= lo) a = m + 1; else z = m; }
-    int n = 0; uintptr_t at = lo;
-    for (int i = a; i < g_snap.n && at < hi; i++) {
-        const prun *r = &g_snap.r[i]; if (r->lo >= hi) break;
-        if (r->lo > at) { if (n == max) return 0; out[n++] = (prun){at, r->lo, -1}; at = r->lo; }
-        uintptr_t e = r->hi < hi ? r->hi : hi;
-        if (n && out[n - 1].prot == r->prot && out[n - 1].hi == at) out[n - 1].hi = e; else { if (n == max) return 0; out[n++] = (prun){at, e, r->prot}; }
-        at = e;
-    }
-    if (at < hi) { if (n == max) return 0; out[n++] = (prun){at, hi, -1}; }
+static int prot_runs_placed(uintptr_t lo, uintptr_t hi, prun *out, int max) {   // [lo, hi) of placed memory in order, without a gap; 0 = more than max runs, or not read
+    uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
+    if (!MEM_LIVE_BOOL(maps_cache, 1) || !gb || !gs) return prot_runs_text(lo, hi, out, max);
+    char note[512]; bool red = false;
+    int n = (int)pn_mem_prot_cached_runs((uintptr_t)gb, gs, lo, hi, out, (size_t)max, &g_maps_lines, note, sizeof note, &red);
+    if (note[0]) { if (red) VRED("%s", note); else VLOG("%s", note); }
     return n;
 }
+// Whether a range is the guest block's. Memory outside it is the host allocator's (a game whose heap is the host's malloc, hle_uemalloc.c): when the game frees a pool's
+// memory there, the allocator unmaps it or hands it out again, and no call of this library tells
+static bool in_block(uintptr_t lo, uintptr_t hi) {
+    uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
+    return !gb || !gs || (lo >= (uintptr_t)gb && hi <= (uintptr_t)gb + gs);
+}
+// The same for a range that need not be placed: outside the block what the cache has may be out of date
 static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
-    if (!MEM_LIVE_BOOL(maps_cache, 1)) return prot_runs_text(lo, hi, out, max);
-    pthread_mutex_lock(&g_snapmu);
-    static uint64_t nuse, nread, nhit; static int nfail;
-    if (g_snap.off) { pthread_mutex_unlock(&g_snapmu); return prot_runs_text(lo, hi, out, max); }
-    int hit = 1;
-    if (!snap_valid(lo, hi)) {
-        int rd = snap_read();
-        if (rd) nfail = 0;
-        else if (++nfail >= 8) { g_snap.off = 1; VRED("placed memory: the protections snapshot could not be read 8 times in a row: read from the text from now on"); }   // (else every answer reads the text twice)
-        if (!rd || !snap_valid(lo, hi)) { pthread_mutex_unlock(&g_snapmu); return prot_runs_text(lo, hi, out, max); }
-        nread++; hit = 0;
-    }
-    int n = snap_runs(lo, hi, out, max); nuse++;
-    // The check against the text, on hits only (a fresh read cannot be stale): the first 16, then every 64th. A difference is looked at up to 3 more times, 50 us apart:
-    // another thread's call can be in the text before its mark (nvn_dirty's mprotect, then prot_mark); a later look finds it marked (snap_valid fails), which is no fault
-    if (hit && (++nhit <= 16 || !(nhit & 63))) {
-        prun o2[MAXRUN_]; int n2 = 0, d = 0, differs = 0;
-        for (int pass = 0; pass < 4; pass++) {
-            if (pass) { struct timespec ts = {0, 50000}; nanosleep(&ts, NULL); }
-            n2 = prot_runs_text(lo, hi, o2, MAXRUN_);
-            d = 0; while (d < n && d < n2 && out[d].lo == o2[d].lo && out[d].hi == o2[d].hi && out[d].prot == o2[d].prot) d++;   // the first run that differs (by field: prun has padding)
-            differs = n2 && (d < n || d < n2);
-            if (!differs || !snap_valid(lo, hi)) break;
-        }
-        if (differs && !snap_valid(lo, hi)) { memcpy(out, o2, (size_t)n2 * sizeof *out); n = n2; }   // changed meanwhile: the text's answer
-        else if (differs) {
-            g_snap.off = 1;
-            VRED("placed memory: the protections snapshot of %#lx-%#lx (%d runs) differs from /proc/self/maps (%d runs) from run %d on: snapshot %#lx-%#lx prot %d, text %#lx-%#lx prot %d; read from the text from now on",
-                 (unsigned long)lo, (unsigned long)hi, n, n2, d, d < n ? (unsigned long)out[d].lo : 0ul, d < n ? (unsigned long)out[d].hi : 0ul, d < n ? out[d].prot : -2,
-                 d < n2 ? (unsigned long)o2[d].lo : 0ul, d < n2 ? (unsigned long)o2[d].hi : 0ul, d < n2 ? o2[d].prot : -2);
-            memcpy(out, o2, (size_t)n2 * sizeof *out); n = n2;
-        }
-    }
-    if (nuse == 64 || !(nuse & 4095)) VLOG("placed memory: protections from the snapshot, %llu reads of the text for %llu answers (%llu hits)", (unsigned long long)nread, (unsigned long long)nuse, (unsigned long long)nhit);
-    pthread_mutex_unlock(&g_snapmu);
-    return n;
+    if (!in_block(lo, hi)) prot_mark(lo, hi - lo);
+    return prot_runs_placed(lo, hi, out, max);
 }
-// The swap's protection changes (sw_mprotect: unmarked, failures noted). A swap maps its whole range read-write, so it leaves the range as a snapshot has it only when every
+// The swap's protection changes (sw_mprotect: failures noted). A swap maps its whole range read-write, so it leaves the range with the runs it read only when every
 // run was mapped (no -1 run, which the new map fills) and the runs were read at all (prot_known)
 static void prot_apply(const prun *r, int n) { for (int i = 0; i < n; i++) if (r[i].prot >= 0 && r[i].prot != (PROT_READ | PROT_WRITE)) sw_mprotect(r[i].lo, r[i].hi - r[i].lo, r[i].prot); }
 static void prot_readonly(const prun *r, int n) { for (int i = 0; i < n; i++) if (r[i].prot >= 0 && (r[i].prot & PROT_WRITE)) sw_mprotect(r[i].lo, r[i].hi - r[i].lo, r[i].prot & ~PROT_WRITE); }
@@ -549,7 +464,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
             if (!ok) { sw_hole_check(lo, n, 0, "exported pool memory"); if (sw_mmap_fixed(lo, n) != MAP_FAILED) memcpy((void *)lo, p, n); }
         } else {
             pn_vkb_seg_unmap(&d, U64(s.mem)); unmap_note(p);
-            if (pn_vkb_seg_place(&d, U64(s.mem), lo, n, 1, &r)) ok = 1;   // (the driver's own mmap: not marked, see swap_end_ok below)
+            if (pn_vkb_seg_place(&d, U64(s.mem), lo, n, 1, &r)) ok = 1;   // (the driver's own mmap: see swap_end_ok below)
             else {   // the range may be gone now: put anonymous pages back with the bytes, which the memory still holds
                 sw_hole_check(lo, n, 0, "pool memory");
                 void *a = sw_mmap_fixed(lo, n);
@@ -564,7 +479,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
     p4 = mono_ns();
     if (!ok) { for (int i = 0; i < npr; i++) if (pr[i].prot >= 0) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot); }
     else prot_apply(pr, npr);   // the placed map is read-write: the protections the range had
-    swap_end_ok(ok && exact);   // (marked if it failed, a call failed, the runs were not all known or a snapshot was read meanwhile)
+    swap_end_ok(ok && exact, pr, npr);
     swap_end();
     nvn_dirty_unhold();
     if (ok && pf) prefault_line();
@@ -752,16 +667,17 @@ static void unplace(const seg_t *sp) {
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
     atomic_fetch_add_explicit(&g_gb_fence_ns, mono_ns() - fw0, memory_order_relaxed);
     if (s.drop_pages) {
+        const prun rw = {s.lo, s.hi, PROT_READ | PROT_WRITE};   // (a failed map or an intruder: g_sw_fail)
         swap_begin(s.lo, s.hi);
         if (!s.fd_alias) { unmap_placed(s.mem); seg_free_after(&s, defer, waited, fence); sw_hole_check(s.lo, n, waited, "giving back pool memory"); }
         if (sw_mmap_fixed(s.lo, n) == MAP_FAILED) VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
-        swap_end_ok(0); swap_end(); if (s.fd_alias) seg_free_after(&s, defer, waited, fence); return; }
+        swap_end_ok(1, &rw, 1); swap_end(); if (s.fd_alias) seg_free_after(&s, defer, waited, fence); return; }
     // PEANUTS begin: copy overlapping holes before nvn_dirty_hold (avoid g_rw under g_slot_mu), then hold the dirty tracker after vka_wait_done so unplace cannot snapshot or restore a stale PROT_READ (#1444)
     PnMemRange *h = NULL; int nh = 0;
     if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = (int)pn_mem_holes_copy(g_hole, s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
     nvn_dirty_hold((const void *)s.lo, n);
     t_logq_on = 1;   // lines from here to the unhold are printed after it (logq_flush)
-    prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // pr may be the list below
+    prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs_placed(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // pr may be the list below
     // runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the
     // tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before
     prun *hpr = NULL; int hbad = 0;
@@ -838,7 +754,7 @@ static void unplace(const seg_t *sp) {
         } else { static int nl; if (!nl++) VLOG("DM_VK_UNPLACE_REMAP: pool memory %#lx+%#zx freed after the anonymous pages moved in, and the range stayed mapped", (unsigned long)s.lo, n); }
     }
     for (int k = 0; k < npr; k++) if (pr[k].prot >= 0 && pr[k].prot != (PROT_READ | PROT_WRITE)) sw_mprotect(pr[k].lo, pr[k].hi - pr[k].lo, pr[k].prot);
-    swap_end_ok(t != MAP_FAILED && exact);   // (marked as well when a call failed, e.g. the mremap and its fallback map)
+    swap_end_ok(t != MAP_FAILED && exact, pr, npr);
     swap_end();
     // release dirty-page hold after swap_end and log any hole-read warning outside the hold (#1444)
     nvn_dirty_unhold();
@@ -1757,7 +1673,7 @@ static int join(int k0, int k1) {
     if (!pn_vkb_seg_place(&d, made.memory, lo, n, 2, &r)) die("joining pool memory %#lx+%#zx: the placed map failed (%d) after its parts were freed", (unsigned long)lo, n, r);
     prefault(lo, hi);   // before any protection splits it (see prefault)
     prot_apply(pr, npr);
-    swap_end_ok(0);   // (the read-only pass over pages with no access is not in a snapshot: marked)
+    swap_end_ok(1, pr, npr);
     swap_end();
     nvn_dirty_unhold();
     prefault_line();
@@ -1834,7 +1750,7 @@ static int join_alias(int k0, int k1) {
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);   // (the queue is idle: vka_mem_join_due)
     prefault(lo, hi);
     prot_apply(pr, npr);
-    swap_end_ok(0);
+    swap_end_ok(1, pr, npr);
     swap_end();
     nvn_dirty_unhold();
     prefault_line();
@@ -2112,7 +2028,7 @@ static int compact(uintptr_t lo, uintptr_t hi) {
     prefault(lo, hi);   // before any protection splits it (see prefault)
     prot_apply(pr, npr);
     if (nh) prot_apply(hr, nhr);   // the holes' protections (the segment's runs may not have been read: more than one read takes)
-    swap_end_ok(exact && !nh);     // marked with holes (their read-only pass is in no snapshot)
+    swap_end_ok(exact && !nh, pr, npr);     // marked with holes (their read-only pass is in no snapshot)
     swap_end();
     nvn_dirty_unhold();
     // no hole in the segment any more (lines after the swap, see prefault)
@@ -2383,7 +2299,7 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // nvn_p
                 sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot);   // not moved: the old pages, their protections back
             }
         }
-        swap_end_ok(exact && !lost);
+        swap_end_ok(exact && !lost, pr, npr);
         swap_end();
     }
     nvn_dirty_unhold();
@@ -2484,7 +2400,7 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
                     sw_mprotect(pr[j].lo, pr[j].hi - pr[j].lo, pr[j].prot);
                 }
             }
-            swap_end_ok(!r && !l); swap_end();
+            swap_end_ok(!r && !l, pr, npr); swap_end();
         }
         int punch = 0;
         pthread_mutex_lock(&g_fbmu);
