@@ -12,7 +12,7 @@ import ctypes, hashlib, os, subprocess, sys
 import vk_android_spv as spv
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUST_SOURCE = '3b43f8d9e50341cde243cad25cd404f6daabbe06378ee6b1e7699482290be69c'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
+RUST_SOURCE = 'dba2dc655abf5f88bb534c25878f009dd51a85e5159abf222d45fb510a1bbaf2'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
 CRATES = os.path.join(HERE, '..', 'crates')
 RUST_SRC = os.path.join(CRATES, 'spv-passes', 'src')
 
@@ -193,7 +193,16 @@ def promote_locals(m): m.call(P_PROMOTE_LOCALS)
 def loop_pool_search(m): return m.call(P_LOOP_POOL_SEARCH)
 def buffer_textures_split(m): return m.call(P_BUFFER_TEXTURES_SPLIT)
 def nonuniform_arrays(m): return m.call(P_NONUNIFORM_ARRAYS)
-def cache_raw_loads(m, tables): return m.call(P_CACHE_RAW_LOADS, len(tables))
+def rawload_mode():
+    v = os.environ.get('DM_VK_RAWLOAD')
+    if v is None or v == '': return 1
+    try: m = int(v, 0)
+    except ValueError: return 1
+    return 0 if m == 0 else 1
+def cache_raw_loads(m, tables):
+    mode = rawload_mode()
+    if mode == 0 or not tables: return 0
+    return m.call(P_CACHE_RAW_LOADS, len(tables), mode)
 def init_outputs(m, extra_locations=()): m.call(P_INIT_OUTPUTS, *sorted(set(extra_locations))); return m.res()
 def gl_depth(m, spec_id): return bool(m.call(P_GL_DEPTH, spec_id))
 def alpha_test(m, spec_id): return bool(m.call(P_ALPHA_TEST, spec_id))

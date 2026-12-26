@@ -505,7 +505,8 @@ impl SpvModule {
             P_CACHE_RAW_LOADS => {
                 need_args(args, 1, line!())?;
                 let ntables = usize::try_from(args[0]).unwrap_or(1);
-                self.cache_raw_loads(ntables)? as i64
+                let mode = args.get(1).copied().unwrap_or(1);
+                self.cache_raw_loads_mode(ntables, mode)? as i64
             }
             P_INIT_OUTPUTS => {
                 let mut extra = Vec::with_capacity(args.len());
@@ -1845,7 +1846,11 @@ impl SpvModule {
 
     // ---- Pass 16: cache_raw_loads
     pub fn cache_raw_loads(&mut self, ntables: usize) -> Result<usize, SpvError> {
-        if ntables == 0 {
+        self.cache_raw_loads_mode(ntables, 1)
+    }
+
+    pub fn cache_raw_loads_mode(&mut self, ntables: usize, mode: i64) -> Result<usize, SpvError> {
+        if ntables == 0 || mode == 0 {
             return Ok(0);
         }
         if self.has_raw_helper()? {

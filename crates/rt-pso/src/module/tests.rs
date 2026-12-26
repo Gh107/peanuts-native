@@ -587,3 +587,24 @@ fn a_device_made_out_to_lack_the_layer_after_the_host_was_made() {
     unsafe { rt_gpu_hal::pn_hal_caps_off(c"shader_layer".as_ptr(), none, none, none, none) };
     assert_eq!(m.way(true, false), Some(rt_gpu_hal::LayerWay::Geometry));
 }
+
+#[test]
+fn fs_nan_zero_gate_modes_and_keys() {
+    let mut h = host();
+    assert!(!h.fs_nan_zero_wanted(0xdead_beef));
+
+    h.cfg.fs_nan_zero_mode = 1;
+    assert!(h.fs_nan_zero_wanted(0xdead_beef));
+    assert!(h.fs_nan_zero_wanted(0x1234));
+
+    h.cfg.fs_nan_zero_mode = 2;
+    h.cfg.fs_nan_zero_keys[0] = 0xaaaa_bbbb_cccc_dddd;
+    h.cfg.fs_nan_zero_keys[1] = 0x1111_2222_3333_4444;
+    h.cfg.fs_nan_zero_nkeys = 2;
+    assert!(h.fs_nan_zero_wanted(0xaaaa_bbbb_cccc_dddd));
+    assert!(h.fs_nan_zero_wanted(0x1111_2222_3333_4444));
+    assert!(!h.fs_nan_zero_wanted(0x9999));
+
+    h.cfg.fs_nan_zero_mode = 0;
+    assert!(!h.fs_nan_zero_wanted(0xaaaa_bbbb_cccc_dddd));
+}

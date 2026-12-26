@@ -612,6 +612,8 @@ pub struct PnTexConfig {
     pub share_miss: bool,
     /// `DM_VK_SPARSE_RES`: enable sparse residency for large sparse-pool textures (default `true`).
     pub sparse_res: bool,
+    /// `DM_VK_TEX_MIP_WRITEBACK`: opt-in idle mip/tiled write-back for CPU-accessible GPU-painted textures (default `false`).
+    pub tex_mip_writeback: bool,
 }
 
 impl Default for PnTexConfig {
@@ -628,6 +630,7 @@ impl Default for PnTexConfig {
             pool_fb: true,
             share_miss: false,
             sparse_res: true,
+            tex_mip_writeback: false,
         }
     }
 }
@@ -809,6 +812,12 @@ pub struct PnShaderConfig {
     /// The relay cache's bits from the switches above (`pn_pso_relay_init`): value 1 `alpha_freeze`, 2 `spec_fold`,
     /// 4 `pos_invariant`.
     pub fold: i32,
+    /// `DM_VK_FS_NAN_ZERO`: up to 32 explicit hex fragment shader keys whose color outputs sanitize NaN/Inf to `0.0`.
+    pub fs_nan_zero_keys: [u64; 32],
+    /// `DM_VK_FS_NAN_ZERO`: `0` = off (default), `1` = all fragment shaders (`1`/`*`), `2` = explicit `fs_nan_zero_keys`.
+    pub fs_nan_zero_mode: i32,
+    /// Number of valid entries in `fs_nan_zero_keys` (`0..=32`).
+    pub fs_nan_zero_nkeys: u32,
 }
 
 impl Default for PnShaderConfig {
@@ -843,6 +852,9 @@ impl Default for PnShaderConfig {
             spec_fold: false,
             pos_invariant: false,
             fold: 1,
+            fs_nan_zero_keys: [0; 32],
+            fs_nan_zero_mode: 0,
+            fs_nan_zero_nkeys: 0,
         }
     }
 }

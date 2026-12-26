@@ -73,6 +73,13 @@ public final class GenericProfile {
                 "DM_PROFILE_MANIFEST=" + (manifest != null && manifest.length() > 0 ? manifest.getPath() : ""));
     }
 
+    /** Launch-only `.pnk` `profile/runtime.toml` environment lines (never called from `PackService` so pack jobs stay isolated). */
+    public static List<String> runtimeEnvLines(Context c, String titleId, java.util.Set<String> existingKeys, boolean ramSaverExplicit) {
+        if (!BuildConfig.NX_GENERIC_HOST || titleId == null || titleId.isEmpty()) return Collections.emptyList();
+        if (PnkStore.installedMeta(c, titleId) == null) return Collections.emptyList();
+        return PnkStore.runtimeEnvLines(PnkStore.dir(c), titleId, existingKeys, ramSaverExplicit);
+    }
+
     /**
      * A profile in the form this app's host reads (ProfileForm; the host refuses to start with any other), null when it cannot be brought there. All profiles of an
      * APK have one form, so one of a game the APK lacks is held against any of them

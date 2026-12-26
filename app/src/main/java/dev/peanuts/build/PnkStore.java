@@ -2370,4 +2370,260 @@ public final class PnkStore {
         String v = obj.optString(key, null);
         return v == null || v.isEmpty() ? null : v;
     }
+
+    /** Generic keys permitted from a kit's `profile/runtime.toml` `[legacy_env]` table. */
+    public static final Set<String> RUNTIME_LEGACY_ENV_ALLOWLIST = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "DM_VK_OCCLUSION",
+            "DM_VK_RC_GPU",
+            "DM_VK_RAWLOAD",
+            "DM_VK_PROFILE_EDITS",
+            "DM_VK_MESH_PAYLOAD_DIRECT",
+            "DM_VK_IMG_PARK",
+            "DM_VK_UNPLACE_ASYNC",
+            "DM_VK_PREWARM",
+            "DM_VK_PSO_SLOTS",
+            "DM_VK_PRESENT_SCALE",
+            "DM_QOS_MAP")));
+
+    // Mirrors dev.peanuts.app.RamSaver.ENV_LINES without importing app-package classes.
+    private static final List<String> RAM_SAVER_DEFAULT_ENV = Collections.unmodifiableList(Arrays.asList(
+            "DM_MEM_FILEBACK=1",
+            "DM_MEM_FILEBACK_KINDS=shader,texture",
+            "DM_VK_IMG_DEAD=1",
+            "DM_VK_IMG_COLD=1",
+            "DM_VK_PRUNE_MS=4"));
+
+    /** Emits safe generic runtime env lines from an installed kit's `profile/runtime.toml`, skipping keys in {@code alreadySet}. */
+    public static List<String> runtimeEnvLines(File pnkRoot, String titleId, Set<String> alreadySet) {
+        return runtimeEnvLines(pnkRoot, titleId, alreadySet, false);
+    }
+
+    /** Same as {@link #runtimeEnvLines(File, String, Set)}; when {@code ramSaverExplicit} is true, `ram_saver = "on"` is not emitted. */
+    public static List<String> runtimeEnvLines(File pnkRoot, String titleId, Set<String> alreadySet, boolean ramSaverExplicit) {
+        if (pnkRoot == null || !isValidTitleId(titleId) || installedMeta(pnkRoot, titleId) == null) {
+            return Collections.emptyList();
+        }
+        return runtimeEnvLinesOfKit(kitDir(pnkRoot, titleId), alreadySet, ramSaverExplicit);
+    }
+
+    /** Reads `<kitDir>/profile/runtime.toml` (confined to {@code kitDir}) and converts supported generic fields to `KEY=VALUE` lines. */
+    public static List<String> runtimeEnvLinesOfKit(File kitDir, Set<String> alreadySet) {
+        return runtimeEnvLinesOfKit(kitDir, alreadySet, false);
+    }
+
+    /** Reads `<kitDir>/profile/runtime.toml` with optional suppression of `ram_saver = "on"` defaults when the user made an explicit choice. */
+    public static List<String> runtimeEnvLinesOfKit(File kitDir, Set<String> alreadySet, boolean ramSaverExplicit) {
+        if (kitDir == null || !kitDir.isDirectory()) return Collections.emptyList();
+        File rtFile = new File(kitDir, "profile/runtime.toml");
+        if (!isReadableInside(kitDir, rtFile)) return Collections.emptyList();
+        try {
+            String text = new String(Files.readAllBytes(rtFile.toPath()), StandardCharsets.UTF_8);
+            return parseRuntimeEnvLines(text, alreadySet, ramSaverExplicit);
+        } catch (IOException | RuntimeException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** Returns true when `<kitDir>/profile/runtime.toml` requests `[policies.host] ram_saver = "on"`. */
+    public static boolean runtimeRamSaverRequested(File kitDir) {
+        if (kitDir == null || !kitDir.isDirectory()) return false;
+        File rtFile = new File(kitDir, "profile/runtime.toml");
+        if (!isReadableInside(kitDir, rtFile)) return false;
+        try {
+            String text = new String(Files.readAllBytes(rtFile.toPath()), StandardCharsets.UTF_8);
+            return parseRuntimeRamSaverRequested(text);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Pure-Java conversion of `profile/runtime.toml` text to `KEY=VALUE` lines, skipping any key present in {@code alreadySet}. */
+    public static List<String> parseRuntimeEnvLines(String toml, Set<String> alreadySet) {
+        return parseRuntimeEnvLines(toml, alreadySet, false);
+    }
+
+    /** Pure-Java conversion of `profile/runtime.toml` text with explicit user RAM saver override handling. */
+    public static List<String> parseRuntimeEnvLines(String toml, Set<String> alreadySet, boolean ramSaverExplicit) {
+        if (toml == null || toml.isEmpty()) return Collections.emptyList();
+        Set<String> blocked = alreadySet == null ? Collections.emptySet() : alreadySet;
+        Map<String, Map<String, String>> sections = parseTomlSections(toml);
+        Map<String, String> out = new LinkedHashMap<>();
+
+        Map<String, String> hints = sections.get("shader_hints");
+        if (hints != null) {
+            String fsNanZero = parseHexKeyListValue(hints.get("fs_nan_zero"));
+            if (!fsNanZero.isEmpty() && !blocked.contains("DM_VK_FS_NAN_ZERO")) {
+                out.put("DM_VK_FS_NAN_ZERO", fsNanZero);
+            }
+        }
+
+        Map<String, String> gpu = sections.get("policies.gpu");
+        if (gpu != null && parseTomlBool(gpu.get("tex_mip_writeback")) && !blocked.contains("DM_VK_TEX_MIP_WRITEBACK")) {
+            out.put("DM_VK_TEX_MIP_WRITEBACK", "1");
+        }
+
+        if (!ramSaverExplicit && isRamSaverOn(sections.get("policies.host"))) {
+            for (String line : RAM_SAVER_DEFAULT_ENV) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq);
+                String v = line.substring(eq + 1);
+                if (!blocked.contains(k) && !out.containsKey(k)) {
+                    out.put(k, v);
+                }
+            }
+        }
+
+        Map<String, String> legacy = sections.get("legacy_env");
+        if (legacy != null) {
+            for (Map.Entry<String, String> e : legacy.entrySet()) {
+                String k = e.getKey().trim();
+                if (!RUNTIME_LEGACY_ENV_ALLOWLIST.contains(k) || blocked.contains(k)) {
+                    continue;
+                }
+                String v = unquoteTomlScalar(e.getValue());
+                if (v == null || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\0') >= 0) {
+                    continue;
+                }
+                out.put(k, v);
+            }
+        }
+
+        if (out.isEmpty()) return Collections.emptyList();
+        List<String> lines = new ArrayList<>(out.size());
+        for (Map.Entry<String, String> e : out.entrySet()) {
+            lines.add(e.getKey() + "=" + e.getValue());
+        }
+        return lines;
+    }
+
+    private static boolean parseRuntimeRamSaverRequested(String toml) {
+        return isRamSaverOn(parseTomlSections(toml).get("policies.host"));
+    }
+
+    private static boolean isRamSaverOn(Map<String, String> host) {
+        if (host == null) return false;
+        String raw = unquoteTomlScalar(host.get("ram_saver"));
+        if (raw == null) return false;
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        return "on".equals(lower) || "true".equals(lower) || "1".equals(lower);
+    }
+
+    private static Map<String, Map<String, String>> parseTomlSections(String toml) {
+        Map<String, Map<String, String>> sections = new LinkedHashMap<>();
+        String current = "";
+        String[] rawLines = toml.split("\n", -1);
+        for (int i = 0; i < rawLines.length; i++) {
+            String raw = rawLines[i].endsWith("\r") ? rawLines[i].substring(0, rawLines[i].length() - 1) : rawLines[i];
+            String line = stripTomlComment(raw).trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+                current = line.substring(1, line.length() - 1).trim();
+                sections.computeIfAbsent(current, k -> new LinkedHashMap<>());
+                continue;
+            }
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String key = unquoteTomlKey(line.substring(0, eq).trim());
+            String val = line.substring(eq + 1).trim();
+            if (val.startsWith("[") && !hasClosingBracketOutsideQuotes(val)) {
+                StringBuilder buf = new StringBuilder(val);
+                while (i + 1 < rawLines.length) {
+                    i++;
+                    String contRaw = rawLines[i].endsWith("\r") ? rawLines[i].substring(0, rawLines[i].length() - 1) : rawLines[i];
+                    String cont = stripTomlComment(contRaw).trim();
+                    if (!cont.isEmpty()) {
+                        buf.append(' ').append(cont);
+                        if (hasClosingBracketOutsideQuotes(cont)) break;
+                    }
+                }
+                val = buf.toString();
+            }
+            sections.computeIfAbsent(current, k -> new LinkedHashMap<>()).put(key, val);
+        }
+        return sections;
+    }
+
+    private static boolean hasClosingBracketOutsideQuotes(String s) {
+        boolean inDouble = false;
+        boolean inSingle = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && inDouble && i + 1 < s.length()) {
+                i++;
+                continue;
+            }
+            if (c == '"' && !inSingle) inDouble = !inDouble;
+            else if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (c == ']' && !inDouble && !inSingle) return true;
+        }
+        return false;
+    }
+
+    private static String unquoteTomlKey(String key) {
+        String u = unquoteTomlScalar(key);
+        return u != null ? u : key;
+    }
+
+    private static String unquoteTomlScalar(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+            StringBuilder out = new StringBuilder(s.length() - 2);
+            for (int i = 1; i < s.length() - 1; i++) {
+                char c = s.charAt(i);
+                if (c == '\\' && i + 1 < s.length() - 1) {
+                    char next = s.charAt(++i);
+                    if (next == '\\' || next == '"') out.append(next);
+                    else if (next == 'n') out.append('\n');
+                    else if (next == 'r') out.append('\r');
+                    else if (next == 't') out.append('\t');
+                    else out.append(next);
+                } else {
+                    out.append(c);
+                }
+            }
+            return out.toString();
+        }
+        if (s.length() >= 2 && s.startsWith("'") && s.endsWith("'")) {
+            return s.substring(1, s.length() - 1);
+        }
+        return s;
+    }
+
+    private static boolean parseTomlBool(String raw) {
+        String s = unquoteTomlScalar(raw);
+        return s != null && "true".equalsIgnoreCase(s.trim());
+    }
+
+    private static final int MAX_SHADER_HINT_KEYS = 32;
+
+    private static String parseHexKeyListValue(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (!s.startsWith("[") || !s.endsWith("]")) return "";
+        String inner = s.substring(1, s.length() - 1).trim();
+        if (inner.isEmpty()) return "";
+        List<String> keys = new ArrayList<>();
+        for (String part : inner.split(",")) {
+            if (keys.size() >= MAX_SHADER_HINT_KEYS) break;
+            String tok = unquoteTomlScalar(part);
+            if (tok == null) continue;
+            tok = tok.trim();
+            if (tok.isEmpty()) continue;
+            String hex = tok.startsWith("0x") || tok.startsWith("0X") ? tok.substring(2) : tok;
+            if (hex.length() < 8 || hex.length() > 16) continue;
+            boolean valid = true;
+            for (int i = 0; i < hex.length(); i++) {
+                char c = hex.charAt(i);
+                boolean isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) keys.add(hex.toLowerCase(Locale.ROOT));
+        }
+        return String.join(",", keys);
+    }
 }

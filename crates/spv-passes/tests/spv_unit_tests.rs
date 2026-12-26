@@ -402,9 +402,19 @@ fn fallback_shapes_return_err_and_spvn_fallback() {
         Err(SpvError::Fallback { .. })
     ));
     assert_eq!(m2.cache_raw_loads(0).unwrap(), 0);
+    assert_eq!(m2.cache_raw_loads_mode(1, 0).unwrap(), 0);
+    assert_eq!(m2.call_pass(P_CACHE_RAW_LOADS, &[1, 0]).unwrap(), 0);
     assert!(matches!(
         m2.cache_raw_loads(1),
         Err(SpvError::Fallback { .. })
+    ));
+    assert!(matches!(
+        m2.call_pass(P_CACHE_RAW_LOADS, &[1, 1]),
+        Err(SpvError::Fallback { .. })
+    ));
+    assert!(matches!(
+        m2.call_pass(P_CACHE_RAW_LOADS, &[1, 2]),
+        Err(SpvError::Fallback { ref detail, .. }) if detail.contains("raw GlobalToStorage helper")
     ));
     assert!(matches!(
         m2.promote_locals(),

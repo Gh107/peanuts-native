@@ -14,6 +14,7 @@ pub mod dual_src;
 pub mod dyn_handles;
 pub mod facts;
 pub mod fout_comps;
+pub mod fout_finite;
 pub mod fout_retype;
 pub mod gmem_bypass;
 pub mod grown;
@@ -84,6 +85,7 @@ pub use facts::{
     pn_pso_facts_note,
 };
 pub use fout_comps::fout_comps;
+pub use fout_finite::fout_finite;
 pub use fout_retype::fout_retype;
 pub use gmem_bypass::gmem_bypass;
 pub use gs_claim::gs_claim;

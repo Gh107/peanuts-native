@@ -185,6 +185,34 @@ fn parse_one_lane(v: &str, keys: &mut [u64; 16]) -> (i32, u32) {
     (mode, n as u32)
 }
 
+/// Parses `DM_VK_FS_NAN_ZERO` (`0` = off, `1`/`*` = all FS, `<hex64>[,<hex64>...]` = up to 32 hex shader keys).
+fn parse_fs_nan_zero(v: &str, keys: &mut [u64; 32]) -> (i32, u32) {
+    *keys = [0; 32];
+    let trimmed = v.trim();
+    if trimmed.is_empty() || matches!(trimmed.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no") {
+        return (0, 0);
+    }
+    if matches!(trimmed.to_ascii_lowercase().as_str(), "1" | "*" | "all" | "true" | "on" | "yes") {
+        return (1, 0);
+    }
+    let mut n = 0usize;
+    for part in trimmed.split(',') {
+        if n >= keys.len() {
+            break;
+        }
+        let tok = part.trim();
+        let hex = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")).unwrap_or(tok);
+        let Ok(k) = u64::from_str_radix(hex, 16) else {
+            break;
+        };
+        if k != 0 {
+            keys[n] = k;
+            n += 1;
+        }
+    }
+    if n > 0 { (2, n as u32) } else { (0, 0) }
+}
+
 /// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `vka_ctl.c`).
 pub(crate) fn parse_c_u32(s: &str) -> Option<u32> {
     let tok = first_token(s)?;
@@ -869,6 +897,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_SPARSE_RES") {
             self.tex.sparse_res = parse_c_bool(&v).unwrap_or(true);
         }
+        if let Some(v) = get_nonempty("DM_VK_TEX_MIP_WRITEBACK") {
+            self.tex.tex_mip_writeback = parse_c_bool(&v).unwrap_or(false);
+        }
 
         // ---- PnExecConfig (`vka_exec.c`, `vka_nanscan.c`) ----
         if let Some(v) = get_nonempty("DM_VK_MESH_SCAN_ALWAYS") {
@@ -1095,6 +1126,11 @@ impl PnEngineConfig {
             && let Some(i) = parse_c_i32(&v)
         {
             self.shader.img_decl = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FS_NAN_ZERO") {
+            let (mode, nkeys) = parse_fs_nan_zero(&v, &mut self.shader.fs_nan_zero_keys);
+            self.shader.fs_nan_zero_mode = mode;
+            self.shader.fs_nan_zero_nkeys = nkeys;
         }
 
         // ---- Populate PnDebugConfig bitmask (`flags` + `any_active`) ----
