@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_hook_guard			moved	crates/rt-horizon/src/hook_guard.rs::guard	crates/rt-horizon/src/hook_guard.rs::a_far_hook_over_a_changed_word_is_written_back	
+function	run_at			moved	crates/rt-horizon/src/hook_guard.rs::run_at	crates/rt-horizon/src/hook_guard.rs::other_writes_stay_and_are_named	
+function	tables_load			moved	crates/rt-horizon/src/hook_guard.rs::load	crates/rt-horizon/src/hook_guard.rs::the_tables_of_main	

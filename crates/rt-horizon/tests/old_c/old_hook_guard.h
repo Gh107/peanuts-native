@@ -1,18 +1,27 @@
-// the hook guard, in a run with an exlaunch-style hook module (dm.h g_hook_pack). exlaunch writes into main through a writable view (hle_svc.c process_view): a hook is one
-// word, `b <callback>`, when the callback is within a branch's reach (the normal case: the hook module stands right after the game's modules), else four or five words
-// (`ldr x17, #8; br x17` and the address, after a nop for alignment); the displaced words go to a trampoline, which runs them when the callback calls the original. A
-// code patch writes its own instructions. Here main runs rewritten (packer/patch_nso.py), and main.changed.tsv lists every text word whose instruction no longer runs as
-// the file has it, with the file's own bytes of those words in main.orig.bin. A write meets such a word in three ways:
-//   - the word was changed in place (an x18 site's branch to its stub, a cut, a lock acquire made ldaxr, the first word of a moved sequence): a one-word hook works, as its
-//     trampoline runs that word and the stub returns to the word after it; a patch replaces the rewritten word, as it replaces the file's;
-//   - the word still holds the file's instruction but runs from a copy (the middle of a sequence the rewriter moved, a spin wait after its first pass): what is written
-//     there does not run, or only once; logged in red;
-//   - a far hook over any changed word: the stub or the copy returns into the hook's own words, which would crash the game; refused, the words written back.
-// The same lines peanuts_helper.cpp (CheckMainTargets) and peanuts_patches.cpp draw for a companion's patches. Reads the tables once, at the first view of main
-#include "dm.h"
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/hle_hooks.c, the hook guard, as it was in C (its long comment is now at the top of crates/rt-horizon/src/hook_guard.rs), with stand-ins for what it used of the
+// host: main's folder, its build ID, module_t's text_end, and a log kept in a buffer. compare_hook_guard.c holds rt-horizon's to it.
+//
+// One more stand-in: where a run ends inside its last word, the C could read up to 3 bytes past the file bytes it kept. Here they are there and hold OLD_PAST.
+#ifndef OLD_HOOK_GUARD_H
+#define OLD_HOOK_GUARD_H
 #include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 #include <unistd.h>
+
+typedef struct { uint64_t text_end; } module_t;
+static char g_dir[256], g_build[40];
+static const char *dm_main_dir(void) { return g_dir; }
+static const char *dm_main_build(void) { return g_build; }
+static char old_log[1 << 18]; static size_t old_logn;
+#define LOG(fmt, ...) do { if (old_logn < sizeof old_log) old_logn += (size_t)snprintf(old_log + old_logn, sizeof old_log - old_logn, "[dm] " fmt "\n", ##__VA_ARGS__); } while (0)
+enum { OLD_PAST = 0xA5 };
+static void *old_malloc(size_t n) { uint8_t *p = malloc(n + 3); if (p) memset(p + n, OLD_PAST, 3); return p; }
+#define malloc old_malloc
 
 typedef struct { uint32_t off, len, pos; } run_t;   // a changed run of main's text, and where its file bytes start in main.orig.bin
 static run_t *g_run; static int g_nrun; static uint8_t *g_orig; static int g_state;   // 0 not read, 1 read, -1 not there
@@ -72,3 +81,5 @@ int dm_hook_guard(const module_t *m, uint64_t off, uint8_t *view, const uint8_t 
     }
     return refused;
 }
+#undef malloc
+#endif

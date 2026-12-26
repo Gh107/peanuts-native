@@ -615,7 +615,7 @@ static void host_free_span(uint64_t addr, uint64_t *base, uint64_t *size, uint64
 // svcMapProcessMemory / svcUnmapProcessMemory on this process, in a run with a hook module (dm.h g_hook_pack). exlaunch's RwPages maps a writable view of module code at a
 // free address it picks in ASLR space (libnx virtmem: outside the heap and alias regions, so here before the alias region, between it and the heap region, or in the stack region), writes hooks and
 // trampolines through it and unmaps it; its JIT pools keep theirs. The view shares the module's pages (plat_mem_alias_at: in such a run the module arena is a memfd,
-// loader.c), so the game's own mapping stays read + execute. A view of main's text is kept as it was, and the hook guard compares (hle_hooks.c) at unmap and after each
+// loader.c), so the game's own mapping stays read + execute. A view of main's text is kept as it was, and the hook guard compares (rt-horizon hook_guard.rs) at unmap and after each
 // module's init (svc_hook_views_check): an older exlaunch keeps one view of all of main's text for the whole run and writes every hook through it
 // A view's destination must not cover the guest heap or a module (and the stand-in rtld): MAP_FIXED replaces whatever is there. The region checks already keep it out of the heap, this is the second line
 static int view_hits_live(uint64_t dst, uint64_t size) {
@@ -660,7 +660,7 @@ static uint32_t process_view(int num, uint64_t *regs) {
         if (!k || g_pmap[k - 1].dst != dst || g_pmap[k - 1].size != size || g_pmap[k - 1].src != src) r = 0xD401;
         else {
             if (g_pmap[k - 1].before) {
-                dm_hook_guard(m, src - (uintptr_t)m->base, (uint8_t *)(uintptr_t)dst, g_pmap[k - 1].before, g_pmap[k - 1].blen);
+                pn_hz_hook_guard(dm_main_dir(), dm_main_build(), m->text_end, src - (uintptr_t)m->base, (uint8_t *)(uintptr_t)dst, g_pmap[k - 1].before, g_pmap[k - 1].blen);
                 for (int j = 0; j < g_npmap; j++) if (j != k - 1 && g_pmap[j].before) {   // checked now: another view of the same text takes it as its base (no second report)
                     uint64_t lo = src > g_pmap[j].src ? src : g_pmap[j].src, e0 = src + g_pmap[k - 1].blen, e1 = g_pmap[j].src + g_pmap[j].blen, hi = e0 < e1 ? e0 : e1;
                     if (lo < hi) memcpy(g_pmap[j].before + (lo - g_pmap[j].src), (void *)(uintptr_t)lo, hi - lo);
@@ -685,7 +685,7 @@ void svc_hook_views_check(void) {
     for (int i = 0; i < g_npmap; i++) if (g_pmap[i].before) {
         module_t *m = module_of((void *)(uintptr_t)g_pmap[i].src);
         if (!m) continue;
-        dm_hook_guard(m, g_pmap[i].src - (uintptr_t)m->base, (uint8_t *)(uintptr_t)g_pmap[i].dst, g_pmap[i].before, g_pmap[i].blen);
+        pn_hz_hook_guard(dm_main_dir(), dm_main_build(), m->text_end, g_pmap[i].src - (uintptr_t)m->base, (uint8_t *)(uintptr_t)g_pmap[i].dst, g_pmap[i].before, g_pmap[i].blen);
         memcpy(g_pmap[i].before, (void *)(uintptr_t)g_pmap[i].dst, g_pmap[i].blen);
     }
     pthread_mutex_unlock(&g_map_lock);

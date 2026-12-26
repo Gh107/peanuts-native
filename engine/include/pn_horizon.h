@@ -1928,6 +1928,25 @@ struct PnHapticLevel dm_haptics_level(const struct PnVibration *values,
                                       float gain);
 
 /**
+ * What a writable view changed in main at [`off`, `off` + `n`), against the rewriter's tables: `view` holds the words now, `before`
+ * what they were. Writes back the far hooks it refuses and returns their words, and logs every piece written. A rest of `n` that is
+ * no whole word is not looked at.
+ *
+ * `dir` is the folder main was loaded from and `build` its build ID; its tables are read once, at the first call, and these two
+ * count only then. `text_end` is where main's code ends.
+ *
+ * # Safety
+ * `dir` and `build` are NULL or C strings. `view` has `n` bytes to read and write, `before` `n` to read, and they do not overlap.
+ */
+int pn_hz_hook_guard(const char *dir,
+                     const char *build,
+                     uint64_t text_end,
+                     uint64_t off,
+                     uint8_t *view,
+                     const uint8_t *before,
+                     size_t n);
+
+/**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
  *
  * # Safety

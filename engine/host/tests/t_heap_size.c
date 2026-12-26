@@ -29,7 +29,7 @@ void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 int g_hook_pack; uint8_t *g_rtld;   // no hook module in this fixture
-int dm_hook_guard(const module_t *m, uint64_t off, uint8_t *view, const uint8_t *before, size_t n) { (void)m; (void)off; (void)view; (void)before; (void)n; return 0; }
+const char *dm_main_dir(void) { return ""; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
 void guest_clock_read_wait(void) {}
 uint64_t guest_ns(void) { return 0; }

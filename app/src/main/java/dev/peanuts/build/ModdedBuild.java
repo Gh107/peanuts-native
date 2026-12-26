@@ -235,7 +235,7 @@ public final class ModdedBuild {
 
     /**
      * Point 4 of the mods build task: a warning for each module a mod supplies (added or replaced; never main) that looks like an exlaunch-style hook
-     * module, whose runtime hooks the host installs, except those on code its rewriter changed (engine/host/hle_hooks.c; the host finds such a module
+     * module, whose runtime hooks the host installs, except those on code its rewriter changed (crates/rt-horizon/src/hook_guard.rs; the host finds such a module
      * by the same test, loader.c hook_pack) - never a build refusal, just a clear sentence for the build log/UI, one per such module, joined by a blank line. A module counts
      * when its own bytes hold an ASCII "exlaunch" or "exl::" marker (the framework's loader strings and its namespace in the names it exports), under
      * any name: a mod may ship its hook module as subsdk1 as well. {@code subsdk9} also counts when the profile did not already have one (an ADDED
@@ -255,7 +255,7 @@ public final class ModdedBuild {
                     + "A change to a part of the code this app converts differently does not take effect, and the game's log names it. "
                     + "The log (Share log) shows whether it ran: a \"hooks:\" line for each change; with none, the game started without this module.\n"
                     + "Technical: the host gives the module real writable views of the code (svcMapProcessMemory over memfd-backed modules); a hook on a word "
-                    + "main.changed.tsv lists is a [RED] hooks line, and a far hook over such a word is written back (engine/host/hle_hooks.c).");
+                    + "main.changed.tsv lists is a [RED] hooks line, and a far hook over such a word is written back (crates/rt-horizon/src/hook_guard.rs).");
         }
         return out.isEmpty() ? null : String.join("\n\n", out);
     }

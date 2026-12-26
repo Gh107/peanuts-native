@@ -229,8 +229,8 @@ $(B)/t_pack_modules: t_pack_modules.c ../pack_modules.h | $(B)
 $(B)/t_game_args: t_game_args.c ../game_args.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_game_args.c
 
-$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h ../../include/pn_memory.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c $(call RT_LINK,memory) $(PLAT_LIB)
+$(B)/t_heap_size: t_heap_size.c ../hle_svc.c ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_heap_size.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 .PHONY: heap_size
 heap_size: $(B)/t_heap_size
 	$(B)/t_heap_size
@@ -417,19 +417,19 @@ tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
-MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h ../../include/pn_memory.h $(RT_LIB)
+MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle_guestthread.c ../hle.h ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(RT_LIB)
 $(B)/t_svc_memory: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_unlimited: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_GAME_MEM_MAP_LIMIT=0 -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_switchpool: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -DDM_SWITCH_APP_POOL=0x01800000 -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_16k: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_tsan: $(MEM_DEPS) | $(B)
-	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory)
+	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory horizon)
 $(B)/t_svc_memory_dirty: $(MEM_DEPS) ../../gfx/nvn/nvn_dirty.c ../../gfx/nvn/nvn_dirty.h $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory) $(PLAT_LIB)
+	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 .PHONY: memory memory-tsan memory-dirty memory-profile
 memory: $(B)/t_svc_memory $(B)/t_svc_memory_unlimited $(B)/t_svc_memory_16k $(B)/t_svc_memory_switchpool
 	$(B)/t_svc_memory

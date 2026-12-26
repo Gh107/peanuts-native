@@ -18,6 +18,8 @@
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
+//! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
+//!   (`hle_hooks.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
@@ -45,6 +47,7 @@ pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
+pub mod hook_guard;
 pub mod keys;
 pub mod mii;
 pub mod motion;

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_hook_guard			gone			replaced by pn_hz_hook_guard in crates/rt-horizon/src/hook_guard.rs, which the test links
