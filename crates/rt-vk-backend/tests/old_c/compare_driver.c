@@ -2,6 +2,7 @@
 // The custom GPU driver's rules in Rust (src/custom_driver.rs, src/driver_env.rs, rt-gpu-hal's turnip_hints.rs) against the C they were (old_driver.h): made-up settings,
 // meta.json files, system drivers and GPUs, the same answers and log lines. It also fails when a kind of case did not come. Built and run by tests/test_driver_old_c.py.
 #include <limits.h>
+#include <stdlib.h>   // before atoi is another name: glibc defines it inline
 #include "pn_vk_backend.h"
 // The old C's atoi read on past the bytes it had, into those of the read before, where digits ended the data; and C leaves a number too large for int
 // open. Neither comes with a real version (four digits and a dot, all there when it is looked at). Here it ends with the data and at INT_MAX, as in Rust.
