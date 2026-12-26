@@ -338,6 +338,7 @@ pub(crate) fn convert_pixels_to_bytes(src: &[u32], dst: &mut [u8], swap_rb: bool
 
 struct StagingBuf {
     buffer: u64,
+    mem: u64,
     mapped: usize,
 }
 
@@ -420,6 +421,131 @@ fn blit_src_supported(gpu: &Gpu, src_vk_format: i32) -> bool {
     (feats & FEAT_BLIT_SRC) != 0
 }
 
+/// Vulkan entry points needed to allocate and roll back staging buffers in [`allocate_staging_slots`].
+struct StagingOps {
+    device: crate::framegen::vk::Handle,
+    create_buffer: unsafe extern "C" fn(
+        crate::framegen::vk::Handle,
+        *const BufferInfo,
+        *const c_void,
+        *mut u64,
+    ) -> i32,
+    destroy_buffer: unsafe extern "C" fn(crate::framegen::vk::Handle, u64, *const c_void),
+    buffer_requirements:
+        unsafe extern "C" fn(crate::framegen::vk::Handle, u64, *mut MemoryRequirements),
+    memory_type: unsafe extern "C" fn(u32, u32, u32) -> u32,
+    allocate_memory: unsafe extern "C" fn(
+        crate::framegen::vk::Handle,
+        *const AllocateInfo,
+        *const c_void,
+        *mut u64,
+    ) -> i32,
+    free_memory: unsafe extern "C" fn(crate::framegen::vk::Handle, u64, *const c_void),
+    bind_buffer_memory: unsafe extern "C" fn(crate::framegen::vk::Handle, u64, u64, u64) -> i32,
+    map_memory: unsafe extern "C" fn(
+        crate::framegen::vk::Handle,
+        u64,
+        u64,
+        u64,
+        u32,
+        *mut *mut c_void,
+    ) -> i32,
+}
+
+fn allocate_staging_slots(
+    ops: &StagingOps,
+    bufs: &mut [Option<StagingBuf>; PANE_SLOTS],
+) -> Result<(), String> {
+    let mut created = [false; PANE_SLOTS];
+    let rollback = |bufs: &mut [Option<StagingBuf>; PANE_SLOTS], created: &[bool; PANE_SLOTS]| {
+        for slot in 0..PANE_SLOTS {
+            if created[slot]
+                && let Some(prev) = bufs[slot].take()
+            {
+                // SAFETY: newly created on `ops.device` during this call and never submitted.
+                unsafe {
+                    (ops.destroy_buffer)(ops.device, prev.buffer, null());
+                    (ops.free_memory)(ops.device, prev.mem, null());
+                }
+            }
+        }
+    };
+    for slot in 0..PANE_SLOTS {
+        if bufs[slot].is_some() {
+            continue;
+        }
+        let bi = BufferInfo {
+            size: STAGING_BYTES,
+            usage: BUFFER_TRANSFER_DST,
+            ..Default::default()
+        };
+        let buf = match make(ops.device, ops.create_buffer, &bi) {
+            Ok(b) => b,
+            Err(r) => {
+                rollback(bufs, &created);
+                return Err(format!("pane: no staging buffer {slot} ({r})"));
+            }
+        };
+        let mut req = MemoryRequirements::default();
+        // SAFETY: newly created buffer on `ops.device`.
+        unsafe { (ops.buffer_requirements)(ops.device, buf, &mut req) };
+        let coherent = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+        // SAFETY: plain query preferring host-cached coherent memory.
+        let mut ty = unsafe { (ops.memory_type)(req.types, coherent | MEMORY_HOST_CACHED, 0) };
+        if ty == !0 {
+            // SAFETY: plain fallback query.
+            ty = unsafe { (ops.memory_type)(req.types, coherent, 0) };
+        }
+        if ty == !0 {
+            // SAFETY: never bound or submitted.
+            unsafe { (ops.destroy_buffer)(ops.device, buf, null()) };
+            rollback(bufs, &created);
+            return Err(format!("pane: no host-visible memory type for slot {slot}"));
+        }
+        let ai = AllocateInfo {
+            size: req.size,
+            memory_type: ty,
+            ..Default::default()
+        };
+        let mem = match make(ops.device, ops.allocate_memory, &ai) {
+            Ok(m) => m,
+            Err(r) => {
+                // SAFETY: never bound or submitted.
+                unsafe { (ops.destroy_buffer)(ops.device, buf, null()) };
+                rollback(bufs, &created);
+                return Err(format!("pane: no staging memory for slot {slot} ({r})"));
+            }
+        };
+        // SAFETY: newly created buffer and memory.
+        let bind = unsafe { (ops.bind_buffer_memory)(ops.device, buf, mem, 0) };
+        let mut map = null_mut();
+        let mapped = if bind == 0 {
+            // SAFETY: host-visible allocation.
+            unsafe { (ops.map_memory)(ops.device, mem, 0, WHOLE_SIZE, 0, &mut map) }
+        } else {
+            bind
+        };
+        if mapped != 0 || map.is_null() {
+            // SAFETY: never submitted.
+            unsafe {
+                (ops.destroy_buffer)(ops.device, buf, null());
+                (ops.free_memory)(ops.device, mem, null());
+            }
+            rollback(bufs, &created);
+            return Err(format!(
+                "pane: failed to map staging slot {slot} ({mapped})"
+            ));
+        }
+        bufs[slot] = Some(StagingBuf {
+            buffer: buf,
+            mem,
+            mapped: map.addr(),
+        });
+        created[slot] = true;
+    }
+    Ok(())
+}
+
 fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
     let mut g = pane_lock();
     if g.gpu.image != 0 && g.gpu.format == fmt {
@@ -494,88 +620,33 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
         gpu.red(format!("pane: no memory for capture image ({code})"));
         return false;
     };
+    let ops = StagingOps {
+        device: gpu.device,
+        create_buffer: gpu.vk.base.create_buffer,
+        destroy_buffer: gpu.vk.base.destroy_buffer,
+        buffer_requirements: gpu.vk.base.buffer_requirements,
+        memory_type: gpu.replay.memory_type,
+        allocate_memory: gpu.vk.base.allocate_memory,
+        free_memory: gpu.vk.base.free_memory,
+        bind_buffer_memory: gpu.vk.base.bind_buffer_memory,
+        map_memory: gpu.vk.base.map_memory,
+    };
+    if let Err(msg) = allocate_staging_slots(&ops, &mut g.gpu.bufs) {
+        // SAFETY: never submitted or bound to a recorded command buffer.
+        unsafe {
+            (gpu.vk.base.destroy_image)(gpu.device, image, null());
+            if image_mem != 0 {
+                (gpu.vk.base.free_memory)(gpu.device, image_mem, null());
+            }
+        }
+        g.gpu.format = 0;
+        BAD.store(true, Ordering::Release);
+        drop(g);
+        gpu.red(msg);
+        return false;
+    }
     g.gpu.image = image;
     g.gpu.image_mem = image_mem;
-    for slot in 0..PANE_SLOTS {
-        if g.gpu.bufs[slot].is_some() {
-            continue;
-        }
-        let bi = BufferInfo {
-            size: STAGING_BYTES,
-            usage: BUFFER_TRANSFER_DST,
-            ..Default::default()
-        };
-        let buf = match make(gpu.device, gpu.vk.base.create_buffer, &bi) {
-            Ok(b) => b,
-            Err(r) => {
-                BAD.store(true, Ordering::Release);
-                drop(g);
-                gpu.red(format!("pane: no staging buffer {slot} ({r})"));
-                return false;
-            }
-        };
-        let mut req = MemoryRequirements::default();
-        // SAFETY: newly created buffer on `gpu.device`.
-        unsafe { (gpu.vk.base.buffer_requirements)(gpu.device, buf, &mut req) };
-        let coherent = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
-        // SAFETY: plain query preferring host-cached coherent memory.
-        let mut ty =
-            unsafe { (gpu.replay.memory_type)(req.types, coherent | MEMORY_HOST_CACHED, 0) };
-        if ty == !0 {
-            // SAFETY: plain fallback query.
-            ty = unsafe { (gpu.replay.memory_type)(req.types, coherent, 0) };
-        }
-        if ty == !0 {
-            // SAFETY: never bound or submitted.
-            unsafe { (gpu.vk.base.destroy_buffer)(gpu.device, buf, null()) };
-            BAD.store(true, Ordering::Release);
-            drop(g);
-            gpu.red(format!("pane: no host-visible memory type for slot {slot}"));
-            return false;
-        }
-        let ai = AllocateInfo {
-            size: req.size,
-            memory_type: ty,
-            ..Default::default()
-        };
-        let mem = match make(gpu.device, gpu.vk.base.allocate_memory, &ai) {
-            Ok(m) => m,
-            Err(r) => {
-                // SAFETY: never bound or submitted.
-                unsafe { (gpu.vk.base.destroy_buffer)(gpu.device, buf, null()) };
-                BAD.store(true, Ordering::Release);
-                drop(g);
-                gpu.red(format!("pane: no staging memory for slot {slot} ({r})"));
-                return false;
-            }
-        };
-        // SAFETY: newly created buffer and memory.
-        let bind = unsafe { (gpu.vk.base.bind_buffer_memory)(gpu.device, buf, mem, 0) };
-        let mut map = null_mut();
-        let mapped = if bind == 0 {
-            // SAFETY: host-visible allocation.
-            unsafe { (gpu.vk.base.map_memory)(gpu.device, mem, 0, WHOLE_SIZE, 0, &mut map) }
-        } else {
-            bind
-        };
-        if mapped != 0 || map.is_null() {
-            // SAFETY: never submitted.
-            unsafe {
-                (gpu.vk.base.destroy_buffer)(gpu.device, buf, null());
-                (gpu.vk.base.free_memory)(gpu.device, mem, null());
-            }
-            BAD.store(true, Ordering::Release);
-            drop(g);
-            gpu.red(format!(
-                "pane: failed to map staging slot {slot} ({mapped})"
-            ));
-            return false;
-        }
-        g.gpu.bufs[slot] = Some(StagingBuf {
-            buffer: buf,
-            mapped: map.addr(),
-        });
-    }
     g.gpu.format = fmt;
     true
 }
@@ -1088,5 +1159,192 @@ mod tests {
             pn_vkb_pane_record(null_mut(), null_mut(), 0, null(), 0, 0, 0, 0, false, false);
         }
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn staging_oom_rolls_back_all_previously_created_slots() {
+        #[derive(Default)]
+        struct FakeDev {
+            next_buf: AtomicU64,
+            next_mem: AtomicU64,
+            fail_create_at: AtomicU64,
+            fail_alloc_at: AtomicU64,
+            fail_bind_at: AtomicU64,
+            fail_map_at: AtomicU64,
+            live_bufs: Mutex<Vec<u64>>,
+            live_mems: Mutex<Vec<u64>>,
+            map_storage: [u8; 4],
+        }
+        static FAIL_MEM_TY: AtomicBool = AtomicBool::new(false);
+
+        unsafe extern "C" fn create_buf(
+            dev: crate::framegen::vk::Handle,
+            _ci: *const BufferInfo,
+            _alloc: *const c_void,
+            out: *mut u64,
+        ) -> i32 {
+            // SAFETY: test passes valid &FakeDev cast as Handle.
+            let d = unsafe { &*(dev as *const FakeDev) };
+            let n = d.next_buf.fetch_add(1, Ordering::Relaxed) + 1;
+            if d.fail_create_at.load(Ordering::Relaxed) == n {
+                return -2;
+            }
+            d.live_bufs.lock().unwrap().push(n);
+            unsafe { *out = n };
+            0
+        }
+        unsafe extern "C" fn destroy_buf(
+            dev: crate::framegen::vk::Handle,
+            buf: u64,
+            _alloc: *const c_void,
+        ) {
+            let d = unsafe { &*(dev as *const FakeDev) };
+            let mut live = d.live_bufs.lock().unwrap();
+            let pos = live.iter().position(|&b| b == buf).expect("live buffer");
+            live.remove(pos);
+        }
+        unsafe extern "C" fn buf_reqs(
+            _dev: crate::framegen::vk::Handle,
+            _buf: u64,
+            out: *mut MemoryRequirements,
+        ) {
+            unsafe {
+                *out = MemoryRequirements {
+                    size: STAGING_BYTES,
+                    alignment: 16,
+                    types: 1,
+                };
+            }
+        }
+        unsafe extern "C" fn mem_ty(_bits: u32, _req: u32, _opt: u32) -> u32 {
+            if FAIL_MEM_TY.load(Ordering::Relaxed) {
+                !0
+            } else {
+                0
+            }
+        }
+        unsafe extern "C" fn alloc_mem(
+            dev: crate::framegen::vk::Handle,
+            _ai: *const AllocateInfo,
+            _alloc: *const c_void,
+            out: *mut u64,
+        ) -> i32 {
+            let d = unsafe { &*(dev as *const FakeDev) };
+            let n = d.next_mem.fetch_add(1, Ordering::Relaxed) + 1;
+            if d.fail_alloc_at.load(Ordering::Relaxed) == n {
+                return -2;
+            }
+            d.live_mems.lock().unwrap().push(n);
+            unsafe { *out = n };
+            0
+        }
+        unsafe extern "C" fn free_mem(
+            dev: crate::framegen::vk::Handle,
+            mem: u64,
+            _alloc: *const c_void,
+        ) {
+            let d = unsafe { &*(dev as *const FakeDev) };
+            let mut live = d.live_mems.lock().unwrap();
+            let pos = live.iter().position(|&m| m == mem).expect("live memory");
+            live.remove(pos);
+        }
+        unsafe extern "C" fn bind_buf(
+            dev: crate::framegen::vk::Handle,
+            buf: u64,
+            _mem: u64,
+            _off: u64,
+        ) -> i32 {
+            let d = unsafe { &*(dev as *const FakeDev) };
+            if d.fail_bind_at.load(Ordering::Relaxed) == buf {
+                -4
+            } else {
+                0
+            }
+        }
+        unsafe extern "C" fn map_mem(
+            dev: crate::framegen::vk::Handle,
+            mem: u64,
+            _off: u64,
+            _size: u64,
+            _flags: u32,
+            out: *mut *mut c_void,
+        ) -> i32 {
+            let d = unsafe { &*(dev as *const FakeDev) };
+            if d.fail_map_at.load(Ordering::Relaxed) == mem {
+                return -3;
+            }
+            unsafe { *out = d.map_storage.as_ptr() as *mut c_void };
+            0
+        }
+
+        let _guard = GLOBAL_TEST_MU
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (fail_create, fail_alloc, fail_bind, fail_map, fail_ty, label) in [
+            (2, 0, 0, 0, false, "create_buffer fails on slot 1"),
+            (0, 2, 0, 0, false, "allocate_memory fails on slot 1"),
+            (0, 0, 2, 0, false, "bind_buffer_memory fails on slot 1"),
+            (0, 0, 0, 3, false, "map_memory fails on slot 2"),
+            (0, 0, 0, 0, true, "memory_type == !0 on slot 0"),
+        ] {
+            let dev = FakeDev::default();
+            dev.fail_create_at.store(fail_create, Ordering::Relaxed);
+            dev.fail_alloc_at.store(fail_alloc, Ordering::Relaxed);
+            dev.fail_bind_at.store(fail_bind, Ordering::Relaxed);
+            dev.fail_map_at.store(fail_map, Ordering::Relaxed);
+            FAIL_MEM_TY.store(fail_ty, Ordering::Relaxed);
+            let ops = StagingOps {
+                device: (&dev as *const FakeDev) as crate::framegen::vk::Handle,
+                create_buffer: create_buf,
+                destroy_buffer: destroy_buf,
+                buffer_requirements: buf_reqs,
+                memory_type: mem_ty,
+                allocate_memory: alloc_mem,
+                free_memory: free_mem,
+                bind_buffer_memory: bind_buf,
+                map_memory: map_mem,
+            };
+            let mut bufs: [Option<StagingBuf>; PANE_SLOTS] = [const { None }; PANE_SLOTS];
+            assert!(allocate_staging_slots(&ops, &mut bufs).is_err(), "{label}");
+            assert!(bufs.iter().all(Option::is_none), "{label}: bufs cleared");
+            assert!(
+                dev.live_bufs.lock().unwrap().is_empty(),
+                "{label}: no leaked buffers"
+            );
+            assert!(
+                dev.live_mems.lock().unwrap().is_empty(),
+                "{label}: no leaked memory"
+            );
+        }
+        FAIL_MEM_TY.store(false, Ordering::Relaxed);
+
+        // Pre-existing bufs[0] must be preserved when a later slot fails.
+        let dev = FakeDev::default();
+        dev.fail_alloc_at.store(1, Ordering::Relaxed);
+        let ops = StagingOps {
+            device: (&dev as *const FakeDev) as crate::framegen::vk::Handle,
+            create_buffer: create_buf,
+            destroy_buffer: destroy_buf,
+            buffer_requirements: buf_reqs,
+            memory_type: mem_ty,
+            allocate_memory: alloc_mem,
+            free_memory: free_mem,
+            bind_buffer_memory: bind_buf,
+            map_memory: map_mem,
+        };
+        let mut bufs: [Option<StagingBuf>; PANE_SLOTS] = [
+            Some(StagingBuf {
+                buffer: 99,
+                mem: 88,
+                mapped: 77,
+            }),
+            None,
+            None,
+        ];
+        assert!(allocate_staging_slots(&ops, &mut bufs).is_err());
+        assert_eq!(bufs[0].as_ref().map(|b| (b.buffer, b.mem)), Some((99, 88)));
+        assert!(bufs[1].is_none() && bufs[2].is_none());
+        assert!(dev.live_bufs.lock().unwrap().is_empty());
+        assert!(dev.live_mems.lock().unwrap().is_empty());
     }
 }

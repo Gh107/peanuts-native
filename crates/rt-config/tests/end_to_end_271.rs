@@ -181,9 +181,11 @@ fn a_kits_tail_keys_reach_the_configuration() {
 }
 
 /// Switch 2 kit fields added in `pnk-crates` `12cadd3` (`shader_hints`, `resolution_presets`,
-/// `romfs_substitute`, multi-action `recommend`, `feature.*` predicates, and `option value=`).
+/// `romfs_substitute`, multi-action `recommend`, `feature.*` predicates, and `option value=`)
+/// round-trip through `pnk_profile::parse_runtime_toml`, and `PnEngineConfig::from_runtime_toml`
+/// accepts the resulting TOML without error.
 #[test]
-fn switch2_profile_fields_round_trip_into_rt_config() {
+fn switch2_profile_fields_round_trip_and_load_without_error() {
     let tid = "010000000000BEEF";
     let tsv = concat!(
         "title_id\t010000000000BEEF\n",
@@ -217,19 +219,63 @@ fn switch2_profile_fields_round_trip_into_rt_config() {
         vec!["0011223344556677"]
     );
     assert_eq!(reparsed.shader_hints.mesh_prepass_cut.len(), 1);
-    assert_eq!(
-        reparsed.shader_hints.mesh_prepass_cut[0]
-            .input_map
-            .as_deref(),
-        Some("5:6")
-    );
+    let prepass = &reparsed.shader_hints.mesh_prepass_cut[0];
+    assert_eq!(prepass.prepass_mesh, "1111222233334444");
+    assert_eq!(prepass.colour_mesh, "5555666677778888");
+    assert_eq!(prepass.input_map.as_deref(), Some("5:6"));
+
     assert_eq!(reparsed.shader_hints.mesh_vegetation_cut.len(), 1);
+    let veg = &reparsed.shader_hints.mesh_vegetation_cut[0];
+    assert_eq!(veg.prepass_mesh, "9999aaaabbbbcccc");
+    assert_eq!(veg.colour_mesh, "ddddeeeeffff0000");
+
     assert_eq!(reparsed.resolution_presets.scene_scale_palette.len(), 1);
+    let pal = &reparsed.resolution_presets.scene_scale_palette[0];
+    assert_eq!(pal.romfs_path, "Pack/Bootup.pack.zs");
+    assert_eq!(pal.member_match, "ModelParam");
+    assert_eq!(pal.expected_scales, vec!["0.75", "0.5"]);
+
     assert_eq!(reparsed.resolution_presets.scene_output.len(), 1);
+    let out = &reparsed.resolution_presets.scene_output[0];
+    assert_eq!(out.window_choice, "1920x1080");
+    assert_eq!(out.size, "1920x1080");
+    assert_eq!(out.status, "measured");
+
     assert_eq!(reparsed.resolution_presets.res_preset.len(), 2);
+    assert_eq!(reparsed.resolution_presets.res_preset[0].id, "quality");
+    assert_eq!(
+        reparsed.resolution_presets.res_preset[0].window_choice,
+        "1920x1080"
+    );
+    assert_eq!(reparsed.resolution_presets.res_preset[0].scene, "default");
+    assert_eq!(reparsed.resolution_presets.res_preset[0].label, "Quality");
+    assert_eq!(reparsed.resolution_presets.res_preset[1].id, "perf");
+    assert_eq!(
+        reparsed.resolution_presets.res_preset[1].window_choice,
+        "1280x720"
+    );
+    assert_eq!(reparsed.resolution_presets.res_preset[1].scene, "fixed:540");
+    assert_eq!(
+        reparsed.resolution_presets.res_preset[1].label,
+        "Performance"
+    );
+
     assert_eq!(reparsed.resolution_presets.res_preset_from.len(), 1);
+    let from = &reparsed.resolution_presets.res_preset_from[0];
+    assert_eq!(from.old_id, "old-perf");
+    assert_eq!(from.target_id, "perf");
+
     assert_eq!(reparsed.resolution_presets.scene_scale.len(), 1);
+    let sc = &reparsed.resolution_presets.scene_scale[0];
+    assert_eq!(sc.name, "720p");
+    assert_eq!(sc.scale, "0.6667");
+    assert_eq!(sc.mode, "fixed");
+    assert_eq!(sc.label, "Fixed 0.6667");
+
     assert_eq!(reparsed.romfs_substitute.len(), 1);
+    assert_eq!(reparsed.romfs_substitute[0].target, "Tex/a.bntx.zs");
+    assert_eq!(reparsed.romfs_substitute[0].replacement, "Tex/b.bntx.zs");
+
     assert_eq!(reparsed.driver_rules.len(), 1);
     assert_eq!(
         reparsed.driver_rules[0]
@@ -239,9 +285,28 @@ fn switch2_profile_fields_round_trip_into_rt_config() {
             .map(String::as_str),
         Some("1")
     );
-    assert_eq!(reparsed.driver_rules[0].actions.len(), 3);
+    assert_eq!(
+        reparsed.driver_rules[0].actions,
+        vec![
+            pnk_profile::DriverAction::Setting {
+                key: "fps_cap".into(),
+                value: "30".into(),
+            },
+            pnk_profile::DriverAction::Option {
+                name: "DM_VK_PUSH_DELTA".into(),
+                value: "on".into(),
+            },
+            pnk_profile::DriverAction::Option {
+                name: "DM_VK_TS_GAIN".into(),
+                value: "on".into(),
+            },
+        ]
+    );
     assert_eq!(reparsed.options.len(), 1);
+    assert_eq!(reparsed.options[0].id, "DM_VK_TS_GAIN");
+    assert_eq!(reparsed.options[0].scope, "live");
     assert_eq!(reparsed.options[0].value.as_deref(), Some("53"));
+    assert!(!reparsed.options[0].default);
 
     let cfg = PnEngineConfig::from_runtime_toml(&toml).expect("load into PnEngineConfig");
     assert_eq!(cfg.identity.title_id, 0x0100_0000_0000_BEEF);
