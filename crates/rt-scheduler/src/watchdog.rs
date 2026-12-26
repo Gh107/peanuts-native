@@ -74,14 +74,21 @@ pub fn watchdog_slice_ms(on: bool, test_period_set: bool) -> u32 {
     }
 }
 
+/// Whether this tick needs a snapshot of the blocking calls. The queue hang
+/// checker runs independently, even between watchdog looks.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_sched_watchdog_due(last_check_ms: u64, now_ms: u64, period_ms: u64) -> bool {
+    let period = if period_ms == 0 {
+        PN_WATCHDOG_DEFAULT_PERIOD_MS
+    } else {
+        period_ms
+    };
+    now_ms.saturating_sub(last_check_ms) >= period
+}
+
 impl PnWatchdog {
     pub fn look(&mut self, i: &PnWatchdogInput) -> PnWatchdogAction {
-        let period = if i.period_ms == 0 {
-            PN_WATCHDOG_DEFAULT_PERIOD_MS
-        } else {
-            i.period_ms
-        };
-        if i.now_ms.saturating_sub(self.last_check_ms) < period {
+        if !pn_sched_watchdog_due(self.last_check_ms, i.now_ms, i.period_ms) {
             return PnWatchdogAction::Wait;
         }
         self.last_check_ms = i.now_ms;

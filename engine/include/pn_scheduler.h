@@ -2394,6 +2394,12 @@ int32_t nxhost_auto_status(char *out,
                            int32_t n);
 
 /**
+ * Whether this tick needs a snapshot of the blocking calls. The queue hang
+ * checker runs independently, even between watchdog looks.
+ */
+bool pn_sched_watchdog_due(uint64_t last_check_ms, uint64_t now_ms, uint64_t period_ms);
+
+/**
  * # Safety
  * Each pointer is null or points to a valid, initialized value of its type (for a buffer: as many samples as the call names).
  */

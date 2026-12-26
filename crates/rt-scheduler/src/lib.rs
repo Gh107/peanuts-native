@@ -110,8 +110,8 @@ pub use rate_auto::PN_FPS_LIMIT_AUTO;
 pub use watchdog::{
     PN_QCALL_HANG_LOOKS, PN_QCALL_LOOK_STEP_MS, PN_WATCHDOG_DEFAULT_PERIOD_MS,
     PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS, PnWatchdog, PnWatchdogAction,
-    PnWatchdogInput, pn_sched_qcall_check, pn_sched_qcall_install, pn_sched_watchdog_look,
-    pn_sched_watchdog_slice_ms, watchdog_slice_ms,
+    PnWatchdogInput, pn_sched_qcall_check, pn_sched_qcall_install, pn_sched_watchdog_due,
+    pn_sched_watchdog_look, pn_sched_watchdog_slice_ms, watchdog_slice_ms,
 };
 pub use window_rate::{PnWindowRate, pn_sched_window_rate};
 pub use yield_sites::{PN_YIELD_SITES, PnYieldSites};

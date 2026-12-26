@@ -313,6 +313,33 @@ fn look(w: &mut PnWatchdog, now: u64, call: u64, present: u64) -> PnWatchdogActi
 }
 
 #[test]
+fn watchdog_scan_is_due_only_when_the_episode_can_advance() {
+    let last = 2_000;
+    for (now, period, due) in [
+        (1_999, 1, false),
+        (2_999, 0, false),
+        (3_000, 0, true),
+        (2_049, 50, false),
+        (2_050, 50, true),
+        (2_501, 50, true),
+    ] {
+        let mut wd = PnWatchdog {
+            last_check_ms: last,
+            stalled: true,
+        };
+        let tick = PnWatchdogInput {
+            now_ms: now,
+            period_ms: period,
+            ..Default::default()
+        };
+        assert_eq!(pn_sched_watchdog_due(last, now, period), due);
+        assert_eq!(wd.look(&tick) != PnWatchdogAction::Wait, due);
+        assert_eq!(wd.last_check_ms, if due { now } else { last });
+        assert_eq!(wd.stalled, !due);
+    }
+}
+
+#[test]
 fn watchdog_looks_once_a_period_and_dumps_once_per_stall() {
     let mut w = PnWatchdog::default();
     assert_eq!(look(&mut w, 1000, 0, 900), PnWatchdogAction::Quiet);
