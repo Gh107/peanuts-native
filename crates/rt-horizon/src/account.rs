@@ -318,6 +318,37 @@ pub unsafe extern "C" fn pn_hz_users_read(
     })
 }
 
+/// List all qualified users in console order, or only the preselected open user.
+/// Returns the number of Uids written.
+///
+/// # Safety
+/// `users` comes from `pn_hz_users_read`. A non-null `out` must have room for
+/// the requested Uids (at most PN_USERS_MAX) and must not overlap `users`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_users_list(
+    users: *const PnUsers,
+    out: *mut PnUid,
+    max: c_int,
+    open_only: bool,
+) -> c_int {
+    if out.is_null() || max <= 0 {
+        return 0;
+    }
+    // SAFETY: the caller supplies a console with a valid preselected user.
+    let users = unsafe { &*users };
+    let list = if open_only {
+        std::slice::from_ref(&users.user[users.start as usize])
+    } else {
+        users.all()
+    };
+    let count = list.len().min(max as usize);
+    for (i, user) in list[..count].iter().enumerate() {
+        // SAFETY: the caller provides space for count Uids at any alignment.
+        unsafe { out.add(i).write_unaligned(user.uid) };
+    }
+    count as c_int
+}
+
 /// Which user has the Uid; -1 for none of them, and for null.
 ///
 /// # Safety
@@ -529,6 +560,27 @@ mod tests {
     fn many(n: u64) -> PnUsers {
         let list: Vec<String> = (1..=n).map(|k| format!("{k:032x}:u")).collect();
         users(Some(&list.join(",")), None).0
+    }
+
+    #[test]
+    fn lists_respect_capacity_and_the_preselected_user() {
+        let mut users = many(3);
+        users.start = 2;
+        let sentinel = uid(0, 99);
+        let mut out = [sentinel; 4];
+        // SAFETY: the output holds every user and never overlaps the console.
+        unsafe {
+            assert_eq!(pn_hz_users_list(&users, std::ptr::null_mut(), 3, false), 0);
+            assert_eq!(pn_hz_users_list(&users, out.as_mut_ptr(), -1, false), 0);
+            assert_eq!(pn_hz_users_list(&users, out.as_mut_ptr(), 0, true), 0);
+            assert_eq!(out, [sentinel; 4]);
+            assert_eq!(pn_hz_users_list(&users, out.as_mut_ptr(), 3, true), 1);
+            assert_eq!(out, [uid(0, 3), sentinel, sentinel, sentinel]);
+            assert_eq!(pn_hz_users_list(&users, out.as_mut_ptr(), 2, false), 2);
+            assert_eq!(out, [uid(0, 1), uid(0, 2), sentinel, sentinel]);
+            assert_eq!(pn_hz_users_list(&users, out.as_mut_ptr(), 4, false), 3);
+            assert_eq!(out[2..], [uid(0, 3), sentinel]);
+        }
     }
 
     #[test]

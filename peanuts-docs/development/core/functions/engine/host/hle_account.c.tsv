@@ -4,3 +4,4 @@ function	uid_eq			moved	crates/rt-horizon/src/account.rs::index	crates/rt-horizo
 function	uid_hex			moved	crates/rt-horizon/src/account.rs::to_hex	crates/rt-horizon/src/account.rs::each_user_has_a_save_of_their_own	
 function	uid_parse			moved	crates/rt-horizon/src/account.rs::parse	crates/rt-horizon/src/account.rs::a_bad_entry_is_left_out_and_said	
 function	user_image_why			moved	crates/rt-horizon/src/account.rs::image_why	crates/rt-horizon/src/account.rs::a_picture_is_one_a_game_can_decode	
+function	list_users			moved	crates/rt-horizon/src/account.rs::pn_hz_users_list	crates/rt-horizon/src/account.rs::lists_respect_capacity_and_the_preselected_user	Shared by ListAllUsers and ListQualifiedUsers.

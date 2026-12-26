@@ -44,14 +44,13 @@ __attribute__((weak)) int front_user_select(const char *const *names, const int 
 
 HLE_FORCE("_ZN2nn7account10InitializeEv", "connects to the acc:u0 account service; the host keeps the front end's users (DM_USERS)", void, h_acc_Init, void) { users(); }
 
-static int list_users(Uid *out, int max) { users(); int k = 0; for (; out && k < max && k < g_users.count; k++) out[k] = g_users.user[k].uid; return k; }
 HLE_FORCE("_ZN2nn7account13ListOpenUsersEPiPNS0_3UidEi", "list of open users; the preselected user", Result, h_acc_ListOpen, int *n, Uid *out, int max) {
-    users(); *n = 0;
-    if (max > 0 && out) { out[0] = *start_uid(); *n = 1; }
+    users(); *n = pn_hz_users_list(&g_users, out, max, true);
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn7account12ListAllUsersEPiPNS0_3UidEi", "list of all users (DM_USERS; Super Mario 3D World + Bowser's Fury)", Result, h_acc_ListAll, int *n, Uid *out, int max) {
-    *n = list_users(out, max); return RES_OK;
+    users();
+    *n = pn_hz_users_list(&g_users, out, max, false); return RES_OK;
 }
 // UserSelectionSettings: the users not to offer (8 Uids at 0: a game lists the users that already have a save, for instance) and isSkipEnabled at 0x80 (with one user to
 // offer, the console takes it without showing the selector)
@@ -138,7 +137,8 @@ HLE_FORCE("_ZN2nn7account42NintendoAccountAuthorizationRequestContext8GetStateEP
 // ---------- Account interfaces used by newer SDKs: user enumeration / existence / profile image, the remaining AsyncContext members ----------
 HLE_FORCE("_ZN2nn7account12GetUserCountEPi", "user count (DM_USERS)", Result, h_acc_UserCount, int *n) { users(); *n = g_users.count; return RES_OK; }
 HLE_FORCE("_ZN2nn7account18ListQualifiedUsersEPiPNS0_3UidEi", "list of qualified users: every user (DM_USERS)", Result, h_acc_ListQual, int *n, Uid *out, int max) {
-    *n = list_users(out, max); return RES_OK;
+    users();
+    *n = pn_hz_users_list(&g_users, out, max, false); return RES_OK;
 }
 HLE_FORCE("_ZN2nn7account16GetUserExistenceEPbRKNS0_3UidE", "whether a user exists: one of DM_USERS", Result, h_acc_Exists, uint8_t *out, const Uid *uid) {
     *out = user_index(uid) >= 0; return RES_OK;

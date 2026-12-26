@@ -1278,6 +1278,16 @@ struct PnUsers pn_hz_users_read(const char *list,
                                 PnUserLog log);
 
 /**
+ * List all qualified users in console order, or only the preselected open user.
+ * Returns the number of Uids written.
+ *
+ * # Safety
+ * `users` comes from `pn_hz_users_read`. A non-null `out` must have room for
+ * the requested Uids (at most PN_USERS_MAX) and must not overlap `users`.
+ */
+int pn_hz_users_list(const struct PnUsers *users, struct PnUid *out, int max, bool open_only);
+
+/**
  * Which user has the Uid; -1 for none of them, and for null.
  *
  * # Safety
