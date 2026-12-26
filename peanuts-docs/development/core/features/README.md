@@ -27,6 +27,12 @@ This directory collects focused engineering deep dives for runtime, rendering, m
 | [pp-prepare-memory-budget.md](pp-prepare-memory-budget.md) | `rt-gpu-hal`, `vka_pso.c`, `vka_shader.c`, `vka_shlib.{c,h}` | Dynamic `prep_budget_step()` throttling, worker recycling, `mallopt(M_PURGE, 0)`, `MADV_DONTNEED` on `dmsh_vk.lib`, per-shader `pp_pin`/`unpin` (incl. derived lists), `64 MiB`/`512`-prog sharded `g_pcl_active`, post-Skip `2560 MiB` floor | Host guards and Rust policy tests passed; NDK build and device peak-RSS check pending |
 | [fast-retire-and-urgent-vram-trim.md](fast-retire-and-urgent-vram-trim.md) | `vka_tex.c`, `vka_dev.c`, `vka_hal.c`, `vka_imgmem.c` | `g_retiring_bytes` accounting, safe `g_recorded_fence` retire floor with `vka_after_drain()`, `vka_imem_trim()`, `vka_scratch_trim_urgent()`, `pn_hal_os_trim_take_urgent()`, `vka_fileback_bytes()` -> `texlimit`, live-only `MemShadow`, and ASTC 4x4 upload hookup | Host guards passed; Odin 3 Turnip `RUNNING_CRITICAL` trim smoke clean (`0` `[RED]`, `225.3 MiB` `.bin.parts` cap rebuild); tight-RAM A/B check pending |
 
+## Conventions for feature docs
+
+- **Proven vs unproven claims:** Cite real measured numbers verbatim when verified on hardware, and use `"should"` for any fix that has not yet been re-run on affected silicon.
+- **No external fork attribution:** Credit Peanuts Native implementations cleanly to `davdxpx`; global upstream notices live in `app/NOTICE.md`.
+- **Style hygiene:** Follow `peanuts-docs/STYLE.md` (LF endings only, zero em/en dashes, zero bullet symbols, valid relative links checked by `packer/tests/test_docs.py` and `scripts/docs_style.py`).
+
 ## Pass graph L6 overwrite discard
 
 `PN_RG_RULE_L6_OVERWRITE` (bit 5) is opt-in. A precise occlusion query counts passing samples, so the planner must rule out overlapping primitives before an exact count can establish coverage.
@@ -37,12 +43,6 @@ This directory collects focused engineering deep dives for runtime, rendering, m
 | Proof | [overwrite.rs](../../../../crates/rt-rendergraph/src/overwrite.rs) | Eight consecutive exact measurements qualify a signature. A mismatch rules it out for the session. The table tracks up to 4096 signatures. |
 | Replay | [pn_rg_pass_ops](../../../../crates/rt-rendergraph/src/abi.rs) and [vka_rg_pass_ops](../../../../engine/gfx/vk_android/vka_rg_facts.c) | Only proved slots with a load operation can switch to `DONT_CARE`. The 64th frame after proof uses a load for rechecking. |
 | Completion | [L6State](../../../../crates/rt-rendergraph/src/overwrite.rs) | Match the query slot and generation. An unavailable result breaks a learning streak. Multiple outstanding queries for one signature count its first refusal once. |
-
-## Conventions for feature docs
-
-- **Proven vs unproven claims:** Cite real measured numbers verbatim when verified on hardware, and use `"should"` for any fix that has not yet been re-run on affected silicon.
-- **No external fork attribution:** Credit Peanuts Native implementations cleanly to `davdxpx`; global upstream notices live in `app/NOTICE.md`.
-- **Style hygiene:** Follow `peanuts-docs/STYLE.md` (LF endings only, zero em/en dashes, zero bullet symbols, valid relative links checked by `packer/tests/test_docs.py` and `scripts/docs_style.py`).
 
 ## Back to handbook
 
