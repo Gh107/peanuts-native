@@ -8,7 +8,7 @@
 //! "NCA3", an encrypted section and the content record of a patch are refused.
 //!
 //! The file is a player's, so nothing it says is trusted: each offset is checked against what holds it, a table that leads back
-//! into itself ends the read, and memory that is not there is an error, not the end of the process.
+//! into itself ends the read, and a table there is no memory for is an error, not the end of the process.
 //!
 //! No other module is used here: the tests that build the host's file system without the whole Rust core compile this file alone.
 
@@ -761,6 +761,11 @@ mod tests {
     const TITLE: u64 = 0x0100_ABCD_0000_1000;
 
     fn nsp(kind: u8, version: u32, romfs: Vec<u8>) -> Vec<u8> {
+        packages(1, kind, version, romfs)
+    }
+
+    /// `count` metadata NCAs, all of the same content.
+    fn packages(count: usize, kind: u8, version: u32, romfs: Vec<u8>) -> Vec<u8> {
         let mut meta = vec![0; 0x20 + 0x38 + 0x20];
         set(&mut meta, 0, &TITLE.to_le_bytes());
         set(&mut meta, 8, &version.to_le_bytes());
@@ -770,7 +775,9 @@ mod tests {
         meta[0x20 + 0x36] = if kind == 0x82 { 2 } else { 1 };
         let meta = nca(1, TITLE, false, &pfs0(&[("x.cnmt", meta)]));
         let name = format!("{}.nca", "ab".repeat(16));
-        pfs0(&[("m.cnmt.nca", meta), (&name, nca(0, TITLE, true, &romfs))])
+        let mut files = vec![("m.cnmt.nca", meta); count];
+        files.push((&name, nca(0, TITLE, true, &romfs)));
+        pfs0(&files)
     }
 
     fn read(file: &[u8]) -> Res<(Vec<u8>, Toc)> {
@@ -842,6 +849,44 @@ mod tests {
         let mut file = romfs();
         set(&mut file, 0x50 + 0x34 + 4, &0u32.to_le_bytes());
         assert_eq!(refused(&nsp(0x80, 0, file)), "bad or cyclic RomFS file");
+    }
+
+    #[test]
+    fn folders_nest_as_deep_as_the_limit() {
+        // The root and `depth` folders, each in the one before.
+        let nested = |depth: u32| {
+            let mut dirs = Vec::new();
+            for i in 0..=depth {
+                let child = if i < depth { 0x18 * (i + 1) } else { END };
+                for word in [0, END, child, END, END, 0] {
+                    dirs.extend(word.to_le_bytes());
+                }
+            }
+            let end = 0x50 + dirs.len() as u64;
+            let mut out = vec![0; 0x50];
+            for (field, value) in [
+                (0, 0x50),
+                (0x18, 0x50),
+                (0x20, dirs.len() as u64),
+                (0x38, end),
+                (0x48, end),
+            ] {
+                set(&mut out, field, &value.to_le_bytes());
+            }
+            out.extend(dirs);
+            nsp(0x80, 0, out)
+        };
+        // The 255 folders, the RomFS's root and the package's.
+        assert_eq!(read(&nested(255)).unwrap().1.dirs.len(), 257);
+        assert_eq!(refused(&nested(256)), "RomFS nested too deep");
+    }
+
+    #[test]
+    fn a_file_has_up_to_64_packages() {
+        let full = packages(64, 0x80, 0, romfs());
+        assert_eq!(read(&full).unwrap().1.packages.len(), 64);
+        let more = packages(65, 0x80, 0, romfs());
+        assert_eq!(refused(&more), "too many content metas");
     }
 
     #[test]
