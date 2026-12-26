@@ -22,8 +22,10 @@ static struct { char name[16]; int used, domain; uint64_t seen; sf_answer answer
 static pthread_mutex_t g_sf_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *const sf_served[] = {"olsc:u", "caps:su", "caps:u", "caps:a", "caps:c", "caps:sc", "caps:ss", "bt", "btm:u"};   // offline Bluetooth
 // services that read their requests and answer with data (hle.h sf_req), each only when its condition holds (the audio renderer service: an SDK with no renderer of its own)
-Result dm_audren_serve(sf_req *r); int dm_audren_served(void);   // hle_audren_svc.c
-static struct { const char *name; sf_serve serve; int (*when)(void); } const sf_serving[] = {{"audren:u", dm_audren_serve, dm_audren_served}};
+static const PnAudrenSvcHost audren_host = {guest_sym, sf_new_object, sf_new_session, sf_session_slot, hle_new_event, hle_dup_readable_handle, hle_signal_event_handle,
+    dm_pcmout_open, dm_pcmout_start, dm_pcmout_append, dm_pcmout_released, dm_pcmout_wait, dm_pcmout_close};
+int dm_audren_served(void) { return pn_hz_audren_svc_served(&audren_host); }   // crates/rt-horizon/src/audren_service.rs
+static struct { const char *name; sf_serve serve; int (*when)(void); } const sf_serving[] = {{"audren:u", pn_hz_audren_svc_serve, dm_audren_served}};
 
 static int sf_slot(uint32_t h) {
     unsigned i = h - SF_H0;
@@ -42,7 +44,6 @@ static uint32_t sf_new(const char *name, int domain, sf_answer answer) {
 uint32_t sf_new_session(const char *name, sf_serve serve) { uint32_t h = sf_new(name, 0, NULL); g_sf[h - SF_H0].serve = serve; return h; }
 unsigned sf_new_object(int slot) { pthread_mutex_lock(&g_sf_mu); unsigned o = g_sf[slot].next_obj++; pthread_mutex_unlock(&g_sf_mu); return o; }
 int sf_session_slot(uint32_t h) { return sf_slot(h); }
-
 
 // Scarlet and Violet 4.0.0 initialize BLE during boot. Model a console with no nearby or connected devices.
 // Command and reply layouts checked against nx2android v0.4.0's hle_sf.c and its Scarlet bring-up.
@@ -72,7 +73,6 @@ static Result bluetooth_answer(const char *name, int domain, unsigned object, un
         return RES_FAIL;   // connection, pairing or configuration of an absent device
     }
 }
-
 
 // A host session the host hands out itself, not through sm: answered like the served services
 uint32_t dm_sf_host_session(const char *name) { uint32_t h = sf_new(name, 0, NULL); LOG("sf: %s → host session %#x (every request succeeds with zeroed output)", name, h); return h; }

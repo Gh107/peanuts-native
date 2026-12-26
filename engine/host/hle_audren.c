@@ -25,12 +25,6 @@
 
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size);
 void dm_guest_thread_join(void *tt);
-void *dm_pcmout_open(int ch);
-void dm_pcmout_close(void *k);
-void dm_pcmout_start(void *k);
-int dm_pcmout_append(void *k, void *b);
-void *dm_pcmout_released(void *k);
-void dm_pcmout_wait(void *k, int ms);
 unsigned dm_pcmout_depth(void *k);
 __attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int cap);   // PEANUTS: absent in a build without engine/peanuts
 
@@ -44,13 +38,13 @@ static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: 
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
 // an SDK with no renderer of its own (SDK 1.3.1: no ExecuteAudioRendererRendering, only the IPC client) keeps its own client: its calls go to the SDK, whose requests
-// reach the audio renderer service the host answers (hle_audren_svc.c), not the CPU renderer below
+// reach the audio renderer service the host answers (rt-horizon audren_service.rs), not the CPU renderer below
 int dm_audren_served(void);
 
 HLE_FORCE("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererParameterE", "renderer work buffer: DSP service budget, with extra local CPU backend storage supplied by the host",
           size_t, h_ar_WorkSize, const uint8_t *param) {
     static size_t (*orig)(const uint8_t *); if (!orig) orig = gsym("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererParameterE");
-    if (dm_audren_served()) return orig(param);   // the SDK asks the host's service (hle_audren_svc.c)
+    if (dm_audren_served()) return orig(param);   // the SDK asks the host's service (rt-horizon audren_service.rs)
     uint8_t p[P_SIZE]; cpu_manual(p, param); size_t n = orig(p);
     size_t service = *(int32_t *)(param + P_DEVICE) == 0 ? pn_hz_audren_work_size(p) : 0;
     size_t guest_n = service ? service : n;
@@ -224,7 +218,7 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (!orig_ev) orig_ev = gsym("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEventERKNS0_22AudioRendererParameterEPvm");
     if (!orig) orig = gsym("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleERKNS0_22AudioRendererParameterEPvm");
     if (t_in_open) return orig(handle, param, work, sz);
-    if (dm_audren_served()) return ev ? orig_ev(handle, ev, param, work, sz) : orig(handle, param, work, sz);   // the SDK's own open, through the host's service (hle_audren_svc.c)
+    if (dm_audren_served()) return ev ? orig_ev(handle, ev, param, work, sz) : orig(handle, param, work, sz);   // the SDK's own open, through the host's service (rt-horizon audren_service.rs)
     uint8_t p[P_SIZE]; cpu_manual(p, param);
     LOG("audren: OpenAudioRenderer%s rate %d samples per frame %d mix buffers %d submixes %d voices %d sinks %d effects %d splitters %d (original device %d mode %d → CPU / manual) work buffer %p+%#zx",
         ev ? "" : " (no event)", *(int32_t *)param, *(int32_t *)(param + 4), *(int32_t *)(param + 8), *(int32_t *)(param + 0xc), *(int32_t *)(param + 0x10), *(int32_t *)(param + 0x14),

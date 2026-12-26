@@ -54,7 +54,7 @@
 
 /**
  * The depth a zeroed struct starts from: the in-process renderer's fixed blocks in flight
- * (`DM_AUDIO_DEPTH` off; hle_audren_svc.c keeps the same 8).
+ * (`DM_AUDIO_DEPTH` off; rt-horizon audren_service.rs keeps the same 8).
  */
 #define PN_AUDIO_DEPTH_DEFAULT_MIN 8
 
