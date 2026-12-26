@@ -620,6 +620,11 @@ public final class Library {
             for (LibraryScanner.Title x : t) {
                 if (x.status != LibraryScanner.Status.READY || x.launch == null || x.packDir == null || listedIn(list, x)) continue;
                 if (!listed.add(x.launch.getPath())) continue;
+                for (String staleDir : staleMovedDirs(list, x.titleId, x.launch.getPath(),
+                        p -> !new File(p).exists() && !pickedNupStandIn(a, p))) {
+                    missingSince.remove(staleDir);
+                    removeEntry(a, staleDir);
+                }
                 Upstream.addToList(a, x.launch, x.packDir, x.titleId, x.name);
             }
             // the games show as soon as the folders are read; the companion catalog (network: a slow or failing GitHub held the whole library empty for a minute)
@@ -708,6 +713,25 @@ public final class Library {
     private static boolean listedIn(List<Upstream.Entry> list, LibraryScanner.Title t) {
         for (Upstream.Entry e : list) if (samePath(e.gameDir, t.launch.getPath()) && !Upstream.otherProgram(e.titleId, t.titleId, e.gameDir)) return true;
         return false;
+    }
+
+    /**
+     * When a scan finds a READY build for {@code titleId} at {@code newGameDir}, any existing persisted entry for the same
+     * {@code titleId} at a different path that is confirmed stale by {@code isStale} (file no longer exists and not a
+     * PickedNup stand-in) is a moved copy whose old list entry should be removed instead of leaving a duplicate card
+     * (issue #3980).
+     */
+    static List<String> staleMovedDirs(List<Upstream.Entry> list, String titleId, String newGameDir, Predicate<String> isStale) {
+        if (list == null || titleId == null || titleId.isEmpty() || newGameDir == null || newGameDir.isEmpty()) return Collections.emptyList();
+        List<String> stale = new ArrayList<>();
+        for (Upstream.Entry e : list) {
+            if (e == null || e.gameDir == null || e.gameDir.isEmpty()) continue;
+            if (!titleId.equalsIgnoreCase(e.titleId)) continue;
+            if (samePath(e.gameDir, newGameDir)) continue;
+            if (Upstream.otherProgram(e.titleId, titleId, e.gameDir)) continue;
+            if (isStale.test(e.gameDir)) stale.add(e.gameDir);
+        }
+        return stale;
     }
 
     /**
