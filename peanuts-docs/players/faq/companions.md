@@ -163,14 +163,15 @@ load**, **Not now**, **On the TV**, **Beside the game** or **On the device's scr
 
 ### Can a TV or another screen show the companion?
 
-- **Companion on a TV** (Settings › Screens, off by default): while you play on this device, a TV or monitor connected
-  by cable or wireless shows the game's companion. With Settings › Screens › **TV and monitors** set to play on the TV,
-  the game goes to the TV and its companion stays on this device.
+- When you connect a TV, monitor or projector in a game, choose **Companion on the TV**, or **Game on the TV** for the
+  companion on this device. The in-game menu's **TV** row changes it later (see
+  [Playing on a TV](playing.md#can-i-play-on-a-tv-or-monitor)).
 - **Swap screens** (Settings › Screens, on a device with a second screen): games start on the other screen and the
   companion on this one, for a clip-on top screen. It applies from the next game start.
 
 The app takes the device's own second screen for the companion: the first one Android reports besides the main one. A
-TV or monitor never counts as the device's second screen. Only the AYN Thor is tested as a dual-screen device.
+screen on a cable only counts when you chose the companion for it, or with **Swap screens** on. Only the AYN Thor is
+tested as a dual-screen device.
 
 ### What does the second screen show while I am in the app, not in a game?
 

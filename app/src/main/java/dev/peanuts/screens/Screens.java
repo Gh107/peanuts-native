@@ -25,10 +25,10 @@ import dev.peanuts.companion.Companion;
  * Which display is which, and where a game starts.
  * <p>
  * Every display is one of the device's own screens, a TV or monitor, or one to leave alone (ScreenRole, GitHub issue #358). The bottom screen, the companion
- * and Swap screens only ever use the device's own screens; a TV never gets Peanuts' pages.
+ * and Swap screens only ever use the device's own screens; a TV gets the companion only when the player chose it.
  * <p>
- * Where a game starts: on a TV or monitor when one is connected and Settings › TV and monitors says Play on the TV (by default the system decides what a TV
- * shows: Android mirrors the screen, a handheld's firmware may turn its own screens off); else, with Settings › Screens ›
+ * Where a game starts: on a TV or monitor when one is connected that shows the game ({@link #shows}: the player's answer for that screen, or Settings › TV and
+ * monitors; without one the game starts on the device and asks); else, with Settings › Screens ›
  * Swap screens (GitHub issue #131) on, on the other screen of the device (the Retroid Pocket 5's clip-on top screen, which Android lists as an external display
  * while its own screen is the default one), and its companion takes the built-in one (Companion.secondDisplay). Otherwise where the launcher is.
  */
@@ -45,7 +45,8 @@ public final class Screens {
     public static void startGame(Activity launcher, Intent intent) {
         if (dev.peanuts.users.WhoPlaysActivity.ask(launcher, intent)) return;   // Who's playing? first, with two or more users (Settings › Users); it starts the game
         int own = displayOf(launcher);
-        Display tv = PeanutsPrefs.tvPlay(launcher) && role(launcher, launcher.getDisplay()) != ScreenRole.TV ? tv(launcher, own) : null;
+        Display tv = role(launcher, launcher.getDisplay()) != ScreenRole.TV ? tv(launcher, own) : null;
+        if (tv != null && !PeanutsPrefs.TV_GAME.equals(shows(launcher, tv))) tv = null;   // a screen without an answer: the game starts here and asks (Companion)
         if (tv != null && startOn(launcher, new Intent(intent).putExtra(TV, true), tv.getDisplayId())) {
             Log.i(Companion.TAG, "the game starts on the TV or monitor: " + describe(launcher, tv));
             GameReturn.startedOn(launcher, tv.getDisplayId());
@@ -58,6 +59,7 @@ public final class Screens {
         }
         GameReturn.startedOn(launcher, Display.INVALID_DISPLAY);
         boolean lift = dev.peanuts.ui.LaunchLift.go(launcher, intent);   // Home's cover lifts into the start screen while the game starts
+        intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);   // the game has a task of its own: Android would slide its window in from the side
         try { launcher.startActivity(intent); }
         catch (RuntimeException e) { if (lift) dev.peanuts.ui.LaunchLift.cancel(); throw e; }
         if (lift) dev.peanuts.ui.LaunchLift.transition(launcher);
@@ -127,6 +129,63 @@ public final class Screens {
         return d != null && type(d) == ScreenRole.EXTERNAL;
     }
 
+    /** Whether a screen on a cable is small enough to be a clip-on one: Swap screens can make it the device's own */
+    public static boolean smallOnCable(Context c) {
+        DisplayManager dm = c.getSystemService(DisplayManager.class);
+        if (dm != null) for (Display d : all(dm)) if (d.isValid() && type(d) == ScreenRole.EXTERNAL && inches(d) > 0 && inches(d) <= ScreenRole.CLIP_ON_MAX_INCHES) return true;
+        return false;
+    }
+
+    // ---- What an outside screen shows (the player's answer, dev.peanuts.ui.ScreenAsk) ----
+
+    /** A screen that is not part of the device, whatever its size: on a cable (not with Swap screens, whose clip-on screen that is), wireless, or a simulated one */
+    static boolean outside(Context c, Display d) {
+        if (d == null || !d.isValid() || d.getDisplayId() == Display.DEFAULT_DISPLAY) return false;
+        int role = role(c, d);
+        return role == ScreenRole.TV || role == ScreenRole.DEVICE && type(d) == ScreenRole.EXTERNAL && !PeanutsPrefs.swapScreens(c);
+    }
+
+    /** The outside screen connected now, the activity on it or not; null: none */
+    public static Display outside(Activity a) {
+        if (onOutside(a)) return a.getDisplay();
+        try {
+            DisplayManager dm = a.getSystemService(DisplayManager.class);
+            if (dm != null) for (Display d : all(dm)) if (outside(a, d)) return d;
+        } catch (RuntimeException ignored) {}
+        return null;
+    }
+
+    /** Whether the activity is on an outside screen */
+    public static boolean onOutside(Activity a) { return outside(a, a.getDisplay()); }
+
+    /** What names a screen again at its next connection: its maker, name and product; a wireless one only has its name */
+    private static String key(Display d) {
+        DeviceProductInfo p = productInfo(d);
+        return p == null ? d.getName() : p.getManufacturerPnpId() + "/" + p.getName() + "/" + p.getProductId();
+    }
+
+    /** The question's countdown ran out, or it was closed: the game is on this display until that screen goes, and is not kept */
+    private static int gameOnce = Display.INVALID_DISPLAY;
+
+    /** What screen d shows: the answer kept for it, else Settings' choice for all, else this connection's; TV_ASK: the player has not said */
+    public static String shows(Context c, Display d) {
+        String v = PeanutsPrefs.tvAnswer(c, key(d));
+        if (v == null) v = PeanutsPrefs.tvShows(c);
+        return PeanutsPrefs.TV_ASK.equals(v) && d.getDisplayId() == gameOnce ? PeanutsPrefs.TV_GAME : v;
+    }
+
+    /** What the connected outside screen shows; without one, Settings' choice */
+    public static String shows(Activity a) {
+        Display d = outside(a);
+        return d == null ? PeanutsPrefs.tvShows(a) : shows(a, d);
+    }
+
+    /** The answer for screen d; keep: also at its next connections, else it is the default, the game */
+    public static void answer(Context c, Display d, String what, boolean keep) {
+        if (keep) PeanutsPrefs.tvAnswer(c, key(d), what);
+        else gameOnce = d.getDisplayId();
+    }
+
     /** Whether the activity is on a TV or monitor (a game Play on the TV started there) */
     public static boolean onTv(Activity a) { return role(a, a.getDisplay()) == ScreenRole.TV; }
 
@@ -140,7 +199,7 @@ public final class Screens {
         int type = type(d);
         if (copyOfDefault(c, d, type)) return ScreenRole.NONE;
         return ScreenRole.of(type, (d.getFlags() & Display.FLAG_PRIVATE) != 0, productInfo(d) != null, inches(d),
-                PeanutsPrefs.swapScreens(c), type == ScreenRole.VIRTUAL || type == ScreenRole.UNKNOWN ? emulatorScreen(d) : false);
+                PeanutsPrefs.swapScreens(c), PeanutsPrefs.TV_COMPANION.equals(shows(c, d)), type == ScreenRole.VIRTUAL || type == ScreenRole.UNKNOWN ? emulatorScreen(d) : false);
     }
 
     private static Method getType;

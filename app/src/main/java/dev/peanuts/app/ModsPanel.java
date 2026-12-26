@@ -167,6 +167,8 @@ final class ModsPanel {
         PendingIntent pi = PendingIntent.getActivity(a, 4711, again, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
         AlarmManager am = (AlarmManager) a.getSystemService(Context.ALARM_SERVICE);
         if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 800, pi);
+        // Home under it, as Stop does: with another app there Android could refuse the start from the background
+        if (a instanceof GameActivity && !a.getIntent().getBooleanExtra("frontend", false)) ((GameActivity) a).backToFrontend();
         Native.note("restarted by the user (the in-game panel's Mods tab)");
         ExitWatch.stopped();
         dev.peanuts.online.OnlineBeat.end(a);   // the kill skips onDestroy, so the online start's end goes to Nextendo here

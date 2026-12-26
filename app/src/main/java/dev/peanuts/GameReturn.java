@@ -39,13 +39,13 @@ public final class GameReturn {
     public static void remember(Context c, String titleId, String name, String game, String pack) {
         if (titleId == null || game == null || pack == null) return;
         dev.peanuts.ui.Cracked.starting(c, titleId);   // Peanuts cracked: a game's first start, and the time the run before it was played
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        c.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS).edit()
                 .putString("title_id", titleId).putString("name", name == null ? "" : name).putString("game", game).putString("pack", pack).apply();
     }
 
     /** The game's screen was started on this display (Screens.startGame: Swap screens), Display.INVALID_DISPLAY: on the launcher's own. Kept for {@link #back} */
     public static void startedOn(Context c, int display) {
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("display", display).apply();
+        c.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS).edit().putInt("display", display).apply();
     }
 
     /** True when {@code launch} is the launcher's plain start and a game runs: its screen was started again, and Home has nothing more to do with this intent. */
@@ -53,7 +53,7 @@ public final class GameReturn {
         if (launch == null || !Intent.ACTION_MAIN.equals(launch.getAction()) || !launch.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
         if (launch.getExtras() != null && !launch.getExtras().isEmpty()) return false;
         if (!processAlive(home, GAME_PROCESS, -1)) return false;
-        SharedPreferences p = home.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        SharedPreferences p = home.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS);
         // The game that runs must be the remembered one: its own run record names it and its process (last-exit.txt, a few short lines the game writes at
         // its start; the control interface reads it the same way). Another title, or a record whose process is gone, starts nothing
         Map<String, String> rec = record(home);

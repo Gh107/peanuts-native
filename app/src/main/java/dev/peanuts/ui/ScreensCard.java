@@ -59,8 +59,10 @@ final class ScreensCard {
         DeviceScreens.State s = new DeviceScreens.State();
         s.swap = PeanutsPrefs.swapScreens(a);
         s.tv = dev.peanuts.screens.Screens.tvConnected(a);
-        s.tvPlay = PeanutsPrefs.tvPlay(a);
-        s.tvCompanion = PeanutsPrefs.tvCompanion(a);
+        String shows = dev.peanuts.screens.Screens.shows(a);
+        s.tvAsk = PeanutsPrefs.TV_ASK.equals(shows);
+        s.tvPlay = s.tvAsk || PeanutsPrefs.TV_GAME.equals(shows);   // what a screen without an answer gets
+        s.tvCompanion = PeanutsPrefs.TV_COMPANION.equals(shows);
         s.beside = PeanutsPrefs.beside(a);
         s.clipOn = dev.peanuts.screens.Screens.clipOn(a);
         return s;
@@ -134,6 +136,16 @@ final class ScreensCard {
         picture.show(DeviceScreens.picture(kind, s));
         line.setText(DeviceScreens.line(kind, s));
         tvChip.setVisibility(s.tv ? View.VISIBLE : View.GONE);
+    }
+
+    /** A picture of this device and a TV as in s, only to look at (ScreenAsk) */
+    static View picture(Activity a, DeviceScreens.State s) {
+        s.clipOn = dev.peanuts.screens.Screens.clipOn(a);
+        Picture p = new Picture(a);
+        p.show(DeviceScreens.picture(kind(a), s));
+        for (int i = 0; i < p.getChildCount(); i++) { p.getChildAt(i).setFocusable(false); p.getChildAt(i).setClickable(false); }
+        p.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        return p;
     }
 
     /** The line at the end of Screens about the rows this device does not show; null on a device with a second screen */
@@ -215,7 +227,7 @@ final class ScreensCard {
         t.setTypeface(PUi.face(700));
         t.setGravity(Gravity.CENTER);
         t.setMaxLines(1);
-        t.setAutoSizeTextTypeUniformWithConfiguration(7, 13, 1, TypedValue.COMPLEX_UNIT_SP);
+        t.setAutoSizeTextTypeUniformWithConfiguration(6, 13, 1, TypedValue.COMPLEX_UNIT_SP);
         int pad = PUi.dp(c, 3);
         t.setPadding(pad, pad, pad, pad);
         GradientDrawable shape = PUi.round(fill, PUi.dp(c, 7), stroke, PUi.dp(c, 1.5f));

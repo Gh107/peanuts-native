@@ -6,10 +6,9 @@ package dev.peanuts.companion;
  * <p>
  * The game stays on the display it was started on (its home: the clip-on screen with Swap screens on, the built-in one without). Android moves a game away from
  * it without asking: a phone's Recents starts the task it is given on the display Recents runs on (the Retroid Pocket 5's bottom screen), and so does the
- * AYN Thor's "move to screen" in its Recents. The game then goes back home once, when its activity is the root of a task of its own (Swap screens starts it
- * so, dev.peanuts.screens.Screens): a start of it on another display moves that task. Started from Home without Swap screens it shares Home's task, and such a start
- * made a second game activity there (seen on the AYN Thor, 2026-11-20), so it is not moved. If it is not moved, or does not get there (Android refused, or the
- * display is gone), the companion follows the game: it takes the display the game is not on.
+ * AYN Thor's "move to screen" in its Recents. The game then goes back home once, when Swap screens or a TV put it there: a start of its activity on another
+ * display moves its task (the manifest gives it one of its own). After a plain start it is not moved: the player did that. If it is not moved, or does not get
+ * there (Android refused, or the display is gone), the companion follows the game: it takes the display the game is not on.
  * <p>
  * Plain Java, so the rule is tested on the JVM (ScreenPlaceJvmTest).
  */
@@ -34,7 +33,7 @@ final class ScreenPlace {
      * @param game the game's display now
      * @param home the display the game was started on, INVALID when it is gone
      * @param triedJustNow the game was sent home a moment ago and is still elsewhere: Android refused the move
-     * @param movable the game's activity is the root of a task of its own (Activity.isTaskRoot), which a start on another display moves
+     * @param movable Swap screens or a TV put the game on its home display; else the player may move it
      * @param companion this run shows a companion (Companion.allowed)
      * @param screenUp CompanionScreen is up on the built-in display
      * @param shown the display of the companion's Presentation, INVALID: none

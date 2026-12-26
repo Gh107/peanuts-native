@@ -76,7 +76,7 @@ public final class SettingsSections {
             new Section("screens", "Screens", "companion", "What each screen shows, where the companion goes, and when the screen stays on.",
                     new Group("Second screen", r("Bottom screen", "companion"), r("Games without a companion", "screens-cover"), r("Swap screens", "swap-off"),
                             r("Match main screen brightness", "sun")),
-                    new Group("Companion", r("Companion beside the game", "beside"), r("Companion on a TV", "tv-companion")),
+                    new Group("Companion", r("Companion beside the game", "beside")),
                     new Group("TV", r("TV and monitors", "tv")),
                     new Group("Display", r("Screen rotation", "screen-landscape"), r("Arrange screens", "picture"), r("Keep the screen on while preparing", "awake"))),
             new Section("users", "Users", "user", "Who plays, and the Miis and amiibo games can use.",
@@ -186,7 +186,7 @@ public final class SettingsSections {
             {"Games without a companion", "The game's cover", "screens-cover", "Stats", "gauge", "Android's", "screens-android", "Needs", "screens-android"},
             {"Swap screens", "On", "swap-on", "Off", "swap-off"},
             {"Companion beside the game", "on", "beside", "off", "screen-landscape"},
-            {"Companion on a TV", "on", "tv-companion", "off", "tv"},
+            {"TV and monitors", "Companion", "tv-companion"},
             {"Screen rotation", "Automatic", "screen-rotate", "Landscape", "screen-landscape", "Reverse", "screen-landscape-reverse"},
             {"Keep the screen on while preparing", "on", "awake", "off", "sleep"},
             {"Console mode", "Docked", "docked", "Handheld", "console"}};

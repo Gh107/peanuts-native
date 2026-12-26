@@ -23,32 +23,34 @@ public final class ScreenRoleJvmTest {
     public static void main(String[] args) {
         final int D = ScreenRole.DEVICE, T = ScreenRole.TV, N = ScreenRole.NONE;
         // The AYN Thor's Screen-2: built in, whatever else it tells
-        check(ScreenRole.of(ScreenRole.INTERNAL, false, true, 4.5, false, false), D, "Thor Screen-2");
-        check(ScreenRole.of(ScreenRole.INTERNAL, false, false, 0, false, false), D, "a built-in screen without a maker or size");
+        check(ScreenRole.of(ScreenRole.INTERNAL, false, true, 4.5, false, false, false), D, "Thor Screen-2");
+        check(ScreenRole.of(ScreenRole.INTERNAL, false, false, 0, false, false, false), D, "a built-in screen without a maker or size");
         // A TV or monitor on USB-C or HDMI
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 55, false, false), T, "a 55 inch TV");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 13.8, false, false), T, "a monitor that reports no size (Android's 160 dpi fallback for 1080p)");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 0, false, false), T, "no size at all");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, false, 0, false, false), T, "no maker, no size");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 55, false, false, false), T, "a 55 inch TV");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 13.8, false, false, false), T, "a monitor that reports no size (Android's 160 dpi fallback for 1080p)");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 0, false, false, false), T, "no size at all");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, false, 0, false, false, false), T, "no maker, no size");
         // A clip-on screen on a cable (the Retroid Pocket 5's Dual Screen Add-On)
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 3.9, false, false), D, "a small screen on a cable");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 9.0, false, false), D, "up to 9 inches");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 9.2, false, false), T, "above 9 inches");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 0, true, false), D, "Swap screens on: a cable screen of unknown size is the clip-on one");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 10.3, true, false), D, "Swap screens on: also when the fallback density makes it look large");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 3.9, false, true, false), D, "a small screen on a cable, the player put the companion there");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 9.0, false, true, false), D, "up to 9 inches");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 9.2, false, true, false), T, "above 9 inches: a TV that shows the companion");
+        // A projector reports its panel, 152 x 86 mm: as small as a clip-on screen, so the size alone never makes one the device's own
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 6.9, false, false, false), T, "a projector");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 0, true, false, false), D, "Swap screens on: a cable screen of unknown size is the clip-on one");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, false, true, 10.3, true, false, false), D, "Swap screens on: also when the fallback density makes it look large");
         // Wireless, simulated and virtual displays
-        check(ScreenRole.of(ScreenRole.WIFI, false, false, 6, false, false), T, "Smart View or Miracast (the report in #358)");
-        check(ScreenRole.of(ScreenRole.OVERLAY, false, false, 6, false, false), T, "a simulated display (Developer options)");
-        check(ScreenRole.of(ScreenRole.VIRTUAL, false, false, 0, false, false), N, "another app's virtual display: no game, no page there");
-        check(ScreenRole.of(ScreenRole.VIRTUAL, false, false, 0, false, true), D, "the emulator's extra display stands in for Screen-2");
-        check(ScreenRole.of(ScreenRole.VIRTUAL, true, false, 0, false, true), N, "private comes first");
-        check(ScreenRole.of(ScreenRole.EXTERNAL, true, true, 55, false, false), N, "a private display (screen recording) is never used");
-        check(ScreenRole.of(ScreenRole.INTERNAL, true, true, 4, false, false), N, "private, even built in");
+        check(ScreenRole.of(ScreenRole.WIFI, false, false, 6, false, false, false), T, "Smart View or Miracast (the report in #358)");
+        check(ScreenRole.of(ScreenRole.OVERLAY, false, false, 6, false, false, false), T, "a simulated display (Developer options)");
+        check(ScreenRole.of(ScreenRole.VIRTUAL, false, false, 0, false, false, false), N, "another app's virtual display: no game, no page there");
+        check(ScreenRole.of(ScreenRole.VIRTUAL, false, false, 0, false, false, true), D, "the emulator's extra display stands in for Screen-2");
+        check(ScreenRole.of(ScreenRole.VIRTUAL, true, false, 0, false, false, true), N, "private comes first");
+        check(ScreenRole.of(ScreenRole.EXTERNAL, true, true, 55, false, false, false), N, "a private display (screen recording) is never used");
+        check(ScreenRole.of(ScreenRole.INTERNAL, true, true, 4, false, false, false), N, "private, even built in");
         // The type not readable: the public facts decide
-        check(ScreenRole.of(ScreenRole.UNKNOWN, false, false, 6, false, false), N, "no maker: a Wi-Fi TV or a cast, left alone");
-        check(ScreenRole.of(ScreenRole.UNKNOWN, false, false, 0, false, true), D, "the emulator's extra display");
-        check(ScreenRole.of(ScreenRole.UNKNOWN, false, true, 4.5, false, false), D, "a maker and a small size: a screen of the device");
-        check(ScreenRole.of(ScreenRole.UNKNOWN, false, true, 27, false, false), T, "a maker and a large size: a monitor");
+        check(ScreenRole.of(ScreenRole.UNKNOWN, false, false, 6, false, false, false), N, "no maker: a Wi-Fi TV or a cast, left alone");
+        check(ScreenRole.of(ScreenRole.UNKNOWN, false, false, 0, false, false, true), D, "the emulator's extra display");
+        check(ScreenRole.of(ScreenRole.UNKNOWN, false, true, 4.5, false, true, false), D, "a maker, a small size and the companion there: a screen of the device");
+        check(ScreenRole.of(ScreenRole.UNKNOWN, false, true, 27, false, false, false), T, "a maker and a large size: a monitor");
         // a copy of the default display (the AYN Odin 2's display 4, #774 and #1049): left alone; a real second screen still counts
         yes(ScreenRole.copyOfDefault(ScreenRole.INTERNAL, "Built-in Screen", 1080, 1920, "Built-in Screen", 1080, 1920), "Odin 2 display 4: same name, same size");
         yes(ScreenRole.copyOfDefault(ScreenRole.INTERNAL, "Built-in Screen", 1920, 1080, "Built-in Screen", 1080, 1920), "the same size turned");
@@ -64,6 +66,8 @@ public final class ScreenRoleJvmTest {
         near(ScreenRole.inches(1920, 1080, 0, 0), 0, "no dots per inch");
         near(ScreenRole.inches(1920, 1080, -1, -1), 0, "a missing EDID size");
         near(ScreenRole.inches(0, 1080, 400, 400), 0, "no width");
+        near(ScreenRole.inches(1920, 1080, 320.842f, 318.976f), 6.88, "the projector T749-fHD720");
+        near(ScreenRole.inches(1920, 1080, 401, 401), 5.49, "a real 5.5 inch clip-on screen");
         // The game surface on a TV or monitor
         size(ScreenRole.tvSurface(3840, 2160, true), new int[] {1920, 1080}, "a 4K TV");
         size(ScreenRole.tvSurface(2560, 1440, true), new int[] {1920, 1080}, "a 1440p monitor");

@@ -39,6 +39,7 @@ public final class GameMenu extends FrameLayout {
         final Runnable run;
         View row;
         final List<TextView> values = new ArrayList<>();   // the value at the row's end, in each menu that shows the row (the game menu, the bottom screen's Game)
+        private boolean hidden;
         String valueText;
         boolean valueBad;
 
@@ -50,6 +51,9 @@ public final class GameMenu extends FrameLayout {
         public void run() { if (run != null) run.run(); }
         /** A value view of another menu that shows this row (GameRows) */
         public void bind(TextView v) { values.add(v); value(valueText, valueBad); }
+
+        /** A row that is only there at times (TV); the controller's selection passes over it while it is hidden */
+        public void hidden(boolean on) { hidden = on; for (TextView v : values) ((View) v.getParent()).setVisibility(on ? GONE : VISIBLE); }
 
         public String valueText() { return valueText; }
 
@@ -353,8 +357,9 @@ public final class GameMenu extends FrameLayout {
             return;
         }
         int from = sel;
-        if (up && sel > 0) sel--;
-        else if (down && sel < items.size()) sel++;
+        int to = sel + (up ? -1 : down ? 1 : 0);
+        while (to >= 0 && to < items.size() && items.get(to).hidden) to += up ? -1 : 1;
+        if (to >= 0 && to <= items.size()) sel = to;   // items.size(): Stop
         if (sel != from) MenuFeel.move(this); else if (up || down) MenuFeel.edge(this);
         paint();
         reveal();
