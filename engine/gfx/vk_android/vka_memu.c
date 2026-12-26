@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NVN2 task and mesh draws through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute"), the Vulkan side that is not a draw: each task / mesh shader's
-// compute form and vertex shader (made from the library's own modules by crates/rt-pso/src/memu, as derived shaders with keys of their own, so the pipeline cache and the
+// compute form and vertex shader (made from the library's own modules by vka_memu_spv.c, as derived shaders with keys of their own, so the pipeline cache and the
 // prewarm list keep them), the arena the converted modules write into (device-local, one per submission in flight, grown when a submission asked for more), and the
 // helper passes (memu/memu_setup.comp, memu/memu_dist.comp). The batches of a pass's draws are vka_draw.c's (vka_memu_draw.inc); the look-ahead that finds them is
 // vka_exec.c's memu_scan. GPL-3.0-or-later: see vka_memu_abi.h.
-#include "vka.h"
+#include "vka.h"   // vka_memu_spv.c above is crates/rt-pso/src/memu now
 #include "vka_memu.h"
 #include "vka_memu_abi.h"
 #include "vka_memu_helpers_spv.h"

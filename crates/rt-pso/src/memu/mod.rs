@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! NVN2 task and mesh programs drawn through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute").
 //!
-//! Ported from `engine/gfx/vk_android/vka_memu_spv.c`, whose notices are:
-//! Copyright 2026 Hokkaido contributors (the compute mesh emulation: pavelgajdo/Hokkaido #569, `emit_spirv_mesh.cpp`
-//! `EmitMeshEmulationVertex`); Copyright 2026 Banana Native (the port to this host). GPL-3.0-or-later, as every file of this
-//! folder: `engine/gfx/vk_android/vka_memu_abi.h` has the notice in full.
+//! Ported from `engine/gfx/vk_android/vka_memu_spv.c`: after the compute mesh emulation of Hokkaido (pavelgajdo/Hokkaido #569,
+//! `emit_spirv_mesh.cpp` `EmitMeshEmulationVertex`), which Banana Native brought to this host. GPL-3.0-or-later, as every file of
+//! this folder: `engine/gfx/vk_android/vka_memu_abi.h` has the notices in full.
 //!
 //! Hokkaido (a yuzu / Eden derived Switch 2 emulator) emits a mesh program as a compute shader from its IR when the device
 //! has no `VK_EXT_mesh_shader`: the program's output goes to a storage buffer, one block per workgroup, and a generated vertex

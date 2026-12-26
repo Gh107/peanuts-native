@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: Copyright 2026 Hokkaido contributors (the compute mesh emulation: pavelgajdo/Hokkaido #569)
-// SPDX-FileCopyrightText: Copyright 2026 Banana Native (this port)
+// After the compute mesh emulation of Hokkaido (pavelgajdo/Hokkaido #569), which Banana Native brought to this host.
+// engine/gfx/vk_android/vka_memu_abi.h has the notices in full.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NVN2 task and mesh programs as compute shaders, and the vertex shaders that draw what they wrote (vka_memu_spv.c). Plain C, no Vulkan: unit-tested on the Mac
