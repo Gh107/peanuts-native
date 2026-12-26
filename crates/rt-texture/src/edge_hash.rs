@@ -2,6 +2,69 @@
 // Copyright (C) 2026 davdxpx
 //! Fast 4-way unrolled 64-bit hash for shared texture edge pages.
 
+/// Half-open byte ranges for a texture sharing dirty blocks with its neighbors.
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PnTexEdgeRanges {
+    /// Hash these partial blocks. With no whole block, hash the texture once.
+    pub edges: [[usize; 2]; 2],
+    /// Whole blocks tracked by the dirty bitmap.
+    pub inner: [usize; 2],
+}
+
+/// Split a mapped texture at dirty block boundaries. Invalid ranges return
+/// all zeros so the caller skips the edge optimization.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_edge_ranges(start: usize, len: usize, block: usize) -> PnTexEdgeRanges {
+    let Some(end) = start.checked_add(len) else {
+        return PnTexEdgeRanges::default();
+    };
+    if !block.is_power_of_two() {
+        return PnTexEdgeRanges::default();
+    }
+    let mask = block - 1;
+    if let Some(first) = start.checked_add(mask).map(|n| n & !mask) {
+        let last = end & !mask;
+        if first < last {
+            return PnTexEdgeRanges {
+                edges: [[start, first], [last, end]],
+                inner: [first, last],
+            };
+        }
+    }
+    PnTexEdgeRanges {
+        edges: [[start, end], [0, 0]],
+        inner: [0, 0],
+    }
+}
+
+#[test]
+fn shared_edges_and_whole_blocks_partition_the_texture() {
+    assert_eq!(pn_tex_edge_ranges(1, 10, 0), PnTexEdgeRanges::default());
+    assert_eq!(
+        pn_tex_edge_ranges(usize::MAX, 1, 4096),
+        PnTexEdgeRanges::default()
+    );
+    for block in [4096, 16384] {
+        for offset in [0, 1, block - 1] {
+            let start = block + offset;
+            for len in [1, block - 1, block, block + 1, 3 * block] {
+                let end = start + len;
+                let ranges = pn_tex_edge_ranges(start, len, block);
+                let first = if offset == 0 { block } else { 2 * block };
+                let last = end / block * block;
+                if first < last {
+                    assert_eq!(ranges.inner, [first, last]);
+                    assert_eq!(ranges.edges, [[start, first], [last, end]]);
+                } else {
+                    assert_eq!(ranges.inner, [0, 0]);
+                    assert_eq!(ranges.edges, [[start, end], [0, 0]]);
+                }
+            }
+        }
+    }
+}
+
 const SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 const M0: u64 = 0x87c3_7b91_1142_53d5;
 const M1: u64 = 0x4cf5_ad43_2745_937f;

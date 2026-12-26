@@ -545,26 +545,26 @@ static uint8_t *unmapped_content(const tex_t *t) {
                                                               (unsigned long long)u, (unsigned long long)((t->L.size + 4095) >> 12), (const void *)t->mem);
     return c;
 }
-static int img_edge_ranges(const vka_img *im, uintptr_t r[2][2], uintptr_t *ia, uintptr_t *ie) {
+static int img_edge_ranges(const vka_img *im, PnTexEdgeRanges *ranges) {
     if (!im || im->vpool || !im->span || !im->mem || dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
     uintptr_t pg = nvn_dirty_block_bytes(); if (!pg) pg = (uintptr_t)getpagesize();
-    uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
-    *ia = (a + pg - 1) & ~(pg - 1); *ie = e & ~(pg - 1);
-    if (*ie <= *ia) { r[0][0] = a; r[0][1] = e; r[1][0] = r[1][1] = 0; *ia = *ie = 0; }
-    else { r[0][0] = a; r[0][1] = *ia; r[1][0] = *ie; r[1][1] = e; }
-    return 1;
+    *ranges = pn_tex_edge_ranges((uintptr_t)im->mem, im->L.size, pg);
+    return ranges->edges[0][0] != 0;
 }
 static void img_edges_take(vka_img *im) {
-    uintptr_t r[2][2], ia, ie;
+    PnTexEdgeRanges ranges;
     if (!im) return;
     im->edged = 0;
-    if (!img_edge_ranges(im, r, &ia, &ie)) return;
+    if (!img_edge_ranges(im, &ranges)) return;
+    const size_t (*r)[2] = ranges.edges;
     for (int i = 0; i < 2; i++) im->edge_h[i] = r[i][1] > r[i][0] ? pn_tex_edge_hash((const uint8_t *)r[i][0], r[i][1] - r[i][0]) : 0;
     im->edged = !nvn_dirty_since_span(im->span, im->mem, im->L.size, im->stamp);
 }
 static int img_edges_clean(vka_img *im) {
-    uintptr_t r[2][2], ia, ie;
-    if (!im || !im->edged || !img_edge_ranges(im, r, &ia, &ie)) return 0;
+    PnTexEdgeRanges ranges;
+    if (!im || !im->edged || !img_edge_ranges(im, &ranges)) return 0;
+    const size_t (*r)[2] = ranges.edges;
+    uintptr_t ia = ranges.inner[0], ie = ranges.inner[1];
     if (ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp)) return 0;
     uint64_t st = nvn_dirty_now();
     nvn_dirty_protect(im->mem, im->L.size);
