@@ -504,8 +504,8 @@ $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)
-$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,scheduler)
+$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,horizon scheduler)
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)

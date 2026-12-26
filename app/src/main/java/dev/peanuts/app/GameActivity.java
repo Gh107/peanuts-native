@@ -2094,7 +2094,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return super.dispatchKeyEvent(e);
     }
 
-    // The axes the host reads (input_map.h), and per device the ones it has (InputDevice.getMotionRange): absent axes would read 0 and pull a stick or trigger back
+    // The axes the host reads (rt-horizon's gamepad.rs), and per device the ones it has (InputDevice.getMotionRange): absent axes would read 0 and pull a stick or trigger back
     private static final int[] AXES = {MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY,
             MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS, MotionEvent.AXIS_BRAKE};
     private final HashMap<Integer, int[]> deviceAxes = new HashMap<>();

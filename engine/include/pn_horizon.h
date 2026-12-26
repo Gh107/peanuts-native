@@ -183,6 +183,11 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * The physical sources a map can name.
+ */
+#define PN_GAMEPAD_SOURCES 18
+
+/**
  * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
@@ -1012,6 +1017,93 @@ typedef struct PnRomfsTables {
 } PnRomfsTables;
 
 /**
+ * A button map: a source with an entry presses that button, or nothing, whatever the pad's labels say; one without keeps
+ * the default. Zeros are the empty map.
+ */
+typedef struct PnGamepadMap {
+    /**
+     * The button of each source with an entry, 0 for none.
+     */
+    uint64_t to[PN_GAMEPAD_SOURCES];
+    /**
+     * The sources with an entry.
+     */
+    uint32_t set;
+} PnGamepadMap;
+
+/**
+ * What a gamepad's events have left so far. Zeros are a pad at rest with the default mapping.
+ */
+typedef struct PnGamepad {
+    /**
+     * Its map, or NULL for the default mapping.
+     */
+    const struct PnGamepadMap *map;
+    /**
+     * The buttons held from key events.
+     */
+    uint64_t keys;
+    /**
+     * The sticks as Android reports them: -1 to 1, y down.
+     */
+    float lx;
+    float ly;
+    float rx;
+    float ry;
+    /**
+     * The D-pad's hat: -1, 0 or 1.
+     */
+    float hat_x;
+    float hat_y;
+    /**
+     * The analog triggers, 0 to 1.
+     */
+    float lt;
+    float rt;
+    /**
+     * The triggers as buttons: on past 0.5, off again at 0.4.
+     */
+    bool lt_on;
+    bool rt_on;
+} PnGamepad;
+
+/**
+ * The buttons and sticks of one controller read.
+ */
+typedef struct PnPadRead {
+    /**
+     * NpadButton bits: 0 to 15, and the sticks' directions in 16 to 23.
+     */
+    uint64_t buttons;
+    /**
+     * Left x and y, right x and y.
+     */
+    int32_t axes[4];
+} PnPadRead;
+
+/**
+ * How the sticks are read: `[0]` the left one, `[1]` the right.
+ */
+typedef struct PnGamepadSticks {
+    /**
+     * The radial dead zone, 0 to 0.9; the rest is rescaled to the full travel.
+     */
+    float dz[2];
+    /**
+     * The tilt just past the dead zone, 0 to 0.9.
+     */
+    float anti[2];
+    /**
+     * The travel that is full tilt, 0.5 to 1.5: below 1 for a worn stick that never reaches its edge. 0 is 1.
+     */
+    float range[2];
+    /**
+     * The right stick's axes turned over: 1 for x, 2 for y.
+     */
+    int32_t invert;
+} PnGamepadSticks;
+
+/**
  * One scripted input step (`engine/host/hle_hid.c` `key_step`).
  */
 typedef struct PnKeyStep {
@@ -1153,20 +1245,6 @@ typedef struct PnPads {
      */
     bool styles_set;
 } PnPads;
-
-/**
- * The buttons and sticks of one controller read.
- */
-typedef struct PnPadRead {
-    /**
-     * NpadButton bits: 0 to 15, and the sticks' directions in 16 to 23.
-     */
-    uint64_t buttons;
-    /**
-     * Left x and y, right x and y.
-     */
-    int32_t axes[4];
-} PnPadRead;
 
 /**
  * The launcher's callback: its context and the errno of the first write that failed (`ENOSPC`: no space left), negative when the
@@ -1789,6 +1867,88 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * The name of the Switch button with bit `bit`, as a map spells it. NULL for a bit that is none.
+ */
+const char *pn_hz_gamepad_button_name(uint32_t bit);
+
+/**
+ * Reads `spec` into `map`, cleared first, and returns how many entries were taken. A spec is
+ * `BUTTON_A=A,BUTTON_B=B,BUTTON_L2=NONE`: an Android button by its key name without `KEYCODE_`, and a Switch button. The
+ * first entry that could not be read goes to `bad`, cut to its size; "" when all were read.
+ *
+ * # Safety
+ * `map` is writable, `spec` is NULL or a C string, `bad` is NULL or has `bad_size` bytes.
+ */
+int32_t pn_hz_gamepad_map_parse(struct PnGamepadMap *map,
+                                const char *spec,
+                                char *bad,
+                                size_t bad_size);
+
+/**
+ * One map over another, a controller's own over `DM_PAD_MAP`: `own`'s entries win, `base`'s stay for the rest. Either
+ * can be NULL, the empty map.
+ *
+ * # Safety
+ * `out` is writable; `base` and `own` are each NULL or a map, and may be `out`.
+ */
+void pn_hz_gamepad_map_over(struct PnGamepadMap *out,
+                            const struct PnGamepadMap *base,
+                            const struct PnGamepadMap *own);
+
+/**
+ * Whether a key is a pad's: one with a button of its own, or one `map` (or NULL) names.
+ *
+ * # Safety
+ * `map` is NULL or a map.
+ */
+bool pn_hz_gamepad_has_key(const struct PnGamepadMap *map, int32_t keycode);
+
+/**
+ * The Switch button a key presses on this pad, its map first; 0 for none. `labelled`: 0 maps the face buttons by
+ * position, 1 by their label, 2 only A and B by their label.
+ *
+ * # Safety
+ * `pad` is a pad whose map is NULL or alive.
+ */
+uint64_t pn_hz_gamepad_button(const struct PnGamepad *pad,
+                              int32_t keycode,
+                              int32_t labelled);
+
+/**
+ * A key event, `labelled` as in [`pn_hz_gamepad_button`]. True when the key is a pad button or one the map names, also
+ * to nothing: the launcher then leaves the event alone.
+ *
+ * # Safety
+ * As [`pn_hz_gamepad_button`]; nothing else uses the pad meanwhile.
+ */
+bool pn_hz_gamepad_key(struct PnGamepad *pad,
+                       int32_t keycode,
+                       bool down,
+                       int32_t labelled);
+
+/**
+ * The axes of one MotionEvent, only those the device has. A device that has Z or RZ has its right stick there, with the
+ * triggers on LTRIGGER and RTRIGGER; its RX and RY are left out then, so a pad that also reports them, idle or as
+ * triggers, does not pull the stick back. True when any axis is used.
+ *
+ * # Safety
+ * `axes` and `values` have `n` elements (none when `n` is not above 0); nothing else uses the pad meanwhile.
+ */
+bool pn_hz_gamepad_axes(struct PnGamepad *pad,
+                        const int32_t *axes,
+                        const float *values,
+                        int32_t n);
+
+/**
+ * The pad's buttons and sticks for the game: y up, full tilt 32767.
+ *
+ * # Safety
+ * `pad` is a pad whose map is NULL or alive, and nothing else uses it meanwhile; `sticks` is readable.
+ */
+struct PnPadRead pn_hz_gamepad_read(struct PnGamepad *pad,
+                                    const struct PnGamepadSticks *sticks);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	t_anti_dz			moved	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	
+function	t_sticks			moved	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	

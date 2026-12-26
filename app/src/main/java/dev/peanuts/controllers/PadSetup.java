@@ -73,7 +73,7 @@ public final class PadSetup {
 
     /** The Switch buttons the list shows, in its order */
     public static final String[] SWITCH_ROWS = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS"};
-    /** The keys a map can name (input_map.h's sources), and what the host gives each without a map: by position (Android's bottom one is the Switch's B) */
+    /** The keys a map can name (gamepad.rs's sources), and what the host gives each without a map: by position (Android's bottom one is the Switch's B) */
     static final String[] SOURCES = {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2", "BUTTON_THUMBL", "BUTTON_THUMBR",
             "BUTTON_START", "BUTTON_SELECT", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "BUTTON_C", "BUTTON_Z"};
     private static final String[] BY_POSITION = {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS", "UP", "DOWN", "LEFT", "RIGHT", "NONE", "NONE"};
@@ -236,7 +236,7 @@ public final class PadSetup {
     /** The layout from the set-up's "press A": the position the controller's A is at (TOP .. LEFT), UNKNOWN for none (symbols: PlayStation) */
     public static int layoutFromA(int pos) { return pos == BOTTOM ? XBOX : pos == RIGHT ? NINTENDO : UNKNOWN; }
 
-    /** The right stick's inverted axes as the host takes them (input_map.h, NXIN_INVERT_RX / NXIN_INVERT_RY): 1 left / right, 2 up / down */
+    /** The right stick's inverted axes as the host takes them (gamepad.rs, INVERT_RX / INVERT_RY): 1 left / right, 2 up / down */
     public int invert() { return (invertRightX ? 1 : 0) | (invertRightY ? 2 : 0); }
 
     /** The inverted axes go behind the map, and only when there are any: a setup without them stays as earlier versions wrote it */

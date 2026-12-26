@@ -1,96 +1,80 @@
-// The Android host's pure input part (android/input_map.c), on the Mac: gamepad key and axis mapping, the on-screen controls and touchscreen routing, the sensor frame, shakes
+// The Android host's pure input part (android/input_map.c, and rt-horizon's gamepad.rs), on the Mac: gamepad key and axis mapping, the on-screen controls and touchscreen routing, the sensor frame, shakes
 #include "android/input_map.c"
+#include "../../include/pn_horizon.h"   // pn_hz_gamepad_* (crates/rt-horizon/src/gamepad.rs)
 #include "../../include/pn_scheduler.h"
 #include <stdio.h>
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+// Android's own numbers (android/keycodes.h, android/input.h), repeated so the Mac build needs no NDK (gamepad.rs has its own)
+enum {
+    AK_BACK = 4, AK_DPAD_UP = 19, AK_DPAD_DOWN = 20, AK_DPAD_LEFT = 21, AK_DPAD_RIGHT = 22, AK_DPAD_CENTER = 23,
+    AK_BUTTON_A = 96, AK_BUTTON_B = 97, AK_BUTTON_C = 98, AK_BUTTON_X = 99, AK_BUTTON_Y = 100, AK_BUTTON_Z = 101,
+    AK_BUTTON_L1 = 102, AK_BUTTON_R1 = 103, AK_BUTTON_L2 = 104, AK_BUTTON_R2 = 105, AK_BUTTON_THUMBL = 106, AK_BUTTON_THUMBR = 107,
+    AK_BUTTON_START = 108, AK_BUTTON_SELECT = 109, AK_BUTTON_MODE = 110,
+};
+enum {
+    AA_X = 0, AA_Y = 1, AA_Z = 11, AA_RX = 12, AA_RY = 13, AA_RZ = 14, AA_HAT_X = 15, AA_HAT_Y = 16,
+    AA_LTRIGGER = 17, AA_RTRIGGER = 18, AA_GAS = 22, AA_BRAKE = 23,
+};
+static uint64_t key_button(int k, int labelled) { PnGamepad p = {0}; return pn_hz_gamepad_button(&p, k, labelled); }
+static int pad_axis(PnGamepad *p, int axis, float v) { return pn_hz_gamepad_axes(p, &axis, &v, 1); }
+static void pad_out(PnGamepad *p, float dz, uint64_t *b, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
+    PnGamepadSticks k = {{dz, dz}, {0, 0}, {1, 1}, 0};
+    PnPadRead r = pn_hz_gamepad_read(p, &k); *b = r.buttons; *lx = r.axes[0]; *ly = r.axes[1]; *rx = r.axes[2]; *ry = r.axes[3];
+}
+
 static void t_keys(void) {
     // by position: Android's bottom / right / left / top are the Switch's B / A / Y / X
-    CHECK(nxin_key_button(AK_BUTTON_A, 0) == DM_BTN_B && nxin_key_button(AK_BUTTON_B, 0) == DM_BTN_A, "A / B by position");
-    CHECK(nxin_key_button(AK_BUTTON_X, 0) == DM_BTN_Y && nxin_key_button(AK_BUTTON_Y, 0) == DM_BTN_X, "X / Y by position");
-    CHECK(nxin_key_button(AK_BUTTON_A, 1) == DM_BTN_A && nxin_key_button(AK_BUTTON_Y, 1) == DM_BTN_Y, "by label");
-    CHECK(nxin_key_button(AK_BUTTON_A, 2) == DM_BTN_A && nxin_key_button(AK_BUTTON_B, 2) == DM_BTN_B
-          && nxin_key_button(AK_BUTTON_X, 2) == DM_BTN_Y && nxin_key_button(AK_BUTTON_Y, 2) == DM_BTN_X, "A / B by label, X / Y by position");
+    CHECK(key_button(AK_BUTTON_A, 0) == DM_BTN_B && key_button(AK_BUTTON_B, 0) == DM_BTN_A, "A / B by position");
+    CHECK(key_button(AK_BUTTON_X, 0) == DM_BTN_Y && key_button(AK_BUTTON_Y, 0) == DM_BTN_X, "X / Y by position");
+    CHECK(key_button(AK_BUTTON_A, 1) == DM_BTN_A && key_button(AK_BUTTON_Y, 1) == DM_BTN_Y, "by label");
+    CHECK(key_button(AK_BUTTON_A, 2) == DM_BTN_A && key_button(AK_BUTTON_B, 2) == DM_BTN_B
+          && key_button(AK_BUTTON_X, 2) == DM_BTN_Y && key_button(AK_BUTTON_Y, 2) == DM_BTN_X, "A / B by label, X / Y by position");
     static const struct { int k; uint64_t b; } m[] = {
         {AK_BUTTON_L1, DM_BTN_L}, {AK_BUTTON_R1, DM_BTN_R}, {AK_BUTTON_L2, DM_BTN_ZL}, {AK_BUTTON_R2, DM_BTN_ZR}, {AK_BUTTON_THUMBL, DM_BTN_LS}, {AK_BUTTON_THUMBR, DM_BTN_RS},
         {AK_BUTTON_START, DM_BTN_PLUS}, {AK_BUTTON_SELECT, DM_BTN_MINUS}, {AK_DPAD_UP, DM_BTN_UP}, {AK_DPAD_DOWN, DM_BTN_DOWN}, {AK_DPAD_LEFT, DM_BTN_LEFT}, {AK_DPAD_RIGHT, DM_BTN_RIGHT},
         {AK_BUTTON_MODE, 0}, {AK_BACK, 0}, {AK_BUTTON_C, 0}, {29 /* KEYCODE_A, a keyboard letter */, 0},
     };
-    for (size_t i = 0; i < sizeof m / sizeof *m; i++) CHECK(nxin_key_button(m[i].k, 0) == m[i].b, "keycode %d → %#llx", m[i].k, (unsigned long long)nxin_key_button(m[i].k, 0));
+    for (size_t i = 0; i < sizeof m / sizeof *m; i++) CHECK(key_button(m[i].k, 0) == m[i].b, "keycode %d → %#llx", m[i].k, (unsigned long long)key_button(m[i].k, 0));
     // every button bit is reached exactly once
-    uint64_t all = 0; for (int k = 0; k < 300; k++) { uint64_t b = nxin_key_button(k, 0); CHECK(!(all & b), "bit %#llx twice", (unsigned long long)b); all |= b; }
+    uint64_t all = 0; for (int k = 0; k < 300; k++) { uint64_t b = key_button(k, 0); CHECK(!(all & b), "bit %#llx twice", (unsigned long long)b); all |= b; }
     CHECK(all == 0xffff, "all sixteen buttons: %#llx", (unsigned long long)all);
 }
 
-// anti-deadzone: inside dz stays 0, just past dz jumps to anti_dz, full tilt stays DM_STICK_MAX
-static void t_anti_dz(void) {
-    int32_t ax, ay;
-    nxin_stick_ex(0.01f, 0, 0.02f, 0.30f, &ax, &ay); CHECK(ax == 0 && ay == 0, "anti-dz inside dz: %d %d", ax, ay);
-    nxin_stick_ex(0.03f, 0, 0.02f, 0.30f, &ax, &ay); CHECK(ax > DM_STICK_MAX * 0.29 && ax < DM_STICK_MAX * 0.33 && ay == 0, "anti-dz just past dz: %d %d", ax, ay);
-    nxin_stick_ex(1.0f, 0, 0.02f, 0.30f, &ax, &ay); CHECK(ax == DM_STICK_MAX && ay == 0, "anti-dz full tilt: %d %d", ax, ay);
-}
-
-// each stick its own dead zone and range (the Controllers page): a worn stick that stops at 0.9 reaches full tilt with range 0.9
-static void t_sticks(void) {
-    nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
-    nxin_pad_axis(&p, AA_X, 0.15f); nxin_pad_axis(&p, AA_Z, 0.15f);
-    nxin_sticks k = {{0.2f, 0.1f}, {0, 0}, {1, 1}};
-    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
-    CHECK(lx == 0 && rx > 0, "left dead zone 0.2 holds 0.15, right 0.1 lets it through: %d %d", lx, rx);
-    nxin_pad_axis(&p, AA_X, 0.9f); nxin_pad_axis(&p, AA_Z, 0.9f);
-    k.range[0] = 0.9f;
-    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
-    CHECK(lx == DM_STICK_MAX && rx < DM_STICK_MAX, "range 0.9 reaches full tilt at 0.9, range 1 does not: %d %d", lx, rx);
-    k.range[1] = 3; nxin_pad_axis(&p, AA_Z, 1);
-    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
-    CHECK(rx < DM_STICK_MAX * 0.7 && rx > DM_STICK_MAX * 0.6, "range is at most 1.5: %d", rx);
-    nxin_stick_range(0.5f, 0, 0, 0, 0, &lx, &ly); nxin_stick_ex(0.5f, 0, 0, 0, &rx, &ry);
-    CHECK(lx == rx, "range 0 (unset) is Android's own: %d %d", lx, rx);
-    // the right stick inverted, one axis at a time and both; the left stick never
-    nxin_pad q = {0}; int32_t nx, ny, ox, oy; nxin_sticks n = {{0.1f, 0.1f}, {0, 0}, {1, 1}};
-    nxin_pad_axis(&q, AA_X, 0.5f); nxin_pad_axis(&q, AA_Y, 0.4f); nxin_pad_axis(&q, AA_Z, 0.5f); nxin_pad_axis(&q, AA_RZ, -0.6f);
-    nxin_pad_out_sticks(&q, &n, &b, &ox, &oy, &nx, &ny);
-    CHECK(nx > 0 && ny > 0, "right and up without invert: %d %d", nx, ny);
-    for (int inv = 1; inv <= 3; inv++) {
-        n.invert = inv; nxin_pad_out_sticks(&q, &n, &b, &lx, &ly, &rx, &ry);
-        CHECK(rx == (inv & NXIN_INVERT_RX ? -nx : nx) && ry == (inv & NXIN_INVERT_RY ? -ny : ny), "invert %d: %d %d from %d %d", inv, rx, ry, nx, ny);
-        CHECK(lx == ox && ly == oy, "invert %d leaves the left stick: %d %d", inv, lx, ly);
-    }
-}
 static void t_pad(void) {
-    nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
-    nxin_pad_key(&p, AK_BUTTON_B, 1, 0); nxin_pad_key(&p, AK_BUTTON_R1, 1, 0);
-    nxin_pad_axis(&p, AA_X, 1); nxin_pad_axis(&p, AA_Y, -1);   // left stick right and up (Android y is down)
-    nxin_pad_axis(&p, AA_Z, -0.5f); nxin_pad_axis(&p, AA_RZ, 0.05f);
-    nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
+    PnGamepad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
+    pn_hz_gamepad_key(&p, AK_BUTTON_B, 1, 0); pn_hz_gamepad_key(&p, AK_BUTTON_R1, 1, 0);
+    pad_axis(&p, AA_X, 1); pad_axis(&p, AA_Y, -1);   // left stick right and up (Android y is down)
+    pad_axis(&p, AA_Z, -0.5f); pad_axis(&p, AA_RZ, 0.05f);
+    pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(b == (DM_BTN_A | DM_BTN_R), "buttons %#llx", (unsigned long long)b);
     CHECK(lx == 23170 && ly == 23170, "a diagonal at full tilt stays on the circle: %d %d", lx, ly);
     CHECK(rx < 0 && rx > -DM_STICK_MAX / 2 && ry < 0, "right stick rescaled past the dead zone (y down on Android is y down here too): %d %d", rx, ry);
-    nxin_pad_axis(&p, AA_Z, 0.05f); nxin_pad_axis(&p, AA_RZ, -0.05f); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
+    pad_axis(&p, AA_Z, 0.05f); pad_axis(&p, AA_RZ, -0.05f); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(rx == 0 && ry == 0, "inside the dead zone: %d %d", rx, ry);
-    nxin_pad_axis(&p, AA_X, 1); nxin_pad_axis(&p, AA_Y, 0); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
+    pad_axis(&p, AA_X, 1); pad_axis(&p, AA_Y, 0); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(lx == DM_STICK_MAX && ly == 0, "full right: %d %d", lx, ly);
-    nxin_pad_key(&p, AK_BUTTON_B, 0, 0);
+    pn_hz_gamepad_key(&p, AK_BUTTON_B, 0, 0);
     // triggers: on above 0.5, off below 0.4; the gas / brake axes count too
-    nxin_pad_axis(&p, AA_LTRIGGER, 0.45f); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(!(b & DM_BTN_ZL), "ZL off at 0.45");
-    nxin_pad_axis(&p, AA_LTRIGGER, 0.6f); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZL, "ZL on at 0.6");
-    nxin_pad_axis(&p, AA_LTRIGGER, 0.45f); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZL, "ZL holds at 0.45");
-    nxin_pad_axis(&p, AA_LTRIGGER, 0.3f); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(!(b & DM_BTN_ZL), "ZL off at 0.3");
-    nxin_pad_axis(&p, AA_GAS, 1); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZR, "gas is ZR");
+    pad_axis(&p, AA_LTRIGGER, 0.45f); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(!(b & DM_BTN_ZL), "ZL off at 0.45");
+    pad_axis(&p, AA_LTRIGGER, 0.6f); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZL, "ZL on at 0.6");
+    pad_axis(&p, AA_LTRIGGER, 0.45f); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZL, "ZL holds at 0.45");
+    pad_axis(&p, AA_LTRIGGER, 0.3f); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(!(b & DM_BTN_ZL), "ZL off at 0.3");
+    pad_axis(&p, AA_GAS, 1); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry); CHECK(b & DM_BTN_ZR, "gas is ZR");
     // the hat is the D-pad
-    nxin_pad_axis(&p, AA_HAT_X, -1); nxin_pad_axis(&p, AA_HAT_Y, 1); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
+    pad_axis(&p, AA_HAT_X, -1); pad_axis(&p, AA_HAT_Y, 1); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK((b & (DM_BTN_LEFT | DM_BTN_DOWN | DM_BTN_UP | DM_BTN_RIGHT)) == (DM_BTN_LEFT | DM_BTN_DOWN), "hat left + down: %#llx", (unsigned long long)b);
-    CHECK(!nxin_pad_axis(&p, 32 /* AXIS_GENERIC_1 */, 1), "an unknown axis is not used");
+    CHECK(!pad_axis(&p, 32 /* AXIS_GENERIC_1 */, 1), "an unknown axis is not used");
     {   // a batch with Z / RZ keeps RX / RY off the right stick; without Z / RZ, RX / RY are the right stick
-        nxin_pad q = {0}; int ax[4] = {AA_Z, AA_RZ, AA_RX, AA_RY}; float v[4] = {0.9f, -0.9f, 0, 0};
-        CHECK(nxin_pad_axes(&q, ax, v, 4) && q.rx == 0.9f && q.ry == -0.9f, "Z / RZ win: %f %f", q.rx, q.ry);
+        PnGamepad q = {0}; int ax[4] = {AA_Z, AA_RZ, AA_RX, AA_RY}; float v[4] = {0.9f, -0.9f, 0, 0};
+        CHECK(pn_hz_gamepad_axes(&q, ax, v, 4) && q.rx == 0.9f && q.ry == -0.9f, "Z / RZ win: %f %f", q.rx, q.ry);
         float v2[2] = {0.3f, 0.4f};
-        CHECK(nxin_pad_axes(&q, ax + 2, v2, 2) && q.rx == 0.3f && q.ry == 0.4f, "RX / RY alone: %f %f", q.rx, q.ry);
-        int bad[1] = {40}; CHECK(!nxin_pad_axes(&q, bad, v, 1), "no used axis");
+        CHECK(pn_hz_gamepad_axes(&q, ax + 2, v2, 2) && q.rx == 0.3f && q.ry == 0.4f, "RX / RY alone: %f %f", q.rx, q.ry);
+        int bad[1] = {40}; CHECK(!pn_hz_gamepad_axes(&q, bad, v, 1), "no used axis");
     }
-    CHECK(nxin_pad_axis(&p, AA_X, 0.0f / 0.0f) && p.lx == 0, "NaN reads 0");
+    CHECK(pad_axis(&p, AA_X, 0.0f / 0.0f) && p.lx == 0, "NaN reads 0");
 }
 static int ctl(const nxin_touch *t, uint64_t b) { for (int i = 0; i < t->n; i++) if (t->c[i].kind == NXT_BUTTON && t->c[i].buttons == b) return i; return -1; }
 static int stick(const nxin_touch *t, int s) { for (int i = 0; i < t->n; i++) if (t->c[i].kind == NXT_STICK && t->c[i].stick == s) return i; return -1; }
@@ -378,39 +362,38 @@ static void t_shake(void) {
 }
 // a controller's own map (the Controllers page) over DM_PAD_MAP: its entries win, the rest keep DM_PAD_MAP's, not the default by position
 static void t_map_over(void) {
-    nxin_map base, own, m; char bad[64];
-    nxin_map_parse(&base, "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y", bad, sizeof bad);
-    nxin_map_parse(&own, "BUTTON_A=B,BUTTON_B=A,BUTTON_L1=ZL", bad, sizeof bad);
-    nxin_map_over(&m, &base, &own);
-    nxin_pad p = {.map = &m};
-    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && nxin_pad_button(&p, AK_BUTTON_B, 0) == DM_BTN_A, "the controller's own A / B");
-    CHECK(nxin_pad_button(&p, AK_BUTTON_X, 0) == DM_BTN_X && nxin_pad_button(&p, AK_BUTTON_Y, 0) == DM_BTN_Y, "X / Y from DM_PAD_MAP, not by position");
-    CHECK(nxin_pad_button(&p, AK_BUTTON_L1, 0) == DM_BTN_ZL && nxin_pad_button(&p, AK_BUTTON_R1, 0) == DM_BTN_R, "its own L1, the default R1");
-    nxin_map_over(&m, NULL, &own);
-    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && nxin_pad_button(&p, AK_BUTTON_X, 0) == DM_BTN_Y, "without DM_PAD_MAP the rest by position");
-    nxin_map_over(&m, &base, NULL);
-    CHECK(m.set == base.set && nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_A, "no own map: DM_PAD_MAP");
+    PnGamepadMap base, own, m; char bad[64];
+    pn_hz_gamepad_map_parse(&base, "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y", bad, sizeof bad);
+    pn_hz_gamepad_map_parse(&own, "BUTTON_A=B,BUTTON_B=A,BUTTON_L1=ZL", bad, sizeof bad);
+    pn_hz_gamepad_map_over(&m, &base, &own);
+    PnGamepad p = {.map = &m};
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && pn_hz_gamepad_button(&p, AK_BUTTON_B, 0) == DM_BTN_A, "the controller's own A / B");
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_X, 0) == DM_BTN_X && pn_hz_gamepad_button(&p, AK_BUTTON_Y, 0) == DM_BTN_Y, "X / Y from DM_PAD_MAP, not by position");
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_L1, 0) == DM_BTN_ZL && pn_hz_gamepad_button(&p, AK_BUTTON_R1, 0) == DM_BTN_R, "its own L1, the default R1");
+    pn_hz_gamepad_map_over(&m, NULL, &own);
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_A, 0) == DM_BTN_B && pn_hz_gamepad_button(&p, AK_BUTTON_X, 0) == DM_BTN_Y, "without DM_PAD_MAP the rest by position");
+    pn_hz_gamepad_map_over(&m, &base, NULL);
+    CHECK(m.set == base.set && pn_hz_gamepad_button(&p, AK_BUTTON_A, 0) == DM_BTN_A, "no own map: DM_PAD_MAP");
 }
 static void t_map(void) {
-    nxin_map m; char bad[64];
-    CHECK(nxin_map_parse(&m, "BUTTON_A=A, BUTTON_B=B,BUTTON_L2=NONE,BUTTON_C=ZR,BUTTON_Q=A,DPAD_UP=xx", bad, sizeof bad) == 4, "four entries");
+    PnGamepadMap m; char bad[64];
+    CHECK(pn_hz_gamepad_map_parse(&m, "BUTTON_A=A, BUTTON_B=B,BUTTON_L2=NONE,BUTTON_C=ZR,BUTTON_Q=A,DPAD_UP=xx", bad, sizeof bad) == 4, "four entries");
     CHECK(!strcmp(bad, "BUTTON_Q=A"), "the first unreadable entry: %s", bad);
-    nxin_pad p = {.map = &m}; uint64_t b; int32_t lx, ly, rx, ry;
-    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 0) == DM_BTN_A && nxin_pad_button(&p, AK_BUTTON_B, 0) == DM_BTN_B, "A / B by the map, not by position");
-    CHECK(nxin_pad_button(&p, AK_BUTTON_X, 0) == DM_BTN_Y && nxin_pad_button(&p, AK_DPAD_UP, 0) == DM_BTN_UP, "unmapped keys keep the default");
-    CHECK(nxin_pad_button(&p, AK_BUTTON_A, 2) == DM_BTN_A && nxin_pad_button(&p, AK_BUTTON_X, 1) == DM_BTN_X, "the map wins over labelled; the rest follow it");
-    CHECK(nxin_pad_key(&p, AK_BUTTON_L2, 1, 0) == 1 && p.keys == 0, "NONE: consumed, nothing pressed");
-    CHECK(nxin_pad_key(&p, AK_BUTTON_C, 1, 0) == 1 && p.keys == DM_BTN_ZR, "BUTTON_C mapped to ZR");
-    nxin_pad_key(&p, AK_BUTTON_C, 0, 0); CHECK(p.keys == 0, "released");
-    CHECK(nxin_pad_key(&p, AK_BUTTON_Z, 1, 0) == 0, "BUTTON_Z unmapped: not the pad's");
-    nxin_pad_axis(&p, AA_LTRIGGER, 1); nxin_pad_axis(&p, AA_RTRIGGER, 1); nxin_pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
+    PnGamepad p = {.map = &m}; uint64_t b; int32_t lx, ly, rx, ry;
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_A, 0) == DM_BTN_A && pn_hz_gamepad_button(&p, AK_BUTTON_B, 0) == DM_BTN_B, "A / B by the map, not by position");
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_X, 0) == DM_BTN_Y && pn_hz_gamepad_button(&p, AK_DPAD_UP, 0) == DM_BTN_UP, "unmapped keys keep the default");
+    CHECK(pn_hz_gamepad_button(&p, AK_BUTTON_A, 2) == DM_BTN_A && pn_hz_gamepad_button(&p, AK_BUTTON_X, 1) == DM_BTN_X, "the map wins over labelled; the rest follow it");
+    CHECK(pn_hz_gamepad_key(&p, AK_BUTTON_L2, 1, 0) == 1 && p.keys == 0, "NONE: consumed, nothing pressed");
+    CHECK(pn_hz_gamepad_key(&p, AK_BUTTON_C, 1, 0) == 1 && p.keys == DM_BTN_ZR, "BUTTON_C mapped to ZR");
+    pn_hz_gamepad_key(&p, AK_BUTTON_C, 0, 0); CHECK(p.keys == 0, "released");
+    CHECK(pn_hz_gamepad_key(&p, AK_BUTTON_Z, 1, 0) == 0, "BUTTON_Z unmapped: not the pad's");
+    pad_axis(&p, AA_LTRIGGER, 1); pad_axis(&p, AA_RTRIGGER, 1); pad_out(&p, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(b == DM_BTN_ZR, "the analog L2 follows BUTTON_L2=NONE, R2 stays ZR: %#llx", (unsigned long long)b);
-    nxin_map_parse(&m, "DPAD_LEFT=Y,BUTTON_R2=MINUS", bad, sizeof bad);
-    nxin_pad q = {.map = &m}; nxin_pad_axis(&q, AA_HAT_X, -1); nxin_pad_axis(&q, AA_RTRIGGER, 1); nxin_pad_out(&q, 0.1f, &b, &lx, &ly, &rx, &ry);
+    pn_hz_gamepad_map_parse(&m, "DPAD_LEFT=Y,BUTTON_R2=MINUS", bad, sizeof bad);
+    PnGamepad q = {.map = &m}; pad_axis(&q, AA_HAT_X, -1); pad_axis(&q, AA_RTRIGGER, 1); pad_out(&q, 0.1f, &b, &lx, &ly, &rx, &ry);
     CHECK(b == (DM_BTN_Y | DM_BTN_MINUS) && !*bad, "the hat and the analog trigger by the map: %#llx", (unsigned long long)b);
-    CHECK(nxin_map_parse(&m, "", bad, sizeof bad) == 0 && m.set == 0 && nxin_map_parse(&m, NULL, NULL, 0) == 0, "empty");
-    for (int i = 0; i < NXIN_SRC_N; i++) CHECK(nxin_src_of_key(src_keys[i]) == i, "source %s", nxin_src_names[i]);
-    for (int i = 0; i < 16; i++) { char spec[32]; snprintf(spec, sizeof spec, "BUTTON_A=%s", nxin_switch_names[i]); nxin_map_parse(&m, spec, bad, sizeof bad); CHECK(m.to[0] == 1ull << i, "%s", spec); }
+    CHECK(pn_hz_gamepad_map_parse(&m, "", bad, sizeof bad) == 0 && m.set == 0 && pn_hz_gamepad_map_parse(&m, NULL, NULL, 0) == 0, "empty");
+    for (int i = 0; i < 16; i++) { char spec[32]; snprintf(spec, sizeof spec, "BUTTON_A=%s", pn_hz_gamepad_button_name((uint32_t)i)); pn_hz_gamepad_map_parse(&m, spec, bad, sizeof bad); CHECK(m.to[0] == 1ull << i, "%s", spec); }
 }
 static void t_fit(void) {
     int r[4];
@@ -477,7 +460,7 @@ static void t_sensor_skew(void) {
 int main(void) {
     t_sensor_skew();
     t_map(); t_map_over(); t_fit();
-    t_keys(); t_pad(); t_anti_dz(); t_sticks(); t_touch(); t_layout(); t_motion(); t_shake();
+    t_keys(); t_pad(); t_touch(); t_layout(); t_motion(); t_shake();
     t_feel(); t_chord();
     if (fails) { printf("t_android_input: %d failures\n", fails); return 1; }
     printf("t_android_input: ok\n");
