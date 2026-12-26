@@ -337,9 +337,54 @@ pub fn decide(u: &PnTexFirstUse, r: &PnTexFirstRules, s: &dyn Storage) -> (PnTex
     (out, notes)
 }
 
+/// Whether first use needs to upload any bytes from this mapped range.
+///
+/// # Safety
+/// For nonzero lengths, the range must be readable for `len` bytes. Guest storage
+/// may be unaligned. The caller handles holes before passing a page here.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_mem_any(mut data: *const u8, mut len: u64) -> bool {
+    // Use raw reads so scanning guest memory does not borrow the whole allocation.
+    while len >= 8 {
+        // SAFETY: the remaining range contains a complete word.
+        if unsafe { data.cast::<u64>().read_unaligned() } != 0 {
+            return true;
+        }
+        data = data.wrapping_add(8);
+        len -= 8;
+    }
+    while len > 0 {
+        // SAFETY: at least one byte remains.
+        if unsafe { data.read() } != 0 {
+            return true;
+        }
+        data = data.wrapping_add(1);
+        len -= 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_stops_at_the_end_of_unaligned_ranges() {
+        // SAFETY: an empty range needs no backing storage.
+        assert!(!unsafe { pn_tex_mem_any(std::ptr::null(), 0) });
+        let mut bytes = [0u8; 32];
+        for start in 0..8 {
+            for len in 0..=17 {
+                for hit in 0..bytes.len() {
+                    bytes[hit] = 0x80;
+                    // SAFETY: start + len is at most 24.
+                    let found = unsafe { pn_tex_mem_any(bytes[start..].as_ptr(), len as u64) };
+                    assert_eq!(found, (start..start + len).contains(&hit));
+                    bytes[hit] = 0;
+                }
+            }
+        }
+    }
 
     #[derive(Clone, Copy, Default)]
     struct Pool {
