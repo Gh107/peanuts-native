@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_draw.c.
 //! Whether a draw goes on in the open pass: the same targets, and a scissor inside the pass's render area.
 //!
