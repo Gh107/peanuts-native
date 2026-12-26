@@ -73,7 +73,7 @@ static inline void vkfb_touched(int pm, uintptr_t a, size_t k, uint8_t *t) {
         i += m;
     }
 }
-// The raw system calls (vka_mem.c defines mmap / mremap over them for its protection snapshot: the swap's own calls are not marked)
+// The raw system calls (vka_mem.c defines mmap / mremap over them for its protections' cache: the swap tells it at its end)
 static inline void *vkfb_mremap_to(void *from, size_t n, uintptr_t to) { long r = syscall(__NR_mremap, from, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to); return r == -1 ? MAP_FAILED : (void *)r; }
 static inline void *vkfb_mmap(void *a, size_t n, int flags, int fd, uint64_t off) {
     long r = syscall(__NR_mmap, a, n, PROT_READ | PROT_WRITE, flags, fd, (off_t)off); return r == -1 ? MAP_FAILED : (void *)r; }

@@ -19,7 +19,7 @@ use crate::guest::{
 };
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::pool_policy::{self, PnPoolKind, PnPoolPlan, PnPoolPolicyCfg, PnPoolState, PnRamTier};
-use crate::prot_cache::{Outside, ProtCache, Reader};
+use crate::prot_cache::{ProtCache, Reader};
 use crate::prot_runs::{self, PnMemProtRun};
 use crate::scratch_keep::{self, ScratchKeep};
 use crate::seg_linger::{self, PnSegLingerCfg, PnSegLingerDecision, SegLinger};
@@ -1613,7 +1613,6 @@ pub unsafe extern "C" fn pn_mem_prot_runs(
 
 /// The guest block's protections, from the first answer on (prot_cache.rs). The dirty tracker's fault handler reads it.
 static PROT_CACHE: OnceLock<Option<ProtCache>> = OnceLock::new();
-static PROT_OUTSIDE: Outside = Outside::new();
 static PROT_READER: Mutex<Reader> = Mutex::new(Reader::new());
 
 fn prot_cache() -> Option<&'static ProtCache> {
@@ -1630,7 +1629,8 @@ fn system_page() -> u64 {
 }
 
 /// [`pn_mem_prot_runs`] from the cache of the guest block `[block, block + size)`, whose pages the text is read for only when
-/// they are not known. A line for the log goes to `note` (empty: none), `*red` when it tells of a fault.
+/// they are not known. For a range that is not all inside the block (0: there is none) the text is read. A line for the log
+/// goes to `note` (empty: none), `*red` when it tells of a fault.
 ///
 /// # Safety
 /// As [`pn_mem_prot_runs`]; `note` has room for `note_cap` bytes, at least one, and `red` is valid.
@@ -1657,25 +1657,15 @@ pub unsafe extern "C" fn pn_mem_prot_cached_runs(
     };
     note[0] = 0;
     guard(0, || {
-        let cache = PROT_CACHE.get_or_init(|| ProtCache::new(block, size, system_page()));
-        let Some(cache) = cache else {
+        // Memory outside the block is the host allocator's, which changes it unseen (a game whose heap is the host's malloc)
+        let inside = block != 0 && lo >= block && hi <= block.saturating_add(size);
+        let cache =
+            inside.then(|| PROT_CACHE.get_or_init(|| ProtCache::new(block, size, system_page())));
+        let Some(cache) = cache.and_then(Option::as_ref) else {
             // SAFETY: as documented.
             return unsafe { pn_mem_prot_runs(lo, hi, out, max, lines) };
         };
         let mut reader = PROT_READER.lock().unwrap_or_else(PoisonError::into_inner);
-        let inside = lo >= block && hi <= block.saturating_add(size);
-        let apart = hi <= block || lo >= block.saturating_add(size);
-        let cache = if inside {
-            Some(cache)
-        } else if apart {
-            PROT_OUTSIDE.region(lo, hi, system_page())
-        } else {
-            None
-        };
-        let Some(cache) = cache else {
-            // SAFETY: as documented.
-            return unsafe { pn_mem_prot_runs(lo, hi, out, max, lines) };
-        };
         let mut read = 0;
         let (n, said) = reader.runs(
             cache,
@@ -1704,9 +1694,6 @@ pub extern "C" fn pn_mem_prot_begin(lo: u64, len: u64, prot: i32) -> bool {
     let cache = prot_cache();
     if let Some(c) = cache {
         c.begin(lo, len, prot);
-        PROT_OUTSIDE
-            .over(lo, len)
-            .for_each(|c| c.begin(lo, len, prot));
     }
     cache.is_some()
 }
@@ -1716,16 +1703,8 @@ pub extern "C" fn pn_mem_prot_begin(lo: u64, len: u64, prot: i32) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_prot_end(lo: u64, len: u64, begun: bool, prot: i32) {
     match prot_cache() {
-        Some(c) if begun => {
-            c.end(lo, len, prot);
-            PROT_OUTSIDE
-                .over(lo, len)
-                .for_each(|c| c.end(lo, len, prot));
-        }
-        Some(c) => {
-            c.mark(lo, len);
-            PROT_OUTSIDE.over(lo, len).for_each(|c| c.mark(lo, len));
-        }
+        Some(c) if begun => c.end(lo, len, prot),
+        Some(c) => c.mark(lo, len),
         None => {}
     }
 }

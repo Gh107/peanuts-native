@@ -2599,7 +2599,8 @@ size_t pn_mem_prot_runs(uint64_t lo,
 
 /**
  * [`pn_mem_prot_runs`] from the cache of the guest block `[block, block + size)`, whose pages the text is read for only when
- * they are not known. A line for the log goes to `note` (empty: none), `*red` when it tells of a fault.
+ * they are not known. For a range that is not all inside the block (0: there is none) the text is read. A line for the log
+ * goes to `note` (empty: none), `*red` when it tells of a fault.
  *
  * # Safety
  * As [`pn_mem_prot_runs`]; `note` has room for `note_cap` bytes, at least one, and `red` is valid.
