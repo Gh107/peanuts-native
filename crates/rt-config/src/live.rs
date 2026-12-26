@@ -531,6 +531,8 @@ pub struct PnLiveControls {
     pub nanscan_dump_active: AtomicBool,
     /// `DM_VK_B2T_MIRROR`: mirror whole-level B2T copies into block-linear storage (default `true`).
     pub b2t_mirror: AtomicBool,
+    /// `DM_VK_IMG_IDLE_WB`: opt-in two-phase idle GPU-written texture write-back before eviction (default `false`).
+    pub img_idle_wb: AtomicBool,
     /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
     /// giving the storage back).
     pub tiled_wb: AtomicI32,
@@ -874,6 +876,7 @@ impl PnLiveControls {
             eager_tex: AtomicBool::new(false),
             nanscan_dump_active: AtomicBool::new(false),
             b2t_mirror: AtomicBool::new(true),
+            img_idle_wb: AtomicBool::new(false),
             tiled_wb: AtomicI32::new(1),
             cube_view_fix: AtomicBool::new(true),
             img_upgrade: AtomicBool::new(true),
@@ -1868,6 +1871,9 @@ impl PnLiveControls {
             "DM_VK_IMG_COLD" => {
                 self.img_cold.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
+            "DM_VK_IMG_IDLE_WB" => {
+                self.img_idle_wb.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
             "DM_VK_TEX_WRITE_OWNED" => {
                 self.tex_write_owned.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
@@ -2214,6 +2220,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_UB_ROUND",
     "DM_VK_BG_TRIM",
     "DM_VK_IMG_COLD",
+    "DM_VK_IMG_IDLE_WB",
     "DM_VK_TEX_WRITE_OWNED",
     "DM_VK_REUP_SAME",
     "DM_VK_REUP_LOG",

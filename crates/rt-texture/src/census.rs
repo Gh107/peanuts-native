@@ -11,6 +11,7 @@ use crate::texlimit::{
     PN_TEX_TL_GPU_FRAMES, PN_TEX_TL_KEEP_FRAMES, PnTexLimitCfg, gpu_allow, skip_ws,
 };
 use crate::writeback::{
+    NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, NVN_MEMORY_POOL_FLAGS_VIRTUAL,
     NVN_TEXTURE_FLAGS_COMPRESSIBLE, NVN_TEXTURE_FLAGS_IMAGE, PnTiledWbKindIn, img_wb_kind,
     tiled_wb_kind,
 };
@@ -224,13 +225,15 @@ pub struct Around {
     pub pool_sparse: bool,
 }
 
-const WAYS: [&str; 11] = [
+const WAYS: [&str; 13] = [
     "over by a newer image",
     "linear",
     "block-linear",
     "block-linear but for its flags",
     "without storage or its pool",
-    "in a pool out of reach",
+    "in a sparse or virtual pool",
+    "in a CPU_NO_ACCESS pool",
+    "in another flagged pool",
     "depth",
     "of several samples or scaled",
     "block-compressed",
@@ -275,12 +278,14 @@ fn way_back(im: &PnTexImg, around: &Around) -> usize {
         {
             3
         }
-        () if k.fmt_kind >= 3 => 6,
-        () if k.samples != 1 || (k.im_w, k.im_h) != (k.desc_w, k.desc_h) => 7,
-        () if k.is_bcn_nvn || k.bw != 1 => 8,
-        () if k.layers != 1 => 9,
-        () if k.pool_sparse || k.pool_flags != 0 => 5,
-        () => 10,
+        () if k.fmt_kind >= 3 => 8,
+        () if k.samples != 1 || (k.im_w, k.im_h) != (k.desc_w, k.desc_h) => 9,
+        () if k.is_bcn_nvn || k.bw != 1 => 10,
+        () if k.layers != 1 => 11,
+        () if k.pool_sparse || (k.pool_flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0 => 5,
+        () if (k.pool_flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0 => 6,
+        () if k.pool_flags != 0 => 7,
+        () => 12,
     }
 }
 
@@ -352,13 +357,39 @@ mod tests {
             pool_sparse: true,
             ..live
         };
+        let virtual_pool = Around {
+            pool_flags: NVN_MEMORY_POOL_FLAGS_VIRTUAL,
+            ..live
+        };
+        let cpu_no_access = Around {
+            pool_flags: NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS,
+            ..live
+        };
+        let virtual_and_cpu_no_access = Around {
+            pool_flags: NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS,
+            ..live
+        };
+        let other_flagged = Around {
+            pool_flags: 0x10,
+            ..live
+        };
         assert_eq!(way(&|_| {}, live), "block-linear");
         assert_eq!(way(&|_| {}, newer), "over by a newer image");
         assert_eq!(
             way(&|_| {}, Around::default()),
             "without storage or its pool"
         );
-        assert_eq!(way(&|_| {}, sparse), "in a pool out of reach");
+        assert_eq!(way(&|_| {}, sparse), "in a sparse or virtual pool");
+        assert_eq!(way(&|_| {}, virtual_pool), "in a sparse or virtual pool");
+        assert_eq!(
+            way(&|_| {}, virtual_and_cpu_no_access),
+            "in a sparse or virtual pool"
+        );
+        assert_eq!(way(&|_| {}, cpu_no_access), "in a CPU_NO_ACCESS pool");
+        assert_eq!(
+            way(&|im| im.d.flags = 0x20, other_flagged),
+            "in another flagged pool"
+        );
         for (change, name) in [
             ((|im| im.d.flags = 0x10) as fn(&mut PnTexImg), "linear"),
             (|im| im.d.flags = 0x8, "block-linear but for its flags"),

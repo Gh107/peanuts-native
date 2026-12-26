@@ -20,7 +20,11 @@ use rt_texture::census::{Around, Now, alias_line, census, pressure_takes, way_ba
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::{pn_tex_live_first, pn_tex_live_next};
 use rt_texture::pn_tex_own_get;
+use rt_texture::serial_map::pn_tex_map_get;
 use rt_texture::texlimit::*;
+use rt_texture::writeback::{
+    PnTiledWbGroupPlan, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, plan_tiled_wb,
+};
 use std::ffi::{c_char, c_int};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
@@ -94,6 +98,96 @@ fn going(frame: u64) -> u64 {
 /// to that. Off: that the CPU wrote a texture is known up to its first use only, so one made again can start empty.
 const COLD_FRAMES: u64 = 600;
 const COLD_NS: u64 = 2_000_000;
+/// `DM_VK_IMG_IDLE_WB`: opt-in two-phase idle GPU-written texture write-back.
+const IDLE_WB_SWEEP_FRAMES: u64 = 60;
+const IDLE_WB_CAP: usize = 8;
+const IDLE_WB_MAX_PENDING: usize = 128;
+const IDLE_WB_LEVELS: usize = u32::BITS as usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleWbKind {
+    Linear,
+    Tiled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IdleWbPending {
+    serial: u64,
+    im_addr: usize,
+    last_frame: u64,
+    wb_fence: u64,
+    prev_wb_fence: u64,
+    kind: IdleWbKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleWbDecision {
+    Wait,
+    Complete,
+    Cancel,
+}
+
+#[derive(Default)]
+struct IdleWbState {
+    pending: Vec<IdleWbPending>,
+    next_sweep_frame: u64,
+}
+
+static IDLE_WB: Mutex<IdleWbState> = Mutex::new(IdleWbState {
+    pending: Vec::new(),
+    next_sweep_frame: 0,
+});
+static IDLE_WB_QUEUED_N: AtomicU64 = AtomicU64::new(0);
+static IDLE_WB_DONE_N: AtomicU64 = AtomicU64::new(0);
+static IDLE_WB_BYTES: AtomicU64 = AtomicU64::new(0);
+static IDLE_WB_CANCELLED_N: AtomicU64 = AtomicU64::new(0);
+
+/// Snapshot of cumulative idle write-back totals: `(queued, completed, bytes, cancelled)`.
+#[allow(dead_code)]
+pub fn idle_wb_totals() -> (u64, u64, u64, u64) {
+    (
+        IDLE_WB_QUEUED_N.load(Relaxed),
+        IDLE_WB_DONE_N.load(Relaxed),
+        IDLE_WB_BYTES.load(Relaxed),
+        IDLE_WB_CANCELLED_N.load(Relaxed),
+    )
+}
+
+fn idle_wb_fence_for_queue(recorded: u64, fence_last: u64) -> u64 {
+    recorded.max(fence_last)
+}
+
+fn idle_wb_can_queue(pending_len: usize, queued_this_sweep: usize, already_pending: bool) -> bool {
+    queued_this_sweep < IDLE_WB_CAP && pending_len < IDLE_WB_MAX_PENDING && !already_pending
+}
+
+#[allow(clippy::too_many_arguments)]
+fn idle_wb_step(
+    entry: &IdleWbPending,
+    live_match: bool,
+    last_frame: u64,
+    gpu_owned: bool,
+    wb_pending: bool,
+    tiled_wb_levels: u32,
+    wb_fence_after: u64,
+    done: u64,
+    busy: bool,
+    last_fence: u64,
+) -> IdleWbDecision {
+    if !live_match || last_frame != entry.last_frame || !gpu_owned {
+        return IdleWbDecision::Cancel;
+    }
+    if wb_pending || done <= entry.wb_fence {
+        return IdleWbDecision::Wait;
+    }
+    if entry.kind == IdleWbKind::Linear && wb_fence_after <= entry.prev_wb_fence {
+        return IdleWbDecision::Cancel;
+    }
+    if tiled_wb_levels != 0 || busy || (last_fence != 0 && done < last_fence) {
+        return IdleWbDecision::Cancel;
+    }
+    IdleWbDecision::Complete
+}
 /// `PnLiveControls::debug_flags`: `DM_VK_MEMLOG` `img=` and `DM_VK_EAGER_TEX` are in force.
 const DEBUG_EAGER: u64 = 1 << 41;
 const DEBUG_MEMLOG: u64 = 1 << 43;
@@ -586,6 +680,218 @@ impl Tex {
         }
     }
 
+    /// Whether every mip level `0..im.levels` of a block-linear candidate can be packed into placed storage.
+    fn tiled_wb_covers_all(&self, im: &PnTexImg) -> bool {
+        if !super::tiled_wb::tiled_wb_ready() {
+            return false;
+        }
+        let n_lv = im.levels as usize;
+        if n_lv == 0 || n_lv > IDLE_WB_LEVELS {
+            return false;
+        }
+        let mem = im.mem.addr() as u64;
+        let mut asked = [PnTiledWbLevelIn::default(); IDLE_WB_LEVELS];
+        for (lv, slot) in asked[..n_lv].iter_mut().enumerate() {
+            *slot = self.level_back((&im.d, &im.L), mem, [lv as u32, 0], im.f.bpb.into());
+        }
+        let limits = PnTiledWbPlanIn {
+            im_bpb: im.f.bpb.into(),
+            storage_size: im.L.size,
+            sb_align: self.dev.storage_buffer_align,
+            sb_range: self.dev.storage_buffer_range.into(),
+            max_wg_x: self.dev.max_groups,
+            is_switch2: im.L.is_switch2,
+        };
+        let mut plans = [PnTiledWbLevelPlan::default(); IDLE_WB_LEVELS];
+        let mut groups = [PnTiledWbGroupPlan::default(); IDLE_WB_LEVELS];
+        let plan = plan_tiled_wb(&limits, &asked[..n_lv], &mut plans, &mut groups);
+        plan.valid && plan.miss_mask == 0 && plan.n_levels as usize == n_lv
+    }
+
+    /// Opt-in two-phase idle GPU-written texture write-back (`DM_VK_IMG_IDLE_WB=1`).
+    ///
+    /// Phase 2 checks previously queued write-backs whose copy submission fence has completed
+    /// (`done > entry.wb_fence`) and clears `gpu_owned = 0` so normal LRU/cold eviction can
+    /// reclaim the Vulkan image losslessly.
+    ///
+    /// Phase 1 queues up to `IDLE_WB_CAP` idle GPU-written images per sweep whose full content
+    /// can be copied back into placed guest storage.
+    unsafe fn sweep_idle_wb(&self, c: *mut PnTexCache, frame: u64) {
+        let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: a plain query.
+        let done = unsafe { (self.host.lifetime.done)() };
+        if !state.pending.is_empty() {
+            static DONE_LOG: AtomicU32 = AtomicU32::new(0);
+            let mut keep = Vec::with_capacity(state.pending.len());
+            for entry in state.pending.drain(..) {
+                // SAFETY: the cache lock is held.
+                let ent = unsafe { pn_tex_map_get(&raw mut (*c).images, entry.serial).as_ref() };
+                let im_ptr = ent.map(|e| e.im).filter(|p| !p.is_null());
+                let live_match = im_ptr.is_some_and(|p| p.addr() == entry.im_addr);
+                let decision = if let (true, Some(at)) = (live_match, im_ptr) {
+                    // SAFETY: matched live entry while holding the cache lock.
+                    let im = unsafe { &*at };
+                    let busy = im.holds != 0
+                        || im.nkids != 0
+                        || im.rw_pend != 0
+                        || im.cpu_dirty != 0
+                        || !im.par.is_null();
+                    idle_wb_step(
+                        &entry,
+                        true,
+                        im.last_frame,
+                        im.gpu_owned != 0,
+                        im.wb_pending != 0,
+                        im.tiled_wb_levels,
+                        im.wb_fence,
+                        done,
+                        busy,
+                        im.last_fence,
+                    )
+                } else {
+                    IdleWbDecision::Cancel
+                };
+                match decision {
+                    IdleWbDecision::Wait => keep.push(entry),
+                    IdleWbDecision::Cancel => {
+                        IDLE_WB_CANCELLED_N.fetch_add(1, Relaxed);
+                    }
+                    IdleWbDecision::Complete => {
+                        let Some(at) = im_ptr else {
+                            IDLE_WB_CANCELLED_N.fetch_add(1, Relaxed);
+                            continue;
+                        };
+                        // SAFETY: matched live, idle, copy-completed image under cache lock.
+                        let (bytes, w, h, fmt) = unsafe {
+                            (*at).gpu_owned = 0;
+                            ((*at).bytes, (*at).w, (*at).h, (*at).d.format as u32)
+                        };
+                        IDLE_WB_DONE_N.fetch_add(1, Relaxed);
+                        IDLE_WB_BYTES.fetch_add(bytes, Relaxed);
+                        if some(&DONE_LOG, 16) {
+                            self.log(format!(
+                                "idle write-back complete: serial {} {}x{} format {} ({:.1} MiB) marked uploadable (DM_VK_IMG_IDLE_WB)",
+                                entry.serial,
+                                w,
+                                h,
+                                Hex(u64::from(fmt)),
+                                bytes as f64 / 1_048_576.0
+                            ));
+                        }
+                    }
+                }
+            }
+            state.pending = keep;
+        }
+        if frame < state.next_sweep_frame && state.next_sweep_frame.saturating_sub(frame) <= IDLE_WB_SWEEP_FRAMES {
+            return;
+        }
+        let mut queued = 0usize;
+        let mut capped = false;
+        // SAFETY: the live images while holding the cache lock.
+        for &at in unsafe { (*c).live() } {
+            if state.pending.len() >= IDLE_WB_MAX_PENDING {
+                capped = true;
+                break;
+            }
+            // SAFETY: as above.
+            let im = unsafe { &*at };
+            let rest =
+                im.last_frame != 0 && frame.saturating_sub(im.last_frame) >= PN_TEX_TL_GPU_FRAMES;
+            let waits = im.last_fence != 0 && done < im.last_fence;
+            let busy = im.holds != 0
+                || im.nkids != 0
+                || im.linger != 0
+                || im.is_video != 0
+                || im.rw_pend != 0
+                || im.cpu_dirty != 0
+                || !im.par.is_null()
+                || im.wb_pending != 0
+                || im.tiled_wb_levels != 0
+                || im.rsc != 0;
+            let unsupported = im.m.z != 0
+                || im.gl_ahb != 0
+                || im.vbind != 0
+                || !im.vpool.is_null()
+                || !im.rs.is_null()
+                || im.astc_transcode != 0
+                || im.soft != 0
+                || im.pdead != 0
+                || im.track == 0
+                || im.tf != 0
+                || im.tf_in != 0
+                || im.base != 0;
+            if im.gpu_owned == 0 || !rest || waits || busy || unsupported {
+                continue;
+            }
+            let already = state
+                .pending
+                .iter()
+                .any(|e| e.serial == im.serial || e.im_addr == at.addr());
+            if !idle_wb_can_queue(state.pending.len(), queued, already) {
+                if queued >= IDLE_WB_CAP {
+                    capped = true;
+                    break;
+                }
+                continue;
+            }
+            let kind = if super::write_back::is_linear_back(im)
+                && im.levels == 1
+                && im.layers == 1
+                && im.d.levels <= 1
+            {
+                IdleWbKind::Linear
+            } else if im.levels != 0
+                && im.levels <= u32::BITS
+                && im.d.levels == im.levels
+                // SAFETY: cache lock is held and `im` is valid.
+                && unsafe { self.is_tiled_back(im) }
+                && self.tiled_wb_covers_all(im)
+            {
+                IdleWbKind::Tiled
+            } else {
+                continue;
+            };
+            let (serial, last_frame, prev_wb_fence, levels) =
+                (im.serial, im.last_frame, im.wb_fence, im.levels);
+            // SAFETY: cache lock is held and `at` is a valid live image.
+            unsafe {
+                (*c).write_back_due(at);
+                crate::tail::writes_back();
+                if (*at).wb_pending == 0 {
+                    continue;
+                }
+                if kind == IdleWbKind::Tiled {
+                    let mask = if levels == u32::BITS {
+                        u32::MAX
+                    } else {
+                        (1u32 << levels) - 1
+                    };
+                    (*at).tiled_wb_levels |= mask;
+                }
+                let wb_fence = idle_wb_fence_for_queue(
+                    (*c).recorded.load(Relaxed),
+                    (self.host.images.fence_last)(),
+                );
+                state.pending.push(IdleWbPending {
+                    serial,
+                    im_addr: at.addr(),
+                    last_frame,
+                    wb_fence,
+                    prev_wb_fence,
+                    kind,
+                });
+            }
+            IDLE_WB_QUEUED_N.fetch_add(1, Relaxed);
+            queued += 1;
+        }
+        state.next_sweep_frame = if capped {
+            frame.saturating_add(1)
+        } else {
+            frame.saturating_add(IDLE_WB_SWEEP_FRAMES)
+        };
+    }
+
     /// Brings the images under their limit: least recently used first, uploadable before GPU-written ones.
     unsafe fn prune(&self, c: *mut PnTexCache, warned: bool) {
         let host = &self.host.limit;
@@ -597,6 +903,10 @@ impl Tex {
         let urgent = unsafe { self.feed(c, frame) } || warned;
         // SAFETY: as above.
         let mut marked = unsafe { self.sweep_dead(c, frame, urgent, urgent) }.marked;
+        if self.live().is_some_and(|l| l.img_idle_wb.load(Relaxed)) {
+            // SAFETY: cache lock is held.
+            unsafe { self.sweep_idle_wb(c, frame) };
+        }
         let cfg = self.limit_cfg();
         // SAFETY: as above.
         unsafe { self.measure(c, &cfg, frame, urgent) };
@@ -1081,5 +1391,83 @@ mod tests {
         assert!(!keeps_named_image(true, false));
         assert!(!keeps_named_image(false, true));
         assert!(!keeps_named_image(true, true));
+    }
+
+    #[test]
+    fn idle_wb_respects_caps_duplicates_and_default_off() {
+        assert!(!rt_config::PnLiveControls::new().img_idle_wb.load(Relaxed));
+        for q in 0..IDLE_WB_CAP {
+            assert!(idle_wb_can_queue(q, q, false));
+        }
+        assert!(!idle_wb_can_queue(IDLE_WB_CAP, IDLE_WB_CAP, false));
+        assert!(!idle_wb_can_queue(IDLE_WB_MAX_PENDING, 0, false));
+        assert!(!idle_wb_can_queue(0, 0, true));
+        assert_eq!(idle_wb_fence_for_queue(42, 41), 42);
+        assert_eq!(idle_wb_fence_for_queue(42, 45), 45);
+    }
+
+    #[test]
+    fn idle_wb_fence_gating_and_reuse_cancellation() {
+        let linear = IdleWbPending {
+            serial: 7,
+            im_addr: 0x1000,
+            last_frame: 100,
+            wb_fence: 50,
+            prev_wb_fence: 10,
+            kind: IdleWbKind::Linear,
+        };
+        // Must wait while write-back is still queued or copy submission fence is not yet past wb_fence.
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, true, 0, 50, 60, false, 50),
+            IdleWbDecision::Wait
+        );
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, false, 0, 50, 49, false, 49),
+            IdleWbDecision::Wait
+        );
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, false, 0, 50, 50, false, 50),
+            IdleWbDecision::Wait
+        );
+        // Once done > wb_fence and wb_fence advanced for linear copy-back, complete cleanly.
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, false, 0, 50, 51, false, 50),
+            IdleWbDecision::Complete
+        );
+        // Failed linear write-back (wb_fence did not advance) must cancel, never clear gpu_owned.
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, false, 0, 10, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        // Reused, evicted, or no-longer-gpu-owned image must cancel.
+        assert_eq!(
+            idle_wb_step(&linear, true, 101, true, false, 0, 50, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        assert_eq!(
+            idle_wb_step(&linear, false, 100, true, false, 0, 50, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, false, false, 0, 50, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        // Busy image or leftover tiled_wb_levels must cancel.
+        assert_eq!(
+            idle_wb_step(&linear, true, 100, true, false, 0, 50, 51, true, 50),
+            IdleWbDecision::Cancel
+        );
+        let tiled = IdleWbPending {
+            kind: IdleWbKind::Tiled,
+            ..linear
+        };
+        assert_eq!(
+            idle_wb_step(&tiled, true, 100, true, false, 1, 0, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        assert_eq!(
+            idle_wb_step(&tiled, true, 100, true, false, 0, 0, 51, false, 50),
+            IdleWbDecision::Complete
+        );
     }
 }

@@ -75,7 +75,7 @@ fn some(said: &AtomicU32, times: u32) -> bool {
 }
 
 /// Whether an image is a linear texture whose content goes back whole.
-fn is_linear_back(im: &PnTexImg) -> bool {
+pub(super) fn is_linear_back(im: &PnTexImg) -> bool {
     img_wb_kind(
         im.d.flags as u32,
         !im.mem.is_null(),
@@ -90,7 +90,7 @@ fn is_linear_back(im: &PnTexImg) -> bool {
 impl Tex {
     /// Whether rendered levels of `im` can go back into block-linear storage. The pool, behind a lock, is asked only for an
     /// image that could.
-    unsafe fn is_tiled_back(&self, im: &PnTexImg) -> bool {
+    pub(super) unsafe fn is_tiled_back(&self, im: &PnTexImg) -> bool {
         let mut kind = PnTiledWbKindIn {
             track: im.track != 0,
             tf: im.tf != 0,
