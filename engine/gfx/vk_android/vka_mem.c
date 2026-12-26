@@ -1077,7 +1077,7 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
 enum { NLC = 1024 };   // direct-mapped by 64 KiB block of the address: the level's ~8,000 draws read buffers in ~1,000 segments
 typedef struct { uint64_t gen; seg_t s[NLC]; uintptr_t ng[NLC][2]; } lcache;
 _Static_assert(NLC == 1 << (64 - 54), "lookup hashes into the top 10 bits");
-static __thread lcache *t_lc;
+static __thread lcache *t_lc;   // goes to the next new thread when this one ends (crates/rt-memory thread_blocks.rs)
 // The recording thread's cache outside TLS: a __thread variable of a dlopen'ed library is reached through the dynamic TLS descriptor resolver at every access, and the
 // lookups run ~10 times a draw (profile p2: the lookup 8 % of the replay thread, the resolver in it). The first thread that records a submission (vka_mem_rec_thread) owns it
 // for the life of the process; any other thread keeps its own TLS cache, so the global one is only ever touched by its owner (DM_VK_LC_GLOBAL=0: TLS for every thread)
@@ -1089,7 +1089,7 @@ void vka_mem_rec_thread(void) {
 static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a, or NULL
     lcache *c;
     if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) c = &g_rlc;
-    else { c = t_lc; if (!c) c = t_lc = calloc(1, sizeof *c); }
+    else { c = t_lc; if (!c) c = pn_mem_thread_block((void **)&t_lc, sizeof *c); }
     uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
     unsigned li = (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54);
     seg_t *e = c ? &c->s[li] : NULL;

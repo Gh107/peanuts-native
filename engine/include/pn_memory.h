@@ -2641,6 +2641,17 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
 
 /**
+ * Points `*slot` to a block of `size` bytes that is the calling thread's until it ends and then the next new
+ * thread's, and returns it: zeroed, or as an ended thread left it. The variable is cleared when the thread ends.
+ * Null, with `*slot` untouched, when there is none to give; a thread has one block.
+ *
+ * # Safety
+ * `slot` is null or a thread-local variable of the calling thread that stays valid until its destructors have run.
+ */
+void *pn_mem_thread_block(void **slot,
+                          size_t size);
+
+/**
  * Whether some byte of `[lo, hi)` is, or may be, mapped from the file.
  */
 bool pn_mem_pieces_overlap(size_t lo, size_t hi);

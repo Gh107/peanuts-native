@@ -49,6 +49,7 @@
 //! - [`live_pools`]: the game's live memory pools, for threads that read a texture's pool later (`nvn_pool.c`, `vka_tex.c`).
 //! - [`flushed`]: what the CPU published with `nvnMemoryPoolFlushMappedRange` (`nvn_pool.c`, `vka_tex.c`).
 //! - `dirty`: what the CPU wrote since the GPU's copy of it was made, by write protection (`nvn_dirty.h`).
+//! - [`thread_blocks`]: the block of memory a thread holds until it ends, the segment lookup's cache (`vka_mem.c`).
 //! - [`virtual_pools`]: the page tables of NVN virtual pools, and what the replay reads through them (`nvn_vpool.c`, `vka_mem.c`,
 //!   `vka_tex.c`).
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
@@ -92,6 +93,7 @@ pub mod stats;
 pub mod strategy;
 pub mod tail;
 pub mod tex_defer;
+pub mod thread_blocks;
 pub mod trim;
 #[cfg(unix)]
 pub mod virtual_pools;
