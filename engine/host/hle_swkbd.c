@@ -1,7 +1,7 @@
 // swkbd software keyboard (system applet) → host native input box. MakePreset / SetInitialTextUtf8 / GetRequired*Size are left to run as is in the SDK,
 // here we only read the ShowKeyboardArg they write and write back String per the output convention of the real swkbd applet.
-// The argument's layout, its texts and the String written back are Rust's (pn_hz_swkbd_*, crates/rt-horizon/src/swkbd.rs); here are the input box, the game's text check callback, the
-// inline keyboard and the log. CloseResult == 0 (OK) → Result 0, otherwise (cancel) → 0x29F (ShowKeyboard's wrap-up, 0x3a6acc of the sdk image the host was first written against).
+// The argument's layout, its texts and the String written back are Rust's (pn_hz_swkbd_*, crates/rt-horizon/src/swkbd.rs), and so is
+// what the inline keyboard's calls leave for its Calc (pn_hz_ikb_*, inline_keyboard.rs); here are the input box, the game's callbacks, the inline keyboard's lock and setters, and the log. CloseResult == 0 (OK) → Result 0, otherwise (cancel) → 0x29F (ShowKeyboard's wrap-up, 0x3a6acc of the sdk image the host was first written against).
 // A game that sets isUseUtf8 = 1 after MakePreset reads the result back as a C string; UTF-16 output is supported as well per the original convention.
 // No window and DM_KBD unset: return as cancel (no popup, no hang). DM_KBD="text": no popup, return that text directly as OK (windowless testing / lockstep comparison).
 #include "hle.h"
@@ -117,37 +117,21 @@ HLE_FORCE_BIG("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE"
 // (DM_KBD, else the front end's input box) and hands it to the game's changed-string and enter callbacks, or calls its cancel callback (no callbacks, no input box, or the player cancelled).
 // No picture (GetImage reports none). Monster Hunter Rise names the hunter, the Palico and the Palamute through it; with every Appear counted as a cancel the name box stayed empty for good
 // The constructor, GetRequiredWorkBufferSize / GetImageMemoryRequirement / GetRequiredStringBufferSize and InputText::Set are pure computations and keep running in the SDK
-typedef void (*ikb_cb0)(void);
 // fin_init / released: callbacks the applet makes from Calc once Initialize / UnsetUserWordInfo have finished (Monster Hunter Rise, SDK 11); the host makes them on the next Calc
-// The arguments of the changed-string and enter callbacks, as the game reads them (Monster Hunter Rise's callbacks main+0x6fb3910 / main+0x6fb3afc): the text inline, then its length;
-// the changed-string one adds three cursor positions. AppearArg: textMaxLength at +0x20 (as libnx's SwkbdAppearArg)
-typedef struct { uint16_t str[502]; int32_t length, dic_start, dic_end, cursor; } ikb_str_arg;
-_Static_assert(offsetof(ikb_str_arg, length) == 0x3ec && offsetof(ikb_str_arg, cursor) == 0x3f8, "swkbd ChangedStringArg / DecidedEnterArg");
-typedef void (*ikb_cb1)(const ikb_str_arg *);
-// UTF-8 inline keyboard callbacks (ChangedStringArgUtf8 / DecidedEnterArgUtf8)
-typedef struct { char str[2004]; int32_t length, dic_start, dic_end, cursor; } ikb_str_arg_u8;
-_Static_assert(offsetof(ikb_str_arg_u8, length) == 0x7d4 && offsetof(ikb_str_arg_u8, cursor) == 0x7e0, "swkbd ChangedStringArgUtf8 / DecidedEnterArgUtf8");
-typedef void (*ikb_cb1_u8)(const ikb_str_arg_u8 *);
-
-// state: what Calc returns (nn::swkbd::State as Monster Hunter Rise reads it at main+0x6fb3e6c: it finishes an entered name only when Calc returns 1 after a non-zero value):
-// 0 until initialization has finished, 1 ready / hidden, 3 shown. The hook used to return nothing, leaving w0 as whatever the host last held
-static struct { const void *kb; ikb_cb0 cancel, fin_init, released, finished; ikb_cb1 enter, changed; ikb_cb1_u8 enter_u8, changed_u8; int pending, fin_init_due, released_due, finished_due, has_words, utf8_mode, max_len, state; } g_ikb[4];   // enter_u8, changed_u8, has_words; finished: called on the Calc after Disappear (the keyboard has closed)
+// The callbacks' arguments, the four keyboards' states and what Calc does with them: crates/rt-horizon/src/inline_keyboard.rs. AppearArg: textMaxLength at +0x20 (as libnx's SwkbdAppearArg)
+static PnIkb g_ikb[PN_IKB_MAX];
 static pthread_mutex_t g_ikb_mu = PTHREAD_MUTEX_INITIALIZER;
-static int ikb_slot(const void *kb) {   // the caller holds the lock
-    for (int i = 0; i < 4; i++) if (g_ikb[i].kb == kb) return i;
-    for (int i = 0; i < 4; i++) if (!g_ikb[i].kb) { g_ikb[i].kb = kb; return i; }
-    return -1;
-}
+static int ikb_slot(const void *kb) { return pn_hz_ikb_place(g_ikb, kb); }   // the caller holds the lock
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard10InitializeEPv", "inline keyboard: no applet started (the host has no applet proxy), reports success", unsigned, h_ikb_Init, void *kb, void *work) {
     (void)work; pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].fin_init_due = 1; pthread_mutex_unlock(&g_ikb_mu);
     LOG("swkbd: inline keyboard Initialize %p (the host starts no applet; Appear asks for the text the way ShowKeyboard does)%s", kb, i < 0 ? "[RED] registration table full" : "");
     return 1;
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard8FinalizeEv", "inline keyboard: no applet started, nothing to close", void, h_ikb_Fin, void *kb) {
-    pthread_mutex_lock(&g_ikb_mu); for (int i = 0; i < 4; i++) if (g_ikb[i].kb == kb) memset(&g_ikb[i], 0, sizeof g_ikb[i]); pthread_mutex_unlock(&g_ikb_mu);
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_finalize(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboardD1Ev", "inline keyboard destructor: no applet started, only clears the registration", void, h_ikb_Dtor, void *kb) { h_ikb_Fin(kb); }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard24SetDecidedCancelCallbackEPFvvE", "inline keyboard: records the cancel callback", void, h_ikb_SetCancel, void *kb, ikb_cb0 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard24SetDecidedCancelCallbackEPFvvE", "inline keyboard: records the cancel callback", void, h_ikb_SetCancel, void *kb, PnIkbCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].cancel = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
 #define IKB_IGNORE_CB(mangled, cname) \
@@ -156,21 +140,21 @@ IKB_IGNORE_CB("_ZN2nn5swkbd14InlineKeyboard22SetMovedCursorCallbackEPFvPKNS0_14M
 // UTF-8 inline keyboard callback setters
 IKB_IGNORE_CB("_ZN2nn5swkbd14InlineKeyboard26SetMovedCursorCallbackUtf8EPFvPKNS0_18MovedCursorArgUtf8EE", h_ikb_SetMovedU8)
 
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE", "inline keyboard: records the enter callback", void, h_ikb_SetEnter, void *kb, ikb_cb1 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE", "inline keyboard: records the enter callback", void, h_ikb_SetEnter, void *kb, PnIkbTextCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].enter = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEE", "inline keyboard: records the changed-string callback", void, h_ikb_SetChanged, void *kb, ikb_cb1 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEE", "inline keyboard: records the changed-string callback", void, h_ikb_SetChanged, void *kb, PnIkbTextCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].changed = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
 // UTF-8 enter / changed-string callback setters
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard27SetDecidedEnterCallbackUtf8EPFvPKNS0_19DecidedEnterArgUtf8EE", "inline keyboard: records the UTF-8 enter callback", void, h_ikb_SetEnterU8, void *kb, ikb_cb1_u8 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard27SetDecidedEnterCallbackUtf8EPFvPKNS0_19DecidedEnterArgUtf8EE", "inline keyboard: records the UTF-8 enter callback", void, h_ikb_SetEnterU8, void *kb, PnIkbTextUtf8Call fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].enter_u8 = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard28SetChangedStringCallbackUtf8EPFvPKNS0_20ChangedStringArgUtf8EE", "inline keyboard: records the UTF-8 changed-string callback", void, h_ikb_SetChangedU8, void *kb, ikb_cb1_u8 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard28SetChangedStringCallbackUtf8EPFvPKNS0_20ChangedStringArgUtf8EE", "inline keyboard: records the UTF-8 changed-string callback", void, h_ikb_SetChangedU8, void *kb, PnIkbTextUtf8Call fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].changed_u8 = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
 
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard27SetFinishedKeyboardCallbackEPFvvE", "inline keyboard: records the finished callback, called on the next Calc after Disappear", void, h_ikb_SetFinished, void *kb, ikb_cb0 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard27SetFinishedKeyboardCallbackEPFvvE", "inline keyboard: records the finished callback, called on the next Calc after Disappear", void, h_ikb_SetFinished, void *kb, PnIkbCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].finished = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE", "inline keyboard appears: the next Calc asks for the text (DM_KBD or the front end's input box)", void, h_ikb_Appear, void *kb, const void *arg) {
@@ -186,59 +170,47 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE", "inline keybo
         delay = d < 1 ? 1 : d > 120 ? 120 : d;
     }
 
-    pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) { g_ikb[i].pending = delay; g_ikb[i].state = 3; g_ikb[i].max_len = max > 0 && max <= 500 ? max : 0; } pthread_mutex_unlock(&g_ikb_mu);
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_appear(g_ikb, kb, max, delay); pthread_mutex_unlock(&g_ikb_mu);
     LOG("swkbd: inline keyboard Appear %p (at most %d characters) → text asked for in %d tick(s)", kb, max, delay);
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard9DisappearEv", "inline keyboard hidden: the finished callback follows on the next Calc", void, h_ikb_Disappear, void *kb) {
-    pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) { g_ikb[i].pending = 0; g_ikb[i].finished_due = 1; if (g_ikb[i].state) g_ikb[i].state = 1; } pthread_mutex_unlock(&g_ikb_mu);
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_disappear(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame update: a pending Appear gets the text and the game's callbacks; returns the keyboard state", int, h_ikb_Calc, void *kb) {
-    ikb_cb0 fn = NULL, init = NULL, rel = NULL, fin = NULL; ikb_cb1 enter = NULL, changed = NULL;
-    ikb_cb1_u8 enter_u8 = NULL, changed_u8 = NULL;   // UTF-8 callbacks
-    int ask = 0, max = 0, u8 = 0;
-    pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb);
-    if (i >= 0 && g_ikb[i].fin_init_due) { if (!g_ikb[i].state) g_ikb[i].state = 1; if (g_ikb[i].fin_init) { g_ikb[i].fin_init_due = 0; init = g_ikb[i].fin_init; } }
-    if (i >= 0 && g_ikb[i].released_due && g_ikb[i].released) { g_ikb[i].released_due = 0; rel = g_ikb[i].released; }
-    if (i >= 0 && g_ikb[i].finished_due) { g_ikb[i].finished_due = 0; fin = g_ikb[i].finished; }
-    // countdown when ikb_appear_delay > 1; capture UTF-8 callbacks alongside UTF-16
-    if (i >= 0 && g_ikb[i].pending > 1) { g_ikb[i].pending--; }
-    else if (i >= 0 && g_ikb[i].pending == 1) { g_ikb[i].pending = 0; ask = 1; fn = g_ikb[i].cancel; enter = g_ikb[i].enter; changed = g_ikb[i].changed; enter_u8 = g_ikb[i].enter_u8; changed_u8 = g_ikb[i].changed_u8; u8 = g_ikb[i].utf8_mode; max = g_ikb[i].max_len; }
-
-    pthread_mutex_unlock(&g_ikb_mu);
-    if (init) init();   // guest code, called on the guest thread that called Calc (as on hardware)
-    if (rel) rel();
-    if (fin) fin();
-    if (!ask) return i >= 0 ? g_ikb[i].state : 0;
+    PnIkbCalc c;
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_calc(g_ikb, kb, &c); pthread_mutex_unlock(&g_ikb_mu);
+    if (c.fin_init) c.fin_init();   // guest code, called on the guest thread that called Calc (as on hardware)
+    if (c.released) c.released();
+    if (c.finished) c.finished();
+    if (!c.ask) {
+        pthread_mutex_lock(&g_ikb_mu); int state = pn_hz_ikb_state(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
+        return state;
+    }
     char text[502 * 3 + 1]; int r = 0;
-    if (enter || enter_u8) {   // PEANUTS: accept UTF-8 enter callback; as swkbd_show, DM_KBD answers without a box and the guest clock stands still while the box is up
+    if (c.takes_text) {   // PEANUTS: accept UTF-8 enter callback; as swkbd_show, DM_KBD answers without a box and the guest clock stands still while the box is up
         const char *script = pn_env_get("DM_KBD");
         if (script) { snprintf(text, sizeof text, "%s", script); r = 1; }
-        else { guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", "", max, text, sizeof text); guest_clock_freeze_for(2, 0); }
+        else { guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", "", c.max_len, text, sizeof text); guest_clock_freeze_for(2, 0); }
     }
-    LOG("swkbd: inline keyboard %p → %s%s%s", kb, r > 0 ? "OK '" : (enter || enter_u8) ? "cancel" : "no enter callback, cancel", r > 0 ? text : "", r > 0 ? "'" : "");
-    pthread_mutex_lock(&g_ikb_mu); if (g_ikb[i].kb == kb) g_ikb[i].state = 1; pthread_mutex_unlock(&g_ikb_mu);   // the keyboard closes once the text is decided or cancelled
-    if (r <= 0) { if (fn) fn(); return 1; }
-    static ikb_str_arg a; memset(&a, 0, sizeof a);   // one keyboard request at a time; static keeps 1 KB off the guest stack
-    size_t n = pn_hz_swkbd_utf16(text, max > 0 ? (size_t)max : 500, a.str, 502);
-    a.length = (int32_t)n; a.cursor = (int32_t)n;
-    // dispatch only the UTF-8 or UTF-16 callback set based on SetUtf8Mode
-    if ((changed_u8 || enter_u8) && (u8 || (!changed && !enter))) {
-        static ikb_str_arg_u8 a8; memset(&a8, 0, sizeof a8);
-        pn_hz_swkbd_utf8(a.str, n, a8.str, sizeof a8.str);
-        a8.length = (int32_t)n; a8.cursor = (int32_t)n;
-        if (changed_u8) changed_u8(&a8);
-        if (enter_u8) enter_u8(&a8);
+    LOG("swkbd: inline keyboard %p → %s%s%s", kb, r > 0 ? "OK '" : c.takes_text ? "cancel" : "no enter callback, cancel", r > 0 ? text : "", r > 0 ? "'" : "");
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_closed(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);   // the keyboard closes once the text is decided or cancelled
+    if (r <= 0) { if (c.cancel) c.cancel(); return 1; }
+    static PnIkbText a; static PnIkbTextUtf8 a8;   // one keyboard request at a time; static keeps 3 KB off the guest stack
+    pn_hz_ikb_text(text, c.max_len, &a, &a8);
+    if (c.utf8) {
+        if (c.changed_u8) c.changed_u8(&a8);
+        if (c.enter_u8) c.enter_u8(&a8);
     } else {
-        if (changed) changed(&a);
-        if (enter) enter(&a);
+        if (c.changed) c.changed(&a);
+        if (c.enter) c.enter(&a);
     }
 
     return 1;
 }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard29SetFinishedInitializeCallbackEPFvvE", "inline keyboard: records the finished-initialize callback, called on the next Calc after Initialize", void, h_ikb_SetFinInit, void *kb, ikb_cb0 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard29SetFinishedInitializeCallbackEPFvvE", "inline keyboard: records the finished-initialize callback, called on the next Calc after Initialize", void, h_ikb_SetFinInit, void *kb, PnIkbCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].fin_init = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard31SetReleasedUserWordInfoCallbackEPFvvE", "inline keyboard: records the released-user-words callback, called on the next Calc after UnsetUserWordInfo", void, h_ikb_SetReleased, void *kb, ikb_cb0 fn) {
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard31SetReleasedUserWordInfoCallbackEPFvvE", "inline keyboard: records the released-user-words callback, called on the next Calc after UnsetUserWordInfo", void, h_ikb_SetReleased, void *kb, PnIkbCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].released = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
 // track whether user words were actually set (gated behind opt-in ikb_word_guard)

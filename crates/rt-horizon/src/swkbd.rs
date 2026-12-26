@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_swkbd.c.
 //! What the software keyboard applet reads of a game's ShowKeyboardArg and writes into its String (`hle_swkbd.c`). The box the
-//! player types into, the game's text check callback, the inline keyboard and the log stay in C.
+//! player types into, the game's text check callback and the log stay in C; the inline keyboard is `inline_keyboard`'s.
 //!
 //! The argument, as the SDK the host was first written against fills it (ShowKeyboard sdk+0x3a6770 moves the KeyboardConfig
 //! there field by field): the offsets below. A later SDK moves the end of it: the work buffer is at +0x518 in SDK 18.3.5, where

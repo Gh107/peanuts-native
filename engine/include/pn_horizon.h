@@ -183,6 +183,11 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * The keyboards a game can have at once.
+ */
+#define PN_IKB_MAX 4
+
+/**
  * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
@@ -1012,6 +1017,97 @@ typedef struct PnRomfsTables {
 } PnRomfsTables;
 
 /**
+ * A callback of the game's without an argument, one with a text, and one with a text in UTF-8.
+ */
+typedef void (*PnIkbCall)(void);
+
+/**
+ * The argument of the changed-string and enter callbacks, as the game reads it (Monster Hunter Rise main+0x6fb3910 and
+ * main+0x6fb3afc): the text inline, then its length; the changed-string one adds three cursor positions.
+ */
+typedef struct PnIkbText {
+    uint16_t str[502];
+    int32_t length;
+    int32_t dic_start;
+    int32_t dic_end;
+    int32_t cursor;
+} PnIkbText;
+
+typedef void (*PnIkbTextCall)(const struct PnIkbText*);
+
+/**
+ * The same for the UTF-8 callbacks (ChangedStringArgUtf8, DecidedEnterArgUtf8).
+ */
+typedef struct PnIkbTextUtf8 {
+    char str[2004];
+    int32_t length;
+    int32_t dic_start;
+    int32_t dic_end;
+    int32_t cursor;
+} PnIkbTextUtf8;
+
+typedef void (*PnIkbTextUtf8Call)(const struct PnIkbTextUtf8*);
+
+/**
+ * A keyboard: zeros are a free place.
+ */
+typedef struct PnIkb {
+    /**
+     * The game's object.
+     */
+    const void *kb;
+    PnIkbCall cancel;
+    /**
+     * Called once `Initialize`, `UnsetUserWordInfo` and `Disappear` have finished, from the next `Calc`.
+     */
+    PnIkbCall fin_init;
+    PnIkbCall released;
+    PnIkbCall finished;
+    PnIkbTextCall enter;
+    PnIkbTextCall changed;
+    PnIkbTextUtf8Call enter_u8;
+    PnIkbTextUtf8Call changed_u8;
+    /**
+     * The `Calc`s until the text is asked for, the one that asks included; 0: nothing to ask.
+     */
+    int32_t pending;
+    int32_t fin_init_due;
+    int32_t released_due;
+    int32_t finished_due;
+    int32_t has_words;
+    int32_t utf8_mode;
+    /**
+     * The most characters of the text; 0: no limit of the game's.
+     */
+    int32_t max_len;
+    int32_t state;
+} PnIkb;
+
+/**
+ * What a `Calc` does: the calls that are due, in this order, then the text if it is asked for.
+ */
+typedef struct PnIkbCalc {
+    PnIkbCall fin_init;
+    PnIkbCall released;
+    PnIkbCall finished;
+    /**
+     * Whether the request is answered now, and whether the game takes a text at all (else it is cancelled).
+     */
+    bool ask;
+    bool takes_text;
+    /**
+     * The text goes to the UTF-8 callbacks, not to the others: never to both.
+     */
+    bool utf8;
+    int32_t max_len;
+    PnIkbCall cancel;
+    PnIkbTextCall enter;
+    PnIkbTextCall changed;
+    PnIkbTextUtf8Call enter_u8;
+    PnIkbTextUtf8Call changed_u8;
+} PnIkbCalc;
+
+/**
  * One scripted input step (`engine/host/hle_hid.c` `key_step`).
  */
 typedef struct PnKeyStep {
@@ -1789,6 +1885,82 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * The place of `kb` in the table, given to it if it has none; -1 when the table is full.
+ *
+ * # Safety
+ * `all` is the table, `PN_IKB_MAX` keyboards, and nothing else uses it meanwhile.
+ */
+int32_t pn_hz_ikb_place(struct PnIkb *all, const void *kb);
+
+/**
+ * `Finalize` and the destructor: the keyboard's place is free again.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_finalize(struct PnIkb *all, const void *kb);
+
+/**
+ * `Appear`: the keyboard is shown, and the `delay`th `Calc` from now asks for a text of at most `max` characters (a limit that is
+ * not 1 to 500 is none).
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_appear(struct PnIkb *all,
+                      const void *kb,
+                      int32_t max,
+                      int32_t delay);
+
+/**
+ * `Disappear`: a request not yet answered is dropped, and the next `Calc` calls the finished callback.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_disappear(struct PnIkb *all,
+                         const void *kb);
+
+/**
+ * `Calc`: takes what is due out of the keyboard. The caller makes the calls without its lock, since the game's callbacks call the
+ * keyboard again.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`]; `out` is writable.
+ */
+void pn_hz_ikb_calc(struct PnIkb *all,
+                    const void *kb,
+                    struct PnIkbCalc *out);
+
+/**
+ * The keyboard closes once its text is decided or cancelled.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_closed(struct PnIkb *all, const void *kb);
+
+/**
+ * What `Calc` returns; 0 for a keyboard with no place.
+ *
+ * # Safety
+ * `all` is the table, `PN_IKB_MAX` keyboards, and nothing writes it meanwhile.
+ */
+int32_t pn_hz_ikb_state(const struct PnIkb *all, const void *kb);
+
+/**
+ * The callbacks' arguments for a typed text of at most `max` UTF-16 units (0 or less: 500), with the cursor at its end. The
+ * length and the cursor count UTF-16 units in both.
+ *
+ * # Safety
+ * `typed` ends with a 0; `text` and `utf8` are writable.
+ */
+void pn_hz_ikb_text(const char *typed,
+                    int32_t max,
+                    struct PnIkbText *text,
+                    struct PnIkbTextUtf8 *utf8);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
