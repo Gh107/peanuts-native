@@ -75,15 +75,16 @@ static VkResult surface_modes(VkPhysicalDevice p, VkSurfaceKHR s, uint32_t *n, V
     if (*n > nmodes) *n = nmodes;
     memcpy(o, modes, *n * sizeof *o); return *n < nmodes ? VK_INCOMPLETE : VK_SUCCESS;
 }
+static uint32_t as_the_c(uint32_t images) { return images < 8 ? images : 8; }   // the C had room for 8, today there is more
 static VkResult create_swapchain(VkDevice d, const VkSwapchainCreateInfoKHR *i, const VkAllocationCallbacks *a, VkSwapchainKHR *o) {
-    call("swapchain"); put64(i->sType); put64(H(i->pNext)); put64(i->flags); put64(H(i->surface)); put64(i->minImageCount); put64(i->imageFormat); put64(i->imageColorSpace); put64(i->imageExtent.width); put64(i->imageExtent.height);
+    call("swapchain"); put64(i->sType); put64(H(i->pNext)); put64(i->flags); put64(H(i->surface)); put64(as_the_c(i->minImageCount)); put64(i->imageFormat); put64(i->imageColorSpace); put64(i->imageExtent.width); put64(i->imageExtent.height);
     put64(i->imageArrayLayers); put64(i->imageUsage); put64(i->imageSharingMode); put64(i->queueFamilyIndexCount); for (uint32_t f = 0; f < i->queueFamilyIndexCount; f++) put64(i->pQueueFamilyIndices[f]);
     put64(i->preTransform); put64(i->compositeAlpha); put64(i->presentMode); put64(i->clipped); put64(H(i->oldSwapchain));
     return make(o, VK_ERROR_NATIVE_WINDOW_IN_USE_KHR);
 }
 static void destroy_swapchain(VkDevice d, VkSwapchainKHR s, const VkAllocationCallbacks *a) { call("no swapchain"); put64(H(s)); }
 static VkResult swapchain_images(VkDevice d, VkSwapchainKHR s, uint32_t *n, VkImage *o) {
-    call("images"); put64(H(s)); put64(*n);
+    call("images"); put64(H(s)); put64(as_the_c(*n));
     if (*n > nimages) *n = nimages;
     for (uint32_t i = 0; i < *n; i++) o[i] = (VkImage)(uintptr_t)++handle;
     return *n < nimages ? VK_INCOMPLETE : VK_SUCCESS;
@@ -211,7 +212,7 @@ static void new_display(void) {
     static const uint32_t sizes[][2] = {{2400, 1080}, {1920, 1080}, {1280, 720}, {3120, 1440}, {1080, 1920}, {640, 480}};
     const uint32_t *s = sizes[rnd(6)]; caps.currentExtent = rnd(8) ? (VkExtent2D){s[1], s[0]} : (VkExtent2D){UINT32_MAX, UINT32_MAX};
     caps.minImageCount = 1 + (uint32_t)rnd(rnd(5) ? 4 : 12); caps.maxImageCount = rnd(2) ? 0 : caps.minImageCount + (uint32_t)rnd(64); nimages = caps.minImageCount < 3 ? 3 : caps.minImageCount; nimages += (uint32_t)rnd(2);
-    if (nimages > MAXIMG) nimages = MAXIMG;   // more is refused today (lost_surfaces)
+    if (nimages > MAXIMG) nimages = MAXIMG;   // the C had no room for more (lost_surfaces)
     caps.supportedCompositeAlpha = 1 + (VkCompositeAlphaFlagsKHR)rnd(15); caps.supportedUsageFlags = rnd(12) ? 0xff : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     static const VkFormat some[] = {37, 44, 43, 50, 97, 64, 4}; nformats = (uint32_t)rnd(rnd(12) ? 7 : 80); for (uint32_t i = 0; i < nformats; i++) formats[i] = (VkSurfaceFormatKHR){some[rnd(7)], rnd(5) ? VK_COLOR_SPACE_SRGB_NONLINEAR_KHR : 1000104001};
     nmodes = (uint32_t)rnd(rnd(8) ? 5 : 20); for (uint32_t i = 0; i < nmodes; i++) modes[i] = (VkPresentModeKHR)rnd(rnd(2) ? 4 : 1);
@@ -227,13 +228,14 @@ static void on_window(ANativeWindow *w) { w->held++; g_win_new = w; pthread_mute
 static int lost_surfaces(void) {   // what the old C did not do
     static ANativeWindow w = {1920, 1080, 0};
     caps = (VkSurfaceCapabilitiesKHR){.minImageCount = 3, .currentExtent = {1920, 1080}, .supportedTransforms = 1, .currentTransform = 1, .supportedCompositeAlpha = 1, .supportedUsageFlags = 0xff};
-    formats[0] = (VkSurfaceFormatKHR){37, 0}; nformats = 1; nimages = MAXIMG; supported[0] = supported[1] = 1;
+    formats[0] = (VkSurfaceFormatKHR){37, 0}; nformats = 1; nimages = MAXIMG + 1; supported[0] = supported[1] = 1;
     on_window(&w);
-    IS(g_surf && g_swap && g_sc.count == MAXIMG);
+    IS(g_surf && g_swap && g_sc.count == MAXIMG + 1);   // more than the C had room for
     uint64_t was = g_surf;
     lost = 1; IS(again() && g_surf && g_surf != was && g_swap);   // a new one on the same window
-    was = g_surf; lost = 1; IS(swap_create() && g_surf != was && g_swap && g_sc.count == MAXIMG);   // with its swapchain still there
-    nimages = MAXIMG + 1; IS(!again() && !g_surf && !g_swap && !g_sc.count);   // one could be acquired that has no place here: none, until there is another window
+    was = g_surf; lost = 1; IS(swap_create() && g_surf != was && g_swap && g_sc.count == MAXIMG + 1);   // with its swapchain still there
+    nimages = PN_VKB_SWAPCHAIN_IMAGES; IS(again() && g_sc.count == PN_VKB_SWAPCHAIN_IMAGES);
+    nimages = PN_VKB_SWAPCHAIN_IMAGES + 1; IS(!again() && !g_surf && !g_swap && !g_sc.count);   // one could be acquired that has no place here: none, until there is another window
     nimages = 3; on_window(&w); IS(g_surf && g_swap && g_sc.count == 3);
     lost = 2; IS(!again() && !g_surf && !g_swap && !lost);   // lost again: none, until there is another window
     on_window(&w); IS(g_surf && g_swap);
