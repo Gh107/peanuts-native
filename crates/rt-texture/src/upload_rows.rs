@@ -121,6 +121,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opaque_writes_limit_the_sequence_without_adding_rows() {
+        let gw = PnTexGw::new();
+        unsafe {
+            gw.add_locked(GwKind::Opaque, AT + 900, 16, 0, 0, None);
+        }
+        let before = gw.seq() - 1;
+        unsafe {
+            gw.add_locked(GwKind::Fill, AT + 500, 16, 0, 1, None);
+        }
+        // The fill widens the completed write through row 8. The older opaque
+        // write in row 14 affects only the sequence we can mark as seen.
+        let mut cap = gw.seq();
+        let mut out = PnTexRows::default();
+        assert!(unsafe {
+            pn_tex_gw_rows_locked(
+                &gw,
+                AT,
+                1000,
+                0,
+                AT + 130,
+                AT + 140,
+                64,
+                16,
+                &mut cap,
+                &mut out,
+            )
+        });
+        assert_eq!(cap, before);
+        assert_eq!(
+            (out.first, out.end, out.offset, out.bytes),
+            (2, 9, 128, 448)
+        );
+    }
+
+    #[test]
+    fn partial_last_row_when_its_rounded_end_exceeds_u64() {
+        let pitch = 1_u64 << 63;
+        let size = u64::MAX - AT;
+        let (lo, hi) = within(AT, size, u64::MAX - 1, u64::MAX).unwrap();
+        let out = covering(lo, hi, pitch, 2, size).unwrap();
+        assert_eq!((out.first, out.end), (1, 2));
+        assert_eq!((out.offset, out.bytes), (pitch, size - pitch));
+    }
+
     const AT: u64 = 0x1000;
 
     #[test]
