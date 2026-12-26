@@ -533,7 +533,7 @@ run: $(B)/t_android_texfollow
 # The memory maps budget: the dirty tracker's block size by share of vm.max_map_count, compaction's picks, the lines of /proc/self/maps (crates/rt-memory/src/mapbudget.rs; vka_mem.c maps_tick)
 $(B)/t_android_mapbudget: t_android_mapbudget.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_mapbudget.c $(call RT_LINK,memory)
-# A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (nvn_progsnap.h)
+# A BindProgram record keeps its own copy of the program and its stage keys: the game may finalize the program and reuse its memory before the replay reads the record (crates/rt-nvn/src/bindings.rs)
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_obj.h ../../include/pn_nvn.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c $(call RT_LINK,nvn)
 run: $(B)/t_nvn_progsnap

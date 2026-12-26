@@ -48,7 +48,7 @@ pub(crate) const MAX_LOWERED_OPS: usize = 1 << 22;
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgramFacts {
     /// The replay's stable identity of the program: its own copy of the program together with
-    /// its serial (what `nvn_prog_bound_gone` retires by), never the record's pointer.
+    /// its serial (what `pn_nvn_prog_unbinds` retires by), never the record's pointer.
     pub key: u64,
     /// NVN stage bits whose shader writes memory: storage or atomic access, and a geometry shader
     /// with transform feedback output (the replay's `draw_writes`).
