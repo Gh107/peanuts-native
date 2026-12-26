@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_touch.c.
 //! The touch screen as a game reads it (engine/host/hle_touch.c): its touch points, the reads before the last, and the
 //! gestures the console's hid builds from them.
@@ -35,7 +34,7 @@ pub struct PnTouch {
 
 /// nn::hid::TouchState.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 struct TouchState {
     /// Since the read before.
     delta_ns: i64,
@@ -55,7 +54,7 @@ const DIAMETER: i32 = 30;
 
 /// The start of an nn::hid::TouchScreenState; its touch states follow.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 struct ScreenHead {
     sample: i64,
     count: i32,
@@ -63,9 +62,27 @@ struct ScreenHead {
 }
 const _: () = assert!(size_of::<ScreenHead>() == 0x10);
 
+/// What differs between the touch states of one read.
+#[derive(Clone, Copy, Debug)]
+struct Point {
+    attributes: u32,
+    finger: i32,
+    x: i32,
+    y: i32,
+}
+
+impl Point {
+    const NONE: Self = Self {
+        attributes: 0,
+        finger: 0,
+        x: 0,
+        y: 0,
+    };
+}
+
 /// nn::hid::GestureState.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PnGestureState {
     pub sample: i64,
     /// Which gesture it belongs to.
@@ -91,6 +108,26 @@ pub struct PnGestureState {
     pub points: [[i32; 2]; 4],
 }
 const _: () = assert!(size_of::<PnGestureState>() == 0x60);
+
+impl PnGestureState {
+    const NONE: Self = Self {
+        sample: 0,
+        context: 0,
+        kind: IDLE,
+        direction: 0,
+        x: 0,
+        y: 0,
+        delta_x: 0,
+        delta_y: 0,
+        velocity_x: 0.0,
+        velocity_y: 0.0,
+        attributes: 0,
+        scale: 0.0,
+        rotation: 0.0,
+        point_count: 0,
+        points: [[0; 2]; 4],
+    };
+}
 
 const IDLE: i32 = 0;
 const COMPLETE: i32 = 1;
@@ -123,9 +160,8 @@ const SWIPE_SPEED: f32 = 400.0;
 const PINCH_SPREAD: f32 = 0.5;
 const ROTATE_ANGLE: f32 = 0.015;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Contact {
-    #[default]
     None,
     Down,
     /// Its End is still to be reported.
@@ -133,7 +169,7 @@ enum Contact {
 }
 
 /// A finger as the touch states report it.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Finger {
     contact: Contact,
     /// Its Start went out.
@@ -143,8 +179,17 @@ struct Finger {
     again: Option<[f32; 2]>,
 }
 
+impl Finger {
+    const NONE: Self = Self {
+        contact: Contact::None,
+        reported: false,
+        at: [0.0; 2],
+        again: None,
+    };
+}
+
 /// A finger as the gestures see it.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Pointer {
     down: bool,
     /// Pressed since the last sample: counts once even when it was lifted before it.
@@ -152,8 +197,16 @@ struct Pointer {
     at: [f32; 2],
 }
 
+impl Pointer {
+    const NONE: Self = Self {
+        down: false,
+        pending: false,
+        at: [0.0; 2],
+    };
+}
+
 /// The fingers of a gesture at one time.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {
     count: usize,
     points: [[i32; 2]; 4],
@@ -169,8 +222,16 @@ fn pixel(v: f32, last: i32) -> i32 {
 }
 
 impl Shape {
+    const NONE: Self = Self {
+        count: 0,
+        points: [[0; 2]; 4],
+        mid: [0; 2],
+        spread: 0.0,
+        angle: 0.0,
+    };
+
     fn of(points: impl Iterator<Item = [i32; 2]>) -> Self {
-        let mut s = Self::default();
+        let mut s = Self::NONE;
         for p in points.take(4) {
             s.points[s.count] = p;
             s.count += 1;
@@ -204,7 +265,7 @@ impl Shape {
 }
 
 /// Horizon's gesture recognizer, by yuzu's rules (hid_core gesture_handler.cpp) and [`SLOP`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug)]
 struct Gestures {
     history: [PnGestureState; KEPT],
     written: u64,
@@ -223,6 +284,20 @@ struct Gestures {
 }
 
 impl Gestures {
+    const NEW: Self = Self {
+        history: [PnGestureState::NONE; KEPT],
+        written: 0,
+        last: Shape::NONE,
+        down: Shape::NONE,
+        context: 0,
+        force: false,
+        may_tap: false,
+        left_slop: false,
+        updated_ns: 0,
+        tapped_ns: 0,
+        pan_s: 0.0,
+    };
+
     /// The entry written `back` entries before the newest.
     fn entry(&self, back: u64) -> Option<&PnGestureState> {
         let i = self.written.checked_sub(back + 1)?;
@@ -232,7 +307,7 @@ impl Gestures {
     /// Takes the fingers of now; whether that wrote an entry.
     fn sample(&mut self, mut g: Shape, now_ns: u64) -> bool {
         let before = self.entry(0).copied();
-        let e = before.unwrap_or_default(); // an idle one when there is none
+        let e = before.unwrap_or(PnGestureState::NONE); // an idle one when there is none
         let dt = match self.updated_ns {
             0 => 0.0,
             t => now_ns.wrapping_sub(t) as f32 / 1e9,
@@ -252,8 +327,7 @@ impl Gestures {
         self.force = false;
         let mut s = PnGestureState {
             sample: before.map_or(1, |e| e.sample + 1),
-            kind: IDLE,
-            ..Default::default()
+            ..PnGestureState::NONE
         };
         if g.count != 0 {
             if self.last.count == 0 {
@@ -269,7 +343,7 @@ impl Gestures {
                 // starts over at the next sample
                 s.kind = CANCEL;
                 self.may_tap = false;
-                g = Shape::default();
+                g = Shape::NONE;
             } else if moved {
                 self.move_to(&g, &e, dt, &mut s);
             } else if e.kind == TOUCH {
@@ -369,12 +443,12 @@ impl Gestures {
             PRESS | TAP | SWIPE | PINCH | ROTATE => s.kind = COMPLETE,
             _ => {}
         }
-        Shape::default()
+        Shape::NONE
     }
 }
 
 /// The touch screen between the front end and the game's reads.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Screen {
     fingers: [Finger; FINGERS],
     pointers: [Pointer; FINGERS],
@@ -384,6 +458,14 @@ struct Screen {
 }
 
 impl Screen {
+    const NEW: Self = Self {
+        fingers: [Finger::NONE; FINGERS],
+        pointers: [Pointer::NONE; FINGERS],
+        sample: 0,
+        read_ns: 0,
+        gestures: Gestures::NEW,
+    };
+
     /// `touches` are all the fingers down now.
     fn set(&mut self, touches: &[PnTouch]) {
         let mut seen = [false; FINGERS];
@@ -421,22 +503,22 @@ impl Screen {
         }
     }
 
-    /// One read of up to `max` touch points, in the order of the fingers' ids. Those beyond keep their Start and End.
-    fn read(&mut self, max: usize, now_ns: u64) -> (ScreenHead, [TouchState; FINGERS]) {
+    /// One read of as many touch points as `out` holds, in the order of the fingers' ids. Those beyond keep their Start and End.
+    /// Returns the sampling number, the time since the read before and how many touch points there are.
+    fn read(&mut self, out: &mut [Point], now_ns: u64) -> (i64, i64, usize) {
         self.sample += 1;
         let delta_ns = match self.read_ns {
             0 => 0,
             t => now_ns.wrapping_sub(t) as i64,
         };
         self.read_ns = now_ns;
-        let mut out = [TouchState::default(); FINGERS];
         let mut count = 0;
         let held = self
             .fingers
             .iter_mut()
             .zip(0..)
             .filter(|(f, _)| f.contact != Contact::None);
-        for ((f, id), state) in held.zip(&mut out[..max]) {
+        for ((f, id), point) in held.zip(out) {
             let mut attributes = 0;
             if !f.reported {
                 attributes = START;
@@ -444,15 +526,11 @@ impl Screen {
             } else if f.contact == Contact::Lifted {
                 attributes = END;
             }
-            *state = TouchState {
-                delta_ns,
+            *point = Point {
                 attributes,
                 finger: id,
                 x: pixel(f.at[0], LAST_X),
                 y: pixel(f.at[1], LAST_Y),
-                diameter: [DIAMETER; 2],
-                angle: 0,
-                reserved: 0,
             };
             count += 1;
             if attributes == END {
@@ -461,19 +539,14 @@ impl Screen {
                         *f = Finger {
                             contact: Contact::Down,
                             at,
-                            ..Default::default()
+                            ..Finger::NONE
                         }
                     }
                     None => f.contact = Contact::None,
                 }
             }
         }
-        let head = ScreenHead {
-            sample: self.sample,
-            count,
-            reserved: 0,
-        };
-        (head, out)
+        (self.sample, delta_ns, count)
     }
 
     /// Samples the gestures; whether that wrote an entry.
@@ -498,7 +571,8 @@ struct Reads {
     kept: usize,
 }
 
-static SCREEN: Mutex<Option<Box<Screen>>> = Mutex::new(None);
+// Reads run on the game's own threads, whose stack can be 8 KB: made here, and never a whole state on that stack
+static SCREEN: Mutex<Screen> = Mutex::new(Screen::NEW);
 static READS: Mutex<Reads> = Mutex::new(Reads {
     states: [[0; STATE_MAX]; KEPT],
     next: 0,
@@ -507,7 +581,7 @@ static READS: Mutex<Reads> = Mutex::new(Reads {
 
 fn with_screen<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     let mut screen: MutexGuard<'_, _> = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
-    f(screen.get_or_insert_default())
+    f(&mut screen)
 }
 
 /// The front end's fingers changed: `touches` are all that are down now. Any thread.
@@ -535,14 +609,31 @@ pub unsafe extern "C" fn pn_hz_touch_set(touches: *const PnTouch, n: i32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_touch_read(out: *mut c_void, max: i32, now_ns: u64) -> i32 {
     let max = max.clamp(1, FINGERS as i32) as usize;
-    let (head, states) = with_screen(|s| s.read(max, now_ns));
-    // SAFETY: as documented; a game's state may lie at any address.
+    let mut points = [Point::NONE; FINGERS];
+    let (sample, delta_ns, count) = with_screen(|s| s.read(&mut points[..max], now_ns));
+    let head = ScreenHead {
+        sample,
+        count: count as i32,
+        reserved: 0,
+    };
+    // SAFETY: as documented; a game's state may lie at any address, and the points are no more than `max`.
     unsafe {
         out.cast::<ScreenHead>().write_unaligned(head);
         let to = out.byte_add(size_of::<ScreenHead>()).cast::<TouchState>();
-        for (i, state) in states[..max].iter().enumerate() {
-            to.add(i).write_unaligned(*state);
+        for (i, p) in points[..count].iter().enumerate() {
+            to.add(i).write_unaligned(TouchState {
+                delta_ns,
+                attributes: p.attributes,
+                finger: p.finger,
+                x: p.x,
+                y: p.y,
+                diameter: [DIAMETER; 2],
+                angle: 0,
+                reserved: 0,
+            });
         }
+        let rest = (max - count) * size_of::<TouchState>();
+        to.add(count).cast::<u8>().write_bytes(0, rest);
     }
     head.count
 }
@@ -610,20 +701,21 @@ pub unsafe extern "C" fn pn_hz_touch_history(
     reads.kept = (reads.kept + 1).min(KEPT);
     let mut oldest = 0;
     for i in 0..n as usize {
-        let mut state = [0; STATE_MAX];
+        // SAFETY: as documented: state `i` of the `n`.
+        let to = unsafe { out.cast::<u8>().add(i * size) };
         if i < reads.kept {
-            state = reads.states[(newest + KEPT - i) % KEPT];
+            let state = &reads.states[(newest + KEPT - i) % KEPT];
             oldest = i64::from_ne_bytes(state[..8].try_into().unwrap_or_default());
+            // SAFETY: `size` bytes of a kept state, which is not the game's memory.
+            unsafe { to.copy_from_nonoverlapping(state.as_ptr(), size) };
         } else {
             oldest = if oldest > 0 { oldest - 1 } else { 0 };
-            state[..8].copy_from_slice(&oldest.to_ne_bytes());
+            // SAFETY: a state is `size` bytes and starts with its sampling number.
+            unsafe {
+                to.write_bytes(0, size);
+                to.cast::<i64>().write_unaligned(oldest);
+            }
         }
-        // SAFETY: as documented.
-        unsafe {
-            out.cast::<u8>()
-                .add(i * size)
-                .copy_from_nonoverlapping(state.as_ptr(), size)
-        };
     }
     n
 }
@@ -641,8 +733,9 @@ mod tests {
 
     /// Each touch point of a read: finger, attributes, x, y.
     fn points(s: &mut Screen, max: usize, now_ns: u64) -> Vec<(i32, u32, i32, i32)> {
-        let (head, states) = s.read(max, now_ns);
-        states[..head.count as usize]
+        let mut points = [Point::NONE; FINGERS];
+        let (_, _, count) = s.read(&mut points[..max], now_ns);
+        points[..count]
             .iter()
             .map(|t| (t.finger, t.attributes, t.x, t.y))
             .collect()
@@ -655,7 +748,7 @@ mod tests {
 
     #[test]
     fn a_short_press_is_reported_as_start_and_then_end() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         s.set(&[finger(0, 0.1, 0.1)]);
         s.set(&[]);
         assert_eq!(points(&mut s, 16, S), [(0, START, 128, 72)]);
@@ -665,7 +758,7 @@ mod tests {
 
     #[test]
     fn a_finger_pressed_again_ends_first() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         s.set(&[finger(3, 0.25, 0.25)]);
         assert_eq!(points(&mut s, 16, S), [(3, START, 320, 180)]);
         s.set(&[]);
@@ -682,7 +775,7 @@ mod tests {
 
     #[test]
     fn fingers_beyond_the_room_wait_for_a_later_read() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         s.set(&[
             finger(5, 0.25, 0.5),
             finger(1, 0.5, 0.75),
@@ -706,7 +799,7 @@ mod tests {
 
     #[test]
     fn a_tap_a_double_tap_and_a_press() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         let kinds = |s: &mut Screen, at: u64| {
             s.set(&[finger(0, 0.5, 0.5)]);
             let down = newest(s, at);
@@ -735,7 +828,7 @@ mod tests {
 
     #[test]
     fn a_pan_let_go_fast_is_a_swipe() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         for (x, y, direction) in [
             (0.4375, 0.5, LEFT),
             (0.5625, 0.5, RIGHT),
@@ -764,7 +857,7 @@ mod tests {
 
     #[test]
     fn two_fingers_pinch_and_rotate_and_a_third_cancels() {
-        let mut s = Screen::default();
+        let mut s = Screen::NEW;
         s.set(&[finger(0, 0.375, 0.5), finger(1, 0.625, 0.5)]);
         assert_eq!(newest(&mut s, S).kind, TOUCH);
         s.set(&[finger(0, 0.25, 0.5), finger(1, 0.75, 0.5)]);
