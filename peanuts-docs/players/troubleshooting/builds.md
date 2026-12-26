@@ -46,7 +46,7 @@ Android ends a process when the phone runs short of memory, and a build is a lar
 What to do:
 
 1. Close the other apps, and any game running in this app.
-2. Turn on **Settings › System › Low-memory build mode** before retrying. Prepare uses one worker and keeps shader records in temporary storage. This applies to every game you build on the phone. Allow extra free storage and time, especially if a large archive needs scanning again. The setting has no effect during play.
+2. Turn on **Settings › Library › Low-memory build mode** before retrying. Prepare uses one worker and keeps shader records in temporary storage. This applies to every game you build on the phone. Allow extra free storage and time, especially if a large archive needs scanning again. The setting has no effect during play.
 3. Tap **Retry** or **Resume**. What the build made is kept. Each time Android ends a build for memory, the next try runs fewer parts of the build at once, so a second try may get through. The app also sizes the build by the phone's memory from the start: a phone with 8 GB runs fewer at once than one with 16 GB.
 4. Settings › Help › **Readiness check** shows **Memory**: how much the phone has and how much is free now.
 5. If it still stops, build the game on a computer and copy it to the phone ([Building games](../faq/building.md)), or report it (below). The build log's summary says how Android ended the build's processes.
