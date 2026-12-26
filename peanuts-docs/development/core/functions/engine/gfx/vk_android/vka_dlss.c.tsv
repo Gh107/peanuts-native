@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	blit_dst_ok			moved	crates/rt-vk-backend/src/exec/upscale.rs::blit_dst_ok	crates/rt-vk-backend/src/exec/upscale.rs::dlss_scale_enc_and_error_paths	
+function	dl_ready			moved	crates/rt-vk-backend/src/exec/upscale.rs::ready	crates/rt-vk-backend/src/exec/upscale.rs::dlss_ready_checks_push_desc_init_and_rgba16f	
+function	dlss_bits_f32			gone			replaced by f32::from_bits in crates/rt-vk-backend/src/exec/upscale.rs::read_controls
+function	dpass			gone			replaced by dlss_dpass thin Vulkan primitive in engine/gfx/vk_android/vka_dlss.c driven by crates/rt-vk-backend/src/exec/upscale.rs::run
+function	fbits			gone			replaced by f32::to_bits in crates/rt-vk-backend/src/exec/upscale.rs::build_fsr1_easu_pc
+function	ovr			moved	crates/rt-vk-backend/src/exec/upscale.rs::ovr	crates/rt-vk-backend/src/exec/upscale.rs::dlss_tunes_clamp_and_override_matrix	
+function	src_view			gone			replaced by dlss_src_view thin Vulkan primitive in engine/gfx/vk_android/vka_dlss.c driven by crates/rt-vk-backend/src/exec/upscale.rs::run
+function	wimg_get			moved	crates/rt-vk-backend/src/exec/upscale.rs::wimg_get	crates/rt-vk-backend/src/exec/upscale.rs::dlss_gsr2_sequence_ping_pong_reset_and_fallback	

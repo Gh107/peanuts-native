@@ -533,6 +533,52 @@ extern int g_vattr_clear;
  */
 #define PN_VKB_TEXTURE_DRAWN 16
 
+/**
+ * Compute pipeline indices for the DLSS stand-in passes.
+ */
+#define PN_VKB_DLSS_PIPE_PREP 0
+
+#define PN_VKB_DLSS_PIPE_EASU 1
+
+#define PN_VKB_DLSS_PIPE_RCAS 2
+
+#define PN_VKB_DLSS_PIPE_GCONV 3
+
+#define PN_VKB_DLSS_PIPE_GACT 4
+
+#define PN_VKB_DLSS_PIPE_GUP 5
+
+#define PN_VKB_DLSS_PIPE_COPY 6
+
+#define PN_VKB_DLSS_NPIPE 7
+
+/**
+ * Work-image slot indices owned by C's `vka_dlss.c`.
+ */
+#define PN_VKB_DLSS_W_T 0
+
+#define PN_VKB_DLSS_W_E 1
+
+#define PN_VKB_DLSS_W_R 2
+
+#define PN_VKB_DLSS_W_YCC 3
+
+#define PN_VKB_DLSS_W_MDC 4
+
+#define PN_VKB_DLSS_W_MDA0 5
+
+#define PN_VKB_DLSS_W_MDA1 6
+
+#define PN_VKB_DLSS_W_LUMA0 7
+
+#define PN_VKB_DLSS_W_LUMA1 8
+
+#define PN_VKB_DLSS_W_H0 9
+
+#define PN_VKB_DLSS_W_H1 10
+
+#define PN_VKB_DLSS_W_COUNT 11
+
 #define QueryPoolInfo_OCCLUSION 0
 
 #define QueryPoolInfo_TIMESTAMP 2
@@ -2987,6 +3033,74 @@ typedef struct PnVkbUpscaleHost {
                  int encoded,
                  const PnRgRectPair *at);
 } PnVkbUpscaleHost;
+
+/**
+ * Thin Vulkan resource primitives and shared SPIR-V slice table supplied by `vka_dlss.c`.
+ */
+typedef struct PnVkbDlssHost {
+    /**
+     * Compiled SPIR-V words/bytes for `PN_VKB_DLSS_PIPE_*`, kept in C headers (`vka_dlss_fsr.h`, `gsr2/vka_gsr2_spv.h`).
+     */
+    struct PnVkbSpirv shaders[PN_VKB_DLSS_NPIPE];
+    /**
+     * Whether `VK_KHR_push_descriptor` is enabled on the device.
+     */
+    bool (*push_desc)(void);
+    /**
+     * Creates descriptor set layout, pipeline layout, nearest/linear samplers, and the `count` compute pipelines; returns `VkResult`.
+     */
+    int (*init)(const struct PnVkbSpirv *shaders, size_t count);
+    /**
+     * Returns `VkFormatProperties::optimalTilingFeatures` for `fmt`.
+     */
+    uint32_t (*format_features)(int32_t fmt);
+    /**
+     * Ensures work-image `slot` (`PN_VKB_DLSS_W_*`) is `width` x `height` RGBA16F in `GENERAL`.
+     * Returns 2 when newly allocated & cleared, 1 when reused, or negative `VkResult` on failure.
+     */
+    int (*wimg_get)(void *cmd,
+                    uint32_t slot,
+                    uint32_t width,
+                    uint32_t height,
+                    uint64_t *view,
+                    uint64_t *img);
+    /**
+     * Records one compute pass: 4 combined image samplers (`inputs[i] == 0` repeats `inputs[0]`; `linear[i] != 0` picks linear sampler),
+     * 2 storage outputs (`o1 == 0` repeats `o0`), 128-byte push constants, dispatch `(width + 7) / 8` x `(height + 7) / 8`, dynamic invalidate, barrier.
+     */
+    void (*dpass)(void *cmd,
+                  int pipe,
+                  const uint64_t *inputs,
+                  const uint8_t *linear,
+                  uint64_t o0,
+                  uint64_t o1,
+                  const uint32_t *pc,
+                  uint32_t width,
+                  uint32_t height);
+    /**
+     * Records the final 1:1 nearest blit from `src_img` `(0,0,ow,oh)` into `dst` `(dx,dy,ow,oh)` at level `dst_level`, followed by a barrier.
+     */
+    void (*blit)(void *cmd,
+                 uint64_t src_img,
+                 vka_img *dst,
+                 uint32_t dst_level,
+                 int32_t dx,
+                 int32_t dy,
+                 int32_t ow,
+                 int32_t oh);
+    /**
+     * Records a replay barrier (`vka_barrier`).
+     */
+    void (*barrier)(void *cmd);
+    /**
+     * Returns a sampled 2D `VkImageView` of `img` in `fmt` (or the image's own view format when 0), or 0 if not sampleable.
+     */
+    uint64_t (*src_view)(vka_img *img, uint32_t level, uint32_t aspect, int32_t fmt);
+    /**
+     * Resolves a texture's live `vka_img *` (`vka_tex_get`), or null if none.
+     */
+    vka_img *(*tex_image)(const PnNvnTexture *tex, void *cmd);
+} PnVkbDlssHost;
 
 /**
  * What LSFG 4 needs to know of the device beside what the textures know (`pn_vkb_tex_init`).
@@ -6590,6 +6704,65 @@ void pn_vkb_upscale_host(const struct PnVkbUpscaleHost *u);
  * `c` is the record; on the replay thread, with a command buffer and no pass open.
  */
 uint32_t pn_vkb_upscale(const void *c, bool scaled);
+
+/**
+ * Initializes the DLSS stand-in pipelines if not already done; returns 1 when ready, 0 otherwise.
+ *
+ * # Safety
+ *
+ * `h` points to valid Vulkan primitives and static SPIR-V descriptors for the duration of the call.
+ */
+int pn_vkb_upscale_ready(const struct PnVkbDlssHost *h);
+
+/**
+ * Bilinear scaling copy with optional sRGB encoding through work image `r`; returns 1 on success, 0 otherwise.
+ *
+ * # Safety
+ *
+ * `h` points to valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, and `d` is a live destination image.
+ */
+int pn_vkb_upscale_scale(const struct PnVkbDlssHost *h,
+                         void *cmd,
+                         uint64_t input,
+                         int sx,
+                         int sy,
+                         int iw,
+                         int ih,
+                         uint32_t tw,
+                         uint32_t th,
+                         vka_img *d,
+                         uint32_t dl,
+                         int dx,
+                         int dy,
+                         int ow,
+                         int oh,
+                         int enc);
+
+/**
+ * Runs the DLSS stand-in upscaler (`mode` 2 = FSR 1, 3 = Snapdragon GSR2 3-pass); returns the mode executed or 0.
+ *
+ * # Safety
+ *
+ * `h` points to valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, `o` is a live `PDlss`, and `s`/`d` are live images.
+ */
+int pn_vkb_upscale_run(const struct PnVkbDlssHost *h,
+                       void *cmd,
+                       const void *o,
+                       int mode,
+                       vka_img *s,
+                       uint32_t sl,
+                       int32_t sfmt,
+                       int sx,
+                       int sy,
+                       int iw,
+                       int ih,
+                       vka_img *d,
+                       uint32_t dl,
+                       int enc,
+                       int dx,
+                       int dy,
+                       int ow,
+                       int oh);
 
 /**
  * The bytes a copy of `n` writes takes, with their arrays. `SIZE_MAX`: one has a `pNext` chain or no array, and is not copied.
