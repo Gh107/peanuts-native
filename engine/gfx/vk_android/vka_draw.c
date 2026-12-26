@@ -78,7 +78,7 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_gmem.h"
 #include "../nvn/nvn_gpu.h"
 #include "../../host/plat/plat.h"
-#include "vka_gml.h"
+#include "../../include/pn_memory.h"
 #include "game_profile.h"
 #include "vka_memu_abi.h"
 #include "../nvn/nvn_dirty.h"
@@ -1575,7 +1575,7 @@ static void spill_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t ns) {
 }
 static int gmem_log(VkDescriptorBufferInfo *bi) {
     if (vka_tex_gml_take(bi)) return 1;   // read when the submission is done: the textures over the pages its stores wrote are uploaded again
-    size_t n = vka_gml_bytes(vka_shader_lib_differs());   // (none free: a cleared one nobody reads, of the playing library's format, vka_gml.h)
+    size_t n = pn_mem_gmem_log_bytes(vka_shader_lib_differs() & VKA_ABI_LOG_PAGES);   // (none free: a cleared one nobody reads, of the playing library's format)
     vka_span s; if (!vka_scratch(n, V.sb_align, &s)) return 0;
     memset(s.ptr, 0, n);
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;

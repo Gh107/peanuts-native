@@ -22,7 +22,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
-#include "vka_gml.h"
+#include "vka_abi_compat.h"
 #include "../../include/pn_texture.h"   // the format plan (pn_tex_*, crates/rt-texture format.rs)
 #include "../../include/pn_memory.h"   // DM_VK_MEM_SHADOW (MEM_SH)
 #include "../../include/pn_rt_env.h"   // startup-only env overrides (pn_env_get)
@@ -372,13 +372,13 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
 }
 // Stores through raw global memory (an address the shader loaded: dmsh_abi.h DMSH_GMEM_LOG_*) land where only the GPU knows: each draw or dispatch with such stores gets a write
 // log of its own, read once its submission is done; its pools (or, in an older ABI's page-hash log, its pages) become writes of unknown bytes, done (the images over them are
-// uploaded again). The log's format is the playing library's (vka_gml.h, vka_shader_lib_differs): each buffer holds either, each log is bound at its format's size
+// uploaded again). The log's format is the playing library's (rt-memory gmem_log.rs, vka_shader_lib_differs): each buffer holds either, each log is bound at its format's size
 enum { GML_N = 256 };
 static struct { vka_span s; uint64_t fence; int used; unsigned differs; } g_gml[GML_N]; static int g_gml_init; static uint64_t g_gml_pages, g_gml_full, g_gml_none;
 int vka_tex_gml_take(VkDescriptorBufferInfo *bi) {   // 0 = no log free (the caller binds an unread one)
-    unsigned differs = vka_shader_lib_differs(); uint32_t n = vka_gml_bytes(differs);
+    unsigned differs = vka_shader_lib_differs(); uint32_t n = pn_mem_gmem_log_bytes(differs & VKA_ABI_LOG_PAGES);
     pthread_mutex_lock(&g_tmu);
-    if (!g_gml_init) { g_gml_init = 1; for (int i = 0; i < GML_N; i++) if (!vka_static(VKA_GML_MAX_BYTES, V.sb_align, &g_gml[i].s)) break; }
+    if (!g_gml_init) { g_gml_init = 1; for (int i = 0; i < GML_N; i++) if (!vka_static(PN_MEM_GMEM_LOG_MAX_BYTES, V.sb_align, &g_gml[i].s)) break; }
     for (int i = 0; i < GML_N; i++) if (!g_gml[i].used && g_gml[i].s.ptr) {
         g_gml[i].used = 1; g_gml[i].fence = 0; g_gml[i].differs = differs; memset(g_gml[i].s.ptr, 0, n);
         *bi = (VkDescriptorBufferInfo){g_gml[i].s.buf, g_gml[i].s.off, n}; pthread_mutex_unlock(&g_tmu); return 1; }
@@ -414,7 +414,7 @@ static void gml_poll(void) {   // caller holds g_tmu
     for (int i = 0; i < GML_N; i++) {
         if (!g_gml[i].used || !g_gml[i].fence || g_gml[i].fence > done) continue;
         c.fence = g_gml[i].fence;
-        int full = vka_gml_walk((const uint32_t *)g_gml[i].s.ptr, g_gml[i].differs, gml_entry, gml_page, &c); g_gml_full += full;
+        int full = pn_mem_gmem_log_walk((const uint32_t *)g_gml[i].s.ptr, g_gml[i].differs & VKA_ABI_LOG_PAGES, gml_entry, gml_page, &c); g_gml_full += full;
         if (full) VRED_ONCE("a raw global memory write log ran out of slots: some stores are not followed into textures");
         g_gml[i].used = 0;
     }

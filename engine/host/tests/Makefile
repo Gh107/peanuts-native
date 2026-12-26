@@ -506,12 +506,12 @@ android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)
 $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,scheduler)
-# The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
+# The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
-$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h $(VKA)/vka_gml.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
+$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h ../../include/pn_memory.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso memory)
 # The image memory blocks' extent allocator (rt-memory/src/extents.rs, vka_imgmem.c)
 $(B)/t_android_imgmem: t_android_imgmem.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_imgmem.c $(call RT_LINK,memory)

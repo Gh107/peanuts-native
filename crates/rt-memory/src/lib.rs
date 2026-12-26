@@ -28,6 +28,7 @@
 //! - [`pool_parts`]: large memory pools placed by parts, and joining the parts (`vka_mem.c`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
+//! - [`gmem_log`]: the reader of the raw global memory write log, which says where the GPU stored.
 //! - [`gml_coalesce`]: guest-memory range coalescing with gap/size caps and single-tenant alias
 //!   flush skip policy.
 //! - [`tail`]: the guest ranges of a frame's tail (`DM_NVN_TAIL_RELEASE`, through `rt-vk-backend`).
@@ -69,6 +70,7 @@ pub mod fd_log;
 pub mod ffi;
 pub mod file_pieces;
 pub mod flushed;
+pub mod gmem_log;
 pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
@@ -118,6 +120,10 @@ pub use fb_set::{
 
 pub use extents::*;
 pub use ffi::*;
+pub use gmem_log::{
+    PN_MEM_GMEM_LOG_MAX_BYTES, PnMemGmemLogEntry, PnMemGmemLogPage, pn_mem_gmem_log_bytes,
+    pn_mem_gmem_log_walk,
+};
 pub use gmem_radix::{
     GmemRadix, PN_MEM_RADIX_ENTRIES, PN_MEM_RADIX_LEVEL_BITS, PN_MEM_RADIX_LEVEL_MASK,
     PN_MEM_RADIX_PAGE_MASK, PN_MEM_RADIX_PAGE_SHIFT, PN_MEM_RADIX_PAGE_SIZE, PN_MEM_RADIX_VA_BITS,

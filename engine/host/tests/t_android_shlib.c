@@ -5,7 +5,7 @@
 #include "../../gfx/vk_android/vka_shlib.h"
 #include "../../gfx/vk_android/vka_bind.h"
 #include "../../gfx/vk_android/vka_abi_compat.h"
-#include "../../gfx/vk_android/vka_gml.h"
+#include "../../include/pn_memory.h"
 #include "../../gfx/nvn/dmsh_chain.h"
 #include "../../gfx/nvn/dmsh_chain_vk.h"
 #include <stdio.h>
@@ -476,11 +476,11 @@ static void test_compat(void) {
     free(I.p);
 }
 
-// ---------- The write log's two formats (vka_gml.h), written as the modules write them ----------
+// ---------- The write log's two formats (rt-memory gmem_log.rs), written as the modules write them ----------
 static void gml_store_bitmap(uint32_t *w, int entry) { w[entry >> 5] |= 1u << (entry & 31); }   // GlobalToStorage since a319e773: the entry's bit (a load, then an atomic or)
-static void gml_store_pages(uint32_t *w, uint64_t addr) {   // before it: the page into the hash set, 8 compare-and-swap probes, word 0 when none is free
-    uint32_t page = (uint32_t)(addr >> 32) << 20 | (uint32_t)addr >> 12, hash = (page * 0x9e3779b1u) >> (32 - VKA_GML_PAGES_LOG2);
-    for (int p = 0; p < 8; p++) { uint32_t *slot = &w[((hash + p) & ((1u << VKA_GML_PAGES_LOG2) - 1)) + 1]; if (*slot == 0 || *slot == page) { *slot = page; return; } }
+static void gml_store_pages(uint32_t *w, uint64_t addr) {   // before it: the page into the hash set of 1 << 10 slots (DMSH_GMEM_LOG_LOG2 10), 8 compare-and-swap probes, word 0 when none is free
+    uint32_t page = (uint32_t)(addr >> 32) << 20 | (uint32_t)addr >> 12, hash = (page * 0x9e3779b1u) >> (32 - 10);
+    for (int p = 0; p < 8; p++) { uint32_t *slot = &w[((hash + p) & ((1u << 10) - 1)) + 1]; if (*slot == 0 || *slot == page) { *slot = page; return; } }
     w[0] = 1;
 }
 typedef struct { int entries[64], ne; uint64_t pages[2048]; int np; } gml_seen;
@@ -488,33 +488,33 @@ static void seen_entry(void *a, int k) { gml_seen *s = a; if (s->ne < 64) s->ent
 static void seen_page(void *a, uint64_t p) { gml_seen *s = a; if (s->np < 2048) s->pages[s->np] = p; s->np++; }
 static int has_page(const gml_seen *s, uint64_t p) { for (int i = 0; i < s->np && i < 2048; i++) if (s->pages[i] == p) return 1; return 0; }
 static void test_gml(void) {
-    CHECK(vka_gml_bytes(0) == DMSH_GMEM_MAP_ENTRIES / 8 && vka_gml_bytes(VKA_ABI_LOG_PAGES) == 4100 && VKA_GML_MAX_BYTES == 4100, "log sizes %u %u %d",
-          vka_gml_bytes(0), vka_gml_bytes(VKA_ABI_LOG_PAGES), (int)VKA_GML_MAX_BYTES);
-    static uint32_t w[VKA_GML_MAX_BYTES / 4]; gml_seen s;
+    CHECK(pn_mem_gmem_log_bytes(0) == DMSH_GMEM_MAP_ENTRIES / 8 && pn_mem_gmem_log_bytes(VKA_ABI_LOG_PAGES) == 4100 && PN_MEM_GMEM_LOG_MAX_BYTES == 4100, "log sizes %u %u %d",
+          pn_mem_gmem_log_bytes(0), pn_mem_gmem_log_bytes(VKA_ABI_LOG_PAGES), (int)PN_MEM_GMEM_LOG_MAX_BYTES);
+    static uint32_t w[PN_MEM_GMEM_LOG_MAX_BYTES / 4]; gml_seen s;
     // The bitmap: every entry bit but entry 0's, high entries too (past the old table's 4096), in order
     memset(w, 0, sizeof w); memset(&s, 0, sizeof s);
     int want[] = {1, 31, 32, 159, 4095, 4096, DMSH_GMEM_MAP_ENTRIES - 1};
     for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) { gml_store_bitmap(w, want[i]); gml_store_bitmap(w, want[i]); }
     gml_store_bitmap(w, 0);
-    CHECK(!vka_gml_walk(w, 0, seen_entry, seen_page, &s), "the bitmap reported an overflow");
+    CHECK(!pn_mem_gmem_log_walk(w, 0, seen_entry, seen_page, &s), "the bitmap reported an overflow");
     CHECK(s.ne == (int)(sizeof want / sizeof want[0]) && !s.np, "the bitmap: %d entries, %d pages", s.ne, s.np);
     for (unsigned i = 0; i < sizeof want / sizeof want[0] && (int)i < s.ne; i++) CHECK(s.entries[i] == want[i], "the bitmap's entry %u: %d, want %d", i, s.entries[i], want[i]);
     // The page-hash set of 674db0a4ff79's modules: each page once, whatever the store's offset in it, guest addresses past 4 GiB too
     memset(w, 0, sizeof w); memset(&s, 0, sizeof s);
     uint64_t pages[] = {0x80001000ull, 0x80002000ull, 0x123456000ull, 0x8000000000ull, 0xfff000ull};
     for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; i++) { gml_store_pages(w, pages[i] + 0x10); gml_store_pages(w, pages[i] + 0xffc); }
-    CHECK(!vka_gml_walk(w, VKA_ABI_LOG_PAGES, seen_entry, seen_page, &s), "the page set reported an overflow");
+    CHECK(!pn_mem_gmem_log_walk(w, VKA_ABI_LOG_PAGES, seen_entry, seen_page, &s), "the page set reported an overflow");
     CHECK(s.np == (int)(sizeof pages / sizeof pages[0]) && !s.ne, "the page set: %d pages, %d entries", s.np, s.ne);
     for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; i++) CHECK(has_page(&s, pages[i]), "the page set lost page %#llx", (unsigned long long)pages[i]);
     // Read as a bitmap, the same words name entries, not those pages: the format must be the library's
-    memset(&s, 0, sizeof s); vka_gml_walk(w, 0, seen_entry, seen_page, &s);
+    memset(&s, 0, sizeof s); pn_mem_gmem_log_walk(w, 0, seen_entry, seen_page, &s);
     CHECK(!s.np && s.ne > 0, "the page set read as a bitmap: %d entries", s.ne);
     // More pages than slots: word 0 says so, and the slots that were filled are all read
     memset(w, 0, sizeof w); memset(&s, 0, sizeof s);
     for (uint64_t i = 0; i < 2000; i++) gml_store_pages(w, 0x100000000ull + (i << 12));
-    int full = vka_gml_walk(w, VKA_ABI_LOG_PAGES, seen_entry, seen_page, &s);
-    int filled = 0; for (int k = 1; k <= 1 << VKA_GML_PAGES_LOG2; k++) filled += w[k] != 0;
-    CHECK(full && s.np == filled && filled <= 1 << VKA_GML_PAGES_LOG2, "the full page set: overflow %d, %d pages read, %d slots filled", full, s.np, filled);
+    int full = pn_mem_gmem_log_walk(w, VKA_ABI_LOG_PAGES, seen_entry, seen_page, &s);
+    int filled = 0; for (int k = 1; k <= 1 << 10; k++) filled += w[k] != 0;
+    CHECK(full && s.np == filled && filled <= 1 << 10, "the full page set: overflow %d, %d pages read, %d slots filled", full, s.np, filled);
 }
 
 int main(void) {

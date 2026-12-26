@@ -100,6 +100,11 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_GS_HOLE 2
 
 /**
+ * The larger format's bytes: each log's buffer has room for either and is bound at its own format's size.
+ */
+#define PN_MEM_GMEM_LOG_MAX_BYTES 4100
+
+/**
  * 4 KiB page shift (`1 << 12 = 4096`).
  */
 #define PN_MEM_RADIX_PAGE_SHIFT 12
@@ -1180,6 +1185,13 @@ typedef struct PnFilePiece {
     size_t hi;
     uint64_t off;
 } PnFilePiece;
+
+/**
+ * What is called for each table entry, and for each page's address.
+ */
+typedef void (*PnMemGmemLogEntry)(void *arg, int entry);
+
+typedef void (*PnMemGmemLogPage)(void *arg, uint64_t address);
 
 /**
  * One live texture description matching the image-family shape.
@@ -2716,6 +2728,25 @@ void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
  * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
  */
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
+
+/**
+ * The bytes a log is bound with; `pages` = it is a set of pages, else a bitmap.
+ */
+uint32_t pn_mem_gmem_log_bytes(bool pages);
+
+/**
+ * Reads a done log: `entry(arg, i)` for each table entry `i` >= 1 of a bitmap, `page(arg, address)` for each 4 KiB guest page of
+ * a set. True when the set ran out of slots, so some stores are not in it.
+ *
+ * # Safety
+ * `log` must point to [`pn_mem_gmem_log_bytes`] readable bytes, aligned for a `uint32_t`, that nothing writes meanwhile; `entry`
+ * and `page` must be good to call with `arg`.
+ */
+bool pn_mem_gmem_log_walk(const uint32_t *log,
+                          bool pages,
+                          PnMemGmemLogEntry entry,
+                          PnMemGmemLogPage page,
+                          void *arg);
 
 /**
  * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution

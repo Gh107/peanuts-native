@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_gml_bytes			moved	crates/rt-memory/src/gmem_log.rs::pn_mem_gmem_log_bytes	crates/rt-memory/src/gmem_log.rs::a_log_is_bound_at_its_formats_size	
+function	vka_gml_walk			moved	crates/rt-memory/src/gmem_log.rs::pn_mem_gmem_log_walk	crates/rt-memory/src/gmem_log.rs::a_set_names_each_page_once	

@@ -16,6 +16,7 @@ Guest memory and resource lifetime for the Vulkan replay: the placed guest segme
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p rt-memory --locked
 python3 -m unittest tests/test_code_plans_old_c.py   # the code plans against the C they were
+python3 -m unittest tests/test_gmem_log_old_c.py     # the raw global memory write log's reader against the C it was
 ```
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
