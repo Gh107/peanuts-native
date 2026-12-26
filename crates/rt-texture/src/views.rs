@@ -118,6 +118,37 @@ pub extern "C" fn pn_tex_sampler_pin(mip: bool, min: f32, max: f32, draw: bool) 
     min.clamp(0., 31.).round() as i32
 }
 
+/// The format a shader binding of another numeric class views a texture in. `raw32` is `pn_tex_raw32_class`'s answer and `twin`
+/// `pn_tex_class_twin`'s: a raw storage load reads the whole texel even when a per-channel twin exists. UNDEFINED rejects the
+/// binding: a depth or stencil image (`kind` over 2), or no twin.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_reinterpret_format(kind: u8, raw32: i32, twin: i32) -> i32 {
+    match (kind, raw32) {
+        (3.., _) => UNDEFINED,
+        (_, 1) => R32_UINT,
+        (_, 2) => R32_SINT,
+        _ => twin,
+    }
+}
+
+#[test]
+fn storage_raw32_precedes_the_channel_twin() {
+    let resolve = |vk, want, raw_views, storage: bool, color: bool, on: bool, kind| {
+        let raw32 = pn_tex_raw32_class(on.into(), storage.into(), want, 4, 1, 1, color.into());
+        pn_tex_reinterpret_format(kind, raw32, pn_tex_class_twin(vk, want, raw_views))
+    };
+    let rgba = R8G8B8A8_UNORM;
+    assert_eq!(resolve(rgba, 1, false, true, true, true, 0), R32_UINT);
+    assert_eq!(resolve(rgba, 2, false, true, true, true, 0), R32_SINT);
+    assert_eq!(resolve(rgba, 1, false, false, true, true, 0), R8G8B8A8_UINT);
+    assert_eq!(resolve(rgba, 1, false, true, false, true, 0), R8G8B8A8_UINT);
+    assert_eq!(resolve(rgba, 1, false, true, true, false, 0), R8G8B8A8_UINT);
+    let bgra = B8G8R8A8_SRGB;
+    assert_eq!(resolve(bgra, 2, false, false, true, false, 0), UNDEFINED);
+    assert_eq!(resolve(bgra, 2, true, false, true, false, 0), R32_SINT);
+    assert_eq!(resolve(bgra, 2, true, true, true, true, 3), UNDEFINED);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_class_twin(format: i32, class: i32, raw: bool) -> i32 {
     const TWINS: [[i32; 3]; 9] = [

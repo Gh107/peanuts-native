@@ -2306,9 +2306,8 @@ static int dim_view_fmt_ovr(const vka_fmt *vf, uint8_t dim, int storage, VkImage
         VkFormat tw = class_twin(vf->vk, want);
         int32_t r32_v = TEX_LIVE_I32(raw32, -1);
         int r32 = pn_tex_raw32_class((r32_v < 0 ? (DM_GAME_IMAGE_RAW32) : r32_v) != 0, storage != 0, want, vf->bpb, vf->bw, vf->bh, aspect == VK_IMAGE_ASPECT_COLOR_BIT);
-        if (r32) tw = r32 == 1 ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SINT;
-        if (!tw || vf->kind > 2) return 0;
-        *ovr = tw;
+        *ovr = pn_tex_reinterpret_format(vf->kind, r32, tw);
+        if (*ovr == VK_FORMAT_UNDEFINED) return 0;
     }
     return 1;
 }
