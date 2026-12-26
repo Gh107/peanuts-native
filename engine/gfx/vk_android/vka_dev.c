@@ -1373,11 +1373,12 @@ static void *wd_main(void *arg) {
         uint32_t slice = PN_SCHED(pn_sched_watchdog_slice_ms(atomic_load_explicit(&g_wd_on, memory_order_relaxed), atomic_load(&g_wd_period_ms)), PN_WATCHDOG_IDLE_SLICE_MS);
         struct timespec ts = {0, (long)slice * 1000000L}; nanosleep(&ts, NULL);
         uint64_t period = atomic_load(&g_wd_period_ms), now = wd_ms(), worst_age = 0, worst_word = 0;
-        uint64_t thresh = wd_setting_ms();
         int hung = vka_hung();
         const char *qs = PN_SCHED(pn_sched_qcall_check(now, hung != 0, vka_hang_ns()), NULL);
         if (qs) vka_gpu_stuck(0, qs);
-        if (thresh && !hung && PN_SCHED(pn_sched_watchdog_due(wd.last_check_ms, now, period), 0)) {
+        if (!PN_SCHED(pn_sched_watchdog_due(wd.last_check_ms, now, period), 0)) continue;
+        uint64_t thresh = wd_setting_ms();
+        if (thresh && !hung) {
             int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
             for (int i = 0; i < n; i++) {
                 uint64_t w = atomic_load_explicit(&g_wd[i].word, memory_order_acquire), start = w & ((1ull << 56) - 1);
