@@ -20,6 +20,7 @@ PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
 JNI = REPO / 'engine/peanuts/peanuts_shaderwatch.c'
 PREWARM = REPO / 'crates/rt-pso/src/prewarm'
 THREADS = REPO / 'crates/rt-vk-backend/src/pipeline/prewarm.rs'
+GUARD = REPO / 'crates/rt-gpu-hal/src/guard.rs'
 TF = REPO / 'engine/gfx/vk_android/vka_tf.c'
 CMAKE = REPO / 'app/host/CMakeLists.txt'
 
@@ -104,14 +105,19 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('!learning()', body(rust, 'fn made_capture('))
         learn = body(rust, 'fn learn(&self, on: bool)')
         self.assertLess(learn.index('self.read_used()'), learn.index('LEARNING.store('))   # the runs before's file first: no save merges without it
-        self.assertIn('let only = threads <= 0 && !now.set && learning && known.used > 0', body(self.threads, 'fn begin('))   # a driver that does not prewarm makes nothing without it
+        begin = body(self.threads, 'fn begin(')
+        self.assertIn('let learned = learning && known.used > 0', begin)   # a driver that does not prewarm makes nothing without it
+        self.assertIn('list_plan(host, now.set, learned)', begin)
+        self.assertIn('if full <= 0 && !explicit && learned {', body(read(GUARD), 'pub fn prewarm_plan('))
         launch = body(self.s, 'void vka_pso_prepare_launch(void)')
         self.assertIn('int sw = sw_on();', launch)
         self.assertIn('(seed || sw)', launch)
         self.assertIn('(vka_hal_defaults()->prewarm_startup || prewarm_set || sw)', launch)   # the HAL's prewarm_startup: off on Qualcomm's driver before 512.800
 
     def test_an_explicit_prewarm_off_wins(self):
-        self.assertIn('threads <= 0 && !now.set && learning', body(self.threads, 'fn begin('))   # now.set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
+        self.assertIn('list_plan(host, now.set, learned)', body(self.threads, 'fn begin('))   # now.set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
+        self.assertIn('pn_guard_prewarm_plan(asked, set, own, learned)', body(self.threads, 'fn list_plan('))
+        self.assertIn('if full <= 0 && !explicit && learned {', body(read(GUARD), 'pub fn prewarm_plan('))   # crates/rt-gpu-hal guard_tests.rs tests the answers
         self.assertIn('pso_prewarm_raw(&set);', body(self.s, 'static void ahead_look('))
         self.assertIn('(!prewarm_set || prewarm_raw > 0)', body(self.s, 'void vka_pso_prepare_launch(void)'))
 
