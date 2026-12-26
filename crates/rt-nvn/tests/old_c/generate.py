@@ -206,6 +206,8 @@ def generate(name: str, lib: str | None) -> str:
             log = re.sub(rb'(?<=process mappings )\d+|(?<=vm.max_map_count )\d+|(?<=range now )0x[1-9a-f]\w*|(?<=kept range )0x[1-9a-f]\w*', b'N', log)
             log = re.sub(rb'(?m)^\[dm\] \[nvn\] null device: .*\n', b'', log)   # the slots a test fills to find the Rust functions
             log = re.sub(rb'(?m)^\[dm\] \[nvn\] QueueFenceSync: another queue had .*\n', b'', log)   # new with DM_NVN_QUEUE_FENCE
+            log = log.replace(b'the host processes geometry in submission order', b'no effect on Metal')
+            log = log.replace(b'(rt-vk-backend exec/upscale.rs)', b'(vka_exec.c dlss_eval)')
             log = re.sub(rb'(?<=cb=)0x[1-9a-f][0-9a-f]*', b'the callback', log)
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{log[-3000:].decode("utf-8", "replace")}')

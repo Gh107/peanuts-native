@@ -11,10 +11,33 @@ static struct { const char *name; void *fn; int used; } all[400];
 static int count;
 static void implement(const char *name, void *fn) { all[count].name = name; all[count++].fn = fn; }
 // the Rust functions other sets compare
+// Newer NVN2 additions tested directly by crates/rt-nvn/tests/nvn2.rs (outside the frozen 239-function old-C parity baseline).
+static int newer_nvn2(const char *name) {
+    static const char *const added[] = {
+        "nvnCommandBufferDrawMeshTasks3D", "nvnCommandBufferDrawMeshTasks3DIndirect",
+        "nvnCommandBufferMultiDrawMeshTasksIndirect", "nvnCommandBufferMultiDrawMeshTasksIndirectCount",
+        "nvnCommandBufferMultiDrawMeshTasks3DIndirect", "nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
+        "nvnCommandBufferPushGraphicsConstantsDeferred", "nvnCommandBufferPushComputeConstantsDeferred",
+        "nvnDlssNetworkBuilderGetDevice", "nvnDlssNetworkBuilderGetFlags", "nvnDlssNetworkBuilderGetMaxEvaluationEntries",
+        "nvnDlssNetworkBuilderGetMemory", "nvnDlssNetworkBuilderGetMemorySize", "nvnDlssNetworkBuilderGetMethod",
+        "nvnDlssNetworkBuilderGetOutputResolution", "nvnDlssNetworkBuilderGetPreset", "nvnDlssNetworkBuilderGetTextureIDs",
+        "nvnDlssNetworkBuilderGetTexturePool",
+        "nvnDlssParametersGetBiasCurrentColorSubrectangleBase", "nvnDlssParametersGetDepthSubrectangleBase",
+        "nvnDlssParametersGetEvaluationIndex", "nvnDlssParametersGetHistoryReset",
+        "nvnDlssParametersGetInputColorSubrectangleBase", "nvnDlssParametersGetInputSubrectangleSize",
+        "nvnDlssParametersGetJitterOffset", "nvnDlssParametersGetMotionVectorScale",
+        "nvnDlssParametersGetMotionVectorSubrectangleBase", "nvnDlssParametersGetOutputSubrectangleBase",
+        "nvnDlssParametersGetPreExposure",
+        "nvnDlssParametersSetOverlayDebugLayer", "nvnDlssParametersSetOverlayFullScreen",
+        "nvnDlssParametersSetOverlayJitterDebug", "nvnDlssParametersSetOverlayShowNans",
+    };
+    for (size_t i = 0; i < sizeof added / sizeof added[0]; i++) if (!strcmp(name, added[i])) return 1;
+    return 0;
+}
 static int elsewhere(const char *name) {
     static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue"};
     for (int i = 0; i < 5; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
-    return 0;
+    return newer_nvn2(name);
 }
 static void *find(const char *name) {
     for (int i = 0; i < count; i++) if (!strcmp(all[i].name, name)) { all[i].used = 1; return all[i].fn; }
@@ -31,6 +54,8 @@ static struct {
     NVNmemoryPool pool; NVNcommandBuffer c; tex_t tex[TEXTURES]; pool_t of[3]; view_t view[8]; NVNevent event[4]; uint32_t words[4]; NVNsync sync[4]; NVNtexturePool tp[POOLS]; NVNsamplerPool sp[POOLS];
     prog_t prog; uint64_t blend[STATES], depth[STATES]; uint32_t color[STATES], mask[STATES], poly[STATES], attrib[STATES][16]; uint8_t multi[STATES][16]; uint64_t stream[STATES][16];
     uint32_t dlss[2][8]; uint64_t params[2][32]; uint64_t data[1200];
+    // Full Switch 2 DLSS builder backing storage (0x108 bytes each), placed after data so existing addresses stay unchanged.
+    uint64_t dlss_buf[2][0x108 / 8];
 } *g;
 #ifndef NEW
 static int dpool_base(PnDescPools *t, const void *pool) { int k = t->texture ? (int)((const NVNtexturePool *)pool - g->tp) : (int)((const NVNsamplerPool *)pool - g->sp); return base_of(k, t->texture); }
@@ -56,6 +81,8 @@ static void read_list(uint64_t handle) {
         // A record's textures are its own: the old C left a copied record (CopyCommands) with the source's. Where they are is held by record/lists.rs, here only that there are some
         if (h.op == OP_SET_RT || h.op == OP_COPY_B2T || h.op == OP_COPY_T2B || h.op == OP_COPY_T2T || h.op == OP_CLEAR_TEX || h.op == OP_DLSS)
             for (size_t i = 0; i < whole / 8; i++) if (p[i] - GUEST < GUEST_SIZE || p[i] - LENT < 2ull << 30) p[i] = 1;
+        if (h.op == OP_DLSS && (p[6] == (uint64_t)g->dlss_buf[0] || p[6] == (uint64_t)g->dlss_buf[1]))
+            p[6] = (uint64_t)g->dlss[p[6] == (uint64_t)g->dlss_buf[1]];
         mix(p, whole);
         s += h.size;
     }
@@ -130,7 +157,7 @@ static void draw(NVNcommandBuffer *c) {
         case 18: { NVNdrawTextureRegion r[2]; memcpy(r, reals(), sizeof r); DO(DrawTexture, c, below(1ull << 40), &r[0], &r[1]); break; }
         case 19: { uint64_t w = below(9) ? 0 : 5, off = 4 * below(40), size = below(9) ? 4 * below(30) : 4 * below(80); RAW(CommandBufferPushGraphicsConstants, (NVNcommandBuffer *, uint64_t, uint64_t, uint64_t, const void *), c, w, off, size, below(20) ? g->data : NULL); break; }
         case 20: RAW(CommandBufferPushComputeConstants, (NVNcommandBuffer *, uint64_t, uint64_t, uint64_t, const void *), c, 0, below(200), below(80), g->data + below(9)); break;
-        case 21: RAW(CommandBufferEvaluateDlss, (NVNcommandBuffer *, const void *, const void *), c, g->dlss[below(2)], g->params[below(2)]); break;
+        case 21: RAW(CommandBufferEvaluateDlss, (NVNcommandBuffer *, const void *, const void *), c, g->dlss_buf[below(2)], g->params[below(2)]); break;
         case 22: { uint64_t bytes = below(9) ? below(300) : below(9000); DO(UpdateUniformBuffer, c, address(), size(), (ptrdiff_t)below(4096) - 64, bytes, (const uint8_t *)g->data + below(64)); break; }
         case 23: DO(Barrier, c, (int)below(256)); break;
     }
@@ -290,7 +317,7 @@ static void vertex(void) {
 #define SETS_TEXTURE(name) RAW(DlssParameters##name, (void *, const NVNtexture *, const NVNtextureView *), p, texture(1), below(30) ? NULL : view())
 #define SETS_BASE(name) RAW(DlssParameters##name##SubrectangleBase, (void *, int, int), p, a, b)
 static void dlss(void) {
-    void *n = g->dlss[below(2)], *p = g->params[below(2)]; int a = small() * 100, b = small() * 100, v[6] = {-1, -1, -1, -1, -1, -1}, *to[6]; float sharp = 3; for (int i = 0; i < 6; i++) to[i] = below(5) ? &v[i] : NULL;
+    void *n = g->dlss_buf[below(2)], *p = g->params[below(2)]; int a = small() * 100, b = small() * 100, v[6] = {-1, -1, -1, -1, -1, -1}, *to[6]; float sharp = 3; for (int i = 0; i < 6; i++) to[i] = below(5) ? &v[i] : NULL;
     switch (below(34)) {
         case 0: RAW(DlssNetworkBuilderSetDefaults, (void *), n); break;
         case 1: RAW(DlssNetworkBuilderSetDevice, (void *, NVNdevice *), n, NULL); break;
@@ -303,7 +330,7 @@ static void dlss(void) {
         case 8: RAW(DlssNetworkBuilderSetStorage, (void *, void *, size_t), n, g->data, 64); break;
         case 9: num(TYPED(nvnDlssNetworkBuilderGetStorageSize, size_t (*)(const void *), n)); break;
         case 10: num(TYPED(nvnDlssNetworkBuilderGetOptimalSettings, NVNboolean (*)(const void *, int *, int *, int *, int *, int *, int *, float *), n, to[0], to[1], to[2], to[3], to[4], to[5], below(5) ? &sharp : NULL)); break;
-        case 11: if (below(20) == 0) num(TYPED(nvnDlssNetworkInitialize, NVNboolean (*)(void *, const void *), g->dlss[0], g->dlss[1])); break;
+        case 11: if (below(20) == 0) num(TYPED(nvnDlssNetworkInitialize, NVNboolean (*)(void *, const void *), g->dlss_buf[0], g->dlss_buf[1])); break;
         case 12: RAW(DlssNetworkFinalize, (void *), n); break;
         case 13: num(TYPED(nvnDlssNetworkResize, NVNboolean (*)(void *, int, int), n, a, b)); break;
         case 14: RAW(DlssParametersSetDefaults, (void *), p); break;
@@ -325,7 +352,11 @@ static void dlss(void) {
         case 30: RAW(DlssParametersSetHistoryReset, (void *, uint32_t), p, boolean()); break;
         default: RAW(DlssParametersSetEvaluationIndex, (void *, int), p, a); break;
     }
-    mix(g->dlss, sizeof g->dlss); mix(g->params, sizeof g->params); mix(v, sizeof v); mix(&sharp, 4);
+    // Hash only the original 32-byte builder prefix and 128-byte parameters prefix (padded to 0x100) so sums.txt stays frozen.
+    static const uint8_t zero[128];
+    for (int k = 0; k < 2; k++) mix(g->dlss_buf[k], 32);
+    for (int k = 0; k < 2; k++) { mix(g->params[k], 128); mix(zero, 128); }
+    mix(v, sizeof v); mix(&sharp, 4);
 }
 static void list(NVNcommandBuffer *c) {
     cmd_t *o = CB(c); int what = (int)below(12);

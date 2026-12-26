@@ -14,6 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `PDraw::prim` of a mesh draw: outside NVN's primitives (`NVN_PRIM_MESH`).
 const MESH: c_int = 0x100;
 
+/// The most draws made of one multi-draw (matches `draws::MULTI_DRAWS`).
+const MULTI_DRAWS: c_int = 1024;
+
+/// Default indirect record strides in bytes: 1D `{count, first}` and 3D `{x, y, z}`.
+const MESH_INDIRECT_STRIDE: i64 = 8;
+const MESH_INDIRECT_3D_STRIDE: i64 = 12;
+
 /// Whether the game has recorded a mesh draw yet.
 static MESHES: AtomicBool = AtomicBool::new(false);
 
@@ -23,10 +30,14 @@ pub extern "C" fn pn_nvn_rec_meshes() -> bool {
     MESHES.load(Ordering::Acquire)
 }
 
-fn draw_mesh(c: &mut PnNvnCommandBuffer, first: c_int, count: c_int, ind: u64) {
+fn mark_meshes() {
     if !MESHES.load(Ordering::Relaxed) {
         MESHES.store(true, Ordering::Release);
     }
+}
+
+fn draw_mesh(c: &mut PnNvnCommandBuffer, first: c_int, count: c_int, ind: u64) {
+    mark_meshes();
     draw(
         c,
         PDraw {
@@ -39,6 +50,59 @@ fn draw_mesh(c: &mut PnNvnCommandBuffer, first: c_int, count: c_int, ind: u64) {
     );
 }
 
+fn warn_mesh_3d_indirect() {
+    log_first!(
+        1,
+        "[nvn] [RED] 3D indirect mesh draw: host copies only 4 bytes {{count}} and fills {{1, 1}} (rt-vk-backend exec/meshes.rs); y and z group counts are clamped to 1"
+    );
+}
+
+fn multi_draw_cap(count: c_int, kind: &str) -> c_int {
+    if count > MULTI_DRAWS {
+        log_first!(
+            1,
+            "[nvn] [RED] {kind} of {count} draws: only the first {MULTI_DRAWS} are recorded"
+        );
+    }
+    count.min(MULTI_DRAWS)
+}
+
+fn effective_stride(stride: i64, default: i64) -> u64 {
+    (if stride == 0 { default } else { stride }) as u64
+}
+
+fn draw_mesh_indirect_count(
+    c: &mut PnNvnCommandBuffer,
+    indirect: u64,
+    parameter: u64,
+    max_count: c_int,
+    stride: i64,
+    default_stride: i64,
+    kind: &str,
+) {
+    if max_count <= 0 {
+        return;
+    }
+    let step = effective_stride(stride, default_stride);
+    let n = multi_draw_cap(max_count, kind);
+    // `vka_draw.c` checks `mdi_cnt` on the CPU before `if (mesh)` when `mdi_n == 0` and `mdi_stride == 0`.
+    mark_meshes();
+    for mdi_i in 0..n {
+        draw(
+            c,
+            PDraw {
+                prim: MESH,
+                ind: indirect.wrapping_add((mdi_i as u64).wrapping_mul(step)),
+                mdi_cnt: parameter,
+                mdi_i,
+                mdi_n: 0,
+                mdi_stride: 0,
+                ..PLAIN
+            },
+        );
+    }
+}
+
 /// `count` task workgroups (mesh workgroups if the program has no task shader) from `first`, with the bound program's task and mesh
 /// shaders. A draw like the others: it opens and joins render passes the same way, and the replay draws it with
 /// `vkCmdDrawMeshTasksEXT` (`vka_draw.c`). The signature is that of the game's calls (switch2mac `hle_nvn.c`, MIT: x1 = 0, x2 =
@@ -47,9 +111,112 @@ unsafe extern "C" fn draw_mesh_tasks(c: &mut PnNvnCommandBuffer, first: c_int, c
     draw_mesh(c, first, count, 0);
 }
 
-/// The GPU reads the group counts (x, y, z) at `ind`. The 3D and multi-draw forms are not implemented.
+/// 3D mesh task draw (inferred signature generalizing `DrawMeshTasks(first, count)` to 3D; `nvn_protos.h` carries only the name).
+/// The IR encodes a 1D group count, so y and z counts greater than 1 are logged once and only `count_x` is emitted.
+unsafe extern "C" fn draw_mesh_tasks_3d(
+    c: &mut PnNvnCommandBuffer,
+    first_x: c_int,
+    _first_y: c_int,
+    _first_z: c_int,
+    count_x: c_int,
+    count_y: c_int,
+    count_z: c_int,
+) {
+    if count_x <= 0 || count_y <= 0 || count_z <= 0 {
+        return;
+    }
+    if count_y > 1 || count_z > 1 {
+        log_first!(
+            1,
+            "[nvn] [RED] nvnCommandBufferDrawMeshTasks3D ({count_x}x{count_y}x{count_z}): host IR encodes only a 1D group count; emitting {count_x}"
+        );
+    }
+    draw_mesh(c, first_x, count_x, 0);
+}
+
+/// The GPU reads the 1D record `{count, first}` at `ind`. See [`draw_mesh_tasks_3d_indirect`] and the multi-draw forms below.
 unsafe extern "C" fn draw_mesh_tasks_indirect(c: &mut PnNvnCommandBuffer, ind: u64) {
     draw_mesh(c, 0, 0, ind);
+}
+
+/// The GPU reads a 3D `{x, y, z}` indirect record at `ind`. The replay copy path (`rt-vk-backend exec/meshes.rs`) currently copies
+/// only 4 bytes (`{count}`) and fills `{1, 1}`, so a `[RED]` warning is logged once.
+unsafe extern "C" fn draw_mesh_tasks_3d_indirect(c: &mut PnNvnCommandBuffer, ind: u64) {
+    warn_mesh_3d_indirect();
+    draw_mesh(c, 0, 0, ind);
+}
+
+unsafe extern "C" fn multi_draw_mesh_tasks_indirect(
+    c: &mut PnNvnCommandBuffer,
+    indirect: u64,
+    count: c_int,
+    stride: i64,
+) {
+    if count <= 0 {
+        return;
+    }
+    let step = effective_stride(stride, MESH_INDIRECT_STRIDE);
+    let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasksIndirect");
+    for i in 0..n {
+        draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
+    }
+}
+
+unsafe extern "C" fn multi_draw_mesh_tasks_indirect_count(
+    c: &mut PnNvnCommandBuffer,
+    indirect: u64,
+    parameter: u64,
+    max_count: c_int,
+    stride: i64,
+) {
+    draw_mesh_indirect_count(
+        c,
+        indirect,
+        parameter,
+        max_count,
+        stride,
+        MESH_INDIRECT_STRIDE,
+        "nvnCommandBufferMultiDrawMeshTasksIndirectCount",
+    );
+}
+
+unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect(
+    c: &mut PnNvnCommandBuffer,
+    indirect: u64,
+    count: c_int,
+    stride: i64,
+) {
+    if count <= 0 {
+        return;
+    }
+    warn_mesh_3d_indirect();
+    let step = effective_stride(stride, MESH_INDIRECT_3D_STRIDE);
+    let n = multi_draw_cap(count, "nvnCommandBufferMultiDrawMeshTasks3DIndirect");
+    for i in 0..n {
+        draw_mesh(c, 0, 0, indirect.wrapping_add((i as u64).wrapping_mul(step)));
+    }
+}
+
+unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect_count(
+    c: &mut PnNvnCommandBuffer,
+    indirect: u64,
+    parameter: u64,
+    max_count: c_int,
+    stride: i64,
+) {
+    if max_count <= 0 {
+        return;
+    }
+    warn_mesh_3d_indirect();
+    draw_mesh_indirect_count(
+        c,
+        indirect,
+        parameter,
+        max_count,
+        stride,
+        MESH_INDIRECT_3D_STRIDE,
+        "nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
+    );
 }
 
 /// The bytes of a push constant block (`DMSH_PUSH_SIZE`).
@@ -117,6 +284,40 @@ unsafe extern "C" fn push_compute_constants(
     unsafe { push_constants(c, true, word, offset, size, data) }
 }
 
+/// Deferred graphics push constants. `nvn_protos.h` carries only the name; by NVN's `*Deferred` convention (as
+/// `BindTexturesDeferred`), `data` is a host pointer whose bytes may change before submit. The IR has no deferred push-constant
+/// pointer op, so bytes are snapshotted at record time and a notice is logged once.
+unsafe extern "C" fn push_graphics_constants_deferred(
+    c: &mut PnNvnCommandBuffer,
+    word: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    log_first!(
+        1,
+        "[nvn] nvnCommandBufferPushGraphicsConstantsDeferred: snapshotting data at record time (no deferred copy in IR)"
+    );
+    // SAFETY: the game gives `size` bytes at host pointer `data` (or null, dropped by `push_constants`).
+    unsafe { push_constants(c, false, word, offset, size, data) }
+}
+
+/// Deferred compute push constants; see [`push_graphics_constants_deferred`].
+unsafe extern "C" fn push_compute_constants_deferred(
+    c: &mut PnNvnCommandBuffer,
+    word: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    log_first!(
+        1,
+        "[nvn] nvnCommandBufferPushComputeConstantsDeferred: snapshotting data at record time (no deferred copy in IR)"
+    );
+    // SAFETY: the game gives `size` bytes at host pointer `data` (or null, dropped by `push_constants`).
+    unsafe { push_constants(c, true, word, offset, size, data) }
+}
+
 /// Modes Donkey Kong Bananza sets on every command buffer it begins: they tune how the GPU's front end runs the commands (whether
 /// compute may overlap the next work, how geometry is processed, how commands are recorded), not what they produce. The host
 /// replays every command in order, so none changes its result. Open: what the values select on the console.
@@ -131,7 +332,7 @@ unsafe extern "C" fn set_recording_mode(_: &mut PnNvnCommandBuffer, mode: c_int)
 unsafe extern "C" fn set_geometry_processing_mode(_: &mut PnNvnCommandBuffer, mode: c_int) {
     log_first!(
         1,
-        "[nvn] nvnCommandBufferSetGeometryProcessingMode {mode}: no effect on Metal"
+        "[nvn] nvnCommandBufferSetGeometryProcessingMode {mode}: the host processes geometry in submission order"
     );
 }
 
@@ -158,21 +359,60 @@ extern "C" fn compression_thresholds(
 ) {
 }
 
+/// Maximum number of texture IDs kept inline inside [`Dlss`] (builder object is `0x108` bytes).
+const DLSS_MAX_TEXTURE_IDS: usize = 32;
+
 /// What a DLSS network is built with. A Switch 2 game calls DLSS through NVN itself (Fire Emblem Fortune's Weave's
 /// `gfxa::TaskDLSS`: main+0x1913b48 makes the network, main+0xb70f00 evaluates it): a neural network on NVIDIA's GPU, with no
 /// counterpart here. The replay draws a stand-in from the same things: colour, depth, motion vectors at the input's size, the
 /// jitter and a history reset (rt-vk-backend `exec/upscale.rs`).
 ///
-/// Packed in place: the game's builder is 0x108 bytes of its stack frame, a network 0x800. The network's texture IDs and storage
-/// are the driver's own needs, which the stand-in does not have, so they are taken and dropped.
+/// Packed in place: the game's builder is `0x108` bytes of its stack frame, a network `0x800`. The first 32 bytes preserve the
+/// original 20-byte layout (`width..flags` + zeroed padding) for `old_c/record` parity; all additional getter fields sit at
+/// offset >= 32.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Dlss {
     width: i32,
     height: i32,
     method: i32,
     preset: i32,
     flags: u32,
+    _pad_legacy: [u32; 3],
+    device: *const c_void,
+    texture_pool: *const c_void,
+    storage: *mut c_void,
+    storage_size: usize,
+    max_eval_entries: i32,
+    texture_id_count: i32,
+    texture_id_overflow: u8,
+    _pad_tex: [u8; 3],
+    texture_ids: [i32; DLSS_MAX_TEXTURE_IDS],
+}
+
+const _: () = assert!(size_of::<Dlss>() <= 0x108);
+const _: () = assert!(std::mem::offset_of!(Dlss, device) >= 32);
+
+impl Default for Dlss {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            method: 0,
+            preset: 0,
+            flags: 0,
+            _pad_legacy: [0; 3],
+            device: std::ptr::null(),
+            texture_pool: std::ptr::null(),
+            storage: std::ptr::null_mut(),
+            storage_size: 0,
+            max_eval_entries: 0,
+            texture_id_count: 0,
+            texture_id_overflow: 0,
+            _pad_tex: [0; 3],
+            texture_ids: [0; DLSS_MAX_TEXTURE_IDS],
+        }
+    }
 }
 
 impl Dlss {
@@ -207,19 +447,122 @@ unsafe extern "C" fn builder_set_flags(b: &mut Dlss, flags: u32) {
     b.flags = flags;
 }
 
-extern "C" fn builder_set_device(_: &mut Dlss, _device: *const c_void) {}
-
-extern "C" fn builder_set_max_evaluation_entries(_: &mut Dlss, _n: c_int) {}
-
-extern "C" fn builder_set_texture_ids(
-    _: &mut Dlss,
-    _pool: *const c_void,
-    _ids: *const c_int,
-    _n: c_int,
-) {
+unsafe extern "C" fn builder_set_device(b: &mut Dlss, device: *const c_void) {
+    b.device = device;
 }
 
-extern "C" fn builder_set_storage(_: &mut Dlss, _at: *mut c_void, _size: usize) {}
+unsafe extern "C" fn builder_set_max_evaluation_entries(b: &mut Dlss, n: c_int) {
+    b.max_eval_entries = n;
+}
+
+unsafe extern "C" fn builder_set_texture_ids(
+    b: &mut Dlss,
+    pool: *const c_void,
+    ids: *const c_int,
+    n: c_int,
+) {
+    b.texture_pool = pool;
+    b.texture_ids = [0; DLSS_MAX_TEXTURE_IDS];
+    if ids.is_null() || n <= 0 {
+        b.texture_id_count = 0;
+        b.texture_id_overflow = 0;
+        return;
+    }
+    let count = n as usize;
+    let kept = count.min(DLSS_MAX_TEXTURE_IDS);
+    if count > DLSS_MAX_TEXTURE_IDS {
+        log_first!(
+            1,
+            "[nvn] [RED] nvnDlssNetworkBuilderSetTextureIDs given {count} IDs: keeping first {DLSS_MAX_TEXTURE_IDS} inline"
+        );
+        b.texture_id_overflow = 1;
+    } else {
+        b.texture_id_overflow = 0;
+    }
+    // SAFETY: caller provides `n` readable ints when `ids` is non-null and `n > 0`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(ids, b.texture_ids.as_mut_ptr(), kept);
+    }
+    b.texture_id_count = kept as c_int;
+}
+
+unsafe extern "C" fn builder_set_storage(b: &mut Dlss, at: *mut c_void, size: usize) {
+    b.storage = at;
+    b.storage_size = size;
+}
+
+extern "C" fn builder_get_device(b: &Dlss) -> *const c_void {
+    b.device
+}
+
+extern "C" fn builder_get_flags(b: &Dlss) -> u32 {
+    b.flags
+}
+
+extern "C" fn builder_get_max_evaluation_entries(b: &Dlss) -> c_int {
+    b.max_eval_entries
+}
+
+extern "C" fn builder_get_memory(b: &Dlss) -> *mut c_void {
+    b.storage
+}
+
+extern "C" fn builder_get_memory_size(b: &Dlss) -> usize {
+    b.storage_size
+}
+
+extern "C" fn builder_get_method(b: &Dlss) -> c_int {
+    b.method
+}
+
+unsafe extern "C" fn builder_get_output_resolution(
+    b: &Dlss,
+    width: Option<&mut c_int>,
+    height: Option<&mut c_int>,
+) {
+    if let Some(width) = width {
+        *width = b.width;
+    }
+    if let Some(height) = height {
+        *height = b.height;
+    }
+}
+
+extern "C" fn builder_get_preset(b: &Dlss) -> c_int {
+    b.preset
+}
+
+/// Copies up to `max_count` stored texture IDs into `ids` and returns the count written (or the stored count when `ids` is null).
+/// Logs `[RED]` once if more than [`DLSS_MAX_TEXTURE_IDS`] IDs were originally passed to `SetTextureIDs`.
+unsafe extern "C" fn builder_get_texture_ids(
+    b: &Dlss,
+    ids: *mut c_int,
+    max_count: c_int,
+) -> c_int {
+    if b.texture_id_overflow != 0 {
+        log_first!(
+            1,
+            "[nvn] [RED] nvnDlssNetworkBuilderGetTextureIDs: builder truncated input to {DLSS_MAX_TEXTURE_IDS} inline IDs"
+        );
+    }
+    let stored = b.texture_id_count.clamp(0, DLSS_MAX_TEXTURE_IDS as c_int) as usize;
+    if ids.is_null() {
+        return stored as c_int;
+    }
+    if max_count <= 0 {
+        return 0;
+    }
+    let n = stored.min(max_count as usize);
+    // SAFETY: caller provides room for `max_count` ints when `ids` is non-null.
+    unsafe {
+        std::ptr::copy_nonoverlapping(b.texture_ids.as_ptr(), ids, n);
+    }
+    n as c_int
+}
+
+extern "C" fn builder_get_texture_pool(b: &Dlss) -> *const c_void {
+    b.texture_pool
+}
 
 /// The stand-in keeps its memory on the host's side: a page, for a game that allocates what it is told.
 extern "C" fn builder_get_storage_size(_: &Dlss) -> usize {
@@ -262,7 +605,7 @@ unsafe extern "C" fn builder_get_optimal_settings(
 unsafe extern "C" fn network_initialize(network: &mut Dlss, b: &Dlss) -> u8 {
     *network = *b;
     log(format_args!(
-        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (vka_exec.c dlss_eval)",
+        "[nvn] DLSS network {}x{}, method {} (input 1/{}), preset {}, flags {}: the Vulkan stand-in draws it (rt-vk-backend exec/upscale.rs)",
         b.width,
         b.height,
         b.method,
@@ -285,7 +628,8 @@ unsafe extern "C" fn network_resize(_: &mut Dlss, w: c_int, h: c_int) -> u8 {
     1
 }
 
-/// One evaluation's parameters, no more than the driver's own, which keeps the same for its getters.
+/// One evaluation's parameters, no more than the driver's own (`0x100` bytes), which keeps the same for its getters.
+/// `eval_index` sits after the original 128-byte layout so existing offsets stay intact for `old_c/record` parity.
 #[repr(C)]
 struct Parameters {
     /// By `DLSS_*`, as the bases.
@@ -297,7 +641,11 @@ struct Parameters {
     jitter: [f32; 2],
     pre_exposure: f32,
     reset: u32,
+    eval_index: i32,
 }
+
+const _: () = assert!(size_of::<Parameters>() <= 0x100);
+const _: () = assert!(std::mem::offset_of!(Parameters, eval_index) == 128);
 
 unsafe extern "C" fn parameters_set_defaults(p: &mut Parameters) {
     *p = Parameters {
@@ -309,6 +657,7 @@ unsafe extern "C" fn parameters_set_defaults(p: &mut Parameters) {
         jitter: [0.0; 2],
         pre_exposure: 1.0,
         reset: 0,
+        eval_index: 0,
     };
 }
 
@@ -333,28 +682,99 @@ unsafe extern "C" fn set_base<const K: usize>(p: &mut Parameters, x: c_int, y: c
     p.bases[K] = [x, y];
 }
 
+unsafe extern "C" fn get_base<const K: usize>(
+    p: &Parameters,
+    x: Option<&mut c_int>,
+    y: Option<&mut c_int>,
+) {
+    if let Some(x) = x {
+        *x = p.bases[K][0];
+    }
+    if let Some(y) = y {
+        *y = p.bases[K][1];
+    }
+}
+
 unsafe extern "C" fn set_input_size(p: &mut Parameters, w: c_int, h: c_int) {
     (p.width, p.height) = (w, h);
+}
+
+unsafe extern "C" fn get_input_size(
+    p: &Parameters,
+    w: Option<&mut c_int>,
+    h: Option<&mut c_int>,
+) {
+    if let Some(w) = w {
+        *w = p.width;
+    }
+    if let Some(h) = h {
+        *h = p.height;
+    }
 }
 
 unsafe extern "C" fn set_motion_scale(p: &mut Parameters, x: f32, y: f32) {
     p.motion_scale = [x, y];
 }
 
+unsafe extern "C" fn get_motion_scale(
+    p: &Parameters,
+    x: Option<&mut f32>,
+    y: Option<&mut f32>,
+) {
+    if let Some(x) = x {
+        *x = p.motion_scale[0];
+    }
+    if let Some(y) = y {
+        *y = p.motion_scale[1];
+    }
+}
+
 unsafe extern "C" fn set_jitter(p: &mut Parameters, x: f32, y: f32) {
     p.jitter = [x, y];
+}
+
+unsafe extern "C" fn get_jitter(
+    p: &Parameters,
+    x: Option<&mut f32>,
+    y: Option<&mut f32>,
+) {
+    if let Some(x) = x {
+        *x = p.jitter[0];
+    }
+    if let Some(y) = y {
+        *y = p.jitter[1];
+    }
 }
 
 unsafe extern "C" fn set_pre_exposure(p: &mut Parameters, exposure: f32) {
     p.pre_exposure = exposure;
 }
 
+extern "C" fn get_pre_exposure(p: &Parameters) -> f32 {
+    p.pre_exposure
+}
+
 unsafe extern "C" fn set_history_reset(p: &mut Parameters, reset: u32) {
     p.reset = reset & 0xff;
 }
 
+extern "C" fn get_history_reset(p: &Parameters) -> u8 {
+    u8::from(p.reset != 0)
+}
+
 /// Which of the network's frames in flight: the replay runs them in order.
-extern "C" fn set_evaluation_index(_: &mut Parameters, _i: c_int) {}
+unsafe extern "C" fn set_evaluation_index(p: &mut Parameters, i: c_int) {
+    p.eval_index = i;
+}
+
+extern "C" fn get_evaluation_index(p: &Parameters) -> c_int {
+    p.eval_index
+}
+
+/// Debug overlay setters: the host stand-in upscalers have no DLSS debug overlay, so these are safe no-ops.
+extern "C" fn set_overlay_debug_layer(_: &mut Parameters, _mode: c_int) {}
+
+extern "C" fn set_overlay_bool(_: &mut Parameters, _enable: u32) {}
 
 /// `nvnCommandBufferEvaluateDlss`: the parameters as they are now.
 ///
@@ -386,9 +806,17 @@ pub unsafe extern "C" fn pn_nvn_rec_dlss(
 
 pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnCommandBufferDrawMeshTasks" => draw_mesh_tasks,
+    c"nvnCommandBufferDrawMeshTasks3D" => draw_mesh_tasks_3d,
     c"nvnCommandBufferDrawMeshTasksIndirect" => draw_mesh_tasks_indirect,
+    c"nvnCommandBufferDrawMeshTasks3DIndirect" => draw_mesh_tasks_3d_indirect,
+    c"nvnCommandBufferMultiDrawMeshTasksIndirect" => multi_draw_mesh_tasks_indirect,
+    c"nvnCommandBufferMultiDrawMeshTasksIndirectCount" => multi_draw_mesh_tasks_indirect_count,
+    c"nvnCommandBufferMultiDrawMeshTasks3DIndirect" => multi_draw_mesh_tasks_3d_indirect,
+    c"nvnCommandBufferMultiDrawMeshTasks3DIndirectCount" => multi_draw_mesh_tasks_3d_indirect_count,
     c"nvnCommandBufferPushGraphicsConstants" => push_graphics_constants,
+    c"nvnCommandBufferPushGraphicsConstantsDeferred" => push_graphics_constants_deferred,
     c"nvnCommandBufferPushComputeConstants" => push_compute_constants,
+    c"nvnCommandBufferPushComputeConstantsDeferred" => push_compute_constants_deferred,
     c"nvnCommandBufferSetRecordingMode" => set_recording_mode,
     c"nvnCommandBufferSetGeometryProcessingMode" => set_geometry_processing_mode,
     c"nvnCommandBufferSetComputeOverlapMode" => set_compute_overlap_mode,
@@ -405,8 +833,18 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnDlssNetworkBuilderSetMaxEvaluationEntries" => builder_set_max_evaluation_entries,
     c"nvnDlssNetworkBuilderSetTextureIDs" => builder_set_texture_ids,
     c"nvnDlssNetworkBuilderSetStorage" => builder_set_storage,
-    c"nvnDlssNetworkBuilderGetStorageSize" => builder_get_storage_size,
+    c"nvnDlssNetworkBuilderGetDevice" => builder_get_device,
+    c"nvnDlssNetworkBuilderGetFlags" => builder_get_flags,
+    c"nvnDlssNetworkBuilderGetMaxEvaluationEntries" => builder_get_max_evaluation_entries,
+    c"nvnDlssNetworkBuilderGetMemory" => builder_get_memory,
+    c"nvnDlssNetworkBuilderGetMemorySize" => builder_get_memory_size,
+    c"nvnDlssNetworkBuilderGetMethod" => builder_get_method,
     c"nvnDlssNetworkBuilderGetOptimalSettings" => builder_get_optimal_settings,
+    c"nvnDlssNetworkBuilderGetOutputResolution" => builder_get_output_resolution,
+    c"nvnDlssNetworkBuilderGetPreset" => builder_get_preset,
+    c"nvnDlssNetworkBuilderGetStorageSize" => builder_get_storage_size,
+    c"nvnDlssNetworkBuilderGetTextureIDs" => builder_get_texture_ids,
+    c"nvnDlssNetworkBuilderGetTexturePool" => builder_get_texture_pool,
     c"nvnDlssNetworkInitialize" => network_initialize,
     c"nvnDlssNetworkFinalize" => network_finalize,
     c"nvnDlssNetworkResize" => network_resize,
@@ -428,4 +866,19 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnDlssParametersSetPreExposure" => set_pre_exposure,
     c"nvnDlssParametersSetHistoryReset" => set_history_reset,
     c"nvnDlssParametersSetEvaluationIndex" => set_evaluation_index,
+    c"nvnDlssParametersGetBiasCurrentColorSubrectangleBase" => get_base::<{ DLSS_BIAS as usize }>,
+    c"nvnDlssParametersGetDepthSubrectangleBase" => get_base::<{ DLSS_DEPTH as usize }>,
+    c"nvnDlssParametersGetEvaluationIndex" => get_evaluation_index,
+    c"nvnDlssParametersGetHistoryReset" => get_history_reset,
+    c"nvnDlssParametersGetInputColorSubrectangleBase" => get_base::<{ DLSS_COLOR as usize }>,
+    c"nvnDlssParametersGetInputSubrectangleSize" => get_input_size,
+    c"nvnDlssParametersGetJitterOffset" => get_jitter,
+    c"nvnDlssParametersGetMotionVectorScale" => get_motion_scale,
+    c"nvnDlssParametersGetMotionVectorSubrectangleBase" => get_base::<{ DLSS_MOTION as usize }>,
+    c"nvnDlssParametersGetOutputSubrectangleBase" => get_base::<{ DLSS_OUTPUT as usize }>,
+    c"nvnDlssParametersGetPreExposure" => get_pre_exposure,
+    c"nvnDlssParametersSetOverlayDebugLayer" => set_overlay_debug_layer,
+    c"nvnDlssParametersSetOverlayFullScreen" => set_overlay_bool,
+    c"nvnDlssParametersSetOverlayJitterDebug" => set_overlay_bool,
+    c"nvnDlssParametersSetOverlayShowNans" => set_overlay_bool,
 };
