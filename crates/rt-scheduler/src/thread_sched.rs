@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_thread.c and engine/gfx/vk_android/vka_exec.c.
 //! How urgent the host's scheduler takes a thread to be: the class of a guest thread, from its Switch priority, and the priority of
 //! the thread that records the replay.
