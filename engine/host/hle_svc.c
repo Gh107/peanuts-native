@@ -4,8 +4,8 @@
 #include "../include/pn_rt_env.h"
 #include <sys/mman.h>
 #include "plat/plat_guestmap.h"
-#include "guest_layout.h"
 #include "../include/pn_memory.h"
+typedef PnGuestAlias guest_alias_t; enum { GL_ENV = PnGuestAliasFrom_Env };   // rt-memory/src/guest_layout.rs
 #include <errno.h>
 #include <unistd.h>
 #include <sched.h>
@@ -22,7 +22,7 @@
 #endif
 #define RESERVE DM_GAME_MEM_RESERVE   // SMBW: the heap needs only 1.47 GB, so the block stays at 5 GB (the total proven on a real device; a single 6 GB block can be reserved, but Metal etc. still need address space)
 static uint8_t *g_as;              // ASLR region base = the whole block
-static size_t g_reserve;           // its size: RESERVE, or more with a larger alias region (guest_layout.h: address_space 39, DM_ALIAS_SIZE)
+static size_t g_reserve;           // its size: RESERVE, or more with a larger alias region (rt-memory guest_layout.rs: address_space 39, DM_ALIAS_SIZE)
 static uint8_t *g_heap; static _Atomic size_t g_heap_cur; static size_t g_heap_cap;
 // The address range lies entirely within the currently opened (readable and writable) part of the guest heap: such reads need no kernel trap to check, memcpy directly (used where guest memory is read every tick, such as diag.c tk_rd)
 int dm_guest_heap_readable(uint64_t a, size_t n) { uint64_t b = (uint64_t)(uintptr_t)g_heap; size_t cur = g_heap_cur; return g_heap && a >= b && n <= cur && a - b <= cur - n; }
@@ -56,18 +56,18 @@ static void *regions_thread(void *arg);
 #define DM_SWITCH_APP_POOL PN_MEM_SWITCH_APP_POOL
 #endif
 static PnMapLimit g_ml;   // the map limit (rt-memory app_pool.rs): its mode and the pool it counts against, set in mem_init_once, which every SVC runs first
+static guest_alias_t guest_alias(uint64_t reserve, uint64_t alias, unsigned bits, bool ios, const char *env, uint64_t pg) { return pn_mem_guest_alias(reserve, alias, bits, ios, env, pg); }
 static void mem_init_once(void) {
     size_t pg = (size_t)getpagesize();
     if (RESERVE < 0x10000000 || DM_GAME_MEM_ALIAS > RESERVE - 0x10000000 ||
         DM_GAME_MEM_STACK > RESERVE - 0x10000000 - DM_GAME_MEM_ALIAS ||
         ((RESERVE | DM_GAME_MEM_ALIAS | DM_GAME_MEM_STACK) & (pg - 1)))
         die("guest address-space profile has invalid native boundaries");
-    // The alias region's size (guest_layout.h): the Switch's 64 GB for a game whose profile states a 39-bit address space (address_space 39), reserved without commit, else the
-    // profile's; DM_ALIAS_SIZE=<bytes> sets it for one run (a Switch-sized one on the Mac for the NSP script's heap check, or the profile's size again for an A/B run). The heap
-    // stays as it is; the block grows with it, and with a stack region larger than the profile's
+    // The alias region's size: the Switch's 64 GB with address_space 39, else the profile's; DM_ALIAS_SIZE=<bytes> sets it for one run (a Switch-sized one on the Mac for the NSP
+    // script's heap check, or the profile's size again for an A/B run). The heap stays as it is; the block grows with it, and with a stack region larger than the profile's
     const char *as = pn_env_get("DM_ALIAS_SIZE");
     guest_alias_t ga = guest_alias(RESERVE, DM_GAME_MEM_ALIAS, DM_GAME_ADDRESS_SPACE, PLAT_IOS, as, pg);
-    if (ga.from == GL_BAD_ENV) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as);
+    if (ga.from == PnGuestAliasFrom_BadEnv) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as);
     size_t alias = (size_t)ga.alias;
     size_t stack = (size_t)pn_mem_stack_region(DM_GAME_MEM_STACK, PLAT_IOS);   // one larger than the profile's lies behind the heap region, which so stays where it is
     g_reserve = (size_t)ga.reserve + (stack > DM_GAME_MEM_STACK ? stack : 0);
@@ -88,7 +88,7 @@ static void mem_init_once(void) {
     if (!(g_alias_exposed = calloc(g_alias_cap / pg / 64 + 1, sizeof *g_alias_exposed))) die("alias exposure bitmap calloc");
     LOG("guest AS %p +%#llx  heap %p alias %p stack %p +%#llx", g_as, (unsigned long long)g_reserve, g_heap, g_alias, g_stack,
         (unsigned long long)g_stack_cap);
-    if (ga.from != GL_PROFILE)
+    if (ga.from != PnGuestAliasFrom_Profile)
         LOG("[mem] alias region %.2f GB (%s), the profile's %.2f GB; heap region %.2f GB, stack region %.2f GB", g_alias_cap / 1073741824.0,
             ga.from == GL_ENV ? "DM_ALIAS_SIZE" : "the Switch's for a 39-bit address space, the profile's address_space", DM_GAME_MEM_ALIAS / 1073741824.0,
             g_heap_cap / 1073741824.0, g_stack_cap / 1073741824.0);
@@ -113,7 +113,7 @@ void dm_legacy_stack_region(void) {
         module_t *sdk = &g_mod[i];
         if (strcmp(sdk->name, "sdk")) continue;
         const char *name = "_ZN2nn2os6detail26g_OsResourceManagerStorageE";
-        uint64_t *stack = guest_legacy_stack(sdk->base, sdk->data_off, sdk->key_page_off, module_sym(sdk, name));
+        uint64_t *stack = pn_mem_legacy_stack(sdk->base, sdk->data_off, sdk->key_page_off, module_sym(sdk, name));
         if (!stack) return;
         mem_init();
         const uint64_t sdk_page = 0x1000;

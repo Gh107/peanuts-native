@@ -39,6 +39,7 @@
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
 //! - `fd_log`: the file descriptors the process has open, for the log (`DM_FD_LOG`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
+//! - [`guest_layout`]: the size of the guest block's alias region (`hle_svc.c`).
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
 //!   (`vka_tex.c`, `vka_imgmem.c`).
 //! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
@@ -72,6 +73,7 @@ pub mod flushed;
 pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
+pub mod guest_layout;
 pub mod imgfam;
 pub mod join_cap;
 pub mod lifetime;
@@ -129,6 +131,7 @@ pub use gml_coalesce::{
     strategy_supports_alias_flush_skip, total_bytes,
 };
 pub use guest::{GuestMap, PnChunksExport, PnHoles, PnMemRange};
+pub use guest_layout::{PnGuestAlias, PnGuestAliasFrom, pn_mem_guest_alias, pn_mem_legacy_stack};
 pub use imgfam::*;
 pub use lifetime::{Fence, Lifetimes, PnResHandle, ReleaseError};
 pub use mapbudget::*;

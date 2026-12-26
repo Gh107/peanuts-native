@@ -42,7 +42,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 
 run: $(B)/t_audren_hold $(B)/t_android_compwake   # (prerequisites of run; their lines in the recipe below run them)
 run: $(B)/t_touch_hist   # hle_touch.c touch_history (a prerequisite of run; its line in the recipe below runs it)
-run: $(B)/t_guest_layout   # guest_layout.h, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
+run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
 	$(B)/t_touch
 	$(B)/t_touch_hist
@@ -398,9 +398,9 @@ FORCE:
 $(B):
 	mkdir -p $@
 .PHONY: run tsan
-# guest_layout.h (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
-$(B)/t_guest_layout: t_guest_layout.c ../guest_layout.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c
+# rt-memory/src/guest_layout.rs (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
+$(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c $(call RT_LINK,memory)
 .PHONY: guest-layout
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout

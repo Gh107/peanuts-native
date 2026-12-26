@@ -15,6 +15,7 @@ Guest memory and resource lifetime for the Vulkan replay: the placed guest segme
 
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p rt-memory --locked
+python3 -m unittest tests/test_guest_layout_old_c.py   # the guest block's alias region, likewise
 python3 -m unittest tests/test_code_plans_old_c.py   # the code plans against the C they were
 ```
 

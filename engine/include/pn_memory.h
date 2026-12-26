@@ -568,6 +568,30 @@ typedef enum PnFlushDecision {
 } PnFlushDecision;
 
 /**
+ * Where the alias region's size comes from.
+ */
+enum PnGuestAliasFrom
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnGuestAliasFrom_Profile = 0,
+    PnGuestAliasFrom_Switch = 1,
+    PnGuestAliasFrom_Env = 2,
+    /**
+     * `DM_ALIAS_SIZE` is not a size the host can use: under 256 MB, or not in whole host pages. The host stops.
+     */
+    PnGuestAliasFrom_BadEnv = 3,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnGuestAliasFrom PnGuestAliasFrom;
+#else
+typedef uint8_t PnGuestAliasFrom;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * Why an ask is put off.
  */
 typedef enum PnLateWhy {
@@ -1180,6 +1204,18 @@ typedef struct PnFilePiece {
     size_t hi;
     uint64_t off;
 } PnFilePiece;
+
+typedef struct PnGuestAlias {
+    /**
+     * The alias region's size.
+     */
+    uint64_t alias;
+    /**
+     * The block's: the profile's `mem_reserve`, grown or shrunk with the alias region.
+     */
+    uint64_t reserve;
+    PnGuestAliasFrom from;
+} PnGuestAlias;
 
 /**
  * One live texture description matching the image-family shape.
@@ -2716,6 +2752,34 @@ void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
  * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
  */
 bool pn_mem_flushed_any(uint64_t at, uint64_t size);
+
+/**
+ * The alias region's size and the block's. `reserve` and `profile_alias`: the profile's `mem_reserve` and `mem_alias`.
+ * `as_bits`: its `address_space`, 0 when not stated. `ios`: the platform keeps the profile's size. `env`: `DM_ALIAS_SIZE`,
+ * null or empty when not set. `page`: the host's page size.
+ *
+ * # Safety
+ * `env` must be null or NUL-terminated.
+ */
+struct PnGuestAlias pn_mem_guest_alias(uint64_t reserve,
+                                       uint64_t profile_alias,
+                                       uint32_t as_bits,
+                                       bool ios,
+                                       const char *env,
+                                       uint64_t page);
+
+/**
+ * SDK 0.12.17 makes its stack allocator at the resource manager + 0x40 in `nnosInitialize`: the bounds, in pages, are
+ * `[0x8000000, 0x80000000)` with four guard pages added to the end, then the four. Its four words when `resource`, the
+ * resource manager, holds just that in the writable data `[data_off, key_page_off)` of the module at `base`; null otherwise.
+ *
+ * # Safety
+ * `base` must be the start of a module whose bytes `[data_off, key_page_off)` can be read. `resource` may be any address.
+ */
+uint64_t *pn_mem_legacy_stack(uint8_t *base,
+                              size_t data_off,
+                              size_t key_page_off,
+                              const void *resource);
 
 /**
  * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution

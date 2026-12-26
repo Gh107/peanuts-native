@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	guest_alias			moved	crates/rt-memory/src/guest_layout.rs::pn_mem_guest_alias	crates/rt-memory/src/guest_layout.rs::the_switchs_region_for_a_39_bit_game	
+function	guest_legacy_stack			moved	crates/rt-memory/src/guest_layout.rs::pn_mem_legacy_stack	crates/rt-memory/src/guest_layout.rs::an_old_sdks_stack_bounds	
