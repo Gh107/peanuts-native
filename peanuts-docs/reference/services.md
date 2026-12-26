@@ -629,6 +629,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** none in Peanuts: the controller's own device is hidden by the service. The Controllers page says why: Rumble reads "Not while the AYN Thor's mapping service passes it on" and Rumble to find answers "No rumble: the AYN Thor's mapping service passes this controller on without it." (`ControllersActivity.sentOnByAyn`). Test: `tests/test_controllers_page.py`.
 - **Found on:** an AYN Thor (Android 13) with an Xbox Wireless Controller (045e:0b22) over Bluetooth, the only external controller (`dumpsys input`, `getevent -p`).
 
+<!-- rumble turned on while the game runs -->
+### Rumble turned on in the in-game panel did not reach a USB controller
+
+- **Symptom:** (Android) a game is started with **Rumble** off, and Rumble is turned on in the in-game panel (Controls): a wired controller that Peanuts reads over USB itself (`input: USB controller … read by Peanuts` in the log) stays still. Player 1's rumble is on the phone, and the log has no `rumble: player 1 on the USB controller's motors`. With Rumble on from the game's start the controller rumbles.
+- **Cause:** such a controller is no Android input device, so `Rumble.route` knows its motors only from the function `Rumble.own` gives it (`UsbPad.motor`). `GameActivity` made the `Rumble` in two places, and the one for the panel's switch left that call out.
+- **Fix:** `GameActivity.startRumble` makes it for both. Test: `packer/tests/test_android_usbpad.py`.
+- **Open:** a game that asks for its vibration handles once, while Rumble is off, gets none (`GetVibrationDeviceHandles`, `hle_hid.c`), so it stays without rumble until its next start, on the phone's motor too.
+- **Found on:** no game: found in the code while looking at [GitHub issue #1834](https://github.com/igawa6/peanuts-native/issues/1834). Not yet run on a device.
+
 ### The phone's motion in the picture's frame
 
 - **Symptom:** on iPhone Duo's inner display the phone's gyro is turned a quarter turn: tilting up and down moves the pointer left and right, and the other way round ([GitHub issue #569](https://github.com/seedds/nxnative/issues/569)); the outer display is right.

@@ -1205,7 +1205,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             ProgramRelay.ranWith = new android.content.Intent(getIntent());
             ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
                     dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
-            GameLaunchPolicy.optional("rumble", () -> { if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } } }, Native::note);   // Rumble: after Native.start, when DM_RUMBLE / DM_RUMBLE_GAIN are read and setup lines reach the game's log; earlier pads get their vibrator now
+            GameLaunchPolicy.optional("rumble", () -> { if (Prefs.rumble(this, id)) startRumble(); }, Native::note);   // Rumble: after Native.start, when DM_RUMBLE / DM_RUMBLE_GAIN are read and setup lines reach the game's log; earlier pads get their vibrator now
             GameLaunchPolicy.optional("rate detection", () -> ui.postDelayed(this::noteOwnRate, 30000), Native::note);
             GameLaunchPolicy.optional("companion display", () -> dev.peanuts.companion.Companion.hostUp(this), Native::note);
             GameLaunchPolicy.optional("prewarm progress", this::prewarmTick, Native::note);
@@ -1311,11 +1311,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     void rumble(boolean on) {
         Prefs.rumble(this, titleId(), on);
         if (!started) return;
-        if (rumble == null && on) {
-            Rumble r = new Rumble(this);
-            if (r.start()) { rumble = processRumble = r; for (int p : pads) r.route(p); }
-        }
+        if (rumble == null && on) startRumble();
         if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
+    }
+    /** The only place that makes the Rumble, for the game's start and the panel: the motors of a controller read over USB (UsbPad) are no Android vibrator, so it must be told of them */
+    private void startRumble() {
+        Rumble r = new Rumble(this);
+        r.own(d -> usbPads == null ? null : usbPads.motor(d));
+        if (!r.start()) return;
+        rumble = processRumble = r;
+        for (int p : pads) r.route(p);
     }
 
     /** The in-game panel's Player 1 choice: the gamepads connected, the one on player 1 (null: none) */
