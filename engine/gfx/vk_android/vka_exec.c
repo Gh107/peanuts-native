@@ -304,15 +304,12 @@ int vka_rec_tid(void) { return atomic_load_explicit(&g_rec_tid, memory_order_rel
 #include <sys/resource.h>
 #include <errno.h>
 #include <unistd.h>
-static void replay_nice(void) {
-    static int tid, orig, cur = 1000;
-    int t = gettid(); if (t != tid) { tid = t; errno = 0; int p = getpriority(PRIO_PROCESS, 0); orig = errno ? 0 : p; cur = 1000; }   // (a new recording thread: its own priority first)
-    int want = EXEC_LIVE_I32(replay_nice, -8); if (want < -20 || want > 19) want = -8;
-    if (want == cur) return;
-    int nice = want ? want : orig;
+static void replay_nice(void) {   // (the rules: crates/rt-scheduler/src/thread_sched.rs)
+    static PnReplayNice s; int nice = 0;
+    int t = gettid(); if (t != s.tid) { errno = 0; int p = getpriority(PRIO_PROCESS, 0); PN_SCHED(pn_sched_replay_thread(&s, t, !errno, p), (void)p); }   // (a new recording thread: its own priority first)
+    if (!PN_SCHED(pn_sched_replay_nice(&s, EXEC_LIVE_I32(replay_nice, PN_REPLAY_NICE), &nice), false)) return;
     if (setpriority(PRIO_PROCESS, 0, nice)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 2) VRED("replay thread priority %d (DM_VK_REPLAY_NICE): errno %d", nice, errno); }
-    else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("replay thread %d: priority %d (was %d; DM_VK_REPLAY_NICE=%d)", t, nice, orig, want); }
-    cur = want;
+    else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("replay thread %d: priority %d (was %d; DM_VK_REPLAY_NICE=%d)", t, nice, s.own, s.want); }
 }
 // Resume after a GPU wait without repeating texture preparation. The guest submitted once,
 // so re-uploading CPU changes here could expose writes made after submission.

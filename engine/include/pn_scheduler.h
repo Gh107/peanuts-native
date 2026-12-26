@@ -254,6 +254,20 @@
 #define PN_FPS_LIMIT_AUTO 1
 
 /**
+ * The classes, in rising order (engine/host/plat/plat.h `plat_qos_t`).
+ */
+#define PN_THREAD_UTILITY 17
+
+#define PN_THREAD_INITIATED 25
+
+#define PN_THREAD_INTERACTIVE 33
+
+/**
+ * The recording thread's priority where `DM_VK_REPLAY_NICE` says nothing that can be one: the encoder's and the completion thread's.
+ */
+#define PN_REPLAY_NICE -8
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -1152,6 +1166,43 @@ typedef struct PnQueueSched {
     uint32_t pass_src;
     uint32_t force_why;
 } PnQueueSched;
+
+/**
+ * Which Switch priorities get which class. A lower number is more urgent; the main thread is 44. All zero: no map.
+ */
+typedef struct PnThreadBands {
+    /**
+     * Classes follow the priorities; without it every guest thread is `PN_THREAD_INTERACTIVE`.
+     */
+    bool map;
+    /**
+     * The last priority that is `PN_THREAD_INTERACTIVE`.
+     */
+    int32_t interactive;
+    /**
+     * The last that is `PN_THREAD_INITIATED`; what comes after it is `PN_THREAD_UTILITY`.
+     */
+    int32_t initiated;
+} PnThreadBands;
+
+/**
+ * The priority of the thread that records submissions. All zero: none has yet.
+ */
+typedef struct PnReplayNice {
+    /**
+     * The thread, 0 for none.
+     */
+    int32_t tid;
+    /**
+     * The nice value it was made with.
+     */
+    int32_t own;
+    /**
+     * What was asked for last, once `asked`: a nice value, 0 for its own.
+     */
+    int32_t want;
+    bool asked;
+} PnReplayNice;
 
 /**
  * The watchdog's state between looks.
@@ -2392,6 +2443,41 @@ void pn_sched_queue_events_free(struct PnQueueEvents *events);
  */
 int32_t nxhost_auto_status(char *out,
                            int32_t n);
+
+/**
+ * The classes `DM_QOS_MAP` and `DM_QOS_EDGES` (`e1,e2`, by default 44,59) ask for; NULL: not set.
+ *
+ * # Safety
+ *
+ * Each must be NULL or a C string.
+ */
+struct PnThreadBands pn_sched_thread_bands(const char *map, const char *edges);
+
+/**
+ * The class of a guest thread with this Switch priority.
+ */
+uint32_t pn_sched_thread_class(struct PnThreadBands bands, int32_t priority);
+
+/**
+ * Whether the owner of a lock runs in the class of a thread that waits for it until the lock is handed over, as Horizon's kernel
+ * lends the waiter's priority: an urgent waiter is never held up by an owner on a slow core.
+ */
+bool pn_sched_thread_lends(struct PnThreadBands bands,
+                           uint32_t waiter,
+                           uint32_t owner);
+
+/**
+ * Another thread records from now on: its nice value, 0 when it is not `known`.
+ */
+void pn_sched_replay_thread(struct PnReplayNice *s, int32_t tid, bool known, int32_t own);
+
+/**
+ * Whether the recording thread's nice value is to be set, to `nice`: `want` is `DM_VK_REPLAY_NICE`, which can change while the game
+ * runs, 0 for the one the thread was made with. Each value is asked for once, whether or not the system takes it.
+ */
+bool pn_sched_replay_nice(struct PnReplayNice *s,
+                          int32_t want,
+                          int32_t *nice);
 
 /**
  * # Safety

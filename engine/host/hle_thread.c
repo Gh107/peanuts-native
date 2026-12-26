@@ -687,22 +687,19 @@ void guest_gate_stack(int own_stack);   // thread.c: the thread's gate slot and 
 // Switch priority → QoS class (DM_QOS_MAP=1; off by default until a phone A/B shows it saves power without dropping frames). Otherwise every guest thread runs at user-interactive
 // whatever its priority, and the performance controller keeps all of them on fast cores at high clocks. Bands: priority <= e1 (the main thread is 44) user-interactive, <= e2 user-initiated,
 // above that utility; DM_QOS_EDGES=e1,e2 moves them (default 44,59). Read once in svc_thread_main_init, before any other guest thread exists
-static int g_qos_map, g_qos_e1 = 44, g_qos_e2 = 59;
+static PnThreadBands g_bands;   // the rules: crates/rt-scheduler/src/thread_sched.rs
 static void qos_map_init(void) {
-    const char *e = pn_env_get("DM_QOS_MAP"), *d = pn_env_get("DM_QOS_EDGES"); g_qos_map = e && atoi(e);
-    if (d) sscanf(d, "%d,%d", &g_qos_e1, &g_qos_e2);
-    if (g_qos_map) LOG("DM_QOS_MAP=1: guest threads get QoS by priority (≤%d interactive, ≤%d user-initiated, the rest utility)", g_qos_e1, g_qos_e2);
+    g_bands = pn_sched_thread_bands(pn_env_get("DM_QOS_MAP"), pn_env_get("DM_QOS_EDGES"));
+    if (g_bands.map) LOG("DM_QOS_MAP=1: guest threads get QoS by priority (≤%d interactive, ≤%d user-initiated, the rest utility)", g_bands.interactive, g_bands.initiated);
 }
-static plat_qos_t prio_qos(int prio) {
-    if (!g_qos_map) return PLAT_QOS_USER_INTERACTIVE;
-    return prio <= g_qos_e1 ? PLAT_QOS_USER_INTERACTIVE : prio <= g_qos_e2 ? PLAT_QOS_USER_INITIATED : PLAT_QOS_UTILITY;
-}
+_Static_assert(PN_THREAD_UTILITY == PLAT_QOS_UTILITY && PN_THREAD_INITIATED == PLAT_QOS_USER_INITIATED && PN_THREAD_INTERACTIVE == PLAT_QOS_USER_INTERACTIVE, "plat_qos_t");
+static plat_qos_t prio_qos(int prio) { return (plat_qos_t)pn_sched_thread_class(g_bands, prio); }
 static void qos_apply(thr_t *t) {   // on the thread itself, holding G (prio and qos are shared with scheduler readers)
     plat_qos_t q = prio_qos(t->prio);
     if ((uint32_t)q != t->qos && !plat_qos_set_self(q)) t->qos = (uint32_t)q;
 }
 // A host helper thread (audio notify / silent sink, vsync, movie decode) created from a guest thread inherits that thread's class; under DM_QOS_MAP it sets its own instead
-void dm_host_helper_qos(plat_qos_t q) { if (g_qos_map) plat_qos_set_self(q); }
+void dm_host_helper_qos(plat_qos_t q) { if (g_bands.map) plat_qos_set_self(q); }
 static const char *thr_name(thr_t *t, char *buf, size_t n);
 // core lock (#641): the core lock, its preemption signal installed on first use
 static pthread_once_t g_preempt_once = PTHREAD_ONCE_INIT;
@@ -1594,7 +1591,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     case 0x0C: { pthread_mutex_lock(&G); thr_t *t = h_get((uint32_t)regs[1], O_THREAD);
         regs[0] = t ? 0 : R_BAD_HANDLE; regs[1] = t ? (uint64_t)t->prio : 0; pthread_mutex_unlock(&G); return 1; }
     case 0x0D: { pthread_mutex_lock(&G); thr_t *t = h_get((uint32_t)regs[0], O_THREAD);   // SetThreadPriority; under DM_QOS_MAP the class follows (now on the calling thread, else at the target's next SVC)
-        if (t) { t->prio = (int)regs[1]; if (g_qos_map) { if (t == cur()) qos_apply(t); else atomic_store(&t->qos_pending, 1); } }
+        if (t) { t->prio = (int)regs[1]; if (g_bands.map) { if (t == cur()) qos_apply(t); else atomic_store(&t->qos_pending, 1); } }
         regs[0] = t ? 0 : R_BAD_HANDLE; pthread_mutex_unlock(&G); return 1; }
     case 0x0E: {
         pthread_mutex_lock(&G);
@@ -1688,8 +1685,8 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             if (ls) atomic_fetch_add(&g_ls[LS_SLEPT], 1);   // PN_LOCK_SPIN's counters
             // Under DM_QOS_MAP the owner runs at least at this thread's class until the lock is handed over (the Horizon kernel lends the waiter's priority the same way): a user-interactive
             // waiter is never held up by a utility-class owner on a slow core
-            thr_t *o = g_qos_map ? h_peek((uint32_t)regs[0], O_THREAD) : NULL;
-            void *ov = o && o->pt && !o->exited && t->qos > o->qos ? plat_qos_override_start(o->pt, (plat_qos_t)t->qos) : NULL;
+            thr_t *o = g_bands.map ? h_peek((uint32_t)regs[0], O_THREAD) : NULL;
+            void *ov = o && o->pt && !o->exited && pn_sched_thread_lends(g_bands, t->qos, o->qos) ? plat_qos_override_start(o->pt, (plat_qos_t)t->qos) : NULL;
             r = block(t, 1, -1);
             if (ov) plat_qos_override_end(ov); }
         pthread_mutex_unlock(&G);
