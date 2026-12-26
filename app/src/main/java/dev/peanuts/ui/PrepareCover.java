@@ -32,7 +32,7 @@ import java.util.Locale;
 /**
  * The screen over the game while its shaders are prepared before it starts (GameActivity.prewarmTick: the startup prewarm's pipelines, then the shader
  * parts of the game's programs, rt-vk-backend pipeline/prepare.rs; minutes for a large game, once per GPU driver). The home screen's drifting background, the game's
- * cover with a peanut that cracks open as the count goes up, the game's name, the app's progress strip with the count, and a line saying it happens once.
+ * cover with a peanut that cracks open as the count goes up, the game's name, the app's progress strip with the count, and a line saying the first time is the long one.
  */
 public final class PrepareCover extends FrameLayout {
     private final Peanut peanut;
@@ -289,7 +289,7 @@ public final class PrepareCover extends FrameLayout {
     public static String subtitleText(boolean readyToPlay) {
         return readyToPlay
                 ? "Essential shaders ready. Tap Ready to play now, or wait for 100% cache."
-                : "This happens once for each graphics driver, and once more after some app updates.";
+                : "The first time with a graphics driver takes the longest. After that, this step is short.";
     }
 
     private static int clampDone(int done, int total) { return Math.max(0, Math.min(done, total)); }

@@ -12,7 +12,7 @@ When you tap a game to play, the app checks a few things first. When one of them
 |---|---|---|
 | **Firmware needed**: "… stops at startup with Android's fonts. Add your firmware first (Settings › Console › Firmware), then play." | This game needs the fonts of the console's firmware. | Tap **Choose firmware…** and add your firmware ([Keys and firmware](../faq/keys-and-firmware.md)). **Play anyway** starts without it. |
 | **Turnip recommended**: "You're about to play with the system GPU driver. We recommend Turnip for better game compatibility and stability." | The game would start on the phone's own GPU driver, on a GPU where a custom driver can load. | **Choose driver** opens this game's GPU driver page ([GPU drivers](../faq/gpu-drivers.md)). **Play anyway** starts with the phone's own driver. |
-| **GPU driver problem**: "This GPU driver draws broken on this phone: the picture and the app's own screens can be striped or blink." Or: "This GPU driver can crash on this phone: the game can close after about 40 s of play …" | The picked driver is a build known to draw wrongly or to crash on this GPU ([which builds](../faq/gpu-drivers.md#why-does-the-app-say-a-driver-draws-broken-or-can-crash-on-this-phone)). | **Change driver** and pick another one ([the picture](graphics.md#the-picture-is-striped-or-the-apps-own-screens-blink)). **Play anyway** starts with it. |
+| **GPU driver problem**: "This GPU driver draws broken on this phone: the picture and the app's own screens can be striped or blink." | The picked driver is a build known to draw wrongly on this GPU. | **Change driver** and pick another one ([the picture](graphics.md#the-picture-is-striped-or-the-apps-own-screens-blink)). **Play anyway** starts with it. |
 | **The build with mods is not ready** | Code mods are on for this game, and their build is not finished. | Tap **OK** and wait for the build, or **Play without mods**, which asks again with a warning ([Mods and cheats](../faq/mods-and-cheats.md)). |
 | **… needs a signed kit**: "It was built with an unsigned build kit, which the app no longer uses." | The game's build came from a build kit the app no longer allows. | Tap **Rebuild**. Nothing was deleted. |
 | **Untested game version**: "The pack is for …, a version this app has not been tested with" | The game's build is of a version this app was not tested with. | Use a version the app supports ([Library and files](library-and-files.md)). **Play anyway** starts it: "The game may not start, may crash, or may draw parts wrongly or not at all." |
@@ -32,7 +32,6 @@ Some messages only ask you to wait:
 Before the game itself starts, the app checks what the GPU driver of this game offers against what the game needs: the same check as Settings › Help › **Readiness check**, on the driver this game uses. When something the game needs is missing, **Not ready for this game** says what: "Missing: " and the names of the missing items, then what follows from it.
 
 - **Try anyway** starts the game all the same. It may stop or draw wrongly; if it stops, the notice afterwards says so (code `crash-try-anyway`, below).
-- With a GPU driver below Vulkan 1.2 the game cannot start: the notice says "This GPU driver has Vulkan " and its version, and that games need Vulkan 1.3. On an Adreno GPU it points to a custom driver with Vulkan 1.3, on another GPU to a GPU driver that has it (on a Mali GPU a PanVK build may). It offers **Back** and **Details** only; starting such a phone anyway only ended in a crash.
 - **Start anyway (black screen)** is offered instead when placed memory maps are missing: without them nothing is drawn, so the screen stays black while the game runs. The notice says which driver to pick: "Pick a custom driver that has placed memory maps" when the game uses the phone's own driver, "Pick System (the phone's own driver)" when it uses a custom one. When it says "This GPU's own driver has no placed memory maps, so nothing is drawn" and that the custom drivers are for Adreno GPUs only, this phone cannot draw the game yet. On a Mali GPU, see [GPU drivers](../faq/gpu-drivers.md) for PanVK builds with placed memory maps.
 - On Android 12 the notice adds "Android 12: games need Android 13 or newer". On an Adreno GPU it names the other way: a GPU driver that provides Vulkan 1.3 (Settings › Graphics › **GPU driver**). The rest of the app works on Android 12.
 - **Details** lists each missing item with its sentence, and **Copy report** copies the full report for an issue. **Back** returns to Home.
@@ -41,7 +40,7 @@ To act on it, pick another GPU driver for this game (hold its cover › **Graphi
 
 ## "Preparing shaders" before the game shows
 
-This is not an error. Before some games start, the app prepares their shaders for the GPU driver, with the game's cover, a count and the line "This happens once for each graphics driver, and once more after some app updates." A large game can take minutes. After a change of GPU driver it happens once more, for that driver.
+This is not an error. Before some games start, the app prepares their shaders for the GPU driver, with the game's cover, a count and the line "The first time with a graphics driver takes the longest. After that, this step is short." The first time, a large game can take minutes. Later starts can show it again for a moment, while the app makes the shaders the game used before ready ([Learn shaders while playing](../Settings-Performance.md#learn-shaders-while-playing)). After a change of GPU driver it takes long once more, for that driver.
 
 - **Play anyway** starts the game now and prepares the rest at the next start. Parts of the picture can be missing for a while ([the picture](graphics.md#preparing-graphics-over-the-picture)).
 - **Close** leaves the game. What was prepared up to the last half minute is kept.
@@ -57,14 +56,6 @@ The game's screen shows **Cannot start** and the game's name when the start coul
 | "prod.keys is missing: add your keys in Settings › Console before launching a direct NSP/XCI game." | Add your keys in Settings › Console › **Keys** ([Keys and firmware](../faq/keys-and-firmware.md)). |
 | "Your save could not be backed up (…), so the game does not start without its code mods" | Back up the save yourself (hold the cover › **Saves** › **Back up saves**), or wait for the build with mods. |
 | "The game was stopped while it was in the background (Android ended its process)." | Android ended the game while you were in another app. Start it again from Home; see [the game closes when you switch away](#the-game-closes-when-you-switch-away-and-come-back). |
-
-## "The game could not save"
-
-A short line over the game: "Storage full: …", "The game could not save …" or "The game cannot save …". Nothing saved before is lost, but what you just tried to save is not kept.
-
-- "Storage full: the game could not save": free some space, then save again in the game. The game can stay open.
-- "nothing you play now is saved": the save could not be opened for writing when the game started. Free some space if the line says "Storage full", then close the game and start it again. Saving again in the game does not help, and what you play until then is lost.
-- "error" and a number: the storage gave an error. Save again, or start the game again if the line says so. If it stays, back up your save (hold the cover › **Saves** › **Back up saves**) and share the log. If your save folder is on an SD card, the card may be failing.
 
 ## "The game stopped unexpectedly"
 
@@ -83,19 +74,6 @@ Most notices have three parts: what happened, what to do, and a code: "Code: gpu
 
 ### The GPU driver
 
-When the driver stops a game that is on the screen, the game starts again by itself once: "The GPU driver stopped. The game starts again." It is the same player and the same save. If the driver stops it again within ten minutes, the game stays closed and the notice shows.
-
-- **The GPU driver stopped**: "The game could not start again by itself", with the reason. When it says that the GPU driver still holds the game, restart the device, then start the game from Home.
-
-For the codes below the notice also names a next step for your phone and this game. Its button does it:
-
-| The button | What it does | To change it back |
-|---|---|---|
-| **Play with the phone's driver** | This game uses the phone's own GPU driver from now on, and starts. | The game's settings › **GPU driver** |
-| **Choose driver** | Opens the GPU drivers for this game. | The same page |
-| **Play at 1x** | On a Mali GPU, only when the game is set smaller: starts it at its own size, as a try. It may stop again. | The game's settings › **Resolution scale** |
-| **Play at 0.75x** | On other GPUs: draws this game smaller, which gives the GPU less to do, and starts it. | The game's settings › **Resolution scale** |
-
 | Code | The notice says | What to do |
 |---|---|---|
 | `gpu-lost` | "The GPU driver stopped working while drawing." | Pick another GPU driver for this game (hold its cover › **Graphics** › **GPU driver**), or restart the phone. If one driver does this every time, that driver does not work for this game. |
@@ -109,7 +87,6 @@ For the codes below the notice also names a next step for your phone and this ga
 |---|---|---|
 | `oom-android`, `oom-android-log` | "Android closed the game to free memory." | Close other apps before playing. Take the notice's **Try: Soft textures** when it shows. Turn on **RAM saver** for this game (hold its cover › **Advanced** › **RAM saver**: "Keeps texture data in a file instead of compressed memory. Needs gigabytes free."). Lower **Resolution** (hold its cover › **Graphics**). |
 | `oom-alloc` | "The game ran out of memory." | The same as `oom-android`. |
-| `oom-android-saver`, `oom-android-log-saver`, `oom-alloc-saver` | The same as the code without `-saver`. **RAM saver** was on in that run. | The same as `oom-android`, without **RAM saver**: it is on already. |
 | `oom-background` | "Android closed the game in the background to free memory. Unsaved progress is lost." | Save in the game before you switch to another app, and close other apps first ([below](#the-game-closes-when-you-switch-away-and-come-back)). |
 | `killed-unknown` | "Android closed the game without saying why, often to free memory." | Close other apps before playing, then as for `oom-android`. |
 | `address-space` | "The app could not reserve the memory the game needs." | Close other apps, or restart the phone, then start the game again. |
