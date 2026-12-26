@@ -497,3 +497,121 @@ fn what_the_kernel_has_after_threads_of_mprotect() {
     // SAFETY: the mapping above, used no more.
     unsafe { libc::munmap(map, (N * PAGE) as usize) };
 }
+
+/// Too large for a test thread's stack.
+fn outside() -> Box<Outside> {
+    let layout = std::alloc::Layout::new::<Outside>();
+    // SAFETY: null pointers, as `Outside::new` has them, in memory of its layout.
+    unsafe { Box::from_raw(std::alloc::alloc_zeroed(layout).cast()) }
+}
+
+/// Questions about pools outside the block, as a game has them whose heap is the host's (hle_uemalloc.c).
+struct Heap {
+    outside: Box<Outside>,
+    reader: Reader,
+    text: String,
+    opened: u32,
+}
+
+const HEAP: u64 = 0x78_0675_9000;
+
+impl Heap {
+    fn new(perms: &str) -> Self {
+        let mut h = Self {
+            outside: outside(),
+            reader: Reader::new(),
+            text: String::new(),
+            opened: 0,
+        };
+        h.now(perms);
+        h
+    }
+    /// Two pages of heap with this access, and one after them.
+    fn now(&mut self, perms: &str) {
+        let (a, b, c) = (HEAP, HEAP + 2 * PAGE, HEAP + 3 * PAGE);
+        self.text = format!(
+            "70000000-70010000 rw-p 0 0:0 0\n{a:x}-{b:x} {perms} 0 0:0 0\n{b:x}-{c:x} rw-p 0 0:0 0 [anon:scudo:secondary]\n"
+        );
+    }
+    fn ask(&mut self, pages: u64) -> Vec<(u64, i32)> {
+        let (mut out, mut lines) = ([PnMemProtRun::default(); 8], 0);
+        let hi = HEAP + pages * PAGE;
+        let region = self.outside.region(HEAP, hi, PAGE).unwrap();
+        let (s, opened) = (&self.text, &mut self.opened);
+        let open = || {
+            *opened += 1;
+            Ok(s.as_bytes())
+        };
+        let (n, note) = self
+            .reader
+            .runs(region, (HEAP, hi), &mut out, &mut lines, open, || {});
+        assert!(note.is_none_or(|n| !n.red));
+        out[..n]
+            .iter()
+            .map(|r| ((r.hi - r.lo) / PAGE, r.prot))
+            .collect()
+    }
+    fn change(&mut self, prot: i32, perms: &str) {
+        self.outside
+            .over(HEAP, 2 * PAGE)
+            .for_each(|c| c.begin(HEAP, 2 * PAGE, prot));
+        self.now(perms);
+        self.outside
+            .over(HEAP, 2 * PAGE)
+            .for_each(|c| c.end(HEAP, 2 * PAGE, prot));
+    }
+}
+
+#[test]
+fn a_pool_outside_the_block_has_the_texts_protections() {
+    assert_eq!(Heap::new("rw-p").ask(2), [(2, 3)]);
+    assert_eq!(Heap::new("r--s").ask(4), [(2, 1), (1, 3), (1, -1)]);
+}
+
+#[test]
+fn a_placed_pool_outside_the_block_follows_the_changes_without_the_text() {
+    let mut h = Heap::new("rw-s");
+    for _ in 0..17 {
+        assert_eq!(h.ask(2), [(2, 3)]);
+    }
+    let opened = h.opened;
+    h.change(1, "r--s");
+    assert_eq!(h.ask(2), [(2, 1)]);
+    assert_eq!(h.opened, opened);
+}
+
+#[test]
+fn a_marked_range_outside_the_block_is_read_again() {
+    let mut h = Heap::new("r--s");
+    assert_eq!(h.ask(2), [(2, 1)]);
+    h.now("rw-p"); // the allocator's doing: no call tells
+    h.outside
+        .over(HEAP, 2 * PAGE)
+        .for_each(|c| c.mark(HEAP, 2 * PAGE));
+    assert_eq!(h.ask(2), [(2, 3)]);
+}
+
+#[test]
+fn only_the_pages_asked_for_are_known_outside_the_block() {
+    let mut h = Heap::new("rw-p");
+    h.ask(2);
+    let region = h.outside.region(HEAP, HEAP + PAGE, PAGE).unwrap();
+    let mut out = [PnMemProtRun::default(); 1];
+    assert!(region.runs(HEAP, HEAP + 2 * PAGE, &mut out).is_some());
+    assert!(
+        region
+            .runs(HEAP + 2 * PAGE, HEAP + 3 * PAGE, &mut out)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_range_over_two_regions_has_none() {
+    let o = outside();
+    assert!(o.region(REGION - PAGE, REGION + PAGE, PAGE).is_none());
+    assert!(o.region(u64::MAX - PAGE, u64::MAX, PAGE).is_none());
+    assert_eq!(o.over(REGION - PAGE, 2 * PAGE).count(), 0);
+    o.region(REGION - PAGE, REGION, PAGE).unwrap();
+    o.region(REGION, REGION + PAGE, PAGE).unwrap();
+    assert_eq!(o.over(REGION - PAGE, 2 * PAGE).count(), 2);
+}

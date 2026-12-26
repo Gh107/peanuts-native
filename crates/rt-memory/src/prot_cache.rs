@@ -9,7 +9,7 @@
 //! text fills in unknown pages only, and none that a change touched since the read began ([`ProtCache::fill`]).
 
 use std::io::{self, BufRead};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::SeqCst};
 
 use crate::prot_runs::{self, PnMemProtRun};
 
@@ -48,6 +48,8 @@ pub struct ProtCache {
     words: &'static [AtomicU32],
     /// The text read that began last, 1 to 65535 and around.
     read: AtomicU32,
+    /// Memory outside the guest block: only the pages asked for are filled in.
+    outside: bool,
 }
 
 impl ProtCache {
@@ -74,6 +76,7 @@ impl ProtCache {
             system: system.max(PAGE),
             words,
             read: AtomicU32::new(0),
+            outside: false,
         })
     }
 
@@ -203,6 +206,61 @@ impl ProtCache {
     }
 }
 
+const REGION: u64 = 1 << 30;
+const REGIONS: usize = 1 << 17;
+
+/// The pages outside the guest block, 1 GiB each from the first question about one on. A game whose heap is the host's malloc
+/// (`hle_uemalloc.c`) has its pools there. The host's allocator changes that memory unseen, but not under a pool that is
+/// placed: whoever asks about any other range marks it first (`vka_mem.c` `prot_runs`).
+pub struct Outside([AtomicPtr<ProtCache>; REGIONS]);
+
+impl Default for Outside {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Outside {
+    pub const fn new() -> Self {
+        Self([const { AtomicPtr::new(std::ptr::null_mut()) }; REGIONS])
+    }
+
+    /// The region that holds all of `[lo, hi)`, made if need be; none: it lies in two, or past them.
+    pub fn region(&self, lo: u64, hi: u64, system: u64) -> Option<&'static ProtCache> {
+        let at = lo / REGION;
+        if lo >= hi || (hi - 1) / REGION != at {
+            return None;
+        }
+        let slot = self.0.get(usize::try_from(at).ok()?)?;
+        let mut p = slot.load(SeqCst);
+        if p.is_null() {
+            let mut made = ProtCache::new(at * REGION, REGION, system)?;
+            made.outside = true;
+            let made = Box::into_raw(Box::new(made));
+            // One caller at a time (the reader's lock)
+            slot.store(made, SeqCst);
+            p = made;
+        }
+        // SAFETY: made above or before, never freed.
+        Some(unsafe { &*p })
+    }
+
+    /// The regions there are over `[lo, lo + len)`. Atomics only, as [`ProtCache::begin`].
+    pub fn over(&self, lo: u64, len: u64) -> impl Iterator<Item = &'static ProtCache> {
+        let last = lo.saturating_add(len.saturating_sub(1)) / REGION;
+        let from = usize::try_from(lo / REGION).unwrap_or(REGIONS).min(REGIONS);
+        let to = usize::try_from(last)
+            .unwrap_or(REGIONS)
+            .saturating_add(1)
+            .min(REGIONS);
+        let slots = self.0.get(from..to).unwrap_or(&[]);
+        // SAFETY: a region is whole when it is stored, and never freed.
+        slots
+            .iter()
+            .filter_map(|s| unsafe { s.load(SeqCst).as_ref() })
+    }
+}
+
 /// What the log is to say; `red`: a fault.
 pub struct Note {
     pub red: bool,
@@ -265,6 +323,14 @@ impl Reader {
             return (n, self.count());
         }
         cache.read_begins();
+        if cache.outside {
+            self.reads += 1;
+            let n = direct(&mut open, (lo, hi), out, lines);
+            for r in &out[..n] {
+                cache.fill(r.lo, r.hi, r.prot);
+            }
+            return (n, self.count());
+        }
         let read = open().and_then(|t| self.read(t, cache, lines));
         if read.is_err() {
             self.fails += 1;

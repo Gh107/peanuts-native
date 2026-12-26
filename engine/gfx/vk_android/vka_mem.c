@@ -295,13 +295,24 @@ void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
     return r == -1 ? MAP_FAILED : (void *)r;
 }
 #endif
-static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {   // [lo, hi) in order, without a gap; 0 = more than max runs, or not read
+static int prot_runs_placed(uintptr_t lo, uintptr_t hi, prun *out, int max) {   // [lo, hi) of placed memory in order, without a gap; 0 = more than max runs, or not read
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
     if (!MEM_LIVE_BOOL(maps_cache, 1) || !gb || !gs) return prot_runs_text(lo, hi, out, max);
     char note[512]; bool red = false;
     int n = (int)pn_mem_prot_cached_runs((uintptr_t)gb, gs, lo, hi, out, (size_t)max, &g_maps_lines, note, sizeof note, &red);
     if (note[0]) { if (red) VRED("%s", note); else VLOG("%s", note); }
     return n;
+}
+// Whether a range is the guest block's. Memory outside it is the host allocator's (a game whose heap is the host's malloc, hle_uemalloc.c): when the game frees a pool's
+// memory there, the allocator unmaps it or hands it out again, and no call of this library tells
+static bool in_block(uintptr_t lo, uintptr_t hi) {
+    uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
+    return !gb || !gs || (lo >= (uintptr_t)gb && hi <= (uintptr_t)gb + gs);
+}
+// The same for a range that need not be placed: outside the block what the cache has may be out of date
+static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
+    if (!in_block(lo, hi)) prot_mark(lo, hi - lo);
+    return prot_runs_placed(lo, hi, out, max);
 }
 // The swap's protection changes (sw_mprotect: failures noted). A swap maps its whole range read-write, so it leaves the range with the runs it read only when every
 // run was mapped (no -1 run, which the new map fills) and the runs were read at all (prot_known)
@@ -666,7 +677,7 @@ static void unplace(const seg_t *sp) {
     if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = (int)pn_mem_holes_copy(g_hole, s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
     nvn_dirty_hold((const void *)s.lo, n);
     t_logq_on = 1;   // lines from here to the unhold are printed after it (logq_flush)
-    prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // pr may be the list below
+    prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs_placed(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // pr may be the list below
     // runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the
     // tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before
     prun *hpr = NULL; int hbad = 0;
