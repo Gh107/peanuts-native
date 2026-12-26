@@ -44,7 +44,48 @@ impl AspectFormula {
     }
 }
 
-/// Closed 11-operation typed patch vocabulary (`patch-ops/1`).
+/// Generic option-bound observation action kind for `obs_action`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ObsActionKind {
+    TlsFloatScale,
+    ArrayClamp,
+    RegFloatScale,
+    MemFloatClamp,
+}
+
+impl ObsActionKind {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "tls_float_scale" => Self::TlsFloatScale,
+            "array_clamp" => Self::ArrayClamp,
+            "reg_float_scale" => Self::RegFloatScale,
+            "mem_float_clamp" => Self::MemFloatClamp,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TlsFloatScale => "tls_float_scale",
+            Self::ArrayClamp => "array_clamp",
+            Self::RegFloatScale => "reg_float_scale",
+            Self::MemFloatClamp => "mem_float_clamp",
+        }
+    }
+}
+
+/// Optional load-adaptive scaling envelope for `obs_action`.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ObsLoadAdaptive {
+    pub metric: String,
+    pub low: f32,
+    pub high: f32,
+    pub min_scale: f32,
+}
+
+/// Closed 14-operation typed patch vocabulary (`patch-ops/1`).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum TypedPatchOp {
@@ -87,6 +128,27 @@ pub enum TypedPatchOp {
     EngineRule {
         rule_name: String,
         expected_count: u32,
+    },
+    FrameStep {
+        mode: String,
+        target_fps: Option<u32>,
+        hold_vsyncs: bool,
+        state_slot: Option<String>,
+    },
+    CodeWord {
+        replace: Vec<u8>,
+    },
+    ObsAction {
+        action: ObsActionKind,
+        reg: String,
+        offset: u32,
+        count: u16,
+        stride: u16,
+        scale: Option<f32>,
+        min: Option<f32>,
+        max: Option<f32>,
+        anchor: Option<String>,
+        load_adaptive: Option<ObsLoadAdaptive>,
     },
 }
 
@@ -293,10 +355,57 @@ fn is_w_reg(r: &str) -> bool {
         .is_some_and(|idx| idx <= 28)
 }
 
+fn is_x_reg(r: &str) -> bool {
+    r.strip_prefix('x')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|idx| idx <= 28)
+}
+
 fn is_s_reg(r: &str) -> bool {
     r.strip_prefix('s')
         .and_then(|n| n.parse::<u8>().ok())
         .is_some_and(|idx| idx <= 31)
+}
+
+fn opt_f32(t: &Table, key: &str, scope: &str) -> Result<Option<f32>, PnkError> {
+    if !t.contains_key(key) {
+        return Ok(None);
+    }
+    req_f32(t, key, scope).map(Some)
+}
+
+fn parse_load_adaptive(val: &Value, scope: &str) -> Result<ObsLoadAdaptive, PnkError> {
+    let tbl = val
+        .as_table()
+        .ok_or_else(|| PnkError::new(format!("schema:{scope}.load_adaptive"), "load_adaptive must be a table"))?;
+    let metric = req_str(tbl, "metric", &format!("{scope}.load_adaptive"))?;
+    if !matches!(metric, "gpu_ms" | "frame_ms" | "fps_ratio") {
+        return Err(PnkError::unknown_word(
+            format!("schema:{scope}.load_adaptive.metric"),
+            format!("unknown load_adaptive metric {metric:?}"),
+        ));
+    }
+    let low = req_f32(tbl, "low", &format!("{scope}.load_adaptive"))?;
+    let high = req_f32(tbl, "high", &format!("{scope}.load_adaptive"))?;
+    let min_scale = req_f32(tbl, "min_scale", &format!("{scope}.load_adaptive"))?;
+    if low >= high {
+        return Err(PnkError::new(
+            format!("schema:{scope}.load_adaptive"),
+            "load_adaptive requires low < high",
+        ));
+    }
+    if min_scale <= 0.0 || min_scale > 1.0 {
+        return Err(PnkError::new(
+            format!("schema:{scope}.load_adaptive.min_scale"),
+            "load_adaptive min_scale must be in (0.0, 1.0]",
+        ));
+    }
+    Ok(ObsLoadAdaptive {
+        metric: metric.to_string(),
+        low,
+        high,
+        min_scale,
+    })
 }
 
 fn req_site_and_expect(t: &Table, scope: &str) -> Result<(PatchSite, Vec<u8>), PnkError> {
@@ -515,6 +624,229 @@ fn parse_typed_op(t: &Table, scope: &str) -> Result<TypedPatch, PnkError> {
                 TypedPatchOp::EngineRule {
                     rule_name,
                     expected_count,
+                },
+            )
+        }
+        "frame_step" => {
+            let (site, expect) = req_site_and_expect(t, scope)?;
+            if expect.is_empty() || expect.len() % 4 != 0 {
+                return Err(PnkError::new(
+                    "schema:op.expect",
+                    "frame_step expect length must be a positive multiple of 4 bytes",
+                ));
+            }
+            let mode = req_str(t, "mode", scope)?;
+            if !matches!(mode, "vsync_hold" | "elapsed_clock" | "interval_floor" | "fixed_step") {
+                return Err(PnkError::unknown_word(
+                    "schema:op.mode",
+                    format!("unsupported frame_step mode {mode:?}"),
+                ));
+            }
+            let target_fps = match t.get("target_fps") {
+                None => None,
+                Some(v) => match v.as_integer() {
+                    Some(n) if (1..=240).contains(&n) => Some(n as u32),
+                    _ => {
+                        return Err(PnkError::new(
+                            "schema:op.target_fps",
+                            "frame_step target_fps must be 1..=240",
+                        ));
+                    }
+                },
+            };
+            let hold_vsyncs = match t.get("hold_vsyncs") {
+                None => true,
+                Some(Value::Boolean(b)) => *b,
+                Some(_) => {
+                    return Err(PnkError::new(
+                        "schema:op.hold_vsyncs",
+                        "frame_step hold_vsyncs must be a boolean",
+                    ));
+                }
+            };
+            let state_slot = match opt_str(t, "state_slot", scope)? {
+                None => None,
+                Some(s) if !s.trim().is_empty() => Some(s.to_string()),
+                Some(_) => {
+                    return Err(PnkError::new(
+                        "schema:op.state_slot",
+                        "frame_step state_slot must be non-empty",
+                    ));
+                }
+            };
+            (
+                Some(site),
+                Some(expect),
+                TypedPatchOp::FrameStep {
+                    mode: mode.to_string(),
+                    target_fps,
+                    hold_vsyncs,
+                    state_slot,
+                },
+            )
+        }
+        "code_word" => {
+            let (site, expect) = req_site_and_expect(t, scope)?;
+            if matches!(site, PatchSite::Offset(off) if off % 4 != 0) {
+                return Err(PnkError::new(
+                    "schema:op.site",
+                    "code_word site offset must be 4-byte aligned",
+                ));
+            }
+            if expect.len() < 4 || expect.len() > 64 || expect.len() % 4 != 0 {
+                return Err(PnkError::new(
+                    "schema:op.expect",
+                    "code_word expect length must be 4..=64 bytes and a multiple of 4",
+                ));
+            }
+            let replace_s = req_str(t, "replace", scope)?;
+            let replace = parse_hex_bytes(replace_s)
+                .ok_or_else(|| PnkError::new("schema:op.replace", "invalid hex byte string in `replace`"))?;
+            if replace.len() % 4 != 0 || replace.len() != expect.len() {
+                return Err(PnkError::new(
+                    "schema:op.replace",
+                    format!(
+                        "code_word replace length ({}) must match expect length ({}) and be a multiple of 4",
+                        replace.len(),
+                        expect.len()
+                    ),
+                ));
+            }
+            (Some(site), Some(expect), TypedPatchOp::CodeWord { replace })
+        }
+        "obs_action" => {
+            let (site, expect) = req_site_and_expect(t, scope)?;
+            if matches!(site, PatchSite::Offset(off) if off % 4 != 0) {
+                return Err(PnkError::new(
+                    "schema:op.site",
+                    "obs_action site offset must be 4-byte aligned",
+                ));
+            }
+            if expect.is_empty() || expect.len() % 4 != 0 {
+                return Err(PnkError::new(
+                    "schema:op.expect",
+                    "obs_action expect length must be a positive multiple of 4 bytes",
+                ));
+            }
+            let action_s = req_str(t, "action", scope)?;
+            let action = ObsActionKind::parse(action_s).ok_or_else(|| {
+                PnkError::unknown_word("schema:op.action", format!("unknown obs_action kind {action_s:?}"))
+            })?;
+            let reg = req_str(t, "reg", scope)?;
+            let offset = match t.get("offset") {
+                None => 0u32,
+                Some(v) => match parse_u64_or_hex(v) {
+                    Some(n) if n <= u32::MAX as u64 => n as u32,
+                    _ => {
+                        return Err(PnkError::new(
+                            "schema:op.offset",
+                            "obs_action offset must be a non-negative u32",
+                        ));
+                    }
+                },
+            };
+            match action {
+                ObsActionKind::RegFloatScale => {
+                    if !is_s_reg(reg) {
+                        return Err(PnkError::new(
+                            "schema:op.reg",
+                            format!("obs_action reg_float_scale reg must be s0..s31, got {reg:?}"),
+                        ));
+                    }
+                    if offset != 0 {
+                        return Err(PnkError::new(
+                            "schema:op.offset",
+                            "obs_action reg_float_scale offset must be omitted or 0",
+                        ));
+                    }
+                }
+                ObsActionKind::TlsFloatScale | ObsActionKind::ArrayClamp | ObsActionKind::MemFloatClamp => {
+                    if !is_x_reg(reg) {
+                        return Err(PnkError::new(
+                            "schema:op.reg",
+                            format!("obs_action {} reg must be x0..x28, got {reg:?}", action.as_str()),
+                        ));
+                    }
+                }
+            }
+            let count = match t.get("count") {
+                None => 1u16,
+                Some(v) => match v.as_integer() {
+                    Some(n) if (1..=32).contains(&n) => n as u16,
+                    _ => return Err(PnkError::new("schema:op.count", "obs_action count must be 1..=32")),
+                },
+            };
+            let stride = match t.get("stride") {
+                None => 4u16,
+                Some(v) => match v.as_integer() {
+                    Some(n) if (4..=256).contains(&n) && n % 4 == 0 => n as u16,
+                    _ => {
+                        return Err(PnkError::new(
+                            "schema:op.stride",
+                            "obs_action stride must be 4..=256 and a multiple of 4",
+                        ));
+                    }
+                },
+            };
+            let scale = opt_f32(t, "scale", scope)?;
+            if let Some(s) = scale
+                && s <= 0.0
+            {
+                return Err(PnkError::new("schema:op.scale", "obs_action scale must be > 0.0"));
+            }
+            let min = opt_f32(t, "min", scope)?;
+            let max = opt_f32(t, "max", scope)?;
+            if let (Some(lo), Some(hi)) = (min, max)
+                && lo > hi
+            {
+                return Err(PnkError::new("schema:op.max", "obs_action requires min <= max"));
+            }
+            match action {
+                ObsActionKind::TlsFloatScale | ObsActionKind::RegFloatScale => {
+                    if scale.is_none() {
+                        return Err(PnkError::new(
+                            "schema:op.scale",
+                            format!("obs_action {} requires `scale`", action.as_str()),
+                        ));
+                    }
+                }
+                ObsActionKind::ArrayClamp | ObsActionKind::MemFloatClamp => {
+                    if scale.is_none() && min.is_none() && max.is_none() {
+                        return Err(PnkError::new(
+                            "schema:op.obs_action",
+                            format!(
+                                "obs_action {} requires at least one of scale, min, or max",
+                                action.as_str()
+                            ),
+                        ));
+                    }
+                }
+            }
+            let anchor = match opt_str(t, "anchor", scope)? {
+                None => None,
+                Some(s) if !s.trim().is_empty() => Some(s.to_string()),
+                Some(_) => {
+                    return Err(PnkError::new("schema:op.anchor", "obs_action anchor must be non-empty"));
+                }
+            };
+            let load_adaptive = match t.get("load_adaptive") {
+                None => None,
+                Some(v) => Some(parse_load_adaptive(v, scope)?),
+            };
+            (
+                Some(site),
+                Some(expect),
+                TypedPatchOp::ObsAction {
+                    action,
+                    reg: reg.to_string(),
+                    offset,
+                    count,
+                    stride,
+                    scale,
+                    min,
+                    max,
+                    anchor,
+                    load_adaptive,
                 },
             )
         }

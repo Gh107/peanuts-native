@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use pnk_format::PnkError;
 use pnk_format::internal::{opt_str, opt_table, parse_strict_toml, req_str, req_table};
+use pnk_format::{PnkError, validate_zero_game_data};
 use serde::{Deserialize, Deserializer, Serialize};
 use toml::Value;
 
@@ -527,8 +527,20 @@ pub struct DriverPredicate {
     pub gpu_device: Option<u32>,
     #[serde(default)]
     pub gpu_device_mask: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, String>,
     #[serde(default)]
     pub raw_terms: Vec<String>,
+}
+
+/// One structured recommendation or setting action inside `[[driver_rules]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DriverAction {
+    Driver { value: String },
+    Option { name: String, value: String },
+    Setting { key: String, value: String },
 }
 
 /// Declarative driver recommendation or option toggle rule (`[[driver_rules]]`).
@@ -543,6 +555,8 @@ pub struct DriverRule {
     pub set_option: Option<String>,
     #[serde(default)]
     pub set_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<DriverAction>,
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -558,6 +572,8 @@ pub struct GameOption {
     pub default: bool,
     #[serde(default = "default_restart")]
     pub scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
     #[serde(default)]
     pub implies: Option<String>,
     #[serde(default)]
@@ -566,6 +582,131 @@ pub struct GameOption {
     pub group: Option<String>,
     #[serde(default)]
     pub bind_patch_set: Option<String>,
+}
+
+/// One depth-only mesh prepass cut pair (`[shader_hints].mesh_prepass_cut`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MeshPrepassCut {
+    pub prepass_mesh: String,
+    pub colour_mesh: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_map: Option<String>,
+}
+
+/// One optional vegetation mesh shader cut pair (`[shader_hints].mesh_vegetation_cut`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MeshVegetationCut {
+    pub prepass_mesh: String,
+    pub colour_mesh: String,
+}
+
+/// Shader-keyed runtime and replay hints (`[shader_hints]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ShaderHints {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fs_nan_zero: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_occlusion: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_prepass_cut: Vec<MeshPrepassCut>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_vegetation_cut: Vec<MeshVegetationCut>,
+}
+
+impl ShaderHints {
+    pub fn is_empty(&self) -> bool {
+        self.fs_nan_zero.is_empty()
+            && self.skip_layers.is_empty()
+            && self.mesh_occlusion.is_empty()
+            && self.mesh_prepass_cut.is_empty()
+            && self.mesh_vegetation_cut.is_empty()
+    }
+}
+
+/// Dynamic resolution palette location and expected scales (`[[resolution_presets.scene_scale_palette]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SceneScalePaletteSpec {
+    pub romfs_path: String,
+    pub member_match: String,
+    #[serde(default)]
+    pub expected_scales: Vec<String>,
+}
+
+/// Upscaler output size for a graphics scale choice (`[[resolution_presets.scene_output]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SceneOutputSpec {
+    pub window_choice: String,
+    pub size: String,
+    pub status: String,
+}
+
+/// Combined window + 3D scene resolution preset (`[[resolution_presets.res_preset]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ResPresetSpec {
+    pub id: String,
+    pub window_choice: String,
+    pub scene: String,
+    pub label: String,
+}
+
+/// Migration mapping from a retired preset ID to a current preset ID (`[[resolution_presets.res_preset_from]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ResPresetFromSpec {
+    pub old_id: String,
+    pub target_id: String,
+}
+
+/// Advanced 3D scene scale choice (`[[resolution_presets.scene_scale]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SceneScaleSpec {
+    pub name: String,
+    pub scale: String,
+    pub mode: String,
+    pub label: String,
+}
+
+/// Structured dynamic resolution palette and preset definitions (`[resolution_presets]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ResolutionPresetsSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_scale_palette: Vec<SceneScalePaletteSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_output: Vec<SceneOutputSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub res_preset: Vec<ResPresetSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub res_preset_from: Vec<ResPresetFromSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_scale: Vec<SceneScaleSpec>,
+}
+
+impl ResolutionPresetsSpec {
+    pub fn is_empty(&self) -> bool {
+        self.scene_scale_palette.is_empty()
+            && self.scene_output.is_empty()
+            && self.res_preset.is_empty()
+            && self.res_preset_from.is_empty()
+            && self.scene_scale.is_empty()
+    }
+}
+
+/// Declarative RomFS path substitution (`[[romfs_substitute]]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RomfsSubstituteSpec {
+    pub target: String,
+    pub replacement: String,
 }
 
 fn default_restart() -> String {
@@ -680,6 +821,12 @@ pub struct RuntimeProfile {
     pub driver_rules: Vec<DriverRule>,
     #[serde(default)]
     pub options: Vec<GameOption>,
+    #[serde(default, skip_serializing_if = "ShaderHints::is_empty")]
+    pub shader_hints: ShaderHints,
+    #[serde(default, skip_serializing_if = "ResolutionPresetsSpec::is_empty")]
+    pub resolution_presets: ResolutionPresetsSpec,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub romfs_substitute: Vec<RomfsSubstituteSpec>,
     #[serde(default)]
     pub metadata: ProfileMetadata,
     #[serde(
@@ -703,11 +850,187 @@ impl Default for RuntimeProfile {
             policies: PoliciesSpec::default(),
             driver_rules: Vec::new(),
             options: Vec::new(),
+            shader_hints: ShaderHints::default(),
+            resolution_presets: ResolutionPresetsSpec::default(),
+            romfs_substitute: Vec::new(),
             metadata: ProfileMetadata::default(),
             driver_overrides: BTreeMap::new(),
             legacy_env: BTreeMap::new(),
         }
     }
+}
+
+fn is_shader_hash(s: &str) -> bool {
+    (8..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_safe_romfs_rel_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.starts_with("exefs:")
+        || trimmed.starts_with("sdcard:")
+    {
+        return false;
+    }
+    let rel = trimmed.strip_prefix("romfs:").unwrap_or(trimmed);
+    !rel.is_empty() && rel.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+fn is_valid_wxh(s: &str) -> bool {
+    let Some((w, h)) = s.split_once('x').or_else(|| s.split_once('X')) else {
+        return false;
+    };
+    w.parse::<u32>().is_ok_and(|n| n > 0) && h.parse::<u32>().is_ok_and(|n| n > 0)
+}
+
+fn is_valid_res_preset_scene(scene: &str) -> bool {
+    if scene == "default" {
+        return true;
+    }
+    if let Some(rest) = scene.strip_prefix("floor:").or_else(|| scene.strip_prefix("fixed:")) {
+        return rest.parse::<u32>().is_ok_and(|h| h > 0);
+    }
+    false
+}
+
+fn validate_shader_hints(hints: &ShaderHints) -> Result<(), PnkError> {
+    for (field, hashes) in [
+        ("fs_nan_zero", &hints.fs_nan_zero),
+        ("skip_layers", &hints.skip_layers),
+        ("mesh_occlusion", &hints.mesh_occlusion),
+    ] {
+        for h in hashes {
+            if !is_shader_hash(h) {
+                return Err(PnkError::new(
+                    format!("schema:shader_hints.{field}"),
+                    format!("shader_hints.{field} entry {h:?} must be 8..=64 hex digits"),
+                ));
+            }
+        }
+    }
+    for (idx, cut) in hints.mesh_prepass_cut.iter().enumerate() {
+        if !is_shader_hash(&cut.prepass_mesh) || !is_shader_hash(&cut.colour_mesh) {
+            return Err(PnkError::new(
+                "schema:shader_hints.mesh_prepass_cut",
+                format!("shader_hints.mesh_prepass_cut[{idx}] shader hashes must be 8..=64 hex digits"),
+            ));
+        }
+    }
+    for (idx, cut) in hints.mesh_vegetation_cut.iter().enumerate() {
+        if !is_shader_hash(&cut.prepass_mesh) || !is_shader_hash(&cut.colour_mesh) {
+            return Err(PnkError::new(
+                "schema:shader_hints.mesh_vegetation_cut",
+                format!("shader_hints.mesh_vegetation_cut[{idx}] shader hashes must be 8..=64 hex digits"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_resolution_presets(presets: &ResolutionPresetsSpec) -> Result<(), PnkError> {
+    for (idx, pal) in presets.scene_scale_palette.iter().enumerate() {
+        if !is_safe_romfs_rel_path(&pal.romfs_path) {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_scale_palette",
+                format!(
+                    "scene_scale_palette[{idx}].romfs_path {:?} must be a safe relative RomFS path",
+                    pal.romfs_path
+                ),
+            ));
+        }
+        validate_zero_game_data(&pal.romfs_path)?;
+        if pal.member_match.trim().is_empty() {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_scale_palette",
+                format!("scene_scale_palette[{idx}].member_match must be non-empty"),
+            ));
+        }
+        if pal.expected_scales.is_empty() || pal.expected_scales.iter().any(|s| s.trim().is_empty()) {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_scale_palette",
+                format!("scene_scale_palette[{idx}].expected_scales must contain non-empty scale values"),
+            ));
+        }
+    }
+    for (idx, out) in presets.scene_output.iter().enumerate() {
+        if out.window_choice.trim().is_empty() {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_output",
+                format!("scene_output[{idx}].window_choice must be non-empty"),
+            ));
+        }
+        if !is_valid_wxh(&out.size) {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_output",
+                format!("scene_output[{idx}].size {:?} must match <W>x<H>", out.size),
+            ));
+        }
+        if !matches!(out.status.as_str(), "measured" | "open") {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_output",
+                format!(
+                    "scene_output[{idx}].status {:?} must be \"measured\" or \"open\"",
+                    out.status
+                ),
+            ));
+        }
+    }
+    for (idx, p) in presets.res_preset.iter().enumerate() {
+        if p.id.trim().is_empty() || p.window_choice.trim().is_empty() || p.label.trim().is_empty() {
+            return Err(PnkError::new(
+                "schema:resolution_presets.res_preset",
+                format!("res_preset[{idx}] requires non-empty id, window_choice, and label"),
+            ));
+        }
+        if !is_valid_res_preset_scene(&p.scene) {
+            return Err(PnkError::new(
+                "schema:resolution_presets.res_preset",
+                format!(
+                    "res_preset[{idx}].scene {:?} must be \"default\", \"floor:<H>\", or \"fixed:<H>\"",
+                    p.scene
+                ),
+            ));
+        }
+    }
+    for (idx, m) in presets.res_preset_from.iter().enumerate() {
+        if m.old_id.trim().is_empty() || m.target_id.trim().is_empty() || m.old_id == m.target_id {
+            return Err(PnkError::new(
+                "schema:resolution_presets.res_preset_from",
+                format!("res_preset_from[{idx}] requires distinct non-empty old_id and target_id"),
+            ));
+        }
+    }
+    for (idx, s) in presets.scene_scale.iter().enumerate() {
+        if s.name.trim().is_empty() || s.scale.trim().is_empty() || s.label.trim().is_empty() {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_scale",
+                format!("scene_scale[{idx}] requires non-empty name, scale, and label"),
+            ));
+        }
+        if !matches!(s.mode.as_str(), "fixed" | "floor") {
+            return Err(PnkError::new(
+                "schema:resolution_presets.scene_scale",
+                format!("scene_scale[{idx}].mode {:?} must be \"fixed\" or \"floor\"", s.mode),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_romfs_substitutes(subs: &[RomfsSubstituteSpec]) -> Result<(), PnkError> {
+    for (idx, sub) in subs.iter().enumerate() {
+        if !is_safe_romfs_rel_path(&sub.target) || !is_safe_romfs_rel_path(&sub.replacement) {
+            return Err(PnkError::new(
+                "schema:romfs_substitute",
+                format!("romfs_substitute[{idx}] target and replacement must be safe relative RomFS paths"),
+            ));
+        }
+        validate_zero_game_data(&sub.target)?;
+        validate_zero_game_data(&sub.replacement)?;
+    }
+    Ok(())
 }
 
 fn validate_extra_scalars(extra: &BTreeMap<String, Value>, group: &str) -> Result<(), PnkError> {
@@ -779,6 +1102,9 @@ pub fn parse_runtime_toml(bytes: &[u8]) -> Result<RuntimeProfile, PnkError> {
     validate_extra_scalars(&parsed.policies.nvn.extra, "nvn")?;
     validate_extra_scalars(&parsed.policies.host.extra, "host")?;
     validate_extra_scalars(&parsed.policies.power.extra, "power")?;
+    validate_shader_hints(&parsed.shader_hints)?;
+    validate_resolution_presets(&parsed.resolution_presets)?;
+    validate_romfs_substitutes(&parsed.romfs_substitute)?;
     // Overrides for a driver this library does not know stay without effect: no phone it runs on has that driver.
     Ok(parsed)
 }
@@ -787,6 +1113,9 @@ pub fn parse_runtime_toml(bytes: &[u8]) -> Result<RuntimeProfile, PnkError> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct RuntimeMemory {
+    pub mem_reserve: Option<u64>,
+    pub mem_alias: Option<u64>,
+    pub sys_resource: Option<u64>,
     pub app_pool_bytes: Option<u64>,
     pub heap_size_bytes: Option<u64>,
     pub stack_size_kb: Option<u32>,
@@ -884,6 +1213,9 @@ fn parse_runtime_config_map(bytes: &[u8]) -> Result<RuntimeConfig, PnkError> {
                 None => None,
             };
             RuntimeMemory {
+                mem_reserve: opt_u64_toml(m, "mem_reserve", "memory")?,
+                mem_alias: opt_u64_toml(m, "mem_alias", "memory")?,
+                sys_resource: opt_u64_toml(m, "sys_resource", "memory")?,
                 app_pool_bytes: opt_u64_toml(m, "app_pool_bytes", "memory")?,
                 heap_size_bytes: opt_u64_toml(m, "heap_size_bytes", "memory")?,
                 stack_size_kb: opt_u32_toml(m, "stack_size_kb", "memory")?,

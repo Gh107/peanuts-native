@@ -179,3 +179,70 @@ fn a_kits_tail_keys_reach_the_configuration() {
         assert_eq!(load(&serialize_runtime_toml(&again).unwrap()), want);
     }
 }
+
+/// Switch 2 kit fields added in `pnk-crates` `12cadd3` (`shader_hints`, `resolution_presets`,
+/// `romfs_substitute`, multi-action `recommend`, `feature.*` predicates, and `option value=`).
+#[test]
+fn switch2_profile_fields_round_trip_into_rt_config() {
+    let tid = "010000000000BEEF";
+    let tsv = concat!(
+        "title_id\t010000000000BEEF\n",
+        "program_id\t010000000000BEEF\n",
+        "name\tSynthetic Switch 2 Game\n",
+        "romfs_substitute\tTex/a.bntx.zs\tTex/b.bntx.zs\n",
+        "graphics_scale\t1920x1080\t0\thandheld\n",
+        "graphics_scale\t1280x720\t2\thandheld\n",
+        "scene_scale_palette\tPack/Bootup.pack.zs\tModelParam\t0.75,0.5\n",
+        "scene_output\t1920x1080\t1920x1080\tmeasured\n",
+        "res_preset\tquality\t1920x1080\tdefault\tQuality\n",
+        "res_preset\tperf\t1280x720\tfixed:540\tPerformance\n",
+        "res_preset_from\told-perf\tperf\n",
+        "scene_scale\t720p\t0.6667\tfixed\tFixed 0.6667\n",
+        "fs_nan_zero\t0123456789abcdef\n",
+        "skip_layers\tfedcba9876543210\n",
+        "mesh_occlusion\t0011223344556677\n",
+        "mesh_prepass_cut\t1111222233334444\t5555666677778888\t5:6\n",
+        "mesh_vegetation_cut\t9999aaaabbbbcccc\tddddeeeeffff0000\n",
+        "recommend\tgpu.vendor=0x5143,driver.id=18,feature.synthetic=1\tfps_cap=30\toption.DM_VK_PUSH_DELTA=on\toption.DM_VK_TS_GAIN=on\n",
+        "option\tDM_VK_TS_GAIN\tGain\tScales timestamps\tlive\tvalue=53\tdefault=off\n",
+    );
+    let conv = convert_game_tsv(tid, tsv.as_bytes()).expect("switch2 game.tsv converts");
+    let toml = serialize_runtime_toml(&conv.runtime).expect("serialize runtime.toml");
+    let reparsed = pnk_profile::parse_runtime_toml(toml.as_bytes()).expect("reparse runtime.toml");
+
+    assert_eq!(reparsed.shader_hints.fs_nan_zero, vec!["0123456789abcdef"]);
+    assert_eq!(reparsed.shader_hints.skip_layers, vec!["fedcba9876543210"]);
+    assert_eq!(
+        reparsed.shader_hints.mesh_occlusion,
+        vec!["0011223344556677"]
+    );
+    assert_eq!(reparsed.shader_hints.mesh_prepass_cut.len(), 1);
+    assert_eq!(
+        reparsed.shader_hints.mesh_prepass_cut[0]
+            .input_map
+            .as_deref(),
+        Some("5:6")
+    );
+    assert_eq!(reparsed.shader_hints.mesh_vegetation_cut.len(), 1);
+    assert_eq!(reparsed.resolution_presets.scene_scale_palette.len(), 1);
+    assert_eq!(reparsed.resolution_presets.scene_output.len(), 1);
+    assert_eq!(reparsed.resolution_presets.res_preset.len(), 2);
+    assert_eq!(reparsed.resolution_presets.res_preset_from.len(), 1);
+    assert_eq!(reparsed.resolution_presets.scene_scale.len(), 1);
+    assert_eq!(reparsed.romfs_substitute.len(), 1);
+    assert_eq!(reparsed.driver_rules.len(), 1);
+    assert_eq!(
+        reparsed.driver_rules[0]
+            .when
+            .features
+            .get("synthetic")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(reparsed.driver_rules[0].actions.len(), 3);
+    assert_eq!(reparsed.options.len(), 1);
+    assert_eq!(reparsed.options[0].value.as_deref(), Some("53"));
+
+    let cfg = PnEngineConfig::from_runtime_toml(&toml).expect("load into PnEngineConfig");
+    assert_eq!(cfg.identity.title_id, 0x0100_0000_0000_BEEF);
+}

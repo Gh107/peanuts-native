@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::runtime::{DriverPredicate, DriverRule, GameOption, RuntimeProfile};
+use crate::runtime::{
+    DriverAction, DriverPredicate, DriverRule, GameOption, MeshPrepassCut, MeshVegetationCut, ResPresetFromSpec,
+    ResPresetSpec, RomfsSubstituteSpec, RuntimeProfile, SceneOutputSpec, SceneScalePaletteSpec, SceneScaleSpec,
+};
 
 /// Error during `game.tsv` parsing or conversion.
 #[derive(Debug, Error)]
@@ -65,6 +68,12 @@ pub struct ShaderMigrationData {
     pub subgroup_one_lane: Vec<String>,
     pub mesh_prepass_cut: Vec<String>,
     pub mesh_vegetation_cut: Vec<String>,
+    /// Pixel shader keys whose NaN fragment outputs are clamped to zero.
+    pub fs_nan_zero: Vec<String>,
+    /// Pixel shader keys whose covered layers can be skipped optionally.
+    pub skip_layers: Vec<String>,
+    /// Task shader keys eligible for mesh occlusion culling.
+    pub mesh_occlusion: Vec<String>,
     /// Pixel shader key after whose draw a depth-only D16 pass ends where the driver asks for it.
     pub depth_split_after: Option<String>,
     /// `(shader_key, location)` pairs whose fragment input at `location` needs centroid interpolation.
@@ -129,9 +138,14 @@ fn parse_u64_hex_or_dec(s: &str, game_id: &str, line: usize) -> Result<u64, Conv
     }
 }
 
+fn is_action_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
 fn parse_recommend_rule(cols: &[String]) -> DriverRule {
     let pred_raw = cols.first().map(String::as_str).unwrap_or("");
-    let action_raw = cols.get(1).map(String::as_str).unwrap_or("");
     let mut pred = DriverPredicate::default();
 
     if pred_raw == "any" {
@@ -151,6 +165,13 @@ fn parse_recommend_rule(cols: &[String]) -> DriverRule {
                 pred.gpu_device_mask = Some(term.to_string());
             } else if term.starts_with("driver.version") {
                 pred.driver_version_expr.push(term.to_string());
+            } else if let Some(feat_rest) = term.strip_prefix("feature.")
+                && let Some((feat_name, feat_val)) = feat_rest.split_once('=')
+                && !feat_name.is_empty()
+                && !feat_name.ends_with(['!', '>', '<'])
+                && !feat_val.is_empty()
+            {
+                pred.features.insert(feat_name.to_string(), feat_val.to_string());
             }
         }
     }
@@ -159,22 +180,63 @@ fn parse_recommend_rule(cols: &[String]) -> DriverRule {
         when: pred,
         ..Default::default()
     };
-    if let Some(drv) = action_raw.strip_prefix("driver=") {
-        rule.recommend = Some(if drv == "18" {
-            "turnip".into()
-        } else {
-            format!("driver_{drv}")
-        });
-    } else if let Some(opt) = action_raw.strip_prefix("option.") {
-        rule.set_option = Some(opt.to_string());
-    } else if !action_raw.is_empty() {
-        rule.set_policy = Some(action_raw.to_string());
-    }
-    if cols.len() > 2 {
-        let note = cols[2..].join(" ").trim().to_string();
-        if !note.is_empty() {
-            rule.note = Some(note);
+    let mut note_parts = Vec::new();
+    let mut opt_legacy_parts = Vec::new();
+
+    for col in cols.iter().skip(1) {
+        for tok in col.split_whitespace() {
+            if let Some((k, v)) = tok.split_once('=')
+                && is_action_key(k)
+                && !v.is_empty()
+            {
+                if k == "driver" {
+                    let mapped = match v {
+                        "18" => "turnip".to_string(),
+                        "system" => "system".to_string(),
+                        other if other.bytes().all(|b| b.is_ascii_digit()) => format!("driver_{other}"),
+                        other => other.to_string(),
+                    };
+                    if rule.recommend.is_none() {
+                        rule.recommend = Some(mapped.clone());
+                    }
+                    rule.actions.push(DriverAction::Driver { value: mapped });
+                } else if let Some(opt_name) = k.strip_prefix("option.")
+                    && !opt_name.is_empty()
+                {
+                    let rendered = format!("{opt_name}={v}");
+                    opt_legacy_parts.push(rendered);
+                    rule.actions.push(DriverAction::Option {
+                        name: opt_name.to_string(),
+                        value: v.to_string(),
+                    });
+                } else {
+                    if rule.set_policy.is_none() {
+                        rule.set_policy = Some(format!("{k}={v}"));
+                    }
+                    rule.actions.push(DriverAction::Setting {
+                        key: k.to_string(),
+                        value: v.to_string(),
+                    });
+                }
+            } else if let Some(opt_name) = tok.strip_prefix("option.")
+                && !opt_name.is_empty()
+            {
+                opt_legacy_parts.push(opt_name.to_string());
+                rule.actions.push(DriverAction::Option {
+                    name: opt_name.to_string(),
+                    value: "on".to_string(),
+                });
+            } else {
+                note_parts.push(tok.to_string());
+            }
         }
+    }
+
+    if !opt_legacy_parts.is_empty() {
+        rule.set_option = Some(opt_legacy_parts.join(" "));
+    }
+    if !note_parts.is_empty() {
+        rule.note = Some(note_parts.join(" "));
     }
     rule
 }
@@ -193,6 +255,7 @@ fn parse_option_row(cols: &[String], game_id: &str, line: usize) -> Result<GameO
         description: cols[2].clone(),
         default: false,
         scope: "restart".into(),
+        value: None,
         implies: None,
         needs: None,
         group: None,
@@ -202,6 +265,10 @@ fn parse_option_row(cols: &[String], game_id: &str, line: usize) -> Result<GameO
         for tok in col.split_whitespace() {
             if tok == "live" || tok == "restart" {
                 opt.scope = tok.to_string();
+            } else if let Some(v) = tok.strip_prefix("value=") {
+                opt.value = Some(v.to_string());
+            } else if let Some(v) = tok.strip_prefix("default=") {
+                opt.default = matches!(v, "1" | "on" | "true");
             } else if let Some(v) = tok.strip_prefix("implies=") {
                 opt.implies = Some(v.to_string());
             } else if let Some(v) = tok.strip_prefix("needs=") {
@@ -394,7 +461,23 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 bump(KeyBucket::RuntimePlay);
             }
             "romfs_substitute" => {
+                let parts: Vec<&str> = if vals.len() >= 2 {
+                    vec![vals[0].as_str(), vals[1].as_str()]
+                } else {
+                    first.split_whitespace().collect()
+                };
+                if parts.len() < 2 || parts[0].is_empty() || parts[1].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "romfs_substitute requires <target> and <replacement>".into(),
+                    });
+                }
                 content.romfs_substitute.push(joined);
+                runtime.romfs_substitute.push(RomfsSubstituteSpec {
+                    target: parts[0].to_string(),
+                    replacement: parts[1].to_string(),
+                });
                 bump(KeyBucket::Content);
             }
             "romfs_check" => {
@@ -427,6 +510,98 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             }
             "scene_arg" => {
                 runtime.metadata.scene_arg.push(joined);
+                bump(KeyBucket::RuntimePlay);
+            }
+            "scene_scale_palette" => {
+                if vals.len() < 3 || vals[0].is_empty() || vals[1].is_empty() || vals[2].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "scene_scale_palette requires <romfs_path> <member_match> <expected_scales>".into(),
+                    });
+                }
+                let expected_scales: Vec<String> = vals[2]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if expected_scales.is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "scene_scale_palette expected_scales must not be empty".into(),
+                    });
+                }
+                runtime
+                    .resolution_presets
+                    .scene_scale_palette
+                    .push(SceneScalePaletteSpec {
+                        romfs_path: vals[0].clone(),
+                        member_match: vals[1].clone(),
+                        expected_scales,
+                    });
+                bump(KeyBucket::RuntimePlay);
+            }
+            "scene_output" => {
+                if vals.len() < 3 || vals[0].is_empty() || vals[1].is_empty() || vals[2].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "scene_output requires <window_choice> <WxH> <measured|open>".into(),
+                    });
+                }
+                runtime.resolution_presets.scene_output.push(SceneOutputSpec {
+                    window_choice: vals[0].clone(),
+                    size: vals[1].clone(),
+                    status: vals[2].clone(),
+                });
+                bump(KeyBucket::RuntimePlay);
+            }
+            "res_preset" => {
+                if vals.len() < 4 || vals[0].is_empty() || vals[1].is_empty() || vals[2].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "res_preset requires <id> <window_choice> <scene> <label>".into(),
+                    });
+                }
+                runtime.resolution_presets.res_preset.push(ResPresetSpec {
+                    id: vals[0].clone(),
+                    window_choice: vals[1].clone(),
+                    scene: vals[2].clone(),
+                    label: vals[3..].join(" ").trim().to_string(),
+                });
+                bump(KeyBucket::RuntimePlay);
+            }
+            "res_preset_from" => {
+                if vals.len() < 2 || vals[0].is_empty() || vals[1].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "res_preset_from requires <old_id> <target_id>".into(),
+                    });
+                }
+                runtime.resolution_presets.res_preset_from.push(ResPresetFromSpec {
+                    old_id: vals[0].clone(),
+                    target_id: vals[1].clone(),
+                });
+                bump(KeyBucket::RuntimePlay);
+            }
+            "scene_scale" => {
+                if vals.len() < 4 || vals[0].is_empty() || vals[1].is_empty() || vals[2].is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "scene_scale requires <name> <scale> <fixed|floor> <label>".into(),
+                    });
+                }
+                runtime.resolution_presets.scene_scale.push(SceneScaleSpec {
+                    name: vals[0].clone(),
+                    scale: vals[1].clone(),
+                    mode: vals[2].clone(),
+                    label: vals[3..].join(" ").trim().to_string(),
+                });
                 bump(KeyBucket::RuntimePlay);
             }
 
@@ -699,7 +874,11 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             // --- Driver rules & Options (runtime.toml `play`) ---
             "recommend" => {
                 let rule = parse_recommend_rule(vals);
-                if rule.set_policy.as_deref() == Some("pso_async=off") && rule.when.any {
+                let has_pso_async_off = rule.set_policy.as_deref() == Some("pso_async=off")
+                    || rule.actions.iter().any(
+                        |a| matches!(a, DriverAction::Setting { key, value } if key == "pso_async" && value == "off"),
+                    );
+                if has_pso_async_off && rule.when.any {
                     runtime.policies.gpu.pso_async = "sync_on_frame".into();
                 }
                 runtime.driver_rules.push(rule);
@@ -744,11 +923,72 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 bump(KeyBucket::Shaders);
             }
             "mesh_prepass_cut" => {
+                let toks: Vec<&str> = vals.iter().flat_map(|v| v.split_whitespace()).collect();
+                if toks.len() < 2 {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "mesh_prepass_cut requires <prepass_mesh> <colour_mesh> [<map>]".into(),
+                    });
+                }
                 shaders.mesh_prepass_cut.push(joined);
+                runtime.shader_hints.mesh_prepass_cut.push(MeshPrepassCut {
+                    prepass_mesh: toks[0].to_string(),
+                    colour_mesh: toks[1].to_string(),
+                    input_map: toks
+                        .get(2)
+                        .copied()
+                        .filter(|m| !m.is_empty() && *m != "-")
+                        .map(str::to_string),
+                });
                 bump(KeyBucket::Shaders);
             }
             "mesh_vegetation_cut" => {
+                let toks: Vec<&str> = vals.iter().flat_map(|v| v.split_whitespace()).collect();
+                if toks.len() < 2 {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "mesh_vegetation_cut requires <prepass_mesh> <colour_mesh>".into(),
+                    });
+                }
                 shaders.mesh_vegetation_cut.push(joined);
+                runtime.shader_hints.mesh_vegetation_cut.push(MeshVegetationCut {
+                    prepass_mesh: toks[0].to_string(),
+                    colour_mesh: toks[1].to_string(),
+                });
+                bump(KeyBucket::Shaders);
+            }
+            "fs_nan_zero" | "skip_layers" | "mesh_occlusion" => {
+                let hashes: Vec<String> = vals
+                    .iter()
+                    .flat_map(|v| v.split([',', ' ', '\t']))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if hashes.is_empty() {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: format!("{key} needs at least one shader hash"),
+                    });
+                }
+                match key.as_str() {
+                    "fs_nan_zero" => {
+                        shaders.fs_nan_zero.extend(hashes.iter().cloned());
+                        runtime.shader_hints.fs_nan_zero.extend(hashes);
+                    }
+                    "skip_layers" => {
+                        shaders.skip_layers.extend(hashes.iter().cloned());
+                        runtime.shader_hints.skip_layers.extend(hashes);
+                    }
+                    "mesh_occlusion" => {
+                        shaders.mesh_occlusion.extend(hashes.iter().cloned());
+                        runtime.shader_hints.mesh_occlusion.extend(hashes);
+                    }
+                    _ => unreachable!(),
+                }
                 bump(KeyBucket::Shaders);
             }
             "depth_split_after" => {

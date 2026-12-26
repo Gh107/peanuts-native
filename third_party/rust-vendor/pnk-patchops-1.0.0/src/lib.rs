@@ -10,8 +10,8 @@ mod patches;
 
 pub use anchors::{AnchorEntry, AnchorKind, AnchorsManifest, parse_anchors, parse_anchors_with_capabilities};
 pub use patches::{
-    AspectFormula, PatchManifest, PatchSite, RawCut, TypedPatch, TypedPatchOp, parse_byte_pattern, parse_hex_bytes,
-    parse_patches, parse_patches_with_capabilities,
+    AspectFormula, ObsActionKind, ObsLoadAdaptive, PatchManifest, PatchSite, RawCut, TypedPatch, TypedPatchOp,
+    parse_byte_pattern, parse_hex_bytes, parse_patches, parse_patches_with_capabilities,
 };
 
 #[cfg(test)]
@@ -105,5 +105,134 @@ pattern = "E0 03 1F AA ?? ?? ?? 94"
         assert_eq!(parsed.anchors.len(), 1);
         assert_eq!(parsed.anchors[0].kind, AnchorKind::CodeHook);
         assert_eq!(parsed.anchors[0].pattern.as_ref().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn parses_switch2_typed_ops_frame_step_code_word_and_obs_action() {
+        let toml = br#"format = "patch-ops/1"
+
+[[op]]
+id = "fstep-main"
+op = "frame_step"
+site = 0x1200
+expect = "1F 20 03 D5"
+mode = "vsync_hold"
+target_fps = 60
+hold_vsyncs = true
+state_slot = "frame_state"
+
+[[op]]
+id = "cw-startup"
+op = "code_word"
+site = 0x2400
+expect = "00 00 80 D2 00 00 80 D2"
+replace = "20 00 80 D2 C0 03 5F D6"
+
+[[op]]
+id = "obs-tls-scale"
+op = "obs_action"
+site = 0x3000
+expect = "E0 03 1F AA"
+action = "tls_float_scale"
+reg = "x19"
+offset = 0x48
+scale = 1.25
+anchor = "game.view.scale"
+load_adaptive = { metric = "gpu_ms", low = 10.0, high = 16.0, min_scale = 0.75 }
+
+[[op]]
+id = "obs-array-clamp"
+op = "obs_action"
+site = 0x3100
+expect = "E1 03 1F AA"
+action = "array_clamp"
+reg = "x0"
+offset = 0x10
+count = 4
+stride = 4
+min = 1.0
+max = 250.0
+
+[[op]]
+id = "obs-reg-scale"
+op = "obs_action"
+site = 0x3200
+expect = "00 10 2E 1E"
+action = "reg_float_scale"
+reg = "s0"
+scale = 0.85
+"#;
+        let caps_off = Capabilities::default();
+        assert_eq!(
+            parse_patches_with_capabilities(toml, &caps_off).unwrap_err().code,
+            "capability"
+        );
+        let mut caps_on = Capabilities::default();
+        caps_on.typed_patches = true;
+        let parsed = parse_patches_with_capabilities(toml, &caps_on).unwrap();
+        assert_eq!(parsed.ops.len(), 5);
+        assert!(matches!(
+            &parsed.ops[0].op,
+            TypedPatchOp::FrameStep { mode, target_fps: Some(60), hold_vsyncs: true, state_slot: Some(slot) }
+                if mode == "vsync_hold" && slot == "frame_state"
+        ));
+        assert!(matches!(
+            &parsed.ops[1].op,
+            TypedPatchOp::CodeWord { replace } if replace.len() == 8
+        ));
+        assert!(matches!(
+            &parsed.ops[2].op,
+            TypedPatchOp::ObsAction {
+                action: ObsActionKind::TlsFloatScale,
+                reg,
+                offset: 0x48,
+                load_adaptive: Some(env),
+                ..
+            } if reg == "x19" && env.metric == "gpu_ms" && (env.min_scale - 0.75).abs() < 1e-6
+        ));
+        assert!(matches!(
+            &parsed.ops[3].op,
+            TypedPatchOp::ObsAction {
+                action: ObsActionKind::ArrayClamp,
+                count: 4,
+                stride: 4,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &parsed.ops[4].op,
+            TypedPatchOp::ObsAction { action: ObsActionKind::RegFloatScale, reg, offset: 0, .. } if reg == "s0"
+        ));
+
+        // Reject invalid cases
+        for (bad, want_code) in [
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"code_word\"\nsite = 0x102\nexpect = \"1F 20 03 D5\"\nreplace = \"00 00 80 D2\"\n",
+                "schema:op.site",
+            ),
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"code_word\"\nsite = 0x100\nexpect = \"1F 20 03 D5\"\nreplace = \"00 00 80 D2 1F 20 03 D5\"\n",
+                "schema:op.replace",
+            ),
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"frame_step\"\nsite = 0x100\nexpect = \"1F 20 03 D5\"\nmode = \"bogus\"\n",
+                "schema:op.mode",
+            ),
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"obs_action\"\nsite = 0x100\nexpect = \"1F 20 03 D5\"\naction = \"reg_float_scale\"\nreg = \"x0\"\nscale = 1.0\n",
+                "schema:op.reg",
+            ),
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"obs_action\"\nsite = 0x100\nexpect = \"1F 20 03 D5\"\naction = \"array_clamp\"\nreg = \"x0\"\nmin = 10.0\nmax = 2.0\n",
+                "schema:op.max",
+            ),
+            (
+                "format = \"patch-ops/1\"\n[[op]]\nop = \"obs_action\"\nsite = 0x100\nexpect = \"1F 20 03 D5\"\naction = \"tls_float_scale\"\nreg = \"x1\"\nscale = 1.0\nload_adaptive = { metric = \"gpu_ms\", low = 16.0, high = 10.0, min_scale = 0.5 }\n",
+                "schema:op[0].load_adaptive",
+            ),
+        ] {
+            let err = parse_patches(bad.as_bytes()).unwrap_err();
+            assert_eq!(err.code, want_code, "bad input: {bad}\ngot: {err}");
+        }
     }
 }

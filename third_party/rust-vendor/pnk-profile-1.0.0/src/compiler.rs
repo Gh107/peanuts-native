@@ -6,7 +6,7 @@
 use crc32fast::Hasher as Crc32;
 use thiserror::Error;
 
-use crate::runtime::RuntimeProfile;
+use crate::runtime::{DriverAction, RuntimeProfile};
 
 pub const PROFILE_BIN_MAGIC: [u8; 8] = *b"PNKPROF\x01";
 pub const PROFILE_BIN_VERSION: u32 = 1;
@@ -143,8 +143,30 @@ pub fn compile_profile_bin(profile: &RuntimeProfile, engine_baseline: u32) -> Ve
 
     for rule in profile.driver_rules.iter().take(rule_count as usize) {
         push_str(&mut out, &rule.when.raw_terms.join(","));
-        push_str(&mut out, rule.recommend.as_deref().unwrap_or(""));
-        push_str(&mut out, rule.set_option.as_deref().unwrap_or(""));
+        let recommend = rule.recommend.as_deref().or_else(|| {
+            rule.actions.iter().find_map(|a| match a {
+                DriverAction::Driver { value } => Some(value.as_str()),
+                _ => None,
+            })
+        });
+        push_str(&mut out, recommend.unwrap_or(""));
+        let synthesized_opts: Option<String> = if rule.set_option.is_some() {
+            None
+        } else {
+            let parts: Vec<String> = rule
+                .actions
+                .iter()
+                .filter_map(|a| match a {
+                    DriverAction::Option { name, value } => Some(format!("{name}={value}")),
+                    _ => None,
+                })
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        };
+        push_str(
+            &mut out,
+            rule.set_option.as_deref().or(synthesized_opts.as_deref()).unwrap_or(""),
+        );
     }
 
     for opt in profile.options.iter().take(option_count as usize) {
