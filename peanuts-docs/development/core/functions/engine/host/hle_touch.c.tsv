@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	clampi			moved	crates/rt-horizon/src/touch.rs::pixel	crates/rt-horizon/src/touch.rs::a_touch_off_the_picture_lies_on_its_edge	
+function	gesture_read			moved	crates/rt-horizon/src/touch.rs::of	crates/rt-horizon/src/touch.rs::two_fingers_pinch_and_rotate_and_a_third_cancels	
+function	gesture_sample			moved	crates/rt-horizon/src/touch.rs::sample	crates/rt-horizon/src/touch.rs::a_tap_a_double_tap_and_a_press	
+function	touch_apply			moved	crates/rt-horizon/src/touch.rs::set	crates/rt-horizon/src/touch.rs::a_finger_pressed_again_ends_first	

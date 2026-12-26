@@ -1206,6 +1206,57 @@ typedef struct PnSwkbdRequest {
 } PnSwkbdRequest;
 
 /**
+ * A finger on the picture: 0 to 1 from its top left corner. `dm_touch` in front.h.
+ */
+typedef struct PnTouch {
+    uint32_t id;
+    float x;
+    float y;
+} PnTouch;
+
+/**
+ * nn::hid::GestureState.
+ */
+typedef struct PnGestureState {
+    int64_t sample;
+    /**
+     * Which gesture it belongs to.
+     */
+    int64_t context;
+    /**
+     * 0 idle, 1 complete, 2 cancel, 3 touch, 4 press, 5 tap, 6 pan, 7 swipe, 8 pinch, 9 rotate.
+     */
+    int32_t kind;
+    /**
+     * Of a swipe: 1 left, 2 up, 3 right, 4 down.
+     */
+    int32_t direction;
+    /**
+     * The fingers' mid point.
+     */
+    int32_t x;
+    int32_t y;
+    int32_t delta_x;
+    int32_t delta_y;
+    /**
+     * In pixels a second.
+     */
+    float velocity_x;
+    float velocity_y;
+    /**
+     * Bit 4 a new touch, bit 8 a double tap.
+     */
+    uint32_t attributes;
+    float scale;
+    /**
+     * In degrees.
+     */
+    float rotation;
+    int32_t point_count;
+    int32_t points[4][2];
+} PnGestureState;
+
+/**
  * A receive that waits: zeroed at first, then the same one again until the answer is not [`PN_UDP_WAIT`].
  */
 typedef struct PnUdpWait {
@@ -2211,6 +2262,54 @@ void pn_hz_swkbd_put(const void *string,
  * `arg` is a ShowKeyboardArg; `dialog` has `PN_SWKBD_TEXT` bytes and `message` room for `cap`.
  */
 void pn_hz_swkbd_dialog(const uint8_t *arg, const uint8_t *dialog, char *message, size_t cap);
+
+/**
+ * The front end's fingers changed: `touches` are all that are down now. Any thread.
+ *
+ * # Safety
+ *
+ * `touches` has `n` touches; it may be null when `n` is 0 or less.
+ */
+void pn_hz_touch_set(const struct PnTouch *touches, int32_t n);
+
+/**
+ * Fills an nn::hid::TouchScreenState with room for `max` touch points, 1 to 16, and returns how many it has.
+ *
+ * # Safety
+ *
+ * `out` can be written for 0x10 + 0x28 * `max` bytes.
+ */
+int32_t pn_hz_touch_read(void *out,
+                         int32_t max,
+                         uint64_t now_ns);
+
+/**
+ * Fills up to `n` nn::hid::GestureStates, newest first, and returns how many. `added`: this read wrote a new one, the first.
+ *
+ * # Safety
+ *
+ * `out` can be written for `n` states, at any alignment, and `added` once.
+ */
+int32_t pn_hz_gestures_read(struct PnGestureState *out,
+                            int32_t n,
+                            uint64_t now_ns,
+                            bool *added);
+
+/**
+ * nn::hid::GetTouchScreenStates: has `read` read the touch screen once, and fills `n` states, at most 16, with the last
+ * reads, newest first. Returns how many it filled.
+ *
+ * Every state asked for is filled, as hid's ring does on a console once it has run for a moment: Brotato walks all 16
+ * whatever the count returned. Those older than the first read have a lower sampling number and no touch point.
+ *
+ * # Safety
+ *
+ * `out` can be written for `n` states with room for `max` touch points each, 1 to 16, and `read` fills one such state.
+ */
+int32_t pn_hz_touch_history(void *out,
+                            int32_t max,
+                            int32_t n,
+                            void (*read)(void*, int32_t));
 
 /**
  * Whether a local socket was made in this run.

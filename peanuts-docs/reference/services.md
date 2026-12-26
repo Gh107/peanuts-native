@@ -715,19 +715,19 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** taps in handheld mode do nothing, though the game reads the touch screen (the title's PRESS ANY BUTTON, the menus' cards).
 - **Cause:** the game's touch handler (`main+0x42f1ac`) uses `GetTouchScreenState` only to track the finger and takes its taps, pans and swipes from `hid::GetGestureStates` (it acts on types 5–9), which the host answered with no entries.
-- **Fix:** the host now recognizes gestures from the same touch points, by yuzu's rules plus an 8 px slop before a touch counts as moving (`hle_touch.c` `gesture_sample`, unit test `t_gesture`; only in handheld mode, as touches): Touch, Press after 0.5 s, Pan, Pinch / Rotate with two fingers, Cancel on a change in the finger count, then Tap (IsDoubleTap within 0.35 s), Swipe above 400 px/s or Complete, and Idle. For every game.
+- **Fix:** the host now recognizes gestures from the same touch points, by yuzu's rules plus an 8 px slop before a touch counts as moving (`Gestures::sample` in `crates/rt-horizon/src/touch.rs`, unit test `t_gesture`; only in handheld mode, as touches): Touch, Press after 0.5 s, Pan, Pinch / Rotate with two fingers, Cancel on a change in the finger count, then Tap (IsDoubleTap within 0.35 s), Swipe above 400 px/s or Complete, and Idle. For every game.
 - **Check:** every menu, the cards, the map's drag and flick worked by touch with it. `DM_TOUCH_LOG=1` logs each gesture entry, and a `DM_CTL` line `drag <x0> <y0> <x1> <y1> [seconds]` moves a finger for testing pans and swipes on the Mac.
 - **Found on:** [Taiko Risshiden V DX](../../games/0100346017304000/README.md) (SDK 12.3.3, Koei Tecmo's KTGL).
 
 ### Touch screen states fill every entry asked for
 
-<!-- touch history (hle_touch.c touch_history), first met on Brotato -->
+<!-- touch history (hle_touch.c touch_history, crates/rt-horizon/src/touch.rs), first met on Brotato -->
 
 <!-- touch_history, first met on Brotato -->
 
 - **Symptom:** a black screen with sound right after the developer logos, for minutes, with the main thread busy, in handheld mode. `DM_STALL_DUMP` shows it inside one loop of the game's input code.
 - **Cause:** `nn::hid::GetTouchScreenStates<N>(states, count)` filled entry 0 and returned 1. Brotato (Godot 3.6.1, `main+0x1ed38`) reads all 16 entries whatever count comes back, takes those whose sampling number is newer than the last it handled, and walks each one's touch count. Entries 1–15 held the game's own stale stack bytes, with touch counts in the hundreds of thousands.
-- **Fix:** the host keeps its last 16 reads of the touch screen and fills every entry asked for (at most 16), newest first, as hid's ring does on a console once it has run for a moment (`hle_touch.c` `touch_history`, called from `hle_hid.c` `touch_states`). Entries older than the kept reads carry a lower sampling number and no touch point.
+- **Fix:** the host keeps its last 16 reads of the touch screen and fills every entry asked for (at most 16), newest first, as hid's ring does on a console once it has run for a moment (`hle_touch.c` `touch_history`, `pn_hz_touch_history` in `crates/rt-horizon/src/touch.rs`, called from `hle_hid.c` `touch_states`). Entries older than the kept reads carry a lower sampling number and no touch point.
 - **Check:** `t_touch_hist` (in `engine/host/tests`, 10 checks) covers the order, the old entries, the count returned and the bounds, with hand-written values; it fails on the old behaviour. Brotato reached its menus and played on the Odin 2 with it.
 - **Found on:** Brotato (`01002EF01A316000`) 1.1.14.5a.
 
