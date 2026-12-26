@@ -1,7 +1,7 @@
 line	ref	note	disposition	proof	phase	function
 13	PEANUTS	PEANUTS	obsolete	Include label; the include itself and row vka_exec.c "PEANUTS begin: channel-masked colour clears A colour clear w..." carry the behaviour.	1	
 87	PEANUTS	PEANUTS: vka_n_sbar; command buffer switches at a gate and a flush wait	open		1	
-109	note	the "Preparing graphics" notice (vka_warmnote.h): nxhost_warm_status is the pipelines still waiting while draws are skipped for them, 0 = no notice	open		intake	
+-	note	the "Preparing graphics" notice (vka_warmnote.h): nxhost_warm_status is the pipelines still waiting while draws are skipped for them, 0 = no notice	test	crates/rt-vk-backend/src/warm_notice.rs::shows_at_the_end_of_a_window_that_skipped_draws	intake	
 123	PEANUTS	PEANUTS	obsolete	Include label for the warm-up notice; see row vka_exec.c "PEANUTS begin: the "Preparing graphics" notice (vka_warmnote...".	1	gpb_set_frame
 124	PEANUTS	PEANUTS: sb0	obsolete	Statistics variable label; self-evident from mtl_set_frame.	1	gpb_set_frame
 128	PEANUTS	PEANUTS: report both full and scoped barriers	obsolete	Label on the statistics log line; the log format states it.	1	gpb_set_frame

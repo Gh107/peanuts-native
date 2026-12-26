@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vkwarm_step			moved	crates/rt-vk-backend/src/warm_notice.rs::step	crates/rt-vk-backend/src/warm_notice.rs::shows_at_the_end_of_a_window_that_skipped_draws	

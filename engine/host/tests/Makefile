@@ -694,10 +694,10 @@ $(B)/t_android_pace: t_android_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $
 # The skipped-work warning's window logic (crates/rt-vk-backend/src/skip_warn.rs)
 $(B)/t_android_skipwarn: t_android_skipwarn.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_skipwarn.c $(call RT_LINK,vk_backend)
-# the "Preparing graphics" notice's counters (vka_warmnote.h)
+# the "Preparing graphics" notice's counters (crates/rt-vk-backend/src/warm_notice.rs)
 run: $(B)/t_android_warmnote
-$(B)/t_android_warmnote: t_android_warmnote.c $(VKA)/vka_warmnote.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_warmnote.c
+$(B)/t_android_warmnote: t_android_warmnote.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_warmnote.c $(call RT_LINK,vk_backend)
 .PHONY: android-warmnote
 android-warmnote: $(B)/t_android_warmnote
 	$(B)/t_android_warmnote
