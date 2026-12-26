@@ -1,0 +1,16 @@
+kind	name	function	commit	fate	where	test	why
+function	g_vkCmdPipelineBarrier			moved	crates/rt-vk-backend/src/exec/gbar.rs::pipeline_barrier	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	gbar_target			moved	crates/rt-vk-backend/src/exec/gbar.rs::target	crates/rt-vk-backend/src/exec/gbar.rs::a_clear_of_other_memory_leaves_a_pass_end_pending	
+function	pre			moved	crates/rt-vk-backend/src/exec/gbar.rs::before	crates/rt-vk-backend/src/exec/gbar.rs::the_command_after_a_game_barrier_decides_it	
+function	rec			moved	crates/rt-vk-backend/src/exec/gbar.rs::before	crates/rt-vk-backend/src/exec/gbar.rs::the_command_after_a_game_barrier_decides_it	
+function	vka_gbar_cb			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_cb	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_clear_end			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_clear_end	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_clear_only			gone			replaced by crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_try_clear_only, its one caller, which sets the flag itself
+function	vka_gbar_game			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_game	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_install			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_install	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_pass_end			gone			dead: no caller left, the replay ends a pass with vka_gbar_pass_end_imgs
+function	vka_gbar_pass_end_imgs			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_pass_end	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_settle			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_settle	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_stats			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_stats	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+function	vka_gbar_try_clear_only			moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_try_clear_only	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	
+branch	if (!pn_rg_gbar_game(&G, bits, GBAR_LIVE_BOOL(bar_narrow, 1) != 0))	vka_gbar_game		moved	crates/rt-vk-backend/src/exec/gbar.rs::pn_vkb_gbar_game	tests/test_gbar_old_c.py::TestGbarOldC.test_same_calls_as_the_old_c	

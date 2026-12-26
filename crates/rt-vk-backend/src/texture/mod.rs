@@ -333,7 +333,7 @@ impl Tex {
 ///
 /// # Safety
 /// `out` has that room.
-unsafe fn write_text(text: &str, out: *mut c_char, size: usize) {
+pub(crate) unsafe fn write_text(text: &str, out: *mut c_char, size: usize) {
     let Some(room) = size.checked_sub(1) else {
         return;
     };

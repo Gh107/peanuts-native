@@ -40,7 +40,7 @@ pub const PN_RG_RULE_B1_UB_BARRIER: u32 = 1 << 7;
 /// a draw whose vertex, index, indirect or storage ranges, buffer textures or raw global memory
 /// read them, and at a part's or the submission's end (`pn_rg_rule_on`).
 pub const PN_RG_RULE_B2_UB_KEEP: u32 = 1 << 8;
-/// ABI 1.4: a pass's end barrier is left pending (vka_gbar.c, `pn_rg_gbar_pass_end`) and the
+/// ABI 1.4: a pass's end barrier is left pending (rt-vk-backend exec/gbar.rs) and the
 /// command recorded next decides it: a pass begin from which on the plan sees only draws that
 /// read nothing before their pixel shader a pass before them may have written
 /// (`pn_rg_plan_quiet`) waits only with its pixel stages, so a tiler bins its vertex work while
@@ -81,7 +81,7 @@ pub const PN_RG_RULE_L8_DEAD_STORE: u32 = 1 << 16;
 /// replay compares and draws nothing (`Lowered::quiet_marks`). Without it any loud draw up to
 /// the next work op makes the begin loud, however many passes lie between.
 pub const PN_RG_RULE_B3_TARGETS: u32 = 1 << 17;
-/// ABI 1.13: opt-in clear-only barrier transparency (`vka_gbar.c`, `gbar.rs`):
+/// ABI 1.13: opt-in clear-only barrier transparency (`gbar.rs`):
 /// preserves pending rule B3 pass-end barriers across disjoint `clear_rect` passes
 /// and defers their post-clear attachment barriers via rule B3. Off in default `-1`
 /// until dual-device ABBA proof.

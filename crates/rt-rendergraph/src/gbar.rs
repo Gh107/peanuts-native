@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The game's barriers outside draw passes, as the narrowest Vulkan barrier that keeps NVN's
-// ordering. The replay's hook (vka_gbar.c) runs it through the `pn_rg_gbar_*` functions on a
-// `PnRgGbar` it keeps. It was the C of vka_gbar.h with its host test (t_android_gbar.c), which
-// the exhaustive test below replaces.
+// ordering. The replay's hook (rt-vk-backend exec/gbar.rs) runs it. It was the C of vka_gbar.h with
+// its host test (t_android_gbar.c), which the exhaustive test below replaces.
 //
 // NVN orders the work before a barrier against the work after it. A full barrier (every stage,
 // every write to every read) drains a tiler's whole GPU; between two small compute dispatches
@@ -112,6 +111,22 @@ pub struct GameBarrierStats {
     pub clear_only: u64,
 }
 
+impl GameBarrierStats {
+    pub const fn none() -> Self {
+        Self {
+            full: 0,
+            narrow: 0,
+            merged: 0,
+            settled: 0,
+            owed: 0,
+            indirect: 0,
+            pass_narrow: 0,
+            pass_full: 0,
+            clear_only: 0,
+        }
+    }
+}
+
 /// The state of one command buffer. Invariant: something is pending or owed only while every
 /// command since the last full barrier is a dispatch or a state command.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -130,15 +145,25 @@ pub struct GameBarriers {
     /// next pass end barrier (none: stage 0).
     owed_end: PnRgBarrier,
     /// Attachments written by the pass(es) behind a pending rule B3 `end` barrier.
-    pending_targets: [PnRgGbarTarget; PN_RG_GBAR_MAX_TARGETS],
+    pending_targets: [PassTarget; GameBarriers::TARGETS],
     pending_targets_n: u8,
     pending_targets_overflow: bool,
     pub stats: GameBarrierStats,
 }
 
 impl Default for GameBarriers {
-    /// A new command buffer: what came before it is not known.
     fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GameBarriers {
+    /// The most distinct targets tracked across a pending rule B3 pass-end barrier.
+    /// cbindgen:ignore
+    pub const TARGETS: usize = 16;
+
+    /// A new command buffer: what came before it is not known.
+    pub const fn new() -> Self {
         Self {
             since: Since::Other,
             pending: false,
@@ -147,17 +172,15 @@ impl Default for GameBarriers {
             bits: 0,
             end: None,
             owed_end: PnRgBarrier::none(),
-            pending_targets: [PnRgGbarTarget::default(); PN_RG_GBAR_MAX_TARGETS],
+            pending_targets: [PassTarget::none(); Self::TARGETS],
             pending_targets_n: 0,
             pending_targets_overflow: false,
-            stats: GameBarrierStats::default(),
+            stats: GameBarrierStats::none(),
         }
     }
-}
 
-impl GameBarriers {
     fn clear_pending_targets(&mut self) {
-        self.pending_targets = [PnRgGbarTarget::default(); PN_RG_GBAR_MAX_TARGETS];
+        self.pending_targets = [PassTarget::none(); Self::TARGETS];
         self.pending_targets_n = 0;
         self.pending_targets_overflow = false;
     }
@@ -275,7 +298,7 @@ impl GameBarriers {
         &mut self,
         mut e: PnRgBarrier,
         defer: bool,
-        targets: Option<&[PnRgGbarTarget]>,
+        targets: Option<&[PassTarget]>,
     ) -> Option<PnRgBarrier> {
         e.src_stage |= self.owed_end.src_stage;
         e.src_access |= self.owed_end.src_access;
@@ -299,11 +322,11 @@ impl GameBarriers {
                             self.pending_targets_overflow = true;
                             continue;
                         }
-                        let n = (self.pending_targets_n as usize).min(PN_RG_GBAR_MAX_TARGETS);
+                        let n = (self.pending_targets_n as usize).min(Self::TARGETS);
                         if self.pending_targets[..n].contains(&t) {
                             continue;
                         }
-                        if n < PN_RG_GBAR_MAX_TARGETS {
+                        if n < Self::TARGETS {
                             self.pending_targets[n] = t;
                             self.pending_targets_n = (n + 1) as u8;
                         } else {
@@ -321,17 +344,24 @@ impl GameBarriers {
 
     /// Whether a clear-only pass on `target` can safely run transparently across the currently
     /// pending rule B3 pass-end barrier without risking a WAW/RAW hazard.
-    pub fn can_clear_only(&self, target: PnRgGbarTarget) -> bool {
-        can_clear_only_parts(
-            self.end.is_some(),
-            self.pending,
-            self.owed,
-            self.owed_end.src_stage,
-            &self.pending_targets,
-            self.pending_targets_n,
-            self.pending_targets_overflow,
-            target,
-        )
+    pub fn can_clear_only(&self, target: PassTarget) -> bool {
+        if self.end.is_none()
+            || self.pending
+            || self.owed
+            || self.owed_end.src_stage != 0
+            || self.pending_targets_overflow
+            || target.serial == 0
+            || target.addr_lo >= target.addr_hi
+        {
+            return false;
+        }
+        self.pending_targets[..self.pending_targets_n as usize]
+            .iter()
+            .all(|p| {
+                p.serial != target.serial
+                    && p.addr_lo < p.addr_hi
+                    && (target.addr_hi <= p.addr_lo || p.addr_hi <= target.addr_lo)
+            })
     }
 
     /// A command about to be recorded: the one barrier to record before it, for the pass end
@@ -424,44 +454,6 @@ impl GameBarriers {
     }
 }
 
-/// Shared disjointness check for both `GameBarriers::can_clear_only` and zero-copy
-/// `pn_rg_gbar_can_clear_only`.
-#[allow(clippy::too_many_arguments)]
-fn can_clear_only_parts(
-    end_pending: bool,
-    pending: bool,
-    owed: bool,
-    owed_end_src_stage: u32,
-    pending_targets: &[PnRgGbarTarget; PN_RG_GBAR_MAX_TARGETS],
-    pending_targets_n: u8,
-    pending_targets_overflow: bool,
-    target: PnRgGbarTarget,
-) -> bool {
-    if !end_pending
-        || pending
-        || owed
-        || owed_end_src_stage != 0
-        || pending_targets_overflow
-        || target.serial == 0
-        || target.addr_lo >= target.addr_hi
-    {
-        return false;
-    }
-    let n = pending_targets_n as usize;
-    if n > PN_RG_GBAR_MAX_TARGETS {
-        return false;
-    }
-    for &p in &pending_targets[..n] {
-        if p.serial == target.serial || p.addr_lo >= p.addr_hi {
-            return false;
-        }
-        if !(target.addr_hi <= p.addr_lo || p.addr_hi <= target.addr_lo) {
-            return false;
-        }
-    }
-    true
-}
-
 /// Both barriers' stages and accesses.
 fn union(a: PnRgBarrier, b: PnRgBarrier) -> PnRgBarrier {
     PnRgBarrier {
@@ -473,7 +465,7 @@ fn union(a: PnRgBarrier, b: PnRgBarrier) -> PnRgBarrier {
     }
 }
 
-/// A game barrier's stages and accesses (the replay recorded them as vka_gbar.c `rec`).
+/// A game barrier's stages and accesses (the replay records them as they are).
 fn masks(b: Barrier) -> Option<PnRgBarrier> {
     let ind_stage = PN_RG_STAGE_DRAW_INDIRECT;
     let (dst_stage, dst_access) = match b {
@@ -545,427 +537,29 @@ impl HostBarrier {
     }
 }
 
-/// A command's kind for `pn_rg_gbar_cmd` (`Cmd`).
-pub const PN_RG_GBAR_C_STATE: u32 = 0;
-pub const PN_RG_GBAR_C_DISPATCH: u32 = 1;
-pub const PN_RG_GBAR_C_DISPATCH_IND: u32 = 2;
-pub const PN_RG_GBAR_C_WORK: u32 = 3;
-pub const PN_RG_GBAR_C_FULL: u32 = 4;
-/// A pass's begin, and one rule B3 may let overlap the passes before it (`Cmd::Begin`).
-pub const PN_RG_GBAR_C_BEGIN: u32 = 5;
-pub const PN_RG_GBAR_C_BEGIN_QUIET: u32 = 6;
-/// A host barrier that is not full (`Cmd::OtherBarrier`).
-pub const PN_RG_GBAR_C_BARRIER: u32 = 7;
-/// A clear-only pass that does not consume pending barriers or flip pass-end state (`Cmd::ClearOnly`).
-pub const PN_RG_GBAR_C_CLEAR_ONLY: u32 = 8;
-/// The barrier to record before it (`Barrier`): none, compute to compute (with indirect reads
-/// when `pn_rg_gbar_cmd` says so), compute to indirect reads, compute to every later command.
-pub const PN_RG_GBAR_B_NONE: u32 = 0;
-pub const PN_RG_GBAR_B_NARROW: u32 = 1;
-pub const PN_RG_GBAR_B_INDIRECT: u32 = 2;
-pub const PN_RG_GBAR_B_SETTLE: u32 = 3;
-/// A pass end barrier (rule B3), alone or with the game's: `PnRgGbar::out` says which.
-pub const PN_RG_GBAR_B_PASS_END: u32 = 4;
-/// A host barrier's kind (`HostBarrier`).
-pub const PN_RG_GBAR_H_WORK: u32 = 0;
-pub const PN_RG_GBAR_H_FULL: u32 = 1;
-pub const PN_RG_GBAR_H_SINCE_NONE: u32 = 2;
-
-/// Maximum distinct targets tracked across a pending rule B3 pass-end barrier.
-pub const PN_RG_GBAR_MAX_TARGETS: usize = 16;
-
 /// One render-target attachment tracked across a pending rule B3 pass-end barrier, or a
-/// candidate target for clear-only transparency (`pn_rg_gbar_can_clear_only`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct PnRgGbarTarget {
+/// candidate target for clear-only transparency (`GameBarriers::can_clear_only`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct PassTarget {
     pub serial: u64,
     pub addr_lo: u64,
     pub addr_hi: u64,
 }
 
-/// `GameBarrierStats` as the replay keeps them.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct PnRgGbarStats {
-    pub full: u64,
-    pub narrow: u64,
-    pub merged: u64,
-    pub settled: u64,
-    pub owed: u64,
-    pub indirect: u64,
-    pub pass_narrow: u64,
-    pub pass_full: u64,
-    pub clear_only: u64,
-}
-
-/// `GameBarriers` as the replay keeps it (one, for the command buffer it records). All zero is
-/// a valid state (nothing recorded since a barrier); `pn_rg_gbar_reset` starts a command buffer.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct PnRgGbar {
-    /// 0 nothing, 1 dispatches only, 2 other work or not known.
-    pub since: u8,
-    pub pending: bool,
-    pub owed: bool,
-    pub owed_indirect: bool,
-    pub bits: u32,
-    /// Rule B3: a pass end barrier left pending (`end`), and what is owed of one.
-    pub end_pending: bool,
-    pub end: PnRgBarrier,
-    pub owed_end: PnRgBarrier,
-    /// Attachments written by the pass(es) behind a pending rule B3 `end` barrier.
-    pub pending_targets: [PnRgGbarTarget; PN_RG_GBAR_MAX_TARGETS],
-    pub pending_targets_n: u8,
-    pub pending_targets_overflow: bool,
-    /// The barrier `pn_rg_gbar_cmd` chose last: the replay records this one.
-    pub out: PnRgBarrier,
-    pub stats: PnRgGbarStats,
-}
-
-impl From<&PnRgGbar> for GameBarriers {
-    fn from(g: &PnRgGbar) -> Self {
-        let s = g.stats;
-        let raw_n = g.pending_targets_n as usize;
-        let (pending_targets_n, pending_targets_overflow) = if raw_n > PN_RG_GBAR_MAX_TARGETS {
-            (PN_RG_GBAR_MAX_TARGETS as u8, true)
-        } else {
-            (g.pending_targets_n, g.pending_targets_overflow)
-        };
+impl PassTarget {
+    /// Not an image's memory: nothing passes over it.
+    pub const fn none() -> Self {
         Self {
-            since: match g.since {
-                0 => Since::Nothing,
-                1 => Since::Compute,
-                _ => Since::Other,
-            },
-            pending: g.pending,
-            owed: g.owed,
-            owed_indirect: g.owed_indirect,
-            bits: g.bits,
-            end: g.end_pending.then_some(g.end),
-            owed_end: g.owed_end,
-            pending_targets: g.pending_targets,
-            pending_targets_n,
-            pending_targets_overflow,
-            stats: GameBarrierStats {
-                full: s.full,
-                narrow: s.narrow,
-                merged: s.merged,
-                settled: s.settled,
-                owed: s.owed,
-                indirect: s.indirect,
-                pass_narrow: s.pass_narrow,
-                pass_full: s.pass_full,
-                clear_only: s.clear_only,
-            },
+            serial: 0,
+            addr_lo: 0,
+            addr_hi: 0,
         }
-    }
-}
-
-impl From<&GameBarriers> for PnRgGbar {
-    fn from(g: &GameBarriers) -> Self {
-        let s = g.stats;
-        Self {
-            since: match g.since {
-                Since::Nothing => 0,
-                Since::Compute => 1,
-                Since::Other => 2,
-            },
-            pending: g.pending,
-            owed: g.owed,
-            owed_indirect: g.owed_indirect,
-            bits: g.bits,
-            end_pending: g.end.is_some(),
-            end: g.end.unwrap_or_default(),
-            owed_end: g.owed_end,
-            pending_targets: g.pending_targets,
-            pending_targets_n: g.pending_targets_n,
-            pending_targets_overflow: g.pending_targets_overflow,
-            out: PnRgBarrier::default(),
-            stats: PnRgGbarStats {
-                full: s.full,
-                narrow: s.narrow,
-                merged: s.merged,
-                settled: s.settled,
-                owed: s.owed,
-                indirect: s.indirect,
-                pass_narrow: s.pass_narrow,
-                pass_full: s.pass_full,
-                clear_only: s.clear_only,
-            },
-        }
-    }
-}
-
-/// Runs `f` on the replay's state at `g` (nothing when null).
-fn with_gbar<R: Default>(g: *mut PnRgGbar, f: impl FnOnce(&mut GameBarriers) -> R) -> R {
-    // SAFETY: the callers' contract: `g` null or a valid, exclusively used `PnRgGbar`.
-    let Some(g) = (unsafe { g.as_mut() }) else {
-        return R::default();
-    };
-    let mut s = GameBarriers::from(&*g);
-    let r = f(&mut s);
-    let out = g.out;
-    *g = PnRgGbar::from(&s);
-    g.out = out;
-    r
-}
-
-/// A new command buffer: what came before it is not known (the counters stay).
-///
-/// # Safety
-/// `g` null or a valid `PnRgGbar` no other call uses meanwhile.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_reset(g: *mut PnRgGbar) {
-    with_gbar(g, |s| s.reset());
-}
-
-/// A game barrier outside a draw pass (`GameBarriers::game`). true: taken; false: the caller
-/// records a full barrier now (also its answer when `narrow` is off, which counts it full).
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_game(g: *mut PnRgGbar, bits: u32, narrow: bool) -> bool {
-    with_gbar(g, |s| s.game(bits, narrow))
-}
-
-/// A command of kind `PN_RG_GBAR_C_*` about to be recorded: the `PN_RG_GBAR_B_*` barrier to
-/// record before it, whose stages and accesses `g->out` holds (when not `PN_RG_GBAR_B_NONE`);
-/// `*indirect` (when not null): a narrow one also covers indirect reads.
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`; `indirect` null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_cmd(g: *mut PnRgGbar, kind: u32, indirect: *mut bool) -> u32 {
-    let cmd = match kind {
-        PN_RG_GBAR_C_STATE => Cmd::State,
-        PN_RG_GBAR_C_DISPATCH => Cmd::Dispatch,
-        PN_RG_GBAR_C_DISPATCH_IND => Cmd::DispatchIndirect,
-        PN_RG_GBAR_C_FULL => Cmd::Full,
-        PN_RG_GBAR_C_BEGIN => Cmd::Begin { quiet: false },
-        PN_RG_GBAR_C_BEGIN_QUIET => Cmd::Begin { quiet: true },
-        PN_RG_GBAR_C_BARRIER => Cmd::OtherBarrier,
-        PN_RG_GBAR_C_CLEAR_ONLY => Cmd::ClearOnly,
-        _ => Cmd::Work,
-    };
-    let (out, pass) = with_gbar(g, |s| {
-        let pending = s.end.is_some() || s.owed_end.src_stage != 0;
-        (s.next(cmd), pending)
-    });
-    let code = match out {
-        None => PN_RG_GBAR_B_NONE,
-        Some(_) if pass => PN_RG_GBAR_B_PASS_END,
-        Some(o) if o.dst_stage == STAGE_ALL => PN_RG_GBAR_B_SETTLE,
-        Some(o) if o.dst_stage & STAGE_COMPUTE != 0 => PN_RG_GBAR_B_NARROW,
-        Some(_) => PN_RG_GBAR_B_INDIRECT,
-    };
-    // SAFETY: as this function's contract.
-    if let (Some(o), Some(g)) = (out, unsafe { g.as_mut() }) {
-        g.out = o;
-    }
-    // SAFETY: null or writable per this function's contract.
-    if let Some(i) = unsafe { indirect.as_mut() } {
-        *i = out.is_some_and(|o| o.dst_access & PN_RG_ACC_INDIRECT_READ != 0);
-    }
-    code
-}
-
-/// A pass's end barrier `*e` (the replay's `rp_end`): true when the replay records it now, with
-/// what is owed added (`GameBarriers::pass_end`); false when rule B3 (`rules`,
-/// `DM_VK_RG_RULES`) left it pending, which needs the scoped barriers (`scoped`,
-/// `DM_VK_BAR_SCOPED`).
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_pass_end(
-    g: *mut PnRgGbar,
-    e: *mut PnRgBarrier,
-    rules: i32,
-    scoped: bool,
-) -> bool {
-    // SAFETY: as this function's contract.
-    let Some(e) = (unsafe { e.as_mut() }) else {
-        return false;
-    };
-    if g.is_null() {
-        return true;
-    }
-    let defer = scoped && crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_END_NARROW);
-    match with_gbar(g, |s| s.pass_end(*e, defer)) {
-        Some(now) => {
-            *e = now;
-            true
-        }
-        None => false,
-    }
-}
-
-/// A pass's end barrier `*e` with the attachments it wrote (`targets[0..ntargets]`): true when
-/// the replay records it now, false when rule B3 left it pending
-/// (`GameBarriers::pass_end_with_targets`).
-///
-/// Target tracking is active only when `PN_RG_RULE_B3_CLEAR_ONLY` is enabled in `rules`;
-/// otherwise `targets` is ignored and pending targets are conservatively marked overflowed
-/// (matching `pn_rg_gbar_pass_end`). When `PN_RG_RULE_B3_CLEAR_ONLY` is enabled,
-/// `targets == NULL` means target information is unavailable or overflowed, while a non-null
-/// `targets` with `ntargets == 0` means the pass had zero attachments (`Some(&[])`).
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`; when `PN_RG_RULE_B3_CLEAR_ONLY` is
-/// enabled, `targets` is non-null, and `ntargets > 0`, `targets` must be readable for `ntargets`
-/// elements.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_pass_end_targets(
-    g: *mut PnRgGbar,
-    e: *mut PnRgBarrier,
-    rules: i32,
-    scoped: bool,
-    targets: *const PnRgGbarTarget,
-    ntargets: usize,
-) -> bool {
-    // SAFETY: as this function's contract.
-    let Some(e) = (unsafe { e.as_mut() }) else {
-        return false;
-    };
-    if g.is_null() {
-        return true;
-    }
-    let list = if !crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_CLEAR_ONLY) {
-        None
-    } else {
-        let max_len = isize::MAX as usize / std::mem::size_of::<PnRgGbarTarget>();
-        if targets.is_null() || ntargets > max_len {
-            None
-        } else if ntargets == 0 {
-            Some(&[][..])
-        } else {
-            // SAFETY: `targets` is non-null, `ntargets <= isize::MAX / size_of::<PnRgGbarTarget>()`,
-            // and readable for `ntargets` elements per contract.
-            Some(unsafe { std::slice::from_raw_parts(targets, ntargets) })
-        }
-    };
-    let defer = scoped && crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_END_NARROW);
-    match with_gbar(g, |s| s.pass_end_with_targets(*e, defer, list)) {
-        Some(now) => {
-            *e = now;
-            true
-        }
-        None => false,
-    }
-}
-
-/// A clear-only pass's post-clear attachment barrier `*e` (`vka_clear_outside`): true when the
-/// replay records it now, false when rule B3 with `PN_RG_RULE_B3_CLEAR_ONLY` left it pending
-/// and recorded `*target` (`GameBarriers::pass_end_with_targets`).
-///
-/// When `PN_RG_RULE_B3_CLEAR_ONLY` is off (including the default `-1`), `defer` is false so the
-/// caller emits the attachment barrier immediately (identical to the prior non-deferred path).
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`; `target` null or a valid
-/// `PnRgGbarTarget`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_clear_end(
-    g: *mut PnRgGbar,
-    e: *mut PnRgBarrier,
-    rules: i32,
-    scoped: bool,
-    target: *const PnRgGbarTarget,
-) -> bool {
-    // SAFETY: as this function's contract.
-    let Some(e) = (unsafe { e.as_mut() }) else {
-        return false;
-    };
-    if g.is_null() {
-        return true;
-    }
-    let defer = scoped
-        && crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_END_NARROW)
-        && crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_CLEAR_ONLY);
-    // SAFETY: `target` is null or a valid `PnRgGbarTarget` per contract.
-    let one = if defer {
-        unsafe { target.as_ref() }.copied()
-    } else {
-        None
-    };
-    let list = one.as_ref().map(std::slice::from_ref);
-    match with_gbar(g, |s| s.pass_end_with_targets(*e, defer, list)) {
-        Some(now) => {
-            *e = now;
-            true
-        }
-        None => false,
-    }
-}
-
-/// Whether a clear-only pass targeting `*target` can safely run transparently across the
-/// currently pending rule B3 pass-end barrier (`GameBarriers::can_clear_only`), gated on
-/// `PN_RG_RULE_B3_CLEAR_ONLY` in `rules`.
-///
-/// # Safety
-/// `g` null or a valid `PnRgGbar`; `target` null or a valid `PnRgGbarTarget`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_can_clear_only(
-    g: *const PnRgGbar,
-    target: *const PnRgGbarTarget,
-    rules: i32,
-) -> bool {
-    if !crate::abi::pn_rg_rule_on(rules, crate::abi::PN_RG_RULE_B3_CLEAR_ONLY) {
-        return false;
-    }
-    // SAFETY: as this function's contract.
-    let (Some(g), Some(target)) = (unsafe { g.as_ref() }, unsafe { target.as_ref() }) else {
-        return false;
-    };
-    can_clear_only_parts(
-        g.end_pending,
-        g.pending,
-        g.owed,
-        g.owed_end.src_stage,
-        &g.pending_targets,
-        g.pending_targets_n,
-        g.pending_targets_overflow,
-        *target,
-    )
-}
-
-/// The replay's statistics line of these counters since `*prev` (which it becomes), over
-/// `frames` frames, into `buf` (`n` bytes with its NUL; empty when nothing was counted).
-///
-/// # Safety
-/// `g` null or a valid `PnRgGbar`; `prev` null or a valid, writable `PnRgGbarStats`; `buf` null
-/// or writable for `n` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_stats_line(
-    g: *const PnRgGbar,
-    prev: *mut PnRgGbarStats,
-    frames: f64,
-    buf: *mut std::ffi::c_char,
-    n: usize,
-) {
-    // SAFETY: as this function's contract.
-    let (Some(g), Some(p)) = (unsafe { g.as_ref() }, unsafe { prev.as_mut() }) else {
-        return;
-    };
-    let (c, o) = (g.stats, *p);
-    *p = c;
-    let line = stats_line(&c, &o, frames);
-    if buf.is_null() || n == 0 {
-        return;
-    }
-    let k = line.len().min(n - 1);
-    // SAFETY: `buf` writable for `n` bytes; `k + 1 <= n`.
-    unsafe {
-        std::ptr::copy_nonoverlapping(line.as_ptr(), buf.cast(), k);
-        *buf.add(k) = 0;
     }
 }
 
 /// The statistics line of `c` since `o`: per frame, the game's barriers and, when rule B3 left
-/// pass ends pending, those.
-fn stats_line(c: &PnRgGbarStats, o: &PnRgGbarStats, frames: f64) -> String {
+/// pass ends pending, those (empty when nothing was counted).
+pub fn stats_line(c: &GameBarrierStats, o: &GameBarrierStats, frames: f64) -> String {
     let d = |a: u64, b: u64| a.wrapping_sub(b) as f64 / frames;
     let game = c.full - o.full + c.narrow - o.narrow + c.merged - o.merged;
     let pass = c.pass_narrow - o.pass_narrow + c.pass_full - o.pass_full;
@@ -996,32 +590,6 @@ fn stats_line(c: &PnRgGbarStats, o: &PnRgGbarStats, frames: f64) -> String {
         );
     }
     s
-}
-
-/// After a host barrier classified `PN_RG_GBAR_H_SINCE_NONE` was recorded.
-///
-/// # Safety
-/// As `pn_rg_gbar_reset`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_gbar_since_nothing(g: *mut PnRgGbar) {
-    with_gbar(g, |s| s.since_nothing());
-}
-
-/// A host pipeline barrier's kind (`HostBarrier::classify`): `PN_RG_GBAR_H_*`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_rg_gbar_host(
-    src: u32,
-    dst: u32,
-    src_acc: u32,
-    dst_acc: u32,
-    others: bool,
-    scoped: bool,
-) -> u32 {
-    match HostBarrier::classify(src, dst, src_acc, dst_acc, others, scoped) {
-        HostBarrier::Work => PN_RG_GBAR_H_WORK,
-        HostBarrier::Full => PN_RG_GBAR_H_FULL,
-        HostBarrier::SinceNone => PN_RG_GBAR_H_SINCE_NONE,
-    }
 }
 
 #[cfg(test)]
@@ -1345,70 +913,6 @@ mod tests {
         assert_eq!(total, 2 * (1..=7).map(|n| 7usize.pow(n)).sum::<usize>());
     }
 
-    #[test]
-    fn the_replays_state_runs_the_same_rule() {
-        // a command buffer's sequence through the C entry points against the methods
-        let mut g = PnRgGbar::default();
-        let mut m = GameBarriers::default();
-        unsafe { pn_rg_gbar_reset(&mut g) };
-        m.reset();
-        let mut ind = false;
-        let seq = [
-            PN_RG_GBAR_C_FULL,
-            PN_RG_GBAR_C_DISPATCH,
-            PN_RG_GBAR_C_DISPATCH_IND,
-            PN_RG_GBAR_C_WORK,
-        ];
-        for (k, &c) in seq.iter().enumerate() {
-            if k == 2 {
-                assert!(unsafe { pn_rg_gbar_game(&mut g, NVN_ORDER_INDIRECT_DATA, true) });
-                assert!(m.game(NVN_ORDER_INDIRECT_DATA, true));
-            }
-            let b = unsafe { pn_rg_gbar_cmd(&mut g, c, &mut ind) };
-            let want = match m.cmd(match c {
-                PN_RG_GBAR_C_FULL => Cmd::Full,
-                PN_RG_GBAR_C_DISPATCH => Cmd::Dispatch,
-                PN_RG_GBAR_C_DISPATCH_IND => Cmd::DispatchIndirect,
-                _ => Cmd::Work,
-            }) {
-                Barrier::None => (PN_RG_GBAR_B_NONE, false),
-                Barrier::Narrow { indirect } => (PN_RG_GBAR_B_NARROW, indirect),
-                Barrier::Indirect => (PN_RG_GBAR_B_INDIRECT, true),
-                Barrier::Settle => (PN_RG_GBAR_B_SETTLE, false),
-            };
-            assert_eq!((b, ind), want, "step {k}");
-            assert_eq!(GameBarriers::from(&g), m);
-        }
-        assert_eq!((g.stats.narrow, g.stats.owed), (1, 1));
-        // narrow off: counted full, the state untouched
-        let before = g;
-        assert!(!unsafe { pn_rg_gbar_game(&mut g, 0, false) });
-        assert_eq!(
-            (g.stats.full, g.since),
-            (before.stats.full + 1, before.since)
-        );
-        // all zero is nothing since a barrier; null is no state
-        assert_eq!(
-            GameBarriers::from(&PnRgGbar::default()).since,
-            Since::Nothing
-        );
-        assert_eq!(
-            unsafe { pn_rg_gbar_cmd(std::ptr::null_mut(), PN_RG_GBAR_C_WORK, &mut ind) },
-            0
-        );
-        assert_eq!(
-            pn_rg_gbar_host(
-                STAGE_ALL,
-                STAGE_ALL,
-                ACC_MEM_WRITE,
-                ACC_MEM_READ | ACC_MEM_WRITE,
-                false,
-                true
-            ),
-            PN_RG_GBAR_H_FULL
-        );
-    }
-
     use crate::vk_bits::{
         PN_RG_ACC_COLOR_WRITE, PN_RG_ACC_DS_WRITE, PN_RG_STAGE_COLOR_ATT_OUTPUT, PN_RG_STAGE_DS,
     };
@@ -1661,42 +1165,9 @@ mod tests {
     }
 
     #[test]
-    fn the_replays_entry_points_leave_a_pass_end_pending_and_record_it() {
-        let mut g = PnRgGbar::default();
-        unsafe { pn_rg_gbar_reset(&mut g) };
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_FULL, std::ptr::null_mut()) };
-        let mut e = end_of(true);
-        let b3 = crate::abi::PN_RG_RULE_B3_END_NARROW as i32;
-        // without the rule, or without scoped barriers: recorded now
-        assert!(unsafe { pn_rg_gbar_pass_end(&mut g, &mut e, 0, true) });
-        assert!(unsafe { pn_rg_gbar_pass_end(&mut g, &mut e, b3, false) });
-        assert!(!unsafe { pn_rg_gbar_pass_end(&mut g, &mut e, b3, true) });
-        let k = unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_BEGIN_QUIET, std::ptr::null_mut()) };
-        assert_eq!(k, PN_RG_GBAR_B_PASS_END);
-        assert_eq!(g.out.dst_stage, PN_RG_STAGE_3D_ONLY);
-        assert_eq!(g.owed_end.src_stage, end_of(true).src_stage);
-        // a non-full barrier (inside the pass) records nothing
-        let k = unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_BARRIER, std::ptr::null_mut()) };
-        assert_eq!(k, PN_RG_GBAR_B_NONE);
-        let mut line = [0 as std::ffi::c_char; 512];
-        let mut prev = PnRgGbarStats::default();
-        unsafe { pn_rg_gbar_stats_line(&g, &mut prev, 1.0, line.as_mut_ptr(), line.len()) };
-        let s = unsafe { std::ffi::CStr::from_ptr(line.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert!(
-            s.ends_with("recorded for the pixel stages 1.0 (DM_VK_RG_RULES B3)"),
-            "{s}"
-        );
-        assert_eq!(prev, g.stats);
-        unsafe { pn_rg_gbar_stats_line(&g, &mut prev, 1.0, line.as_mut_ptr(), line.len()) };
-        assert_eq!(line[0], 0);
-    }
-
-    #[test]
     fn the_statistics_line_reads_as_before_without_the_rule() {
-        let o = PnRgGbarStats::default();
-        let c = PnRgGbarStats {
+        let o = GameBarrierStats::default();
+        let c = GameBarrierStats {
             full: 3,
             narrow: 6,
             settled: 3,
@@ -1790,37 +1261,8 @@ mod tests {
         assert_eq!(g.owed_end.src_stage, 0);
     }
 
-    #[test]
-    fn clear_only_c_abi_matches_and_reports_stats() {
-        let mut g = PnRgGbar::default();
-        let mut ind = true;
-        unsafe { pn_rg_gbar_reset(&mut g) };
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_FULL, std::ptr::null_mut()) };
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_DISPATCH, std::ptr::null_mut()) };
-        assert!(unsafe { pn_rg_gbar_game(&mut g, 0, true) });
-        let b = unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_CLEAR_ONLY, &mut ind) };
-        assert_eq!((b, ind), (PN_RG_GBAR_B_NONE, false));
-        assert_eq!(g.stats.clear_only, 1);
-        assert!(g.pending);
-        assert_eq!(g.since, 1);
-        let mut e = end_of(false);
-        let b3 = crate::abi::PN_RG_RULE_B3_END_NARROW as i32;
-        assert!(!unsafe { pn_rg_gbar_pass_end(&mut g, &mut e, b3, true) });
-        let b = unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_CLEAR_ONLY, std::ptr::null_mut()) };
-        assert_eq!(b, PN_RG_GBAR_B_NONE);
-        assert!(g.end_pending);
-        assert_eq!(g.stats.clear_only, 2);
-        let mut prev = PnRgGbarStats::default();
-        let mut line = [0 as std::ffi::c_char; 512];
-        unsafe { pn_rg_gbar_stats_line(&g, &mut prev, 2.0, line.as_mut_ptr(), line.len()) };
-        let s = unsafe { std::ffi::CStr::from_ptr(line.as_ptr()) }
-            .to_str()
-            .unwrap();
-        assert!(s.ends_with("; clear-only transparent 1.0"), "{s}");
-    }
-
-    fn tgt(serial: u64, lo: u64, hi: u64) -> PnRgGbarTarget {
-        PnRgGbarTarget {
+    fn tgt(serial: u64, lo: u64, hi: u64) -> PassTarget {
+        PassTarget {
             serial,
             addr_lo: lo,
             addr_hi: hi,
@@ -1959,7 +1401,7 @@ mod tests {
     #[test]
     fn can_clear_only_handles_overflow_and_deduplication() {
         let mut g = fresh();
-        let mut list = [PnRgGbarTarget::default(); PN_RG_GBAR_MAX_TARGETS];
+        let mut list = [PassTarget::none(); GameBarriers::TARGETS];
         for (i, slot) in list.iter_mut().enumerate() {
             let base = (i as u64 + 1) * 0x1000;
             *slot = tgt(i as u64 + 1, base, base + 0x1000);
@@ -1968,7 +1410,7 @@ mod tests {
             g.pass_end_with_targets(end_of(false), true, Some(&list)),
             None
         );
-        assert_eq!(g.pending_targets_n as usize, PN_RG_GBAR_MAX_TARGETS);
+        assert_eq!(g.pending_targets_n as usize, GameBarriers::TARGETS);
         assert!(!g.pending_targets_overflow);
         let extra = tgt(99, 0x90000, 0x91000);
         assert!(g.can_clear_only(extra));
@@ -2034,141 +1476,5 @@ mod tests {
         assert_eq!(b.src_access, end_of(true).src_access);
         assert_eq!(g.stats.pass_narrow, 1);
         assert_eq!(g.stats.pass_full, 0);
-    }
-
-    #[test]
-    fn pass_end_targets_and_can_clear_only_c_abi_roundtrip_and_null_safety() {
-        let mut g = PnRgGbar::default();
-        let mut e = end_of(false);
-        let t1 = tgt(1, 0x1000, 0x2000);
-        let t2 = tgt(2, 0x2000, 0x3000);
-        let b3_co =
-            (crate::abi::PN_RG_RULE_B3_END_NARROW | crate::abi::PN_RG_RULE_B3_CLEAR_ONLY) as i32;
-        let def_co =
-            (crate::abi::PN_RG_RULES_DEFAULT | crate::abi::PN_RG_RULE_B3_CLEAR_ONLY) as i32;
-        assert_eq!(def_co, 0x76f80);
-        assert_eq!(def_co, 487296);
-
-        // Default -1 excludes PN_RG_RULE_B3_CLEAR_ONLY.
-        assert!(!crate::abi::pn_rg_rule_on(
-            -1,
-            crate::abi::PN_RG_RULE_B3_CLEAR_ONLY
-        ));
-
-        // Null safety checks.
-        assert!(!unsafe {
-            pn_rg_gbar_pass_end_targets(&mut g, std::ptr::null_mut(), b3_co, true, &t1, 1)
-        });
-        assert!(unsafe {
-            pn_rg_gbar_pass_end_targets(std::ptr::null_mut(), &mut e, b3_co, true, &t1, 1)
-        });
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(std::ptr::null(), &t2, b3_co) });
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, std::ptr::null(), b3_co) });
-
-        // Under default -1, pass_end_targets sets conservative overflow and can_clear_only is false.
-        unsafe { pn_rg_gbar_reset(&mut g) };
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_FULL, std::ptr::null_mut()) };
-        assert!(!unsafe { pn_rg_gbar_pass_end_targets(&mut g, &mut e, -1, true, &t1, 1) });
-        assert_eq!(g.pending_targets_n, 0);
-        assert!(g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, -1) });
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, def_co) });
-
-        // Roundtrip with tracked target when PN_RG_RULE_B3_CLEAR_ONLY is enabled.
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_WORK, std::ptr::null_mut()) };
-        assert!(!unsafe { pn_rg_gbar_pass_end_targets(&mut g, &mut e, def_co, true, &t1, 1) });
-        assert_eq!(g.pending_targets_n, 1);
-        assert!(!g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t1, def_co) });
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, -1) });
-        assert!(unsafe { pn_rg_gbar_can_clear_only(&g, &t2, def_co) });
-
-        // Null targets pointer sets overflow conservatively.
-        assert!(!unsafe {
-            pn_rg_gbar_pass_end_targets(&mut g, &mut e, b3_co, true, std::ptr::null(), 1)
-        });
-        assert!(g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-
-        // Non-null targets pointer with ntargets == 0 does not set overflow.
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_WORK, std::ptr::null_mut()) };
-        assert_eq!(g.pending_targets_n, 0);
-        assert!(!g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_pass_end_targets(&mut g, &mut e, b3_co, true, &t1, 0) });
-        assert_eq!(g.pending_targets_n, 0);
-        assert!(!g.pending_targets_overflow);
-        assert!(unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-
-        // Defensive clamp when pending_targets_n > PN_RG_GBAR_MAX_TARGETS.
-        g.pending_targets_n = (PN_RG_GBAR_MAX_TARGETS as u8) + 5;
-        let conv = GameBarriers::from(&g);
-        assert_eq!(conv.pending_targets_n as usize, PN_RG_GBAR_MAX_TARGETS);
-        assert!(conv.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-
-        // Oversized ntargets with non-null pointer safely overflows without creating an invalid slice.
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_WORK, std::ptr::null_mut()) };
-        assert!(!unsafe {
-            pn_rg_gbar_pass_end_targets(&mut g, &mut e, b3_co, true, &t1, usize::MAX)
-        });
-        assert!(g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-    }
-
-    #[test]
-    fn clear_end_c_abi_respects_b3_clear_only_gate_and_unions() {
-        let mut g = PnRgGbar::default();
-        let t1 = tgt(1, 0x1000, 0x2000);
-        let t2 = tgt(2, 0x2000, 0x3000);
-        let t3 = tgt(3, 0x3000, 0x4000);
-        let b3_only = crate::abi::PN_RG_RULE_B3_END_NARROW as i32;
-        let co_only = crate::abi::PN_RG_RULE_B3_CLEAR_ONLY as i32;
-        let b3_co =
-            (crate::abi::PN_RG_RULE_B3_END_NARROW | crate::abi::PN_RG_RULE_B3_CLEAR_ONLY) as i32;
-
-        // Null safety checks.
-        let mut e = end_of(false);
-        assert!(!unsafe { pn_rg_gbar_clear_end(&mut g, std::ptr::null_mut(), b3_co, true, &t2) });
-        assert!(unsafe { pn_rg_gbar_clear_end(std::ptr::null_mut(), &mut e, b3_co, true, &t2) });
-
-        // Under default -1, B3-only, CO-only, or scoped=false, clear_end emits immediately (returns true).
-        unsafe { pn_rg_gbar_reset(&mut g) };
-        unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_FULL, std::ptr::null_mut()) };
-        for (rules, scoped) in [(-1, true), (b3_only, true), (co_only, true), (b3_co, false)] {
-            let mut ce = end_of(true);
-            assert!(unsafe { pn_rg_gbar_clear_end(&mut g, &mut ce, rules, scoped, &t2) });
-            assert!(!g.end_pending);
-            assert_eq!(g.pending_targets_n, 0);
-        }
-
-        // With B3 + B3_CLEAR_ONLY + scoped, clear_end defers, unions into pending end, and tracks target.
-        let mut pe = end_of(false);
-        assert!(!unsafe { pn_rg_gbar_pass_end_targets(&mut g, &mut pe, b3_co, true, &t1, 1) });
-        assert!(unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-        assert_eq!(
-            unsafe { pn_rg_gbar_cmd(&mut g, PN_RG_GBAR_C_CLEAR_ONLY, std::ptr::null_mut()) },
-            PN_RG_GBAR_B_NONE
-        );
-        let mut ce = end_of(true);
-        assert!(!unsafe { pn_rg_gbar_clear_end(&mut g, &mut ce, b3_co, true, &t2) });
-        assert!(g.end_pending);
-        assert_eq!(g.end.src_stage, end_of(true).src_stage);
-        assert_eq!(g.pending_targets_n, 2);
-        assert!(!g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t1, b3_co) });
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t2, b3_co) });
-        assert!(unsafe { pn_rg_gbar_can_clear_only(&g, &t3, b3_co) });
-
-        // Null target with defer=true conservatively marks overflow.
-        let mut ce2 = end_of(false);
-        assert!(!unsafe { pn_rg_gbar_clear_end(&mut g, &mut ce2, b3_co, true, std::ptr::null()) });
-        assert!(g.pending_targets_overflow);
-        assert!(!unsafe { pn_rg_gbar_can_clear_only(&g, &t3, b3_co) });
-
-        // Live toggle off (-1) mid-chain flushes the unioned barrier immediately.
-        let mut ce3 = end_of(false);
-        assert!(unsafe { pn_rg_gbar_clear_end(&mut g, &mut ce3, -1, true, &t3) });
-        assert!(!g.end_pending);
-        assert_eq!(ce3.src_stage, end_of(true).src_stage);
     }
 }

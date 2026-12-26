@@ -3151,6 +3151,61 @@ typedef struct PnVkbCopyHost {
 } PnVkbCopyHost;
 
 /**
+ * Where the replay's table has the commands that are work.
+ */
+typedef struct PnVkbWorkCommands {
+    PnVkbFn *pipeline_barrier;
+    PnVkbFn *copy_buffer;
+    PnVkbFn *update_buffer;
+    PnVkbFn *fill_buffer;
+    PnVkbFn *copy_buffer_to_image;
+    PnVkbFn *copy_image_to_buffer;
+    PnVkbFn *copy_image;
+    PnVkbFn *blit_image;
+    PnVkbFn *resolve_image;
+    PnVkbFn *clear_color_image;
+    PnVkbFn *clear_depth_image;
+    PnVkbFn *begin_rendering;
+    PnVkbFn *begin_render_pass;
+    PnVkbFn *dispatch;
+    PnVkbFn *dispatch_indirect;
+    PnVkbFn *dispatch_base;
+} PnVkbWorkCommands;
+
+/**
+ * What the game's barriers need of the replay.
+ */
+typedef struct PnVkbGbarHost {
+    /**
+     * The process's switches, null = their defaults.
+     */
+    PnLiveControls *(*live)(void);
+    /**
+     * A render pass is open in the replay's command buffer.
+     */
+    int (*pass_open)(void);
+    /**
+     * Rule B3: a pass begun at the record replayed may overlap the passes before it (the plan, asked on the replay's thread only).
+     */
+    int (*quiet)(void);
+    /**
+     * A memory barrier from stages and accesses to others; `line` of `file` says where.
+     */
+    void (*barrier)(void *cmd,
+                    uint32_t src,
+                    uint32_t src_access,
+                    uint32_t dst,
+                    uint32_t dst_access,
+                    const char *file,
+                    int line);
+    /**
+     * The command buffer whose last dispatch has no barrier after it yet, an atomic, and how many such were settled by another one.
+     */
+    void **dispatch_pending;
+    uint64_t *dispatches_settled;
+} PnVkbGbarHost;
+
+/**
  * Snapshot of cumulative coalescer counters.
  */
 typedef struct PnVkbInstStats {
@@ -6978,6 +7033,89 @@ uint32_t pn_vkb_buffer_texture(const void *c,
 uint32_t pn_vkb_texture_copy(const void *c,
                              bool scaled,
                              uint32_t scale);
+
+/**
+ * Puts this file's commands into the replay's table, in the place of those it has; one the driver has not stays null. Once: later
+ * calls change nothing.
+ *
+ * # Safety
+ * `at` points to the table's entries, each null or the Vulkan function it is named after, and `host` to functions and variables
+ * that stay. After the encoder's entries are in, before any thread records.
+ */
+void pn_vkb_gbar_install(const struct PnVkbWorkCommands *at,
+                         const struct PnVkbGbarHost *host);
+
+/**
+ * The replay's command buffer: a submission's first, or the next part's. What came before it is not known until its first full
+ * barrier.
+ *
+ * # Safety
+ * On the replay's thread, as all that follow.
+ */
+void pn_vkb_gbar_cb(void *cmd);
+
+/**
+ * Before the command buffer ends (a part of the submission goes to the queue): what is pending or owed, recorded. A barrier in one
+ * part covers the parts after it.
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_cb`].
+ */
+void pn_vkb_gbar_settle(void *cmd);
+
+/**
+ * A game barrier outside a draw pass: true = taken, false = the caller records the full barrier.
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_cb`].
+ */
+bool pn_vkb_gbar_game(void *cmd, uint32_t bits);
+
+/**
+ * A pass that only clears `im` begins next: it may leave what is pending as it is ([`GameBarriers::can_clear_only`]).
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_cb`]; `im` is null or an image.
+ */
+void pn_vkb_gbar_try_clear_only(void *cmd,
+                                const vka_img *im);
+
+/**
+ * A pass's end barrier (`vka_draw.c` `rp_end`). `rules`: `DM_VK_RG_RULES`, whose rule B3 leaves it pending. `images`: the `n`
+ * images it wrote, null = not known.
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_cb`]; `images` is null or has `n` images or nulls.
+ */
+void pn_vkb_gbar_pass_end(void *cmd,
+                          uint32_t src,
+                          uint32_t src_access,
+                          uint32_t dst,
+                          uint32_t dst_access,
+                          int32_t rules,
+                          vka_img *const *images,
+                          int n);
+
+/**
+ * The barrier after a pass that only cleared `im`: left pending like a pass's end where such passes may be clear-only.
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_try_clear_only`].
+ */
+void pn_vkb_gbar_clear_end(void *cmd,
+                           uint32_t src,
+                           uint32_t src_access,
+                           uint32_t dst,
+                           uint32_t dst_access,
+                           const vka_img *im);
+
+/**
+ * The line of the replay statistics since the last one, empty when nothing was counted.
+ *
+ * # Safety
+ * As [`pn_vkb_gbar_cb`]; `out` has `size` bytes.
+ */
+void pn_vkb_gbar_stats(char *out, size_t size, double frames);
 
 /**
  * Checks whether two `p_draw` records can be merged into one instanced draw (C ABI).

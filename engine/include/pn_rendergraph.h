@@ -46,7 +46,7 @@
 #define PN_RG_RULE_B2_UB_KEEP (1 << 8)
 
 /**
- * ABI 1.4: a pass's end barrier is left pending (vka_gbar.c, `pn_rg_gbar_pass_end`) and the
+ * ABI 1.4: a pass's end barrier is left pending (rt-vk-backend exec/gbar.rs) and the
  * command recorded next decides it: a pass begin from which on the plan sees only draws that
  * read nothing before their pixel shader a pass before them may have written
  * (`pn_rg_plan_quiet`) waits only with its pixel stages, so a tiler bins its vertex work while
@@ -114,7 +114,7 @@
 #define PN_RG_RULE_B3_TARGETS (1 << 17)
 
 /**
- * ABI 1.13: opt-in clear-only barrier transparency (`vka_gbar.c`, `gbar.rs`):
+ * ABI 1.13: opt-in clear-only barrier transparency (`gbar.rs`):
  * preserves pending rule B3 pass-end barriers across disjoint `clear_rect` passes
  * and defers their post-clear attachment barriers via rule B3. Off in default `-1`
  * until dual-device ABBA proof.
@@ -343,67 +343,6 @@
 #define PN_RG_LOAD_SLOTS 10
 
 #define PN_RG_NO_PLAN UINT32_MAX
-
-/**
- * A command's kind for `pn_rg_gbar_cmd` (`Cmd`).
- */
-#define PN_RG_GBAR_C_STATE 0
-
-#define PN_RG_GBAR_C_DISPATCH 1
-
-#define PN_RG_GBAR_C_DISPATCH_IND 2
-
-#define PN_RG_GBAR_C_WORK 3
-
-#define PN_RG_GBAR_C_FULL 4
-
-/**
- * A pass's begin, and one rule B3 may let overlap the passes before it (`Cmd::Begin`).
- */
-#define PN_RG_GBAR_C_BEGIN 5
-
-#define PN_RG_GBAR_C_BEGIN_QUIET 6
-
-/**
- * A host barrier that is not full (`Cmd::OtherBarrier`).
- */
-#define PN_RG_GBAR_C_BARRIER 7
-
-/**
- * A clear-only pass that does not consume pending barriers or flip pass-end state (`Cmd::ClearOnly`).
- */
-#define PN_RG_GBAR_C_CLEAR_ONLY 8
-
-/**
- * The barrier to record before it (`Barrier`): none, compute to compute (with indirect reads
- * when `pn_rg_gbar_cmd` says so), compute to indirect reads, compute to every later command.
- */
-#define PN_RG_GBAR_B_NONE 0
-
-#define PN_RG_GBAR_B_NARROW 1
-
-#define PN_RG_GBAR_B_INDIRECT 2
-
-#define PN_RG_GBAR_B_SETTLE 3
-
-/**
- * A pass end barrier (rule B3), alone or with the game's: `PnRgGbar::out` says which.
- */
-#define PN_RG_GBAR_B_PASS_END 4
-
-/**
- * A host barrier's kind (`HostBarrier`).
- */
-#define PN_RG_GBAR_H_WORK 0
-
-#define PN_RG_GBAR_H_FULL 1
-
-#define PN_RG_GBAR_H_SINCE_NONE 2
-
-/**
- * Maximum distinct targets tracked across a pending rule B3 pass-end barrier.
- */
-#define PN_RG_GBAR_MAX_TARGETS 16
 
 /**
  * `NVN_SHADER_STAGE_COMPUTE_BIT`: its own binding, never a graphics stage.
@@ -941,63 +880,6 @@ typedef struct PnDrawTopology {
     int32_t topology;
     int32_t expand;
 } PnDrawTopology;
-
-/**
- * One render-target attachment tracked across a pending rule B3 pass-end barrier, or a
- * candidate target for clear-only transparency (`pn_rg_gbar_can_clear_only`).
- */
-typedef struct PnRgGbarTarget {
-    uint64_t serial;
-    uint64_t addr_lo;
-    uint64_t addr_hi;
-} PnRgGbarTarget;
-
-/**
- * `GameBarrierStats` as the replay keeps them.
- */
-typedef struct PnRgGbarStats {
-    uint64_t full;
-    uint64_t narrow;
-    uint64_t merged;
-    uint64_t settled;
-    uint64_t owed;
-    uint64_t indirect;
-    uint64_t pass_narrow;
-    uint64_t pass_full;
-    uint64_t clear_only;
-} PnRgGbarStats;
-
-/**
- * `GameBarriers` as the replay keeps it (one, for the command buffer it records). All zero is
- * a valid state (nothing recorded since a barrier); `pn_rg_gbar_reset` starts a command buffer.
- */
-typedef struct PnRgGbar {
-    /**
-     * 0 nothing, 1 dispatches only, 2 other work or not known.
-     */
-    uint8_t since;
-    bool pending;
-    bool owed;
-    bool owed_indirect;
-    uint32_t bits;
-    /**
-     * Rule B3: a pass end barrier left pending (`end`), and what is owed of one.
-     */
-    bool end_pending;
-    struct PnRgBarrier end;
-    struct PnRgBarrier owed_end;
-    /**
-     * Attachments written by the pass(es) behind a pending rule B3 `end` barrier.
-     */
-    struct PnRgGbarTarget pending_targets[PN_RG_GBAR_MAX_TARGETS];
-    uint8_t pending_targets_n;
-    bool pending_targets_overflow;
-    /**
-     * The barrier `pn_rg_gbar_cmd` chose last: the replay records this one.
-     */
-    struct PnRgBarrier out;
-    struct PnRgGbarStats stats;
-} PnRgGbar;
 
 /**
  * A pair's state, frames counted from 1. All zero: nothing seen yet.
@@ -1789,129 +1671,6 @@ struct PnDrawAxis pn_rg_draw_axis(double a,
 struct PnDrawTopology pn_rg_topology(int32_t primitive);
 
 int32_t pn_rg_topology_class(int32_t topology);
-
-/**
- * A new command buffer: what came before it is not known (the counters stay).
- *
- * # Safety
- * `g` null or a valid `PnRgGbar` no other call uses meanwhile.
- */
-void pn_rg_gbar_reset(struct PnRgGbar *g);
-
-/**
- * A game barrier outside a draw pass (`GameBarriers::game`). true: taken; false: the caller
- * records a full barrier now (also its answer when `narrow` is off, which counts it full).
- *
- * # Safety
- * As `pn_rg_gbar_reset`.
- */
-bool pn_rg_gbar_game(struct PnRgGbar *g, uint32_t bits, bool narrow);
-
-/**
- * A command of kind `PN_RG_GBAR_C_*` about to be recorded: the `PN_RG_GBAR_B_*` barrier to
- * record before it, whose stages and accesses `g->out` holds (when not `PN_RG_GBAR_B_NONE`);
- * `*indirect` (when not null): a narrow one also covers indirect reads.
- *
- * # Safety
- * As `pn_rg_gbar_reset`; `indirect` null or writable.
- */
-uint32_t pn_rg_gbar_cmd(struct PnRgGbar *g, uint32_t kind, bool *indirect);
-
-/**
- * A pass's end barrier `*e` (the replay's `rp_end`): true when the replay records it now, with
- * what is owed added (`GameBarriers::pass_end`); false when rule B3 (`rules`,
- * `DM_VK_RG_RULES`) left it pending, which needs the scoped barriers (`scoped`,
- * `DM_VK_BAR_SCOPED`).
- *
- * # Safety
- * As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`.
- */
-bool pn_rg_gbar_pass_end(struct PnRgGbar *g, struct PnRgBarrier *e, int32_t rules, bool scoped);
-
-/**
- * A pass's end barrier `*e` with the attachments it wrote (`targets[0..ntargets]`): true when
- * the replay records it now, false when rule B3 left it pending
- * (`GameBarriers::pass_end_with_targets`).
- *
- * Target tracking is active only when `PN_RG_RULE_B3_CLEAR_ONLY` is enabled in `rules`;
- * otherwise `targets` is ignored and pending targets are conservatively marked overflowed
- * (matching `pn_rg_gbar_pass_end`). When `PN_RG_RULE_B3_CLEAR_ONLY` is enabled,
- * `targets == NULL` means target information is unavailable or overflowed, while a non-null
- * `targets` with `ntargets == 0` means the pass had zero attachments (`Some(&[])`).
- *
- * # Safety
- * As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`; when `PN_RG_RULE_B3_CLEAR_ONLY` is
- * enabled, `targets` is non-null, and `ntargets > 0`, `targets` must be readable for `ntargets`
- * elements.
- */
-bool pn_rg_gbar_pass_end_targets(struct PnRgGbar *g,
-                                 struct PnRgBarrier *e,
-                                 int32_t rules,
-                                 bool scoped,
-                                 const struct PnRgGbarTarget *targets,
-                                 size_t ntargets);
-
-/**
- * A clear-only pass's post-clear attachment barrier `*e` (`vka_clear_outside`): true when the
- * replay records it now, false when rule B3 with `PN_RG_RULE_B3_CLEAR_ONLY` left it pending
- * and recorded `*target` (`GameBarriers::pass_end_with_targets`).
- *
- * When `PN_RG_RULE_B3_CLEAR_ONLY` is off (including the default `-1`), `defer` is false so the
- * caller emits the attachment barrier immediately (identical to the prior non-deferred path).
- *
- * # Safety
- * As `pn_rg_gbar_reset`; `e` a valid, writable `PnRgBarrier`; `target` null or a valid
- * `PnRgGbarTarget`.
- */
-bool pn_rg_gbar_clear_end(struct PnRgGbar *g,
-                          struct PnRgBarrier *e,
-                          int32_t rules,
-                          bool scoped,
-                          const struct PnRgGbarTarget *target);
-
-/**
- * Whether a clear-only pass targeting `*target` can safely run transparently across the
- * currently pending rule B3 pass-end barrier (`GameBarriers::can_clear_only`), gated on
- * `PN_RG_RULE_B3_CLEAR_ONLY` in `rules`.
- *
- * # Safety
- * `g` null or a valid `PnRgGbar`; `target` null or a valid `PnRgGbarTarget`.
- */
-bool pn_rg_gbar_can_clear_only(const struct PnRgGbar *g,
-                               const struct PnRgGbarTarget *target,
-                               int32_t rules);
-
-/**
- * The replay's statistics line of these counters since `*prev` (which it becomes), over
- * `frames` frames, into `buf` (`n` bytes with its NUL; empty when nothing was counted).
- *
- * # Safety
- * `g` null or a valid `PnRgGbar`; `prev` null or a valid, writable `PnRgGbarStats`; `buf` null
- * or writable for `n` bytes.
- */
-void pn_rg_gbar_stats_line(const struct PnRgGbar *g,
-                           struct PnRgGbarStats *prev,
-                           double frames,
-                           char *buf,
-                           size_t n);
-
-/**
- * After a host barrier classified `PN_RG_GBAR_H_SINCE_NONE` was recorded.
- *
- * # Safety
- * As `pn_rg_gbar_reset`.
- */
-void pn_rg_gbar_since_nothing(struct PnRgGbar *g);
-
-/**
- * A host pipeline barrier's kind (`HostBarrier::classify`): `PN_RG_GBAR_H_*`.
- */
-uint32_t pn_rg_gbar_host(uint32_t src,
-                         uint32_t dst,
-                         uint32_t src_acc,
-                         uint32_t dst_acc,
-                         bool others,
-                         bool scoped);
 
 /**
  * Decide whether a depth-sampling draw marks `R.dread` or keeps the pass open in a feedback loop.

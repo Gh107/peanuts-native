@@ -699,16 +699,15 @@ int vka_nan_on(void);
 // The command encoder thread (vka_enc.c, DM_VK_ENC): the replay thread's vkCmd* calls into its command buffer, made on a thread of their own
 extern int vka_desc_lock_on; extern _Atomic uint64_t vka_desc_lock_calls, vka_desc_lock_waits;   // DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)
 void vka_enc_install(void);                 // vka_dev.c: the vk table's vkCmd* entries go through the encoder
-// The game's barriers between compute dispatches (vka_gbar.c): a compute-to-compute barrier instead of a full one where only dispatches follow (DM_VK_BAR_NARROW)
-void vka_gbar_install(void);                // vka_dev.c, after vka_enc_install: the vk table's work commands go through it
-void vka_gbar_cb(VkCommandBuffer cb);       // the replay's command buffer (a submission's, or a part's)
-void vka_gbar_settle(VkCommandBuffer cb);   // before it ends: what is pending, recorded
-int vka_gbar_game(VkCommandBuffer cb, uint32_t bits);   // a game barrier outside a draw pass: 1 = taken, 0 = record the full barrier
-void vka_gbar_stats(char *b, size_t n, double frames);
-void vka_gbar_pass_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules);   // rp_end: a pass's end barrier, or rule B3 leaves it pending
-void vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im);
-void vka_gbar_pass_end_imgs(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules, vka_img *const *ims, int n);
-void vka_gbar_clear_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, const vka_img *im);
+// The game's barriers between compute dispatches (rt-vk-backend exec/gbar.rs, before it vka_gbar.c): a compute-to-compute barrier instead of a full one where only dispatches follow (DM_VK_BAR_NARROW)
+extern uint64_t vka_disp_cleared;   // vka_draw.c
+#define vka_gbar_cb pn_vkb_gbar_cb            // the replay's command buffer (a submission's, or a part's)
+#define vka_gbar_settle pn_vkb_gbar_settle    // before it ends: what is pending, recorded
+#define vka_gbar_game pn_vkb_gbar_game        // a game barrier outside a draw pass: true = taken, false = record the full barrier
+#define vka_gbar_stats pn_vkb_gbar_stats
+#define vka_gbar_try_clear_only pn_vkb_gbar_try_clear_only
+#define vka_gbar_pass_end_imgs pn_vkb_gbar_pass_end   // rp_end: a pass's end barrier, or rule B3 leaves it pending
+#define vka_gbar_clear_end pn_vkb_gbar_clear_end
 void vka_enc_start(VkCommandBuffer cb);     // after vkBeginCommandBuffer on the replay thread: its calls into cb are deferred (when DM_VK_ENC is on)
 void vka_enc_stop(void);                    // before vkEndCommandBuffer / a submit / a pool use: every deferred call made, none deferred from now on
 void vka_enc_sync(void);   // every deferred call made (a direct call that must land in order follows)

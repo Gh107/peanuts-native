@@ -8,6 +8,7 @@
 //! [`sampled`] draws rectangles out of a texture: DrawTexture, and the depth copies a blit cannot make. [`upscale`] stands in for NVN2's DLSS.
 //! [`conditions`] decides whether the draws under a render condition are made, and [`meshes`] looks ahead for
 //! what a pass's mesh draws need before it opens.
+//! [`gbar`] records the game's barriers as the narrowest that keep NVN's order.
 //! [`kept_targets`] keeps a queue's render targets between its submissions, and [`targets_once`] attaches a view once that
 //! a pass has in several slots. [`same_pass`] says whether a draw goes on in the open pass, and how much of very large targets a pass covers.
 
@@ -28,6 +29,7 @@ pub mod clears;
 pub mod completion;
 pub mod conditions;
 pub mod copies;
+pub mod gbar;
 pub mod instance;
 pub mod kept_targets;
 pub mod meshes;

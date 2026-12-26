@@ -120,7 +120,7 @@ Mobile tilers gain major latency hiding when vertex binning for pass `N+1` overl
                         \--> [ Pass N+1: VS + Bin runs concurrently! ]
 ```
 
-- **`B3` (`PN_RG_RULE_B3_END_NARROW`):** Leaves a pass's end barrier pending (`vka_gbar.c` / `pn_rg_gbar_pass_end`). If the next pass's draws are quiet before their pixel shader (`pn_rg_plan_quiet`), the barrier waits only at fragment stages; any remaining dependency transfers to the next pass's end barrier.
+- **`B3` (`PN_RG_RULE_B3_END_NARROW`):** Leaves a pass's end barrier pending (`rt-vk-backend` `exec/gbar.rs`, `pn_vkb_gbar_pass_end`). If the next pass's draws are quiet before their pixel shader (`pn_rg_plan_quiet`), the barrier waits only at fragment stages; any remaining dependency transfers to the next pass's end barrier.
 - **`B3_EARLY` (`PN_RG_RULE_B3_EARLY`):** Extends `B3` to submissions containing memory-decided render conditions before the replay learns their outcomes. Every draw that a condition might skip is conservatively treated as drawn, so the plan can see more loud draws, never fewer. Submissions ending transform feedback skip early planning.
 - **`B3_BUFFERS` (`PN_RG_RULE_B3_BUFFERS`):** Marks shaders whose pre-pixel stages only read buffer memory (storage buffers, texel buffers, raw global memory via `PN_RG_USE_BUF_READS`) as quiet for `B3`. Render targets live in images rather than buffers and reach buffer memory only through copies or dispatches, which already flush pending pass ends. Image and texture reads stay loud.
 
@@ -176,7 +176,7 @@ Key observations across the three drivers:
        |
        +--> At pass end:
               - B1: let the pass-end barrier also order the inline UB update copy
-              - Leave end barrier pending for the next command (vka_gbar.c)
+              - Leave end barrier pending for the next command (exec/gbar.rs)
 ```
 
 ### Aspect-level `L7` decision matrix

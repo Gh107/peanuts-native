@@ -37,7 +37,6 @@ TRACK_B_C_FILES = (
     "vka_draw.c",
     "vka_exec.c",
     "vka_enc.c",
-    "vka_gbar.c",
     "vka_gprof.c",
     "vka_memu.c",
     "vka_mem.c",

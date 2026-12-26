@@ -109,6 +109,8 @@ void vka_barrier_at(VkCommandBuffer cb, const char *file, int at) { EVENT(9, "ba
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags s, VkAccessFlags sa, VkPipelineStageFlags d, VkAccessFlags da, const char *file, int at) {
     EVENT(10, "barrier from"); hash((uintptr_t)cb); hash(g_stat_ops); hash(s); hash(sa); hash(d); hash(da);
 }
+#undef vka_gbar_try_clear_only   // (in today's vka.h both are the Rust's)
+#undef vka_gbar_clear_end
 void vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im) { EVENT(11, "clear only"); hash((uintptr_t)cb); hash(im->serial); }
 void vka_gbar_clear_end(VkCommandBuffer cb, VkPipelineStageFlags s, VkAccessFlags sa, VkPipelineStageFlags d, VkAccessFlags da, const vka_img *im) {
     EVENT(12, "clear end"); hash((uintptr_t)cb); hash(g_stat_ops); hash(s); hash(sa); hash(d); hash(da); hash(im->serial);
