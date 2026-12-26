@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	eh_read			moved	crates/rt-horizon/src/decoder_search.rs::functions	crates/rt-horizon/src/decoder_search.rs::a_main_that_cannot_be_read_says_why	
+function	func_next			moved	crates/rt-horizon/src/decoder_search.rs::function_after	crates/rt-horizon/src/decoder_search.rs::the_streaming_decoder_is_two_functions_around_two	
+function	func_start			moved	crates/rt-horizon/src/decoder_search.rs::function_with	crates/rt-horizon/src/decoder_search.rs::the_decoder_is_the_function_that_takes_its_name	
+function	lzd_compressor			moved	crates/rt-horizon/src/decoder_search.rs::pn_hz_oodle_compressor	crates/rt-horizon/src/decoder_search.rs::a_stream_names_its_compressor	
+function	lzd_find			moved	crates/rt-horizon/src/decoder_search.rs::streaming	crates/rt-horizon/src/decoder_search.rs::the_streaming_decoder_is_two_functions_around_two	
+function	str_fns			moved	crates/rt-horizon/src/decoder_search.rs::users	crates/rt-horizon/src/decoder_search.rs::the_decoder_is_the_function_that_takes_its_name	
