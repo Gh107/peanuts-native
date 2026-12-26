@@ -10,7 +10,6 @@
 #include "vka_mclear_spv.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
-#include "vka_warmnote.h"   // PEANUTS
 #include "vka_hal.h"
 #include "../../include/pn_texture.h"
 #include "../../include/pn_vk_backend.h"
@@ -106,12 +105,11 @@ __attribute__((visibility("default"))) void nxhost_skip_status(char *buf, size_t
     int p = atomic_load_explicit(&g_skipw_pct, memory_order_acquire);
     if (n) { if (p > 0) snprintf(buf, n, "%d %s", p, g_skipw.causes); else buf[0] = 0; }
 }
-// the "Preparing graphics" notice (vka_warmnote.h): nxhost_warm_status is the pipelines still waiting while draws are skipped for them, 0 = no notice
+// the "Preparing graphics" notice (rt-vk-backend warm_notice): nxhost_warm_status is the pipelines still waiting while draws are skipped for them, 0 = no notice
 extern uint64_t vka_draw_warm_skips(void);
-static vkwarm g_warm; static _Atomic int g_warm_n;
+static PnVkbWarmNotice g_warm; static _Atomic int g_warm_n;
 static void warm_frame(uint64_t f) {
-    int on = vkwarm_step(&g_warm, f, vka_draw_warm_skips(), vka_pso_waiting());
-    atomic_store_explicit(&g_warm_n, on ? g_warm.waiting : 0, memory_order_release);
+    atomic_store_explicit(&g_warm_n, pn_vkb_warm_notice(&g_warm, f, vka_draw_warm_skips(), vka_pso_waiting()), memory_order_release);
 }
 __attribute__((visibility("default"))) int nxhost_warm_status(void) { return atomic_load_explicit(&g_warm_n, memory_order_acquire); }
 // PEANUTS end

@@ -6,7 +6,8 @@
 //! turn it into a draw's pipeline key, vertex input, dynamic state and index buffer, from the [`facts`] the replay hands
 //! over. [`effects`] keeps what the CPU does for a submission until its fence, and [`tail`] lets the game go on before the
 //! GPU is done. [`diag`] holds the draw path's diagnostics: what they log, what they count and the state only they use.
-//! [`skip_warn`] tells the player once when the driver may be why much is skipped.
+//! [`skip_warn`] tells the player once when the driver may be why much is skipped, and [`warm_notice`] while draws wait for
+//! pipelines still being made.
 //! [`no_memory`] makes driver calls again that ran out of memory.
 //! [`lost_fill`] makes the buffer fills that Qualcomm's driver drops. [`tlsig`] is the queue of the timeline values the host signals in the GPU's place. [`pipeline`] makes the shader
 //! modules. [`framegen`] runs LSFG 4 between two game frames, and [`present`] draws a frame into its swapchain image where a blit does not do. [`texture`] makes the textures' Vulkan objects and records their copies and compute passes; every other Vulkan
@@ -36,3 +37,4 @@ pub mod tf;
 pub mod tlsig;
 pub mod vertex;
 mod vin_format;
+pub mod warm_notice;

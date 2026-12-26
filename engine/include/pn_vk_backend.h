@@ -4925,6 +4925,24 @@ typedef struct PnVkbTlsigRing {
     int32_t nseen;
 } PnVkbTlsigRing;
 
+/**
+ * The notice's window and what it shows. All zeros at first.
+ */
+typedef struct PnVkbWarmNotice {
+    /**
+     * The frame the window began at; 0 = none has.
+     */
+    uint64_t f0;
+    /**
+     * The counter of skipped draws at the window's start.
+     */
+    uint64_t warm0;
+    /**
+     * The pipelines the notice names; 0 = no notice.
+     */
+    int shown;
+} PnVkbWarmNotice;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -9082,6 +9100,19 @@ int32_t pn_vkb_tlsig_pop(struct PnVkbTlsigRing *r, struct PnVkbTlsigEnt *out);
  * `r` must be null or point to a uniquely writable [`PnVkbTlsigRing`].
  */
 int32_t pn_vkb_tlsig_take(struct PnVkbTlsigRing *r, void *sem, uint64_t v);
+
+/**
+ * Called each frame with `warm`, the draws and dispatches skipped so far because their pipeline is being made in the background, and `waiting`,
+ * the pipelines queued or being made now. At the end of each window the notice shows when that window skipped draws this way and pipelines still
+ * wait, and hides otherwise: all are made, or nothing on screen lacks one. The pipelines to name, 0 = no notice.
+ *
+ * # Safety
+ * `s` is null or valid and not used by another thread meanwhile.
+ */
+int pn_vkb_warm_notice(struct PnVkbWarmNotice *s,
+                       uint64_t frame,
+                       uint64_t warm,
+                       int waiting);
 
 #ifdef __cplusplus
 }  // extern "C"
