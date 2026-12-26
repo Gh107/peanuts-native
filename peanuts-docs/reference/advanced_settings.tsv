@@ -426,6 +426,7 @@ DM_VK_FSR3_OUT	developer	Graphics			text			both
 DM_VK_FSR3_SHARP	developer	Graphics			text			both						
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both						
 DM_VK_FSR_SHARP	developer	Graphics			text			both						
+DM_VK_FS_NAN_ZERO	developer	Graphics			text			both						
 DM_VK_GAR_MEMO	developer	Performance			text			both						
 DM_VK_GATE_EVENT	developer	Graphics			text			both						
 DM_VK_GIVEBACK_ASYNC	developer	Graphics			text			both						
@@ -603,6 +604,7 @@ DM_VK_QUAD_SHFL	developer	Graphics			text		1 with Turnip, 0 with other drivers	b
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both						
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both						
 DM_VK_RAW32	developer	Graphics			text			both						
+DM_VK_RAWLOAD	developer	Graphics			text			both						
 DM_VK_RC_GPU	developer	Graphics			text			both						
 DM_VK_RC_LOG	developer	Diagnostics			text			both						
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both						
@@ -669,6 +671,7 @@ DM_VK_TEX_FOLLOW	developer	Graphics			text		1: on for every game; 0 the profile 
 DM_VK_TEX_LINGER	developer	Graphics			text			both						
 DM_VK_TEX_LINGER_FRESH	developer	Graphics			text			both						
 DM_VK_TEX_MEMO	developer	Memory			text			both						
+DM_VK_TEX_MIP_WRITEBACK	developer	Graphics			text			both						
 DM_VK_TEX_PEEK	developer	Diagnostics			text			both						
 DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory	
 DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.					
