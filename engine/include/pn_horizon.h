@@ -2365,6 +2365,7 @@ uint32_t pn_hz_pad_vib_style(uint32_t handle);
 
 /**
  * Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+ * A single right Joy-Con's one motor is the right one, 1.
  *
  * # Safety
  * `out` holds `room` handles.

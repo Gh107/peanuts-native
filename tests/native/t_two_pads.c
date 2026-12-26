@@ -95,10 +95,42 @@ static void trades(void) {   // the panel's "Player 1"
     CHECK(on(0) == DM_BTN_B && on(1) == 0, "with its buttons");
     nxhost_input_key(TWO, AKEYCODE_BUTTON_A, false);
 }
+static void single_joy_cons(void) {   // a game that supports only the left and the right single Joy-Con (styles 0x18)
+    static uint32_t no1, handheld; const uint32_t one = 0, two = 1, console = NPAD_HANDHELD; NpadState s; uint32_t h[2] = {0}, info[2] = {0};
+    g_mode = 0; game_for(4); h_hid_SetStyles(7);
+    dm_haptics_init(vibration_sink, 1); dm_haptics_route(0, 1);
+    for (int k = 1; k < DM_PLAYERS; k++) atomic_store(&g_style_ev[k], NULL);   // those of t_hid.c's checks: only player 1's two are counted
+    atomic_store(&g_style_ev[NPAD_NO1], &no1); atomic_store(&g_style_ev[DM_PLAYERS], &handheld);
+    int told = g_signals; h_hid_SetStyles(STYLE_JOYLEFT | STYLE_JOYRIGHT);
+    CHECK(g_signals == told + 2 && h_hid_GetStyle(&one) == STYLE_JOYRIGHT && h_hid_GetStyle(&two) == STYLE_JOYRIGHT && h_hid_GetStyle(&console) == 0,
+          "handheld mode: each player has a right Joy-Con, player 1 on No1, and the game is told");
+    told = g_signals; h_hid_SetStyles(STYLE_JOYLEFT | STYLE_JOYRIGHT);
+    CHECK(g_signals == told, "the same styles again say nothing");
+    dm_pad_set_player(0, DM_BTN_A | DM_BTN_L, 1000, 0, 0, 0); h_hid_HoldType(1);
+    CHECK(h_hid_StatesJoyRight(&s, 1, &one) == 1 && s.attributes == 0x11 && s.buttons == (DM_BTN_X | 1u << 26) && s.lx == 0 && s.ry == 1000, "sideways: A is X, L is SL, right is up on its stick");
+    h_hid_HoldType(0); h_hid_StatesJoyRight(&s, 1, &one);
+    CHECK((s.buttons & 0xffff) == DM_BTN_A && s.rx == 1000 && s.ry == 0, "upright: as they are");
+    CHECK(h_hid_StatesFullKey(&s, 1, &one) == 1 && !s.attributes, "and no full controller");
+    dm_pad_set_player(0, 0, 0, 0, 0, 0);
+    // one motor, the right one: its value reaches the game's question, the controller's snapshot and what the phone makes of it
+    CHECK(h_hid_VibHandles(h, 2, &one, STYLE_JOYRIGHT) == 1 && h[0] == 0x10007 && h[1] == 0, "one vibration handle, of motor 1");
+    h_hid_VibInfo(info, &h[0]);
+    CHECK(info[0] == 1 && info[1] == 2 && h_hid_VibMounted(&h[0]), "a mounted right motor");
+    dm_vibration v = {0.5f, 160, 0, 320}, got; h_hid_SendVib(&h[0], &v); h_hid_VibActual(&got, &h[0]);
+    CHECK(got.amplitude_low == 0.5f && vibration[0].motor[1].amplitude_low == 0.5f && vibration[0].motor[0].amplitude_low == 0, "its value reaches the controller's right motor");
+    CHECK(dm_haptics_level(vibration[0].motor, 2, 1).intensity == 0.5f, "and is not silent in the phone's mix");
+    h_hid_SetStyles(STYLE_JOYLEFT);
+    CHECK(vibration[0].motor[1].amplitude_low == 0 && !h_hid_VibMounted(&h[0]), "another kind of controller: the motor stops, and the old handle is nobody's");
+    CHECK(h_hid_VibHandles(h, 2, &one, STYLE_JOYLEFT) == 1 && h[0] == 6, "a left Joy-Con's one motor is 0");
+    h_hid_VibInfo(info, &h[0]); CHECK(info[0] == 1 && info[1] == 1, "a left motor");
+    told = g_signals; h_hid_SetStyles(7);
+    CHECK(g_signals == told + 2 && h_hid_GetStyle(&one) == 0 && h_hid_GetStyle(&console) == STYLE_HANDHELD, "full controllers again: player 1 is on Handheld");
+    atomic_store(&g_style_ev[NPAD_NO1], NULL); atomic_store(&g_style_ev[DM_PLAYERS], NULL); dm_haptics_init(NULL, 0); g_mode = 1;
+}
 int main(void) {
     int bad = t_hid_main();
     dm_pad_players(0); g_mode = 1; checks = fails = 0;
-    lets_go(), goes_away(), old_presses(), no_handheld(), aims(), trades();
+    lets_go(), goes_away(), old_presses(), no_handheld(), aims(), trades(), single_joy_cons();
     printf("two controllers: %d checks, %d failed\n", checks, fails);
     return bad || fails;
 }

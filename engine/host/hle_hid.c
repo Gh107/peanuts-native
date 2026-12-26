@@ -283,8 +283,8 @@ static void ctl_start(void) {
 // Handheld, bit 9 Other: all of them until SetSupportedNpadIdType, as the hid service starts)
 static _Atomic uint32_t g_players = 1, g_ids_supported = 0x3ff;
 static _Atomic uint32_t g_styles_supported = 0xffffffffu, g_hold_type;   // the game's own: SetSupportedNpadStyleSet, SetNpadJoyHoldType
-static bool handheld_mode(void) { return dm_opmode() == 0 && !pn_hz_single_joy_style(atomic_load(&g_styles_supported)); }   // a single Joy-Con is off the console: on No1
-static bool on_handheld(void) { return pn_hz_pad_handheld(handheld_mode(), atomic_load(&g_ids_supported)); }   // player 1 is on the Handheld npad, not on No1
+static bool handheld_mode(uint32_t styles) { return dm_opmode() == 0 && !pn_hz_single_joy_style(styles); }   // a single Joy-Con is off the console: on No1
+static bool on_handheld(void) { return pn_hz_pad_handheld(handheld_mode(atomic_load(&g_styles_supported)), atomic_load(&g_ids_supported)); }   // player 1 is on the Handheld npad, not on No1
 static uint32_t connected_id(void) { return pn_hz_pad_npad(on_handheld(), 0); }
 uint32_t hle_hid_connected_npad(void) { return connected_id(); }   // nfp's NFC device sits on player 1's controller (hle_sdk16.c)
 uint32_t dm_player_npad(int p) { return pn_hz_pad_npad(on_handheld(), p); }
@@ -307,7 +307,7 @@ static int styles_set(void) { return atomic_load(&g_styles_set); }
 static PnPad pad_on(uint32_t id) {   // the reported player on npad id, its style and the players it is read from, all of one look at the state
     PnPads s = {.players = atomic_load(&g_players), .ids = atomic_load(&g_ids_supported), .supported = atomic_load(&g_styles_supported)};
     // (on Handheld too in handheld mode, whatever the game supports: Unreal's games support No1 and No2 and still read Handheld)
-    s.handheld = handheld_mode() && (id == NPAD_HANDHELD || pn_hz_pad_handheld(true, s.ids));
+    s.handheld = handheld_mode(s.supported) && (id == NPAD_HANDHELD || pn_hz_pad_handheld(true, s.ids));
     s.styles_set = styles_set();
     return pn_hz_pad_on(s, id);
 }
@@ -538,8 +538,8 @@ void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
 // (the keyboard / touch source's bits included) plus the eight stick-direction pseudo buttons of the merged axes —
 // one flat bitset, not exactly any one npad read (fill() publishes per-npad states with attributes, merges and
 // latches), and nothing here consumes a latch or bumps the sampling: the game's own reads keep them both. Mask bits:
-// the buttons 0..15 in NpadButton order and the sticks' directions 16..23; SL / SR (bits 24 / 25) can never fire, no
-// input source of this host reports them
+// the buttons 0..15 in NpadButton order and the sticks' directions 16..23. They are the full controller's, also in a game
+// that reads them as a single Joy-Con's (single_joy.rs): SL / SR (bits 24..27) never fire here
 uint64_t dm_cheats_keys(void) {
     uint64_t b = atomic_load(&g_btn) | atomic_load(&g_cp_btn), axes[DM_PLAYERS + 2];
     for (int p = 0; p < DM_PLAYERS; p++) { b |= atomic_load(&g_pad_btn[p]); axes[p] = atomic_load(&g_pad_axes[p]); }

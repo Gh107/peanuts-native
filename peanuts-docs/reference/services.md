@@ -465,7 +465,7 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** "SL" and "SR" prompts that no button answers. The log has `hid supported controller styles 0x18`.
 - **Cause:** the host reported a full controller whatever styles the game supports, and no button was SL or SR.
 - **Fix:** when a game supports the left or right Joy-Con and no other style, every controller is a single Joy-Con there, the right one if the game takes it (`crates/rt-horizon/src/single_joy.rs`). Held sideways (`SetNpadJoyHoldType`), L and R are SL and SR, ZL and ZR are the Joy-Con's own R and ZR (L and ZL on the left one), A, B, X and Y keep their places, and the left stick is its stick. Plus and Minus are the one it has. Player 1 is on No1, in handheld mode too. The d-pad and the right stick do nothing in a sideways game, as a Joy-Con has neither, and motion is not turned for the sideways hold. The style events fire when a game changes its supported styles between the two kinds.
-- **Check:** `cargo test -p rt-horizon single_joy`.
+- **Check:** `cargo test -p rt-horizon single_joy`, and `tests/test_two_pads.py` for the C side.
 - **Found on:** Super Mario Party 1.0.0 (SDK 4.5.0).
 
 ### Accidental HOME button presses

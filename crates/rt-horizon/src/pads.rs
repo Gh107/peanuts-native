@@ -385,6 +385,7 @@ pub extern "C" fn pn_hz_pad_vib_style(handle: u32) -> u32 {
 }
 
 /// Writes the vibration handles of the controller of `style` (one style bit) on npad `id` to `out`, and returns how many.
+/// A single right Joy-Con's one motor is the right one, 1.
 ///
 /// # Safety
 /// `out` holds `room` handles.
@@ -396,8 +397,9 @@ pub unsafe extern "C" fn pn_hz_pad_vib_handles(
     style: u32,
 ) -> i32 {
     let count = motors(style, room);
+    let first = u32::from(style == single_joy::JOY_RIGHT);
     for motor in 0..count {
-        let handle = id << 8 | (3 + style.trailing_zeros()) | (motor as u32) << 16;
+        let handle = id << 8 | (3 + style.trailing_zeros()) | (first + motor as u32) << 16;
         // SAFETY: motor < count <= room, and the caller's contract.
         unsafe { out.add(motor as usize).write(handle) };
     }
@@ -657,7 +659,7 @@ mod tests {
         assert_eq!(handles(STYLE_HANDHELD, 0x20, 2), [0x2004, 0x1_2004]);
         assert_eq!(handles(STYLE_HANDHELD, 0x20, 1), [0x2004]);
         assert_eq!(handles(single_joy::JOY_LEFT, 0, 2), [0x6]);
-        assert_eq!(handles(single_joy::JOY_RIGHT, 3, 2), [0x307]);
+        assert_eq!(handles(single_joy::JOY_RIGHT, 3, 2), [0x1_0307]);
         for style in [
             STYLE_FULLKEY,
             STYLE_HANDHELD,
