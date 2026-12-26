@@ -9,9 +9,9 @@ sys.path.insert(0, os.path.join(here, '..'))
 sys.path.insert(0, os.path.join(here, '..'))
 sys.path.insert(0, here)
 os.environ.setdefault('DM_GAME', '01007EF00011E000')   # any profile for shader_split's import (upstream: Mario Tennis Fever, a Switch 2 profile Peanuts does not carry)
-import boot_nro, shader_split
+import boot_nro, cra, shader_split
 from test_boot_nro import put
-from test_split_cra import Image
+from test_split_cra import Image, adrp_add, mov_w
 
 
 def nrr(hashes):   # a version 1 NRR (nro_collect.nrr_hashes)
@@ -19,6 +19,37 @@ def nrr(hashes):   # a version 1 NRR (nro_collect.nrr_hashes)
     struct.pack_into('<II', d, 0x4c0, len(d), len(hashes))
     for h in hashes: d += h
     return bytes(d)
+
+
+def enc_2021(i, s):   # The 2021 layout's chars: reverse each byte's bits and xor the low four bits plus one
+    k = (i & 15) + 1
+    return bytes(cra.REV8[c ^ k] for c in s.encode('latin1')) + b'\0'
+
+
+class Image2021:
+    """An NRO with the code index_2021 looks for and a 2021-layout table of (path, size, offset, checksum), after its empty first record"""
+    TABLE = 0x10000
+
+    def __init__(self, rows):
+        count = len(rows) + 1
+        d = bytearray(0x20000)
+        d[0x10:0x14] = b'NRO0'
+        struct.pack_into('<I', d, 0x24, 0x1000)
+        reg = 10
+        words = adrp_add(0x110, reg, self.TABLE) + [0xb8a07800 | reg << 5 | reg << 16, mov_w(12, 0x2eca), 0x72a00000 | 0xce46 << 5 | 12]
+        struct.pack_into(f'<{len(words)}I', d, 0x110, *words)
+        o = self.TABLE + 4 * count
+        struct.pack_into('<i', d, self.TABLE, self.TABLE - o)   # record 0 is all zeros and files() leaves it out
+        o += 0x12
+        for i, (path, size, off, csum) in enumerate(rows, 1):
+            struct.pack_into('<i', d, self.TABLE + 4 * i, self.TABLE - o)
+            rec = bytearray(0x11)
+            struct.pack_into('<I', rec, 4, size ^ cra.SIZE_2021)
+            struct.pack_into('<I', rec, 8, csum)
+            rec[0xc:0x11] = ((off ^ cra.OFF_2021) & 0xffffffffff).to_bytes(5, 'little')
+            body = bytes(rec) + enc_2021(i, path)
+            d[o:o + len(body)] = body; o += len(body)
+        self.bytes = bytes(d)
 
 
 class RuntimeNros(unittest.TestCase):
@@ -82,6 +113,27 @@ class RuntimeNros(unittest.TestCase):
                 jobs, arcs = shader_split.cra_jobs([(arc, '42')], nros=[('main part 0', Image(rows).bytes)])
         self.assertEqual(arcs, {arc})
         self.assertEqual([e[1] for _, _, es in jobs for e in es], ['shader/font/font.narc'])
+
+    def test_cra_table_from_a_2021_layout_nro(self):
+        rows = [('shader/font/font.narc', 0x20, 0x100, 0x11223344), ('shader/grass/grass', 0x10, 0x200, 0x55667788)]
+        with tempfile.TemporaryDirectory() as t:
+            arc = os.path.join(t, '42'); put(arc, shader_split.CRA + bytes(0x400))
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('DM_NRO_DIR', None)
+                jobs, arcs = shader_split.cra_jobs([(arc, '42')], nros=[('nro0.nro', Image2021(rows).bytes)])
+        self.assertEqual(arcs, {arc})
+        self.assertEqual([(e[1], e[2], e[3], e[5]) for _, _, es in jobs for e in es],
+                         [(path, size, off, cra.LAYOUT_2021) for path, size, off, _ in rows])
+
+    def test_cra_without_a_table_still_reports_the_same_line(self):
+        d = bytearray(0x2000); d[0x10:0x14] = b'NRO0'; struct.pack_into('<I', d, 0x24, 0x1000)
+        with tempfile.TemporaryDirectory() as t:
+            arc = os.path.join(t, '42'); put(arc, shader_split.CRA + bytes(0x400))
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('DM_NRO_DIR', None)
+                with self.assertRaises(SystemExit) as e:
+                    shader_split.cra_jobs([(arc, '42')], nros=[('nro0.nro', bytes(d))])
+        self.assertEqual(e.exception.code, "[RED] /42: a CRA archive, and none of the game's 1 NROs (DM_NRO_DIR None, else those a boot stub packs into main) holds its file table")
 
     def test_scan_jobs_passes_the_nros(self):   # the split's main reaches cra_jobs through scan_jobs
         rows = [(0, 0, '', -1, 0, 0), (0, 0, 'shader/font/$', 0, 0x20, 0x100)]
