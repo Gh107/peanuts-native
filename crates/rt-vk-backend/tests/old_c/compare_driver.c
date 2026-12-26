@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The custom GPU driver's rules in Rust (src/custom_driver.rs, src/driver_env.rs, rt-gpu-hal's turnip_hints.rs) against the C they were (old_driver.h): made-up settings,
 // meta.json files, system drivers and GPUs, the same answers and log lines. It also fails when a kind of case did not come. Built and run by tests/test_driver_old_c.py.
+#include <limits.h>
+#include <stdlib.h>
 #include "pn_vk_backend.h"
+// C leaves atoi open for a number too large for int, and the C libraries differ: here it is INT_MAX, as in Rust
+static int atoi_most(const char *s) { long long v = strtoll(s, NULL, 10); return v > INT_MAX ? INT_MAX : (int)v; }
+#define atoi atoi_most
 #include "old_driver.h"
+#undef atoi
 static uint64_t rs = 88172645463325252ull;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs >> 7; }
 #define R(n) (rnd() % (n))
