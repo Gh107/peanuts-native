@@ -140,7 +140,7 @@ static int is_idle; static int vka_queue_idle(void) { if (begun) call("idle"); i
 static int fsr_wanted(void) { return PRES_LIVE_BOOL(fsr_enabled, 0); }
 static int rot_wanted(void) { return PRES_LIVE_BOOL(pretransform, 1); }
 static int drops; static void vka_tex_drop(vka_img *im) { if (!is_idle) abort(); drops++; }   // only once nothing uses them any more
-enum { NFRAME = 3, MAXIMG = 8 };
+enum { NFRAME = 6, MAXIMG = 8 };
 static ANativeWindow *g_win_new, *g_win; static uint64_t g_win_gen, g_win_ack; static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pcv = PTHREAD_COND_INITIALIZER;
 static struct { vka_img *held; } g_fr[NFRAME];
 static int g_fg_on;

@@ -277,5 +277,8 @@ fn present_time_records_first_image_and_c_phase_shifts_grid() {
     assert_eq!(c.grid.ideal, ideal_before + 2 * R120);
     // Null clock pointer is safe and returns 0.
     // SAFETY: null is documented as safe.
-    assert_eq!(unsafe { pn_sched_fg_phase_done(std::ptr::null_mut(), 0, R120) }, 0);
+    assert_eq!(
+        unsafe { pn_sched_fg_phase_done(std::ptr::null_mut(), 0, R120) },
+        0
+    );
 }

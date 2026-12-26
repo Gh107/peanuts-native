@@ -74,8 +74,7 @@ impl PnFgPhase {
             return 0;
         }
         let r = i128::from(refresh_ns);
-        let late =
-            i128::from(done_ns) + i128::from(PN_FG_PHASE_LATCH_NS) - i128::from(self.first);
+        let late = i128::from(done_ns) + i128::from(PN_FG_PHASE_LATCH_NS) - i128::from(self.first);
         // Zero-initialized `since` represents "no prior late image yet" (same as `reset`).
         if self.initialized == 0 {
             self.since = SINCE_MAX;

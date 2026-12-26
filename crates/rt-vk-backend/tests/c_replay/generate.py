@@ -55,6 +55,10 @@ def program(new: bool) -> str:
         'DRAWS': between('        case OP_DRAW: case OP_DRAW_IDX: {' if new else '        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
+    if new:
+        old_assert = '_Static_assert((int)NSLOT == (int)VKA_RCG_SLOTS,'
+        assert old_assert in parts['CONDITIONS'], 'expected NSLOT static assert in vka_exec.c'
+        parts['CONDITIONS'] = parts['CONDITIONS'].replace(old_assert, '_Static_assert((int)NSLOT <= (int)VKA_RCG_SLOTS,', 1)
     out = ('#define NEW 1\n' if new else '') + (HERE / 'replay.c').read_text(encoding='utf-8')
     for name, part in parts.items():
         out = out.replace(f'// @{name}@\n', part)

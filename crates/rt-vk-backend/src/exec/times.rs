@@ -111,7 +111,9 @@ impl Times {
         Self::with_slot_count(slot_count)
     }
 
-    const fn with_slot_count(#[cfg_attr(not(test), allow(unused_variables))] slot_count: usize) -> Self {
+    const fn with_slot_count(
+        #[cfg_attr(not(test), allow(unused_variables))] slot_count: usize,
+    ) -> Self {
         Self {
             state: AtomicI32::new(-1),
             parts: AtomicU64::new(0),
@@ -191,8 +193,12 @@ impl Times {
         }
         let ready =
             d.own.cmd_reset.is_some() && d.own.cmd_time.is_some() && d.own.results.is_some();
-        let pool =
-            ready.then(|| d.pool(QueryPoolInfo::TIMESTAMP, self.slot_count() as u32 * PER_SLOT));
+        let pool = ready.then(|| {
+            d.pool(
+                QueryPoolInfo::TIMESTAMP,
+                self.slot_count() as u32 * PER_SLOT,
+            )
+        });
         let Some(Ok(pool)) = pool else {
             h.red("GPU time: no timestamp query pool".into());
             return false;

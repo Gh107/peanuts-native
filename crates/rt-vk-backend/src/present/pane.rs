@@ -202,8 +202,7 @@ impl PaneRing {
     pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32) -> u32 {
         let mut promoted = 0u32;
         for i in 0..PANE_SLOTS {
-            if self.slots[i].state == PaneState::Recorded
-                && self.slots[i].frame_slot == frame_slot
+            if self.slots[i].state == PaneState::Recorded && self.slots[i].frame_slot == frame_slot
             {
                 for s in &mut self.slots {
                     if s.state == PaneState::Ready {
@@ -219,14 +218,21 @@ impl PaneRing {
 
     /// Moves a `Ready` slot into `Read` state and returns its index and metadata.
     pub(crate) fn take_ready(&mut self) -> Option<(usize, PaneSlotMeta)> {
-        let idx = self.slots.iter().position(|s| s.state == PaneState::Ready)?;
+        let idx = self
+            .slots
+            .iter()
+            .position(|s| s.state == PaneState::Ready)?;
         self.slots[idx].state = PaneState::Read;
         Some((idx, self.slots[idx]))
     }
 
     /// Releases a `Read` slot back to `Free`.
     pub(crate) fn finish_read(&mut self, idx: usize) {
-        if self.slots.get(idx).is_some_and(|s| s.state == PaneState::Read) {
+        if self
+            .slots
+            .get(idx)
+            .is_some_and(|s| s.state == PaneState::Read)
+        {
             self.slots[idx].state = PaneState::Free;
         }
     }
@@ -272,7 +278,13 @@ pub(crate) fn compute_crop(
     let y0 = cy.checked_add((ask.y * ch as f32) as i32)?;
     let w = (ask.w * cw as f32) as i32;
     let h = (ask.h * ch as f32) as i32;
-    if w < 8 || h < 8 || x0 < cx || y0 < cy || x0.checked_add(w)? > cx + cw || y0.checked_add(h)? > cy + ch {
+    if w < 8
+        || h < 8
+        || x0 < cx
+        || y0 < cy
+        || x0.checked_add(w)? > cx + cw
+        || y0.checked_add(h)? > cy + ch
+    {
         return None;
     }
     let max_w = ask.max_w.min(PANE_SIDE);
@@ -455,7 +467,8 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
                 Ok(mem) => {
                     image_mem = mem;
                     // SAFETY: newly created image and memory.
-                    let bind = unsafe { (gpu.vk.base.bind_image_memory)(gpu.device, image, mem, 0) };
+                    let bind =
+                        unsafe { (gpu.vk.base.bind_image_memory)(gpu.device, image, mem, 0) };
                     if bind != 0 {
                         res = Err(bind);
                     }
@@ -506,7 +519,8 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
         unsafe { (gpu.vk.base.buffer_requirements)(gpu.device, buf, &mut req) };
         let coherent = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
         // SAFETY: plain query preferring host-cached coherent memory.
-        let mut ty = unsafe { (gpu.replay.memory_type)(req.types, coherent | MEMORY_HOST_CACHED, 0) };
+        let mut ty =
+            unsafe { (gpu.replay.memory_type)(req.types, coherent | MEMORY_HOST_CACHED, 0) };
         if ty == !0 {
             // SAFETY: plain fallback query.
             ty = unsafe { (gpu.replay.memory_type)(req.types, coherent, 0) };
@@ -552,7 +566,9 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
             }
             BAD.store(true, Ordering::Release);
             drop(g);
-            gpu.red(format!("pane: failed to map staging slot {slot} ({mapped})"));
+            gpu.red(format!(
+                "pane: failed to map staging slot {slot} ({mapped})"
+            ));
             return false;
         }
         g.gpu.bufs[slot] = Some(StagingBuf {
@@ -773,7 +789,12 @@ pub unsafe extern "C" fn nxhost_pane(
     };
     UNTIL.store(now.saturating_add(ASK_TTL_NS), Ordering::Relaxed);
     let mut ret = 0;
-    if !px.is_null() && mapped != 0 && meta.w > 0 && meta.h > 0 && meta.w <= max_w && meta.h <= max_h
+    if !px.is_null()
+        && mapped != 0
+        && meta.w > 0
+        && meta.h > 0
+        && meta.w <= max_w
+        && meta.h <= max_h
     {
         let n = (meta.w as usize) * (meta.h as usize);
         // SAFETY: the slot is in `PaneState::Read` after fence completion, and `px` has room for
@@ -808,26 +829,107 @@ mod tests {
     #[test]
     fn crop_math_clamping_downscale_and_origin_flip() {
         // Basic crop with downscale preserving aspect ratio.
-        let c = compute_crop(0, 0, 1280, 720, 1280, 720, ask(0.25, 0.25, 0.5, 0.5, 320, 320), false)
-            .expect("valid crop");
-        assert_eq!((c.src_x0, c.src_y0, c.src_x1, c.src_y1), (320, 180, 960, 540));
+        let c = compute_crop(
+            0,
+            0,
+            1280,
+            720,
+            1280,
+            720,
+            ask(0.25, 0.25, 0.5, 0.5, 320, 320),
+            false,
+        )
+        .expect("valid crop");
+        assert_eq!(
+            (c.src_x0, c.src_y0, c.src_x1, c.src_y1),
+            (320, 180, 960, 540)
+        );
         assert_eq!((c.out_w, c.out_h), (320, 180));
 
         // Bottom-up origin flips Y vertically inside the source crop rectangle.
-        let bu = compute_crop(0, 0, 1280, 720, 1280, 720, ask(0.25, 0.25, 0.5, 0.5, 320, 320), true)
-            .expect("valid bottom-up crop");
+        let bu = compute_crop(
+            0,
+            0,
+            1280,
+            720,
+            1280,
+            720,
+            ask(0.25, 0.25, 0.5, 0.5, 320, 320),
+            true,
+        )
+        .expect("valid bottom-up crop");
         assert_eq!((bu.src_y0, bu.src_y1), (540, 180));
 
         // Out-of-bounds incoming crop falls back to full image extent.
-        let fb = compute_crop(-10, 0, 2000, 720, 1280, 720, ask(0.0, 0.0, 1.0, 1.0, 999, 999), false)
-            .expect("fallback crop");
-        assert_eq!((fb.crop_w, fb.crop_h, fb.out_w, fb.out_h), (1280, 720, 640, 360));
+        let fb = compute_crop(
+            -10,
+            0,
+            2000,
+            720,
+            1280,
+            720,
+            ask(0.0, 0.0, 1.0, 1.0, 999, 999),
+            false,
+        )
+        .expect("fallback crop");
+        assert_eq!(
+            (fb.crop_w, fb.crop_h, fb.out_w, fb.out_h),
+            (1280, 720, 640, 360)
+        );
 
         // Rejects too-small crops, out-of-bounds normalized rects, and non-finite inputs.
-        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.0, 0.0, 0.05, 0.5, 64, 64), false).is_none());
-        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.8, 0.0, 0.5, 0.5, 64, 64), false).is_none());
-        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(f32::NAN, 0.0, 0.5, 0.5, 64, 64), false).is_none());
-        assert!(compute_crop(0, 0, 100, 100, 100, 100, ask(0.0, 0.0, 0.5, 0.5, 0, 64), false).is_none());
+        assert!(
+            compute_crop(
+                0,
+                0,
+                100,
+                100,
+                100,
+                100,
+                ask(0.0, 0.0, 0.05, 0.5, 64, 64),
+                false
+            )
+            .is_none()
+        );
+        assert!(
+            compute_crop(
+                0,
+                0,
+                100,
+                100,
+                100,
+                100,
+                ask(0.8, 0.0, 0.5, 0.5, 64, 64),
+                false
+            )
+            .is_none()
+        );
+        assert!(
+            compute_crop(
+                0,
+                0,
+                100,
+                100,
+                100,
+                100,
+                ask(f32::NAN, 0.0, 0.5, 0.5, 64, 64),
+                false
+            )
+            .is_none()
+        );
+        assert!(
+            compute_crop(
+                0,
+                0,
+                100,
+                100,
+                100,
+                100,
+                ask(0.0, 0.0, 0.5, 0.5, 0, 64),
+                false
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -869,7 +971,9 @@ mod tests {
 
     #[test]
     fn disable_retire_reenable_does_not_wedge_slots() {
-        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = GLOBAL_TEST_MU
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         IN_FLIGHT.store(0, Ordering::Release);
         {
             let mut g = pane_lock();
@@ -884,7 +988,10 @@ mod tests {
         }
         // Disable capture (rate < 1) while all 3 slots are still in Recorded state.
         // SAFETY: null px is safe when disabling capture.
-        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, 64, 0, null_mut()) }, 0);
+        assert_eq!(
+            unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, 64, 0, null_mut()) },
+            0
+        );
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
         assert_eq!(IN_FLIGHT.load(Ordering::Acquire), PANE_SLOTS as u32);
 
@@ -903,7 +1010,9 @@ mod tests {
 
     #[test]
     fn non_positive_max_size_returns_zero_without_draining_or_refreshing() {
-        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = GLOBAL_TEST_MU
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         UNTIL.store(0, Ordering::Relaxed);
         IN_FLIGHT.store(0, Ordering::Release);
         {
@@ -919,8 +1028,14 @@ mod tests {
             };
         }
         // SAFETY: null px is documented safe.
-        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 0, 64, 30, null_mut()) }, 0);
-        assert_eq!(unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, -1, 30, null_mut()) }, 0);
+        assert_eq!(
+            unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 0, 64, 30, null_mut()) },
+            0
+        );
+        assert_eq!(
+            unsafe { nxhost_pane(0.0, 0.0, 1.0, 1.0, 64, -1, 30, null_mut()) },
+            0
+        );
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
         assert_eq!(pane_lock().ring.slots[0].state, PaneState::Ready);
         pane_lock().ring = PaneRing::new();
@@ -963,7 +1078,9 @@ mod tests {
 
     #[test]
     fn idle_fast_path_leaves_until_zero() {
-        let _guard = GLOBAL_TEST_MU.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = GLOBAL_TEST_MU
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
         pn_vkb_pane_slot(0);
         // SAFETY: null pointers are explicitly safe on the idle fast path.

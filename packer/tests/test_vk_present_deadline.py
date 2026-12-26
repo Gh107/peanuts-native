@@ -189,6 +189,7 @@ static VkResult polled;
 #define vka_device_lost(what) (lost++)
 #define vka_tex_drop(im) (drops++)
 #define pn_vkb_swapchain_suboptimal(presenter, chain, window) ((void)0)   // crates/rt-vk-backend has its tests
+#define pn_vkb_pane_slot(k) ((void)(k))
 static void vka_rb_poll(VkFence fence, VkResult r) { (void)fence; polled = r; polls++; }
 static int present(VkResult rb_fw, VkResult r) {
     int k = 0;

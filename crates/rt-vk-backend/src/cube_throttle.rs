@@ -52,7 +52,14 @@ impl CubeFaceThrottle {
 
     /// Cheap stateless eligibility check so callers skip locking when throttling cannot apply.
     #[inline]
-    pub const fn eligible(every: u32, n_color: i32, has_depth: bool, w: u32, h: u32, mem: u64) -> bool {
+    pub const fn eligible(
+        every: u32,
+        n_color: i32,
+        has_depth: bool,
+        w: u32,
+        h: u32,
+        mem: u64,
+    ) -> bool {
         every > 1
             && n_color == 1
             && has_depth
@@ -152,7 +159,16 @@ mod tests {
 
     fn prime_six_faces(t: &mut CubeFaceThrottle, every: u32, frame: u64) {
         for layer in 0..6u32 {
-            assert!(!t.should_rest(every, frame + u64::from(layer), 1, true, 128, 128, BASE_MEM, layer));
+            assert!(!t.should_rest(
+                every,
+                frame + u64::from(layer),
+                1,
+                true,
+                128,
+                128,
+                BASE_MEM,
+                layer
+            ));
         }
     }
 
@@ -217,7 +233,14 @@ mod tests {
         assert!(t.should_rest(2, 10, 1, true, 128, 128, BASE_MEM, 1));
         // Advance past the 60-frame window: all old faces expire and visits reset to 1 (no rest).
         assert!(!t.should_rest(2, 200, 1, true, 128, 128, BASE_MEM, 0));
-        assert_eq!(t.faces.iter().find(|f| f.used && f.layer == 0).unwrap().visits, 1);
+        assert_eq!(
+            t.faces
+                .iter()
+                .find(|f| f.used && f.layer == 0)
+                .unwrap()
+                .visits,
+            1
+        );
     }
 
     #[test]
@@ -229,7 +252,11 @@ mod tests {
         // Adding a 17th face evicts the oldest entry (layer 0, frame 1).
         assert!(!t.should_rest(2, 20, 1, true, 128, 128, BASE_MEM + 0x1000, 0));
         assert!(t.faces.iter().all(|f| !(f.mem == BASE_MEM && f.layer == 0)));
-        assert!(t.faces.iter().any(|f| f.mem == BASE_MEM + 0x1000 && f.layer == 0));
+        assert!(
+            t.faces
+                .iter()
+                .any(|f| f.mem == BASE_MEM + 0x1000 && f.layer == 0)
+        );
         assert!(t.faces.iter().any(|f| f.mem == BASE_MEM && f.layer == 1));
     }
 

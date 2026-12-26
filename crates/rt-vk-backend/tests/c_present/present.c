@@ -205,7 +205,7 @@ static VkImageView vka_view(vka_img *im, VkFormat f, VkImageViewType t, VkImageA
 }
 static int corners[2];
 static int peanuts_ovl_corner(int slot, int usual) { call("corner"); put64(slot); put64(usual); return corners[slot] < 0 ? usual : corners[slot]; }
-enum { NFRAME = 3, MAXIMG = 8 };
+enum { NFRAME = 6, MAXIMG = 8 };
 static VkFormat g_swap_fmt; static VkExtent2D g_ext; static VkImage g_simg[MAXIMG]; static VkImageView g_sview[MAXIMG]; static VkSurfaceTransformFlagBitsKHR g_pre = 1;
 int nxhost_overlay_state(void);
 #ifdef NEW
