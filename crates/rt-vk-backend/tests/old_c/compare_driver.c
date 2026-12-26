@@ -2,10 +2,15 @@
 // The custom GPU driver's rules in Rust (src/custom_driver.rs, src/driver_env.rs, rt-gpu-hal's turnip_hints.rs) against the C they were (old_driver.h): made-up settings,
 // meta.json files, system drivers and GPUs, the same answers and log lines. It also fails when a kind of case did not come. Built and run by tests/test_driver_old_c.py.
 #include <limits.h>
-#include <stdlib.h>
 #include "pn_vk_backend.h"
-// C leaves atoi open for a number too large for int, and the C libraries differ: here it is INT_MAX, as in Rust
-static int atoi_most(const char *s) { long long v = strtoll(s, NULL, 10); return v > INT_MAX ? INT_MAX : (int)v; }
+// The old C's atoi read on past the bytes it had, into those of the read before, where digits ended the data; and C leaves a number too large for int
+// open. Neither comes with a real version (four digits and a dot, all there when it is looked at). Here it ends with the data and at INT_MAX, as in Rust.
+static const char *g_read_end;
+static int atoi_most(const char *s) {
+    long long v = 0;
+    while (s < g_read_end && *s >= '0' && *s <= '9' && v <= INT_MAX) v = v * 10 + (*s++ - '0');
+    return v > INT_MAX ? INT_MAX : (int)v;
+}
 #define atoi atoi_most
 #include "old_driver.h"
 #undef atoi

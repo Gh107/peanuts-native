@@ -32,6 +32,7 @@ static size_t old_read(char *to, size_t most) {
     if (n > most) n = most;
     if (n > g_file_step) n = g_file_step;
     memcpy(to, g_file + g_file_at, n); g_file_at += n;
+    g_read_end = to + n;
     return n;
 }
 static int adreno_system_version(void) {
