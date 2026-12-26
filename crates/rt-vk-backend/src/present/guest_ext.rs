@@ -104,19 +104,19 @@ pub unsafe extern "C" fn pn_vkb_guest_extensions(extensions: *mut PnVkbVkExtensi
 /// a 1.0 instance.
 ///
 /// # Safety
-/// `info` must be null or valid.
+/// `info` must be null or valid, and `raised` writable; it need not be initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_guest_app_info(
     info: *const PnVkbVkAppInfo,
     loader: u32,
-    raised: &mut PnVkbVkAppInfo,
+    raised: *mut PnVkbVkAppInfo,
 ) -> *const PnVkbVkAppInfo {
     // SAFETY: the caller's contract.
     let asked = unsafe { info.as_ref() };
     if loader < API_1_1 || asked.is_some_and(|i| i.api_version >= API_1_1) {
         return info;
     }
-    *raised = PnVkbVkAppInfo {
+    let value = PnVkbVkAppInfo {
         api_version: API_1_1,
         ..asked.copied().unwrap_or(PnVkbVkAppInfo {
             kind: 0,
@@ -128,6 +128,8 @@ pub unsafe extern "C" fn pn_vkb_guest_app_info(
             api_version: 0,
         })
     };
+    // SAFETY: the caller's contract.
+    unsafe { raised.write(value) };
     raised
 }
 

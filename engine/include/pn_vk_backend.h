@@ -8438,7 +8438,7 @@ void pn_vkb_guest_extensions(struct PnVkbVkExtension *extensions, uint32_t count
  * a 1.0 instance.
  *
  * # Safety
- * `info` must be null or valid.
+ * `info` must be null or valid, and `raised` writable; it need not be initialised.
  */
 const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *info,
                                                    uint32_t loader,
