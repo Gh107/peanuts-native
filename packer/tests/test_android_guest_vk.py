@@ -17,30 +17,9 @@ class GuestVulkan(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         code = r'''
 #include <assert.h>
-#include <stdarg.h>
-#include "vka_guest_crop.h"
 #include "vka_guest_ext.h"
 #include "vka_guest_wsi.h"
-static int submit_crop(struct ANativeWindow *win, int op, ...) {
-    assert(win && op == 3);
-    va_list ap; va_start(ap, op);
-    const guest_crop_rect *r = va_arg(ap, const guest_crop_rect *);
-    va_end(ap);
-    if (!r) return 0;
-    assert(r->left == 384 && r->top == 216 && r->right == 1536 && r->bottom == 864);
-    return 1;
-}
 int main(void) {
-    guest_window_prefix window = {.magic = 0x5f776e64, .version = sizeof window, .perform = submit_crop};
-    struct ANativeWindow *win = (struct ANativeWindow *)&window;
-    guest_crop_rect r = guest_buffer_crop((int[]){384,216,1152,648}, 1920, 1080);
-    assert(guest_set_buffer_crop(win, &r) == 1);
-    r = guest_buffer_crop((int[]){0,0,1920,1080}, 1920, 1080);
-    assert(guest_set_buffer_crop(win, &r) == 0);  // reset after cropping
-    r = guest_buffer_crop((int[]){480,270,960,540}, 1280, 720);
-    assert(guest_set_buffer_crop(win, &r) == 0);  // outside this swapchain
-    window.version = 8;
-    assert(guest_set_buffer_crop(win, &r) < 0);  // no call through a truncated producer
     assert(guest_title_selected("010090C022978001", "010090C022978001"));
     assert(!guest_title_selected("010090C022978001", "010090C022978003"));
     assert(guest_title_selected("010090C022978003", "010090C022978003"));

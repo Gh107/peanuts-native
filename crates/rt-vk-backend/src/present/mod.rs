@@ -7,6 +7,7 @@
 
 /// cbindgen:ignore
 mod crop;
+mod guest_crop;
 mod overlay;
 mod passes;
 /// cbindgen:ignore
@@ -20,6 +21,7 @@ pub use crop::{
     PnVkbCropBlit, PnVkbLiveCropRect, pn_vkb_live_crop_active, pn_vkb_live_crop_clear,
     pn_vkb_live_crop_resolve, pn_vkb_live_crop_set, resolve_crop,
 };
+pub use guest_crop::{PnVkbGuestCrop, pn_vkb_guest_crop, pn_vkb_guest_crop_set};
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use swapchain::{
     PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,

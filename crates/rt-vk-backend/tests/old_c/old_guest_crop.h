@@ -1,3 +1,4 @@
+// The crop of a direct Vulkan guest's buffers as it was in engine/gfx/vk_android/vka_guest_crop.h, for compare_guest_crop.c
 // source crop of buffers queued by the direct Vulkan guest, in pre-transform pixels.
 #pragma once
 #include <errno.h>
