@@ -179,7 +179,7 @@ record, an NCA no record names; the refusal says which.
   an index of 1 to 2000, or a game snapshot of the same program ID) is one of its companions, whatever it is called (`Nup.companions`, `pack_dump.nup_scan`). Add game
   lists the newest game NSP of a folder only. `pack.tsv` rows name the file that holds each version and add-on (`other.nsp:update/<v>/romfs`); the host's
   `DM_AOC_DIR/<index>.nsp` links to the DLC's NSP. A picked file without All files access has no folder to look in: it is used alone.
-- Readers: `packer/nsp.py` (`nup_toc`; `nup.py` takes a file starting with `PFS0` as a synthetic NUP: no TOC hash, any alignment), `engine/host/nsp_toc.h` (the host:
+- Readers: `packer/nsp.py` (`nup_toc`; `nup.py` takes a file starting with `PFS0` as a synthetic NUP: no TOC hash, any alignment), `crates/rt-horizon/src/nsp_toc.rs` (the host:
   RomFS only), `Nsp.java` (the launcher: ExeFS and RomFS). NSP Box's own NCAs are checked by `nsp.py --verify` / `scripts/nsp_extract.py` (SHA-256 of each NCA against
   its name and record); the in-place readers check structure and bounds, not content hashes (a damaged file is the user's to notice, as a `.nup` read by the host).
 - Tests: `packer/tests/test_nsp.py` (a writer of the layout written from nsp.py's header, the Python view, `pack_dump.scan` with DLC and versions beside,

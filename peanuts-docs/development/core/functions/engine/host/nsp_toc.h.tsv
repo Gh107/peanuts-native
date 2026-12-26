@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	nsp_grow			gone			replaced by Rust's Vec, which grows by itself; a refused allocation is still a reason
+function	nsp_kid_cmp			moved	crates/rt-horizon/src/nsp_toc.rs::walk	tests/test_nsp_toc_old_c.py::TestNspTocOldC.test_same_tables_and_reasons_as_the_old_c	
+function	nsp_name			moved	crates/rt-horizon/src/nsp_toc.rs::name	tests/test_nsp_toc_old_c.py::TestNspTocOldC.test_same_tables_and_reasons_as_the_old_c	
+function	nsp_nca			moved	crates/rt-horizon/src/nsp_toc.rs::nca	crates/rt-horizon/src/nsp_toc.rs::an_encrypted_nca_is_refused_by_name	
+function	nsp_pfs			moved	crates/rt-horizon/src/nsp_toc.rs::pfs0	crates/rt-horizon/src/nsp_toc.rs::no_damage_reads_outside_the_file	
+function	nsp_rd			moved	crates/rt-horizon/src/nsp_toc.rs::fill	crates/rt-horizon/src/nsp_toc.rs::no_damage_reads_outside_the_file	
+function	nsp_romfs			moved	crates/rt-horizon/src/nsp_toc.rs::romfs	crates/rt-horizon/src/nsp_toc.rs::a_game_becomes_one_package_with_its_files_as_extents	
+function	nsp_toc_build			moved	crates/rt-horizon/src/nsp_toc.rs::pn_hz_nsp_toc	tests/test_nsp_toc_old_c.py::TestNspTocOldC.test_same_tables_and_reasons_as_the_old_c	
+function	nsp_u32			moved	crates/rt-horizon/src/nsp_toc.rs::u32_at	tests/test_nsp_toc_old_c.py::TestNspTocOldC.test_same_tables_and_reasons_as_the_old_c	
+function	nsp_u64			moved	crates/rt-horizon/src/nsp_toc.rs::u64_at	tests/test_nsp_toc_old_c.py::TestNspTocOldC.test_same_tables_and_reasons_as_the_old_c	
+function	nsp_walk			moved	crates/rt-horizon/src/nsp_toc.rs::walk	crates/rt-horizon/src/nsp_toc.rs::tables_that_lead_back_into_themselves_end	

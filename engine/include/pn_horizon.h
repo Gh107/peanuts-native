@@ -1115,6 +1115,24 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * An open NSP: `read` fills `n` bytes from `offset` and answers 0 if it cannot.
+ */
+typedef struct PnNspFile {
+    int fd;
+    uint64_t size;
+    int (*read)(int fd, void *out, size_t n, int64_t offset);
+} PnNspFile;
+
+/**
+ * The TOC, in memory of the caller's `alloc`.
+ */
+typedef struct PnNspToc {
+    uint8_t *data;
+    uint64_t size;
+    uint32_t packages;
+} PnNspToc;
+
+/**
  * What the game finds on one npad.
  */
 typedef struct PnPad {
@@ -2046,6 +2064,19 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             uint32_t sequence,
                             int64_t granule,
                             bool first);
+
+/**
+ * Makes the TOC of `file` in memory from `alloc`, which the caller frees. False if the file is not such an NSP or cannot be read, with
+ * the reason in `why` (cut off to fit `why_size` bytes with its 0).
+ *
+ * # Safety
+ * `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, and `why` be writable for `why_size` bytes.
+ */
+bool pn_hz_nsp_toc(const struct PnNspFile *file,
+                   void *(*alloc)(size_t size),
+                   struct PnNspToc *toc,
+                   char *why,
+                   size_t why_size);
 
 /**
  * What the game finds on npad `id`.

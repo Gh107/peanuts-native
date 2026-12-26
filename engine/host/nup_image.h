@@ -28,7 +28,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "romfs_image.h"
-#include "nsp_toc.h"
+#include "../include/pn_horizon.h"
 #include "plat/plat.h"
 
 // zstd's decompressor (third_party/zstd/zstddeclib.c): DM_NUP_ZSTD is defined where it is linked (the Android host, app/host/CMakeLists.txt,
@@ -76,7 +76,7 @@ static void nup_aux_free(void *p) {
 // spec that does not name a .nup.
 static int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t sn) {
     const char *c = NULL;
-    for (const char *p = spec; *p; p++) if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) c = p;   // a plaintext NSP is read as a NUP file (nsp_toc.h)
+    for (const char *p = spec; *p; p++) if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) c = p;   // a plaintext NSP is read as a NUP file (crates/rt-horizon/src/nsp_toc.rs)
     size_t L = strlen(spec);
     if (!c) {
         if (L < 4 || (strcmp(spec + L - 4, ".nup") && strcmp(spec + L - 4, ".nsp"))) return 0;
@@ -124,14 +124,15 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     if (!nup_split(spec, file, sizeof file, sel, sizeof sel)) NUP_BAD("not a .nup path");
     if ((fd = nup_open_file(file)) < 0) { e = errno; NUP_BAD("cannot open %s", file); }
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !romfs_image_read(fd, sb, sizeof sb, 0)) { e = errno ? errno : EINVAL; NUP_BAD("cannot read the superblock (not a file?)"); }
-    e = EINVAL;
-    int nsp = !memcmp(sb, "PFS0", 4);   // a plaintext NSP: its TOC is made from it, its files are extents of it at any alignment (nsp_toc.h)
+    int nsp = !memcmp(sb, "PFS0", 4);   // a plaintext NSP: its TOC is made from it, its files are extents of it at any alignment (crates/rt-horizon/src/nsp_toc.rs)
     if (!nsp && memcmp(sb, "NUP\x01", 4)) NUP_BAD("not a NUP file (magic)");
     uint16_t hsize; memcpy(&hsize, sb + 4, 2);
     uint64_t toc_off = nup_u64(sb + 8), toc_size = nup_u64(sb + 0x10), blob = nup_u64(sb + 0x38), fsize = nup_u64(sb + 0x40);
     uint32_t npk = nup_u32(sb + 0x48), sflags = nup_u32(sb + 0x4C);
     if (nsp) {
-        if (!nsp_toc_build(fd, (uint64_t)st.st_size, &toc, &toc_size, &npk, why, wn)) { e = EINVAL; goto bad; }
+        PnNspToc made; const PnNspFile in = {.fd = fd, .size = (uint64_t)st.st_size, .read = romfs_image_read};
+        if (!pn_hz_nsp_toc(&in, malloc, &made, why, wn)) goto bad;
+        toc = made.data; toc_size = made.size; npk = made.packages;
         blob = 0; fsize = (uint64_t)st.st_size;
     } else {
     if (hsize < 0x80 || toc_off != hsize || blob % 16 || toc_size < 0x30 || toc_size > (1ull << 31) || blob < toc_off + toc_size || fsize != (uint64_t)st.st_size)
@@ -140,7 +141,6 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     if (!npk) NUP_BAD("no packages");
     if (!(toc = malloc((size_t)toc_size))) { e = ENOMEM; NUP_BAD("out of memory for the TOC"); }
     if (!romfs_image_read(fd, toc, (size_t)toc_size, (off_t)toc_off)) { e = errno ? errno : EINVAL; NUP_BAD("cannot read the TOC"); }
-    e = EINVAL;
     { uint8_t h[32]; plat_sha256(toc, (size_t)toc_size, h); if (memcmp(h, sb + 0x18, 32)) NUP_BAD("the TOC's SHA-256 does not match (a damaged file)"); }
     }
     if (memcmp(toc, "TOC\x01", 4) || nup_u32(toc + 4) != npk) NUP_BAD("bad TOC header");

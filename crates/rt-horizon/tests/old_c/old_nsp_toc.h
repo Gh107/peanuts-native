@@ -5,11 +5,11 @@
 //   PFS0 (magic, count, string table size; entries: offset, size, name offset), NCA3 header 0xC00 (content type 0x205, program ID 0x210, section table 0x240,
 //   FS headers 0x400 + 0x200 * i: fs type, hash type, encryption), a RomFS section's data level at the last IVFC level, the CNMT (id, version, type, contents).
 #pragma once
+// (engine/host/nsp_toc.h as it was before crates/rt-horizon/src/nsp_toc.rs, for compare_nsp_toc.c, which has the file in memory: its romfs_image_read is there)
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "romfs_image.h"
 
 typedef struct { char name[72]; uint64_t off, size; } nsp_ent;
 typedef struct { uint64_t off, size; int romfs; } nsp_sec;   // a section's data (PFS0 or RomFS) at an absolute offset of the NSP

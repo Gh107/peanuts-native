@@ -173,7 +173,16 @@ if(PEANUTS_RT_TEST)
   # shim's SHA256), with the x86 asm/sigcontext.h guard predefined so plat.h's <asm/sigcontext.h> stays out.
   if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(nup_test test/nup_test.cpp ${PNRT_DIR}/../peanuts_nup.c ${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c)
-    target_link_libraries(nup_test PRIVATE peanuts_rt)
+    # nup_image.h reads a plaintext NSP with the host's Rust (pn_hz_nsp_toc): the files of it that need no other, as one library
+    find_program(PNRT_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+    set(PNRT_NUP_HOST_RS ${PNRT_DIR}/../../host/tests/nup_host.rs)
+    set(PNRT_NUP_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_nup_host.a)
+    add_custom_command(OUTPUT ${PNRT_NUP_HOST_LIB}
+      COMMAND ${PNRT_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${PNRT_NUP_HOST_RS} -o ${PNRT_NUP_HOST_LIB}
+      DEPENDS ${PNRT_NUP_HOST_RS} ${PNRT_DIR}/../../../crates/rt-horizon/src/fs_paths.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nsp_toc.rs VERBATIM)
+    add_custom_target(pnrt_nup_host DEPENDS ${PNRT_NUP_HOST_LIB})
+    add_dependencies(nup_test pnrt_nup_host)
+    target_link_libraries(nup_test PRIVATE peanuts_rt ${PNRT_NUP_HOST_LIB} ${CMAKE_DL_LIBS})
     target_include_directories(nup_test PRIVATE ${PNRT_DIR}/..)
     set_source_files_properties(${PNRT_DIR}/../peanuts_nup.c PROPERTIES
       COMPILE_DEFINITIONS "DM_NUP_ZSTD;PN_NUP_HOST_TEST;__ANDROID__=1;__aarch64__=1;_ASM_X86_SIGCONTEXT_H"
