@@ -484,8 +484,7 @@ pub unsafe extern "C" fn pn_vkb_tex_reuse_storage(im: *const PnTexImg) {
             if !overwritten_upload(&*old, &storage, frame) {
                 continue;
             }
-            t.give_up(c, old);
-            bump_image_epoch();
+            pn_vkb_tex_evict(old);
             static EVICTED: AtomicU64 = AtomicU64::new(0);
             let n = EVICTED.fetch_add(1, Relaxed) + 1;
             if n <= 4 || n.is_power_of_two() {
