@@ -1,0 +1,104 @@
+# Switch 2 and NVN2 Architecture
+
+Peanuts Native shares one command IR, one NVN front end (`crates/rt-nvn`), and one Vulkan replay (`crates/rt-vk-backend` plus `engine/gfx/vk_android/`) across Switch 1 (NVN) and Switch 2 (NVN2). Switch 2 support adds no runtime tax for Switch 1 titles: generation differences are selected by data tables and lazy atomic flags instead of branching inside hot paths.
+
+## Switch 1 vs Switch 2 zero-tax separation
+
+| Layer | File | Switch 1 Cost | How Switch 2 Plugs In |
+|---|---|---|---|
+| Device constants & shader control section | [crates/rt-nvn/src/generation/nvn2.rs](../../../crates/rt-nvn/src/generation/nvn2.rs) | None | Selected by `Generation::of_console(second)` and control header `[0x9876_1234, 0xc9]`. Carries the `0xAA`-item NVN2 table (API `231.39`, GPU code `201.0` to `201.20`), falling back to Switch 1 items for `RUN_TIME` entries where known. |
+| Command recording | [crates/rt-nvn/src/record/nvn2.rs](../../../crates/rt-nvn/src/record/nvn2.rs) | None | Registered into the shared slot table alongside NVN1 commands; Switch 1 games never call them. |
+| Mesh look-ahead gate | `MESHES: AtomicBool` (`pn_nvn_rec_meshes()`) | Single relaxed/acquire load | Stays `false` until a mesh draw is recorded, so Switch 1 submissions skip mesh look-ahead scans entirely. |
+| Mesh execution | [crates/rt-vk-backend/src/exec/meshes.rs](../../../crates/rt-vk-backend/src/exec/meshes.rs) | Never entered | Look-ahead copies indirect mesh records to `{count, 1, 1}` scratch buffers when `VK_EXT_mesh_shader` is active, or drives compute-emulation batches (`vka_memu_draw.inc`). |
+| DLSS stand-in routing | [crates/rt-vk-backend/src/exec/upscale.rs](../../../crates/rt-vk-backend/src/exec/upscale.rs) | Never entered | Replays `OP_DLSS` through `DM_VK_DLSS`: `0` off, `1` bilinear blit, `2` FSR 1, `3` Snapdragon GSR2 (default), `4` FSR 3.1. |
+| Legacy C execution holdouts | `engine/gfx/vk_android/vka_memu*.c`, `vka_dlss.c`, `vka_fsr3.c` | Never entered | Compute mesh emulation (used on devices without `VK_EXT_mesh_shader` and by default on Qualcomm's proprietary driver) and the Vulkan shader dispatchers for GSR2, FSR 1, and FSR 3.1. |
+
+All existing Switch 1 object layouts and command IR payload structs remain unchanged ([command-ir.md](command-ir.md)). `NVN_PRIM_MESH` is encoded as `PDraw::prim = 0x100`, outside NVN1 primitive types, and NVN2 push constants use `OP_PUSH_CONST` with a `0x100`-byte block (`PN_NVN_PUSH_BLOCK`, mapped to `c[24]` / `DMSH_PUSH_BANK`).
+
+## NVN2 symbol status table
+
+`engine/gfx/nvn/nvn_protos.h` carries NVN2 symbols only as commented names (lines 513 to 739). Where a prototype is absent, signatures follow existing implemented calls and standard NVN ABI conventions.
+
+### Command recording (`crates/rt-nvn/src/record/nvn2.rs`)
+
+| Symbol(s) | Status | Notes |
+|---|---|---|
+| `nvnCommandBufferDrawMeshTasks` | Implemented | Direct 1D draw (`PDraw { prim: 0x100, first, count, ind: 0 }`). |
+| `nvnCommandBufferDrawMeshTasks3D` | Implemented (1D IR limit) | Signature inferred as `(c, first_x, first_y, first_z, count_x, count_y, count_z)`. Skips if any count is `<= 0`; logs `[RED]` once if `count_y > 1 || count_z > 1` and emits `count_x`. |
+| `nvnCommandBufferDrawMeshTasksIndirect` | Implemented | Indirect 1D draw (`{count, first}`). |
+| `nvnCommandBufferDrawMeshTasks3DIndirect` | Implemented (logged fallback) | Emits indirect mesh draw and logs `[RED]` once noting 3D `{x, y, z}` vs 1D `{count}` copy clamping. |
+| `nvnCommandBufferMultiDrawMeshTasksIndirect` | Implemented | Unrolls `0..count.min(1024)` with default stride `8` bytes when `stride == 0`. |
+| `nvnCommandBufferMultiDrawMeshTasksIndirectCount` | Implemented | Unrolls up to `1024` draws with default stride `8`, `mdi_cnt = parameter`, `mdi_n = 0`, `mdi_stride = 0` so `vka_draw.c` checks `mdi_cnt` on the CPU before `if (mesh)`. |
+| `nvnCommandBufferMultiDrawMeshTasks3DIndirect` | Implemented (logged fallback) | Same unrolling with default stride `12` bytes (`{x, y, z}`); logs `[RED]` once for y/z clamping. |
+| `nvnCommandBufferMultiDrawMeshTasks3DIndirectCount` | Implemented (logged fallback) | Same unrolling with default stride `12` bytes and CPU `mdi_cnt` check; logs `[RED]` once for y/z clamping. |
+| `nvnCommandBufferPushGraphicsConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 0`). |
+| `nvnCommandBufferPushComputeConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 1`). |
+| `nvnCommandBufferPushGraphicsConstantsDeferred` | Implemented (record-time snapshot) | Forwards host pointer `data` to `push_constants` (`compute = 0`); logs once that bytes are snapshotted at record time (no deferred pointer op in IR). |
+| `nvnCommandBufferPushComputeConstantsDeferred` | Implemented (record-time snapshot) | Same as graphics deferred push constants (`compute = 1`). |
+| `nvnCommandBufferSetRecordingMode` | Safe no-op (logged once) | Host records every command buffer alike. |
+| `nvnCommandBufferSetGeometryProcessingMode` | Safe no-op (logged once) | Host processes geometry in submission order. |
+| `nvnCommandBufferSetComputeOverlapMode` | Safe no-op (logged once) | Host runs compute in submission order. |
+| `nvnCommandBufferSetStencilCullCriteria` | Safe no-op | Real depth-stencil state still applies. |
+| `nvnCommandBufferSetZCullZF32CompressionEnable` | Safe no-op | Host manages target compression independently. |
+| `nvnCommandBufferSetColorReductionEnable` | Safe no-op | Host manages target compression independently. |
+| `nvnCommandBufferSetColorReductionThresholds` | Safe no-op | Host manages target compression independently. |
+| `nvnCommandBufferEvaluateDlss` | C trampoline to Rust | `engine/gfx/nvn/nvn_record.c` forwards with return address to `pn_nvn_rec_dlss`. |
+
+### DLSS builder, network, and parameters (`crates/rt-nvn/src/record/nvn2.rs`)
+
+| Group | Status | Notes |
+|---|---|---|
+| `nvnDlssNetworkBuilderSet*` (9 symbols) | Implemented | Stores resolution, method, preset, flags, device, max eval entries, texture pool, up to 32 inline texture IDs (overflow logs `[RED]` once), and `(storage, storage_size)`. |
+| `nvnDlssNetworkBuilderGetStorageSize` | Implemented | Returns `0x1000` (stand-in page size hint for game allocations). |
+| `nvnDlssNetworkBuilderGetOptimalSettings` | Implemented | NGX-order optimal/max/min input size from method factor (`1 -> 1/3`, `2 -> 1/1`, else `1/2`), sharpness `0.0`, null-guarded output pointers. |
+| `nvnDlssNetworkBuilderGet*` (10 remaining: `Device`, `Flags`, `MaxEvaluationEntries`, `Memory`, `MemorySize`, `Method`, `OutputResolution`, `Preset`, `TextureIDs`, `TexturePool`) | Implemented | Null-guarded output pointers; `GetMemory`/`GetMemorySize` return what `SetStorage` stored. `GetTextureIDs` returns stored count when `ids` is null, or copies up to `max_count` entries and returns the count written. |
+| `nvnDlssNetworkInitialize`, `Finalize`, `Resize` | Implemented | Copies builder state into network (`<= 0x108` bytes used inside the `0x800` game object). `Resize` logs once and returns `1` because evaluations carry their own sizes. |
+| `nvnDlssParametersSet*` (textures, subrect size/bases, motion scale, jitter, pre-exposure, history reset, eval index) | Implemented | Stores into `Parameters` (`<= 0x100` bytes). Non-null texture views log `[RED]` once and use the whole texture. |
+| `nvnDlssParametersGet*` (all 11 getters) | Implemented | Null-guarded output pointers; `GetHistoryReset` returns `NVNboolean` (`u8`). |
+| `nvnDlssParametersSetOverlayDebugLayer`, `SetOverlayFullScreen`, `SetOverlayJitterDebug`, `SetOverlayShowNans` | Safe no-op | Stand-in upscalers have no DLSS debug overlay. |
+
+### Struct layout preservation for `old_c/record`
+
+- `Dlss` keeps its original 20-byte prefix (`width`, `height`, `method`, `preset`, `flags`) plus 12 zeroed padding bytes at offsets `0..32`, and places all newer fields (`device`, `texture_pool`, `storage`, `storage_size`, `max_eval_entries`, `texture_id_count`, `texture_id_overflow`, `texture_ids[32]`) at offset `>= 32`. Compile-time assertions enforce `size_of::<Dlss>() <= 0x108`.
+- `Parameters` keeps its original 128-byte layout unchanged and appends `eval_index` at offset `128`. Compile-time assertions enforce `size_of::<Parameters>() <= 0x100`.
+- `crates/rt-nvn/tests/nvn2.rs` exercises all newly wired entrypoints through the slot table, while `crates/rt-nvn/tests/old_c/record/` stays frozen on the original 239-function baseline (`sums.txt` unchanged).
+
+### Remaining unimplemented NVN2 families
+
+The following groups appear in `engine/gfx/nvn/names.txt` and remain red-reporting stubs until a workload requires them:
+
+- Ray tracing and acceleration structures (`nvnCommandBuffer*AccelerationStructure*`, `DispatchRays*`, `nvnDevice*AccelerationStructure*`, `nvnProgramBuilder*RayTracing*`, `nvnQueue*RayTracing*`).
+- Cooperative vector matrix conversion (`nvnCommandBufferConvertCooperativeVectorMatrix`, `nvnDeviceGetCooperativeVectorMatrixSize`, `nvnDeviceConvertCooperativeVectorMatrix`).
+- Device-side command buffers, message buffers, and dirty tile maps.
+
+## Indirect mesh contract: 1D `{count, first}` vs 3D `{x, y, z}`
+
+NVN2's 1D indirect mesh command (`nvnCommandBufferDrawMeshTasksIndirect`) points to a guest `{count, first}` pair (8 bytes). Vulkan's `vkCmdDrawMeshTasksIndirectEXT` expects `{groupCountX, groupCountY, groupCountZ}` (12 bytes).
+
+In `crates/rt-vk-backend/src/exec/meshes.rs`:
+
+1. Before a render pass opens, the look-ahead scans forward until a command that could modify indirect records (`OP_DISPATCH`, `OP_COPY_B2B`, `OP_CLEAR_BUF`, `OP_COPY_T2B`, `OP_UPDATE_UB`).
+2. For each indirect mesh draw found, the replay copies 4 bytes (`count`) into a 16-byte-aligned scratch slot and fills the next 8 bytes (`y`, `z`) with `1`.
+3. A `[RED]` line is logged once if a record's CPU-visible `first` word is non-zero (not applied).
+4. Indirect multi-draw count (`MultiDrawMeshTasks*IndirectCount`) sets `mdi_n = 0` and `mdi_stride = 0`, causing `vka_mdi_gpu()` in `engine/gfx/vk_android/vka_draw.c` to return `0` and read `mdi_cnt` on the CPU before entering `if (mesh)`.
+
+For 3D indirect commands (`DrawMeshTasks3DIndirect`, `MultiDrawMeshTasks3DIndirect*`), the default stride is 12 bytes (`{x, y, z}`), and `nvn2.rs` logs `[RED]` once noting that the current copy path reads only the first 4 bytes and forces `y = z = 1`. Extending the IR and `meshes.rs` to copy all 12 bytes when a 3D indirect flag is set is a clean future step without changing Switch 1 draws.
+
+## Deferred push-constant behavior
+
+`nvnCommandBufferPushGraphicsConstantsDeferred` and `nvnCommandBufferPushComputeConstantsDeferred` share the `(c, word, offset, size, data)` contract of their direct counterparts under NVN's `*Deferred` host-pointer convention (matching `nvnCommandBufferBindTexturesDeferred` in `crates/rt-nvn/src/record/binds.rs`).
+
+Because `OP_PUSH_CONST` embeds constant bytes inline rather than storing a deferred host address, both functions log a one-time notice and forward directly to `push_constants`, snapshotting `data[0..size]` at record time. Null pointers and out-of-range `offset + size > 0x100` blocks are dropped with a `[RED]` warning inside `push_constants`.
+
+Open question: if a Switch 2 title mutates the host buffer behind a deferred push-constant pointer between record time and queue submit (or passes a raw GPU virtual address instead of a host pointer), `ops.toml` will need a new op or flag carrying the source address for replay-time resolution.
+
+## C-to-Rust migration plan for remaining NVN2 holdouts
+
+| C Holdout | What Stays in C Today | Migration Step |
+|---|---|---|
+| `engine/gfx/nvn/nvn_program.c` | `nvnProgramBuilderSetDefaults`, `SetDevice`, `SetShaders`, `nvnProgramInitializeFromBuilder` | Move builder storage and `InitializeFromBuilder` into `crates/rt-nvn/src/programs.rs` alongside `prog_t` key handling, keeping the C stub only if needed for ABI tracing. |
+| `engine/gfx/nvn/nvn_record.c` | `nvnCommandBufferEvaluateDlss` one-line trampoline (passes `__builtin_return_address(0)` to `pn_nvn_rec_dlss`) | Stays as a minimal caller-address trampoline until `rt-nvn` drops `caller` logging or exposes an AArch64 naked stub. |
+| `engine/gfx/nvn/nvn_device.c` | `dm_sdk_nvn2_item` weak hook filling SDK-constant items when `a.from == PnNvnDeviceFrom_Sdk` | Move SDK table lookup into `crates/rt-nvn/src/device_info.rs` once the loader exports the item reader through a host callback table. |
+| `engine/gfx/vk_android/vka_memu*.c` & `vka_memu_draw.inc` | Compute mesh emulation shader rewrite (`vka_memu_spv.c`), arena management, and batch submission (`vka_memu_draw.inc`) | Port `vka_memu_spv.c` passes behind `rt-pso` (keeping `GPL-3.0-or-later` notice intact where required) and fold arena/batch planning into `crates/rt-vk-backend/src/exec/meshes.rs`. |
+| `engine/gfx/vk_android/vka_dlss.c` | GSR2 3-pass and FSR 1 Vulkan descriptor/pipeline execution | Keep shader blobs shared; move pipeline state, work-image sizing, and tune selection into `crates/rt-vk-backend/src/exec/upscale.rs`. |
+| `engine/gfx/vk_android/vka_fsr3.c` | FSR 3.1 9-pass Vulkan compute execution | Same path as `vka_dlss.c`: lift resource sizing, history rotation, and dispatch scheduling into `crates/rt-vk-backend/src/exec/upscale.rs` once `vka_dlss.c` moves. |
