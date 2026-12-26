@@ -292,6 +292,7 @@ DM_SPLIT_DIFF_DIR	developer	Diagnostics			text			both
 DM_SPLIT_DIRECT	developer	Packing			text			both						
 DM_SPLIT_FILES	developer	Diagnostics			text			both						
 DM_SPLIT_LARGE	developer	Diagnostics			text			both						
+DM_SPLIT_LOW_MEMORY	internal	Packing			text			both						set by PackService from Low-memory build mode
 DM_SPLIT_MAINS	internal	Packing			text			both						set by shader_split.py itself, not a setting
 DM_SPLIT_RESUME	internal	Diagnostics			text			both						set by the app's pack worker (PackService)
 DM_SPLIT_SELECTED	developer	Packing			text			both						
