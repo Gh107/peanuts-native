@@ -56,7 +56,7 @@ static void verdict(char letter, const char *what, int ok, const char *detail) {
 }
 
 static _Atomic int g_go, g_done, g_in;
-static uint64_t g_busy_ns, g_t_unlock, g_t_enter;   // g_t_enter: when main entered svc 0x1A (case i)   // how long the owner runs before it unlocks; when it unlocked (its clock, before svc 0x1B)
+static uint64_t g_busy_ns, g_t_unlock;   // how long the owner runs before it unlocks; when it unlocked (its clock, before svc 0x1B)
 static int g_owner_hostwork, g_tag_is_id, g_close_owner;   // g_close_owner (case h): the owner's handle is closed as soon as the wait returns
 
 // One lock word per case and per round, so a case never shares a word (and its spin_skip) with another
@@ -85,7 +85,6 @@ static void owner_case(uint64_t spin, uint64_t busy, int64_t *ret, uint32_t *wor
     start_thread(owner);
     atomic_store(&g_go, 1);
     uint64_t r[32] = {tag, P(g_lockp), MAIN_TAG};
-    g_t_enter = now_ns();
     svc_thread(0x1A, r);
     *word = atomic_load(g_lockp);
     uint64_t tr = now_ns();
@@ -230,40 +229,30 @@ static void exit_case_h(void) {
     verdict('h', "owner unlocks then exits at once", good == 200, d);
 }
 
-// Case i: one word. The first wait spins and ends early (word 0); the next wait skips the spin and gets the handoff (MAIN_TAG); the third spins again (word 0). The counters say
-// whether a wait spun. On a loaded machine a wait can miss its spin or time out: up to 20 rounds, each on a fresh word; a broken rule fails every one
-static void skip_case_i(void) {
-    int64_t ret[3], lat[3]; uint32_t word[3]; uint64_t spins = 0, hits = 0; int round, ok = 0;
-    for (round = 1; round <= 20 && !ok; round++) {
+// Cases i and j: waits on one word, one after the other; the counters say whether each one spun. The first spins and ends early (word 0). i: the next one skips the spin and gets the
+// handoff (MAIN_TAG), the third spins again. j, with a skip window of 1 ns: the skip has run out by the next wait, which spins again. On a loaded machine a wait can miss its spin or time out: up to 20 rounds, each on a fresh word; a broken rule fails every one
+static void skip_case(char letter, const char *what, int waits, uint64_t skip_ns) {
+    static uint32_t word[3];
+    char d[200];
+    int64_t lat, ret;
+    int ok = 0;
+    ret = 0;
+    g_skip_ns = skip_ns;
+    for (int round = 1; round <= 20 && !ok && ret == 0; round++) {
         new_lock();
-        // The first wait must end by the spin: retry while it did not (then nothing is skipped)
-        for (int n = 0; n < 20; n++) { counts_mark(); owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (counts_since(LS_HITS)) break; }
-        counts_mark(); owner_case(2000000, 200000, &ret[1], &word[1], &lat[1]); spins = counts_since(LS_SPINS);
-        counts_mark(); owner_case(2000000, 200000, &ret[2], &word[2], &lat[2]); hits = counts_since(LS_HITS);
-        ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == MAIN_TAG && spins == 0 && ret[2] == 0 && word[2] == 0 && hits == 1;
-        if (ret[0] || ret[1] || ret[2]) break;
-    }
-    char d[240];
-    snprintf(d, sizeof d, "words %#x, %#x, %#x (expected 0, MAIN_TAG %#x, 0), %llu spins in the second wait (expected 0), %llu ended by the unlock in the third (expected 1)", word[0], word[1], word[2], MAIN_TAG,
-             (unsigned long long)spins, (unsigned long long)hits);
-    verdict('i', "after an early spin the next wait is queued, the one after spins", ok, d);
-}
-
-// Case j: as case i with a skip window of 1 ns: the skip has run out by the next wait, which spins again (words 0, 0)
-static void skip_expiry_case_j(void) {
-    int64_t ret[2], lat[2]; uint32_t word[2]; uint64_t hits = 0; int round, ok = 0;
-    g_skip_ns = 1;
-    for (round = 1; round <= 20 && !ok; round++) {
-        new_lock();
-        for (int n = 0; n < 20; n++) { counts_mark(); owner_case(2000000, 200000, &ret[0], &word[0], &lat[0]); if (counts_since(LS_HITS)) break; }
-        counts_mark(); owner_case(2000000, 200000, &ret[1], &word[1], &lat[1]); hits = counts_since(LS_HITS);
-        ok = ret[0] == 0 && word[0] == 0 && ret[1] == 0 && word[1] == 0 && hits == 1;
-        if (ret[0] || ret[1]) break;
+        ok = 1;
+        for (int k = 0; k < waits && ret == 0; k++) {
+            int queued = waits == 3 && k == 1;
+            counts_mark();
+            owner_case(2000000, 200000, &ret, &word[k], &lat);
+            uint64_t hits = counts_since(LS_HITS), spins = counts_since(LS_SPINS);
+            if (ret != 0 || hits != !queued || spins != !queued) ok = 0;
+            if (word[k] != (queued ? MAIN_TAG : 0)) ok = 0;
+        }
     }
     g_skip_ns = 10000000000ull;
-    char d[160];
-    snprintf(d, sizeof d, "words %#x, %#x (expected 0, 0), %llu spins ended by the unlock in the second wait (expected 1)", word[0], word[1], (unsigned long long)hits);
-    verdict('j', "the skip after an early spin runs out", ok, d);
+    snprintf(d, sizeof d, "returned %d, words %#x, %#x, %#x", (int)ret, word[0], word[1], word[2]);
+    verdict(letter, what, ok, d);
 }
 
 static void on_alarm(int sig) {
@@ -284,8 +273,8 @@ int main(void) {
     spin_case('f', "spin on, owner word is the thread ID (SDK 22)", 0, 1);
     spin_timeout_case_g();
     exit_case_h();
-    skip_case_i();
-    skip_expiry_case_j();
+    skip_case('i', "after an early spin the next wait is queued, the one after spins", 3, 10000000000ull);
+    skip_case('j', "the skip after an early spin runs out", 2, 1);
     stress_case('d', "3 threads, stress, spin 2 ms", 2000000);
     stress_case('d', "3 threads, stress, spin 2 us", 2000);
     stress_case('d', "3 threads, stress, no spin", 0);

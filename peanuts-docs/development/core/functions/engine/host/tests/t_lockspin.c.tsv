@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	skip_case_i			gone			replaced by skip_case in the same file: cases i and j share it
+function	skip_expiry_case_j			gone			replaced by skip_case in the same file: cases i and j share it
