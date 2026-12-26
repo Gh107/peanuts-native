@@ -1250,6 +1250,7 @@ fn fill_copy_regions(plan: &VpoolSpillPlan, out: &mut Vec<BufferImageCopy>) {
 ///
 /// # Safety
 /// Caller holds `g_tmu`; `c` is valid.
+#[allow(clippy::too_many_arguments)]
 unsafe fn image_still_spillable(
     t: &Tex,
     c: *mut PnTexCache,

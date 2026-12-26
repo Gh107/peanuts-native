@@ -1963,8 +1963,8 @@ mod tests {
         assert_eq!(pc3[1], 360.0f32.to_bits());
         assert_eq!(pc3[2], (1.0f32 / 640.0f32).to_bits());
         assert_eq!(pc3[3], (1.0f32 / 360.0f32).to_bits());
-        assert_eq!(pc3[4], (1.0f32 / 640.0f32 * -1.0f32).to_bits());
-        assert_eq!(pc3[5], (-2.0f32 / 360.0f32 * -1.0f32).to_bits());
+        assert_eq!(pc3[4], (-1.0f32 / 640.0f32).to_bits());
+        assert_eq!(pc3[5], (2.0f32 / 360.0f32).to_bits());
         assert_eq!(pc3[6], 1.25f32.to_bits());
         assert_eq!(pc3[7], 1.0f32.to_bits());
         assert_eq!((pc3[8], pc3[9]), (4, 8));
