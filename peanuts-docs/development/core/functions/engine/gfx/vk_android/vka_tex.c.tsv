@@ -143,7 +143,7 @@ function	tf_skip_locked			moved	crates/rt-vk-backend/src/texture/follow.rs::foll
 branch	if (top->tf && DM_GAME_TEX_FLUSH_UPLOAD)	gpb_tex_flushed		moved	crates/rt-vk-backend/src/texture/cpu_writes.rs::flushed	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	img_written_core			moved	crates/rt-vk-backend/src/texture/write_back.rs::gpu_wrote	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	tiled_wb_kind			moved	crates/rt-vk-backend/src/texture/write_back.rs::is_tiled_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
-function	tiled_wb_record			moved	crates/rt-vk-backend/src/texture/write_back.rs::levels_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
+function	tiled_wb_record			moved	crates/rt-vk-backend/src/texture/write_back.rs::levels_back_layer	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	wb_geom_fill			moved	crates/rt-vk-backend/src/texture/write_back.rs::level_back	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	wb_get			moved	crates/rt-texture/src/cache.rs::write_backs	tests/test_vk_backend_c_state.py::test_writes_into_textures	
 function	wb_init_once			moved	crates/rt-texture/src/cache.rs::write_backs	tests/test_vk_backend_c_state.py::test_writes_into_textures	
