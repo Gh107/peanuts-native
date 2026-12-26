@@ -23,6 +23,11 @@
 #define PN_USER_NOBODY -1
 
 /**
+ * The highest index taken, and so the most there can be.
+ */
+#define PN_ADD_ON_MAX 2000
+
+/**
  * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
  */
 #define PN_AUDREN_HEADER_SDK6 1
@@ -506,6 +511,14 @@ typedef struct PnUserOffer {
      */
     int pick;
 } PnUserOffer;
+
+/**
+ * The indices a game has, each once and ascending. Zeroed at first.
+ */
+typedef struct PnAddOns {
+    int count;
+    int index[PN_ADD_ON_MAX];
+} PnAddOns;
 
 /**
  * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
@@ -1333,6 +1346,35 @@ int pn_hz_users_picked(const struct PnUsers *users,
  */
 const char *pn_hz_user_image_why(const uint8_t *image,
                                  size_t n);
+
+/**
+ * An entry of the folder: its index joins the list if it names one.
+ *
+ * # Safety
+ * `name` must be a NUL-terminated string.
+ */
+void pn_hz_add_on_entry(struct PnAddOns *list, const char *name);
+
+/**
+ * Leaves out each index for which `opens` answers 0. It is asked once for each, in order.
+ */
+void pn_hz_add_on_keep(struct PnAddOns *list, int (*opens)(int index));
+
+/**
+ * `nn::aoc::ListAddOnContent`: at most `most` indices from place `from` on; how many it wrote.
+ *
+ * # Safety
+ * `out` must be writable for `most` indices; it is not touched when there are none to write.
+ */
+int pn_hz_add_on_list(const struct PnAddOns *list, int *out, int from, int most);
+
+/**
+ * The list for the log, "1,2,5", cut off to fit `cap` bytes with its 0.
+ *
+ * # Safety
+ * `out` must be writable for `cap` bytes.
+ */
+void pn_hz_add_on_text(const struct PnAddOns *list, char *out, size_t cap);
 
 /**
  * The error number and texts of the ApplicationErrorArg at `arg` as one line in `out`, cut to `n` bytes with its 0.

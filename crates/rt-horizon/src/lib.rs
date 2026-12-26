@@ -4,6 +4,7 @@
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`hle_account.c`).
+//! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
@@ -30,6 +31,7 @@
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod account;
+pub mod add_on;
 pub mod app_error;
 pub mod audren;
 pub mod audren_mix;

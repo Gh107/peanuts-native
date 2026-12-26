@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	aoc_int_cmp			moved	crates/rt-horizon/src/add_on.rs::add	crates/rt-horizon/src/add_on.rs::a_folder_and_its_image_are_one_add_on	

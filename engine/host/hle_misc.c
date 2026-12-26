@@ -2,12 +2,13 @@
 // On the real device each goes through IPC or a system applet; the host gives results as single-player offline. Pure-computation SDK parts (hash, util, software Opus) are not taken over, the original implementation is used directly.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"
 #include "hle_coop.h"
 #include <dirent.h>
 #include <pthread.h>
 
 // ---------- aoc add-on content (the DLC NSPs in the player's folder) / ec shop (excluded) ----------
-// Owned add-on content indices (ascending), fixed at the first query:
+// Owned add-on content indices (ascending; pn_hz_add_on_*, crates/rt-horizon/src/add_on.rs), fixed at the first query:
 //   numeric subdirectories of DM_AOC_DIR: each is one DLC's RomFS, which the packing script extracts only from DLC NSPs really in the player's folder (title ID = base + 0x1000 + index),
 //   or <index>.img (a RomFS image) or <index>.nup (a .nup holding that add-on, or a link to one: hle_fs.c aoc_dir).
 //     Engage: F001 → 1 (E0), F002 → 2 (H0); the content itself is in the 2.0.0 update's RomFS and each DLC package holds one empty marker file; the game calls MountAddOnContent for each index ListAddOnContent returns (hle_fs.c).
@@ -15,40 +16,31 @@
 //   Each must open (hle_fs.c dm_aoc_usable): one that cannot be read is left out with a [RED] line, and the game runs without it.
 //   DM_AOC_OWNED=0: always none (test switch, for runs without the DLC).
 // Room for every index the scan accepts (1..2000): Super Smash Bros. Ultimate has 99 DLC, and a cap below the folder count dropped whichever readdir returned last (fighters among them).
-static int g_aoc[2000], g_naoc = -1;
+static PnAddOns g_aoc; static int g_aoc_read;
 int dm_aoc_usable(int index);   // hle_fs.c: the index's DM_AOC_DIR entry is there and opens (a [RED] line when it does not)
-static int aoc_int_cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
 static void aoc_load(void) {
-    if (g_naoc >= 0) return;
-    g_naoc = 0;
+    if (g_aoc_read) return;
+    g_aoc_read = 1;
     const char *e = pn_env_get("DM_AOC_OWNED"), *dir = pn_env_get("DM_AOC_DIR"); const char *why = "no DM_AOC_DIR";
     if (e && !strcmp(e, "0")) why = "DM_AOC_OWNED=0";
     else if (dir && *dir) {
         why = dir; DIR *d = opendir(dir); struct dirent *ent;
-        while (d && (ent = readdir(d)) && g_naoc < (int)(sizeof g_aoc / sizeof *g_aoc)) {
-            char *end; long i = strtol(ent->d_name, &end, 10);
-            if (ent->d_name[0] >= '1' && ent->d_name[0] <= '9' && (!*end || !strcmp(end, ".img") || !strcmp(end, ".nup") || !strcmp(end, ".nsp")) && i <= 2000) g_aoc[g_naoc++] = (int)i;
-        }
+        while (d && (ent = readdir(d))) pn_hz_add_on_entry(&g_aoc, ent->d_name);
         if (d) closedir(d);
-        qsort(g_aoc, g_naoc, sizeof *g_aoc, aoc_int_cmp);
-        int unique = 0; for (int i = 0; i < g_naoc; i++) if (!i || g_aoc[i] != g_aoc[i - 1]) g_aoc[unique++] = g_aoc[i];
-        g_naoc = unique;   // a legacy directory and its replacement image (or .nup link) report the same DLC once
         // Only add-on content that can be read is owned: one that cannot (a .nup without that add-on, a cut-off image, a link to nothing) is a [RED] line from
         // dm_aoc_usable and the game runs as without it, which on hardware it would; reported as owned, the game mounts it and the run stopped there (Forgejo #30)
-        int usable = 0; for (int i = 0; i < g_naoc; i++) if (dm_aoc_usable(g_aoc[i])) g_aoc[usable++] = g_aoc[i];
-        g_naoc = usable;
+        pn_hz_add_on_keep(&g_aoc, dm_aoc_usable);
     }
-    static char list[2000 * 5 + 1]; list[0] = 0; for (int i = 0; i < g_naoc; i++) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%d", i ? "," : "", g_aoc[i]);
-    LOG("aoc: reporting %d add-on contents {%s} (%s)", g_naoc, list, why);
+    static char list[PN_ADD_ON_MAX * 5 + 1]; pn_hz_add_on_text(&g_aoc, list, sizeof list);
+    LOG("aoc: reporting %d add-on contents {%s} (%s)", g_aoc.count, list, why);
 }
 // On the big host stack: the first query lists DM_AOC_DIR and logs, a few KB, and Digimon Story Cyber Sleuth asks from a thread with little stack left (SIGBUS in __vfprintf
 // under aoc_load, a store right below a page of the guest thread's stack)
-HLE_FORCE_BIG("_ZN2nn3aoc17CountAddOnContentEv", "add-on content count: length of the owned index list (DM_AOC_DIR)", int, h_aoc_Count, void) { aoc_load(); return g_naoc; }
+HLE_FORCE_BIG("_ZN2nn3aoc17CountAddOnContentEv", "add-on content count: length of the owned index list (DM_AOC_DIR)", int, h_aoc_Count, void) { aoc_load(); return g_aoc.count; }
 // ListAddOnContent(out, start index, max count): writes out from the owned index list starting at the start index, returns the number written
 HLE_FORCE_BIG("_ZN2nn3aoc16ListAddOnContentEPiii", "add-on content list: the owned index list", int, h_aoc_List, int *out, int off, int n) {
-    int w = 0; aoc_load();
-    for (int i = off < 0 ? 0 : off; i < g_naoc && w < n; i++) out[w++] = g_aoc[i];
-    return w;
+    aoc_load();
+    return pn_hz_add_on_list(&g_aoc, out, off, n);
 }
 // The event object is created on demand by the nn::os side table (not signaled), the game waiting on it only times out / gets not-signaled
 HLE_FORCE("_ZN2nn3aoc31GetAddOnContentListChangedEventEPNS_2os11SystemEventE", "add-on content change event, out of scope; bound to a kernel event, never signalled (the game polls it with TryWait and aborts if it is uninitialized)", void, h_aoc_GetEv, void *ev) { hle_bind_system_event(ev, 0); }
