@@ -1834,3 +1834,20 @@ pub unsafe extern "C" fn pn_mem_linger_stats(
         *o = c;
     }
 }
+
+/// Points `*slot` to a block of `size` bytes that is the calling thread's until it ends and then the next new
+/// thread's, and returns it: zeroed, or as an ended thread left it. The variable is cleared when the thread ends.
+/// Null, with `*slot` untouched, when there is none to give; a thread has one block.
+///
+/// # Safety
+/// `slot` is null or a thread-local variable of the calling thread that stays valid until its destructors have run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_thread_block(
+    slot: *mut *mut core::ffi::c_void,
+    size: usize,
+) -> *mut core::ffi::c_void {
+    guard(core::ptr::null_mut(), || {
+        // SAFETY: the caller's guarantee is `lend`'s.
+        unsafe { crate::thread_blocks::lend(slot, size) }
+    })
+}
