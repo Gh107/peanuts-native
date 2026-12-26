@@ -322,7 +322,7 @@ static int push(NxNode ***a, uint32_t *n, uint32_t *cap, NxNode *x) {
     (*a)[(*n)++] = x; return 0;
 }
 static int cmp_off(const void *a, const void *b) { const NxNode *x = *(NxNode *const *)a, *y = *(NxNode *const *)b; return x->off < y->off ? -1 : x->off > y->off; }
-static int write_all(int fd, const void *p, size_t n, uint64_t off) {
+int nx_pwrite_all(int fd, const void *p, size_t n, uint64_t off) {
     const uint8_t *b = p; while (n) { ssize_t w = pwrite(fd, b, n, (off_t)off); if (w < 0) { if (errno == EINTR) continue; nx_err("write failed: %s", strerror(errno)); return -1; } b += w; n -= (size_t)w; off += (uint64_t)w; } return 0;
 }
 
@@ -489,7 +489,7 @@ static int write_blob(Job *j, int fd, uint64_t *pos, const char **steps) {
             if (!f->size) { f->ext_off = 0; nx_sha256(NULL, 0, f->sha); continue; }
             if (g->share) { NxNode *b = g->share; f->ext_off = b->ext_off; f->ext_stored = b->ext_stored; f->codec = b->codec; memcpy(f->sha, b->sha, 32); f->shared = 1; advance(j, step, f->size); continue; }
             if (g->first) start = *pos;
-            if (write_all(fd, at, g->len, start + g->off)) goto out;
+            if (nx_pwrite_all(fd, at, g->len, start + g->off)) goto out;
             at += g->len; advance(j, step, g->len);
             if (g->last) {
                 NxNode *same = nx_sha_find(j->shamap, j->shacap, f);
@@ -563,7 +563,7 @@ static int write_nup(Job *j, const char *out) {
     nx_sha256_final(&h, seed);
     snprintf(log, sizeof log, "%s.done", out);
     j->log = open(log, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    j->resume = (NxResume){ .nup = fd, .log = j->log, .read = nx_pread_all, .write = write_all, .sync = sync_file, .cut = cut_file };
+    j->resume = (NxResume){ .nup = fd, .log = j->log, .read = nx_pread_all, .write = nx_pwrite_all, .sync = sync_file, .cut = cut_file };
     nx_resume_load(&j->resume, seed, j->files, j->nf, blob, fstat(fd, &st) ? 0 : (uint64_t)st.st_size);
     if (j->resume.log < 0) unlink(log);
     if (!j->resume.bytes && ftruncate(fd, 0)) NX_FAIL("truncate failed: %s", strerror(errno));
@@ -575,7 +575,7 @@ static int write_nup(Job *j, const char *out) {
     if (ftruncate(fd, (off_t)end)) NX_FAIL("truncate failed: %s", strerror(errno));
     for (int p = 0; p < j->npk; p++) {   // the meta blocks, one after the other behind the last extent (where the nup packer puts them); the file ends with them
         Pkg *k = &j->pk[p]; if (!k->meta_n) continue;
-        if (write_all(fd, k->meta, k->meta_n, end)) goto out;
+        if (nx_pwrite_all(fd, k->meta, k->meta_n, end)) goto out;
         k->meta_off = end; end += k->meta_n;
     }
     report(j, "toc");
@@ -593,7 +593,7 @@ static int write_nup(Job *j, const char *out) {
     uint8_t sb[0x80]; memset(sb, 0, sizeof sb); memcpy(sb, "NUP\x01", 4); put16(sb + 4, 0x80); put16(sb + 6, 1); put64(sb + 8, 0x80); put64(sb + 0x10, toc_size);
     nx_sha256(toc, (size_t)toc_size, sb + 0x18); put64(sb + 0x38, blob); put64(sb + 0x40, end); put32(sb + 0x48, (uint32_t)j->npk); put32(sb + 0x4C, 0);
     { NxSha256 u; nx_sha256_init(&u); uint8_t uh[32]; for (int p = 0; p < j->npk; p++) { uint8_t rec[13]; put64(rec, j->pk[p].tid); put32(rec + 8, j->pk[p].ver); rec[12] = (uint8_t)j->pk[p].kind; nx_sha256_update(&u, rec, 13); } nx_sha256_final(&u, uh); memcpy(sb + 0x50, uh, 16); }
-    if (write_all(fd, sb, 0x80, 0) || write_all(fd, toc, (size_t)toc_size, 0x80)) goto out;
+    if (nx_pwrite_all(fd, sb, 0x80, 0) || nx_pwrite_all(fd, toc, (size_t)toc_size, 0x80)) goto out;
     if (fsync(fd)) { nx_err("fsync failed: %s", strerror(errno)); goto out; }
     rc = 0;
 out:
@@ -1115,7 +1115,7 @@ static int ext_cb(void *u, const char *path, unsigned long long size, unsigned l
     if (codec) { nx_err("%s is compressed (codec %d): not extracted", path, codec); x->rc = -1; return 1; }
     int in = open(x->nup, O_RDONLY | O_CLOEXEC), out = open(x->out, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644); uint8_t *buf = malloc(NX_CHUNK);
     if (in < 0 || out < 0 || !buf) { nx_err("cannot open files for extraction"); x->rc = -1; }
-    else { x->rc = 0; for (unsigned long long at = 0; at < size && !x->rc; ) { size_t k = size - at > NX_CHUNK ? NX_CHUNK : (size_t)(size - at); if (nx_pread_all(in, buf, k, off + at) || write_all(out, buf, k, at)) x->rc = -1; at += k; } }
+    else { x->rc = 0; for (unsigned long long at = 0; at < size && !x->rc; ) { size_t k = size - at > NX_CHUNK ? NX_CHUNK : (size_t)(size - at); if (nx_pread_all(in, buf, k, off + at) || nx_pwrite_all(out, buf, k, at)) x->rc = -1; at += k; } }
     if (in >= 0) close(in); if (out >= 0) close(out); free(buf); return 1;
 }
 int nximport_nup_extract(const char *nup, const char *path, const char *out_file) {

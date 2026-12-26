@@ -6,3 +6,4 @@ function	sha_lookup			moved	crates/rt-host/src/nx_resume.rs::nx_sha_find	tests/t
 function	sha_slot			moved	crates/rt-host/src/nx_resume.rs::slot	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
 function	sum_sizes			gone			replaced by a sum over the list of files in write_nup
 function	collect_files			gone			replaced by the walk over the folders in write_nup, which gives each file its step
+function	write_all			gone			replaced by nx_pwrite_all: the same function under a name nx_ncz.rs can call

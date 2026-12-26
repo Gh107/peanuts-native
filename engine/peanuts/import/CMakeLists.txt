@@ -9,11 +9,11 @@ cmake_minimum_required(VERSION 3.22)
 project(nximport C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-# zstd's decoder (third_party/zstd, BSD, as vendored for the host): the NCZs of .nsz / .xcz files (nx_ncz.c). Its functions stay inside the library:
+# zstd's decoder (third_party/zstd, BSD, as vendored for the host): the NCZs of .nsz / .xcz files (nx_ncz.rs). Its functions stay inside the library:
 # no default visibility of their own, so -fvisibility=hidden covers them (another library of the app with its own zstd never meets this one)
 get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)
 set_source_files_properties(${NX_ZSTD} PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "ZSTDLIB_VISIBLE=;ZSTDERRORLIB_VISIBLE=")
-# The importer's Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index, section maps, NCZ tables): one root file, one object, one library, so nothing here ever links two Rust libraries. The host gets those
+# The importer's Rust (LZ4 blocks, AES, SHA-256, hash layers, a zip's directory, flat index, section maps, NCZs): one root file, one object, one library, so nothing here ever links two Rust libraries. The host gets those
 # it calls from librt_host. Standalone importers need only rustc.
 find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
 get_filename_component(NX_CRATES ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates ABSOLUTE)
@@ -47,7 +47,6 @@ add_dependencies(nx_importer_rs nx_importer_rs_build)
 link_libraries(nx_importer_rs)
 set(NXIMPORT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/nx_ncz.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_icon.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_direct.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nximport.c
@@ -73,15 +72,15 @@ else()
   target_include_directories(comp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(comp_test PRIVATE Threads::Threads ZLIB::ZLIB)
   target_compile_options(comp_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
-  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)   # nx_zip.rs against a synthetic fixture (tests/make_zip_fixture.py); nx_nca.c only for the C functions the Rust object calls, no keys needed
+  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${NXIMPORT_SOURCES})   # nx_zip.rs against a synthetic fixture (tests/make_zip_fixture.py), no keys needed
   target_include_directories(zip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(zip_test PRIVATE Threads::Threads ZLIB::ZLIB)   # Threads: nx_nca.c's shared cache of decoded entries has locks
   target_compile_options(zip_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
   # the AES and LZ4 routines alone: known answers, the hardware cipher against the portable one, the LZ4 decoder against the plain one it replaced
   # (tests/nx_selftest.h); no keys and no game needed: ctest, or run them by hand (once under -DCMAKE_C_FLAGS=-fsanitize=address,undefined)
-  # nx_nca.c: the importer's Rust is one object, and its nx_zip.rs and nx_verify.rs call functions of it (importer.rs names them)
-  add_executable(crypto_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/crypto_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
-  add_executable(lz4_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lz4_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
+  # All the sources: the importer's Rust is one object, which calls the C ones (importer.rs)
+  add_executable(crypto_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/crypto_test.c ${NXIMPORT_SOURCES})
+  add_executable(lz4_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lz4_test.c ${NXIMPORT_SOURCES})
   foreach(t crypto_test lz4_test)
     target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${t} PRIVATE Threads::Threads ZLIB::ZLIB)
@@ -115,7 +114,7 @@ else()
     target_link_libraries(nup_meta_test PRIVATE Threads::Threads ZLIB::ZLIB)
     target_compile_options(nup_meta_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
     add_test(NAME nup_meta_test COMMAND nup_meta_test)
-    # .nsz / .xcz (nx_ncz.c): the fixture's dumps written again with NCZs (tests/ncz_fixture.h), every .nup against the uncompressed dumps', damaged
+    # .nsz / .xcz (nx_ncz.rs): the fixture's dumps written again with NCZs (tests/ncz_fixture.h), every .nup against the uncompressed dumps', damaged
     # files and Stop; no game data. Really compressed frames through the system's libzstd.so.1 (dlopen) when it is there, else raw and RLE ones
     add_executable(ncz_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/ncz_test.c ${NXIMPORT_SOURCES})
     target_include_directories(ncz_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

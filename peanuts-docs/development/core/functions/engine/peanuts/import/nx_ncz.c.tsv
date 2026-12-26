@@ -1,7 +1,32 @@
 kind	name	function	commit	fate	where	test	why
-function	blk_len			moved	crates/rt-host/src/nx_ncz.rs::block_len	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
-function	ctr_xor			moved	crates/rt-host/src/nx_ncz.rs::ctr_xor	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
-function	encrypt_again			moved	crates/rt-host/src/nx_ncz.rs::encrypt	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	
-function	find_rng			moved	crates/rt-host/src/nx_ncz.rs::ranges_from	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_tables_and_pieces_as_the_old_c	Gives the ranges from the one found on, which the caller goes through.
+function	blk_len			moved	crates/rt-host/src/nx_ncz.rs::block_len	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	ctr_xor			moved	crates/rt-host/src/nx_ncz.rs::ctr_xor	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	encrypt_again			moved	crates/rt-host/src/nx_ncz.rs::encrypt	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	find_rng			moved	crates/rt-host/src/nx_ncz.rs::ranges_from	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	Gives the ranges from the one found on, which the caller goes through.
 function	u32le			gone			replaced by u32::from_le_bytes and u32::from_le
 function	u64le			gone			replaced by u64::from_le_bytes
+function	bk_worker			moved	crates/rt-host/src/nx_ncz.rs::check_worker	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	blk_decode			moved	crates/rt-host/src/nx_ncz.rs::decode	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	body_read			moved	crates/rt-host/src/nx_ncz.rs::body_read	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	check_blocks			moved	crates/rt-host/src/nx_ncz.rs::check_blocks	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_body			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_body	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_close			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_close	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_keys			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_keys	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_open			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_open	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_prepare			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_prepare	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_solid			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_solid	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_store			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_store	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_test_unlinked_refuses			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_test_unlinked_refuses	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	nx_ncz_thread_done			moved	crates/rt-host/src/nx_ncz.rs::nx_ncz_thread_done	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	refused			moved	crates/rt-host/src/nx_ncz.rs::refused	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	st_plain			moved	crates/rt-host/src/nx_ncz.rs::st_plain	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	st_raw			moved	crates/rt-host/src/nx_ncz.rs::st_raw	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	st_unit_end			moved	crates/rt-host/src/nx_ncz.rs::st_unit_end	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	stopped			moved	crates/rt-host/src/nx_ncz.rs::stopped	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	tc_free			moved	crates/rt-host/src/nx_ncz.rs::cache_free	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	tc_get			moved	crates/rt-host/src/nx_ncz.rs::cache	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	tc_init			moved	crates/rt-host/src/nx_ncz.rs::cache_key	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	Makes the key with an atomic in place of pthread_once.
+function	un_hasher			moved	crates/rt-host/src/nx_ncz.rs::unpack_hasher	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	unlinked_writes			moved	crates/rt-host/src/nx_ncz.rs::unlinked_writes	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	unpack			moved	crates/rt-host/src/nx_ncz.rs::unpack	tests/test_nx_ncz_old_c.py::TestNxNczOldC.test_same_answers_bytes_and_errors_as_the_old_c	
+function	leaf			gone			replaced by a search for the last separator in nx_ncz_open (crates/rt-host/src/nx_ncz.rs)

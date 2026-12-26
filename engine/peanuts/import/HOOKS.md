@@ -34,11 +34,11 @@ transparently (the hash layers before `data_off` stay raw, `nx_sec_read_raw` rea
 Tests: `comp_test` (host build) dumps LZ4 blocks + the importer's bytes, `tests/comp_check.py` compares them with python's `lz4.block`;
 `nximport_cli ivfc` checks a data level against its IVFC hashes (raw, so it holds for compressed sections too).
 
-## Compressed dumps: .nsz and .xcz (nx_ncz.c, issue #149)
+## Compressed dumps: .nsz and .xcz (nx_ncz.rs, issue #149)
 
 An NSZ is a PFS0 and an XCZ an XCI whose program and public-data NCAs are NCZs (`<id>.ncz`): the NCA's first 0x4000 bytes as they are, a table of
 its encrypted ranges with their keys and counters, then its decrypted body as zstd, solid (one stream) or in blocks. The layout is nsz's
-(github.com/nicoboss/nsz, MIT), written in `nx_ncz.c` from its description. An NCZ is a store below the NCA reader (`NxStore` in `nx_internal.h`,
+(github.com/nicoboss/nsz, MIT), written in `nx_ncz.rs` from its description. An NCZ is a store below the NCA reader (`NxStore` in `nx_internal.h`,
 `nx_nca_open_store`): every byte the reader asks for comes from it as the original NCA has it, so tickets, BKTR, LZ4 sections, the trees and the writer
 are the same for both and the `.nup` is the uncompressed dumps' byte for byte. A CTR range whose key and counter are the reader's own is handed over as
 it was decompressed; anything else is encrypted again first.

@@ -73,7 +73,7 @@ typedef struct NxSection {
     NxSparse *sparse;            // the sparse layer's table (nx_nca_open), below everything else
     NxCheck *check;              // not NULL: every raw read is checked against the section's hash layers (nx_sec_verify)
 } NxSection;
-// An NCA whose bytes come from somewhere else than a plain file (an NCZ, nx_ncz.c): the reader asks it instead of reading fd. Set only by the importer
+// An NCA whose bytes come from somewhere else than a plain file (an NCZ, nx_ncz.rs): the reader asks it instead of reading fd. Set only by the importer
 // (nximport.c); the run-time reader's copy of this file never has one.
 typedef struct NxStore {
     uint64_t size;   // the NCA's size
@@ -125,7 +125,7 @@ int nx_sec_share(NxNca *n, int sec);
 #ifdef NX_TEST_HOOKS   // the tests only (defined for the test programs in CMakeLists.txt): not in the importer's library nor in the host
 void nx_shcache_budget(size_t bytes);   // another size (entries held beyond it go as their shards are next written)
 void nx_shcache_stats(uint64_t *hits, uint64_t *misses, uint64_t *held, uint64_t *entries);   // any pointer may be NULL
-void nx_ncz_test_unlinked_refuses(int on);   // a solid NCZ's body file behaves as on storage that refuses writes to a file unlinked while open (issue #829)
+void nx_ncz_test_unlinked_refuses(int on);   // (always in nx_ncz.rs) a solid NCZ's body file behaves as on storage that refuses writes to a file unlinked while open (issue #829)
 #endif
 // Chunking a read of [off, want_end) of a section (want_end <= limit): an end at or after want_end that does not split an LZ4 entry when one can be found
 // before limit (so parallel readers never decompress one entry twice), else want_end. A plain section: want_end.
@@ -167,7 +167,7 @@ extern int nx_program, nx_program_max;   // the program index a base's and an up
 int nx_container_titles(NxContainer *c, NxTitle **out, int *count);   // every CNMT in the container (malloc'd array)
 int nx_title_control(const NxTitle *t, NxNca *control);               // opens the control NCA (-1 none)
 
-// ---- NCZ (nx_ncz.c, the importer only): an NCA compressed by nsz and its kin, the content of an NSZ or XCZ. The first 0x4000 bytes are the NCA's
+// ---- NCZ (nx_ncz.rs, the importer only): an NCA compressed by nsz and its kin, the content of an NSZ or XCZ. The first 0x4000 bytes are the NCA's
 // own, the rest its decrypted body as zstd, solid (one stream) or in blocks; with the key and counter of every encrypted range, so the original NCA is
 // rebuilt byte for byte (the bytes encrypted again). A block NCZ is read where it is; a solid one is unpacked once into a temporary file first.
 typedef struct NxNcz NxNcz;

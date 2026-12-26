@@ -1,5 +1,5 @@
 // Compressed dumps for ncz_test: the fixture's NSP and XCI files (nsp_fixture.h) written again the way nsz writes them, an NSZ or an XCZ: every program
-// and public-data NCA over 0x4000 bytes as an NCZ, solid or in blocks (the layout in nx_ncz.c's header). Written from that description, not from nsz.
+// and public-data NCA over 0x4000 bytes as an NCZ, solid or in blocks (the layout in nx_ncz.rs's header). Written from that description, not from nsz.
 // The zstd frames are made here of raw and RLE blocks (RFC 8878's uncompressed kinds: every path of the reader, no compressor needed), or, where the
 // system has libzstd (Linux: dlopen of libzstd.so.1), really compressed.
 #ifndef NCZ_FIXTURE_H

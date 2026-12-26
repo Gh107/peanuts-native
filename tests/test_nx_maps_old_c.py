@@ -34,7 +34,8 @@ class TestNxMapsOldC(unittest.TestCase):
     def test_headers_whose_sums_wrap_are_refused(self) -> None:
         if subprocess.run([HOST_CC, "-fsyntax-only", "-x", "c", "-"], input=b"#include <zlib.h>\n", capture_output=True).returncode:
             self.skipTest("nx_nca.c needs zlib's header")
-        run_native(str(SRC / "damaged.c"), "-O2", "-w", f"-I{IMPORT}", IMPORT / "nx_nca.c", self.obj, "-lpthread", "-lz")
+        run_native(str(SRC / "damaged.c"), "-O2", "-w", f"-I{IMPORT}", IMPORT / "nx_nca.c", ROOT / "crates/rt-host/tests/importer_c_side.c", self.obj,
+                   "-lpthread", "-lz")
 
 
 if __name__ == "__main__":

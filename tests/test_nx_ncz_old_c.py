@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The rules of a compressed NCA (crates/rt-host/src/nx_ncz.rs) against the C they were ported from (crates/rt-host/tests/nx_ncz)."""
+"""The reader of a compressed NCA (crates/rt-host/src/nx_ncz.rs) against the C it was (crates/rt-host/tests/nx_ncz)."""
 
 import shutil
 import subprocess
@@ -14,7 +14,7 @@ else:
 
 
 class TestNxNczOldC(unittest.TestCase):
-    def test_same_tables_and_pieces_as_the_old_c(self) -> None:
+    def test_same_answers_bytes_and_errors_as_the_old_c(self) -> None:
         if not shutil.which("rustc"):
             self.skipTest("no rustc installed")
         with tempfile.TemporaryDirectory() as tmp:
@@ -22,7 +22,8 @@ class TestNxNczOldC(unittest.TestCase):
             obj = Path(tmp) / "importer.o"
             subprocess.run(["rustc", "--edition", "2024", "--crate-type", "lib", "--emit=obj", "-C", "panic=abort", "-O",
                             "rt-host/src/importer.rs", "-o", obj], cwd=ROOT / "crates", check=True)
-            run_native(str(ROOT / "crates/rt-host/tests/nx_ncz/compare.c"), "-O2", ROOT / "crates/rt-host/tests/importer_c_side.c", obj)
+            run_native(str(ROOT / "crates/rt-host/tests/nx_ncz/compare.c"), "-O2", "-I", ROOT / "engine/peanuts/import",
+                       ROOT / "crates/rt-host/tests/importer_c_side.c", ROOT / "third_party/zstd/zstddeclib.c", obj, "-lpthread")
 
 
 if __name__ == "__main__":
