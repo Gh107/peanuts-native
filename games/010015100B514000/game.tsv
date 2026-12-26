@@ -40,6 +40,12 @@ mem_alias	0xB8000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 
+# ---- Graphics ----
+# Default gates (peanuts-docs/development/development.md): baseline 2 takes DM_VK_IMG_DEAD (epoch 2, sweeps superseded and orphaned GPU-written images) and
+# DM_VK_TEX_LINGER_FRESH (keeps fresh dynamic targets finalized in the frame that draws them), along with DM_VK_IMG_DECL_REMAKE (epoch 1).
+# Measured on RG406V (1.2.1, epoch 1+2 A/B): GPU-written images 260 -> 144 MiB (-116 MiB / -44.6%), 191 dead images (223 MiB) evicted, 30.0-30.1 fps, GPU 11.9 ms, pixel-identical screenshots.
+baseline	2
+
 # ---- Shader split (shader_split.py) ----
 # source groups: a path containing the first part goes to the second group (first match wins; shaders embedded in main always go to main, no match goes to other)
 shader_groups	/Shader/SecredUber=SecredUber .sharcb=agl /Effect/=effect /Layout/=layout /Shader/=SecredUber

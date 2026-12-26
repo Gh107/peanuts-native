@@ -33,6 +33,7 @@ No game-specific executable cuts. `packer/sdk_patches.py`'s SDK-wide rules cut i
 - The game reserves "virtual address memory" (1.75 GB in `System/HeapSize/*.HeapDef.byml`) and maps it into the alias region with `MapPhysicalMemory` on demand. With the alias region left after the node area too small, large resources were silently skipped and a null deref followed where they were used, also visible as `SetHeapSize` asking for much less than the pool. The 5 GB layout above fixed it.
 - Its two modules are about 74 MB, and its heap request matches hardware with the host's 64 MB of "used" memory.
 - The single 128 MB NVN virtual memory pool (flag 0x200) is mapped onto one physical pool in one request, so the host aliases it (`nvn_vpool.c`). Before, a failed `MapVirtual` gave a buffer with a null pool right after a scene change.
+- **Default gate `baseline 2` (RG406V, 1.2.1).** An epoch 1+2 A/B run on RG406V reduced GPU-written image memory from 260 to 144 MiB (−116 MiB, −44.6%) after evicting 191 dead images (223 MiB), held 30.0–30.1 fps with 11.9 ms GPU time, produced the same 2 pre-existing `T820`-ADPF `[RED]` lines (0 new), and gave pixel-identical PNG screenshots.
 - How the heap was traced: probes on the gsys GPU allocator (`main+0x4290c0` in v0, `+0x4286e0` in 1.2.1) and the heap's `tryAlloc` (vtable slot +0x30); the `!xN` heap walk uses Mario's sead layout by default (`DM_PROBE_HEAP` `20,28,30,b0,c8`; [05, Probes](../../peanuts-docs/agents/05-debugging.md#probes-without-a-debugger-dm_probe)).
 
 ## Frame rate
