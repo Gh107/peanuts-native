@@ -183,6 +183,13 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * The most buffers of a kind and handles a request is read for.
+ */
+#define PN_HIPC_BUFFERS 4
+
+#define PN_HIPC_HANDLES 8
+
+/**
  * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
@@ -448,6 +455,36 @@ typedef enum PnFpsKind PnFpsKind;
 typedef uint8_t PnFpsKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * What a message is.
+ */
+typedef enum PnHipcMessage {
+    /**
+     * A command for the session or one of its objects.
+     */
+    PnHipcMessage_Command,
+    /**
+     * Its descriptors and data words do not fit the buffer.
+     */
+    PnHipcMessage_TooLong,
+    /**
+     * The session ends.
+     */
+    PnHipcMessage_Close,
+    /**
+     * A type the host does not serve.
+     */
+    PnHipcMessage_OtherType,
+    /**
+     * The client is done with a domain's object.
+     */
+    PnHipcMessage_CloseObject,
+    /**
+     * A request without its "SFCI".
+     */
+    PnHipcMessage_NoCommand,
+} PnHipcMessage;
 
 /**
  * Diagnostic events reported while parsing a `DM_KEYS` or `DM_CTL` specification.
@@ -1010,6 +1047,79 @@ typedef struct PnRomfsTables {
     size_t files;
     size_t file_bytes;
 } PnRomfsTables;
+
+/**
+ * A buffer of the game's: its address and size.
+ */
+typedef struct PnHipcBuffer {
+    uint64_t addr;
+    uint64_t size;
+} PnHipcBuffer;
+
+/**
+ * A request as it was read. What a message ends before is 0.
+ */
+typedef struct PnHipcRequest {
+    /**
+     * The HIPC message type, and the count of data words.
+     */
+    uint32_t kind;
+    uint32_t words;
+    /**
+     * Whether it went to an object of a domain, and to which.
+     */
+    bool domain;
+    uint32_t object;
+    /**
+     * The CMIF header: its magic, version and command.
+     */
+    uint32_t magic;
+    uint32_t version;
+    uint32_t command;
+    /**
+     * The arguments: where they start in the message, and their bytes.
+     */
+    size_t input;
+    size_t input_size;
+    /**
+     * The buffers by their descriptors (`c`: the receive list), and the handles copied to the service.
+     */
+    struct PnHipcBuffer a[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer b[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer x[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer c[PN_HIPC_BUFFERS];
+    uint32_t na;
+    uint32_t nb;
+    uint32_t nx;
+    uint32_t nc;
+    uint32_t handles[PN_HIPC_HANDLES];
+    uint32_t nhandles;
+} PnHipcRequest;
+
+/**
+ * What a service answers. A handle, an object or a value of 0 is none.
+ */
+typedef struct PnHipcAnswer {
+    uint32_t result;
+    /**
+     * The kernel handle copied to the client, or the session moved to it (which goes out when there are both).
+     */
+    uint32_t copied;
+    uint32_t moved;
+    /**
+     * The new object of a domain, after the output.
+     */
+    uint32_t object;
+    /**
+     * The first word of the output, for an answer that is one word.
+     */
+    uint32_t value;
+    /**
+     * The output.
+     */
+    const uint8_t *output;
+    size_t output_size;
+} PnHipcAnswer;
 
 /**
  * One scripted input step (`engine/host/hle_hid.c` `key_step`).
@@ -1789,6 +1899,34 @@ size_t pn_hz_fs_romfs_work_size(const struct PnRomfsTables *t);
  * `p` is a C string.
  */
 int pn_hz_fs_empty_dir(const char *p);
+
+/**
+ * Reads the `size` bytes of a session's message at `m` into `out`. A message that is no [`PnHipcMessage::Command`] has its
+ * headers there alone.
+ *
+ * # Safety
+ * `m` must have `size` readable bytes and `out` be writable.
+ */
+enum PnHipcMessage pn_hz_hipc_read(const uint8_t *m,
+                                   size_t size,
+                                   bool domain,
+                                   struct PnHipcRequest *out);
+
+/**
+ * Writes the answer to `q` into the `size` bytes of its message at `m`, and gives how much of the output fit.
+ *
+ * # Safety
+ * `m` must have `size` writable bytes, `q` and `a` be readable, and the output have its bytes, none of them in the message.
+ */
+size_t pn_hz_hipc_answer(uint8_t *m,
+                         size_t size,
+                         const struct PnHipcRequest *q,
+                         const struct PnHipcAnswer *a);
+
+/**
+ * The bit of an object and command in a session's set of those that were logged.
+ */
+uint64_t pn_hz_hipc_seen_bit(uint32_t object, uint32_t command);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).

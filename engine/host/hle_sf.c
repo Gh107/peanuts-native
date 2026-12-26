@@ -5,12 +5,14 @@
 // switches backup off where it is on). Any other service name is refused with a red line, as sm refuses a service that is not registered.
 // The SDK's own client functions are taken over where they reach the kernel (their calls inside sdk go through its PLT): the session manager's CreateNewSession runs natively on
 // DuplicateSession, and ConvertToDomainImpl on QueryPointerBufferSize and ConvertSessionToDomain. DM_SF_TRACE=1 dumps every request.
-// Message layout (Atmosphère / libnx): HIPC header {u16 type, counts of X / A / B / W descriptors; u32 data words, receive list, special header flag}, the special header and descriptors,
-// then the data words, whose CMIF part starts 16-byte aligned to the buffer: in a domain session the domain header {u8 type, u8 objects, u16 size, u32 object, u32, u32 token} first,
-// then {"SFCI", version, command, token} and the arguments. The response is the same with {u32 objects, 3 × u32} and {"SFCO", version, result, token}
+// How a request is read and its answer written is Rust's (pn_hz_hipc_*, crates/rt-horizon/src/hipc.rs, with the message layout); here are the sessions, the services and the log
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#include "../include/pn_horizon.h"
 #include <pthread.h>
+
+_Static_assert(sizeof(sf_buf) == sizeof(PnHipcBuffer) && sizeof ((sf_req *)0)->a == sizeof ((PnHipcRequest *)0)->a, "a request's buffers");
+_Static_assert(sizeof ((sf_req *)0)->copy_in == sizeof ((PnHipcRequest *)0)->handles, "a request's handles");
 
 #define SF_H0 0xd0000u   // session handles: outside the kernel handle table (0x1000 + slot, 4096 slots, hle_thread.c)
 #define SF_MAX 64
@@ -144,29 +146,22 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     int i = sf_slot(h);
     if (i < 0 || size < 0x40) { LOG("[RED] sf: SendSyncRequest on %#x (%llu bytes), not a host session", h, (unsigned long long)size); return 0xe401u; }   // kernel ResultInvalidHandle
     uint8_t *base = (uint8_t *)m;
-    unsigned type = m[0] & 0xffff, nx = m[0] >> 16 & 15, nabw = (m[0] >> 20 & 15) + (m[0] >> 24 & 15) + (m[0] >> 28 & 15), ndw = m[1] & 0x3ff;
-    uint32_t *p = m + 2;
-    uint32_t *copies = NULL; unsigned ncopies = 0;   // the copied handles, for services that read their requests
-    if (m[1] >> 31) { uint32_t sh = *p++; p += (sh & 1 ? 2 : 0); copies = p; ncopies = sh >> 1 & 15; p += (sh >> 1 & 15) + (sh >> 5 & 15); }   // special header: process ID, copy and move handles
-    uint32_t *desc = p;   // X, then A, B, W descriptors
-    p += nx * 2 + nabw * 3;
-    size_t data = (size_t)((uint8_t *)p - base), cm = (data + 15) & ~(size_t)15;
-    int dom = g_sf[i].domain && (type == 4 || type == 6);
-    unsigned dtype = dom ? base[cm] : 1, obj = dom ? *(uint32_t *)(base + cm + 4) : 0;
-    size_t hin = cm + (dom ? 16 : 0);
-    if (hin + 16 > size || data + ndw * 4 > size) { LOG("[RED] sf: %s: request of %u data words does not fit %llu bytes", g_sf[i].name, ndw, (unsigned long long)size); return 0xe401u; }
-    uint32_t magic = *(uint32_t *)(base + hin), ver = *(uint32_t *)(base + hin + 4), cmd = *(uint32_t *)(base + hin + 8);
+    PnHipcRequest q;
+    PnHipcMessage what = pn_hz_hipc_read(base, size, g_sf[i].domain, &q);
+    if (what == PnHipcMessage_TooLong) { LOG("[RED] sf: %s: request of %u data words does not fit %llu bytes", g_sf[i].name, q.words, (unsigned long long)size); return 0xe401u; }
+    unsigned obj = q.object, cmd = q.command;
+    int dom = q.domain;
     static int trace = -1; if (trace < 0) trace = pn_env_get("DM_SF_TRACE") && atoi(pn_env_get("DM_SF_TRACE"));
     if (trace) { char hx[3 * 0x80 + 1] = ""; for (unsigned k = 0; k < 0x80 && k < size; k++) snprintf(hx + 3 * k, 4, "%02x ", base[k]); LOG("sf: %s request: %s", g_sf[i].name, hx); }
-    if (type == 2) return 0xf601u;   // HIPC Close: the session ends, and the kernel answers the closed-session result (SDK 21's client sends one for a session it is done with: Star Fox's camera session)
-    if (type != 4 && type != 6) { LOG("[RED] sf: %s: HIPC message type %u not served", g_sf[i].name, type); return 0xe401u; }
-    if (dtype == 2) {   // a domain object closed: nothing to answer
+    if (what == PnHipcMessage_Close) return 0xf601u;   // the kernel answers the closed-session result (SDK 21's client sends one for a session it is done with: Star Fox's camera session)
+    if (what == PnHipcMessage_OtherType) { LOG("[RED] sf: %s: HIPC message type %u not served", g_sf[i].name, q.kind); return 0xe401u; }
+    if (what == PnHipcMessage_CloseObject) {   // nothing to answer
         if (g_sf[i].serve) { sf_req r = {.name = g_sf[i].name, .slot = i, .domain = 1, .obj = obj, .cmd = SF_CLOSE}; g_sf[i].serve(&r); }
         memset(base, 0, 16); return RES_OK;
     }
-    if (magic != 0x49434653) { LOG("[RED] sf: %s: request without SFCI (%#x)", g_sf[i].name, magic); return 0xe401u; }
-    unsigned key = (obj & 0xff) << 16 | (cmd & 0xffff);   // log each object / command once
-    pthread_mutex_lock(&g_sf_mu); uint64_t bit = 1ull << ((key * 2654435761u) >> 26); int first = !(g_sf[i].seen & bit); g_sf[i].seen |= bit; pthread_mutex_unlock(&g_sf_mu);   // a set, not the last key
+    if (what == PnHipcMessage_NoCommand) { LOG("[RED] sf: %s: request without SFCI (%#x)", g_sf[i].name, q.magic); return 0xe401u; }
+    uint64_t bit = pn_hz_hipc_seen_bit(obj, cmd);   // log each object / command once
+    pthread_mutex_lock(&g_sf_mu); int first = !(g_sf[i].seen & bit); g_sf[i].seen |= bit; pthread_mutex_unlock(&g_sf_mu);   // a set, not the last key
     // BLE events, moved IBtmCore sessions and domain replies.
     uint32_t copy = 0, move = 0, child = 0, value = 0;
     const char *name = g_sf[i].name;
@@ -176,22 +171,10 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     if (g_sf[i].serve) {
         memset(&rq, 0, sizeof rq);
         rq.name = name; rq.slot = i; rq.domain = dom; rq.obj = obj; rq.cmd = cmd & 0xffff;
-        size_t raw = hin + 16, raw_end = data + ndw * 4;
-        if (dom) { size_t pay = *(uint16_t *)(base + cm + 2); if (cm + 16 + pay < raw_end) raw_end = cm + 16 + pay; }
-        rq.in = base + raw; rq.nin = raw_end > raw ? raw_end - raw : 0;
-        for (unsigned k = 0; k < ncopies && k < 8; k++) rq.copy_in[rq.ncopy_in++] = copies[k];
-        uint32_t *q = desc;
-        for (unsigned k = 0; k < nx; k++, q += 2)
-            if (k < 4) rq.x[rq.nx++] = (sf_buf){q[1] | (uint64_t)(q[0] >> 12 & 15) << 32 | (uint64_t)(q[0] >> 6 & 7) << 36, q[0] >> 16};
-        unsigned na = m[0] >> 20 & 15, nb = m[0] >> 24 & 15;
-        for (unsigned k = 0; k < na + nb; k++, q += 3) {
-            sf_buf b = {q[1] | (uint64_t)(q[2] >> 28 & 15) << 32 | (uint64_t)(q[2] >> 2 & 7) << 36, q[0] | (uint64_t)(q[2] >> 24 & 15) << 32};
-            if (k < na) { if (rq.na < 4) rq.a[rq.na++] = b; } else if (rq.nb < 4) rq.b[rq.nb++] = b;
-        }
-        unsigned cf = m[1] >> 10 & 15, nc = cf == 2 ? 1 : cf > 2 ? cf - 2 : 0;   // receive list: after the data words
-        uint32_t *c = (uint32_t *)(base + data) + ndw;
-        for (unsigned k = 0; k < nc && (uint8_t *)(c + 2) <= base + size; k++, c += 2)
-            if (k < 4) rq.c[rq.nc++] = (sf_buf){c[0] | (uint64_t)(c[1] & 0xffff) << 32, c[1] >> 16};
+        rq.in = base + q.input; rq.nin = q.input_size;
+        memcpy(rq.copy_in, q.handles, sizeof rq.copy_in); rq.ncopy_in = (int)q.nhandles;
+        memcpy(rq.a, q.a, sizeof rq.a); memcpy(rq.b, q.b, sizeof rq.b); memcpy(rq.x, q.x, sizeof rq.x); memcpy(rq.c, q.c, sizeof rq.c);
+        rq.na = (int)q.na; rq.nb = (int)q.nb; rq.nx = (int)q.nx; rq.nc = (int)q.nc;
         res = g_sf[i].serve(&rq);
         copy = rq.copy; move = rq.move; child = rq.child;
     } else
@@ -199,23 +182,10 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     if (g_sf[i].answer) res = g_sf[i].answer(cmd & 0xffff, &copy);
     else if (!strcmp(name, "bt") || !strcmp(name, "btm:u") || !strcmp(name, "btm:core"))
         res = bluetooth_answer(name, dom, obj, cmd, &copy, &move, &child, &value);
-    if (first || trace) LOG("sf: %s object %u command %u (%u data words in): result %#x", name, obj, cmd, ndw, res);
-    // The response: no descriptors. Without a handle there is no special header, so the data words start at +8; a copied handle takes a special header (its copy count) and the handle,
-    // so they start at +0x10. The CMIF part starts at +0x10 either way (16-byte aligned); everything after the headers up to the buffer's end reads as zero
-    size_t end = size < 0x1000 ? size : 0x1000, dw = copy || move ? 0x10 : 8;
-    memset(base, 0, end);
-    m[1] = (uint32_t)((end - dw) / 4 < 0x3ff ? (end - dw) / 4 : 0x3ff);
-    if (copy) { m[1] |= 1u << 31; m[2] = 1u << 1; m[3] = copy; }   // special header: no process ID, 1 copy handle, 0 move handles
-    if (move) { m[1] |= 1u << 31; m[2] = 1u << 5; m[3] = move; }
-    size_t out = 0x10 + (dom ? 16 : 0);
-    uint32_t *o = (uint32_t *)(base + out); o[0] = 0x4f434653; o[1] = ver; o[2] = res; o[3] = 0;   // "SFCO"; a domain's out-object count before it stays 0
-    // the service's raw output, then its object after it, both within the message buffer (end)
-    size_t room = end > out + 16 + 4 ? end - out - 16 - 4 : 0, nout = g_sf[i].serve ? (rq.nout < sizeof rq.out ? rq.nout : sizeof rq.out) : 0;
-    if (nout > room) { LOG("[RED] sf: %s command %u: %zu bytes of output do not fit the %llu-byte message; cut to %zu", name, cmd & 0xffff, nout, (unsigned long long)size, room); nout = room; }
-    if (nout) memcpy(o + 4, rq.out, nout);
-    size_t after = (nout + 3) / 4;
-    if (child) { m[4] = 1; o[4 + after] = child; }
-    if (value) o[4] = value;
-
+    if (first || trace) LOG("sf: %s object %u command %u (%u data words in): result %#x", name, obj, cmd, q.words, res);
+    PnHipcAnswer a = {.result = res, .copied = copy, .moved = move, .object = child, .value = value};
+    if (g_sf[i].serve) { a.output = rq.out; a.output_size = rq.nout < sizeof rq.out ? rq.nout : sizeof rq.out; }
+    size_t wrote = pn_hz_hipc_answer(base, size, &q, &a);
+    if (wrote < a.output_size) LOG("[RED] sf: %s command %u: %zu bytes of output do not fit the %llu-byte message; cut to %zu", name, cmd & 0xffff, a.output_size, (unsigned long long)size, wrote);
     return RES_OK;
 }
