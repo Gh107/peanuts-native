@@ -134,6 +134,14 @@ mod tests {
     }
 
     #[test]
+    fn a_long_line_is_one_line() {
+        // The old C read 1,023 bytes at a time: here it would have taken what follows them for the row.
+        let title = format!("title\t{}", "x".repeat(1017));
+        let pack = format!("{title}modules\tevil\nmodules\tmain\n");
+        assert_eq!((title.len(), of(&pack)), (1023, Some(vec!["main"])));
+    }
+
+    #[test]
     fn c_strings_in_the_callers_buffer() {
         let dir = std::env::temp_dir().join(format!("pn_pack_modules_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
