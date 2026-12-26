@@ -38,19 +38,11 @@ pub const PN_RG_RULE_RT_SERIAL_KEEP: u32 = 1 << 14;
 - Kept **opt-in** in `PN_RG_RULES_DEFAULT`, guarded by a unit test in `abi.rs`:
   `assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_RT_SERIAL_KEEP, 0);`.
 
-### `magic == MAGIC('T','E','X',0)` guard in `vka_draw.c`
+### `magic == MAGIC('T','E','X',0)` guard in `same_pass.rs`
 
-Not every pointer passed through historical NVN replay paths is guaranteed to reference a fully initialized `tex_t` header. Reading `serial` blindly from an uninitialized or sentinel pointer risks bogus matches or invalid memory access. In [vka_draw.c](../../../../engine/gfx/vk_android/vka_draw.c) lines 458-462:
+Not every pointer passed through historical NVN replay paths is guaranteed to reference a fully initialized `tex_t` header. Reading `serial` blindly from an uninitialized or sentinel pointer risks bogus matches or invalid memory access. So `serial` in [same_pass.rs](../../../../crates/rt-vk-backend/src/exec/same_pass.rs) answers `0` for a null pointer and for an object without the magic.
 
-```c
-static int tex_same(const tex_t *a, const tex_t *b, bool ser) {
-    uint64_t sa = ser && a && a->magic == MAGIC('T', 'E', 'X', 0) ? a->serial : 0;
-    uint64_t sb = ser && b && b->magic == MAGIC('T', 'E', 'X', 0) ? b->serial : 0;
-    return pn_rg_tex_same((uint64_t)(uintptr_t)a, sa, (uint64_t)(uintptr_t)b, sb, ser);
-}
-```
-
-`rt_same` (lines 463-472) reads `ser = pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_RT_SERIAL_KEEP)` once per comparison and calls `tex_same` for both the depth attachment and up to `8` color attachments. When `ser` is false, `a` or `b` is null, or `magic` does not equal `MAGIC('T', 'E', 'X', 0)`, the serial collapses to `0` and `pn_rg_tex_same` falls back to pointer comparison.
+`rt_same` in [vka_draw.c](../../../../engine/gfx/vk_android/vka_draw.c) hands both records and `DM_VK_RG_RULES` to `pn_vkb_targets_same`, which asks `pn_rg_rule_on` for `PN_RG_RULE_RT_SERIAL_KEEP` once per comparison and calls `pn_rg_tex_same` for both the depth attachment and up to `8` color attachments. When the rule is off, a pointer is null, or `magic` does not equal `MAGIC('T', 'E', 'X', 0)`, the serial collapses to `0` and `pn_rg_tex_same` falls back to pointer comparison.
 
 ### 1-bit domain tag in `shadow.rs`
 
@@ -149,7 +141,7 @@ On the tested `wave3` branch tip `005ea8a80e` (which carries the `RT-Serial-Pass
 
 ## `pn_rg_tex_same` truth table
 
-`tex_same` passes `(ptr_a, serial_a, ptr_b, serial_b, use_serial)` to `pn_rg_tex_same`, where `serial_x` is already gated by `x && x->magic == MAGIC('T', 'E', 'X', 0)`:
+`same_targets` passes `(ptr_a, serial_a, ptr_b, serial_b, use_serial)` to `pn_rg_tex_same`, where `serial_x` is already gated by `x && x->magic == MAGIC('T', 'E', 'X', 0)`:
 
 | `use_serial` | `ptr_a == ptr_b` | `serial_a` / `serial_b` | Result | Reason |
 |---:|---:|---|---|---|

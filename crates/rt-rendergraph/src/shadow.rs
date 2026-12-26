@@ -481,7 +481,7 @@ impl Hooks {
     }
 }
 
-/// What the replay compares of a target (vka_draw.c `rt_same`, `view_same`): the texture object,
+/// What the replay compares of a target (rt-vk-backend `exec/same_pass.rs`): the texture object,
 /// whether a view is set, and the view fields its flags name. `view` is the record's `view_t`
 /// (nvn_obj.h) as 8 halfwords: flags in the low byte of 0 (bit 0 levels, 1 layers, 2 format, as
 /// AArch64 lays out bit-fields), base level and level count in 1, format in 2, first layer and
