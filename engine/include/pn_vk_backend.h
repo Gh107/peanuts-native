@@ -4417,6 +4417,16 @@ typedef struct PnVkbPresentPicture {
 } PnVkbPresentPicture;
 
 /**
+ * The shown part of a buffer, as Android's `ARect`; all zero for the whole buffer.
+ */
+typedef struct PnVkbGuestCrop {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} PnVkbGuestCrop;
+
+/**
  * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
  */
 typedef struct PnVkbSwapchain {
@@ -8383,6 +8393,27 @@ bool pn_vkb_fg_phase_slot_complete(uint32_t slot,
  * Resets all per-slot FG phase-done state (e.g. on swapchain recreation or FG teardown).
  */
 void pn_vkb_fg_phase_slots_reset(void);
+
+/**
+ * The part of a guest's image of `width` x `height` that VI's crop `xywh` (x, y, width, height) shows. A crop that is not set or
+ * not within the image is the whole image, as is one of the image's size.
+ *
+ * # Safety
+ * `xywh` must point to 4 values.
+ */
+struct PnVkbGuestCrop pn_vkb_guest_crop(const int32_t *xywh,
+                                        uint32_t width,
+                                        uint32_t height);
+
+/**
+ * Tells `window`, an `ANativeWindow`, the part of the next buffers it shows; the whole buffer also takes an earlier part back.
+ * 0, or a negative error: the window's own, or `-EINVAL` for one that is not laid out as expected.
+ *
+ * # Safety
+ * `window` must be a live `ANativeWindow` and `crop` valid.
+ */
+int32_t pn_vkb_guest_crop_set(void *window,
+                              const struct PnVkbGuestCrop *crop);
 
 /**
  * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no
