@@ -198,7 +198,7 @@
 
 - **Symptom:** what made a pack's code and shaders (the rewrite key, the shader chain, the tools' commit) is spread over the pack's files (`<module>.android.key`, the `shaders/v-<chain>/` folder name, the `packer` row), and a tool that wants it in `pack.tsv` would have to change the file's format. The launcher (`Pack.FORMAT`) refuses any format but 1, so a raise makes every player's pack unusable until Prepare again.
 - **Cause:** nothing said which `pack.tsv` changes are safe.
-- **Fix (the contract):** `pack.tsv` stays `format 1`. A new fact is a new optional row, which every reader takes by name and skips when it does not know it: `Pack.read` (a row map) and `Pack.Contract`, the host's `pack_modules.h` and `loader.c` (`modules` and `mod_build` by name), and `scripts` `pack_origfill.py`, `peanuts_build.py`, `push-pack.py` (by name). A pack made before a row reads as before, with the fact empty. `pack_android.py` `contract_rows` writes, after the `packer` row (the tools' commit, as before):
+- **Fix (the contract):** `pack.tsv` stays `format 1`. A new fact is a new optional row, which every reader takes by name and skips when it does not know it: `Pack.read` (a row map) and `Pack.Contract`, the host's `rt-horizon/src/pack_modules.rs` and `loader.c` (`modules` and `mod_build` by name), and `scripts` `pack_origfill.py`, `peanuts_build.py`, `push-pack.py` (by name). A pack made before a row reads as before, with the fact empty. `pack_android.py` `contract_rows` writes, after the `packer` row (the tools' commit, as before):
   - `rewrite_key <module> <key>`, each module's key as its `<module>.android.key` holds it when `pack.tsv` is written. The launcher's code check (`PackCheck.code`, `RewriteKey`) still reads the key files, which `--code-only` runs and `upgrade_keys` update.
   - `chain <DMSH_VK_CHAIN>`, the shader chain of the library in the pack, when it has one.
 
@@ -522,8 +522,8 @@
 
 - **Symptom:** a game of a build with one module less than the profile lists (Mario Kart World 1.0.0 against 1.8.0's `subsdk1`) stops at its start at the missing module: the log ends with `open <pack>/subsdk1.fixups.tsv` (`read_layout` in `loader.c` dies), though the pack was made from the dump with no error.
 - **Cause:** `host_preload` (`engine/host/main.c`) loaded the profile's `modules`, whatever the pack holds. The packer writes the modules it rewrote as the `modules` row of `pack.tsv`.
-- **Fix:** the Android host takes that row when the pack has one (`pack_modules`, `engine/host/pack_modules.h`) and the profile's list otherwise; a row with a name that is not a plain module name (a `/`, a leading `.`) or with more names than the profile has is not trusted. The command line's own module list still wins, and the Mac and iOS builds, whose folders have no `pack.tsv`, are unchanged.
-- **Check:** `engine/host/tests/t_pack_modules.c`.
+- **Fix:** the Android host takes that row when the pack has one (`pn_hz_pack_modules`, `crates/rt-horizon/src/pack_modules.rs`) and the profile's list otherwise; a row with a name that is not a plain module name (a `/`, a leading `.`) or with more names than the profile has is not trusted. The command line's own module list still wins, and the Mac and iOS builds, whose folders have no `pack.tsv`, are unchanged.
+- **Check:** `engine/host/tests/t_pack_modules.c` and `cargo test --manifest-path crates/Cargo.toml -p rt-horizon pack_modules`.
 - **Found on:** [Mario Kart World](../../games/0400C3F00006E000/README.md#builds).
 
 ### A build without `main.fixups.tsv` closes at its start, and building it again changes nothing (Android)

@@ -223,8 +223,8 @@ cheats: $(B)/t_cheats
 # Regenerated on every make (FORCE), by the host Makefile: a header from an older game.py lacks newer defines; game.py writes it only when it changes, so an unchanged header rebuilds no test
 $(GAME_H): FORCE
 	$(MAKE) -C .. game_profile GAME=$(GAME)
-$(B)/t_pack_modules: t_pack_modules.c ../pack_modules.h | $(B)
-	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_pack_modules.c
+$(B)/t_pack_modules: t_pack_modules.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_pack_modules.c $(call RT_LINK,horizon)
 # DM_GAME_ARGS_ADD's words after the game's arguments (game_args.h, main.c)
 $(B)/t_game_args: t_game_args.c ../game_args.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -I.. -o $@ t_game_args.c

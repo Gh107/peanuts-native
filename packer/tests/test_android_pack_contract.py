@@ -98,8 +98,8 @@ class Readers(unittest.TestCase):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         (d / 'pack.tsv').write_text(OLD + f'rewrite_key\tmain\t{KEY}\nchain\tabc\n')
         self.assertIn(('chain', 'abc'), m.pack_rows(d)); self.assertIn(('title_id', '0100000000010000'), m.pack_rows(d))
-        host = (REPO / 'engine/host/pack_modules.h').read_text(encoding='utf-8')
-        self.assertIn('if (!strncmp(line, "modules\\t", 8))', host, 'the host takes the modules row by name')
+        host = (REPO / 'crates/rt-horizon/src/pack_modules.rs').read_text(encoding='utf-8')
+        self.assertIn('strip_prefix(b"modules\\t")', host, 'the host takes the modules row by name')
 
 
 if __name__ == '__main__':

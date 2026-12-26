@@ -2048,6 +2048,20 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             bool first);
 
 /**
+ * Fills `names` (at most `max` pointers into `buf`) from `<dir>/pack.tsv` and returns how many. 0 when the row cannot be
+ * trusted, or is not there: the caller then takes the profile's list.
+ *
+ * # Safety
+ *
+ * `dir` must be a C string, `buf` valid for writes of `len` bytes and `names` for writes of `max` pointers.
+ */
+int32_t pn_hz_pack_modules(const char *dir,
+                           char *buf,
+                           size_t len,
+                           const char **names,
+                           int32_t max);
+
+/**
  * What the game finds on npad `id`.
  */
 struct PnPad pn_hz_pad_on(struct PnPads pads, uint32_t id);

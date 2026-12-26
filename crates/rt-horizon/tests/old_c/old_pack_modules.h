@@ -1,3 +1,4 @@
+// The module list of an Android pack as it was read in engine/host/pack_modules.h, for compare_pack_modules.c
 // The modules an Android pack was made with: the "modules" row of <pack>/pack.tsv (scripts/pack_android.py writes it: the names of the modules it rewrote, separated by spaces).
 // A game whose registered builds have different module sets (Mario Kart World: 1.8.0 has a subsdk1 that 1.0.0 lacks) lists every module in its profile, and a dump packs those of its own build.
 #pragma once
