@@ -5,6 +5,8 @@
 //! texture. [`swapchain`] makes the images: the surface on the launcher's window and what is known of its panel.
 //! `vka_present.c` picks the step, acquires the image before and submits after.
 
+/// cbindgen:ignore
+mod crop;
 mod overlay;
 mod passes;
 /// cbindgen:ignore
@@ -13,6 +15,11 @@ mod swapchain;
 /// cbindgen:ignore
 mod vk;
 
+/// cbindgen:ignore
+pub use crop::{
+    PnVkbCropBlit, PnVkbLiveCropRect, pn_vkb_live_crop_active, pn_vkb_live_crop_clear,
+    pn_vkb_live_crop_resolve, pn_vkb_live_crop_set, resolve_crop,
+};
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use swapchain::{
     PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,

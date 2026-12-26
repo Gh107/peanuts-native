@@ -10,6 +10,7 @@
 pub mod anchors;
 mod frametime;
 pub mod host_api;
+pub mod mode;
 pub mod registry;
 
 pub use anchors::{
@@ -19,6 +20,9 @@ pub use anchors::{
 };
 pub use host_api::{
     pn_core_host_api_v1, pn_core_host_api_validate, PnCoreHostApi, PN_CORE_HOST_API_VERSION_1,
+};
+pub use mode::{
+    parse_crop_preset_line, pn_companion_dual_mode_next, PnDualScreenMode, PnLiveCropPreset,
 };
 pub use registry::{
     pn_companion_extension_count, pn_companion_init, pn_companion_is_active,

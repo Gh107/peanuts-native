@@ -60,6 +60,8 @@ public final class CompanionDisplayController {
     /** The player hid the second display's companion or page with a four-finger tap on the game ({@link Companion#toggleScreen}): Android's own screen there until the
      *  next one (or the next run). Nothing shows it again meanwhile: not the game's return to the front, a display that comes, or the companion loading late */
     private boolean hidden;
+    private DualScreenMode mode = DualScreenMode.COMPANION;
+    private boolean liveCropAvailable = false;
     /** Peanuts' page on the second display meanwhile (GameScreen.LOADING / PLAYING), -1 none */
     private int wanted = -1;
     private boolean preparedSeen;
@@ -452,17 +454,62 @@ public final class CompanionDisplayController {
         } catch (RuntimeException e) { return false; }
     }
 
+    public void setLiveCropAvailable(boolean available) { liveCropAvailable = available; }
+    public boolean isLiveCropAvailable() { return liveCropAvailable; }
+    public DualScreenMode currentMode() { return mode; }
+
+    /** Transitions the secondary display to {@code target}; returns whether Peanuts owns the screen, or {@code null} when unavailable. */
+    public Boolean setMode(DualScreenMode target) {
+        if (!canToggle() || target == null) return null;
+        if (target == DualScreenMode.LIVE_CROP) {
+            if (!liveCropAvailable) return null;
+            hidden = true;
+            mode = DualScreenMode.LIVE_CROP;
+            GameScreen.away();
+            hidePresentation();
+            if (screenUp && screenPage) { screenUp = false; screenPage = false; CompanionScreen.close(); }
+            tell(game, "live_crop");
+            Log.i(Companion.TAG, "dual-screen mode -> LIVE_CROP (present hook pending C-ceiling-free wiring)");
+            return true;
+        }
+        if (target == DualScreenMode.APPS) {
+            hidden = true;
+            mode = DualScreenMode.APPS;
+            GameScreen.away();
+            hidePresentation();
+            if (screenUp && screenPage) { screenUp = false; screenPage = false; CompanionScreen.close(); }
+            tell(game, "none");
+            Log.i(Companion.TAG, "dual-screen mode -> APPS");
+            return false;
+        }
+        if (!allowed && wanted < 0) wanted = GameScreen.PLAYING;
+        hidden = false;
+        mode = DualScreenMode.COMPANION;
+        Log.i(Companion.TAG, "dual-screen mode -> COMPANION");
+        if (allowed) place();
+        else { if (GameScreen.mode() < 0) openPage(); else GameScreen.back(); tellPage("none"); }
+        return true;
+    }
+
     /**
      * A four-finger tap on the game's screen (GameActivity.fourFingerTap): the second display's companion or Peanuts' page is hidden, and Android's own screen is
      * there (the AYN Thor's launcher on Screen-2) until the next four-finger tap, which shows it again. With nothing of Peanuts' there (no companion, Settings ›
      * Games without a companion off), the tap brings the game's page for this run. Hidden the way {@link #away} hides it: the windows stay, so the companion
-     * comes back with its page as it was. → whether something is shown now; null: nothing to do (no second display, the game in the background or stopping)
+     * comes back with its page as it was. When live crop is available, cycles {@code COMPANION -> LIVE_CROP -> APPS -> COMPANION}.
+     * → whether something is shown now; null: nothing to do (no second display, the game in the background or stopping)
      */
     public Boolean toggleScreen() {
         if (!canToggle()) return null;
+        if (liveCropAvailable) {
+            DualScreenMode prev = mode;
+            DualScreenMode next = prev.next(true, true);
+            Log.i(Companion.TAG, "four-finger tap: dual-screen mode " + prev + " -> " + next);
+            return setMode(next);
+        }
         if (!hidden) {
             if (screenIsUp()) {
                 hidden = true;
+                mode = DualScreenMode.APPS;
                 GameScreen.away();
                 hidePresentation();
                 if (screenUp && screenPage) { screenUp = false; screenPage = false; CompanionScreen.close(); }   // the companion on the built-in display (Swap screens, the TV)
@@ -473,6 +520,7 @@ public final class CompanionDisplayController {
             if (!allowed && wanted < 0) wanted = GameScreen.PLAYING;   // nothing of Peanuts' there: the game's page for this run
         }
         hidden = false;
+        mode = DualScreenMode.COMPANION;
         Log.i(Companion.TAG, "four-finger tap: the " + (allowed ? "companion" : "game's page") + " is back on the second screen");
         if (allowed) place();
         else { if (GameScreen.mode() < 0) openPage(); else GameScreen.back(); tellPage("none"); }
@@ -496,6 +544,7 @@ public final class CompanionDisplayController {
         allowed = false;
         away = false;
         hidden = false;
+        mode = DualScreenMode.COMPANION;
         turn.done();
         screenUp = false;
         screenPage = false;

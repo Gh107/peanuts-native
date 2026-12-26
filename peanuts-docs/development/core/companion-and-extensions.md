@@ -298,6 +298,39 @@ Cross-module Android orchestration between launcher views, `.pnk` import (`PnkIm
 2. **Concatenation folding and constant propagation**: `_fold_string_concats` collapses `"..." + "..."` chains, `_extract_string_constants` extracts `String` constant declarations, and `_resolve_arg` substitutes constants into the first argument of each `Class.forName(...)` call.
 3. **Internal prefix rejection**: Fails CI with exact `file:line` diagnostics if any resolved target matches `INTERNAL_PREFIXES = ("dev.peanuts.", "dev.nxnative.")`, or if an unresolved/dynamic expression appears inside a file referencing internal packages (`file_has_internal`), while permitting standard Android and Java platform reflection matching `EXTERNAL_PREFIXES = ("android.", "androidx.", "dalvik.", "java.", "javax.")`.
 
+## Dual-screen modes (`COMPANION | LIVE_CROP | APPS`) and live-crop presets
+
+The dual-screen state machine supports three modes shared identically between Rust (`crates/rt-companion/src/mode.rs`, `PnDualScreenMode`) and Java (`app/src/main/java/dev/peanuts/companion/DualScreenMode.java`):
+
+| Mode | Code | Role |
+|---|---|---|
+| `COMPANION` | `0` | Companion page or Peanuts game cover on the secondary display |
+| `LIVE_CROP` | `1` | Live-cropped view of the active game frame on the secondary display |
+| `APPS` | `2` | Android's own launcher or apps on the secondary display (always available) |
+
+`next(hasCompanion, hasLiveCrop)` (and its C ABI wrapper `pn_companion_dual_mode_next`) cycles through enabled modes without leaving unreachable states:
+
+- `(true, true)`: `COMPANION -> LIVE_CROP -> APPS -> COMPANION`
+- `(true, false)`: `COMPANION -> APPS -> COMPANION` (`LIVE_CROP -> APPS`)
+- `(false, true)`: `LIVE_CROP -> APPS -> LIVE_CROP` (`COMPANION -> LIVE_CROP`)
+- `(false, false)`: always `APPS`
+
+In `CompanionDisplayController`, `toggleScreen()` keeps its exact two-state behavior when `liveCropAvailable` is `false`, and cycles `COMPANION -> LIVE_CROP -> APPS -> COMPANION` when `liveCropAvailable` is `true`.
+
+### Declarative kit crop presets
+
+`crates/rt-companion/src/mode.rs` (`parse_crop_preset_line`) parses declarative `.pnk` / companion crop preset lines while ignoring blank and `#` comment lines:
+
+```text
+crop <id> <x> <y> <w> <h> [fit|fill] [label...]
+```
+
+Identifiers must be non-empty ASCII (`[A-Za-z0-9_.-]`, max `64` bytes, rejecting `.` and `..`). Coordinates and sizes must be finite with `x >= 0`, `y >= 0`, `w > 0`, `h > 0`, `x + w <= 1.0`, and `y + h <= 1.0`. The optional mode token defaults to `fit` (centered aspect-ratio letterboxing/pillarboxing).
+
+### Zero-idle live-crop present core (`crates/rt-vk-backend/src/present/crop.rs`)
+
+`PnVkbLiveCropRect` carries normalized `[0.0, 1.0]` source bounds (`enabled`, `x`, `y`, `w`, `h`, `aspect_fit`) and resolves into pixel-space `PnVkbCropBlit` (`src_part`, `dst_place`) via `resolve_crop` with clamping, `bottom_up` Y inversion, and `i32::MAX` bounds checks. When inactive, `pn_vkb_live_crop_resolve` fast-paths on a single `Relaxed` atomic load (`LIVE_CROP_ACTIVE`) without locking. `vka_present.c` remains at its 791-line ceiling, so live-crop blit hook wiring is staged next once C headroom or a Rust present path replaces it; `CompanionDisplayController.setMode(LIVE_CROP)` currently performs a stub hide/log transition.
+
 ## Authorship and credits
 
 The `PnCoreHostApi` C99 ABI, `CompanionRegistry` zero-idle runtime (`crates/rt-companion`), declarative `.pnk` `anchors.toml` parser, Activity-scoped `CompanionDisplayController` refactoring, and `check_no_internal_reflection.py` CI guardrail were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), building on upstream companion runtime and Android app foundations by [igawa6](https://github.com/igawa6) and `davdxpx`.
