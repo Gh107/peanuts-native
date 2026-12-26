@@ -421,15 +421,18 @@ impl Tex {
         unsafe {
             let levels = std::mem::take(&mut (*im).tiled_wb_levels);
             let (mut done, missed) = self.levels_back(cmd, &*im, levels, false);
-            let (mem, len, serial) = ((*im).mem, (*im).L.size, (*im).serial);
+            let (mem, len, serial, last_frame) =
+                ((*im).mem, (*im).L.size, (*im).serial, (*im).last_frame);
             let at = mem.addr() as u64;
+            let mut still = true;
             if missed != 0 && !mem.is_null() && len != 0 && !self.is_placed(at, len) {
                 (*im).holds += 1;
                 (host.lock)(0);
                 (host.place)(mem.cast(), len, c"block-linear texture writeback".as_ptr());
                 (host.lock)(1);
                 self.unhold(&mut *im);
-                if self.is_still(c, im, serial, (mem, len)) {
+                still = self.is_still(c, im, serial, (mem, len));
+                if still {
                     done |= self.levels_back(cmd, &*im, levels & !done, true).0;
                     if levels & !done != 0
                         && self.live().is_some_and(|l| l.tiled_wb.load(Relaxed) > 1)
@@ -442,8 +445,22 @@ impl Tex {
                         cmd = (host.recording)();
                         (host.lock)(1);
                         self.unhold(&mut *im);
+                        still = self.is_still(c, im, serial, (mem, len));
                     }
                 }
+            }
+            if done != 0 && still {
+                let wb_fence = (*c)
+                    .recorded
+                    .load(Relaxed)
+                    .max((self.host.images.fence_last)());
+                super::limit::note_idle_wb_tiled_done(
+                    serial,
+                    im.addr(),
+                    last_frame,
+                    done,
+                    wb_fence,
+                );
             }
             if levels & !done != 0 {
                 super::tiled_wb::tiled_wb_lost(im, levels & !done, host.lost);

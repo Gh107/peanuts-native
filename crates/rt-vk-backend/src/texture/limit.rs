@@ -26,7 +26,7 @@ use rt_texture::writeback::{
     PnTiledWbGroupPlan, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, plan_tiled_wb,
 };
 use std::ffi::{c_char, c_int};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Mutex, PoisonError};
 
 /// Frames between two looks at the dead images.
@@ -117,6 +117,8 @@ struct IdleWbPending {
     last_frame: u64,
     wb_fence: u64,
     prev_wb_fence: u64,
+    expected_levels: u32,
+    tiled_done_mask: u32,
     kind: IdleWbKind,
 }
 
@@ -137,10 +139,37 @@ static IDLE_WB: Mutex<IdleWbState> = Mutex::new(IdleWbState {
     pending: Vec::new(),
     next_sweep_frame: 0,
 });
+static IDLE_WB_HAS_PENDING: AtomicBool = AtomicBool::new(false);
 static IDLE_WB_QUEUED_N: AtomicU64 = AtomicU64::new(0);
 static IDLE_WB_DONE_N: AtomicU64 = AtomicU64::new(0);
 static IDLE_WB_BYTES: AtomicU64 = AtomicU64::new(0);
 static IDLE_WB_CANCELLED_N: AtomicU64 = AtomicU64::new(0);
+
+/// Records levels actually emitted by `tiled_back` for an in-flight idle write-back entry.
+/// Fast-paths on a single atomic load when no idle write-back entries are pending.
+pub(super) fn note_idle_wb_tiled_done(
+    serial: u64,
+    im_addr: usize,
+    last_frame: u64,
+    done_mask: u32,
+    wb_fence: u64,
+) {
+    if done_mask == 0 || !IDLE_WB_HAS_PENDING.load(Acquire) {
+        return;
+    }
+    let mut state = IDLE_WB.lock().unwrap_or_else(PoisonError::into_inner);
+    for entry in &mut state.pending {
+        if entry.kind == IdleWbKind::Tiled
+            && entry.serial == serial
+            && entry.im_addr == im_addr
+            && entry.last_frame == last_frame
+        {
+            entry.tiled_done_mask |= done_mask;
+            entry.wb_fence = entry.wb_fence.max(wb_fence);
+            break;
+        }
+    }
+}
 
 /// Snapshot of cumulative idle write-back totals: `(queued, completed, bytes, cancelled)`.
 #[allow(dead_code)]
@@ -159,6 +188,14 @@ fn idle_wb_fence_for_queue(recorded: u64, fence_last: u64) -> u64 {
 
 fn idle_wb_can_queue(pending_len: usize, queued_this_sweep: usize, already_pending: bool) -> bool {
     queued_this_sweep < IDLE_WB_CAP && pending_len < IDLE_WB_MAX_PENDING && !already_pending
+}
+
+fn idle_wb_next_sweep_frame(frame: u64, cap_hit: bool) -> u64 {
+    if cap_hit {
+        frame.saturating_add(1)
+    } else {
+        frame.saturating_add(IDLE_WB_SWEEP_FRAMES)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -181,6 +218,11 @@ fn idle_wb_step(
         return IdleWbDecision::Wait;
     }
     if entry.kind == IdleWbKind::Linear && wb_fence_after <= entry.prev_wb_fence {
+        return IdleWbDecision::Cancel;
+    }
+    if entry.kind == IdleWbKind::Tiled
+        && (entry.expected_levels == 0 || entry.tiled_done_mask != entry.expected_levels)
+    {
         return IdleWbDecision::Cancel;
     }
     if tiled_wb_levels != 0 || busy || (last_fence != 0 && done < last_fence) {
@@ -782,16 +824,16 @@ impl Tex {
                 }
             }
             state.pending = keep;
+            IDLE_WB_HAS_PENDING.store(!state.pending.is_empty(), Release);
         }
         if frame < state.next_sweep_frame && state.next_sweep_frame.saturating_sub(frame) <= IDLE_WB_SWEEP_FRAMES {
             return;
         }
         let mut queued = 0usize;
-        let mut capped = false;
+        let mut cap_hit = false;
         // SAFETY: the live images while holding the cache lock.
         for &at in unsafe { (*c).live() } {
             if state.pending.len() >= IDLE_WB_MAX_PENDING {
-                capped = true;
                 break;
             }
             // SAFETY: as above.
@@ -829,8 +871,8 @@ impl Tex {
                 .iter()
                 .any(|e| e.serial == im.serial || e.im_addr == at.addr());
             if !idle_wb_can_queue(state.pending.len(), queued, already) {
-                if queued >= IDLE_WB_CAP {
-                    capped = true;
+                if queued >= IDLE_WB_CAP && state.pending.len() < IDLE_WB_MAX_PENDING {
+                    cap_hit = true;
                     break;
                 }
                 continue;
@@ -857,18 +899,21 @@ impl Tex {
             // SAFETY: cache lock is held and `at` is a valid live image.
             unsafe {
                 (*c).write_back_due(at);
-                crate::tail::writes_back();
                 if (*at).wb_pending == 0 {
                     continue;
                 }
-                if kind == IdleWbKind::Tiled {
+                crate::tail::writes_back();
+                let expected_levels = if kind == IdleWbKind::Tiled {
                     let mask = if levels == u32::BITS {
                         u32::MAX
                     } else {
                         (1u32 << levels) - 1
                     };
                     (*at).tiled_wb_levels |= mask;
-                }
+                    mask
+                } else {
+                    0
+                };
                 let wb_fence = idle_wb_fence_for_queue(
                     (*c).recorded.load(Relaxed),
                     (self.host.images.fence_last)(),
@@ -879,17 +924,16 @@ impl Tex {
                     last_frame,
                     wb_fence,
                     prev_wb_fence,
+                    expected_levels,
+                    tiled_done_mask: 0,
                     kind,
                 });
+                IDLE_WB_HAS_PENDING.store(true, Release);
             }
             IDLE_WB_QUEUED_N.fetch_add(1, Relaxed);
             queued += 1;
         }
-        state.next_sweep_frame = if capped {
-            frame.saturating_add(1)
-        } else {
-            frame.saturating_add(IDLE_WB_SWEEP_FRAMES)
-        };
+        state.next_sweep_frame = idle_wb_next_sweep_frame(frame, cap_hit);
     }
 
     /// Brings the images under their limit: least recently used first, uploadable before GPU-written ones.
@@ -1414,6 +1458,8 @@ mod tests {
             last_frame: 100,
             wb_fence: 50,
             prev_wb_fence: 10,
+            expected_levels: 0,
+            tiled_done_mask: 0,
             kind: IdleWbKind::Linear,
         };
         // Must wait while write-back is still queued or copy submission fence is not yet past wb_fence.
@@ -1459,15 +1505,43 @@ mod tests {
         );
         let tiled = IdleWbPending {
             kind: IdleWbKind::Tiled,
+            expected_levels: 0b111,
+            tiled_done_mask: 0,
             ..linear
         };
+        // Failed tiled write-back (cmd.is_null(), scratch==None, bind_buffers==false, etc.) -> Cancel.
         assert_eq!(
-            idle_wb_step(&tiled, true, 100, true, false, 1, 0, 51, false, 50),
+            idle_wb_step(&tiled, true, 100, true, false, 0, 0, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        // Partial tiled write-back -> Cancel (never clear gpu_owned).
+        let tiled_partial = IdleWbPending {
+            tiled_done_mask: 0b011,
+            ..tiled
+        };
+        assert_eq!(
+            idle_wb_step(&tiled_partial, true, 100, true, false, 0, 0, 51, false, 50),
+            IdleWbDecision::Cancel
+        );
+        // Full tiled write-back still waiting on fence -> Wait; past fence -> Complete.
+        let tiled_full = IdleWbPending {
+            tiled_done_mask: 0b111,
+            ..tiled
+        };
+        assert_eq!(
+            idle_wb_step(&tiled_full, true, 100, true, false, 0, 0, 50, false, 50),
+            IdleWbDecision::Wait
+        );
+        assert_eq!(
+            idle_wb_step(&tiled_full, true, 100, true, false, 1, 0, 51, false, 50),
             IdleWbDecision::Cancel
         );
         assert_eq!(
-            idle_wb_step(&tiled, true, 100, true, false, 0, 0, 51, false, 50),
+            idle_wb_step(&tiled_full, true, 100, true, false, 0, 0, 51, false, 50),
             IdleWbDecision::Complete
         );
+        // Backoff: full pending list does not spin every frame; per-sweep cap drains next frame.
+        assert_eq!(idle_wb_next_sweep_frame(100, false), 160);
+        assert_eq!(idle_wb_next_sweep_frame(100, true), 101);
     }
 }
