@@ -1,4 +1,8 @@
 kind	name	function	commit	fate	where	test	why
+function	nvn_prog_bound_gone			moved	crates/rt-nvn/src/bindings.rs::pn_nvn_prog_unbinds	crates/rt-nvn/src/bindings.rs::a_finalize_drops_the_object_and_the_serial_it_retires	
+function	nvn_prog_is_program			moved	crates/rt-nvn/src/bindings.rs::pn_nvn_prog_is_program	crates/rt-nvn/src/bindings.rs::finalized_memory_is_no_program	
+function	nvn_prog_moved			moved	crates/rt-nvn/src/bindings.rs::pn_nvn_prog_moved	crates/rt-nvn/src/bindings.rs::a_moved_state_names_its_own_pool	
+function	nvn_prog_own			moved	crates/rt-nvn/src/bindings.rs::pn_nvn_prog_own	crates/rt-nvn/src/bindings.rs::every_binding_can_have_a_copy_of_its_own	
 function	nvn_prog_snap			moved	crates/rt-nvn/src/programs.rs::copy_of	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
 function	nvn_prog_snap_cached			moved	crates/rt-nvn/src/programs.rs::bind	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
 function	nvn_prog_snap_key			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	

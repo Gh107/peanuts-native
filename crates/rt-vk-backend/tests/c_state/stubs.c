@@ -13,7 +13,15 @@
 #include <string.h>
 #include <vulkan/vulkan_core.h>
 #include "nvn_obj.h"
-#include "nvn_progsnap.h"
+#ifdef NEW
+#include "pn_nvn.h"
+#else
+#include "../../../rt-nvn/tests/old_c/old_nvn_progsnap.h"
+#endif
+#ifndef PROG_MAGIC
+#define PROG_MAGIC PN_NVN_PROG_MAGIC
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC
+#endif
 #include "nvn_vprange.h"
 #include "dmsh_abi_vk.h"
 #include "pn_engine_config.h"

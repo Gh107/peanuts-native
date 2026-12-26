@@ -502,6 +502,53 @@ extern const void *nvn_real[PN_NVN_NAMES];
 extern uint64_t nvn_prof_ticks[PN_NVN_NAMES];
 
 /**
+ * Whether the replay may read the stages of the program at `p`: an initialized object or a copy of one. Anything else is memory
+ * the game finalized or reused (Assassin's Creed Brotherhood finalizes programs during play).
+ *
+ * # Safety
+ * `p` must be null or readable as a program.
+ */
+bool pn_nvn_prog_is_program(const PnNvnProgram *p);
+
+/**
+ * What the queue binds for the program `p` of a record: its own copy of it, in a slot of `pool` that none of the `bound` bindings
+ * names. A `p` that is no record's copy (the object itself, which a finalize unbinds, or null) is bound as it is.
+ *
+ * # Safety
+ * `pool` must hold `slots` copies and `bindings` `bound` pointers; `p` must be null or a program, the one in a `PnNvnProgramCopy`
+ * if it has that magic.
+ */
+const PnNvnProgram *pn_nvn_prog_own(PnNvnProgramCopy *pool,
+                                    uint32_t slots,
+                                    const PnNvnProgram *const *bindings,
+                                    uint32_t bound,
+                                    const PnNvnProgram *p);
+
+/**
+ * The binding `b` of a queue's state after the whole state was copied to another place: the same slot in the pool there, `to`, if it
+ * named one of the old pool, `from`.
+ *
+ * # Safety
+ * `from` and `to` must be pools of `slots` copies. None of them is read.
+ */
+const PnNvnProgram *pn_nvn_prog_moved(const PnNvnProgram *b,
+                                      const PnNvnProgramCopy *from,
+                                      const PnNvnProgramCopy *to,
+                                      uint32_t slots);
+
+/**
+ * Whether a queue's binding `b` goes when the program object `finalized` is finalized: a binding of the object itself, or a copy with
+ * the serial the finalize retires. `serial` is 0 when it retires none: the object was a copy the game made, and the owner of the
+ * serial may still draw with the binding (Ori and the Will of the Wisps, [`crate::programs::pn_nvn_prog_owns`]).
+ *
+ * # Safety
+ * `b` must be null, `finalized` or readable as a program. `finalized` is only compared.
+ */
+bool pn_nvn_prog_unbinds(const PnNvnProgram *b,
+                         const PnNvnProgram *finalized,
+                         uint64_t serial);
+
+/**
  * Visits every address and pointer in a record's payload of `size` bytes with its header. 0: an op the walk does not know, a
  * record too short for its fields, or a field that `ops` refused.
  *

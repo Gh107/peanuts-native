@@ -9,7 +9,8 @@ The NVN front end, part by part as it leaves `engine/gfx/nvn`: what a game's NVN
 - where a record holds an address or a pointer, for frame captures, and the capture's file (`capture`);
 - what `nvnDeviceGetInteger` answers, for both consoles (`device_info`);
 - the textures the CPU fills in place, until a flush of their memory says so (`flushed_textures`);
-- a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`).
+- a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`);
+- what a queue's stages are bound to, and which bindings a finalize drops (`bindings`).
 
 The tables have locks of their own, except `cmd_rooms`, which are each thread's; the shader-code pools are looked up without one. The two NVN generations share all of it; what sets them apart (the device items and versions, how a shader control section is read) is described in `src/generation`, one file each, and comes in as values. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
 
@@ -18,7 +19,7 @@ The tables have locks of their own, except `cmd_rooms`, which are each thread's;
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_nvn.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | `nvn_cmdarena.h`, the segments and counts of `nvn_cmdmem.c`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c`, the device items of `nvn_device.c`, the shader-code pools of `nvn_shpool.c` and `nvn_shpcache.h`, the census of `nvn_pool.c`, the flush-tracked textures of `nvn_texture.c`, the frame statistics of `nvn_present.c` and `nvn_capture.c` |
+| Takes the place of | `nvn_cmdarena.h`, the segments and counts of `nvn_cmdmem.c`, `nvn_dpool.h`, `nvn_progkeys.h` and `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c`, the device items of `nvn_device.c`, the shader-code pools of `nvn_shpool.c` and `nvn_shpcache.h`, the census of `nvn_pool.c`, the flush-tracked textures of `nvn_texture.c`, the frame statistics of `nvn_present.c` and `nvn_capture.c` |
 | Switches | `DM_NVN_TEXPOOL_RANGE` (`desc_pools.rs`), `DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG` (`shader_pools.rs`), `DM_NVN_POOLS` (`memory_pools.rs`), `DM_NVN_API` (over `device_info.rs`), `DM_NVN_CMDSTAT` (`cmd_stats.rs`), `DM_NVN_CBLOG` (`cmd_memory.rs`), `DM_NVN_TSV`, `DM_NVN_TSV_CALLS`, `DM_NVN_FRAMES`, `DM_SLOWFRAME`, `DM_LONGFRAME`, `DM_NVN_PROF` (`frame_stats.rs`), read by the C that calls it |
 | More | [nvn-objects.md](../../peanuts-docs/reference/nvn-objects.md), [command-ir.md](../../peanuts-docs/development/core/command-ir.md) |
 

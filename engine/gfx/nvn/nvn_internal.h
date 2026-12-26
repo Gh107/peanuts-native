@@ -47,7 +47,7 @@ typedef struct { const char *name; void *fn; } nvn_impl;
 #include "nvn_obj.h"
 _Static_assert(PN_NVN_PUSH_BLOCK == DMSH_PUSH_SIZE && PN_NVN_SEPARATE_TEXTURES == DMSH_SEPTEX_SLOT0, "crates/rt-nvn records with dmsh_abi.h's numbers");
 #include "../../include/pn_rt_env.h"
-#include "nvn_progsnap.h"   // a BindProgram record's copy of the program
+#include "../../include/pn_nvn.h"
 #include "nvn_capture.h"   // DM_NVN_CAPTURE hooks
 // GL interop. An NVN game that draws part of its frame with OpenGL through EGL (NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS: Scaleform's UI) names a GL texture
 // for an NVN texture (TextureBuilderSetGLTextureName) and passes fences between the two APIs (SyncInitializeFromFencedGLSync, SyncCreateGLSync). On the console both are one

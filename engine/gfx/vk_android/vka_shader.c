@@ -3,7 +3,6 @@
 #include "vka.h"
 #include "vka_memu_spv.h"
 #include "../nvn/nvn_gpu.h"
-#include "../nvn/nvn_progsnap.h"   // BindProgram records' program copies
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
 #include "game_profile.h"
@@ -301,8 +300,8 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
     memset(out, 0, sizeof *out);
     if (!p || !p->serial) return 0;
     if (pn_vkb_program_find(p->serial, (PnVkbProgramShaders *)out)) return 1;
-    // memory that is no program (finalized, freed or reused by the game; BindProgram records hold copies, nvn_progsnap.h): its stages are not read, its draws are skipped
-    if (!nvn_prog_is_program(p)) {
+    // memory that is no program (finalized, freed or reused by the game; BindProgram records hold copies, crates/rt-nvn/src/programs.rs): its stages are not read, its draws are skipped
+    if (!pn_nvn_prog_is_program(p)) {
         out->bad |= VKA_BAD_MISSING; static _Atomic int n;
         if (atomic_fetch_add(&n, 1) < 4) VRED("a draw names program memory that holds no program (magic %08x, serial %llu): its draws are skipped", p->magic, (unsigned long long)p->serial);
         return 1;

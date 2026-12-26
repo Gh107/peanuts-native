@@ -6,7 +6,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef NEW
+#include "nvn_obj.h"
+#include "pn_nvn.h"
+#else
 #include "nvn_progsnap.h"
+#endif
+#ifndef PROG_MAGIC
+#define PROG_MAGIC PN_NVN_PROG_MAGIC
+#define PROG_SNAP_MAGIC PN_NVN_PROG_COPY_MAGIC
+#endif
 
 enum { OBJECTS = 48, SECTIONS = 40, AREAS = 40, AREA = 4096, BIG = (1 << 24) + 64 };
 static prog_t objects[OBJECTS];
