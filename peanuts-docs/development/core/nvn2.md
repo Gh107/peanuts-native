@@ -33,8 +33,8 @@ All existing Switch 1 object layouts and command IR payload structs remain uncha
 | `nvnCommandBufferMultiDrawMeshTasks3DIndirectCount` | Implemented | Same unrolling with default stride `12` bytes, `MESH_INDIRECT_3D` tagging, and CPU `mdi_cnt` check. |
 | `nvnCommandBufferPushGraphicsConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 0`). |
 | `nvnCommandBufferPushComputeConstants` | Implemented | Copies up to `0x100` bytes into `OP_PUSH_CONST` (`compute = 1`). |
-| `nvnCommandBufferPushGraphicsConstantsDeferred` | Implemented (record-time snapshot) | Forwards host pointer `data` to `push_constants` (`compute = 0`); logs once that bytes are snapshotted at record time (no deferred pointer op in IR). |
-| `nvnCommandBufferPushComputeConstantsDeferred` | Implemented (record-time snapshot) | Same as graphics deferred push constants (`compute = 1`). |
+| `nvnCommandBufferPushGraphicsConstantsDeferred` | Implemented | Sets `PN_NVN_PUSH_DEFERRED` (`0x8000`) in `PPushConst::compute` and stores the source address (`u64` LE) for replay-time resolution (`compute = 0`). |
+| `nvnCommandBufferPushComputeConstantsDeferred` | Implemented | Same as graphics deferred push constants (`compute = 1`). |
 | `nvnCommandBufferSetRecordingMode` | Safe no-op (logged once) | Host records every command buffer alike. |
 | `nvnCommandBufferSetGeometryProcessingMode` | Safe no-op (logged once) | Host processes geometry in submission order. |
 | `nvnCommandBufferSetComputeOverlapMode` | Safe no-op (logged once) | Host runs compute in submission order. |
@@ -88,11 +88,9 @@ Direct 3D mesh draws (`DrawMeshTasks3D`) encode `count_y` and `count_z` in `PDra
 
 ## Deferred push-constant behavior
 
-`nvnCommandBufferPushGraphicsConstantsDeferred` and `nvnCommandBufferPushComputeConstantsDeferred` share the `(c, word, offset, size, data)` contract of their direct counterparts under NVN's `*Deferred` host-pointer convention (matching `nvnCommandBufferBindTexturesDeferred` in `crates/rt-nvn/src/record/binds.rs`).
+`nvnCommandBufferPushGraphicsConstantsDeferred` and `nvnCommandBufferPushComputeConstantsDeferred` share the `(c, word, offset, size, data)` contract of their direct counterparts under NVN's `*Deferred` convention (matching `nvnCommandBufferBindTexturesDeferred` in `crates/rt-nvn/src/record/binds.rs`).
 
-Because `OP_PUSH_CONST` embeds constant bytes inline rather than storing a deferred host address, both functions log a one-time notice and forward directly to `push_constants`, snapshotting `data[0..size]` at record time. Null pointers and out-of-range `offset + size > 0x100` blocks are dropped with a `[RED]` warning inside `push_constants`.
-
-Open question: if a Switch 2 title mutates the host buffer behind a deferred push-constant pointer between record time and queue submit (or passes a raw GPU virtual address instead of a host pointer), `ops.toml` will need a new op or flag carrying the source address for replay-time resolution.
+Instead of snapshotting bytes at record time, both functions set `PN_NVN_PUSH_DEFERRED` (`0x8000`, matching `PN_VKB_PUSH_CONST_DEFERRED`) in `PPushConst::compute` and store the 8-byte little-endian source address in `PPushConst::data[0..8]` (fixed 24-byte record, no dereference during recording). At replay time, `vka_state_op()` dispatches flagged records to `pn_vkb_state_push_deferred()` in `crates/rt-vk-backend/src/state.rs`, which reads `size` bytes via `vka_cpu_read_gpu` (placed/virtual GPU addresses) with a fallback to fault-safe `plat_mem_read` (host pointers). Null, out-of-range (`offset + size > 0x100`), and unreadable addresses are logged once and dropped cleanly. Direct `pn_vkb_state_op()` calls skip flagged records without dereferencing the stored pointer. All existing `OP_PUSH_CONST` records keep `compute` in `{0, 1}` with `schema_version = 1`.
 
 ## C-to-Rust migration plan for remaining NVN2 holdouts
 

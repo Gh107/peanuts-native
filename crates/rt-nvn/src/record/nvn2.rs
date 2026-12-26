@@ -120,8 +120,7 @@ fn draw_mesh_indirect_count(
     parameter: u64,
     max_count: c_int,
     stride: i64,
-    default_stride: i64,
-    instances: c_int,
+    is_3d: bool,
     kind: &str,
 ) {
     if max_count <= 0 {
@@ -134,6 +133,11 @@ fn draw_mesh_indirect_count(
         );
         return;
     }
+    let (default_stride, instances) = if is_3d {
+        (MESH_INDIRECT_3D_STRIDE, MESH_INDIRECT_3D)
+    } else {
+        (MESH_INDIRECT_STRIDE, 1)
+    };
     let Some(step) = effective_stride(stride, default_stride, kind) else {
         return;
     };
@@ -240,8 +244,7 @@ unsafe extern "C" fn multi_draw_mesh_tasks_indirect_count(
         parameter,
         max_count,
         stride,
-        MESH_INDIRECT_STRIDE,
-        1,
+        false,
         "nvnCommandBufferMultiDrawMeshTasksIndirectCount",
     );
 }
@@ -281,14 +284,17 @@ unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect_count(
         parameter,
         max_count,
         stride,
-        MESH_INDIRECT_3D_STRIDE,
-        MESH_INDIRECT_3D,
+        true,
         "nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
     );
 }
 
 /// The bytes of a push constant block (`DMSH_PUSH_SIZE`).
 pub const PN_NVN_PUSH_BLOCK: u64 = 0x100;
+
+/// Bit in `PPushConst::compute` indicating `data[0..8]` holds a little-endian `u64` source address resolved at replay time
+/// instead of inline constant bytes (matches `PN_VKB_PUSH_CONST_DEFERRED` in `rt-vk-backend`).
+pub const PN_NVN_PUSH_DEFERRED: u16 = 0x8000;
 
 /// The bytes form a constant block of the graphics stages or of compute, which their shaders read as c[24] (`DMSH_PUSH_BANK`; NVN2
 /// compute's own c0 layout starts with them, which the translator maps there). Donkey Kong Bananza's upscaler pushes
@@ -352,10 +358,51 @@ unsafe extern "C" fn push_compute_constants(
     unsafe { push_constants(c, true, word, offset, size, data) }
 }
 
-/// Deferred graphics push constants. `nvn_protos.h` carries only the name; by NVN's `*Deferred` convention (as
-/// `BindTexturesDeferred`), `data` is a host pointer whose bytes may change before submit. The IR has no deferred push-constant
-/// pointer op, so bytes are snapshotted at record time and a notice is logged once.
-/// Passing a raw GPU virtual address instead of a host pointer would fault at `copy_from_nonoverlapping`.
+/// Records a deferred push-constant reference: stores the source address (`u64` LE) in `PPushConst::data[0..8]` with
+/// [`PN_NVN_PUSH_DEFERRED`] set in `PPushConst::compute`, without dereferencing `data` at record time. Replay resolves the
+/// bytes via `vka_cpu_read_gpu` (GPU VA) or fault-safe `plat_mem_read` (host pointer) in `rt-vk-backend`.
+fn push_constants_deferred(
+    c: &mut PnNvnCommandBuffer,
+    compute: bool,
+    word: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    if word != 0 {
+        log_first!(
+            1,
+            "[RED] push constants with the word before the offset {}: its meaning is not known",
+            Hex(word)
+        );
+    }
+    if offset > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK - offset || data.is_null() {
+        log_first!(
+            8,
+            "[RED] push constants at {} + {}: beyond the host's {PN_NVN_PUSH_BLOCK:#x}-byte block, dropped",
+            Hex(offset),
+            Hex(size)
+        );
+        return;
+    }
+    if size == 0 {
+        return;
+    }
+    let own = size_of::<PPushConst>();
+    let at = start(c, OP_PUSH_CONST, own + size_of::<u64>());
+    let addr = (data.addr() as u64).to_le_bytes();
+    // SAFETY: room for `PPushConst` and the 8-byte source address.
+    unsafe {
+        at.cast::<[u16; 2]>()
+            .write([u16::from(compute) | PN_NVN_PUSH_DEFERRED, offset as u16]);
+        at.add(4).cast::<u32>().write(size as u32);
+        at.add(own)
+            .copy_from_nonoverlapping(addr.as_ptr(), addr.len());
+    }
+}
+
+/// Deferred graphics push constants: records `data` (host pointer or GPU virtual address) for replay-time resolution so
+/// mutations between record and submit are observed and raw GPU addresses never fault during recording.
 unsafe extern "C" fn push_graphics_constants_deferred(
     c: &mut PnNvnCommandBuffer,
     word: u64,
@@ -363,16 +410,10 @@ unsafe extern "C" fn push_graphics_constants_deferred(
     size: u64,
     data: *const u8,
 ) {
-    log_first!(
-        1,
-        "[nvn] nvnCommandBufferPushGraphicsConstantsDeferred: snapshotting data at record time (no deferred copy in IR)"
-    );
-    // SAFETY: the game gives `size` bytes at host pointer `data` (or null, dropped by `push_constants`).
-    unsafe { push_constants(c, false, word, offset, size, data) }
+    push_constants_deferred(c, false, word, offset, size, data);
 }
 
 /// Deferred compute push constants; see [`push_graphics_constants_deferred`].
-/// Passing a raw GPU virtual address instead of a host pointer would fault at `copy_from_nonoverlapping`.
 unsafe extern "C" fn push_compute_constants_deferred(
     c: &mut PnNvnCommandBuffer,
     word: u64,
@@ -380,12 +421,7 @@ unsafe extern "C" fn push_compute_constants_deferred(
     size: u64,
     data: *const u8,
 ) {
-    log_first!(
-        1,
-        "[nvn] nvnCommandBufferPushComputeConstantsDeferred: snapshotting data at record time (no deferred copy in IR)"
-    );
-    // SAFETY: the game gives `size` bytes at host pointer `data` (or null, dropped by `push_constants`).
-    unsafe { push_constants(c, true, word, offset, size, data) }
+    push_constants_deferred(c, true, word, offset, size, data);
 }
 
 /// Modes Donkey Kong Bananza sets on every command buffer it begins: they tune how the GPU's front end runs the commands (whether

@@ -16,6 +16,10 @@ use std::ffi::{c_int, c_void};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
+/// Bit in `PPushConst::compute` indicating `data[0..8]` holds a little-endian `u64` source address resolved at replay time
+/// instead of inline constant bytes (matches `PN_NVN_PUSH_DEFERRED` in `rt-nvn`).
+pub const PN_VKB_PUSH_CONST_DEFERRED: u16 = 0x8000;
+
 /// NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh.
 const STAGES: usize = 8;
 
@@ -470,7 +474,12 @@ impl PnVkbState {
                 OP_ALPHA_REF => self.alpha_ref = a.cast::<PAlphaRef>().read().r#ref,
                 OP_PUSH_CONST => {
                     let a = a.cast::<PPushConst>();
-                    let (compute, at) = ((*a).compute != 0, usize::from((*a).offset));
+                    let raw_compute = (*a).compute;
+                    if raw_compute & PN_VKB_PUSH_CONST_DEFERRED != 0 {
+                        // Deferred address records must be resolved via `pn_vkb_state_push_deferred`.
+                        return true;
+                    }
+                    let (compute, at) = (raw_compute != 0, usize::from((*a).offset));
                     let size = (*a).size as usize;
                     if at + size <= self.b.push[0].len() {
                         let bytes = items(&raw const (*a).data, size);
@@ -498,6 +507,89 @@ impl PnVkbState {
         }
         true
     }
+}
+
+/// Applies a deferred `OP_PUSH_CONST` record by reading `size` bytes from its stored `u64` source address at replay time.
+/// Tries `read_gpu` first (non-zero = read, covering placed/virtual GPU pools), then `read_mem` (0 = read, fault-safe host
+/// pointer read). Null, out-of-bounds, and unreadable records are logged once and dropped cleanly.
+///
+/// # Safety
+///
+/// `d` must point to a valid [`PnVkbState`] and `a` must point to a readable `PPushConst` with 8 bytes of payload when
+/// `PN_VKB_PUSH_CONST_DEFERRED` is set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_state_push_deferred(
+    d: *mut PnVkbState,
+    a: *const c_void,
+    read_gpu: Option<unsafe extern "C" fn(addr: u64, size: u64, out: *mut c_void) -> c_int>,
+    read_mem: Option<unsafe extern "C" fn(addr: u64, out: *mut c_void, size: usize) -> c_int>,
+) -> bool {
+    // SAFETY: caller guarantees `d` and `a` are valid.
+    let (Some(d), Some(pc)) = (unsafe { d.as_mut() }, unsafe {
+        a.cast::<PPushConst>().as_ref()
+    }) else {
+        return false;
+    };
+    let raw_compute = pc.compute;
+    if raw_compute & PN_VKB_PUSH_CONST_DEFERRED == 0 {
+        // SAFETY: inline record forwarded directly.
+        return unsafe { pn_vkb_state_op(d, OP_PUSH_CONST, a, false) != 0 };
+    }
+    let compute = (raw_compute & 1) != 0;
+    let at = usize::from(pc.offset);
+    let size = pc.size as usize;
+    let block_len = d.b.push[0].len();
+    if at > block_len || size > block_len - at {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        diag::red_once(&SAID, || {
+            format!(
+                "deferred push constants at {at:#x} + {size:#x}: beyond {block_len:#x}-byte block, dropped"
+            )
+        });
+        return true;
+    }
+    if size == 0 {
+        return true;
+    }
+    let mut addr_bytes = [0u8; 8];
+    // SAFETY: deferred records carry an 8-byte little-endian source address in `data[0..8]`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            (&raw const pc.data).cast::<u8>(),
+            addr_bytes.as_mut_ptr(),
+            8,
+        );
+    }
+    let src = u64::from_le_bytes(addr_bytes);
+    if src == 0 {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        diag::red_once(&SAID, || {
+            "deferred push constants: null source address, dropped".into()
+        });
+        return true;
+    }
+    let mut buf = [0u8; 256];
+    let ok_gpu = read_gpu
+        // SAFETY: `buf` has room for `size <= 256` bytes.
+        .is_some_and(|f| unsafe { f(src, size as u64, buf.as_mut_ptr().cast()) } != 0);
+    let ok = ok_gpu
+        || read_mem
+            // SAFETY: `buf` has room for `size <= 256` bytes.
+            .is_some_and(|f| unsafe { f(src, buf.as_mut_ptr().cast(), size) } == 0);
+    if !ok {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        diag::red_once(&SAID, || {
+            format!(
+                "deferred push constants at {src:#x} (+{size} bytes) are unreadable at replay: dropped"
+            )
+        });
+        return true;
+    }
+    let block = &mut d.b.push[usize::from(compute)];
+    if replace(&mut block[at..at + size], &buf[..size]) && !compute {
+        d.s_push = stamp();
+    }
+    true
 }
 
 /// NVN's defaults in a zeroed state, with new stamps.
@@ -838,5 +930,145 @@ mod tests {
         };
         op(&mut d, OP_PUSH_CONST, &push);
         assert!(d.b.tex.as_flattened().iter().all(|h| *h == 0));
+    }
+
+    #[repr(C, align(8))]
+    struct DeferredPush {
+        hdr: PPushConst,
+        src: u64,
+    }
+
+    unsafe extern "C" fn mock_read_gpu(addr: u64, size: u64, out: *mut c_void) -> c_int {
+        if addr == 0x2000 && size <= 8 {
+            let bytes = [0xAAu8, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44];
+            // SAFETY: caller provides `size` bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast::<u8>(), size as usize);
+            }
+            return 1;
+        }
+        0
+    }
+
+    unsafe extern "C" fn mock_read_mem(addr: u64, out: *mut c_void, size: usize) -> c_int {
+        if addr == 0 || addr == 0xDEAD {
+            return -1;
+        }
+        // SAFETY: test passes a valid stack slice pointer as `addr`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(addr as *const u8, out.cast::<u8>(), size);
+        }
+        0
+    }
+
+    #[test]
+    fn deferred_push_constants_resolve_at_replay_and_guard_bad_inputs() {
+        let mut d = PnVkbState::fresh();
+        let mut host_buf = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let gfx_stamp_before = d.s_push;
+
+        // Mutate after constructing record; replay must see mutated bytes.
+        let gfx = DeferredPush {
+            hdr: PPushConst {
+                compute: PN_VKB_PUSH_CONST_DEFERRED,
+                offset: 16,
+                size: 8,
+                data: [],
+            },
+            src: host_buf.as_ptr().addr() as u64,
+        };
+        host_buf.copy_from_slice(&[9, 8, 7, 6, 5, 4, 3, 2]);
+        // Calling `pn_vkb_state_op` directly must ignore deferred records without dereferencing `src`.
+        op(&mut d, OP_PUSH_CONST, &gfx);
+        assert_eq!(&d.b.push[0][16..24], &[0; 8]);
+        assert_eq!(d.s_push, gfx_stamp_before);
+
+        // Resolving via host callback reads updated bytes and bumps `s_push`.
+        // SAFETY: valid state and `DeferredPush`.
+        let ok = unsafe {
+            pn_vkb_state_push_deferred(
+                &mut *d,
+                (&raw const gfx).cast(),
+                Some(mock_read_gpu),
+                Some(mock_read_mem),
+            )
+        };
+        assert!(ok);
+        assert_eq!(&d.b.push[0][16..24], &[9, 8, 7, 6, 5, 4, 3, 2]);
+        assert_ne!(d.s_push, gfx_stamp_before);
+
+        // Compute deferred push reads from GPU reader first and does not bump graphics `s_push`.
+        let gfx_stamp_mid = d.s_push;
+        let cs = DeferredPush {
+            hdr: PPushConst {
+                compute: 1 | PN_VKB_PUSH_CONST_DEFERRED,
+                offset: 32,
+                size: 4,
+                data: [],
+            },
+            src: 0x2000,
+        };
+        // SAFETY: valid state and `DeferredPush`.
+        assert!(unsafe {
+            pn_vkb_state_push_deferred(
+                &mut *d,
+                (&raw const cs).cast(),
+                Some(mock_read_gpu),
+                Some(mock_read_mem),
+            )
+        });
+        assert_eq!(&d.b.push[1][32..36], &[0xAA, 0xBB, 0xCC, 0xDD]);
+        assert_eq!(d.s_push, gfx_stamp_mid);
+
+        // Null, unreadable, and out-of-bounds records are dropped cleanly.
+        for bad in [
+            DeferredPush {
+                hdr: PPushConst {
+                    compute: PN_VKB_PUSH_CONST_DEFERRED,
+                    offset: 0,
+                    size: 4,
+                    data: [],
+                },
+                src: 0,
+            },
+            DeferredPush {
+                hdr: PPushConst {
+                    compute: PN_VKB_PUSH_CONST_DEFERRED,
+                    offset: 0,
+                    size: 4,
+                    data: [],
+                },
+                src: 0xDEAD,
+            },
+            DeferredPush {
+                hdr: PPushConst {
+                    compute: PN_VKB_PUSH_CONST_DEFERRED,
+                    offset: 256,
+                    size: 4,
+                    data: [],
+                },
+                src: 0x2000,
+            },
+            DeferredPush {
+                hdr: PPushConst {
+                    compute: PN_VKB_PUSH_CONST_DEFERRED,
+                    offset: 4,
+                    size: u32::MAX,
+                    data: [],
+                },
+                src: 0x2000,
+            },
+        ] {
+            // SAFETY: valid state and `DeferredPush`.
+            assert!(unsafe {
+                pn_vkb_state_push_deferred(
+                    &mut *d,
+                    (&raw const bad).cast(),
+                    Some(mock_read_gpu),
+                    Some(mock_read_mem),
+                )
+            });
+        }
+        assert_eq!(&d.b.push[0][0..4], &[0; 4]);
     }
 }

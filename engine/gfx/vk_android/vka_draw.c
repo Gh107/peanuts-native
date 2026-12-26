@@ -196,14 +196,14 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL: state_pool(d, op == OP_SET_TEX_POOL, a); break;
     case OP_BIND_PROGRAM: state_program(d, a); break;
     case OP_BIND_TEX: a = fresh_handles(a, &t); break;
+    case OP_PUSH_CONST: if (((const p_push_const *)a)->compute & PN_VKB_PUSH_CONST_DEFERRED) return pn_vkb_state_push_deferred((PnVkbState *)d, a, vka_cpu_read_gpu, plat_mem_read); break;
     }
     return pn_vkb_state_op((PnVkbState *)d, op, a, g_vattr_clear != 0);
 }
 // ---------- Static buffers: zeros, a write sink, the support buffer, the default vertex attribute ----------
 static vka_span g_zero, g_sink, g_support, g_vdef;
-// What a vertex shader input that no enabled attribute feeds reads: (0, 0, 0, 1), as Maxwell gives an unfetched generic attribute (peanuts-docs/reference/rendering.md,
-// "Vertex inputs no attribute feeds"). The same 16 bytes for every input type: the translator declares each input a float vec4 and bitcasts, so an integer input
-// sees the bits of 1.0f as it would through a float declaration
+// Unfed vertex shader inputs read (0, 0, 0, 1), as Maxwell gives an unfetched generic attribute (rendering.md).
+// Same 16 bytes for every type: the translator declares each input as float vec4 and bitcasts, so integers see 1.0f bits.
 static const uint32_t g_vdef_words[4] = {0, 0, 0, 0x3f800000u};
 static uint64_t vtx_place(uint64_t addr, uint64_t size, void **buf, uint64_t *at);
 static PnVkbVertexHost g_vtx_host;

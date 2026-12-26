@@ -805,6 +805,12 @@ extern int g_vattr_clear;
 #define PN_VKB_SKIP_DEFAULT_PCT 5
 
 /**
+ * Bit in `PPushConst::compute` indicating `data[0..8]` holds a little-endian `u64` source address resolved at replay time
+ * instead of inline constant bytes (matches `PN_NVN_PUSH_DEFERRED` in `rt-nvn`).
+ */
+#define PN_VKB_PUSH_CONST_DEFERRED 32768
+
+/**
  * [`PnVkbDiagHost::tail_never`]: the host signals the timelines, so a cut in a submission cannot be seen.
  */
 #define PN_VKB_TAIL_TIMELINE (1 << 18)
@@ -7675,6 +7681,21 @@ bool pn_vkb_skip_warn(struct PnVkbSkipWarn *s,
                       const uint64_t *dev,
                       uint64_t other,
                       int threshold_pct);
+
+/**
+ * Applies a deferred `OP_PUSH_CONST` record by reading `size` bytes from its stored `u64` source address at replay time.
+ * Tries `read_gpu` first (non-zero = read, covering placed/virtual GPU pools), then `read_mem` (0 = read, fault-safe host
+ * pointer read). Null, out-of-bounds, and unreadable records are logged once and dropped cleanly.
+ *
+ * # Safety
+ *
+ * `d` must point to a valid [`PnVkbState`] and `a` must point to a readable `PPushConst` with 8 bytes of payload when
+ * `PN_VKB_PUSH_CONST_DEFERRED` is set.
+ */
+bool pn_vkb_state_push_deferred(struct PnVkbState *d,
+                                const void *a,
+                                int (*read_gpu)(uint64_t addr, uint64_t size, void *out),
+                                int (*read_mem)(uint64_t addr, void *out, size_t size));
 
 /**
  * NVN's defaults in a zeroed state, with new stamps.

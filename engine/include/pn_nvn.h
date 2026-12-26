@@ -48,6 +48,12 @@
  */
 #define PN_NVN_PUSH_BLOCK 256
 
+/**
+ * Bit in `PPushConst::compute` indicating `data[0..8]` holds a little-endian `u64` source address resolved at replay time
+ * instead of inline constant bytes (matches `PN_VKB_PUSH_CONST_DEFERRED` in `rt-vk-backend`).
+ */
+#define PN_NVN_PUSH_DEFERRED 32768
+
 #define PN_NVN_SHP_KINDS 15
 
 /**
