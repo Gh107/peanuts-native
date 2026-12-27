@@ -39,6 +39,8 @@ void nxhost_env_changed(void);
 #pragma weak nxhost_vk_conformance
 #pragma weak nxhost_conformance_run
 #pragma weak nxhost_prewarm_progress   // PEANUTS: optional startup shader progress
+#pragma weak nxhost_prewarm_status     // PEANUTS: optional Prewarm 2.0 structured status
+void nxhost_prewarm_status(int32_t *out, int count);
 #pragma weak nxhost_prewarm_skip       // PEANUTS: Play anyway on the Preparing shaders screen
 void nxhost_prewarm_skip(void);
 #pragma weak nxhost_input_device_added
@@ -955,6 +957,15 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_prewarmSkip(JNIEnv *env, jcla
 JNIEXPORT jlong JNICALL Java_dev_peanuts_app_Native_prewarmProgress(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     return nxhost_prewarm_progress ? nxhost_prewarm_progress() : 0;
+}
+JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_prewarmStatus(JNIEnv *env, jclass cls, jintArray out) {
+    (void)cls;
+    if (!nxhost_prewarm_status || !out) return JNI_FALSE;
+    if ((*env)->GetArrayLength(env, out) < 9) return JNI_FALSE;
+    int32_t buf[9] = {0};
+    nxhost_prewarm_status(buf, 9);
+    (*env)->SetIntArrayRegion(env, out, 0, 9, (const jint *)buf);
+    return JNI_TRUE;
 }
 // The skipped-work notice (SkipNotice): "<percent> <causes>" once the replay's warning fired (DM_VK_SKIP_WARN), else ""
 #pragma weak nxhost_skip_status
