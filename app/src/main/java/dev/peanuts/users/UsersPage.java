@@ -295,7 +295,7 @@ public final class UsersPage {
             buttons(b, switchTo);
             buttons(b, remove);
         }
-        if (dev.peanuts.online.Nextendo.on()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);   // Nextendo parked: no row
+        if (dev.peanuts.online.OnlineArea.anyProvider()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);
         return b;
     }
 
@@ -399,7 +399,7 @@ public final class UsersPage {
         PUi.confirmDanger(a, "Remove " + u.name + "?", "Games no longer offer this user. Their saves stay on the phone: each game's Saves tab shows them as a removed "
                 + "user's, to back up, copy to another user or delete.", "Remove", () -> {
             UsersPort.remove(a, u.uid);
-            if (dev.peanuts.online.Nextendo.on()) dev.peanuts.online.OnlineAccount.removed(a, u.uid);   // their Nextendo account: deleted here and revoked (parked: kept as it is)
+            if (dev.peanuts.online.OnlineArea.anyProvider()) dev.peanuts.online.OnlineAccount.removed(a, u.uid);
             try { UserPictures.remove(a.getFilesDir(), u.uid); } catch (IOException ignored) { }
             UserImages.removed(a, u.uid);
             focused = null;
@@ -414,7 +414,7 @@ public final class UsersPage {
             focused = u.uid;
             refresh();
             UsersPort.User added = find(u.uid);
-            if (added != null && dev.peanuts.online.Nextendo.on()) dev.peanuts.online.OnlineAccount.askAfterAdd(a, added, users.indexOf(added), sink, this::refresh);   // the one question: play online as them?
+            if (added != null && dev.peanuts.online.OnlineArea.anyProvider()) dev.peanuts.online.OnlineAccount.askAfterAdd(a, added, users.indexOf(added), sink, this::refresh);
         });
     }
 

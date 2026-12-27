@@ -15,42 +15,41 @@ import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.PUi;
 
 /**
- * A user's play history on Nextendo (Settings › Users › the Online account › Play history): every game Nextendo saw the account play, newest first, with
- * the hours and when it was last played. Read only (Nextendo keeps it; applications cannot write it), off the UI thread; names as plain text. A sign-in
- * from before it came lacks the scope: the page says so, with Sign in again (FriendsPage.trouble).
+ * Provider-neutral play history page (shown only when the active {@link OnlineProvider} advertises
+ * {@link OnlineCapability#PLAY_HISTORY}).
  */
 final class HistoryPage {
     private HistoryPage() {}
 
-    static void open(Activity a, String uid, String userName) {
-        LocalPage p = new LocalPage(a, NextendoText.PLAY_HISTORY, userName, false).themed();
+    static void open(Activity a, OnlineProvider provider, String uid, String userName) {
+        LocalPage p = new LocalPage(a, OnlineText.PLAY_HISTORY, userName, false).themed();
         LinearLayout body = new LinearLayout(a);
         body.setOrientation(LinearLayout.VERTICAL);
         PUi.add(p.main, body, 4);
         Runnable[] again = new Runnable[1];
-        again[0] = () -> load(a, body, uid, again[0]);
+        again[0] = () -> load(a, provider, body, uid, again[0]);
         again[0].run();
         p.show(null);
     }
 
-    private static void load(Activity a, LinearLayout body, String uid, Runnable again) {
+    private static void load(Activity a, OnlineProvider provider, LinearLayout body, String uid, Runnable again) {
         Context app = a.getApplicationContext();
-        FriendsPage.read(a, body, uid, again, "pn-online-history", () -> {
-            NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);
-            if (!r.ok()) return () -> FriendsPage.trouble(a, body, uid, r, again);
+        FriendsPage.read(a, provider, body, uid, again, "pn-online-history", () -> {
+            NextendoAccount.Answer r = provider.playHistory(app, uid);
+            if (!r.ok()) return () -> FriendsPage.trouble(a, provider, body, uid, r, again);
             List<NextendoHistory.Played> played = NextendoHistory.parse(r.reply.json);
-            return () -> lay(a, body, played);
+            return () -> lay(a, provider, body, played);
         });
     }
 
-    private static void lay(Activity a, LinearLayout body, List<NextendoHistory.Played> played) {
-        if (played.isEmpty()) { PUi.add(body, PUi.body(a, NextendoText.NO_HISTORY), 0); return; }
+    private static void lay(Activity a, OnlineProvider provider, LinearLayout body, List<NextendoHistory.Played> played) {
+        if (played.isEmpty()) { PUi.add(body, PUi.body(a, OnlineText.noHistory(provider.displayName())), 0); return; }
         List<NextendoHistory.Played> sorted = new ArrayList<>(played);
-        sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));   // newest first
+        sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));
         long now = System.currentTimeMillis();
         LinearLayout card = PUi.listCard(a);
         for (NextendoHistory.Played g : sorted) {
-            long ms = g.lastPlayed * 1000L;   // Nextendo sends seconds
+            long ms = g.lastPlayed * 1000L;
             String when = g.lastPlayed <= 0 ? null : NextendoText.lastPlayed((now - ms) / DateUtils.DAY_IN_MILLIS, java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(new java.util.Date(ms)));
             card.addView(row(a, g.name == null ? g.titleId : g.name, NextendoText.playedLine(g.seconds, when)), PUi.fill());
         }
@@ -58,7 +57,6 @@ final class HistoryPage {
         card.getChildAt(0).requestFocus();
     }
 
-    /** A game's row: its name, and the hours with when it was last played under it; one stop for the D-pad, TalkBack reads both */
     private static LinearLayout row(Context c, String name, String line) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.VERTICAL);

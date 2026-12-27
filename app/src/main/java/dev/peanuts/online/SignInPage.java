@@ -7,12 +7,15 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -24,37 +27,78 @@ import dev.peanuts.app.R;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
+import dev.peanuts.ui.Sheet;
+import dev.peanuts.ui.Toasts;
 import dev.peanuts.users.UserFace;
 import dev.peanuts.users.UserPictures;
 import dev.peanuts.users.UsersPage;
 import dev.peanuts.users.UsersPort;
 
 /**
- * The page after a sign-in that did not finish (SPEC 3.6): a full page over Settings › Users, calm, with why, Try again and Back. A sign-in that finished
- * goes straight to the account page (AccountPage) with a short note. Also the parts the account page shares: the user's picture, a game's row, the flag's
- * list.
+ * Shared sign-in failure page, custom server sheet ({@link Sheet}), flag picker, and game list row helpers.
  */
 final class SignInPage {
     private SignInPage() {}
 
-    /** The sign-in did not finish: why, in the player's words (NextendoText.failLine; Nextendo's own words went to the log), Try again and Back */
-    static void failed(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, String why, Runnable again, Runnable changed) {
-        LocalPage p = new LocalPage(a, NextendoText.ROW, u.name, false).onBack(changed);
-        TextView title = PUi.text(a, NextendoText.failTitle(u.name), 22, R.color.pn_text, 800);
+    static void failed(Activity a, OnlineProvider p, UsersPort.User u, int index, UsersPage.Sink sink, String why, Runnable again, Runnable changed) {
+        LocalPage page = new LocalPage(a, OnlineText.ROW, u.name, false).onBack(changed);
+        TextView title = PUi.text(a, OnlineText.failTitle(u.name), 22, R.color.pn_text, 800);
         title.setAccessibilityHeading(true);
-        PUi.add(p.main, title, 8);
-        PUi.add(p.main, PUi.body(a, NextendoText.failLine(why)), 8);
-        PUi.Action retry = p.button(p.keys, "A", NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> { p.close(); again.run(); }));
-        p.backButton(p.keys);
-        p.show(retry);
+        PUi.add(page.main, title, 8);
+        PUi.add(page.main, PUi.body(a, OnlineText.failLine(p.displayName(), p.hostLabel(a), why)), 8);
+        PUi.Action retry = page.button(page.keys, "A", OnlineText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> { page.close(); again.run(); }));
+        page.backButton(page.keys);
+        page.show(retry);
     }
 
-    // ---- Parts ----
+    /** Opt-in custom server configuration dialog (HTTPS URL or http://127.0.0.1:<port>, optional client ID). */
+    static void customServerSheet(Activity a, OnlineProvider p, Runnable done) {
+        Sheet.Body box = new Sheet.Body(a);
+        box.text(OnlineText.CUSTOM_SERVER_HELP);
+        EditText urlField = new EditText(a);
+        urlField.setSingleLine(true);
+        urlField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        urlField.setHint(OnlineText.CUSTOM_SERVER_HINT);
+        urlField.setText(p.customServerUrl(a));
+        urlField.setContentDescription(OnlineText.CUSTOM_SERVER);
+        box.addView(urlField);
+        EditText clientField = new EditText(a);
+        clientField.setSingleLine(true);
+        clientField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        clientField.setHint(OnlineText.CUSTOM_CLIENT_HINT);
+        clientField.setText(p.customClientId(a));
+        clientField.setContentDescription(OnlineText.CUSTOM_CLIENT_HINT);
+        PUi.add(box, clientField, 8);
+        AlertDialog d = PUi.sheet(a, OnlineText.CUSTOM_SERVER_TITLE, box)
+                .setPositiveButton(OnlineText.SAVE, null)
+                .setNeutralButton(OnlineText.RESET_SERVER, Feel.confirm((x, w) -> { p.clearCustomServer(a); if (done != null) done.run(); }))
+                .setNegativeButton(OnlineText.CANCEL, null).create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Feel.button(v -> {
+            String rawUrl = urlField.getText().toString().trim();
+            String rawClient = clientField.getText().toString().trim();
+            if (!rawUrl.isEmpty() && RustendoAccount.validateBaseUrl(rawUrl) == null) {
+                Feel.refused(a);
+                Toasts.makeText(a, OnlineText.CUSTOM_SERVER_BAD, Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!rawClient.isEmpty() && !rawClient.matches("[A-Za-z0-9_.-]{4,128}")) {
+                Feel.refused(a);
+                Toasts.makeText(a, OnlineText.CUSTOM_CLIENT_HINT, Toast.LENGTH_LONG).show();
+                return;
+            }
+            p.setCustomServer(a, rawUrl, rawClient);
+            d.dismiss();
+            if (done != null) done.run();
+        })));
+        LocalPage.keys(d);
+        Feel.dialog(d);
+        d.show();
+    }
 
-    /** The user's picture with the globe badge; ring: one slow yellow ring around it that breathes once (no ring and no motion where animations are off) */
+    // ---- Shared parts ----
+
     static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring) { return picture(c, u, index, sizeDp, ring, true); }
 
-    /** The same; badge false: without the globe (the account page's second screen, where the line under the name says it) */
     static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring, boolean badge) {
         FrameLayout f = new FrameLayout(c);
         View pic = UserFace.box(c, u.name, UserPictures.of(c.getFilesDir(), u.uid, index), sizeDp, Math.max(14, sizeDp / 7), false);
@@ -66,9 +110,8 @@ final class SignInPage {
             g.setStroke(PUi.dp(c, 3), PUi.col(c, R.color.pn_primary));
             r.setBackground(g);
             r.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            int size = PUi.dp(c, sizeDp + 16);   // 8 dp around the picture, a size of its own: a plain View would take the whole width
+            int size = PUi.dp(c, sizeDp + 16);
             f.addView(r, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
-            // shortcut: follows Android's own animator switch, not Settings' Motion (its state is the ui package's); upgrade when Motion offers a public check
             if (ValueAnimator.areAnimatorsEnabled()) {
                 r.setAlpha(0f);
                 r.animate().alpha(1f).scaleX(1.03f).scaleY(1.03f).setDuration(900).withEndAction(() -> r.animate().scaleX(1f).scaleY(1f).alpha(0.7f).setDuration(900).start()).start();
@@ -83,15 +126,14 @@ final class SignInPage {
         dot.setColor(PUi.col(c, R.color.pn_primary));
         globe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         dev.peanuts.ui.Icons.tile(globe, "globe");
-        globe.setBackground(dot);   // the tile's own background is a tinted square; the badge is a round one
+        globe.setBackground(dot);
         int b = PUi.dp(c, Math.max(30, sizeDp / 4));
         f.addView(globe, new FrameLayout.LayoutParams(b, b, Gravity.BOTTOM | Gravity.END));
         return f;
     }
 
-    /** A game of the library that plays online: its icon, its name and Tested (or Not tested yet); A or a tap opens its page */
-    static View gameRow(Activity a, Runnable close, String titleId, String name) {
-        String chip = Nextendo.tested(titleId) ? NextendoText.TESTED : NextendoText.NOT_TESTED;
+    static View gameRow(Activity a, OnlineProvider p, Runnable close, String titleId, String name) {
+        String chip = p.tested(titleId) ? OnlineText.TESTED : OnlineText.NOT_TESTED;
         PUi.Setting s = new PUi.Setting(a, "", name, Feel.row(v -> { close.run(); dev.peanuts.app.GamePagePort.open(a, titleId, null); })).value(chip).chevron(a);
         Bitmap icon = BitmapFactory.decodeFile(new File(dev.peanuts.PeanutsPrefs.iconsDir(a), titleId + ".png").getPath());
         if (icon != null) PUi.tileIcon((TextView) ((LinearLayout) s.view).getChildAt(0), icon);
@@ -100,36 +142,31 @@ final class SignInPage {
         return s.view;
     }
 
-    /** The library's games whose profile has online play, {title ID, name}. Reads the app's preferences: never on the UI thread */
-    static List<String[]> ready(Context c) {
+    static List<String[]> ready(Context c, OnlineProvider p) {
         List<String[]> out = new ArrayList<>();
-        for (java.util.Map.Entry<String, String> g : dev.peanuts.local.RoomBrowser.library(c).entrySet()) if (Nextendo.offered(g.getKey())) out.add(new String[] {g.getKey(), g.getValue()});
+        for (java.util.Map.Entry<String, String> g : dev.peanuts.local.RoomBrowser.library(c).entrySet()) {
+            if (p.offered(g.getKey())) out.add(new String[] {g.getKey(), g.getValue()});
+        }
         return out;
     }
 
-    // ---- The flag ----
-
-    static String flagTitle(Context c, String uid) {
-        String cc = Nextendo.country(c, uid);
-        return cc == null ? NextendoText.FLAG_NONE : NextendoText.flagTitle(countryName(cc));
-    }
+    // ---- Flag picker ----
 
     static String countryName(String cc) { return new Locale.Builder().setRegion(cc).build().getDisplayCountry(); }
 
-    /** The flag's list: the phone's own first, then every country by its name; a pick is kept for this user (Nextendo.country). Also the account page's Change flag (AccountPage) */
-    static void pickFlag(Activity a, String uid, Runnable picked) {
+    static void pickFlag(Activity a, OnlineProvider p, String uid, Runnable picked) {
         String phone = Nextendo.phoneCountry(a);
         List<String[]> all = new ArrayList<>();
         for (String cc : Locale.getISOCountries()) all.add(new String[] {cc, countryName(cc)});
         Collections.sort(all, (x, y) -> x[1].compareToIgnoreCase(y[1]));
         String[] items = new String[all.size() + 1];
-        items[0] = NextendoText.phoneFlag(phone == null ? null : countryName(phone));
+        items[0] = OnlineText.phoneFlag(phone == null ? null : countryName(phone));
         for (int i = 0; i < all.size(); i++) items[i + 1] = all.get(i)[1];
-        AlertDialog d = new dev.peanuts.ui.Sheet(a).setTitle(NextendoText.FLAG_PICK).setItems(items, (x, w) -> {
+        AlertDialog d = new Sheet(a).setTitle(OnlineText.FLAG_PICK).setItems(items, (x, w) -> {
             Feel.picked(x);
-            Nextendo.country(a, uid, w == 0 ? null : all.get(w - 1)[0]);
+            p.country(a, uid, w == 0 ? null : all.get(w - 1)[0]);
             picked.run();
-        }).setNegativeButton("Cancel", null).create();
+        }).setNegativeButton(OnlineText.CANCEL, null).create();
         Feel.dialog(d);
         d.show();
         if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
