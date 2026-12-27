@@ -353,6 +353,13 @@ public final class PnkImporterJvmTest {
             System.out.println("ok");
             return;
         }
+        if (args.length == 2 && "--guest-vulkan-only".equals(args[0])) {
+            Path workDir = Path.of(args[1]);
+            Files.createDirectories(workDir);
+            runGuestVulkanOverlayTests(workDir);
+            System.out.println("ok");
+            return;
+        }
         Path opsDir = Path.of(args[0]);
         Path workDir = opsDir.getParent().resolve("store_work");
         Files.createDirectories(workDir);
@@ -1066,7 +1073,85 @@ public final class PnkImporterJvmTest {
         // 15. .pnk v1 shader layouts (kit.toml + shaders/base + base+<dir> + standalone:<dir> + traversal guards).
         runPnkV1ShaderLayoutTests(workDir.resolve("pnk_v1_shaders"));
 
+        // 16. Guest Vulkan (guest_vulkan / guest_spirv) shaderInputs in overlayIndex: verified Tier 0/1 only, strict format check, even with shaders/ dir.
+        runGuestVulkanOverlayTests(workDir.resolve("pnk_guest_vulkan"));
+
         System.out.println("ok");
+    }
+
+    private static void runGuestVulkanOverlayTests(Path baseDir) throws Exception {
+        File root = baseDir.toFile();
+        Files.createDirectories(root.toPath());
+        String idHades = "0100535012974000";
+        String idSpirv = "0100535012974001";
+        String idUnsigned = "0100535012974002";
+        String idBad = "0100535012974003";
+        String idNvn = "0100535012974004";
+        String mainId = "d41357a3da356b09fa400b90f303b564";
+        String sha64 = "0123456789abcdef".repeat(4);
+
+        // Verified Tier 0 guest_vulkan kit with shaders/base directory (exact Hades 0.2.3 kit layout).
+        writeInstalledMeta(root, idHades, "1.0.2");
+        writeFile(PnkStore.kitDir(root, idHades), "profile/game.tsv",
+                "title_id\t0x" + idHades + "\nname\tHades\nstatus\tplayable\n"
+                + "build\tv589824\t1.0.38233\tmain=" + mainId + "\n"
+                + "guest_vulkan\t" + mainId + "\t\n");
+        writeFile(PnkStore.kitDir(root, idHades), "shaders/base/shader_map.tsv", "# empty\n");
+
+        // Verified Tier 0 guest_spirv kit.
+        writeInstalledMeta(root, idSpirv, "1.0.0");
+        writeFile(PnkStore.kitDir(root, idSpirv), "profile/game.tsv",
+                "title_id\t0x" + idSpirv + "\nname\tSpirvGame\nstatus\tplayable\n"
+                + "guest_spirv\t" + mainId + "\t1000\t200\t" + sha64 + "\n");
+
+        // Unsigned Tier 2 kit with guest_vulkan must NOT populate vulkan: (security gate).
+        File kdUnsigned = PnkStore.kitDir(root, idUnsigned);
+        Files.createDirectories(kdUnsigned.toPath());
+        Files.writeString(new File(kdUnsigned, ".installed.json").toPath(),
+                "{\"title_id\":\"" + idUnsigned + "\",\"id\":\"local/u\",\"name\":\"UnsignedVk\",\"version\":\"1.0.0\","
+                + "\"tier\":\"unsigned\",\"tier_level\":2,\"signature_state\":\"unsigned\",\"engine_baseline\":4,\"compat_status\":\"bring-up\"}",
+                StandardCharsets.UTF_8);
+        writeFile(kdUnsigned, "profile/game.tsv",
+                "title_id\t0x" + idUnsigned + "\nname\tUnsignedVk\nguest_vulkan\t" + mainId + "\n");
+
+        // Verified kit with malformed guest_spirv (size=0) alongside valid guest_vulkan must stay unknown (no silent fallback).
+        writeInstalledMeta(root, idBad, "1.0.0");
+        writeFile(PnkStore.kitDir(root, idBad), "profile/game.tsv",
+                "title_id\t0x" + idBad + "\nname\tBadSpirv\n"
+                + "guest_spirv\t" + mainId + "\t1000\t0\t" + sha64 + "\n"
+                + "guest_vulkan\t" + mainId + "\n");
+
+        // Normal NVN kit remains unknown.
+        writeInstalledMeta(root, idNvn, "1.0.0");
+        writeFile(PnkStore.kitDir(root, idNvn), "profile/game.tsv",
+                "title_id\t0x" + idNvn + "\nname\tNvnGame\nstatus\tplayable\n");
+        writeFile(PnkStore.kitDir(root, idNvn), "shaders/base/shader_map.tsv", "s0\n");
+
+        // Kit-only (non-superseding) overlay.
+        String mergedNew = PnkStore.overlayIndex(root, "", row -> true);
+        java.util.Map<String, String> inputsNew = new java.util.HashMap<>();
+        for (String line : mergedNew.split("\n", -1)) {
+            if (line.isEmpty()) continue;
+            String[] c = line.split("\t", -1);
+            inputsNew.put(c[0], c[3]);
+        }
+        check(("vulkan:" + mainId).equals(inputsNew.get(idHades)), "verified guest_vulkan kit sets vulkan: inputs: " + inputsNew.get(idHades));
+        check(("spirv:" + mainId + ":1000:200:" + sha64).equals(inputsNew.get(idSpirv)), "verified guest_spirv kit sets spirv: inputs: " + inputsNew.get(idSpirv));
+        check("unknown".equals(inputsNew.get(idUnsigned)), "unsigned kit must not set guest_vulkan inputs: " + inputsNew.get(idUnsigned));
+        check("unknown".equals(inputsNew.get(idBad)), "malformed guest_spirv must stay unknown: " + inputsNew.get(idBad));
+        check("unknown".equals(inputsNew.get(idNvn)), "normal NVN kit stays unknown: " + inputsNew.get(idNvn));
+
+        // Superseding an existing APK row also preserves vulkan: even when kit has shaders/ dir.
+        String[] apkRow = new String[58];
+        Arrays.fill(apkRow, "");
+        apkRow[0] = idHades;
+        apkRow[1] = "Hades";
+        apkRow[2] = "0";
+        apkRow[3] = "olddigest123";
+        apkRow[4] = "589824 main=" + mainId;
+        String mergedSup = PnkStore.overlayIndex(root, String.join("\t", apkRow), row -> true);
+        String hadesSupInputs = mergedSup.split("\n", -1)[0].split("\t", -1)[3];
+        check(("vulkan:" + mainId).equals(hadesSupInputs), "superseding verified guest_vulkan kit sets vulkan: inputs: " + hadesSupInputs);
     }
 
     private static void writeInstalledMeta(File pnkRoot, String titleId, String version) throws Exception {
@@ -1632,6 +1717,15 @@ class PnkImporterTests(unittest.TestCase):
             )
             self.assertEqual(java_res.returncode, 0, java_res.stdout + java_res.stderr)
             self.assertEqual(java_res.stdout.strip(), "ok")
+
+            gv_dir = d / "pnk_guest_vulkan"
+            gv_res = subprocess.run(
+                ["java", "-cp", str(cls_dir), "dev.peanuts.build.PnkImporterJvmTest", "--guest-vulkan-only", str(gv_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(gv_res.returncode, 0, gv_res.stdout + gv_res.stderr)
+            self.assertEqual(gv_res.stdout.strip(), "ok")
 
 
 if __name__ == "__main__":

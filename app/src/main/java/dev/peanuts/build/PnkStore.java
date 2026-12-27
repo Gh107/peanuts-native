@@ -1234,6 +1234,8 @@ public final class PnkStore {
         String scenes = formatScenes(rows, trusted);
         if (scenes != null) row[21] = scenes;
         if (trusted) {
+            String guestVk = formatGuestVulkan(rows.get("guest_spirv"), rows.get("guest_vulkan"));
+            if (guestVk != null) row[3] = guestVk;
             if (rows.containsKey("window_fn")) {
                 row[9] = "window";
             } else {
@@ -1356,6 +1358,32 @@ public final class PnkStore {
         if ("always".equals(hh) || "low_ram".equals(hh)) row[51] = hh;
         String note = joinTailSpace(rows.get("screen_mode_note"));
         if (note != null) row[52] = note;
+    }
+
+    private static String formatGuestVulkan(List<String[]> spirvRows, List<String[]> vulkanRows) {
+        if (spirvRows != null && !spirvRows.isEmpty()) {
+            if (spirvRows.size() != 1) return null;
+            String[] c = spirvRows.get(0);
+            int len = c.length;
+            while (len > 1 && c[len - 1].isEmpty()) len--;
+            if (len != 5
+                    || !c[1].matches("[0-9a-f]{32}")
+                    || !c[2].matches("[0-9a-f]{1,8}")
+                    || !c[3].matches("[1-9a-f][0-9a-f]{0,7}")
+                    || !c[4].matches("[0-9a-f]{64}")) {
+                return null;
+            }
+            return "spirv:" + c[1] + ":" + c[2] + ":" + c[3] + ":" + c[4];
+        }
+        if (vulkanRows != null && !vulkanRows.isEmpty()) {
+            if (vulkanRows.size() != 1) return null;
+            String[] c = vulkanRows.get(0);
+            int len = c.length;
+            while (len > 1 && c[len - 1].isEmpty()) len--;
+            if (len != 2 || !c[1].matches("[0-9a-f]{32}")) return null;
+            return "vulkan:" + c[1];
+        }
+        return null;
     }
 
     private static String formatGraphicsScale(List<String[]> list) {
