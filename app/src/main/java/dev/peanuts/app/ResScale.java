@@ -5,7 +5,6 @@ package dev.peanuts.app;
 // package-private; the hooks are one line each (Prefs.GAME_SETTINGS, GameActivity.settingsEnv, GameSettings' Picture, MainActivity's Settings, the card Performance and picture), as ScreenMode's.
 
 import android.content.Context;
-import android.util.DisplayMetrics;
 
 import java.io.File;
 import java.io.IOException;
@@ -65,8 +64,9 @@ public final class ResScale {
     /**
      * Generic DM_RES_SCALE fallback ("0.5" or "0.75") when the active resolution preset requests a
      * downscaled scene (floor/fixed, or a smaller WxH window without window_fn/graphics_scale) and
-     * the pack has no scene_scale RomFS overlay. Returns null when the user chose a custom scale,
-     * an overlay is present, or the target is near-native.
+     * the pack has no scene_scale RomFS overlay. Compares target height against preset.outH
+     * (defaulting to 1080 when unset), never the physical display height. Returns null when the
+     * user chose a custom scale, an overlay is present, or the target is near-native.
      */
     static String fallbackValue(
             ResPresets.Preset preset,
@@ -74,8 +74,7 @@ public final class ResScale {
             File packDir,
             Map<String, String> packScenes,
             boolean userOwnScale,
-            int globalQuarters,
-            int nativeHeight) {
+            int globalQuarters) {
         if (userOwnScale || globalQuarters != ONE || preset == null) return null;
         int targetH;
         if (preset.overlay()) {
@@ -86,7 +85,7 @@ public final class ResScale {
             targetH = parseWindowHeight(preset.window);
         }
         if (targetH <= 0) return null;
-        int refH = nativeHeight > 0 ? nativeHeight : (preset.outH > 0 ? preset.outH : 1080);
+        int refH = preset.outH > 0 ? preset.outH : 1080;
         double ratio = (double) targetH / (double) refH;
         if (ratio <= 0.60) return "0.5";
         if (ratio <= 0.85) return "0.75";
@@ -124,12 +123,7 @@ public final class ResScale {
                 }
             }
         }
-        int nativeH = 0;
-        if (c.getResources() != null && c.getResources().getDisplayMetrics() != null) {
-            DisplayMetrics dm = c.getResources().getDisplayMetrics();
-            nativeH = Math.min(dm.widthPixels, dm.heightPixels);
-        }
-        String fb = fallbackValue(rp, p.hasResolution(), packDir, packScenes, false, glob, nativeH);
+        String fb = fallbackValue(rp, p.hasResolution(), packDir, packScenes, false, glob);
         if (fb != null) env.add("DM_RES_SCALE=" + fb);
     }
 

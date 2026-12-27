@@ -2795,6 +2795,9 @@ public final class PnkStore {
                     current.actions.add(currentAction);
                     subSection = "actions";
                 } else {
+                    if (hdr.startsWith("driver_rules.when.") && current != null) {
+                        current.hasCondition = true;
+                    }
                     current = null;
                     subSection = "";
                 }
@@ -2806,6 +2809,9 @@ public final class PnkStore {
                 if ("driver_rules.when".equals(hdr) && current != null) {
                     subSection = "when";
                 } else {
+                    if (hdr.startsWith("driver_rules.when.") && current != null) {
+                        current.hasCondition = true;
+                    }
                     current = null;
                     subSection = "";
                 }
@@ -2816,9 +2822,10 @@ public final class PnkStore {
             if (eq <= 0) continue;
             String key = unquoteTomlKey(line.substring(0, eq).trim());
             String val = line.substring(eq + 1).trim();
-            if ((val.startsWith("[") && !hasClosingBracketOutsideQuotes(val))
-                    || (val.startsWith("{") && !hasClosingBraceOutsideQuotes(val))) {
+            if ((val.startsWith("[") && !isBalancedOutsideQuotes(val, '[', ']'))
+                    || (val.startsWith("{") && !isBalancedOutsideQuotes(val, '{', '}'))) {
                 char open = val.charAt(0);
+                char close = open == '[' ? ']' : '}';
                 StringBuilder buf = new StringBuilder(val);
                 while (i + 1 < rawLines.length) {
                     i++;
@@ -2826,7 +2833,7 @@ public final class PnkStore {
                     String cont = stripTomlComment(contRaw).trim();
                     if (!cont.isEmpty()) {
                         buf.append(' ').append(cont);
-                        if (open == '[' ? hasClosingBracketOutsideQuotes(cont) : hasClosingBraceOutsideQuotes(cont)) break;
+                        if (isBalancedOutsideQuotes(buf.toString(), open, close)) break;
                     }
                 }
                 val = buf.toString();
@@ -2854,12 +2861,14 @@ public final class PnkStore {
 
     private static void applyRulePredicateField(ParsedDriverRule rule, String key, String val) {
         if ("any".equals(key)) {
-            if (parseTomlBool(val)) rule.any = true;
+            if ("true".equals(val.trim())) rule.any = true;
         } else if ("raw_terms".equals(key)) {
             String inner = val.trim();
             if (inner.startsWith("[") && inner.endsWith("]")) {
                 inner = inner.substring(1, inner.length() - 1).trim();
                 if (!inner.isEmpty()) rule.hasCondition = true;
+            } else {
+                rule.hasCondition = true;
             }
         } else {
             rule.hasCondition = true;
@@ -2926,9 +2935,11 @@ public final class PnkStore {
         return out;
     }
 
-    private static boolean hasClosingBraceOutsideQuotes(String s) {
+    private static boolean isBalancedOutsideQuotes(String s, char open, char close) {
+        int depth = 0;
         boolean inDouble = false;
         boolean inSingle = false;
+        boolean sawOpen = false;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             if (c == '\\' && inDouble && i + 1 < s.length()) {
@@ -2937,9 +2948,18 @@ public final class PnkStore {
             }
             if (c == DQUOTE && !inSingle) inDouble = !inDouble;
             else if (c == '\'' && !inDouble) inSingle = !inSingle;
-            else if (c == '}' && !inDouble && !inSingle) return true;
+            else if (!inDouble && !inSingle) {
+                if (c == open) {
+                    depth++;
+                    sawOpen = true;
+                } else if (c == close) {
+                    depth--;
+                    if (depth == 0 && sawOpen) return true;
+                    if (depth < 0) return false;
+                }
+            }
         }
-        return false;
+        return sawOpen && depth == 0;
     }
 
     private static boolean parseRuntimeRamSaverRequested(String toml) {
@@ -2963,7 +2983,7 @@ public final class PnkStore {
             String line = stripTomlComment(raw).trim();
             if (line.isEmpty()) continue;
             if (line.startsWith("[[") && line.endsWith("]]")) {
-                current = "";
+                current = null;
                 continue;
             }
             if (line.startsWith("[") && line.endsWith("]")) {
@@ -2971,6 +2991,7 @@ public final class PnkStore {
                 sections.computeIfAbsent(current, k -> new LinkedHashMap<>());
                 continue;
             }
+            if (current == null) continue;
             int eq = line.indexOf('=');
             if (eq <= 0) continue;
             String key = unquoteTomlKey(line.substring(0, eq).trim());

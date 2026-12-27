@@ -144,6 +144,62 @@ public final class PnkPerfPresetsJvmTest {
                 + "set_option = \"DM_VK_OCCLUSION=on\"\n";
         List<String> orderLines = PnkStore.parseRuntimeEnvLines(tomlOrder, Collections.emptySet());
         check(orderLines.equals(List.of("DM_VK_TS_GAIN=100")), "disabled rule must emit nothing: " + orderLines);
+
+        // Regression (Audit 23A MAJOR #2): nested sub-table under [driver_rules.when] fails closed.
+        String tomlNestedWhen = ""
+                + "[[driver_rules]]\n"
+                + "set_option = \"DM_VK_OCCLUSION=on\"\n"
+                + "[driver_rules.when]\n"
+                + "any = true\n"
+                + "[driver_rules.when.extra]\n"
+                + "foo = \"bar\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlNestedWhen, Collections.emptySet()).isEmpty(),
+                "nested [driver_rules.when.extra] must fail closed");
+
+        String tomlNestedWhenArr = ""
+                + "[[driver_rules]]\n"
+                + "set_option = \"DM_VK_OCCLUSION=on\"\n"
+                + "[driver_rules.when]\n"
+                + "any = true\n"
+                + "[[driver_rules.when.terms]]\n"
+                + "key = \"driver.id\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlNestedWhenArr, Collections.emptySet()).isEmpty(),
+                "nested [[driver_rules.when.terms]] must fail closed");
+
+        // Regression (Audit 23A MINOR #1): multiline nested brackets/braces must not stop early.
+        String tomlNestedInline = ""
+                + "[[driver_rules]]\n"
+                + "when = {\n"
+                + "  features = { a = 1 },\n"
+                + "  any = true\n"
+                + "}\n"
+                + "set_option = \"DM_VK_OCCLUSION=on\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlNestedInline, Collections.emptySet()).isEmpty(),
+                "nested inline when table with features must not apply unconditionally");
+
+        // Regression (Audit 23A MINOR #2): non-array raw_terms fails closed.
+        String tomlBadRawTerms = ""
+                + "[[driver_rules]]\n"
+                + "when = { any = true, raw_terms = \"driver.id=18\" }\n"
+                + "set_option = \"DM_VK_OCCLUSION=on\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlBadRawTerms, Collections.emptySet()).isEmpty(),
+                "non-array raw_terms must fail closed");
+
+        // Regression (Audit 23A MINOR #4): quoted "true" must not satisfy boolean when.any.
+        String tomlQuotedAny = ""
+                + "[[driver_rules]]\n"
+                + "when = { any = \"true\" }\n"
+                + "set_option = \"DM_VK_OCCLUSION=on\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlQuotedAny, Collections.emptySet()).isEmpty(),
+                "quoted string \"true\" must not satisfy when.any");
+
+        // Regression (Audit 23A MINOR #3): keys inside [[...]] never leak into root section.
+        String tomlRootLeak = ""
+                + "[[driver_rules]]\n"
+                + "when = { any = false }\n"
+                + "DM_VK_OCCLUSION = \"1\"\n";
+        check(PnkStore.parseRuntimeEnvLines(tomlRootLeak, Collections.emptySet()).isEmpty(),
+                "keys inside [[...]] must not leak into root section");
     }
 
     private static void testOverlayIndexRoundTripAndMultiActionRecommend() throws Exception {
@@ -257,47 +313,43 @@ public final class PnkPerfPresetsJvmTest {
         Files.createDirectories(new File(packWithOverlay, "scene_res/performance").toPath());
 
         ResPresets.Preset perf540 = new ResPresets.Preset("performance", "Performance", "1280x720", "fixed", 540, 1280, 720, true);
+        ResPresets.Preset perf540At1080 = new ResPresets.Preset("performance", "Performance", "1920x1080", "fixed", 540, 1920, 1080, true);
         ResPresets.Preset med720 = new ResPresets.Preset("medium", "Balanced", "1920x1080", "fixed", 720, 1920, 1080, true);
         ResPresets.Preset quality = new ResPresets.Preset("quality", "Quality", "1920x1080", "default", 0, 1920, 1080, true);
         ResPresets.Preset win720Default = new ResPresets.Preset("performance", "Performance", "1280x720", "default", 0, 0, 0, false);
+        ResPresets.Preset win1080Default = new ResPresets.Preset("quality", "Quality", "1920x1080", "default", 0, 1920, 1080, true);
 
         Map<String, String> noRows = Collections.emptyMap();
         Map<String, String> withRows = Map.of("performance", "scene_res/performance");
 
-        // No overlay present: fallback emits 0.5 or 0.75 based on target height vs native height.
-        check("0.5".equals(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, ResScale.ONE, 1440)),
-                "540p target at 1440p native -> 0.5");
-        check("0.5".equals(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, ResScale.ONE, 1080)),
-                "540p target at 1080p native -> 0.5");
-        check("0.75".equals(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, ResScale.ONE, 720)),
-                "540p target at 720p native -> 0.75");
-        check("0.75".equals(ResScale.fallbackValue(med720, true, packNoOverlay, noRows, false, ResScale.ONE, 1080)),
-                "720p target at 1080p native -> 0.75");
-        check("0.75".equals(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, ResScale.ONE, 0)),
-                "540p target with unknown native height uses outH 720 -> 0.75");
+        // No overlay present: compares target height against preset.outH (defaulting to 1080), never panel height.
+        check("0.5".equals(ResScale.fallbackValue(perf540At1080, true, packNoOverlay, noRows, false, ResScale.ONE)),
+                "540p target with outH=1080 -> 0.5 regardless of panel height");
+        check("0.75".equals(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, ResScale.ONE)),
+                "540p target with outH=720 -> 0.75");
+        check("0.75".equals(ResScale.fallbackValue(med720, true, packNoOverlay, noRows, false, ResScale.ONE)),
+                "720p target with outH=1080 -> 0.75");
 
-        // Window-only smaller preset without window_fn/graphics_scale handler.
-        check("0.5".equals(ResScale.fallbackValue(win720Default, false, packNoOverlay, noRows, false, ResScale.ONE, 1440)),
-                "720p default preset without resolution handler at 1440p -> 0.5");
-        check("0.75".equals(ResScale.fallbackValue(win720Default, false, packNoOverlay, noRows, false, ResScale.ONE, 1080)),
-                "720p default preset without resolution handler at 1080p -> 0.75");
-        check(ResScale.fallbackValue(win720Default, false, packNoOverlay, noRows, false, ResScale.ONE, 720) == null,
-                "720p default preset at 720p native -> null");
-        check(ResScale.fallbackValue(win720Default, true, packNoOverlay, noRows, false, ResScale.ONE, 1440) == null,
+        // Window-only presets without window_fn/graphics_scale handler.
+        check("0.75".equals(ResScale.fallbackValue(win720Default, false, packNoOverlay, noRows, false, ResScale.ONE)),
+                "720p default preset without resolution handler (outH unset -> 1080) -> 0.75");
+        check(ResScale.fallbackValue(win1080Default, false, packNoOverlay, noRows, false, ResScale.ONE) == null,
+                "1080p default preset with outH=1080 must return null (even on a 1440p panel)");
+        check(ResScale.fallbackValue(win720Default, true, packNoOverlay, noRows, false, ResScale.ONE) == null,
                 "default preset with profile resolution handler -> null");
 
         // Near-native / default preset -> no fallback.
-        check(ResScale.fallbackValue(quality, true, packNoOverlay, noRows, false, ResScale.ONE, 1080) == null,
+        check(ResScale.fallbackValue(quality, true, packNoOverlay, noRows, false, ResScale.ONE) == null,
                 "quality default preset -> null");
 
         // Overlay present -> no double scaling.
-        check(ResScale.fallbackValue(perf540, true, packWithOverlay, withRows, false, ResScale.ONE, 1440) == null,
+        check(ResScale.fallbackValue(perf540, true, packWithOverlay, withRows, false, ResScale.ONE) == null,
                 "overlay present must suppress fallback");
 
         // Explicit user per-game or global ResScale -> always wins.
-        check(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, true, ResScale.ONE, 1440) == null,
+        check(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, true, ResScale.ONE) == null,
                 "explicit user ResScale must suppress fallback");
-        check(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, 3, 1440) == null,
+        check(ResScale.fallbackValue(perf540, true, packNoOverlay, noRows, false, 3) == null,
                 "explicit global ResScale must suppress fallback");
 
         PnkStore.deleteQuietly(tmp.toFile());
