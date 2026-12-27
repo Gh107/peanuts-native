@@ -219,6 +219,28 @@ class Targeted(unittest.TestCase):
         self.assertIn("its tables are the profile's, byte for byte", said)
         self.same(full, t)
 
+    def test_ooz_output_that_differs_goes_to_the_games_decoder_before_a_full_scan(self):   # DRAGON QUEST XI S (LZ5): the ooz worker decodes none of it, and a full scan with it takes hours
+        full, _ = self.split('full', False); self.profile_from(full)
+        m = self.prof / 'shader_map.tsv'; m.write_text(m.read_text().replace('\t0\t', '\t9\t', 1))   # the profile's tables: not what a scan makes
+        # the synthetic files hold no Oodle stream: each scan that may use the ooz worker says it did
+        run = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import ooz_split, shader_split as ss\n"
+               "scan = ss.split_tables\n"
+               "def scan_with_ooz(*a, **k):\n"
+               "    if ooz_split.argv(): ooz_split.mark()\n"
+               "    return scan(*a, **k)\n"
+               "ss.split_tables = scan_with_ooz; ss.main()\n")
+        out = self.tmp / 'ooz'
+        env = dict(os.environ, DM_GAME=GAME, DM_GAMES_DIR=str(self.tmp / 'profiles'), J='1', DM_SPLIT_SELECTED='0', DM_SPLIT_TARGETED='1', DM_OODLE_OOZ='ooz',
+                   DM_UE_HOST=sys.executable, DM_UE_HOST_LIB='libgame.so', DM_UE_MODULES=str(self.tmp))
+        for k in ('DM_SPLIT_RESUME', 'DM_SPLIT_FILES', 'DM_SPLIT_DECODER_OFF', 'PN_REUSE_DIR'): env.pop(k, None)
+        r = subprocess.run([sys.executable, '-c', run, REPO / 'packer', self.rom, self.main, out / 'pkg', *[out / t for t in TABLES]], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before, again, after = r.stdout.partition("the split runs again with the game's own decoder")
+        self.assertTrue(again, r.stdout)
+        self.assertNotIn('every file is scanned', before)
+        self.assertIn('every file is scanned', after)   # the game's own decoder gives other tables too: that scan is the last word
+        self.same(full, out)
+
     def test_another_build_takes_the_full_scan(self):
         full, _ = self.split('full', False); self.profile_from(full)
         self.game_tsv('00' * 16)

@@ -5587,6 +5587,7 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
                 out = None; why = f'the {mode} scan ' + why
                 if failed:
                     with open(failed, 'w') as f: f.write(mdg + '\n')
+                if mode == modes[-1][0] and ooz_fallback(): raise OozDiffers(why)   # PEANUTS: not a full scan with ooz: main runs the split again with the game's own decoder
                 if mode != modes[-1][0]: print(f'{mode} split: not taken, {why}: the whole files are scanned', flush=True)
         if out is None: print(f'targeted split: not taken, {why}: every file is scanned', flush=True)
     if out is None:
