@@ -1075,4 +1075,56 @@ mod tests {
         unsafe { pn_rg_format_tbuf_stats(tb.as_ptr(), 0.0, buf.as_mut_ptr(), buf.len()) };
         assert_eq!(buf[0], 0);
     }
+
+    #[test]
+    fn unplaced_all_six_kinds_report_delta_and_clear_when_unchanged() {
+        let mut buf = [b'x' as c_char; 512];
+        let _ = UNP_PREV.lock().map(|mut p| *p = [0; 6]);
+        let c0 = [1u64, 2, 3, 4, 5, 6];
+        unsafe {
+            pn_rg_format_unplaced(
+                c0.as_ptr(),
+                c"vertex stream".as_ptr(),
+                0x2000,
+                buf.as_mut_ptr(),
+                buf.len(),
+            );
+        }
+        let s1 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(
+            s1,
+            "guest memory that is not placed, since the last line (in all): 1 (1) draws skipped for their index buffer, 2 (2) draws or dispatches skipped for their indirect arguments, 3 (3) vertex streams read zeros, 4 (4) storage buffers not bound, 5 (5) uniform buffers bound as copies, 6 (6) inline buffer updates cut; the last: vertex stream at 0x2000"
+        );
+        unsafe {
+            pn_rg_format_unplaced(
+                c0.as_ptr(),
+                c"vertex stream".as_ptr(),
+                0x2000,
+                buf.as_mut_ptr(),
+                buf.len(),
+            );
+        }
+        assert_eq!(buf[0], 0);
+        let c1 = [2u64, 2, 3, 4, 5, 9];
+        unsafe {
+            pn_rg_format_unplaced(
+                c1.as_ptr(),
+                c"inline buffer update".as_ptr(),
+                0x3000,
+                buf.as_mut_ptr(),
+                buf.len(),
+            );
+        }
+        let s2 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert!(s2.contains("1 (2) draws skipped for their index buffer"));
+        assert!(s2.contains("0 (2) draws or dispatches skipped for their indirect arguments"));
+        assert!(s2.contains("0 (3) vertex streams read zeros"));
+        assert!(s2.contains("0 (4) storage buffers not bound"));
+        assert!(s2.contains("0 (5) uniform buffers bound as copies"));
+        assert!(s2.contains("3 (9) inline buffer updates cut"));
+    }
 }

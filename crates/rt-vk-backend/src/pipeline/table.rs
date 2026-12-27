@@ -578,4 +578,21 @@ mod tests {
             assert!(writes_buffer(&[map, log]), "{log:?}");
         }
     }
+
+    #[test]
+    fn pending_pipeline_counts_as_warm_skip_not_refusal() {
+        let making = Entry::new(None, 0);
+        let before = SKIPPED.load(Relaxed);
+        assert_eq!(used(&making), 0);
+        assert_eq!(PENDING.get(), BEING_MADE);
+        assert_eq!(SKIPPED.load(Relaxed), before + 1);
+
+        let table = Grown::<u32, Entry>::new(4);
+        let (e, job) = entry(&table, 1, || Entry::new(None, 0));
+        job.expect("fresh entry").publish(State::Refused, 0);
+        let before_refused = SKIPPED.load(Relaxed);
+        assert_eq!(used(e), 0);
+        assert_eq!(PENDING.get(), 0);
+        assert_eq!(SKIPPED.load(Relaxed), before_refused);
+    }
 }

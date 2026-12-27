@@ -262,10 +262,10 @@ fn fit_covering(req: [u32; 2], panel: [u32; 2]) -> [u32; 2] {
     let (rw, rh) = (u128::from(req[0]), u128::from(req[1]));
     let (pw, ph) = (u128::from(panel[0]), u128::from(panel[1]));
     if rw * ph >= pw * rh {
-        let h = (rw * ph).div_ceil(pw).max(1) as u32;
+        let h = u32::try_from((rw * ph).div_ceil(pw).max(1)).unwrap_or(u32::MAX);
         [req[0], h]
     } else {
-        let w = (rh * pw).div_ceil(ph).max(1) as u32;
+        let w = u32::try_from((rh * pw).div_ceil(ph).max(1)).unwrap_or(u32::MAX);
         [w, req[1]]
     }
 }
@@ -1406,5 +1406,20 @@ mod tests {
         assert!(!unsafe {
             pn_vkb_swapchain_note_source(null_mut(), null_mut(), 1280, 720, false, false)
         });
+    }
+
+    #[test]
+    fn fit_covering_saturates_on_overflow() {
+        assert_eq!(fit_covering([100, 1], [1, u32::MAX]), [100, u32::MAX]);
+        assert_eq!(fit_covering([1, 100], [u32::MAX, 1]), [u32::MAX, 100]);
+        let caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [u32::MAX, u32::MAX],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([1, u32::MAX], &caps, UPRIGHT, [100, 1], true),
+            ([1, u32::MAX], false)
+        );
     }
 }

@@ -2456,4 +2456,58 @@ mod tests {
         );
         assert_eq!((p.ub_in_pass, p.hoists.len()), (1, 0));
     }
+
+    #[test]
+    fn between_pass_split_waits_for_open_pass_or_queued_clears() {
+        // Chunk threshold reached while rt(1) is open: stays in rt(1), then splits on rt(2).
+        let mut ops = vec![set(1)];
+        ops.extend(std::iter::repeat_n(DRAW, 155));
+        ops.push(set(2));
+        ops.push(DRAW);
+        let p = plan(&ops, mali());
+        assert_eq!(p.passes.len(), 2);
+        assert_eq!(p.passes[0].end, EndCause::SplitBetween);
+        assert_eq!(p.splits, vec![157]);
+
+        // When a clear waits for rt(2) after rt(1) reached the threshold, the draw opening rt(2)
+        // must NOT split ahead of its queued clear; splitting waits until rt(1)'s next pass.
+        let mut ops = vec![set(1)];
+        ops.extend(std::iter::repeat_n(DRAW, 155));
+        ops.push(set(2));
+        ops.push(clear_color(0, full()));
+        ops.push(DRAW);
+        ops.push(set(1));
+        ops.push(DRAW);
+        let p = plan(&ops, mali());
+        assert_eq!(p.passes.len(), 3);
+        assert_eq!(p.passes[0].end, EndCause::Clear);
+        assert_eq!(p.passes[1].load[0], Load::Clear);
+        assert_eq!(p.passes[1].end, EndCause::SplitBetween);
+        assert_eq!(p.splits, vec![160]);
+    }
+
+    #[test]
+    fn clear_for_other_targets_ends_pass_and_flushes_queued_clears() {
+        // Open pass on rt(1) ends when a clear arrives for rt(2).
+        let p = plan(&[set(1), DRAW, set(2), clear_color(0, full()), DRAW], mali());
+        assert_eq!(p.passes.len(), 2);
+        assert_eq!(p.passes[0].end, EndCause::Clear);
+        assert_eq!(p.passes[1].load[0], Load::Clear);
+
+        // Queued pending clear on rt(1) (no pass open) flushes outside before rt(2)'s clear.
+        let p = plan(
+            &[
+                set(1),
+                clear_color(0, full()),
+                set(2),
+                clear_color(0, full()),
+                DRAW,
+            ],
+            mali(),
+        );
+        assert_eq!(p.clears_outside, 1);
+        assert_eq!(p.passes.len(), 1);
+        assert_eq!(p.passes[0].targets, rt(2));
+        assert_eq!(p.passes[0].load[0], Load::Clear);
+    }
 }

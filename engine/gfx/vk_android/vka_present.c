@@ -40,7 +40,7 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 
 __attribute__((weak)) void dm_guest_frame_tick(void) {}   // nvn_present.c's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
-__attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // the stats block's corner chosen in the launcher (engine/peanuts/peanuts_graph.c); absent in a build without engine/peanuts
+__attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // the stats block's corner chosen in the launcher (crates/rt-companion/src/graph.rs); absent in a build without engine/peanuts
 
 // ---------- The window ----------
 #include "vka_guest_wsi.h"  // the guest swapchain may reference the window without an NVN present thread.
