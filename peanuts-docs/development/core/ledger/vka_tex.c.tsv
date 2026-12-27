@@ -132,7 +132,7 @@ line	ref	note	disposition	proof	phase	function
 2969	PEANUTS	PEANUTS(upstream-candidate): (NULL: gone while queued)	obsolete	Inline loop-variable label on vka_img *im = g_tc.redo[i] in vka_tex_prepare (vka_tex.c:2962).	w23	vka_tex_prepare
 3001	PEANUTS	PEANUTS: what counts as done until the next prepare (vka_tex_gw_tbuf_pending)	test	crates/rt-texture/tests/gpu_writes_tests.rs::tbuf_pending_uses_prepared_done_snapshot: PnTexGw::drain_done_locked (pn_tex_gw_drain_done_locked) updates the done snapshot read by tbuf_pending_locked until the next prepare (crates/rt-texture/src/gpu_writes.rs, crates/rt-texture/src/ffi.rs).		vka_tex_prepare
 3107	PEANUTS	PEANUTS: DM_VK_REUP_LOG	obsolete	Diagnostic log call-site label on reup_note (vka_tex.c:3100).	w20	vka_tex_prepare
-3108	PEANUTS	PEANUTS: DM_VK_REUP_SAME (may narrow [lo, hi) to the changed pages)	open			vka_tex_prepare
+3108	PEANUTS	PEANUTS: DM_VK_REUP_SAME (may narrow [lo, hi) to the changed pages)	test	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip: verifies pn_tex_same_fill/pn_tex_same_scan detect unchanged vs modified pages for DM_VK_REUP_SAME.		vka_tex_prepare
 3117	PEANUTS	PEANUTS: same_note (DM_VK_REUP_SAME)	obsolete	Call-site label on same_note (vka_tex.c:3110).	w20	vka_tex_prepare
 3124	PEANUTS	PEANUTS: DM_VK_REUP_LOG	obsolete	Diagnostic log call-site label on reup_print (vka_tex.c:3117).	w20	vka_tex_prepare
 3125	PEANUTS	PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)	obsolete	Call-site pointer label on nvn_dirty_fault_sites_tick (vka_tex.c:3118); implementation lives in engine/gfx/nvn/nvn_dirty.c.	w20	vka_tex_prepare
