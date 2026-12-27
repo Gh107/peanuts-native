@@ -403,7 +403,8 @@ final class AccountPage {
             root.setClipChildren(false);
             root.setClipToPadding(false);
             int pad = PUi.dp(c, 18);
-            root.setPadding(pad, PUi.dp(c, 14), pad, pad);
+            int vpad = PUi.dp(c, 36);
+            root.setPadding(pad, vpad, pad, vpad);
             LinearLayout head = new LinearLayout(c);
             head.setOrientation(LinearLayout.VERTICAL);
             head.setGravity(Gravity.CENTER_HORIZONTAL);

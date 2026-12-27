@@ -147,6 +147,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('card.setVisibility(second.flag ? View.VISIBLE : View.GONE);', acc)
         self.assertIn('if (second.flag) SignInPage.pickFlag(a, provider, u.uid, picked)', acc)
         self.assertIn('root.setLayoutTransition(t);', acc)
+        bp = src(APP / 'main/java/dev/peanuts/ui/BottomPanel.java')
+        self.assertIn('viewBox.setClipChildren(false);', bp, 'scaled second-screen head must not clip inside viewBox')
 
     def test_starts_as_its_user(self):
         p = src(PLAY)

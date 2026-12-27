@@ -517,7 +517,11 @@ public final class BottomPanel extends Presentation {
     private View viewPage() {
         Context c = getContext();
         LinearLayout col = column(c);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
         viewBox = new FrameLayout(c);
+        viewBox.setClipChildren(false);
+        viewBox.setClipToPadding(false);
         col.addView(viewBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return col;
     }
