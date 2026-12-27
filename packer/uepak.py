@@ -527,8 +527,9 @@ def read_range_bytes(b, off, n, what):
     return b[off:off + n]
 
 def v1_archives(romfs, mains=()):
-    """The version 1 shader code archives in the RomFS's legacy paks (uepak.LEGACY): [(file name, the archive as version 2 with every shader decoded)], one per name, a patch pak's
-    (_P.pak) copy over the others'. A pak that cannot be read is left out here: ue_legacy_jobs says so in red"""
+    """The version 1 shader code archives in the RomFS's legacy paks (uepak.LEGACY): (file name, the archive as version 2 with every shader decoded) one after the other, one per
+    name, a patch pak's (_P.pak) copy over the others'. Each is read when it is asked for, so that a caller holds one at a time. A pak that cannot be read is left out here:
+    ue_legacy_jobs says so in red"""
     import zlib
     keys, got = Keys(mains), {}
     for p in sorted(paks(romfs), key=lambda p: (p.endswith('_P.pak'), p)):
@@ -536,17 +537,24 @@ def v1_archives(romfs, mains=()):
             with open(p, 'rb') as f: ver = pak_version(f)
             if ver not in LEGACY: continue
             pk = Pak(p, keys(p))
+            pk.f.close()   # keep the index without holding every pak open
         except (OSError, ValueError, struct.error): continue
         for name in pk.files:
-            if not name.endswith('.ushaderbytecode'): continue
-            try: b = pk.read(name)   # PEANUTS: one unreadable member skips that member, not the split of every Unreal game on legacy paks
+            if name.endswith('.ushaderbytecode'): got.setdefault(posixpath.basename(name), []).append((p, pk, name))
+        pk.files = {name: pk.files[name] for name in pk.files if name.endswith('.ushaderbytecode')}   # the rest of a large pak's index is not needed any more
+    for nm in sorted(got):
+        for p, pk, name in reversed(got[nm]):   # the last version 1 archive of this name
+            try:
+                with open(p, 'rb') as pk.f: b = pk.read(name)   # PEANUTS: one unreadable member skips that member, not the split of every Unreal game on legacy paks
             except (OSError, ValueError, struct.error, zlib.error): continue
-            if len(b) >= 4 and struct.unpack_from('<I', b)[0] == ARCHIVE_V1: got[posixpath.basename(name)] = (p, name, b)
-    out = []
-    for nm, (p, name, b) in sorted(got.items()):   # PEANUTS: an archive that does not decode is left out with a red line, the others still count
-        try: out.append((nm, archive_v1_decoded(b, f'{p}: {name}')))
-        except (ValueError, struct.error, zlib.error) as e: print(f'[RED] {p}: {name}: version 1 archive not decoded ({e}); its shaders are left out', flush=True)
-    return out
+            if len(b) < 4 or struct.unpack_from('<I', b)[0] != ARCHIVE_V1:
+                del b
+                continue
+            try: b = archive_v1_decoded(b, f'{p}: {name}')
+            except (ValueError, struct.error, zlib.error) as e: print(f'[RED] {p}: {name}: version 1 archive not decoded ({e}); its shaders are left out', flush=True)   # PEANUTS: the others still count
+            else: yield nm, b
+            del b   # before the next one is read
+            break
 # PEANUTS end
 
 LZ4_RATIO = 255   # the most an LZ4 block expands: a match-length byte of 255 adds 255 output bytes for one input byte, every other part of a sequence less
