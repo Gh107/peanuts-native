@@ -2489,7 +2489,10 @@ mod tests {
     #[test]
     fn clear_for_other_targets_ends_pass_and_flushes_queued_clears() {
         // Open pass on rt(1) ends when a clear arrives for rt(2).
-        let p = plan(&[set(1), DRAW, set(2), clear_color(0, full()), DRAW], mali());
+        let p = plan(
+            &[set(1), DRAW, set(2), clear_color(0, full()), DRAW],
+            mali(),
+        );
         assert_eq!(p.passes.len(), 2);
         assert_eq!(p.passes[0].end, EndCause::Clear);
         assert_eq!(p.passes[1].load[0], Load::Clear);

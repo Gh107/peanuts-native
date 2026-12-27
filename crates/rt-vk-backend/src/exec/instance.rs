@@ -853,7 +853,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 0usize;
         let merged = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         assert_eq!(merged, 4);
         assert_eq!(out.instances, 4);
@@ -875,7 +881,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 0usize;
         let merged = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         assert_eq!(merged, 2);
         assert_eq!(out.base_instance, 10);
@@ -1011,7 +1023,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 0usize;
         let merged = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         assert_eq!(merged, PN_VKB_INSTANCE_MAX_BATCH);
         assert_eq!(out.instances, PN_VKB_INSTANCE_MAX_BATCH as i32);
@@ -1040,7 +1058,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 999usize;
         let merged = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         assert_eq!(merged, 1);
         assert_eq!(adv, 0);
@@ -1056,7 +1080,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 999usize;
         let merged = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         assert_eq!(merged, 1);
         assert_eq!(adv, 0);
@@ -1071,7 +1101,13 @@ mod tests {
         let mut out = base_draw(0, 0);
         let mut adv = 0usize;
         let _ = unsafe {
-            pn_vkb_instance_coalesce_step(buf.as_ptr(), SAFE, 0, (&mut out as *mut PDraw).cast(), &mut adv)
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
         };
         let mut line = [0i8; 256];
         unsafe { pn_vkb_instance_stats(line.as_mut_ptr(), line.len(), 1.0) };
@@ -1093,30 +1129,82 @@ mod tests {
         // Types: 1 = i32, 2 = u32 (also 1 for simplicity), 3 = vec4, 4 = array, 5 = struct, 6 = ptr_struct
         // Constants: 10 = 0, 11 = 1, 12 = 100, 13 = 401, 14 = 16
         body.extend_from_slice(&[
-            spv_word(SPV_OP_DECORATE, 4), 20, SPV_DEC_DESCRIPTOR_SET, 0,
-            spv_word(SPV_OP_DECORATE, 4), 20, SPV_DEC_BINDING, 0,
-            spv_word(SPV_OP_TYPE_INT, 4), 1, 32, 0,
-            spv_word(SPV_OP_TYPE_VECTOR, 4), 3, 1, 4,
-            spv_word(SPV_OP_CONSTANT, 4), 1, 10, 0,
-            spv_word(SPV_OP_CONSTANT, 4), 1, 11, 1,
-            spv_word(SPV_OP_CONSTANT, 4), 1, 12, C0_BASE_INSTANCE_VEC4_ROW,
-            spv_word(SPV_OP_CONSTANT, 4), 1, 13, C0_BASE_INSTANCE_SCALAR_WORD,
-            spv_word(SPV_OP_CONSTANT, 4), 1, 14, 16,
-            spv_word(SPV_OP_TYPE_ARRAY, 4), 4, if scalar { 1 } else { 3 }, 13,
-            spv_word(SPV_OP_TYPE_STRUCT, 3), 5, 4,
-            spv_word(SPV_OP_TYPE_POINTER, 4), 6, 2, 5,
-            spv_word(SPV_OP_VARIABLE, 4), 6, 20, 2,
+            spv_word(SPV_OP_DECORATE, 4),
+            20,
+            SPV_DEC_DESCRIPTOR_SET,
+            0,
+            spv_word(SPV_OP_DECORATE, 4),
+            20,
+            SPV_DEC_BINDING,
+            0,
+            spv_word(SPV_OP_TYPE_INT, 4),
+            1,
+            32,
+            0,
+            spv_word(SPV_OP_TYPE_VECTOR, 4),
+            3,
+            1,
+            4,
+            spv_word(SPV_OP_CONSTANT, 4),
+            1,
+            10,
+            0,
+            spv_word(SPV_OP_CONSTANT, 4),
+            1,
+            11,
+            1,
+            spv_word(SPV_OP_CONSTANT, 4),
+            1,
+            12,
+            C0_BASE_INSTANCE_VEC4_ROW,
+            spv_word(SPV_OP_CONSTANT, 4),
+            1,
+            13,
+            C0_BASE_INSTANCE_SCALAR_WORD,
+            spv_word(SPV_OP_CONSTANT, 4),
+            1,
+            14,
+            16,
+            spv_word(SPV_OP_TYPE_ARRAY, 4),
+            4,
+            if scalar { 1 } else { 3 },
+            13,
+            spv_word(SPV_OP_TYPE_STRUCT, 3),
+            5,
+            4,
+            spv_word(SPV_OP_TYPE_POINTER, 4),
+            6,
+            2,
+            5,
+            spv_word(SPV_OP_VARIABLE, 4),
+            6,
+            20,
+            2,
         ]);
     }
 
     #[test]
     fn spv_scan_rejects_builtin_base_instance_and_draw_index() {
-        let bi = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE]);
+        let bi = spv_module(&[
+            spv_word(SPV_OP_DECORATE, 4),
+            7,
+            SPV_DEC_BUILTIN,
+            SPV_BI_BASE_INSTANCE,
+        ]);
         assert!(scan_inst_unsafe(&bi, &[]));
-        let di = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_DRAW_INDEX]);
+        let di = spv_module(&[
+            spv_word(SPV_OP_DECORATE, 4),
+            7,
+            SPV_DEC_BUILTIN,
+            SPV_BI_DRAW_INDEX,
+        ]);
         assert!(scan_inst_unsafe(&di, &[]));
         let mbi = spv_module(&[
-            spv_word(SPV_OP_MEMBER_DECORATE, 5), 7, 0, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE,
+            spv_word(SPV_OP_MEMBER_DECORATE, 5),
+            7,
+            0,
+            SPV_DEC_BUILTIN,
+            SPV_BI_BASE_INSTANCE,
         ]);
         assert!(scan_inst_unsafe(&mbi, &[]));
         // BaseVertex (4424) is safe because base_vertex must match to coalesce.
@@ -1180,7 +1268,12 @@ mod tests {
         assert_eq!(shader_inst_safe(key_clean), Some(true));
 
         let key_unsafe = 0xdead_cafe_0000_0003u64;
-        let bi = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE]);
+        let bi = spv_module(&[
+            spv_word(SPV_OP_DECORATE, 4),
+            7,
+            SPV_DEC_BUILTIN,
+            SPV_BI_BASE_INSTANCE,
+        ]);
         note_shader_spv(key_unsafe, &bi, &[]);
         assert_eq!(shader_inst_safe(key_unsafe), Some(false));
 

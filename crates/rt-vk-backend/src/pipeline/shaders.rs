@@ -9,7 +9,9 @@ use super::driver::{create, log, red};
 use super::modules::{drop_all, pn_vkb_modules_free, pn_vkb_modules_new, x};
 use crate::facts::PnVkbShader;
 use rt_pso::module::host::{Few, doubled, s};
-use rt_pso::module::library::{BASE, CS, DRVCB, Entry, FS, GS, MS, STAGES, STORAGE_IMAGE, Shader, TS};
+use rt_pso::module::library::{
+    BASE, CS, DRVCB, Entry, FS, GS, MS, STAGES, STORAGE_IMAGE, Shader, TS,
+};
 use rt_pso::module::{Maker, PN_MODULE_CLAIMED, PN_MODULE_REMAPPED, PnModuleRecipe, maker};
 use rt_pso::played::{pn_played_game, refusal};
 use rt_pso::res_scale::{self, PN_PSO_RS_HELPER, PN_PSO_RS_PIXEL, PnPsoRsFetch};
