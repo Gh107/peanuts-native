@@ -47,6 +47,7 @@
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
+//! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
@@ -91,5 +92,6 @@ pub mod save_notice;
 pub mod sf;
 pub mod single_joy;
 pub mod swkbd;
+pub mod touch;
 pub mod udp_local;
 pub mod ue_malloc;
