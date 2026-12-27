@@ -2310,6 +2310,11 @@ typedef struct PnPresentConfig {
      */
     bool mailbox;
     /**
+     * `DM_VK_PRESENT_SCALE`: `false` = off/default (leave swapchain/target sizing untouched),
+     * `true` = `device` (clamp oversized guest swapchain/crop to surface dimensions, never upscaling beyond panel size).
+     */
+    bool present_scale_device;
+    /**
      * `DM_VK_LATENCY`: `1` measures input to screen times, `2` to `7` also compare a way to less of it (default `0`: off).
      */
     uint32_t latency;

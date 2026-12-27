@@ -2456,7 +2456,8 @@ public final class PnkStore {
             "DM_MEM_FILEBACK_KINDS=shader,texture",
             "DM_VK_IMG_DEAD=1",
             "DM_VK_IMG_COLD=1",
-            "DM_VK_PRUNE_MS=4"));
+            "DM_VK_PRUNE_MS=4",
+            "DM_VK_POOL_BLOCKS=1"));
 
     /** Emits safe generic runtime env lines from an installed kit's `profile/runtime.toml`, skipping keys in {@code alreadySet}. */
     public static List<String> runtimeEnvLines(File pnkRoot, String titleId, Set<String> alreadySet) {

@@ -13,7 +13,8 @@ final class RamSaver {
             "DM_MEM_FILEBACK_KINDS=shader,texture",
             "DM_VK_IMG_DEAD=1",
             "DM_VK_IMG_COLD=1",
-            "DM_VK_PRUNE_MS=4"
+            "DM_VK_PRUNE_MS=4",
+            "DM_VK_POOL_BLOCKS=1"
     );
 
     private RamSaver() {}

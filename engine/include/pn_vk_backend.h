@@ -8439,6 +8439,25 @@ void pn_vkb_pane_record(struct PnVkbPresent *present,
 int nxhost_pane(float x, float y, float w, float h, int most_w, int most_h, int rate, void *px);
 
 /**
+ * Computes aspect-preserving target dimensions capped at `(surface_w, surface_h)` when
+ * `device_mode` is true (`DM_VK_PRESENT_SCALE=device`).
+ *
+ * Writes the resulting dimensions to `out_w` and `out_h` and returns `true` when the output was
+ * clamped down from `(guest_w, guest_h)`. Returns `false` if pointers are null or unchanged.
+ *
+ * # Safety
+ *
+ * `out_w` and `out_h` must be null or valid writable pointers to `u32`.
+ */
+bool pn_vkb_present_scale_clamp(uint32_t guest_w,
+                                uint32_t guest_h,
+                                uint32_t surface_w,
+                                uint32_t surface_h,
+                                bool device_mode,
+                                uint32_t *out_w,
+                                uint32_t *out_h);
+
+/**
  * The surface on the launcher's `window`, for a swapchain that has none. false = the window cannot be presented to.
  *
  * # Safety
