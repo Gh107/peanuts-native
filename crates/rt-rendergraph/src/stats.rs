@@ -822,8 +822,11 @@ mod tests {
         assert_eq!(s, "abc");
     }
 
+    static UNP_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn unplaced_formats_delta_and_clears_when_unchanged() {
+        let _guard = UNP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut buf = [b'x' as c_char; 512];
         let name = c"storage buffer";
         let c0 = [1u64, 2, 3, 4, 5, 6];
@@ -1078,6 +1081,7 @@ mod tests {
 
     #[test]
     fn unplaced_all_six_kinds_report_delta_and_clear_when_unchanged() {
+        let _guard = UNP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut buf = [b'x' as c_char; 512];
         let _ = UNP_PREV.lock().map(|mut p| *p = [0; 6]);
         let c0 = [1u64, 2, 3, 4, 5, 6];

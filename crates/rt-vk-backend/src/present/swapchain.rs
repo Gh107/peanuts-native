@@ -1418,8 +1418,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            select_extent([1, u32::MAX], &caps, UPRIGHT, [100, 1], true),
-            ([1, u32::MAX], false)
+            select_extent([100, u32::MAX], &caps, UPRIGHT, [10, 1], true),
+            ([64, 2_748_779_069], true)
         );
     }
 }
