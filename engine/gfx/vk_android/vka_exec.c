@@ -568,8 +568,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_gp_commit(g_cb, fence);
     VkResult r = vk.vkEndCommandBuffer(g_cb);
 #ifdef TESTLAB_INJECT_SLOW
-    // Stall inside the recording timer so perf.soak sees the delay even when FPS is GPU-bound.
-    // Sleeping avoids boosting CPU clocks. 16 ms exceeds the 12 ms reference plus the 30% tolerance cap.
+    // Stall inside the recording timer so perf.soak sees the delay even when FPS is GPU-bound. Sleeping avoids boosting CPU clocks. 16 ms exceeds the 12 ms reference plus the 30% tolerance cap.
     usleep(16000);
 #endif
     g_rec_ns += now_ns() - g_sub_t0;
@@ -851,7 +850,8 @@ static void msh_state(void) {
     memcpy(d->b.push[0], s->b.push[0], sizeof s->b.push[0]);
     d->b.tex_base = s->b.tex_base; d->b.samp_base = s->b.samp_base;
     d->b.tex_first = s->b.tex_first; d->b.samp_first = s->b.samp_first;
-    d->b.base_instance = s->b.base_instance; d->b.samples = s->b.samples; d->inited = s->inited; d->chmask = s->chmask;
+    d->b.base_instance = s->b.base_instance; d->b.samples = s->b.samples; d->inited = s->inited;
+    d->chmask = s->chmask;
     d->s_ssbo[6] = s->s_ssbo[6]; d->s_ssbo[7] = s->s_ssbo[7];
     d->s_tex[6] = s->s_tex[6]; d->s_tex[7] = s->s_tex[7]; d->s_push = s->s_push;
     memset(d->bst, 0, sizeof d->bst); d->cprog = NULL;
