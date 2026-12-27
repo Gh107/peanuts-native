@@ -485,6 +485,7 @@ DM_VK_IMG_FLOAT	developer	Memory			text			both
 DM_VK_IMG_GPU_ONCE	developer	Memory			text			both						
 DM_VK_IMG_IDLE_WB	developer	Memory			text			both						
 DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for memory (lower it) or textures keep reloading (raise it)	number	512..8192 MiB|1024,2048,3072,4096	Measured from free memory	both	Too high a limit lets Android kill the game.					
+DM_VK_IMG_PARK	developer	Memory			text			both						
 DM_VK_IMG_PSI	advanced	Memory	Memory pressure guard	textures reload and stutter although the phone has free memory (Off gives the older behaviour)	toggle	Off=0;On=1	On: the texture cache shrinks when Android stalls on memory	both						
 DM_VK_IMG_RESERVE_MB	developer	Memory			text			both						
 DM_VK_IMG_RETYPE	developer	Memory			text			both						
@@ -494,6 +495,7 @@ DM_VK_INSTANCE	developer	Graphics			text			both
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
 DM_VK_LATENCY	developer	Diagnostics			text			both						
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
+DM_VK_LIGHT_ATLAS_PREFETCH	developer	Graphics			text			both						
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						
 DM_VK_LRZ_TOUCH	developer	Graphics			text			both						
@@ -557,8 +559,10 @@ DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both						
 DM_VK_POOL_BLOCKS	developer	Graphics			text			both						
 DM_VK_POOL_FB	developer	Memory			text			both						
+DM_VK_POOL_HANDLES	developer	Memory			text			both						
 DM_VK_POOL_RELAY	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						
+DM_VK_POOL_SWAP_LATE_LIVE	developer	Memory			text			both						
 DM_VK_POS_INVARIANT	developer	Graphics			text			both						
 DM_VK_PRECISE_POS	developer	Graphics			text		1 with Arm's driver, 0 with others	both						
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
