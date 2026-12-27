@@ -6,7 +6,9 @@
 //! (RGBA32F), the ambient occlusion (R8G8). With a depth buffer attached the same passes come out right (R8G8: more often),
 //! also with one that is neither loaded nor stored and that no draw tests against.
 //!
-//! One image serves them all, at least as large as the largest pass so far. The game's own depth state stays off: the pass's
+//! It has to be of the pass's own size: with one image for all of them, larger than most, the driver damages the target of
+//! some passes for seconds at a time (the soft layer the game blends over its scene), also when that image is cleared, stored
+//! or in plain memory. The last [`KEPT`] sizes are kept, a game that scales its resolution comes back to them. The game's own depth state stays off: the pass's
 //! record keeps "no depth buffer" (`PnVkbPass::df`), and only the pipelines learn of the image (`PnVkbPass::scratch`).
 
 use super::vk::*;
@@ -17,12 +19,13 @@ use rt_texture::format::depth_twin;
 use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// The targets seen to go wrong: R8G8_UNORM, R16_SFLOAT, R32G32B32A32_SFLOAT, B10G11R11_UFLOAT_PACK32.
 const FORMATS: [u32; 4] = [16, 76, 109, 122];
 const FORMAT_D16: i32 = 124;
-const STEP: u32 = 512;
+/// The sizes kept: Super Mario Odyssey has about a dozen at each of its resolutions.
+const KEPT: usize = 64;
 
 struct Scratch {
     size: [u32; 2],
@@ -34,12 +37,17 @@ struct Scratch {
 // SAFETY: the only pointer in it, `at.next`, is null.
 unsafe impl Send for Scratch {}
 
-static SCRATCH: Mutex<Option<Box<Scratch>>> = Mutex::new(None);
+/// Those there are, the one used last at the end.
+#[expect(
+    clippy::vec_box,
+    reason = "an attachment is read where it is until the pass has begun"
+)]
+static SCRATCH: Mutex<Vec<Box<Scratch>>> = Mutex::new(Vec::new());
 
 /// Which passes without a depth buffer get one.
 #[derive(Clone, Copy)]
 enum Scope {
-    /// Those seen to go wrong: into one image of [`FORMATS`].
+    /// Those seen to go wrong: into images of [`FORMATS`] only.
     Seen,
     /// Every one with a colour target (`DM_VK_SCRATCH_DEPTH=2`).
     All,
@@ -49,16 +57,21 @@ enum Scope {
 fn wanted(pass: &PnVkbPass, scope: Scope) -> bool {
     [pass.layers, pass.samples, pass.df, pass.sf] == [1, 1, 0, 0]
         && match scope {
-            Scope::Seen => pass.ncolor == 1 && FORMATS.contains(&pass.cf[0]),
+            Scope::Seen => {
+                let mut targets = pass.cf.iter().filter(|f| **f != 0).peekable();
+                targets.peek().is_some() && targets.all(|f| FORMATS.contains(f))
+            }
             Scope::All => pass.cf.iter().any(|f| *f != 0),
         }
 }
 
-/// The size of an image for a pass of `pass` pixels where there is one of `have`, None = that one will do. In steps, or a
-/// game's first small passes would each make another.
-fn grown(have: [u32; 2], pass: [u32; 2]) -> Option<[u32; 2]> {
-    let fit = |i: usize| have[i].max(pass[i].next_multiple_of(STEP));
-    (pass[0] > have[0] || pass[1] > have[1]).then(|| [fit(0), fit(1)])
+/// Moves the one that `fits` to the end of `kept`, the place of the one used last; false = there is none.
+fn take_last<T>(kept: &mut [T], fits: impl Fn(&T) -> bool) -> bool {
+    let Some(at) = kept.iter().rposition(fits) else {
+        return false;
+    };
+    kept[at..].rotate_left(1);
+    true
 }
 
 fn destroy(t: &Tex, x: &Scratch) {
@@ -133,14 +146,9 @@ impl Tex {
     /// The attachment for a pass of `size` pixels, null = there is none. `cmd` is outside a pass.
     fn scratch_depth(&self, size: [u32; 2], cmd: Handle) -> *const c_void {
         static SAID: AtomicI32 = AtomicI32::new(0);
-        /// One could not be made: larger ones are not tried again, the smaller passes keep the one there is.
-        static REFUSED: AtomicBool = AtomicBool::new(false);
+        static TOLD: AtomicI32 = AtomicI32::new(0);
         let mut kept = lock(&SCRATCH);
-        let have = kept.as_ref().map_or([0; 2], |x| x.size);
-        if let Some(size) = grown(have, size) {
-            if REFUSED.load(Relaxed) {
-                return null();
-            }
+        if !take_last(&mut kept, |x| x.size == size) {
             let mut new = Box::new(Scratch {
                 size,
                 image: 0,
@@ -154,9 +162,8 @@ impl Tex {
             });
             if let Err(why) = self.make_scratch(&mut new) {
                 destroy(self, &new);
-                REFUSED.store(true, Relaxed);
                 self.red_once(&SAID, || {
-                    format!("no scratch depth buffer of {size:?}: {why}; passes of that size into one image go without")
+                    format!("no scratch depth buffer of {size:?}: {why}; the pass goes without")
                 });
                 return null();
             }
@@ -182,14 +189,17 @@ impl Tex {
                     from_ref(&general).cast(),
                 );
             }
-            self.log(format!(
-                "scratch depth buffer for passes into one image without one: {size:?}"
-            ));
-            if let Some(old) = kept.replace(new) {
-                self.retire(destroy_scratch, Box::into_raw(old).cast());
+            if TOLD.swap(1, Relaxed) == 0 {
+                self.log(format!(
+                    "scratch depth buffers for passes without one, each of its pass's size: the first is {size:?}"
+                ));
             }
+            if kept.len() == KEPT {
+                self.retire(destroy_scratch, Box::into_raw(kept.remove(0)).cast());
+            }
+            kept.push(new);
         }
-        kept.as_ref().map_or(null(), |x| from_ref(&x.at).cast())
+        kept.last().map_or(null(), |x| from_ref(&x.at).cast())
     }
 
     /// The passes that get one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's default); `None`: no pass does.
@@ -238,7 +248,7 @@ fn with_scratch(mut key: PnVkbKey, scope: Scope) -> PnVkbKey {
 }
 
 /// The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
-/// with none that draws into one image of [`FORMATS`] it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+/// with none that draws into images of [`FORMATS`] only it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
 /// default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
 ///
 /// # Safety
@@ -272,7 +282,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_lone_target_of_the_formats_without_a_depth_buffer_wants_one() {
+    fn only_targets_of_the_formats_without_a_depth_buffer_want_one() {
         let mut lone = PnVkbPass {
             layers: 1,
             samples: 1,
@@ -284,8 +294,8 @@ mod tests {
             assert!(wanted(&lone, Scope::Seen), "{format}");
         }
         let others: [fn(&mut PnVkbPass); 6] = [
-            |p| p.cf[0] = 97, // R16G16B16A16F
-            |p| p.ncolor = 2,
+            |p| p.cf[0] = 97,                  // R16G16B16A16F
+            |p| (p.ncolor, p.cf[1]) = (2, 97), // beside one of the formats
             |p| p.layers = 6,
             |p| p.samples = 4,
             |p| p.df = 126,
@@ -302,8 +312,12 @@ mod tests {
             change(&mut other);
             assert_eq!(wanted(&other, Scope::All), i < 2, "{other:?}");
         }
+        // two targets, as the first pass of Super Mario Odyssey's glow has them, also with a gap between
+        (lone.ncolor, lone.cf) = (3, [122, 0, 122, 0, 0, 0, 0, 0]);
+        assert!(wanted(&lone, Scope::Seen));
         lone.cf = [0; 8];
         assert!(!wanted(&lone, Scope::All), "no colour target");
+        assert!(!wanted(&lone, Scope::Seen), "no colour target");
     }
 
     #[test]
@@ -347,12 +361,15 @@ mod tests {
     }
 
     #[test]
-    fn it_grows_to_the_largest_pass_and_never_shrinks() {
-        assert_eq!(grown([0, 0], [2, 1]), Some([512, 512]));
-        assert_eq!(grown([512, 512], [200, 112]), None);
-        assert_eq!(grown([512, 512], [1600, 900]), Some([2048, 1024]));
-        assert_eq!(grown([2048, 1024], [900, 1600]), Some([2048, 2048]));
-        assert_eq!(grown([2048, 1024], [2048, 1024]), None);
+    fn a_pass_gets_one_of_its_own_size_and_the_oldest_is_first_to_go() {
+        let mut kept = vec![[1600, 900], [800, 450], [200, 112]];
+        assert!(!take_last(&mut kept, |x| *x == [800, 448]), "a larger one");
+        assert_eq!(kept, [[1600, 900], [800, 450], [200, 112]]);
+        assert!(take_last(&mut kept, |x| *x == [1600, 900]));
+        assert_eq!(kept, [[800, 450], [200, 112], [1600, 900]]);
+        assert!(take_last(&mut kept, |x| *x == [1600, 900]));
+        assert_eq!(kept[0], [800, 450]);
+        assert!(!take_last(&mut Vec::<[u32; 2]>::new(), |_| true));
     }
 
     #[test]
