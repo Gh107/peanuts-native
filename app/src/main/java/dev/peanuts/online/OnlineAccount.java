@@ -281,7 +281,7 @@ public final class OnlineAccount {
         String key = noticeKey(p);
         if (!prefs.getBoolean(key, false)) {
             Sheet.Body box = new Sheet.Body(a);
-            for (String para : OnlineText.notice(p.displayName(), p.hostLabel(a))) box.text(para);
+            for (String para : OnlineText.notice(p.displayName(), p.hostLabel(a), p.has(OnlineCapability.OAUTH_SIGN_IN), p.has(OnlineCapability.PRESENCE))) box.text(para);
             box.note(OnlineText.NOTICE_SUBTITLE);
             AlertDialog.Builder builder = PUi.sheet(a, OnlineText.noticeTitle(p.displayName()), box)
                     .setPositiveButton(OnlineText.signInWith(p.displayName()), Feel.confirm((x, w) -> {

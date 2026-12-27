@@ -124,14 +124,21 @@ public final class OnlineText {
     }
     public static String noticeTitle(String provider) { return "Online play with " + provider; }
     public static String[] notice(String provider, String host) {
-        return new String[] {
-            "Online play connects a game to " + provider + " (" + host + "), an independent community service. It is not part of Peanuts Native or Nintendo.",
-            provider + " gets your " + provider + " account, the game and its version, and your internet address.",
-            "In a match, the other players' consoles and phones connect to yours directly and see your name and internet address.",
-            "Your friends on " + provider + " see which game you play only after you turn on Show friends what I play, on your Online account in Settings › Users.",
-            provider + "'s own rules and privacy policy apply there. Only games tested for online play go online, and only without mods and cheats.",
-            "You sign in on " + host + ". Peanuts never asks for your password.",
-        };
+        return notice(provider, host, true, true);
+    }
+    public static String[] notice(String provider, String host, boolean oauthSignIn, boolean hasPresence) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add("Online play connects a game to " + provider + " (" + host + "), an independent community service. It is not part of Peanuts Native or Nintendo.");
+        lines.add(provider + " gets your " + provider + " account, the game and its version, and your internet address.");
+        lines.add("In a match, the other players' consoles and phones connect to yours directly and see your name and internet address.");
+        if (hasPresence) {
+            lines.add("Your friends on " + provider + " see which game you play only after you turn on Show friends what I play, on your Online account in Settings › Users.");
+        }
+        lines.add(provider + "'s own rules and privacy policy apply there. Only games tested for online play go online, and only without mods and cheats.");
+        lines.add(oauthSignIn
+                ? "You sign in on " + host + ". Peanuts never asks for your password."
+                : "You sign in with your " + provider + " account in Peanuts. Your password is sent once over HTTPS to " + host + " and is never saved.");
+        return lines.toArray(new String[0]);
     }
     public static String connectedNote(String provider, String user, String username) {
         return user + " is connected to " + provider + (username == null || username.isEmpty() ? "." : " as " + username + ".");
