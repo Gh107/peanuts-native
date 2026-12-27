@@ -5591,7 +5591,17 @@ void pn_vkb_bind_reuse_reset(void);
 void pn_vkb_bind_reuse_invalidate_push(int32_t which);
 
 /**
- * Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, deferred UB, compute, etc.).
+ * Invalidates live stage cache entries whose UBO or read-only SSBO range overlaps
+ * `[dst, dst + size)`, and clears graphics fast-push state if an active stage slot was
+ * invalidated.
+ *
+ * # Safety
+ * Called on the recording thread only.
+ */
+void pn_vkb_bind_reuse_invalidate_ub(uint64_t dst, uint64_t size, uint64_t ub_range);
+
+/**
+ * Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, compute, etc.).
  *
  * # Safety
  * Called on the recording thread only.
