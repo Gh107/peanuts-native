@@ -417,12 +417,7 @@ impl Run {
     /// startup prewarm or on-demand gameplay pipeline compiles. Returns `false` if aborted or done.
     fn gameplay_backoff(&self, host: &Host, first: bool) -> bool {
         loop {
-            if BUILDS.skipped() || self.low_memory.load(SeqCst) || self.work_exhausted(first) {
-                return false;
-            }
-            if self.only
-                && prewarm_should_stop(host.available_mb(), self.total_mb, self.least_mb.into())
-            {
+            if BUILDS.skipped() {
                 return false;
             }
             let gameplay = !startup::counting();
@@ -451,6 +446,17 @@ impl Run {
                     sleep(Duration::from_millis(25));
                 }
                 return true;
+            }
+            if self.low_memory.load(SeqCst)
+                || self.work_exhausted(first)
+                || (self.only
+                    && prewarm_should_stop(
+                        host.available_mb(),
+                        self.total_mb,
+                        self.least_mb.into(),
+                    ))
+            {
+                return false;
             }
             sleep(Duration::from_millis(250));
             if BUILDS.skipped() {
