@@ -1,9 +1,5 @@
-// NVN2 task and mesh draws through compute (engine/gfx/vk_android/vka_memu_spv.c), on the Mac: the hand-written fixtures in memu/ (the translator's task and mesh forms:
-// triangles with a payload and the workgroup ID, points with a point size, a per-primitive location and the cull array, a task module, a pixel shader of a
-// per-primitive input) converted (the task / mesh module to GLCompute, the vertex shader of each mesh layout, the pixel shader made flat), checked by structure and,
-// when spirv-val is on the PATH, by validation (--target-env vulkan1.3). DM_VK_MEMU_LIB=<dmsh_vk.lib> converts and validates every task and mesh module of a real
-// library and every pixel shader of per-primitive inputs, as the replay makes them (the specialization constants folded first, GL depth 0 and 1); with DM_VK_MEMU_OUT=<folder>
-// each module (GL depth 0) is written there as <key>.in.spv (folded) and <key>.cs.spv / .vs.spv / .flat.spv, for a look with spirv-dis or an interpreter
+// NVN2 task/mesh compute emulation unit test (engine/gfx/vk_android/vka_memu_spv.c): hand-written fixtures in memu/ converted, checked by structure and spirv-val (--target-env vulkan1.3).
+// DM_VK_MEMU_LIB=<dmsh_vk.lib> converts and validates every task/mesh/per-prim FS in a real library; DM_VK_MEMU_OUT=<dir> dumps GL-depth-0 .in/.cs/.vs/.flat.spv files.
 #include "../../gfx/vk_android/vka_memu_spv.h"
 #include "../../gfx/vk_android/vka_memu_abi.h"
 #include "../../gfx/vk_android/vka_memu_order.h"
@@ -67,36 +63,27 @@ static int convert(const uint32_t *w, size_t nw, int gl, const char *tag, vka_me
     return ok;
 }
 
-// A batch's entries matched to the draws replayed (vka_memu_order.h): a record met twice in one look-ahead (one command list called for the depth prepass, then for
-// the colour pass, another program bound between) has an entry per meeting, taken in order; the old lookup (the record's first entry) gave the second meeting the first's
 static void t_order(void) {
-    static const char rec[4] = {0};   // three draw records: a, b, c
+    static const char rec[4] = {0};
     const void *a = &rec[0], *b = &rec[1], *c = &rec[2];
     vka_memu_order o; vka_memu_order_reset(&o);
-    // the look-ahead met a, b (the prepass), then a, b again (the colour pass), then c
     CHECK(vka_memu_order_add(&o, a) == 0 && vka_memu_order_add(&o, b) == 1 && vka_memu_order_add(&o, a) == 2 && vka_memu_order_add(&o, b) == 3 && vka_memu_order_add(&o, c) == 4, "entries in walk order");
     CHECK(vka_memu_order_find(&o, a) == 0 && vka_memu_order_find(&o, a) == 0, "find does not take");
     CHECK(vka_memu_order_take(&o, a) == 0 && vka_memu_order_take(&o, b) == 1, "prepass meetings: entries 0, 1");
-    CHECK(vka_memu_order_find(&o, a) == 2, "after the prepass, record a still has an entry (the colour pass's)");
-    CHECK(vka_memu_order_take(&o, a) == 2 && vka_memu_order_take(&o, b) == 3, "colour pass meetings: entries 2, 3, not the prepass's 0, 1");
-    CHECK(vka_memu_order_take(&o, a) == -1 && o.next == 4 && vka_memu_order_find(&o, b) == -1, "a third meeting of a has no entry (the replay looks ahead again), the cursor unchanged");
+    CHECK(vka_memu_order_find(&o, a) == 2, "after the prepass, record a still has an entry");
+    CHECK(vka_memu_order_take(&o, a) == 2 && vka_memu_order_take(&o, b) == 3, "colour pass meetings: entries 2, 3");
+    CHECK(vka_memu_order_take(&o, a) == -1 && o.next == 4 && vka_memu_order_find(&o, b) == -1, "third meeting of a has no entry");
     CHECK(vka_memu_order_take(&o, c) == 4 && o.next == 5, "c");
-    // a draw the replay does not meet (a render condition skipped it) is passed over
     vka_memu_order_reset(&o); vka_memu_order_add(&o, a); vka_memu_order_add(&o, b); vka_memu_order_add(&o, c);
     CHECK(vka_memu_order_take(&o, b) == 1 && vka_memu_order_find(&o, a) == -1 && vka_memu_order_take(&o, c) == 2, "an entry not met is passed over");
-    // past game barriers: entries 0, 1 before any, 2 after one, 3 and 4 after two. The replay took entry 0 and the first barrier inside the pass, then met the second
-    // one and did not take it (it ended the pass): entries 3 and 4 go, 1 and 2 stay; a cut at no barrier taken leaves only those before the first
-    {
-        uint16_t bar[5] = {0, 0, 1, 2, 2};
-        vka_memu_order_reset(&o); for (int i = 0; i < 5; i++) vka_memu_order_add(&o, i == 4 ? c : i & 1 ? b : a);
-        CHECK(vka_memu_order_take(&o, a) == 0, "entry 0 taken");
-        CHECK(vka_memu_order_cut(&o, bar, 1) == 2 && o.n == 3 && o.next == 1, "a barrier not taken after one taken: 2 entries dropped (n %d next %d)", o.n, o.next);
-        CHECK(vka_memu_order_find(&o, c) == -1 && vka_memu_order_take(&o, b) == 1 && vka_memu_order_take(&o, a) == 2, "c's entry is gone, b and a's later meeting stay");
-        CHECK(vka_memu_order_cut(&o, bar, 1) == 0 && o.n == 3, "nothing past it: no entry dropped");
-        vka_memu_order_reset(&o); for (int i = 0; i < 5; i++) vka_memu_order_add(&o, a);
-        CHECK(vka_memu_order_take(&o, a) == 0 && vka_memu_order_take(&o, a) == 1 && vka_memu_order_cut(&o, bar, 0) == 3 && o.n == 2 && o.next == 2, "the first barrier not taken: the entries before it stay");
-    }
-    // full
+    uint16_t bar[5] = {0, 0, 1, 2, 2};
+    vka_memu_order_reset(&o); for (int i = 0; i < 5; i++) vka_memu_order_add(&o, i == 4 ? c : i & 1 ? b : a);
+    CHECK(vka_memu_order_take(&o, a) == 0, "entry 0 taken");
+    CHECK(vka_memu_order_cut(&o, bar, 1) == 2 && o.n == 3 && o.next == 1, "barrier cut drops 2 trailing entries");
+    CHECK(vka_memu_order_find(&o, c) == -1 && vka_memu_order_take(&o, b) == 1 && vka_memu_order_take(&o, a) == 2, "remaining entries stay");
+    CHECK(vka_memu_order_cut(&o, bar, 1) == 0 && o.n == 3, "nothing past it: no entry dropped");
+    vka_memu_order_reset(&o); for (int i = 0; i < 5; i++) vka_memu_order_add(&o, a);
+    CHECK(vka_memu_order_take(&o, a) == 0 && vka_memu_order_take(&o, a) == 1 && vka_memu_order_cut(&o, bar, 0) == 3 && o.n == 2 && o.next == 2, "first barrier cut keeps entries before it");
     vka_memu_order_reset(&o); for (int i = 0; i < VKA_MEMU_ORDER_MAX; i++) vka_memu_order_add(&o, a);
     CHECK(vka_memu_order_add(&o, b) == -1 && o.n == VKA_MEMU_ORDER_MAX, "a full batch takes no more");
 }
@@ -118,31 +105,44 @@ int main(void) {
     t_order();
     t_feeds();
     char err[256]; vka_memu_layout L; size_t on;
-    // The layouts
     CHECK(vka_memu_layout_of(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, &L, err, sizeof err), "triangle mesh layout (%s)", err);
-    CHECK(!L.task && L.max_v == 64 && L.max_p == 126 && !L.points && L.nvloc == 2 && L.vloc[0] == 0 && L.vloc[1] == 2 && !L.nploc && L.vw == 12 && L.indexed && L.payload_words == 8 && L.threads == 32,
-          "triangle mesh: 64 / 126, locations 0 and 2, 12 words a vertex, indexed, 8 payload words (v %u p %u n %d vw %u idx %d pl %u)", L.max_v, L.max_p, L.nvloc, L.vw, L.indexed, L.payload_words);
+    CHECK(!L.task && L.max_v == 64 && L.max_p == 126 && !L.points && L.nvloc == 2 && L.vloc[0] == 0 && L.vloc[1] == 2 && !L.nploc && L.vw == 12 && L.indexed && L.payload_words == 8 && L.threads == 32, "triangle mesh layout");
     uint32_t rec[32] = {0}; vka_memu_rec_mesh(&L, rec);
     CHECK(rec[VKA_MEMU_R_VSTRIDE] == 64 * 12 && rec[VKA_MEMU_R_PSTRIDE] == 126 * 3 && rec[VKA_MEMU_R_DRAWV] == 378 && (rec[VKA_MEMU_R_FLAGS] & VKA_MEMU_F_INDEXED), "indexed record words");
     CHECK(vka_memu_layout_of(MEMU_MESH_PTS, sizeof MEMU_MESH_PTS / 4, &L, err, sizeof err), "points mesh layout (%s)", err);
-    CHECK(L.points && L.point_size && L.cull && L.nploc == 1 && L.ploc[0] == 1 && !L.nvloc && L.vw == 5 && L.pw == 6 && !L.indexed && !L.payload_words,
-          "points mesh: point size, cull, per-primitive location 1, 5 words a vertex, 6 a point, expanded (vw %u pw %u)", L.vw, L.pw);
+    CHECK(L.points && L.point_size && L.cull && L.nploc == 1 && L.ploc[0] == 1 && !L.nvloc && L.vw == 5 && L.pw == 6 && !L.indexed && !L.payload_words, "points mesh layout");
     memset(rec, 0, sizeof rec); vka_memu_rec_mesh(&L, rec);
     CHECK(rec[VKA_MEMU_R_VSTRIDE] == 32 * 5 + 32 * 6 && rec[VKA_MEMU_R_VSTRIDE] == rec[VKA_MEMU_R_PSTRIDE] && rec[VKA_MEMU_R_DRAWV] == 32 && (rec[VKA_MEMU_R_FLAGS] & VKA_MEMU_F_INTERLEAVED), "interleaved record words");
     CHECK(vka_memu_layout_of(MEMU_TASK, sizeof MEMU_TASK / 4, &L, err, sizeof err) && L.task && L.payload_words == 8, "task layout (%s)", err);
     CHECK(!vka_memu_layout_of(MEMU_FS_PRIM, sizeof MEMU_FS_PRIM / 4, &L, err, sizeof err), "a pixel shader is no task or mesh module");
-    // The conversions
     convert(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, "mesh_tri", &L);
     convert(MEMU_MESH_PTS, sizeof MEMU_MESH_PTS / 4, 0, "mesh_pts", &L);
     convert(MEMU_TASK, sizeof MEMU_TASK / 4, 0, "task", &L);
     {   // the converted triangle mesh stores every word of its outputs into the arena: 4 (position) + 1 (z again) + 4 (location 0) + 1 (location 2's component) + 3 (indices)
-        size_t n; uint32_t *o = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, &n, err, sizeof err);
+        size_t n, sn = sizeof MEMU_MESH_TRI / 4; int in_bar = count_op(MEMU_MESH_TRI, sn, 224);
+        uint32_t *o = vka_memu_cs(MEMU_MESH_TRI, sn, &n, err, sizeof err);
         CHECK(o && count_op(o, n, 62) >= 13, "13 word stores into the arena at least (%d stores)", o ? count_op(o, n, 62) : -1);
+        CHECK(o && count_op(o, n, 246) == 1 && count_op(o, n, 224) == in_bar + 1 && count_var(o, n, 4) == 1, "default path: OpLoopMerge, WG payload, prologue barrier");
         int bind = 0; for (size_t i = 5; o && i < n; i += o[i] >> 16) if ((o[i] & 0xffff) == 71 && o[i + 2] == 33 && (o[i + 3] == VKA_MEMU_ARENA_BINDING || o[i + 3] == VKA_MEMU_REC_BINDING)) bind++;
         CHECK(bind == 2, "the arena and the records bound at VKA_MEMU_ARENA_BINDING / _REC_BINDING");
         // position invariance: each floating-point result NoContraction, once (the fixture's OpFMul, and its OpFAdd that already was)
         CHECK(o && count_dec(o, n, 42) == 2, "the OpFMul and the OpFAdd NoContraction, each once (%d)", o ? count_dec(o, n, 42) : -1);
         free(o);
+    }
+    {   // direct payload path on eligible mesh fixture, plus fail-closed fallback on OpStore into payload chain %30
+        size_t n, sn = sizeof MEMU_MESH_TRI / 4; int in_bar = count_op(MEMU_MESH_TRI, sn, 224);
+        uint32_t *o = vka_memu_cs_ex(MEMU_MESH_TRI, sn, VKA_MEMU_CS_DIRECT_PAYLOAD, &n, err, sizeof err);
+        CHECK(o && count_var(o, n, 4) == 0 && count_op(o, n, 224) == in_bar && count_op(o, n, 246) == 1 && count_var(o, n, 5402) == 0 && validate(o, n, "mesh_tri_direct"), "direct payload: no WG/prologue barrier, loop kept (%s)", err);
+        free(o);
+        o = vka_memu_cs_ex(MEMU_MESH_PTS, sizeof MEMU_MESH_PTS / 4, VKA_MEMU_CS_DIRECT_PAYLOAD, &n, err, sizeof err); CHECK(o && validate(o, n, "mesh_pts_direct"), "mesh_pts direct valid"); free(o);
+        o = vka_memu_cs_ex(MEMU_TASK, sizeof MEMU_TASK / 4, VKA_MEMU_CS_DIRECT_PAYLOAD, &n, err, sizeof err); CHECK(o && validate(o, n, "task_direct"), "task direct valid"); free(o);
+        uint32_t *bad = malloc((sn + 3) * 4); CHECK(bad, "alloc fail-closed fixture");
+        if (bad) {
+            memcpy(bad, MEMU_MESH_TRI, (sn - 2) * 4); bad[sn - 2] = (3u << 16) | 62; bad[sn - 1] = 0x30; bad[sn] = 0x13; bad[sn + 1] = MEMU_MESH_TRI[sn - 2]; bad[sn + 2] = MEMU_MESH_TRI[sn - 1];
+            o = vka_memu_cs_ex(bad, sn + 3, VKA_MEMU_CS_DIRECT_PAYLOAD, &n, err, sizeof err);
+            CHECK(o && count_var(o, n, 4) == 1 && count_op(o, n, 224) == in_bar + 1 && validate(o, n, "mesh_tri_fallback"), "fail-closed fallback keeps WG/prologue barrier (%s)", err);
+            free(o); free(bad);
+        }
     }
     {   // the pixel shader made flat
         uint32_t *o = vka_memu_fs_flat(MEMU_FS_PRIM, sizeof MEMU_FS_PRIM / 4, &on, err, sizeof err);

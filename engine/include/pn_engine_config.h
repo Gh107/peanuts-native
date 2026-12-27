@@ -2279,6 +2279,10 @@ typedef struct PnVulkanDevConfig {
      * `DM_COMPAT`: the fix table of the signed kits applies (default `true`; `0` = no row applies).
      */
     bool compat;
+    /**
+     * `DM_VK_MESH_PAYLOAD_DIRECT`: read mesh task payloads directly from the arena instead of copying via workgroup memory (default `false`).
+     */
+    bool mesh_payload_direct;
 } PnVulkanDevConfig;
 
 /**

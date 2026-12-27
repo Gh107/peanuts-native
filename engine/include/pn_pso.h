@@ -910,6 +910,43 @@ int32_t pn_pso_img_float_rule(uint32_t decl,
                               int32_t decl_views);
 
 /**
+ * C ABI of [`memu_fs_flat`]: returns a `malloc`'d SPIR-V buffer (caller calls `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null `out_nw` must be writable;
+ * non-null `err` must point to `errn` writable bytes.
+ */
+uint32_t *pn_pso_memu_fs_flat(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
+
+/**
+ * C ABI of [`memu_vs_locs`].
+ *
+ * # Safety
+ * `vloc` must be null or point to `max(0, nvloc)` readable bytes;
+ * `ploc` must be null or point to `max(0, nploc)` readable bytes.
+ */
+uint64_t pn_pso_memu_vs_locs(const uint8_t *vloc,
+                             int32_t nvloc,
+                             const uint8_t *ploc,
+                             int32_t nploc);
+
+/**
+ * C ABI of [`memu_fs_input_locs`]: 1 on success with `*mask` written, else 0 (`*mask = 0`).
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words; `mask` must be null or writable.
+ */
+int32_t pn_pso_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask);
+
+/**
+ * C ABI of [`memu_payload_direct_ok`]: 1 when eligible for direct arena payload reads, else 0.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words.
+ */
+int32_t pn_pso_memu_payload_direct_ok(const uint32_t *w, size_t nw, uint32_t payload);
+
+/**
  * Hands over the device (once, before any module is made; later calls change nothing).
  *
  * # Safety

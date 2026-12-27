@@ -509,6 +509,9 @@ impl PnEngineConfig {
         {
             self.dev.mesh_emu = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_MESH_PAYLOAD_DIRECT") {
+            self.dev.mesh_payload_direct = parse_c_bool(&v).unwrap_or(false);
+        }
         if let Some(v) = get_nonempty("DM_VK_DEVICE_FAULT") {
             self.dev.device_fault_env_set = true;
             self.dev.device_fault = parse_c_bool(&v).unwrap_or(true);

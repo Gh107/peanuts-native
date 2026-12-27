@@ -30,6 +30,7 @@ pub mod img_retype;
 pub mod input_remap;
 mod layouts;
 pub mod learned;
+pub mod memu_spv;
 pub mod module;
 #[cfg(test)]
 #[path = "../tests/modules/mod.rs"]
@@ -101,6 +102,11 @@ pub use img_decl::{
 pub use img_floatize::img_floatize;
 pub use img_retype::img_retype;
 pub use input_remap::input_remap;
+pub use memu_spv::{
+    memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok, memu_vs_locs,
+    pn_pso_memu_fs_flat, pn_pso_memu_fs_input_locs, pn_pso_memu_payload_direct_ok,
+    pn_pso_memu_vs_locs,
+};
 pub use msaa_to_1x::{PnClassMasks, msaa_to_1x, pn_pso_class_masks, pn_pso_retyped_dim};
 pub use pool_fb::{
     PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pool_fb, relay_pixel,

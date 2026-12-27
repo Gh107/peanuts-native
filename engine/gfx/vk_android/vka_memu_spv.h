@@ -29,12 +29,10 @@ int vka_memu_layout_of(const uint32_t *w, size_t nw, vka_memu_layout *L, char *e
 // The record words a mesh draw of this layout takes from the host (vka_memu_abi.h): VKA_MEMU_R_VSTRIDE, _PSTRIDE, _VW, _MAXV, _DRAWV and the VKA_MEMU_F_INDEXED /
 // _INTERLEAVED flags
 void vka_memu_rec_mesh(const vka_memu_layout *L, uint32_t rec[32]);
-
-// The task or mesh module w as a GLCompute module (malloc'd, *out_nw words; NULL with the reason in err): its entry point dispatched over the draw's workgroups
-// (WorkgroupId.x + WorkgroupId.y x NumWorkgroups.x, past VKA_MEMU_R_NTASK / _TOTAL returning), its record at the push constant. A task module writes its payload and its
-// mesh workgroup count into the arena where OpEmitMeshTasksEXT was; a mesh module finds its task by a binary search of the offsets and copies that task's payload into
-// its own workgroup memory, and stores its vertices and primitives into the arena where it stored its outputs (no OpSetMeshOutputsEXT). Its workgroup index is the one
-// the program reads as WorkgroupId (CtaId): its index among its task's mesh workgroups, or, without a task, the draw's first workgroup plus its own index (task: the same)
+// The task or mesh module w as a GLCompute module (malloc'd, *out_nw words; NULL with err): WorkgroupId.x + WorkgroupId.y x NumWorkgroups.x, push constant record; task writes
+// payload + count at OpEmitMeshTasksEXT; mesh binary-searches its task, reads/copies payload, stores outputs into arena (no OpSetMeshOutputsEXT).
+#define VKA_MEMU_CS_DIRECT_PAYLOAD 1u
+uint32_t *vka_memu_cs_ex(const uint32_t *w, size_t nw, uint32_t flags, size_t *out_nw, char *err, size_t errn);
 uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
 // The vertex shader that draws a mesh layout's arena words: indexed (VertexIndex = the arena vertex) or expanded (VertexIndex = slot x DRAWV + primitive x corners +
 // corner), with Position (Invariant), PointSize for points, every per-vertex location, and every per-primitive location as an output of each of its corners. Set 0

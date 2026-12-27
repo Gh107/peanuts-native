@@ -261,6 +261,8 @@ pub struct PnVulkanDevConfig {
     pub robust_buffer: i32,
     /// `DM_COMPAT`: the fix table of the signed kits applies (default `true`; `0` = no row applies).
     pub compat: bool,
+    /// `DM_VK_MESH_PAYLOAD_DIRECT`: read mesh task payloads directly from the arena instead of copying via workgroup memory (default `false`).
+    pub mesh_payload_direct: bool,
 }
 
 impl Default for PnVulkanDevConfig {
@@ -304,6 +306,7 @@ impl Default for PnVulkanDevConfig {
             worker_enabled: true,
             robust_buffer: -1,
             compat: true,
+            mesh_payload_direct: false,
         }
     }
 }
