@@ -4504,6 +4504,15 @@ typedef struct PnVkbSwapchain {
     uint32_t scaled_w;
     uint32_t scaled_h;
     /**
+     * Oriented panel extent and surface extent limits when this swapchain was created.
+     */
+    uint32_t panel_w;
+    uint32_t panel_h;
+    uint32_t cap_min_w;
+    uint32_t cap_min_h;
+    uint32_t cap_max_w;
+    uint32_t cap_max_h;
+    /**
      * Whether `DM_VK_PRESENT_SCALE=device` was active (not overridden) when this swapchain was created.
      */
     bool scaled_device;

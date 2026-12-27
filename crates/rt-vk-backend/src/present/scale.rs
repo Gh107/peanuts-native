@@ -2,8 +2,10 @@
 // Copyright (C) 2026 davdxpx
 //! Pure aspect-preserving present/swapchain dimension clamping for `DM_VK_PRESENT_SCALE=device`.
 //!
-//! Used by [`super::swapchain`] when `DM_VK_PRESENT_SCALE=device` is active and no GPU
-//! screen-scaling pass (SGSR 1, FSR 1, CRT, frame generation) overrides it.
+//! Exposes the validated downscaling math and C ABI helper [`pn_vkb_present_scale_clamp`] for
+//! clamping oversized guest dimensions to the surface size without upscaling. Note that
+//! [`super::swapchain`] keeps the swapchain at the panel's aspect ratio (uniform scale) so
+//! Android SurfaceFlinger never stretches the buffer across mismatched window dimensions.
 
 /// Clamps oversized guest swapchain or crop dimensions to the Android surface size while
 /// preserving aspect ratio when `device_mode` is enabled (`DM_VK_PRESENT_SCALE=device`).

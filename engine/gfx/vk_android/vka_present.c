@@ -375,7 +375,7 @@ static int present_one(const pq_item *it) {
     int cx = 0, cy = 0, cw = im ? (int)im->w : 1, ch = im ? (int)im->h : 1;
     if (it->has_crop && it->crop[2] > 0 && it->crop[3] > 0) { cx = it->crop[0]; cy = it->crop[1]; cw = it->crop[2]; ch = it->crop[3];
         if (im && im->rsc && !vka_rs_rect(im, &cx, &cy, &cw, &ch)) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; } }   // the game's crop in a scaled window texture's pixels (all of it when nothing is left of the crop)
-    pn_vkb_swapchain_note_source(g_vkp, &g_sc, im ? (uint32_t)cw : 0, im ? (uint32_t)ch : 0, fsr_wanted(), g_fg_on || nxhost_framegen_enabled());
+    pn_vkb_swapchain_note_source(g_vkp, &g_sc, im && !it->src ? (uint32_t)cw : 0, im && !it->src ? (uint32_t)ch : 0, fsr_wanted(), g_fg_on || nxhost_framegen_enabled());
     int ew = (int)(rot_quarter(g_sc.turn) ? g_sc.height : g_sc.width), eh = (int)(rot_quarter(g_sc.turn) ? g_sc.width : g_sc.height);   // the display, as the user sees it
     // Fit (keep aspect) or stretch to the whole display (DM_VK_STRETCH), at DM_VK_PICTURE_SIZE % of that, placed by nxhost_picture_place; all live (the in-game panel
     // sends the switches through DM_CTL and gives the launcher's touch mapping the same rectangle, PictureFit.rect)
