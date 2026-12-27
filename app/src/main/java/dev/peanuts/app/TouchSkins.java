@@ -35,6 +35,7 @@ public final class TouchSkins extends Activity {
     private static final int IMPORT = 1;
 
     private TouchControls preview;
+    private PeanutBackgroundView bg;
     private LinearLayout rows;
     private String titleId;
 
@@ -63,7 +64,9 @@ public final class TouchSkins extends Activity {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 900);
         titleId = getIntent().getStringExtra("title_id");
@@ -82,6 +85,32 @@ public final class TouchSkins extends Activity {
     }
 
     /** The rows, built again after each change */
+    @Override protected void onResume() {
+        super.onResume();
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     private void fill() {
         rows.removeAllViews();
         SharedPreferences p = prefs();

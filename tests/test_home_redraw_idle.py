@@ -84,6 +84,22 @@ class Ambient(unittest.TestCase):
                       'the clock views keep the plain clock: Home\'s layer and the game\'s start screen line up across processes')
         self.assertIn('double t = BackgroundFlow.ms(v) / 1000.0;', method(read(UI / 'Backdrop.java'), 'public static boolean draw(View v, Canvas c) {'))
 
+    def test_extra_pages_animate_seamlessly(self):
+        v = read(BANANA / 'PeanutBackgroundView.java')
+        self.assertIn('private static double sharedPhase;', v)
+        self.assertIn('phase = sharedPhase;', v)
+        self.assertIn('sharedPhase = phase;', v)
+        lp = read(REPO / 'app/src/main/java/dev/peanuts/local/LocalPage.java')
+        self.assertIn('bg.stopWhenIdle();', lp)
+        self.assertIn('if (bg != null) bg.setRunning(true);', lp)
+        drv = read(UI / 'DriverActivity.java')
+        self.assertIn('bg.stopWhenIdle();', drv)
+        self.assertIn('if (bg != null) bg.setRunning(true);', drv)
+        for f in ('ThemePage.java', 'UpdatePage.java'):
+            s = read(UI / f)
+            self.assertIn('bg.setRunning(true)', s, f)
+            self.assertNotIn('stopWhenIdle', s, f)
+
     def test_glass_follows_only_a_moving_background(self):
         glass = read(UI / 'Glass.java')
         self.assertIn('boolean live = now - liveAt >= LIVE_MS && Backdrop.live(r);', glass)

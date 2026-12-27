@@ -66,7 +66,8 @@ public final class UpdatePage extends Activity {
 
     // ---- The page
 
-    private boolean notesOnly, wide, followed;
+    private boolean notesOnly, wide, followed, resumed;
+    private PeanutBackgroundView bg;
     private FrameLayout frame;
     private LinearLayout state, notes;
     private ScrollView notesScroll;
@@ -108,6 +109,18 @@ public final class UpdatePage extends Activity {
         update();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         Updates.unlisten(changed);
         if (!notesOnly) Updates.onPage(false);
@@ -144,7 +157,9 @@ public final class UpdatePage extends Activity {
     private void build() {
         wide = !notesOnly && getResources().getConfiguration().screenWidthDp >= 600;   // the changelog is one column as wide as the window allows
         frame.removeAllViews();
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        if (resumed) bg.setRunning(true);
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         shown = null;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);

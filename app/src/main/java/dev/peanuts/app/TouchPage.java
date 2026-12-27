@@ -52,6 +52,7 @@ public final class TouchPage extends Activity {
             {"Offset across", "Left", "Right"}, {"Offset up and down", "Up", "Down"}};
 
     private TouchControls preview;
+    private PeanutBackgroundView bg;
     private PUi.Setting shownRow, gamesRow, colorsRow, skinRow, feelRow;
     private String titleId;   // one game's page (its game page's Controls): its own settings, else null for every game
     private final java.util.List<Runnable> sliders = new java.util.ArrayList<>();   // each slider reads its pref again (back on the page, after Import)
@@ -77,7 +78,9 @@ public final class TouchPage extends Activity {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 900);
         titleId = getIntent().getStringExtra("title_id");
@@ -196,6 +199,8 @@ public final class TouchPage extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
         refresh();
         String msg = getIntent().getStringExtra("import_toast");
         if (msg != null) {
@@ -207,6 +212,26 @@ public final class TouchPage extends Activity {
     }
 
     /** What may have changed since the rows were built (the editor, Colors, a game's quick menu, Import): read again */
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     private void refresh() {
         preview.reload();
         preview.setBackdrop(EditorBackdrop.load(this, titleId));   // a game played since may have left a newer frame

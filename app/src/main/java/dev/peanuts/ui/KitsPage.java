@@ -63,6 +63,7 @@ public final class KitsPage extends Activity {
     private FrameLayout filters;
     private ImageView bin;
     private String said;   // what the banner says now
+    private PeanutBackgroundView bg;
     private String refused;   // why the last check brought nothing though there is a network, null when it did
     private int built;   // the list's build: rows of an older one are not added any more
 
@@ -74,7 +75,9 @@ public final class KitsPage extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.addView(header());
@@ -121,7 +124,24 @@ public final class KitsPage extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); KitWork.listen(onWork); KitsAhead.listen(onWork); work(); }
+    @Override protected void onResume() { super.onResume(); Ambient.poke(android.os.SystemClock.uptimeMillis()); if (bg != null) bg.setRunning(true); }
+    @Override protected void onPause() { if (bg != null) bg.setRunning(false); super.onPause(); }
     @Override protected void onStop() { KitWork.unlisten(onWork); KitsAhead.unlisten(onWork); super.onStop(); }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
+    }
 
     @Override public boolean onKeyUp(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_BUTTON_B) { leave(); return true; }

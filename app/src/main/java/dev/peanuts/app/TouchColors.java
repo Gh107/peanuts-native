@@ -32,6 +32,7 @@ public final class TouchColors extends Activity {
             0x23964B, 0x2EB88A, 0x0096C8, 0x2D5FCD, 0x6A4BC4, 0xC2378C, 0x8A5A3C, 0x9A6400};
 
     private TouchControls preview;
+    private PeanutBackgroundView bg;
     private LinearLayout content, rows;
 
     static void open(Activity a) { a.startActivity(new Intent(a, TouchColors.class)); }
@@ -53,7 +54,9 @@ public final class TouchColors extends Activity {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         content = PUi.page(this, frame, 900);
         content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Colors", "For all games", null));
@@ -68,6 +71,32 @@ public final class TouchColors extends Activity {
     }
 
     /** The rows, built again after each change so every value is current */
+    @Override protected void onResume() {
+        super.onResume();
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     private void fill() {
         rows.removeAllViews();
         ControlsDoc.Look now = look(this);

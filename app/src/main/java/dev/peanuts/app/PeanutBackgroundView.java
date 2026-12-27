@@ -30,6 +30,7 @@ public final class PeanutBackgroundView extends View implements Choreographer.Fr
     private Bitmap banana;
     private boolean wanted, attached, posted, idleStops;
     private long lastNs;
+    private static double sharedPhase;
     private double phase;   // seconds of drift so far
     private final java.util.HashMap<Long, Long> popped = new java.util.HashMap<>();   // PeanutGrid.key → uptime (ms) of its pop
     private final Paint shard = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -42,6 +43,7 @@ public final class PeanutBackgroundView extends View implements Choreographer.Fr
         baseAlpha = night ? 40 : 72;   // low contrast: text and buttons stay readable
         paint.setAlpha(baseAlpha);
         shard.setColor(getContext().getColor(R.color.pn_primary_deep));
+        phase = sharedPhase;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -81,6 +83,7 @@ public final class PeanutBackgroundView extends View implements Choreographer.Fr
         long dt = nowNs - lastNs;
         if (dt >= dev.peanuts.ui.Backdrop.frameNs(this, MIN_FRAME_NS)) {   // a slow theme's background draws less often (dev.peanuts.ui.Backdrop)
             phase += Math.min(dt, 100_000_000L) / 1e9;   // a long stall does not jump
+            sharedPhase = phase;
             lastNs = nowNs;
             invalidate();
         }

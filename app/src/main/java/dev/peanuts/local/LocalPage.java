@@ -54,6 +54,7 @@ public final class LocalPage {
     private final ProgressBar wait;
     private Runnable back;
     private boolean second;   // the second screen shows this page's own view (secondScreen)
+    private dev.peanuts.app.PeanutBackgroundView bg;
     private int max;          // the column's widest, px (width)
 
     public LocalPage(Activity a, CharSequence title, CharSequence subtitle, boolean twoPanes) {
@@ -122,8 +123,20 @@ public final class LocalPage {
     /** The theme's backdrop behind the page (its drifting peanuts, as Settings, Update and Who's playing) instead of the plain page colour */
     public LocalPage themed() {
         if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
-        FrameLayout f = new FrameLayout(a);
-        f.addView(new dev.peanuts.app.PeanutBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new dev.peanuts.app.PeanutBackgroundView(a);
+        bg.stopWhenIdle();
+        FrameLayout f = new FrameLayout(a) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+                dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+                return super.dispatchTouchEvent(e);
+            }
+            @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+                dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+                return super.dispatchGenericMotionEvent(e);
+            }
+        };
+        f.setBackgroundColor(PUi.col(a, R.color.pn_bg));
+        f.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         f.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         d.setContentView(f);
@@ -147,6 +160,8 @@ public final class LocalPage {
             d.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(f -> { if (d.isShowing()) BottomScreen.pageFocus(a, f); });
         }
         d.show();
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
         Window w = d.getWindow();
         if (w != null) padFocus(w);
         if (first != null) first.requestFocus();
@@ -183,6 +198,7 @@ public final class LocalPage {
     }
 
     private boolean key(int code, KeyEvent e) {
+        dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis());
         if (code == KeyEvent.KEYCODE_BUTTON_B) {   // as Sheet: the press is taken, its release goes back
             if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) d.cancel();
             return true;

@@ -43,6 +43,7 @@ public final class ThemePage extends Activity {
     private static final String TAG = "PeanutsThemes", CHANGED = "changed", MODE = "mode", MODE_CUSTOM = "custom", OPEN_CUSTOM = "open_custom";
     /** This page shows Custom's own settings (opened from its card), not the cards */
     private boolean customPage;
+    private PeanutBackgroundView bg;
     private View focusGlassView;
 
     public static void open(Activity a) { a.startActivityForResult(new Intent(a, ThemePage.class), REQUEST); }
@@ -55,7 +56,8 @@ public final class ThemePage extends Activity {
         if (getIntent().getBooleanExtra(CHANGED, false)) setResult(RESULT_OK);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 900);
         ((View) content.getParent()).setFocusable(false);
@@ -101,6 +103,16 @@ public final class ThemePage extends Activity {
             getIntent().removeExtra(OPEN_CUSTOM);
             openCustom();
         }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {

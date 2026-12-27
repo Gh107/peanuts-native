@@ -97,6 +97,7 @@ public final class DriverActivity extends Activity {
     private static final class Job { final String url; volatile long done, total; boolean finished; String result; boolean failed; Job(String url) { this.url = url; } }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private PeanutBackgroundView bg;
     private LinearLayout content;
     private String gameTitleId, gameName;   // null title ID means the app-wide driver
     private String[] source;   // { owner/name, label } while a source's page shows
@@ -122,7 +123,9 @@ public final class DriverActivity extends Activity {
         gameName = getIntent().getStringExtra("game_name");
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         content = PUi.page(this, frame, 760);
         ((View) content.getParent()).setFocusable(false);   // past a long text the page scrolls on; as the focus itself it would grey out whole
@@ -135,6 +138,32 @@ public final class DriverActivity extends Activity {
         super.onStart();
         visiblePage = this;
         render();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
     }
 
     @Override protected void onStop() {

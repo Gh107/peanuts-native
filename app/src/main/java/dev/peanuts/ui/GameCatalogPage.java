@@ -64,6 +64,7 @@ public final class GameCatalogPage extends Activity {
     }
 
     private GameCatalog.Entry game;
+    private PeanutBackgroundView bg;
     private LibraryScanner.Title mine;   // the scan's title (its files), null for a game only in upstream's list
     private String state;                // Home's state of the game, null when it is not in the library
     private String primaryWord = "";
@@ -105,6 +106,32 @@ public final class GameCatalogPage extends Activity {
         if (game != null) explain(null, primaryWord);
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        if (bg != null) bg.setRunning(true);
+    }
+
+    @Override protected void onPause() {
+        if (bg != null) bg.setRunning(false);
+        super.onPause();
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        Ambient.poke(android.os.SystemClock.uptimeMillis());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     @Override protected void onStop() {
         BottomScreen.pageExplain(null);
         super.onStop();
@@ -139,7 +166,9 @@ public final class GameCatalogPage extends Activity {
         boolean wide = getResources().getConfiguration().screenWidthDp >= GamePage.WIDE_DP;
         mine = GameCatalog.owned(game.titleId);
         state = GameCatalog.state(game.titleId);
-        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bg = new PeanutBackgroundView(this);
+        bg.stopWhenIdle();
+        frame.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
