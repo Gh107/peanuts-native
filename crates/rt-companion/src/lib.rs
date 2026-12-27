@@ -9,6 +9,7 @@
 
 pub mod anchors;
 mod frametime;
+mod graph;
 pub mod host_api;
 pub mod mode;
 pub mod registry;

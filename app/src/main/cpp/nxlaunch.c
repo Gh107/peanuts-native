@@ -76,7 +76,7 @@ void pn_vkb_tex_bg_trim_async(int level);
 #pragma weak nxhost_overlay_set
 #pragma weak nxhost_overlay_state
 #pragma weak nxhost_presentation_deadline_set   // active display's compositor queue lead
-#pragma weak peanuts_ovl_block   // engine/peanuts/peanuts_graph.c, in libnxhost: the overlay graph's bars painted by the host every game frame
+#pragma weak peanuts_ovl_block   // crates/rt-companion graph.rs, in libnxhost: the overlay graph's bars painted by the host every game frame
 void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // its prototype
 #pragma weak nxhost_framegen_set
 #pragma weak nxhost_framegen_request

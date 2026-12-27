@@ -9,8 +9,13 @@ tab_width = 4
 style = "both"
 
 [export]
-# The interval ring uses peanuts_frametime.h and the Java bridge, outside the extension API.
-exclude = ["pn_ft_push", "pn_ft_note", "pn_ft_read", "pn_ft_reset", "Java_dev_peanuts_Bridge_frameTimes"]
+# The interval ring and the overlay's bars use peanuts_frametime.h, peanuts_graph.h and the Java bridge, outside the extension API.
+exclude = [
+    "pn_ft_push", "pn_ft_note", "pn_ft_read", "pn_ft_reset", "Java_dev_peanuts_Bridge_frameTimes",
+    "pn_graph_frame", "peanuts_ovl_block", "peanuts_ovl_corner", "OverlaySet", "OverlayState",
+    "Java_dev_peanuts_Bridge_graphRect", "Java_dev_peanuts_Bridge_graphPlain", "Java_dev_peanuts_Bridge_graphSolid",
+    "Java_dev_peanuts_Bridge_graphBars", "Java_dev_peanuts_Bridge_overlayCorner",
+]
 include = [
     "PN_CORE_HOST_API_VERSION_1",
     "PN_COMPANION_MAX_EXTENSIONS",

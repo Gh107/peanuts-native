@@ -15,9 +15,9 @@
 #include <sys/prctl.h>
 #include <sys/uio.h>
 #include "../../peanuts/peanuts.c"
-// the overlay graph (rt-companion, peanuts_graph.c) has tests of its own (t_peanuts_frametime, t_peanuts_graph)
+// the overlay graph (rt-companion) has tests of its own (t_peanuts_frametime, tests/test_graph_old_c.py)
 void pn_ft_note(void) {}
-void pn_graph_frame(void) {}
+void pn_graph_frame(int (*set)(int, const void *, int, int, int), int (*state)(void)) {}
 void pn_as_frame(uint64_t now_ns, int fps) { (void)now_ns; (void)fps; }   // the audio follower (peanuts_audiosync.c) has its own test, t_peanuts_audiosync
 void pn_as_frame_ns(uint64_t now_ns, uint64_t dt_ns) { (void)now_ns; (void)dt_ns; }   // the same, for a game that steps by elapsed time
 uint8_t *dm_fps_state;   // loader.c's frame step state page: none here, so hle.h dm_fps_elapsed_step is 0

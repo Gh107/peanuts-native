@@ -1,0 +1,21 @@
+kind	name	function	commit	fate	where	test	why
+function	Java_dev_peanuts_Bridge_graphBars			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphBars	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	Java_dev_peanuts_Bridge_graphPlain			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphPlain	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	Java_dev_peanuts_Bridge_graphRect			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphRect	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	Java_dev_peanuts_Bridge_graphSolid			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphSolid	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	Java_dev_peanuts_Bridge_overlayCorner			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_overlayCorner	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	cmpf			gone			replaced by f32::total_cmp in graph.rs::median
+function	draw_current			moved	crates/rt-companion/src/graph.rs::draw_newest	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	lead_rows			moved	crates/rt-companion/src/graph.rs::clear_rows	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	peanuts_ovl_block			moved	crates/rt-companion/src/graph.rs::peanuts_ovl_block	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	peanuts_ovl_corner			moved	crates/rt-companion/src/graph.rs::peanuts_ovl_corner	crates/rt-companion/src/graph.rs::the_build_tag_leaves_the_block_its_corner	
+function	pn_graph_bars			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphBars	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	pn_graph_corner			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_overlayCorner	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	pn_graph_draw			moved	crates/rt-companion/src/graph.rs::draw	crates/rt-companion/src/graph.rs::bars_have_their_colours_and_heights	
+function	pn_graph_frame			moved	crates/rt-companion/src/graph.rs::pn_graph_frame	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	pn_graph_plain			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphPlain	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	pn_graph_rect			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphRect	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	pn_graph_rotate_rows			moved	crates/rt-companion/src/graph.rs::rotate_rows	crates/rt-companion/src/graph.rs::rows_turn_and_keep_what_lies_between_them	
+function	pn_graph_solid			moved	crates/rt-companion/src/graph.rs::Java_dev_peanuts_Bridge_graphSolid	tests/test_graph_old_c.py::TestGraphOldC.test_same_pixels_and_corners_as_the_old_c	
+function	put			moved	crates/rt-companion/src/graph.rs::pixel	crates/rt-companion/src/graph.rs::bars_have_their_colours_and_heights	
+function	rect_ok			moved	crates/rt-companion/src/graph.rs::area	crates/rt-companion/src/graph.rs::a_box_outside_the_block_has_no_area	
