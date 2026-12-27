@@ -20,6 +20,10 @@ public final class OnlineText {
     public static final String SIGNING_IN = "Signing in";
     public static final String SIGN_IN = "Sign in", VERIFY = "Verify";
     public static final String EMAIL_OR_HANDLE = "Email or handle", PASSWORD = "Password";
+    public static final String SHOW_PASSWORD = "Show password", HIDE_PASSWORD = "Hide password";
+    public static final String PASSWORD_NOTE = "Your password is sent once over HTTPS and is never saved on this device.";
+    public static final String SIGN_IN_NETWORK = "Could not reach the server. Check the internet connection and try again.";
+    public static final String SIGN_IN_FAILED = "Sign-in did not finish. Try again.";
     public static final String TWO_FACTOR_TITLE = "Two-step code";
     public static final String TWO_FACTOR_HINT = "6-digit code or recovery code";
     public static final String CREDENTIALS_WRONG = "Wrong email or password.";

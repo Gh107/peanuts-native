@@ -150,6 +150,18 @@ class Wiring(unittest.TestCase):
         bp = src(APP / 'main/java/dev/peanuts/ui/BottomPanel.java')
         self.assertIn('viewBox.setClipChildren(false);', bp, 'scaled second-screen head must not clip inside viewBox')
 
+    def test_no_local_page_keys_after_on_show_listener(self):
+        for f in ONLINE.glob('*.java'):
+            text = src(f)
+            if 'setOnShowListener(' in text:
+                self.assertNotIn('LocalPage.keys(', text, f.name + ' must not call LocalPage.keys after setOnShowListener (it overwrites the listener)')
+        cred = src(ONLINE / 'CredentialsSignInSheet.java')
+        self.assertIn('new LocalPage(', cred, 'full-page credentials sign-in flow')
+        self.assertIn('errorBox.setVisibility(View.VISIBLE);', cred, 'inline error banner')
+        self.assertIn('SHOW_PASSWORD', cred, 'password visibility toggle')
+        self.assertIn('pass.setText("")', cred, 'password field cleared immediately')
+        self.assertIn("Arrays.fill(pwd, '\\0')", cred, 'password char array zeroed')
+
     def test_starts_as_its_user(self):
         p = src(PLAY)
         self.assertIn('uid = WhoPlaysActivity.startUser(a, a.getIntent(), UsersPort.defaultUid(a));', p)
