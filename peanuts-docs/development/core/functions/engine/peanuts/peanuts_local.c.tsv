@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	add_line			moved	crates/rt-horizon/src/local_room.rs::add_line	crates/rt-horizon/src/local_room.rs::format_room_short_buffer_stops_at_first_overflow	
+function	clean_name			moved	crates/rt-horizon/src/local_room.rs::clean_name	crates/rt-horizon/src/local_room.rs::clean_name_validates_rfc3629_and_truncation	
+function	node_at			moved	crates/rt-horizon/src/local_room.rs::node_at	crates/rt-horizon/src/local_room.rs::format_room_host_station_left_and_looking	

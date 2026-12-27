@@ -32,6 +32,7 @@
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
+//! - [`local_room`]: Peanuts Local room state formatting, UTF-8 name cleaning, host kick validation and host-list parsing (`peanuts_local.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
@@ -85,6 +86,7 @@ pub mod hook_guard;
 pub mod inline_keyboard;
 pub mod keys;
 pub mod language;
+pub mod local_room;
 pub mod mii;
 pub mod motion;
 pub mod movie_aac;

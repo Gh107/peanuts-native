@@ -769,8 +769,8 @@ run: pn-ssl-destroy   # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy
 run: coop-links   # Peanuts Co-op's links: a stalled station, links that never join, malformed frames (t_coop_links.c)
 endif
 endif
-# Peanuts Local (engine/peanuts/peanuts_local.c) against the module; plain C, no host headers
-$(B)/t_peanuts_local: t_peanuts_local.c ../../peanuts/peanuts_local.c ../../peanuts/peanuts_local.h ../hle_coop.h $(COOP_TEST_SRC) $(RT_LIB) | $(B)
+# Peanuts Local (engine/peanuts/peanuts_local.c) against the module and rt-horizon; no host headers
+$(B)/t_peanuts_local: t_peanuts_local.c ../../peanuts/peanuts_local.c ../../peanuts/peanuts_local.h ../../include/pn_horizon.h ../hle_coop.h $(COOP_TEST_SRC) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -D_GNU_SOURCE -DNX_COOP_VENDOR=1 -I.. -I$(COOP_DIR) -o $@ t_peanuts_local.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon)
 .PHONY: peanuts-local
 peanuts-local: $(B)/t_peanuts_local

@@ -2,9 +2,9 @@
 // and a station node in one process, on 127.0.0.1 only (DM_COOP=host:<port> listens on loopback). Plain C, no host headers, so it builds off Android too
 #include "../../peanuts/peanuts_local.c"
 #include <assert.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
-
 coop_node *dm_coop_node_made(void) { return NULL; }   // hle_coop.c's: the entry points' own node, never made by them; the checks below pass theirs
 static int checks, failures;
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", what); } } while (0)
@@ -12,7 +12,7 @@ static void quiet(void *u, const char *l) { (void)u; (void)l; }
 static char room[1024];
 static const char *R(coop_node *n) { local_room(n, room, sizeof room); return room; }
 static int has(const char *line) { char want[128]; snprintf(want, sizeof want, "%s\n", line); return strstr(room, want) != NULL; }
-static const char *name_of(const char *in, size_t n) { static char out[33]; clean_name(out, (const uint8_t *)in, n); return out; }
+static const char *name_of(const char *in, size_t n) { static char out[33]; pn_hz_local_clean_name(out, (const uint8_t *)in, n); return out; }
 
 int main(void) {
     // names: one field of a line, at most 32 bytes, never cut inside a UTF-8 sequence

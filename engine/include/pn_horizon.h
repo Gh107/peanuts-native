@@ -298,6 +298,41 @@
 #define PN_LANGUAGE_DEFAULT 1
 
 /**
+ * Size of `nn::ldn::NetworkInfo` in bytes (`LDN_NETINFO`).
+ */
+#define PN_LOCAL_NETINFO_LEN 1152
+
+/**
+ * Maximum number of nodes in an LDN network (`LDN_NODES`).
+ */
+#define PN_LOCAL_NODES 8
+
+/**
+ * Maximum number of discovered hosts accepted from a host-list spec.
+ */
+#define PN_LOCAL_HOSTS_MAX 16
+
+/**
+ * Byte capacity (including NUL terminator) for each parsed host service name.
+ */
+#define PN_LOCAL_HOST_NAME_CAP 64
+
+/**
+ * `COOP_LDN_INVALID_STATE`: this device does not host an open network.
+ */
+#define PN_LOCAL_LDN_INVALID_STATE 16587
+
+/**
+ * `COOP_LDN_DEVICE_DISABLED`: this run has no co-op node.
+ */
+#define PN_LOCAL_LDN_DEVICE_DISABLED 11467
+
+/**
+ * `COOP_LDN_INVALID_ARGUMENT`: node 0, out of range, or not connected.
+ */
+#define PN_LOCAL_LDN_INVALID_ARGUMENT 49355
+
+/**
  * The default Miis of a console.
  */
 #define PN_MII_DEFAULTS 6
@@ -1725,6 +1760,66 @@ typedef void (*PnKeyDiagFn)(enum PnKeyDiagKind kind, const char *token, size_t t
  * Callback invoked for each expanded step. Returning `false` stops parsing and reports [`PnKeyDiagKind::Overflow`].
  */
 typedef bool (*PnKeyEmitFn)(const struct PnKeyStep *step, void *ctx);
+
+/**
+ * Snapshot of a co-op node's room state captured under the node's lock.
+ */
+typedef struct PnLocalRoomSnap {
+    /**
+     * LDN state (`COOP_LS_*`).
+     */
+    int ls;
+    /**
+     * Disconnect reason (`COOP_DR_*`).
+     */
+    int reason;
+    /**
+     * Own node index (`0..7`).
+     */
+    int self_node;
+    /**
+     * Nonzero when `info` holds a live `NetworkInfo` (`AP_CREATED` or `STATION_CONNECTED` with `have_info`).
+     */
+    int have;
+    /**
+     * Nonzero while an auto node's game is browsing for rooms.
+     */
+    int browse;
+    /**
+     * Configured co-op role (`COOP_ROLE_*`).
+     */
+    int role;
+    /**
+     * Bound host port (`coop_port`), or `0` when not hosting.
+     */
+    uint16_t port;
+    /**
+     * Raw `0x480`-byte `NetworkInfo` (valid only when `have != 0`).
+     */
+    uint8_t info[PN_LOCAL_NETINFO_LEN];
+} PnLocalRoomSnap;
+
+/**
+ * Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
+ */
+typedef struct PnLocalHostList {
+    /**
+     * Number of parsed entries (`0..=PN_LOCAL_HOSTS_MAX`).
+     */
+    int count;
+    /**
+     * NUL-terminated service names (`names[i]` is valid for `i < count`).
+     */
+    char names[PN_LOCAL_HOSTS_MAX][PN_LOCAL_HOST_NAME_CAP];
+    /**
+     * Host-order IPv4 addresses.
+     */
+    uint32_t ips[PN_LOCAL_HOSTS_MAX];
+    /**
+     * Control ports (`1..=65535`).
+     */
+    uint16_t ports[PN_LOCAL_HOSTS_MAX];
+} PnLocalHostList;
 
 /**
  * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
@@ -3526,6 +3621,49 @@ bool pn_hz_language_is(int32_t language,
  * Kong, Taiwan and Korea. 3 (Australia) and 5 (China) are left out: no language points at them alone.
  */
 int32_t pn_hz_language_region(int32_t language);
+
+/**
+ * Sanitizes a `NodeInfo` `userName` (at most `n` bytes, stopping at the first NUL) into `out`.
+ * Writes a NUL-terminated UTF-8 string (never longer than the input prefix before NUL) and
+ * returns its byte length excluding the NUL terminator.
+ *
+ * # Safety
+ * `out` must be writable for at least `n + 1` bytes (or `1` byte when `input` is null).
+ * `input` must be readable up to `n` bytes or the first NUL byte, whichever comes first.
+ */
+size_t pn_hz_local_clean_name(char *out, const uint8_t *input, size_t n);
+
+/**
+ * Formats a captured room snapshot as `"key=value\n"` lines into `out` (always NUL-terminated
+ * when `cap > 0`). Whole lines only; once a line does not fit, no later lines are written.
+ * Returns the written byte length excluding the trailing NUL.
+ *
+ * # Safety
+ * `out` must be writable for `cap` bytes when `cap > 0`. `snap` may be null (writes `""`).
+ * When `snap` is non-null, `snap->info` is read only if `snap->have != 0`.
+ */
+size_t pn_hz_local_format_room(const struct PnLocalRoomSnap *snap, char *out, size_t cap);
+
+/**
+ * Validates a host kick request for station `node` (`1..7`) against a room snapshot.
+ * Returns `0` and writes the station's host-order IPv4 to `out_ip` when valid, or a
+ * `PN_LOCAL_LDN_*` error code otherwise.
+ *
+ * # Safety
+ * `snap` may be null (returns `PN_LOCAL_LDN_DEVICE_DISABLED`). When non-null, `snap->info` is
+ * read only if `snap->have != 0`. `out_ip` must be writable when non-null.
+ */
+int pn_hz_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32_t *out_ip);
+
+/**
+ * Parses `<name>\t<a.b.c.d>\t<port>` lines from `spec` into `out` (at most `PN_LOCAL_HOSTS_MAX`).
+ * Malformed or oversized lines are skipped. Returns `out->count` (`0..=PN_LOCAL_HOSTS_MAX`).
+ *
+ * # Safety
+ * `spec` may be null (treated as empty); otherwise it must be a NUL-terminated C string.
+ * `out` must be non-null and writable for a `PnLocalHostList`.
+ */
+int pn_hz_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
 
 /**
  * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.
