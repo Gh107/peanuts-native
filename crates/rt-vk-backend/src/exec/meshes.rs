@@ -498,9 +498,14 @@ impl PnVkbMeshHost {
         if d.skip {
             return;
         }
-        // SAFETY: null or the draw.
-        let on_mesh = unsafe { d.draw.cast::<PDraw>().as_ref() }
-            .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH && dw.mdi_cnt == 0);
+        // SAFETY: null or the draw and command-list record header `[op, size]`.
+        let on_mesh = !d.record.is_null()
+            && unsafe { d.draw.cast::<PDraw>().as_ref() }
+                .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH && dw.mdi_cnt == 0)
+            && {
+                let [op, size] = unsafe { d.record.cast::<[u32; 2]>().read_unaligned() };
+                op == OP_DRAW && size >= 8
+            };
         if (!on_mesh && self.walk(d, Walk::Any) == 0) || self.walk(d, Walk::Phase(BATCH_ADD)) == 0 {
             return;
         }
@@ -1817,9 +1822,16 @@ mod tests {
         let walks_with_any = WALK_SAME_RT.with(|s| s.borrow().len());
         assert_eq!(walks_with_any, 4);
 
-        // Starting directly on a mesh draw (mdi_cnt == 0) skips Walk::Any (3 walks instead of 4).
+        // Starting on a real OP_DRAW (size >= 8) mesh record (mdi_cnt == 0) skips Walk::Any.
+        let mut draw_first = Vec::new();
+        push_rec(&mut draw_first, OP_DRAW, &mesh_dw);
+        push_rec(&mut draw_first, OP_SET_RT, &set_rt_rec(0xAA));
+        draw_first.extend_from_slice(&OP_END.to_ne_bytes());
+        draw_first.extend_from_slice(&8u32.to_ne_bytes());
+
         reset(1);
         let d_mesh = PnVkbMeshDraw {
+            record: draw_first.as_ptr(),
             draw: (&raw const mesh_dw).cast(),
             ..base
         };
@@ -1841,6 +1853,15 @@ mod tests {
         assert_eq!(walks_on_mesh, 3);
         assert!(walks_on_mesh < walks_with_any);
 
+        // Non-OP_DRAW record header never skips Walk::Any even when d.draw is a mesh draw.
+        reset(1);
+        let d_non_draw = PnVkbMeshDraw {
+            draw: (&raw const mesh_dw).cast(),
+            ..base
+        };
+        host.look(&d_non_draw);
+        assert_eq!(WALK_SAME_RT.with(|s| s.borrow().len()), 4);
+
         // Non-zero mdi_cnt still runs Walk::Any.
         reset(1);
         let d_mdi = PnVkbMeshDraw {
@@ -1859,5 +1880,23 @@ mod tests {
         );
         assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 2);
         assert_eq!(WALK_SAME_RT.with(|s| s.borrow().len()), 2);
+
+        // Synthetic/corrupt direct mesh draw with record size < 8 does NOT skip Walk::Any,
+        // never calls state_begins, and returns cleanly after BATCH_BEGIN.
+        let mut short_stream = Vec::new();
+        short_stream.extend_from_slice(&OP_DRAW.to_ne_bytes());
+        short_stream.extend_from_slice(&0u32.to_ne_bytes());
+        short_stream.extend_from_slice(&OP_END.to_ne_bytes());
+        short_stream.extend_from_slice(&8u32.to_ne_bytes());
+        reset(1);
+        let d_short = PnVkbMeshDraw {
+            record: short_stream.as_ptr(),
+            draw: (&raw const mesh_dw).cast(),
+            ..base
+        };
+        host.look(&d_short);
+        assert_eq!(LOOK_PHASES.with(|p| p.borrow().clone()), vec![BATCH_BEGIN]);
+        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 0);
+        assert!(WALK_SAME_RT.with(|s| s.borrow().is_empty()));
     }
 }

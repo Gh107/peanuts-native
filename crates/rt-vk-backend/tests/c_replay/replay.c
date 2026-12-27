@@ -509,7 +509,7 @@ void vka_memu_cur(const uint8_t *p) { EVENT(94, "reached"); hash_record(p); }
 void vka_memu_bar_met(int kept) { EVENT(94, "barrier met"); hash(kept); }
 #ifdef NEW
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars, int rc) {
-    EVENT(95, "batch"); hash(phase); hash(d ? d->chmask.mask : -1); if (dw) hash_words(dw, sizeof *dw); hash_record(p); hash(i); hash(bars); hash(rc); return rnd(60) != 0;
+    EVENT(95, "batch"); hash(phase); hash(d ? d->chmask.mask : -1); if (dw) hash_words(dw, sizeof *dw); hash_record(p); hash(i); hash(bars); hash(rc); int r = rnd(60) != 0; return phase == 2 ? 1 : r;
 }
 #else
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars) {

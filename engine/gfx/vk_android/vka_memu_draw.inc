@@ -96,7 +96,7 @@ static void memu_bar(int mode) {
     if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + mode);   // (DM_VK_GPUPROF: a step ends here)
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
-// Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), else 1
+// MEMU_ADD returns 0 when look-ahead stops before this draw (not hoistable), else 1; MEMU_SETUP returns 1 if the batch has task draws, else 0.
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc) {
     if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = MB.ntask = MB.bars = MB.rw = MB.xfer = 0; g_memu_cur = NULL; return 1; }
     if (phase == MEMU_ADD) {
