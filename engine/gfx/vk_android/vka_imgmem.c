@@ -1,4 +1,3 @@
-// Shared image memory blocks (vka_imgmem.c): policy lives in rt-vk-backend texture/imgmem_plan.rs.
 #include "vka.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -23,14 +22,17 @@ static int imem_zero_slack(void) { return pn_mem_pool_zero_slack(pn_mem_pool_ram
 static uint64_t block_size(void) { return pn_imgmem_block_bytes(0, imem_zero_slack() != 0); }
 void vka_imem_set_next_kind(uint8_t kind) { g_next_kind = kind; }
 static struct { uint64_t blocks, runs, run_bytes, req_bytes, ded, ded_bytes, freed, fail, spare_hit; } S;
-static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
-    if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || block_size() > V.max_alloc
-        || !vk.vkGetImageMemoryRequirements2) return 0;
+static int dedicated_req(VkImage img, int incl_prefers) {
     VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
     VkImageMemoryRequirementsInfo2 ri = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, NULL, img};
     vk.vkGetImageMemoryRequirements2(V.dev, &ri, &r2);
-    return !dr.prefersDedicatedAllocation && !dr.requiresDedicatedAllocation;
+    return dr.requiresDedicatedAllocation || (incl_prefers && dr.prefersDedicatedAllocation);
+}
+static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
+    if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || block_size() > V.max_alloc
+        || !vk.vkGetImageMemoryRequirements2) return 0;
+    return !dedicated_req(img, 1);
 }
 static void block_drop(iblock *b) {
     if (b->dm) vk.vkFreeMemory(V.dev, b->dm, NULL);
@@ -67,16 +69,22 @@ static int take(iblock *b, uint32_t n, uint32_t al, uint8_t kind, const VkMemory
 }
 static int take_fullest(uint32_t type, uint32_t n, uint32_t al, uint8_t kind, const VkMemoryRequirements *mr, vka_imem *m) {
     PnImgBlockCand cands[64];
-    iblock *ptrs[64];
-    size_t cnt = 0;
-    for (iblock *b = g_blocks[type]; b && cnt < 64; b = b->next) {
-        ptrs[cnt] = b;
-        cands[cnt] = (PnImgBlockCand){b, type, pn_mem_ext_units(b->free), pn_mem_ext_used(b->free), b->runs, b->kind, b->draining, 0, b->failed_gen};
-        cnt++;
+    iblock *ptrs[64], *best = NULL;
+    uint32_t best_free = UINT32_MAX;
+    for (iblock *b = g_blocks[type]; b;) {
+        size_t cnt = 0;
+        for (; b && cnt < 64; b = b->next) {
+            ptrs[cnt] = b;
+            cands[cnt++] = (PnImgBlockCand){b, type, pn_mem_ext_units(b->free), pn_mem_ext_used(b->free), b->runs, b->kind, b->draining, 0, b->failed_gen};
+        }
+        int idx = pn_imgmem_pick_block(cands, cnt, n, kind, 1, 1);
+        uint32_t f = idx >= 0 ? cands[idx].total_units - cands[idx].used_units : UINT32_MAX;
+        if (idx >= 0 && f < best_free) { best = ptrs[idx]; best_free = f; }
     }
-    int idx = pn_imgmem_pick_block(cands, cnt, n, kind, 1, 1);
-    if (idx >= 0 && take(ptrs[idx], n, al, kind, mr, m)) return 1;
-    for (size_t i = 0; i < cnt; i++) if ((int)i != idx && !ptrs[i]->draining && take(ptrs[i], n, al, kind, mr, m)) return 1;
+    if (best && take(best, n, al, kind, mr, m)) return 1;
+    for (int pass = 0; pass < 2; pass++)
+        for (iblock *b = g_blocks[type]; b; b = b->next)
+            if (!b->draining && (pass || !kind || !b->kind || b->kind == kind) && take(b, n, al, kind, mr, m)) return 1;
     return 0;
 }
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {
@@ -116,13 +124,7 @@ static int z_unref_locked(VkDeviceMemory dm, uint64_t sz) {
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh) {
     memset(m, 0, sizeof *m); *fresh = 0;
     if (klen > PN_MEM_ZSHARE_KEY_MAX) return VK_ERROR_FEATURE_NOT_PRESENT;
-    if (vk.vkGetImageMemoryRequirements2) {
-        VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-        VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
-        VkImageMemoryRequirementsInfo2 ri = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, NULL, img};
-        vk.vkGetImageMemoryRequirements2(V.dev, &ri, &r2);
-        if (dr.requiresDedicatedAllocation) return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
+    if (vk.vkGetImageMemoryRequirements2 && dedicated_req(img, 0)) return VK_ERROR_FEATURE_NOT_PRESENT;
     uint64_t zh = 0;
     pthread_mutex_lock(&g_imu);
     if (!Z) Z = pn_mem_zshare_new();
@@ -153,13 +155,7 @@ static uint64_t g_fam_images, g_fam_saved, g_fam_zeroed, g_fam_own;   // (under 
 VkResult vka_imem_bind_fam(VkImage img, uint32_t type, const VkMemoryRequirements *mr, uint64_t cap, const void *key, uint32_t klen, vka_imem *m, int *fresh, uint64_t *grew) {
     memset(m, 0, sizeof *m); *fresh = 0; *grew = 0;
     if (klen > PN_MEM_IF_KEY_MAX) return VK_ERROR_FEATURE_NOT_PRESENT;
-    if (vk.vkGetImageMemoryRequirements2) {
-        VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-        VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};
-        VkImageMemoryRequirementsInfo2 ri = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, NULL, img};
-        vk.vkGetImageMemoryRequirements2(V.dev, &ri, &r2);
-        if (dr.requiresDedicatedAllocation) return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
+    if (vk.vkGetImageMemoryRequirements2 && dedicated_req(img, 0)) return VK_ERROR_FEATURE_NOT_PRESENT;
     pthread_mutex_lock(&g_imu);
     int i; uint64_t size; int plan = pn_mem_if_bind_plan(&F, (const uint8_t *)key, klen, mr->size, cap, &i, &size);
     VkDeviceMemory dm = plan == PN_MEM_IF_JOIN ? (VkDeviceMemory)(uintptr_t)F.e[i].h : VK_NULL_HANDLE;
@@ -180,7 +176,11 @@ VkResult vka_imem_bind_fam(VkImage img, uint32_t type, const VkMemoryRequirement
         if (k < 0) { S.ded++; S.ded_bytes += size; }   // (cannot happen: the plan saw room) the allocation is this image's own, counted as dedicated
         pthread_mutex_unlock(&g_imu);
         *grew = size;
-        if (k < 0) { if (zb) vk.vkDestroyBuffer(V.dev, zb, NULL); m->dm = dm; m->size = size; return VK_SUCCESS; }
+        if (k < 0) {
+            if (zb) vk.vkDestroyBuffer(V.dev, zb, NULL);
+            m->dm = dm; m->size = size; m->units = type;
+            return VK_SUCCESS;
+        }
         *fresh = 1;
     } else if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) {
         pthread_mutex_lock(&g_imu); pn_mem_if_bind_fail(&F, (uint64_t)(uintptr_t)dm); pthread_mutex_unlock(&g_imu);
@@ -206,13 +206,13 @@ void vka_imem_zowned(void) { pthread_mutex_lock(&g_imu); pn_mem_zshare_note_own(
 
 void vka_imem_free(vka_imem *m) {
     if (!m->dm) return;
-    if (m->fam) {   // a family allocation (vka_imem_bind_fam): freed with its last image
+    if (m->fam) {
         uint64_t zb; pthread_mutex_lock(&g_imu); int last = pn_mem_if_heap_unref(&F, (uint64_t)(uintptr_t)m->dm, &zb); pthread_mutex_unlock(&g_imu);
         if (last < 0) VRED_ONCE("family image memory given back twice or never taken (left as it is)");
         if (last == 1) { if (zb) vk.vkDestroyBuffer(V.dev, (VkBuffer)(uintptr_t)zb, NULL); vk.vkFreeMemory(V.dev, m->dm, NULL); }
         memset(m, 0, sizeof *m); return;
     }
-    if (m->z) {   // a zero-shared allocation: freed with its last image
+    if (m->z) {
         pthread_mutex_lock(&g_imu); int last = z_unref_locked(m->dm, m->size); pthread_mutex_unlock(&g_imu);
         if (last < 0) VRED_ONCE("zero-shared image memory given back twice or never taken (left as it is)");
         if (last == 1) vk.vkFreeMemory(V.dev, m->dm, NULL);

@@ -133,7 +133,10 @@ impl TempDevice {
         let destroy_device: DestroyDevice =
             match unsafe { load_fn(get_proc, dev, c"vkDestroyDevice") } {
                 Some(f) => f,
-                None => return Err("missing vkDestroyDevice".into()),
+                None => {
+                    log("hold compute: temp device missing vkDestroyDevice");
+                    return Err("missing vkDestroyDevice".into());
+                }
             };
         let create_cache: Option<CreatePipelineCache> =
             unsafe { load_fn(get_proc, dev, c"vkCreatePipelineCache") };
@@ -206,7 +209,7 @@ impl TempDevice {
                 data.as_mut_ptr().cast(),
             );
             if res == 0 {
-                data.set_len(written);
+                data.set_len(written.min(len));
             }
             res
         };
@@ -299,6 +302,15 @@ pub extern "C" fn pn_vkb_memu_arena_want(
             w = w.saturating_mul(2);
         }
         want = w.min(u64::from(maxw)) as u32;
+    } else if asked > maxw {
+        static CAP_SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if CAP_SAID.fetch_add(1, Relaxed) < 4 {
+            log(&format!(
+                "mesh draws through compute: asked {:.1} MiB > cap {} MiB",
+                asked as f64 / 262_144.0,
+                maxw >> 18
+            ));
+        }
     }
     want
 }

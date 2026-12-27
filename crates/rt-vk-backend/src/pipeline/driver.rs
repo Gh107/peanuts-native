@@ -259,6 +259,7 @@ impl Driver {
                 // SAFETY: the module just made, which nothing uses yet.
                 unsafe {
                     pn_pso_relay_forget(*m);
+                    modmap::remove(*m);
                     (self.destroy)(self.c.device, *m, a);
                     *m = 0;
                     return note(self.demoted(ci, words, a, m), "");
@@ -369,6 +370,7 @@ unsafe extern "C" fn relay_make(w: *const u32, n: usize, out: *mut u64) -> i32 {
 
 unsafe extern "C" fn relay_drop(m: u64) {
     if let Some(d) = DRIVER.get() {
+        modmap::remove(m);
         // SAFETY: a module of `relay_make`.
         unsafe { (d.destroy)(d.c.device, m, std::ptr::null()) };
     }

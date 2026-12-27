@@ -310,8 +310,12 @@ static GLOBAL_SPARES: std::sync::LazyLock<std::sync::Mutex<SparePool>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(SparePool::new()));
 
 /// Attempts to park a freed dedicated allocation (4..=128 MiB) in the global spare pool.
+/// Refuses to park while memory pressure trim advice is active (`trim >= 1`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_imgmem_spare_park(handle: u64, mem_type: u32, cap: u64) -> bool {
+    if rt_gpu_hal::pn_hal_live_cache_trim() >= 1 {
+        return false;
+    }
     GLOBAL_SPARES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

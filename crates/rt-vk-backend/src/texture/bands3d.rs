@@ -41,7 +41,13 @@ pub struct Bands3d {
 impl Bands3d {
     /// Computes 3D band layout for `level`, returning `None` if the level cannot be split into bands.
     pub fn from_tiled(level: &PnTiledLevel, down: u32, slices: u32, pitch: usize) -> Option<Self> {
-        if level.bpb == 0 || level.th > 15 || level.td > 15 || level.rows != down || slices == 0 {
+        if level.bpb == 0
+            || level.th > 15
+            || level.td > 15
+            || level.rows != down
+            || slices == 0
+            || level.slices != slices
+        {
             return None;
         }
         let bh = 1u32 << level.th;
@@ -95,7 +101,7 @@ impl Bands3d {
         let mut end = k + 1;
         while end < self.n
             && !end.is_multiple_of(self.bands_y)
-            && (end + 1 - k) as usize * one_band <= most
+            && ((end + 1 - k) as usize).saturating_mul(one_band) <= most
             && states[end as usize] == states[k as usize]
         {
             end += 1;
@@ -128,6 +134,7 @@ pub unsafe fn deswizzle_box(
         || pitch < row_bytes
         || level.th > 15
         || level.td > 15
+        || level.gobs < level.row_bytes.div_ceil(64)
     {
         return false;
     }

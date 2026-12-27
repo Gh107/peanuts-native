@@ -132,7 +132,7 @@ static PFN_vkCreateShaderModule g_csm; static PFN_vkCreateGraphicsPipelines g_cg
 static VkDeviceCreateInfo g_hold_dci; static VkDeviceQueueCreateInfo g_hold_qci; static float g_hold_qprio = 1.0f;
 static int hold_device_create(void **out) { VkDevice d = VK_NULL_HANDLE; VkResult r = vk.vkCreateDevice(V.pd, &g_hold_dci, NULL, &d); if (!r && out) *out = d; return (int)r; }
 static VkResult VKAPI_CALL fp_csm(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
-    if (d != V.dev) return ((PFN_vkCreateShaderModule)vk.vkGetDeviceProcAddr(d, "vkCreateShaderModule"))(d, ci, a, m);
+    if (d != V.dev) { PFN_vkCreateShaderModule p = (PFN_vkCreateShaderModule)vk.vkGetDeviceProcAddr(d, "vkCreateShaderModule"); return p ? p(d, ci, a, m) : VK_ERROR_INITIALIZATION_FAILED; }
     uint64_t f = vka_fp_host(NULL), begin = g_compile_trace ? now_ns() : 0;
     VkResult r = g_csm(d, ci, a, m); uint64_t end = g_compile_trace ? now_ns() : 0;
     vka_fp_back(f);

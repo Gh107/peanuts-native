@@ -30,7 +30,7 @@ struct Map {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static MAP: LazyLock<RwLock<Map>> = LazyLock::new(RwLock::default);
 
-/// Computes a non-zero 64-bit content ID for SPIR-V `words` (including byte length mix).
+/// Computes a non-zero 64-bit content ID for SPIR-V `words` (FNV-1a + length mix + splitmix64 finalizer).
 pub fn content_id(words: &[u32]) -> u64 {
     let bytes = words.len() * 4;
     let mut h = FNV0;
@@ -41,6 +41,10 @@ pub fn content_id(words: &[u32]) -> u64 {
         }
     }
     h ^= (bytes as u64).wrapping_mul(LEN_MIX);
+    // splitmix64 finalizer for strong avalanche across structured SPIR-V diffs
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 31;
     if h == 0 { 1 } else { h }
 }
 

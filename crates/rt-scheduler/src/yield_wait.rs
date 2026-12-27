@@ -427,11 +427,16 @@ impl PnYieldWait {
             return PnYieldStep::default();
         }
         let run = now.wrapping_sub(self.t0);
-        let sleep = rules.backoff(run);
-        let sleep =
-            short_yield_sleep_ns(cfg!(target_os = "android"), false, rules.cap_ns, sleep, run);
+        let base_sleep = rules.backoff(run);
+        let sleep = short_yield_sleep_ns(
+            cfg!(target_os = "android"),
+            false,
+            rules.cap_ns,
+            base_sleep,
+            run,
+        );
         let mut step = self.paced(rules, sleep, now);
-        step.ask_idle = rules.cap_ns != 0 && rules.pace && sleep == 0 && run >= YIELD_IDLE_NS;
+        step.ask_idle = rules.cap_ns != 0 && rules.pace && base_sleep == 0 && run >= YIELD_IDLE_NS;
         step
     }
 
