@@ -42,6 +42,7 @@
 //! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
 //! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
+//! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `hle_sf.c`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
@@ -87,6 +88,7 @@ pub mod pad_gyro;
 pub mod pad_join;
 pub mod pad_slots;
 pub mod pads;
+pub mod pnk_tune;
 mod rows;
 pub mod save_notice;
 pub mod sf;
