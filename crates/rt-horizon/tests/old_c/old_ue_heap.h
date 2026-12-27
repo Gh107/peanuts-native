@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// engine/host/hle_uemalloc.c as it was in C, by igawa6, without its opening notes and its includes: compare_ue_heap.c holds rt-horizon's ue_malloc/heap.rs to it.
+// engine/host/hle_uemalloc.c as it was in C, by igawa6, without its opening notes and its includes, and with two %p spelled out (glibc writes a null one as (nil), Android as 0x0): compare_ue_heap.c holds rt-horizon's ue_malloc/heap.rs to it.
 #ifndef OLD_UE_HEAP_H
 #define OLD_UE_HEAP_H
 #define dm_ue_heap_owns old_heap_owns
@@ -220,9 +220,9 @@ HLE_FORCE("_ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE", "the th
     const module_t *mm = NULL;
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) mm = &g_mod[i];
     if (mm && mm->ue_tls_alloc && (uintptr_t)a == (uintptr_t)(mm->base + mm->ue_tls_alloc) && (uintptr_t)f == (uintptr_t)(mm->base + mm->ue_tls_free) && atomic_load(&g_taken) && g_zone) {
-        static int once; if (!once++) LOG("%s: thread-local storage memory from the host zone, not the game's allocator pair (%p / %p): Unreal's allocator runs on the host", g_what, (void *)a, (void *)f);
+        static int once; if (!once++) LOG("%s: thread-local storage memory from the host zone, not the game's allocator pair (0x%llx / 0x%llx): Unreal's allocator runs on the host", g_what, (unsigned long long)(uintptr_t)a, (unsigned long long)(uintptr_t)f);
         a = tls_alloc; f = tls_free;
-    } else { static int once; if (!once++) LOG("nn::os::SetMemoryAllocatorForThreadLocal: the game's own allocator pair (%p / %p) passes through", (void *)a, (void *)f); }
+    } else { static int once; if (!once++) LOG("nn::os::SetMemoryAllocatorForThreadLocal: the game's own allocator pair (0x%llx / 0x%llx) passes through", (unsigned long long)(uintptr_t)a, (unsigned long long)(uintptr_t)f); }
     if (!real) die("nn::os::SetMemoryAllocatorForThreadLocal: no module defines it");
     real(a, f);
 }
