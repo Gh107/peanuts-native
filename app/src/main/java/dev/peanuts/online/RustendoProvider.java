@@ -545,7 +545,7 @@ public final class RustendoProvider implements OnlineProvider {
     }
 
     public static CloudResult<List<CloudEntryData>> cloudList(Context c, String uid) {
-        NextendoAccount.Answer a = core(c).listSaves(uid);
+        NextendoAccount.Answer a = INSTANCE.core(c).listSaves(uid);
         if (!a.ok()) return new CloudResult<>(false, null, a.outcome.name(), a.code());
         List<CloudEntryData> out = new ArrayList<>();
         for (RustendoAccount.SaveMeta m : RustendoAccount.parseSavesList(a.reply == null ? null : a.reply.json)) {
@@ -555,17 +555,17 @@ public final class RustendoProvider implements OnlineProvider {
     }
 
     public static CloudResult<byte[]> cloudDownload(Context c, String uid, String titleId) {
-        RustendoAccount.BinaryResult r = core(c).downloadSave(uid, titleId);
+        RustendoAccount.BinaryResult r = INSTANCE.core(c).downloadSave(uid, titleId);
         return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode);
     }
 
     public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, byte[] zipBytes, String infoHeader) {
-        NextendoAccount.Outcome o = core(c).uploadSave(uid, titleId, zipBytes, infoHeader);
+        NextendoAccount.Outcome o = INSTANCE.core(c).uploadSave(uid, titleId, zipBytes, infoHeader);
         return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
     }
 
     public static CloudResult<Void> cloudDelete(Context c, String uid, String titleId) {
-        NextendoAccount.Outcome o = core(c).deleteSave(uid, titleId);
+        NextendoAccount.Outcome o = INSTANCE.core(c).deleteSave(uid, titleId);
         return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
     }
 }

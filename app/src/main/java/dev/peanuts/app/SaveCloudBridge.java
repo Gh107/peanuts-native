@@ -104,8 +104,12 @@ public final class SaveCloudBridge {
         for (Map.Entry<String, File> part : parts.entrySet()) {
             File dir = part.getValue();
             if (!dir.isDirectory()) continue;
-            for (Map.Entry<String, File> fe : PackZip.files(dir).entrySet()) {
-                all.put(part.getKey() + "/" + fe.getKey(), fe.getValue());
+            try {
+                for (Map.Entry<String, File> fe : PackZip.files(dir).entrySet()) {
+                    all.put(part.getKey() + "/" + fe.getKey(), fe.getValue());
+                }
+            } catch (IOException e) {
+                return new LocalInfo(save, "", 0, 0, 0, running, busy, true);
             }
         }
         if (all.isEmpty()) {
