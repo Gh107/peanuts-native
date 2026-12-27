@@ -890,3 +890,132 @@ fn cache_raw_loads_transforms_runs_and_updates_spirv14_entry() {
             .any(|x| (x[0] & 0xffff) == 54 && x[2] == few_helper)
     );
 }
+
+#[test]
+fn cache_raw_loads_rejects_bad_ntables_and_arg_counts() {
+    let (bytes, map_var, _) = build_raw_load_spv(0x0001_0400, false);
+    let mut m = SpvModule::parse(&bytes).unwrap();
+    for bad in [
+        &[-1i64][..],
+        &[-1, 1],
+        &[i64::MAX, 1, 1],
+        &[1],
+        &[2, 1, i64::from(map_var)],
+        &[1, 1, i64::from(map_var), 99],
+        &[1, 0, i64::from(map_var), 99],
+        &[0, 1, 99],
+    ] {
+        assert!(
+            matches!(
+                m.call_pass(P_CACHE_RAW_LOADS, bad),
+                Err(SpvError::Fallback { .. })
+            ),
+            "expected Fallback for args {bad:?}"
+        );
+    }
+    assert_eq!(m.call_pass(P_CACHE_RAW_LOADS, &[0]).unwrap(), 0);
+    assert_eq!(m.call_pass(P_CACHE_RAW_LOADS, &[0, 1]).unwrap(), 0);
+    assert_eq!(
+        m.call_pass(P_CACHE_RAW_LOADS, &[1, 0, i64::from(map_var)])
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn cache_raw_loads_appends_globals_to_all_spirv14_entry_points() {
+    let (bytes, map_var, _) = build_raw_load_spv(0x0001_0400, false);
+    let mut m = SpvModule::parse(&bytes).unwrap();
+    let void = m
+        .ins
+        .iter()
+        .find(|x| (x[0] & 0xffff) == 19)
+        .expect("OpTypeVoid")[1];
+    let fn_void = m
+        .ins
+        .iter()
+        .find(|x| (x[0] & 0xffff) == 33 && x[2] == void && x.len() == 3)
+        .expect("void() fn type")[1];
+    let main2 = m.header[3];
+    let lbl2 = main2 + 1;
+    m.header[3] = lbl2 + 1;
+
+    let ep_pos = m
+        .ins
+        .iter()
+        .position(|x| (x[0] & 0xffff) == 15)
+        .expect("OpEntryPoint");
+    let mut ep2 = vec![0u32, 5, main2];
+    ep2.extend(lit_string("main2"));
+    ep2.push(map_var);
+    ep2[0] = ((ep2.len() as u32) << 16) | 15;
+    m.ins.insert(ep_pos + 1, ep2);
+    m.ins.push(vec![(5u32 << 16) | 54, void, main2, 0, fn_void]);
+    m.ins.push(vec![(2u32 << 16) | 248, lbl2]);
+    m.ins.push(vec![(1u32 << 16) | 253]);
+    m.ins.push(vec![(1u32 << 16) | 56]);
+    let mut m = SpvModule::parse(&m.to_bytes()).unwrap();
+
+    let replaced = m
+        .call_pass(P_CACHE_RAW_LOADS, &[1, 1, i64::from(map_var)])
+        .unwrap();
+    assert_eq!(replaced, 4);
+
+    let priv_vars: Vec<u32> = m
+        .ins
+        .iter()
+        .filter(|x| (x[0] & 0xffff) == 59 && x.get(3) == Some(&6))
+        .map(|x| x[2])
+        .collect();
+    assert_eq!(priv_vars.len(), 6);
+
+    let eps: Vec<&Vec<u32>> = m.ins.iter().filter(|x| (x[0] & 0xffff) == 15).collect();
+    assert_eq!(eps.len(), 2);
+    for (idx, ep) in eps.iter().enumerate() {
+        for &v in &priv_vars {
+            assert!(
+                ep[3..].contains(&v),
+                "entry point {idx} must list cache var {v}"
+            );
+        }
+    }
+    let last_itf = m.interface().unwrap();
+    for &v in &priv_vars {
+        assert!(last_itf.contains(&v), "synced index.entry must list {v}");
+    }
+}
+
+#[test]
+fn cache_raw_loads_rejects_non_32bit_index_type() {
+    let (bytes, map_var, helper) = build_raw_load_spv(0x0001_0400, false);
+    let mut m = SpvModule::parse(&bytes).unwrap();
+    let u64t = m
+        .ins
+        .iter()
+        .find(|x| (x[0] & 0xffff) == 21 && x[2] == 64)
+        .expect("u64 type")[1];
+    // Insert a 64-bit OpConstant 0 (4 words: header, ty, id, lo) for the helper's OpAccessChain index.
+    let c0_64 = m.header[3];
+    m.header[3] = c0_64 + 1;
+    let c_pos = m
+        .ins
+        .iter()
+        .position(|x| (x[0] & 0xffff) == 43)
+        .expect("OpConstant");
+    m.ins.insert(c_pos, vec![(4u32 << 16) | 43, u64t, c0_64, 0]);
+    let ac = m
+        .ins
+        .iter_mut()
+        .find(|x| (x[0] & 0xffff) == 65 && x.get(3) == Some(&map_var))
+        .expect("table OpAccessChain");
+    ac[4] = c0_64;
+
+    let mut m = SpvModule::parse(&m.to_bytes()).unwrap();
+    assert_eq!(m.cache_raw_loads_tables(&[map_var]).unwrap(), 0);
+    assert!(
+        m.ins
+            .iter()
+            .any(|x| (x[0] & 0xffff) == 54 && x[2] == helper),
+        "helper with 64-bit index type must remain untouched"
+    );
+}

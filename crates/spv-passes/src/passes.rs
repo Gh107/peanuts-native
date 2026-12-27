@@ -613,18 +613,46 @@ impl SpvModule {
             }
             P_CACHE_RAW_LOADS => {
                 need_args(args, 1, line!())?;
-                let ntables = usize::try_from(args[0]).unwrap_or(1);
-                let mode = args.get(1).copied().unwrap_or(1);
-                if ntables == 0 || mode == 0 {
-                    0
-                } else if args.len() >= 2 + ntables {
-                    let mut tables = Vec::with_capacity(ntables);
-                    for &v in &args[2..2 + ntables] {
-                        tables.push(u32_arg(v, line!())?);
+                let ntables = usize::try_from(args[0]).map_err(|_| {
+                    SpvError::fallback("P_CACHE_RAW_LOADS", line!(), "invalid table count")
+                })?;
+                let expected = ntables.checked_add(2).ok_or_else(|| {
+                    SpvError::fallback("P_CACHE_RAW_LOADS", line!(), "table count overflow")
+                })?;
+                if args.len() == 1 {
+                    if ntables == 0 {
+                        0
+                    } else {
+                        return Err(SpvError::fallback(
+                            "P_CACHE_RAW_LOADS",
+                            line!(),
+                            "missing mode argument",
+                        ));
                     }
-                    self.cache_raw_loads_tables(&tables)? as i64
+                } else if args.len() == 2 {
+                    let mode = args[1];
+                    if ntables == 0 || mode == 0 {
+                        0
+                    } else {
+                        self.cache_raw_loads_mode(ntables, mode)? as i64
+                    }
+                } else if args.len() == expected {
+                    let mode = args[1];
+                    if ntables == 0 || mode == 0 {
+                        0
+                    } else {
+                        let mut tables = Vec::with_capacity(ntables);
+                        for &v in &args[2..expected] {
+                            tables.push(u32_arg(v, line!())?);
+                        }
+                        self.cache_raw_loads_tables(&tables)? as i64
+                    }
                 } else {
-                    self.cache_raw_loads_mode(ntables, mode)? as i64
+                    return Err(SpvError::fallback(
+                        "P_CACHE_RAW_LOADS",
+                        line!(),
+                        "unexpected table argument count",
+                    ));
                 }
             }
             P_INIT_OUTPUTS => {
@@ -2123,13 +2151,17 @@ impl SpvModule {
             caches.insert(h.table, cv);
         }
         if self.header[1] >= 0x10400 && !new_globals.is_empty() {
-            let ep_pos = self.first_op(OP_ENTRY_POINT)?;
-            self.ins[ep_pos].extend_from_slice(&new_globals);
-            let new_len = self.ins[ep_pos].len() as u32;
-            self.ins[ep_pos][0] = (new_len << 16) | u32::from(OP_ENTRY_POINT);
-            if let Some(ref mut e) = self.index.entry {
-                e.extend_from_slice(&new_globals);
-                e[0] = (new_len << 16) | u32::from(OP_ENTRY_POINT);
+            let mut last_ep: Option<usize> = None;
+            for (i, ins) in self.ins.iter_mut().enumerate() {
+                if opc(ins) == OP_ENTRY_POINT {
+                    ins.extend_from_slice(&new_globals);
+                    let new_len = ins.len() as u32;
+                    ins[0] = (new_len << 16) | u32::from(OP_ENTRY_POINT);
+                    last_ep = Some(i);
+                }
+            }
+            if let Some(i) = last_ep {
+                self.index.entry = Some(self.ins[i].clone());
             }
         }
 
@@ -2175,6 +2207,7 @@ impl SpvModule {
             let (a, e) = self.function_range(f)?;
             let body: Vec<Vec<u32>> = self.ins[a..=e].to_vec();
             let mut rep: FastMap<usize, Vec<Vec<u32>>> = FastMap::default();
+            let mut fn_done = 0usize;
             for c in mine {
                 let k0 = c[0].k;
                 let callee = c[0].callee;
@@ -2210,9 +2243,10 @@ impl SpvModule {
                 for rc in &c[1..] {
                     rep.insert(rc.k, Vec::new());
                 }
-                done += n;
+                fn_done += n;
             }
-            let mut out = Vec::with_capacity(body.len() + done * 2);
+            done += fn_done;
+            let mut out = Vec::with_capacity(body.len() + fn_done * 2);
             for (k, x) in body.into_iter().enumerate() {
                 if let Some(repl) = rep.remove(&k) {
                     out.extend(repl);
@@ -2270,7 +2304,10 @@ impl SpvModule {
             .filter(|x| opc(x) == OP_FUNCTION_PARAMETER)
             .map(Vec::as_slice)
             .collect();
-        if params.len() != 2 || opc(&body[3]) == OP_FUNCTION_PARAMETER {
+        if params.len() != 2
+            || params.iter().any(|x| x.len() < 2)
+            || opc(&body[3]) == OP_FUNCTION_PARAMETER
+        {
             return Ok(None);
         }
         for t in [rty, params[0][1], params[1][1]] {
@@ -2372,7 +2409,13 @@ impl SpvModule {
         let Some(idx_const) = self.index.consts.get(&chains[0][4]) else {
             return Ok(None);
         };
+        if idx_const.len() < 2 {
+            return Ok(None);
+        }
         let ity = idx_const[1];
+        if self.int_type(ity).map(|(w, _)| w) != Some(32) {
+            return Ok(None);
+        }
         let rets: Vec<u32> = body
             .iter()
             .filter(|x| opc(x) == OP_RETURN_VALUE && x.len() > 1)
