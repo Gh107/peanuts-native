@@ -82,10 +82,128 @@ static COALESCED_DRAWS: AtomicU64 = AtomicU64::new(0);
 static LAST_BATCHES: AtomicU64 = AtomicU64::new(0);
 static LAST_DRAWS: AtomicU64 = AtomicU64::new(0);
 
+/// Concrete reason why a draw pair or draw run was rejected by the instancing coalescer.
+#[repr(usize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RejectReason {
+    NextOpMismatch = 0,
+    NonDirectOrMesh = 1,
+    DivisorGt1 = 2,
+    TfOn = 3,
+    CondActive = 4,
+    ShaderRw = 5,
+    BaseInstance = 6,
+    DrawId = 7,
+    StateUnknown = 8,
+    BadDrawFields = 9,
+    NonContiguousBase = 10,
+    FirstOrCountMismatch = 11,
+    IndexMismatch = 12,
+    MaxBatch = 13,
+}
+
+impl RejectReason {
+    const COUNT: usize = 14;
+    const ALL: [Self; Self::COUNT] = [
+        Self::NextOpMismatch,
+        Self::NonDirectOrMesh,
+        Self::DivisorGt1,
+        Self::TfOn,
+        Self::CondActive,
+        Self::ShaderRw,
+        Self::BaseInstance,
+        Self::DrawId,
+        Self::StateUnknown,
+        Self::BadDrawFields,
+        Self::NonContiguousBase,
+        Self::FirstOrCountMismatch,
+        Self::IndexMismatch,
+        Self::MaxBatch,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::NextOpMismatch => "next_op_mismatch",
+            Self::NonDirectOrMesh => "non_direct_or_mesh",
+            Self::DivisorGt1 => "divisor_gt1",
+            Self::TfOn => "tf_on",
+            Self::CondActive => "cond_active",
+            Self::ShaderRw => "shader_rw",
+            Self::BaseInstance => "base_instance",
+            Self::DrawId => "draw_id",
+            Self::StateUnknown => "state_unknown",
+            Self::BadDrawFields => "bad_draw_fields",
+            Self::NonContiguousBase => "non_contiguous_base",
+            Self::FirstOrCountMismatch => "first_or_count_mismatch",
+            Self::IndexMismatch => "index_mismatch",
+            Self::MaxBatch => "max_batch",
+        }
+    }
+}
+
+static REJECT_REASONS: [AtomicU64; RejectReason::COUNT] =
+    [const { AtomicU64::new(0) }; RejectReason::COUNT];
+static LAST_REJECT_REASONS: [AtomicU64; RejectReason::COUNT] =
+    [const { AtomicU64::new(0) }; RejectReason::COUNT];
+
+#[inline]
+fn record_reject(reason: RejectReason) {
+    REJECT_REASONS[reason as usize].fetch_add(1, Relaxed);
+}
+
+#[inline]
+fn format_rejects_list(counts: &[u64; RejectReason::COUNT]) -> String {
+    let mut parts = Vec::new();
+    for r in RejectReason::ALL {
+        let n = counts[r as usize];
+        if n != 0 {
+            parts.push(format!("{}={n}", r.label()));
+        }
+    }
+    parts.join(",")
+}
+
+/// Formats cumulative instancing coalescer totals and rejection counts for `ctl: stats`.
+/// Returns `None` if no merges or rejections have occurred.
+pub(crate) fn format_stats_line() -> Option<String> {
+    let runs = COALESCED_BATCHES.load(Relaxed);
+    let draws = COALESCED_DRAWS.load(Relaxed);
+    let saved = draws.saturating_sub(runs);
+    let mut rejects = [0u64; RejectReason::COUNT];
+    let mut total_rejects = 0u64;
+    for r in RejectReason::ALL {
+        let n = REJECT_REASONS[r as usize].load(Relaxed);
+        rejects[r as usize] = n;
+        total_rejects = total_rejects.saturating_add(n);
+    }
+    if runs == 0 && total_rejects == 0 {
+        return None;
+    }
+    let detail = format_rejects_list(&rejects);
+    if detail.is_empty() {
+        Some(format!(
+            "ctl: instance coalesce: runs={runs} saved={saved} rejects=0"
+        ))
+    } else {
+        Some(format!(
+            "ctl: instance coalesce: runs={runs} saved={saved} rejects={total_rejects} ({detail})"
+        ))
+    }
+}
+
+/// Classification result from scanning a shader's SPIR-V for instancing safety.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShaderInstVerdict {
+    Safe = 0,
+    BaseInstance = 1,
+    DrawIndex = 2,
+}
+
 /// Per-shader instancing safety cache populated from decoded SPIR-V in `pipeline::shaders`.
-/// `true` = safe (no `BaseInstance`, `DrawIndex`, or `c0[0x644]` / dynamic `c0` read).
 /// Missing entries fail closed.
-static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, bool>>> = LazyLock::new(RwLock::default);
+static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, ShaderInstVerdict>>> =
+    LazyLock::new(RwLock::default);
 
 /// SPIR-V constants for [`scan_inst_unsafe`].
 const SPV_MAGIC: u32 = 0x0723_0203;
@@ -129,9 +247,14 @@ enum C0Elem {
 ///   whole-block/whole-row reads covering `0x644`, dynamic/non-constant indices, or aliasing/calls.
 ///
 /// Returns `true` when unsafe or malformed (fail closed).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
+    scan_inst_verdict(words, c0_bindings) != ShaderInstVerdict::Safe
+}
+
+fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
     if words.len() < 5 || words[0] != SPV_MAGIC {
-        return true;
+        return ShaderInstVerdict::BaseInstance;
     }
     let mut int32_types = HashSet::<u32>::new();
     let mut float32_types = HashSet::<u32>::new();
@@ -150,13 +273,16 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
         let len = (words[i] >> 16) as usize;
         let op = words[i] & 0xffff;
         if len == 0 || i + len > words.len() {
-            return true;
+            return ShaderInstVerdict::BaseInstance;
         }
         let x = &words[i..i + len];
         match op {
             SPV_OP_DECORATE if len >= 4 => match x[2] {
-                SPV_DEC_BUILTIN if x[3] == SPV_BI_BASE_INSTANCE || x[3] == SPV_BI_DRAW_INDEX => {
-                    return true;
+                SPV_DEC_BUILTIN if x[3] == SPV_BI_BASE_INSTANCE => {
+                    return ShaderInstVerdict::BaseInstance;
+                }
+                SPV_DEC_BUILTIN if x[3] == SPV_BI_DRAW_INDEX => {
+                    return ShaderInstVerdict::DrawIndex;
                 }
                 SPV_DEC_DESCRIPTOR_SET => {
                     dec_set.insert(x[1], x[3]);
@@ -167,10 +293,13 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
                 _ => {}
             },
             SPV_OP_MEMBER_DECORATE if len >= 5 => {
-                if x[3] == SPV_DEC_BUILTIN
-                    && (x[4] == SPV_BI_BASE_INSTANCE || x[4] == SPV_BI_DRAW_INDEX)
-                {
-                    return true;
+                if x[3] == SPV_DEC_BUILTIN {
+                    if x[4] == SPV_BI_BASE_INSTANCE {
+                        return ShaderInstVerdict::BaseInstance;
+                    }
+                    if x[4] == SPV_BI_DRAW_INDEX {
+                        return ShaderInstVerdict::DrawIndex;
+                    }
                 }
             }
             SPV_OP_TYPE_INT if len >= 4 && x[2] == 32 => {
@@ -206,7 +335,7 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
     }
 
     if c0_bindings.is_empty() {
-        return false;
+        return ShaderInstVerdict::Safe;
     }
     let vec4_types: HashSet<u32> = vec4_raw
         .into_iter()
@@ -226,30 +355,30 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
                 continue;
             }
             let Some(&sty) = ptr_pointee.get(&pty) else {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             };
             let Some(members) = struct_members.get(&sty) else {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             };
             if members.len() != 1 {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             }
             let Some(&elem_ty) = array_elem.get(&members[0]) else {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             };
             let elem_kind = if vec4_types.contains(&elem_ty) {
                 C0Elem::Vec4
             } else if int32_types.contains(&elem_ty) {
                 C0Elem::Scalar32
             } else {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             };
             m.insert(vid, elem_kind);
         }
         m
     };
     if c0_vars.is_empty() {
-        return false;
+        return ShaderInstVerdict::Safe;
     }
 
     // Pass 2: check every reference to a c0 variable.
@@ -259,44 +388,48 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
         let op = words[i] & 0xffff;
         let x = &words[i..i + len];
         match op {
-            SPV_OP_LOAD if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
-            SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
+            SPV_OP_LOAD if len >= 4 && c0_vars.contains_key(&x[3]) => {
+                return ShaderInstVerdict::BaseInstance;
+            }
+            SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => {
+                return ShaderInstVerdict::BaseInstance;
+            }
             SPV_OP_PTR_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN
                 if len >= 4 && c0_vars.contains_key(&x[3]) =>
             {
-                return true;
+                return ShaderInstVerdict::BaseInstance;
             }
             SPV_OP_FUNCTION_CALL if len >= 4 => {
                 if x[4..].iter().any(|arg| c0_vars.contains_key(arg)) {
-                    return true;
+                    return ShaderInstVerdict::BaseInstance;
                 }
             }
             SPV_OP_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_ACCESS_CHAIN if len >= 4 => {
                 if let Some(&kind) = c0_vars.get(&x[3]) {
                     if len < 6 {
-                        return true;
+                        return ShaderInstVerdict::BaseInstance;
                     }
                     if const_i32.get(&x[4]) != Some(&0) {
-                        return true;
+                        return ShaderInstVerdict::BaseInstance;
                     }
                     let Some(&idx) = const_i32.get(&x[5]) else {
-                        return true;
+                        return ShaderInstVerdict::BaseInstance;
                     };
                     match kind {
                         C0Elem::Vec4 => {
                             if idx == C0_BASE_INSTANCE_VEC4_ROW {
                                 if len < 7 {
-                                    return true;
+                                    return ShaderInstVerdict::BaseInstance;
                                 }
                                 match const_i32.get(&x[6]) {
                                     Some(&c) if c != C0_BASE_INSTANCE_VEC4_COMP => {}
-                                    _ => return true,
+                                    _ => return ShaderInstVerdict::BaseInstance,
                                 }
                             }
                         }
                         C0Elem::Scalar32 => {
                             if idx == C0_BASE_INSTANCE_SCALAR_WORD {
-                                return true;
+                                return ShaderInstVerdict::BaseInstance;
                             }
                         }
                     }
@@ -306,20 +439,26 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
         }
         i += len;
     }
-    false
+    ShaderInstVerdict::Safe
 }
 
 /// Records a shader's SPIR-V instancing safety scan result in [`SHADER_INST_SAFE`].
 pub(crate) fn note_shader_spv(key: u64, words: &[u32], c0_bindings: &[u32]) {
-    let safe = !scan_inst_unsafe(words, c0_bindings);
+    let verdict = scan_inst_verdict(words, c0_bindings);
     if let Ok(mut map) = SHADER_INST_SAFE.write() {
-        map.insert(key, safe);
+        map.insert(key, verdict);
     }
 }
 
 #[inline]
-fn shader_inst_safe(key: u64) -> Option<bool> {
+fn shader_inst_verdict(key: u64) -> Option<ShaderInstVerdict> {
     SHADER_INST_SAFE.read().ok()?.get(&key).copied()
+}
+
+#[cfg(test)]
+#[inline]
+fn shader_inst_safe(key: u64) -> Option<bool> {
+    shader_inst_verdict(key).map(|v| v == ShaderInstVerdict::Safe)
 }
 
 /// Snapshot of cumulative coalescer counters.
@@ -331,6 +470,38 @@ pub struct PnVkbInstStats {
 }
 
 #[inline]
+fn flags_reject_reason(flags: u32) -> Option<RejectReason> {
+    if (flags & PN_VKB_INST_ENABLED) == 0 {
+        return Some(RejectReason::StateUnknown);
+    }
+    if (flags & PN_VKB_INST_COND_ACTIVE) != 0 {
+        return Some(RejectReason::CondActive);
+    }
+    if (flags & PN_VKB_INST_TF_ON) != 0 {
+        return Some(RejectReason::TfOn);
+    }
+    if (flags & PN_VKB_INST_MESH) != 0 {
+        return Some(RejectReason::NonDirectOrMesh);
+    }
+    if (flags & PN_VKB_INST_DIVISOR_GT1) != 0 {
+        return Some(RejectReason::DivisorGt1);
+    }
+    if (flags & PN_VKB_INST_SHADER_RW) != 0 {
+        return Some(RejectReason::ShaderRw);
+    }
+    if (flags & PN_VKB_INST_DRAW_ID) != 0 {
+        return Some(RejectReason::DrawId);
+    }
+    if (flags & PN_VKB_INST_BASE_INSTANCE) != 0 {
+        return Some(RejectReason::BaseInstance);
+    }
+    if (flags & PN_VKB_INST_STATE_KNOWN) == 0 {
+        return Some(RejectReason::StateUnknown);
+    }
+    None
+}
+
+#[inline]
 fn flags_allow_coalesce(flags: u32) -> bool {
     (flags & PN_VKB_INST_ENABLED) != 0
         && (flags & PN_VKB_INST_STATE_KNOWN) != 0
@@ -338,40 +509,89 @@ fn flags_allow_coalesce(flags: u32) -> bool {
 }
 
 #[inline]
-fn checked_next_base(cur_base: i32, cur_inst: i32, next_base: i32, next_inst: i32) -> Option<i32> {
+fn check_next_base(
+    cur_base: i32,
+    cur_inst: i32,
+    next_base: i32,
+    next_inst: i32,
+) -> Result<i32, RejectReason> {
     if cur_base < 0 || cur_inst < 1 || next_base < 0 || next_inst < 1 {
-        return None;
+        return Err(RejectReason::BadDrawFields);
     }
     let cb = cur_base as u32;
     let ci = cur_inst as u32;
     let nb = next_base as u32;
     let ni = next_inst as u32;
-    let expected = cb.checked_add(ci)?;
+    let expected = cb.checked_add(ci).ok_or(RejectReason::NonContiguousBase)?;
     if nb != expected {
-        return None;
+        return Err(RejectReason::NonContiguousBase);
     }
-    let _end = expected.checked_add(ni)?;
-    let total = ci.checked_add(ni)?;
-    i32::try_from(total).ok()
+    let _end = expected
+        .checked_add(ni)
+        .ok_or(RejectReason::BadDrawFields)?;
+    let total = ci.checked_add(ni).ok_or(RejectReason::BadDrawFields)?;
+    i32::try_from(total).map_err(|_| RejectReason::BadDrawFields)
+}
+
+#[cfg(test)]
+#[inline]
+fn checked_next_base(cur_base: i32, cur_inst: i32, next_base: i32, next_inst: i32) -> Option<i32> {
+    check_next_base(cur_base, cur_inst, next_base, next_inst).ok()
+}
+
+#[inline]
+fn check_merge_draw(cur: &PDraw, next: &PDraw, flags: u32) -> Result<i32, RejectReason> {
+    if let Some(reason) = flags_reject_reason(flags) {
+        return Err(reason);
+    }
+    if cur.ind != 0 || next.ind != 0 || cur.mdi_cnt != 0 || next.mdi_cnt != 0 {
+        return Err(RejectReason::NonDirectOrMesh);
+    }
+    if cur.prim == NVN_PRIM_MESH || next.prim == NVN_PRIM_MESH {
+        return Err(RejectReason::NonDirectOrMesh);
+    }
+    if cur.count <= 0 || next.count <= 0 {
+        return Err(RejectReason::BadDrawFields);
+    }
+    if cur.prim != next.prim || cur.first != next.first || cur.count != next.count {
+        return Err(RejectReason::FirstOrCountMismatch);
+    }
+    check_next_base(
+        cur.base_instance,
+        cur.instances,
+        next.base_instance,
+        next.instances,
+    )
 }
 
 /// Checks whether two direct non-indexed `PDraw` records can be merged into one instanced draw.
 #[inline]
 pub fn can_merge_draw(cur: &PDraw, next: &PDraw, flags: u32) -> Option<i32> {
-    if !flags_allow_coalesce(flags) {
-        return None;
+    check_merge_draw(cur, next, flags).ok()
+}
+
+#[inline]
+fn check_merge_draw_idx(cur: &PDrawIdx, next: &PDrawIdx, flags: u32) -> Result<i32, RejectReason> {
+    if let Some(reason) = flags_reject_reason(flags) {
+        return Err(reason);
     }
     if cur.ind != 0 || next.ind != 0 || cur.mdi_cnt != 0 || next.mdi_cnt != 0 {
-        return None;
+        return Err(RejectReason::NonDirectOrMesh);
     }
     if cur.prim == NVN_PRIM_MESH || next.prim == NVN_PRIM_MESH {
-        return None;
+        return Err(RejectReason::NonDirectOrMesh);
     }
-    if cur.prim != next.prim || cur.first != next.first || cur.count != next.count || cur.count <= 0
+    if cur.itype < 0 || cur.itype > NVN_INDEX_TYPE_UNSIGNED_INT || cur.count <= 0 || next.count <= 0
     {
-        return None;
+        return Err(RejectReason::BadDrawFields);
     }
-    checked_next_base(
+    if cur.prim != next.prim || cur.count != next.count {
+        return Err(RejectReason::FirstOrCountMismatch);
+    }
+    if cur.itype != next.itype || cur.base_vertex != next.base_vertex || cur.ibuf != next.ibuf {
+        return Err(RejectReason::IndexMismatch);
+    }
+    check_next_base(
         cur.base_instance,
         cur.instances,
         next.base_instance,
@@ -382,33 +602,7 @@ pub fn can_merge_draw(cur: &PDraw, next: &PDraw, flags: u32) -> Option<i32> {
 /// Checks whether two direct indexed `PDrawIdx` records can be merged into one instanced draw.
 #[inline]
 pub fn can_merge_draw_idx(cur: &PDrawIdx, next: &PDrawIdx, flags: u32) -> Option<i32> {
-    if !flags_allow_coalesce(flags) {
-        return None;
-    }
-    if cur.ind != 0 || next.ind != 0 || cur.mdi_cnt != 0 || next.mdi_cnt != 0 {
-        return None;
-    }
-    if cur.prim == NVN_PRIM_MESH || next.prim == NVN_PRIM_MESH {
-        return None;
-    }
-    if cur.itype < 0 || cur.itype > NVN_INDEX_TYPE_UNSIGNED_INT {
-        return None;
-    }
-    if cur.prim != next.prim
-        || cur.itype != next.itype
-        || cur.count != next.count
-        || cur.count <= 0
-        || cur.base_vertex != next.base_vertex
-        || cur.ibuf != next.ibuf
-    {
-        return None;
-    }
-    checked_next_base(
-        cur.base_instance,
-        cur.instances,
-        next.base_instance,
-        next.instances,
-    )
+    check_merge_draw_idx(cur, next, flags).ok()
 }
 
 /// Checks whether two `p_draw` records can be merged into one instanced draw (C ABI).
@@ -469,19 +663,41 @@ pub unsafe extern "C" fn pn_vkb_instance_stats(out: *mut c_char, cap: usize, fra
     let draws = COALESCED_DRAWS.load(Relaxed);
     let db = batches.saturating_sub(LAST_BATCHES.swap(batches, Relaxed));
     let dd = draws.saturating_sub(LAST_DRAWS.swap(draws, Relaxed));
-    if db == 0 || frames <= 0.0 {
+    let mut drejects = [0u64; RejectReason::COUNT];
+    let mut total_dr = 0u64;
+    for r in RejectReason::ALL {
+        let idx = r as usize;
+        let cur = REJECT_REASONS[idx].load(Relaxed);
+        let prev = LAST_REJECT_REASONS[idx].swap(cur, Relaxed);
+        let d = cur.saturating_sub(prev);
+        drejects[idx] = d;
+        total_dr = total_dr.saturating_add(d);
+    }
+    if (db == 0 && total_dr == 0) || frames <= 0.0 {
         // SAFETY: cap > 0 and out is writable.
         unsafe { *out = 0 };
         return;
     }
     let saved = dd.saturating_sub(db);
-    let line = format!(
-        "instance coalesce: {:.1} batches/frame, {:.1} draws merged/frame ({:.1} saved/frame, avg {:.1}/batch)\0",
-        db as f64 / frames,
-        dd as f64 / frames,
-        saved as f64 / frames,
-        dd as f64 / db as f64,
-    );
+    let avg = if db > 0 { dd as f64 / db as f64 } else { 0.0 };
+    let rej_str = format_rejects_list(&drejects);
+    let line = if total_dr == 0 {
+        format!(
+            "instance coalesce: {:.1} batches/frame, {:.1} draws merged/frame ({:.1} saved/frame, avg {:.1}/batch)\0",
+            db as f64 / frames,
+            dd as f64 / frames,
+            saved as f64 / frames,
+            avg,
+        )
+    } else {
+        format!(
+            "instance coalesce: {:.1} batches/frame, {:.1} draws merged/frame ({:.1} saved/frame, avg {:.1}/batch); rejects: {total_dr} ({rej_str})\0",
+            db as f64 / frames,
+            dd as f64 / frames,
+            saved as f64 / frames,
+            avg,
+        )
+    };
     let n = line.len().min(cap);
     // SAFETY: out has at least cap bytes; n <= cap and last byte is NUL-terminated.
     unsafe {
@@ -553,7 +769,15 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
         // SAFETY: caller guarantees out_advance is writable.
         unsafe { *out_advance = 0 };
     }
-    if record.is_null() || out_draw.is_null() || !flags_allow_coalesce(flags) {
+    if record.is_null() || out_draw.is_null() {
+        return 1;
+    }
+    if !flags_allow_coalesce(flags) {
+        if (flags & PN_VKB_INST_ENABLED) != 0 {
+            if let Some(reason) = flags_reject_reason(flags) {
+                record_reject(reason);
+            }
+        }
         return 1;
     }
     let cap = if max_batch == 0 {
@@ -562,6 +786,7 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
         max_batch.min(PN_VKB_INSTANCE_MAX_BATCH)
     };
     if cap <= 1 {
+        record_reject(RejectReason::MaxBatch);
         return 1;
     }
     // SAFETY: record addresses a valid command header.
@@ -569,6 +794,7 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
     match first.op {
         OP_DRAW => {
             if first.size < MIN_DRAW_REC {
+                record_reject(RejectReason::BadDrawFields);
                 return 1;
             }
             // SAFETY: first.size >= MIN_DRAW_REC.
@@ -579,18 +805,30 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
             while merged < cap {
                 // SAFETY: command stream continues past first record to OP_END or next record.
                 let nh = unsafe { read_hdr(next_ptr) };
-                if nh.op != OP_DRAW || nh.size < MIN_DRAW_REC {
+                if nh.op != OP_DRAW {
+                    record_reject(RejectReason::NextOpMismatch);
+                    break;
+                }
+                if nh.size < MIN_DRAW_REC {
+                    record_reject(RejectReason::BadDrawFields);
                     break;
                 }
                 // SAFETY: nh.size >= MIN_DRAW_REC.
                 let next = unsafe { read_draw(next_ptr, nh.size) };
-                let Some(total_inst) = can_merge_draw(&cur, &next, flags) else {
-                    break;
+                let total_inst = match check_merge_draw(&cur, &next, flags) {
+                    Ok(n) => n,
+                    Err(reason) => {
+                        record_reject(reason);
+                        break;
+                    }
                 };
                 cur.instances = total_inst;
                 merged += 1;
                 adv += nh.size as usize;
                 next_ptr = next_ptr.wrapping_add(nh.size as usize);
+            }
+            if merged == cap {
+                record_reject(RejectReason::MaxBatch);
             }
             if merged > 1 {
                 // SAFETY: caller provides writable PDraw buffer in out_draw.
@@ -605,6 +843,7 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
         }
         OP_DRAW_IDX => {
             if first.size < MIN_DRAW_IDX_REC {
+                record_reject(RejectReason::BadDrawFields);
                 return 1;
             }
             // SAFETY: first.size >= MIN_DRAW_IDX_REC.
@@ -615,18 +854,30 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
             while merged < cap {
                 // SAFETY: command stream continues past first record to OP_END or next record.
                 let nh = unsafe { read_hdr(next_ptr) };
-                if nh.op != OP_DRAW_IDX || nh.size < MIN_DRAW_IDX_REC {
+                if nh.op != OP_DRAW_IDX {
+                    record_reject(RejectReason::NextOpMismatch);
+                    break;
+                }
+                if nh.size < MIN_DRAW_IDX_REC {
+                    record_reject(RejectReason::BadDrawFields);
                     break;
                 }
                 // SAFETY: nh.size >= MIN_DRAW_IDX_REC.
                 let next = unsafe { read_draw_idx(next_ptr, nh.size) };
-                let Some(total_inst) = can_merge_draw_idx(&cur, &next, flags) else {
-                    break;
+                let total_inst = match check_merge_draw_idx(&cur, &next, flags) {
+                    Ok(n) => n,
+                    Err(reason) => {
+                        record_reject(reason);
+                        break;
+                    }
                 };
                 cur.instances = total_inst;
                 merged += 1;
                 adv += nh.size as usize;
                 next_ptr = next_ptr.wrapping_add(nh.size as usize);
+            }
+            if merged == cap {
+                record_reject(RejectReason::MaxBatch);
             }
             if merged > 1 {
                 // SAFETY: caller provides writable PDrawIdx buffer in out_draw.
@@ -639,8 +890,41 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce_step(
             }
             merged
         }
-        _ => 1,
+        _ => {
+            record_reject(RejectReason::NextOpMismatch);
+            1
+        }
     }
+}
+
+/// Returns a bitmask of vertex stream indices (0..=15) actually fed to active attributes of the
+/// bound vertex shader (`vertex.rs` binds only these streams; stale/unused streams with
+/// `divisor > 1` are never bound and cannot affect the draw).
+#[inline]
+fn active_vertex_streams(state: &PnVkbState, vs_vin_mask: u32) -> u16 {
+    let nattr = usize::try_from(state.nattr).unwrap_or(0).min(16);
+    let mut used = 0u16;
+    for (loc, &attr) in state.attr.iter().enumerate().take(nattr) {
+        if (vs_vin_mask & (1u32 << loc)) == 0 {
+            continue;
+        }
+        // Format 0 disables the attribute (matches `vertex.rs::attribute`).
+        if (attr as u8) != 0 {
+            let stream = ((attr >> 27) & 15) as usize;
+            used |= 1u16 << stream;
+        }
+    }
+    used
+}
+
+#[inline]
+fn any_stream_divisor_gt1(state: &PnVkbState, stream_mask: u16) -> bool {
+    for (idx, &[stride, divisor]) in state.stream.iter().enumerate() {
+        if (stream_mask & (1u16 << idx)) != 0 && stride != 0 && divisor > 1 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Inspects `PnVkbState` and resolved program bindings for `stages 0..5` to derive conservative
@@ -651,17 +935,23 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
     if state.tf_on != 0 {
         flags |= PN_VKB_INST_TF_ON;
     }
-    for [stride, divisor] in state.stream {
-        if stride != 0 && divisor > 1 {
+    let any_divisor_gt1 = any_stream_divisor_gt1(state, u16::MAX);
+    // Avoid program/shader locks when already blocked by non-shader state.
+    if (flags & (PN_VKB_INST_COND_ACTIVE | PN_VKB_INST_TF_ON | PN_VKB_INST_MESH)) != 0 {
+        if any_divisor_gt1 {
             flags |= PN_VKB_INST_DIVISOR_GT1;
-            break;
         }
+        return flags;
     }
     // Vertex shader must be bound and resolved.
     if prog_serials[0] == 0 {
+        if any_divisor_gt1 {
+            flags |= PN_VKB_INST_DIVISOR_GT1;
+        }
         return flags;
     }
     let mut known = true;
+    let mut divisor_checked = !any_divisor_gt1;
     for (st, &serial) in prog_serials.iter().enumerate() {
         if serial == 0 || (st == 1 && state.rast_discard != 0) {
             continue;
@@ -702,14 +992,26 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
             break;
         }
         let entry = sh.drawn.entry();
+        if st == 0 && !divisor_checked {
+            let active = active_vertex_streams(state, entry.vin_mask);
+            if any_stream_divisor_gt1(state, active) {
+                flags |= PN_VKB_INST_DIVISOR_GT1;
+                break;
+            }
+            divisor_checked = true;
+        }
         if entry.bind_count > 0 && sh.drawn.shader.binds.is_null() {
             known = false;
             break;
         }
-        match shader_inst_safe(sh.drawn.shader.key) {
-            Some(true) => {}
-            Some(false) => {
+        match shader_inst_verdict(sh.drawn.shader.key) {
+            Some(ShaderInstVerdict::Safe) => {}
+            Some(ShaderInstVerdict::BaseInstance) => {
                 flags |= PN_VKB_INST_BASE_INSTANCE;
+                break;
+            }
+            Some(ShaderInstVerdict::DrawIndex) => {
+                flags |= PN_VKB_INST_DRAW_ID;
                 break;
             }
             None => {
@@ -732,6 +1034,10 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
         if !known || (flags & PN_VKB_INST_SHADER_RW) != 0 {
             break;
         }
+    }
+    if !divisor_checked {
+        flags |= PN_VKB_INST_DIVISOR_GT1;
+        known = false;
     }
     if known {
         flags |= PN_VKB_INST_STATE_KNOWN;
@@ -767,14 +1073,23 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce(
     let min_size = match first.op {
         OP_DRAW => MIN_DRAW_REC,
         OP_DRAW_IDX => MIN_DRAW_IDX_REC,
-        _ => return 1,
+        _ => {
+            record_reject(RejectReason::NextOpMismatch);
+            return 1;
+        }
     };
     if first.size < min_size {
+        record_reject(RejectReason::BadDrawFields);
         return 1;
     }
     // SAFETY: command stream continues past `first` record to `OP_END` or next record.
     let next = unsafe { read_hdr(record.wrapping_add(first.size as usize)) };
-    if next.op != first.op || next.size < min_size {
+    if next.op != first.op {
+        record_reject(RejectReason::NextOpMismatch);
+        return 1;
+    }
+    if next.size < min_size {
+        record_reject(RejectReason::BadDrawFields);
         return 1;
     }
     // SAFETY: state and prog_serials are non-null and readable per contract.
@@ -1462,5 +1777,203 @@ mod tests {
         };
         assert_eq!(merged, 1);
         assert_eq!(adv, 0);
+    }
+
+    #[test]
+    fn active_vertex_streams_ignores_stale_or_disabled_divisor_streams() {
+        let mut st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        // Stream 0: per-vertex (divisor 0), Stream 1: per-instance (divisor 1), Stream 2: divisor 4.
+        st.stream[0] = [16, 0];
+        st.stream[1] = [32, 1];
+        st.stream[2] = [64, 4];
+        st.nattr = 2;
+        // loc 0 reads stream 0 (format 1), loc 1 reads stream 1 (format 1).
+        st.attr[0] = (0u32 << 27) | 1;
+        st.attr[1] = (1u32 << 27) | 1;
+        // loc 2 points at stream 2 (divisor 4) but is past nattr=2.
+        st.attr[2] = (2u32 << 27) | 1;
+
+        let active = active_vertex_streams(&st, 0b0111);
+        assert_eq!(active, 0b0011);
+        assert!(!any_stream_divisor_gt1(&st, active));
+
+        // Including loc 2 in nattr activates stream 2 and flags divisor > 1.
+        st.nattr = 3;
+        let active_with_div = active_vertex_streams(&st, 0b0111);
+        assert_eq!(active_with_div, 0b0111);
+        assert!(any_stream_divisor_gt1(&st, active_with_div));
+
+        // If VS does not read loc 2 (vin_mask = 0b0011), stream 2 is still unused.
+        let active_unreferenced = active_vertex_streams(&st, 0b0011);
+        assert_eq!(active_unreferenced, 0b0011);
+        assert!(!any_stream_divisor_gt1(&st, active_unreferenced));
+
+        // If loc 2 format is 0 (disabled), stream 2 is ignored.
+        st.attr[2] = 2u32 << 27;
+        let active_disabled = active_vertex_streams(&st, 0b0111);
+        assert_eq!(active_disabled, 0b0011);
+        assert!(!any_stream_divisor_gt1(&st, active_disabled));
+
+        // Fullscreen/vertex-pulling shader (vin_mask == 0) ignores all stale streams.
+        assert_eq!(active_vertex_streams(&st, 0), 0);
+        assert!(!any_stream_divisor_gt1(&st, 0));
+
+        // Active stream with stride == 0 and divisor > 1 does not advance per instance.
+        st.attr[2] = (2u32 << 27) | 1;
+        st.stream[2] = [0, 4];
+        assert!(!any_stream_divisor_gt1(
+            &st,
+            active_vertex_streams(&st, 0b0111)
+        ));
+    }
+
+    #[test]
+    fn spv_verdict_distinguishes_draw_index_and_base_instance() {
+        let bi = spv_module(&[
+            spv_word(SPV_OP_DECORATE, 4),
+            7,
+            SPV_DEC_BUILTIN,
+            SPV_BI_BASE_INSTANCE,
+        ]);
+        assert_eq!(scan_inst_verdict(&bi, &[]), ShaderInstVerdict::BaseInstance);
+
+        let di = spv_module(&[
+            spv_word(SPV_OP_DECORATE, 4),
+            7,
+            SPV_DEC_BUILTIN,
+            SPV_BI_DRAW_INDEX,
+        ]);
+        assert_eq!(scan_inst_verdict(&di, &[]), ShaderInstVerdict::DrawIndex);
+
+        let mdi = spv_module(&[
+            spv_word(SPV_OP_MEMBER_DECORATE, 5),
+            7,
+            0,
+            SPV_DEC_BUILTIN,
+            SPV_BI_DRAW_INDEX,
+        ]);
+        assert_eq!(scan_inst_verdict(&mdi, &[]), ShaderInstVerdict::DrawIndex);
+
+        // InstanceIndex (4423) and BaseVertex (4424) are safe.
+        let ii = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, 4423]);
+        assert_eq!(scan_inst_verdict(&ii, &[]), ShaderInstVerdict::Safe);
+    }
+
+    #[test]
+    fn telemetry_tracks_all_reject_reasons_and_formats_stats_line() {
+        let snap = |r: RejectReason| REJECT_REASONS[r as usize].load(Relaxed);
+
+        let a = base_draw(0, 1);
+        let b = base_draw(1, 1);
+        assert_eq!(check_merge_draw(&a, &b, 0), Err(RejectReason::StateUnknown));
+        assert_eq!(
+            check_merge_draw(&a, &b, PN_VKB_INST_ENABLED),
+            Err(RejectReason::StateUnknown)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_COND_ACTIVE),
+            Err(RejectReason::CondActive)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_TF_ON),
+            Err(RejectReason::TfOn)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_MESH),
+            Err(RejectReason::NonDirectOrMesh)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_DIVISOR_GT1),
+            Err(RejectReason::DivisorGt1)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_SHADER_RW),
+            Err(RejectReason::ShaderRw)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_DRAW_ID),
+            Err(RejectReason::DrawId)
+        );
+        assert_eq!(
+            check_merge_draw(&a, &b, SAFE | PN_VKB_INST_BASE_INSTANCE),
+            Err(RejectReason::BaseInstance)
+        );
+
+        let mut bad_base = base_draw(2, 1);
+        assert_eq!(
+            check_merge_draw(&a, &bad_base, SAFE),
+            Err(RejectReason::NonContiguousBase)
+        );
+        bad_base = base_draw(1, 1);
+        bad_base.count = 99;
+        assert_eq!(
+            check_merge_draw(&a, &bad_base, SAFE),
+            Err(RejectReason::FirstOrCountMismatch)
+        );
+        let mut bad_cnt = base_draw(1, 1);
+        bad_cnt.count = 0;
+        assert_eq!(
+            check_merge_draw(&a, &bad_cnt, SAFE),
+            Err(RejectReason::BadDrawFields)
+        );
+        let ai = base_draw_idx(0, 1);
+        let mut bad_idx = base_draw_idx(1, 1);
+        bad_idx.ibuf = 0x2000_0000;
+        assert_eq!(
+            check_merge_draw_idx(&ai, &bad_idx, SAFE),
+            Err(RejectReason::IndexMismatch)
+        );
+
+        // Trigger live counter increments via coalesce_step.
+        let before_div = snap(RejectReason::DivisorGt1);
+        let before_cap = snap(RejectReason::MaxBatch);
+        let mut buf = Vec::new();
+        for i in 0..3 {
+            push_rec(&mut buf, OP_DRAW, &base_draw(i, 1));
+        }
+        push_end(&mut buf);
+        let mut out = base_draw(0, 0);
+        let mut adv = 0usize;
+        let _ = unsafe {
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE | PN_VKB_INST_DIVISOR_GT1,
+                0,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
+        };
+        assert!(snap(RejectReason::DivisorGt1) > before_div);
+
+        let _ = unsafe {
+            pn_vkb_instance_coalesce_step(
+                buf.as_ptr(),
+                SAFE,
+                2,
+                (&mut out as *mut PDraw).cast(),
+                &mut adv,
+            )
+        };
+        assert!(snap(RejectReason::MaxBatch) > before_cap);
+
+        let line = format_stats_line().expect("stats line should be present");
+        assert!(line.starts_with("ctl: instance coalesce:"), "got: {line}");
+        assert!(line.contains("runs="), "got: {line}");
+        assert!(line.contains("saved="), "got: {line}");
+        assert!(line.contains("rejects="), "got: {line}");
+        assert!(line.contains("divisor_gt1="), "got: {line}");
+        assert!(line.contains("max_batch="), "got: {line}");
+    }
+
+    #[test]
+    fn derive_state_flags_early_exits_preserve_blocking_flags() {
+        let mut st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        st.tf_on = 1;
+        st.stream[0] = [32, 4];
+        let flags = derive_state_flags(&st, &[0x1234, 0, 0, 0, 0], PN_VKB_INST_COND_ACTIVE);
+        assert_ne!(flags & PN_VKB_INST_COND_ACTIVE, 0);
+        assert_ne!(flags & PN_VKB_INST_TF_ON, 0);
+        assert_ne!(flags & PN_VKB_INST_DIVISOR_GT1, 0);
+        assert_eq!(flags & PN_VKB_INST_STATE_KNOWN, 0);
     }
 }
