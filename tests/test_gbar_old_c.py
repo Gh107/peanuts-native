@@ -21,7 +21,7 @@ class TestGbarOldC(unittest.TestCase):
         lib = host_hal_lib()
         # today's C around the Rust: the calls of vka.h and the entries vka_dev.c hands over
         calls = re.findall(r"^#define vka_gbar_\w+ pn_vkb_gbar_\w+", (VKA / "vka.h").read_text(encoding="utf-8"), re.M)
-        install = re.search(r"^    const PnVkbWorkCommands work = .*?^    pn_vkb_gbar_install\(.*?$", (VKA / "vka_dev.c").read_text(encoding="utf-8"), re.M | re.S)
+        install = re.search(r"^    pn_vkb_gbar_install\(.*$", (VKA / "vka_dev.c").read_text(encoding="utf-8"), re.M)
         self.assertEqual(len(calls), 7)
         self.assertIsNotNone(install)
         with tempfile.TemporaryDirectory() as tmp:

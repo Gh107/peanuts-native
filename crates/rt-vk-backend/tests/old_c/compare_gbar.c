@@ -117,6 +117,10 @@ static VkCommandBuffer buffers[4];   // the last is none
 static VkCommandBuffer current;
 static VkCommandBuffer any_buffer(void) { return rnd(8) ? current : buffers[rnd(4)]; }
 #define H(type) ((type)(uintptr_t)(0x100 + rnd(4096)))
+// the handles of a call that takes more than one, drawn before it: compilers evaluate a call's arguments in different orders, and the sums need one
+static uintptr_t handles[3];
+#define DRAW(n) for (int h_ = 0; h_ < (n); h_++) handles[h_] = H(uintptr_t)
+#define D(i, type) ((type)handles[i])
 static void switches(int set) {
     static const int32_t rules[] = {-1, 0, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_B3_CLEAR_ONLY, PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_CLEAR_ONLY, PN_RG_RULES_DEFAULT | PN_RG_RULE_B3_CLEAR_ONLY};
     int s = set < 24 ? set : (int)rnd(24);   // the second half changes them as it goes
@@ -138,8 +142,10 @@ static void barrier_any(VkCommandBuffer cb) {
     VkMemoryBarrier m[3];
     uint32_t n = rnd(4), images_too = !rnd(5), buffers_too = !rnd(5), s = rnd(3) ? stages[rnd(7)] : ALL, d = rnd(3) ? ALL : stages[rnd(7)];
     for (int i = 0; i < 3; i++) m[i] = (VkMemoryBarrier){VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = accesses[rnd(8)], .dstAccessMask = rnd(3) ? READ | WRITE : accesses[rnd(8)]};
+    VkDependencyFlags f = rnd(4);
     asked++;
-    vk.vkCmdPipelineBarrier(cb, s, d, rnd(4), n, n ? m : NULL, buffers_too, H(void *), images_too, H(void *));
+    DRAW(2);
+    vk.vkCmdPipelineBarrier(cb, s, d, f, n, n ? m : NULL, buffers_too, D(0, void *), images_too, D(1, void *));
 }
 static void step(int set) {
     char line[600];
@@ -160,15 +166,21 @@ static void step(int set) {
     case 13: if (vk.vkCmdDispatchBase) vk.vkCmdDispatchBase(cb, a, b, c, n, a + 1, b + 1); break;
     case 14: full_barrier(cb); break;
     case 15: barrier_any(cb); break;
-    case 16: vk.vkCmdCopyBuffer(cb, H(VkBuffer), H(VkBuffer), n, H(void *)); break;
-    case 17: vk.vkCmdUpdateBuffer(cb, H(VkBuffer), a, b, H(void *)); break;
+    case 16: DRAW(3); vk.vkCmdCopyBuffer(cb, D(0, VkBuffer), D(1, VkBuffer), n, D(2, void *)); break;
+    case 17: DRAW(2); vk.vkCmdUpdateBuffer(cb, D(0, VkBuffer), a, b, D(1, void *)); break;
     case 18: vk.vkCmdFillBuffer(cb, H(VkBuffer), a, (uint64_t)b << 33, c); break;
-    case 19: vk.vkCmdCopyBufferToImage(cb, H(VkBuffer), H(VkImage), a, n, H(void *)); vk.vkCmdCopyImageToBuffer(cb, H(VkImage), b, H(VkBuffer), n, H(void *)); break;
-    case 20: vk.vkCmdCopyImage(cb, H(VkImage), a, H(VkImage), b, n, H(void *)); if (vk.vkCmdResolveImage) vk.vkCmdResolveImage(cb, H(VkImage), b, H(VkImage), c, n, H(void *)); break;
-    case 21: vk.vkCmdBlitImage(cb, H(VkImage), a, H(VkImage), b, n, H(void *), c); break;
-    case 22: vk.vkCmdClearColorImage(cb, H(VkImage), a, H(void *), n, H(void *)); break;
-    case 23: vk.vkCmdClearDepthStencilImage(cb, H(VkImage), a, H(void *), n, H(void *)); break;
-    case 24: if (vk.vkCmdBeginRenderPass) { vk.vkCmdBeginRenderPass(cb, H(void *), rnd(2)); pass_end(cb); } break;
+    case 19:
+        DRAW(3); vk.vkCmdCopyBufferToImage(cb, D(0, VkBuffer), D(1, VkImage), a, n, D(2, void *));
+        DRAW(3); vk.vkCmdCopyImageToBuffer(cb, D(0, VkImage), b, D(1, VkBuffer), n, D(2, void *));
+        break;
+    case 20:
+        DRAW(3); vk.vkCmdCopyImage(cb, D(0, VkImage), a, D(1, VkImage), b, n, D(2, void *));
+        if (vk.vkCmdResolveImage) { DRAW(3); vk.vkCmdResolveImage(cb, D(0, VkImage), b, D(1, VkImage), c, n, D(2, void *)); }
+        break;
+    case 21: DRAW(3); vk.vkCmdBlitImage(cb, D(0, VkImage), a, D(1, VkImage), b, n, D(2, void *), c); break;
+    case 22: DRAW(3); vk.vkCmdClearColorImage(cb, D(0, VkImage), a, D(1, void *), n, D(2, void *)); break;
+    case 23: DRAW(3); vk.vkCmdClearDepthStencilImage(cb, D(0, VkImage), a, D(1, void *), n, D(2, void *)); break;
+    case 24: if (vk.vkCmdBeginRenderPass) { DRAW(1); vk.vkCmdBeginRenderPass(cb, D(0, void *), rnd(2)); pass_end(cb); } break;
     case 25: case 26: if (!vk.vkCmdBeginRendering) break; vk.vkCmdBeginRendering(cb, H(void *)); if (!rnd(5)) barrier_any(cb); pass_end(cb); break;
     case 27: case 28: {   // passes that only clear; now and then the begin does not come
         for (uint32_t i = 0; i < n; i++) {
@@ -182,7 +194,8 @@ static void step(int set) {
         if (!rnd(40)) make_images();
         if (!rnd(8)) switches(set);
         if (rnd(60)) break;
-        vka_gbar_stats(line, rnd(4) ? sizeof line : 1 + rnd(200), rnd(12) ? 1 + rnd(300) : 0);
+        a = rnd(4) ? sizeof line : 1 + rnd(200);
+        vka_gbar_stats(line, a, rnd(12) ? 1 + rnd(300) : 0);
         for (const char *p = line; *p; p++) hash((uint8_t)*p);
         calls += line[0] != 0;
         break;
