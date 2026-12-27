@@ -1455,6 +1455,17 @@ typedef struct PnMainImage {
 } PnMainImage;
 
 /**
+ * The game's main, for its decoder.
+ */
+typedef struct PnDecoderMain {
+    struct PnMainImage image;
+    /**
+     * Its export `LZ5_decompress_safe`, null without one (DRAGON QUEST XI S 1.0.4: main+0x4ab3e00, LZ5_versionNumber 20001).
+     */
+    const void *lz5;
+} PnDecoderMain;
+
+/**
  * Oodle's functions in a main, as offsets: `decompress`, or the streaming decoder's four when that is 0.
  */
 typedef struct PnOodle {
@@ -3683,6 +3694,16 @@ void pn_coop_mp_peer_tag(uint32_t ip,
                          const char *name,
                          char *out,
                          size_t cap);
+
+/**
+ * Runs the mode the environment asks for and ends the process; returns when it asks for none. Called on the guest main thread
+ * twice: before the SDK starts, and `late`, after nninitStartup and the module constructors. The job runs at the second.
+ *
+ * # Safety
+ * `main` is null when the game has no main, or it is the loaded, relocated one, which stays as it is.
+ */
+void pn_hz_decoder_run(const struct PnDecoderMain *main,
+                       bool late);
 
 /**
  * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).

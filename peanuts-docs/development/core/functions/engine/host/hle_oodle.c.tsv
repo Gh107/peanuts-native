@@ -5,3 +5,13 @@ function	func_start			moved	crates/rt-horizon/src/decoder_search.rs::function_wi
 function	lzd_compressor			moved	crates/rt-horizon/src/decoder_search.rs::pn_hz_oodle_compressor	crates/rt-horizon/src/decoder_search.rs::a_stream_names_its_compressor	
 function	lzd_find			moved	crates/rt-horizon/src/decoder_search.rs::streaming	crates/rt-horizon/src/decoder_search.rs::the_streaming_decoder_is_two_functions_around_two	
 function	str_fns			moved	crates/rt-horizon/src/decoder_search.rs::users	crates/rt-horizon/src/decoder_search.rs::the_decoder_is_the_function_that_takes_its_name	
+function	dec_find			moved	crates/rt-horizon/src/decoder_run.rs::find	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	dec_run			moved	crates/rt-horizon/src/decoder_run.rs::run	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	dm_oodle_job_maybe			moved	crates/rt-horizon/src/decoder_run.rs::run_job	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	dm_oodle_serve_maybe			moved	crates/rt-horizon/src/decoder_run.rs::serve	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	lzd_run			moved	crates/rt-horizon/src/decoder_run.rs::run	crates/rt-horizon/src/decoder_run.rs::the_streaming_decoder_goes_on_until_the_raw_length	
+function	oodle_find			moved	crates/rt-horizon/src/decoder_run.rs::find	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	rd32			moved	crates/rt-horizon/src/decoder_run.rs::read32	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	read_all			moved	crates/rt-horizon/src/decoder_run.rs::read_all	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+function	write_all			moved	crates/rt-horizon/src/decoder_run.rs::write_all	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	
+branch	if (!pn_env_get("DM_OODLE_SERVE"))	dm_oodle_serve_maybe		moved	crates/rt-horizon/src/decoder_run.rs::pn_hz_decoder_run	tests/test_oodle_old_c.py::TestOodleOldC.test_same_output_answers_log_and_end_as_the_old_c	

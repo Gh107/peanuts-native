@@ -276,6 +276,25 @@ pub fn queue_fence() -> bool {
     *ON.get_or_init(|| switch("DM_NVN_QUEUE_FENCE") == Some(true))
 }
 
+/// A value of the snapshot, which keeps every text it gave out.
+fn raw(key: &CStr) -> Option<&'static CStr> {
+    // SAFETY: a C string that is never freed, or null.
+    unsafe {
+        let value = pn_rt_env_get(key.as_ptr());
+        (!value.is_null()).then(|| CStr::from_ptr(value))
+    }
+}
+
+/// `DM_OODLE_JOB`: the job file for the game's own decoder (`rt-horizon` `decoder_run.rs`).
+pub fn oodle_job() -> Option<&'static CStr> {
+    raw(c"DM_OODLE_JOB").filter(|job| !job.is_empty())
+}
+
+/// `DM_OODLE_SERVE`, whatever its value: the game's own decoder answers on stdin and stdout.
+pub fn oodle_serve() -> bool {
+    raw(c"DM_OODLE_SERVE").is_some()
+}
+
 /// `DM_EOS_STANDIN`, read once: 1 turns the offline EOS stand-in on whatever the modules (`rt-horizon` `eos.rs`), any other
 /// value off; `None` when it is not set or empty.
 pub fn eos_stand_in() -> Option<bool> {

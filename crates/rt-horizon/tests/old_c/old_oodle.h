@@ -1,20 +1,7 @@
-// The game's own decoder, for the offline shader tools. Unreal Engine games compress each shader in their shader code archives with Oodle (Octopath Traveler 0: every entry of the
-// two .ushaderbytecode files in pakchunk0-Switch.pak, block header 8C 0A = Mermaid), Game Freak's Trinity engine every file of its packs (Pokémon Legends: Z-A: arc/data.trpfs, compression
-// type 3), PlatinumGames' engine the entries of its PKZ archives (Bayonetta 3: OodleKraken, block header 8C 06), and DRAGON QUEST XI S (Unreal Engine 4.18) the files of its paks with LZ5 2.0
-// (pak compression method 3; each block starts with the LZ5 level, 0x2d). Shaders are translated offline
-// only and Oodle's decoder is not open source, so they are decoded on the Mac with the copy statically linked into main (LZ5 the same way, so the tools need no decoder of their own), in one
-// of two modes:
-// DM_OODLE_JOB=<job file> runs the decoder on every record right before nnMain, writes <job file>.out and exits (the NSP script, Unreal);
-// DM_OODLE_SERVE=1 answers requests on stdin / stdout from the guest main thread before the SDK starts, until stdin ends (shader_split.py's workers, Trinity: the packs are decoded file by file
-// while they are scanned, about 4.7 GB, so they are never written out). Request: u64 compressed length, u64 decompressed length, the compressed bytes; answer: u64 bytes decoded (0 on failure),
-// then those bytes.
-// Job file: "DMOJ", u32 count, then per record u32 compressed length, u32 raw length and the compressed bytes. Output: "DMOR", u32 count, then per record u32 decoded length
-// (0 = failed) and the decoded bytes.
-#include "hle.h"
-#include "../include/pn_horizon.h"
-#include "../include/pn_rt_env.h"
-#include <unistd.h>
-
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/hle_oodle.c as it was in C, by igawa6, from its first function on (its long comment is now at the top of crates/rt-horizon/src/decoder_run.rs). compare_oodle.c, which holds
+// rt-horizon's to it, has the stand-ins for what it used of the host: module_t, g_mod, g_nmod, module_sym, LOG and die.
+#pragma once
 // Oodle's streaming decoder, for a main that has no OodleLZ_Decompress (Bayonetta 3 1.2.0, PlatinumGames: it reads its PKZ archives only through the streaming API, main+0xcbc698 /
 // +0xcbc7f8, so OodleLZ_Decompress was never linked in). Both are found in crates/rt-horizon/src/decoder_search.rs
 typedef int32_t (*lzd_size_fn)(int32_t compressor, int64_t raw_len);

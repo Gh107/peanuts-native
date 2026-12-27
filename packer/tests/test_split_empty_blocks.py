@@ -14,7 +14,7 @@ TEXT = REPO / 'app/src/main/java/dev/peanuts/app/PrepareText.java'
 sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'tests')]
 ENV = ('DM_GAME', 'DM_UE_HOST', 'DM_UE_HOST_LIB', 'DM_UE_MODULES', 'DM_OODLE_HOST', 'DM_OODLE_MODULES', 'DM_SPLIT_DECODER_OFF', 'DM_OODLE_OOZ', 'DM_OODLE_OOZ_LIB')
 WORDS = ': the game file is damaged: '
-# requests {u64 compressed size, u64 raw size, the bytes} → {u64 raw size, the bytes}, or 0 for a stream it refuses (hle_oodle.c): here all but those that start with 8C
+# requests {u64 compressed size, u64 raw size, the bytes} → {u64 raw size, the bytes}, or 0 for a stream it refuses (rt-horizon's decoder_run.rs): here all but those that start with 8C
 DECODER = """#!%s
 import struct, sys
 i, o = sys.stdin.buffer, sys.stdout.buffer

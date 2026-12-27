@@ -20,6 +20,8 @@
 //! - [`coop_disc`]: DNS-SD LAN discovery TXT records, address ranking, candidate selection and names (`engine/peanuts/coop/coop_disc.c`).
 //! - [`coop_ldn`]: co-op address classes, config parsing, passphrase hash, `NetworkInfo` build/check and scan filter (`engine/peanuts/coop/coop_ldn.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
+//! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
+//! - [`decoder_search`]: where a game's own Oodle decoder is in its main.
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
@@ -84,6 +86,8 @@ pub mod coop_auth;
 pub mod coop_disc;
 pub mod coop_ldn;
 pub mod coop_mpnet;
+#[cfg(unix)]
+pub mod decoder_run;
 pub mod decoder_search;
 pub mod eos;
 pub mod eventfd;

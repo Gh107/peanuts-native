@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The search is based on igawa6's C implementation in engine/host/hle_oodle.c.
-//! Where a game's own Oodle decoder is in its main (`hle_oodle.c`): `DM_OODLE_JOB` and `DM_OODLE_SERVE` call it, for the
+//! Where a game's own Oodle decoder is in its main (`decoder_run.rs`): `DM_OODLE_JOB` and `DM_OODLE_SERVE` call it, for the
 //! tools that read a game's compressed shaders.
 //!
 //! A main has no symbols for it, but the library names itself. `OodleLZ_Decompress` passes that name to its profiler, so it
