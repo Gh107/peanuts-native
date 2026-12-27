@@ -246,6 +246,11 @@ public final class CompanionDisplayController {
         if (stopped) return;
         tellPage("free");
         if (wanted >= 0 && !hidden) { if (GameScreen.mode() < 0) openPage(); else GameScreen.back(); }
+        if (!allowed && wanted == GameScreen.LOADING) {
+            ui.removeCallbacks(loadingLimit);
+            ui.postDelayed(loadingLimit, LOADING_MAX_MS);
+            decide();
+        }
         retarget();   // Settings › TV and monitors may have changed meanwhile
         place();   // the game may come back on another display (Recents): it goes home first, the companion is shown after that
         outside();   // a screen that came, or another choice in Settings meanwhile
@@ -492,8 +497,9 @@ public final class CompanionDisplayController {
      *  the game's own window should have them). The game's activity is started again on its own display: it is singleTask, so that only brings it to the front, and an intent with no title ID
      *  is a no-op in its onNewIntent. Its display, and the controller, are the game's again. */
     void refocusGame() {
+        if (!perDisplay || stopped || away || game == null || game.isFinishing()) return;   // without per-display focus the built-in display stays on top (screenTouched)
         Display d = game.getDisplay();
-        if (!perDisplay || d == null || stopped || away || game.isFinishing()) return;   // without per-display focus the built-in display stays on top (screenTouched)
+        if (d == null) return;
         try {
             game.startActivity(new android.content.Intent(game, game.getClass()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                             | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION),
