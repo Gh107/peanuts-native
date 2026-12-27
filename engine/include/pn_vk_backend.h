@@ -554,6 +554,16 @@ extern int g_vattr_clear;
 #define PN_VKB_MESH_IND_3D 3
 
 /**
+ * `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
+ */
+#define PN_VKB_OQS_COLOR 1
+
+/**
+ * `VK_IMAGE_ASPECT_DEPTH_BIT` for [`oq_sysmem_aspect`].
+ */
+#define PN_VKB_OQS_DEPTH 2
+
+/**
  * `DrawTexture` was recorded (or had nothing to draw).
  */
 #define PN_VKB_TEXTURE_DRAWN 16
@@ -2534,7 +2544,7 @@ typedef struct PnVkbFacts {
      */
     uint32_t sampled;
     /**
-     * The aspect it announces for the occlusion query it begins, 0 = none (`vka_oqsys.h`).
+     * The aspect it announces for the occlusion query it begins, 0 = none (`pn_vkb_oq_sysmem_aspect`).
      */
     uint32_t query;
     /**
@@ -6945,6 +6955,18 @@ void pn_vkb_oq_flush(void *cmd);
  * A pass was announced as a feedback loop for its query (`DM_VK_OQ_SYSMEM`). True: the first.
  */
 bool pn_vkb_oq_system_memory(void);
+
+/**
+ * Feedback loop aspect (`PN_VKB_OQS_COLOR`, `PN_VKB_OQS_DEPTH`, or `0`) a draw adds for its
+ * pass's occlusion query (`DM_VK_OQ_SYSMEM`).
+ */
+uint32_t pn_vkb_oq_sysmem_aspect(uint32_t mode,
+                                 bool backend_on,
+                                 bool fb_loop,
+                                 bool begins,
+                                 bool done,
+                                 bool has_color,
+                                 bool has_depth);
 
 /**
  * The statistics' line over `frames`, empty where there is nothing to say.

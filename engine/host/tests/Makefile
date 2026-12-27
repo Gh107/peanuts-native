@@ -581,10 +581,10 @@ $(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h | $(B)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c ../../include/pn_texture.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_cubeview.c $(call RT_LINK,texture)
-# occlusion queries out of tile memory on Turnip (vka_oqsys.h; vka_draw.c draw_body, DM_VK_OQ_SYSMEM)
+# occlusion queries out of tile memory on Turnip (crates/rt-vk-backend/src/exec/queries.rs; vka_draw.c draw_body, DM_VK_OQ_SYSMEM)
 run: $(B)/t_android_oqsys
-$(B)/t_android_oqsys: t_android_oqsys.c $(VKA)/vka_oqsys.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
+$(B)/t_android_oqsys: t_android_oqsys.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $< $(call RT_LINK,vk_backend)
 # render conditions the GPU decides (DM_VK_RC_GPU, vka_rcgpu.h): android-rcgpu-vk runs the predicate pass on a desktop Vulkan device (skipped without one)
 $(B)/t_android_rcgpu_vk: t_android_rcgpu_vk.c $(VKA)/vka_rcgpu.h $(VKA)/vka_selftest_spv.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. -I../../../third_party/vulkan-headers/include -o $@ $< -ldl

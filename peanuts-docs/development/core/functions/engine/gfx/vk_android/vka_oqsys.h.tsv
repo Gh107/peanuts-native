@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_oq_sysmem_aspect			moved	crates/rt-vk-backend/src/exec/queries.rs::oq_sysmem_aspect	crates/rt-vk-backend/src/exec/queries.rs::oq_sysmem_aspect_exhaustive_matrix	

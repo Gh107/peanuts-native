@@ -58,7 +58,7 @@ fn today(
         push_delta: t || q,                       // vka_draw.c push_same
         mesh_prepass_skip: q,                     // vka_draw.c mesh_cut (with !memu)
         d16_depth_split: t,                       // vka_draw.c
-        oq_sysmem: t,                             // vka_oqsys.h mode 1
+        oq_sysmem: t,                             // rt-vk-backend exec/queries.rs mode 1
         desc_lock: old || mali_r49,               // vka_dev.c desc_lock_install
         mesh_through_compute: q,                  // vka_dev.c mesh_qcom
         vin_dyn_off: old,                         // vka_dev.c DM_VK_VIN_DYN
