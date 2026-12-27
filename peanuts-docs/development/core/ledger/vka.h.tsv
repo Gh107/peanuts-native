@@ -11,15 +11,15 @@ line	ref	note	disposition	proof	phase	function
 139	note	VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)	obsolete	Struct-field label for vka_dev.gl_ahb (vka.h:139); implementation in engine/gfx/vk_android/vka_dev.c and vka_gl.c.	w21	
 140	note	VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)	obsolete	Struct-field label for vka_dev.cond_render (vka.h:140); implementation in engine/gfx/vk_android/vka_exec.c and vka_rcgpu.h.	w21	
 141	note	VK_EXT_transform_feedback is on (DM_VK_XFB=0 leaves it off): NVN transform feedback is captured (vka_tf.c)	obsolete	Struct-field label for vka_dev.xfb (vka.h:141); implementation in engine/gfx/vk_android/vka_tf.c.	w21	
-146	PEANUTS	PEANUTS: VK_SUBGROUP_FEATURE_QUAD_BIT (quad operations; in the fragment stage wherever it has subgroup operations)	open			
+146	PEANUTS	PEANUTS: VK_SUBGROUP_FEATURE_QUAD_BIT (quad operations; in the fragment stage wherever it has subgroup operations)	obsolete	Struct-field label for vka_dev.subgroup_quad (vka.h:146); populated in engine/gfx/vk_android/vka_dev.c.	w23	
 147	note	The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	open			
 173	note	the AHardwareBuffer of an NVN texture made from a GL texture, acquired (the caller releases it); NULL for others (vka_gl.c)	obsolete	Declaration label for vka_gl_ahb (vka.h:173); implementation in engine/gfx/vk_android/vka_gl.c.	w22	
 198	note	the worker's fence, or zero for an inline submission that reserves at commit	obsolete	Declaration parameter label for vka_rp_sub_begin (vka.h:198); implementation in engine/gfx/vk_android/vka_exec.c.	w22	
 208	note	for vka_present_fill's pin (defined below)	obsolete	Forward-declaration label for struct vka_img (vka.h:208).	w20	
-209	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	open		intake	
-303	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
-308	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
-309	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	open		intake	
+209	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	obsolete	Declaration parameter label for vka_present_fill pin argument (vka.h:209); implementation in engine/gfx/vk_android/vka_present.c.	w23	
+303	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	obsolete	Declaration label for vka_gpu_addr_run (vka.h:303-304); implementation in engine/gfx/vk_android/vka_mem.c.	w23	
+308	note	CPU read through placed guest RAM or NVN virtual-pool mappings	obsolete	Declaration label for vka_cpu_read_gpu (vka.h:308); implementation in engine/gfx/vk_android/vka_mem.c.	w23	
+309	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	obsolete	Typedef label for vka_gmem_gen_t (vka.h:309-310); implementation in engine/gfx/vk_android/vka_mem.c.	w23	
 385	PEANUTS	PEANUTS: as vka_tex_get for a copy source (copy_t2t / texture → buffer): tracks CPU writes on first use under tex_dirty_upload	obsolete	Declaration label for vka_tex_get_src (vka.h:385); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
 387	PEANUTS	PEANUTS: a render target's level extent and layers from its image, made nothing (1; 0 no image yet; -1 none)	obsolete	Declaration label for vka_tex_rt_extent (vka.h:387); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
 388	PEANUTS	PEANUTS(upstream-candidate): a whole mip copied into both the image and its CPU backing	obsolete	Declaration label for vka_tex_mirror_mip (vka.h:388); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
@@ -27,7 +27,7 @@ line	ref	note	disposition	proof	phase	function
 402	note	color_level, the colour target mip written (-1: any other write)	obsolete	Declaration parameter label for vka_img_written_at (vka.h:402); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
 403	note	dirty subregion for BC alias sync	obsolete	Declaration label for vka_img_written_rect_at (vka.h:403); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
 404	note	render-target write whose BC alias sync rect is queued at vka_rp_end	obsolete	Declaration label for vka_img_color_written_nobc_at (vka.h:404); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
-414	driver	Adreno LRZ across depth buffers (vka_tex.c, DM_VK_LRZ_TOUCH)	open		intake	
+414	driver	Adreno LRZ across depth buffers (vka_tex.c, DM_VK_LRZ_TOUCH)	obsolete	Declaration label for vka_lrz_touch (vka.h:414); implementation in engine/gfx/vk_android/vka_tex.c.	w23	
 424	note	a buffer -> texture copy's bytes into the texture's block-linear storage, in queue order (vka_tex_sync.c; LEGO CITY UNDERCOVER's GPU defragmenter copies that storage); DM_VK_B2T_MIRROR	open		intake	
 426	driver	Texture pool reads (rt-vk-backend texture/pool.rs, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read The bitmap, a storage buffer of 2^20 bits, in a set of its own after the pool's: on Qualcomm's driver a storage buffer in the pool's set, after its 2^20 sampled images, is never written (peanuts-docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver")	open			vka_pfb_layout
 437	note	submission recording starts at this fence, including uploads not bound by a draw	obsolete	Declaration label for vka_tex_prepare (vka.h:437); implementation in engine/gfx/vk_android/vka_tex.c.	w21	
@@ -41,11 +41,11 @@ line	ref	note	disposition	proof	phase	function
 451	#505	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
 451	#562	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	obsolete	Same comment line listed once per reference; kept open by #505 on vka.h:451.	w22	
 499	note	the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)	open		intake	
-512	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	open		intake	
+512	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	obsolete	Declaration label for vka_tex_id_view_rec (vka.h:512); implementation in engine/gfx/vk_android/vka_tex.c.	w23	
 513	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex.c fb_view_levels); actual as above	test	packer/tests/test_vka_fb_pinned_level.py::test_the_draw_passes_its_sampler: checks vka_tex_id_view_samp_rec passes r[i].sid and view_of applies pn_tex_feedback_levels with pn_vkb_samp_pin.	w22	
-530	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
-532	note	combined image+sampler descriptor memo for recording thread	open		intake	
-553	#703	the 2D textures it fetches from or sizes by pixel (rt-pso res_scale.rs, #703): the ones rs_fetch_fix brings to one scale	open		intake	
+530	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	obsolete	Inline wrapper label for vka_samp_id_rec calling pn_vkb_samp_for_view (vka.h:530).	w23	
+532	note	combined image+sampler descriptor memo for recording thread	obsolete	Declaration label for vka_tex_img_samp_rec (vka.h:532); implementation in engine/gfx/vk_android/vka_tex.c.	w23	
+553	#703	the 2D textures it fetches from or sizes by pixel (rt-pso res_scale.rs, #703): the ones rs_fetch_fix brings to one scale	obsolete	Struct-field label for vka_shader.rs_fb (vka.h:553); implementation in crates/rt-pso/src/res_scale.rs and vka_draw.c rs_fetch_fix.	w23	
 554	note	its set 0 shader images that declare a format (rt-pso/src/img_decl.rs): viewed in that format (vka_draw.c)	obsolete	Struct-field label for vka_shader.idecl (vka.h:554); implementation in crates/rt-pso/src/img_decl.rs and vka_draw.c.	w21	
 556	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: rt-pso res_scale.rs), read only while DM_RES_SCALE is on	obsolete	Struct-field label for vka_shader.rs_fetch (vka.h:556); implementation in crates/rt-pso/src/res_scale.rs.	w21	
 563	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	obsolete	Declaration label for vka_prog_shaders_peek (vka.h:563); implementation in engine/gfx/vk_android/vka_shader.c.	w21	
@@ -55,8 +55,8 @@ line	ref	note	disposition	proof	phase	function
 573	note	the library's keys of one stage (count; -1 no library)	obsolete	Declaration label for vka_shader_lib_stage_keys (vka.h:573); implementation in engine/gfx/vk_android/vka_shader.c.	w21	
 574	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	obsolete	Declaration label for vka_shader_imgdecl_count (vka.h:574); implementation in engine/gfx/vk_android/vka_shader.c.	w21	
 576	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	obsolete	Declaration label for vka_draw_imgdecl_fallbacks (vka.h:576); implementation in engine/gfx/vk_android/vka_draw.c.	w21	
-602	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	open		intake	
-604	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	open		intake	
+602	note	the last lookup's pipeline made on the frame path when a background thread was to make it (DM_VK_PSO_ASYNC; vka_psosync.h)	obsolete	Declaration label for vka_gfx_pipeline_now (vka.h:602); implementation in engine/gfx/vk_android/vka_pso.c.	w23	
+604	note	the frame path's last lookup returned no pipeline because a background thread is to make it (DM_VK_PSO_ASYNC), not a refusal	obsolete	Declaration label for vka_pso_last_pending (vka.h:604); implementation in engine/gfx/vk_android/vka_pso.c.	w23	
 605	note	pipelines the asynchronous threads have queued or are making	obsolete	Declaration label for vka_pso_waiting (vka.h:605); implementation in engine/gfx/vk_android/vka_pso.c.	w22	
 607	note	with that module (rt-vk-backend pipeline/describe.rs); VK_NULL_HANDLE = none (then the base one) // fmask / h4mask / h2mask (vka_spv_img_floatize)	open		intake	
 623	note	nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3	obsolete	Struct-field label for vka_dstate.patch (vka.h:623).	w21	
@@ -64,7 +64,7 @@ line	ref	note	disposition	proof	phase	function
 649	PEANUTS	PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared	open			
 664	PEANUTS	OP_UPDATE_UB while a pass is open (PEANUTS: or outside with DM_VK_UB_DEFER_OUTSIDE): 1 = kept for the pass's UBOs and flushed at vka_rp_end / vka_ub_flush	open			
 666	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	obsolete	Declaration label for vka_ub_flush (vka.h:666); implementation in engine/gfx/vk_android/vka_draw.c.	w22	
-671	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
+671	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	obsolete	Declaration label for vka_mdi_gpu (vka.h:671); implementation in engine/gfx/vk_android/vka_draw.c.	w23	
 678	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	obsolete	Declaration label for vka_rp_dfeed_stats (vka.h:678); implementation in engine/gfx/vk_android/vka_draw.c.	w22	
 700	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	obsolete	Extern declaration label in vka.h:700; implementation in engine/gfx/vk_android/vka_dev.c.	w20	
 -	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	test	tests/test_vk_backend_c_state.py::test_clears_and_copies: conditional rendering begins with the first command of a draw under a predicate, once, and ends with the draw or the pass.	intake	
@@ -75,7 +75,7 @@ line	ref	note	disposition	proof	phase	function
 750	note	a GPU write recorded after seq overlaps the range	test	crates/rt-texture/tests/gpu_writes_tests.rs::randomized_fuzz_against_linear_model: cross-checks PnTexGw::since_may_hit and since_locked against linear model (crates/rt-texture/src/ffi.rs:641,743).	w22	
 751	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	test	crates/rt-texture/tests/gpu_writes_tests.rs::tbuf_pending_uses_prepared_done_snapshot: verifies PnTexGw::tbuf_pending_locked against prepared done snapshot (crates/rt-texture/src/ffi.rs:724).	w22	
 752	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	test	crates/rt-texture/tests/gpu_writes_tests.rs::newest_first_overlay_hides_older_opaque_copy_and_fill_byte_lane and randomized_fuzz_against_linear_model: verify PnTexGw::overlay_locked (crates/rt-texture/src/ffi.rs:784).	w22	
-756	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
+756	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	obsolete	Declaration label for vka_tex_gw_part (vka.h:753); implementation in engine/gfx/vk_android/vka_tex_gw.c.	w23	
 766	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
 767	note	compute storage image alias copy	obsolete	Declaration label for vka_tex_csa_probe / vka_tex_alias_copy (vka.h:763-764); implementation in engine/gfx/vk_android/vka_tex.c.	w22	
 773	note	the presented window's origin (vka_exec.c)	obsolete	Declaration label in vka.h:773; implementation in engine/gfx/vk_android/vka_exec.c.	w20	

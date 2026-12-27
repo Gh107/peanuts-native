@@ -1,9 +1,9 @@
 line	ref	note	disposition	proof	phase	function
 7	note	opt-in guest Vulkan. A WSI call holds its window generation until it returns.	open		intake	
 14	note	Startup pipeline prewarm. Progress is -1 before the phase is decided, 0 after it, or total (high 32 bits) and processed (low 32) while waiting.	open		intake	
-17	note	Play anyway on the Preparing shaders screen (vka_pso.c)	open		intake	
+17	note	Play anyway on the Preparing shaders screen (vka_pso.c)	obsolete	Declaration label for nxhost_prewarm_skip (vk_android.h:17); implementation in engine/gfx/vk_android/vka_pso.c.	w23	
 22	note	Android Display.getPresentationDeadlineNanos queue lead; zero means unavailable. Callable before or after host start.	open		intake	
-41	note	requested state, independent of rendering warm-up	open		intake	
+41	note	requested state, independent of rendering warm-up	obsolete	Declaration label for nxhost_framegen_enabled (vk_android.h:42); implementation in engine/gfx/vk_android/vka_framegen.c.	w23	
 -	PEANUTS	PEANUTS: opt-in guest Vulkan. A WSI call holds its window generation until it returns.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: Startup pipeline prewarm. Progress is -1 before the phase is decided, 0 after it, or total (high 32 bits) and processed (low 32) while waiting.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: Play anyway on the Preparing shaders screen (vka_pso.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
