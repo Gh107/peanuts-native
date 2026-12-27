@@ -1462,6 +1462,11 @@ struct PnAdpfPlan pn_hal_adpf_plan(int64_t shortest_period_ns,
                                    bool has_gpu_report);
 
 /**
+ * C ABI of [`adpf_legacy_report_ns`].
+ */
+int64_t pn_hal_adpf_report_ns(int64_t cpu_ns, int64_t wall_ns, int64_t gpu_ns, int64_t target_ns);
+
+/**
  * C ABI of [`offered`] over a `VkQueueFamilyProperties` array: the family without commands goes to `family`,
  * [`PN_HAL_NO_QUEUE`] for none (also for null), the number of the replay's queues to `own`. Both are for
  * [`pn_hal_create_device`].

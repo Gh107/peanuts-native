@@ -170,7 +170,7 @@ void vka_perf_frame(double period_s) {
     int64_t gpu = 0, s_start = 0, s_total = 0;   // newest frame with GPU time, its start (CLOCK_MONOTONIC) and its span
     int with_gpu = adpf_gpu_ok();
     PnAdpfPlan plan = adpf_plan_now(vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667), with_gpu);   // (the span goes in the reports with GPU time only)
-    if (with_gpu) {
+    if (with_gpu || work > 0) {
         static __thread uint64_t reported; uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = gpb_gpu_ms(g); if (!(gm > 0)) continue;
@@ -192,11 +192,11 @@ void vka_perf_frame(double period_s) {
             if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
                       int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, plan.span_pct); }
         }
-    } else if (g_s && !plan.suppress_report && gpu > 0 && w0 && w > w0) {
+    } else if (g_s && !plan.suppress_report && with_gpu && gpu > 0 && w0 && w > w0) {
         static void *wd; if (!wd) wd = H.wd_create();
         if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
                   int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && !plan.suppress_report && work > 0) H.report(g_s, work);
+    } else if (g_s && !plan.suppress_report && work > 0) H.report(g_s, pn_hal_adpf_report_ns(work, w - w0, gpu, tgt));
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (crates/rt-scheduler/src/pace.rs) ----------

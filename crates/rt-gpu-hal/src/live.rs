@@ -618,10 +618,133 @@ pub extern "C" fn pn_hal_adpf_plan(
     )
 }
 
+/// Computes the work duration (ns) to report via Android API 33/34's legacy
+/// `APerformanceHint_reportActualWorkDuration` (which lacks a GPU duration field).
+///
+/// When a heavy frame serializes CPU and GPU work beyond `target_ns`, reporting only the
+/// present thread's `cpu_ns` leaves CPU clocks throttled; this returns the bounded combined
+/// duration (capped by `wall_ns` when `wall_ns > cpu_ns`, and by `2 * target_ns`), while
+/// leaving light, idle, and loading-stall frames at exact `cpu_ns`.
+pub fn adpf_legacy_report_ns(cpu_ns: i64, wall_ns: i64, gpu_ns: i64, target_ns: i64) -> i64 {
+    if cpu_ns <= 0 {
+        return 0;
+    }
+    if target_ns <= 0 || gpu_ns <= 0 {
+        return cpu_ns;
+    }
+    if cpu_ns < target_ns / 8 || wall_ns <= 0 || wall_ns > target_ns.saturating_mul(4) {
+        return cpu_ns;
+    }
+    let combined = cpu_ns.saturating_add(gpu_ns);
+    if combined <= target_ns {
+        return cpu_ns;
+    }
+    let effective = if wall_ns > cpu_ns {
+        combined.min(wall_ns)
+    } else {
+        combined
+    };
+    effective.min(target_ns.saturating_mul(2)).max(cpu_ns)
+}
+
+/// C ABI of [`adpf_legacy_report_ns`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_adpf_report_ns(
+    cpu_ns: i64,
+    wall_ns: i64,
+    gpu_ns: i64,
+    target_ns: i64,
+) -> i64 {
+    adpf_legacy_report_ns(cpu_ns, wall_ns, gpu_ns, target_ns)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::adaptive::PnThermalLevel;
+
+    #[test]
+    fn adpf_legacy_report_ns_behavior() {
+        const MS: i64 = 1_000_000;
+        let target = 33_333_333;
+
+        // Light game: combined <= target_ns -> exact cpu_ns
+        assert_eq!(
+            adpf_legacy_report_ns(10 * MS, 16 * MS, 15 * MS, target),
+            10 * MS
+        );
+        assert_eq!(
+            adpf_legacy_report_ns(15_000_000, 33_333_333, 18_333_333, target),
+            15_000_000
+        );
+
+        // Heavy serialized frame (OoT Remake case): cpu=18ms, gpu=26ms, wall=45ms -> 44ms
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, 45 * MS, 26 * MS, target),
+            44 * MS
+        );
+        // Overlapped frame where wall < combined -> capped at wall_ns
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, 36 * MS, 26 * MS, target),
+            36 * MS
+        );
+        // wall <= cpu -> uses combined
+        assert_eq!(
+            adpf_legacy_report_ns(20 * MS, 18 * MS, 20 * MS, target),
+            40 * MS
+        );
+
+        // Cap at 2 * target_ns
+        assert_eq!(
+            adpf_legacy_report_ns(30 * MS, 100 * MS, 50 * MS, target),
+            target * 2
+        );
+        // Extreme overflow-safe values
+        assert_eq!(
+            adpf_legacy_report_ns(i64::MAX / 2, i64::MAX, i64::MAX / 2 + 1, i64::MAX / 2),
+            i64::MAX - 1
+        );
+
+        // Idle/menu: cpu < target / 8 -> exact cpu_ns
+        assert_eq!(
+            adpf_legacy_report_ns(3 * MS, 40 * MS, 35 * MS, target),
+            3 * MS
+        );
+        // Exact boundary: cpu == target / 8 is allowed when combined > target_ns
+        let eighth = target / 8;
+        assert_eq!(
+            adpf_legacy_report_ns(eighth, 45 * MS, 35 * MS, target),
+            eighth + 35 * MS
+        );
+        // Loading stall: wall > 4 * target -> exact cpu_ns
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, target * 4 + 1, 26 * MS, target),
+            18 * MS
+        );
+        // Exact boundary: wall == 4 * target is allowed when combined > target_ns
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, target * 4, 26 * MS, target),
+            44 * MS
+        );
+        // cpu > 2 * target_ns -> returns cpu_ns (never under-reports CPU time)
+        assert_eq!(
+            adpf_legacy_report_ns(75 * MS, 100 * MS, 20 * MS, target),
+            75 * MS
+        );
+
+        // Zero and negative inputs
+        assert_eq!(adpf_legacy_report_ns(0, 40 * MS, 26 * MS, target), 0);
+        assert_eq!(adpf_legacy_report_ns(-5 * MS, 40 * MS, 26 * MS, target), 0);
+        assert_eq!(adpf_legacy_report_ns(18 * MS, 40 * MS, 0, target), 18 * MS);
+        assert_eq!(adpf_legacy_report_ns(18 * MS, 40 * MS, -1, target), 18 * MS);
+        assert_eq!(adpf_legacy_report_ns(18 * MS, 40 * MS, 26 * MS, 0), 18 * MS);
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, 40 * MS, 26 * MS, -1),
+            18 * MS
+        );
+        assert_eq!(adpf_legacy_report_ns(18 * MS, 0, 26 * MS, target), 18 * MS);
+        assert_eq!(adpf_legacy_report_ns(18 * MS, -1, 26 * MS, target), 18 * MS);
+    }
 
     #[test]
     fn a_hot_sensor_alone_takes_nothing_back() {
