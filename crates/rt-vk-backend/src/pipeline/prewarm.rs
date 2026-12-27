@@ -287,9 +287,9 @@ struct Run {
     least_mb: u32,
     /// Even one thread is too many: all end.
     low_memory: AtomicBool,
-    /// Gameplay thermal pause hysteresis latch (`>= 90 C` until `<= 82 C`).
+    /// Gameplay thermal/memory pause hysteresis latch (`>= 80 C` until `<= 72 C`, or thermal/memory pressure).
     thermal_paused: AtomicBool,
-    /// Last logged gameplay backoff mode (0..=3) so transitions log once.
+    /// Last logged gameplay backoff mode (0..=1) so transitions log once.
     last_backoff: AtomicU8,
     total_mb: u64,
     since: u64,
