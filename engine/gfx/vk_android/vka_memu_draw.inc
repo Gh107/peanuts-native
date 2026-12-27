@@ -96,7 +96,7 @@ static void memu_bar(int mode) {
     if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + mode);   // (DM_VK_GPUPROF: a step ends here)
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
-// Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), else 1
+// MEMU_ADD returns 0 when look-ahead stops before this draw (not hoistable), else 1; MEMU_SETUP returns 1 if the batch has task draws, else 0.
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc) {
     if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = MB.ntask = MB.bars = MB.rw = MB.xfer = 0; g_memu_cur = NULL; return 1; }
     if (phase == MEMU_ADD) {
@@ -142,7 +142,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     }
     if (MB.live <= 0 || !MB.o.n) return 1;
     switch (phase) {
-    case MEMU_SETUP: memu_bar(2); memu_helper(0); memu_bar(0); break;
+    case MEMU_SETUP: memu_bar(2); memu_helper(0); memu_bar(0); return MB.ntask > 0;
     case MEMU_TASK: if (idx < MB.o.n && MB.e[idx].ok && MB.e[idx].tcs) memu_dispatch(d, 6, MB.e[idx].tcs, &MB.e[idx].tl, MB.e[idx].tp, idx, VKA_MEMU_R_TASK_X); break;
     case MEMU_DIST: if (MB.ntask) { memu_bar(0); memu_helper(1); memu_bar(0); } break;
     case MEMU_MESH: if (idx < MB.o.n && MB.e[idx].ok) memu_dispatch(d, 7, MB.e[idx].mcs, &MB.e[idx].ml, MB.e[idx].mp, idx, VKA_MEMU_R_MESH_X); break;
