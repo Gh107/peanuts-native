@@ -76,7 +76,18 @@ public final class GenericProfile {
         if (edits != null) out.add("DM_VK_PROFILE_EDITS_PATH=" + edits.getAbsolutePath());
         File optEdits = profileEdits(packDir, "shader_edits_optional.bin");
         if (optEdits != null) out.add("DM_VK_PROFILE_EDITS_OPT_PATH=" + optEdits.getAbsolutePath());
+        File tune = pnkTune(packDir);
+        if (tune != null) out.add("DM_PNK_TUNE_PATH=" + tune.getAbsolutePath());
         return out;
+    }
+
+    private static File pnkTune(File packDir) {
+        if (packDir == null) return null;
+        for (String rel : new String[] {"pnk_tune.tsv", "profile/pnk_tune.tsv", "tuning/pnk_tune.tsv"}) {
+            File f = new File(packDir, rel);
+            if (f.isFile() && f.length() > 0) return f;
+        }
+        return null;
     }
 
     private static File profileEdits(File packDir, String name) {

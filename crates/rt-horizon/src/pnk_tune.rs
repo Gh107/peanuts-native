@@ -9,8 +9,9 @@
 
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
@@ -298,10 +299,10 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
     })
 }
 
-/// Parses a `key=value,...` override string into a map. Invalid entries are ignored.
+/// Parses a `key=value` override string separated by `,` or `;`. Invalid entries are ignored.
 pub fn parse_overrides(spec: &str) -> HashMap<String, i32> {
     let mut map = HashMap::new();
-    for part in spec.split(',') {
+    for part in spec.split([',', ';']) {
         let part = part.trim();
         if part.is_empty() {
             continue;
@@ -768,6 +769,82 @@ pub unsafe extern "C" fn pn_pnk_tune_set_overrides(spec: *const c_char) -> c_int
     count.min(c_int::MAX as usize) as c_int
 }
 
+/// Observation gate callback matching `gate_obs_set`'s `void (*)(uint64_t *, int)` signature.
+///
+/// Forwards `param` (the gate's `arg >> 8` site ID) and `regs` (`x0..=x29`) to
+/// [`pn_pnk_tune_apply`]. Out-of-range or non-positive site IDs fail closed without touching state.
+///
+/// # Safety
+/// When rules are active, `regs` must be valid for 30 `u64` elements (`x0..=x29`) and any guest
+/// memory accessed by the matched rule must be valid and writable as required by its kind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pnk_tune_obs_gate(regs: *mut u64, param: c_int) {
+    if param <= 0 || param > u16::MAX as c_int {
+        return;
+    }
+    // SAFETY: caller contract guarantees `regs` covers x0..=x29 when rules are active.
+    unsafe { pn_pnk_tune_apply(param as u16, regs, usize::from(MAX_GATE_REG) + 1) };
+}
+
+fn discover_tune_path(explicit: Option<&str>, profile_path: Option<&str>) -> Option<PathBuf> {
+    if let Some(p) = explicit.filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let dir = Path::new(profile_path.filter(|s| !s.is_empty())?).parent()?;
+    for sub in ["", "profile", "tuning"] {
+        let cand = if sub.is_empty() {
+            dir.join("pnk_tune.tsv")
+        } else {
+            dir.join(sub).join("pnk_tune.tsv")
+        };
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Initializes the global tuning engine from `DM_PNK_TUNE*` environment settings and `main_build_id`.
+///
+/// Reads `DM_PNK_TUNE` (default `true`; `"0"` disables without touching disk),
+/// `DM_PNK_TUNE_PATH` (falling back to sibling `pnk_tune.tsv` next to `DM_PROFILE_PATH` in `""`,
+/// `"profile"`, or `"tuning"`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon `key=val` list).
+///
+/// Returns the number of matching rules loaded, `0` when disabled, missing, or unmatched, or `-1`
+/// on I/O error reading an existing file.
+///
+/// # Safety
+/// `main_build_id` must be NULL or a valid NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pnk_tune_init_from_env(main_build_id: *const c_char) -> c_int {
+    let cfg = rt_config::env_store::pnk_tune_env();
+    if !cfg.enabled {
+        unsafe { pn_pnk_tune_reset() };
+        return 0;
+    }
+    let Some(path) = discover_tune_path(cfg.path.as_deref(), cfg.profile_path.as_deref()) else {
+        unsafe { pn_pnk_tune_reset() };
+        return 0;
+    };
+    let Some(c_path) = path.to_str().and_then(|s| CString::new(s).ok()) else {
+        unsafe { pn_pnk_tune_reset() };
+        return 0;
+    };
+    match cfg.overrides.as_deref().and_then(|s| CString::new(s).ok()) {
+        Some(c_ovr) => unsafe { pn_pnk_tune_set_overrides(c_ovr.as_ptr()) },
+        None => unsafe { pn_pnk_tune_set_overrides(std::ptr::null()) },
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated string; `main_build_id` follows caller contract.
+    let loaded = unsafe { pn_pnk_tune_init(c_path.as_ptr(), main_build_id) };
+    if loaded > 0 {
+        rt_config::log::log(format_args!(
+            "pnk_tune: loaded {loaded} rule(s) from {}",
+            path.display()
+        ));
+    }
+    loaded
+}
+
 /// Applies the tuning rule registered for `site_id` against the saved guest register frame.
 ///
 /// Fast path when no rules are loaded is a single relaxed atomic load.
@@ -1116,5 +1193,171 @@ mod tests {
         assert_eq!(pn_pnk_tune_rule_count(), 0);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn parse_overrides_accepts_comma_and_semicolon() {
+        let map = parse_overrides("foliage=50; shadow_range=80, cascades=2; badtoken");
+        assert_eq!(map.get("foliage"), Some(&50));
+        assert_eq!(map.get("shadow_range"), Some(&80));
+        assert_eq!(map.get("cascades"), Some(&2));
+        assert_eq!(map.len(), 3);
+    }
+
+    #[test]
+    fn obs_gate_forwards_valid_site_and_guards_invalid_inputs() {
+        let _guard = FFI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe { pn_pnk_tune_reset() };
+
+        let path = std::env::temp_dir().join(format!("pnk_tune_gate_{}.tsv", std::process::id()));
+        let tsv = format!("12\t{BUILD_A}\tscale_f32_load\tfoliage\t0\t16\t0\t0\t0\t10\t200\t50\n");
+        fs::write(&path, tsv).unwrap();
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        let c_build_a = CString::new(BUILD_A).unwrap();
+        assert_eq!(
+            unsafe { pn_pnk_tune_init(c_path.as_ptr(), c_build_a.as_ptr()) },
+            1
+        );
+
+        let mut src = Align16([0u8; 32]);
+        src.0[16..20].copy_from_slice(&100.0f32.to_ne_bytes());
+        let src_ptr = src.0.as_mut_ptr() as u64;
+
+        // Invalid params and null regs fail closed.
+        let mut regs = [src_ptr; 30];
+        unsafe { pn_pnk_tune_obs_gate(std::ptr::null_mut(), 12) };
+        unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), 0) };
+        assert_eq!(regs[0], src_ptr);
+        unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), -1) };
+        assert_eq!(regs[0], src_ptr);
+        unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), (u16::MAX as c_int) + 1) };
+        assert_eq!(regs[0], src_ptr);
+
+        // Valid site forwards x0..=x29 and scales through TLS scratch copy.
+        unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), 12) };
+        assert_ne!(regs[0], src_ptr);
+        let scaled = unsafe { ((regs[0] + 16) as *const f32).read() };
+        assert!((scaled - 50.0).abs() < 1e-4);
+
+        unsafe { pn_pnk_tune_reset() };
+        let _ = fs::remove_file(&path);
+    }
+
+    struct EnvOverrideGuard(&'static [&'static str]);
+
+    impl EnvOverrideGuard {
+        fn set(pairs: &[(&'static str, Option<&str>)], keys: &'static [&'static str]) -> Self {
+            for (k, v) in pairs {
+                let ck = CString::new(*k).unwrap();
+                match v {
+                    Some(val) => {
+                        let cv = CString::new(*val).unwrap();
+                        unsafe { rt_config::pn_rt_env_set_override(ck.as_ptr(), cv.as_ptr()) };
+                    }
+                    None => unsafe {
+                        rt_config::pn_rt_env_set_override(ck.as_ptr(), std::ptr::null())
+                    },
+                }
+            }
+            Self(keys)
+        }
+    }
+
+    impl Drop for EnvOverrideGuard {
+        fn drop(&mut self) {
+            for k in self.0 {
+                let ck = CString::new(*k).unwrap();
+                unsafe { rt_config::pn_rt_env_set_override(ck.as_ptr(), std::ptr::null()) };
+            }
+        }
+    }
+
+    #[test]
+    fn init_from_env_disabled_missing_discovery_overrides_and_wrong_build() {
+        const KEYS: &[&str] = &[
+            "DM_PNK_TUNE",
+            "DM_PNK_TUNE_PATH",
+            "DM_PROFILE_PATH",
+            "DM_PNK_TUNE_OVERRIDES",
+        ];
+        let _guard = FFI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(format!("pnk_tune_env_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("profile")).unwrap();
+        fs::create_dir_all(base.join("tuning")).unwrap();
+
+        let profile_path = base.join("profile.bin");
+        let tsv = format!("15\t{BUILD_A}\tscale_f32_load\tfoliage\t0\t16\t0\t0\t0\t10\t200\t100\n");
+        let c_build_a = CString::new(BUILD_A).unwrap();
+        let c_build_b = CString::new(BUILD_B).unwrap();
+
+        let _env = EnvOverrideGuard::set(
+            &[
+                ("DM_PNK_TUNE", None),
+                ("DM_PNK_TUNE_PATH", None),
+                ("DM_PROFILE_PATH", Some(profile_path.to_str().unwrap())),
+                ("DM_PNK_TUNE_OVERRIDES", None),
+            ],
+            KEYS,
+        );
+
+        // Missing sibling file returns 0 cleanly.
+        assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 0);
+        assert_eq!(pn_pnk_tune_rule_count(), 0);
+
+        // Sibling discovery checks "", "profile", and "tuning" next to DM_PROFILE_PATH.
+        for rel in [
+            "tuning/pnk_tune.tsv",
+            "profile/pnk_tune.tsv",
+            "pnk_tune.tsv",
+        ] {
+            let file = base.join(rel);
+            fs::write(&file, &tsv).unwrap();
+            assert_eq!(
+                unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) },
+                1,
+                "expected discovery for {rel}"
+            );
+            assert_eq!(pn_pnk_tune_rule_count(), 1);
+            // Wrong build_id fails closed.
+            assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_b.as_ptr()) }, 0);
+            assert_eq!(pn_pnk_tune_rule_count(), 0);
+        }
+
+        // Disabled via DM_PNK_TUNE=0 does not load even with an explicit valid path.
+        let explicit = base.join("pnk_tune.tsv");
+        let _dis = EnvOverrideGuard::set(
+            &[
+                ("DM_PNK_TUNE", Some("0")),
+                ("DM_PNK_TUNE_PATH", Some(explicit.to_str().unwrap())),
+            ],
+            &[],
+        );
+        assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 0);
+        assert_eq!(pn_pnk_tune_rule_count(), 0);
+
+        // Re-enable with semicolon/comma overrides and verify override is applied.
+        let _en = EnvOverrideGuard::set(
+            &[
+                ("DM_PNK_TUNE", Some("1")),
+                ("DM_PNK_TUNE_OVERRIDES", Some("foliage=25; extra=7")),
+            ],
+            &[],
+        );
+        assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 1);
+        let mut extra = 0i32;
+        let c_extra = CString::new("extra").unwrap();
+        assert!(unsafe { pn_pnk_tune_get_override(c_extra.as_ptr(), &raw mut extra) });
+        assert_eq!(extra, 7);
+
+        let mut src = Align16([0u8; 32]);
+        src.0[16..20].copy_from_slice(&80.0f32.to_ne_bytes());
+        let mut regs = [src.0.as_mut_ptr() as u64; 30];
+        unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), 15) };
+        let scaled = unsafe { ((regs[0] + 16) as *const f32).read() };
+        assert!((scaled - 20.0).abs() < 1e-4);
+
+        unsafe { pn_pnk_tune_reset() };
+        let _ = fs::remove_dir_all(&base);
     }
 }

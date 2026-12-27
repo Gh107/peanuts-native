@@ -125,6 +125,33 @@ fn switch(key: &str) -> Option<bool> {
     Some(number.any(|d| d != b'0'))
 }
 
+/// Startup configuration for generic `pnk_tune.tsv` runtime tuning gates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PnkTuneEnv {
+    /// `DM_PNK_TUNE` (default `true`; `"0"` disables without touching disk).
+    pub enabled: bool,
+    /// `DM_PNK_TUNE_PATH` (explicit path to `pnk_tune.tsv`, if non-empty).
+    pub path: Option<String>,
+    /// `DM_PROFILE_PATH` (used for sibling discovery when explicit path is unset).
+    pub profile_path: Option<String>,
+    /// `DM_PNK_TUNE_OVERRIDES` (comma/semicolon `key=val` list, if non-empty).
+    pub overrides: Option<String>,
+}
+
+/// Reads generic `pnk_tune` settings from `env_store` without caching so startup and tests stay live.
+pub fn pnk_tune_env() -> PnkTuneEnv {
+    let non_empty = |k: &str| get_var(k).filter(|s| !s.is_empty());
+    let enabled = non_empty("DM_PNK_TUNE")
+        .and_then(|v| crate::parse::parse_c_bool(&v))
+        .unwrap_or(true);
+    PnkTuneEnv {
+        enabled,
+        path: non_empty("DM_PNK_TUNE_PATH"),
+        profile_path: non_empty("DM_PROFILE_PATH"),
+        overrides: non_empty("DM_PNK_TUNE_OVERRIDES"),
+    }
+}
+
 /// `DM_THERMAL_CAP=0`, read once: nothing is taken back for the phone's headroom (`rt-gpu-hal` `heat.rs`).
 pub fn thermal_cap_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
