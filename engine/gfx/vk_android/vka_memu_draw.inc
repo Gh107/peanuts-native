@@ -64,6 +64,7 @@ static void memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka
     uint32_t pc[4] = {(uint32_t)idx, 0, 0, 0};
     vk.vkCmdPushConstants(g_cb, lay->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+    if (vka_gp_active) vka_gp_note('c', cs->key, 0, 0);
     vk.vkCmdDispatchIndirect(g_cb, MB.rec.buf, MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + argw) * 4);
 }
 // A helper pass over the batch's records (setup: one invocation each; distribution: one workgroup each)

@@ -20,8 +20,10 @@ pub const PN_VKB_WORK_OPS: u64 = 0x0108_12f4_9800_06e0;
 pub const PN_VKB_WORK_PARTS: u32 = 64;
 pub const PN_VKB_WORK_PLAN: u32 = 65;
 pub const PN_VKB_WORK_COPIES: u32 = 66;
+/// Crate-internal timer for compute-mesh look-ahead batches (`exec/meshes.rs`), kept `pub(crate)` to avoid changing `pn_vk_backend.h`.
+pub(crate) const PN_VKB_WORK_MEMU: u32 = 67;
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "record copies",
     "look-ahead",
     "part switches",
@@ -32,6 +34,7 @@ const NAMES: [&str; 10] = [
     "queries",
     "dispatches",
     "drawn textures, upscaling and transform feedback",
+    "memu look-ahead",
 ];
 
 /// A kind of work's place in [`NAMES`].
@@ -47,6 +50,7 @@ const fn kind(what: u32) -> Option<usize> {
         OP_REPORT_COUNTER | OP_RESET_COUNTER | OP_RENDER_COND => 7,
         OP_DISPATCH => 8,
         OP_DRAW_TEX | OP_DLSS | OP_TF_STATE => 9,
+        PN_VKB_WORK_MEMU => 10,
         _ => return None,
     })
 }
