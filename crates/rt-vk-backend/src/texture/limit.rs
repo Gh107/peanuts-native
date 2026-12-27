@@ -2728,10 +2728,19 @@ mod tests {
         let cur = 500;
         let old = cur - PN_TEX_TL_GPU_FRAMES;
         // Superseded GPU-written image past rest frames with no busy/fence guards is evicted (kind 2).
-        assert_eq!(dead_kind(cur, old, true, false, false, true, false, false), 2);
+        assert_eq!(
+            dead_kind(cur, old, true, false, false, true, false, false),
+            2
+        );
         // Busy (holds/nkids/linger/video/rw_pend/cpu_dirty/par) or in-flight fence is never evicted.
-        assert_eq!(dead_kind(cur, old, true, true, false, true, false, false), 0);
-        assert_eq!(dead_kind(cur, old, true, false, true, true, false, false), 0);
+        assert_eq!(
+            dead_kind(cur, old, true, true, false, true, false, false),
+            0
+        );
+        assert_eq!(
+            dead_kind(cur, old, true, false, true, true, false, false),
+            0
+        );
         // Too recent (< PN_TEX_TL_GPU_FRAMES) is never evicted.
         assert_eq!(
             dead_kind(cur, old + 1, true, false, false, true, false, false),

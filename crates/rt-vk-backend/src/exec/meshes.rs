@@ -2131,19 +2131,28 @@ mod tests {
         BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
         host.before(&ctx, &d_idx);
         assert!(covered);
-        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), vec!["pass_open"]);
+        assert_eq!(
+            BEFORE_EVENTS.with(|v| v.borrow().clone()),
+            vec!["pass_open"]
+        );
 
         // Second call (same submission, pass open, covered non-mesh) fast-exits with zero callbacks.
         PASS_OPEN_RET.with(|c| c.set(1));
         BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
         host.before(&ctx, &d_idx);
-        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), Vec::<&str>::new());
+        assert_eq!(
+            BEFORE_EVENTS.with(|v| v.borrow().clone()),
+            Vec::<&str>::new()
+        );
 
         // Third call (same submission, pass closed, covered non-mesh) also fast-exits with zero callbacks.
         PASS_OPEN_RET.with(|c| c.set(0));
         BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
         host.before(&ctx, &d_idx);
-        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), Vec::<&str>::new());
+        assert_eq!(
+            BEFORE_EVENTS.with(|v| v.borrow().clone()),
+            Vec::<&str>::new()
+        );
 
         // Mesh draw on the same submission (pass open) checks pass_open, has, and reached.
         let mesh_dw = mesh_draw_rec(1);

@@ -238,6 +238,12 @@
 #define PN_TEX_TRIM_FLOOR_CRIT (128 << 20)
 
 /**
+ * Available RAM headroom above `reserve` at or below which `at_once` may not pull `limit`
+ * upward above the previous measured limit.
+ */
+#define CRITICAL_CAP_HEADROOM (512 * MIB)
+
+/**
  * Pairs the table holds.
  */
 #define PN_TEX_VL_CAP 512

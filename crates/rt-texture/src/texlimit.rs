@@ -236,9 +236,8 @@ impl PnTexLimitState {
     pub fn log_due(&mut self, old: u64, limit: u64) -> bool {
         let level = self.trim.level;
         let changed = std::mem::replace(&mut self.logged_level, level) != level;
-        let crit_climb = level >= PN_TEX_TRIM_CRITICAL
-            && limit > old
-            && limit - old >= CRITICAL_TRIM_LOG_STEP;
+        let crit_climb =
+            level >= PN_TEX_TRIM_CRITICAL && limit > old && limit - old >= CRITICAL_TRIM_LOG_STEP;
         old == 0 || old.abs_diff(limit) >= 512 * MIB || changed || crit_climb
     }
 }
