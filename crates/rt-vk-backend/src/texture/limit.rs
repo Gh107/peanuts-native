@@ -105,6 +105,50 @@ fn going(frame: u64) -> u64 {
 /// to that. Off: that the CPU wrote a texture is known up to its first use only, so one made again can start empty.
 const COLD_FRAMES: u64 = 600;
 const COLD_NS: u64 = 2_000_000;
+/// Raised per-frame eviction budget (64 ms) while over limit under critical trim (`trim >= 2`),
+/// so small `DM_VK_PRUNE_MS` caps (e.g. 4 ms) cannot starve reclamation ahead of Android LMK.
+const CRITICAL_TRIM_PRUNE_NS: u64 = 64_000_000;
+
+/// Effective per-frame prune time budget in nanoseconds (`0` = unbudgeted).
+///
+/// - Cold prunes (under limit) always keep `COLD_NS` (or a smaller configured cap).
+/// - `urgent` prunes (OS `onTrimMemory`, starved-texture retry) bypass the cap completely so
+///   evictable images are reclaimed immediately before Android LMK shoots the process.
+/// - Non-urgent prunes over limit under critical trim (`trim_level >= 2`, unpinned) raise small
+///   caps to at least `CRITICAL_TRIM_PRUNE_NS` without stalling steady-state or light games.
+fn prune_time_budget_ns(
+    configured_ns: u64,
+    urgent: bool,
+    trim_level: u32,
+    pinned: bool,
+    over_limit: bool,
+    cold: bool,
+) -> u64 {
+    if cold {
+        return if configured_ns != 0 {
+            configured_ns.min(COLD_NS)
+        } else {
+            COLD_NS
+        };
+    }
+    if configured_ns == 0 || urgent {
+        return 0;
+    }
+    if !pinned && trim_level >= PN_TEX_TRIM_CRITICAL && over_limit {
+        return configured_ns.max(CRITICAL_TRIM_PRUNE_NS);
+    }
+    configured_ns
+}
+
+/// Baseline limit passed to [`PnTexLimitState::log_due`]: compare against the last logged limit
+/// rather than only the previous measurement so gradual climbs under `trim >= 2` are visible.
+fn last_logged_limit(old: u64, prev_logged: u64) -> u64 {
+    match (old, prev_logged) {
+        (0, _) => 0,
+        (old, 0) => old,
+        (_, prev) => prev,
+    }
+}
 /// `DM_VK_IMG_IDLE_WB`: opt-in two-phase idle GPU-written texture write-back.
 const IDLE_WB_SWEEP_FRAMES: u64 = 60;
 const IDLE_WB_CAP: usize = 8;
@@ -750,7 +794,10 @@ impl Tex {
         let old = std::mem::replace(&mut b.limit, limit);
         b.ws = i.ws_bytes;
         static LIMITS: AtomicU32 = AtomicU32::new(0);
-        if b.state.log_due(old, limit) && some(&LIMITS, 16) {
+        static LOGGED_LIMIT: AtomicU64 = AtomicU64::new(0);
+        let prev_logged = last_logged_limit(old, LOGGED_LIMIT.load(Relaxed));
+        if b.state.log_due(prev_logged, limit) && some(&LIMITS, 16) {
+            LOGGED_LIMIT.store(limit, Relaxed);
             self.log(if b.pinned {
                 format!(
                     "image cache limit {} MiB (DM_VK_IMG_LIMIT_MB; images {:.0} MiB)",
@@ -1471,12 +1518,11 @@ impl Tex {
         // limit down a sixteenth, about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8 to 1.2 s in one frame on
         // Turnip (Adreno 740; each race lap met one). With a budget the evictions go on in the next frames until the target is reached.
         let set = u64::from(self.live().map_or(0, |l| l.prune_ms.load(Relaxed))) * 1_000_000;
-        let mut time = set;
         let mut cold = false;
         // SAFETY: as above, and plain queries.
-        let started = unsafe {
+        let (time, started) = unsafe {
             (*b).more &= set != 0;
-            if !prune_due(total, limit, to, (*b).more) {
+            let time = if !prune_due(total, limit, to, (*b).more) {
                 (*b).more = false;
                 if !self.live().is_some_and(|l| l.img_cold.load(Relaxed))
                     || !cold_due(total, limit, self.dev.memory_budget, pinned)
@@ -1485,13 +1531,15 @@ impl Tex {
                     return;
                 }
                 cold = true;
-                time = if set != 0 { set.min(COLD_NS) } else { COLD_NS };
-            }
+                prune_time_budget_ns(set, urgent, state.trim.level, pinned, false, true)
+            } else {
+                prune_time_budget_ns(set, urgent, state.trim.level, pinned, total > limit, false)
+            };
             // dry: this frame had nothing to evict, and a miss after it finds nothing new
             if !cold && !urgent && (*b).dry == frame {
                 return;
             }
-            if time == 0 {
+            let started = if time == 0 {
                 0
             } else {
                 if (*b).spent_frame != frame {
@@ -1501,8 +1549,10 @@ impl Tex {
                     return;
                 }
                 (host.now)()
-            }
+            };
+            (time, started)
         };
+        let budget_bypassed = !cold && set != 0 && time == 0;
         // SAFETY: as above.
         let before = unsafe { (*b).spent_ns };
         // SAFETY: a plain query.
@@ -1620,14 +1670,17 @@ impl Tex {
                 if !cold {
                     (*b).more = cut;
                 }
+            } else if !cold {
+                (*b).more = false;
             }
             if cold && gone == 0 && !cut {
                 (*b).cold_dry = frame;
             }
             (*b).gone_n += gone;
             (*b).gone_bytes += freed;
-            // a prune spread over frames is one line, its first
-            gone != 0 && std::mem::replace(&mut (*b).cut, cut)
+            // a prune spread over frames is one line, its first; an urgent bypass clears cut and logs what it freed
+            let was_cut = std::mem::replace(&mut (*b).cut, cut);
+            gone != 0 && !budget_bypassed && was_cut
         };
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
         static PRUNES: AtomicU32 = AtomicU32::new(0);
@@ -1647,6 +1700,8 @@ impl Tex {
                 mib(limit),
                 if cut {
                     "; the frame's budget is spent, the rest in the next frames (DM_VK_PRUNE_MS)"
+                } else if budget_bypassed {
+                    "; urgent, DM_VK_PRUNE_MS bypassed"
                 } else {
                     ""
                 }
@@ -2304,5 +2359,204 @@ mod tests {
         // Startup mip write-back alone does not turn on linear idle write-back.
         assert!(!idle_wb_allows_linear(false));
         assert!(idle_wb_allows_linear(true));
+    }
+
+    #[test]
+    fn prune_time_budget_respects_normal_cap_and_relieves_urgent_or_critical_trim() {
+        let cap_4ms = 4_000_000;
+        let cap_100ms = 100_000_000;
+
+        // Unbudgeted stays unbudgeted.
+        assert_eq!(prune_time_budget_ns(0, false, 0, false, true, false), 0);
+        assert_eq!(prune_time_budget_ns(0, true, 2, false, true, false), 0);
+
+        // Cold prune (under limit) keeps COLD_NS cap even under urgent or trim=2.
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, 0, false, false, true),
+            COLD_NS
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, true, 2, false, false, true),
+            COLD_NS
+        );
+        assert_eq!(
+            prune_time_budget_ns(0, true, 2, false, false, true),
+            COLD_NS
+        );
+        assert_eq!(
+            prune_time_budget_ns(1_000_000, false, 0, false, false, true),
+            1_000_000
+        );
+
+        // Normal non-urgent cap respected under trim=0/1, when not over limit, or when pinned.
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_NONE, false, true, false),
+            cap_4ms
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_TIGHT, false, true, false),
+            cap_4ms
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_CRITICAL, false, false, false),
+            cap_4ms
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_CRITICAL, true, true, false),
+            cap_4ms
+        );
+
+        // Critical trim (trim >= 2) while over limit raises small cap without lowering larger cap.
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_CRITICAL, false, true, false),
+            CRITICAL_TRIM_PRUNE_NS
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_100ms, false, PN_TEX_TRIM_CRITICAL, false, true, false),
+            cap_100ms
+        );
+
+        // Urgent prune (OS onTrimMemory / starved retry) bypasses DM_VK_PRUNE_MS completely.
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, true, PN_TEX_TRIM_NONE, false, true, false),
+            0
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_4ms, true, PN_TEX_TRIM_CRITICAL, false, true, false),
+            0
+        );
+        assert_eq!(
+            prune_time_budget_ns(cap_100ms, true, PN_TEX_TRIM_CRITICAL, true, false, false),
+            0
+        );
+    }
+
+    #[test]
+    fn urgent_and_critical_trim_reclaim_all_eligible_while_protecting_live_images() {
+        let cfg = PnTexLimitCfg::default();
+        let frame = 500;
+        let done = 40;
+        let per_evict_ns = 1_000_000; // 1 ms each: 8 evictions hit DM_VK_PRUNE_MS=4.
+        let cap_4ms = 4_000_000;
+
+        // 32 evictable uploadable images + 5 protected images (held, rw_pend, cpu_dirty,
+        // GPU-owned without gpu_allow, in-flight fence).
+        let mut cands: Vec<PnEvictCand> = (0..32)
+            .map(|i| PnEvictCand {
+                last_frame: 100 + i,
+                last_fence: 10,
+                bytes: 16 * MIB,
+                ..Default::default()
+            })
+            .collect();
+        let protected_start = cands.len();
+        // Simulates limit.rs mapping: holds = im.holds != 0 || im.rw_pend != 0 || im.cpu_dirty != 0 || cold && busy
+        cands.extend([
+            PnEvictCand {
+                last_frame: 50,
+                bytes: 16 * MIB,
+                holds: true, // im.holds != 0
+                ..Default::default()
+            },
+            PnEvictCand {
+                last_frame: 51,
+                bytes: 16 * MIB,
+                holds: true, // im.rw_pend != 0
+                ..Default::default()
+            },
+            PnEvictCand {
+                last_frame: 52,
+                bytes: 16 * MIB,
+                holds: true, // im.cpu_dirty != 0
+                ..Default::default()
+            },
+            PnEvictCand {
+                last_frame: 53,
+                bytes: 16 * MIB,
+                gpu_owned: true,
+                gpu_allow: false,
+                ..Default::default()
+            },
+            PnEvictCand {
+                last_frame: 54,
+                last_fence: 41, // busy (done < last_fence)
+                bytes: 16 * MIB,
+                ..Default::default()
+            },
+        ]);
+
+        let mut order = Vec::new();
+        prune_plan(&cands, frame, done, &cfg, false, false, &mut order);
+        assert_eq!(order.len(), 32);
+        assert!(order.iter().all(|&idx| (idx as usize) < protected_start));
+
+        let run = |time_ns: u64| -> (usize, bool) {
+            let mut evicted = 0usize;
+            let mut cut = false;
+            for k in 0..order.len() {
+                let spent_ns = (evicted as u64) * per_evict_ns;
+                if time_ns != 0 && budget_spent(time_ns, k as u32, spent_ns) {
+                    cut = true;
+                    break;
+                }
+                evicted += 1;
+            }
+            (evicted, cut)
+        };
+
+        // Non-urgent trim=0 stops at k=8 under DM_VK_PRUNE_MS=4.
+        let normal = prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_NONE, false, true, false);
+        assert_eq!(run(normal), (8, true));
+
+        // Critical trim over limit raises budget to 64 ms and reclaims all 32 eligible images.
+        let crit = prune_time_budget_ns(cap_4ms, false, PN_TEX_TRIM_CRITICAL, false, true, false);
+        assert_eq!(run(crit), (32, false));
+
+        // Urgent bypasses the cap completely and reclaims all 32 eligible images.
+        let urg = prune_time_budget_ns(cap_4ms, true, PN_TEX_TRIM_CRITICAL, false, true, false);
+        assert_eq!(run(urg), (32, false));
+
+        // Cold prune keeps busy (in-flight fence) images protected too (limit.rs sets `holds` when `cold && busy`).
+        let mut cold_cands = cands.clone();
+        cold_cands[0].last_fence = 41;
+        cold_cands[0].holds = true; // cold && busy
+        cold_cands[protected_start + 4].holds = true; // cold && busy for protected fence-pending item
+        let mut cold_order = Vec::new();
+        cold_plan(&cold_cands, 1000, COLD_FRAMES, &mut cold_order);
+        assert!(!cold_order.contains(&0));
+        assert!(
+            cold_order
+                .iter()
+                .all(|&idx| (idx as usize) < protected_start)
+        );
+    }
+
+    #[test]
+    fn last_logged_limit_tracks_gradual_critical_trim_climbs() {
+        assert_eq!(last_logged_limit(0, 512 * MIB), 0);
+        assert_eq!(last_logged_limit(512 * MIB, 0), 512 * MIB);
+        assert_eq!(last_logged_limit(700 * MIB, 512 * MIB), 512 * MIB);
+
+        let mut s = PnTexLimitState {
+            trim: PnTexTrim {
+                level: PN_TEX_TRIM_CRITICAL,
+                base: 512 * MIB,
+            },
+            logged_level: PN_TEX_TRIM_CRITICAL,
+            ..Default::default()
+        };
+        let mut logged_limit = 512 * MIB;
+        let mut logged = Vec::new();
+        let mut old = 512 * MIB;
+        for next_mb in [580u64, 660, 740, 780, 840, 897] {
+            let next = next_mb * MIB;
+            if s.log_due(last_logged_limit(old, logged_limit), next) {
+                logged_limit = next;
+                logged.push(next_mb);
+            }
+            old = next;
+        }
+        // Gradual climb 512 -> 897 logs once when crossing +256 MiB instead of staying silent.
+        assert_eq!(logged, [780]);
     }
 }
