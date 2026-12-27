@@ -13,6 +13,15 @@
 #include "old_coop_mpnet.h"
 _Static_assert(sizeof(PnCoopHmac) == sizeof(old_chmac) && sizeof(PnCoopLink) == sizeof(old_link) && offsetof(PnCoopLink, uwin) == offsetof(old_link, uwin), "an old link lies in a new one's place");
 _Static_assert(sizeof(PnCoopBucket) == sizeof(old_mp_bucket) && sizeof(PnCoopFailIp) == sizeof(old_mp_fail_ip) && offsetof(PnCoopFailIp, b) == offsetof(old_mp_fail_ip, b), "an old fail_ip lies in a new one's place");
+#include "old_coop_disc.h"
+_Static_assert(sizeof(PnCoopAddr) == sizeof(old_caddr) && offsetof(PnCoopAddr, ip) == offsetof(old_caddr, ip) &&
+               offsetof(PnCoopAddr, mask) == offsetof(old_caddr, mask) && offsetof(PnCoopAddr, is_public) == offsetof(old_caddr, is_public),
+               "PnCoopAddr layout matches old_caddr");
+_Static_assert(sizeof(PnCoopDiscTxt) == sizeof(old_cdisc_txt) && offsetof(PnCoopDiscTxt, proto) == offsetof(old_cdisc_txt, proto) &&
+               offsetof(PnCoopDiscTxt, build) == offsetof(old_cdisc_txt, build) && offsetof(PnCoopDiscTxt, mods) == offsetof(old_cdisc_txt, mods) &&
+               offsetof(PnCoopDiscTxt, txt_ip) == offsetof(old_cdisc_txt, txt_ip) && offsetof(PnCoopDiscTxt, txt_x) == offsetof(old_cdisc_txt, txt_x) &&
+               offsetof(PnCoopDiscTxt, txt_nx) == offsetof(old_cdisc_txt, txt_nx) && offsetof(PnCoopDiscTxt, has_txt) == offsetof(old_cdisc_txt, has_txt),
+               "PnCoopDiscTxt layout matches old_cdisc_txt");
 int32_t cct_eq(const void *a, const void *b, size_t n) { return old_cct_eq(a, b, n); }
 void cwipe(void *p, size_t n) { old_cwipe(p, n); }
 int32_t coop_room_normalize(const char *text, char *out) { return old_coop_room_normalize(text, out); }
@@ -57,6 +66,13 @@ int pn_coop_mp_accept_slot(const int *states, const int *nodes, const uint32_t *
 int64_t pn_coop_mp_dial_backoff_ms(int fails, int is_cfg) { return old_coop_mp_dial_backoff_ms(fails, is_cfg); }
 void pn_coop_mp_ipstr(uint32_t ip, char *out) { old_coop_mp_ipstr(ip, out); }
 void pn_coop_mp_peer_tag(uint32_t ip, uint16_t port, const char *name, char *out, size_t cap) { old_coop_mp_peer_tag(ip, port, name, out, cap); }
+int pn_coop_disc_txt_parse(const uint8_t *txt, size_t len, PnCoopDiscTxt *out) { return old_cdisc_txt_parse(txt, len, (old_cdisc_txt *)out); }
+size_t pn_coop_disc_txt_put(uint8_t *out, size_t cap, size_t at, const char *kv) { return old_txt_put(out, cap, at, kv); }
+size_t pn_coop_disc_txt_make(uint8_t *out, size_t cap, int proto, const char *build, uint64_t mods, const uint32_t *ip, int nip) { return old_cdisc_txt_make(out, cap, proto, build, mods, ip, nip); }
+int pn_coop_disc_host_addrs(const PnCoopAddr *mine, int n, uint32_t route, uint32_t *out, int max) { return old_cdisc_host_addrs((const old_caddr *)mine, n, route, out, max); }
+int pn_coop_disc_cand_addrs(uint32_t resp_ip, const PnCoopDiscTxt *txt, const PnCoopAddr *mine, int nm, uint32_t *out, int max) { return old_cdisc_cand_addrs(resp_ip, (const old_cdisc_txt *)txt, (const old_caddr *)mine, nm, out, max); }
+int pn_coop_disc_name_ok(const char *s, size_t max) { return old_cdisc_name_ok(s, max); }
+int pn_coop_disc_addr_list(char *out, size_t cap, const uint32_t *ip, int n) { return old_addr_list(out, cap, ip, n); }
 #endif
 
 const char *pn_env_get(const char *name) { (void)name; return NULL; }   // the environment's own node is not made here

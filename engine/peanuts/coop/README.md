@@ -12,7 +12,7 @@ Peanuts Co-op carries a game's local wireless mode between devices on the same n
 | `coop_plat.c` | sockets, threads, locks, time and randomness |
 | `coop_int.h` | what the files share; not for the host |
 
-Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust, `crates/rt-horizon/src/coop_auth.rs`, so a program that
+Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust (`crates/rt-horizon/src/coop_auth.rs`), and DNS-SD LAN discovery's TXT record parsing and encoding, host address ranking, candidate assembly and name checks are in Rust (`crates/rt-horizon/src/coop_disc.rs`), so a program that
 builds these files links `librt_host.a` too.
 
 ## How it is used
@@ -71,5 +71,6 @@ are zero hashes the same either way, so other builds of the protocol agree for s
 
 `python3 -m unittest tests/test_coop_auth_old_c.py`: internet play's room code, keys and tags against the C they replaced, and whole sessions on 127.0.0.1
 between a build with that C and one with the Rust, each as host and as visitor.
+`python3 -m unittest tests/test_coop_disc_old_c.py`: DNS-SD LAN discovery's TXT records, host address ranking, candidate selection and name checks against the C they replaced.
 
 `LICENSE` is in this folder. The relay UDP extension parts come from Recompia (GPL-3.0); the folder ships as part of the GPL-3.0-or-later APK.

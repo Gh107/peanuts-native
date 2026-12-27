@@ -1375,6 +1375,21 @@ typedef struct PnCoopFailIp {
     uint32_t ip;
     struct PnCoopBucket b;
 } PnCoopFailIp;
+ * Parsed fields of a DNS-SD TXT record (`p=`, `b=`, `m=`, `a=`, `x=`).
+typedef struct PnCoopDiscTxt {
+    int proto;
+    char build[17];
+    uint64_t mods;
+    uint32_t txt_ip;
+    uint32_t txt_x[3];
+    int txt_nx;
+    int has_txt;
+} PnCoopDiscTxt;
+ * One of this machine's local IPv4 addresses and its subnet mask (`caddr` in `coop_int.h`).
+typedef struct PnCoopAddr {
+    uint32_t mask;
+    int is_public;
+} PnCoopAddr;
 
 /**
  * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
@@ -3368,6 +3383,63 @@ void pn_coop_mp_peer_tag(uint32_t ip,
                          const char *name,
                          char *out,
                          size_t cap);
+ * Parses a DNS-SD TXT record (length-prefixed `key=value` strings) into `out`.
+ * Clears `out` on entry when non-null. Returns `1` when `p`, `b`, and `m` are all valid (and any
+ * present `a` / `x` keys are valid), else `0`.
+ * `out` must be null or writable for a [`PnCoopDiscTxt`]. `txt` must be null or readable for `len` bytes.
+int pn_coop_disc_txt_parse(const uint8_t *txt,
+                           struct PnCoopDiscTxt *out);
+ * Appends one NUL-terminated `key=value` string in DNS-SD TXT wire format (1-byte length prefix + bytes)
+ * to `out` at offset `at`, returning the new offset (or `at` unchanged if it exceeds 255 bytes or `cap`).
+ * `out` must be null or writable for `cap` bytes; `kv` must be null or NUL-terminated;
+ * `out` and `kv` must not overlap.
+size_t pn_coop_disc_txt_put(uint8_t *out,
+                            size_t cap,
+                            size_t at,
+                            const char *kv);
+ * Builds a DNS-SD TXT record in wire format (`p=`, `b=`, `m=`, optional `a=` and `x=`), returning bytes written.
+ * `out` must be null or writable for `cap` bytes; `build` must be null or NUL-terminated;
+ * `ip` must be null or readable for `nip` entries when `nip > 0`.
+size_t pn_coop_disc_txt_make(uint8_t *out,
+                             size_t cap,
+                             int proto,
+                             const char *build,
+                             uint64_t mods,
+                             const uint32_t *ip,
+                             int nip);
+ * Ranks a host's LAN addresses for its DNS-SD record, best first (at most `max`).
+ * Keeps only private (RFC 1918) and link-local (169.254/16) IPv4 addresses, deduplicates by IP,
+ * and stably sorts by: reachable network (`is_public == 0`) before Public (`is_public != 0`),
+ * private before link-local, and the default-route IP first among equals.
+ * `mine` must be null or readable for `n` entries when `n > 0`;
+ * `out` must be null or writable for `max` entries when `max > 0`.
+int pn_coop_disc_host_addrs(const struct PnCoopAddr *mine,
+                            int n,
+                            uint32_t route,
+                            uint32_t *out,
+                            int max);
+ * Assembles and orders candidate LAN addresses for a resolved DNS-SD instance:
+ * deduplicates `[resp_ip, txt.txt_ip, txt.txt_x[0..txt.txt_nx]]`, filters to non-zero LAN-allowed
+ * IPv4s (loopback, private, link-local), keeps up to `min(max, 4)` entries, and when more than one
+ * remains promotes the first address on a local subnet (`mine[0..nm]`) to index 0 while preserving
+ * the relative order of the rest.
+ * `txt` may be null or readable as [`PnCoopDiscTxt`]; `mine` may be null or readable for `nm` entries
+ * when `nm > 0`; `out` may be null or writable for `max` entries when `max > 0`.
+int pn_coop_disc_cand_addrs(uint32_t resp_ip,
+                            const struct PnCoopDiscTxt *txt,
+                            const struct PnCoopAddr *mine,
+                            int nm,
+ * Validates a DNS-SD instance name from the network: non-null, non-empty, NUL-terminated strictly
+ * before `max` bytes, and containing no ASCII control characters (`< 0x20`) or DEL (`0x7F`).
+ * `s` must be null or readable up to the first NUL byte or `max` bytes, whichever comes first.
+int pn_coop_disc_name_ok(const char *s, size_t max);
+ * Formats `ip[0..n]` as comma-separated dotted IPv4 addresses into `out` (NUL-terminated when
+ * `cap > 0`), returning the number of non-NUL bytes written (clamped to `cap - 1`, or `0` if `cap == 0`).
+ * `out` must be null or writable for `cap` bytes; `ip` must be null or readable for `n` entries when `n > 0`.
+int pn_coop_disc_addr_list(char *out,
+                           size_t cap,
+                           const uint32_t *ip,
+                           int n);
 
 /**
  * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).

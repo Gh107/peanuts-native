@@ -2,7 +2,7 @@
 // includes the platform's socket headers.
 #pragma once
 #include "coop.h"
-#include "../../include/pn_horizon.h"   // internet play's room code, link keys and message tags (crates/rt-horizon coop_auth.rs)
+#include "../../include/pn_horizon.h"   // internet play (crates/rt-horizon coop_auth.rs) and DNS-SD discovery rules (coop_disc.rs)
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +52,7 @@ int64_t cplat_recvfrom(csock s, void *p, size_t n, uint32_t *ip, uint16_t *port)
 void cplat_close(csock s);
 int cplat_poll(cpollfd *f, int n, int ms);                               // fills got; < 0 on error
 int cplat_route_ip(uint32_t *ip);   // the IPv4 this machine sends from towards the default route (or the mDNS group): nothing is sent; 0 on success
-typedef struct caddr { uint32_t ip, mask; int is_public; } caddr;
+typedef PnCoopAddr caddr;
 // This machine's IPv4 addresses on interfaces that are up (loopback left out), with their subnet masks. is_public (only asked for with profiles, a
 // COM call): Windows, the interface's network has the Public profile (its firewall keeps visitors out there); elsewhere 0. The count (at most
 // max), -1 when the list cannot be read
@@ -283,14 +283,6 @@ void cdisc_tick(coop_node *n);                // I/O thread, lock held: start / 
 void cdisc_stop(coop_node *n);                // I/O thread, lock held, on its way out
 csock cdisc_fd(coop_node *n);                 // Apple: the daemon connection for the I/O thread's poll; else CSOCK_BAD
 void cdisc_process(coop_node *n);             // Apple: that socket is readable (lock held)
-int cdisc_txt_parse(const uint8_t *txt, size_t len, cdisc_entry *e);   // a DNS-SD TXT record (length-prefixed key=value strings): 1 when p, b and m are valid
-size_t cdisc_txt_make(uint8_t *out, size_t cap, int proto, const char *build, uint64_t mods, const uint32_t *ip, int nip);   // a= ip[0], x= the rest
-// A host's LAN addresses for its record, best first (at most max): those on networks visitors can reach before those on Public ones (Windows), private
-// before link-local, the route's own first among equals. Loopback and non-LAN addresses are left out
-int cdisc_host_addrs(const caddr *mine, int n, uint32_t route, uint32_t *out, int max);
-// A visitor's choice among a host's addresses (in the host's order): the index of the first on one of this machine's subnets, else 0
-int cdisc_pick(const uint32_t *cand, int n, const caddr *mine, int nm);
-int cdisc_name_ok(const char *s, size_t max);  // an instance name from the network: printable, terminated, short enough
 
 // TCP frames: u32 length of (type + body), u8 type, body. UDP packets: u32 magic, u8 type, 3 reserved, u64 token, body
 enum { M_HELLO = 1, M_WELCOME, M_SCAN_REQ, M_SCAN_RESP, M_JOIN, M_ACCEPT, M_REFUSE, M_SYNC, M_LEAVE, M_KICK, M_DGRAM, M_PING, M_PONG };
