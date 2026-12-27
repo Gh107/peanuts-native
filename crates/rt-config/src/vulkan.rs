@@ -324,6 +324,9 @@ pub struct PnPresentConfig {
     pub tl_no_prewait: bool,
     /// `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
     pub mailbox: bool,
+    /// `DM_VK_PRESENT_SCALE`: `false` = off/default (leave swapchain/target sizing untouched),
+    /// `true` = `device` (clamp oversized guest swapchain/crop to surface dimensions, never upscaling beyond panel size).
+    pub present_scale_device: bool,
     /// `DM_VK_LATENCY`: `1` measures input to screen times, `2` to `7` also compare a way to less of it (default `0`: off).
     pub latency: u32,
     /// The options of rt-scheduler's `pacing`, a bit each: `DM_VK_PRESENT_QUEUE_LIMIT` 1, `DM_VK_PRESENT_EARLY` 2, `DM_VK_INPUT_PREDICT` 4, `DM_VK_PRESENT_DRAIN` 8; `DM_VK_PRESENT_ORDER` 16 is `present_policy`'s (default `0`: off).
@@ -339,6 +342,7 @@ impl Default for PnPresentConfig {
             dm_fps: 0,
             tl_no_prewait: false,
             mailbox: false,
+            present_scale_device: false,
             latency: 0,
             pacing: 0,
         }

@@ -15,7 +15,8 @@ public final class RamSaverJvmTest {
                 "DM_MEM_FILEBACK_KINDS=shader,texture",
                 "DM_VK_IMG_DEAD=1",
                 "DM_VK_IMG_COLD=1",
-                "DM_VK_PRUNE_MS=4"
+                "DM_VK_PRUNE_MS=4",
+                "DM_VK_POOL_BLOCKS=1"
         );
         check(RamSaver.ENV_LINES.equals(expected), "unexpected ENV_LINES: " + RamSaver.ENV_LINES);
 
@@ -24,8 +25,8 @@ public final class RamSaverJvmTest {
         RamSaver.appendEnv(env);
         env.add("DM_VK_IMG_COLD=0");
         check(env.get(0).equals("DM_BEFORE=1"), "prior entries must stay before RAM saver");
-        check(env.subList(1, 6).equals(expected), "appendEnv must emit RAM saver lines in order");
-        check(env.get(6).equals("DM_VK_IMG_COLD=0"), "later user overrides must follow RAM saver");
+        check(env.subList(1, 7).equals(expected), "appendEnv must emit RAM saver lines in order");
+        check(env.get(7).equals("DM_VK_IMG_COLD=0"), "later user overrides must follow RAM saver");
 
         long gib16 = 16L << 30;
         check(RamSaver.AUTO_ON_MAX_BYTES == gib16, "auto-ON tier must be 16 GiB");

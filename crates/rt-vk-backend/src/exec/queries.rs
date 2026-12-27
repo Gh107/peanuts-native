@@ -599,6 +599,9 @@ pub extern "C" fn pn_vkb_oq_counting() -> bool {
 /// The pass open in `cmd` ends, or a clear is recorded inside it: the active query ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_pass_end(cmd: *mut c_void) {
+    if !EXEC.counter.open.load(Relaxed) {
+        return;
+    }
     EXEC.counter.close(super::device(), cmd);
 }
 
@@ -612,6 +615,9 @@ pub extern "C" fn pn_vkb_oq_will_begin(cmd: *mut c_void) -> c_int {
 /// clear) begins a query.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_draw(cmd: *mut c_void) {
+    if !EXEC.counter.counting.load(Relaxed) || EXEC.counter.open.load(Relaxed) || cmd.is_null() {
+        return;
+    }
     EXEC.counter.draw(super::device(), cmd);
 }
 
@@ -648,6 +654,9 @@ pub extern "C" fn pn_vkb_oq_open() -> bool {
 /// The submission recorded into `cmd` ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_flush(cmd: *mut c_void) {
+    if !EXEC.counter.counting.load(Relaxed) || cmd.is_null() {
+        return;
+    }
     EXEC.counter.flush(super::device(), cmd, post);
 }
 
@@ -812,5 +821,22 @@ mod tests {
         check(1, TURNIP, true, false, false, true, true, 0);
         // No feedback loop dynamic state on the device: nothing to announce.
         check(2, QCOM, false, true, false, true, true, 0);
+    }
+
+    #[test]
+    fn disabled_counter_skips_draw_close_and_flush() {
+        let c = Counter::new(Proofs::RULE_L6);
+        c.state.store(0, Relaxed);
+        let fake_cmd = std::ptr::dangling_mut::<c_void>();
+        assert!(!c.counted());
+        assert!(!c.begins(fake_cmd));
+        c.draw(None, fake_cmd);
+        c.close(None, fake_cmd);
+        c.flush(None, fake_cmd, |_| {
+            panic!("disabled counter must not flush")
+        });
+        c.missed(4, true);
+        assert_eq!(c.stats.queries.load(Relaxed), 0);
+        assert_eq!(c.stats.skipped.load(Relaxed), 0);
     }
 }

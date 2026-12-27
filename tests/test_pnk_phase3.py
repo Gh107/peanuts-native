@@ -177,6 +177,7 @@ public final class RuntimeEnvBridgeJvmTest {
         check(lines.contains("DM_VK_TEX_MIP_WRITEBACK=1"), "tex_mip_writeback: " + lines);
         check(lines.contains("DM_MEM_FILEBACK=1"), "ram_saver fileback: " + lines);
         check(lines.contains("DM_VK_IMG_DEAD=1"), "ram_saver img_dead: " + lines);
+        check(lines.contains("DM_VK_POOL_BLOCKS=1"), "ram_saver pool_blocks: " + lines);
         check(lines.contains("DM_VK_RAWLOAD=1"), "legacy rawload: " + lines);
         check(lines.contains("DM_VK_PRESENT_SCALE=1.25"), "legacy present_scale: " + lines);
         check(lines.contains("DM_QOS_MAP=1"), "legacy qos_map: " + lines);

@@ -731,6 +731,39 @@ thermal_cap_30fps = true
     }
 
     #[test]
+    fn present_scale_config_parsing_and_layout() {
+        let def = PnPresentConfig::default();
+        assert!(!def.present_scale_device);
+        assert_eq!(size_of::<PnPresentConfig>(), 28);
+        assert_eq!(align_of::<PnPresentConfig>(), 4);
+
+        let parse_scale = |val: Option<&str>| {
+            let mut cfg = PnEngineConfig::default();
+            cfg.apply_env_with(|k| {
+                (k == "DM_VK_PRESENT_SCALE").then(|| val.unwrap_or_default().to_owned())
+            });
+            cfg.present.present_scale_device
+        };
+
+        assert!(!parse_scale(None));
+        assert!(!parse_scale(Some("")));
+        assert!(parse_scale(Some("device")));
+        assert!(parse_scale(Some("DEVICE")));
+        assert!(parse_scale(Some(" device ")));
+        assert!(parse_scale(Some("1")));
+        assert!(parse_scale(Some("true")));
+        assert!(parse_scale(Some("on")));
+        assert!(parse_scale(Some("yes")));
+        assert!(!parse_scale(Some("0")));
+        assert!(!parse_scale(Some("off")));
+        assert!(!parse_scale(Some("OFF")));
+        assert!(!parse_scale(Some("false")));
+        assert!(!parse_scale(Some("no")));
+        assert!(!parse_scale(Some("1.25")));
+        assert!(!parse_scale(Some("invalid")));
+    }
+
+    #[test]
     fn ts_gain_pct_defaults_and_clamps() {
         let ctl = PnLiveControls::new();
         assert_eq!(ctl.ts_gain_pct.load(Ordering::Relaxed), 100);

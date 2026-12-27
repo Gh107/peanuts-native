@@ -76,6 +76,17 @@ pub(crate) fn parse_bool_str(s: &str) -> Option<bool> {
     }
 }
 
+/// Parses `DM_VK_PRESENT_SCALE` (`device`, `1`/`true`/`on`/`yes` -> `true`; `off`/`0`/other -> `false`).
+pub(crate) fn parse_present_scale_device(s: &str) -> bool {
+    let Some(tok) = first_token(s) else {
+        return false;
+    };
+    matches!(
+        tok.to_ascii_lowercase().as_str(),
+        "device" | "1" | "true" | "on" | "yes"
+    )
+}
+
 /// Parses a `VKA_ENV`-compatible boolean (`"0"/"false"/"off"/"no"` -> `false`, `"1"/"true"/"on"/"yes"` -> `true`,
 /// or `first_token` parsed as finite `f64 != 0.0`).
 pub(crate) fn parse_c_bool(s: &str) -> Option<bool> {
@@ -622,6 +633,9 @@ impl PnEngineConfig {
         }
         if let Some(v) = get_nonempty("DM_VK_MAILBOX") {
             self.present.mailbox = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PRESENT_SCALE") {
+            self.present.present_scale_device = parse_present_scale_device(&v);
         }
         self.present.latency = get_nonempty("DM_VK_LATENCY")
             .and_then(|v| v.parse().ok())
