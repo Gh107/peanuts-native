@@ -1266,7 +1266,10 @@ public final class PnkStore {
             String ueMalloc = formatUeMalloc(rows.get("ue_malloc"));
             if (ueMalloc != null) row[49] = ueMalloc;
             String fpsLock = formatFpsLock(rows.get("fps_lock"));
-            if (fpsLock != null) row[54] = fpsLock;
+            if (fpsLock != null) {
+                row[54] = fpsLock;
+                row[42] = formatFpsRates(rows.get("build"), rows.get("android_builds"), rows.get("fps_lock"));
+            }
             String drsFloor = formatDrsFloor(rows.get("drs_floor"));
             if (drsFloor != null) row[55] = drsFloor;
             // a switch sets the game's environment and may write code words, which no unsigned kit may (CODE_KEYS: game_env, option_patch)
@@ -1823,6 +1826,57 @@ public final class PnkStore {
             out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4]);
         }
         return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static final Set<String> FPS_LOCK_VSYNC_KINDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "vsyncs_i32", "min_vsyncs_i32", "extra_vsyncs_u8", "mode_u32", "ticks_u32",
+            "interval_i32", "interval_mode_u32")));
+
+    /**
+     * Matches app/build.gradle fpsRatesOf: "40,45" when every Android build's main has at least one
+     * non-vsync rate-kind fps_lock row (hle_fpslock.c rate_ok), empty otherwise.
+     */
+    private static String formatFpsRates(
+            List<String[]> buildRows,
+            List<String[]> androidBuildRows,
+            List<String[]> lockRows) {
+        if (buildRows == null || buildRows.isEmpty() || lockRows == null || lockRows.isEmpty()) return "";
+        Set<String> only = new HashSet<>();
+        if (androidBuildRows != null) {
+            for (String[] c : androidBuildRows) {
+                for (int i = 1; i < c.length; i++) {
+                    for (String tok : c[i].split("\\s+")) {
+                        if (!tok.isEmpty()) only.add(tok);
+                    }
+                }
+            }
+        }
+        Set<String> rateBuilds = new HashSet<>();
+        for (String[] c : lockRows) {
+            if (c.length > 2 && !FPS_LOCK_VSYNC_KINDS.contains(c[2])) {
+                rateBuilds.add(c[1]);
+            }
+        }
+        if (rateBuilds.isEmpty()) return "";
+        int mains = 0;
+        for (String[] c : buildRows) {
+            if (c.length < 4) continue;
+            if (!only.isEmpty() && !only.contains(c[1])) continue;
+            String mainId = null;
+            for (int i = 3; i < c.length; i++) {
+                for (String tok : c[i].split("\\s+")) {
+                    if (tok.startsWith("main=") && tok.length() > 5) {
+                        mainId = tok.substring(5);
+                        break;
+                    }
+                }
+                if (mainId != null) break;
+            }
+            if (mainId == null) continue;
+            mains++;
+            if (!rateBuilds.contains(mainId)) return "";
+        }
+        return mains > 0 ? "40,45" : "";
     }
 
     private static String formatFpsLock(List<String[]> list) {
