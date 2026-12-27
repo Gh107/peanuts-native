@@ -67,6 +67,13 @@ public final class Companion {
         controller.detachForConfigChange();
     }
 
+    /** Safety teardown fired when a detached controller is never rebound after a config-change relaunch. */
+    static void stopIfDetached(CompanionDisplayController controller) {
+        if (controller == null || active != controller || !controller.isDetached()) return;
+        active = null;
+        controller.stop();
+    }
+
     /** GameActivity.prewarmTick: the host is preparing shaders before the game starts (or has not said yet) */
     public static void preparing(boolean on) {
         CompanionDisplayController controller = active;

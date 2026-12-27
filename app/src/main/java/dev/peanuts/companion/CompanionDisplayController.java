@@ -40,10 +40,12 @@ public final class CompanionDisplayController {
     /** How long the game may take to get home after it was sent there: still elsewhere then, Android refused the move */
     private static final long MOVE_HOME_MS = 3000;
     private static final long SCREEN_OPENING_MS = 1500;
+    private static final long DETACH_TIMEOUT_MS = 5000;
 
-    private final Activity game;
+    private Activity game;
     private final String gameName;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable detachTimeout = () -> { if (isDetached()) Companion.stopIfDetached(this); };
 
     private CompanionPresentation shown;
     private DisplayManager.DisplayListener listener;
@@ -119,12 +121,16 @@ public final class CompanionDisplayController {
     public CompanionDisplayController(Activity game, String gameName, CompanionDisplayController prev) {
         this.game = game;
         this.gameName = gameName;
+        prev.cancelDetachTimeout();
         this.held = prev.held;
         prev.held = null;
         prev.detached = false;
         this.startedAt = prev.startedAt;
         this.allowed = prev.allowed;
         this.wanted = prev.wanted;
+        this.away = prev.away;
+        this.liveCropAvailable = prev.liveCropAvailable;
+        this.builtInOff = prev.builtInOff;
         this.mode = prev.mode;
         this.hidden = prev.hidden;
         this.preparedSeen = prev.preparedSeen;
@@ -132,6 +138,10 @@ public final class CompanionDisplayController {
         this.tvRun = prev.tvRun;
         this.home = prev.home;
         this.perDisplay = prev.perDisplay;
+    }
+
+    private void cancelDetachTimeout() {
+        ui.removeCallbacks(detachTimeout);
     }
 
     boolean owns(Activity candidate) { return candidate != null && candidate == game; }
@@ -688,21 +698,24 @@ public final class CompanionDisplayController {
         if (listener != null) return;
         stopped = false;
         detached = false;
-        away = false;
         turn.done();
         movedHomeAt = 0;
         registerDisplayListener();
-        if (allowed) {
-            show();
-            CompanionBeside.update();
+        if (!away) {
+            if (allowed) {
+                show();
+                CompanionBeside.update();
+            } else {
+                if (wanted >= 0 && !hidden) openPage();
+                tellPage("free");
+                if (wanted == GameScreen.LOADING) ui.postDelayed(loadingLimit, LOADING_MAX_MS);
+                decide();
+            }
+            cover();
+            outside();
         } else {
-            if (wanted >= 0 && !hidden) openPage();
-            tellPage("free");
-            if (wanted == GameScreen.LOADING) ui.postDelayed(loadingLimit, LOADING_MAX_MS);
-            decide();
+            tellPage("away");
         }
-        cover();
-        outside();
         if (held == null) {
             GameHold.start(game, gameName);
             held = game.getApplicationContext();
@@ -761,10 +774,13 @@ public final class CompanionDisplayController {
         screenUp = false; screenPage = false;
         if (listenerDm != null && listener != null) { try { listenerDm.unregisterDisplayListener(listener); } catch (RuntimeException ignored) {} }
         listener = null; listenerDm = null;
+        game = null;   // release destroyed Activity immediately while waiting for rebind or timeout
+        ui.postDelayed(detachTimeout, DETACH_TIMEOUT_MS);
     }
 
     public void stop() {
         if (stopped && !detached) return;
+        cancelDetachTimeout();
         tell(held, "stopped");
         closeHere();
         closeAsk();
@@ -779,6 +795,7 @@ public final class CompanionDisplayController {
         screenUp = false; screenPage = false; tvRun = false; CompanionScreen.close();
         if (listenerDm != null && listener != null) { try { listenerDm.unregisterDisplayListener(listener); } catch (RuntimeException ignored) {} }
         listener = null; listenerDm = null;   // unregistered: the listener holds the game activity, and DisplayManager's listeners outlive it
+        game = null;
     }
 
     /** Polls Bridge.rtState() until it leaves RT_PENDING, then decides once whether to take the display. A title update/reinstall never changes this mid-run,

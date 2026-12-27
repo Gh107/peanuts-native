@@ -1406,7 +1406,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         peanutsCtl = null;
         runningDisplayMode.clear(this);   // PEANUTS: release this game window's display request
         rotationWatch.pause();   // PEANUTS: #811 (onPause did it already; a destroy without one keeps no listener)
-        if (isChangingConfigurations()) dev.peanuts.companion.Companion.detachForConfigChange(this); else dev.peanuts.companion.Companion.stop(this);   // PEANUTS
+        if (isChangingConfigurations() && !isFinishing()) dev.peanuts.companion.Companion.detachForConfigChange(this); else dev.peanuts.companion.Companion.stop(this);   // PEANUTS
         dev.peanuts.launch.PlayTime.flush(this);   // PEANUTS: total play time, what is still in memory
         if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);   // PEANUTS: the online start's end to Nextendo
         TextInput.gone(this);
@@ -1968,8 +1968,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onPause();
     }
     @Override protected void onStop() {
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; if (!restarting && !isChangingConfigurations()) Native.lifecycle(1); }   // restarting or config change: keep graphics/audio alive
-        if (!isChangingConfigurations()) dev.peanuts.companion.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
+        boolean cfg = isChangingConfigurations() && !isFinishing(); if (started) { stopped = true; if (!cfg) hostInBackground = true; if (!restarting && !cfg) Native.lifecycle(1); }   // restarting or config change: keep graphics/audio alive
+        if (!cfg) dev.peanuts.companion.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }
     @Override public void onConfigurationChanged(Configuration c) {

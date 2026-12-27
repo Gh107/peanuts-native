@@ -88,7 +88,14 @@ public final class GameScreen extends Presentation {
     public static void away() { if (shown != null) { shown.pause(); try { shown.hide(); } catch (RuntimeException ignored) { } } }
 
     /** The game is back */
-    public static void back() { if (shown != null) { try { shown.show(); } catch (RuntimeException e) { shown = null; return; } shown.apply(); } }
+    public static void back() {
+        if (shown != null) {
+            try { shown.show(); } catch (RuntimeException e) { shown = null; return; }
+            Display d = shown.getDisplay();
+            shown.displayActive = d != null && d.getState() != Display.STATE_OFF;
+            shown.apply();
+        }
+    }
 
     public static void close() {
         if (shown == null) return;

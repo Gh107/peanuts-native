@@ -36,6 +36,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -81,7 +82,7 @@ public final class StatsView extends FrameLayout {
     private static final long TICK_MS = 1000;
     private static final int BARS = 60, WINDOW = 512, PACE_FRAMES = 150;
     private static final float GIB = 1024f * 1024f * 1024f;
-    private static final long CLOCK_NS = 250_000_000L;   // Live mode capped at 4 Hz
+    private static final long CLOCK_NS = 240_000_000L;   // Live mode capped at 4 Hz (slack for VSYNC jitter)
     private static final long CLOCK_DELAY_MS = 250L;
 
     /** Process-scoped session state so peaks, run clock, battery baseline, and graph history survive config-change relaunches and rebuilds. */
@@ -763,7 +764,7 @@ public final class StatsView extends FrameLayout {
             float tail = n > 0 ? frames[n - 1] + frames[Math.max(0, n - 2)] * 7f : Float.NaN;
             SESSION.stale = tail == SESSION.lastTail ? SESSION.stale + 1 : 0;
             SESSION.lastTail = tail;
-            fresh = n > 0 && SESSION.stale < 4;
+            fresh = n > 0 && SESSION.stale < 3;
         }
         float rate = fresh ? GameStats.fps(frames, n) : Float.NaN;
         FrameStats.medianAndOnePercentLowFps(frames, n, sortScratch, statsOut);
@@ -802,43 +803,79 @@ public final class StatsView extends FrameLayout {
 
     private void requestHardware(boolean includeSlow) {
         if (!pollInFlight.compareAndSet(false, true)) return;
-        final Context c = appContext;
         final boolean probeHw = SESSION.hasGpuKnown == null || SESSION.hasCpuKnown == null;
         final boolean wantSlow = includeSlow || probeHw;
         final boolean readGpu = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
         final int pid = android.os.Process.myPid();
         final Handler bg = statsHandler();
-        boolean posted = bg.post(() -> {
-            try {
-                sampleBg.wantSlow = wantSlow;
-                sampleBg.probeHw = probeHw;
-                if (probeHw) {
-                    sampleBg.hasGpu = device.hasGpu();
-                    sampleBg.gpuBusy = sampleBg.hasGpu ? device.gpuBusy() : -1;
-                } else {
-                    sampleBg.hasGpu = readGpu;
-                    sampleBg.gpuBusy = readGpu ? device.gpuBusy() : -1;
-                }
-                if (sampleBg.hasGpu) {
-                    sampleBg.gpuClock = device.gpuMhz();
-                    sampleBg.gpuCeiling = device.gpuMaxMhz();
-                } else {
-                    sampleBg.gpuClock = -1;
-                    sampleBg.gpuCeiling = -1;
-                }
-                sampleBg.cpuCurKHz = device.cpuKHz();
-                sampleBg.cpuMaxKHz = device.cpuMaxKHz();
-                sampleBg.cpuCapKHz = device.cpuCapKHz();
-                if (wantSlow) readSlowBg(c, pid, sampleBg);
-                if (!ui.post(applySample)) pollInFlight.set(false);
-            } catch (Throwable t) {
-                pollInFlight.set(false);
-            }
-        });
-        if (!posted) pollInFlight.set(false);
+        final PollJob job = new PollJob(new WeakReference<>(this), appContext, device, memInfo, sampleBg, ui, pollInFlight, pid, wantSlow, probeHw, readGpu);
+        if (!bg.post(job)) pollInFlight.set(false);
     }
 
-    private void readSlowBg(Context c, int pid, HwSample out) {
+    /** Static runnable so queued background polls never strongly retain StatsView or its Presentation context. */
+    private static final class PollJob implements Runnable {
+        private final WeakReference<StatsView> viewRef;
+        private final Context appCtx;
+        private final DeviceStats device;
+        private final ActivityManager.MemoryInfo memInfo;
+        private final HwSample sample;
+        private final Handler ui;
+        private final AtomicBoolean inFlight;
+        private final int pid;
+        private final boolean wantSlow, probeHw, readGpu;
+
+        PollJob(WeakReference<StatsView> viewRef, Context appCtx, DeviceStats device, ActivityManager.MemoryInfo memInfo,
+                HwSample sample, Handler ui, AtomicBoolean inFlight, int pid, boolean wantSlow, boolean probeHw, boolean readGpu) {
+            this.viewRef = viewRef;
+            this.appCtx = appCtx;
+            this.device = device;
+            this.memInfo = memInfo;
+            this.sample = sample;
+            this.ui = ui;
+            this.inFlight = inFlight;
+            this.pid = pid;
+            this.wantSlow = wantSlow;
+            this.probeHw = probeHw;
+            this.readGpu = readGpu;
+        }
+
+        @Override public void run() {
+            try {
+                sample.wantSlow = wantSlow;
+                sample.probeHw = probeHw;
+                if (probeHw) {
+                    sample.hasGpu = device.hasGpu();
+                    sample.gpuBusy = sample.hasGpu ? device.gpuBusy() : -1;
+                } else {
+                    sample.hasGpu = readGpu;
+                    sample.gpuBusy = readGpu ? device.gpuBusy() : -1;
+                }
+                if (sample.hasGpu) {
+                    sample.gpuClock = device.gpuMhz();
+                    sample.gpuCeiling = device.gpuMaxMhz();
+                } else {
+                    sample.gpuClock = -1;
+                    sample.gpuCeiling = -1;
+                }
+                sample.cpuCurKHz = device.cpuKHz();
+                sample.cpuMaxKHz = device.cpuMaxKHz();
+                sample.cpuCapKHz = device.cpuCapKHz();
+                if (wantSlow) readSlowBg(appCtx, device, memInfo, pid, sample);
+                if (!ui.post(() -> {
+                    try {
+                        StatsView v = viewRef.get();
+                        if (v != null) v.applySampleOnUi();
+                    } finally {
+                        inFlight.set(false);
+                    }
+                })) inFlight.set(false);
+            } catch (Throwable t) {
+                inFlight.set(false);
+            }
+        }
+    }
+
+    private static void readSlowBg(Context c, DeviceStats device, ActivityManager.MemoryInfo memInfo, int pid, HwSample out) {
         out.driverName = Hud.driverName();
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         out.thermalStatus = pm != null ? pm.getCurrentThermalStatus() : -1;
@@ -878,24 +915,20 @@ public final class StatsView extends FrameLayout {
         out.appGpuBytes = device.appGpuBytes(pid);
     }
 
-    private final Runnable applySample = () -> {
-        try {
-            if (!running || !isAttachedToWindow()) return;
-            boolean needRebuild = false;
-            if (sampleBg.probeHw) {
-                boolean prevGpu = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
-                boolean prevCpu = SESSION.hasCpuKnown == null || SESSION.hasCpuKnown;
-                SESSION.hasGpuKnown = sampleBg.hasGpu;
-                SESSION.hasCpuKnown = sampleBg.cpuCurKHz > 0;
-                needRebuild = prevGpu != SESSION.hasGpuKnown || prevCpu != SESSION.hasCpuKnown;
-            }
-            if (sampleBg.wantSlow) applySlow(sampleBg);
-            applyChips(sampleBg);
-            if (needRebuild) build();
-        } finally {
-            pollInFlight.set(false);
+    private void applySampleOnUi() {
+        if (!running || !isAttachedToWindow()) return;
+        boolean needRebuild = false;
+        if (sampleBg.probeHw) {
+            boolean prevGpu = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
+            boolean prevCpu = SESSION.hasCpuKnown == null || SESSION.hasCpuKnown;
+            SESSION.hasGpuKnown = sampleBg.hasGpu;
+            SESSION.hasCpuKnown = sampleBg.cpuCurKHz > 0;
+            needRebuild = prevGpu != SESSION.hasGpuKnown || prevCpu != SESSION.hasCpuKnown;
         }
-    };
+        if (sampleBg.wantSlow) applySlow(sampleBg);
+        applyChips(sampleBg);
+        if (needRebuild) build();
+    }
 
     /** The pause button: shown while a game that can pause runs, its icon what a tap does (pause, or continue a game paused here or on the top screen) */
     private void pauseIcon() {
