@@ -8,13 +8,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -30,6 +28,7 @@ import dev.peanuts.app.R;
 import dev.peanuts.app.SaveCloudBridge;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.Feel;
+import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
 import dev.peanuts.ui.Toasts;
@@ -101,12 +100,13 @@ public final class CloudSavesHubPage {
             Feel.dialog(d);
             d.show();
         })).value(active == null ? CloudSaveText.NOT_CONFIGURED : active.displayName());
+        Icons.tile((TextView) defRow.view.getChildAt(0), "saves");
         if (!cfg.isEmpty()) defRow.chevron(a);
         settings.addView(defRow.view, PUi.fill());
 
-        settings.addView(switchRow(a, CloudSaveText.AUTO_UPLOAD, CloudSaveText.AUTO_UPLOAD_LINE,
+        settings.addView(switchRow(a, "save_up", CloudSaveText.AUTO_UPLOAD, CloudSaveText.AUTO_UPLOAD_LINE,
                 CloudSaveStore.autoUpload(a), on -> CloudSaveStore.autoUpload(a, on)), PUi.fill());
-        settings.addView(switchRow(a, CloudSaveText.WIFI_ONLY, CloudSaveText.WIFI_ONLY_LINE,
+        settings.addView(switchRow(a, "globe", CloudSaveText.WIFI_ONLY, CloudSaveText.WIFI_ONLY_LINE,
                 CloudSaveStore.wifiOnly(a), on -> CloudSaveStore.wifiOnly(a, on)), PUi.fill());
         PUi.add(container, settings, 6);
 
@@ -136,6 +136,9 @@ public final class CloudSavesHubPage {
         String sub = b.subtitle(a, uid);
         if (b.attributionLine() != null) sub = sub + " (" + b.attributionLine() + ")";
         PUi.Setting row = new PUi.Setting(a, "", b.displayName(), Feel.row(v -> openBackendConfig(a, b, uid, redraw))).value(sub).chevron(a);
+        String icon = WebDavCloudBackend.ID.equals(b.id()) ? "sync"
+                : FolderCloudBackend.ID.equals(b.id()) ? "folder_saves" : "globe";
+        Icons.tile((TextView) row.view.getChildAt(0), icon);
         return row.view;
     }
 
@@ -313,6 +316,7 @@ public final class CloudSavesHubPage {
                     String stLabel = e.getValue()[1];
                     PUi.Setting r = new PUi.Setting(a, "", name, Feel.row(v ->
                             GameCloudSaveSheet.open(a, tid, name, uid, redraw))).value(stLabel).chevron(a);
+                    Icons.tile((TextView) r.view.getChildAt(0), "saves");
                     card.addView(r.view, PUi.fill());
                 }
                 listBox.addView(card, PUi.fill());
@@ -360,22 +364,11 @@ public final class CloudSavesHubPage {
         }, "pn-cloud-upall").start();
     }
 
-    private static View switchRow(Activity a, String title, String subtitle, boolean checked, java.util.function.Consumer<Boolean> onToggle) {
-        LinearLayout row = PUi.row(a);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(PUi.dp(a, 14), PUi.dp(a, 10), PUi.dp(a, 14), PUi.dp(a, 10));
-        LinearLayout words = new LinearLayout(a);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, title, 15, R.color.pn_text, 600));
-        words.addView(PUi.small(a, subtitle));
-        row.addView(words, PUi.weight());
-        Switch sw = new Switch(a);
-        sw.setChecked(checked);
-        sw.setOnCheckedChangeListener((b, on) -> onToggle.accept(on));
-        row.addView(sw, PUi.wrap());
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setOnClickListener(Feel.row(v -> sw.toggle()));
-        return row;
+    private static View switchRow(Activity a, String icon, String title, String subtitle, boolean checked, java.util.function.Consumer<Boolean> onToggle) {
+        PUi.Setting s = new PUi.Setting(a, "", title, null).value(subtitle)
+                .toggle(a, checked, (b, on) -> { Feel.toggled(b, on); onToggle.accept(on); });
+        Icons.tile((TextView) s.view.getChildAt(0), icon);
+        s.view.setOnClickListener(Feel.row(v -> s.toggle.toggle()));
+        return s.view;
     }
 }
