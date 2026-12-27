@@ -18,14 +18,21 @@
 //! after Anka Native's texture-use feedback by EddizEge (MIT, its notice is in `app/NOTICE.md`), which needs a library built
 //! with it; here no library changes.
 
+use super::lifetime::{cache, lock_free_pressed};
+use super::registry::pn_vkb_reg_get;
 use super::vk::*;
 use super::{PnVkbTexDevice, Tex, lock, tex};
+use crate::diag::PnVkbRes;
+use rt_ir::objects::{PnNvnTexDesc, PnNvnTextureView};
 use rt_pso::{PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES};
 use rt_texture::image::PnTexImg;
 use rt_texture::pool::{
     Again, READS_BYTES, READS_RING, Reads, Rest, Slots, table_sizes, vertex_reports,
 };
-use std::ffi::c_void;
+use rt_texture::serial_map::pn_tex_map_get;
+use rt_texture::views::pn_tex_pool_placeholder_dim;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, c_int, c_void};
 use std::ptr::{from_ref, null};
 use std::slice::from_raw_parts;
 use std::sync::atomic::{
@@ -171,12 +178,250 @@ pub(super) fn slots_ready(done: u64) -> Option<*mut PnTexImg> {
     Some(std::ptr::with_exposed_provenance_mut(l.im))
 }
 
+/// NVN texture format/target/flag constants for generic baked-lightmap detection.
+const NVN_FORMAT_RGTC2_UNORM: i32 = 0x4B;
+const NVN_FORMAT_BPTC_UNORM: i32 = 0x4D;
+const NVN_FORMAT_BPTC_UFLOAT: i32 = 0x50;
+const NVN_TEXTURE_FLAGS_IMAGE: i32 = 0x4;
+const NVN_TEXTURE_TARGET_2D: i32 = 0x1;
+const NVN_TEXTURE_TARGET_2D_ARRAY: i32 = 0x4;
+
+/// Maximum byte size of a pool-named baked lightmap protected under mild/moderate pressure.
+pub(super) const LIGHTMAP_PROTECT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Frames to retain a re-registered slot's old live image as a zombie behind the frame gate.
+const ZOMB_FRAMES: u64 = 3;
+/// Maximum frames to defer a live slot swap before committing it.
+const LATE_FRAMES: u64 = 4;
+/// Upper bound on retained zombie images so pressure bursts stay bounded.
+const ZOMB_MAX: usize = 256;
+/// Maximum textures eagerly created per compute dispatch handle-table scan.
+const HANDLE_PREFETCH_CAP: usize = 256;
+/// Maximum UBO byte span scanned for bindless texture handles.
+const HANDLE_UBO_MAX_BYTES: usize = 65536;
+/// Descriptor/resource ABI constants matching `vka_bind.h` and Vulkan.
+const VKA_R_BUF: u8 = 1;
+const VKA_R_DRV: u8 = 4;
+const VK_DESC_UNIFORM_BUFFER: u8 = 6;
+const DMSH_PUSH_BANK: i16 = 24;
+
+/// True for generic baked-lighting atlases: single-mip BC5 2D maps or 3-layer BC6H/BC7 2D arrays
+/// backed by memory without special flags or multisampling.
+pub(super) fn is_baked_lightmap_desc(is_img_reg: bool, has_mem: bool, d: &PnNvnTexDesc) -> bool {
+    if is_img_reg
+        || !has_mem
+        || (d.flags != 0 && d.flags != NVN_TEXTURE_FLAGS_IMAGE)
+        || d.levels != 1
+        || d.samples > 1
+    {
+        return false;
+    }
+    if d.format == NVN_FORMAT_RGTC2_UNORM && d.target == NVN_TEXTURE_TARGET_2D && d.depth == 1 {
+        return true;
+    }
+    d.target == NVN_TEXTURE_TARGET_2D_ARRAY
+        && d.depth == 3
+        && (d.format == NVN_FORMAT_BPTC_UFLOAT || d.format == NVN_FORMAT_BPTC_UNORM)
+}
+
+fn env_bool_default_on(key: &'static CStr, cell: &'static OnceLock<bool>) -> bool {
+    *cell.get_or_init(|| {
+        // SAFETY: static NUL-terminated key; returned pointer is static or null.
+        let ptr = unsafe { rt_config::env_store::pn_rt_env_get(key.as_ptr()) };
+        if ptr.is_null() {
+            return true;
+        }
+        // SAFETY: non-null NUL-terminated string owned by `rt_config::env_store`.
+        let raw = unsafe { CStr::from_ptr(ptr) }.to_str().ok();
+        let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return true;
+        };
+        !matches!(
+            s.to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        )
+    })
+}
+
+fn light_atlas_prefetch_enabled() -> bool {
+    static CELL: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(c"DM_VK_LIGHT_ATLAS_PREFETCH", &CELL)
+}
+
+fn swap_late_live_enabled() -> bool {
+    static CELL: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(c"DM_VK_POOL_SWAP_LATE_LIVE", &CELL)
+}
+
+fn pool_handles_enabled() -> bool {
+    static CELL: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(c"DM_VK_POOL_HANDLES", &CELL)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SlotShape {
+    target: i32,
+    format: i32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    levels: u32,
+}
+
+impl SlotShape {
+    fn from_desc(d: &PnNvnTexDesc) -> Self {
+        Self {
+            target: d.target,
+            format: d.format,
+            width: d.width,
+            height: d.height,
+            depth: d.depth,
+            levels: d.levels,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DeferredSwap {
+    old_im: u64,
+    new_im: u64,
+    frame: u64,
+    ready_fence: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Zombie {
+    im: usize,
+    frame: u64,
+    ready_fence: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct HandleCacheEntry {
+    addr: u64,
+    bytes: u64,
+    fence: u64,
+    gw_seq: u64,
+}
+
+static SLOT_META: Mutex<BTreeMap<(bool, u32), u64>> = Mutex::new(BTreeMap::new());
+static DEFERRED: Mutex<BTreeMap<(bool, u32), DeferredSwap>> = Mutex::new(BTreeMap::new());
+static DEFERRED_DONE: Mutex<BTreeMap<(bool, u32), (u64, u64)>> = Mutex::new(BTreeMap::new());
+static DEFERRED_NONEMPTY: AtomicBool = AtomicBool::new(false);
+static ZOMBIES: Mutex<Vec<Zombie>> = Mutex::new(Vec::new());
+static ZOMBIES_NONEMPTY: AtomicBool = AtomicBool::new(false);
+static HANDLE_CACHE: Mutex<([HandleCacheEntry; 16], usize)> = Mutex::new((
+    [HandleCacheEntry {
+        addr: 0,
+        bytes: 0,
+        fence: 0,
+        gw_seq: 0,
+    }; 16],
+    0,
+));
+
+fn should_defer_live_slot_swap(
+    enabled: bool,
+    pressed: bool,
+    already_matured: bool,
+    old_im: u64,
+    new_im: u64,
+    old_is_child: bool,
+    old_pool_dead: bool,
+    old_shape: SlotShape,
+    new_shape: SlotShape,
+) -> bool {
+    enabled
+        && !pressed
+        && !already_matured
+        && old_im != 0
+        && new_im != 0
+        && old_im != new_im
+        && !old_is_child
+        && !old_pool_dead
+        && old_shape == new_shape
+}
+
+fn deferred_matured(cur_frame: u64, swap_frame: u64, done: u64, ready_fence: u64) -> bool {
+    let aged = cur_frame.saturating_sub(swap_frame);
+    (aged >= ZOMB_FRAMES && done >= ready_fence) || aged >= LATE_FRAMES
+}
+
+fn zombie_matured(cur_frame: u64, z_frame: u64, done: u64, ready_fence: u64) -> bool {
+    let aged = cur_frame.saturating_sub(z_frame);
+    (aged >= ZOMB_FRAMES && done >= ready_fence) || aged >= LATE_FRAMES
+}
+
+/// Drains matured deferred slot swaps (re-queuing their IDs) and expired zombies (dropping refs).
+/// Caller holds the texture cache lock (`g_tmu`).
+fn drain_deferred_and_zombies(t: &Tex) {
+    if !DEFERRED_NONEMPTY.load(Acquire) && !ZOMBIES_NONEMPTY.load(Acquire) {
+        return;
+    }
+    let frame = t.frame();
+    // SAFETY: plain query.
+    let done = unsafe { (t.host.lifetime.done)() };
+    if DEFERRED_NONEMPTY.load(Acquire) {
+        let mut def = lock(&DEFERRED);
+        let matured: Vec<((bool, u32), DeferredSwap)> = def
+            .iter()
+            .filter(|(_, d)| deferred_matured(frame, d.frame, done, d.ready_fence))
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        for &(k, _) in &matured {
+            def.remove(&k);
+        }
+        if def.is_empty() {
+            DEFERRED_NONEMPTY.store(false, Release);
+        }
+        drop(def);
+        if !matured.is_empty() {
+            let mut done_map = lock(&DEFERRED_DONE);
+            if done_map.len() > 4096 {
+                done_map.clear();
+            }
+            let mut again = lock(&AGAIN);
+            for (k, d) in matured {
+                done_map.insert(k, (d.old_im, d.new_im));
+                again_add(&mut again, k.1);
+            }
+        }
+    }
+    if ZOMBIES_NONEMPTY.load(Acquire) {
+        let mut zombs = lock(&ZOMBIES);
+        let mut expired = Vec::new();
+        let mut i = 0;
+        while i < zombs.len() {
+            if zombie_matured(frame, zombs[i].frame, done, zombs[i].ready_fence) {
+                expired.push(zombs.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        if zombs.is_empty() {
+            ZOMBIES_NONEMPTY.store(false, Release);
+        }
+        drop(zombs);
+        for z in expired {
+            // SAFETY: caller holds cache lock; only unref if still tracked on live list.
+            unsafe {
+                let c = cache();
+                let ptr: *mut PnTexImg = std::ptr::with_exposed_provenance_mut(z.im);
+                if (*c).live().contains(&ptr) {
+                    t.unref(c, ptr);
+                }
+            }
+        }
+    }
+}
+
 /// The views of `im` go: the slots that hold one are written again at the next submission.
 pub(super) fn image_lost(im: *const PnTexImg) {
+    let addr = im.addr() as u64;
     let mut again = lock(&AGAIN);
     for (table, slots) in SLOTS.iter().enumerate() {
         let mut any = false;
-        lock(slots).lose(im.addr() as u64, |id| {
+        lock(slots).lose(addr, |id| {
             any = true;
             again_add(&mut again, id);
         });
@@ -184,6 +429,39 @@ pub(super) fn image_lost(im: *const PnTexImg) {
             LOST_NONEMPTY[table].store(true, Release);
         }
     }
+    drop(again);
+    if DEFERRED_NONEMPTY.load(Acquire) {
+        let mut def = lock(&DEFERRED);
+        let drop_keys: Vec<(bool, u32)> = def
+            .iter()
+            .filter(|(_, d)| d.old_im == addr || d.new_im == addr)
+            .map(|(&k, _)| k)
+            .collect();
+        if !drop_keys.is_empty() {
+            let mut again = lock(&AGAIN);
+            for k in drop_keys {
+                def.remove(&k);
+                again_add(&mut again, k.1);
+            }
+            if def.is_empty() {
+                DEFERRED_NONEMPTY.store(false, Release);
+            }
+        }
+    }
+    if ZOMBIES_NONEMPTY.load(Acquire) {
+        let mut zombs = lock(&ZOMBIES);
+        if let Some(pos) = zombs.iter().position(|z| z.im as u64 == addr) {
+            // SAFETY: only real live `PnTexImg` pointers are ever inserted into `ZOMBIES`.
+            let dying = unsafe { (*im).refs <= 0 };
+            if dying {
+                zombs.swap_remove(pos);
+                if zombs.is_empty() {
+                    ZOMBIES_NONEMPTY.store(false, Release);
+                }
+            }
+        }
+    }
+    lock(&SLOT_META).retain(|_, m| *m != addr);
 }
 
 /// Slots of images that went, evicted or not, which were given zeros, since the start: the placeholders and
@@ -452,6 +730,12 @@ pub extern "C" fn pn_vkb_pool_again(id: u32) {
 /// `id` has room for one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_pool_next(id: *mut u32) -> bool {
+    if !AGAIN_NONEMPTY.load(Acquire)
+        && (DEFERRED_NONEMPTY.load(Acquire) || ZOMBIES_NONEMPTY.load(Acquire))
+        && let Some(t) = tex()
+    {
+        drain_deferred_and_zombies(t);
+    }
     let next = again_take();
     if let Some(next) = next {
         // SAFETY: as documented.
@@ -462,7 +746,8 @@ pub unsafe extern "C" fn pn_vkb_pool_next(id: *mut u32) -> bool {
 
 /// Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
 /// image `im` (0: of none that goes) and holds another, which `old` takes (0: none known). Not while the GPU has yet to fill
-/// that image and the slot names the one it had before ([`slots_wait`]).
+/// that image and the slot names the one it had before ([`slots_wait`]), nor while a re-registered slot's old live image of
+/// the same shape stays queued behind the frame gate (`DM_VK_POOL_SWAP_LATE_LIVE`).
 ///
 /// # Safety
 ///
@@ -475,10 +760,108 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
     im: u64,
     old: *mut u64,
 ) -> bool {
+    if let Some(t) = tex() {
+        drain_deferred_and_zombies(t);
+        if im != 0 && swap_late_live_enabled() {
+            let key = (storage, id);
+            let prev = lock(&SLOT_META).get(&key).copied();
+            if let Some(prev_im) = prev
+                && prev_im != 0
+                && prev_im != im
+            {
+                let already = lock(&DEFERRED_DONE)
+                    .get(&key)
+                    .is_some_and(|&(o, n)| o == prev_im && n == im);
+                if already {
+                    lock(&DEFERRED_DONE).remove(&key);
+                } else {
+                    // SAFETY: `slot_put_locked` holds `g_tmu`; we only deref pointers confirmed in `cache().live()`.
+                    let defer = unsafe {
+                        let c = cache();
+                        let live = (*c).live();
+                        let old_ptr: *mut PnTexImg =
+                            std::ptr::with_exposed_provenance_mut(prev_im as usize);
+                        let new_ptr: *mut PnTexImg =
+                            std::ptr::with_exposed_provenance_mut(im as usize);
+                        if live.contains(&old_ptr) && live.contains(&new_ptr) {
+                            let old_img = &mut *old_ptr;
+                            let new_img = &*new_ptr;
+                            let ok = should_defer_live_slot_swap(
+                                true,
+                                lock_free_pressed(),
+                                false,
+                                prev_im,
+                                im,
+                                !old_img.par.is_null(),
+                                old_img.pdead != 0 || old_img.refs <= 0,
+                                SlotShape::from_desc(&old_img.d),
+                                SlotShape::from_desc(&new_img.d),
+                            );
+                            if ok {
+                                let frame = t.frame();
+                                let ready_fence = new_img.last_fence.max((t.host.retire_fence)());
+                                let mut zombs = lock(&ZOMBIES);
+                                if zombs.len() < ZOMB_MAX
+                                    && !zombs.iter().any(|z| z.im == prev_im as usize)
+                                {
+                                    old_img.refs += 1;
+                                    zombs.push(Zombie {
+                                        im: prev_im as usize,
+                                        frame,
+                                        ready_fence,
+                                    });
+                                    ZOMBIES_NONEMPTY.store(true, Release);
+                                }
+                                drop(zombs);
+                                lock(&DEFERRED).insert(
+                                    key,
+                                    DeferredSwap {
+                                        old_im: prev_im,
+                                        new_im: im,
+                                        frame,
+                                        ready_fence,
+                                    },
+                                );
+                                DEFERRED_NONEMPTY.store(true, Release);
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if defer {
+                        // SAFETY: as documented.
+                        unsafe { *old = 0 };
+                        return false;
+                    }
+                }
+            }
+        }
+    }
     let mut slots = lock(&SLOTS[usize::from(storage)]);
     let waits =
         late_nonempty() && slots.holds(id, im) && lock(&LATE).iter().any(|l| l.im as u64 == im);
     let held = if waits { None } else { slots.put(id, view, im) };
+    drop(slots);
+    if held.is_some()
+        && let Some(_t) = tex()
+    {
+        let key = (storage, id);
+        if im == 0 {
+            lock(&SLOT_META).remove(&key);
+        } else {
+            // SAFETY: caller holds `g_tmu`; only deref pointers confirmed in `cache().live()`.
+            unsafe {
+                let c = cache();
+                let ptr: *mut PnTexImg = std::ptr::with_exposed_provenance_mut(im as usize);
+                if (*c).live().contains(&ptr) {
+                    lock(&SLOT_META).insert(key, im);
+                }
+            }
+        }
+    }
     // SAFETY: as documented.
     unsafe { *old = held.unwrap_or(0) };
     held.is_some()
@@ -799,9 +1182,217 @@ pub unsafe extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u6
 }
 
 /// Whether the image of `id` is to be made for a read, as its slot is written now.
+/// Also eagerly prepares generic baked-lighting atlases (`DM_VK_LIGHT_ATLAS_PREFETCH`, default 1)
+/// on sampled pool registration so indirect shader reads hit a valid image on first use.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pool_reads_wanted(id: u32) -> bool {
-    reported().is_some() && lock(&READS).take_wanted(id)
+    if reported().is_some() && lock(&READS).take_wanted(id) {
+        return true;
+    }
+    if !light_atlas_prefetch_enabled() || tex().is_none() {
+        return false;
+    }
+    // SAFETY: `write_tex` holds `g_tmu` when calling `pn_vkb_pool_reads_wanted`.
+    let reg = unsafe { pn_vkb_reg_get(id as c_int).as_ref() };
+    reg.is_some_and(|r| is_baked_lightmap_desc(r.img, !r.t.mem.is_null(), &r.t.d))
+}
+
+/// Checks whether a packed handle word names an in-bounds texture ID and sampler ID.
+fn parse_pool_handle(word: u32, tex_slots: u32, samp_slots: u32) -> Option<u32> {
+    let id = word & 0xFFFFF;
+    let sid = word >> 20;
+    if id == 0 || id >= tex_slots || sid >= samp_slots {
+        return None;
+    }
+    Some(id)
+}
+
+/// Scans a compute dispatch's uniform buffers (overlaying pending GPU writes via `read_ubo`)
+/// and its compute push-constant block for bindless texture handles whose sampled pool slots
+/// do not yet hold a live image, preparing them before `stage_writes` marks aliasing outputs.
+///
+/// # Safety
+///
+/// `cmd` is a valid recording command buffer outside a render pass; `res` has `n` entries;
+/// `push_compute` is null or readable for `push_size` bytes; caller does NOT hold `g_tmu`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
+    cmd: *mut c_void,
+    res: *const PnVkbRes,
+    n: u32,
+    fence: u64,
+    gw_seq: u64,
+    push_compute: *const u8,
+    push_size: usize,
+    read_ubo: Option<unsafe extern "C" fn(addr: u64, size: u64, out: *mut c_void) -> c_int>,
+    make_view: Option<
+        unsafe extern "C" fn(
+            id: c_int,
+            cb: *mut c_void,
+            dim: u8,
+            storage: c_int,
+            layout: *mut u32,
+        ) -> u64,
+    >,
+) {
+    if !pool_handles_enabled() || cmd.is_null() || res.is_null() || n == 0 {
+        return;
+    }
+    let (Some(t), Some(tables), Some(make_view)) = (tex(), TABLES.get(), make_view) else {
+        return;
+    };
+    if tables.set == 0 {
+        return;
+    }
+    let [tex_slots, samp_slots, _] = tables.slots;
+    // SAFETY: caller provides `n` valid `PnVkbRes` entries.
+    let items = unsafe { from_raw_parts(res, n as usize) };
+    let mut words = Vec::<u32>::new();
+    let mut made = 0usize;
+    let mut buf = Vec::<u8>::new();
+    for x in items {
+        if made >= HANDLE_PREFETCH_CAP {
+            break;
+        }
+        if x.desc != VK_DESC_UNIFORM_BUFFER {
+            continue;
+        }
+        words.clear();
+        if x.what == VKA_R_DRV && x.bank == DMSH_PUSH_BANK {
+            if !push_compute.is_null() && push_size >= 4 {
+                // SAFETY: caller guarantees `push_compute` is readable for `push_size` bytes.
+                let bytes =
+                    unsafe { from_raw_parts(push_compute, push_size.min(HANDLE_UBO_MAX_BYTES)) };
+                words.extend(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+                );
+            }
+        } else if x.what == VKA_R_BUF
+            && x.addr != 0
+            && x.size >= 4
+            && x.size <= HANDLE_UBO_MAX_BYTES as u64
+            && let Some(read_fn) = read_ubo
+        {
+            let hit = {
+                let cache = lock(&HANDLE_CACHE);
+                cache.0.iter().any(|e| {
+                    e.addr == x.addr && e.bytes == x.size && e.fence == fence && e.gw_seq == gw_seq
+                })
+            };
+            if hit {
+                continue;
+            }
+            let nbytes = x.size as usize;
+            buf.resize(nbytes, 0);
+            // SAFETY: `buf` is writable for `nbytes` bytes.
+            let clean = unsafe { read_fn(x.addr, x.size, buf.as_mut_ptr().cast()) != 0 };
+            if clean {
+                let mut cache = lock(&HANDLE_CACHE);
+                let slot = cache.1;
+                cache.0[slot] = HandleCacheEntry {
+                    addr: x.addr,
+                    bytes: x.size,
+                    fence,
+                    gw_seq,
+                };
+                cache.1 = (slot + 1) & 15;
+            }
+            words.extend(
+                buf.chunks_exact(4)
+                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+            );
+        } else {
+            continue;
+        }
+        for &w in &words {
+            if made >= HANDLE_PREFETCH_CAP {
+                break;
+            }
+            let Some(id) = parse_pool_handle(w, tex_slots, samp_slots) else {
+                continue;
+            };
+            // Check under `g_tmu` whether slot lacks a live image and registration is valid.
+            let dim_and_serial = unsafe {
+                (t.host.write_back.lock)(1);
+                let has_live =
+                    lock(&SLOT_META).contains_key(&(false, id)) && !lock(&SLOTS[0]).lost(id);
+                let out = if has_live {
+                    None
+                } else {
+                    pn_vkb_reg_get(id as c_int)
+                        .as_ref()
+                        .filter(|r| !r.img && r.t.serial != 0 && !r.t.mem.is_null())
+                        .map(|r| {
+                            let target = r.target();
+                            let format = r.format();
+                            let layers = if r.has_v && (r.v.set & PnNvnTextureView::LAYERS) != 0 {
+                                u32::from(r.v.layers)
+                            } else {
+                                0
+                            };
+                            let dim = pn_tex_pool_placeholder_dim(
+                                false,
+                                target,
+                                format,
+                                layers,
+                                r.t.d.depth,
+                            );
+                            (dim, r.t.serial)
+                        })
+                };
+                (t.host.write_back.lock)(0);
+                out
+            };
+            let Some((dim, serial)) = dim_and_serial else {
+                continue;
+            };
+            // Create/upload image outside `g_tmu`.
+            // SAFETY: `cmd` is valid and caller does not hold `g_tmu`.
+            let view = unsafe { make_view(id as c_int, cmd, dim, 0, std::ptr::null_mut()) };
+            if view == 0 {
+                continue;
+            }
+            // Write pool slot immediately so this dispatch sees the real image instead of null.
+            let wrote = unsafe {
+                (t.host.write_back.lock)(1);
+                let ent = pn_tex_map_get(&raw mut (*cache()).images, serial);
+                let im_ptr = if ent.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    (*ent).im
+                };
+                let ok = if !im_ptr.is_null() && (*im_ptr).refs > 0 {
+                    let mut old = 0u64;
+                    pn_vkb_pool_slot_put(false, id, view, im_ptr.addr() as u64, &mut old)
+                } else {
+                    false
+                };
+                (t.host.write_back.lock)(0);
+                ok
+            };
+            if wrote {
+                let info = ImageUse {
+                    sampler: 0,
+                    view,
+                    layout: LAYOUT_GENERAL,
+                };
+                let write = WriteSet {
+                    set: tables.set,
+                    binding: 0,
+                    element: id,
+                    count: 1,
+                    kind: DESCRIPTOR_SAMPLED_IMAGE,
+                    images: &info,
+                    ..Default::default()
+                };
+                // SAFETY: `tables.set` is update-after-bind and slot previously held no live image.
+                unsafe { (t.vk.update_sets)(t.device(), 1, &write, 0, null()) };
+                made += 1;
+            }
+        }
+    }
 }
 
 /// The slot of the sampled texture `id` holds the null view (`null`) or one of its image; `made`: the bytes of the image made
@@ -865,5 +1456,129 @@ mod tests {
         assert!(!LOST_NONEMPTY[0].load(Acquire));
         while unsafe { pn_vkb_pool_next(&mut id) } {}
         assert!(!AGAIN_NONEMPTY.load(Acquire));
+    }
+
+    #[test]
+    fn baked_lightmap_detection_is_generic_and_strict() {
+        let base = PnNvnTexDesc {
+            target: NVN_TEXTURE_TARGET_2D,
+            format: NVN_FORMAT_RGTC2_UNORM,
+            flags: 0,
+            samples: 1,
+            width: 512,
+            height: 512,
+            depth: 1,
+            levels: 1,
+            stride: 0,
+            pkg_block_h: 0,
+        };
+        assert!(is_baked_lightmap_desc(false, true, &base));
+        // IMAGE flag is also accepted.
+        assert!(is_baked_lightmap_desc(
+            false,
+            true,
+            &PnNvnTexDesc {
+                flags: NVN_TEXTURE_FLAGS_IMAGE,
+                ..base
+            }
+        ));
+        // 3-layer BC6H / BC7 2D arrays are accepted at any size.
+        for fmt in [NVN_FORMAT_BPTC_UFLOAT, NVN_FORMAT_BPTC_UNORM] {
+            let arr = PnNvnTexDesc {
+                target: NVN_TEXTURE_TARGET_2D_ARRAY,
+                format: fmt,
+                depth: 3,
+                width: 256,
+                height: 128,
+                ..base
+            };
+            assert!(is_baked_lightmap_desc(false, true, &arr));
+            assert!(!is_baked_lightmap_desc(
+                false,
+                true,
+                &PnNvnTexDesc { depth: 4, ..arr }
+            ));
+        }
+        // Reject image registrations, missing memory, mipmaps, MSAA, wrong target/format/flags.
+        assert!(!is_baked_lightmap_desc(true, true, &base));
+        assert!(!is_baked_lightmap_desc(false, false, &base));
+        assert!(!is_baked_lightmap_desc(
+            false,
+            true,
+            &PnNvnTexDesc { levels: 2, ..base }
+        ));
+        assert!(!is_baked_lightmap_desc(
+            false,
+            true,
+            &PnNvnTexDesc { samples: 2, ..base }
+        ));
+        assert!(!is_baked_lightmap_desc(
+            false,
+            true,
+            &PnNvnTexDesc {
+                flags: 0x10,
+                ..base
+            }
+        ));
+        assert!(!is_baked_lightmap_desc(
+            false,
+            true,
+            &PnNvnTexDesc {
+                format: NVN_FORMAT_BPTC_UNORM,
+                ..base
+            }
+        ));
+    }
+
+    #[test]
+    fn deferred_live_slot_swap_and_zombie_expiry_rules() {
+        let s = SlotShape {
+            target: NVN_TEXTURE_TARGET_2D,
+            format: NVN_FORMAT_RGTC2_UNORM,
+            width: 256,
+            height: 256,
+            depth: 1,
+            levels: 1,
+        };
+        assert!(should_defer_live_slot_swap(
+            true, false, false, 10, 20, false, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            false, false, false, 10, 20, false, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            true, true, false, 10, 20, false, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            true, false, true, 10, 20, false, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            true, false, false, 10, 10, false, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            true, false, false, 10, 20, true, false, s, s
+        ));
+        assert!(!should_defer_live_slot_swap(
+            true, false, false, 10, 20, false, true, s, s
+        ));
+        let other = SlotShape { width: 512, ..s };
+        assert!(!should_defer_live_slot_swap(
+            true, false, false, 10, 20, false, false, s, other
+        ));
+
+        assert!(!deferred_matured(102, 100, 50, 50));
+        assert!(!deferred_matured(103, 100, 49, 50));
+        assert!(deferred_matured(103, 100, 50, 50));
+        assert!(deferred_matured(104, 100, 0, 50));
+
+        assert!(!zombie_matured(102, 100, 50, 50));
+        assert!(zombie_matured(103, 100, 50, 50));
+        assert!(zombie_matured(104, 100, 0, 50));
+
+        assert_eq!(parse_pool_handle(0, 1024, 256), None);
+        assert_eq!(parse_pool_handle(42, 1024, 256), Some(42));
+        assert_eq!(parse_pool_handle(42 | (5 << 20), 1024, 256), Some(42));
+        assert_eq!(parse_pool_handle(1024, 1024, 256), None);
+        assert_eq!(parse_pool_handle(42 | (256 << 20), 1024, 256), None);
     }
 }

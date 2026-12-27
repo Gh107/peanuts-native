@@ -7,7 +7,7 @@
 //! The caller of everything here holds the cache's lock, unless it says otherwise.
 
 use super::lifetime::{cache, lock_free_pressed};
-use super::pool::zeroed;
+use super::pool::{LIGHTMAP_PROTECT_MAX_BYTES, is_baked_lightmap_desc, zeroed};
 use super::{Tex, tex};
 use crate::diag::cfmt::Hex;
 use rt_config::epochs::PnEpochGateId;
@@ -54,6 +54,27 @@ fn sweep_dead_cap(arm_driver: bool, force: bool, count: usize) -> usize {
 
 fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
     !pressed && !urgent
+}
+
+#[allow(clippy::too_many_arguments)]
+fn protects_pool_lightmap(
+    urgent: bool,
+    trim_level: u32,
+    pool_frame: u64,
+    frame: u64,
+    gpu_owned: bool,
+    is_child: bool,
+    bytes: u64,
+    has_mem: bool,
+    desc: &rt_ir::objects::PnNvnTexDesc,
+) -> bool {
+    !urgent
+        && trim_level < PN_TEX_TRIM_CRITICAL
+        && !gpu_owned
+        && !is_child
+        && pool_frame == frame
+        && bytes <= LIGHTMAP_PROTECT_MAX_BYTES
+        && is_baked_lightmap_desc(false, has_mem, desc)
 }
 
 fn proactive_sweep_due(next_at: u64, frame: u64) -> bool {
@@ -1600,7 +1621,8 @@ impl Tex {
         let eager = self.live().is_some_and(|l| {
             l.debug_flags.load(Relaxed) & DEBUG_EAGER != 0 && l.eager_tex.load(Relaxed)
         });
-        let registered = if eager {
+        let protect_lightmaps = !urgent && state.trim.level < PN_TEX_TRIM_CRITICAL;
+        let registered = if eager || protect_lightmaps {
             // SAFETY: the lock is held.
             marked.unwrap_or_else(|| unsafe { self.mark_registered(frame) })
         } else {
@@ -1615,6 +1637,17 @@ impl Tex {
             // SAFETY: as above.
             let im = unsafe { &*im };
             let busy = im.last_fence != 0 && done < im.last_fence;
+            let lightmap_keep = protects_pool_lightmap(
+                urgent,
+                state.trim.level,
+                im.pool_frame,
+                frame,
+                im.gpu_owned != 0,
+                !im.par.is_null(),
+                im.bytes,
+                !im.mem.is_null(),
+                &im.d,
+            );
             PnEvictCand {
                 last_frame: im.last_frame,
                 last_fence: im.last_fence,
@@ -1624,7 +1657,7 @@ impl Tex {
                 gpu_owned: im.gpu_owned != 0,
                 video: im.is_video != 0 && movie,
                 has_kids: im.nkids != 0,
-                pool_keep: eager && im.pool_frame == frame,
+                pool_keep: (eager && im.pool_frame == frame) || lightmap_keep,
                 gpu_allow: im.gpu_owned != 0 && pressure_takes(im, shrink, once),
             }
         }));
@@ -2754,5 +2787,143 @@ mod tests {
         );
         // Superseded image goes even if registered, once rest + fence + busy guards pass.
         assert_eq!(dead_kind(cur, old, true, false, false, true, true, true), 2);
+    }
+
+    #[test]
+    fn protects_pool_lightmap_under_mild_and_tight_pressure_only() {
+        let bc5 = rt_ir::objects::PnNvnTexDesc {
+            target: 0x1,  // 2D
+            format: 0x4B, // RGTC2_UNORM
+            flags: 0,
+            samples: 1,
+            width: 512,
+            height: 512,
+            depth: 1,
+            levels: 1,
+            stride: 0,
+            pkg_block_h: 0,
+        };
+        let bc6h_arr = rt_ir::objects::PnNvnTexDesc {
+            target: 0x4,  // 2D_ARRAY
+            format: 0x50, // BPTC_UFLOAT
+            depth: 3,
+            ..bc5
+        };
+        let normal_rgba = rt_ir::objects::PnNvnTexDesc {
+            format: 0x25,
+            ..bc5
+        };
+        // Protected under normal (0) and tight (1) trim when active in pool and <= 16 MiB.
+        assert!(protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_TIGHT,
+            100,
+            100,
+            false,
+            false,
+            16 << 20,
+            true,
+            &bc6h_arr
+        ));
+        // Evictable under critical trim, urgent pressure, oversize, gpu-owned, child, stale frame, or non-lightmap.
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_CRITICAL,
+            100,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            true,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            false,
+            (16 << 20) + 1,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            true,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            true,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            99,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            false,
+            4 << 20,
+            false,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            100,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &normal_rgba
+        ));
     }
 }

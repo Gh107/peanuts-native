@@ -291,95 +291,47 @@ unsafe extern "C" fn multi_draw_mesh_tasks_3d_indirect_count(
 
 /// The bytes of a push constant block (`DMSH_PUSH_SIZE`).
 pub const PN_NVN_PUSH_BLOCK: u64 = 0x100;
+/// NVN2 graphics push-constant block count (block 0 shared, blocks 1..5 per stage).
+pub const PN_NVN_GFX_BLOCKS: u64 = 6;
+/// NVN2 compute push-constant block count.
+pub const PN_NVN_CS_BLOCKS: u64 = 2;
 
 /// Bit in `PPushConst::compute` indicating `data[0..8]` holds a little-endian `u64` source address resolved at replay time
 /// instead of inline constant bytes (matches `PN_VKB_PUSH_CONST_DEFERRED` in `rt-vk-backend`).
 pub const PN_NVN_PUSH_DEFERRED: u16 = 0x8000;
 
-/// The bytes form a constant block of the graphics stages or of compute, which their shaders read as c[24] (`DMSH_PUSH_BANK`; NVN2
-/// compute's own c0 layout starts with them, which the translator maps there). Donkey Kong Bananza's upscaler pushes
-/// (1 / w, 1 / h, w, h) of its target for its graphics passes, and two integer rectangles (source, destination) for its compute
-/// network. `word` was only ever seen 0.
+/// True when `(block, offset, size)` fits inside a single NVN2 push-constant block for graphics or compute.
+#[inline]
+pub const fn push_range_valid(compute: bool, block: u64, offset: u64, size: u64) -> bool {
+    let blocks = if compute {
+        PN_NVN_CS_BLOCKS
+    } else {
+        PN_NVN_GFX_BLOCKS
+    };
+    block < blocks && offset <= PN_NVN_PUSH_BLOCK && size <= PN_NVN_PUSH_BLOCK - offset
+}
+
+/// Flattens `(block, offset)` into the packed c[24] byte offset.
+#[inline]
+pub const fn push_flat_offset(block: u64, offset: u64) -> u16 {
+    (block * PN_NVN_PUSH_BLOCK + offset) as u16
+}
+
+/// Records an NVN2 push-constant update across the shared block (0) and per-stage blocks (1..5 for graphics, 0..1 for compute),
+/// packed into c[24] (`DMSH_PUSH_BANK`). Partial updates must stay within the selected block.
 #[inline(always)]
 unsafe fn push_constants(
     c: &mut PnNvnCommandBuffer,
     compute: bool,
-    word: u64,
+    block: u64,
     offset: u64,
     size: u64,
     data: *const u8,
 ) {
-    if word != 0 {
-        log_first!(
-            1,
-            "[RED] push constants with the word before the offset {}: its meaning is not known",
-            Hex(word)
-        );
-    }
-    if offset > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK - offset || data.is_null() {
+    if !push_range_valid(compute, block, offset, size) || data.is_null() {
         log_first!(
             8,
-            "[RED] push constants at {} + {}: beyond the host's {PN_NVN_PUSH_BLOCK:#x}-byte block, dropped",
-            Hex(offset),
-            Hex(size)
-        );
-        return;
-    }
-    let own = size_of::<PPushConst>();
-    let at = start(c, OP_PUSH_CONST, own + size as usize);
-    // SAFETY: room for the fields and the data; the game gives `size` bytes.
-    unsafe {
-        at.cast::<[u16; 2]>().write([compute.into(), offset as u16]);
-        at.add(4).cast::<u32>().write(size as u32);
-        let to = at.add(own);
-        to.copy_from_nonoverlapping(data, size as usize);
-    }
-}
-
-unsafe extern "C" fn push_graphics_constants(
-    c: &mut PnNvnCommandBuffer,
-    word: u64,
-    offset: u64,
-    size: u64,
-    data: *const u8,
-) {
-    // SAFETY: the game gives `size` bytes.
-    unsafe { push_constants(c, false, word, offset, size, data) }
-}
-
-unsafe extern "C" fn push_compute_constants(
-    c: &mut PnNvnCommandBuffer,
-    word: u64,
-    offset: u64,
-    size: u64,
-    data: *const u8,
-) {
-    // SAFETY: the game gives `size` bytes.
-    unsafe { push_constants(c, true, word, offset, size, data) }
-}
-
-/// Records a deferred push-constant reference: stores the source address (`u64` LE) in `PPushConst::data[0..8]` with
-/// [`PN_NVN_PUSH_DEFERRED`] set in `PPushConst::compute`, without dereferencing `data` at record time. Replay resolves the
-/// bytes via `vka_cpu_read_gpu` (GPU VA) or fault-safe `plat_mem_read` (host pointer) in `rt-vk-backend`.
-fn push_constants_deferred(
-    c: &mut PnNvnCommandBuffer,
-    compute: bool,
-    word: u64,
-    offset: u64,
-    size: u64,
-    data: *const u8,
-) {
-    if word != 0 {
-        log_first!(
-            1,
-            "[RED] push constants with the word before the offset {}: its meaning is not known",
-            Hex(word)
-        );
-    }
-    if offset > PN_NVN_PUSH_BLOCK || size > PN_NVN_PUSH_BLOCK - offset || data.is_null() {
-        log_first!(
-            8,
-            "[RED] push constants at {} + {}: beyond the host's {PN_NVN_PUSH_BLOCK:#x}-byte block, dropped",
+            "[RED] invalid push constants block {block} at {} + {}: dropped",
             Hex(offset),
             Hex(size)
         );
@@ -388,13 +340,71 @@ fn push_constants_deferred(
     if size == 0 {
         return;
     }
+    let flat = push_flat_offset(block, offset);
+    let own = size_of::<PPushConst>();
+    let at = start(c, OP_PUSH_CONST, own + size as usize);
+    // SAFETY: room for the fields and the data; the game gives `size` bytes.
+    unsafe {
+        at.cast::<[u16; 2]>().write([compute.into(), flat]);
+        at.add(4).cast::<u32>().write(size as u32);
+        let to = at.add(own);
+        to.copy_from_nonoverlapping(data, size as usize);
+    }
+}
+
+unsafe extern "C" fn push_graphics_constants(
+    c: &mut PnNvnCommandBuffer,
+    block: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    // SAFETY: the game gives `size` bytes.
+    unsafe { push_constants(c, false, block, offset, size, data) }
+}
+
+unsafe extern "C" fn push_compute_constants(
+    c: &mut PnNvnCommandBuffer,
+    block: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    // SAFETY: the game gives `size` bytes.
+    unsafe { push_constants(c, true, block, offset, size, data) }
+}
+
+/// Records a deferred push-constant reference: stores the source address (`u64` LE) in `PPushConst::data[0..8]` with
+/// [`PN_NVN_PUSH_DEFERRED`] set in `PPushConst::compute`, without dereferencing `data` at record time. Replay resolves the
+/// bytes via `vka_cpu_read_gpu` (GPU VA) or fault-safe `plat_mem_read` (host pointer) in `rt-vk-backend`.
+fn push_constants_deferred(
+    c: &mut PnNvnCommandBuffer,
+    compute: bool,
+    block: u64,
+    offset: u64,
+    size: u64,
+    data: *const u8,
+) {
+    if !push_range_valid(compute, block, offset, size) || data.is_null() {
+        log_first!(
+            8,
+            "[RED] invalid push constants block {block} at {} + {}: dropped",
+            Hex(offset),
+            Hex(size)
+        );
+        return;
+    }
+    if size == 0 {
+        return;
+    }
+    let flat = push_flat_offset(block, offset);
     let own = size_of::<PPushConst>();
     let at = start(c, OP_PUSH_CONST, own + size_of::<u64>());
     let addr = (data.addr() as u64).to_le_bytes();
     // SAFETY: room for `PPushConst` and the 8-byte source address.
     unsafe {
         at.cast::<[u16; 2]>()
-            .write([u16::from(compute) | PN_NVN_PUSH_DEFERRED, offset as u16]);
+            .write([u16::from(compute) | PN_NVN_PUSH_DEFERRED, flat]);
         at.add(4).cast::<u32>().write(size as u32);
         at.add(own)
             .copy_from_nonoverlapping(addr.as_ptr(), addr.len());
@@ -405,23 +415,23 @@ fn push_constants_deferred(
 /// mutations between record and submit are observed and raw GPU addresses never fault during recording.
 unsafe extern "C" fn push_graphics_constants_deferred(
     c: &mut PnNvnCommandBuffer,
-    word: u64,
+    block: u64,
     offset: u64,
     size: u64,
     data: *const u8,
 ) {
-    push_constants_deferred(c, false, word, offset, size, data);
+    push_constants_deferred(c, false, block, offset, size, data);
 }
 
 /// Deferred compute push constants; see [`push_graphics_constants_deferred`].
 unsafe extern "C" fn push_compute_constants_deferred(
     c: &mut PnNvnCommandBuffer,
-    word: u64,
+    block: u64,
     offset: u64,
     size: u64,
     data: *const u8,
 ) {
-    push_constants_deferred(c, true, word, offset, size, data);
+    push_constants_deferred(c, true, block, offset, size, data);
 }
 
 /// Modes Donkey Kong Bananza sets on every command buffer it begins: they tune how the GPU's front end runs the commands (whether
@@ -972,3 +982,35 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnDlssParametersSetOverlayJitterDebug" => set_overlay_bool,
     c"nvnDlssParametersSetOverlayShowNans" => set_overlay_bool,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_constant_blocks_validate_and_flatten() {
+        // Graphics supports blocks 0..5.
+        for block in 0..PN_NVN_GFX_BLOCKS {
+            assert!(push_range_valid(false, block, 0, PN_NVN_PUSH_BLOCK));
+            assert!(push_range_valid(false, block, 0xf0, 0x10));
+            assert!(!push_range_valid(false, block, 0xf0, 0x11));
+            assert_eq!(
+                push_flat_offset(block, 0x20),
+                (block * PN_NVN_PUSH_BLOCK + 0x20) as u16
+            );
+        }
+        assert!(!push_range_valid(false, PN_NVN_GFX_BLOCKS, 0, 4));
+        // Compute supports blocks 0..1.
+        for block in 0..PN_NVN_CS_BLOCKS {
+            assert!(push_range_valid(true, block, 0, PN_NVN_PUSH_BLOCK));
+            assert_eq!(
+                push_flat_offset(block, 0x10),
+                (block * PN_NVN_PUSH_BLOCK + 0x10) as u16
+            );
+        }
+        assert!(!push_range_valid(true, PN_NVN_CS_BLOCKS, 0, 4));
+        // Overflow guards.
+        assert!(!push_range_valid(false, 0, PN_NVN_PUSH_BLOCK + 1, 0));
+        assert!(!push_range_valid(false, 0, 0x80, u64::MAX));
+    }
+}

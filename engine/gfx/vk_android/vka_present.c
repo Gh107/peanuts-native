@@ -1,12 +1,4 @@
-// The present: the launcher's ANativeWindow (nxhost_set_window) → VkSurfaceKHR → a FIFO swapchain, and a present thread that blits the game's window texture into it.
-// The game's QueuePresentTexture only enqueues (gpb_present returns a ticket); AcquireTexture waits for the ticket of the image it hands out (gpb_present_wait).
-// The blit keeps the texture's bytes as they are (8-bit sRGB textures are stored as UNORM, vka_tex.c) into an R8G8B8A8_UNORM swapchain,
-// letterboxed to the window (or stretched over it: DM_VK_STRETCH, pn_scheduler.h), flipped when the window origin is lower left. Pre-rotation: when the surface's currentTransform is a rotation (a phone held in landscape whose panel
-// is portrait), the swapchain takes it as its preTransform and the panel's own orientation, and a small draw (vka_present_rot.h) copies the picture rotated, so the compositor
-// shows the image as it is instead of rotating every frame; a change of rotation (the phone turned over) recreates the swapchain. DM_VK_PRETRANSFORM=0 leaves the rotation to
-// the compositor. Pacing: FIFO, and with VK_GOOGLE_display_timing each image is shown for at least its present period (a 30 fps game on a 60 Hz panel, a 60 fps game on a
-// 120 Hz one); the window also gets the game's frame rate (ANativeWindow_setFrameRate), so the system may run the panel at it. The same extension gives the presented times
-// nvn_present.c's frame statistics read (gpb_presented_time)
+// The present: ANativeWindow -> VkSurfaceKHR -> FIFO swapchain and present thread (rt-vk-backend swapchain.rs / passes.rs / overlay.rs).
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle, DM_VK_LATENCY
@@ -319,6 +311,15 @@ static int local_play(void) {
     if (&dm_coop_active_play) return dm_coop_active_play();
     return &dm_coop_node_made && dm_coop_node_made();
 }
+static double present_gate_wait_ms(void) {
+    double ms = (double)vka_hal_defaults()->present_gate_wait_ms;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    struct PnLiveControls *live = vka_rt_live();
+    float raw = live ? pres_live_f32(&live->present_gate_wait_ms_bits, -1.0f) : -1.0f;
+    if (raw >= 0.0f) ms = raw;
+#endif
+    return ms;
+}
 static int present_one(const pq_item *it) {
     if (!g_sc.surface || vka_hung()) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
@@ -503,13 +504,7 @@ static int present_one(const pq_item *it) {
         pn_sched_acq_wait_note(aw, ar != VK_SUCCESS);
         g_fg_acq_ns += aw;   // the display holding the image back, as a wait inside the acquire is
     }
-    // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain_until): on Turnip the driver would hold the copy back behind the gated work while Android already shows the image.
-    // DM_VK_PRESENT_GATE_WAIT=<ms> (live; the HAL's present_gate_wait_ms: 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
-    double gw_ms = (double)vka_hal_defaults()->present_gate_wait_ms;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    float gw_raw = live ? pres_live_f32(&live->present_gate_wait_ms_bits, -1.0f) : -1.0f;
-    if (gw_raw >= 0.0f) gw_ms = gw_raw;
-#endif
+    double gw_ms = present_gate_wait_ms();
     uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(), gw_until = gw_t0 + gw_ns; int gw_had = 0, gw_left = 0;   // (the deadline can pass while the queue lock is dropped)
     for (;;) {
         pthread_mutex_lock(&V.qmu);
@@ -660,8 +655,20 @@ void vka_present_init(void) {
     pthread_mutex_lock(&g_pmu); g_thread_up = 1; pthread_mutex_unlock(&g_pmu);
 }
 
-// The present in two steps: the ticket when the game presents (vka_present_reserve, the game's thread: its order and the bound on frames in flight), the frame when the replay
-// has handed every submission before it to the queue (vka_present_fill, the replay's thread). Without the replay worker both run at once (gpb_present)
+void vka_present_settle(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = pn_env_get("DM_VK_GATE_AFTER_PRESENT"); on = !(e && *e == '0'); }
+    double ms = present_gate_wait_ms();
+    if (!(ms > 0) || vka_hung() || !on) return;
+    pthread_mutex_lock(&g_pmu);
+    if (g_thread_up && g_pq_done < g_pq_fill) {
+        uint64_t ns = (uint64_t)((ms + 50.0) * 1e6); struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
+        dl.tv_sec += (time_t)(ns / 1000000000u); dl.tv_nsec += (long)(ns % 1000000000u);
+        if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+        while (g_thread_up && g_pq_done < g_pq_fill) if (pthread_cond_timedwait(&g_pcv, &g_pmu, &dl)) break;
+    }
+    pthread_mutex_unlock(&g_pmu);
+}
 void vka_floor_present(uint64_t dt_ns);   // actual game-frame present interval for host-DCVS floor_auto
 uint64_t vka_present_reserve(void) {
     { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // actual game-frame present interval for host-DCVS floor_auto
@@ -684,9 +691,6 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_present();
     pq_item *it = &g_pq[(tk - 1) % PQ];
     it->t = *t; it->period = period_s; it->has_crop = crop != NULL; if (crop) memcpy(it->crop, crop, sizeof it->crop);
-    // The last submission handed to the queue, not the last fence reserved: a submission another thread is still recording (its fence taken at the top of gpb_sub_commit) would
-    // be queued after this copy, which then waits for it forever (a wait-before-signal on one queue). On the Adreno 840 phone that froze the queue while the first level loaded
-    // (fence N+2 never reached at N, android-perf c1ff15fa, three runs), and the compositor waiting on the frame restarted the system server
     it->ticket = tk; it->fence = vka_fence_queued(); it->src = NULL; it->hold = 0; it->pin = pin;   // it->pin
     uint64_t res = vka_fence_last();
     if (res > it->fence && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
@@ -710,10 +714,6 @@ uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]) 
 }   // PEANUTS(upstream-candidate): the pin
 static void present_wait(uint64_t tk) { pthread_mutex_lock(&g_pmu); while (g_pq_done < tk) pthread_cond_wait(&g_pcv, &g_pmu); pthread_mutex_unlock(&g_pmu); }
 void gpb_present_flush(void) { pthread_mutex_lock(&g_pmu); uint64_t h = g_pq_in; pthread_mutex_unlock(&g_pmu); present_wait(h); }
-// The acquire sync of a window image (hle_nvn.c WindowAcquireTexture): the fence of the commits that drew it when it was last presented, not every commit so far. By the time
-// the acquire returns, the present of that image has been handed to the queue (gpb_present_wait of its ticket), its copy waiting for that fence; the game's later
-// submissions come after it on the one queue and begin with a full barrier, so they cannot write the image before the copy has read it. Waiting for every commit made the
-// game wait for its own last frame at each acquire: Donkey Kong Bananza's level blocked ~64 ms a frame in SyncWait, recording (~45 ms) and GPU (~30 ms) one after the other
 uint64_t gpb_acquire_fence(uint64_t presented) { return presented; }
 double gpb_presented_time(uint64_t n) { return g_pres[n % PRING].n == n ? g_pres[n % PRING].t : 0; }
 // The present tickets reserved and shown (the layer's frame history, hle_vi.c ListFrameHistory)

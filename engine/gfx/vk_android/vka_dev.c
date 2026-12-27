@@ -948,18 +948,15 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("a submission");
     return r;
 }
-// The queue idle, bounded by the hang time: the timeline up to the last value handed to it (the present's copies wait for no more), then vkQueueWaitIdle for the rest.
-// A CPU wait on that value (vka_worker_cpu_wait): a gate the GPU is held at with nothing before it opens (the GPU would wait for this thread), as for any CPU fence wait.
-// Frame generation's teardown waited with vkQueueWaitIdle on the present thread while a gate held the queue and vka_gate_host_stall kept the gate's time from running:
-// Super Mario Bros. Wonder's program 1 hung when frame generation was switched on and off (the submission behind the gate never ran, the present never came back)
-// vkQueueWaitIdle has the queue's lock, so nothing is submitted meanwhile: a gate that came in after that wait, which only a later submission's event opens, would stay closed. It
-// is called with no gate on the queue (each is counted before its submission takes the lock); one there is opened first, as for a CPU wait on the last fence
+// The queue idle, bounded by the hang time; CPU waits open stuck gates before waiting for vkQueueWaitIdle.
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
     uint64_t q = vka_fence_queued();
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
     int cw = q ? vka_worker_cpu_wait(q) : 0;
+    if (cw) gate_cw_enter(q);
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
+    if (cw) gate_cw_leave();
     vka_worker_cpu_wait_end(cw);
     if (r) {
         VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r);
@@ -977,8 +974,11 @@ int vka_queue_idle(void) {
             VRED("queue idle: a GPU wait for the CPU did not end in %.1f s: not waited for", (now_ns() - t0) / 1e9);
             return 0;
         }
-        cw = vka_worker_cpu_wait(vka_fence_last());
+        uint64_t fl = vka_fence_last();
+        cw = vka_worker_cpu_wait(fl);
+        if (cw) gate_cw_enter(fl);
         vka_gate_drain_until(now_ns() + 50000000);
+        if (cw) gate_cw_leave();
         vka_worker_cpu_wait_end(cw);
     }
 }
@@ -1033,9 +1033,23 @@ uint64_t vka_released(void) {
     uint64_t r = __atomic_load_n(&g_released, __ATOMIC_ACQUIRE), d = vka_done();
     return r > d ? r : d;
 }
+static _Atomic int g_gate_cw_n;
+static _Atomic uint64_t g_gate_cw_f;
+static void gate_cw_enter(uint64_t fence) {
+    atomic_fetch_add(&g_gate_cw_n, 1);
+    uint64_t w = atomic_load(&g_gate_cw_f);
+    while (w < fence && !atomic_compare_exchange_weak(&g_gate_cw_f, &w, fence)) {}
+}
+static void gate_cw_leave(void) {
+    if (atomic_fetch_sub(&g_gate_cw_n, 1) == 1) atomic_store(&g_gate_cw_f, 0);
+}
 static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) {   // mark: g_done or g_released
     if (!timeout_ns) return 0;
-    int cw = vka_worker_cpu_wait(fence);   // a queue the replay parked at a GPU wait (vka_qsched.h), or a gate, holding this fence back goes on once the worker is stuck
+    static int sync_opens = -1;
+    if (sync_opens < 0) { const char *e = pn_env_get("DM_VK_GATE_SYNC_OPENS"); sync_opens = e && *e == '1'; }
+    int cw = vka_worker_cpu_wait(fence);
+    uint64_t gf = (mark == &g_released && !sync_opens && fence) ? fence - 1 : fence;
+    if (cw) gate_cw_enter(gf);
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     uint64_t ns = (uint64_t)dl.tv_nsec + (timeout_ns > 3600000000000ull ? 3600000000000ull : timeout_ns);
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
@@ -1044,6 +1058,7 @@ static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) 
     while (g_done < fence && *mark < fence) if (pthread_cond_timedwait(&g_fcv, &g_fmu, &dl)) break;
     int ok = g_done >= fence || *mark >= fence; pthread_mutex_unlock(&g_fmu);
     vka_wd_leave(wd);
+    if (cw) gate_cw_leave();
     vka_worker_cpu_wait_end(cw);
     return ok;
 }
@@ -1101,19 +1116,7 @@ void vka_dev_teardown(void) {
         pn_vkb_img_park_drain(); }
 }
 // ---------- Gates ----------
-// A GPU wait for an event the CPU sets (vka_qsched.h "Waits for the CPU"): the replay records the waiting work at once and its next vkQueueSubmit waits for a value of the
-// gate semaphore (a timeline the host signals: wait-before-signal), so the recording overlaps the GPU's earlier work as it did before waits were honoured, and the GPU
-// still runs the work only once the word holds. Gates open in the order they were made (one in-order queue: a later gate's work is behind an earlier one's). A gate opens
-// when its word holds, looked at when the CPU signals an event (nvnEventSignal, on that thread) and every millisecond here (a store through mapped memory); when a
-// CPU thread waits for a fence at or after its submission (the GPU would wait for that thread: SyncWait, Finish, a pool's release, an acquire); and after its time
-// (200 ms, counted from when the GPU has done the work handed to the queue before the gate) with a [RED] line, which bans the word: its later waits
-// park on the replay instead.
-// The CPU's writes before its signal (Ocarina of Time clears its lighting sums and writes the frame's light colours, then signals the event its frame's first
-// submission waits on) come after that submission went to the queue. A queue submission makes the host's earlier writes visible to the device; a host signal of a
-// semaphore does not (vkSignalSemaphore: its second synchronization scope is empty, no access scope), and host-coherent memory only spares the flush. So each gate also
-// has an event: set on the host when the gate opens, just before the semaphore, and waited for at the top of the gated work (vka_exec.c vka_rp_gate) with the host's
-// writes in its first access scope (vkCmdWaitEvents, HOST stage, HOST_WRITE), which makes them visible to what the GPU runs after the gate. By then the event is set:
-// the GPU passed the semaphore. The event is destroyed once the gated submission is done. DM_VK_EVENT_WAIT=3 (restart): no event, as before
+void vka_present_settle(void);
 enum { NGATE = 64, NGBAN = 32 };
 typedef struct { volatile uint32_t *w; uint32_t mode, value; uint64_t g, fence, t0, park, pre, t_idle, t_cpu; VkEvent ev; } gate_t;   // pre: the last value handed to the queue before it; t_idle: when the GPU had done it
 static gate_t g_gate[NGATE]; static uint64_t g_gate_in, g_gate_out, g_gate_val;
@@ -1145,17 +1148,16 @@ static void gate_open_locked(int why) {   // the oldest gate opens (why: 0 its w
     atomic_fetch_sub(&g_gate_pend, 1); pthread_cond_broadcast(&g_gidle);   // (after the signal: the driver has taken what the gate held back)
 }
 static void gate_poll_locked(void) {
+    static uint64_t cpu_ns = 0;
+    if (!cpu_ns) { const char *e = pn_env_get("DM_VK_GATE_CPU_MS"); double ms = (e && *e) ? atof(e) : 2.0; cpu_ns = ms > 0 ? (uint64_t)(ms * 1e6) : 1; }
     while (g_gate_out < g_gate_in) {
         gate_t *x = &g_gate[g_gate_out % NGATE];
         if (gate_pred(*x->w, x->mode, x->value)) { gate_open_locked(0); continue; }
-        // Its time runs only once the GPU has done the work before it: the CPU's signal may itself wait for that work (Ocarina of Time signals after its SyncWait
-        // on the previous frame, which took 260-290 ms in heavy frames on Turnip v32: a clock from the gate's start banned its word there)
         if (!x->t_idle && vka_done() >= x->pre) x->t_idle = now_ns();
-        // A CPU thread blocks on a fence at or after the gated submission while the GPU has nothing before the gate: the GPU would wait for that thread (counted from
-        // when both hold, 2 ms, so a signal from another thread that is on its way still opens it first)
-        if (x->t_idle && vka_worker_cpu_blocked() >= x->fence) {
+        uint64_t cw = atomic_load(&g_gate_cw_n) > 0 ? atomic_load(&g_gate_cw_f) : 0;
+        if (x->t_idle && cw >= x->fence) {
             if (!x->t_cpu) x->t_cpu = now_ns();
-            else if (now_ns() - x->t_cpu >= 2000000) { gate_open_locked(1); continue; }
+            else if (now_ns() - x->t_cpu >= cpu_ns) { gate_open_locked(1); continue; }
         } else x->t_cpu = 0;
         // The host holds the CPU (vka_gate_host_stall): its time stands still and starts again after. Only the time: a CPU wait above still opens it (the host's own
         // waits for the queue during the stall are such waits, vka_queue_idle), which a stop placed before that rule turned into a deadlock
@@ -1188,6 +1190,7 @@ static void *gate_main(void *arg) {
 static void gate_ev_free(void *p) { VkEvent e = (VkEvent)(uintptr_t)p; vk.vkDestroyEvent(V.dev, e, NULL); }
 uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint64_t fence, uint64_t park_ns, VkEvent *ev) {
     if (ev) *ev = VK_NULL_HANDLE;
+    vka_present_settle();
     static int ev_on = -1;
     if (ev_on < 0) {
         int gate_ev = DEV_CFG(dev.gate_event, 1) ? 1 : 0;
@@ -1230,12 +1233,7 @@ void vka_gate_cpu_wait(uint64_t fence) {   // (the gate thread looks: gate_poll_
     pthread_mutex_lock(&g_gmu); pthread_cond_broadcast(&g_gcv); pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_stats(uint64_t *n_word, uint64_t *n_cpu, uint64_t *n_time, uint64_t *wait_ns) { *n_word = g_gate_nw; *n_cpu = g_gate_nc; *n_time = g_gate_nt; *wait_ns = g_gate_ns; }
-// A present while a gate is pending, on a driver that emulates timeline semaphores (Turnip on KGSL): its queue holds back a submission that waits for a value the host has
-// not signaled yet, and every submission after it (Mesa vk_queue.c, VK_QUEUE_SUBMIT_MODE_DEFERRED), so the present's copy too when the replay has already handed over the
-// next frame's gated work. vkQueuePresentKHR then takes the copy's fence before the copy reached the kernel and gets none (tu_knl_kgsl.cc kgsl_syncobj_export: a sync
-// object not yet submitted exports -1, "done"), and Android shows the swapchain image before the frame is in it: an earlier frame, or a half-copied one (tearing and frames
-// out of order on Turnip since the gates came; a screenshot does not show it). vka_gate_pending: gates added and not yet opened. vka_gate_drain_until: waits until none
-// is pending or the present's deadline passes (a gate opens a millisecond or two after the frame before it ends). Returns those still pending.
+// On emulated timelines (Turnip/KGSL), wait for pending gates before present so the copy hits the kernel before vkQueuePresentKHR.
 int vka_gate_pending(void) { return g_gate_up > 0 ? atomic_load(&g_gate_pend) : 0; }
 int vka_gate_drain_until(uint64_t deadline_ns) {
     if (g_gate_up <= 0) return 0;

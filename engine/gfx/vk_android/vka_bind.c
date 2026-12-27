@@ -18,6 +18,10 @@ uint64_t vka_c2_handle(const vka_bstate *s, int st, unsigned b) {
 }
 static uint64_t ubo_word(const vka_bstate *s, int st, int reg, unsigned off, unsigned n, vka_read_fn rd, void *ctx) {
     uint64_t v = 0;
+    if (reg == DMSH_PUSH_BANK - 3) {
+        if (off <= DMSH_PUSH_SIZE && n <= DMSH_PUSH_SIZE - off && n <= sizeof v) memcpy(&v, s->push[st == 5] + off, n);
+        return v;
+    }
     if (reg < 0 || reg >= 16 || !s->ubo[st][reg].addr || !rd) return 0;
     if (s->ubo[st][reg].size && off + n > s->ubo[st][reg].size) return 0;
     if (!rd(ctx, s->ubo[st][reg].addr + off, &v, n)) return 0;
@@ -203,8 +207,6 @@ int vka_tabpool_ids(const vka_bstate *s, int st, const dmsh_vk_entry *e, const d
 
 
 static int c0_ssbo_base(int st) { return st == 0 ? DMSH_C0_SSBO_VS : st == 1 ? DMSH_C0_SSBO_PS : st == 2 ? DMSH_C0_SSBO_GS : st == 5 ? DMSH_C0_SSBO_CS : st == 6 ? DMSH_C0_SSBO_TS : st == 7 ? DMSH_C0_SSBO_MS : -1; }
-
-// The pixel stage's sample table (nvn_mtl.m c0_sample_rows): one byte per sample, x in the low nibble and y in the high one in 1/16 pixel, at Vulkan's standard sample locations
 static void c0_sample_rows(uint8_t *d, uint32_t samples) {
     static const uint8_t pos[5][16] = {
         {0x88},
@@ -233,8 +235,6 @@ void vka_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
         if (st == 1) c0_sample_rows(d, s->samples);
         if (st == 5) {
             memcpy(d + DMSH_C0_DISPATCH, s->dispatch, 12);
-            // NVN2's compute driver segment keeps the counts at c0 + 4 too (x, y, z), below the per-shader layout the translator remaps from 0x10 (InstEmitAmpere.AMapC0):
-            // a shader that indexes by them reads 0 otherwise and every workgroup of a column writes the same entry (upstream nxnative 0a759de7: nvn_mtl.m encode_args_; Fire Emblem Fortune's Weave's light culling)
             if (s->nvn2) memcpy(d + DMSH_C0_DISPATCH_NVN2, s->dispatch, 12);
             for (int r = 0; r < DMSH_C0_CS_UBO_SLOTS; r++) {
                 uint64_t a = s->ubo[5][r].addr; uint32_t n = (uint32_t)s->ubo[5][r].size;
