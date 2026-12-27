@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('Feel.button(v -> p.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
-        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 10, "cancelSignIn definitions and Cancel buttons across providers/UI")
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 11, "cancelSignIn definitions and Cancel buttons across providers/UI")
 
     def test_the_account_page(self):
         acc = src(ONLINE / 'OnlineAccount.java')
@@ -109,7 +109,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (p == null || !p.configured(a)) return;', acc[acc.index('public static void askAfterAdd('):])
         self.assertIn('noticeKey(p)', acc[acc.index('static void connect('):])
         for f in ONLINE.glob('*.java'):
-            self.assertNotIn('TYPE_TEXT_VARIATION_PASSWORD', src(f), f.name)
+            if f.name == 'OpenPakSignInSheet.java':
+                s = src(f)
+                self.assertIn('pass.setText("")', s, 'password field cleared immediately')
+                self.assertIn("Arrays.fill(pwd, '\\0')", s, 'password char array zeroed')
+            else:
+                self.assertNotIn('TYPE_TEXT_VARIATION_PASSWORD', src(f), f.name)
 
     def test_page_after_the_sign_in(self):
         s = src(ONLINE / 'SignInPage.java')

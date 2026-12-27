@@ -14,6 +14,7 @@ import java.util.List;
 public final class OnlineProviders {
     private static final List<OnlineProvider> ALL = Collections.unmodifiableList(Arrays.asList(
             RustendoProvider.INSTANCE,
+            OpenPakProvider.INSTANCE,
             NextendoAdapter.INSTANCE
     ));
 

@@ -19,14 +19,16 @@ Labels in bold are the words the app shows. For a game's local wireless mode on 
 
 | Provider | Status | Attribution | Capabilities |
 |---|---|---|---|
-| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | Sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, **Custom server** |
+| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | OAuth sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, **Custom server** |
+| OpenPak (`openpak.org`) | Default (`-PnxOpenPak=true`) | Service provided by OpenPak | Email or handle sign-in with two-step verification, friends and requests, live counts, Ed25519 signed redirect ceiling, **Custom server** |
 | Nextendo (`nextendo.network`) | Parked (`-PnxNextendo=false`) | None | Legacy code kept intact; stored sign-ins under `files/nextendo/` are untouched |
 
 Features a provider does not expose yet are hidden cleanly in the UI. For Rustendo, the block list, recent players, play
 history, live player counts and signed game catalog check stay hidden until the backend offers them.
 
-Peanuts Native never bundles or copies server code from `RustendoNetwork/Backend` (AGPL-3.0-only). It communicates only as
-a client over HTTPS, OAuth and NEX and shows `Service provided by Rustendo` on the account passport.
+Peanuts Native never bundles or copies server or client code from `RustendoNetwork/Backend` or `openpak/*` (AGPL-3.0-only).
+It communicates only as a client over documented HTTPS, OAuth and NEX protocols and shows `Service provided by Rustendo` or
+`Service provided by OpenPak` on the account passport.
 
 ## What you need
 
@@ -52,7 +54,7 @@ Examples:
 
 - `online_play rustendo` enables Rustendo (marked **Not tested yet**).
 - `online_play tested rustendo:mk8dx` marks it **Tested** and passes `game=mk8dx` when fetching dynamic network config.
-- `online_play rustendo:acnh dodo` offers two providers so the game page shows **Online service** to pick between them.
+- `online_play rustendo:acnh dodo` or `online_play rustendo openpak` offers multiple providers so the game page shows **Online service** to pick between them.
 - Legacy rows without a provider name (such as `online_play tested`) map to Nextendo.
 
 ## Connect your online account
@@ -60,12 +62,15 @@ Examples:
 Every Peanuts user connects their own account per provider, so each player on a shared device plays as themselves.
 
 1. Open Settings › Users and pick the user.
-2. Under **Online**, tap **Connect** (or **Custom server** to enter a self-hosted HTTPS address or a local loopback address
-   with a port for local testing). The first time on a device for a provider, Peanuts shows a one-time notice first.
-3. The provider's sign-in page opens in the browser. Sign in there and allow what it asks. Peanuts never asks for your
-   password and never sees it.
-4. Peanuts comes back to the front, shows the account page and displays `Service provided by Rustendo` for Rustendo
-   accounts. If the browser page stays, tap **Back to Peanuts**.
+2. Under **Online**, when more than one provider is active, Peanuts opens **Online services** with one card per provider.
+   With a single active provider, tap **Connect** (or **Custom server** to enter a self-hosted HTTPS address or a local
+   loopback address with a port for local testing). The first time on a device for a provider, Peanuts shows a one-time
+   notice first.
+3. For Rustendo, the provider's sign-in page opens in the browser. For OpenPak, Peanuts opens an in-app **Sign in** sheet
+   for your **Email or handle**, **Password** and optional **Two-step code**; the password is cleared immediately after
+   sending and never stored or logged.
+4. Peanuts shows the account page and displays `Service provided by Rustendo` or `Service provided by OpenPak`. If the
+   browser page stays open after an OAuth sign-in, tap **Back to Peanuts**.
 
 A sign-in that does not finish changes nothing: **The sign-in didn't finish in the browser. Nothing changed.** A running
 sign-in has **Cancel**. After you add a user, Peanuts asks once whether to connect the new user's account (**Later**

@@ -87,6 +87,8 @@ def nxNextendo = providers.gradleProperty('nxNextendo').getOrElse('false').toBoo
 def nxRustendo = providers.gradleProperty('nxRustendo').getOrElse('true').toBoolean()
 def nxRustendoClientId = nxRustendo ? providers.gradleProperty('nxRustendoClientId').getOrElse(nxRelease ? (System.getenv('NX_RUSTENDO_CLIENT_ID') ?: '') : '').trim() : ''
 if (!(nxRustendoClientId ==~ /([A-Za-z0-9_.-]{4,128})?/)) throw new GradleException("nxRustendoClientId must be 4-128 characters of letters, digits, _, . or -, not $nxRustendoClientId")
+// Online play on OpenPak (https://openpak.org): on by default (-PnxOpenPak=false to disable).
+def nxOpenPak = providers.gradleProperty('nxOpenPak').getOrElse('true').toBoolean()
 // The peanuts-native.dev device link and reports (Settings › App › Account, Send report): off unless -PnxSiteLink=true (BuildConfig.NX_SITE_LINK), so nothing of it
 // shows or runs in other builds. The site accepts links only from the release's signing key (key attestation); -PnxSiteUrl=https://... points a test build at a staging site
 def nxSiteLink = providers.gradleProperty('nxSiteLink').getOrElse('false').toBoolean()
@@ -519,6 +521,7 @@ android {
         buildConfigField 'boolean', 'NEXTENDO', "$nxNextendo"   // see nxNextendo above
         buildConfigField 'String', 'RUSTENDO_CLIENT_ID', "\"$nxRustendoClientId\""   // see nxRustendoClientId above
         buildConfigField 'boolean', 'RUSTENDO', "$nxRustendo"   // see nxRustendo above
+        buildConfigField 'boolean', 'OPENPAK', "$nxOpenPak"   // see nxOpenPak above
         buildConfigField 'boolean', 'NX_SITE_LINK', "$nxSiteLink"   // see nxSiteLink above
         buildConfigField 'String', 'NX_SITE_URL', "\"$nxSiteUrl\""
         buildConfigField 'boolean', 'NX_LSFG', "$nxLsfg"
