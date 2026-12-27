@@ -504,3 +504,45 @@ fn sarc_roundtrip_and_bounds_checks() {
         Err(ArchiveError::TruncatedHeader { format: "SARC", .. })
     ));
 }
+
+// Keep the three payload bytes but omit the padding before the empty second member.
+fn unpadded_sarc(start: u32, end: u32) -> Vec<u8> {
+    let mut archive = build_sarc(&[("a", b"abc"), ("b", b"")]);
+    let data_offset = u32::from_le_bytes(archive[12..16].try_into().unwrap());
+    let size = data_offset + 3;
+    archive.truncate(size as usize);
+    archive[8..12].copy_from_slice(&size.to_le_bytes());
+    let second_node = 0x14 + 12 + 16; // SARC header + SFAT header + first node
+    archive[second_node + 8..second_node + 12].copy_from_slice(&start.to_le_bytes());
+    archive[second_node + 12..second_node + 16].copy_from_slice(&end.to_le_bytes());
+    archive
+}
+
+#[test]
+fn sarc_padding_skips_empty_member_past_eof() {
+    for offset in [4, 0x100, 0x103] {
+        let mut reader = SarcReader::open(Cursor::new(unpadded_sarc(offset, offset))).unwrap();
+        assert_eq!(reader.entries().len(), 1);
+        let entry = reader.find("a").unwrap().clone();
+        let mut payload = Vec::new();
+        reader.copy_entry(&entry, &mut payload).unwrap();
+        assert_eq!(payload, b"abc");
+    }
+}
+
+#[test]
+fn sarc_padding_preserves_empty_member_at_eof() {
+    let reader = SarcReader::open(Cursor::new(unpadded_sarc(3, 3))).unwrap();
+    assert_eq!(reader.entries().len(), 2);
+    assert_eq!(reader.find("b").unwrap().size(), 0);
+}
+
+#[test]
+fn sarc_padding_rejects_invalid_ranges() {
+    for (start, end) in [(0x104, 0x104), (4, 5), (2, 4), (3, 2)] {
+        assert!(matches!(
+            SarcReader::open(Cursor::new(unpadded_sarc(start, end))),
+            Err(ArchiveError::OutOfBounds { format: "SARC", .. })
+        ));
+    }
+}

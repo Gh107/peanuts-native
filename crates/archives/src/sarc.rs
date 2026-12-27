@@ -135,6 +135,10 @@ impl<R: Read + Seek> SarcReader<R> {
             let end = u32::from_le_bytes(r[12..16].try_into().unwrap());
 
             if start > end || (end as u64) > data_len {
+                // An empty member may point into trailing padding omitted from the archive.
+                if start == end && u64::from(end) - data_len <= 0x100 {
+                    continue;
+                }
                 return Err(ArchiveError::OutOfBounds {
                     format: "SARC",
                     detail: format!(
