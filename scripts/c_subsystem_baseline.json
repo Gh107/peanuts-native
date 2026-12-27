@@ -153,10 +153,6 @@
     "engine/gfx/vk_android/vka_fpenv.h": 52,
     "engine/gfx/vk_android/vka_framegen.c": 540,
     "engine/gfx/vk_android/vka_fsr3.c": 379,
-    "engine/gfx/vk_android/vka_gbar.c": {
-      "ceiling": 151,
-      "exception": "thin clear-only pass flag hook, GBAR_LIVE_I32, gbar_target, vka_gbar_try_clear_only, vka_gbar_pass_end_imgs, and vka_gbar_clear_end wrappers for rt-rendergraph gbar"
-    },
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
     "engine/gfx/vk_android/vka_gmem.h": 40,
