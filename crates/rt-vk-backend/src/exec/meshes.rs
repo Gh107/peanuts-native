@@ -53,6 +53,11 @@ const BATCH_DISTRIBUTE: c_int = 4;
 const BATCH_RUN: c_int = 5;
 const BATCH_END: c_int = 6;
 
+/// `StateRec::stage_mask` bits indicating which compute-emulated phases read a record.
+const STAGE_MASK_TASK: u8 = 1;
+const STAGE_MASK_MESH: u8 = 2;
+const STAGE_MASK_BOTH: u8 = STAGE_MASK_TASK | STAGE_MASK_MESH;
+
 /// State records read by task/mesh compute emulation (`vka_walk`, `stage_writes`, `vka_drv_fill`, `vka_memu_batch`).
 /// Strictly graphics-only state records (`OP_BIND_STATE`, `OP_BIND_V*`, `OP_STENCIL`, `OP_POLY_OFFSET`, `OP_VIEWPORTS`,
 /// `OP_DEPTH_*`, `OP_VP_SWIZZLE`, `OP_BLEND_COLOR`, `OP_ALPHA_REF`, `OP_PRIM_RESTART`, `OP_PATCH_SIZE`, `OP_RAST_DISCARD`,
@@ -69,6 +74,14 @@ const MEMU_STATE_OPS: u64 = (1u64 << OP_BIND_PROGRAM)
     | (1u64 << OP_SET_TEX_POOL)
     | (1u64 << OP_SET_SAMP_POOL)
     | (1u64 << OP_PUSH_CONST);
+
+/// `BIND_TEX1_NOBASE` (`nvn_obj.h`): masked out when reading `PBindTex1::stage`.
+const TEX1_NOBASE: i32 = 0x100;
+/// `OP_BIND_PROGRAM` stage bits read by `vka_memu_batch` (`d->bst[1]`, `d->bst[7]`, and task stage 6).
+const PROG_MESH_STAGES: i32 = (1 << 1) | (1 << 6) | (1 << 7);
+
+/// Last submission seen by `PnVkbMeshHost::before`, shared with the fast-exit check in `pn_vkb_mesh_before_draw`.
+static MESH_SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// What the look needs of the replay beside the clears' and the copies' callbacks.
 #[repr(C)]
@@ -434,7 +447,75 @@ enum Walk {
 #[derive(Clone, Copy)]
 struct StateRec {
     op: u32,
+    /// `1` = task/st6, `2` = mesh/st7, `3` = both/shared.
+    stage_mask: u8,
     payload: *const c_void,
+}
+
+/// Returns the stage mask (`1` = task/st6, `2` = mesh/st7, `3` = both/shared) for a `MEMU_STATE_OPS`
+/// record, or `None` if it cannot affect compute-emulated task/mesh draws (`vka_bind.c`, `vka_memu_draw.inc`).
+#[inline]
+fn memu_state_stage_mask(r: &Record) -> Option<u8> {
+    let stage_to_mask = |stage: i32| match stage {
+        6 => Some(STAGE_MASK_TASK),
+        7 => Some(STAGE_MASK_MESH),
+        _ => None,
+    };
+    // SAFETY: payload bounds are checked against `r.size` (8-byte header) before every read.
+    unsafe {
+        match r.op {
+            OP_BIND_UBO | OP_BIND_SSBO | OP_BIND_TEX | OP_BIND_SAMP | OP_BIND_IMG => {
+                if r.size < 12 {
+                    return Some(STAGE_MASK_BOTH);
+                }
+                let stage = r.payload().cast::<i32>().read_unaligned();
+                stage_to_mask(stage)
+            }
+            OP_BIND_UBO_SMALL => {
+                if r.size < 10 {
+                    return Some(STAGE_MASK_BOTH);
+                }
+                let stage = r.payload().cast::<u16>().read_unaligned();
+                stage_to_mask(i32::from(stage))
+            }
+            OP_BIND_TEX1 => {
+                if r.size < 12 {
+                    return Some(STAGE_MASK_BOTH);
+                }
+                let stage = r.payload().cast::<i32>().read_unaligned() & !TEX1_NOBASE;
+                stage_to_mask(stage)
+            }
+            OP_PUSH_CONST => {
+                if r.size < 10 {
+                    return Some(STAGE_MASK_BOTH);
+                }
+                let compute = r.payload().cast::<u16>().read_unaligned();
+                if (compute & 1) != 0 {
+                    None
+                } else {
+                    Some(STAGE_MASK_BOTH)
+                }
+            }
+            OP_BIND_PROGRAM => {
+                if r.size < 20 {
+                    return Some(STAGE_MASK_BOTH);
+                }
+                let stages = r
+                    .payload()
+                    .cast::<u8>()
+                    .add(std::mem::offset_of!(PBindProgram, stages))
+                    .cast::<i32>()
+                    .read_unaligned();
+                if (stages & PROG_MESH_STAGES) == 0 {
+                    None
+                } else {
+                    Some(STAGE_MASK_BOTH)
+                }
+            }
+            OP_SET_TEX_POOL | OP_SET_SAMP_POOL => Some(STAGE_MASK_BOTH),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -503,14 +584,21 @@ impl PnVkbMeshHost {
 
     /// Replays `BATCH_TASK` or `BATCH_RUN` from the exact state ops and accepted draws recorded during `BATCH_ADD`.
     fn replay_phase(&self, phase: c_int, log: &BatchLog) {
+        let want: u8 = match phase {
+            BATCH_TASK => STAGE_MASK_TASK,
+            BATCH_RUN => STAGE_MASK_MESH,
+            _ => STAGE_MASK_BOTH,
+        };
         let mut state_at = 0usize;
         // SAFETY: on the replay thread.
         unsafe { (self.state_begins)() };
         for dr in &log.draws {
             let end = dr.state_end as usize;
             for st in &log.states[state_at..end] {
-                // SAFETY: immutable command-list payload met during `BATCH_ADD`.
-                unsafe { (self.state_takes)(st.op, st.payload) };
+                if st.stage_mask & want != 0 {
+                    // SAFETY: immutable command-list payload met during `BATCH_ADD`.
+                    unsafe { (self.state_takes)(st.op, st.payload) };
+                }
             }
             state_at = end;
             let p = (&raw const dr.draw).cast();
@@ -548,6 +636,14 @@ impl PnVkbMeshHost {
             // SAFETY: on the replay thread.
             unsafe { (self.state_begins)() };
         }
+        #[cfg(test)]
+        let want: u8 = match how {
+            Walk::Phase(BATCH_TASK) => STAGE_MASK_TASK,
+            Walk::Phase(BATCH_RUN) => STAGE_MASK_MESH,
+            _ => STAGE_MASK_BOTH,
+        };
+        #[cfg(not(test))]
+        let want: u8 = STAGE_MASK_BOTH;
         let mut look = Look::from(self, d);
         while let Some(r) = look.record() {
             if r.op == OP_BARRIER && crosses && r.size >= 8 {
@@ -645,14 +741,19 @@ impl PnVkbMeshHost {
                         }
                     }
                 }
-            } else if r.op < 64 && (MEMU_STATE_OPS >> r.op) & 1 != 0 && !is_any {
-                if started {
+            } else if r.op < 64
+                && (MEMU_STATE_OPS >> r.op) & 1 != 0
+                && !is_any
+                && let Some(stage_mask) = memu_state_stage_mask(&r)
+            {
+                if started && (stage_mask & want) != 0 {
                     // SAFETY: a state record's payload.
                     unsafe { (self.state_takes)(r.op, r.payload()) };
                 }
                 if let Some(l) = log.as_deref_mut() {
                     l.states.push(StateRec {
                         op: r.op,
+                        stage_mask,
                         payload: r.payload(),
                     });
                 }
@@ -697,11 +798,11 @@ impl PnVkbMeshHost {
     }
 
     fn before(&self, x: &Copying<'_>, d: &PnVkbMeshDraw) {
-        static SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
-        let last = SUBMISSION.swap(d.submission, Relaxed);
+        let last = MESH_SUBMISSION.load(Relaxed);
         // SAFETY: the replay's flag; null or the draw; on the replay thread.
         unsafe {
             if last != d.submission {
+                MESH_SUBMISSION.store(d.submission, Relaxed);
                 *d.covered = false;
             }
             let is_mesh = d
@@ -740,6 +841,22 @@ impl PnVkbMeshHost {
 pub unsafe extern "C" fn pn_vkb_mesh_before_draw(d: *const PnVkbMeshDraw) {
     // SAFETY: as documented.
     let d = unsafe { &*d };
+    if d.compute {
+        // Fast-exit hot non-mesh covered draws before acquiring `copying()` host OnceLocks.
+        // SAFETY: on the replay thread, `d.covered` is valid and `d.draw` is null or a `PDraw`.
+        unsafe {
+            if MESH_SUBMISSION.load(Relaxed) == d.submission && *d.covered {
+                let is_mesh = d
+                    .draw
+                    .cast::<PDraw>()
+                    .as_ref()
+                    .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH);
+                if !is_mesh {
+                    return;
+                }
+            }
+        }
+    }
     let Some(host) = MESHES.get() else {
         return;
     };
@@ -2142,8 +2259,53 @@ mod tests {
         ];
         let mut stream = Vec::new();
         let dummy = 0u64;
-        for &op in skipped.iter().chain(kept.iter()) {
+        for &op in &skipped {
             push_rec(&mut stream, op, &dummy);
+        }
+        for &op in &kept {
+            match op {
+                OP_BIND_PROGRAM => push_rec(
+                    &mut stream,
+                    op,
+                    &PBindProgram {
+                        prog: 0,
+                        stages: 1 << 7,
+                    },
+                ),
+                OP_BIND_UBO_SMALL => push_rec(
+                    &mut stream,
+                    op,
+                    &PBindUboSmall {
+                        stage: 6,
+                        index: 0,
+                        size: 0,
+                        addr: 0,
+                    },
+                ),
+                OP_PUSH_CONST => push_rec(
+                    &mut stream,
+                    op,
+                    &PPushConst {
+                        compute: 0,
+                        offset: 0,
+                        size: 0,
+                        data: [],
+                    },
+                ),
+                OP_BIND_TEX1 => push_rec(
+                    &mut stream,
+                    op,
+                    &PBindTex1 {
+                        stage: 7 | TEX1_NOBASE,
+                        slot: 0,
+                        h: 0,
+                        tbase: 0,
+                        sbase: 0,
+                    },
+                ),
+                OP_SET_TEX_POOL | OP_SET_SAMP_POOL => push_rec(&mut stream, op, &dummy),
+                _ => push_rec(&mut stream, op, &6u64),
+            }
         }
         push_rec(&mut stream, OP_DRAW, &mesh_draw_rec(1));
         stream.extend_from_slice(&OP_END.to_ne_bytes());
@@ -2365,7 +2527,7 @@ mod tests {
         let tri_bytes = unsafe {
             std::slice::from_raw_parts((&raw const tri_dw).cast::<u8>(), size_of::<PDraw>())
         };
-        let state_payload = [0u8; 8];
+        let state_payload = 7u64.to_ne_bytes();
         let mut stream = Vec::new();
         push_rec(&mut stream, OP_DRAW, mesh_bytes);
         push_rec(&mut stream, OP_BIND_UBO, &state_payload);
@@ -2486,10 +2648,10 @@ mod tests {
 
         // 1. Stream with NO mesh draw: zero state_begins, zero state_takes, single RT check.
         let mut miss = Vec::new();
-        push_rec(&mut miss, OP_BIND_UBO, &1u64);
+        push_rec(&mut miss, OP_BIND_UBO, &[6u32, 1u32]);
         push_rec(&mut miss, OP_BARRIER, &0i32);
         push_rec(&mut miss, OP_SET_RT, &set_rt_rec(0xAA));
-        push_rec(&mut miss, OP_BIND_SSBO, &2u64);
+        push_rec(&mut miss, OP_BIND_SSBO, &[7u32, 2u32]);
         push_rec(
             &mut miss,
             OP_DRAW,
@@ -2519,15 +2681,21 @@ mod tests {
         assert_eq!(RT_CALLS.with(|c| c.get()), 1);
 
         // 2. Stream with OP_CALL, leading/middle/trailing state ops, and 2 mesh draws.
+        // State tags are packed as `u64` with stage in the low `u32` (6 = task, 7 = mesh) and tag id in the high `u32`.
+        let st_tag = |stage: u32, id: u32| (u64::from(id) << 32) | u64::from(stage);
+        let t10 = st_tag(6, 10);
+        let t20 = st_tag(7, 20);
+        let t30 = st_tag(6, 30);
+        let t40 = st_tag(7, 40);
         let mut callee = Vec::new();
-        push_rec(&mut callee, OP_BIND_TEX, &20u64);
+        push_rec(&mut callee, OP_BIND_TEX, &t20);
         push_rec(&mut callee, OP_DRAW, &mesh_draw_rec(1));
         callee.extend_from_slice(&OP_END.to_ne_bytes());
         callee.extend_from_slice(&8u32.to_ne_bytes());
         let target = callee.as_ptr() as u64;
 
         let mut hit = Vec::new();
-        push_rec(&mut hit, OP_BIND_UBO, &10u64);
+        push_rec(&mut hit, OP_BIND_UBO, &t10);
         push_rec(&mut hit, OP_SET_RT, &set_rt_rec(0xAA));
         push_rec(
             &mut hit,
@@ -2540,9 +2708,9 @@ mod tests {
         );
         push_rec(&mut hit, OP_BARRIER, &0i32);
         push_rec(&mut hit, OP_CALL, &target);
-        push_rec(&mut hit, OP_BIND_SSBO, &30u64);
+        push_rec(&mut hit, OP_BIND_SSBO, &t30);
         push_rec(&mut hit, OP_DRAW, &mesh_draw_rec(2));
-        push_rec(&mut hit, OP_BIND_IMG, &40u64); // trailing: only seen in BATCH_ADD
+        push_rec(&mut hit, OP_BIND_IMG, &t40); // trailing: only seen in BATCH_ADD
         hit.extend_from_slice(&OP_END.to_ne_bytes());
         hit.extend_from_slice(&8u32.to_ne_bytes());
         let d_hit = PnVkbMeshDraw {
@@ -2582,13 +2750,13 @@ mod tests {
             vec![
                 "all:0".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:10"),
-                format!("state:{OP_BIND_TEX}:20"),
+                format!("state:{OP_BIND_UBO}:{t10}"),
+                format!("state:{OP_BIND_TEX}:{t20}"),
                 "batch:1:0:1:1:st=2:p=true".to_string(),
             ]
         );
 
-        // 4. Refusing draw 1 in BATCH_ADD records STOP_REFUSED and replays only draw 0 in TASK/RUN.
+        // 4. Refusing draw 1 in BATCH_ADD records STOP_REFUSED and replays only draw 0 in TASK/RUN (stage-filtered).
         stops = [0u64; 10];
         reset(Some((BATCH_ADD, 1)));
         host.look(&PnVkbMeshDraw {
@@ -2601,21 +2769,19 @@ mod tests {
             vec![
                 "all:0".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:10"),
-                format!("state:{OP_BIND_TEX}:20"),
+                format!("state:{OP_BIND_UBO}:{t10}"),
+                format!("state:{OP_BIND_TEX}:{t20}"),
                 "batch:1:0:1:1:st=2:p=true".to_string(),
-                format!("state:{OP_BIND_SSBO}:30"),
+                format!("state:{OP_BIND_SSBO}:{t30}"),
                 "batch:1:1:1:1:st=3:p=true".to_string(),
                 "all:2".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:10"),
-                format!("state:{OP_BIND_TEX}:20"),
-                "batch:3:0:1:1:st=2:p=true".to_string(),
+                format!("state:{OP_BIND_UBO}:{t10}"),
+                "batch:3:0:1:1:st=1:p=true".to_string(),
                 "all:4".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:10"),
-                format!("state:{OP_BIND_TEX}:20"),
-                "batch:5:0:1:1:st=2:p=true".to_string(),
+                format!("state:{OP_BIND_TEX}:{t20}"),
+                "batch:5:0:1:1:st=1:p=true".to_string(),
                 "all:6".to_string(),
             ]
         );
@@ -2628,7 +2794,298 @@ mod tests {
             ..d_hit
         });
         let task_ev = EVENTS.with(|e| e.borrow().clone());
-        assert!(!task_ev.iter().any(|s| s == "batch:3:1:1:1:st=3:p=true"));
-        assert!(task_ev.iter().any(|s| s == "batch:5:1:1:1:st=3:p=true"));
+        assert!(!task_ev.iter().any(|s| s == "batch:3:1:1:1:st=2:p=true"));
+        assert!(task_ev.iter().any(|s| s == "batch:5:1:1:1:st=1:p=true"));
+    }
+
+    #[test]
+    fn memu_state_stage_filter_and_phase_routing() {
+        fn make_rec<T: Copy>(op: u32, payload: &T) -> (Vec<u8>, Record) {
+            let mut buf = Vec::new();
+            push_rec(&mut buf, op, payload);
+            let r = Record {
+                op,
+                size: buf.len() as u32,
+                at: buf.as_ptr(),
+            };
+            (buf, r)
+        }
+
+        // Stages 0..5 filtered out, stage 6 -> task (1), stage 7 -> mesh (2) for all stage-scoped ops.
+        for op in [
+            OP_BIND_UBO,
+            OP_BIND_SSBO,
+            OP_BIND_TEX,
+            OP_BIND_SAMP,
+            OP_BIND_IMG,
+        ] {
+            for stage in 0..=5 {
+                let (buf, r) = make_rec(op, &stage);
+                let r = Record {
+                    at: buf.as_ptr(),
+                    ..r
+                };
+                assert_eq!(memu_state_stage_mask(&r), None, "op={op} stage={stage}");
+            }
+            let (b6, r6) = make_rec(op, &6i32);
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: b6.as_ptr(),
+                    ..r6
+                }),
+                Some(STAGE_MASK_TASK)
+            );
+            let (b7, r7) = make_rec(op, &7i32);
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: b7.as_ptr(),
+                    ..r7
+                }),
+                Some(STAGE_MASK_MESH)
+            );
+        }
+
+        // OP_BIND_UBO_SMALL uses u16 stage at offset 0.
+        for stage in 0u16..=5 {
+            let (buf, r) = make_rec(
+                OP_BIND_UBO_SMALL,
+                &PBindUboSmall {
+                    stage,
+                    index: 1,
+                    size: 16,
+                    addr: 0x1000,
+                },
+            );
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: buf.as_ptr(),
+                    ..r
+                }),
+                None
+            );
+        }
+        let (b6, r6) = make_rec(
+            OP_BIND_UBO_SMALL,
+            &PBindUboSmall {
+                stage: 6,
+                index: 1,
+                size: 16,
+                addr: 0x1000,
+            },
+        );
+        assert_eq!(
+            memu_state_stage_mask(&Record {
+                at: b6.as_ptr(),
+                ..r6
+            }),
+            Some(STAGE_MASK_TASK)
+        );
+        let (b7, r7) = make_rec(
+            OP_BIND_UBO_SMALL,
+            &PBindUboSmall {
+                stage: 7,
+                index: 1,
+                size: 16,
+                addr: 0x1000,
+            },
+        );
+        assert_eq!(
+            memu_state_stage_mask(&Record {
+                at: b7.as_ptr(),
+                ..r7
+            }),
+            Some(STAGE_MASK_MESH)
+        );
+
+        // OP_BIND_TEX1 masks TEX1_NOBASE (0x100).
+        for stage in 0..=5 {
+            for flag in [0, TEX1_NOBASE] {
+                let (buf, r) = make_rec(
+                    OP_BIND_TEX1,
+                    &PBindTex1 {
+                        stage: stage | flag,
+                        slot: 0,
+                        h: 1,
+                        tbase: 0,
+                        sbase: 0,
+                    },
+                );
+                assert_eq!(
+                    memu_state_stage_mask(&Record {
+                        at: buf.as_ptr(),
+                        ..r
+                    }),
+                    None
+                );
+            }
+        }
+        for flag in [0, TEX1_NOBASE] {
+            let (b6, r6) = make_rec(
+                OP_BIND_TEX1,
+                &PBindTex1 {
+                    stage: 6 | flag,
+                    slot: 0,
+                    h: 1,
+                    tbase: 0,
+                    sbase: 0,
+                },
+            );
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: b6.as_ptr(),
+                    ..r6
+                }),
+                Some(STAGE_MASK_TASK)
+            );
+            let (b7, r7) = make_rec(
+                OP_BIND_TEX1,
+                &PBindTex1 {
+                    stage: 7 | flag,
+                    slot: 0,
+                    h: 1,
+                    tbase: 0,
+                    sbase: 0,
+                },
+            );
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: b7.as_ptr(),
+                    ..r7
+                }),
+                Some(STAGE_MASK_MESH)
+            );
+        }
+
+        // OP_PUSH_CONST skips compute (bit 0 set), keeps graphics (including deferred flag 0x8000).
+        for (compute, want) in [
+            (0u16, Some(STAGE_MASK_BOTH)),
+            (0x8000u16, Some(STAGE_MASK_BOTH)),
+            (1u16, None),
+            (0x8001u16, None),
+        ] {
+            let (buf, r) = make_rec(
+                OP_PUSH_CONST,
+                &PPushConst {
+                    compute,
+                    offset: 0,
+                    size: 4,
+                    data: [],
+                },
+            );
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: buf.as_ptr(),
+                    ..r
+                }),
+                want
+            );
+        }
+
+        // OP_BIND_PROGRAM keeps only when any of stages 1, 6, or 7 is set.
+        for (stages, want) in [
+            (0i32, None),
+            (1 << 0, None),
+            (1 << 2, None),
+            (1 << 5, None),
+            ((1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5), None),
+            (1 << 1, Some(STAGE_MASK_BOTH)),
+            (1 << 6, Some(STAGE_MASK_BOTH)),
+            (1 << 7, Some(STAGE_MASK_BOTH)),
+            ((1 << 0) | (1 << 1), Some(STAGE_MASK_BOTH)),
+        ] {
+            let (buf, r) = make_rec(OP_BIND_PROGRAM, &PBindProgram { prog: 0, stages });
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: buf.as_ptr(),
+                    ..r
+                }),
+                want,
+                "stages={stages:#x}"
+            );
+        }
+
+        // Pool binds are shared (stage_mask = 3).
+        for op in [OP_SET_TEX_POOL, OP_SET_SAMP_POOL] {
+            let (buf, r) = make_rec(op, &0u64);
+            assert_eq!(
+                memu_state_stage_mask(&Record {
+                    at: buf.as_ptr(),
+                    ..r
+                }),
+                Some(STAGE_MASK_BOTH)
+            );
+        }
+
+        // Verify replay_phase routes st6 only to BATCH_TASK, st7 only to BATCH_RUN, shared to both.
+        thread_local! {
+            static PHASE_TAGS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        }
+        unsafe extern "C" fn rec_phase_tag(_op: u32, payload: *const c_void) {
+            // SAFETY: test stores u32 tag in payload.
+            let tag = unsafe { payload.cast::<u32>().read_unaligned() };
+            PHASE_TAGS.with(|v| v.borrow_mut().push(tag));
+        }
+        unsafe extern "C" fn phase_batch_ok(
+            _: c_int,
+            _: *const c_void,
+            _: *const u8,
+            _: c_int,
+            _: c_int,
+            _: c_int,
+        ) -> c_int {
+            1
+        }
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: rec_phase_tag,
+            batch: phase_batch_ok,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+        let tags = [101u32, 102u32, 103u32, 104u32];
+        let log = BatchLog {
+            states: vec![
+                StateRec {
+                    op: OP_BIND_UBO,
+                    stage_mask: STAGE_MASK_TASK,
+                    payload: (&raw const tags[0]).cast(),
+                },
+                StateRec {
+                    op: OP_BIND_SSBO,
+                    stage_mask: STAGE_MASK_MESH,
+                    payload: (&raw const tags[1]).cast(),
+                },
+                StateRec {
+                    op: OP_PUSH_CONST,
+                    stage_mask: STAGE_MASK_BOTH,
+                    payload: (&raw const tags[2]).cast(),
+                },
+                StateRec {
+                    op: OP_SET_TEX_POOL,
+                    stage_mask: STAGE_MASK_BOTH,
+                    payload: (&raw const tags[3]).cast(),
+                },
+            ],
+            draws: vec![DrawRec {
+                draw: mesh_draw_rec(1),
+                record: std::ptr::null(),
+                index: 0,
+                barriers: 0,
+                rc: 0,
+                state_end: 4,
+            }],
+        };
+
+        PHASE_TAGS.with(|v| v.borrow_mut().clear());
+        host.replay_phase(BATCH_TASK, &log);
+        assert_eq!(PHASE_TAGS.with(|v| v.borrow().clone()), vec![101, 103, 104]);
+
+        PHASE_TAGS.with(|v| v.borrow_mut().clear());
+        host.replay_phase(BATCH_RUN, &log);
+        assert_eq!(PHASE_TAGS.with(|v| v.borrow().clone()), vec![102, 103, 104]);
     }
 }
