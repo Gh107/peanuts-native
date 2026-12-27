@@ -348,6 +348,7 @@ pub extern "C" fn pn_hal_live_reset() {
         };
     }
     crate::heat::reset();
+    crate::adaptive::publish_backoff_sample(crate::adaptive::PnBackoffSample::default());
     TRIM.store(0, Ordering::Relaxed);
     STAGING.store(100, Ordering::Relaxed);
     FLOOR_CAP.store(100, Ordering::Relaxed);

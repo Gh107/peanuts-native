@@ -62,11 +62,18 @@ pub extern "C" fn pn_mem_scratch_common(bytes: u64) -> u64 {
 /// use; `tight`: the HAL asks for memory back.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_scratch_idle_cap(now_ns: u64, live: u64, tight: bool) -> u64 {
+    pn_mem_scratch_idle_cap_level(now_ns, live, if tight { 2 } else { 0 })
+}
+
+/// `ScratchKeep::idle_cap_level`: tiered scratch retention for HAL trim levels (`0` normal,
+/// `1` mild pressure keeps the steady working set with shorter retention, `>=2` critical drops to floor).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_scratch_idle_cap_level(now_ns: u64, live: u64, trim_level: u8) -> u64 {
     guard(64 << 20, || {
         SCRATCH
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .idle_cap(now_ns, live, tight)
+            .idle_cap_level(now_ns, live, trim_level)
     })
 }
 

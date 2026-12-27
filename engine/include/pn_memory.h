@@ -1875,6 +1875,14 @@ uint64_t pn_mem_scratch_idle_cap(uint64_t now_ns,
                                  bool tight);
 
 /**
+ * `ScratchKeep::idle_cap_level`: tiered scratch retention for HAL trim levels (`0` normal,
+ * `1` mild pressure keeps the steady working set with shorter retention, `>=2` critical drops to floor).
+ */
+uint64_t pn_mem_scratch_idle_cap_level(uint64_t now_ns,
+                                       uint64_t live,
+                                       uint8_t trim_level);
+
+/**
  * All pipeline work off the frame's path stops (`on`) or goes on: the app went to the background
  * or came back (`vka_pso_pause`).
  */

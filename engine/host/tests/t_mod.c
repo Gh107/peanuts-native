@@ -12,7 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { OBS_UE_REGION = 26, OBS_SEAD_RATE = 27, OBS_MAX = 38 };   // dm.h's (which brings the platform's headers)
+enum { OBS_UE_REGION = 26, OBS_SEAD_RATE = 27, OBS_MAX = 40 };   // dm.h's (which brings the platform's headers)
 int gate_obs_max(void) { return OBS_MAX; }
 uint8_t *dm_module_base(const char *name, uint64_t *size) { (void)name; if (size) *size = 0; return NULL; }
 static int present[OBS_MAX]; static void (*attached[OBS_MAX])(uint64_t *, int);

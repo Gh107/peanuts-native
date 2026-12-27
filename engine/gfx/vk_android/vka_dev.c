@@ -1651,7 +1651,7 @@ static void sblk_trim(uint64_t done, uint64_t udone, VkDeviceSize taken) {   // 
     uint64_t live = pn_mem_scratch_common(taken);
     for (int c = 0; c < 2; c++) for (const sblk *b = g_open[c]; b; b = b->next) live += pn_mem_scratch_common(b->size);
     for (const sblk *b = g_busy; b; b = b->next) if (!sblk_idle(b, done, udone)) live += pn_mem_scratch_common(b->size);
-    sblk_trim_cap(done, udone, pn_mem_scratch_idle_cap(now_ns(), live, pn_hal_live_cache_trim() != 0));
+    sblk_trim_cap(done, udone, pn_mem_scratch_idle_cap_level(now_ns(), live, pn_hal_live_cache_trim()));
 }
 void vka_scratch_trim_urgent(uint64_t idle_cap_bytes) {
     pthread_mutex_lock(&g_smu);
