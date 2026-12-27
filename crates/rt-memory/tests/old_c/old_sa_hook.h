@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// StandardAllocator::Allocate's takeover of engine/host/hle_os.c as it was in C, without its comments. compare_sa_hook.c checks crates/rt-memory/src/sa_align/hook.rs against it.
+// StandardAllocator::Allocate's takeover of engine/host/hle_os.c as it was in C, without its comments, its %p spelled out: glibc writes a null one as (nil), Android as 0x0. compare_sa_hook.c checks crates/rt-memory/src/sa_align/hook.rs against it.
 // The file that includes it has the host's functions and modules, LOG, die, HLE_FORCE and DM_GAME_ALLOC_BIG_ALIGN.
 #pragma once
 #include <pthread.h>
@@ -32,8 +32,8 @@ HLE_FORCE("_ZN2nn3mem17StandardAllocator8AllocateEm", "blocks of 64 KB and more 
     PnSaCounts c;
     if (pn_mem_sa_note(size, res, &c)) {
         double M = 1048576.0;
-        LOG("%sStandardAllocator::Allocate: %s %#zx at %p; aligned so far %llu (%.1f MiB, %llu a whole number of 4 KB pages), refused aligned %llu, refused %llu; at most %.1f MiB left unused before them; heap free %.1f MiB, largest block %.1f MiB",
-            res == PnSaResult_Aligned ? "" : "[RED] ", res == PnSaResult_Aligned ? "64 KB aligned" : res == PnSaResult_Fallback ? "refused 64 KB aligned, given unaligned:" : "refused:", size, p,
+        LOG("%sStandardAllocator::Allocate: %s %#zx at 0x%llx; aligned so far %llu (%.1f MiB, %llu a whole number of 4 KB pages), refused aligned %llu, refused %llu; at most %.1f MiB left unused before them; heap free %.1f MiB, largest block %.1f MiB",
+            res == PnSaResult_Aligned ? "" : "[RED] ", res == PnSaResult_Aligned ? "64 KB aligned" : res == PnSaResult_Fallback ? "refused 64 KB aligned, given unaligned:" : "refused:", size, (unsigned long long)(uintptr_t)p,
             (unsigned long long)c.n, c.bytes / M, (unsigned long long)c.pool_shape,
             (unsigned long long)c.fallback, (unsigned long long)c.refused, c.unused_max / M,
             g_sa_free_size ? g_sa_free_size(self) / M : -1.0, g_sa_free_big ? g_sa_free_big(self) / M : -1.0);
