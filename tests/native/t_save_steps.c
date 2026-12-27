@@ -6,6 +6,8 @@
 #include "engine/host/hle.h"
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__) __attribute__((used)); static ret cname(__VA_ARGS__)   // (without its stub, which is arm64 code)
+#include "engine/host/save_sync.h"
+#define save_sync_mount(dir, title) ((void)0)   // no cloud in this test
 #include "engine/host/hle_fs.c"
 #include <ftw.h>
 #include <stdarg.h>
@@ -17,8 +19,6 @@ struct dm_flags g_flag; uint64_t g_t0_ns;
 dm_game_profile_t g_profile;
 uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec; }
 int plat_mem_region(uint64_t at, uint64_t *start, uint64_t *size, int *prot) { (void)at, (void)start, (void)size, (void)prot; return -1; }
-void save_sync_mount(const char *dir, const char *title) { (void)dir, (void)title; }
-void save_sync_committed(void) {}
 void plat_sha256(const void *p, size_t n, uint8_t out[32]) { (void)p, (void)n; memset(out, 0, 32); }
 uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }

@@ -1,4 +1,4 @@
-// Cloud save sync unit test (takes seconds): engine/host/save_sync.c through hle_fs.c's own save mount and Commit, with a plain folder standing in for iCloud Drive.
+// Cloud save sync unit test (takes seconds): rt-horizon save sync through hle_fs.c's own save mount and Commit, with a plain folder standing in for iCloud Drive.
 // Each device's game session runs in a child process (the host's sync state is once per process, as it is once per start of the app); the parent checks what each left
 // in its save, its backups and the cloud. All expected values are written by hand from the semantics in save_sync.h:
 //   (1) packing: a save with folders, a guest name and a device save comes back the same (contents, guest name, dates); the hash ignores dates and .DS_Store and sees contents;

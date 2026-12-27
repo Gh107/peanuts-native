@@ -172,7 +172,7 @@ else()
       DEPENDS ${NSP_ROOT}/games/${NSP_GAME}/game.tsv ${NSP_ROOT}/games/game.py
       COMMENT "game profile ${NSP_GAME} for nsp_test")
     set(NSP_AS_HOST "DM_NUP_ZSTD;DM_NSP_DIRECT;_GNU_SOURCE;__ANDROID__=1;__aarch64__=1;_ASM_X86_SIGCONTEXT_H")
-    set(NSP_HOST_UNITS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${NSP_ROOT}/engine/host/save_sync.c)
+    set(NSP_HOST_UNITS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c)
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
     # how hle_fs.c reads a guest path (pn_hz_fs_*) and nup_image.h a plaintext NSP (pn_hz_nsp_toc): files of the host's Rust core that need no other, with their own copy of
@@ -184,10 +184,12 @@ else()
       DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/engine/host/tests/nup_host.rs
               ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
               ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
-              ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs VERBATIM)
+              ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/save_sync.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/save_sync/bundle.rs ${NSP_ROOT}/crates/rt-horizon/src/save_sync/sync.rs VERBATIM)
     add_custom_target(pn_nup_host DEPENDS ${NUP_HOST_LIB})
     add_executable(nsp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${NSP_GEN}/game_profile.h
-                   ${NSP_ROOT}/engine/host/save_sync.c ${NXIMPORT_SOURCES})   # NXIMPORT_SOURCES has zstd's decoder
+                   ${NXIMPORT_SOURCES})   # NXIMPORT_SOURCES has zstd's decoder
     target_include_directories(nsp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host ${NSP_GEN} ${NSP_ROOT}/games/${NSP_GAME})
     add_executable(nsp_compare ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${NXIMPORT_SOURCES})
     target_include_directories(nsp_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host)

@@ -1,103 +1,95 @@
-// Exercise the real metadata writer with stdio failures, without cloud or game files.
+// Drive the production sender through a real folder. Only inject failures on <save>.sync.tmp.
+#include "../save_sync.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-static int fail_open, fail_write, fail_close, fail_rename, cleanup_errno;
-static int closes, renames, unlinks, metadata_fd;
-static FILE *metadata;
-static char diagnostic[2048];
+static int fail_open, fail_write, fail_close, fail_rename, closes, renames, unlinks, metadata_fd = -1;
+static char temp[PATH_MAX], save[PATH_MAX], path[PATH_MAX], dir[] = "/tmp/dm-save-sync-metadata-XXXXXX";
+int dm_fs_clone_committed(const char *from, const char *to) { return plat_clone_tree(from, to); }
 
-static FILE *test_fopen(const char *path, const char *mode) {
-    if (!strcmp(mode, "w")) {
-        if (fail_open) { errno = EACCES; return NULL; }
-        metadata = fopen(path, mode);
-        if (metadata) metadata_fd = fileno(metadata);
-        return metadata;
-    }
-    return fopen(path, mode);
+int __real_open64(const char *, int, ...);
+int __wrap_open64(const char *file, int flags, ...) {
+    int mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
+    if (strcmp(file, temp)) return __real_open64(file, flags, mode);
+    if (fail_open) { errno = EACCES; return -1; }
+    return metadata_fd = __real_open64(file, flags, mode);
 }
-static int test_fprintf(FILE *f, const char *fmt, ...) {
-    if (f == metadata && fail_write) { errno = ENOSPC; return -1; }
-    va_list ap; va_start(ap, fmt);
-    int r = f == stderr ? vsnprintf(diagnostic, sizeof diagnostic, fmt, ap) : vfprintf(f, fmt, ap);
-    va_end(ap); return r;
+ssize_t __real_write(int, const void *, size_t);
+ssize_t __wrap_write(int fd, const void *buf, size_t n) {
+    if (fd == metadata_fd && fail_write) { errno = ENOSPC; return -1; }
+    return __real_write(fd, buf, n);
 }
-static int test_fclose(FILE *f) {
-    int tracked = f == metadata;
-    if (tracked) { closes++; metadata = NULL; }
-    int r = fclose(f);
-    if (tracked && fail_close) { errno = EIO; return EOF; }
+int __real_close(int);
+int __wrap_close(int fd) {
+    int r = __real_close(fd);
+    if (fd == metadata_fd) { closes++; if (fail_close) { errno = EIO; return -1; } }
     return r;
 }
-static int test_rename(const char *from, const char *to) {
-    renames++;
-    if (fail_rename) { errno = EROFS; return -1; }
-    return rename(from, to);
+int __real_rename(const char *, const char *);
+int __wrap_rename(const char *from, const char *to) {
+    if (!strcmp(from, temp)) { renames++; if (fail_rename) { errno = EROFS; return -1; } }
+    return __real_rename(from, to);
 }
-static int test_unlink(const char *path) {
-    unlinks++;
-    int r = unlink(path);
-    if (cleanup_errno) errno = cleanup_errno;
+int __real_unlink(const char *);
+int __wrap_unlink(const char *file) {
+    int r = __real_unlink(file);
+    if (!strcmp(file, temp)) { unlinks++; errno = EBUSY; }
     return r;
 }
-#define fopen test_fopen
-#define fprintf test_fprintf
-#define fclose test_fclose
-#define rename test_rename
-#define unlink test_unlink
-#include "../save_sync.c"
-#undef fopen
-#undef fprintf
-#undef fclose
-#undef rename
-#undef unlink
 
 static int checks, failures;
 #define CHECK(c, label) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s (%s)\n", name, label); } } while (0)
 static const char old_hash[] = "00000000000000000000000000000000";
-static const char new_hash[] = "123456789abcdef0123456789abcdef0";
-
-static void run_case(const char *save, const char *name, int open_error, int write_error,
-                     int close_error, int rename_error, int expected_errno) {
-    char path[PATH_MAX], temp[PATH_MAX + 8], hash[SS_HASH + 1];
-    snprintf(path, sizeof path, "%s.sync", save);
-    snprintf(temp, sizeof temp, "%s.tmp", path);
+static ss_meta meta;
+static void run_case(const char *name, int open_error, int write_error, int close_error, int rename_error, int expected) {
     FILE *f = fopen(path, "w");
     if (!f || fprintf(f, "base\t%s\n", old_hash) < 0 || fclose(f)) abort();
     fail_open = open_error; fail_write = write_error; fail_close = close_error; fail_rename = rename_error;
-    cleanup_errno = EBUSY; // Cleanup must not replace the original diagnostic.
-    closes = renames = unlinks = 0; metadata_fd = -1; metadata = NULL; diagnostic[0] = 0;
-    write_base(save, new_hash);
-    CHECK(closes == !open_error, "every opened stream is closed exactly once");
-    if (!open_error) CHECK(fcntl(metadata_fd, F_GETFD) == -1 && errno == EBADF, "file descriptor is closed");
-    CHECK(renames == !(open_error || write_error || close_error), "rename only follows successful write and close");
-    CHECK(unlinks == (!!expected_errno && !open_error), "failed temporary file is removed");
-    if (expected_errno) {
-        char error[40]; snprintf(error, sizeof error, "(errno=%d)", expected_errno);
-        CHECK(strstr(diagnostic, error) != NULL, "first error is reported after cleanup");
-    } else CHECK(!diagnostic[0], "success has no error diagnostic");
+    closes = renames = unlinks = 0; metadata_fd = -1;
+    FILE *log = tmpfile(); int saved = dup(2);
+    if (!log || saved < 0 || dup2(fileno(log), 2) < 0) abort();
+    int sent = save_sync_after_exit(save, "test");
+    if (dup2(saved, 2) < 0) abort();
+    __real_close(saved);
+    CHECK(sent, "cloud file is in step");
+    CHECK(closes == !open_error, "every opened file is closed exactly once");
+    if (!open_error) CHECK(fcntl(metadata_fd, F_GETFD) == -1 && errno == EBADF, "descriptor closed");
+    metadata_fd = -1;
+    CHECK(renames == !(open_error || write_error || close_error), "rename only after write and close");
+    CHECK(unlinks == (!!expected && !open_error), "clean up failed temporary file");
+    char diagnostic[2048] = "", error[40]; rewind(log);
+    size_t n = fread(diagnostic, 1, sizeof diagnostic - 1, log); diagnostic[n] = 0; fclose(log);
+    snprintf(error, sizeof error, "os error %d)", expected);
+    CHECK(expected ? strstr(diagnostic, error) != NULL : !strstr(diagnostic, "[RED]"), "first error preserved");
     CHECK(access(temp, F_OK) == -1 && errno == ENOENT, "no temporary file remains");
-    // Keep the failing implementation's leaked stream from affecting later cases.
-    if (metadata) { fclose(metadata); metadata = NULL; }
-    read_base(save, hash);
-    CHECK(!strcmp(hash, expected_errno ? old_hash : new_hash), "failed updates preserve previous metadata; success replaces it");
+    char line[256], hash[33] = ""; f = fopen(path, "r"); if (!f) abort();
+    while (fgets(line, sizeof line, f)) if (!strncmp(line, "base\t", 5)) sscanf(line + 5, "%32s", hash);
+    fclose(f);
+    CHECK(!strcmp(hash, expected ? old_hash : meta.hash), "only successful writes replace the base");
 }
 int main(void) {
-    char folder[] = "/tmp/dm-save-sync-metadata-XXXXXX", save[PATH_MAX], path[PATH_MAX];
-    if (!mkdtemp(folder)) return 1;
-    snprintf(save, sizeof save, "%s/save", folder);
-    run_case(save, "open failure", 1, 0, 0, 0, EACCES);
-    run_case(save, "write failure", 0, 1, 0, 0, ENOSPC);
-    run_case(save, "write and close failures", 0, 1, 1, 0, ENOSPC);
-    run_case(save, "close failure", 0, 0, 1, 0, EIO);
-    run_case(save, "rename failure", 0, 0, 0, 1, EROFS);
-    run_case(save, "success", 0, 0, 0, 0, 0);
-    snprintf(path, sizeof path, "%s.sync", save); unlink(path); rmdir(folder);
+    if (!mkdtemp(dir)) return 1;
+    char file[PATH_MAX], cloud[PATH_MAX], bundle[PATH_MAX];
+    snprintf(save, sizeof save, "%s/save", dir); snprintf(file, sizeof file, "%s/data", save);
+    snprintf(path, sizeof path, "%s.sync", save); snprintf(temp, sizeof temp, "%s.tmp", path);
+    snprintf(cloud, sizeof cloud, "%s/TEST", dir); snprintf(bundle, sizeof bundle, "%s/save.dmsync", cloud);
+    if (mkdir(save, 0700) || mkdir(cloud, 0700) || setenv("DM_SAVE_SYNC", dir, 1)) return 1;
+    FILE *f = fopen(file, "w"); if (!f || fputs("data", f) < 0 || fclose(f) || ss_pack(save, "test", bundle, &meta)) return 1;
+    run_case("open failure", 1, 0, 0, 0, EACCES);
+    run_case("write failure", 0, 1, 0, 0, ENOSPC);
+    run_case("write and close failures", 0, 1, 1, 0, ENOSPC);
+    run_case("close failure", 0, 0, 1, 0, EIO);
+    run_case("rename failure", 0, 0, 0, 1, EROFS);
+    run_case("success", 0, 0, 0, 0, 0);
+    unlink(path); unlink(file); unlink(bundle); rmdir(cloud); rmdir(save); rmdir(dir);
     printf("save-sync metadata: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -141,6 +141,9 @@ pub mod pads;
 pub mod pnk_tune;
 mod rows;
 pub mod save_notice;
+/// cbindgen:ignore
+#[cfg(unix)]
+mod save_sync;
 pub mod sf;
 pub mod single_joy;
 pub mod swkbd;

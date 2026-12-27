@@ -1079,7 +1079,7 @@ int dm_fs_save_busy(void) {
     pthread_mutex_unlock(&g_lock);
     return busy;
 }
-// The cloud sender's copy of a committed save (save_sync.c): a Commit holds both locks for its clone and swap, so the clone taken under them is one whole committed version
+// The cloud sender's copy of a committed save (rt-horizon): a Commit holds both locks for its clone and swap, so the clone taken under them is one whole committed version
 int dm_fs_clone_committed(const char *dir, const char *to) {
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     int r, e;

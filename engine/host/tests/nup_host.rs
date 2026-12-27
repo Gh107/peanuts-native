@@ -18,3 +18,6 @@ core::arch::global_asm!(
 );
 #[path = "../../../crates/rt-companion/src/nup.rs"]
 mod nup;
+#[cfg(unix)]
+#[path = "../../../crates/rt-horizon/src/save_sync.rs"]
+mod save_sync;

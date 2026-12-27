@@ -75,17 +75,17 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `crash.c`, `probe.c`, `hle_cheats.c` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
 | `crash.c`, `probe.c`, `hle_thread.c` | `uc_mcontext->__ss` / `__ns` / `__es` | `uc_mcontext.regs` / `sp` / `pc` / `pstate`; the `fpsimd_context` and `esr_context` records of `__reserved` (`PLAT_UC_*`, `plat_uc_fpsimd`, `plat_uc_esr`) | done |
 | `loader.c`, `hle.c`, `nvn_slots.c` | `getsectiondata(&_mh_execute_header, "__DATA", …)` | ELF sections `swhle`, `swforce`, `swnvn` bounded by `__start_` / `__stop_` (`plat_table`) | done |
-| `loader.c`, `hle_ro.c`, `save_sync.c`, `nvn_program.c` | CommonCrypto SHA-256 | a FIPS 180-4 implementation in `plat_android.c` (`plat_sha256_*`); the program keys: the `sha2` crate (`crates/rt-nvn/src/programs.rs`). No AES or other hash is used by the host | done |
+| `loader.c`, `hle_ro.c`, `rt-horizon/src/save_sync.rs`, `nvn_program.c` | CommonCrypto SHA-256 | a FIPS 180-4 implementation in `plat_android.c` (`plat_sha256_*`); the program keys: the `sha2` crate (`crates/rt-nvn/src/programs.rs`). No AES or other hash is used by the host | done |
 | `nvn_program.c` | `CFDictionary` (program keys) | a table by the program's serial (`crates/rt-nvn/src/programs.rs`) | done |
 | `hle_uemalloc.c` | `malloc_create_zone`, `malloc_zone_*`, `malloc_size`, `malloc_good_size` | the process heap (Scudo) and `malloc_usable_size` (`plat_zone_*`) | done |
 | `hle_audio.c`, `tests/t_audio_spsc.c` | `dispatch_semaphore` | POSIX `sem_t`, `sem_clockwait` (`plat_sem_*`) | done |
 | `hle_cheats.c` | `dispatch_queue` with blocks | a worker thread with a job list; the blocks became functions with a context (`plat_queue_*`) | done |
 | `hle_lifecycle.c` | `dispatch_after`, `DISPATCH_SOURCE_TYPE_SIGNAL` | a sleeping thread; a self-pipe signal handler and a reader thread (`plat_after_ns`, `plat_on_signal`) | done |
-| `hle_fs.c`, `save_sync.c` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
-| `hle_fs.c`, `save_sync.c` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
-| `hle_fs.c`, `save_sync.c` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
+| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
+| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
+| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
 | `hle_fdstat.c` (now `crates/rt-memory/src/fd_log.rs`) | `fcntl(F_GETPATH)`, `getdtablesize` | `/proc/self/fd/N`, `getrlimit(RLIMIT_NOFILE)` | done |
-| `save_sync.c` | `sysctlbyname("hw.model")`, `st_mtimespec` | `ro.product.manufacturer` + `ro.product.model`, `st_mtime` | done |
+| `rt-horizon/src/save_sync.rs` | `sysctlbyname("hw.model")`, `st_mtimespec` | `ro.product.manufacturer` + `ro.product.model`, `st_mtime` | done |
 | `hle_hid.c` | `mergesort` (BSD) | a stable merge sort (`plat_sort_stable`) | done |
 | `hle_audio.c` | AudioToolbox `AudioUnit` (DefaultOutput / RemoteIO) | AAudio (`AAudioStreamBuilder`, a data callback that calls the existing `pull_device`) | done (not run on a phone) |
 | `hle_movie.c` | AudioToolbox `AudioConverter` (AAC) | `AMediaCodec` `audio/mp4a-latm` with csd-0 = the AudioSpecificConfig (`crates/rt-horizon/src/movie_aac.rs`) | done (not run on a phone) |
