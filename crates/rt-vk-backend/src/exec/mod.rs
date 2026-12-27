@@ -28,6 +28,7 @@ pub mod clears;
 pub mod completion;
 pub mod conditions;
 pub mod copies;
+pub mod instance;
 pub mod kept_targets;
 pub mod meshes;
 pub mod queries;

@@ -543,6 +543,56 @@ extern int g_vattr_clear;
 #define PN_VKB_UNSCALE_STANDIN 4
 
 /**
+ * Maximum number of consecutive draw records merged into a single instanced draw.
+ */
+#define PN_VKB_INSTANCE_MAX_BATCH 256
+
+/**
+ * `DM_VK_INSTANCE` is enabled.
+ */
+#define PN_VKB_INST_ENABLED (1 << 0)
+
+/**
+ * Caller verified bound shaders and state (fail closed when unset).
+ */
+#define PN_VKB_INST_STATE_KNOWN (1 << 1)
+
+/**
+ * Bound shader writes storage buffer, storage image, atomic, or global write log.
+ */
+#define PN_VKB_INST_SHADER_RW (1 << 2)
+
+/**
+ * Bound shader reads `gl_DrawID` / `DrawIndex`.
+ */
+#define PN_VKB_INST_DRAW_ID (1 << 3)
+
+/**
+ * Bound shader reads `c0 + DMSH_C0_BASE_INSTANCE` (`gl_BaseInstance` / zero-based `gl_InstanceID`).
+ */
+#define PN_VKB_INST_BASE_INSTANCE (1 << 4)
+
+/**
+ * Transform feedback is active.
+ */
+#define PN_VKB_INST_TF_ON (1 << 5)
+
+/**
+ * Mesh draw or mesh stage bound.
+ */
+#define PN_VKB_INST_MESH (1 << 6)
+
+/**
+ * At least one active vertex stream uses `divisor > 1`.
+ */
+#define PN_VKB_INST_DIVISOR_GT1 (1 << 7)
+
+/**
+ * GPU conditional rendering is active.
+ */
+#define PN_VKB_INST_COND_ACTIVE (1 << 8)
+
+/**
  * `NVN_PRIM_MESH`.
  */
 #define PN_VKB_PRIM_MESH 256
@@ -3094,6 +3144,14 @@ typedef struct PnVkbCopyHost {
      */
     const PN_ATOMIC(uint64_t) *decoded;
 } PnVkbCopyHost;
+
+/**
+ * Snapshot of cumulative coalescer counters.
+ */
+typedef struct PnVkbInstStats {
+    uint64_t batches;
+    uint64_t draws;
+} PnVkbInstStats;
 
 /**
  * What the look needs of the replay beside the clears' and the copies' callbacks.
@@ -6904,6 +6962,69 @@ uint32_t pn_vkb_buffer_texture(const void *c,
 uint32_t pn_vkb_texture_copy(const void *c,
                              bool scaled,
                              uint32_t scale);
+
+/**
+ * Checks whether two `p_draw` records can be merged into one instanced draw (C ABI).
+ *
+ * # Safety
+ * `cur` and `next` must point to readable `p_draw` structs when non-null.
+ */
+bool pn_vkb_instance_can_merge_draw(const void *cur, const void *next, uint32_t flags);
+
+/**
+ * Checks whether two `p_draw_idx` records can be merged into one instanced draw (C ABI).
+ *
+ * # Safety
+ * `cur` and `next` must point to readable `p_draw_idx` structs when non-null.
+ */
+bool pn_vkb_instance_can_merge_draw_idx(const void *cur, const void *next, uint32_t flags);
+
+/**
+ * Returns cumulative coalescer counters.
+ */
+struct PnVkbInstStats pn_vkb_instance_stats_get(void);
+
+/**
+ * Formats delta coalescer stats since the last call into `out`; empty string when zero batches.
+ *
+ * # Safety
+ * `out` points to `cap` writable bytes (or null / `cap == 0`).
+ */
+void pn_vkb_instance_stats(char *out, size_t cap, double frames);
+
+/**
+ * Walks consecutive identical direct `OP_DRAW` / `OP_DRAW_IDX` records starting at `record`.
+ *
+ * Returns the number of merged draw records (`1` when disabled, unsafe, or non-mergeable).
+ * When the return value is `> 1`:
+ * - Writes the merged `PDraw` or `PDrawIdx` to `out_draw`.
+ * - Writes the extra byte offset to skip (sum of sizes of records `1..merged`) to `out_advance`.
+ *
+ * # Safety
+ * - `record` points to a valid command record followed by valid command records through `OP_END`.
+ * - `out_draw` points to writable `PDraw` (for `OP_DRAW`) or `PDrawIdx` (for `OP_DRAW_IDX`).
+ * - `out_advance` is writable (may be null).
+ */
+uint32_t pn_vkb_instance_coalesce_step(const uint8_t *record,
+                                       uint32_t flags,
+                                       uint32_t max_batch,
+                                       void *out_draw,
+                                       size_t *out_advance);
+
+/**
+ * Convenience entry point for `vka_exec.c`: derives conservative shader/state flags from
+ * `state` and `prog_serials` (`vs, fs, gs, tcs, tes`), then calls [`pn_vkb_instance_coalesce_step`].
+ *
+ * # Safety
+ * Same requirements as [`pn_vkb_instance_coalesce_step`], plus `state` and `prog_serials` (5 u64s)
+ * must be readable when non-null.
+ */
+uint32_t pn_vkb_instance_coalesce(const uint8_t *record,
+                                  const struct PnVkbState *state,
+                                  const uint64_t *prog_serials,
+                                  uint32_t extra_flags,
+                                  void *out_draw,
+                                  size_t *out_advance);
 
 /**
  * Copies the textures `targets` name into the queue's own and has it name those. No pass over them is open.

@@ -1498,6 +1498,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_DEPTH_OFF_OP", "0"),
         ("DM_VK_DEPTH_EQ_RELAX", "1"),
         ("DM_VK_BIND_REUSE", "0"),
+        ("DM_VK_INSTANCE", "1"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());
@@ -1541,6 +1542,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.nanscan_dump_w.load(Ordering::Acquire), 1024);
     assert!(live.nanscan_dump_active.load(Ordering::Acquire));
 
+    assert!(live.instance_coalesce.load(Ordering::Acquire));
     assert_eq!(live.xp_ts_mask.load(Ordering::Acquire), 3);
 
     // Every live debug flag should now be set in debug_flags

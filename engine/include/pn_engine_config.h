@@ -1685,6 +1685,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) bind_reuse;
     /**
+     * `DM_VK_INSTANCE`: merge consecutive identical direct draws with contiguous `firstInstance` (default `false`).
+     */
+    PN_ATOMIC(bool) instance_coalesce;
+    /**
      * `DM_VK_TBUF_GW`: track storage texel buffer writes across reads (default `true`).
      */
     PN_ATOMIC(bool) tbuf_gw;
