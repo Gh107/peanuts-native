@@ -2059,14 +2059,13 @@ impl SpvModule {
                         store_class_in(self, body, &defs, x[1]),
                         Some(SC_FUNCTION | SC_PRIVATE)
                     );
-                if op == OP_LABEL
+                if (op == OP_LABEL
                     || is_run_breaker(op)
                     || op == OP_FUNCTION_CALL
-                    || is_nonlocal_store
+                    || is_nonlocal_store)
+                    && !cur.is_empty()
                 {
-                    if !cur.is_empty() {
-                        runs.push((f, std::mem::take(&mut cur)));
-                    }
+                    runs.push((f, std::mem::take(&mut cur)));
                 }
             }
             if !cur.is_empty() {

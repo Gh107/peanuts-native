@@ -12,7 +12,7 @@ import ctypes, hashlib, os, subprocess, sys
 import vk_android_spv as spv
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUST_SOURCE = '4a6542c6ffaf701815d8d918525c317d5139f20105db932d74a4f306057cf41b'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
+RUST_SOURCE = '370888ff707cfdfda069e649fd12707748868ceaaac2ce4a367e62d31bac85b2'   # crates/spv-passes/src (packer/tests/test_vk_android_spvn_rust.py checks it)
 CRATES = os.path.join(HERE, '..', 'crates')
 RUST_SRC = os.path.join(CRATES, 'spv-passes', 'src')
 
