@@ -465,18 +465,25 @@ pub fn memu_payload_direct_ok(w: &[u32], payload: u32) -> bool {
                 return false;
             }
         }
-        if op == OP_GROUP_DECORATE || op == OP_GROUP_MEMBER_DECORATE {
+        if op == OP_GROUP_DECORATE {
             for &id in &w[i + 1..i + len] {
                 if (id as usize) < bound && kind[id as usize] != 0 {
                     return false;
                 }
             }
+        } else if op == OP_GROUP_MEMBER_DECORATE {
+            if len >= 2 {
+                for &id in w[i + 2..i + len].iter().step_by(2) {
+                    if (id as usize) < bound && kind[id as usize] != 0 {
+                        return false;
+                    }
+                }
+            }
         } else if op == OP_DECORATE_ID {
-            let target = w[i + 1] as usize;
-            if target < bound && kind[target] != 0 && target != payload as usize {
+            if len < 4 {
                 return false;
             }
-            for &id in &w[i + 2..i + len] {
+            for &id in &w[i + 3..i + len] {
                 if (id as usize) < bound && kind[id as usize] != 0 {
                     return false;
                 }
@@ -856,12 +863,7 @@ mod tests {
         base.extend(ins(OP_VARIABLE, &[9, 2, SC_TASK_PAYLOAD_EXT]));
         base.extend(ins(OP_FUNCTION, &[3, 1, 0, 4]));
         base.extend(ins(OP_LABEL, &[11]));
-        base.extend(ins(OP_ACCESS_CHAIN, &[10, 12, 2]));
-        let _ = base.pop();
-        let _ = base.pop();
-        let _ = base.pop();
-        let _ = base.pop();
-        // Rebuild clean 0-index alias %15 -> element %12 -> OpLoad %13.
+        // Clean 0-index alias %15 -> element %12 -> OpLoad %13.
         base.extend(ins(OP_ACCESS_CHAIN, &[9, 15, 2]));
         base.extend(ins(OP_ACCESS_CHAIN, &[10, 12, 15, 7]));
         base.extend(ins(OP_LOAD, &[5, 13, 12]));
@@ -877,7 +879,13 @@ mod tests {
         assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE, &[15, DEC_RELAXED_PRECISION])), 2));
         assert!(!memu_payload_direct_ok(&with_dec(ins(OP_GROUP_DECORATE, &[16, 2])), 2));
         assert!(!memu_payload_direct_ok(&with_dec(ins(OP_GROUP_MEMBER_DECORATE, &[16, 2, 0])), 2));
+        // Member literal equal to payload ID (2) on a non-payload target (17) is not a payload reference.
+        assert!(memu_payload_direct_ok(&with_dec(ins(OP_GROUP_MEMBER_DECORATE, &[16, 17, 2])), 2));
         assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[16, 47, 2])), 2));
+        // Decoration enum literal equal to payload ID (2) in OpDecorateId is not a payload reference.
+        assert!(memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[16, 2, 7])), 2));
+        // Malformed len == 1 OpDecorateId fails closed without panicking.
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[])), 2));
     }
 
     #[test]

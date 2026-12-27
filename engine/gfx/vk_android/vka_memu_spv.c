@@ -702,9 +702,12 @@ uint32_t *vka_memu_fs_flat(const uint32_t *w, size_t nw, size_t *out_nw, char *e
 uint64_t vka_memu_vs_locs(const vka_memu_layout *L) { return L ? pn_pso_memu_vs_locs(L->vloc, L->nvloc, L->ploc, L->nploc) : 0; }
 int vka_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask) { return pn_pso_memu_fs_input_locs(w, nw, mask); }
 void vka_memu_stats_fmt(char *b, size_t n, uint64_t nd, uint64_t nb, uint64_t ns, uint64_t nk, uint64_t nc, uint64_t nx, uint64_t nr) {
+    static uint64_t nh0, nf0;
     uint64_t nh = atomic_load_explicit(&vka_memu_n_dp_hit, memory_order_relaxed);
     uint64_t nf = atomic_load_explicit(&vka_memu_n_dp_fb, memory_order_relaxed);
-    if (!nb && !nd && !nh && !nf) { if (n) b[0] = 0; return; }
+    if (!nb && !nd && nh == nh0 && nf == nf0) { if (n) b[0] = 0; return; }
+    nh0 = nh;
+    nf0 = nf;
     snprintf(b, n, "mesh draws through compute: %llu draws in %llu batches (%.1f a batch), %llu render passes split for one, %llu not prepared; %llu draws prepared past a game barrier (DM_VK_MESH_EMU_BAR), %llu of them dropped at a barrier that ended the pass; %llu compute barriers besides one full barrier a batch; direct payload %llu direct, %llu fallback",
              (unsigned long long)nd, (unsigned long long)nb, nb ? (double)nd / (double)nb : 0.0, (unsigned long long)ns, (unsigned long long)nk, (unsigned long long)nc, (unsigned long long)nx, (unsigned long long)nr, (unsigned long long)nh, (unsigned long long)nf);
 }
