@@ -7,17 +7,21 @@ enum { MEMU_MAX = VKA_MEMU_ORDER_MAX };
 typedef struct { int ok, rec, indexed, points, task, mesh; vka_shader *vs, *ts, *ms, *tcs, *mcs; vka_layout tl, ml; VkPipeline tp, mp; } memu_ent;
 static struct { int live, ntask, bars, rw, xfer, setup, dist; vka_memu_order o; memu_ent e[MEMU_MAX]; uint16_t bar[MEMU_MAX]; vka_span rec; VkBuffer arena, ctl; uint32_t cap; } MB;
 static memu_ent *g_memu_cur;
+static struct { VkDevice dev; const vka_shader *cs; uint64_t key; vka_layout lay; VkPipeline p; } g_mpc[64];
+static int memu_pipe(vka_shader *cs, vka_layout *lay, VkPipeline *p) {
+    typeof(g_mpc[0]) *c = &g_mpc[(cs->key ^ (cs->key >> 6)) & 63];
+    if (c->dev == V.dev && c->cs == cs && c->key == cs->key && c->p) { *lay = c->lay; *p = c->p; return 1; }
+    vka_shader *c5[VKA_NSTAGE] = {0}; c5[5] = cs; if (!vka_layout_of(c5, 1, lay) || !(*p = vka_cs_pipeline(cs, lay))) return 0;
+    *c = (typeof(g_mpc[0])){V.dev, cs, cs->key, *lay, *p}; return 1; }
 uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar;   // entries made past a game barrier, entries dropped at a barrier not taken in the pass, the batches' own barriers
-// bit 0: not hoistable past a game barrier; bit 1: writes memory (memu_bar(1) keeps ALL_COMMANDS)
-static int memu_bflags(const vka_shader *s) {
+static int memu_bflags(const vka_shader *s) {   // bit 0: not hoistable past a game barrier; bit 1: writes memory (memu_bar(1) keeps ALL_COMMANDS)
     if (!s || !s->e || !s->b) return (s && s->e && s->e->bind_count) ? 3 : 0;
     int f = 0;
     for (unsigned i = 0; i < s->e->bind_count; i++)
         f |= (int)pn_vkb_mesh_bind_flags(s->b[i].kind, s->b[i].flags);
     return f;
 }
-// A game barrier the replay met (vka_exec.c); kept: taken inside the open pass (vka_rp_game_barrier). One not taken there ended the pass with a full barrier, or came
-void vka_memu_bar_met(int kept) {
+void vka_memu_bar_met(int kept) {   // A game barrier the replay met (vka_exec.c); kept: taken inside the open pass (vka_rp_game_barrier). One not taken there ended the pass with a full barrier, or came
     if (kept) { if (MB.bars < 65535) MB.bars++; return; }
     vka_memu_n_dropped += (uint64_t)vka_memu_order_cut(&MB.o, MB.bar, MB.bars);
 }
@@ -52,8 +56,7 @@ static int memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka_
     vk.vkCmdDispatchIndirect(g_cb, MB.rec.buf, MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + argw) * 4);
     return 1;
 }
-// A helper pass over the batch's records (setup: one invocation each; distribution: one workgroup each)
-static int memu_helper(int dist) {
+static int memu_helper(int dist) {   // A helper pass over the batch's records (setup: one invocation each; distribution: one workgroup each)
     VkPipeline ps, pd; VkPipelineLayout pl; VkDescriptorSetLayout sl;
     if (!vka_memu_helpers(&ps, &pd, &pl, &sl)) return 0;
     VkDescriptorSet set = VK_NULL_HANDLE;
@@ -80,8 +83,7 @@ static int memu_helper(int dist) {
     }
     return 1;
 }
-// The barriers between a batch's steps order only its own compute work (the setup, task, distribution and mesh dispatches write the records and the arena; the next step reads them, as shader reads and as dispatch arguments), so they are compute to compute and indirect; the last one hands the mesh output to the draws (index and vertex reads, the draw arguments) and the mesh shaders' own storage writes to whatever comes after: from compute (and the transfers of images first used in the batch) to everything. The setup barrier is scoped to transfer and compute writes into compute when DM_VK_BAR_SCOPED is on (full otherwise). A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a dispatch fewer
-static void memu_bar(int mode) {
+static void memu_bar(int mode) {   // The barriers between a batch's steps order only its own compute work (the setup, task, distribution and mesh dispatches write the records and the arena; the next step reads them, as shader reads and as dispatch arguments), so they are compute to compute and indirect; the last one hands the mesh output to the draws (index and vertex reads, the draw arguments) and the mesh shaders' own storage writes to whatever comes after: from compute (and the transfers of images first used in the batch) to everything. The setup barrier is scoped to transfer and compute writes into compute when DM_VK_BAR_SCOPED is on (full otherwise). A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a dispatch fewer
     uint32_t ss, sa, ds, da;
     pn_vkb_mesh_barrier((uint32_t)mode, MB.rw != 0, MB.xfer != 0, vka_bar_scoped() != 0, &ss, &sa, &ds, &da);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = sa, .dstAccessMask = da};
@@ -90,8 +92,7 @@ static void memu_bar(int mode) {
     if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + mode);   // (DM_VK_GPUPROF: a step ends here)
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
-// MEMU_ADD returns 0 when look-ahead stops before this draw (not hoistable), else 1; MEMU_SETUP returns 1 if the batch has task draws, else 0.
-int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc) {
+int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc) {   // MEMU_ADD returns 0 when look-ahead stops before this draw (not hoistable), else 1; MEMU_SETUP returns 1 if the batch has task draws, else 0.
     if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = MB.ntask = MB.bars = MB.rw = MB.xfer = MB.setup = MB.dist = 0; g_memu_cur = NULL; return 1; }
     if (phase == MEMU_ADD) {
         if (MB.o.n == MEMU_MAX || !g_cb) return 1;
@@ -118,9 +119,8 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         if (!mi || (ts && !ti)) return 1;
         E->ts = ts; E->ms = ms; E->vs = vka_memu_vs_of(ms); E->mcs = vka_memu_cs_of(ms, !vka_depth_zero()); E->tcs = ts ? vka_memu_cs_of(ts, 0) : NULL;
         if (!E->vs || !E->mcs || (ts && !E->tcs)) return 1;
-        vka_shader *c5[VKA_NSTAGE] = {0};
-        c5[5] = E->mcs; if (!vka_layout_of(c5, 1, &E->ml) || !(E->mp = vka_cs_pipeline(E->mcs, &E->ml))) return 1;
-        if (ts) { c5[5] = E->tcs; if (!vka_layout_of(c5, 1, &E->tl) || !(E->tp = vka_cs_pipeline(E->tcs, &E->tl))) return 1; }
+        if (!memu_pipe(E->mcs, &E->ml, &E->mp)) return 1;
+        if (ts && !memu_pipe(E->tcs, &E->tl, &E->tp)) return 1;
         vka_memu_rec_mesh(&mi->L, r);
         r[VKA_MEMU_R_FLAGS] |= ts ? VKA_MEMU_F_TASK : 0; r[VKA_MEMU_R_WT] = ts ? ti->L.payload_words : 0;
         r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;

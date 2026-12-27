@@ -46,6 +46,11 @@ pub enum RuleKind {
     /// `splits_ptr = *(u64*)(base + b)`, cache original splits in a bounded table keyed by `base`,
     /// cap `splits[n] <= range`, and linearly pull down inner splits exceeding their share.
     ClampCascadeSplitsF32,
+    /// Like [`Self::ClampCascadeSplitsF32`], but also reads an optional `<key>_count` override
+    /// (`1..=orig_count`; unset/0 or `>= orig_count` keeps `orig_count`). Writes the clamped count
+    /// `m` back to `[base + off]`, remaps `splits[m] = orig[orig_count]`, and clamps
+    /// `splits[m] <= range`. Restores both count and splits when raised or unset.
+    ClampCascadeCountSplitsF32,
     /// Clamp `u32` at `[r[reg] + off]` to `[min_v, upper]`, optionally remembering the original
     /// value when `a != 0`.
     ClampU32Field,
@@ -100,6 +105,8 @@ pub struct TuneRule {
     pub default_v: i32,
     /// Precomputed effective parameter (`override` or `default_v`) when in valid range.
     effective: Option<i32>,
+    /// Optional `<key>_count` override for [`RuleKind::ClampCascadeCountSplitsF32`] (`1..=4`).
+    effective_count: Option<i32>,
 }
 
 impl TuneRule {
@@ -108,6 +115,7 @@ impl TuneRule {
         match self.kind {
             RuleKind::ScaleF32Load
             | RuleKind::ClampCascadeSplitsF32
+            | RuleKind::ClampCascadeCountSplitsF32
             | RuleKind::ClampU32Field
             | RuleKind::ClampF32Field => (self.min_v, self.max_v),
             RuleKind::ScaleU32Field | RuleKind::ScaleF32Field => {
@@ -125,6 +133,15 @@ impl TuneRule {
         let raw = overrides.get(&self.key).copied().unwrap_or(self.default_v);
         (raw >= lo && raw <= hi).then_some(raw)
     }
+
+    fn resolve_effective_count(&self, overrides: &HashMap<String, i32>) -> Option<i32> {
+        if self.kind != RuleKind::ClampCascadeCountSplitsF32 {
+            return None;
+        }
+        let count_key = format!("{}_count", self.key);
+        let raw = overrides.get(&count_key).copied()?;
+        (1..=MAX_CASCADE_COUNT as i32).contains(&raw).then_some(raw)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,7 +149,8 @@ struct CascadeEntry {
     site_id: u16,
     base: u64,
     splits_ptr: u64,
-    count: usize,
+    orig_count: usize,
+    written_count: usize,
     orig: [f32; MAX_SPLIT_FLOATS],
     last_written: [f32; MAX_SPLIT_FLOATS],
     stamp: u64,
@@ -289,6 +307,7 @@ fn parse_kind(s: &str) -> Option<RuleKind> {
     match s {
         "scale_f32_load" => Some(RuleKind::ScaleF32Load),
         "clamp_cascade_splits_f32" => Some(RuleKind::ClampCascadeSplitsF32),
+        "clamp_cascade_count_splits_f32" => Some(RuleKind::ClampCascadeCountSplitsF32),
         "clamp_u32_field" => Some(RuleKind::ClampU32Field),
         "scale_u32_field" => Some(RuleKind::ScaleU32Field),
         "scale_f32_field" => Some(RuleKind::ScaleF32Field),
@@ -327,7 +346,7 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
                 return None;
             }
         }
-        RuleKind::ClampCascadeSplitsF32 => {
+        RuleKind::ClampCascadeSplitsF32 | RuleKind::ClampCascadeCountSplitsF32 => {
             if off % 4 != 0
                 || off > MAX_FIELD_OFF
                 || a < 0
@@ -400,6 +419,7 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
         max_v,
         default_v,
         effective: None,
+        effective_count: None,
     })
 }
 
@@ -471,6 +491,7 @@ impl TuneEngine {
                 continue;
             }
             rule.effective = rule.resolve_effective(overrides);
+            rule.effective_count = rule.resolve_effective_count(overrides);
             rules.push(rule);
             if rules.len() >= MAX_RULES {
                 break;
@@ -497,6 +518,7 @@ impl TuneEngine {
     pub fn set_overrides(&mut self, overrides: &HashMap<String, i32>) {
         for rule in &mut self.rules {
             rule.effective = rule.resolve_effective(overrides);
+            rule.effective_count = rule.resolve_effective_count(overrides);
         }
     }
 
@@ -528,7 +550,11 @@ impl TuneEngine {
             }
             RuleKind::ClampCascadeSplitsF32 => {
                 // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
-                unsafe { self.apply_clamp_cascade_splits(rule, regs[idx]) };
+                unsafe { self.apply_clamp_cascade_splits(rule, regs[idx], false) };
+            }
+            RuleKind::ClampCascadeCountSplitsF32 => {
+                // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
+                unsafe { self.apply_clamp_cascade_splits(rule, regs[idx], true) };
             }
             RuleKind::ClampU32Field => {
                 // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
@@ -593,7 +619,7 @@ impl TuneEngine {
         });
     }
 
-    unsafe fn apply_clamp_cascade_splits(&self, rule: &TuneRule, base: u64) {
+    unsafe fn apply_clamp_cascade_splits(&self, rule: &TuneRule, base: u64, clamp_count: bool) {
         if base == 0 {
             return;
         }
@@ -614,7 +640,8 @@ impl TuneEngine {
         if raw_n < 1 || max_casc < 1 {
             return;
         }
-        let n = raw_n.min(max_casc).min(MAX_CASCADE_COUNT as i32) as usize;
+        let max_n = max_casc.min(MAX_CASCADE_COUNT as i32) as usize;
+        let n = (raw_n as usize).min(max_n);
         let count = n + 1;
 
         let splits_ptr = unsafe { (ptr_addr as *const u64).read() };
@@ -635,46 +662,71 @@ impl TuneEngine {
         }
 
         let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
-        let orig = match tables.find_cascade(rule.site_id, base) {
-            Some(entry)
-                if entry.splits_ptr == splits_ptr
-                    && entry.count == count
-                    && (bits_equal_slice(&cur[..count], &entry.last_written[..count])
-                        || bits_equal_slice(&cur[..count], &entry.orig[..count])) =>
-            {
-                entry.orig
-            }
-            _ => {
-                if rule.effective.is_none() {
+        let matched = tables.find_cascade(rule.site_id, base).copied().filter(|e| {
+            e.splits_ptr == splits_ptr
+                && e.orig_count >= 2
+                && e.orig_count <= max_n + 1
+                && ((e.written_count == count
+                    && bits_equal_slice(&cur[..count], &e.last_written[..count]))
+                    || (e.orig_count == count
+                        && bits_equal_slice(&cur[..count], &e.orig[..count])))
+        });
+
+        let (orig_count, orig) = match matched {
+            Some(entry) => (entry.orig_count, entry.orig),
+            None => {
+                if rule.effective.is_none() && (!clamp_count || rule.effective_count.is_none()) {
                     return;
                 }
-                cur
+                (count, cur)
             }
         };
 
+        let orig_n = orig_count - 1;
+        let m = if clamp_count {
+            match rule.effective_count {
+                Some(c) if c >= 1 => (c as usize).min(orig_n),
+                _ => orig_n,
+            }
+        } else {
+            orig_n
+        };
+        let written_count = m + 1;
+
         let mut out = orig;
+        if m < orig_n {
+            out[m] = orig[orig_n];
+        }
         if let Some(range_i32) = rule.effective {
-            if range_i32 <= 0 {
+            if !clamp_count && (range_i32 <= 0 || (range_i32 as f32) <= orig[0]) {
                 return;
             }
-            let range = range_i32 as f32;
-            if range <= orig[0] {
-                return;
-            }
-            if orig[n] > range {
-                out[n] = range;
-                let start = orig[0];
-                let span = range - start;
-                for (i, slot) in out.iter_mut().enumerate().take(n).skip(1) {
-                    let share = start + span * (i as f32) / (n as f32);
-                    if *slot > share {
-                        *slot = share;
+            if range_i32 > 0 && (range_i32 as f32) > orig[0] {
+                let range = range_i32 as f32;
+                if out[m] > range {
+                    out[m] = range;
+                    let start = orig[0];
+                    let span = range - start;
+                    for (i, slot) in out.iter_mut().enumerate().take(m).skip(1) {
+                        let share = start + span * (i as f32) / (m as f32);
+                        if *slot > share {
+                            *slot = share;
+                        }
                     }
                 }
             }
         }
 
-        for (i, &val) in out.iter().take(count).enumerate() {
+        if clamp_count && raw_n != m as i32 {
+            // SAFETY: `n_addr` is non-null, 4-byte aligned, and writable per contract.
+            unsafe { (n_addr as *mut i32).write(m as i32) };
+        }
+        let write_len = if clamp_count {
+            orig_count
+        } else {
+            written_count
+        };
+        for (i, &val) in out.iter().take(write_len).enumerate() {
             // SAFETY: checked above; `splits_ptr` is aligned and writable per contract.
             unsafe { (splits_ptr as *mut f32).add(i).write(val) };
         }
@@ -684,7 +736,8 @@ impl TuneEngine {
             site_id: rule.site_id,
             base,
             splits_ptr,
-            count,
+            orig_count,
+            written_count,
             orig,
             last_written: out,
             stamp,
@@ -1306,6 +1359,101 @@ mod tests {
                 assert_eq!(splits[i].to_bits(), bad[i].to_bits());
             }
         }
+    }
+
+    #[test]
+    fn clamp_cascade_count_splits_clamps_restores_and_caps_at_original() {
+        #[repr(C, align(8))]
+        struct Obj {
+            n: i32,
+            max_n: i32,
+            splits_ptr: u64,
+        }
+
+        let tsv = format!(
+            "2\t{BUILD_A}\tclamp_cascade_count_splits_f32\tshadow\t1\t0\t4\t8\t0\t10\t5000\t0\n"
+        );
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+
+        let mut splits = [2.0f32, 15.0, 30.0, 60.0];
+        let mut obj = Obj {
+            n: 3,
+            max_n: 4,
+            splits_ptr: splits.as_mut_ptr() as u64,
+        };
+        let mut regs = [0u64; 4];
+        regs[1] = (&raw mut obj) as u64;
+
+        // 3 -> 2 cascades with range clamp 60 -> 25.
+        // out[2] = min(orig[3]=60, 25) = 25; inner share[1] = 2 + (25-2)*1/2 = 13.5 < 15.
+        engine.set_overrides(&parse_overrides("shadow=25,shadow_count=2"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 2);
+        assert!((splits[0] - 2.0).abs() < 1e-4);
+        assert!((splits[1] - 13.5).abs() < 1e-4);
+        assert!((splits[2] - 25.0).abs() < 1e-4);
+        assert!((splits[3] - 60.0).abs() < 1e-4);
+
+        // Repeating the same call must not compound or lose original count/splits.
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 2);
+        assert!((splits[1] - 13.5).abs() < 1e-4);
+        assert!((splits[2] - 25.0).abs() < 1e-4);
+
+        // Raising back 2 -> 3 and range 25 -> 60 restores both count and splits exactly.
+        engine.set_overrides(&parse_overrides("shadow=60,shadow_count=3"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert_eq!(splits, [2.0, 15.0, 30.0, 60.0]);
+
+        // Clamp 3 -> 2 with count only (range unset) remaps splits[2] = orig[3] = 60.
+        engine.set_overrides(&parse_overrides("shadow_count=2"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 2);
+        assert_eq!(splits, [2.0, 15.0, 60.0, 60.0]);
+
+        // Asking for count=4 (> orig_count-1 = 3) restores to original 3, never exceeds it.
+        engine.set_overrides(&parse_overrides("shadow_count=4"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert_eq!(splits, [2.0, 15.0, 30.0, 60.0]);
+
+        // Setting count=0 also keeps original count (3).
+        engine.set_overrides(&parse_overrides("shadow_count=2,shadow=25"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 2);
+        engine.set_overrides(&parse_overrides("shadow_count=0,shadow=60"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert_eq!(splits, [2.0, 15.0, 30.0, 60.0]);
+
+        // Unset <key>_count keeps orig_count (3) while still clamping range.
+        engine.set_overrides(&parse_overrides("shadow=26"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert!((splits[0] - 2.0).abs() < 1e-4);
+        assert!((splits[1] - 10.0).abs() < 1e-4);
+        assert!((splits[2] - 18.0).abs() < 1e-4);
+        assert!((splits[3] - 26.0).abs() < 1e-4);
+
+        // Disabling restores full original state cleanly.
+        engine.set_overrides(&HashMap::new());
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert_eq!(splits, [2.0, 15.0, 30.0, 60.0]);
+
+        // Existing count=2 -> count=1 works and never goes below 1.
+        engine.set_overrides(&parse_overrides("shadow_count=1,shadow=40"));
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 1);
+        assert!((splits[0] - 2.0).abs() < 1e-4);
+        assert!((splits[1] - 40.0).abs() < 1e-4);
+
+        // Unsetting both restores 3 cascades and original splits.
+        engine.set_overrides(&HashMap::new());
+        unsafe { engine.apply(2, &mut regs) };
+        assert_eq!(obj.n, 3);
+        assert_eq!(splits, [2.0, 15.0, 30.0, 60.0]);
     }
 
     #[test]
