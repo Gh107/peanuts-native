@@ -28,12 +28,12 @@ extern int g_vattr_clear;
 /**
  * Hash buckets per stage (power of two).
  */
-#define PN_VKB_REUSE_BUCKETS 64
+#define PN_VKB_REUSE_BUCKETS 256
 
 /**
- * Ways per bucket (2-way LRU -> 128 slots per stage).
+ * Ways per bucket (4-way LRU -> 1,024 slots per stage).
  */
-#define PN_VKB_REUSE_WAYS 2
+#define PN_VKB_REUSE_WAYS 4
 
 /**
  * Maximum number of attachments in `vka_tex_feedback` (`g_fb_im[9]`).
