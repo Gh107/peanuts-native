@@ -13,7 +13,7 @@
 static uint64_t rs = 88172645463325252ull;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs >> 7; }
 #define R(n) ((unsigned)(rnd() % (n)))
-static int failed; static long reads, off_by_one, tilted, taken, unread, eaten, z_sticks, z_triggers;
+static int failed; static long reads, off_by_one, tilted, taken, unread, eaten, shared, z_sticks, z_triggers;
 #define SAME(c, ...) do { if (!(c) && failed++ < 10) { printf("DIFF line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
 
 static const char *const odd[] = {"", " ", "=", "BUTTON_A", "BUTTON_A=", "=A", "BUTTON_A=a", "BUTTON_B=NONEX", "BUTTON_AA=A", "DPAD_UP=UP ", " DPAD_UP=UP", "BUTTON_A=A=B", "BUTTON_MODE=A",
@@ -60,11 +60,16 @@ int main(void) {
         nxin_map_over(&over_a, base ? &a[0] : NULL, own ? &a[1] : NULL); pn_hz_gamepad_map_over(&over_b, base ? &b[0] : NULL, own ? &b[1] : NULL);
         SAME(same_map(&over_a, &over_b), "map %ld over another", i);
         nxin_pad p = {.map = mapped ? &over_a : NULL}; PnGamepad q = {.map = mapped ? &over_b : NULL};
+        int labelled = (int)R(5) - 1, held[NXIN_SRC_N] = {0};   // held: the key of each source that is down
         for (int step = 0; step < 6; step++) {
-            int k = key(), down = (int)R(2), labelled = (int)R(5) - 1, src = nxin_src_of_key(k);
+            int k = key(), down = (int)R(2), src = nxin_src_of_key(k);
             SAME(nxin_pad_button(&p, k, labelled) == pn_hz_gamepad_button(&q, k, labelled), "button of key %d", k);
             SAME((nxin_key_button(k, 0) || (p.map && src >= 0 && (p.map->set & (1u << src)))) == pn_hz_gamepad_has_key(q.map, k), "key %d is the pad's", k);   // nxhost_input_key's test
-            int ua = nxin_pad_key(&p, k, down, labelled), ub = pn_hz_gamepad_key(&q, k, down, labelled);
+            if (src >= 0) held[src] = down ? k : 0;
+            int ua = nxin_pad_key(&p, k, down, labelled); uint64_t c = p.keys;
+            for (int j = 0; j < NXIN_SRC_N; j++) if (held[j]) p.keys |= nxin_pad_button(&p, held[j], labelled);   // the C let a button go with the first of its keys, though another still held it
+            shared += c != p.keys;
+            int ub = pn_hz_gamepad_key(&q, k, down, labelled);
             SAME(!!ua == ub && p.keys == q.keys, "key %d: %d %d", k, ua, ub);
             eaten += ua && !nxin_pad_button(&p, k, labelled);
             int axes[8], n = (int)R(9); float v[8]; for (int j = 0; j < n; j++) { axes[j] = axis_of(); v[j] = value(); }
@@ -85,7 +90,7 @@ int main(void) {
             reads++; tilted += lx && ly;
         }
     }
-    if (!taken || !unread || !eaten || !tilted || !z_sticks || !z_triggers) { printf("a case was never reached: %ld %ld %ld %ld %ld %ld\n", taken, unread, eaten, tilted, z_sticks, z_triggers); failed++; }
+    if (!taken || !unread || !eaten || !shared || !tilted || !z_sticks || !z_triggers) { printf("a case was never reached: %ld %ld %ld %ld %ld %ld %ld\n", taken, unread, eaten, shared, tilted, z_sticks, z_triggers); failed++; }
     printf("gamepad: %ld reads, %ld stick values one step apart: %s\n", reads, off_by_one, failed ? "FAILED" : "as the old C");
     return failed != 0;
 }

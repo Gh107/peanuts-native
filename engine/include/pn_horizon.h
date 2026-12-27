@@ -1675,7 +1675,7 @@ typedef struct PnGamepad {
      */
     const struct PnGamepadMap *map;
     /**
-     * The buttons held from key events.
+     * The buttons held from key events: those of the sources in `held`.
      */
     uint64_t keys;
     /**
@@ -1700,6 +1700,10 @@ typedef struct PnGamepad {
      */
     bool lt_on;
     bool rt_on;
+    /**
+     * The sources held from key events, a bit each. A map can give two of them the same button.
+     */
+    uint32_t held;
     /**
      * What Z and RZ are on a pad that also has RX and RY and no trigger axis: 0 not known yet, [`PN_GAMEPAD_Z_STICK`] or
      * [`PN_GAMEPAD_Z_TRIGGERS`] (`pn_hz_gamepad_axes`).

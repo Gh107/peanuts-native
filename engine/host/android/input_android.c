@@ -33,7 +33,7 @@ static pthread_cond_t g_join_cv = PTHREAD_COND_INITIALIZER;
 static const char g_handheld_tag;
 #define HANDHELD ((const void *)&g_handheld_tag)   // the on-screen controls as the console's handheld controller: player 1's when no controller holds it
 // The connected devices' names and labels: a controller the game let go (DisconnectNpad) or the join screen left out has no player until its next press, which connects it again as it was
-static struct { int device, labelled; char name[64]; uint64_t held; } g_known[32];   // held: the buttons down when the game let it go
+static struct { int device, labelled; char name[64]; uint32_t held; } g_known[32];   // held: the keys down (PnGamepad held) when the game let it go
 static void known_set(int device, const char *name, int labelled) {   // under g_mu
     int k = -1; for (int i = 0; i < 32; i++) if (g_known[i].name[0] && g_known[i].device == device) k = i;
     for (int i = 0; k < 0 && i < 32; i++) if (!g_known[i].name[0]) k = i;
@@ -150,7 +150,7 @@ static void on_assign(int op, int a, int b) {
             b + 1, g_slots.owner[b] ? (int)((intptr_t)g_slots.owner[b] - 0x100000000ll) : -1, g_slots.owner[b] ? g_slots.last[b] : "none");
     } else if (op == DM_PAD_DISCONNECT && a >= 0 && a < DM_PLAYERS && g_slots.owner[a]) {
         int device = (int)((intptr_t)g_slots.owner[a] - 0x100000000ll), k = known_of(device);
-        if (k >= 0) g_known[k].held = g_pad[a].keys;
+        if (k >= 0) g_known[k].held = g_pad[a].held;
         pn_hz_slot_free(&g_slots, g_slots.owner[a]);
         memset(&g_pad[a], 0, sizeof g_pad[a]); dm_pad_set_player(a, 0, 0, 0, 0, 0);
         dm_pad_players(pn_hz_slot_mask(&g_slots)); dm_motion_clear(a); g_pm_cal[a] = (PnPadGyro){0}; g_pm_log[a] = 0;
@@ -216,9 +216,9 @@ bool nxhost_input_key(int device, int keycode, bool down) {
     const PnGamepadMap *m = map_for(owner(device));
     if (!pn_hz_gamepad_has_key(m, keycode)) { pthread_mutex_unlock(&g_mu); return false; }   // BUTTON_C / Z only when mapped
     int k = known_of(device);
-    PnGamepad one = {.map = m}; pn_hz_gamepad_key(&one, keycode, true, k >= 0 ? g_known[k].labelled : 0);   // this event's button
-    bool press = down && !(k >= 0 && g_known[k].held & one.keys);   // Only a new press connects a controller: a release from one that went away made a player of nobody, and one the game let go was back as its button came up (or was repeated)
-    if (k >= 0 && !down) g_known[k].held &= ~one.keys;
+    PnGamepad one = {.map = m}; pn_hz_gamepad_key(&one, keycode, true, k >= 0 ? g_known[k].labelled : 0);   // this event's key
+    bool press = down && !(k >= 0 && g_known[k].held & one.held);   // Only a new press connects a controller: a release from one that went away made a player of nobody, and one the game let go was back as its button came up (or was repeated)
+    if (k >= 0 && !down) g_known[k].held &= ~one.held;
     if (g_joining) {   // the join screen: L, R, A and B as the game's buttons (Button mapping, labels) go to it, nothing to the game
         int q = pn_hz_slot_of(&g_slots, owner(device)); if (q < 0 && press) q = take(device, NULL, 0);
         uint64_t b = pn_hz_gamepad_button(&one, keycode, q >= 0 ? g_labelled[q] : 0);

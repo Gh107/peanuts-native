@@ -114,7 +114,7 @@ pub struct PnGamepadMap {
 pub struct PnGamepad {
     /// Its map, or NULL for the default mapping.
     pub map: *const PnGamepadMap,
-    /// The buttons held from key events.
+    /// The buttons held from key events: those of the sources in `held`.
     pub keys: u64,
     /// The sticks as Android reports them: -1 to 1, y down.
     pub lx: f32,
@@ -130,6 +130,8 @@ pub struct PnGamepad {
     /// The triggers as buttons: on past 0.5, off again at 0.4.
     pub lt_on: bool,
     pub rt_on: bool,
+    /// The sources held from key events, a bit each. A map can give two of them the same button.
+    pub held: u32,
     /// What Z and RZ are on a pad that also has RX and RY and no trigger axis: 0 not known yet, [`PN_GAMEPAD_Z_STICK`] or
     /// [`PN_GAMEPAD_Z_TRIGGERS`] (`pn_hz_gamepad_axes`).
     pub z_kind: i32,
@@ -259,13 +261,18 @@ impl PnGamepad {
 
     /// A key event. True when the key is the pad's: also a source mapped to nothing, which the launcher must not act on.
     fn key(&mut self, keycode: i32, down: bool, labelled: i32) -> bool {
-        let button = self.button(keycode, labelled);
+        let Some(source) = source_of(keycode) else {
+            return false;
+        };
         if down {
-            self.keys |= button;
+            self.held |= 1 << source;
         } else {
-            self.keys &= !button;
+            self.held &= !(1 << source);
         }
-        button != 0 || source_of(keycode).is_some_and(|s| self.entry(s).is_some())
+        self.keys = (0..PN_GAMEPAD_SOURCES)
+            .filter(|s| self.held >> s & 1 != 0)
+            .fold(0, |keys, s| keys | self.button(SOURCES[s].1, labelled));
+        self.entry(source).is_some() || default_button(keycode, labelled) != 0
     }
 
     /// One axis. True when it is used.
@@ -537,6 +544,7 @@ mod tests {
             rt: 0.0,
             lt_on: false,
             rt_on: false,
+            held: 0,
             z_kind: 0,
         }
     }
@@ -610,6 +618,36 @@ mod tests {
         let has = |m: *const _, k| unsafe { pn_hz_gamepad_has_key(m, k) };
         assert!(has(&m, 98) && !has(&m, 101) && !has(std::ptr::null(), 98));
         assert!(has(std::ptr::null(), 96) && !has(&m, 4));
+    }
+
+    #[test]
+    fn a_button_two_keys_press_is_held_until_both_are_up() {
+        let m = parse(b"BUTTON_A=A,BUTTON_B=A").0;
+        let mut p = pad(&m);
+        for (key, down, keys) in [
+            (96, true, A),
+            (97, true, A),
+            (97, true, A), // a repeat
+            (96, false, A),
+            (103, true, A | R),
+            (97, false, R),
+            (97, true, A | R),
+            (103, false, A),
+            (97, false, 0),
+        ] {
+            assert!(p.key(key, down, 0));
+            assert_eq!(p.keys, keys, "key {key}, down {down}");
+        }
+    }
+
+    #[test]
+    fn a_key_held_while_the_map_changes_does_not_stick() {
+        let (first, second) = (parse(b"BUTTON_A=X").0, parse(b"BUTTON_A=Y").0);
+        let mut p = pad(&first);
+        p.key(96, true, 0);
+        p.map = &second;
+        p.key(96, false, 0);
+        assert_eq!(p.keys, 0);
     }
 
     #[test]
