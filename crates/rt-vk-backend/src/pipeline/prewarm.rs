@@ -368,17 +368,13 @@ fn long(s: Option<&PnVkbPipelineShader>) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GameplayBackoffMode {
     Full = 0,
-    SingleWorker = 1,
-    Throttle25ms = 2,
-    Paused = 3,
+    Paused = 1,
 }
 
 impl GameplayBackoffMode {
     fn label(self) -> &'static str {
         match self {
             Self::Full => "full",
-            Self::SingleWorker => "1 worker",
-            Self::Throttle25ms => "1 worker + 25 ms sleep",
             Self::Paused => "paused",
         }
     }
@@ -393,12 +389,12 @@ fn gameplay_backoff_step(
         return GameplayBackoffMode::Full;
     }
     let temp = sample.temp_c_tenths;
-    if temp >= 900 || (was_paused && temp > 820) {
+    if temp >= 800
+        || (was_paused && temp > 720)
+        || sample.mem_pressure >= 1
+        || sample.android_thermal_status > 0
+    {
         GameplayBackoffMode::Paused
-    } else if temp >= 850 {
-        GameplayBackoffMode::Throttle25ms
-    } else if temp >= 800 || sample.mem_pressure >= 1 || sample.android_thermal_status > 0 {
-        GameplayBackoffMode::SingleWorker
     } else {
         GameplayBackoffMode::Full
     }
@@ -442,9 +438,6 @@ impl Run {
             }
             let must_wait = paused_now || (!first && mode != GameplayBackoffMode::Full);
             if !must_wait {
-                if mode == GameplayBackoffMode::Throttle25ms {
-                    sleep(Duration::from_millis(25));
-                }
                 return true;
             }
             if self.low_memory.load(SeqCst)
@@ -1299,45 +1292,40 @@ mod tests {
             gameplay_backoff_step(true, false, s(950, 4, 2)),
             GameplayBackoffMode::Full
         );
-        // Cool gameplay stays at full worker count.
+        // Cool gameplay with no thermal/memory pressure stays at full worker count.
         assert_eq!(
             gameplay_backoff_step(false, true, s(750, 0, 0)),
             GameplayBackoffMode::Full
         );
-        // Single-worker cap triggers on >=80 C, mem_pressure >= 1, or thermal > 0.
+        // Pauses immediately on >=80 C, mem_pressure >= 1, or thermal > 0 to avoid replay preemption.
         assert_eq!(
             gameplay_backoff_step(false, true, s(800, 0, 0)),
-            GameplayBackoffMode::SingleWorker
+            GameplayBackoffMode::Paused
         );
         assert_eq!(
             gameplay_backoff_step(false, true, s(600, 0, 1)),
-            GameplayBackoffMode::SingleWorker
+            GameplayBackoffMode::Paused
         );
         assert_eq!(
             gameplay_backoff_step(false, true, s(600, 1, 0)),
-            GameplayBackoffMode::SingleWorker
+            GameplayBackoffMode::Paused
         );
-        // >=85 C throttles the single worker with a 25 ms sleep.
+        // Hysteresis keeps prewarm paused until <=72.0 C (and no thermal/memory pressure).
         assert_eq!(
-            gameplay_backoff_step(false, true, s(850, 0, 0)),
-            GameplayBackoffMode::Throttle25ms
-        );
-        // >=90 C pauses; stays paused until <=82.0 C (hysteresis).
-        assert_eq!(
-            gameplay_backoff_step(false, true, s(900, 0, 0)),
+            gameplay_backoff_step(true, true, s(750, 0, 0)),
             GameplayBackoffMode::Paused
         );
         assert_eq!(
-            gameplay_backoff_step(true, true, s(850, 0, 0)),
+            gameplay_backoff_step(true, true, s(721, 0, 0)),
             GameplayBackoffMode::Paused
         );
         assert_eq!(
-            gameplay_backoff_step(true, true, s(821, 0, 0)),
-            GameplayBackoffMode::Paused
+            gameplay_backoff_step(true, true, s(720, 0, 0)),
+            GameplayBackoffMode::Full
         );
         assert_eq!(
-            gameplay_backoff_step(true, true, s(820, 0, 0)),
-            GameplayBackoffMode::SingleWorker
+            gameplay_backoff_step(true, true, s(700, 0, 1)),
+            GameplayBackoffMode::Paused
         );
     }
 
