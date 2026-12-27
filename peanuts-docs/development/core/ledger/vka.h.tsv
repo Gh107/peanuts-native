@@ -1,7 +1,7 @@
 line	ref	note	disposition	proof	phase	function
-12	note	getenv/atoi (vka_red_repeat)	open		intake	
+12	note	getenv/atoi (vka_red_repeat)	obsolete	Include label for <stdlib.h> in vka.h:12.	w20	
 22	#6	DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)	open		intake	
-38	PEANUTS	PEANUTS: repeat (above)	open			
+38	PEANUTS	PEANUTS: repeat (above)	obsolete	Inline pointer on VRED_ONCE referring to the vka_red_repeat comment above in vka.h:38.	w20	
 65	note	bounded draw ranges	open		intake	
 74	note	transform feedback (vka_tf.c); NULL without the extension	open		intake	
 120	driver	vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor	open			
@@ -15,7 +15,7 @@ line	ref	note	disposition	proof	phase	function
 147	note	The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	open			
 173	note	the AHardwareBuffer of an NVN texture made from a GL texture, acquired (the caller releases it); NULL for others (vka_gl.c)	open		intake	
 198	note	the worker's fence, or zero for an inline submission that reserves at commit	open		intake	
-208	note	for vka_present_fill's pin (defined below)	open		intake	
+208	note	for vka_present_fill's pin (defined below)	obsolete	Forward-declaration label for struct vka_img (vka.h:208).	w20	
 209	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	open		intake	
 303	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
 308	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
@@ -50,8 +50,8 @@ line	ref	note	disposition	proof	phase	function
 556	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: rt-pso res_scale.rs), read only while DM_RES_SCALE is on	open			
 563	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
 564	PEANUTS	PEANUTS: a program's shader parts made from now (rt-vk-backend pipeline/programs.rs), from nvnProgramSetShaders	open			
-565	PEANUTS	PEANUTS: (vka_shader.c)	open			
-566	PEANUTS	PEANUTS: (rt-vk-backend texture/pool.rs) before a pipeline layout is made	open			
+565	PEANUTS	PEANUTS: (vka_shader.c)	obsolete	Declaration pointer label for vka_shaders_by_keys (vka.h:565); implementation in engine/gfx/vk_android/vka_shader.c.	w20	
+566	PEANUTS	PEANUTS: (rt-vk-backend texture/pool.rs) before a pipeline layout is made	obsolete	Inline wrapper declaration label for vka_tex_bindless_ready -> pn_vkb_pool_ready (vka.h:566); implementation in crates/rt-vk-backend/src/texture/pool.rs.	w20	
 573	note	the library's keys of one stage (count; -1 no library)	open		intake	
 574	note	shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)	open		intake	
 576	note	shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)	open		intake	
@@ -66,7 +66,7 @@ line	ref	note	disposition	proof	phase	function
 666	PEANUTS	PEANUTS: flush deferred inline uniform updates when no pass is open	open			
 671	note	1 = this indirect-count draw can issue all n records as one native multi-draw // bounded draw ranges	open		intake	
 678	note	depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics	open		intake	
-700	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	open		intake	
+700	note	DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)	obsolete	Extern declaration label in vka.h:700; implementation in engine/gfx/vk_android/vka_dev.c.	w20	
 -	note	render conditions the GPU decides (DM_VK_RC_GPU, vka_exec.c): vka_rcg_begin just before a draw's or a dispatch's own vkCmd* (vka_draw.c), vka_rcg_close after it and before a pass ends (the conditional rendering begun inside a pass ends inside it)	test	tests/test_vk_backend_c_state.py::test_clears_and_copies: conditional rendering begins with the first command of a draw under a predicate, once, and ends with the draw or the pass.	intake	
 745	note	an opaque write made by stores through a storage texel buffer (rt-texture texel_buffers.rs)	open		intake	
 746	note	how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)	open		intake	
@@ -78,9 +78,9 @@ line	ref	note	disposition	proof	phase	function
 756	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
 766	note	compute storage image alias copy	obsolete	Include label; held by crates/rt-texture/src/storage_alias.rs	intake	
 767	note	compute storage image alias copy	open		intake	
-773	note	the presented window's origin (vka_exec.c)	open		intake	
+773	note	the presented window's origin (vka_exec.c)	obsolete	Declaration label in vka.h:773; implementation in engine/gfx/vk_android/vka_exec.c.	w20	
 780	note	Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format, and the previous game frame's display-acquire and game-wait durations in seconds), the images to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period) and the output period for the window's frame rate (0 = frame generation off). Present thread only	open		intake	
-808	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	open			
+808	PEANUTS	PEANUTS: NVN transform feedback (vka_tf.c)	obsolete	Section/declaration label in vka.h:808; implementation in engine/gfx/vk_android/vka_tf.c.	w20	
 -	PEANUTS	PEANUTS	obsolete	upstream #3464 removed bare marker comment		
 -	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: whether the next draw begins a query is asked and compared.	intake	
 -	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	test	crates/rt-vk-backend/src/exec/reference.rs::submissions_are_counted_timed_and_completed_as_in_the_c: counted in the statistics, whose counts are compared.	intake	
