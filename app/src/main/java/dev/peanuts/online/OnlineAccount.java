@@ -123,7 +123,7 @@ public final class OnlineAccount {
         tile.setGravity(Gravity.CENTER);
         tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        Icons.tile(tile, "globe");
+        Icons.tile(tile, p.iconName());
         top.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);

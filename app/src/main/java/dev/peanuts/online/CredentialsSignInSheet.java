@@ -122,7 +122,7 @@ final class CredentialsSignInSheet {
         tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         head.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 38), PUi.dp(a, 38)));
-        Icons.tile(tile, "lock");
+        Icons.tile(tile, provider.iconName());
 
         LinearLayout headWords = new LinearLayout(a);
         headWords.setOrientation(LinearLayout.VERTICAL);

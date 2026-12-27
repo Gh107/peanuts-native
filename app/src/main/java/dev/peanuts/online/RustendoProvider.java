@@ -73,6 +73,7 @@ public final class RustendoProvider implements OnlineProvider {
 
     @Override public String id() { return ID; }
     @Override public String displayName() { return DISPLAY; }
+    @Override public String iconName() { return "rustendo"; }
     @Override public String defaultBaseUrl() { return RustendoAccount.DEFAULT_BASE; }
     @Override public String attributionLine() { return ATTRIBUTION; }
     @Override public Set<OnlineCapability> capabilities() { return CAPS; }

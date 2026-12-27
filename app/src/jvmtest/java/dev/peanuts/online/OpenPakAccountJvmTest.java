@@ -152,18 +152,19 @@ public final class OpenPakAccountJvmTest {
             if ("/api/v1/token".equals(path)) {
                 if ("DELETE".equals(ex.getRequestMethod())) {
                     revokeCalled.incrementAndGet();
-                    sendJson(ex, 200, "{}");
+                    ex.sendResponseHeaders(204, -1);
+                    ex.close();
                     return;
                 }
                 int mode = loginMode.get();
                 if (mode == 1) sendJson(ex, 202, "{\"challenge\":\"ch_123\"}");
                 else if (mode == 2) sendJson(ex, 401, "{\"error\":\"invalid_credentials\"}");
                 else if (mode == 3) sendJson(ex, 409, "{\"error\":\"account_deletion_pending\"}");
-                else sendJson(ex, 200, "{\"token\":\"" + SECRET_TOK + "\"}");
+                else sendJson(ex, 201, "{\"token\":\"" + SECRET_TOK + "\"}");
             } else if ("/api/v1/token/2fa".equals(path)) {
                 Map<String, Object> j = NextendoJson.object(body);
                 if ("123456".equals(NextendoJson.str(j, "code", 16)) || "RECOV-AAAA".equals(NextendoJson.str(j, "recovery_code", 32))) {
-                    sendJson(ex, 200, "{\"token\":\"" + SECRET_TOK + "\"}");
+                    sendJson(ex, 201, "{\"token\":\"" + SECRET_TOK + "\"}");
                 } else {
                     sendJson(ex, 401, "{\"error\":\"invalid_code\"}");
                 }
@@ -182,7 +183,8 @@ public final class OpenPakAccountJvmTest {
             } else if ("/api/v1/me/friends/remove".equals(path)) {
                 check(body.contains("acc_88"), "remove uses cached account_id");
                 removedCalled.incrementAndGet();
-                sendJson(ex, 200, "{\"ok\":true}");
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
             } else if ("/api/v1/me/friends/block".equals(path)) {
                 check(body.contains("acc_88"), "block uses cached account_id");
                 blockedCalled.incrementAndGet();

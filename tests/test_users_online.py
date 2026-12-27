@@ -162,6 +162,14 @@ class Wiring(unittest.TestCase):
         self.assertIn('pass.setText("")', cred, 'password field cleared immediately')
         self.assertIn("Arrays.fill(pwd, '\\0')", cred, 'password char array zeroed')
 
+    def test_provider_icons(self):
+        drawable = ROOT / 'app/src/main/res/drawable'
+        for name in ('pi_rustendo.xml', 'pi_openpak.xml'):
+            self.assertTrue((drawable / name).is_file(), name + ' missing')
+        self.assertIn('Icons.tile(tile, p.iconName());', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('public String iconName() { return "rustendo"; }', src(ONLINE / 'RustendoProvider.java'))
+        self.assertIn('public String iconName() { return "openpak"; }', src(ONLINE / 'OpenPakProvider.java'))
+
     def test_starts_as_its_user(self):
         p = src(PLAY)
         self.assertIn('uid = WhoPlaysActivity.startUser(a, a.getIntent(), UsersPort.defaultUid(a));', p)

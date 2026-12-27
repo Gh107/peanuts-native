@@ -74,6 +74,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
 
     @Override public String id() { return ID; }
     @Override public String displayName() { return "OpenPak"; }
+    @Override public String iconName() { return "openpak"; }
     @Override public String defaultBaseUrl() { return OpenPakAccount.DEFAULT_BASE; }
     @Override public String attributionLine() { return OnlineText.SERVICE_OPENPAK; }
     @Override public boolean enabled() { return dev.peanuts.app.BuildConfig.OPENPAK; }

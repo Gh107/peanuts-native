@@ -216,12 +216,16 @@ final class OpenPakAccount {
         if (r.code == 401 || r.code == 403) {
             return new SignInResult(secondFactor ? SignInStatus.TWO_FACTOR_WRONG : SignInStatus.CREDENTIALS, null, r.code);
         }
-        if (!r.ok()) {
+        if ((r.code != 200 && r.code != 201) || r.json == null) {
             api.log.line(true, "openpak token failed (HTTP " + r.code + ")");
             return new SignInResult(r.code >= 500 ? SignInStatus.NETWORK : SignInStatus.REFUSED, null, r.code);
         }
         String tok = NextendoJson.str(r.json, "token", 4096);
-        if (tok == null || tok.isEmpty()) return new SignInResult(SignInStatus.REFUSED, null, r.code);
+        if (tok == null || tok.isEmpty()) tok = NextendoJson.str(r.json, "access_token", 4096);
+        if (tok == null || tok.isEmpty()) {
+            api.log.line(true, "openpak token missing in HTTP " + r.code);
+            return new SignInResult(SignInStatus.REFUSED, null, r.code);
+        }
         synchronized (write) {
             Map<String, Object> rec = read(uid);
             rec.put(BEARER, tok);
@@ -254,7 +258,8 @@ final class OpenPakAccount {
             return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGNED_OUT, r, null);
         }
         if (r.code >= 500) return new NextendoAccount.Answer(NextendoAccount.Outcome.UNAVAILABLE, r, null);
-        if (!r.ok()) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, r, null);
+        if (r.code == 204) return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, r, null);
+        if (r.code < 200 || r.code >= 300) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, r, null);
         return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, r, null);
     }
 
@@ -279,6 +284,8 @@ final class OpenPakAccount {
         NextendoAccount.Answer me = authed(uid, "GET", ME_PATH, null);
         if (me.ok() && me.reply != null && me.reply.json != null) {
             Map<String, Object> mj = me.reply.json;
+            Map<String, Object> acc = NextendoJson.obj(mj, "account");
+            if (acc != null) mj = acc;
             String display = NextendoJson.text(mj, "display_name", 64);
             if (display == null) display = NextendoJson.text(mj, "handle", 64);
             if (display == null) display = NextendoJson.text(mj, "username", 64);
