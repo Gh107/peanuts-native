@@ -3177,7 +3177,8 @@ typedef struct PnVkbMeshHost {
     void (*state_takes)(uint32_t op, const void *record);
     /**
      * A phase of the batch, for draw `index` of the look (`p_draw` and its record) under that state, `barriers` behind its
-     * begin, and `rc` non-zero when a render condition may skip it, or (null) for all. 0 = the draw is not taken.
+     * begin, and `rc` non-zero when a render condition may skip it, or (null) for all. For `BATCH_ADD`, 0 = the draw is not
+     * taken; for `BATCH_SETUP`, non-zero = the batch has task draws (0 skips `BATCH_TASK` and `BATCH_DISTRIBUTE`).
      */
     int (*batch)(int phase, const void *draw, const uint8_t *record, int index, int barriers, int rc);
     /**
