@@ -15,6 +15,15 @@ crate-type = ["rlib"]
 name = "desktop-host"
 path = "src/main.rs"
 
+# The C test of the NVN layer (engine/gfx/tests/Makefile, t_nvn) links this archive: the platform layer, the runtime crates and the
+# C replay that build.rs compiles. A staticlib, not a bin, so it brings no Rust `main` to clash with t_nvn's C `main`; it needs the
+# feature, so a plain `cargo test` or `--all-targets` build does not make it.
+[[example]]
+name = "tnv_link"
+path = "examples/tnv_link.rs"
+crate-type = ["staticlib"]
+required-features = ["native-replay"]
+
 [features]
 default = []
 # Build and link the C conformance replay and its Rust platform layer. Off by

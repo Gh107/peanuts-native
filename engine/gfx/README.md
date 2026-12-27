@@ -106,7 +106,8 @@ The tests in `engine/gfx/tests` compile the production code in directly; on Linu
 | Test | What it checks |
 |---|---|
 | `t_hmap` | Hash table |
-| `t_nvn`, `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
+| `t_nvn` | The NVN layer on the Vulkan replay: address lookup, command records, pools, textures, syncs, present and the dirty-page tracking. Links `desktop-host`'s native-replay static library, needs a Vulkan driver (lavapipe will do), runs on x86_64 Linux and prints a SKIP line elsewhere |
+| `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
 
 ## Common run-time switches
 

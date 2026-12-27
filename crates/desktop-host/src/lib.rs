@@ -19,7 +19,8 @@ mod platform {
     #[cfg(feature = "native-replay")]
     use std::sync::Once;
     #[cfg(target_os = "linux")]
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::AtomicI32;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Mutex, OnceLock};
 
     #[cfg(target_os = "linux")]
@@ -432,8 +433,76 @@ mod platform {
         0
     }
 
+    // The C replay registers its entries in ELF sections (PLAT_TABLE in engine/host/plat/plat.h):
+    // swhle (libc passthroughs), swforce (forced HLE takeovers) and swnvn (the C NVN functions).
+    // The linker bounds each section with __start_<name>/__stop_<name>; a weak declaration lets a
+    // binary without the section resolve them to null instead of failing the link.
+    #[cfg(target_os = "linux")]
+    mod section_bounds {
+        core::arch::global_asm!(
+            ".weak __start_swhle",
+            ".weak __stop_swhle",
+            ".weak __start_swforce",
+            ".weak __stop_swforce",
+            ".weak __start_swnvn",
+            ".weak __stop_swnvn",
+        );
+        unsafe extern "C" {
+            static __start_swhle: u8;
+            static __stop_swhle: u8;
+            static __start_swforce: u8;
+            static __stop_swforce: u8;
+            static __start_swnvn: u8;
+            static __stop_swnvn: u8;
+        }
+        pub(super) fn bounds(name: &[u8]) -> (*const u8, *const u8) {
+            match name {
+                b"swhle" => (
+                    core::ptr::addr_of!(__start_swhle),
+                    core::ptr::addr_of!(__stop_swhle),
+                ),
+                b"swforce" => (
+                    core::ptr::addr_of!(__start_swforce),
+                    core::ptr::addr_of!(__stop_swforce),
+                ),
+                b"swnvn" => (
+                    core::ptr::addr_of!(__start_swnvn),
+                    core::ptr::addr_of!(__stop_swnvn),
+                ),
+                _ => (core::ptr::null(), core::ptr::null()),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn plat_table(_name: *const c_char, size: *mut c_ulong) -> *const c_void {
+    pub unsafe extern "C" fn plat_table(name: *const c_char, size: *mut c_ulong) -> *const c_void {
+        let (b, e) = if name.is_null() {
+            (ptr::null(), ptr::null())
+        } else {
+            let bytes = unsafe { std::ffi::CStr::from_ptr(name).to_bytes() };
+            section_bounds::bounds(bytes)
+        };
+        let n = if !b.is_null() && (e as usize) > (b as usize) {
+            (e as usize - b as usize) as c_ulong
+        } else {
+            0
+        };
+        if !size.is_null() {
+            unsafe {
+                *size = n;
+            }
+        }
+        if n == 0 {
+            ptr::null()
+        } else {
+            b as *const c_void
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn plat_table(name: *const c_char, size: *mut c_ulong) -> *const c_void {
         note("plat_table");
         if !size.is_null() {
             unsafe {
@@ -692,32 +761,50 @@ mod platform {
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_cheats_present() {
-        note("dm_cheats_present");
+        // No cheat menu in desktop-host.
     }
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_detclock_enabled() -> c_int {
-        note("dm_detclock_enabled");
+        // The host clock is the only clock; no deterministic simulation clock.
         0
     }
+
+    // ---- Page-fault and host pre-write hooks (engine/host/crash.c on Android) ----
+    // nvn_dirty.c registers one of each when the first memory pool starts: a write into a
+    // write-protected texture page raises SIGSEGV and the fault hook clears the protection, and
+    // a host read()/write() into protected guest memory (a system call returns EFAULT rather
+    // than raising a signal) calls the pre-write hooks first.
+    const MAX_FAULT_HOOKS: usize = 8;
+    type FaultHook = unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> c_int;
+    type WritePrepHook = unsafe extern "C" fn(*mut c_void, usize);
+    static FAULT_HOOKS: [AtomicUsize; MAX_FAULT_HOOKS] =
+        [const { AtomicUsize::new(0) }; MAX_FAULT_HOOKS];
+    static N_FAULT_HOOKS: AtomicUsize = AtomicUsize::new(0);
+    static PREP_HOOKS: [AtomicUsize; MAX_FAULT_HOOKS] =
+        [const { AtomicUsize::new(0) }; MAX_FAULT_HOOKS];
+    static N_PREP_HOOKS: AtomicUsize = AtomicUsize::new(0);
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_fault_explain_register(
         _hook: Option<unsafe extern "C" fn(*mut c_void)>,
     ) {
-        note("dm_fault_explain_register");
+        // No crash report in desktop-host: the hooks are diagnostic there.
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn dm_fault_hook_register(
-        _hook: Option<unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> c_int>,
-    ) {
-        note("dm_fault_hook_register");
+    pub unsafe extern "C" fn dm_fault_hook_register(hook: Option<FaultHook>) {
+        let n = N_FAULT_HOOKS.fetch_add(1, Ordering::AcqRel);
+        assert!(n < MAX_FAULT_HOOKS, "too many page fault hooks");
+        FAULT_HOOKS[n].store(
+            hook.map_or(0, |f| f as *const () as usize),
+            Ordering::Release,
+        );
     }
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_game_imports(_prefix: *const c_char) -> c_int {
-        note("dm_game_imports");
+        // Headless replay has no game modules to load.
         0
     }
 
@@ -749,15 +836,25 @@ mod platform {
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn dm_guest_write_prep_register(
-        _hook: Option<unsafe extern "C" fn(*mut c_void, usize)>,
-    ) {
-        note("dm_guest_write_prep_register");
+    pub unsafe extern "C" fn dm_guest_write_prep_register(hook: Option<WritePrepHook>) {
+        let n = N_PREP_HOOKS.fetch_add(1, Ordering::AcqRel);
+        assert!(n < MAX_FAULT_HOOKS, "too many host pre-write hooks");
+        PREP_HOOKS[n].store(
+            hook.map_or(0, |f| f as *const () as usize),
+            Ordering::Release,
+        );
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn dm_guest_write_prepare(_addr: *mut c_void, _len: usize) {
-        note("dm_guest_write_prepare");
+    pub unsafe extern "C" fn dm_guest_write_prepare(addr: *mut c_void, len: usize) {
+        let n = N_PREP_HOOKS.load(Ordering::Acquire).min(MAX_FAULT_HOOKS);
+        for hook in PREP_HOOKS.iter().take(n) {
+            let f = hook.load(Ordering::Acquire);
+            if f != 0 {
+                let f: WritePrepHook = unsafe { core::mem::transmute(f) };
+                unsafe { f(addr, len) };
+            }
+        }
     }
 
     #[unsafe(no_mangle)]
@@ -776,19 +873,19 @@ mod platform {
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_module_dir() -> *const c_char {
-        note("dm_module_dir");
+        // No game module directory.
         static EMPTY: [u8; 1] = [0];
         EMPTY.as_ptr() as *const c_char
     }
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_vi_frame_queued(_frame: u64) {
-        note("dm_vi_frame_queued");
+        // No VI layer history in desktop-host.
     }
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn dm_vi_layer_crop(crop: *mut c_int) {
-        note("dm_vi_layer_crop");
+        // No VI layer crop: the whole frame.
         if !crop.is_null() {
             for i in 0..4 {
                 unsafe {
@@ -844,23 +941,100 @@ mod platform {
         -1
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod fault_dispatch {
+        use super::{FAULT_HOOKS, MAX_FAULT_HOOKS, N_FAULT_HOOKS, c_int, c_void};
+        use core::sync::atomic::Ordering;
+
+        #[repr(C)]
+        struct SigSet([u64; 16]);
+        #[repr(C)]
+        struct SigAction {
+            handler: usize,
+            mask: SigSet,
+            flags: c_int,
+            restorer: usize,
+        }
+        unsafe extern "C" {
+            fn sigaction(sig: c_int, act: *const SigAction, old: *mut SigAction) -> c_int;
+            fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
+            fn _exit(code: c_int) -> !;
+        }
+        const SIGBUS: c_int = 7;
+        const SIGSEGV: c_int = 11;
+        const SA_SIGINFO: c_int = 4;
+
+        unsafe extern "C" fn on_fault(sig: c_int, info: *mut c_void, uc: *mut c_void) {
+            // Linux x86_64 siginfo_t: si_addr is at byte 16.
+            let addr = unsafe { *((info as *const u8).add(16) as *const *mut c_void) };
+            let is_write = if sig == SIGSEGV {
+                // glibc x86_64 ucontext_t: uc_mcontext.gregs at byte 40, REG_ERR index 19.
+                let gregs = unsafe { (uc as *const u8).add(40) as *const i64 };
+                unsafe { (*gregs.add(19) & 2) != 0 } // X86_PF_WRITE
+            } else {
+                false
+            };
+            let n = N_FAULT_HOOKS.load(Ordering::Acquire).min(MAX_FAULT_HOOKS);
+            for hook in FAULT_HOOKS.iter().take(n) {
+                let f = hook.load(Ordering::Acquire);
+                if f != 0 {
+                    let f: unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> c_int =
+                        unsafe { core::mem::transmute(f) };
+                    if unsafe { f(addr, is_write as c_int, uc) } != 0 {
+                        return;
+                    }
+                }
+            }
+            // No hook claimed it: only async-signal-safe calls from here.
+            let msg =
+                b"desktop-host: unhandled SIGSEGV or SIGBUS (no page-fault hook claimed it)\n";
+            unsafe {
+                write(2, msg.as_ptr().cast(), msg.len());
+                _exit(128 + sig)
+            }
+        }
+
+        #[allow(clippy::fn_to_numeric_cast, function_casts_as_integer)]
+        pub(super) unsafe fn install() {
+            let sa = SigAction {
+                handler: on_fault as *const () as usize,
+                mask: SigSet([0; 16]),
+                flags: SA_SIGINFO,
+                restorer: 0,
+            };
+            unsafe {
+                if sigaction(SIGSEGV, &sa, core::ptr::null_mut()) != 0 {
+                    eprintln!("desktop-host: cannot install the SIGSEGV handler");
+                }
+                if sigaction(SIGBUS, &sa, core::ptr::null_mut()) != 0 {
+                    eprintln!("desktop-host: cannot install the SIGBUS handler");
+                }
+            }
+        }
+    }
+
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn crash_install() {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        unsafe {
+            fault_dispatch::install();
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
         note("crash_install");
     }
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn crash_set_wait_dump(_hook: Option<unsafe extern "C" fn()>) {
-        note("crash_set_wait_dump");
+        // No crash report in desktop-host: the registration is accepted and ignored.
     }
 
-    // engine/host/crash.c owns this registration; desktop-host answers crash hooks as stubs
-    // (crash_install above), so there is no signal handler to call the compile note back.
+    // engine/host/crash.c owns this registration; desktop-host's signal handler (crash_install
+    // above) does not report a compile note.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn crash_set_compile_note(
         _note: Option<unsafe extern "C" fn(c_int, u64, u64)>,
     ) {
-        note("crash_set_compile_note");
+        // As crash_set_wait_dump: no crash report to send the note to.
     }
 
     #[unsafe(no_mangle)]
@@ -871,7 +1045,7 @@ mod platform {
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn module_of(_p: *const c_void) -> *mut c_void {
-        note("module_of");
+        // No guest module table in desktop-host: call sites print ?+host-address.
         ptr::null_mut()
     }
 
