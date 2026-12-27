@@ -620,6 +620,120 @@ pub extern "C" fn pn_vkb_mesh_memu_copy_bytes(instances: i32) -> u64 {
     }
 }
 
+/// `VkPipelineStageFlagBits` / `VkAccessFlagBits` for `memu_bar(1)`.
+const STAGE_DRAW_INDIRECT: u32 = 0x0000_0002;
+const STAGE_VERTEX_INPUT: u32 = 0x0000_0004;
+const STAGE_VERTEX_SHADER: u32 = 0x0000_0008;
+const STAGE_COMPUTE_SHADER: u32 = 0x0000_0800;
+const STAGE_TRANSFER: u32 = 0x0000_1000;
+const STAGE_ALL_COMMANDS: u32 = 0x0001_0000;
+const ACCESS_INDIRECT_COMMAND_READ: u32 = 0x0000_0001;
+const ACCESS_INDEX_READ: u32 = 0x0000_0002;
+const ACCESS_VERTEX_ATTRIBUTE_READ: u32 = 0x0000_0004;
+const ACCESS_SHADER_READ: u32 = 0x0000_0020;
+const ACCESS_SHADER_WRITE: u32 = 0x0000_0040;
+const ACCESS_TRANSFER_WRITE: u32 = 0x0000_1000;
+const ACCESS_MEMORY_READ: u32 = 0x0000_8000;
+const ACCESS_MEMORY_WRITE: u32 = 0x0001_0000;
+
+/// Pure stage/access mask selection for the end barrier of a compute-mesh emulation batch (`memu_bar(1)`).
+///
+/// Returns `(src_stage, src_access, dst_stage, dst_access)`.
+/// When `rw` is false and `did_transfer` is false, the batch wrote only the private emulation arena and
+/// indirect records, which are consumed by indirect draw commands, index input, and the generated vertex shader.
+/// When `rw` is true (any task/mesh shader in the batch binds writable storage memory, `GMEM_LOG`, or an
+/// unknown binding kind) or `did_transfer` is true (the batch called `vka_tex_id_view` for a pending image
+/// upload or layout transition), keep `ALL_COMMANDS` so later fragment, compute, or transfer work observes writes.
+pub fn mesh_end_barrier(rw: bool, did_transfer: bool) -> (u32, u32, u32, u32) {
+    let mut src_stage = STAGE_COMPUTE_SHADER;
+    let mut src_access = ACCESS_SHADER_WRITE;
+    if did_transfer {
+        src_stage |= STAGE_TRANSFER;
+        src_access |= ACCESS_TRANSFER_WRITE;
+    }
+    let (dst_stage, dst_access) = if rw || did_transfer {
+        (STAGE_ALL_COMMANDS, ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE)
+    } else {
+        (
+            STAGE_DRAW_INDIRECT | STAGE_VERTEX_INPUT | STAGE_VERTEX_SHADER,
+            ACCESS_INDIRECT_COMMAND_READ
+                | ACCESS_INDEX_READ
+                | ACCESS_VERTEX_ATTRIBUTE_READ
+                | ACCESS_SHADER_READ,
+        )
+    };
+    (src_stage, src_access, dst_stage, dst_access)
+}
+
+/// `DMSH_VK_KIND_*` and `DMSH_VK_BF_*` constants not yet exported by `rt_pso::module::library`.
+const KIND_TEX: u8 = 8;
+const KIND_TBUF: u8 = 9;
+const KIND_TEX_C2A: u8 = 16;
+const KIND_TEX_POOL: u8 = 18;
+const BF_ATOMIC: u8 = 2;
+
+/// Classifies a task/mesh shader binding (`DMSH_VK_KIND_*`, `DMSH_VK_BF_*`):
+/// - bit 0 (`1`): not hoistable past an intra-pass game barrier (writes memory or samples texture/image/tbuf)
+/// - bit 1 (`2`): writes memory (`memu_bar(1)` must keep `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT`)
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_mesh_bind_flags(kind: u8, flags: u8) -> u8 {
+    use rt_pso::module::library::{
+        GMEM_LOG, IMG, IMG_UBO, RW, SBUF, SBUF_UBO, TEX_DYN, TEX_UBO, UNKNOWN,
+    };
+    let writes = flags & (RW | BF_ATOMIC) != 0;
+    match kind {
+        SBUF | SBUF_UBO => {
+            if writes {
+                3
+            } else {
+                0
+            }
+        }
+        IMG | IMG_UBO | KIND_TBUF => {
+            if writes {
+                3
+            } else {
+                1
+            }
+        }
+        KIND_TEX | TEX_UBO | KIND_TEX_C2A | KIND_TEX_POOL | TEX_DYN => 1,
+        GMEM_LOG | UNKNOWN => 3,
+        _ => 0,
+    }
+}
+
+/// Fills the Vulkan pipeline barrier stage and access masks for the end of a compute-mesh emulation batch (`memu_bar(1)`).
+///
+/// # Safety
+///
+/// Each non-null output pointer must be valid and writable for one `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mesh_end_barrier(
+    rw: bool,
+    did_transfer: bool,
+    src_stage: *mut u32,
+    src_access: *mut u32,
+    dst_stage: *mut u32,
+    dst_access: *mut u32,
+) {
+    let (ss, sa, ds, da) = mesh_end_barrier(rw, did_transfer);
+    // SAFETY: caller guarantees each non-null pointer is writable for one `u32`.
+    unsafe {
+        if !src_stage.is_null() {
+            src_stage.write(ss);
+        }
+        if !src_access.is_null() {
+            src_access.write(sa);
+        }
+        if !dst_stage.is_null() {
+            dst_stage.write(ds);
+        }
+        if !dst_access.is_null() {
+            dst_access.write(da);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,6 +785,101 @@ mod tests {
         assert_eq!(pn_vkb_mesh_memu_copy_bytes(1), 8);
         assert_eq!(pn_vkb_mesh_memu_copy_bytes(0), 8);
         assert_eq!(pn_vkb_mesh_memu_copy_bytes(PN_VKB_MESH_IND_3D), 4);
+    }
+
+    #[test]
+    fn mesh_end_barrier_scopes_by_rw_and_transfer() {
+        let narrow_dst_stage = STAGE_DRAW_INDIRECT | STAGE_VERTEX_INPUT | STAGE_VERTEX_SHADER;
+        let narrow_dst_access = ACCESS_INDIRECT_COMMAND_READ
+            | ACCESS_INDEX_READ
+            | ACCESS_VERTEX_ATTRIBUTE_READ
+            | ACCESS_SHADER_READ;
+        assert_eq!(
+            mesh_end_barrier(false, false),
+            (
+                STAGE_COMPUTE_SHADER,
+                ACCESS_SHADER_WRITE,
+                narrow_dst_stage,
+                narrow_dst_access
+            )
+        );
+        assert_eq!(
+            mesh_end_barrier(true, false),
+            (
+                STAGE_COMPUTE_SHADER,
+                ACCESS_SHADER_WRITE,
+                STAGE_ALL_COMMANDS,
+                ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE
+            )
+        );
+        assert_eq!(
+            mesh_end_barrier(false, true),
+            (
+                STAGE_COMPUTE_SHADER | STAGE_TRANSFER,
+                ACCESS_SHADER_WRITE | ACCESS_TRANSFER_WRITE,
+                STAGE_ALL_COMMANDS,
+                ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE
+            )
+        );
+        assert_eq!(
+            mesh_end_barrier(true, true),
+            (
+                STAGE_COMPUTE_SHADER | STAGE_TRANSFER,
+                ACCESS_SHADER_WRITE | ACCESS_TRANSFER_WRITE,
+                STAGE_ALL_COMMANDS,
+                ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE
+            )
+        );
+        let (mut ss, mut sa, mut ds, mut da) = (0, 0, 0, 0);
+        // SAFETY: local `u32` variables are valid and writable; null checks are exercised too.
+        unsafe {
+            pn_vkb_mesh_end_barrier(false, false, &mut ss, &mut sa, &mut ds, &mut da);
+            assert_eq!(
+                (ss, sa, ds, da),
+                (
+                    STAGE_COMPUTE_SHADER,
+                    ACCESS_SHADER_WRITE,
+                    narrow_dst_stage,
+                    narrow_dst_access
+                )
+            );
+            pn_vkb_mesh_end_barrier(
+                true,
+                true,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    #[test]
+    fn mesh_bind_flags_classifies_all_kinds() {
+        use rt_pso::module::library::{
+            CBUF, DRVCB, GMEM_LOG, IMG, IMG_UBO, RW, SBUF, SBUF_UBO, TEX_DYN, TEX_UBO, UNKNOWN,
+        };
+        const GMEM_MAP: u8 = 20;
+        assert_eq!(pn_vkb_mesh_bind_flags(CBUF, 0), 0);
+        assert_eq!(pn_vkb_mesh_bind_flags(DRVCB, 0), 0);
+        assert_eq!(pn_vkb_mesh_bind_flags(GMEM_MAP, 0), 0);
+        assert_eq!(pn_vkb_mesh_bind_flags(SBUF, 0), 0);
+        assert_eq!(pn_vkb_mesh_bind_flags(SBUF_UBO, 0), 0);
+        assert_eq!(pn_vkb_mesh_bind_flags(SBUF, RW), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(SBUF_UBO, BF_ATOMIC), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(IMG, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(IMG, RW), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(IMG_UBO, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(IMG_UBO, BF_ATOMIC), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(KIND_TBUF, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(KIND_TBUF, RW), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(KIND_TEX, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(TEX_UBO, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(KIND_TEX_C2A, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(KIND_TEX_POOL, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(TEX_DYN, 0), 1);
+        assert_eq!(pn_vkb_mesh_bind_flags(GMEM_LOG, 0), 3);
+        assert_eq!(pn_vkb_mesh_bind_flags(UNKNOWN, 0), 3);
     }
 
     thread_local! {

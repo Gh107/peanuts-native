@@ -6921,6 +6921,28 @@ bool pn_vkb_mesh_direct_dims(const void *draw,
 uint64_t pn_vkb_mesh_memu_copy_bytes(int32_t instances);
 
 /**
+ * Classifies a task/mesh shader binding (`DMSH_VK_KIND_*`, `DMSH_VK_BF_*`):
+ * - bit 0 (`1`): not hoistable past an intra-pass game barrier (writes memory or samples texture/image/tbuf)
+ * - bit 1 (`2`): writes memory (`memu_bar(1)` must keep `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT`)
+ */
+uint8_t pn_vkb_mesh_bind_flags(uint8_t kind,
+                               uint8_t flags);
+
+/**
+ * Fills the Vulkan pipeline barrier stage and access masks for the end of a compute-mesh emulation batch (`memu_bar(1)`).
+ *
+ * # Safety
+ *
+ * Each non-null output pointer must be valid and writable for one `u32`.
+ */
+void pn_vkb_mesh_end_barrier(bool rw,
+                             bool did_transfer,
+                             uint32_t *src_stage,
+                             uint32_t *src_access,
+                             uint32_t *dst_stage,
+                             uint32_t *dst_access);
+
+/**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.
  */
 int pn_vkb_oq_on(void);
