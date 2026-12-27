@@ -105,7 +105,7 @@ impl Image<'_> {
             let pages = (w >> 5 & 0x7ffff) << 2 | w >> 29 & 3;
             let pages = i64::from((pages << 11) as i32 >> 11);
             let page = ((4 * i as u64) & !0xfff).wrapping_add_signed(pages << 12);
-            // add xd, xn, #imm with the adrp's xd as xn
+            // add xd, xn, #imm with the adrp's xd as xn; bit 22 shifts the immediate left by 12
             let after = text[4 * i + 4..].chunks_exact(4).map(word);
             let mut adds = (i + 1..).zip(after).take(ADD_WITHIN);
             let Some((at, add)) =
@@ -113,7 +113,8 @@ impl Image<'_> {
             else {
                 continue;
             };
-            let imm = add >> 10 & 0xfff;
+            let shift = (add >> 22 & 1) * 12;
+            let imm = (add >> 10 & 0xfff) << shift;
             if strings.contains(&page.wrapping_add(u64::from(imm))) {
                 let f = self.function_with(4 * at as u64)?;
                 if !users.contains(&f) && users.len() < FUNCTIONS {
@@ -386,6 +387,24 @@ mod tests {
             m.find().unwrap_err(),
             "2 functions reference \"OodleLZ_Decompress\" in main (expected exactly 1)"
         );
+    }
+
+    #[test]
+    fn an_add_with_a_shifted_immediate_takes_another_address() {
+        const SHIFTED: u8 = 0x40; // bit 22, in the instruction's third byte
+        let mut m = Main::new(&[0x100, 0x1000, 0x2000]);
+        m.put(RO + 0x31, b"OodleLZ_Decompress\0");
+        m.refer(0x1040, 1, RO + 0x31);
+        assert_eq!(m.find().unwrap().decompress, 0x1000);
+        m.0[0x1044 + 2] |= SHIFTED;
+        assert!(m.find().is_err(), "main+0x34000, not the name");
+
+        // adrp of page 0x1000 and 2 << 12: the name at the start of page 0x3000
+        let mut m = Main::new(&[0x100, 0x1000, 0x2000]);
+        m.put(RO, b"OodleLZ_Decompress\0");
+        m.refer(0x1040, 1, 0x1002);
+        m.0[0x1044 + 2] |= SHIFTED;
+        assert_eq!(m.find().unwrap().decompress, 0x1000);
     }
 
     #[test]
