@@ -16,6 +16,7 @@
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`coop_auth`]: internet play's room code, link keys and message tags (`engine/peanuts/coop`).
+//! - [`coop_mpnet`]: transport framing, validation, rate limits and host slot/backoff helpers (`engine/peanuts/coop/coop_mpnet.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
@@ -73,6 +74,7 @@ pub mod cheat_vm;
 pub mod clock;
 pub mod console_six_axis;
 pub mod coop_auth;
+pub mod coop_mpnet;
 pub mod decoder_search;
 pub mod eos;
 pub mod eventfd;

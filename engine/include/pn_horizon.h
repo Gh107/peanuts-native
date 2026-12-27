@@ -1361,6 +1361,22 @@ typedef struct PnCoopLink {
 } PnCoopLink;
 
 /**
+ * Token bucket in thousandths of a token; mirrors `bucket` in `engine/peanuts/coop/coop_int.h`.
+ */
+typedef struct PnCoopBucket {
+    int64_t milli;
+    int64_t last;
+} PnCoopBucket;
+
+/**
+ * Per-address auth-failure bucket entry; mirrors `fail_ip[i]` in `coop_node`.
+ */
+typedef struct PnCoopFailIp {
+    uint32_t ip;
+    struct PnCoopBucket b;
+} PnCoopFailIp;
+
+/**
  * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
  */
 typedef struct PnMainImage {
@@ -2983,6 +2999,375 @@ void cauth_udp_tag(const struct PnCoopHmac *k,
 int cauth_replay_ok(uint64_t *max,
                     uint64_t *window,
                     uint64_t seq);
+
+/**
+ * Refills a per-second token bucket (thousandths of a token) and consumes `n` whole tokens if available.
+ * Returns 1 if taken, 0 if rate-limited.
+ *
+ * # Safety
+ * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
+ */
+int pn_coop_mp_bucket_take(int64_t *milli,
+                           int64_t *last,
+                           int64_t now,
+                           int64_t rate,
+                           int64_t burst,
+                           int64_t n);
+
+/**
+ * Refills a per-minute auth-failure budget (thousandths of a failure) and returns 1 if at least one failure remains.
+ *
+ * # Safety
+ * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
+ */
+int pn_coop_mp_fail_left(int64_t *milli,
+                         int64_t *last,
+                         int64_t now,
+                         int64_t per_min);
+
+/**
+ * Finds the per-IP auth-failure slot for `ip`, or evicts and resets the slot unseen the longest (lowest `b.last`).
+ *
+ * # Safety
+ * `slots` must point to `count` initialized `PnCoopFailIp` entries.
+ */
+size_t pn_coop_mp_fail_ip_slot(struct PnCoopFailIp *slots,
+                               size_t count,
+                               uint32_t ip);
+
+/**
+ * Encodes the 24-byte identity block (zero-padded 16-byte build ID clamped to 16 bytes + 8-byte LE mods).
+ *
+ * # Safety
+ * `build` must be null or a NUL-terminated C string; `out` must be writable for 24 bytes.
+ */
+void pn_coop_mp_ident_put(const char *build,
+                          uint64_t mods,
+                          uint8_t *out);
+
+/**
+ * Decodes a 24-byte identity block: all-zero build becomes `""`, otherwise must be 16 lowercase hex digits `[0-9a-f]`.
+ * Returns 1 on success, 0 on invalid build ID (leaving outputs untouched).
+ *
+ * # Safety
+ * `buf` must be readable for 24 bytes; `build_out` writable for 17 bytes; `mods_out` writable for `u64`.
+ */
+int pn_coop_mp_ident_get(const uint8_t *buf,
+                         char *build_out,
+                         uint64_t *mods_out);
+
+/**
+ * Returns 1 if a datagram of `blen` bytes fits within `UDP_SAFE_MAX` (1200) for direct or relay UDP framing.
+ */
+int pn_coop_mp_udp_fits(int auth,
+                        size_t blen,
+                        int relay);
+
+/**
+ * Builds a virtual datagram (12-byte header + payload) into `out`. Returns total bytes written, or 0 on overflow/small `cap`.
+ *
+ * # Safety
+ * `payload` must be readable for `len` bytes (may be null when `len == 0`); `out` writable for `cap` bytes and non-overlapping.
+ */
+size_t pn_coop_mp_dg_build(uint32_t sip,
+                           uint16_t sport,
+                           uint32_t dip,
+                           uint16_t dport,
+                           const uint8_t *payload,
+                           size_t len,
+                           uint8_t *out,
+                           size_t cap);
+
+/**
+ * Parses and validates a virtual datagram header (`len >= 12 && len - 12 <= COOP_DGRAM_MAX`).
+ * Returns 1 on success, 0 on invalid length or null buffer. Output pointers may be null if unwanted.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; each non-null output pointer must be writable.
+ */
+int pn_coop_mp_dg_parse(const uint8_t *buf,
+                        size_t len,
+                        uint32_t *src_ip,
+                        uint32_t *dst_ip,
+                        uint16_t *src_port,
+                        uint16_t *dst_port);
+
+/**
+ * Encodes a TCP frame (4-byte LE length + 1-byte type + body + optional 16-byte HMAC tag) into `out`.
+ * Advances `link.seq_tx` when `link` is keyed. Returns total wire bytes written, or 0 if invalid or `cap` is too small.
+ *
+ * # Safety
+ * `link` must be null or a valid `PnCoopLink`; `body` readable for `len` (may be null when `len == 0`); `out` writable for `cap` and non-overlapping.
+ */
+size_t pn_coop_mp_frame_encode(struct PnCoopLink *link,
+                               uint8_t msg_type,
+                               const uint8_t *body,
+                               size_t len,
+                               uint8_t *out,
+                               size_t cap);
+
+/**
+ * Decodes and optionally authenticates the next TCP frame in `rx[..rx_len]`.
+ * Returns `0` if incomplete, `1` if valid (advancing `link.seq_rx` when keyed), `-1` for bad frame length, `-2` for bad auth tag.
+ *
+ * # Safety
+ * `link` must be null or a valid `PnCoopLink`; `rx` readable for `rx_len` bytes (may be null when `rx_len < 5`); non-null outputs writable.
+ */
+int pn_coop_mp_frame_decode(struct PnCoopLink *link,
+                            const uint8_t *rx,
+                            size_t rx_len,
+                            uint8_t *msg_type_out,
+                            size_t *body_off_out,
+                            size_t *body_len_out,
+                            size_t *frame_len_out);
+
+/**
+ * Encodes a `PCU1` (16-byte header) or `PCU3` (24-byte header + 16-byte tag) UDP packet in place.
+ * The body of `blen` bytes must already sit at `buf + (auth ? 24 : 16)`.
+ * Returns total wire length, or 0 if unkeyed/invalid/too small `cap`.
+ *
+ * # Safety
+ * `buf` must be writable for `cap` bytes with body initialized at `buf + uhdr`; `link` valid when `auth != 0`.
+ */
+size_t pn_coop_mp_udp_encode(int auth,
+                             struct PnCoopLink *link,
+                             uint8_t msg_type,
+                             uint64_t token,
+                             uint8_t *buf,
+                             size_t blen,
+                             size_t cap);
+
+/**
+ * Parses a `PCU1` (protocol 2) UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_udp_parse_v2(const uint8_t *buf,
+                            size_t len,
+                            uint8_t *msg_type_out,
+                            uint64_t *token_out,
+                            size_t *body_off_out,
+                            size_t *body_len_out);
+
+/**
+ * Parses a `PCU3` (protocol 3) UDP packet header (before tag verification). Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_udp_parse_v3_hdr(const uint8_t *buf,
+                                size_t len,
+                                uint8_t *msg_type_out,
+                                uint64_t *token_out,
+                                uint64_t *seq_out,
+                                size_t *body_off_out,
+                                size_t *body_len_out);
+
+/**
+ * Verifies the trailing 16-byte HMAC tag and 64-packet replay window of a `PCU3` UDP packet.
+ * Returns `1` if valid, `-1` if bad tag or unkeyed/invalid arguments, `-2` if replayed/too old.
+ *
+ * # Safety
+ * `link` must be valid; `buf` readable for `len` bytes.
+ */
+int pn_coop_mp_udp_verify_v3(struct PnCoopLink *link, const uint8_t *buf, size_t len, uint64_t seq);
+
+/**
+ * Encodes a 32-byte `PKR1` relay hello message into `out`.
+ *
+ * # Safety
+ * `room` must be null or readable for 16 bytes; `out` writable for 32 bytes.
+ */
+void pn_coop_mp_relay_hello(uint8_t kind,
+                            const uint8_t *room,
+                            uint32_t id,
+                            uint32_t cookie,
+                            int want_udp,
+                            uint8_t *out);
+
+/**
+ * Encodes a 16-byte `PKR1` `RLY_PING` message into `out`.
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_relay_ping(uint8_t *out);
+
+/**
+ * Parses a 16-byte `PKR1` relay message. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_relay_parse_msg(const uint8_t *buf,
+                               size_t len,
+                               uint8_t *msg_type_out,
+                               uint8_t *code_out,
+                               uint32_t *arg_out,
+                               uint32_t *cookie_out);
+
+/**
+ * Returns the static human-readable explanation string for a `RLY_E_*` error code.
+ */
+const char *pn_coop_mp_relay_err(int code);
+
+/**
+ * Encodes a 16-byte `PRU1` `RLY_XU_BIND` message into `out`.
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_x_bind_encode(uint64_t rtok, uint8_t *out);
+
+/**
+ * Builds a `PCU3` `U_DGRAM` + tag in `dg_buf` (body already at `dg_buf + 24`) and wraps it in a 16-byte `PRU1` `RLY_XU_DATA` packet in `out`.
+ * Returns total wire length written to `out`, or 0 on error/small `cap`.
+ *
+ * # Safety
+ * `link` valid; `dg_buf` writable for `24 + blen + 16` with body at `dg_buf + 24`; `out` writable for `cap` and non-overlapping with `dg_buf`.
+ */
+size_t pn_coop_mp_x_data_encode(struct PnCoopLink *link,
+                                uint64_t rtok,
+                                uint64_t token,
+                                uint8_t *dg_buf,
+                                size_t blen,
+                                uint8_t *out,
+                                size_t cap);
+
+/**
+ * Parses a `PRU1` relay UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_x_parse(const uint8_t *buf,
+                       size_t len,
+                       uint8_t *msg_type_out,
+                       uint8_t *flags_out,
+                       uint64_t *rtok_out,
+                       size_t *inner_off_out,
+                       size_t *inner_len_out);
+
+/**
+ * Computes the next relay-UDP bind timestamp: +5000 ms once active, +100 ms during initial fast window, +1000 ms otherwise.
+ */
+int64_t pn_coop_mp_x_next_bind_ms(int64_t now,
+                                  int x_on,
+                                  int64_t x_fast);
+
+/**
+ * Encodes a `M_HELLO` body (23 bytes without auth, 39 bytes with auth nonce). Returns bytes written, or 0 on null required pointers.
+ *
+ * # Safety
+ * `uid` readable for 16 bytes; `nonce` readable for 16 bytes when `auth != 0`; `out` writable for 23 or 39 bytes.
+ */
+size_t pn_coop_mp_hello_encode(uint16_t proto,
+                               uint8_t platform,
+                               const uint8_t *uid,
+                               int auth,
+                               const uint8_t *nonce,
+                               uint8_t *out);
+
+/**
+ * Encodes a 32-byte `M_WELCOME` body into `out`. When `full == 0`, only magic and protocol are populated.
+ *
+ * # Safety
+ * `build` null or NUL-terminated C string; `out` writable for 32 bytes.
+ */
+void pn_coop_mp_welcome_encode(uint16_t proto,
+                               uint16_t udp_port,
+                               int full,
+                               const char *build,
+                               uint64_t mods,
+                               uint8_t *out);
+
+/**
+ * Encodes a 22-byte `M_AUTH_CHAL` body (magic, protocol 3, host nonce) into `out`.
+ *
+ * # Safety
+ * `nh` readable for 16 bytes; `out` writable for 22 bytes.
+ */
+void pn_coop_mp_chal_encode(const uint8_t *nh, uint8_t *out);
+
+/**
+ * Checks whether a 0x480-byte `NetworkInfo` lists station `node` (1..7) as connected with matching ID and subnet address.
+ *
+ * # Safety
+ * `info` must be null or readable for 0x480 bytes.
+ */
+int pn_coop_mp_info_lists(const uint8_t *info,
+                          int node);
+
+/**
+ * Filters a host's `M_REFUSE` code so only valid `nn::ldn` Connect result codes reach the game.
+ */
+uint32_t pn_coop_mp_refuse_code(uint32_t r);
+
+/**
+ * Extracts and clamps a `M_KICK` disconnect reason byte into `[COOP_DR_BY_USER, COOP_DR_SIGNAL_LOST]`.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes (may be null when `len == 0`).
+ */
+int pn_coop_mp_kick_reason(const uint8_t *buf,
+                           size_t len);
+
+/**
+ * Compares local and peer build IDs (first 16 chars if both non-empty) and mod fingerprints.
+ * Returns `0` compatible, `1` build differs, `2` mods differ.
+ *
+ * # Safety
+ * `local_build` and `peer_build` must be null or NUL-terminated C strings.
+ */
+int pn_coop_mp_peer_compat(const char *local_build,
+                           uint64_t local_mods,
+                           const char *peer_build,
+                           uint64_t peer_mods);
+
+/**
+ * Selects a free host connection slot (returned as `>= 0`, or `-1`), counts unjoined links from `incoming_ip`,
+ * and when full and `can_evict != 0`, selects the evictable unjoined link from the address with the most unjoined links (oldest first).
+ *
+ * # Safety
+ * All array pointers must be readable for `count` elements (when `count > 0`); non-null output pointers writable.
+ */
+int pn_coop_mp_accept_slot(const int *states,
+                           const int *nodes,
+                           const uint32_t *peer_ips,
+                           const int *relays,
+                           const int64_t *opened,
+                           size_t count,
+                           uint32_t incoming_ip,
+                           int can_evict,
+                           int *pending_out,
+                           int *evict_out);
+
+/**
+ * Computes station dial retry backoff in milliseconds (`min(500 * fails, is_cfg ? 1000 : 5000)`).
+ */
+int64_t pn_coop_mp_dial_backoff_ms(int fails, int is_cfg);
+
+/**
+ * Formats a host-order IPv4 address as dotted-decimal NUL-terminated ASCII into `out` (up to 16 bytes).
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_ipstr(uint32_t ip,
+                      char *out);
+
+/**
+ * Formats `"<ip>:<port> (<name>)"` (or `"<ip>:<port>"` when `name` is null/empty) into `out` with `snprintf` truncation.
+ *
+ * # Safety
+ * `name` must be null or a NUL-terminated C string; `out` writable for `cap` bytes.
+ */
+void pn_coop_mp_peer_tag(uint32_t ip,
+                         uint16_t port,
+                         const char *name,
+                         char *out,
+                         size_t cap);
 
 /**
  * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).
