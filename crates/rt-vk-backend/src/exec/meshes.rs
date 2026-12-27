@@ -432,8 +432,8 @@ impl PnVkbMeshHost {
         unsafe { (self.batch)(phase, null(), null(), 0, 0, 0) }
     }
 
-    /// The mesh draws met.
-    fn walk(&self, d: &PnVkbMeshDraw, how: Walk) -> c_int {
+    /// The mesh draws met. When `limit` is `Some(k)`, stops right after processing `k` mesh draws.
+    fn walk(&self, d: &PnVkbMeshDraw, how: Walk, limit: Option<c_int>) -> c_int {
         let crosses = pn_vkb_mesh_crosses();
         let (mut n, mut barriers, mut stop, mut seen_rc) = (0, 0, -1, false);
         if how != Walk::Any {
@@ -494,6 +494,9 @@ impl PnVkbMeshHost {
                         break;
                     }
                     n += 1;
+                    if limit == Some(n) {
+                        break;
+                    }
                 }
             } else if r.op < 64 && (MEMU_STATE_OPS >> r.op) & 1 != 0 && how != Walk::Any {
                 // SAFETY: a state record's payload.
@@ -526,16 +529,21 @@ impl PnVkbMeshHost {
                 let [op, size] = unsafe { d.record.cast::<[u32; 2]>().read_unaligned() };
                 op == OP_DRAW && size >= 8
             };
-        if (!on_mesh && self.walk(d, Walk::Any) == 0) || self.walk(d, Walk::Phase(BATCH_ADD)) == 0 {
+        if !on_mesh && self.walk(d, Walk::Any, None) == 0 {
+            pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
+            return;
+        }
+        let added = self.walk(d, Walk::Phase(BATCH_ADD), None);
+        if added == 0 {
             pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
             return;
         }
         let has_task = self.all(BATCH_SETUP) != 0;
         if has_task {
-            self.walk(d, Walk::Phase(BATCH_TASK));
+            self.walk(d, Walk::Phase(BATCH_TASK), Some(added));
             self.all(BATCH_DISTRIBUTE);
         }
-        self.walk(d, Walk::Phase(BATCH_RUN));
+        self.walk(d, Walk::Phase(BATCH_RUN), Some(added));
         self.all(BATCH_END);
         pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
     }
@@ -1573,7 +1581,7 @@ mod tests {
         // RO draws cross mode=0, mode=2 resets rc to 0, mode=3 sets rc=1; bars stay independent.
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
-        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 4);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD), None), 4);
         assert_eq!(
             WALK_CALLS.with(|c| c.borrow().clone()),
             vec![(0, 0, 0), (1, 1, 1), (2, 1, 0), (3, 1, 1)]
@@ -1583,7 +1591,7 @@ mod tests {
         // RW draw under rc=1 is refused and records STOP_REFUSED (index 9).
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_REFUSE_RC.with(|r| *r.borrow_mut() = Some(1));
-        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 1);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD), None), 1);
         assert_eq!(
             WALK_CALLS.with(|c| c.borrow().clone()),
             vec![(0, 0, 0), (1, 1, 1)]
@@ -1640,7 +1648,7 @@ mod tests {
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
         WALK_SAME_RT.with(|s| s.borrow_mut().clear());
-        assert_eq!(host_with.walk(&d, Walk::Phase(BATCH_ADD)), 2);
+        assert_eq!(host_with.walk(&d, Walk::Phase(BATCH_ADD), None), 2);
         assert_eq!(
             WALK_CALLS.with(|c| c.borrow().clone()),
             vec![(0, 0, 0), (1, 0, 1)]
@@ -1656,7 +1664,7 @@ mod tests {
         };
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_SAME_RT.with(|s| s.borrow_mut().clear());
-        assert_eq!(host_without.walk(&d, Walk::Phase(BATCH_ADD)), 1);
+        assert_eq!(host_without.walk(&d, Walk::Phase(BATCH_ADD), None), 1);
         assert_eq!(WALK_CALLS.with(|c| c.borrow().clone()), vec![(0, 0, 0)]);
         assert!(WALK_SAME_RT.with(|s| s.borrow().is_empty()));
         assert_eq!(stops[2], 1);
@@ -1677,7 +1685,7 @@ mod tests {
         };
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_SAME_RT.with(|s| s.borrow_mut().clear());
-        assert_eq!(host_with.walk(&d_short, Walk::Phase(BATCH_ADD)), 1);
+        assert_eq!(host_with.walk(&d_short, Walk::Phase(BATCH_ADD), None), 1);
         assert!(WALK_SAME_RT.with(|s| s.borrow().is_empty()));
         assert_eq!(stops[2], 1);
     }
@@ -1743,7 +1751,7 @@ mod tests {
         // first with rc=1 (skipped at replay time via vka_memu_cur) and second with rc=0.
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
-        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 2);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD), None), 2);
         assert_eq!(
             WALK_CALLS.with(|c| c.borrow().clone()),
             vec![(0, 0, 1), (1, 0, 0)]
@@ -1850,7 +1858,8 @@ mod tests {
         let walks_with_any = WALK_SAME_RT.with(|s| s.borrow().len());
         assert_eq!(walks_with_any, 4);
 
-        // Starting on a real OP_DRAW (size >= 8) mesh record (mdi_cnt == 0) skips Walk::Any.
+        // Starting on a real OP_DRAW (size >= 8) mesh record (mdi_cnt == 0) skips Walk::Any,
+        // and bounded BATCH_TASK/BATCH_RUN stop right after the mesh draw before trailing OP_SET_RT.
         let mut draw_first = Vec::new();
         push_rec(&mut draw_first, OP_DRAW, &mesh_dw);
         push_rec(&mut draw_first, OP_SET_RT, &set_rt_rec(0xAA));
@@ -1878,7 +1887,7 @@ mod tests {
         );
         assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 3);
         let walks_on_mesh = WALK_SAME_RT.with(|s| s.borrow().len());
-        assert_eq!(walks_on_mesh, 3);
+        assert_eq!(walks_on_mesh, 1);
         assert!(walks_on_mesh < walks_with_any);
 
         // Non-OP_DRAW record header never skips Walk::Any even when d.draw is a mesh draw.
@@ -1907,7 +1916,7 @@ mod tests {
             vec![BATCH_BEGIN, BATCH_ADD, BATCH_SETUP, BATCH_RUN, BATCH_END]
         );
         assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 2);
-        assert_eq!(WALK_SAME_RT.with(|s| s.borrow().len()), 2);
+        assert_eq!(WALK_SAME_RT.with(|s| s.borrow().len()), 1);
 
         // Synthetic/corrupt direct mesh draw with record size < 8 does NOT skip Walk::Any,
         // never calls state_begins, and returns cleanly after BATCH_BEGIN.
@@ -2020,7 +2029,7 @@ mod tests {
         TAKEN_OPS.with(|v| v.borrow_mut().clear());
         WALK_CALLS.with(|c| c.borrow_mut().clear());
         WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
-        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 1);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD), None), 1);
         assert_eq!(TAKEN_OPS.with(|v| v.borrow().clone()), kept);
     }
 
@@ -2167,5 +2176,97 @@ mod tests {
             BEFORE_EVENTS.with(|v| v.borrow().clone()),
             vec!["pass_open", "has", "reached"]
         );
+    }
+
+    #[test]
+    fn walk_stops_immediately_after_last_mesh_draw_when_bounded() {
+        thread_local! {
+            static STATE_OPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+            static BATCH_HITS: std::cell::RefCell<Vec<c_int>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        unsafe extern "C" fn count_state(_op: u32, _data: *const c_void) {
+            STATE_OPS.with(|c| c.set(c.get() + 1));
+        }
+        unsafe extern "C" fn record_batch(
+            phase: c_int,
+            _d: *const c_void,
+            _at: *const u8,
+            idx: c_int,
+            _bar: c_int,
+            _rc: c_int,
+        ) -> c_int {
+            if phase == BATCH_ADD || phase == BATCH_TASK || phase == BATCH_RUN {
+                BATCH_HITS.with(|v| v.borrow_mut().push(idx));
+            }
+            1
+        }
+        fn push_rec(out: &mut Vec<u8>, op: u32, payload: &[u8]) {
+            let size = (8 + payload.len()) as u32;
+            out.extend_from_slice(&op.to_ne_bytes());
+            out.extend_from_slice(&size.to_ne_bytes());
+            out.extend_from_slice(payload);
+        }
+        let mesh_dw = mesh_draw_rec(1);
+        let tri_dw = PDraw {
+            prim: 4, // non-mesh triangle draw
+            ..mesh_dw
+        };
+        // SAFETY: plain POD structs serialized into an aligned byte stream.
+        let mesh_bytes = unsafe {
+            std::slice::from_raw_parts((&raw const mesh_dw).cast::<u8>(), size_of::<PDraw>())
+        };
+        let tri_bytes = unsafe {
+            std::slice::from_raw_parts((&raw const tri_dw).cast::<u8>(), size_of::<PDraw>())
+        };
+        let state_payload = [0u8; 8];
+        let mut stream = Vec::new();
+        push_rec(&mut stream, OP_DRAW, mesh_bytes);
+        push_rec(&mut stream, OP_BIND_UBO, &state_payload);
+        push_rec(&mut stream, OP_DRAW, mesh_bytes);
+        // Trailing state records after the last mesh draw must be skipped when bounded.
+        for _ in 0..8 {
+            push_rec(&mut stream, OP_BIND_UBO, &state_payload);
+            push_rec(&mut stream, OP_DRAW, tri_bytes);
+        }
+        push_rec(&mut stream, OP_DISPATCH, &state_payload);
+
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: count_state,
+            batch: record_batch,
+            has: rec_has,
+            reached: rec_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d = PnVkbMeshDraw {
+            record: stream.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 99,
+            skip: false,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+
+        STATE_OPS.with(|c| c.set(0));
+        BATCH_HITS.with(|v| v.borrow_mut().clear());
+        let added = host.walk(&d, Walk::Phase(BATCH_ADD), None);
+        assert_eq!(added, 2);
+        assert_eq!(STATE_OPS.with(|c| c.get()), 9); // 1 between meshes + 8 trailing
+        assert_eq!(BATCH_HITS.with(|v| v.borrow().clone()), vec![0, 1]);
+
+        STATE_OPS.with(|c| c.set(0));
+        BATCH_HITS.with(|v| v.borrow_mut().clear());
+        let ran = host.walk(&d, Walk::Phase(BATCH_RUN), Some(added));
+        assert_eq!(ran, 2);
+        assert_eq!(STATE_OPS.with(|c| c.get()), 1); // stops before all 8 trailing state ops
+        assert_eq!(BATCH_HITS.with(|v| v.borrow().clone()), vec![0, 1]);
     }
 }

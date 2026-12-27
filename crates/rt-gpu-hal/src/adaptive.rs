@@ -5,7 +5,7 @@
 use std::ffi::{CStr, c_char};
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -451,6 +451,9 @@ pub unsafe extern "C" fn pn_hal_adapt_step(
     let st = unsafe { &mut *state };
     let smp = unsafe { &*sample };
     let advice = adapt_step(st, smp);
+    LATEST_TEMP_TENTHS.store(smp.temp_c_tenths, Ordering::Relaxed);
+    LATEST_THERMAL_STATUS.store(smp.android_thermal_status, Ordering::Relaxed);
+    LATEST_MEM_PRESSURE.store(advice.mem_pressure as u8, Ordering::Relaxed);
     unsafe { *out = advice };
     true
 }
@@ -773,6 +776,27 @@ pub unsafe extern "C" fn pn_hal_pace_cpu(out: *mut c_char, cap: usize) {
     }));
     if res.is_err() {
         unsafe { *out = 0 };
+    }
+}
+
+/// Latest adaptive telemetry snapshot published by [`pn_hal_adapt_step`] for background workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnBackoffSample {
+    pub temp_c_tenths: i32,
+    pub android_thermal_status: u8,
+    pub mem_pressure: u8,
+}
+
+static LATEST_TEMP_TENTHS: AtomicI32 = AtomicI32::new(0);
+static LATEST_THERMAL_STATUS: AtomicU8 = AtomicU8::new(0);
+static LATEST_MEM_PRESSURE: AtomicU8 = AtomicU8::new(0);
+
+/// Returns the most recent thermal and memory-pressure snapshot observed by `pn_hal_adapt_step`.
+pub fn latest_backoff_sample() -> PnBackoffSample {
+    PnBackoffSample {
+        temp_c_tenths: LATEST_TEMP_TENTHS.load(Ordering::Relaxed),
+        android_thermal_status: LATEST_THERMAL_STATUS.load(Ordering::Relaxed),
+        mem_pressure: LATEST_MEM_PRESSURE.load(Ordering::Relaxed),
     }
 }
 
