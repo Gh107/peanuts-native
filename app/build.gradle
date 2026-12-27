@@ -335,6 +335,7 @@ def optionsOf = { String game ->
         def implies = ''
         def needs = ''
         def group = ''   // option groups
+        def value = ''   // custom env value (omitted when empty or '1')
         def patches = tsvRows(game, 'option_patch').findAll { it.size() > 1 && it[1] == env }.collect { patch ->
             if (patch.size() != 6 || !(patch[2] ==~ /[0-9a-f]{32}/) || !(patch[3] ==~ /0x[0-9a-f]+/) || !(patch[4] ==~ /[0-9a-f]{8}/) || !(patch[5] ==~ /[0-9a-f]{8}/)) throw new GradleException("$game: invalid option_patch")
             [patch[2], 'm' + patch[3], patch[4], patch[5]].join(',')
@@ -345,10 +346,11 @@ def optionsOf = { String game ->
                 else if (tok.startsWith('implies=')) implies = tok.substring('implies='.length()).trim()
                 else if (tok.startsWith('needs=')) needs = tok.substring('needs='.length()).trim()
                 else if (tok.startsWith('group=')) group = tok.substring('group='.length()).trim()   // option groups
+                else if (tok.startsWith('value=')) value = tok.substring('value='.length()).trim()
             }
         }
-        // fields from the 8th on are <key>=<value> tokens, written only when set (Profile.parseOptions ignores keys it does not know): group=<name>
-        ([env, label, desc, mode, implies, needs, patches] + (group ? ['group=' + group] : [])).collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
+        // fields from the 8th on are <key>=<value> tokens, written only when set (Profile.parseOptions ignores keys it does not know): group=<name>, value=<val>
+        ([env, label, desc, mode, implies, needs, patches] + (group ? ['group=' + group] : []) + ((value && value != '1') ? ['value=' + value] : [])).collect { it.replaceAll(/[\t\n\\"]/, ' ').replaceAll(/[;|]/, ',').trim() }.join('|')
     }.join(';')
 }
 // option groups (game.tsv option_group rows: "<name>|<label>|<description>", ';' between them: Profile.optionGroups, column 44, after thermal_cap; local_play follows as column 45)

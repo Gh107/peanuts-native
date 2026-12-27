@@ -113,6 +113,28 @@ public final class ProfileOptionsJvmTest {
         check(later.get(0).equals(gr.get(1)) && later.get(1).group.isEmpty() && later.get(1).patches.isEmpty(), "unknown tokens ignored: " + later);
         // without a group the row is the 7-field encoding as before, and parses to the same option
         check(Profile.parseOptions("DM_PACE|Pacing|Even frames|restart").get(0).equals(new Profile.Option("DM_PACE", "Pacing", "Even frames", false, "", "")), "no group: as before");
+        // value=<val> token from the 8th field on: defaults to "1", emits <ENV>=<value> when enabled
+        List<Profile.Option> vals = Profile.parseOptions(
+                "DM_DEF|Default|One|restart;"
+                + "DM_SCALE|Scale|Device|restart||||value=device;"
+                + "DM_PARK|Park|Thirty|restart||||value=30;"
+                + "DM_ZERO|Zero|Off|live||||value=0;"
+                + "DM_EMPTY|Empty|Fallback|restart||||value=;"
+                + "DM_GRP_VAL|Grouped|With val|restart||||value=53|group=tune;"
+                + "DM_VAL_GRP|Valued|After grp|restart||||group=tune|value=2");
+        check(vals.get(0).value.equals("1") && vals.get(0).envLine().equals("DM_DEF=1"), "default value is 1");
+        check(!vals.get(0).toString().contains("|value="), "toString omits default value=1");
+        check(vals.get(1).value.equals("device") && vals.get(1).envLine().equals("DM_SCALE=device"), "value=device");
+        check(vals.get(1).toString().endsWith("|value=device"), "toString includes non-default value");
+        check(vals.get(2).value.equals("30") && vals.get(2).envLine().equals("DM_PARK=30"), "value=30");
+        check(vals.get(3).value.equals("0") && vals.get(3).live && vals.get(3).envLine().equals("DM_ZERO=0"), "live value=0");
+        check(vals.get(4).value.equals("1") && vals.get(4).envLine().equals("DM_EMPTY=1"), "empty value= falls back to 1");
+        check(vals.get(5).group.equals("tune") && vals.get(5).value.equals("53"), "value before group");
+        check(vals.get(6).group.equals("tune") && vals.get(6).value.equals("2"), "value after group");
+        check(!vals.get(1).equals(new Profile.Option("DM_SCALE", "Scale", "Device", false, "", "")), "value part of equality");
+        check(vals.get(1).equals(new Profile.Option("DM_SCALE", "Scale", "Device", false, "", "", "", "", "device")), "9-arg constructor matches parsed");
+        check(Profile.buildOptionsEnv(vals, Set.of("DM_DEF", "DM_SCALE", "DM_PARK", "DM_ZERO", "DM_GRP_VAL")::contains)
+                .equals(List.of("DM_DEF=1", "DM_SCALE=device", "DM_PARK=30", "DM_ZERO=0", "DM_GRP_VAL=53")), "buildOptionsEnv emits custom values");
         check(Profile.parseOptionGroups("").isEmpty() && Profile.parseOptionGroups("draw|Draw distance|How far").get(0).label.equals("Draw distance"), "option_group parsed");
         String[] cols = new String[45];
         java.util.Arrays.fill(cols, "");

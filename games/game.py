@@ -413,7 +413,8 @@ def header(g):
         sys.exit(f'{g.id}: mesh_vegetation_cut: at most 64 pairs, with unique keys')
     for r in g.values('option'):
         if len(r) < 3 or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', r[0]) or not r[1].strip() or not r[2].strip():
-            sys.exit(f'{g.id}: option takes <ENV name> <label> <one-line description> [restart|live] [implies=<ENV>] [needs=<marker>]: {r}')
+            sys.exit(f'{g.id}: option takes <ENV name> <label> <one-line description> [restart|live] [implies=<ENV>] [needs=<marker>] [group=<name>] [value=<val>]: {r}')
+        seen_value = False
         for col in r[3:]:
             for tok in col.split():
                 if tok in ('restart', 'live'):
@@ -429,8 +430,15 @@ def header(g):
                 elif tok.startswith('group='):   # PEANUTS: option groups (one radio choice)
                     if not re.fullmatch(r'[a-z0-9_]+', tok.split('=', 1)[1]):
                         sys.exit(f'{g.id}: option group takes a lowercase name ([a-z0-9_]): {tok}')
+                elif tok.startswith('value='):   # PEANUTS: custom env value emitted when enabled (default 1)
+                    if seen_value:
+                        sys.exit(f'{g.id}: option repeats value= attribute: {tok}')
+                    val = tok.split('=', 1)[1]
+                    if not val or len(val) > 64 or not re.fullmatch(r'[A-Za-z0-9._:/+-]+', val):
+                        sys.exit(f'{g.id}: option value takes 1-64 characters from [A-Za-z0-9._:/+-]: {tok}')
+                    seen_value = True
                 else:
-                    sys.exit(f'{g.id}: option unknown attribute (expected restart|live, implies=<ENV>, needs=<marker>, group=<name>): {tok}')
+                    sys.exit(f'{g.id}: option unknown attribute (expected restart|live, implies=<ENV>, needs=<marker>, group=<name>, value=<val>): {tok}')
     option_names = {r[0]: r for r in g.values('option')}
     # PEANUTS begin: option groups. `option_group <name> <label> <description>` titles the options whose row says group=<name>: the launcher shows them as one
     # radio choice (Default, then each member), so at most one member is on. A member is a restart option without implies= (nothing else can turn it on).
