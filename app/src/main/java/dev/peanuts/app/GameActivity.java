@@ -204,6 +204,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         dev.peanuts.screens.TvPicture.fit(this);   // on a TV or monitor, a picture of at most 1080 lines and the TV's game mode (#358)
         immersive();
         if (!dev.peanuts.build.ShaderCapture.active(this)) {   // preparation is not a play session
+            if (!hostRunning && saved == null) dev.peanuts.ui.StartCover.add(this, rootView, rootView.indexOfChild(pausedView), overlay, this::end);   // starting state before Companion.start opens GameScreen
             dev.peanuts.companion.Companion.start(this, getIntent().getStringExtra("name"));   // the companion on the second display
             dev.peanuts.launch.RecentGames.touch(this, getIntent().getStringExtra("peanuts_list_id") != null ? getIntent().getStringExtra("peanuts_list_id") : id, getIntent().getStringExtra("name"));   // last-3-played dynamic shortcuts (LAUNCHERS.md), by the title ID the list holds (an edition's start: MainActivity.start)
         }
@@ -1034,7 +1035,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private void start() {
         String id = getIntent().getStringExtra("title_id"), name = getIntent().getStringExtra("name");
-        dev.peanuts.ui.StartCover.add(this, rootView, rootView.indexOfChild(pausedView), overlay, this::end);   // Smooth Experience's start screen in place of the log's lines (dev.peanuts.ui.StartCover)
         File game = new File(getIntent().getStringExtra("game")), packDir = new File(getIntent().getStringExtra("pack"));
         File files = getExternalFilesDir(null);
         try {
@@ -1406,7 +1406,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         peanutsCtl = null;
         runningDisplayMode.clear(this);   // PEANUTS: release this game window's display request
         rotationWatch.pause();   // PEANUTS: #811 (onPause did it already; a destroy without one keeps no listener)
-        dev.peanuts.companion.Companion.stop(this);   // PEANUTS
+        if (isChangingConfigurations()) dev.peanuts.companion.Companion.detachForConfigChange(this); else dev.peanuts.companion.Companion.stop(this);   // PEANUTS
         dev.peanuts.launch.PlayTime.flush(this);   // PEANUTS: total play time, what is still in memory
         if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);   // PEANUTS: the online start's end to Nextendo
         TextInput.gone(this);
@@ -1968,7 +1968,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onPause();
     }
     @Override protected void onStop() {
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; if (!restarting) Native.lifecycle(1); }   // restarting: suspended, the game could not end the save it writes
+        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; if (!restarting && !isChangingConfigurations()) Native.lifecycle(1); }   // restarting or config change: keep graphics/audio alive
         if (!isChangingConfigurations()) dev.peanuts.companion.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }

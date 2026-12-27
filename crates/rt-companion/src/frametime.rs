@@ -61,6 +61,11 @@ pub unsafe extern "C" fn pn_ft_read(out: *mut f32, n: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pn_ft_written() -> u64 {
+    WRITTEN.load(Acquire)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_ft_reset() {
     WRITTEN.store(0, Release);
     HAVE_LAST.store(false, Relaxed);
@@ -69,10 +74,13 @@ pub extern "C" fn pn_ft_reset() {
 #[test]
 fn recent_intervals() {
     pn_ft_reset();
+    assert_eq!(pn_ft_written(), 0);
     pn_ft_push(0);
+    assert_eq!(pn_ft_written(), 0);
     for i in 1..=CAP as u64 + 2 {
         pn_ft_push(i * (i + 1) * 500);
     }
+    assert_eq!(pn_ft_written(), CAP as u64 + 2);
     let mut out = [0.0; CAP];
     // SAFETY: out holds CAP writable floats.
     assert_eq!(
@@ -84,9 +92,24 @@ fn recent_intervals() {
     pn_ft_push(0);
     pn_ft_push(499);
     pn_ft_push(999);
+    assert_eq!(pn_ft_written(), CAP as u64 + 4);
+    // Identical intervals (e.g. locked 30.0 fps) must still advance the monotonic write counter.
+    let before = pn_ft_written();
+    pn_ft_push(999 + 33_333_333);
+    pn_ft_push(999 + 66_666_666);
+    assert_eq!(pn_ft_written(), before + 2);
     // SAFETY: out holds at least two writable floats.
     assert_eq!(unsafe { pn_ft_read(out.as_mut_ptr(), 2) }, 2);
-    assert_eq!(out[..2], [0.0, 0.001]);
+    assert_eq!(out[..2], [33.333, 33.333]);
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_Bridge_frameTimesSeq(
+    _: *mut jni_sys::JNIEnv,
+    _: jni_sys::jclass,
+) -> i64 {
+    pn_ft_written() as i64
 }
 
 /// # Safety

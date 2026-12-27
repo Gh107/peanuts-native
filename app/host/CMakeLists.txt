@@ -82,7 +82,7 @@ function(pn_rt_link tgt)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
-  foreach(sym Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
+  foreach(sym Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner peanuts_ovl_block peanuts_ovl_corner)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()

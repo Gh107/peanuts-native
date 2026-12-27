@@ -22,6 +22,15 @@ public final class FrameStatsJvmTest {
         for (int i = 0; i < 512; i++) u[i] = 33.3f;
         u[7] = 400f;
         check(Math.abs(FrameStats.onePercentLowFps(u, 512) - 1000f / 33.3f) < 1e-2, "1% low: a single hitch in 512 frames");
+        float[] scratch = new float[512], out = new float[2];
+        FrameStats.medianAndOnePercentLowFps(f, 100, scratch, out);
+        check(Math.abs(out[0] - 33.3f) < 1e-4 && Math.abs(out[1] - 1000f / 33.3f) < 1e-2, "combined median and 1% low");
+        FrameStats.medianAndOnePercentLowFps(new float[] {1, 2, 3, 4}, 4, scratch, out);
+        check(Math.abs(out[0] - 2.5f) < 1e-4 && Float.isNaN(out[1]), "combined median even with n < 10");
+        FrameStats.medianAndOnePercentLowFps(f, 0, scratch, out);
+        check(Float.isNaN(out[0]) && Float.isNaN(out[1]), "combined empty");
+        FrameStats.medianAndOnePercentLowFps(h, 100, scratch, out);
+        check(Math.abs(out[0] - 33.3f) < 1e-4 && Math.abs(out[1] - 10f) < 1e-3, "combined hitches");
         check(FrameStats.shortDriver("Turnip 27.0.0-R2 (Vulkan 1.4.367)").equals("Turnip 27.0.0-R2"), "driver: drop parenthesis");
         check(FrameStats.shortDriver("Turnip (27.0.0)").equals("Turnip 27.0.0"), "driver: join when no digit before");
         check(FrameStats.shortDriver("  System  ").equals("System"), "driver: trim");

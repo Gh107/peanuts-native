@@ -11,7 +11,7 @@ style = "both"
 [export]
 # The interval ring and the overlay's bars use peanuts_frametime.h, peanuts_graph.h and the Java bridge, outside the extension API.
 exclude = [
-    "pn_ft_push", "pn_ft_note", "pn_ft_read", "pn_ft_reset", "Java_dev_peanuts_Bridge_frameTimes",
+    "pn_ft_push", "pn_ft_note", "pn_ft_read", "pn_ft_written", "pn_ft_reset", "Java_dev_peanuts_Bridge_frameTimes", "Java_dev_peanuts_Bridge_frameTimesSeq",
     "pn_graph_frame", "peanuts_ovl_block", "peanuts_ovl_corner", "OverlaySet", "OverlayState",
     "Java_dev_peanuts_Bridge_graphRect", "Java_dev_peanuts_Bridge_graphPlain", "Java_dev_peanuts_Bridge_graphSolid",
     "Java_dev_peanuts_Bridge_graphBars", "Java_dev_peanuts_Bridge_overlayCorner",

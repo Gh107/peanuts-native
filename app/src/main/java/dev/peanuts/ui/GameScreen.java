@@ -36,6 +36,7 @@ public final class GameScreen extends Presentation {
     private StatsView stats;
     private android.view.View grip;   // the in-game menu's grip on the Now playing page (the stats page has its own)
     private FrameLayout root;
+    private boolean displayActive = true;
 
     private GameScreen(Activity game, Display d) { super(game, d, R.style.Theme_Peanuts); }
 
@@ -50,11 +51,28 @@ public final class GameScreen extends Presentation {
             Motion.refresh(game);
             try { shown = new GameScreen(game, d); shown.show(); }
             catch (RuntimeException e) { shown = null; return e; }
+            shown.displayActive = d.getState() != Display.STATE_OFF;
             BackgroundFlow.field(game.getDisplay(), d);
             if (icon == null) loadIcon(game, titleId);
         }
         shown.apply();
         return null;
+    }
+
+    /** The display ID this screen is attached to, or {@link Display#INVALID_DISPLAY} when closed. */
+    public static int displayId() {
+        GameScreen s = shown;
+        Display d = s != null ? s.getDisplay() : null;
+        return d != null ? d.getDisplayId() : Display.INVALID_DISPLAY;
+    }
+
+    /** Pauses or resumes the screen when its display turns off or on. */
+    public static void setActive(boolean on) {
+        GameScreen s = shown;
+        if (s == null || s.displayActive == on) return;
+        s.displayActive = on;
+        if (on) s.apply();
+        else s.pause();
     }
 
     public static int mode() { return shown != null ? mode : -1; }
@@ -140,6 +158,7 @@ public final class GameScreen extends Presentation {
     /** Loading: drifting, breathing, gliding. Playing: the game's live stats (StatsView), or a still page with its cover (Settings › Library) */
     private void apply() {
         if (start == null) return;
+        if (!displayActive) { pause(); return; }
         boolean starting = mode != LOADING && StartCover.waiting();   // Smooth Experience's start screen waits for the game's first frame on the top screen
         boolean loading = mode == LOADING || starting;
         String page = PeanutsPrefs.gamePage(getContext(), iconOf);

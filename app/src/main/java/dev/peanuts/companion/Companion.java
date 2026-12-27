@@ -34,6 +34,12 @@ public final class Companion {
     public static void start(Activity game, String gameName) {
         if (game == null) return;
         if (active != null && active.owns(game) && !active.isStopped()) return;
+        if (active != null && active.isDetached()) {
+            CompanionDisplayController controller = new CompanionDisplayController(game, gameName, active);
+            active = controller;
+            controller.rebindStart();
+            return;
+        }
         if (active != null) active.stop();
         CompanionDisplayController controller = new CompanionDisplayController(game, gameName);
         active = controller;
@@ -52,6 +58,13 @@ public final class Companion {
         if (controller == null || !controller.owns(game)) return;
         active = null;
         controller.stop();
+    }
+
+    /** Detaches Activity-bound windows for a config-change relaunch without stopping GameHold or resetting session state. */
+    public static void detachForConfigChange(Activity game) {
+        CompanionDisplayController controller = active;
+        if (controller == null || !controller.owns(game)) return;
+        controller.detachForConfigChange();
     }
 
     /** GameActivity.prewarmTick: the host is preparing shaders before the game starts (or has not said yet) */

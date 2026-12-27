@@ -34,6 +34,21 @@ public final class FrameStats {
         return p99 > 0 ? 1000f / p99 : Float.NaN;
     }
 
+    /**
+     * Computes median frame time (ms) and 1% low FPS in one sort using a caller-owned scratch buffer (length >= n).
+     * Writes {@code [medianMs, onePercentLowFps]} into {@code out} (length >= 2); entries are NaN when there are not enough frames.
+     */
+    public static void medianAndOnePercentLowFps(float[] ms, int n, float[] scratch, float[] out) {
+        if (n <= 0) { out[0] = Float.NaN; out[1] = Float.NaN; return; }
+        System.arraycopy(ms, 0, scratch, 0, n);
+        Arrays.sort(scratch, 0, n);
+        out[0] = n % 2 == 1 ? scratch[n / 2] : (scratch[n / 2 - 1] + scratch[n / 2]) / 2f;
+        if (n < 10) { out[1] = Float.NaN; return; }
+        int idx = (99 * n + 99) / 100 - 1;
+        float p99 = scratch[idx];
+        out[1] = p99 > 0 ? 1000f / p99 : Float.NaN;
+    }
+
     /** The longest DRV value the overlay shows, in chars (the last one is the ellipsis) */
     public static final int MAX_DRIVER = 18;
 

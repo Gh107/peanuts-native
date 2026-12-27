@@ -32,6 +32,8 @@ public final class Bridge {
     public static native int haptic();
     /** The newest game frame times in ms into out, oldest first: how many were written (0 before the first frame; engine/peanuts/peanuts_jni.c) */
     public static native int frameTimes(float[] out);
+    /** Monotonic count of frame intervals pushed into the ring (rt-companion frametime.rs). */
+    public static native long frameTimesSeq();
     /** Where the frame-time bars sit in the overlay's top-right bitmap, in its pixels: the host paints a new bar there on every game frame (rt-companion graph.rs); 0 size = none */
     public static native void graphRect(int x, int y, int w, int h);
     /** The columns the host splits that box into, 1..48 (rt-companion graph.rs): the table's 48, the pill's fewer */

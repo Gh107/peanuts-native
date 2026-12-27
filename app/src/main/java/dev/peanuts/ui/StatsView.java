@@ -14,6 +14,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.peanuts.app.R;
 import dev.peanuts.Bridge;
@@ -76,13 +78,108 @@ import dev.peanuts.overlay.SocTemp;
  * (and does nothing else). The build tag (GameScreen.buildTag) does not show on this page: it sat on the edge of Simple's cards.
  */
 public final class StatsView extends FrameLayout {
-    private static final long TICK_MS = 250;
+    private static final long TICK_MS = 1000;
     private static final int BARS = 60, WINDOW = 512, PACE_FRAMES = 150;
     private static final float GIB = 1024f * 1024f * 1024f;
+    private static final long CLOCK_NS = 250_000_000L;   // Live mode capped at 4 Hz
+    private static final long CLOCK_DELAY_MS = 250L;
 
+    /** Process-scoped session state so peaks, run clock, battery baseline, and graph history survive config-change relaunches and rebuilds. */
+    private static final class SessionState {
+        long startedAt, touchedAt, batFromAt, lastSeq = -1L;
+        int batFrom = -1, stale, stage, socPeak = SocTemp.NONE, gpuPeak = -1;
+        int thermal = -1, gpuBusy = -1, cause = -1, causeSeen = -2;
+        int gpuClock = -1, gpuCeiling = -1, busyRun;
+        long ramPeak = -1;
+        boolean wasCharging, frugal;
+        float ampsAvg = Float.NaN, headroom = Float.NaN, paceNow = Float.NaN, lastTail = Float.NaN;
+        Boolean hasGpuKnown, hasCpuKnown;
+
+        final float[] ms = new float[BARS + 1];
+        final float[] read = new float[Graph.READ], last = new float[Graph.READ];
+        final float[] histMs = new float[Graph.HISTORY];
+        final long[] histEnd = new long[Graph.HISTORY];
+        int n, lastN, hist;
+        long arrivedNs, drawnNs, prevNs;
+        float pace = 33.3f, target = Float.NaN, scale = Float.NaN, low = Float.NaN;
+        float aimTo = Float.NaN, lowTo = Float.NaN;
+
+        void reset(long since) {
+            startedAt = since;
+            touchedAt = SystemClock.elapsedRealtime();
+            batFrom = -1;
+            batFromAt = 0;
+            wasCharging = false;
+            ampsAvg = Float.NaN;
+            headroom = Float.NaN;
+            thermal = -1;
+            gpuBusy = -1;
+            cause = -1;
+            causeSeen = -2;
+            paceNow = Float.NaN;
+            gpuClock = -1;
+            gpuCeiling = -1;
+            socPeak = SocTemp.NONE;
+            gpuPeak = -1;
+            ramPeak = -1;
+            lastSeq = -1L;
+            stale = 0;
+            lastTail = Float.NaN;
+            frugal = false;
+            busyRun = 0;
+            stage = 0;
+            n = 0;
+            lastN = 0;
+            hist = 0;
+            arrivedNs = 0;
+            drawnNs = 0;
+            prevNs = 0;
+            pace = 33.3f;
+            target = Float.NaN;
+            scale = Float.NaN;
+            low = Float.NaN;
+            aimTo = Float.NaN;
+            lowTo = Float.NaN;
+        }
+    }
+
+    /** Reused snapshot populated on the background stats thread and consumed on the UI thread under pollInFlight. */
+    private static final class HwSample {
+        boolean wantSlow, probeHw, hasGpu, hasBat, charging, lowMem;
+        int gpuBusy = -1, gpuClock = -1, gpuCeiling = -1;
+        long cpuCurKHz = -1, cpuMaxKHz = -1, cpuCapKHz = -1;
+        String driverName;
+        int thermalStatus = -1, socTemp = SocTemp.NONE;
+        float headroom = Float.NaN;
+        int batLevel = -1, batMv = -1;
+        float batTemp = Float.NaN, batAmps = Float.NaN;
+        long batCharge = -1;
+        long memTotal = -1, memAvail = -1, appCpuBytes = -1, appGpuBytes = -1;
+    }
+
+    private static final SessionState SESSION = new SessionState();
+    private static HandlerThread statsThread;
+    private static Handler statsBg;
+
+    private static synchronized Handler statsHandler() {
+        if (statsThread == null) {
+            statsThread = new HandlerThread("peanuts-stats", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            statsThread.setDaemon(true);
+            statsThread.start();
+            statsBg = new Handler(statsThread.getLooper());
+        }
+        return statsBg;
+    }
+
+    private final Context appContext;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final float[] frames = new float[WINDOW];
+    private final float[] sortScratch = new float[WINDOW];
+    private final float[] statsOut = new float[2];
     private final DeviceStats device = new DeviceStats(new File("/"));
+    private final ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
+    private final HwSample sampleBg = new HwSample();
+    private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
     private final boolean night;   // the app's own theme
 
     // the settings (StatsConfig), read at each build
@@ -122,22 +219,13 @@ public final class StatsView extends FrameLayout {
     private String gameName = "";
     private Bitmap cover;
     private boolean running, sheetOpen;
-    private int stage;   // 0 lit, 1 dimmed, 2 black (GameStats.DIM_MS, OFF_MS)
-    private int ticks, stale;
-    private float lastTail = Float.NaN;
-    private long startedAt, touchedAt;
-    private int batFrom = -1;
-    private long batFromAt;
-    private boolean wasCharging;
-    private float ampsAvg = Float.NaN, headroom = Float.NaN;
-    private int thermal = -1, gpuBusy = -1, cause = -1, causeSeen = -2;   // the state pill: the last reading of each, the cause shown and the one seen last second
-    private float paceNow = Float.NaN;
-    private int gpuClock = -1, gpuCeiling = -1;  // kernel readings sampled together by chips()
-    private int socPeak = SocTemp.NONE, gpuPeak = -1;   // this run's peaks
-    private long ramPeak = -1;
+    private int ticks;
+    private int thrDotColor;
+    private long lastRamGame = Long.MIN_VALUE, lastRamPeak = Long.MIN_VALUE, lastRamUsed = Long.MIN_VALUE, lastRamTotal = Long.MIN_VALUE;
 
     public StatsView(Context c) {
         super(c);
+        appContext = c.getApplicationContext();
         night = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         setClipChildren(false);
         setClipToPadding(false);
@@ -171,8 +259,10 @@ public final class StatsView extends FrameLayout {
         popup = null;
         fgRefresh = null;
         tiles.clear();
-        causeSeen = -2;
-        cause = -1;
+        thrDotColor = 0;
+        lastRamGame = lastRamPeak = lastRamUsed = lastRamTotal = Long.MIN_VALUE;
+        SESSION.causeSeen = -2;
+        SESSION.cause = -1;
 
         // three steps that read apart at a glance: the banana (a frame on pace, the brand), orange (slow, warm), red (bad). Amber was too near the banana: a slow
         // frame in the graph looked like a good one
@@ -374,18 +464,20 @@ public final class StatsView extends FrameLayout {
         frame = new Num(tileView(c, StatsConfig.FRAME, "Frame", cFps, null), v -> unit(String.format(Locale.ROOT, "%.1f", v), " ms"), "\u2014", 1f);
         vLow = tileView(c, StatsConfig.LOW, "1% low", cFps, null);
         gpu = new Num(tileView(c, StatsConfig.GPU, "GPU", cGpu, mGpu), v -> {
-            String clock = gpuClock > 0 ? " " + gpuClock + (gpuCeiling > 0 ? "/" + gpuCeiling : "") + "MHz" : "";
+            String clock = SESSION.gpuClock > 0 ? " " + SESSION.gpuClock + (SESSION.gpuCeiling > 0 ? "/" + SESSION.gpuCeiling : "") + "MHz" : "";
             return unit(Math.round(v) + "%", clock);
         }, "\u2014", 5f);
         vCpu = tileView(c, StatsConfig.CPU, "CPU", cCpu, mCpu);
         soc = new Num(tileView(c, StatsConfig.SOC, "Temp", cSoc, mSoc), v -> Math.round(v) + "\u00B0", "\u2014", 2f);
         vBat = tileView(c, StatsConfig.BAT, "Battery", cBat, mBat);
-        watts = new Num(vBat, v -> unit((wasCharging ? "+" : "") + String.format(Locale.ROOT, "%.1f", v), "W"), "\u2014", 0.5f);
+        watts = new Num(vBat, v -> unit((SESSION.wasCharging ? "+" : "") + String.format(Locale.ROOT, "%.1f", v), "W"), "\u2014", 0.5f);
         vRam = tileView(c, StatsConfig.RAM, "Game RAM", cMem, mRam);
         Meter none = new Meter(c);
         vRun = tileView(c, StatsConfig.RUN, "This run", PUi.col(c, R.color.pn_primary), none);
         none.setVisibility(View.INVISIBLE);   // no meter, but its room: the clock lines up with its neighbours
-        List<String> shownTiles = StatsConfig.tiles(shown, device.hasGpu(), device.cpuKHz() > 0);
+        boolean hasGpuTile = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
+        boolean hasCpuTile = SESSION.hasCpuKnown == null || SESSION.hasCpuKnown;
+        List<String> shownTiles = StatsConfig.tiles(shown, hasGpuTile, hasCpuTile);
         List<String> gridTiles = new java.util.ArrayList<>(shownTiles);
         if (!simple) { gridTiles.remove(StatsConfig.FRAME); gridTiles.remove(StatsConfig.LOW); }   // Full: those two are with the pace, under the graph
         LinearLayout grid = column(c);
@@ -524,16 +616,15 @@ public final class StatsView extends FrameLayout {
         addView(sheet, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dim = new View(c);
         dim.setBackgroundColor(Color.BLACK);
-        dim.setAlpha(stage == 0 ? veil() : stage == 1 ? dimAlpha() : 1f);
+        dim.setAlpha(SESSION.stage == 0 ? veil() : SESSION.stage == 1 ? dimAlpha() : 1f);
         dim.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(dim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ember = new View(c);   // black after 30 min: a small dot that moves, so the page is seen to be there
         ember.setBackground(PUi.round(0xFF5A4A2A, PUi.dp(c, 3), 0, 0));
-        ember.setVisibility(stage == 2 ? View.VISIBLE : View.GONE);
+        ember.setVisibility(SESSION.stage == 2 ? View.VISIBLE : View.GONE);
         addView(ember, new FrameLayout.LayoutParams(PUi.dp(c, 6), PUi.dp(c, 6)));
 
         bindHeader();
-        lastTail = Float.NaN;
         if (was) { graph.live(graphRuns()); ui.removeCallbacks(tick); ticks = 0; ui.post(tick); }
     }
 
@@ -549,14 +640,7 @@ public final class StatsView extends FrameLayout {
         this.gameName = gameName == null ? "" : gameName;
         cover = icon;
         bindHeader();
-        if (since != startedAt) {   // a new run: its own battery stretch and peaks
-            startedAt = since;
-            batFrom = -1;
-            ampsAvg = Float.NaN;
-            socPeak = SocTemp.NONE;
-            gpuPeak = -1;
-            ramPeak = -1;
-        }
+        if (since != SESSION.startedAt) SESSION.reset(since);   // a new run: its own battery stretch, peaks, and graph history
     }
 
     private void bindHeader() {
@@ -574,7 +658,8 @@ public final class StatsView extends FrameLayout {
         if (on == running) return;
         running = on;
         ui.removeCallbacks(tick);
-        if (on) { touchedAt = SystemClock.elapsedRealtime(); wake(); ticks = 0; ui.post(tick); }
+        if (!on && clockPosted) { clockPosted = false; Choreographer.getInstance().removeFrameCallback(clockCb); }
+        if (on) { SESSION.touchedAt = SystemClock.elapsedRealtime(); wake(); ticks = 0; ui.post(tick); }
         graph.live(graphRuns());
     }
 
@@ -588,8 +673,8 @@ public final class StatsView extends FrameLayout {
     /** A touch wakes a dimmed or black page and does nothing else (a tap on the graph does not switch it); otherwise it goes on to what is under it */
     @Override public boolean onInterceptTouchEvent(MotionEvent e) {
         if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return swallow;
-        touchedAt = SystemClock.elapsedRealtime();
-        if (stage == 0) return false;
+        SESSION.touchedAt = SystemClock.elapsedRealtime();
+        if (SESSION.stage == 0) return false;
         wake();
         swallow = true;
         return true;
@@ -602,8 +687,8 @@ public final class StatsView extends FrameLayout {
     }
 
     private void wake() {
-        if (stage == 0) return;
-        stage = 0;
+        if (SESSION.stage == 0) return;
+        SESSION.stage = 0;
         graph.live(graphRuns());
         ember.setVisibility(View.GONE);
         dim.animate().alpha(veil()).setDuration(Motion.on() ? Motion.ENTER : 0).start();
@@ -616,52 +701,47 @@ public final class StatsView extends FrameLayout {
     private float veil() { return 1f - PeanutsPrefs.statsBrightness(getContext()) / 100f; }
 
     /**
-     * Whether the graph draws on its own (30 a second): while the page is shown and lit, and the GPU has room. With the GPU 85 % busy or more for two readings
-     * the graph is frugal: drawn with the numbers, 4 times a second, so a GPU-bound game does not give its frames to the page; back on its own under 75 %.
+     * Whether the graph schedules Choreographer frames on its own: disabled in default longView ("Last 30 s", driven by the 1 Hz tick),
+     * and in Live mode capped at 4 Hz and paused while GPU busy >= 70% (resumes below 60% after two readings).
      */
-    private boolean graphRuns() { return running && stage == 0 && !frugal; }
+    private boolean graphRuns() { return running && SESSION.stage == 0 && graph != null && !graph.longView && !SESSION.frugal; }
 
-    /**
-     * The page's clock: once a display frame, at most 30 a second, it moves the graph (while it runs on its own) and the rolling numbers, so they change in the
-     * same frames and the page draws at most 30 times a second; it stops when neither has anything to do. The page took the shared GPU 1-2 ms a draw (median
-     * and 90th percentile of dumpsys gfxinfo for the game's process, Kirby and the Forgotten Land on the AYN Thor, 2026-11-21): at 60 that was up to 12 % of it.
-     */
-    private static final long CLOCK_NS = 32_000_000L;
     private final List<Num> nums = new java.util.ArrayList<>();
     private boolean clockPosted;
     private long clockAt;
     private final Choreographer.FrameCallback clockCb = new Choreographer.FrameCallback() {
         @Override public void doFrame(long nowNs) {
             clockPosted = false;
-            if (!running || !isAttachedToWindow()) return;
-            boolean more = graphRuns() && graph.isAttachedToWindow();
+            if (!running || !isAttachedToWindow() || !graphRuns() || !graph.isAttachedToWindow()) return;
             if (nowNs - clockAt >= CLOCK_NS) {
                 clockAt = nowNs;
-                if (more) graph.step(nowNs);
-                for (Num n : nums) if (n.advance(nowNs)) more = true;
-            } else for (Num n : nums) if (n.rolling) more = true;
-            if (more) clock();
+                graph.step(nowNs);
+            }
+            clock();
         }
     };
 
-    /** Starts the clock if it is not running */
+    /** Starts the throttled Live-mode graph clock (at most 4 Hz); idle in longView and while frugal. */
     private void clock() {
-        if (clockPosted || !running || !isAttachedToWindow()) return;
+        if (clockPosted || !graphRuns() || !isAttachedToWindow()) return;
         clockPosted = true;
-        Choreographer.getInstance().postFrameCallback(clockCb);
+        Choreographer.getInstance().postFrameCallbackDelayed(clockCb, CLOCK_DELAY_MS);
     }
-    private boolean frugal;
-    private int busyRun;   // readings in a row on the other side of the line
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!running || !isAttachedToWindow()) return;
-            if (stage < 2) {   // black: nothing to show, nothing read but the clock
+            if (SESSION.stage < 2) {   // black: nothing to show, nothing read but the clock
                 frameStats();
-                if (frugal && stage == 0 && graph.isAttachedToWindow()) graph.step(System.nanoTime());   // the graph, frugal: with the numbers
-                if (ticks % 8 == 0) slowStats();   // every 2 s (first: chips() reads the thermal level it leaves)
-                if (ticks % 4 == 0) { chips(); pauseIcon(); live.setAlpha(live.getAlpha() > 0.6f ? 0.35f : 1f); }   // once a second
-            } else if (ticks % 4 == 0) ember.setAlpha(ember.getAlpha() > 0.6f ? 0.3f : 1f);
+                if (SESSION.stage == 0 && graph.isAttachedToWindow() && (graph.longView || SESSION.frugal)) {
+                    graph.step(System.nanoTime());   // longView and frugal Live step strictly at 1 Hz with the tick
+                }
+                requestHardware(ticks % 2 == 0);   // chips every 1 s, slowStats every 2 s (and on tick 0)
+                pauseIcon();
+                live.setAlpha(live.getAlpha() > 0.6f ? 0.35f : 1f);
+            } else {
+                ember.setAlpha(ember.getAlpha() > 0.6f ? 0.3f : 1f);
+            }
             burnIn();
             ticks++;
             ui.postDelayed(this, TICK_MS);
@@ -671,13 +751,23 @@ public final class StatsView extends FrameLayout {
     private void frameStats() {
         int n;
         try { n = Math.min(Bridge.frameTimes(frames), WINDOW); } catch (UnsatisfiedLinkError e) { n = 0; }
-        // the newest frame times unchanged a second long: the game is not presenting (a pause, a load); the numbers would be old
-        float tail = n > 0 ? frames[n - 1] + frames[Math.max(0, n - 2)] * 7f : Float.NaN;
-        stale = tail == lastTail ? stale + 1 : 0;
-        lastTail = tail;
-        boolean fresh = n > 0 && stale < 4;
+        long seq = -1L;
+        try { seq = Bridge.frameTimesSeq(); } catch (UnsatisfiedLinkError ignored) {}
+        boolean fresh;
+        if (seq >= 0L) {
+            if (seq != SESSION.lastSeq) { SESSION.lastSeq = seq; SESSION.stale = 0; }
+            else SESSION.stale++;
+            fresh = n > 0 && SESSION.stale < 3;   // at 1 Hz: no new frame for 3 s means paused or loading
+        } else {
+            // Fallback for older host libs lacking frameTimesSeq().
+            float tail = n > 0 ? frames[n - 1] + frames[Math.max(0, n - 2)] * 7f : Float.NaN;
+            SESSION.stale = tail == SESSION.lastTail ? SESSION.stale + 1 : 0;
+            SESSION.lastTail = tail;
+            fresh = n > 0 && SESSION.stale < 4;
+        }
         float rate = fresh ? GameStats.fps(frames, n) : Float.NaN;
-        float med = n >= 10 ? FrameStats.median(frames, n) : Float.NaN;
+        FrameStats.medianAndOnePercentLowFps(frames, n, sortScratch, statsOut);
+        float med = n >= 10 ? statsOut[0] : Float.NaN;
         // the cap in effect (GameControls) is the target when the game runs near it: 120 or 90 are no common rate GameStats.target knows
         GameControls.Host h = GameControls.host();
         int cap = h != null ? h.capRunning() : -1;   // the one the game runs at, not one waiting for a restart
@@ -689,31 +779,123 @@ public final class StatsView extends FrameLayout {
         fps.set(Float.isNaN(shown) ? rate : shown);
         fps.view.setTextColor(Float.isNaN(shown) ? fpsCol : accent);
         fpsGame.setVisibility(Float.isNaN(shown) ? View.GONE : View.VISIBLE);
-        if (!Float.isNaN(shown)) fpsGame.setText(String.format(Locale.ROOT, "game %.0f fps", rate));
+        if (!Float.isNaN(shown)) setTextIfChanged(fpsGame, String.format(Locale.ROOT, "game %.0f fps", rate));
         // the pill names the cap in effect while a game runs ("120 FPS", "Game owned": what its pop-up changes), else the target the frames are measured against
         boolean named = h != null && cap != -1;
-        target.setText(named ? capText(h) : aim > 0 ? "/" + aim : "");
+        setTextIfChanged(target, named ? capText(h) : aim > 0 ? "/" + aim : "");
         capUnit.setVisibility(named ? View.GONE : View.VISIBLE);
         capCaret.setVisibility(h != null ? View.VISIBLE : View.GONE);
-        paceNow = fresh ? GameStats.onPace(frames, n, PACE_FRAMES, tgt) : Float.NaN;
-        pace.set(paceNow * 100f);
-        pace.view.setTextColor(Float.isNaN(paceNow) ? text2 : paceNow >= 0.9f ? good : paceNow >= 0.75f ? warnYellow : warnRed);
+        SESSION.paceNow = fresh ? GameStats.onPace(frames, n, PACE_FRAMES, tgt) : Float.NaN;
+        pace.set(SESSION.paceNow * 100f);
+        pace.view.setTextColor(Float.isNaN(SESSION.paceNow) ? text2 : SESSION.paceNow >= 0.9f ? good : SESSION.paceNow >= 0.75f ? warnYellow : warnRed);
         if (paceIcon != null) { int pc = pace.view.getCurrentTextColor(); if (pc == warnYellow || pc == warnRed) paceIcon.setColorFilter(pc); else paceIcon.clearColorFilter(); }   // the bento's gauge: a warning's colour
         float ft = Float.isNaN(rate) ? Float.NaN : 1000f / rate;
         frame.set(ft);
         frame.view.setTextColor(Float.isNaN(ft) || Float.isNaN(tgt) ? text : warn(FrameStats.level(ft, tgt)));
-        float low = fresh ? FrameStats.onePercentLowFps(frames, n) : Float.NaN;
-        vLow.setText(Float.isNaN(low) ? "—" : String.format(Locale.ROOT, "%.0f", low));
-        vRun.setText(GameStats.clock(SystemClock.elapsedRealtime() - startedAt));
+        float low = fresh ? statsOut[1] : Float.NaN;
+        setTextIfChanged(vLow, Float.isNaN(low) ? "\u2014" : String.format(Locale.ROOT, "%.0f", low));
+        setTextIfChanged(vRun, GameStats.clock(SystemClock.elapsedRealtime() - SESSION.startedAt));
         graph.aim(tgt, Float.isNaN(low) ? Float.NaN : 1000f / low);
-        if (graph.longView) graphNote.setText("Last 30 s");
-        else {
-            int shownBars = Math.min(BARS, n);
-            float span = 0f;
-            for (int i = n - shownBars; i < n; i++) span += frames[i];
-            graphNote.setText(shownBars == 0 ? "Waiting for frames" : "Live");
-        }
+        if (graph.longView) setTextIfChanged(graphNote, "Last 30 s");
+        else setTextIfChanged(graphNote, Math.min(BARS, n) == 0 ? "Waiting for frames" : "Live");
     }
+
+    private void requestHardware(boolean includeSlow) {
+        if (!pollInFlight.compareAndSet(false, true)) return;
+        final Context c = appContext;
+        final boolean probeHw = SESSION.hasGpuKnown == null || SESSION.hasCpuKnown == null;
+        final boolean wantSlow = includeSlow || probeHw;
+        final boolean readGpu = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
+        final int pid = android.os.Process.myPid();
+        final Handler bg = statsHandler();
+        boolean posted = bg.post(() -> {
+            try {
+                sampleBg.wantSlow = wantSlow;
+                sampleBg.probeHw = probeHw;
+                if (probeHw) {
+                    sampleBg.hasGpu = device.hasGpu();
+                    sampleBg.gpuBusy = sampleBg.hasGpu ? device.gpuBusy() : -1;
+                } else {
+                    sampleBg.hasGpu = readGpu;
+                    sampleBg.gpuBusy = readGpu ? device.gpuBusy() : -1;
+                }
+                if (sampleBg.hasGpu) {
+                    sampleBg.gpuClock = device.gpuMhz();
+                    sampleBg.gpuCeiling = device.gpuMaxMhz();
+                } else {
+                    sampleBg.gpuClock = -1;
+                    sampleBg.gpuCeiling = -1;
+                }
+                sampleBg.cpuCurKHz = device.cpuKHz();
+                sampleBg.cpuMaxKHz = device.cpuMaxKHz();
+                sampleBg.cpuCapKHz = device.cpuCapKHz();
+                if (wantSlow) readSlowBg(c, pid, sampleBg);
+                if (!ui.post(applySample)) pollInFlight.set(false);
+            } catch (Throwable t) {
+                pollInFlight.set(false);
+            }
+        });
+        if (!posted) pollInFlight.set(false);
+    }
+
+    private void readSlowBg(Context c, int pid, HwSample out) {
+        out.driverName = Hud.driverName();
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        out.thermalStatus = pm != null ? pm.getCurrentThermalStatus() : -1;
+        out.headroom = pm != null ? pm.getThermalHeadroom(10) : Float.NaN;
+        out.socTemp = SocTemp.celsius();
+
+        Intent b;
+        try { b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); } catch (RuntimeException e) { b = null; }
+        out.hasBat = b != null;
+        out.batLevel = -1;
+        out.batMv = -1;
+        out.batTemp = Float.NaN;
+        out.charging = false;
+        if (b != null) {
+            int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int tc = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+            int st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            out.batLevel = l >= 0 && sc > 0 ? l * 100 / sc : -1;
+            out.batTemp = tc != Integer.MIN_VALUE ? tc / 10f : Float.NaN;
+            out.batMv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+            out.charging = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
+        }
+        BatteryManager bm = out.batLevel >= 0 ? (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE) : null;
+        out.batAmps = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
+        out.batCharge = bm == null ? -1 : bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+
+        ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+            am.getMemoryInfo(memInfo);
+            out.memTotal = memInfo.totalMem;
+            out.memAvail = memInfo.availMem;
+            out.lowMem = memInfo.lowMemory;
+        } else {
+            out.memTotal = -1;
+        }
+        out.appCpuBytes = device.appCpuBytes(pid);
+        out.appGpuBytes = device.appGpuBytes(pid);
+    }
+
+    private final Runnable applySample = () -> {
+        try {
+            if (!running || !isAttachedToWindow()) return;
+            boolean needRebuild = false;
+            if (sampleBg.probeHw) {
+                boolean prevGpu = SESSION.hasGpuKnown == null || SESSION.hasGpuKnown;
+                boolean prevCpu = SESSION.hasCpuKnown == null || SESSION.hasCpuKnown;
+                SESSION.hasGpuKnown = sampleBg.hasGpu;
+                SESSION.hasCpuKnown = sampleBg.cpuCurKHz > 0;
+                needRebuild = prevGpu != SESSION.hasGpuKnown || prevCpu != SESSION.hasCpuKnown;
+            }
+            if (sampleBg.wantSlow) applySlow(sampleBg);
+            applyChips(sampleBg);
+            if (needRebuild) build();
+        } finally {
+            pollInFlight.set(false);
+        }
+    };
 
     /** The pause button: shown while a game that can pause runs, its icon what a tap does (pause, or continue a game paused here or on the top screen) */
     private void pauseIcon() {
@@ -729,171 +911,158 @@ public final class StatsView extends FrameLayout {
         pauseBtn.setContentDescription(p == 1 ? "Continue the game" : "Pause the game");
     }
 
-    /** The GPU, the CPU, the console mode and the state pill, once a second */
-    private void chips() {
-        gpuBusy = device.gpuBusy();
-        boolean other = frugal ? gpuBusy >= 0 && gpuBusy < 75 : gpuBusy >= 85;
-        busyRun = other ? busyRun + 1 : 0;
-        if (busyRun >= 2) { frugal = !frugal; busyRun = 0; graph.live(graphRuns()); }
-        gpuClock = device.gpuMhz();
-        gpuCeiling = device.gpuMaxMhz();
-        gpu.set(gpuBusy < 0 ? Float.NaN : gpuBusy);
-        gpu.view.setTextColor(gpuBusy >= 95 ? warnYellow : text);
-        if (gpuBusy > gpuPeak) gpuPeak = gpuBusy;
-        mGpu.set(gpuBusy < 0 ? 0f : gpuBusy / 100f, gpuBusy >= 95 ? warnYellow : cGpu);
-        mGpu.peak(gpuPeak < 0 ? -1f : gpuPeak / 100f);
-        long cur = device.cpuKHz(), max = device.cpuMaxKHz();
-        float cap = device.cpuCap();
-        vCpu.setText(cur <= 0 ? "—" : unit(String.format(Locale.ROOT, "%.1f", cur / 1e6f), max > 0 ? String.format(Locale.ROOT, "/%.1fGHz", max / 1e6f) : "GHz"));
-        // the cap (scaling_max_freq) is information, not a warning: a performance mode sets it as well as heat (slowStats)
-        ((TextView) vCpu.getTag()).setText(!Float.isNaN(cap) && cap < 0.99f ? "CPU cap " + Math.round(cap * 100) + "%" : "CPU");
+    /** Applies GPU, CPU, console mode, and state pill sampled on the background thread (1 Hz). */
+    private void applyChips(HwSample s) {
+        SESSION.gpuBusy = s.gpuBusy;
+        if (SESSION.gpuBusy >= 70) {
+            SESSION.frugal = true;
+            SESSION.busyRun = 0;
+            graph.live(false);
+        } else if (SESSION.frugal && SESSION.gpuBusy >= 0 && SESSION.gpuBusy < 60) {
+            if (++SESSION.busyRun >= 2) {
+                SESSION.frugal = false;
+                SESSION.busyRun = 0;
+                graph.live(graphRuns());
+            }
+        } else if (SESSION.frugal) {
+            SESSION.busyRun = 0;
+        }
+        SESSION.gpuClock = s.gpuClock;
+        SESSION.gpuCeiling = s.gpuCeiling;
+        gpu.set(SESSION.gpuBusy < 0 ? Float.NaN : SESSION.gpuBusy);
+        gpu.view.setTextColor(SESSION.gpuBusy >= 95 ? warnYellow : text);
+        if (SESSION.gpuBusy > SESSION.gpuPeak) SESSION.gpuPeak = SESSION.gpuBusy;
+        mGpu.set(SESSION.gpuBusy < 0 ? 0f : SESSION.gpuBusy / 100f, SESSION.gpuBusy >= 95 ? warnYellow : cGpu);
+        mGpu.peak(SESSION.gpuPeak < 0 ? -1f : SESSION.gpuPeak / 100f);
+        long cur = s.cpuCurKHz, max = s.cpuMaxKHz;
+        float cap = s.cpuCapKHz > 0 && max > 0 ? (float) s.cpuCapKHz / max : Float.NaN;
+        setTextIfChanged(vCpu, cur <= 0 ? "\u2014" : unit(String.format(Locale.ROOT, "%.1f", cur / 1e6f), max > 0 ? String.format(Locale.ROOT, "/%.1fGHz", max / 1e6f) : "GHz"));
+        // the cap (scaling_max_freq) is information, not a warning: a performance mode sets it as well as heat
+        setTextIfChanged((TextView) vCpu.getTag(), !Float.isNaN(cap) && cap < 0.99f ? "CPU cap " + Math.round(cap * 100) + "%" : "CPU");
         mCpu.set(cur > 0 && max > 0 ? (float) cur / max : 0f, cCpu);
         int mode = Bridge.opModeSafe();   // the in-game panel can change it while the game runs
-        modeText.setText((mode == 1 ? "Docked" : mode == 0 ? "Handheld" : "Live") + (GameControls.host() != null && GameControls.host().consoleMode() >= 0 ? " \u25BE" : ""));
+        setTextIfChanged(modeText, (mode == 1 ? "Docked" : mode == 0 ? "Handheld" : "Live") + (GameControls.host() != null && GameControls.host().consoleMode() >= 0 ? " \u25BE" : ""));
         String fg = GameControls.host() != null ? GameControls.host().frameGen() : null;
         fgPill.setVisibility(fg != null ? View.VISIBLE : View.GONE);
-        if (fg != null) { fgText.setText(fg + " \u25BE"); fgText.setTextColor(fg.endsWith("off") ? labelCol : accent); }
+        if (fg != null) { setTextIfChanged(fgText, fg + " \u25BE"); fgText.setTextColor(fg.endsWith("off") ? labelCol : accent); }
         if (fgRefresh != null) fgRefresh.run();
         state();
-        if (infoLine != null) infoLine.setText(cause >= 0 ? PUi.joined(driver.getText(), thrText.getText()) : driver.getText());   // PUi.joined, not a middle dot (test_separators)
+        if (infoLine != null) setTextIfChanged(infoLine, SESSION.cause >= 0 ? PUi.joined(driver.getText(), thrText.getText()) : driver.getText());
     }
 
     /** The state pill (GameStats.cause). A new cause shows once it has held two readings in a row, so a single slow second does not flash it */
     private void state() {
-        int now = GameStats.cause(thermal, gpuBusy, paceNow);
-        boolean held = now == causeSeen;
-        causeSeen = now;
-        if (now == cause || (!held && cause != -1)) return;
-        cause = now;
+        int now = GameStats.cause(SESSION.thermal, SESSION.gpuBusy, SESSION.paceNow);
+        boolean held = now == SESSION.causeSeen;
+        SESSION.causeSeen = now;
+        if (now == SESSION.cause || (!held && SESSION.cause != -1)) return;
+        SESSION.cause = now;
         View p = (View) thrText.getParent();
         p.setVisibility(now < 0 || !shown.contains(StatsConfig.PILLS) ? View.GONE : View.VISIBLE);
         if (now < 0) return;
-        thrText.setText(now == GameStats.COOL ? "Cool" : now == GameStats.WARM ? "Warm" : now == GameStats.THROTTLING ? "Throttling" : "GPU-bound");
+        setTextIfChanged(thrText, now == GameStats.COOL ? "Cool" : now == GameStats.WARM ? "Warm" : now == GameStats.THROTTLING ? "Throttling" : "GPU-bound");
         int col = now == GameStats.COOL ? good : now == GameStats.THROTTLING ? warnRed : warnYellow;
-        thrDot.setBackground(PUi.round(col, PUi.dp(getContext(), 3), 0, 0));
+        if (col != thrDotColor) { thrDotColor = col; thrDot.setBackground(PUi.round(col, PUi.dp(getContext(), 3), 0, 0)); }
     }
 
-    private void slowStats() {
-        Context c = getContext();
-        String d = Hud.driverName();
-        driver.setText(d == null ? "" : d);
+    private void applySlow(HwSample s) {
+        String d = s.driverName;
+        setTextIfChanged(driver, d == null ? "" : d);
         ((View) driver.getParent()).setVisibility(d == null || !shown.contains(StatsConfig.PILLS) ? View.GONE : View.VISIBLE);
 
-        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-        int th = pm != null ? pm.getCurrentThermalStatus() : -1;
-        if (pm != null) { float h = pm.getThermalHeadroom(10); if (!Float.isNaN(h)) headroom = h; }   // NaN when asked again within about a second (the overlay asks too): the last one
-        // Android's thermal signals only. Overlay's dot also counts a CPU cap below 85 % as throttling, but on the AYN Thor the main cluster sits at 64 % of its
-        // top clock in the default performance mode with thermal status 0 (seen 2026-11-21): a cap is a mode as often as heat, so the CPU tile shows it instead
-        thermal = GameStats.throttle(th, headroom, Float.NaN);
+        if (!Float.isNaN(s.headroom)) SESSION.headroom = s.headroom;   // NaN when asked again within about a second: keep the last one
+        SESSION.thermal = GameStats.throttle(s.thermalStatus, SESSION.headroom, Float.NaN);
 
-        int t = SocTemp.celsius();
-        if (t != SocTemp.NONE && (socPeak == SocTemp.NONE || t > socPeak)) socPeak = t;
+        int t = s.socTemp;
+        if (t != SocTemp.NONE && (SESSION.socPeak == SocTemp.NONE || t > SESSION.socPeak)) SESSION.socPeak = t;
         soc.set(t == SocTemp.NONE ? Float.NaN : t);
         int socLv = t == SocTemp.NONE ? 0 : t >= 80 ? 2 : t >= 70 ? 1 : 0;
         soc.view.setTextColor(warn(socLv));
         mSoc.set(t == SocTemp.NONE ? 0f : t / 100f, socLv > 0 ? warn(socLv) : cSoc);
         iconTint(StatsConfig.SOC, socLv > 0 ? warn(socLv) : cSoc);
-        mSoc.peak(socPeak == SocTemp.NONE ? -1f : socPeak / 100f);
+        mSoc.peak(SESSION.socPeak == SocTemp.NONE ? -1f : SESSION.socPeak / 100f);
         // the peak named when it is 3 degrees above now: a run that warmed and cooled again
-        boolean peaked = t != SocTemp.NONE && socPeak >= t + 3;
-        ((TextView) soc.view.getTag()).setText(bento ? (peaked ? "\u25B2" + socPeak + "\u00B0 peak" : "Now") : peaked ? "Temp \u25B2" + socPeak + "\u00B0" : "Temp");
-
-        battery(c);
-        memory(c);
+        boolean peaked = t != SocTemp.NONE && SESSION.socPeak >= t + 3;
+        setTextIfChanged((TextView) soc.view.getTag(), bento ? (peaked ? "\u25B2" + SESSION.socPeak + "\u00B0 peak" : "Now") : peaked ? "Temp \u25B2" + SESSION.socPeak + "\u00B0" : "Temp");
+        applyBattery(s);
+        applyMemory(s);
     }
 
-    /**
-     * The power, the level and the time left. The current (BATTERY_PROPERTY_CURRENT_NOW) and the voltage give watts at once, the tile's value; the time left
-     * is the charge counter over the current, averaged over the last readings. While charging the watts are what goes into the battery (+): what the phone
-     * uses then does not show in the battery's current. Where the current does not read, the value is the level and the level's fall an hour gives the time
-     * left (GameStats.drainPerHour: after 5 minutes and a fall of 2 points).
-     */
-    private void battery(Context c) {
+    private void applyBattery(HwSample s) {
         TextView lab = (TextView) vBat.getTag();
-        Intent b;
-        try { b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); } catch (RuntimeException e) { b = null; }
-        int level = -1, mv = -1;
-        float temp = Float.NaN;
-        boolean charging = false;
-        if (b != null) {
-            int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100), tc = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
-            int st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-            level = l >= 0 && sc > 0 ? l * 100 / sc : -1;
-            temp = tc != Integer.MIN_VALUE ? tc / 10f : Float.NaN;
-            mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            charging = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
-        }
-        if (level < 0) { watts.set(Float.NaN); lab.setText("Battery"); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
-        BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
-        float amps = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
-        long charge = bm == null ? -1 : bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+        int level = s.batLevel, mv = s.batMv;
+        float temp = s.batTemp;
+        boolean charging = s.charging;
+        if (level < 0) { watts.set(Float.NaN); setTextIfChanged(lab, "Battery"); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
+        float amps = s.batAmps;
+        long charge = s.batCharge;
         long now = SystemClock.elapsedRealtime();
-        if (charging != wasCharging) ampsAvg = Float.NaN;   // charging and draining are two different currents
-        if (charging != wasCharging || batFrom < 0 || level > batFrom) { batFrom = level; batFromAt = now; }
-        wasCharging = charging;
-        if (!Float.isNaN(amps)) ampsAvg = Float.isNaN(ampsAvg) ? amps : ampsAvg + (amps - ampsAvg) * 0.3f;   // about 6 s to settle
-        float w = GameStats.watts(ampsAvg, mv);
+        if (charging != SESSION.wasCharging) SESSION.ampsAvg = Float.NaN;   // charging and draining are two different currents
+        if (charging != SESSION.wasCharging || SESSION.batFrom < 0 || level > SESSION.batFrom) { SESSION.batFrom = level; SESSION.batFromAt = now; }
+        SESSION.wasCharging = charging;
+        if (!Float.isNaN(amps)) SESSION.ampsAvg = Float.isNaN(SESSION.ampsAvg) ? amps : SESSION.ampsAvg + (amps - SESSION.ampsAvg) * 0.3f;
+        float w = GameStats.watts(SESSION.ampsAvg, mv);
         mBat.set(level / 100f, level <= 15 ? warnRed : level <= 30 ? warnYellow : cBat);
         iconTint(StatsConfig.BAT, level <= 15 ? warnRed : level <= 30 ? warnYellow : good);
-        int left = charging ? -1 : GameStats.minutesLeftAt(charge, ampsAvg);
-        if (!charging && left < 0) left = GameStats.minutesLeft(level, GameStats.drainPerHour(batFrom, batFromAt, level, now));
+        int left = charging ? -1 : GameStats.minutesLeftAt(charge, SESSION.ampsAvg);
+        if (!charging && left < 0) left = GameStats.minutesLeft(level, GameStats.drainPerHour(SESSION.batFrom, SESSION.batFromAt, level, now));
         String until = charging || left < 0 ? "" : GameStats.shortDuration(left);
         if (Float.isNaN(w)) {   // no current on this phone: the level is the value, as before
             watts.clear(level + "%");
-            lab.setText(charging ? "Charging" : left < 0 ? "Battery" : PUi.joined("Bat", until));
+            setTextIfChanged(lab, charging ? "Charging" : left < 0 ? "Battery" : PUi.joined("Bat", until));
         } else {
             watts.set(w);
-            lab.setText(charging ? level + "% ⚡︎" : PUi.joined(level + "%", until));
+            setTextIfChanged(lab, charging ? level + "% \u26A1\uFE0E" : PUi.joined(level + "%", until));
         }
-        watts.view.setTextColor(warn(FrameStats.batteryLevel(temp)));   // the battery's temperature colours it
+        watts.view.setTextColor(warn(FrameStats.batteryLevel(temp)));
     }
 
-    private void memory(Context c) {
-        ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
-        if (am == null) return;
-        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-        am.getMemoryInfo(mi);
-        if (mi.totalMem <= 0) { vRam.setText("—"); return; }
-        long used = mi.totalMem - mi.availMem;
-        // the game's own: its CPU side and its GPU side (DeviceStats); the phone's RAM in use behind it on the meter
-        int pid = android.os.Process.myPid();   // this page runs in the game's process
-        long cpu = device.appCpuBytes(pid), gpuMem = device.appGpuBytes(pid);
+    private void applyMemory(HwSample s) {
+        if (s.memTotal < 0) return;
+        if (s.memTotal == 0) { setTextIfChanged(vRam, "\u2014"); return; }
+        long used = s.memTotal - s.memAvail;
+        long cpu = s.appCpuBytes, gpuMem = s.appGpuBytes;
         long game = cpu < 0 ? -1 : cpu + Math.max(0, gpuMem);
-        if (game > ramPeak) ramPeak = game;
-        vRam.setText(game < 0 ? unit(String.format(Locale.ROOT, "%.1f", used / GIB), String.format(Locale.ROOT, "/%.0fGB", mi.totalMem / GIB))
+        if (game > SESSION.ramPeak) SESSION.ramPeak = game;
+        setTextIfChanged(vRam, game < 0 ? unit(String.format(Locale.ROOT, "%.1f", used / GIB), String.format(Locale.ROOT, "/%.0fGB", s.memTotal / GIB))
                 : unit(String.format(Locale.ROOT, "%.1f", game / GIB), "GB"));
-        vRam.setContentDescription(String.format(Locale.ROOT, "Game RAM %.1f GB, at most %.1f GB this run; the phone %.1f of %.1f GB in use",
-                Math.max(0, game) / GIB, Math.max(0, ramPeak) / GIB, used / GIB, mi.totalMem / GIB));
-        // the value is the game's; the label the phone's RAM in use over all of it, coloured when it runs short (the run's peak is the meter's tick)
-        int lv = FrameStats.ramLevel(used, mi.totalMem, mi.lowMemory);
+        if (game != lastRamGame || SESSION.ramPeak != lastRamPeak || used != lastRamUsed || s.memTotal != lastRamTotal) {
+            lastRamGame = game;
+            lastRamPeak = SESSION.ramPeak;
+            lastRamUsed = used;
+            lastRamTotal = s.memTotal;
+            vRam.setContentDescription(String.format(Locale.ROOT, "Game RAM %.1f GB, at most %.1f GB this run; the phone %.1f of %.1f GB in use",
+                    Math.max(0, game) / GIB, Math.max(0, SESSION.ramPeak) / GIB, used / GIB, s.memTotal / GIB));
+        }
+        int lv = FrameStats.ramLevel(used, s.memTotal, s.lowMem);
         TextView lab = (TextView) vRam.getTag();
-        lab.setText(game < 0 ? "RAM" : String.format(Locale.ROOT, "%.1f/%.0fGB", used / GIB, mi.totalMem / GIB));
+        setTextIfChanged(lab, game < 0 ? "RAM" : String.format(Locale.ROOT, "%.1f/%.0fGB", used / GIB, s.memTotal / GIB));
         lab.setTextColor(game >= 0 && lv > 0 ? warn(lv) : labelCol);
         vRam.setTextColor(game < 0 ? warn(lv) : text);
         int col = lv > 0 ? warn(lv) : cMem;
-        mRam.set(game < 0 ? (float) used / mi.totalMem : (float) game / mi.totalMem, col, (float) used / mi.totalMem);
-        mRam.peak(game < 0 ? -1f : (float) ramPeak / mi.totalMem);
-        if (gpuMem > 0) ((TextView) gpu.view.getTag()).setText(String.format(Locale.ROOT, "VRAM %.1fGB", gpuMem / GIB));
+        mRam.set(game < 0 ? (float) used / s.memTotal : (float) game / s.memTotal, col, (float) used / s.memTotal);
+        mRam.peak(game < 0 ? -1f : (float) SESSION.ramPeak / s.memTotal);
+        if (gpuMem > 0) setTextIfChanged((TextView) gpu.view.getTag(), String.format(Locale.ROOT, "VRAM %.1fGB", gpuMem / GIB));
     }
 
     /** The pixel shifter and the dim and black stages after a while without a touch */
     private void burnIn() {
         long now = SystemClock.elapsedRealtime();
-        int[] at = shift ? GameStats.orbit(now - startedAt) : new int[] {0, 0};
+        int[] at = shift ? GameStats.orbit(now - SESSION.startedAt) : new int[] {0, 0};
         if (content.getTranslationX() != at[0] || content.getTranslationY() != at[1]) { content.setTranslationX(at[0]); content.setTranslationY(at[1]); }
         if (sheetOpen || popup != null) return;   // the sheet or a pop-up is being read
-        long idle = now - touchedAt;
-        if (stage < 2 && autoOff && idle >= GameStats.OFF_MS) {
-            stage = 2;
+        long idle = now - SESSION.touchedAt;
+        if (SESSION.stage < 2 && autoOff && idle >= GameStats.OFF_MS) {
+            SESSION.stage = 2;
             graph.live(false);
             dim.animate().alpha(1f).setDuration(Motion.on() ? 1500 : 0).start();
             ember.setVisibility(View.VISIBLE);
-        } else if (stage == 0 && autoDim && idle >= GameStats.DIM_MS) {
-            stage = 1;
+        } else if (SESSION.stage == 0 && autoDim && idle >= GameStats.DIM_MS) {
+            SESSION.stage = 1;
             graph.live(false);   // dimmed: the graph holds still, no draw a display frame
             dim.animate().alpha(dimAlpha()).setDuration(Motion.on() ? 1500 : 0).start();
         }
-        if (stage == 2 && ticks % 240 == 0) {   // the dot moves once a minute, somewhere in the middle of the page
+        if (SESSION.stage == 2 && ticks % 60 == 0) {   // the dot moves once a minute, somewhere in the middle of the page
             int w = getWidth(), h = getHeight(), s = ember.getWidth();
             if (w > 0 && h > 0) {
                 java.util.Random r = new java.util.Random(now);
@@ -948,7 +1117,7 @@ public final class StatsView extends FrameLayout {
         GameControls.Host h = GameControls.host();
         if (h == null || popup != null) return;
         Haptics.play(from, Haptics.Word.TICK);
-        touchedAt = SystemClock.elapsedRealtime();
+        SESSION.touchedAt = SystemClock.elapsedRealtime();
         Context c = getContext();
         FrameLayout scrim = new FrameLayout(c);
         scrim.setBackgroundColor(0x99000000);
@@ -966,7 +1135,7 @@ public final class StatsView extends FrameLayout {
             box.addView(section(c, "Console mode"));
             int cur = h.consoleMode();
             PUi.add(box, choices(c, new String[] {"Docked", "Handheld"}, cur, new boolean[] {cur >= 0, cur >= 0},
-                    m -> { h.consoleMode(m); modeText.setText((m == 0 ? "Docked" : "Handheld") + " \u25BE"); closeControl(); }), 8);
+                    m -> { h.consoleMode(m); setTextIfChanged(modeText, (m == 0 ? "Docked" : "Handheld") + " \u25BE"); closeControl(); }), 8);
             if (cur < 0) { TextView n = PUi.small(c, "This game's Resolution sets the mode (Game settings)."); n.setTextColor(labelCol); PUi.add(box, n, 8); }
         } else {
             box.addView(section(c, "Frame rate cap"));
@@ -977,7 +1146,7 @@ public final class StatsView extends FrameLayout {
             for (int i = 0; i < caps.length; i++) { labels[i] = h.capLabel(caps[i]); offered[i] = h.capOffered(caps[i]); if (caps[i] == cur) at = i; }
             PUi.add(box, choices(c, labels, at, offered, i -> {
                 h.cap(caps[i]);
-                target.setText(capText(h));
+                setTextIfChanged(target, capText(h));
                 closeControl();
                 // a pick the game takes only at its next start (to or from Game owned, a limited game's 120): the pop-up opens again with its note,
                 // "Restart the game to apply 60 fps.", so the game running on at its old rate does not read as the pick not taken
@@ -1013,7 +1182,7 @@ public final class StatsView extends FrameLayout {
         removeView(popup);
         popup = null;
         fgRefresh = null;
-        touchedAt = SystemClock.elapsedRealtime();
+        SESSION.touchedAt = SystemClock.elapsedRealtime();
     }
 
     /** A pop-up's choices, PanelPolish styles them; {@code enabled} false: greyed out, no tap */
@@ -1040,7 +1209,7 @@ public final class StatsView extends FrameLayout {
         sheetOpen = on;
         if (guideBack != null) guideBack.run();   // it opens on the settings, not on the guide left open
         sheet.setVisibility(on ? View.VISIBLE : View.GONE);
-        touchedAt = SystemClock.elapsedRealtime();
+        SESSION.touchedAt = SystemClock.elapsedRealtime();
     }
 
     /** Presets, the items shown and the burn-in guards; each change is kept at once (PeanutsPrefs) and the page made again behind the sheet */
@@ -1101,7 +1270,7 @@ public final class StatsView extends FrameLayout {
                 if (!user) return;
                 PeanutsPrefs.statsBrightness(getContext(), p + 30);
                 bl.setText((p + 30) + " %");
-                if (stage == 0) dim.setAlpha(veil());
+                if (SESSION.stage == 0) dim.setAlpha(veil());
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
             @Override public void onStopTrackingTouch(android.widget.SeekBar s) {}
@@ -1413,59 +1582,58 @@ public final class StatsView extends FrameLayout {
         return l;
     }
 
+    /** Sets text only when content (and unit() spans, if present) actually changed, preventing unnecessary requestLayout() calls. */
+    private static void setTextIfChanged(TextView v, CharSequence s) {
+        if (v == null) return;
+        CharSequence next = s == null ? "" : s;
+        CharSequence cur = v.getText();
+        if (cur != null && TextUtils.equals(cur, next)) {
+            boolean curSp = cur instanceof Spanned, nextSp = next instanceof Spanned;
+            if (!curSp && !nextSp) return;
+            if (curSp && nextSp && sameUnitSpans((Spanned) cur, (Spanned) next)) return;
+        }
+        v.setText(next);
+    }
+
+    private static boolean sameUnitSpans(Spanned a, Spanned b) {
+        int len = a.length();
+        Object[] sa = a.getSpans(0, len, Object.class);
+        Object[] sb = b.getSpans(0, len, Object.class);
+        if (sa.length != sb.length) return false;
+        for (int i = 0; i < sa.length; i++) {
+            Object x = sa[i], y = sb[i];
+            if (x.getClass() != y.getClass()) return false;
+            if (a.getSpanStart(x) != b.getSpanStart(y) || a.getSpanEnd(x) != b.getSpanEnd(y)) return false;
+            if (x instanceof ForegroundColorSpan && ((ForegroundColorSpan) x).getForegroundColor() != ((ForegroundColorSpan) y).getForegroundColor()) return false;
+            if (x instanceof RelativeSizeSpan && ((RelativeSizeSpan) x).getSizeChange() != ((RelativeSizeSpan) y).getSizeChange()) return false;
+        }
+        return true;
+    }
+
     /**
-     * A number that rolls to its next value (about 0.3 s, eased out) instead of jumping, as a speedometer: its view shows fmt of the value in between, moved on
-     * by the page's clock (clock: 30 a second, with the graph, so the two draw in the same frames). It rolls only for a change of at least {@code step} (a
-     * small one is written at once) and not while the GPU is busy (frugal) or the page is dimmed, and its view is written only when its text changes. Rolling on its own animator
-     * at every 4 Hz reading kept the page drawing 55-60 times a second (dumpsys gfxinfo, 2026-11-21). NaN shows the dash at once; under reduced motion
-     * (Motion.on false) every value is set at once.
+     * A number readout updated directly on each tick (rolling animations disabled during gameplay so Choreographer stays idle).
      */
     private final class Num {
         final TextView view;
         private final java.util.function.Function<Float, CharSequence> fmt;
         private final String none;
-        private final float step;
-        private float shown = Float.NaN, from, to = Float.NaN;
-        private long startNs;
-        private boolean rolling;
+        private float shown = Float.NaN;
 
         Num(TextView view, java.util.function.Function<Float, CharSequence> fmt, String none, float step) {
-            this.view = view; this.fmt = fmt; this.none = none; this.step = step;
+            this.view = view; this.fmt = fmt; this.none = none;
             view.setText(none);
             nums.add(this);
         }
 
         void set(float v) {
-            if (Float.isNaN(v)) { rolling = false; shown = Float.NaN; write(none); return; }
-            if (rolling && Math.abs(v - to) < step) { to = v; return; }   // rolling already, to about this: it lands there
-            if (Float.isNaN(shown) || !Motion.on() || frugal || stage != 0 || Math.abs(v - shown) < step) { rolling = false; shown = v; write(fmt.apply(v)); return; }
-            from = shown;
-            to = v;
-            startNs = System.nanoTime();
-            rolling = true;
-            clock();
+            if (Float.isNaN(v)) { shown = Float.NaN; write(none); return; }
+            shown = v;
+            write(fmt.apply(v));
         }
 
-        /** One step of the roll at the clock's time; true while it is still rolling */
-        boolean advance(long nowNs) {
-            if (!rolling) return false;
-            float k = Math.min(1f, (nowNs - startNs) / 300e6f), e = 1f - (1f - k) * (1f - k);   // eased out
-            shown = from + (to - from) * e;
-            write(fmt.apply(k >= 1f ? to : shown));
-            if (k >= 1f) { shown = to; rolling = false; }
-            return rolling;
-        }
+        private void write(CharSequence s) { setTextIfChanged(view, s); }
 
-        /** The view's text, set only when it is other text (a TextView draws again at every setText) */
-        private void write(CharSequence s) {
-            CharSequence now = view.getText();
-            if (now == null || !TextUtils.equals(now.toString(), s.toString())) view.setText(s);
-        }
-
-        /** Shows other text (the battery's level where there is no current) and forgets the value, so the next one does not roll from it */
-        void clear(CharSequence s) { rolling = false; shown = Float.NaN; write(s); }
-
-        void stop() { rolling = false; }
+        void clear(CharSequence s) { shown = Float.NaN; write(s); }
     }
 
     /** A thin bar: a share of its width in a colour, on the track; a fainter share behind it, and a tick at the run's peak */
@@ -1532,25 +1700,16 @@ public final class StatsView extends FrameLayout {
      * black, or is not shown (no draw a display frame).
      */
     private final class Graph extends View {
-        private static final int READ = 64, HISTORY = 4096;
+        static final int READ = 64, HISTORY = 4096;
         private static final long BUCKET_NS = 500_000_000L, LONG_NS = 30_000_000_000L;
         private static final int BUCKETS = (int) (LONG_NS / BUCKET_NS);
         private final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), lowLine = new Paint(Paint.ANTI_ALIAS_FLAG),
                 num = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF r = new RectF();
-        private final float[] ms = new float[BARS + 1];   // oldest first; one more than fits, the one sliding out on the left
-        private final float[] read = new float[READ], last = new float[READ];
-        private final float[] histMs = new float[HISTORY];   // the 30 s view's history: each frame's time and when it ended, oldest first
-        private final long[] histEnd = new long[HISTORY];
         private final float[] worst = new float[BUCKETS + 1];
         private final int normal;
         private final float labelW;
-        private int n, lastN, hist;
-        private long arrivedNs, drawnNs, prevNs;
-        private float pace = 33.3f;   // the newest frames' time, smoothed: how long the slide takes
-        private float target = Float.NaN, scale = Float.NaN, low = Float.NaN;   // eased, ms
-        private float aimTo = Float.NaN, lowTo = Float.NaN;
-        boolean longView = true;   // the last 30 s first: the live bars move every frame and pull the eye from the game; a tap shows them
+        boolean longView = true;   // the last 30 s first: driven by the 1 Hz tick, zero Choreographer frames
 
         Graph(Context c) {
             super(c);
@@ -1570,89 +1729,92 @@ public final class StatsView extends FrameLayout {
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
-        /** Runs on the page's clock while on is true (graphRuns); the clock stops by itself when nothing moves */
-        void live(boolean on) { if (on) clock(); }
+        /** Runs on the throttled Live-mode clock while on is true; idle in longView and frugal mode. */
+        void live(boolean on) {
+            if (on) clock();
+            else if (clockPosted) { clockPosted = false; Choreographer.getInstance().removeFrameCallback(clockCb); }
+        }
 
         /** 2 s / 30 s */
-        void toggle() { longView = !longView; invalidate(); }
+        void toggle() { longView = !longView; live(graphRuns()); invalidate(); }
 
         /** The target the bars are coloured against (the game's rate, else the median frame time) and the 1% low's frame time, both ms (NaN: none yet), from StatsView's tick */
-        void aim(float targetMs, float lowMs) { aimTo = targetMs; lowTo = lowMs; }
+        void aim(float targetMs, float lowMs) { SESSION.aimTo = targetMs; SESSION.lowTo = lowMs; }
 
-        /** One read and draw: from the page's clock, or from its tick while the GPU is busy (frugal: the graph does not run on the clock then) */
+        /** One read and draw: from the 1 Hz tick in longView/frugal mode, or from the 4 Hz Live-mode clock. */
         void step(long nowNs) {
-            drawnNs = nowNs;
+            SESSION.drawnNs = nowNs;
             int m;
-            try { m = Bridge.frameTimes(read); } catch (UnsatisfiedLinkError e) { m = 0; }
-            int k = GameStats.newFrames(last, lastN, read, m);
+            try { m = Bridge.frameTimes(SESSION.read); } catch (UnsatisfiedLinkError e) { m = 0; }
+            int k = GameStats.newFrames(SESSION.last, SESSION.lastN, SESSION.read, m);
             if (k > 0) {
-                boolean first = lastN == 0 || k == m;
-                push(read, m - k, k);
-                remember(read, m - k, k, nowNs);
-                if (!first) arrivedNs = nowNs;   // a fresh history (the first read, a reset) is not slid in
-                pace += (read[m - 1] - pace) * 0.25f;
+                boolean first = SESSION.lastN == 0 || k == m;
+                push(SESSION.read, m - k, k);
+                remember(SESSION.read, m - k, k, nowNs);
+                if (!first) SESSION.arrivedNs = nowNs;
+                SESSION.pace += (SESSION.read[m - 1] - SESSION.pace) * 0.25f;
             }
-            System.arraycopy(read, 0, last, 0, m);
-            lastN = m;
-            float dt = prevNs == 0 ? 1f : 1f - (float) Math.exp(-(nowNs - prevNs) / 250e6);   // about a quarter second to settle
-            prevNs = nowNs;
-            if (aimTo > 0f) target = Float.isNaN(target) ? aimTo : target + (aimTo - target) * dt;
-            float want = (target > 0f ? target : 33.3f) * 2.1f;
-            scale = Float.isNaN(scale) ? want : scale + (want - scale) * dt;
-            if (lowTo > 0f) low = Float.isNaN(low) ? lowTo : low + (lowTo - low) * dt;
-            else low = Float.NaN;
+            System.arraycopy(SESSION.read, 0, SESSION.last, 0, m);
+            SESSION.lastN = m;
+            float dt = SESSION.prevNs == 0 ? 1f : 1f - (float) Math.exp(-(nowNs - SESSION.prevNs) / 250e6);
+            SESSION.prevNs = nowNs;
+            if (SESSION.aimTo > 0f) SESSION.target = Float.isNaN(SESSION.target) ? SESSION.aimTo : SESSION.target + (SESSION.aimTo - SESSION.target) * dt;
+            float want = (SESSION.target > 0f ? SESSION.target : 33.3f) * 2.1f;
+            SESSION.scale = Float.isNaN(SESSION.scale) ? want : SESSION.scale + (want - SESSION.scale) * dt;
+            if (SESSION.lowTo > 0f) SESSION.low = Float.isNaN(SESSION.low) ? SESSION.lowTo : SESSION.low + (SESSION.lowTo - SESSION.low) * dt;
+            else SESSION.low = Float.NaN;
             invalidate();
         }
 
         private void push(float[] src, int from, int count) {
-            int keep = Math.max(0, Math.min(n, ms.length - count));
-            System.arraycopy(ms, n - keep, ms, 0, keep);
-            int add = Math.min(count, ms.length);
-            System.arraycopy(src, from + count - add, ms, keep, add);
-            n = keep + add;
+            int keep = Math.max(0, Math.min(SESSION.n, SESSION.ms.length - count));
+            System.arraycopy(SESSION.ms, SESSION.n - keep, SESSION.ms, 0, keep);
+            int add = Math.min(count, SESSION.ms.length);
+            System.arraycopy(src, from + count - add, SESSION.ms, keep, add);
+            SESSION.n = keep + add;
         }
 
         /** The 30 s history: the new frames, the newest ending now and each one before it ending when the next began */
         private void remember(float[] src, int from, int count, long nowNs) {
-            if (hist + count > HISTORY) {   // full: the older half goes (more than 30 s even at 60 fps)
-                int drop = Math.min(hist, Math.max(hist / 2, hist + count - HISTORY));
-                System.arraycopy(histMs, drop, histMs, 0, hist - drop);
-                System.arraycopy(histEnd, drop, histEnd, 0, hist - drop);
-                hist -= drop;
+            if (SESSION.hist + count > HISTORY) {   // full: the older half goes (more than 30 s even at 60 fps)
+                int drop = Math.min(SESSION.hist, Math.max(SESSION.hist / 2, SESSION.hist + count - HISTORY));
+                System.arraycopy(SESSION.histMs, drop, SESSION.histMs, 0, SESSION.hist - drop);
+                System.arraycopy(SESSION.histEnd, drop, SESSION.histEnd, 0, SESSION.hist - drop);
+                SESSION.hist -= drop;
             }
-            count = Math.min(count, HISTORY - hist);
+            count = Math.min(count, HISTORY - SESSION.hist);
             long end = nowNs;
             for (int i = count - 1; i >= 0; i--) {
-                histMs[hist + i] = src[from + i];
-                histEnd[hist + i] = end;
+                SESSION.histMs[SESSION.hist + i] = src[from + i];
+                SESSION.histEnd[SESSION.hist + i] = end;
                 end -= (long) (src[from + i] * 1e6f);
             }
-            hist += count;
+            SESSION.hist += count;
         }
 
         @Override protected void onDraw(Canvas c) {
             float h = getHeight(), w = getWidth() - labelW;   // the bars' width; the scale's numbers on the right
-            float t = target > 0 ? target : 33.3f, top = scale > 0 ? scale : t * 2.1f;
+            float t = SESSION.target > 0 ? SESSION.target : 33.3f, top = SESSION.scale > 0 ? SESSION.scale : t * 2.1f;
             float slot = w / BARS, bw = Math.max(1f, slot * 0.7f), rad = Math.min(bw / 2, PUi.dp(getContext(), 1.2f)), fade = w * 0.42f;
             c.save();
             c.clipRect(0, 0, w, h);
-            if (low > 0) { float y = h - Math.min(h, low / top * h); c.drawLine(0, y, w, y, lowLine); }
+            if (SESSION.low > 0) { float y = h - Math.min(h, SESSION.low / top * h); c.drawLine(0, y, w, y, lowLine); }
             if (longView) {
-                long now = System.nanoTime(), first = Math.floorDiv(now, BUCKET_NS) - BUCKETS;   // the newest bucket is the one filling now
-                GameStats.worst(histMs, histEnd, hist, first, BUCKETS + 1, BUCKET_NS, worst);
+                long now = SESSION.drawnNs != 0 ? SESSION.drawnNs : System.nanoTime();
+                long first = Math.floorDiv(now, BUCKET_NS) - BUCKETS;
+                GameStats.worst(SESSION.histMs, SESSION.histEnd, SESSION.hist, first, BUCKETS + 1, BUCKET_NS, worst);
                 float bucketW = w * BUCKET_NS / LONG_NS, lw = bucketW * 0.7f;
                 for (int j = 0; j <= BUCKETS; j++) {
                     if (Float.isNaN(worst[j])) continue;
-                    long start = (first + j) * BUCKET_NS;   // the bucket's place follows the clock: the bars slide continuously
+                    long start = (first + j) * BUCKET_NS;
                     float x = w - (now - start) / (float) LONG_NS * w + (bucketW - lw) / 2;
                     drawBar(c, x, lw, rad, worst[j], t, top, h, fade);
                 }
             } else {
-                // the slide: 0 when the newest frame just came (it sits just past the right edge), 1 once a frame time has passed (it is in place)
-                float phase = arrivedNs == 0 ? 1f : Math.min(1f, (System.nanoTime() - arrivedNs) / (Math.max(8f, pace) * 1e6f));
-                phase = 1f - (1f - phase) * (1f - phase);   // eased out
+                float phase = SESSION.arrivedNs == 0 ? 1f : Math.min(1f, (System.nanoTime() - SESSION.arrivedNs) / (Math.max(8f, SESSION.pace) * 1e6f));
+                phase = 1f - (1f - phase) * (1f - phase);
                 float right = w + slot * (1f - phase);
-                for (int i = 0; i < n; i++) drawBar(c, right - (n - i) * slot + (slot - bw) / 2, bw, rad, ms[i], t, top, h, fade);
+                for (int i = 0; i < SESSION.n; i++) drawBar(c, right - (SESSION.n - i) * slot + (slot - bw) / 2, bw, rad, SESSION.ms[i], t, top, h, fade);
             }
             float ty = h - t / top * h;
             c.drawLine(0, ty, w, ty, line);

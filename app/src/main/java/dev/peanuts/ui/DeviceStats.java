@@ -25,6 +25,7 @@ public final class DeviceStats {
     private final File cpufreq;
     private final File proc;
     private File main;   // the main cluster's policy folder, found once
+    private long mainMaxKHz = -1;   // cached cpuinfo_max_freq for main
     private boolean found;
 
     public DeviceStats(File root) {
@@ -54,7 +55,7 @@ public final class DeviceStats {
     /** The main cluster's clock now, its cap now and its top clock, in kHz; -1 unread */
     public long cpuKHz() { return cluster("scaling_cur_freq"); }
     public long cpuCapKHz() { return cluster("scaling_max_freq"); }
-    public long cpuMaxKHz() { return cluster("cpuinfo_max_freq"); }
+    public long cpuMaxKHz() { mainPolicy(); return mainMaxKHz; }
 
     /** The main cluster's cap over its top clock (Overlay's mainCap): NaN unread */
     public float cpuCap() {
@@ -101,12 +102,22 @@ public final class DeviceStats {
         File[] ps = cpufreq.listFiles((d, n) -> n.startsWith("policy"));
         if (ps == null) return null;
         List<File> list = new ArrayList<>();
-        for (File p : ps) if (readLong(new File(p, "cpuinfo_max_freq")) > 0) list.add(p);
+        java.util.Map<File, Long> maxByPolicy = new java.util.HashMap<>();
+        java.util.Map<File, Integer> coresByPolicy = new java.util.HashMap<>();
+        for (File p : ps) {
+            long mx = readLong(new File(p, "cpuinfo_max_freq"));
+            if (mx > 0) {
+                list.add(p);
+                maxByPolicy.put(p, mx);
+                coresByPolicy.put(p, cores(p));
+            }
+        }
         list.sort((a, b) -> {
-            int ca = cores(a), cb = cores(b);
-            return ca != cb ? cb - ca : Long.compare(readLong(new File(a, "cpuinfo_max_freq")), readLong(new File(b, "cpuinfo_max_freq")));
+            int ca = coresByPolicy.get(a), cb = coresByPolicy.get(b);
+            return ca != cb ? cb - ca : Long.compare(maxByPolicy.get(a), maxByPolicy.get(b));
         });
         main = list.isEmpty() ? null : list.get(0);
+        mainMaxKHz = main == null ? -1 : maxByPolicy.get(main);
         return main;
     }
 
