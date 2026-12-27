@@ -719,6 +719,7 @@ dependencies = [
  "rt-config",
  "rt-gpu-hal",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

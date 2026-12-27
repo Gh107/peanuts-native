@@ -58,6 +58,7 @@ pub mod relay_cache;
 pub mod replay;
 pub mod res_scale;
 pub mod set_layout;
+pub mod shader_edits;
 mod shader_library;
 pub mod shard_idx;
 pub mod spec_freeze;

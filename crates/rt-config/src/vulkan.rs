@@ -890,3 +890,59 @@ pub unsafe extern "C" fn pn_rt_config_auto_key_is_set(
     }))
     .unwrap_or(false)
 }
+
+/// Startup configuration for profile `SED1` SPIR-V shader edit tables (`rt-pso::shader_edits`).
+///
+/// Read once from `env_store` and cached in a `OnceLock` so shader decode never hits `getenv`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileEditsConfig {
+    /// `DM_VK_PROFILE_EDITS` (default `true`).
+    pub enabled: bool,
+    /// `DM_VK_PROFILE_EDITS_OPTIONAL` (default `true`).
+    pub optional_enabled: bool,
+    /// `DM_VK_PROFILE_EDITS_PATH` (explicit path to `shader_edits.bin`).
+    pub path: Option<String>,
+    /// `DM_VK_PROFILE_EDITS_OPT_PATH` (explicit path to `shader_edits_optional.bin`).
+    pub optional_path: Option<String>,
+    /// `DM_PROFILE_PATH` (used for sibling discovery when explicit edit paths are unset).
+    pub profile_path: Option<String>,
+}
+
+impl Default for ProfileEditsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            optional_enabled: true,
+            path: None,
+            optional_path: None,
+            profile_path: None,
+        }
+    }
+}
+
+impl ProfileEditsConfig {
+    pub fn from_env_with<F>(get: F) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let non_empty = |k: &str| get(k).filter(|s| !s.is_empty());
+        let bool_or_true = |k: &str| {
+            non_empty(k)
+                .and_then(|v| crate::parse::parse_c_bool(&v))
+                .unwrap_or(true)
+        };
+        Self {
+            enabled: bool_or_true("DM_VK_PROFILE_EDITS"),
+            optional_enabled: bool_or_true("DM_VK_PROFILE_EDITS_OPTIONAL"),
+            path: non_empty("DM_VK_PROFILE_EDITS_PATH"),
+            optional_path: non_empty("DM_VK_PROFILE_EDITS_OPT_PATH"),
+            profile_path: non_empty("DM_PROFILE_PATH"),
+        }
+    }
+}
+
+/// Returns the startup profile shader edits configuration, read once from `env_store`.
+pub fn profile_edits_config() -> &'static ProfileEditsConfig {
+    static CFG: std::sync::OnceLock<ProfileEditsConfig> = std::sync::OnceLock::new();
+    CFG.get_or_init(|| ProfileEditsConfig::from_env_with(crate::env_store::get_var))
+}

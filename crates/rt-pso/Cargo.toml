@@ -12,6 +12,7 @@ crate-type = ["rlib"]
 [dependencies]
 rt-config = { path = "../rt-config" }
 rt-gpu-hal = { path = "../rt-gpu-hal" }
+sha2.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

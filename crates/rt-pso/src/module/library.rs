@@ -218,6 +218,8 @@ pub fn decode(lib: &View, m: &Record, unpack: Decode) -> Result<Vec<u32>, String
             .chunks_exact(4)
             .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
+    } else if let Some(new) = crate::shader_edits::apply_bytes(bytes) {
+        words = new;
     }
     Ok(words)
 }
