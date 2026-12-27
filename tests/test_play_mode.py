@@ -19,6 +19,7 @@ APP = ROOT / 'app/src'
 PLAY = APP / 'main/java/dev/peanuts/play/PlayMode.java'
 RUN = APP / 'main/java/dev/peanuts/play/OnlineRun.java'
 STATUS = APP / 'main/java/dev/peanuts/online/OnlineStatus.java'
+PLAY_ROW = APP / 'main/java/dev/peanuts/online/OnlinePlayRow.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/play/OnlineRunJvmTest.java'
 GAME = APP / 'main/java/dev/peanuts/app/GameActivity.java'
 MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
@@ -45,7 +46,9 @@ class Wiring(unittest.TestCase):
 
     def test_only_play_mode_adds_online_lines(self):
         java = APP / 'main/java'
-        users = [p.relative_to(java).as_posix() for p in java.rglob('*.java') if 'Nextendo.envLines(' in src(p)]
+        users = [p.relative_to(java).as_posix() for p in java.rglob('*.java')
+                 if re.search(r'(?:activeProvider|Nextendo|provider|OnlineProviders?)\.envLines\(', src(p))
+                 and not p.relative_to(java).as_posix().startswith('dev/peanuts/online/')]
         self.assertEqual(users, ['dev/peanuts/play/PlayMode.java'])
         for p in java.rglob('*.java'):
             if p.name in ('Nextendo.java', 'OnlineEnv.java'):
@@ -54,7 +57,7 @@ class Wiring(unittest.TestCase):
         complete = method(src(PLAY), '    public static void complete(Activity a, List<String> env, List<String> user) {')
         self.assertLess(complete.index('LocalStart.complete(a, env, user);'), complete.index('LocalStart.mods()'), "Local's mods value is settled first")
         self.assertIn('!ModsFingerprint.NONE.equals(mods)', complete)
-        self.assertLess(complete.index('OnlineRun.decide(online.status, '), complete.index('Nextendo.envLines(a, uid, title)'))
+        self.assertLess(complete.index('OnlineRun.decide(online.status, '), complete.index('activeProvider.envLines(a, uid, title)'))
         self.assertIn('env.addAll(l);', complete)
         self.assertNotIn('user.add', complete, "online's lines go to the launcher's list, never the player's")
         self.assertIn('if (PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k))', src(GAME))
@@ -67,7 +70,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('dev.peanuts.build.ShaderCapture.active(a)', hold, 'a shader preparation run never goes online')
         self.assertIn('boolean mods = !LocalStart.on();', hold, 'mods read once: by Local when it runs')
         self.assertLess(hold.index('new Thread(() -> {'), hold.index('RoomBrowser.local(a, titleId, false).display'), 'the installed version is read off the UI thread')
-        self.assertLess(hold.index('Nextendo.installed('), hold.index('online = OnlineRun.decide(Nextendo.status(a, uid, titleId), false);   // with the version just read'))
+        self.assertLess(hold.index('Nextendo.installed('), hold.index('online = p != null ? OnlineRun.decide(p.status(a, uid, titleId), false) : OnlineRun.NONE;   // with the version just read'))
 
     def test_the_launcher_renews_the_token(self):
         m = src(MAIN)
@@ -76,16 +79,16 @@ class Wiring(unittest.TestCase):
         resume = m[m.index('    @Override protected void onResume() {'):]
         self.assertIn('dev.peanuts.play.PlayMode.renew(this);', resume[:resume.index('\n    }\n')])
         p = src(PLAY)
-        self.assertIn('Nextendo.prepare(', method(p, '    public static void renew(Context c) {') + p[p.index('    private static void renew(Context c, List<String> uids, int i)'):])
+        self.assertIn('p.prepare(', method(p, '    public static void renew(Context c) {') + p[p.index('    private static void renew(Context c, OnlineProvider p, List<String> uids, int i)'):])
         self.assertIn('renew(a);', method(p, '    public static void launching(Activity a, String titleId) {'))
-        self.assertNotIn('Nextendo.prepare(', method(p, '    public static boolean hold(Activity a, String titleId, TextView note, Runnable again) {'), "the game's process only reads")
+        self.assertNotIn('prepare(', method(p, '    public static boolean hold(Activity a, String titleId, TextView note, Runnable again) {'), "the game's process only reads")
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):
     def test_online_run(self):
         with tempfile.TemporaryDirectory() as d:
-            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(STATUS), str(RUN), str(TEST)], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(PLAY_ROW), str(STATUS), str(RUN), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.play.OnlineRunJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
