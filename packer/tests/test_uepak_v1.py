@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile  # a synthetic version 8 pak on disk
 import unittest
+from unittest import mock
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -46,7 +47,7 @@ class V1Archive(unittest.TestCase):
             self.assertFalse(uepak.inline_shaders(str(pak)))
             with uepak.Pak(str(pak)).f as handle:
                 self.assertEqual(uepak.pak_version(handle), 8)
-            archives = uepak.v1_archives(folder)
+            archives = list(uepak.v1_archives(folder))
             self.assertEqual([path for path, _ in archives], [name[:-1].decode()])
             self.assertEqual(len(uepak.archive(archives[0][1])['shaders']), 1)
 
@@ -65,8 +66,8 @@ class V1ArchivesSkip(unittest.TestCase):
         good = archive_v1([(b'LSLG' + b'g' * 100, 3, True)])
         short = archive_v1([(b'LSLG' + b'x' * 200, 3, True)])[:-20]
         class FakePak:
-            files = ['a/Good.ushaderbytecode', 'a/Short.ushaderbytecode', 'a/Unreadable.ushaderbytecode']
-            def __init__(self, p, k): pass
+            files = dict.fromkeys(['a/Good.ushaderbytecode', 'a/Short.ushaderbytecode', 'a/Unreadable.ushaderbytecode'])
+            def __init__(self, p, k): self.f = io.BytesIO()
             def read(self, name):
                 if 'Unreadable' in name: raise ValueError('damaged entry')
                 return good if 'Good' in name else short
@@ -78,13 +79,35 @@ class V1ArchivesSkip(unittest.TestCase):
             uepak.Keys = lambda mains: (lambda p: None)
             uepak.open = lambda p, m: io.BytesIO(b'')
             out = io.StringIO(); real = sys.stdout; sys.stdout = out
-            try: got = uepak.v1_archives('/r')
+            try: got = list(uepak.v1_archives('/r'))
             finally: sys.stdout = real
         finally:
             uepak.paks, uepak.pak_version, uepak.Pak, uepak.Keys, uepak.open = saved
         self.assertEqual([nm for nm, _ in got], ['Good.ushaderbytecode'])
         self.assertIn('[RED]', out.getvalue())
         self.assertIn('Short.ushaderbytecode', out.getvalue())
+
+    def test_one_archive_is_held_at_a_time(self):
+        """A patch pak's copy counts, and an archive is only read once the caller is done with the one before"""
+        def one(tag): return archive_v1([(b'LSLG' + tag * 100, 3, True)])
+        paks = {'/r/a-Switch.pak': {'x/A.ushaderbytecode': one(b'a'), 'x/B.ushaderbytecode': one(b'b'), 'x/C.ushaderbytecode': one(b'c')},
+                '/r/a-Switch_P.pak': {'y/A.ushaderbytecode': one(b'p'), 'y/B.ushaderbytecode': None, 'y/C.ushaderbytecode': struct.pack('<I', 2) + bytes(16)}}
+        read = []
+        class FakePak:
+            def __init__(self, p, k): self.path, self.data, self.files, self.f = p, paks[p], dict.fromkeys(paks[p]), io.BytesIO()
+            def read(self, name):
+                assert not self.f.closed
+                read.append((self.path[3:-4], name))
+                if self.data[name] is None: raise ValueError('damaged entry')
+                return self.data[name]
+        with mock.patch.multiple(uepak, paks=lambda romfs: list(paks), pak_version=lambda f: 7, Pak=FakePak, Keys=lambda mains: (lambda p: None)), \
+                mock.patch.object(uepak, 'open', lambda p, m: io.BytesIO(b''), create=True):
+            got = iter(uepak.v1_archives('/r'))
+            name, b = next(got)
+            self.assertEqual((name, b[-100:]), ('A.ushaderbytecode', b'p' * 100))
+            self.assertEqual(read, [('a-Switch_P', 'y/A.ushaderbytecode')])
+            # the patch's copy is damaged, or no version 1 archive: the other pak's
+            self.assertEqual([(name, b[-100:]) for name, b in got], [('B.ushaderbytecode', b'b' * 100), ('C.ushaderbytecode', b'c' * 100)])
 
 
 if __name__ == '__main__':

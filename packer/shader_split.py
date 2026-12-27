@@ -5541,9 +5541,11 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
         names = sorted(f for f in os.listdir(ued) if f.endswith('.ushaderbytecode') and not f.startswith('._')) if os.path.isdir(ued) else []   # PEANUTS(upstream-candidate): AppleDouble metadata, not decoded shader archives
         v1_names = []
         if not names:   # PEANUTS: version 1 archives (UE 4.20, Spyro Reignited Trilogy), zlib-compressed: decoded here, on the PC and on the phone alike (uepak.v1_archives)
-            v1 = uepak.v1_archives(romfs, mains=[mainnso])
-            for nm, b in v1: found += ue_shaders(b, f'/ue_shaders/{nm}')
-            names = v1_names = [nm for nm, _ in v1]
+            for nm, b in uepak.v1_archives(romfs, mains=[mainnso]):
+                v1_names.append(nm)
+                found += ue_shaders(b, f'/ue_shaders/{nm}')
+                del b   # before the next one is read
+            names = v1_names
         if not names:
             # PEANUTS: test for the archive itself. IoStore can hold a library beside a pak containing only other assets.
             try: needs_archives = uepak.unreal_paks(romfs, inline=False, mains=[mainnso]) or uepak.io_shader_tocs(romfs)
