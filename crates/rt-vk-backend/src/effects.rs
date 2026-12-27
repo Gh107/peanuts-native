@@ -9,6 +9,7 @@
 
 use crate::diag::PnVkbEffect;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{
     AtomicU64,
@@ -122,25 +123,79 @@ pub struct PnVkbRcEntry {
 
 /// Addresses kept at most: a condition on a report at one past them reads memory.
 const REPORTS: usize = 1 << 20;
+const RC_CACHE_SIZE: usize = 256;
 
-static REPORTED: Mutex<Option<ReportMap>> = Mutex::new(None);
+#[derive(Clone, Copy, Default)]
+struct RcCacheSlot {
+    addr: u64,
+    entry: PnVkbRcEntry,
+}
 
-fn reported<T>(f: impl FnOnce(&mut ReportMap) -> T) -> T {
-    let mut map = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
-    f(map.get_or_insert_default())
+#[inline]
+fn rc_cache_slot(addr: u64) -> usize {
+    let mut h = addr.wrapping_mul(FX_K);
+    h ^= h >> 32;
+    h as usize & (RC_CACHE_SIZE - 1)
+}
+
+struct ReportState {
+    map: ReportMap,
+    cache: [RcCacheSlot; RC_CACHE_SIZE],
+}
+
+impl Default for ReportState {
+    fn default() -> Self {
+        Self {
+            map: ReportMap::default(),
+            cache: [RcCacheSlot::default(); RC_CACHE_SIZE],
+        }
+    }
+}
+
+impl ReportState {
+    #[cfg(test)]
+    fn clear(&mut self) {
+        self.map.clear();
+        self.cache.fill(RcCacheSlot::default());
+    }
+}
+
+static REPORTED: Mutex<Option<Box<ReportState>>> = Mutex::new(None);
+
+fn reported<T>(f: impl FnOnce(&mut ReportState) -> T) -> T {
+    let mut state = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+    f(state.get_or_insert_default())
 }
 
 /// A report to `addr` is recorded in submission `sub`. False: too many addresses, it is not followed.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
-    addr == 0
-        || reported(|map| {
-            let room = map.len() < REPORTS || map.contains_key(&addr);
-            if room {
-                map.insert(addr, PnVkbRcEntry { sub, kind });
+    if addr == 0 {
+        return true;
+    }
+    let entry = PnVkbRcEntry { sub, kind };
+    reported(|state| {
+        let slot = &mut state.cache[rc_cache_slot(addr)];
+        if slot.addr == addr && slot.entry == entry {
+            return true;
+        }
+        let full = state.map.len() >= REPORTS;
+        let ok = match state.map.entry(addr) {
+            Entry::Occupied(mut e) => {
+                e.insert(entry);
+                true
             }
-            room
-        })
+            Entry::Vacant(e) if !full => {
+                e.insert(entry);
+                true
+            }
+            Entry::Vacant(_) => false,
+        };
+        if ok {
+            *slot = RcCacheSlot { addr, entry };
+        }
+        ok
+    })
 }
 
 /// Tear-free atomic slot for `(sub, fence)`. Single writer (`pn_vkb_rc_fence` on the replay thread).
@@ -197,7 +252,16 @@ pub extern "C" fn pn_vkb_rc_done(sub: u64, done: u64) -> bool {
 /// `out` is valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_rc_find(addr: u64, out: *mut PnVkbRcEntry) -> bool {
-    let found = reported(|map| map.get(&addr).copied());
+    if addr == 0 {
+        return false;
+    }
+    let found = reported(|state| {
+        let slot = state.cache[rc_cache_slot(addr)];
+        if slot.addr == addr {
+            return Some(slot.entry);
+        }
+        state.map.get(&addr).copied()
+    });
     if let Some(e) = found {
         // SAFETY: as documented.
         unsafe { *out = e };
@@ -308,5 +372,23 @@ mod tests {
         }
         stop.store(true, Relaxed);
         reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn rc_front_cache_hits_overwrites_and_clears_together() {
+        let mut state = ReportState::default();
+        let addr = 0xdead_beef_1000u64;
+        let slot = rc_cache_slot(addr);
+        let e1 = PnVkbRcEntry { sub: 7, kind: 1 };
+        let e2 = PnVkbRcEntry { sub: 8, kind: 3 };
+        state.map.insert(addr, e1);
+        state.cache[slot] = RcCacheSlot { addr, entry: e1 };
+        assert_eq!(state.cache[slot].entry, e1);
+        state.map.insert(addr, e2);
+        state.cache[slot] = RcCacheSlot { addr, entry: e2 };
+        assert_eq!(state.map.get(&addr), Some(&e2));
+        state.clear();
+        assert!(state.map.is_empty());
+        assert_eq!(state.cache[slot].addr, 0);
     }
 }

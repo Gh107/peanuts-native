@@ -1692,3 +1692,86 @@ pub extern "C" fn pn_rt_config_force_no_vstores_env() -> bool {
 pub extern "C" fn pn_rt_config_thermal_cap_env() -> bool {
     catch_unwind(|| env_nonempty("DM_THERMAL_CAP").is_some_and(|s| s != "0")).unwrap_or(false)
 }
+
+/// Maximum retention window allowed for `DM_VK_IMG_PARK` (in frames).
+const IMG_PARK_MAX_FRAMES: u64 = 120;
+
+fn parse_default_on_bool(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    !matches!(
+        s.to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+fn parse_img_park_frames(raw: Option<&str>) -> u64 {
+    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 0;
+    };
+    let Ok(val) = text.parse::<i64>() else {
+        return 0;
+    };
+    if val <= 0 {
+        0
+    } else {
+        (val as u64).min(IMG_PARK_MAX_FRAMES)
+    }
+}
+
+/// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
+/// sampled pool registration.
+pub fn pn_rt_config_light_atlas_prefetch_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_LIGHT_ATLAS_PREFETCH").as_deref())
+}
+
+/// Reads `DM_VK_POOL_HANDLES` (default `true`): scan compute dispatch UBOs and push constants for
+/// bindless texture handles.
+pub fn pn_rt_config_pool_handles_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_POOL_HANDLES").as_deref())
+}
+
+/// Reads `DM_VK_POOL_SWAP_LATE_LIVE` (default `true`): defer live sampled pool slot swaps behind
+/// the frame gate.
+pub fn pn_rt_config_pool_swap_late_live_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_POOL_SWAP_LATE_LIVE").as_deref())
+}
+
+/// Reads `DM_VK_IMG_PARK` (default `0` = off, clamped to `0..=120` frames): retain retired
+/// `VkImage` handles and their memory briefly for exact-match reuse.
+pub fn pn_rt_config_img_park_frames_env() -> u64 {
+    parse_img_park_frames(env_nonempty("DM_VK_IMG_PARK").as_deref())
+}
+
+#[cfg(test)]
+mod texture_switch_tests {
+    use super::*;
+
+    #[test]
+    fn default_on_bool_parsing() {
+        assert!(parse_default_on_bool(None));
+        assert!(parse_default_on_bool(Some("")));
+        assert!(parse_default_on_bool(Some("   ")));
+        assert!(parse_default_on_bool(Some("1")));
+        assert!(parse_default_on_bool(Some("true")));
+        assert!(parse_default_on_bool(Some("on")));
+        assert!(parse_default_on_bool(Some("yes")));
+        assert!(parse_default_on_bool(Some("invalid")));
+        for off in ["0", "false", "FALSE", "off", "Off", "no", " 0 "] {
+            assert!(!parse_default_on_bool(Some(off)), "{off}");
+        }
+    }
+
+    #[test]
+    fn img_park_frames_parsing() {
+        assert_eq!(parse_img_park_frames(None), 0);
+        assert_eq!(parse_img_park_frames(Some("")), 0);
+        assert_eq!(parse_img_park_frames(Some("0")), 0);
+        assert_eq!(parse_img_park_frames(Some("-5")), 0);
+        assert_eq!(parse_img_park_frames(Some("abc")), 0);
+        assert_eq!(parse_img_park_frames(Some(" 30 ")), 30);
+        assert_eq!(parse_img_park_frames(Some("120")), 120);
+        assert_eq!(parse_img_park_frames(Some("999")), IMG_PARK_MAX_FRAMES);
+    }
+}
