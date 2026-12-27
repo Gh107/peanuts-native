@@ -69,6 +69,10 @@ def data_entry(h):
 class Archive:
     def __init__(self, path):
         self.f = open(path, 'rb')
+        try: self.tables(path)   # PEANUTS(upstream-candidate): the file is closed when they do not read
+        except BaseException: self.f.close(); raise
+
+    def tables(self, path):
         # PEANUTS begin(upstream-candidate): the 64-bit layout (wide, above)
         h = self.f.read(0x20); self.f.seek(0x14); self.wide = h[:4] == b'MDB1' and wide(h)
         if self.wide:
