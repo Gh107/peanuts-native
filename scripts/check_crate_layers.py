@@ -3,10 +3,10 @@
 # Copyright (C) 2026 davdxpx
 """The Rust workspace keeps one topic per crate and one direction of dependency (peanuts-docs/development/core/README.md, "Crate layers").
 
-  base     rt-config (switches), rt-gpu-hal (backend facts and defaults), rt-ir (the command format): no crate of the workspace below them
+  base     rt-config (switches), rt-gpu-hal (backend facts and defaults), rt-ir (the command format), arm32-core (AArch32 decoder, IR, interpreter, and guest state): no crate of the workspace below them
   runtime  rt-memory, rt-rendergraph, rt-scheduler, rt-pso, rt-texture, rt-framegen, rt-companion, rt-horizon: base only, never another runtime crate
-  backend  rt-vk-backend, rt-nvn (the Vulkan output and the NVN front end, which put the runtime parts together): base and runtime
-  build    the build engine (archives, shader-split, spv-passes, rewriter, android-pack-jni, peanuts-pack, golden, nx-romfs): build crates and rt-config
+  backend  rt-vk-backend, rt-nvn, rt-arm32 (the Vulkan output, NVN front end, and AArch32 runtime, which put the runtime parts together): base and runtime
+  build    the build engine (archives, shader-split, spv-passes, rewriter, android-pack-jni, peanuts-pack, golden, nx-romfs, arm32-xlate): build crates, rt-config, and arm32-core
   tool     generators and test runners (nvn-ir-gen, conformance): base only
   link     rt-host (the one static library a host binary links): base, runtime and backend crates
   testhost desktop-host (a test binary that runs the replay on a desktop): base, runtime, backend and tool crates; no crate depends on it
@@ -28,12 +28,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYERS = {
-    "rt-config": "base", "rt-gpu-hal": "base", "rt-ir": "base",
+    "rt-config": "base", "rt-gpu-hal": "base", "rt-ir": "base", "arm32-core": "base",
     "rt-memory": "runtime", "rt-rendergraph": "runtime", "rt-scheduler": "runtime", "rt-pso": "runtime", "rt-texture": "runtime",
     "rt-framegen": "runtime", "rt-companion": "runtime", "rt-horizon": "runtime",
-    "rt-vk-backend": "backend", "rt-nvn": "backend",
+    "rt-vk-backend": "backend", "rt-nvn": "backend", "rt-arm32": "backend",
     "archives": "build", "shader-split": "build", "spv-passes": "build", "rewriter": "build", "android-pack-jni": "build",
-    "peanuts-pack": "build", "golden": "build", "nx-romfs": "build",
+    "peanuts-pack": "build", "golden": "build", "nx-romfs": "build", "arm32-xlate": "build",
     "nvn-ir-gen": "tool", "conformance": "tool",
     "rt-host": "link",
     "desktop-host": "testhost",
@@ -50,7 +50,7 @@ def allowed(layer: str, dep: str) -> bool:
     if layer == "backend":
         return d in ("base", "runtime")
     if layer == "build":
-        return d == "build" or dep == "rt-config"
+        return d == "build" or dep in ("rt-config", "arm32-core")
     if layer == "link":
         return d in ("base", "runtime", "backend")
     if layer == "testhost":

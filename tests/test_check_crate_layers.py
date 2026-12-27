@@ -113,6 +113,20 @@ class CheckCrateLayersTest(unittest.TestCase):
         with mock.patch.dict(ccl.HEADER_GAPS, {}, clear=True):
             self.assertEqual(ccl.problems(self.tmp), ["crates/rt-memory (runtime) is a static library: only a link crate (rt-host) is; a host links that one"])
 
+    def test_arm32_layers(self) -> None:
+        self.crate("rt-config")
+        self.crate("arm32-core", {"rt-config": "rt-config"})
+        self.crate("rt-horizon")
+        self.crate("rt-memory")
+        self.crate("rt-arm32", {"arm32-core": "arm32-core", "rt-horizon": "rt-horizon", "rt-memory": "rt-memory"})
+        self.crate("arm32-xlate", {"arm32-core": "arm32-core", "rt-arm32": "rt-arm32", "rt-memory": "rt-memory"})
+        with mock.patch.dict(ccl.HEADER_GAPS, {}, clear=True):
+            bad = ccl.problems(self.tmp)
+        self.assertIn("crates/arm32-core (base) depends on rt-config (base): against the crate layers", bad)
+        self.assertIn("crates/arm32-xlate (build) depends on rt-arm32 (backend): against the crate layers", bad)
+        self.assertIn("crates/arm32-xlate (build) depends on rt-memory (runtime): against the crate layers", bad)
+        self.assertEqual(len(bad), 3, f"arm32-xlate->arm32-core and rt-arm32->arm32-core/runtime must be allowed: {bad}")
+
     def test_repository(self) -> None:
         self.assertEqual(ccl.problems(ROOT), [])
 

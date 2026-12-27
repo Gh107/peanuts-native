@@ -104,6 +104,37 @@ jobs:
         if: ${{ !cancelled() }}
         run: make -C engine/gfx/tests -k run
 
+  arm32-diff:
+    name: AArch32 differential tests (arm64 + qemu-arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check whether arm32-xlate exists yet
+        id: check
+        run: |
+          if [ -f crates/arm32-xlate/Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "arm32-xlate not present yet; skipping differential tests"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.check.outputs.present == 'true'
+        with:
+          workspaces: crates -> target
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Install qemu-user
+        if: steps.check.outputs.present == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Run arm32-xlate differential tests
+        if: steps.check.outputs.present == 'true'
+        run: cargo test --manifest-path crates/Cargo.toml -p arm32-xlate --locked
+
   c-headers:
     name: C headers under NDK clang
     runs-on: ubuntu-24.04
