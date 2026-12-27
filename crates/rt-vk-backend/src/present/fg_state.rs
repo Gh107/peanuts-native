@@ -460,7 +460,10 @@ mod tests {
         assert_eq!(s.active_k0(), Some((2, 19, g)));
 
         // Valid completion with no clock still consumes the pending token and records the fence.
-        assert_eq!(s.on_k0_wait_done(2, g, 19, true, 100_000_000, R120, None), 0);
+        assert_eq!(
+            s.on_k0_wait_done(2, g, 19, true, 100_000_000, R120, None),
+            0
+        );
         assert_eq!(s.active_k0(), None);
         assert_eq!(s.last_completed_fence(), 19);
 

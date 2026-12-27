@@ -1531,7 +1531,10 @@ impl Tex {
 }
 
 fn parked_image_bytes(bytes: u64) -> PnVkbNewImageBytes {
-    PnVkbNewImageBytes { own: bytes, made: 0 }
+    PnVkbNewImageBytes {
+        own: bytes,
+        made: 0,
+    }
 }
 
 fn is_compressed(f: &PnFormatPlan) -> bool {

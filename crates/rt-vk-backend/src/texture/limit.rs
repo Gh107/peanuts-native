@@ -488,17 +488,15 @@ fn parse_tex_mip_writeback(raw: Option<&str>) -> bool {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    matches!(
-        s.to_ascii_lowercase().as_str(),
-        "1" | "true" | "on" | "yes"
-    )
+    matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
 }
 
 fn tex_mip_writeback_from_env() -> bool {
     static CFG: OnceLock<bool> = OnceLock::new();
     *CFG.get_or_init(|| {
         // SAFETY: static NUL-terminated key owned by this binary; returned pointer is static.
-        let ptr = unsafe { rt_config::env_store::pn_rt_env_get(c"DM_VK_TEX_MIP_WRITEBACK".as_ptr()) };
+        let ptr =
+            unsafe { rt_config::env_store::pn_rt_env_get(c"DM_VK_TEX_MIP_WRITEBACK".as_ptr()) };
         if ptr.is_null() {
             return false;
         }
@@ -2290,7 +2288,10 @@ mod tests {
         assert!(!parse_tex_mip_writeback(Some("no")));
         assert!(!parse_tex_mip_writeback(Some("maybe")));
         for on in ["1", "true", "TRUE", " on ", "Yes"] {
-            assert!(parse_tex_mip_writeback(Some(on)), "expected true for {on:?}");
+            assert!(
+                parse_tex_mip_writeback(Some(on)),
+                "expected true for {on:?}"
+            );
         }
 
         // Disabled when both startup DM_VK_TEX_MIP_WRITEBACK and live DM_VK_IMG_IDLE_WB are off.
