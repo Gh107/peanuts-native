@@ -41,6 +41,8 @@ static VkResult wait_idle(VkQueue q) {
     return VK_SUCCESS;
 }
 static struct { PFN_vkWaitSemaphores vkWaitSemaphores; PFN_vkQueueWaitIdle vkQueueWaitIdle; } vk = {wait_semaphores, wait_idle};
+static int gate_cw_enter(uint64_t f) { (void)f; return -1; }
+static void gate_cw_leave(int s) { (void)s; }
 #include "idle.inc"
 int main(void) {
     V.tl_queued = reserved = 3;

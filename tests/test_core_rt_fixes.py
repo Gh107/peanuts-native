@@ -486,7 +486,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertNotIn("if (!V.push_desc", mh)
         self.assertIn("if (dsl) *dsl = sl;", mh)
 
-        m_mi = re.search(r"static void memu_helper\(int dist\) \{.*?\n\}", memu_inc, re.DOTALL)
+        m_mi = re.search(r"static (?:void|int) memu_helper\(int dist\) \{.*?\n\}", memu_inc, re.DOTALL)
         self.assertIsNotNone(m_mi)
         mi = m_mi.group(0)
         self.assertIn("vka_aux_desc_alloc(sl)", mi)

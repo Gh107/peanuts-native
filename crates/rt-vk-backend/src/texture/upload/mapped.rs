@@ -141,29 +141,9 @@ impl Tex {
         bind_only: bool,
     ) {
         static SAID: AtomicI32 = AtomicI32::new(0);
-        static SAID_BIG: AtomicI32 = AtomicI32::new(0);
         let mut tally = Tally::default();
         // cut short or not, what was done is said
         let _ = self.upload_levels(im, cmd, since, bind_only, &mut tally);
-        if tally.staged > (32 << 20) && SAID_BIG.fetch_add(1, Relaxed) < 16 {
-            self.log(format!(
-                "sparse texture serial {} {}x{}x{} layers {} levels {}+{} of {} format {} target {}: one upload staged {:.1} MiB ({:.1} MiB of pages mapped behind them; {:.1} MiB of zero texels){}",
-                im.serial,
-                im.d.width,
-                im.d.height,
-                im.depth,
-                im.layers,
-                im.base,
-                im.levels,
-                im.base + im.levels,
-                Hex(u64::from(im.d.format as u32)),
-                im.d.target,
-                tally.staged as f64 / MIB,
-                tally.mapped as f64 / MIB,
-                tally.zeroed as f64 / MIB,
-                if since.is_none() { "" } else { " (changed since the last upload)" }
-            ));
-        }
         if tally.parts != 0 && SAID.fetch_add(1, Relaxed) < 64 {
             self.log(format!(
                 "sparse texture serial {} {}x{} layers {} levels {}+{} of {} format {}: {} levels x layers uploaded ({} with nothing mapped), {:.1} MiB through staging, {:.1} MiB of zero texels, {:.1} MiB of pages mapped behind them{}",
@@ -198,7 +178,8 @@ impl Tex {
             let of = level + im.base;
             let shape = LevelShape::new(im, &im.d, level);
             let bands = Bands::new(&im.d, &im.L, of, &shape.stored);
-            let bands3d = (im.d.target == target::D3)
+            let (_, lvl_len) = level_range(&im.d, &im.L, of, 0);
+            let bands3d = (im.d.target == target::D3 && lvl_len > (16 << 20))
                 .then(|| {
                     let tl = tiled_level(&im.d, &im.L, of, 0);
                     Bands3d::from_tiled(&tl, shape.stored.down, shape.z, shape.stored.pitch)
@@ -294,7 +275,8 @@ impl Tex {
             [y0, y1]
         };
         let size = (rows[1] - rows[0]) as usize * shape.image.pitch * nz as usize;
-        if state == ZERO && self.copy_zeros(part, cmd, rows, [z0, z1]) {
+        let use_zero_buf = im.d.target != target::D3 || part.bands3d.is_some();
+        if state == ZERO && use_zero_buf && self.copy_zeros(part, cmd, rows, [z0, z1]) {
             tally.zeroed += size;
             return Some(Some(cmd));
         }
@@ -431,22 +413,37 @@ impl Tex {
             offset: if is_astc(im.f.vk) { ZEROS as u64 } else { 0 },
             ptr: null_mut(),
         };
-        let (bw, bh) = (u32::from(im.f.bw), u32::from(im.f.bh));
-        let mut regions = Vec::new();
-        for z in z0..z1 {
-            for y in (y0..y1).step_by(rows as usize) {
-                let piece = [y, y1.min(y + rows)];
-                let at = [part.level, part.layer];
-                let mut r = BufferImageCopy {
-                    image_height: 0,
-                    ..rows_region(im, &zeros, shape, at, piece)
-                };
-                r.offset[2] = z as i32;
-                r.extent = [shape.w, (piece[1] * bh).min(shape.h) - piece[0] * bh, 1];
-                r.row_length = shape.image.across * bw;
-                regions.push(r);
+        let regions: Vec<_> = if part.bands3d.is_some() {
+            let (bw, bh) = (u32::from(im.f.bw), u32::from(im.f.bh));
+            let mut regions = Vec::new();
+            for z in z0..z1 {
+                for y in (y0..y1).step_by(rows as usize) {
+                    let piece = [y, y1.min(y + rows)];
+                    let at = [part.level, part.layer];
+                    let mut r = BufferImageCopy {
+                        image_height: 0,
+                        ..rows_region(im, &zeros, shape, at, piece)
+                    };
+                    r.offset[2] = z as i32;
+                    r.extent = [shape.w, (piece[1] * bh).min(shape.h) - piece[0] * bh, 1];
+                    r.row_length = shape.image.across * bw;
+                    regions.push(r);
+                }
             }
-        }
+            regions
+        } else {
+            (y0..y1)
+                .step_by(rows as usize)
+                .map(|y| {
+                    let piece = [y, y1.min(y + rows)];
+                    let at = [part.level, part.layer];
+                    BufferImageCopy {
+                        image_height: 0,
+                        ..rows_region(im, &zeros, shape, at, piece)
+                    }
+                })
+                .collect()
+        };
         for regions in regions.chunks(64) {
             self.copy_in(cmd, buffer, im, regions);
         }

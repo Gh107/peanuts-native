@@ -656,7 +656,7 @@ void vka_present_init(void) {
 void vka_present_settle(void) {
     static _Atomic int on = -1;
     int en = atomic_load_explicit(&on, memory_order_relaxed);
-    if (en < 0) { const char *e = pn_env_get("DM_VK_GATE_AFTER_PRESENT"); en = !(e && *e == '0'); atomic_store_explicit(&on, en, memory_order_relaxed); }
+    if (en < 0) { const char *e = pn_env_get("DM_VK_GATE_AFTER_PRESENT"); en = e && *e == '1'; atomic_store_explicit(&on, en, memory_order_relaxed); }
     double ms = present_gate_wait_ms();
     if (!(ms > 0) || vka_hung() || !en) return;
     pthread_mutex_lock(&g_pmu);

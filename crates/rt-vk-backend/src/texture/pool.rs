@@ -330,6 +330,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     h
 }
 
+#[allow(clippy::too_many_arguments)]
 fn should_defer_live_slot_swap(
     enabled: bool,
     pressed: bool,

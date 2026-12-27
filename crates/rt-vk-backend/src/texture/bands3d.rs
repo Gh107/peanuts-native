@@ -100,7 +100,7 @@ impl Bands3d {
         let most = MAX_RUN_BYTES.max(one_band);
         let mut end = k + 1;
         while end < self.n
-            && !end.is_multiple_of(self.bands_y)
+            && end % self.bands_y != 0
             && ((end + 1 - k) as usize).saturating_mul(one_band) <= most
             && states[end as usize] == states[k as usize]
         {
@@ -117,6 +117,7 @@ impl Bands3d {
 /// # Safety
 /// `src` must cover the storage bytes for `[y0, y1) x [z0, z1)` at their offsets relative to `src` (a partial run
 /// buffer may pass `part_ptr.wrapping_sub(run_start_offset)`). `dst` must be writable for `(z1-z0) * (y1-y0) * pitch`.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn deswizzle_box(
     level: &PnTiledLevel,
     src: *const u8,
