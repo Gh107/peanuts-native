@@ -264,7 +264,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_pass_keep = DRAW_LIVE_BOOL(pass_keep, 1);   // live: from this submission; PEANUTS(upstream-candidate): the HAL's dyn_filter
     g_draw_caps = (g_dyn_filter ? PN_VKB_DRAW_FILTER : 0) | (V.fill_lines ? PN_VKB_DRAW_FILL_LINES : 0) | (V.depth_clamp ? PN_VKB_DRAW_DEPTH_CLAMP : 0) | (V.logic_op ? PN_VKB_DRAW_LOGIC_OP : 0)
                   | (V.dual_src ? PN_VKB_DRAW_DUAL_SRC : 0) | (V.depth_bias_clamp ? PN_VKB_DRAW_BIAS_CLAMP : 0) | (V.fb_loop ? PN_VKB_DRAW_FEEDBACK : 0)
-                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0)
+                  | (V.vin_dyn ? PN_VKB_DRAW_VERTEX_DYNAMIC : 0) | (V.divisor ? PN_VKB_DRAW_DIVISOR : 0) | (V.vin_scaled_cvt ? PN_VKB_DRAW_VERTEX_CONVERT : 0) | (pn_vkb_list_restart_on() ? PN_VKB_DRAW_LIST_RESTART : 0)
                   | (vk.vkCmdBindIndexBuffer2KHR ? PN_VKB_DRAW_INDEX_RANGE : 0) | (DRAW_LIVE_BOOL(vin_skip, 1) ? PN_VKB_DRAW_VERTEX_KEEP : 0) | (DRAW_LIVE_BOOL(vb_filter, 1) ? PN_VKB_DRAW_BUFFER_FILTER : 0) | pn_vkb_fixed_topology(vka_rt_cfg(), vka_hal_defaults());
     g_vattr_clear = DRAW_LIVE_BOOL(vattr_clear, 1);
     facts_begin();
@@ -3362,7 +3362,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     } else {
         PnVkbCall c = {.cmd = g_cb, .args = ind, .draws = mdi, .most = mdi_n, .stride = mdi_st, .count = (uint32_t)(dw ? dw->count : di->count), .instances = inst, .base_instance = binst,
-                       .expand = expand, .bytes = V.idx8, .restarts = DY.pr, .proof = l6 == 1, .capture = tfc};
+                       .expand = expand, .bytes = V.idx8, .restarts = DY.pr, .proof = l6 == 1, .capture = tfc, .part = mdi != 0};
         if (dw) c.first = (uint32_t)dw->first; else c.indices = di->ibuf, c.base_vertex = di->base_vertex;
         uint32_t how = pn_vkb_draw_call(&g_call_host, &IB, &DF, &c, g_diag);
         if (how > PN_VKB_CALL_NOTHING) g_skipped++;

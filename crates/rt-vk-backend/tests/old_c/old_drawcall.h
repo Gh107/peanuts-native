@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The draw call as vka_draw.c made it before it moved to crates/rt-vk-backend/src/drawcall.rs, word for word; included by compare_drawcall.c, which has the names it
-// uses.
+// The draw call as vka_draw.c made it before it moved to crates/rt-vk-backend/src/drawcall.rs, word for word but for the lists that restart, which came with the move; included by compare_drawcall.c, which has the names it
+// uses. pn_vkb_list_restart_on_cpu and pn_rg_restarted_triangles were Rust already and are written again here.
 // The guest indices of an indexed draw (the CPU's view): for primitives Vulkan has no topology for and 8-bit indices on a device without them. NULL: not readable
 static uint8_t *read_indices(uint64_t addr, int itype, uint32_t count) {
     size_t n = (itype == 0 ? 1 : itype == 1 ? 2 : 4) * (size_t)count;
@@ -32,17 +32,44 @@ static void mdi_cpu(int indexed, uint64_t ind, uint64_t cnt, uint32_t n, uint32_
         if (indexed) vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); else vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16);
     }
 }
-static void old_draw(int expand, const p_draw *dw, const p_draw_idx *di, uint64_t ind, uint64_t mdi, uint32_t mdi_n, uint32_t mdi_st, uint32_t inst, uint32_t binst, int l6, int tfc) {
-    if (expand) {   // quads or a line loop: the indices made here, 32-bit, in scratch memory
+static int pn_vkb_list_restart_on_cpu(const PnVkbState *d, uint32_t caps, int topo, int itype, int widened, int indirect) {
+    uint32_t last = itype == 0 ? 0xff : itype == 1 ? 0xffff : 0xffffffffu, at = d->restart[1];
+    if (topo != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || !d->restart[0] || at > last) return 0;
+    if ((caps & PN_VKB_DRAW_LIST_RESTART) && at == last && !widened && !d->tf_on) return 0;
+    if (d->tf_on || indirect) { VRED_ONCE("primitive restart at index %#x in a triangle list %s: not restarted", at, d->tf_on ? "with transform feedback" : "drawn indirectly, which Vulkan does not restart here"); return 0; }
+    return 1;
+}
+static uint32_t pn_rg_restarted_triangles(const uint8_t *src, uint32_t size, uint32_t count, uint32_t restart, uint32_t *out) {
+    uint32_t n = 0, have = 0;   // the corners of the triangle begun lie at out[n]
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t v = 0; memcpy(&v, src + (size_t)i * size, size);
+        if (v == restart) have = 0; else { out[n + have++] = v; if (have == 3) n += 3, have = 0; }
+    }
+    return n;
+}
+static int holds(const uint8_t *src, uint32_t size, uint32_t count, uint32_t index) {
+    for (uint32_t i = 0; i < count; i++) { uint32_t v = 0; memcpy(&v, src + (size_t)i * size, size); if (v == index) return 1; }
+    return 0;
+}
+static void old_draw(PnVkbState *state, int topo, int expand, const p_draw *dw, const p_draw_idx *di, uint64_t ind, uint64_t mdi, uint32_t mdi_n, uint32_t mdi_st, uint32_t inst, uint32_t binst, int l6, int tfc) {
+    struct { struct { uint32_t index; } restart; } d_ = {{state->restart[1]}}, *d = &d_;
+    if (di && !expand && pn_vkb_list_restart_on_cpu(state, g_draw_caps, topo, (int32_t)di->itype, !V.idx8 && !di->itype, di->ind || di->mdi_cnt)) expand = 3;
+    uint8_t *src = NULL; int have = expand == 3;
+    if (have && (src = read_indices(di->ibuf, di->itype, (uint32_t)di->count)) && (di->itype || V.idx8) && !holds(src, 1u << di->itype, (uint32_t)di->count, d->restart.index)) { free(src); expand = 0; }   // no restart in it: drawn in place
+    if (expand) {   // quads, a line loop or a triangle list with restarts (3): the indices made here, 32-bit, in scratch memory
         uint32_t count = (uint32_t)(dw ? dw->count : di->count);
-        uint8_t *src = NULL;
-        uint32_t nout = pn_rg_expanded_count(expand, count);   // PEANUTS: bounded draw ranges
+        uint32_t nout = (expand == 3 ? count : pn_rg_expanded_count(expand, count));   // PEANUTS: bounded draw ranges
         if (!nout) { if (expand == 1 && count < 4) return; SKIP("expanded draw of %u elements exceeds the Vulkan index count", count); }
-        if (di && !(src = read_indices(di->ibuf, di->itype, count))) SKIP("indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
+        if (di && !have) src = read_indices(di->ibuf, di->itype, count);
+        if (di && !src) SKIP("indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
         vka_span s;   // PEANUTS: bounded draw ranges
         if (!vka_scratch(4 * (VkDeviceSize)nout, 4, &s)) { free(src); return; }
-        pn_rg_expand_indices(expand, src, di ? 1u << di->itype : 0, dw ? (uint32_t)dw->first : 0, count, (uint32_t *)s.ptr);
+        if (expand == 3)
+            nout = pn_rg_restarted_triangles(src, 1u << di->itype, count, d->restart.index, (uint32_t *)s.ptr);
+        else
+            pn_rg_expand_indices(expand, src, di ? 1u << di->itype : 0, dw ? (uint32_t)dw->first : 0, count, (uint32_t *)s.ptr);
         free(src);
+        if (!nout) return;   // no whole triangle between the restarts
         ib_bind(s.buf, s.off, 4 * (VkDeviceSize)nout, VK_INDEX_TYPE_UINT32);   // PEANUTS: bounded draw ranges
         int q = l6 == 1 ? pn_vkb_proof_begin(g_cb) : -1;
         vk.vkCmdDrawIndexed(g_cb, nout, inst, 0, di ? di->base_vertex : 0, binst);

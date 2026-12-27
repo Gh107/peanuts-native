@@ -98,7 +98,7 @@ static const PnVkbCallHost g_call_host = {
     CALL(vkCmdDrawIndirectCount), CALL(vkCmdDrawIndexedIndirectCount), call_place, cpu_read, call_scratch, ub_trk_add, call_capture, call_captured};
 static uint32_t new_draw(int expand, const p_draw *dw, const p_draw_idx *di, uint64_t ind, uint64_t mdi, uint32_t mdi_n, uint32_t mdi_st, uint32_t inst, uint32_t binst, int l6, int tfc) {
     PnVkbCall c = {.cmd = g_cb, .args = ind, .draws = mdi, .most = mdi_n, .stride = mdi_st, .count = (uint32_t)(dw ? dw->count : di->count), .instances = inst, .base_instance = binst,
-                   .expand = expand, .bytes = V.idx8, .restarts = DY.pr, .proof = l6 == 1, .capture = tfc};
+                   .expand = expand, .bytes = V.idx8, .restarts = DY.pr, .proof = l6 == 1, .capture = tfc, .part = mdi != 0};
     if (dw) c.first = (uint32_t)dw->first; else c.indices = di->ibuf, c.base_vertex = di->base_vertex;
     uint32_t how = pn_vkb_draw_call(&g_call_host, &g_new.ib, &DF, &c, g_diag);
     if (how > PN_VKB_CALL_NOTHING) g_skipped++;
@@ -110,11 +110,11 @@ static uint32_t new_draw(int expand, const p_draw *dw, const p_draw_idx *di, uin
 }
 
 static const char *const kinds[] = {"\nindexed ", "\nwrapped ", "\ndraw ", "\nindirect ", "\nindexed indirect ", "\ncounted ", "\nindexed counted ", "\ncapture ", "no aligned, fully placed",
-    "arguments at", "are not readable", "8-bit indices at", "an indirect draw of 8-bit", "exceeds the Vulkan", "widened 8-bit", "count read on the CPU at replay",
-    "driver segment's base"};
+    "arguments at", "are not readable", "8-bit indices at", "an indirect draw of 8-bit", "exceeds the Vulkan", "widened 8-bit", "count read on the CPU at replay", "with transform feedback",
+    "does not restart here", "driver segment's base"};
 enum { NKIND = sizeof kinds / sizeof *kinds, NDRAW = 1000000 };
 int main(void) {
-    static PnVkbState st; static uint64_t seen[NKIND], how[8], arena;
+    static PnVkbState st; static uint64_t seen[NKIND], how[8], restarted, in_place, arena;
     pn_vkb_diag_init(&(PnVkbDiagHost){.red = new_red, .log = new_red, .red_repeat = red_repeat});
     for (int i = 0; i < NDRAW; i++) {
         if (!(i % 64)) {   // the game's memory: small indices, with restart indices of every type among them
@@ -124,7 +124,7 @@ int main(void) {
         }
         if (!R(8)) V.idx8 = (int)R(2);
         if (!R(8)) vk.vkCmdDrawIndexed = R(2) ? draw_indexed : draw_wrapped;   // (the replay's table changes while a game runs)
-        if (!R(8)) g_draw_caps = (R(2) ? PN_VKB_DRAW_INDEX_RANGE : 0) | (R(4) ? PN_VKB_DRAW_BUFFER_FILTER : 0);
+        if (!R(8)) g_draw_caps = (R(2) ? PN_VKB_DRAW_INDEX_RANGE : 0) | (R(4) ? PN_VKB_DRAW_BUFFER_FILTER : 0) | (R(2) ? PN_VKB_DRAW_LIST_RESTART : 0);
         int idx = R(4) != 0, topo = R(3) ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : (int)R(6), expand = R(4) ? 0 : 1 + (int)R(2), type = (int)R(3);
         uint64_t at = g_lo + (R(8) ? R(512) << type : R(NMEM + 64)), ind = !expand && !R(4) ? g_lo + (R(8) ? R(2000) * 4 : R(NMEM + 64)) : 0, mdi = ind && R(2) ? g_lo + (R(8) ? R(2000) * 4 : R(NMEM + 64)) : 0;
         if (!R(64)) at = 0;
@@ -138,7 +138,7 @@ int main(void) {
         int tfc = !ind && !expand && st.tf_on && R(2);
         if (!R(50)) g_old.ib.valid = g_new.ib.valid = 0;   // a new command buffer
         g_old.n = g_new.n = 0; g_old.text[0] = g_new.text[0] = 0;
-        g_at = &g_old; say("draw %d", i); IB = g_old.ib; old_draw(expand, idx ? NULL : &dw, idx ? &di : NULL, ind, mdi, most, stride, inst, binst, 0, tfc); g_old.ib = IB;
+        g_at = &g_old; say("draw %d", i); IB = g_old.ib; old_draw(&st, topo, expand, idx ? NULL : &dw, idx ? &di : NULL, ind, mdi, most, stride, inst, binst, 0, tfc); g_old.ib = IB;
         g_at = &g_new; say("draw %d", i); uint32_t h = new_draw(expand, idx ? NULL : &dw, idx ? &di : NULL, ind, mdi, most, stride, inst, binst, 0, tfc); how[h]++;
         if (!R(32)) {   // a mesh draw made through compute
             VkBuffer a = (VkBuffer)(uintptr_t)0x303, r = (VkBuffer)(uintptr_t)0x304; int x = (int)R(2); arena++;
@@ -152,12 +152,14 @@ int main(void) {
                    (unsigned long long)g_new.draws, (unsigned long long)g_old.skipped, (unsigned long long)g_new.skipped, g_old.text, g_new.text);
             return 1;
         }
+        restarted += idx && !expand && strstr(g_new.text, "\nscratch ") && type && h == PN_VKB_CALL_DRAWN;
+        in_place += idx && !expand && !strstr(g_new.text, "\nscratch ") && strstr(g_new.text, "\nread ") && strstr(g_new.text, "\nplace ") && !ind && h == PN_VKB_CALL_DRAWN;
         for (int k = 0; k < NKIND; k++) seen[k] += strstr(g_new.text, kinds[k]) != NULL;
     }
     for (int k = 0; k < NKIND; k++) if (!seen[k]) { printf("no draw with '%s'\n", kinds[k]); return 1; }
     for (uint32_t k = 0; k <= PN_VKB_CALL_NO_ARGUMENTS; k++) if (!how[k]) { printf("no draw ended with %u\n", k); return 1; }
-    if (!arena) { printf("no arena drawn\n"); return 1; }
-    printf("%d draws the same: %llu drawn, %llu nothing, %llu skipped, %llu arenas\n", NDRAW, (unsigned long long)how[0], (unsigned long long)how[1],
-           (unsigned long long)(how[2] + how[3] + how[4] + how[5]), (unsigned long long)arena);
+    if (!restarted || !in_place || !arena) { printf("no list was restarted, none of those without the index was drawn in place, or no arena drawn\n"); return 1; }
+    printf("%d draws the same: %llu drawn, %llu nothing, %llu skipped, %llu lists restarted on the CPU, %llu drawn in place, %llu arenas\n", NDRAW, (unsigned long long)how[0], (unsigned long long)how[1],
+           (unsigned long long)(how[2] + how[3] + how[4] + how[5]), (unsigned long long)restarted, (unsigned long long)in_place, (unsigned long long)arena);
     return 0;
 }
