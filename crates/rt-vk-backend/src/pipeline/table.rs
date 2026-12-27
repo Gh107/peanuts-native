@@ -41,7 +41,80 @@ const LEFT_OUT: c_int = 2;
 
 /// An entry of the table with its key.
 type Pair = (&'static GraphicsKey, &'static Entry);
+type ComputePair = (&'static ComputeKey, &'static Entry);
 const RECENT_PLACES: usize = 1024;
+const COMPUTE_RECENT_PLACES: usize = 128;
+
+/// Generation counter for compute TLS cache invalidation (bumped if compute pipelines are ever cleared/reset).
+static DISPATCH_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn compute_place(key: &ComputeKey) -> usize {
+    const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut h = (key.shader as u64).wrapping_mul(STEP) ^ key.layout.rotate_left(23);
+    for &m in &key.retyped {
+        h = (h ^ m).wrapping_mul(STEP).rotate_left(32);
+    }
+    ((h ^ (h >> 32)) as usize) & (COMPUTE_RECENT_PLACES - 1)
+}
+
+struct ComputeTlsCache {
+    epoch: Cell<u64>,
+    last: Cell<Option<ComputePair>>,
+    recent: [Cell<Option<ComputePair>>; COMPUTE_RECENT_PLACES],
+}
+
+impl ComputeTlsCache {
+    const fn new() -> Self {
+        Self {
+            epoch: Cell::new(0),
+            last: Cell::new(None),
+            recent: [const { Cell::new(None) }; COMPUTE_RECENT_PLACES],
+        }
+    }
+
+    #[inline]
+    fn sync_epoch(&self, epoch: u64) {
+        if self.epoch.get() != epoch {
+            self.last.set(None);
+            for slot in &self.recent {
+                slot.set(None);
+            }
+            self.epoch.set(epoch);
+        }
+    }
+
+    #[inline]
+    fn get(&self, key: &ComputeKey, epoch: u64) -> Option<&'static Entry> {
+        self.sync_epoch(epoch);
+        if let Some((k, e)) = self.last.get()
+            && *k == *key
+            && !e.making()
+        {
+            return Some(e);
+        }
+        let place = compute_place(key);
+        if let Some((k, e)) = self.recent[place].get()
+            && *k == *key
+            && !e.making()
+        {
+            self.last.set(Some((k, e)));
+            return Some(e);
+        }
+        None
+    }
+
+    #[inline]
+    fn insert(&self, key: &'static ComputeKey, entry: &'static Entry, epoch: u64) {
+        self.sync_epoch(epoch);
+        if entry.making() {
+            return;
+        }
+        let pair = Some((key, entry));
+        self.last.set(pair);
+        self.recent[compute_place(key)].set(pair);
+    }
+}
 
 thread_local! {
     /// The frame path's last draw: draws in a row often share their pipeline.
@@ -50,7 +123,14 @@ thread_local! {
     /// hash of a key of up to 1 KB. For 283 draws a frame over the lists of two games the lookups took 3-8 us instead of
     /// 8-30 on a PC; 88-97 % of the changes of pipeline were found, with 256 places 67-89 %.
     static RECENT: Box<[Cell<Option<Pair>>]> = vec![Cell::new(None); RECENT_PLACES].into();
+    /// The frame path's last dispatch and recent dispatches by [`compute_place`].
+    static COMPUTE_CACHE: ComputeTlsCache = const { ComputeTlsCache::new() };
     static PENDING: Cell<c_int> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+fn bump_dispatch_cache_gen() -> u64 {
+    DISPATCH_CACHE_GEN.fetch_add(1, Release) + 1
 }
 
 pub fn linked_draws() -> u64 {
@@ -240,6 +320,15 @@ fn publish_dispatch(job: Claim, made: &Made) {
     job.publish(state, made.pipeline);
 }
 
+#[inline]
+fn dispatch_result(e: &Entry, frame: bool) -> (u64, bool) {
+    let (state, pipeline) = e.now();
+    if state == State::LeftOut && frame {
+        PENDING.set(LEFT_OUT);
+    }
+    (pipeline, false)
+}
+
 /// The pipeline of a dispatch, and whether it is new. `frame`: one of the frame's, whose pipeline a background thread may
 /// make when it `may_skip` (`DM_VK_CS_ASYNC`; with retyped images `DM_VK_CS_ASYNC_RETYPE`): Ocarina of Time's effect shaders
 /// took 3.5-4.4 s each on Qualcomm's driver the first time an effect appeared. A skipped dispatch leaves its outputs as they
@@ -260,6 +349,24 @@ fn dispatch(
     if on(|l| &l.skip_ndve) && left(d.shader.key()) {
         return (0, false);
     }
+    let key = ComputeKey {
+        shader: std::ptr::from_ref(d.shader).addr(),
+        layout: d.layout.layout,
+        retyped: d.retyped,
+    };
+    let epoch = DISPATCH_CACHE_GEN.load(Acquire);
+    if ahead.is_none() {
+        if let Some(e) = COMPUTE_CACHE.with(|c| c.get(&key, epoch)) {
+            return dispatch_result(e, frame);
+        }
+        if let Some((k, e)) = DISPATCHES.find(&key, |k| *k == key)
+            && !e.making()
+        {
+            prewarm::used(e.first_use());
+            COMPUTE_CACHE.with(|c| c.insert(k, e, epoch));
+            return dispatch_result(e, frame);
+        }
+    }
     let module = d.shader.compute_module(d.retyped);
     if module == 0 {
         return (0, false); // (a retyped one that cannot be made: the caller takes the base pipeline)
@@ -271,11 +378,6 @@ fn dispatch(
         && on(|l| &l.cs_async)
         && workers::threads(host) > 0;
     let maker = || ahead.map_or(0, |_| thread());
-    let key = ComputeKey {
-        shader: std::ptr::from_ref(d.shader).addr(),
-        layout: d.layout.layout,
-        retyped: d.retyped,
-    };
     let (e, job) = entry(&DISPATCHES, key, || Entry::new(ahead, maker()));
     let Some(job) = job else {
         if ahead.is_some() {
@@ -291,11 +393,12 @@ fn dispatch(
             }
             wait_for(host, e);
         }
-        let (state, pipeline) = e.now();
-        if state == State::LeftOut && frame {
-            PENDING.set(LEFT_OUT);
+        if !e.making()
+            && let Some((k, found)) = DISPATCHES.find(&key, |k| *k == key)
+        {
+            COMPUTE_CACHE.with(|c| c.insert(k, found, epoch));
         }
-        return (pipeline, false);
+        return dispatch_result(e, frame);
     };
     if !later {
         let ask = if ahead.is_some() {
@@ -304,6 +407,12 @@ fn dispatch(
             Ask::Frame
         };
         build_dispatch(host, job, &d, module, ask);
+        if ahead.is_none()
+            && !e.making()
+            && let Some((k, found)) = DISPATCHES.find(&key, |k| *k == key)
+        {
+            COMPUTE_CACHE.with(|c| c.insert(k, found, epoch));
+        }
         return (e.now().1, true);
     }
     let layout = d.layout.layout;
@@ -318,6 +427,11 @@ fn dispatch(
         workers::queue_dispatch(host, job, d);
         PENDING.set(BEING_MADE);
         SKIPPED.fetch_add(1, Relaxed);
+    }
+    if (made.left_out || made.pipeline != 0)
+        && let Some((k, found)) = DISPATCHES.find(&key, |k| *k == key)
+    {
+        COMPUTE_CACHE.with(|c| c.insert(k, found, epoch));
     }
     (made.pipeline, true)
 }
@@ -594,5 +708,133 @@ mod tests {
         assert_eq!(used(e), 0);
         assert_eq!(PENDING.get(), 0);
         assert_eq!(SKIPPED.load(Relaxed), before_refused);
+    }
+
+    fn leak_compute(key: ComputeKey, state: State, pipeline: u64) -> ComputePair {
+        let k = Box::leak(Box::new(key));
+        if state == State::Making {
+            return (k, Box::leak(Box::new(Entry::new(None, 0))));
+        }
+        let table = Box::leak(Box::new(Grown::<u32, Entry>::new(4)));
+        let (te, job) = entry(table, 0, || Entry::new(None, 0));
+        job.expect("fresh entry").publish(state, pipeline);
+        (k, te)
+    }
+
+    #[test]
+    fn compute_tls_cache_hits_misses_and_evicts_on_collision() {
+        let cache = ComputeTlsCache::new();
+        let epoch = 1;
+        let base = ComputeKey {
+            shader: 0x10_0000,
+            layout: 42,
+            retyped: [0; 5],
+        };
+        let (k_base, e_base) = leak_compute(base, State::Made, 1001);
+        assert!(cache.get(&base, epoch).is_none());
+
+        cache.insert(k_base, e_base, epoch);
+        assert_eq!(cache.get(&base, epoch).unwrap().now(), (State::Made, 1001));
+
+        // Any single field difference in ComputeKey must miss.
+        let mut diff_shader = base;
+        diff_shader.shader += 8;
+        assert!(cache.get(&diff_shader, epoch).is_none());
+
+        let mut diff_layout = base;
+        diff_layout.layout += 1;
+        assert!(cache.get(&diff_layout, epoch).is_none());
+
+        for i in 0..5 {
+            let mut diff_mask = base;
+            diff_mask.retyped[i] = 1;
+            assert!(cache.get(&diff_mask, epoch).is_none());
+        }
+
+        // Find a distinct key that collides into the same recent slot as `base`.
+        let slot = compute_place(&base);
+        let mut colliding_key = ComputeKey {
+            shader: base.shader + 0x100,
+            ..base
+        };
+        while compute_place(&colliding_key) != slot {
+            colliding_key.shader += 0x100;
+        }
+        let (k_col, e_col) = leak_compute(colliding_key, State::Made, 2002);
+
+        // Colliding lookup misses (exact key comparison) and inserting evicts `base` from `recent`.
+        assert!(cache.get(&colliding_key, epoch).is_none());
+        cache.insert(k_col, e_col, epoch);
+        assert_eq!(
+            cache.get(&colliding_key, epoch).unwrap().now(),
+            (State::Made, 2002)
+        );
+        // `base` was evicted from both `last` and `recent[slot]`.
+        assert!(cache.get(&base, epoch).is_none());
+
+        // Non-colliding key stays in `recent` and promotes to `last` on hit.
+        let mut other_key = ComputeKey {
+            shader: base.shader + 0x80,
+            ..base
+        };
+        while compute_place(&other_key) == slot {
+            other_key.shader += 0x80;
+        }
+        let (k_other, e_other) = leak_compute(other_key, State::Made, 3003);
+        cache.insert(k_other, e_other, epoch);
+        assert_eq!(
+            cache.get(&colliding_key, epoch).unwrap().now(),
+            (State::Made, 2002)
+        );
+        assert_eq!(
+            cache.get(&other_key, epoch).unwrap().now(),
+            (State::Made, 3003)
+        );
+        assert_eq!(cache.last.get().unwrap().0, &other_key);
+    }
+
+    #[test]
+    fn compute_tls_cache_invalidates_on_generation_bump_and_skips_making() {
+        let cache = ComputeTlsCache::new();
+        let gen1 = bump_dispatch_cache_gen();
+        let k1 = ComputeKey {
+            shader: 0x20_0000,
+            layout: 7,
+            retyped: [1, 2, 3, 4, 5],
+        };
+        let (k1_ref, e1_made) = leak_compute(k1, State::Made, 777);
+        let k_making = ComputeKey {
+            shader: 0x20_0100,
+            layout: 7,
+            retyped: [0; 5],
+        };
+        let (km_ref, e_making) = leak_compute(k_making, State::Making, 0);
+
+        // In-flight entries are never cached.
+        cache.insert(km_ref, e_making, gen1);
+        assert!(cache.get(&k_making, gen1).is_none());
+
+        // Made entry hits under gen1, then is invalidated immediately when gen bumps.
+        cache.insert(k1_ref, e1_made, gen1);
+        assert_eq!(cache.get(&k1, gen1).unwrap().now(), (State::Made, 777));
+
+        let gen2 = bump_dispatch_cache_gen();
+        assert!(gen2 > gen1);
+        assert!(cache.get(&k1, gen2).is_none());
+        assert!(cache.last.get().is_none());
+        assert!(cache.recent[compute_place(&k1)].get().is_none());
+
+        // Re-inserting under gen2 works cleanly.
+        cache.insert(k1_ref, e1_made, gen2);
+        assert_eq!(cache.get(&k1, gen2).unwrap().now(), (State::Made, 777));
+
+        // `dispatch_result` marks LEFT_OUT only on frame lookups.
+        let (_, e_left) = leak_compute(k1, State::LeftOut, 0);
+        PENDING.set(0);
+        assert_eq!(dispatch_result(e_left, false), (0, false));
+        assert_eq!(PENDING.get(), 0);
+        assert_eq!(dispatch_result(e_left, true), (0, false));
+        assert_eq!(PENDING.get(), LEFT_OUT);
+        PENDING.set(0);
     }
 }

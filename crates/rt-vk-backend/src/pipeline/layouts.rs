@@ -13,6 +13,7 @@ use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering::*};
 
 /// `VKA_NSTAGE`, and the compute stage among them.
 const STAGES: usize = 8;
@@ -99,12 +100,91 @@ type CreateLayout =
 #[derive(PartialEq, Eq, Hash)]
 struct Set([usize; STAGES], bool);
 
+type LayoutPair = (&'static Set, &'static PnVkbLayout);
+const COMPUTE_LAYOUT_SLOTS: usize = 8;
+
+/// Generation counter for layout TLS cache invalidation (bumped if layouts are ever cleared/destroyed).
+static LAYOUT_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn compute_layout_slot(set: &Set) -> usize {
+    let cs = set.0[COMPUTE] as u64;
+    let h = cs.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((h ^ (h >> 32) ^ (h >> 16)) as usize) & (COMPUTE_LAYOUT_SLOTS - 1)
+}
+
+struct LayoutTlsCache {
+    epoch: Cell<u64>,
+    /// Last graphics layout lookup, kept separate so compute dispatches cannot evict it.
+    last_gfx: Cell<Option<LayoutPair>>,
+    /// Last compute layout lookup plus a small direct-mapped table for multi-dispatch frames.
+    last_compute: Cell<Option<LayoutPair>>,
+    compute_recent: [Cell<Option<LayoutPair>>; COMPUTE_LAYOUT_SLOTS],
+}
+
+impl LayoutTlsCache {
+    const fn new() -> Self {
+        Self {
+            epoch: Cell::new(0),
+            last_gfx: Cell::new(None),
+            last_compute: Cell::new(None),
+            compute_recent: [const { Cell::new(None) }; COMPUTE_LAYOUT_SLOTS],
+        }
+    }
+
+    #[inline]
+    fn sync_epoch(&self, epoch: u64) {
+        if self.epoch.get() != epoch {
+            self.last_gfx.set(None);
+            self.last_compute.set(None);
+            for slot in &self.compute_recent {
+                slot.set(None);
+            }
+            self.epoch.set(epoch);
+        }
+    }
+
+    #[inline]
+    fn get(&self, set: &Set, compute: bool, epoch: u64) -> Option<LayoutPair> {
+        self.sync_epoch(epoch);
+        if !compute {
+            return self.last_gfx.get().filter(|(last, _)| **last == *set);
+        }
+        if let Some(pair) = self.last_compute.get().filter(|(last, _)| **last == *set) {
+            return Some(pair);
+        }
+        let slot = compute_layout_slot(set);
+        let pair = self.compute_recent[slot]
+            .get()
+            .filter(|(last, _)| **last == *set)?;
+        self.last_compute.set(Some(pair));
+        Some(pair)
+    }
+
+    #[inline]
+    fn insert(&self, set: &'static Set, layout: &'static PnVkbLayout, compute: bool, epoch: u64) {
+        self.sync_epoch(epoch);
+        let pair = Some((set, layout));
+        if !compute {
+            self.last_gfx.set(pair);
+        } else {
+            self.last_compute.set(pair);
+            self.compute_recent[compute_layout_slot(set)].set(pair);
+        }
+    }
+}
+
 static OF_SHADERS: LazyLock<Grown<Set, PnVkbLayout>> = LazyLock::new(|| Grown::new(4096));
 thread_local! {
-    /// The layout asked for last: draw after draw has the same shaders.
-    static LAST: Cell<Option<(&'static Set, &'static PnVkbLayout)>> = const { Cell::new(None) };
+    /// Separate graphics and compute TLS layout caches so draws and dispatches do not evict each other.
+    static LAYOUT_CACHE: LayoutTlsCache = const { LayoutTlsCache::new() };
 }
 static MADE: LazyLock<Grown<Places, PnVkbLayout>> = LazyLock::new(|| Grown::new(1024));
+
+#[cfg(test)]
+fn bump_layout_cache_gen() -> u64 {
+    LAYOUT_CACHE_GEN.fetch_add(1, Release) + 1
+}
 
 fn result(r: c_int) -> Result<(), c_int> {
     if r == 0 { Ok(()) } else { Err(r) }
@@ -216,11 +296,12 @@ pub unsafe extern "C" fn pn_vkb_layout_known(
 ) -> bool {
     // SAFETY: per contract.
     let set = unsafe { set_of(shaders, compute) };
-    let mut known = LAST.get().filter(|(last, _)| **last == set);
+    let epoch = LAYOUT_CACHE_GEN.load(Acquire);
+    let mut known = LAYOUT_CACHE.with(|c| c.get(&set, compute, epoch));
     if known.is_none() {
         known = OF_SHADERS.find(&set, |k| *k == set);
-        if known.is_some() {
-            LAST.set(known);
+        if let Some((k, l)) = known {
+            LAYOUT_CACHE.with(|c| c.insert(k, l, compute, epoch));
         }
     }
     if let Some((_, l)) = known {
@@ -312,5 +393,105 @@ mod tests {
             assert_eq!([known(&a, false), known(&b, false)], [Some(1), Some(2)]);
             assert_eq!([known(&a, true), known(&a, false)], [Some(3), Some(1)]);
         }
+    }
+
+    fn leak_layout(set: &Set, layout: u64) -> LayoutPair {
+        let s = Box::leak(Box::new(Set(set.0, set.1)));
+        let l = Box::leak(Box::new(PnVkbLayout {
+            layout,
+            ..Default::default()
+        }));
+        (s, l)
+    }
+
+    fn make_set(vertex: usize, compute: usize, is_compute: bool) -> Set {
+        let mut s = [0usize; STAGES];
+        if is_compute {
+            s[COMPUTE] = compute;
+        } else {
+            s[0] = vertex;
+        }
+        Set(s, is_compute)
+    }
+
+    #[test]
+    fn graphics_and_compute_layout_caches_do_not_evict_each_other() {
+        let cache = LayoutTlsCache::new();
+        let epoch = 1;
+        let gfx_set = make_set(0x8_0010, 0, false);
+        let cs_set = make_set(0, 0x8_0020, true);
+        let (gfx_k, gfx_l) = leak_layout(&gfx_set, 10);
+        let (cs_k, cs_l) = leak_layout(&cs_set, 20);
+
+        cache.insert(gfx_k, gfx_l, false, epoch);
+        cache.insert(cs_k, cs_l, true, epoch);
+
+        // Both stay resident in their own slots without evicting each other.
+        assert_eq!(cache.get(&gfx_set, false, epoch).unwrap().1.layout, 10);
+        assert_eq!(cache.get(&cs_set, true, epoch).unwrap().1.layout, 20);
+        assert_eq!(cache.get(&gfx_set, false, epoch).unwrap().1.layout, 10);
+
+        // Compute flag must match exact Set key (gfx set asked as compute must miss).
+        let gfx_as_cs = make_set(0x8_0010, 0, true);
+        assert!(cache.get(&gfx_as_cs, true, epoch).is_none());
+    }
+
+    #[test]
+    fn compute_layout_cache_handles_collisions_with_exact_key_match() {
+        let cache = LayoutTlsCache::new();
+        let epoch = 1;
+        let base_cs = make_set(0, 0x9_0000, true);
+        let target_slot = compute_layout_slot(&base_cs);
+
+        // Find a distinct compute shader pointer that hashes to the same slot.
+        let mut col_cs = make_set(0, 0x9_0100, true);
+        while compute_layout_slot(&col_cs) != target_slot {
+            col_cs.0[COMPUTE] += 0x100;
+        }
+        // Also find a non-colliding compute shader pointer.
+        let mut other_cs = make_set(0, 0x9_0080, true);
+        while compute_layout_slot(&other_cs) == target_slot {
+            other_cs.0[COMPUTE] += 0x80;
+        }
+
+        let (base_k, base_l) = leak_layout(&base_cs, 101);
+        let (col_k, col_l) = leak_layout(&col_cs, 202);
+        let (other_k, other_l) = leak_layout(&other_cs, 303);
+
+        cache.insert(base_k, base_l, true, epoch);
+        // Colliding key must miss rather than returning base_l.
+        assert!(cache.get(&col_cs, true, epoch).is_none());
+        cache.insert(col_k, col_l, true, epoch);
+        assert_eq!(cache.get(&col_cs, true, epoch).unwrap().1.layout, 202);
+        assert!(cache.get(&base_cs, true, epoch).is_none());
+
+        // Non-colliding key stays resident alongside `col_cs` and promotes on hit.
+        cache.insert(other_k, other_l, true, epoch);
+        assert_eq!(cache.get(&col_cs, true, epoch).unwrap().1.layout, 202);
+        assert_eq!(cache.get(&other_cs, true, epoch).unwrap().1.layout, 303);
+        assert_eq!(cache.last_compute.get().unwrap().1.layout, 303);
+    }
+
+    #[test]
+    fn layout_cache_invalidates_on_generation_bump() {
+        let cache = LayoutTlsCache::new();
+        let gen1 = bump_layout_cache_gen();
+        let gfx_set = make_set(0xa_0010, 0, false);
+        let cs_set = make_set(0, 0xa_0020, true);
+        let (gfx_k, gfx_l) = leak_layout(&gfx_set, 11);
+        let (cs_k, cs_l) = leak_layout(&cs_set, 22);
+
+        cache.insert(gfx_k, gfx_l, false, gen1);
+        cache.insert(cs_k, cs_l, true, gen1);
+        assert_eq!(cache.get(&gfx_set, false, gen1).unwrap().1.layout, 11);
+        assert_eq!(cache.get(&cs_set, true, gen1).unwrap().1.layout, 22);
+
+        let gen2 = bump_layout_cache_gen();
+        assert!(gen2 > gen1);
+        assert!(cache.get(&gfx_set, false, gen2).is_none());
+        assert!(cache.get(&cs_set, true, gen2).is_none());
+        assert!(cache.last_gfx.get().is_none());
+        assert!(cache.last_compute.get().is_none());
+        assert!(cache.compute_recent.iter().all(|s| s.get().is_none()));
     }
 }
