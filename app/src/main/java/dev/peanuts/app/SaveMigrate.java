@@ -75,7 +75,8 @@ final class SaveMigrate {
         if (SaveStore.hasFiles(app) || SaveStore.pending(app)) return new Result(State.APP_HAS_SAVE, null, null);
         if (!hasSave(old)) return new Result(State.NO_OLD_SAVE, null, null);
         File stage = staging(app);
-        try (SaveStore.Lock la = SaveStore.lock(app); SaveStore.Lock lo = SaveStore.lock(old)) {
+        // the staging folder goes under the locks (closed first): without them it is another copy's
+        try (SaveStore.Lock la = SaveStore.lock(app); SaveStore.Lock lo = SaveStore.lock(old); java.io.Closeable clean = () -> SaveStore.deleteTree(stage)) {
             // again under the locks: a restore or a game may have written either before they were taken
             if (SaveStore.hasFiles(app) || SaveStore.pending(app)) return new Result(State.APP_HAS_SAVE, null, null);
             if (!hasSave(old)) return new Result(State.NO_OLD_SAVE, null, null);
@@ -116,8 +117,6 @@ final class SaveMigrate {
             return new Result(State.COPIED, null, want);
         } catch (IOException | RuntimeException e) {
             return new Result(State.FAILED, e.getMessage(), null);
-        } finally {
-            if (stage.exists()) SaveStore.deleteTree(stage);
         }
     }
 }

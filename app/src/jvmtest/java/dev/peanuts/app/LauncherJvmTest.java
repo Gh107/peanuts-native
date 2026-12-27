@@ -69,6 +69,7 @@ public final class LauncherJvmTest {
         edges(new File(t, "edges"));
         review3(new File(t, "review3"));
         migrate(new File(t, "migrate"));
+        migrateTwice(new File(t, "migratetwice"));
         beforeNewBuild(new File(t, "before-new-build"));   // issue #514
         System.out.println("ok " + n);
     }
@@ -570,5 +571,20 @@ public final class LauncherJvmTest {
             r = SaveMigrate.migrate(old7, app7);
         }
         check(r.state == SaveMigrate.State.FAILED && !SaveMigrate.hasSave(app7), "the old save in use: not copied, " + r);
+    }
+
+    /** Another copy of the same save works (it holds a lock): refused, and its staging folder is not touched */
+    static void migrateTwice(File t) throws Exception {
+        File old = save(new File(t, "Switch2"), "old"), app = new File(t, "appdata/saves/040074A01BF12000");
+        File half = new File(SaveMigrate.staging(app), "main/slot0.bin");
+        for (File held : new File[] {app, old}) {
+            write(half, "half a copy");
+            try (SaveStore.Lock l = SaveStore.lock(held)) {
+                SaveMigrate.Result r = SaveMigrate.migrate(old, app);
+                check(r.state == SaveMigrate.State.FAILED && half.exists(), "the other copy's staging folder stays (" + held + " in use): " + r);
+            }
+        }
+        SaveMigrate.Result r = SaveMigrate.migrate(old, app);
+        check(r.state == SaveMigrate.State.COPIED && !SaveMigrate.staging(app).exists(), "the locks free again: copied, the folder left behind goes: " + r);
     }
 }
