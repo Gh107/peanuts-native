@@ -292,7 +292,7 @@ applies to every change however it was produced. See `AGENTS.md` for the compact
 
 - **Agree on scope first:** open an issue before adding a new GPU backend/HAL strategy, a major crate boundary, or a PR exceeding ~1,000 lines. Large uncoordinated branches against an old `dev` create merge conflicts and delay review.
 - **One concern per PR:** keep crate foundations, C runtime migrations, JNI bindings, `.pnk` UI, conformance tooling, and game profiles in separate or cleanly stacked PRs (`Depends on: #<n>`).
-- **Multi-GPU HAL changes:** changes targeting non-Adreno GPUs (Mali, Xclipse, PowerVR) or GPU fallback strategies must include standalone `peanuts-conformance/2` evidence alongside `test_mali_hal_shadow.py` / `test_conformance_hal.py`.
+- **Multi-GPU HAL changes:** changes targeting non-Adreno GPUs (Mali, Xclipse, PowerVR) or GPU fallback strategies must include standalone `peanuts-conformance/2` evidence alongside `test_mali_hal_shadow.py` / `test_conformance_hal.py`. The pull request template also asks for the `overall:` line of `python3 scripts/testlab.py validate-report <report>` run on that report ([testlab.md](peanuts-docs/development/testlab.md#validate-tester-reports)).
 
 ## CI workflows and architecture guardrails
 

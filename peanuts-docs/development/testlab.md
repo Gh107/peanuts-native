@@ -131,6 +131,23 @@ wrong format or an oversized report). A failing run still prints `overall: ATTEN
 reason (for example `ATTENTION (new failures: NEW-FAIL=1)`); exit code 1 is the failure signal. Tests and small
 synthetic fixtures live in `tests/test_testlab_ingest.py` and `tests/testlab/fixtures/validate_report/`.
 
+A worked example uses the synthetic fixture in the repository:
+`python3 scripts/testlab.py validate-report tests/testlab/fixtures/validate_report/report.json` prints
+
+```text
+report: report.json
+device: model=Synthetic Validation Phone | soc=Tensor G7 | gpu=PowerVR D-Series DXT-48-1536 MC1 | backend=PowerVr | driver=PowerVR D-Series Vulkan Driver | ram=11544 MB | memory=headless
+build: app=0.2.2.1 | commit=c0368e3d2
+suite: 17/17 scenarios (match registry)
+baseline: none (no baseline for this device class)
+counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=17 SKIP=0 NOT-RUN=0
+non-pass: none
+labels: device, headless
+overall: OK
+```
+
+The counts and versions above are the fixture's; a real report shows its own.
+
 ## Device runs
 
 `python3 scripts/testlab.py run --device [<serial>]` builds `nxconformance` and `libnxhost.so` with the Android NDK
