@@ -2034,6 +2034,9 @@ pub unsafe extern "C" fn pn_vkb_tex_census() {
                 lines.push(super::vpool_spill::stats_line());
             }
         }
+        if let Some(inst) = crate::exec::instance::format_stats_line() {
+            lines.push(inst);
+        }
         lines
     };
     lines.into_iter().for_each(|line| t.log(line));
