@@ -7,14 +7,38 @@
 
 #[cfg(unix)]
 mod alias;
+/// Memory with a file needs Unix. No replay runs elsewhere, but the crate and its tests build there: no memory has a file.
+#[cfg(not(unix))]
+mod alias {
+    use super::segment::Device;
+    use std::ffi::c_int;
+
+    pub(super) fn take_file(_memory: u64) -> c_int {
+        -1
+    }
+
+    pub(super) fn close(_fd: c_int) {}
+
+    impl Device<'_> {
+        pub(super) fn age_blocks(&self, _all: bool) -> bool {
+            false
+        }
+        pub(super) fn end_piece(&self, _buffer: u64, _keep: bool) -> bool {
+            false
+        }
+    }
+}
 mod segment;
+#[cfg(unix)]
 mod shadow;
+#[cfg_attr(not(unix), allow(dead_code))]
 mod vk;
 mod windows;
 
 #[cfg(unix)]
 pub use alias::*;
 pub use segment::*;
+#[cfg(unix)]
 pub use shadow::*;
 pub use windows::*;
 
