@@ -6,7 +6,7 @@ line	ref	note	disposition	proof	phase	function
 271	note	order transform feedback writes before transfer reads (pass-end barrier no longer drains ALL_COMMANDS)	open		intake	vka_tf_flush
 276	note	resolve virtual pool buffers	obsolete	Inline call-site label on vka_gpu_addr_run in vka_tf_flush (vka_tf.c:264).	w23	vka_tf_flush
 300	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		vka_tf_state
-301	note	what was captured is read next (as vertex streams): the pass ends and its captures are copied (vka_tf_flush)	open	plan: test - rt-rendergraph shadow mode: reading captured data ends the pass and copies the captures first		vka_tf_state
+301	note	what was captured is read next (as vertex streams): the pass ends and its captures are copied (vka_tf_flush)	test	crates/rt-vk-backend/src/tf.rs:450::a_capture_on_a_waiting_range_ends_the_pass and crates/rt-vk-backend/tests/tf_state.rs:10::the_c_counted_the_same.	w24	vka_tf_state
 302	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		vka_tf_state
 277	note	resolve virtual pool buffers	obsolete	Inline call-site label on vka_gpu_addr_run in control (vka_tf.c:277).	w23	control
 310	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		vka_tf_state
