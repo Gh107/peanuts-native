@@ -99,7 +99,7 @@ static void memu_bar(int last) {
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
 // Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), else 1
-int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars) {
+int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc) {
     if (phase == MEMU_BEGIN) { vka_memu_order_reset(&MB.o); MB.live = MB.ntask = MB.bars = MB.rw = MB.xfer = 0; g_memu_cur = NULL; return 1; }
     if (phase == MEMU_ADD) {
         if (MB.o.n == MEMU_MAX || !g_cb) return 1;
@@ -108,7 +108,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
         int res = resolve(mp, 6, &ts, &bad) && resolve(mp, 7, &ms, &bad) && !bad && ms;
         int bf = res ? (memu_bflags(ts) | memu_bflags(ms)) : 1;
-        if (bars > 0 && (bf & 1)) return 0;
+        if ((bars > 0 && (bf & 1)) || (rc && (bf & 2))) return 0;
         if (!MB.live) {
             MB.live = -1;
             int sa = V.sb_align > 64 ? (int)V.sb_align : 64;

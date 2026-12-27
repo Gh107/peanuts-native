@@ -51,7 +51,7 @@ def program(new: bool) -> str:
         'CONDITIONS': between('// Render conditions are crates/' if new else 'static int rc_known(', '// What mesh draws need before' if new else '// Indirect mesh records are GPU-written'),
         'DECIDE': between('        case OP_RENDER_COND: {', '        case OP_RESET_COUNTER:'),
         'MESH': between('// What mesh draws need before', 'typedef struct { VkCommandBuffer cb; uint32_t q; bool top;') if new else between('// Indirect mesh records are GPU-written', 'static void seg_write('),
-        'COVER': ''.join(line for line in text.splitlines(True) if line.startswith('        if (g_memu_cover && pn_rg_mesh_stop(')),
+        'COVER': between('        if (g_memu_cover && pn_rg_mesh_stop(', '        int bar_kept = 0;') if new else ''.join(line for line in text.splitlines(True) if line.startswith('        if (g_memu_cover && pn_rg_mesh_stop(')),
         'DRAWS': between('        case OP_DRAW: case OP_DRAW_IDX: {' if new else '        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }

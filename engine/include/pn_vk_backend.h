@@ -3114,9 +3114,9 @@ typedef struct PnVkbMeshHost {
     void (*state_takes)(uint32_t op, const void *record);
     /**
      * A phase of the batch, for draw `index` of the look (`p_draw` and its record) under that state, `barriers` behind its
-     * begin, or (null) for all. 0 = the draw is not taken.
+     * begin, and `rc` non-zero when a render condition may skip it, or (null) for all. 0 = the draw is not taken.
      */
-    int (*batch)(int phase, const void *draw, const uint8_t *record, int index, int barriers);
+    int (*batch)(int phase, const void *draw, const uint8_t *record, int index, int barriers, int rc);
     /**
      * Whether the batch has the draw of a record, and that the replay has come to it.
      */
@@ -3126,6 +3126,10 @@ typedef struct PnVkbMeshHost {
      * A pass was split for a draw the batch had not (for the statistics).
      */
     void (*split)(void);
+    /**
+     * Whether an `OP_SET_RT` payload names the same targets as the pass's (pass stays open). Null stops at `OP_SET_RT`.
+     */
+    int (*targets_same)(const void *record);
 } PnVkbMeshHost;
 
 /**

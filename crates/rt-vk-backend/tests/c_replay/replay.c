@@ -182,6 +182,8 @@ int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d, const ui
     return next.decodes-- > 0;
 }
 int vka_rp_is_open(void) { EVENT(54, "pass open"); return next.open; }
+int vka_pass_keep(void) { return 0; }
+int vka_rp_open_for(const p_set_rt *rt, int has_rt) { (void)rt; (void)has_rt; return 0; }
 void vka_ub_flush(void) { EVENT(55, "flush updates"); }
 int vka_rp_flush_wait(void) { EVENT(56, "submit and wait"); if (next.waits) g_cb = (VkCommandBuffer)(uintptr_t)(0x200 + rnd(3)); return next.waits; }
 int vka_tex_rs_up(vka_img *im, VkCommandBuffer cb) { EVENT(57, "scale"); hash((uintptr_t)cb); hash(im->serial); if (next.up > 0) im->rsc = 1; return next.up; }
@@ -469,6 +471,11 @@ void vka_rtlog_skip(const p_set_rt *rt, int has_rt, const vka_dstate *d, const c
 #define oq_lost(n) ((void)(n))
 #define vka_draw_stats(...) ((void)0)
 static uint64_t g_oq_lost;
+#ifdef NEW
+static bool g_memu_cover;
+int vka_memu_on(void);
+void vka_memu_cur(const uint8_t *p);
+#endif
 static void replay(int op, const void *a) {
     const op_hdr h = {.op = op}; const uint8_t *p = a;
     switch (op) {
@@ -499,9 +506,15 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) { EVENT(93, "state t
 int vka_memu_has(const uint8_t *p) { EVENT(94, "has"); hash_record(p); return rnd(3) != 0; }
 void vka_memu_cur(const uint8_t *p) { EVENT(94, "reached"); hash_record(p); }
 void vka_memu_bar_met(int kept) { EVENT(94, "barrier met"); hash(kept); }
+#ifdef NEW
+int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars, int rc) {
+    EVENT(95, "batch"); hash(phase); hash(d ? d->chmask.mask : -1); if (dw) hash_words(dw, sizeof *dw); hash_record(p); hash(i); hash(bars); hash(rc); return rnd(60) != 0;
+}
+#else
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars) {
     EVENT(95, "batch"); hash(phase); hash(d ? d->chmask.mask : -1); if (dw) hash_words(dw, sizeof *dw); hash_record(p); hash(i); hash(bars); return rnd(60) != 0;
 }
+#endif
 uint64_t vka_memu_n_splits;
 static PnReplayStats g_replay_stats;
 #define mdx_write c_write
