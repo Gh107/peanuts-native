@@ -1,15 +1,10 @@
 // the host side of the companion runtime (engine/peanuts/peanuts.c) on a Linux PC, with the runtime itself and the rest of the host replaced by stand-ins that
 // record what they are asked. peanuts.c is built as it is, as if for Android. What is checked:
-//   1. the runtime is made on the tick thread, not on the thread that presents (making it stops the game's threads to patch main: from the presenting thread that stop
-//      waited for a thread that waited for the present);
-//   2. it ticks 60 times a second whatever the presents do, and not at all while the game is suspended;
-//   3. a tick that overruns its period is not followed at once by the next one;
-//   4. the page's presence: hidden until its window asks, shown while it asks, hidden when the launcher says so, and a hide that comes while the game is suspended is
-//      the runtime's state after the resume, with the next show taken up again (it stuck at hidden);
-//   5. the runtime reads the pad through the host each time it asks (no sample before the tick);
-//   6. a read of a range the read cache still holds but the game has unmapped fails instead of faulting, and the same address reads again once it is mapped again;
-//   7. a companion reaches only the game's memory: no pointer and no write into a heap page the game gave back (the read cache still lists it), pointers, reads and
-//      writes in the heap's open part, a module's image and the helper block, and nothing of the host's own memory (unless the game's Unreal heap is on the host).
+//   1. creation on the tick thread avoids stopping the presenting thread while patching main;
+//   2-3. ticks follow the 60 Hz cadence, pause with the game and skip missed deadlines;
+//   4. window visibility and suspend/resume control the page's presence;
+//   5. each pad request reads the current state;
+//   6-7. reads survive unmapping and remapping, and only the game's live memory is accessible.
 #define _GNU_SOURCE
 #include <signal.h>
 #include <sys/prctl.h>
@@ -91,10 +86,15 @@ int dm_guest_stop_all(uint64_t t) { (void)t; return 0; }
 void dm_guest_resume_all(void) {}
 int dm_guest_stopped_in(uint64_t lo, uint64_t hi) { (void)lo; (void)hi; return 0; }
 void dm_guest_code_range(uint64_t lo, uint64_t hi) { (void)lo; (void)hi; }
-int pn_nup_is_spec(const char *spec) { (void)spec; return 0; }
-pn_nup *pn_nup_open_for(const char *spec, uint64_t t, const char *b, char *why, size_t wn) { (void)spec; (void)t; (void)b; (void)why; (void)wn; return NULL; }
-const char *pn_nup_describe(const pn_nup *n) { (void)n; return ""; }
-void pn_nup_provider(pn_nup *n, PnRtRomfs *out) { (void)n; (void)out; }
+// This test uses a directory, so the image provider must never be opened.
+const struct pn_nup_ops { int unused; } pn_nup_images = {0};
+int pn_nup_matches(const struct pn_nup_ops *ops, const char *spec) { return 0; }
+pn_nup *pn_nup_create(const struct pn_nup_ops *ops, const char *spec, uint64_t t, const char *b, char *why, size_t wn) { abort(); }
+const char *pn_nup_describe(const pn_nup *n) { return ""; }
+int pn_nup_romfs_open(void *p, const char *path, uint64_t *size) { abort(); }
+int64_t pn_nup_romfs_read(void *p, int h, uint64_t off, void *buf, uint64_t n) { abort(); }
+void pn_nup_romfs_close(void *p, int h) { abort(); }
+int pn_nup_romfs_list(void *p, const char *dir, void (*cb)(void *, const char *, int), void *u) { abort(); }
 
 // The host's crash handler as far as a fault goes (crash.c): the hooks first; a fault no hook takes ends the run
 static void on_fault(int sig, siginfo_t *si, void *uc) { (void)sig; if (g_hook && g_hook(si->si_addr, 0, uc)) return; static const char m[] = "FAIL an unhandled fault\n"; if (write(1, m, sizeof m - 1)) {} _exit(98); }

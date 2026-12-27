@@ -16,3 +16,5 @@ core::arch::global_asm!(
     "dm_bigstack_enter:",
     "br x16"
 );
+#[path = "../../../crates/rt-companion/src/nup.rs"]
+mod nup;

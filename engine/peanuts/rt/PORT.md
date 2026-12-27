@@ -513,7 +513,7 @@ tick thread). Shim: `FileSys::OpenProviderDirectory(const PnRtRomfs&)` (vfs.h / 
 through `read` (no whole-image loads); `pn_rt_create` sets `System::romfs_root` to it, so
 "romfs:" and "base:" both resolve through it ("romfs:" under the mods' folders when there are any). No lifted file changed.
 
-Host side (engine/peanuts/peanuts_nup.{h,c}, C, over engine/host/nup_image.h): `pn_nup_open(spec)` opens
+Host side (crates/rt-companion/src/nup.rs over engine/host/nup_image.h): `pn_nup_open(spec)` opens
 the package DM_ROMFS names (`<game>.nup:update/<v>/romfs`) as layer 0 and, when the selector is
 not `base` (and not empty), `<game>.nup:base` as layer 1. A lookup (`open`, `list`) tries the
 update first, then the base; `list` merges the two directories, the base's children only where the
@@ -521,14 +521,13 @@ update does not name them. An update package already holds a full RomFS (peanuts
 base is a safety net; a base without a RomFS (Pokopia) is simply absent ("+ base (none: ...)").
 Raw entries: pread at the extent; zstd entries: `nup_z_get` on open, held until `close`
 (`nup_z_put`), memcpy from the decompressed buffer. peanuts.c: a DM_ROMFS that `pn_nup_is_spec`
-accepts goes through the provider; a folder keeps the base-folder rule as before. peanuts_nup.c
-must be added to the Android host's HOST_C list (app/host/CMakeLists.txt, beside peanuts.c).
+accepts goes through the provider; a folder keeps the base-folder rule as before. The Android host supplies the image operations from hle_fs.c with PN_NUP_PROVIDER.
 
 Tests (work dir <work dir>/nup-romfs-work): `rt_test <LA pkg> out
 <romfs>` and `... --provider` (a POSIX open/pread/readdir provider over the same folder, rt_test.cpp
 `DirProvider`) give byte-identical PNGs for all 7 images (standby, gear, probe, the 4 interaction
 PNGs); the provider run reports `17 opens, 404 reads, 40 lists`. `nup_test <spec> [path]`
-(test/nup_test.cpp + peanuts_nup.c + zstddeclib.c, Linux only: peanuts_nup.c is compiled with
+(test/nup_test.cpp + rt-companion + zstddeclib.c, Linux only: nup_image.h is compiled with
 `__ANDROID__`/`__aarch64__`/`_ASM_X86_SIGCONTEXT_H` predefined because plat.h refuses other
 targets; `plat_sha256` comes from the shim's SHA256): Pokopia.nup update/655360 lists 4 root
 entries and reads LD_C0_R.BIN (247,317,504 bytes, zstd, via the temp-file map) and LI_C0_R.IDX

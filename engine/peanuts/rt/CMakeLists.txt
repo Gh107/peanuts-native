@@ -167,12 +167,10 @@ if(PEANUTS_RT_TEST)
   target_include_directories(limits_test PRIVATE ${PNRT_DIR}/shim ${PNRT_INC_ROOT} ${PNRT_THIRD_PARTY})
   target_compile_definitions(limits_test PRIVATE PNRT=1 EDEN_DSMOD_BUILD_DEV_TOOLS=0)
   add_test(NAME limits_test COMMAND limits_test)
-  # R6: the host's .nup RomFS provider (engine/peanuts/peanuts_nup.c over engine/host/nup_image.h) read on this PC. nup_image.h
-  # includes engine/host/plat/plat.h, which refuses any target but Apple / Android arm64: the provider unit alone is compiled
-  # as if for Android (declarations only; nothing of plat.h is called but plat_sha256, which nup_test defines over the
-  # shim's SHA256), with the x86 asm/sigcontext.h guard predefined so plat.h's <asm/sigcontext.h> stays out.
+  # The standalone provider test has no hle_fs.c. Compile its header-only image reader
+  # once as C to supply the same operations to rt-companion as the Android mount.
   if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(nup_test test/nup_test.cpp ${PNRT_DIR}/../peanuts_nup.c ${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c)
+    add_executable(nup_test test/nup_test.cpp ${PNRT_DIR}/../../host/nup_image.h ${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c)
     # nup_image.h reads a plaintext NSP with the host's Rust (pn_hz_nsp_toc): the files of it that need no other, as one library
     find_program(PNRT_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
     set(PNRT_NUP_HOST_RS ${PNRT_DIR}/../../host/tests/nup_host.rs)
@@ -180,14 +178,14 @@ if(PEANUTS_RT_TEST)
     add_custom_command(OUTPUT ${PNRT_NUP_HOST_LIB}
       COMMAND ${PNRT_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${PNRT_NUP_HOST_RS} -o ${PNRT_NUP_HOST_LIB}
       DEPENDS ${PNRT_NUP_HOST_RS} ${PNRT_DIR}/../../../crates/rt-horizon/src/fs_paths.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nsp_toc.rs
-              ${PNRT_DIR}/../../../crates/rt-scheduler/src/thread_name.rs VERBATIM)
+              ${PNRT_DIR}/../../../crates/rt-scheduler/src/thread_name.rs ${PNRT_DIR}/../../../crates/rt-companion/src/nup.rs VERBATIM)
     add_custom_target(pnrt_nup_host DEPENDS ${PNRT_NUP_HOST_LIB})
     add_dependencies(nup_test pnrt_nup_host)
     target_link_libraries(nup_test PRIVATE peanuts_rt ${PNRT_NUP_HOST_LIB} ${CMAKE_DL_LIBS})
     target_include_directories(nup_test PRIVATE ${PNRT_DIR}/..)
-    set_source_files_properties(${PNRT_DIR}/../peanuts_nup.c PROPERTIES
-      COMPILE_DEFINITIONS "DM_NUP_ZSTD;PN_NUP_HOST_TEST;__ANDROID__=1;__aarch64__=1;_ASM_X86_SIGCONTEXT_H"
-      COMPILE_OPTIONS "-Wno-unused-function;-std=gnu11")
+    set_source_files_properties(${PNRT_DIR}/../../host/nup_image.h PROPERTIES LANGUAGE C HEADER_FILE_ONLY OFF
+      COMPILE_DEFINITIONS "PN_NUP_PROVIDER;DM_NUP_ZSTD;PN_NUP_HOST_TEST;__ANDROID__=1;__aarch64__=1;_ASM_X86_SIGCONTEXT_H"
+      COMPILE_OPTIONS "-x;c;-Wno-unused-function;-std=gnu11")
     set_source_files_properties(${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c PROPERTIES COMPILE_OPTIONS "-O2;-w")
   endif()
   # The lift rule (PORT.md): given an exported Eden Duo v1.4.0 tree, -DPNRT_EDEN_TREE=<tree>, ctest also runs check_pnrt_marks.py.

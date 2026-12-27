@@ -1,21 +1,10 @@
-// A NUP container (github.com/a55uka/nup, SPEC.md 1.0-draft; peanuts-docs/development/android/NUP.md) as a RomFS image: one package's RomFS subtree is turned into the
-// in-memory index a DMROMFS1 image has (romfs_image.h), so hle_fs.c's lookups, listings and sizes are the same code for both.
-//
-// Naming: "<file>.nup", "<file>.nup:<selector>" or "<file>.nup:<selector>/romfs", the selector being base, update/<decimal version> or
-// addon/<16 hex digits>; with none, the highest-version update's RomFS, else the base's. The host's own add-on mounts use "aoc/<index>": the addon
-// package whose title ID's low 12 bits are the index (pack_android.py's index, tid - application - 0x1000).
-//
-// Files: a raw file (codec 0) is an image entry like a DMROMFS1 file (a = its extent's offset in the .nup, b = its size) and is read with pread.
-// A zstd file (codec 1, one frame for the whole file) has IMG_ENT_ZSTD set, a = its index in the image's nup_z table; it is decompressed whole
-// into memory when the game opens it and kept while it is open, then in a small least-recently-used cache (DM_NUP_CACHE_MB, default 128: memory is tight on the phone, MKW runs with under 700 MB free, and a file decompresses again in milliseconds).
-// The largest compressed file in Donkey Kong Bananza is 53 MiB and only 8 are over 16 MiB, so whole-file buffers stay small; a cache on disk
-// would have given back what compression saved (5.6 GiB of compressed files that shrink by 13 %).
-// A large file (DM_NUP_DISK_MB, default 64 MiB and more; 0 = none) is decompressed by streaming into an unlinked temporary file ($TMPDIR, the app's
-// cache folder on Android) and mapped read-only: its pages are the file's (clean page cache the kernel reclaims under pressure, read in again when
-// touched), not anonymous memory, and it is decompressed once for the image's life. Pokemon Pokopia's 0x38f972af.fdata is 2.38 GiB: decompressed
-// into memory it took 2.38 GiB of anonymous memory for as long as it was open, and the extent's 2.4 GiB buffer beside it while it was decompressed
-// (12.5 GB resident at boot with the placed pools, killed by the low-memory killer). Without a temporary file it falls back to memory, as before.
+// Validated NUP index shared by the host and companion (peanuts-docs/development/android/NUP.md).
+// Raw files use pread. Compressed files stay pinned in the LRU cache or a temporary mapping while open.
+#ifdef PN_NUP_HOST_TEST
+#define LOG(...) do { fprintf(stderr, "[peanuts nup] " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#else
 #pragma once
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -31,8 +20,7 @@
 #include "../include/pn_horizon.h"
 #include "plat/plat.h"
 
-// zstd's decompressor (third_party/zstd/zstddeclib.c): DM_NUP_ZSTD is defined where it is linked (the Android host, app/host/CMakeLists.txt,
-// and the unit tests). Without it (the Mac and iOS hosts) a compressed file fails to open with a red line (nup_z_get); raw files read as usual
+// Android and tests link zstddeclib.c. Without DM_NUP_ZSTD only raw files open.
 #ifdef DM_NUP_ZSTD
 size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
 unsigned ZSTD_isError(size_t code);
@@ -72,8 +60,7 @@ static void nup_aux_free(void *p) {
     free(a->z); pthread_mutex_destroy(&a->lock); pthread_cond_destroy(&a->cv); free(a);
 }
 
-// "<file>.nup[:<selector>[/romfs]]" → the file's path in file (NUL-terminated) and the selector in sel ("" for none, "/romfs" dropped). 0 for a
-// spec that does not name a .nup.
+// Split a .nup or plaintext .nsp spec, stripping a trailing /romfs from its optional selector.
 static int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t sn) {
     const char *c = NULL;
     for (const char *p = spec; *p; p++) if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) c = p;   // a plaintext NSP is read as a NUP file (crates/rt-horizon/src/nsp_toc.rs)
@@ -86,7 +73,7 @@ static int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t 
     size_t flen = (size_t)(c - spec) + 4;
     if (flen >= fn || strlen(c + 5) >= sn) return 0;
     memcpy(file, spec, flen); file[flen] = 0;
-    strlcpy(sel, c + 5, sn);
+    memcpy(sel, c + 5, strlen(c + 5) + 1);
     size_t s = strlen(sel);
     while (s && sel[s - 1] == '/') sel[--s] = 0;
     if (s >= 6 && !strcmp(sel + s - 6, "/romfs")) sel[s - 6] = 0;
@@ -94,10 +81,8 @@ static int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t 
 }
 static int nup_is_spec(const char *spec) { char file[1100], sel[128]; return spec && nup_split(spec, file, sizeof file, sel, sizeof sel); }
 
-// A .nup's file part may be "fd:<n>/<name>" in place of a path: descriptor n, which the launcher opened for a .nup picked with Android's file picker (an app may open
-// such a document only through its provider, by no path; peanuts-docs/development/android/NUP.md "A .nup used where it is"). <name> is only for messages. Each image opens its own duplicate
-// (reads are pread only, so the shared file position never matters) and closes it with the image; the launcher's descriptor stays open for the process's life.
-// 1 and *fd for that form, 0 for a path; -1 (errno EBADF) for the form with a descriptor that is not open
+// Android document spec fd:<n>/<name>: duplicate the launcher's descriptor for pread.
+// Return 1 with *fd, 0 for a path, or -1 with EBADF for a closed descriptor.
 static int nup_fd_spec(const char *file, int *fd) {
     if (strncmp(file, "fd:", 3) || file[3] < '0' || file[3] > '9') return 0;
     char *end; long n = strtol(file + 3, &end, 10);
@@ -270,8 +255,7 @@ static void nup_z_trim(nup_aux *a) {
     }
 }
 #ifdef DM_NUP_ZSTD
-// A large file: its frame decompressed by streaming (8 MiB at a time) into an unlinked temporary file, mapped read-only. NULL when there is no
-// temporary file (the caller falls back to memory) or the frame is bad (*bad set, the reason in why)
+// Stream 8 MiB chunks to an unlinked read-only mapping. NULL means no temp file or a bad frame (*bad).
 static uint8_t *nup_z_disk(int fd, const nup_z *z, int *bad, char *why, size_t wn) {
     const char *td = pn_env_get("TMPDIR"); char path[512];
     snprintf(path, sizeof path, "%s/nup-XXXXXX", td && *td ? td : "/tmp");
@@ -305,8 +289,7 @@ static uint8_t *nup_z_disk(int fd, const nup_z *z, int *bad, char *why, size_t w
     return p;
 }
 #endif
-// The decompressed bytes of compressed file zi, held for the caller (one reference: nup_z_put gives it back). NULL with errno set on failure, the
-// reason in why. A file being decompressed by another thread is waited for, not decompressed twice
+// Pin the decompressed file until nup_z_put. Concurrent callers share one decode. NULL sets errno and why.
 static const uint8_t *nup_z_get(romfs_img *m, uint64_t zi, char *why, size_t wn) {
     nup_aux *a = m->aux; nup_z *z = &a->z[zi];
     pthread_mutex_lock(&a->lock);
@@ -354,10 +337,8 @@ static void nup_z_put(romfs_img *m, uint64_t zi) {
     nup_z_trim(a); pthread_mutex_unlock(&a->lock);
 }
 
-// A record of the meta block of the package spec names (peanuts-docs/development/android/NUP.md; SPEC §5: records {u16 type, u16 0, u32 size, the bytes}, sorted by type; a block with a type 0
-// record numbers the spec's types one lower, as a55uka/nup's packer writes them): the record of type type copied to out (at most cap bytes); its size, or -1 when the file,
-// the package, its block or the record is not there. The package is the one the selector names, or with none the newest update, else the base (as nup_image_open picks);
-// type 2 is the package's control.nacp as the importer stored it (nximport.c)
+// Read up to cap bytes of a package metadata record, returning its full size or -1 if absent.
+// Type 2 is control.nacp. Accept both SPEC §5 numbering and the zero-based variant.
 static int64_t nup_meta_record(const char *spec, unsigned type, void *out, size_t cap) {
     char file[1100], sel[128]; uint8_t sb[0x80], *toc = NULL, *blk = NULL; int64_t r = -1; int fd = -1;
     if (!nup_split(spec, file, sizeof file, sel, sizeof sel) || (fd = nup_open_file(file)) < 0) return -1;
@@ -387,3 +368,21 @@ out:
     free(toc); free(blk); if (fd >= 0) close(fd);
     return r;
 }
+
+#ifdef PN_NUP_PROVIDER
+#include "../peanuts/peanuts_nsp.h"
+// The companion shares the host's image implementation. Signature order matches rt-companion/src/nup.rs.
+const struct pn_nup_ops {
+    __typeof__(&nup_split) split;
+    __typeof__(&nup_image_open) open;
+    __typeof__(&romfs_image_close) close;
+    __typeof__(&romfs_image_read) read;
+    __typeof__(&nup_z_get) pin;
+    __typeof__(&nup_z_put) unpin;
+    __typeof__(&pn_nsp_is_spec) is_dump;
+    __typeof__(&pn_nsp_open) dump_open;
+    __typeof__(&pn_nsp_describe) describe;
+    __typeof__(&pn_nsp_read) dump_read;
+} pn_nup_images = {nup_split, nup_image_open, romfs_image_close, romfs_image_read, nup_z_get, nup_z_put,
+                   pn_nsp_is_spec, pn_nsp_open, pn_nsp_describe, pn_nsp_read};
+#endif

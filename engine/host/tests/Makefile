@@ -243,7 +243,7 @@ $(B)/t_fs: t_fs.c t_fs_stub.c ../hle_fs.c ../save_sync.c ../save_sync.h ../hle.h
 # (plat/plat.h), so CLANG must target it; plat_android.c is the platform layer save_sync.c and hle_fs.c call, and _GNU_SOURCE is what the Android build defines for every file
 # The Rust that hle_fs.c, nup_image.h and plat_android.c call, for that target: librt_host.a is this computer's. nup_host.rs has the files, which need no other of their crates.
 RUSTC ?= rustc
-$(B)/libpn_nup_host.a: nup_host.rs $(RT_CRATES)/rt-horizon/src/fs_paths.rs $(RT_CRATES)/rt-horizon/src/nsp_toc.rs $(RT_CRATES)/rt-scheduler/src/thread_name.rs | $(B)
+$(B)/libpn_nup_host.a: nup_host.rs $(RT_CRATES)/rt-companion/src/nup.rs $(RT_CRATES)/rt-horizon/src/fs_paths.rs $(RT_CRATES)/rt-horizon/src/nsp_toc.rs $(RT_CRATES)/rt-scheduler/src/thread_name.rs | $(B)
 	$(RUSTC) --edition 2024 --crate-type staticlib --crate-name pn_nup_host --target aarch64-linux-android -C panic=abort -O $< -o $@
 $(B)/t_nup_dump: t_nup_dump.c t_fs_stub.c ../hle_fs.c ../save_sync.c ../plat/plat_android.c ../nup_image.h ../romfs_image.h $(B)/zstddec.o ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(B)/libpn_nup_host.a | $(B)
 	$(CLANG) -O2 -Wno-unused-function -D_GNU_SOURCE -DDM_NUP_ZSTD -I.. $(GINC) -o $@ t_nup_dump.c t_fs_stub.c ../save_sync.c ../plat/plat_android.c $(B)/zstddec.o $(B)/libpn_nup_host.a -ldl

@@ -12,6 +12,8 @@ mod frametime;
 mod graph;
 pub mod host_api;
 pub mod mode;
+/// cbindgen:ignore
+mod nup;
 pub mod registry;
 
 pub use anchors::{
