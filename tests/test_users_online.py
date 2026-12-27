@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('Feel.button(v -> p.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
-        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 9, "cancelSignIn definitions and Cancel buttons across providers/UI")
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 10, "cancelSignIn definitions and Cancel buttons across providers/UI")
 
     def test_the_account_page(self):
         acc = src(ONLINE / 'OnlineAccount.java')
@@ -104,6 +104,8 @@ class Wiring(unittest.TestCase):
         rm = u[u.index('    private void remove(UsersPort.User u) {'):]
         self.assertLess(rm.index('UsersPort.remove(a, u.uid);'), rm.index('OnlineAccount.removed(a, u.uid);'))
         acc = src(ONLINE / 'OnlineAccount.java')
+        self.assertIn('OnlineServicesPage.open(a, u, index, sink, changed)', acc)
+        self.assertIn('new LocalPage(a, OnlineText.ONLINE_SERVICES, u.name, false)', src(ONLINE / 'OnlineServicesPage.java'))
         self.assertIn('if (p == null || !p.configured(a)) return;', acc[acc.index('public static void askAfterAdd('):])
         self.assertIn('noticeKey(p)', acc[acc.index('static void connect('):])
         for f in ONLINE.glob('*.java'):

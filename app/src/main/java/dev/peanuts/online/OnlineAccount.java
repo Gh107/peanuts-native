@@ -15,6 +15,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import dev.peanuts.app.R;
@@ -49,14 +50,68 @@ public final class OnlineAccount {
         List<OnlineProvider> enabled = OnlineProviders.enabled();
         if (enabled.isEmpty()) return new View(a);
         if (enabled.size() == 1) return providerRow(a, enabled.get(0), u, index, wide, sink, changed);
-        LinearLayout stack = new LinearLayout(a);
-        stack.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < enabled.size(); i++) {
-            View r = providerRow(a, enabled.get(i), u, index, wide, sink, changed);
-            if (i == 0) stack.addView(r, PUi.fill());
-            else PUi.add(stack, r, 8, PUi.fill());
+        return servicesRow(a, enabled, u, index, wide, sink, changed);
+    }
+
+    private static View servicesRow(Activity a, List<OnlineProvider> enabled, UsersPort.User u, int index, boolean wide, UsersPage.Sink sink, Runnable changed) {
+        List<String> names = new ArrayList<>();
+        boolean busy = false;
+        for (OnlineProvider p : enabled) {
+            if (signingIn(p, u.uid)) busy = true;
+            if (p.signedIn(a, u.uid)) names.add(p.displayName());
         }
-        return stack;
+        String subtitle = busy ? OnlineText.SIGNING_IN : OnlineText.connectedSummary(names);
+        if (!wide) {
+            LinearLayout r = PUi.row(a);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setMinimumHeight(PUi.dp(a, 60));
+            r.setPadding(PUi.dp(a, 14), PUi.dp(a, 6), PUi.dp(a, 8), PUi.dp(a, 6));
+            r.setBackground(ThemeParts.pressable(a, ThemeParts.Part.BUTTON, PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0));
+            ImageView icon = new ImageView(a);
+            icon.setImageDrawable(Icons.get(a, "peanuts_online", Icons.Ink.NORMAL));
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            r.addView(icon, new LinearLayout.LayoutParams(PUi.dp(a, 24), PUi.dp(a, 24)));
+            LinearLayout words = new LinearLayout(a);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
+            words.addView(PUi.text(a, OnlineText.ROW, 15, R.color.pn_text, 600));
+            words.addView(PUi.small(a, subtitle));
+            r.addView(words, PUi.weight());
+            ImageView chevron = new ImageView(a);
+            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
+            chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            r.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
+            r.setFocusable(true);
+            r.setClickable(true);
+            r.setOnClickListener(Feel.button(v -> OnlineServicesPage.open(a, u, index, sink, changed)));
+            r.setContentDescription(OnlineText.rowSpoken(subtitle, OnlineText.OPEN_SERVICES));
+            return r;
+        }
+        LinearLayout card = PUi.card(a);
+        LinearLayout top = PUi.row(a);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tile = PUi.text(a, "", 17, R.color.pn_text, 400);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
+        tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Icons.tile(tile, "globe");
+        top.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 4), 0);
+        words.addView(PUi.text(a, OnlineText.ROW, 15, R.color.pn_text, 600));
+        words.addView(PUi.small(a, subtitle));
+        top.addView(words, PUi.weight());
+        ImageView chevron = new ImageView(a);
+        chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
+        card.addView(top, PUi.fill());
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setOnClickListener(Feel.row(v -> OnlineServicesPage.open(a, u, index, sink, changed)));
+        card.setContentDescription(OnlineText.rowSpoken(subtitle, OnlineText.OPEN_SERVICES));
+        return card;
     }
 
     private static View providerRow(Activity a, OnlineProvider p, UsersPort.User u, int index, boolean wide, UsersPage.Sink sink, Runnable changed) {

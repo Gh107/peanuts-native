@@ -14,6 +14,18 @@ public final class OnlineText {
     public static final String ROW = "Online";
     public static final String PEANUTS_ONLINE = "Peanuts Online";
     public static final String ONLINE_SERVICE = "Online service";
+    public static final String ONLINE_SERVICES = "Online services";
+    public static final String OPEN_SERVICES = "Open online services";
+    public static final String NOT_CONNECTED_ANY = "Not connected";
+    public static final String SIGNING_IN = "Signing in";
+    public static final String SIGN_IN = "Sign in", VERIFY = "Verify";
+    public static final String EMAIL_OR_HANDLE = "Email or handle", PASSWORD = "Password";
+    public static final String TWO_FACTOR_TITLE = "Two-step code";
+    public static final String TWO_FACTOR_HINT = "6-digit code or recovery code";
+    public static final String CREDENTIALS_WRONG = "Wrong email or password.";
+    public static final String TWO_FACTOR_WRONG = "Wrong two-step code.";
+    public static final String TWO_FACTOR_LOCKED = "Too many wrong codes. Try again in 15 minutes.";
+    public static final String DELETION_PENDING = "This account is scheduled for deletion. Restore it on the provider website first.";
     public static final String CONNECT = "Connect", DISCONNECT = "Disconnect", SIGN_IN_AGAIN = "Sign in again";
     public static final String CANCEL = "Cancel", CANCEL_SPOKEN = "Cancel the sign-in";
     public static final String LATER = "Later", NOT_NOW = "Not now", CONTINUE = "Continue", SAVE = "Save";
@@ -45,6 +57,7 @@ public final class OnlineText {
     public static final String RESTART_LINE = "Online works now. Restart the game to go online: progress since the last save is lost.";
     public static final String SIGN_IN_FIRST = "Sign in under Settings, Users, then come back and restart the game.";
     public static final String SERVICE_RUSTENDO = "Service provided by Rustendo";
+    public static final String SERVICE_OPENPAK = "Service provided by OpenPak";
 
     // ---- Friends & activity ----
     public static final String FRIENDS_REQUESTS = "Friend requests", FRIENDS_SENT = "Waiting for an answer", FRIENDS_BLOCKED = "Blocked";
@@ -59,6 +72,9 @@ public final class OnlineText {
     public static final String NOT_KEPT = "Peanuts couldn't keep that. Try again.";
 
     // ---- Parameterized provider copy ----
+    public static String connectedSummary(List<String> names) {
+        return names == null || names.isEmpty() ? NOT_CONNECTED_ANY : "Connected to " + String.join(", ", names);
+    }
     public static String notConnected(String provider) { return provider + ", not connected. For games' own online modes."; }
     public static String notConnectedShort(String provider) { return provider + ", not connected"; }
     public static String noApplication(String provider) { return "This version of Peanuts can't sign in to " + provider + "."; }
