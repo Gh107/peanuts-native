@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
+use pnk_patchops::parse_patches;
 use rewriter::asm::decode_insn;
-use rewriter::{build_uncompressed_nso, load_module, lz4_block_decompress, parse_patches_tsv, rewrite_module, RewriteOptions, RewriteTarget};
+use rewriter::{
+    build_uncompressed_nso, load_module, lz4_block_decompress, parse_patches_tsv, rewrite_module, RewriteOptions, RewriteTarget,
+};
 
 #[test]
 fn lz4_block_roundtrip_and_bounds_check() {
@@ -158,4 +161,74 @@ fn split_exclusive_windows_are_copied_whole() {
         let error = rewrite_module(&module, &options).unwrap_err().to_string();
         assert!(error.contains("branch into split window from another function 200"), "{error}");
     }
+}
+
+#[test]
+fn obs_pnk_tune_gate_merges_with_patch_ops_branch_skip() {
+    const OBS_PNK_TUNE: u32 = 39;
+    let site_id: u32 = 7;
+    let oid = (site_id << 8) | OBS_PNK_TUNE;
+    let bid_bytes = [0x42u8; 32];
+    let bid_hex = "42".repeat(16);
+
+    let mut text = 0xD503_201Fu32.to_le_bytes().repeat(0x1000 / 4);
+    // 0x100: nop (targeted by patch-ops/1 branch_skip +2 -> b +8)
+    // 0x104: mov w0, #1 (targeted by patches.tsv OBS_PNK_TUNE gate)
+    // 0x108: ret
+    text[0x104..0x108].copy_from_slice(&0x5280_0020u32.to_le_bytes());
+    text[0x108..0x10C].copy_from_slice(&0xD65F_03C0u32.to_le_bytes());
+    text[4..8].copy_from_slice(&0x1000u32.to_le_bytes());
+
+    let mut ro = vec![0u8; 0x1000];
+    ro[0..4].copy_from_slice(b"MOD0");
+    let nso = build_uncompressed_nso(&text, &ro, &vec![0u8; 0x1000], 0, bid_bytes);
+    let module = load_module(&nso, "main").unwrap();
+
+    let patches_tsv = format!("format\t1\nobs\t{bid_hex}\t0x104\t{oid:#x}\t52800020\tgeneric tune gate\n");
+    let tables = parse_patches_tsv(patches_tsv.as_bytes()).expect("parse obs patches.tsv");
+
+    let patches_toml = b"format = \"patch-ops/1\"\n\
+        [[op]]\n\
+        id = \"skip_two\"\n\
+        op = \"branch_skip\"\n\
+        site = \"0x100\"\n\
+        expect = \"1f 20 03 d5\"\n\
+        delta_insns = 2\n";
+    let manifest = parse_patches(patches_toml).expect("parse patch-ops/1 manifest");
+
+    let opts = RewriteOptions {
+        module_name: "main",
+        target: RewriteTarget::Android,
+        patch_tables: Some(&tables),
+        patch_ops: Some(&manifest),
+        ..Default::default()
+    };
+    let out = rewrite_module(&module, &opts).expect("merge obs gate with branch_skip");
+
+    // 0x100 became b +8 (0x1400_0002) and was recorded in cuts.tsv.
+    let skip_word = u32::from_le_bytes(out.patched_bin[0x100..0x104].try_into().unwrap());
+    assert_eq!(skip_word, 0x1400_0002);
+    assert!(out.cuts_tsv.contains("patch-ops/1 skip_two"), "{}", out.cuts_tsv);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+
+    // 0x104 branches to an obs trampoline and both gates.tsv and obs.tsv record oid = (7 << 8) | 39.
+    let gate_word = u32::from_le_bytes(out.patched_bin[0x104..0x108].try_into().unwrap());
+    assert_eq!(gate_word & 0xFC00_0000, 0x1400_0000, "expected branch trampoline at 0x104");
+    let expected_gate_cols = format!("\tobs\t{oid}\t0x104\n");
+    assert!(out.gates_tsv.contains(&expected_gate_cols), "gates.tsv:\n{}", out.gates_tsv);
+    let expected_obs_row = format!("0x104\t{oid}\t52800020\tgeneric tune gate\n");
+    assert!(out.obs_tsv.contains(&expected_obs_row), "obs.tsv:\n{}", out.obs_tsv);
+
+    // Colliding offset between patch-ops/1 branch_skip and OBS_PNK_TUNE fails closed (the replaced branch cannot be relocated).
+    let bad_tsv = format!("format\t1\nobs\t{bid_hex}\t0x100\t{oid:#x}\td503201f\tcolliding gate\n");
+    let bad_tables = parse_patches_tsv(bad_tsv.as_bytes()).expect("parse colliding obs");
+    let bad_opts = RewriteOptions {
+        module_name: "main",
+        target: RewriteTarget::Android,
+        patch_tables: Some(&bad_tables),
+        patch_ops: Some(&manifest),
+        ..Default::default()
+    };
+    let err = rewrite_module(&module, &bad_opts).unwrap_err().to_string();
+    assert!(err.contains("cannot be relocated") && err.contains("0x100"), "unexpected error: {err}");
 }

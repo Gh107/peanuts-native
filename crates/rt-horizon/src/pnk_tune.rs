@@ -51,6 +51,35 @@ pub enum RuleKind {
     /// Scale `u32` at `[r[reg] + off]` by `pct / 100` and clamp to `[min_v, max_v]`, remembering
     /// the original value when `a != 0` so repeated calls never compound.
     ScaleU32Field,
+    /// Scale `f32` in place by `pct / 100.0`, always remembering the original `f32` bits in the
+    /// bounded restore table keyed by target address so repeated calls never compound and
+    /// disabling/out-of-ranging the override restores the original value.
+    ///
+    /// Column semantics:
+    /// - `a < 0`: direct target at `[r[reg] + off]` (`off` 4-byte aligned, `<= MAX_FIELD_OFF`).
+    /// - `a >= 0`: indirect target at `[*(u64*)(r[reg] + off) + a]` (`off` 8-byte aligned, `a`
+    ///   4-byte aligned, both `<= MAX_FIELD_OFF`).
+    /// - `b`, `c`: allowed override percentage range `(b, c)` when `b >= 0 && c >= b && c > 0`;
+    ///   otherwise falls back to `(0, 400)`.
+    /// - `min_v`, `max_v`: result clamp bounds `[min_v as f32, max_v as f32]` (`min_v >= 0`,
+    ///   `max_v <= MAX_VALID_F32`). Setting both `min_v == 0 && max_v == 0` skips extra clamping
+    ///   beyond `(0.0, MAX_VALID_F32)`.
+    /// - `default_v`: default scale percentage (`0` or `100` leaves/restores the original value).
+    ScaleF32Field,
+    /// Clamp `f32` in place to `[min_v as f32, upper as f32]` (`upper` is the resolved override or
+    /// `default_v`), always remembering the original `f32` bits in the bounded restore table keyed
+    /// by target address so raising or disabling/out-of-ranging the override restores the original
+    /// value.
+    ///
+    /// Column semantics:
+    /// - `a < 0`: direct target at `[r[reg] + off]` (`off` 4-byte aligned, `<= MAX_FIELD_OFF`).
+    /// - `a >= 0`: indirect target at `[*(u64*)(r[reg] + off) + a]` (`off` 8-byte aligned, `a`
+    ///   4-byte aligned, both `<= MAX_FIELD_OFF`).
+    /// - `b`, `c`: unused (`0`).
+    /// - `min_v`, `max_v`: finite clamp floor and maximum upper bound (negative or positive,
+    ///   `abs <= MAX_VALID_F32`, `min_v <= max_v`); override range is `(min_v, max_v)`.
+    /// - `default_v`: default upper bound.
+    ClampF32Field,
 }
 
 /// One validated row from `pnk_tune.tsv`.
@@ -76,10 +105,11 @@ impl TuneRule {
     /// Returns the allowed override range `(lo, hi)` for this rule.
     fn override_range(&self) -> (i32, i32) {
         match self.kind {
-            RuleKind::ScaleF32Load | RuleKind::ClampCascadeSplitsF32 | RuleKind::ClampU32Field => {
-                (self.min_v, self.max_v)
-            }
-            RuleKind::ScaleU32Field => {
+            RuleKind::ScaleF32Load
+            | RuleKind::ClampCascadeSplitsF32
+            | RuleKind::ClampU32Field
+            | RuleKind::ClampF32Field => (self.min_v, self.max_v),
+            RuleKind::ScaleU32Field | RuleKind::ScaleF32Field => {
                 if self.b >= 0 && self.c >= self.b && self.c > 0 {
                     (self.b, self.c)
                 } else {
@@ -116,11 +146,21 @@ struct U32Entry {
     stamp: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct F32Entry {
+    site_id: u16,
+    addr: u64,
+    orig: f32,
+    last_written: f32,
+    stamp: u64,
+}
+
 #[derive(Default)]
 struct RestoreTables {
     stamp: u64,
     cascades: Vec<CascadeEntry>,
     u32s: Vec<U32Entry>,
+    f32s: Vec<F32Entry>,
 }
 
 impl RestoreTables {
@@ -132,6 +172,7 @@ impl RestoreTables {
     fn clear(&mut self) {
         self.cascades.clear();
         self.u32s.clear();
+        self.f32s.clear();
     }
 
     fn find_cascade(&self, site_id: u16, base: u64) -> Option<&CascadeEntry> {
@@ -181,6 +222,30 @@ impl RestoreTables {
             *oldest = entry;
         }
     }
+
+    fn find_f32(&self, site_id: u16, addr: u64) -> Option<&F32Entry> {
+        self.f32s
+            .iter()
+            .find(|e| e.site_id == site_id && e.addr == addr)
+    }
+
+    fn upsert_f32(&mut self, entry: F32Entry) {
+        if let Some(slot) = self
+            .f32s
+            .iter_mut()
+            .find(|e| e.site_id == entry.site_id && e.addr == entry.addr)
+        {
+            *slot = entry;
+            return;
+        }
+        if self.f32s.len() < PNK_TUNE_RESTORE_CAP {
+            self.f32s.push(entry);
+            return;
+        }
+        if let Some(oldest) = self.f32s.iter_mut().min_by_key(|e| e.stamp) {
+            *oldest = entry;
+        }
+    }
 }
 
 /// Active tuning rule set for a single matched `main_build_id`.
@@ -225,6 +290,8 @@ fn parse_kind(s: &str) -> Option<RuleKind> {
         "clamp_cascade_splits_f32" => Some(RuleKind::ClampCascadeSplitsF32),
         "clamp_u32_field" => Some(RuleKind::ClampU32Field),
         "scale_u32_field" => Some(RuleKind::ScaleU32Field),
+        "scale_f32_field" => Some(RuleKind::ScaleF32Field),
+        "clamp_f32_field" => Some(RuleKind::ClampF32Field),
         _ => None,
     }
 }
@@ -277,6 +344,42 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
                 return None;
             }
             if kind == RuleKind::ScaleU32Field && (b < 0 || c < b) {
+                return None;
+            }
+        }
+        RuleKind::ScaleF32Field => {
+            if off > MAX_FIELD_OFF || b < 0 || c < b || min_v < 0 {
+                return None;
+            }
+            if (max_v as f32) > MAX_VALID_F32 {
+                return None;
+            }
+            if a < 0 {
+                if off % 4 != 0 {
+                    return None;
+                }
+            } else if off % 8 != 0 || (a as u32) % 4 != 0 || (a as u32) > MAX_FIELD_OFF {
+                return None;
+            }
+        }
+        RuleKind::ClampF32Field => {
+            if off > MAX_FIELD_OFF {
+                return None;
+            }
+            let min_f = min_v as f32;
+            let max_f = max_v as f32;
+            if !min_f.is_finite()
+                || !max_f.is_finite()
+                || min_f.abs() > MAX_VALID_F32
+                || max_f.abs() > MAX_VALID_F32
+            {
+                return None;
+            }
+            if a < 0 {
+                if off % 4 != 0 {
+                    return None;
+                }
+            } else if off % 8 != 0 || (a as u32) % 4 != 0 || (a as u32) > MAX_FIELD_OFF {
                 return None;
             }
         }
@@ -433,6 +536,14 @@ impl TuneEngine {
             RuleKind::ScaleU32Field => {
                 // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
                 unsafe { self.apply_scale_u32(rule, regs[idx]) };
+            }
+            RuleKind::ScaleF32Field => {
+                // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
+                unsafe { self.apply_scale_f32(rule, regs[idx]) };
+            }
+            RuleKind::ClampF32Field => {
+                // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
+                unsafe { self.apply_clamp_f32(rule, regs[idx]) };
             }
         }
     }
@@ -682,6 +793,133 @@ impl TuneEngine {
                 unsafe { ptr.write(next) };
             }
         }
+    }
+
+    unsafe fn resolve_f32_field_addr(rule: &TuneRule, base: u64) -> Option<*mut f32> {
+        if base == 0 {
+            return None;
+        }
+        if rule.a < 0 {
+            let addr = base.checked_add(u64::from(rule.off))?;
+            if addr % 4 != 0 {
+                return None;
+            }
+            Some(addr as *mut f32)
+        } else {
+            let ptr_addr = base.checked_add(u64::from(rule.off))?;
+            if ptr_addr % 8 != 0 {
+                return None;
+            }
+            // SAFETY: `ptr_addr` is non-null, 8-byte aligned, and valid per `apply`'s contract.
+            let inner = unsafe { (ptr_addr as *const u64).read() };
+            if inner == 0 {
+                return None;
+            }
+            let addr = inner.checked_add(rule.a as u64)?;
+            if addr % 4 != 0 {
+                return None;
+            }
+            Some(addr as *mut f32)
+        }
+    }
+
+    unsafe fn apply_scale_f32(&self, rule: &TuneRule, base: u64) {
+        let Some(ptr) = (unsafe { Self::resolve_f32_field_addr(rule, base) }) else {
+            return;
+        };
+        // SAFETY: `ptr` is non-null, 4-byte aligned, and valid per `apply`'s contract.
+        let cur = unsafe { ptr.read() };
+        if !cur.is_finite() || cur <= 0.0 || cur >= MAX_VALID_F32 {
+            return;
+        }
+
+        let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = tables.find_f32(rule.site_id, ptr as u64).copied();
+        let active_scale = rule.effective.filter(|&pct| pct > 0 && pct != 100);
+        if active_scale.is_none() && existing.is_none() {
+            return;
+        }
+
+        let orig = match existing {
+            Some(entry)
+                if cur.to_bits() == entry.last_written.to_bits()
+                    || cur.to_bits() == entry.orig.to_bits() =>
+            {
+                entry.orig
+            }
+            _ => cur,
+        };
+        let next = match active_scale {
+            Some(pct) => {
+                let mut scaled = orig * (pct as f32) / 100.0;
+                if !(rule.min_v == 0 && rule.max_v == 0) {
+                    scaled = scaled.clamp(rule.min_v as f32, rule.max_v as f32);
+                }
+                if !scaled.is_finite() || scaled <= 0.0 || scaled >= MAX_VALID_F32 {
+                    return;
+                }
+                scaled
+            }
+            None => orig,
+        };
+        if next.to_bits() != cur.to_bits() {
+            // SAFETY: `ptr` is aligned and writable per contract.
+            unsafe { ptr.write(next) };
+        }
+        let stamp = tables.next_stamp();
+        tables.upsert_f32(F32Entry {
+            site_id: rule.site_id,
+            addr: ptr as u64,
+            orig,
+            last_written: next,
+            stamp,
+        });
+    }
+
+    unsafe fn apply_clamp_f32(&self, rule: &TuneRule, base: u64) {
+        let Some(ptr) = (unsafe { Self::resolve_f32_field_addr(rule, base) }) else {
+            return;
+        };
+        // SAFETY: `ptr` is non-null, 4-byte aligned, and valid per `apply`'s contract.
+        let cur = unsafe { ptr.read() };
+        if !cur.is_finite() || cur.abs() > MAX_VALID_F32 {
+            return;
+        }
+
+        let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = tables.find_f32(rule.site_id, ptr as u64).copied();
+        if rule.effective.is_none() && existing.is_none() {
+            return;
+        }
+
+        let orig = match existing {
+            Some(entry)
+                if cur.to_bits() == entry.last_written.to_bits()
+                    || cur.to_bits() == entry.orig.to_bits() =>
+            {
+                entry.orig
+            }
+            _ => cur,
+        };
+        let next = match rule.effective {
+            Some(upper) => orig.clamp(rule.min_v as f32, upper as f32),
+            None => orig,
+        };
+        if !next.is_finite() {
+            return;
+        }
+        if next.to_bits() != cur.to_bits() {
+            // SAFETY: `ptr` is aligned and writable per contract.
+            unsafe { ptr.write(next) };
+        }
+        let stamp = tables.next_stamp();
+        tables.upsert_f32(F32Entry {
+            site_id: rule.site_id,
+            addr: ptr as u64,
+            orig,
+            last_written: next,
+            stamp,
+        });
     }
 }
 
@@ -1359,5 +1597,286 @@ mod tests {
 
         unsafe { pn_pnk_tune_reset() };
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scale_f32_field_direct_indirect_non_compounding_and_restore() {
+        #[repr(C, align(8))]
+        struct Holder {
+            _pad: u64,
+            target_ptr: u64,
+        }
+        #[repr(C, align(8))]
+        struct Target {
+            val_zero: f32,
+            _gap: f32,
+            _pad: f32,
+            val_twelve: f32,
+        }
+
+        let tsv = format!(
+            "20\t{BUILD_A}\tscale_f32_field\tdirect_s\t0\t4\t-1\t10\t200\t10\t500\t50\n\
+             21\t{BUILD_A}\tscale_f32_field\tindirect_s\t1\t8\t0\t10\t200\t0\t0\t50\n\
+             22\t{BUILD_A}\tscale_f32_field\tindirect_off\t2\t8\t12\t10\t300\t20\t180\t150\n"
+        );
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+
+        let mut direct_buf = Align16([0u8; 16]);
+        direct_buf.0[4..8].copy_from_slice(&120.0f32.to_ne_bytes());
+
+        let mut target = Target {
+            val_zero: 80.0,
+            _gap: 0.0,
+            _pad: 0.0,
+            val_twelve: 100.0,
+        };
+        let mut holder = Holder {
+            _pad: 0,
+            target_ptr: (&raw mut target) as u64,
+        };
+
+        let mut regs = [0u64; 4];
+        regs[0] = direct_buf.0.as_mut_ptr() as u64;
+        regs[1] = (&raw mut holder) as u64;
+        regs[2] = (&raw mut holder) as u64;
+
+        // Repeated calls never compound.
+        for _ in 0..5 {
+            unsafe { engine.apply(20, &mut regs) };
+            unsafe { engine.apply(21, &mut regs) };
+            unsafe { engine.apply(22, &mut regs) };
+        }
+        let read_direct = |buf: &Align16<16>| f32::from_ne_bytes(buf.0[4..8].try_into().unwrap());
+        assert!((read_direct(&direct_buf) - 60.0).abs() < 1e-4);
+        assert!((target.val_zero - 40.0).abs() < 1e-4);
+        assert!((target.val_twelve - 150.0).abs() < 1e-4);
+
+        // Override changes scale from original and respect [min_v, max_v] clamping.
+        engine.set_overrides(&parse_overrides(
+            "direct_s=200,indirect_s=150,indirect_off=250",
+        ));
+        unsafe { engine.apply(20, &mut regs) };
+        unsafe { engine.apply(21, &mut regs) };
+        unsafe { engine.apply(22, &mut regs) };
+        assert!((read_direct(&direct_buf) - 240.0).abs() < 1e-4);
+        assert!((target.val_zero - 120.0).abs() < 1e-4);
+        // 100 * 250 / 100 = 250 -> clamped to max_v = 180.
+        assert!((target.val_twelve - 180.0).abs() < 1e-4);
+
+        // Lower bound clamp check (120 * 10 / 100 = 12; 100 * 10 / 100 = 10 -> min_v = 20).
+        engine.set_overrides(&parse_overrides(
+            "direct_s=10,indirect_s=100,indirect_off=10",
+        ));
+        unsafe { engine.apply(20, &mut regs) };
+        unsafe { engine.apply(21, &mut regs) };
+        unsafe { engine.apply(22, &mut regs) };
+        assert!((read_direct(&direct_buf) - 12.0).abs() < 1e-4);
+        assert!((target.val_zero - 80.0).abs() < 1e-4);
+        assert!((target.val_twelve - 20.0).abs() < 1e-4);
+
+        // Out-of-range overrides restore original values cleanly.
+        engine.set_overrides(&parse_overrides(
+            "direct_s=999,indirect_s=0,indirect_off=500",
+        ));
+        unsafe { engine.apply(20, &mut regs) };
+        unsafe { engine.apply(21, &mut regs) };
+        unsafe { engine.apply(22, &mut regs) };
+        assert!((read_direct(&direct_buf) - 120.0).abs() < 1e-4);
+        assert!((target.val_zero - 80.0).abs() < 1e-4);
+        assert!((target.val_twelve - 100.0).abs() < 1e-4);
+
+        // External write refreshes tracked original.
+        engine.set_overrides(&parse_overrides("direct_s=50"));
+        direct_buf.0[4..8].copy_from_slice(&200.0f32.to_ne_bytes());
+        unsafe { engine.apply(20, &mut regs) };
+        assert!((read_direct(&direct_buf) - 100.0).abs() < 1e-4);
+        engine.set_overrides(&parse_overrides("direct_s=999"));
+        unsafe { engine.apply(20, &mut regs) };
+        assert!((read_direct(&direct_buf) - 200.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn clamp_f32_field_direct_indirect_floor_negative_and_restore() {
+        #[repr(C, align(8))]
+        struct Holder {
+            target_ptr: u64,
+        }
+        #[repr(C, align(8))]
+        struct Target {
+            a: f32,
+            b: f32,
+            c: f32,
+        }
+
+        let tsv = format!(
+            "30\t{BUILD_A}\tclamp_f32_field\tdirect_c\t0\t0\t-1\t0\t0\t10\t200\t50\n\
+             31\t{BUILD_A}\tclamp_f32_field\tindirect_c\t1\t0\t0\t0\t0\t-100\t100\t0\n\
+             32\t{BUILD_A}\tclamp_f32_field\tindirect_off\t2\t0\t8\t0\t0\t5\t100\t40\n"
+        );
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+
+        let mut direct_val: f32 = 120.0;
+        let mut target = Target {
+            a: 25.0,
+            b: 0.0,
+            c: 2.0,
+        };
+        let mut holder = Holder {
+            target_ptr: (&raw mut target) as u64,
+        };
+        let mut regs = [0u64; 4];
+        regs[0] = (&raw mut direct_val) as u64;
+        regs[1] = (&raw mut holder) as u64;
+        regs[2] = (&raw mut holder) as u64;
+
+        // Repeated calls never compound; min_v floor raises c from 2.0 -> 5.0; negative upper 0.0 clamps a from 25.0 -> 0.0.
+        for _ in 0..5 {
+            unsafe { engine.apply(30, &mut regs) };
+            unsafe { engine.apply(31, &mut regs) };
+            unsafe { engine.apply(32, &mut regs) };
+        }
+        assert_eq!(direct_val, 50.0);
+        assert_eq!(target.a, 0.0);
+        assert_eq!(target.c, 5.0);
+
+        // Raising cap restores from original, never stuck at clamped value.
+        engine.set_overrides(&parse_overrides("direct_c=150,indirect_c=50"));
+        unsafe { engine.apply(30, &mut regs) };
+        unsafe { engine.apply(31, &mut regs) };
+        assert_eq!(direct_val, 120.0);
+        assert_eq!(target.a, 25.0);
+
+        // Out-of-range disables and restores original values (including below min_v).
+        engine.set_overrides(&parse_overrides(
+            "direct_c=999,indirect_c=999,indirect_off=999",
+        ));
+        unsafe { engine.apply(30, &mut regs) };
+        unsafe { engine.apply(31, &mut regs) };
+        unsafe { engine.apply(32, &mut regs) };
+        assert_eq!(direct_val, 120.0);
+        assert_eq!(target.a, 25.0);
+        assert_eq!(target.c, 2.0);
+
+        // Negative bounds clamp below floor as expected.
+        target.a = -250.0;
+        engine.set_overrides(&parse_overrides("indirect_c=-20"));
+        unsafe { engine.apply(31, &mut regs) };
+        assert_eq!(target.a, -100.0);
+        engine.set_overrides(&parse_overrides("indirect_c=999"));
+        unsafe { engine.apply(31, &mut regs) };
+        assert_eq!(target.a, -250.0);
+    }
+
+    #[test]
+    fn f32_field_verbs_fail_closed_and_cap_restore_table() {
+        #[repr(C, align(8))]
+        struct Holder {
+            target_ptr: u64,
+        }
+
+        let tsv = format!(
+            "40\t{BUILD_A}\tscale_f32_field\tsf\t0\t0\t-1\t10\t200\t0\t0\t50\n\
+             41\t{BUILD_A}\tclamp_f32_field\tcf\t1\t0\t-1\t0\t0\t-100\t100\t50\n\
+             42\t{BUILD_A}\tscale_f32_field\tsfi\t2\t0\t0\t10\t200\t0\t0\t50\n"
+        );
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+
+        // NaN / Inf / out-of-range fail closed without mutating memory.
+        for bad in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -10.0,
+            0.0,
+            100_000.0,
+            250_000.0,
+        ] {
+            let mut v = bad;
+            let mut regs = [(&raw mut v) as u64, 0, 0, 0];
+            unsafe { engine.apply(40, &mut regs) };
+            assert_eq!(v.to_bits(), bad.to_bits());
+        }
+        for bad in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            100_001.0,
+            -100_001.0,
+        ] {
+            let mut v = bad;
+            let mut regs = [0, (&raw mut v) as u64, 0, 0];
+            unsafe { engine.apply(41, &mut regs) };
+            assert_eq!(v.to_bits(), bad.to_bits());
+        }
+
+        // Null base, null indirect pointer, and misaligned pointers are safe no-ops.
+        let mut regs = [0u64; 4];
+        unsafe { engine.apply(40, &mut regs) };
+        unsafe { engine.apply(41, &mut regs) };
+        unsafe { engine.apply(42, &mut regs) };
+
+        let mut null_holder = Holder { target_ptr: 0 };
+        regs[2] = (&raw mut null_holder) as u64;
+        unsafe { engine.apply(42, &mut regs) };
+
+        let mut align_buf = Align16([0u8; 32]);
+        align_buf.0[2..6].copy_from_slice(&50.0f32.to_ne_bytes());
+        let unaligned = (align_buf.0.as_mut_ptr() as u64) + 2;
+        let mut bad_holder = Holder {
+            target_ptr: unaligned,
+        };
+        regs = [unaligned, unaligned, (&raw mut bad_holder) as u64, 0];
+        unsafe { engine.apply(40, &mut regs) };
+        unsafe { engine.apply(41, &mut regs) };
+        unsafe { engine.apply(42, &mut regs) };
+        assert_eq!(
+            f32::from_ne_bytes(align_buf.0[2..6].try_into().unwrap()),
+            50.0
+        );
+
+        // Malformed TSV rows for the new verbs are rejected.
+        for bad_line in [
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t2\t-1\t10\t200\t0\t0\t50"),
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t4\t0\t10\t200\t0\t0\t50"),
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t0\t2\t10\t200\t0\t0\t50"),
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t0\t-1\t200\t10\t0\t0\t50"),
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t0\t-1\t10\t200\t-1\t10\t50"),
+            format!("1\t{BUILD_A}\tscale_f32_field\tk\t0\t0\t-1\t10\t200\t0\t100001\t50"),
+            format!("1\t{BUILD_A}\tclamp_f32_field\tk\t0\t2\t-1\t0\t0\t0\t100\t50"),
+            format!("1\t{BUILD_A}\tclamp_f32_field\tk\t0\t4\t0\t0\t0\t0\t100\t50"),
+            format!("1\t{BUILD_A}\tclamp_f32_field\tk\t0\t0\t2\t0\t0\t0\t100\t50"),
+            format!("1\t{BUILD_A}\tclamp_f32_field\tk\t0\t0\t-1\t0\t0\t-100001\t100\t50"),
+            format!("1\t{BUILD_A}\tclamp_f32_field\tk\t0\t0\t-1\t0\t0\t0\t100001\t50"),
+        ] {
+            assert!(
+                parse_rule_line(&bad_line).is_none(),
+                "expected reject: {bad_line:?}"
+            );
+        }
+
+        // Bounded restore table saturates cleanly at PNK_TUNE_RESTORE_CAP and evicts oldest entries.
+        const COUNT: usize = PNK_TUNE_RESTORE_CAP + 4;
+        let mut vals = [100.0f32; COUNT];
+        for v in &mut vals {
+            let mut r = [(&raw mut *v) as u64, 0, 0, 0];
+            unsafe { engine.apply(40, &mut r) };
+        }
+        {
+            let tables = engine.restore.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(tables.f32s.len(), PNK_TUNE_RESTORE_CAP);
+            assert!(tables.find_f32(40, (&raw const vals[0]) as u64).is_none());
+            assert!(
+                tables
+                    .find_f32(40, (&raw const vals[COUNT - 1]) as u64)
+                    .is_some()
+            );
+        }
+        // Disabling restores the newest retained entries back to 100.0.
+        engine.set_overrides(&parse_overrides("sf=999"));
+        for v in &mut vals[COUNT - PNK_TUNE_RESTORE_CAP..] {
+            let mut r = [(&raw mut *v) as u64, 0, 0, 0];
+            unsafe { engine.apply(40, &mut r) };
+            assert_eq!(*v, 100.0);
+        }
     }
 }
