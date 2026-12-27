@@ -671,6 +671,7 @@ name = "rt-horizon"
 version = "0.3.0-alpha.1"
 dependencies = [
  "rt-config",
+ "sha2",
 ]
 
 [[package]]

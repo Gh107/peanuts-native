@@ -131,6 +131,13 @@
 #define PN_CHEAT_STEP_CAP 4000000
 
 /**
+ * Tag bytes on every frame and datagram (HMAC-SHA256 cut to 128 bits, as RFC 4868).
+ */
+#define CAUTH_TAG 16
+
+#define CAUTH_NONCE 16
+
+/**
  * The first descriptor of an eventfd, and how many there are: below Select's 1024, and the host makes no other from here.
  */
 #define PN_EFD_BASE 512
@@ -1092,6 +1099,38 @@ typedef struct PnClockChange {
     int64_t seconds;
     int64_t nanoseconds;
 } PnClockChange;
+
+/**
+ * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
+ */
+typedef struct PnCoopHmac {
+    uint64_t state[28];
+} PnCoopHmac;
+
+/**
+ * A link's keys and sequence numbers. Each direction of each path has a key of its own: a frame cannot be reflected back or replayed as a datagram.
+ */
+typedef struct PnCoopLink {
+    struct PnCoopHmac tcp_tx;
+    struct PnCoopHmac tcp_rx;
+    struct PnCoopHmac udp_tx;
+    struct PnCoopHmac udp_rx;
+    /**
+     * Frames and datagrams carry tags from here on.
+     */
+    int keyed;
+    /**
+     * Frames sent and received since keyed (never sent: part of each tag).
+     */
+    uint64_t seq_tx;
+    uint64_t seq_rx;
+    /**
+     * Datagrams: the last sent, the highest received and the replay window below it.
+     */
+    uint64_t useq_tx;
+    uint64_t useq_max;
+    uint64_t uwin;
+} PnCoopLink;
 
 /**
  * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
@@ -2278,6 +2317,119 @@ struct PnClockChange pn_clock_user_change(const uint8_t *a, const uint8_t *b);
  * `out` must point to a writable handle (4 bytes).
  */
 void pn_hz_console_six_axis_handle(uint32_t *out);
+
+/**
+ * 1 when the first `n` bytes are the same. Constant time in `n`: no early exit on the first difference.
+ *
+ * # Safety
+ * Both readable for `n` bytes.
+ */
+int cct_eq(const void *a,
+           const void *b,
+           size_t n);
+
+/**
+ * Zeroes a secret; volatile, so that the compiler keeps it.
+ *
+ * # Safety
+ * `p` writable for `n` bytes.
+ */
+void cwipe(void *p, size_t n);
+
+/**
+ * Reads a room code as a player types it: upper or lower case, '-' and spaces between symbols, O for 0 and I / L for 1. 1 when it is 16 symbols.
+ *
+ * # Safety
+ * `text` null or NUL-terminated; `out` writable for 17 bytes.
+ */
+int coop_room_normalize(const char *text,
+                        char *out);
+
+/**
+ * A new room code: 80 bits from `random`, the system's random source (`cplat_random`).
+ *
+ * # Safety
+ * `out` writable for 17 bytes; `random` fills the bytes it is given.
+ */
+void coop_room_new(char *out, void (*random)(void *p, size_t n));
+
+/**
+ * A normalized room code as it is shown, XXXX-XXXX-XXXX-XXXX.
+ *
+ * # Safety
+ * `norm` NUL-terminated; `out` writable for 20 bytes.
+ */
+void coop_room_format(const char *norm, char *out);
+
+/**
+ * The room's keys from its normalized code: `k_auth` (32 bytes) and `room_id` (16).
+ *
+ * # Safety
+ * `norm` NUL-terminated; the outputs writable for their bytes.
+ */
+void croom_keys(const char *norm, uint8_t *k_auth, uint8_t *room_id);
+
+/**
+ * A proof of the room code (32 bytes). The station proves it first and the host answers only after checking it, so a stranger who dials a host
+ * learns nothing it could guess the code from offline. Both proofs bind both nonces; the station's also binds its HELLO (platform and Uid).
+ *
+ * # Safety
+ * `k_auth` readable for 32 bytes, the nonces for 16, `hello` for `hello_size` (null when 0); `out` writable for 32.
+ */
+void cauth_proof(const uint8_t *k_auth,
+                 int host,
+                 const uint8_t *ns,
+                 const uint8_t *nh,
+                 const uint8_t *hello,
+                 size_t hello_size,
+                 uint8_t *out);
+
+/**
+ * Both ends have proven the code: the link's keys, and every sequence number from its start.
+ *
+ * # Safety
+ * `link` writable; `k_auth` readable for 32 bytes, the nonces for 16.
+ */
+void cauth_link_keys(struct PnCoopLink *link,
+                     const uint8_t *k_auth,
+                     const uint8_t *ns,
+                     const uint8_t *nh,
+                     int host);
+
+/**
+ * A TCP frame's tag: the first 16 bytes of HMAC(key, `seq` || length || type || body). `seq` is each direction's frame count since the keys were
+ * made, known to both ends and never sent, so a frame dropped, repeated or moved fails the next check.
+ *
+ * # Safety
+ * `k` a key of [`cauth_link_keys`]; `head` readable for 5 bytes, `body` for `n`; `tag` writable for 16 and not part of them.
+ */
+void cauth_frame_tag(const struct PnCoopHmac *k,
+                     uint64_t seq,
+                     const uint8_t *head,
+                     const uint8_t *body,
+                     size_t n,
+                     uint8_t *tag);
+
+/**
+ * A datagram's tag: over its whole header (with its sequence number) and body.
+ *
+ * # Safety
+ * `k` a key of [`cauth_link_keys`]; `packet` readable for `n` bytes; `tag` writable for 16 and not part of them.
+ */
+void cauth_udp_tag(const struct PnCoopHmac *k,
+                   const uint8_t *packet,
+                   size_t n,
+                   uint8_t *tag);
+
+/**
+ * Datagrams arrive unordered: a 64-packet window below the highest sequence number seen. 0 for a number seen before or older than the window.
+ *
+ * # Safety
+ * `max` and `window` the link's own.
+ */
+int cauth_replay_ok(uint64_t *max,
+                    uint64_t *window,
+                    uint64_t seq);
 
 /**
  * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).

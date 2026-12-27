@@ -4,7 +4,7 @@
 // and `disc` (DNS-SD on the LAN: Apple dns_sd, Windows DnsService*, nothing elsewhere).
 // BSD sockets (macOS, iOS, Android, Linux) or Winsock (Windows). Every entry point is thread-safe; each node has one lock and one I/O thread.
 // Peers are loopback or LAN addresses, configured by DM_COOP / DM_COOP_TCP / DM_UID; internet play is an
-// explicit opt-in (DM_COOP_INTERNET=1): every link proves the host's room code and every frame and datagram carries a tag (coop_auth.c), but
+// explicit opt-in (DM_COOP_INTERNET=1): every link proves the host's room code and every frame and datagram carries a tag (crates/rt-horizon coop_auth.rs), but
 // nothing is encrypted. DM_COOP_RELAY names a relay players host themselves (tools/coop-relay).
 #pragma once
 #include <stddef.h>
@@ -65,10 +65,6 @@ int coop_cfg_parse(coop_cfg *c, const char *coop, const char *uid, char *err, si
 // On: join takes public addresses; room is the host's code (a visitor must give it; a host without one gets a new one, room_new); relay is
 // <IPv4>[:<port>] and needs DM_COOP=auto. Returns as coop_cfg_parse.
 int coop_cfg_parse_ex(coop_cfg *c, const char *coop, const char *uid, const char *internet, const char *room, const char *relay, char *err, size_t errn);
-// Room codes: normalize accepts upper or lower case, '-' and spaces between symbols, O for 0 and I / L for 1; 1 when it is 16 symbols
-int coop_room_normalize(const char *in, char out[COOP_ROOM_LEN + 1]);
-void coop_room_new(char out[COOP_ROOM_LEN + 1]);   // 80 bits from the system's random source
-void coop_room_format(const char *norm, char out[COOP_ROOM_SHOWN]);
 // The process's node from DM_COOP / DM_UID, created on first call (thread-safe); NULL when DM_COOP is unset, off or invalid (logged once).
 // DM_COOP_TCP=1 sets tcp_only (game datagrams over the control link: a TCP-only path such as an SSH tunnel; a station's choice, the host follows it).
 // DM_COOP_INTERNET=1, DM_COOP_ROOM=<code>, DM_COOP_RELAY=<IPv4>[:<port>]: internet play (coop_cfg_parse_ex); a host's new room code is logged.

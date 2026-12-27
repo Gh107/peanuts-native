@@ -1,7 +1,8 @@
-// Peanuts Co-op internals shared by coop_ldn.c, coop_vnet.c, coop_mpnet.c, coop_disc.c, coop_plat.c and coop_auth.c. Not for the HLE: it
+// Peanuts Co-op internals shared by coop_ldn.c, coop_vnet.c, coop_mpnet.c, coop_disc.c and coop_plat.c. Not for the HLE: it
 // includes the platform's socket headers.
 #pragma once
 #include "coop.h"
+#include "../../include/pn_horizon.h"   // internet play's room code, link keys and message tags (crates/rt-horizon coop_auth.rs)
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,25 +87,6 @@ static inline int bucket_take(bucket *b, int64_t now, int64_t rate, int64_t burs
     b->milli -= n * 1000; return 1;
 }
 
-// ---------- internet play's message authentication (coop_auth.c): SHA-256, HMAC-SHA256, HKDF-SHA256 ----------
-typedef struct { uint32_t h[8]; uint64_t len; uint8_t buf[64]; size_t n; } csha;
-typedef struct { csha in, out; } chmac;   // a key's hashed inner and outer pads
-void csha_init(csha *s);
-void csha_update(csha *s, const void *p, size_t n);
-void csha_final(csha *s, uint8_t out[32]);
-void csha256(const void *p, size_t n, uint8_t out[32]);
-void chmac_key(chmac *k, const void *key, size_t n);
-void chmac_start(const chmac *k, csha *s);              // then csha_update the message
-void chmac_end(const chmac *k, csha *s, uint8_t out[32]);
-void chmac_once(const void *key, size_t kn, const void *msg, size_t mn, uint8_t out[32]);   // one message
-void chkdf_extract(const void *salt, size_t sn, const void *ikm, size_t in, uint8_t prk[32]);
-int chkdf_expand(const uint8_t prk[32], const void *info, size_t infon, uint8_t *out, size_t outn);   // -1 past 255 blocks
-int cct_eq(const void *a, const void *b, size_t n);      // constant time
-void cwipe(void *p, size_t n);
-void croom_keys(const char *norm, uint8_t k_auth[32], uint8_t room_id[16]);
-#define CAUTH_TAG 16   // tag bytes on every frame and datagram (HMAC-SHA256 cut to 128 bits, as RFC 4868)
-#define CAUTH_NONCE 16
-
 // One TCP control link: on the host, a station's (a scanner until it joins); on a station, its link to one host. RELAY: a station's link to a relay,
 // waiting for it to pair the visitor with the host. AUTH: internet play's room-code handshake (host: waiting for the proof; station: for the answer)
 enum { CONN_FREE, CONN_CONNECTING, CONN_RELAY, CONN_HELLO, CONN_AUTH, CONN_READY };
@@ -127,13 +109,10 @@ typedef struct conn {
     uint32_t udp_ip; uint16_t udp_port;   // the station's UDP endpoint, learned from its UHELLO; 0 until then
     int accept_pending;   // joined, ACCEPT held until the host's game has read a NetworkInfo listing it (or ACCEPT_WAIT_MS)
     uint64_t accept_gen; int64_t accept_due;
-    // internet play: the handshake's nonces, then the link's keys (coop_auth.c cauth_link_keys) and sequence numbers
+    // internet play: the handshake's nonces, then the link's keys and sequence numbers
     uint8_t ns[CAUTH_NONCE], nh[CAUTH_NONCE];   // the station's and the host's nonce
     uint8_t hello[17];    // the station's HELLO platform and Uid, which its proof binds
-    int keyed;            // frames and datagrams carry tags from here on
-    chmac ktx, krx, kutx, kurx;                  // TCP and UDP, each direction
-    uint64_t seq_tx, seq_rx;                     // frames sent and received since keyed (never sent: part of each tag)
-    uint64_t useq_tx, useq_max, uwin;            // datagrams: the last sent, the highest received and the replay window below it
+    PnCoopLink link;      // cauth_link_keys once the room code is proven
     // the relay: host side, a link the host dialled for one visitor (rly_id, rly_cookie from the relay); station side, its link through the relay
     int relay; uint32_t rly_id, rly_cookie;
     // relay UDP extension (coop_mpnet.c x_*): x_rflag the relay hello asked for it; x_rpend a host's attach link may still get
@@ -141,11 +120,6 @@ typedef struct conn {
     // offered it (M_X_RUDP); x_bound the relay said both ends bound; x_on datagrams go this way; binds at x_next, the first ones until x_fast
     int x_rflag, x_rpend, x_peer, x_bound, x_on; uint64_t x_rtok; int64_t x_next, x_fast;
 } conn;
-void cauth_proof(const uint8_t k_auth[32], int host, const uint8_t ns[16], const uint8_t nh[16], const uint8_t *hello, size_t hn, uint8_t out[32]);
-void cauth_link_keys(conn *c, const uint8_t k_auth[32], const uint8_t ns[16], const uint8_t nh[16], int host);
-void cauth_frame_tag(const chmac *k, uint64_t seq, const uint8_t *hdr5, const uint8_t *body, size_t n, uint8_t tag[CAUTH_TAG]);
-void cauth_udp_tag(const chmac *k, const uint8_t *pkt, size_t n, uint8_t tag[CAUTH_TAG]);
-int cauth_replay_ok(uint64_t *max, uint64_t *win, uint64_t seq);
 
 // A host a station knows: the configured one (JOIN) or one DNS-SD found (AUTO). Its link carries scans, the join and, once joined, the session
 #define PEERS 8
