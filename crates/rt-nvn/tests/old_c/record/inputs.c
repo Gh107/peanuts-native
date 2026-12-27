@@ -30,6 +30,8 @@ static int newer_nvn2(const char *name) {
         "nvnDlssParametersGetPreExposure",
         "nvnDlssParametersSetOverlayDebugLayer", "nvnDlssParametersSetOverlayFullScreen",
         "nvnDlssParametersSetOverlayJitterDebug", "nvnDlssParametersSetOverlayShowNans",
+        "nvnWindowBuilderSetAcquireTimeout", "nvnWindowBuilderGetAcquireTimeout",
+        "nvnWindowSetAcquireTimeout", "nvnWindowGetAcquireTimeout",
     };
     for (size_t i = 0; i < sizeof added / sizeof added[0]; i++) if (!strcmp(name, added[i])) return 1;
     return 0;
