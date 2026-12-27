@@ -1867,7 +1867,7 @@ uint32_t hle_new_event(uint32_t *write_end) {   // A new kernel event, as svcCre
     pthread_mutex_lock(&G); uint32_t r = h_new(O_EVENT_R, e); if (write_end) *write_end = h_new(O_EVENT_W, e); pthread_mutex_unlock(&G);
     return r;
 }
-// a host service's event (hle_new_event's write end), signaled from a host thread (the audio renderer service's 5 ms event, hle_audren_svc.c); 0 once the handle is closed
+// a host service's event (hle_new_event's write end), signaled from a host thread (the audio renderer service's 5 ms event, rt-horizon audren_service.rs); 0 once the handle is closed
 int hle_signal_event_handle(uint32_t write_end) {
     pthread_mutex_lock(&G);
     event_t *e = h_peek(write_end, O_EVENT_W);   // a closed handle is the service's normal end, not an error

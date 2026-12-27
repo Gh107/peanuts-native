@@ -232,7 +232,7 @@ pub struct PnVkbFacts {
     pub places: PnVkbPlaces,
     /// The aspects of the pass's own attachments it samples (`VkImageAspectFlags`).
     pub sampled: u32,
-    /// The aspect it announces for the occlusion query it begins, 0 = none (`vka_oqsys.h`).
+    /// The aspect it announces for the occlusion query it begins, 0 = none (`pn_vkb_oq_sysmem_aspect`).
     pub query: u32,
     /// Only with [`PN_VKB_DRAW_SCALED`].
     pub scale: f32,

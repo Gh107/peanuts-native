@@ -73,7 +73,7 @@ pub struct PnBackendDefaults {
     pub cs_warm: bool,
     /// Single-sample terrain-normal variant with a centroid input (Turnip on Adreno 740).
     pub terrain_normal_centroid: bool,
-    // Draw replay (vka_draw.c, vka_oqsys.h)
+    // Draw replay (vka_draw.c, rt-vk-backend exec/queries.rs)
     /// `DM_VK_DYN_FILTER`.
     pub dyn_filter: bool,
     /// `DM_VK_PUSH_DELTA`: partial push-descriptor updates.

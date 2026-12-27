@@ -7,10 +7,10 @@
 #undef HLE_FORCE_BIG   // the asm take-over does not link in the test
 #define HLE_FORCE_BIG HLE_FORCE
 #include "../hle_sf.c"
-
 static int checks, fails, events;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
-Result dm_audren_serve(sf_req *r) { (void)r; return 0; } int dm_audren_served(void) { return 0; }   // hle_sf.c's audio renderer service (hle_audren_svc.c), not served here
+void *guest_sym(const char *name) { abort(); } uint32_t hle_dup_readable_handle(uint32_t h) { abort(); } int hle_signal_event_handle(uint32_t h) { abort(); } void *dm_pcmout_open(int ch) { abort(); }   // for hle_sf.c's audio renderer service,
+void dm_pcmout_start(void *k) { abort(); } int dm_pcmout_append(void *k, void *b) { abort(); } void *dm_pcmout_released(void *k) { abort(); } void dm_pcmout_wait(void *k, int ms) { abort(); } void dm_pcmout_close(void *k) { abort(); }   // not served here
 uint32_t hle_new_event(uint32_t *write_end) { events++; if (write_end) *write_end = 0x2000 + events; return 0x1000 + events; }
 
 // A CMIF request for command cmd on a non-domain session (HIPC type 4, no special header, no descriptors): the data words from +8, "SFCI" at +0x10

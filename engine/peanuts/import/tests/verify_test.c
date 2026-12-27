@@ -1,4 +1,4 @@
-// verify_test: the importer checks a plain NCA against its own hash layers (nx_verify.c; GitHub issue #561) with no game data. The fixture's dumps
+// verify_test: the importer checks a plain NCA against its own hash layers (nx_verify.rs; GitHub issue #561) with no game data. The fixture's dumps
 // (nsp_fixture.h: made-up keys, a base with a plain or an LZ4-compressed RomFS and the IVFC and PFS0 hash layers a console's NCAs have, its BKTR update,
 // an add-on) import as before, and every block of the update's patched RomFS is checked on the way. Then damaged copies, each refused with the file and its
 // role named, no .nup written: a file cut short, a container entry shorter than its NCA, a byte flipped in the base's RomFS (read through the update, and

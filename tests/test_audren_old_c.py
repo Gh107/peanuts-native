@@ -33,6 +33,12 @@ class TestAudrenOldC(unittest.TestCase):
         # not float-cast-overflow: the old C cast a volume that is not a number to an int16_t
         self.compare("compare_audren_svc.c", "-O1", "-g", "-fwrapv", "-fsanitize=address,undefined", "-fno-sanitize=float-cast-overflow", "-fno-sanitize-recover=undefined")
 
+    def test_the_requests_threads_and_log_as_the_old_c(self) -> None:
+        self.compare("compare_audren_service.c")
+
+    def test_the_requests_and_threads_under_the_sanitizers(self) -> None:
+        self.compare("compare_audren_service.c", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+
     @unittest.skipUnless(sys.platform == "linux", "the host's files build as if for Android on Linux")
     def test_a_late_first_render_does_not_mute_the_game(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

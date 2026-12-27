@@ -10,3 +10,11 @@ function	voice_render			moved	crates/rt-horizon/src/audren_svc.rs::render	crates
 function	voice_update			moved	crates/rt-horizon/src/audren_svc.rs::update	crates/rt-horizon/src/audren_svc.rs::a_stopped_voice_gives_back_all_its_buffers	
 function	wb_begin			moved	crates/rt-horizon/src/audren_svc.rs::begin	crates/rt-horizon/src/audren_svc.rs::adpcm_starts_from_the_carried_history_and_loops_from_the_context	
 function	wb_len			moved	crates/rt-horizon/src/audren_svc.rs::length	crates/rt-horizon/src/audren_svc.rs::an_absurd_channel_count_is_silence_and_no_division_by_zero	
+function	dm_audren_serve			moved	crates/rt-horizon/src/audren_service.rs::pn_hz_audren_svc_serve	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	open_renderer			moved	crates/rt-horizon/src/audren_service.rs::open_renderer	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	put32			moved	crates/rt-horizon/src/audren_service.rs::put	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	ren_close			moved	crates/rt-horizon/src/audren_service.rs::close	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	ren_find			moved	crates/rt-horizon/src/audren_service.rs::pn_hz_audren_svc_serve	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	ren_new			moved	crates/rt-horizon/src/audren_service.rs::open_renderer	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	ren_tick			moved	crates/rt-horizon/src/audren_service.rs::render_thread	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	
+function	request_update			moved	crates/rt-horizon/src/audren_service.rs::request_update	tests/test_audren_old_c.py::TestAudrenOldC.test_the_requests_threads_and_log_as_the_old_c	

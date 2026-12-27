@@ -26,6 +26,58 @@ const RING: u32 = 16384;
 const BATCH: usize = 256;
 const PROOFS: u32 = 256;
 
+/// `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
+pub const PN_VKB_OQS_COLOR: u32 = 1;
+/// `VK_IMAGE_ASPECT_DEPTH_BIT` for [`oq_sysmem_aspect`].
+pub const PN_VKB_OQS_DEPTH: u32 = 2;
+
+/// The feedback loop aspect a draw adds for its pass's occlusion query (0: none).
+///
+/// Occlusion queries in system memory on a tiler (`DM_VK_OQ_SYSMEM`, `vka_draw.c` `draw_body`,
+/// `rt-vk-backend` `exec/queries.rs`):
+///
+/// On Adreno 7xx (the sample-count events of `CP_EVENT_WRITE7`) Turnip's autotuner counts each
+/// render pass's samples with its own pair of `ZPASS_DONE` events around the pass, and an
+/// occlusion query begun inside the pass puts its pair inside that one. Mesa's current
+/// `tu_autotune.cc` and `tu_query_pool.cc` add a closing event to each pair for that case,
+/// "preventing firmware from misbehaving due to nested events"; a Turnip build without that
+/// change may read such queries wrong (Batman: Arkham Knight read 0 samples for about 9.5 of
+/// 10.7 reports a frame, `peanuts-docs/reference/rendering.md`). Turnip skips the autotuner,
+/// and renders in system memory, for a pass in which the attachment feedback loop is announced
+/// (`rp.disable_gmem`), so the pass where a query begins announces it once, on the draw that
+/// begins the query. Whether this is the cause of the zero counts is not established: the switch
+/// is off unless set, for an A/B (the counted reports that read 0, `DM_VK_STATS`).
+///
+/// Parameters:
+/// - `mode`: `DM_VK_OQ_SYSMEM` (`0` off, `1` where the backend's default says so, `2` on any driver).
+/// - `backend_on`: the HAL's `oq_sysmem` default (`vka_hal_defaults`: Turnip).
+/// - `fb_loop`: the device announces feedback loops (`V.fb_loop`).
+/// - `begins`: this draw begins an occlusion query (`pn_vkb_oq_will_begin`).
+/// - `done`: an earlier draw of the pass announced it already (once is enough: the driver keeps
+///   the pass out of tile memory).
+/// - `has_color` / `has_depth`: the pass has a colour / depth attachment (the aspect named must
+///   be one it has).
+pub fn oq_sysmem_aspect(
+    mode: u32,
+    backend_on: bool,
+    fb_loop: bool,
+    begins: bool,
+    done: bool,
+    has_color: bool,
+    has_depth: bool,
+) -> u32 {
+    if !(mode == 2 || (mode == 1 && backend_on)) || !fb_loop || !begins || done {
+        return 0;
+    }
+    if has_color {
+        PN_VKB_OQS_COLOR
+    } else if has_depth {
+        PN_VKB_OQS_DEPTH
+    } else {
+        0
+    }
+}
+
 /// The counter. The replay thread alone changes what is not said to be shared.
 #[derive(Debug)]
 pub(super) struct Counter {
@@ -605,6 +657,23 @@ pub extern "C" fn pn_vkb_oq_system_memory() -> bool {
     EXEC.counter.system_memory()
 }
 
+/// Feedback loop aspect (`PN_VKB_OQS_COLOR`, `PN_VKB_OQS_DEPTH`, or `0`) a draw adds for its
+/// pass's occlusion query (`DM_VK_OQ_SYSMEM`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_oq_sysmem_aspect(
+    mode: u32,
+    backend_on: bool,
+    fb_loop: bool,
+    begins: bool,
+    done: bool,
+    has_color: bool,
+    has_depth: bool,
+) -> u32 {
+    oq_sysmem_aspect(
+        mode, backend_on, fb_loop, begins, done, has_color, has_depth,
+    )
+}
+
 /// The statistics' line over `frames`, empty where there is nothing to say.
 ///
 /// # Safety
@@ -652,4 +721,96 @@ pub extern "C" fn pn_vkb_proof_end(cmd: *mut c_void, slot: c_int) {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_proof_refuse() {
     pn_rg_l6_refuse_last();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oq_sysmem_aspect_exhaustive_matrix() {
+        for mode in [0u32, 1, 2, 3, u32::MAX] {
+            for backend_on in [false, true] {
+                for fb_loop in [false, true] {
+                    for begins in [false, true] {
+                        for done in [false, true] {
+                            for has_color in [false, true] {
+                                for has_depth in [false, true] {
+                                    let applies = (mode == 2 || (mode == 1 && backend_on))
+                                        && fb_loop
+                                        && begins
+                                        && !done;
+                                    let want = if !applies {
+                                        0
+                                    } else if has_color {
+                                        PN_VKB_OQS_COLOR
+                                    } else if has_depth {
+                                        PN_VKB_OQS_DEPTH
+                                    } else {
+                                        0
+                                    };
+                                    assert_eq!(
+                                        oq_sysmem_aspect(
+                                            mode, backend_on, fb_loop, begins, done, has_color,
+                                            has_depth,
+                                        ),
+                                        want,
+                                        "mode={mode} backend_on={backend_on} fb_loop={fb_loop} begins={begins} done={done} has_color={has_color} has_depth={has_depth}"
+                                    );
+                                    assert_eq!(
+                                        pn_vkb_oq_sysmem_aspect(
+                                            mode, backend_on, fb_loop, begins, done, has_color,
+                                            has_depth,
+                                        ),
+                                        want,
+                                        "FFI mode={mode} backend_on={backend_on} fb_loop={fb_loop} begins={begins} done={done} has_color={has_color} has_depth={has_depth}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oq_sysmem_aspect_turnip_and_pass_rules() {
+        const QCOM: bool = false;
+        const TURNIP: bool = true;
+
+        let check = |mode, backend_on, fb_loop, begins, done, has_color, has_depth, want| {
+            assert_eq!(
+                oq_sysmem_aspect(
+                    mode, backend_on, fb_loop, begins, done, has_color, has_depth
+                ),
+                want
+            );
+            assert_eq!(
+                pn_vkb_oq_sysmem_aspect(
+                    mode, backend_on, fb_loop, begins, done, has_color, has_depth
+                ),
+                want
+            );
+        };
+
+        // Off by default (mode 0).
+        check(0, TURNIP, true, true, false, true, true, 0);
+        // Mode 1: Turnip (backend_on) only.
+        check(1, TURNIP, true, true, false, true, true, PN_VKB_OQS_COLOR);
+        check(1, QCOM, true, true, false, true, true, 0);
+        // Mode 2: any driver with feedback loops.
+        check(2, QCOM, true, true, false, true, true, PN_VKB_OQS_COLOR);
+        // Out-of-range mode (3): inactive.
+        check(3, TURNIP, true, true, false, true, true, 0);
+        // A depth-only pass (occlusion boxes into depth alone) names depth.
+        check(1, TURNIP, true, true, false, false, true, PN_VKB_OQS_DEPTH);
+        // A pass with neither colour nor depth attachment names nothing.
+        check(1, TURNIP, true, true, false, false, false, 0);
+        // Once per pass, and only on the draw that begins a query.
+        check(1, TURNIP, true, true, true, true, true, 0);
+        check(1, TURNIP, true, false, false, true, true, 0);
+        // No feedback loop dynamic state on the device: nothing to announce.
+        check(2, QCOM, false, true, false, true, true, 0);
+    }
 }

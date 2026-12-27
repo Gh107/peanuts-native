@@ -1,4 +1,4 @@
 line	ref	note	disposition	proof	phase	function
-11	note	a patch-list pipeline's control points (0 otherwise), in what was padding before tex_u: no offset moves	open		intake	
+11	note	a patch-list pipeline's control points (0 otherwise), in what was padding before tex_u: no offset moves	test	engine/gfx/vk_android/vka_gkey.h:19 (_Static_assert offsetof patch_cp == 60, tex_u == 64); crates/rt-pso/src/pipeline_table.rs:320; crates/rt-pso/src/programs.rs:352,386	w21	
 -	PEANUTS	PEANUTS(upstream-candidate): a patch-list pipeline's control points (0 otherwise), in what was padding before tex_u: no offset moves	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3464 removed bare marker comment		

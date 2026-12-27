@@ -31,7 +31,6 @@
 #endif
 #include "vka_bind.h"
 #include "vka_gkey.h"
-#include "vka_oqsys.h"
 
 // The check sum of all that is made: 32-bit words
 static uint64_t sum = 0xcbf29ce484222325;

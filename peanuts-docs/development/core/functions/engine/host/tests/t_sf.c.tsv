@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_audren_serve			gone			replaced by crates/rt-horizon/src/audren_service.rs::pn_hz_audren_svc_serve, linked by the test

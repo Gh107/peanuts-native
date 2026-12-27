@@ -11,6 +11,7 @@ use rt_gpu_hal::PnBackendDefaults;
 use rt_ir::*;
 use rt_vk_backend::diag::{PnVkbDiagHost, pn_vkb_diag_init};
 use rt_vk_backend::dynamic::*;
+use rt_vk_backend::exec::queries::pn_vkb_oq_sysmem_aspect;
 use rt_vk_backend::facts::*;
 use rt_vk_backend::index::*;
 use rt_vk_backend::key::{PnVkbKey, pn_vkb_key};
@@ -1042,19 +1043,19 @@ impl Inputs {
         }
     }
 
-    /// The aspect the replay gives for the query a draw begins (`vka_oqsys.h`).
+    /// The aspect the replay gives for the query a draw begins (`pn_vkb_oq_sysmem_aspect`).
     fn query(&self) -> u32 {
-        let mode = self.live.oq_sysmem.load(Relaxed);
-        let on = mode == 2 || (mode == 1 && self.defaults.oq_sysmem);
-        if self.caps & PN_VKB_DRAW_FEEDBACK == 0 || self.query_said || !on || !self.query_begins {
-            return 0;
-        }
         let r = &self.pass;
-        match r.cf[..r.ncolor as usize].iter().any(|format| *format != 0) {
-            true => 1,
-            false if r.df != 0 => 2,
-            false => 0,
-        }
+        let has_color = r.cf[..r.ncolor as usize].iter().any(|&format| format != 0);
+        pn_vkb_oq_sysmem_aspect(
+            self.live.oq_sysmem.load(Relaxed),
+            self.defaults.oq_sysmem,
+            self.caps & PN_VKB_DRAW_FEEDBACK != 0,
+            self.query_begins,
+            self.query_said,
+            has_color,
+            r.df != 0,
+        )
     }
 
     fn draw(&mut self) {

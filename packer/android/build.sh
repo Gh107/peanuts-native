@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds the on-device packer's native side (app/README.md, "Build the APK") on the Mac, the stage the APK takes (build.gradle -PnxPackStage=<work dir>/stage):
 #   python: the official CPython 3.14 Android build, Capstone 5 and python-lz4 built with the NDK, libnxpack.so (dm_pack.c), libzbicdec.so (third_party/zstd-zbic)
-#           and libcra.so (packer/cra_unscramble.c)
+#           and libcra.so (crates/archives/src/cra/worker.rs; needs rustc with the aarch64-linux-android target)
 #   tools:  the translator (packer/dmsh_xlate_android/build.sh lib: libdmsh_xlate.so, NativeAOT, .NET 10 SDK) and SPIRV-Tools' validator
 #           (build_spirv_tools.sh: libSPIRV-Tools-shared.so), which vk_android_build.py loads through ctypes on the phone
 # Usage: build.sh <work dir> [all|python|tools|zbic]   (default all; zbic adds only libzbicdec.so and libcra.so to an existing stage; downloads and intermediate files go into the work dir: put it on the dump drive, not in the home folder)
@@ -73,10 +73,12 @@ if [[ $WHAT == all || $WHAT == python || $WHAT == zbic ]]; then
   sh $HERE/../../third_party/zstd-zbic/build.sh $S/lib/libzbicdec.so $=CC -Wall
   $BIN/llvm-strip --strip-debug $S/lib/libzbicdec.so
   if grep -qaF "$HOME" $S/lib/libzbicdec.so; then echo "[RED] $S/lib/libzbicdec.so names this machine's home folder"; exit 1; fi
-  # libcra.so (packer/cra_unscramble.c): the unscramble of Camelot's archive (Mario Tennis Fever), which cra.py loads through ctypes by its bare name;
-  # the phone's split runs in one process, where the Python loop was most of its time
-  $=CC -shared -fPIC -O2 -Wall -Werror -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libcra.so -Wl,-z,max-page-size=16384 -o $S/lib/libcra.so $HERE/../cra_unscramble.c
-  $BIN/llvm-strip --strip-debug $S/lib/libcra.so
+  # libcra.so (crates/archives/src/cra/worker.rs): the unscramble of Camelot's archive (Mario Tennis Fever), which cra.py loads through ctypes by its bare name;
+  # the phone's split runs in one process, where the Python loop was most of its time. From crates/, whose rust-toolchain.toml names the Rust
+  REPO=${HERE:h:h}
+  (cd $REPO/crates && ${RUSTC:-rustc} --edition=2021 --crate-type=cdylib -O --target aarch64-linux-android --remap-path-prefix=$REPO/= \
+    -C linker=$BIN/aarch64-linux-android33-clang -C link-arg=-Wl,-soname,libcra.so -C link-arg=-Wl,-z,max-page-size=16384 \
+    -C strip=symbols -o $S/lib/libcra.so $REPO/crates/archives/src/cra/worker.rs)
   if grep -qaF "$HOME" $S/lib/libcra.so; then echo "[RED] $S/lib/libcra.so names this machine's home folder"; exit 1; fi
   # PEANUTS begin: libdmsh_rwspin.so (packer/rwspin_native/rwspin.c): the rewriter's spin wait search in C, which patch_nso.py loads through ctypes by its bare
   # name; without it the phone runs the same search in Python (peanuts-docs/reference/rewriter.md, "The spin wait search in C")

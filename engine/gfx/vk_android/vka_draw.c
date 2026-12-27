@@ -85,7 +85,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "../nvn/nvn_vprange.h"   // PEANUTS: static texel buffers (tbuf_static): the CPU's writes as the dirty tracker sees them
 #include "../../include/pn_texture.h"
 #include "../../include/pn_vk_backend.h"
-#include "vka_oqsys.h"   // PEANUTS: DM_VK_OQ_SYSMEM
 #include "../../host/dm_mod.h"   // the vertex hook and the viewport request a mod library may set (vka_vertex_hook, vka_vp_adjust)
 #include <math.h>
 #include <stdio.h>
@@ -3312,10 +3311,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     // PEANUTS end
     // PEANUTS begin: DM_VK_OQ_SYSMEM (vka_oqsys.h): the pass where an occlusion query begins is announced once, on the draw that begins it
-    int oqm = V.fb_loop && !R.oqsys ? (int)DRAW_LIVE_U32(oq_sysmem, 0u) : 0;
+    uint32_t oqm = V.fb_loop && !R.oqsys ? DRAW_LIVE_U32(oq_sysmem, 0u) : 0u;
     if (oqm) {
         int hc = 0; for (uint32_t i = 0; i < R.ncolor && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) hc = 1;
-        DF.query = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, pn_vkb_oq_will_begin(g_cb), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
+        DF.query = pn_vkb_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, true, pn_vkb_oq_will_begin(g_cb) != 0, R.oqsys != 0, hc != 0, R.df != VK_FORMAT_UNDEFINED);
     }
     // PEANUTS end
     uint32_t dyn = pn_vkb_dyn_draw(&DY, &VX, &DF);

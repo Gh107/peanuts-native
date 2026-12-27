@@ -48,7 +48,6 @@ link_libraries(nx_importer_rs)
 set(NXIMPORT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_ncz.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/nx_verify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_icon.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_direct.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nximport.c
@@ -74,13 +73,13 @@ else()
   target_include_directories(comp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(comp_test PRIVATE Threads::Threads ZLIB::ZLIB)
   target_compile_options(comp_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
-  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)   # nx_zip.rs against a synthetic fixture (tests/make_zip_fixture.py); nx_nca.c only for the C functions nx_zip.rs calls (nx_err, nx_file_size, nx_pread_all), no keys needed
+  add_executable(zip_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)   # nx_zip.rs against a synthetic fixture (tests/make_zip_fixture.py); nx_nca.c only for the C functions the Rust object calls, no keys needed
   target_include_directories(zip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(zip_test PRIVATE Threads::Threads ZLIB::ZLIB)   # Threads: nx_nca.c's shared cache of decoded entries has locks
   target_compile_options(zip_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
   # the AES and LZ4 routines alone: known answers, the hardware cipher against the portable one, the LZ4 decoder against the plain one it replaced
   # (tests/nx_selftest.h); no keys and no game needed: ctest, or run them by hand (once under -DCMAKE_C_FLAGS=-fsanitize=address,undefined)
-  # nx_nca.c: the importer's Rust is one object, and its nx_zip.rs calls nx_err, nx_file_size and nx_pread_all
+  # nx_nca.c: the importer's Rust is one object, and its nx_zip.rs and nx_verify.rs call functions of it (importer.rs names them)
   add_executable(crypto_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/crypto_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
   add_executable(lz4_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lz4_test.c ${CMAKE_CURRENT_SOURCE_DIR}/nx_nca.c)
   foreach(t crypto_test lz4_test)
@@ -124,7 +123,7 @@ else()
     target_compile_options(ncz_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
     target_compile_definitions(ncz_test PRIVATE NX_TEST_HOOKS)   # nx_ncz_test_unlinked_refuses (issue #829)
     add_test(NAME ncz_test COMMAND ncz_test)
-    # A plain NCA checked against its own hash layers (nx_verify.c, GitHub issue #561): the fixture's dumps with IVFC and PFS0 hash layers import, every block
+    # A plain NCA checked against its own hash layers (nx_verify.rs, GitHub issue #561): the fixture's dumps with IVFC and PFS0 hash layers import, every block
     # of the patched RomFS is checked, and damaged copies (cut short, a byte flipped in the base, the update, a hash level, an fs header) are refused; no game data
     add_executable(verify_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_test.c ${NXIMPORT_SOURCES})
     target_include_directories(verify_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

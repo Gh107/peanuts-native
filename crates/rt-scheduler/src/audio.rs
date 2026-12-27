@@ -169,7 +169,7 @@ pub const PN_AUDIO_DEPTH_SETTLE_WINDOWS: u32 = 4;
 /// output: a stream the output opens again (after a disconnect or a resume) is counted as before.
 pub const PN_AUDIO_DEPTH_STARTUP_WINDOWS: u32 = 1;
 /// The depth a zeroed struct starts from: the in-process renderer's fixed blocks in flight
-/// (`DM_AUDIO_DEPTH` off; hle_audren_svc.c keeps the same 8).
+/// (`DM_AUDIO_DEPTH` off; rt-horizon audren_service.rs keeps the same 8).
 pub const PN_AUDIO_DEPTH_DEFAULT_MIN: u32 = 8;
 /// The most a zeroed struct goes to.
 pub const PN_AUDIO_DEPTH_DEFAULT_MAX: u32 = 16;

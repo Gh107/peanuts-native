@@ -55,7 +55,7 @@ typedef struct NxCompEntry { uint64_t virt, end, phys; uint32_t psize; uint8_t t
 typedef struct NxCompCache { const struct NxComp *comp; uint8_t *out, *in; size_t outcap, incap; uint32_t cached; } NxCompCache;
 typedef struct NxComp { NxCompEntry *e; uint32_t n; uint64_t total, table_off; NxCompCache cache; int shared; /* nx_sec_share */ } NxComp;
 void nx_comp_cache_free(NxCompCache *c);
-// A check of a section's raw bytes against the hash layers its NCA carries (nx_verify.c, set by nx_sec_verify; the importer only, the run-time reader never
+// A check of a section's raw bytes against the hash layers its NCA carries (nx_verify.rs, set by nx_sec_verify; the importer only, the run-time reader never
 // sets one): read() is called after every nx_sec_read_raw of the section with the bytes read, from any thread, and fails when they do not match
 typedef struct NxCheck {
     int (*read)(struct NxCheck *k, struct NxNca *n, int sec, uint64_t off, const uint8_t *buf, size_t len);
@@ -93,6 +93,9 @@ typedef struct NxNca {
     NxSection sec[4];
     NxStore *store;              // not NULL: the NCA's bytes come from it (nx_nca_open_store), fd and base_off are unused
 } NxNca;
+_Static_assert(offsetof(NxCheck, free) == 8 && offsetof(NxCheck, at) == 16 && offsetof(NxCheck, block) == 24 && offsetof(NxBktr, total) == 32, "nx_verify.rs Check, Bktr");
+_Static_assert(offsetof(NxSection, crypt_type) == 12 && offsetof(NxSection, size) == 24 && offsetof(NxSection, bktr) == 56 && offsetof(NxSection, sparse) == 88 && offsetof(NxSection, check) == 96 && sizeof(NxSection) == 104, "nx_verify.rs Section");
+_Static_assert(offsetof(NxSection, fs_type) == 4 && offsetof(NxSection, hash_type) == 8 && offsetof(NxNca, id) == 24 && offsetof(NxNca, hdr) == 89 && offsetof(NxNca, sec) == 3720, "nx_verify.rs Section, Nca");
 int nx_nca_open(NxNca *n, const NxContainer *c, const NxEntry *e);
 // the same for an NCA whose bytes a store gives (the store outlives the NCA; nx_nca_close does not close it)
 int nx_nca_open_store(NxNca *n, const NxContainer *c, const NxEntry *e, NxStore *store);
@@ -106,11 +109,8 @@ int nx_sec_read(NxNca *n, int sec, uint64_t off, void *buf, size_t len);
 int nx_sec_read_tc(NxNca *n, int sec, uint64_t off, void *buf, size_t len, NxCompCache *cache);   // the same with a caller's (thread's) scratch; needs nx_sec_prepare first
 int nx_sec_read_raw(NxNca *n, int sec, uint64_t off, void *buf, size_t len);   // the same without the decompression (the bytes the hash layer covers)
 int nx_sec_read_unchecked(NxNca *n, int sec, uint64_t off, void *buf, size_t len);   // nx_sec_read_raw without the section's own check (the check's reads)
-// The section's hash layers (nx_verify.c, the importer only): the fs header against its SHA-256 in the NCA header, then a RomFS's IVFC levels or a PFS0's hash
-// table, each block of a level against its hash one level up, from the master hash in the fs header down. From then on every raw read of the data level is
-// checked against them as it is read (NxCheck); each block once. what names the file in the messages ("<file>: the update v131072"). 0 ok, also for a section
-// that has no hash layers this reader knows (nothing is checked then); -1 when a level does not match or cannot be read: the file is damaged or incomplete.
-// A patch (BKTR) section is set up after nx_nca_set_base: its levels are read through the patched image
+// Checks a section against its hash layers, from now on also every raw read of its data (nx_verify.rs, the importer only). what names the file in the messages.
+// 0 ok, also when it has no layers this reader knows; -1: damaged or incomplete. A patch (BKTR) section after nx_nca_set_base
 int nx_sec_verify(NxNca *n, int sec, const char *what);
 void nx_sec_check_count(const NxNca *n, int sec, uint64_t *checked, uint64_t *blocks);   // data blocks checked so far, of how many (0, 0: no check)
 // Loads a compressed section's table now (it is otherwise loaded on the first read, which is not thread-safe). 0 ok; a plain section: nothing to do.

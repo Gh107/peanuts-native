@@ -52,7 +52,7 @@ public final class Compressed {
         return share + (int) ((last - share) * frac / of);
     }
 
-    /** What the importer's messages about a game file whose bytes do not match its own checksums say after the file and its part (nx_verify.c, nximport.c) */
+    /** What the importer's messages about a game file whose bytes do not match its own checksums say after the file and its part (nx_verify.rs, nximport.c) */
     static final String DAMAGED = " is damaged: ";
 
     /**

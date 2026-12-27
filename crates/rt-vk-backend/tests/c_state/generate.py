@@ -74,6 +74,7 @@ def program(new: bool) -> str:
     return ''.join([
         '#define NEW 1\n' if new else '',
         stubs,
+        '' if new else old('vka_oqsys.h') + '\n',
         between(header, '// The NVN state a queue keeps between submissions', 'uint64_t vka_stamp(void);' if not new else 'void vka_dstate_moved('),
         'uint64_t vka_stamp(void);\n', 'static ' if new else '', 'void vka_dstate_reset(vka_dstate *d);\n',
         state,

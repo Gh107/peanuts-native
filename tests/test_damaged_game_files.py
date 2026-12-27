@@ -252,8 +252,8 @@ class Wiring(unittest.TestCase):
 
     def test_the_importers_words(self):   # every message of the check carries the words Compressed.failure looks for, after "<file>: <role>"
         mark = re.search(r'String DAMAGED = "([^"]+)"', self.src('app/src/main/java/dev/peanuts/build/Compressed.java')).group(1)
-        v = self.src('engine/peanuts/import/nx_verify.c'); n = self.src('engine/peanuts/import/nximport.c')
-        self.assertIn(f'nx_err("%s{mark}%s", what, why)', v)
+        v = self.src('crates/rt-host/src/nx_verify.rs'); n = self.src('engine/peanuts/import/nximport.c')
+        self.assertIn(f'err!(c"%s{mark}%s", $what, why.as_ptr())', v)
         self.assertGreaterEqual(n.count(f'"%s{mark}%s is %llu bytes'), 2)
         for role in ('"%s: the base game"', '"%s: the update v%u"', '"%s: the DLC %016llx"'): self.assertIn(role, n)
 

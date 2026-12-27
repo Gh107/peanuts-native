@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_audren_svc.c.
 //! The audio renderer behind `audren:u` for an SDK with none of its own (SDK 1.3.1, LEGO CITY UNDERCOVER): what a
-//! RequestUpdate changes and answers, and the frame mixed from it. The service around it stays in C (`hle_audren_svc.c`):
-//! sessions, the render thread, its lock, the output and the log. "An SDK with no renderer of its own" in
+//! RequestUpdate changes and answers, and the frame mixed from it. The service around it is [`audren_service`](crate::audren_service):
+//! the requests, the render thread, its lock, the output and the log. "An SDK with no renderer of its own" in
 //! `peanuts-docs/reference/audio.md` has the story.
 //!
 //! **The update**, as SDK 1.3.1's client builds and reads it (RequestUpdateAudioRenderer, sdk+0x1617d0): a 0x40-byte header
@@ -252,7 +252,7 @@ pub struct PnAudrenSvcMix {
     pub matrix: [[f32; PN_AUDREN_SVC_BUFFERS]; PN_AUDREN_SVC_BUFFERS],
 }
 
-/// A renderer's state. The C side allocates it zeroed, sets the first three fields and holds its lock across every call.
+/// A renderer's state. `audren_service.rs` allocates it zeroed, sets the first three fields and holds its lock across every call.
 #[repr(C)]
 pub struct PnAudrenSvc {
     /// Samples a second (above 0) and in a frame.
@@ -749,7 +749,7 @@ impl PnAudrenSvc {
 
     /// # Safety
     /// What the queued wave buffers name is readable.
-    unsafe fn render(&mut self, out: &mut [[i16; 2]; FRAME]) -> usize {
+    pub(crate) unsafe fn render(&mut self, out: &mut [[i16; 2]; FRAME]) -> usize {
         let n = match self.samples {
             n @ 1.. => (n as usize).min(FRAME),
             _ => 240,
@@ -783,7 +783,7 @@ impl PnAudrenSvc {
 
     /// # Safety
     /// As [`pn_hz_audren_svc_update`].
-    unsafe fn update(
+    pub(crate) unsafe fn update(
         &mut self,
         input: *const u8,
         input_size: usize,
@@ -968,7 +968,7 @@ mod tests {
     use super::*;
     use std::alloc::{Layout, alloc_zeroed};
 
-    /// A renderer as the C side makes it.
+    /// A renderer as the service makes it.
     fn mixer(voices: u32) -> Box<PnAudrenSvc> {
         // SAFETY: a zeroed allocation of that layout; zero is a value of every field.
         let mut m = unsafe {

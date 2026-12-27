@@ -14,7 +14,7 @@ else:
     from native_tools import HOST_CC, ROOT
 
 IMPORT = ROOT / "engine/peanuts/import"
-SOURCES = ("nximport.c", "nx_nca.c", "nx_ncz.c", "nx_verify.c", "nx_icon.c")
+SOURCES = ("nximport.c", "nx_nca.c", "nx_ncz.c", "nx_icon.c")
 
 
 @unittest.skipUnless(os.name == "posix" and HOST_CC and shutil.which("rustc"), "needs a POSIX system, a C compiler and rustc")

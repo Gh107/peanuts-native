@@ -267,6 +267,11 @@
 #define PN_PAD_DEVICE (int32_t)PN_PAD_PLAYERS
 
 /**
+ * The command of a [`PnSfRequest`] that is none: the object or the session ended, and there is nothing to answer.
+ */
+#define PN_SF_CLOSE 4294967295
+
+/**
  * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
  */
 #define PN_SWKBD_TEXT 2004
@@ -676,6 +681,94 @@ typedef struct PnAudrenMixer {
     uint32_t pos;
 } PnAudrenMixer;
 
+typedef struct PnSfBuffer {
+    uint64_t addr;
+    uint64_t size;
+} PnSfBuffer;
+
+/**
+ * The guest's memory is the host's, so its addresses are used as they are.
+ */
+typedef struct PnSfRequest {
+    /**
+     * The session: its name, its slot, and whether it is a domain.
+     */
+    const char *name;
+    int32_t slot;
+    int32_t domain;
+    /**
+     * 0 for a plain session, the object's ID in a domain.
+     */
+    uint32_t obj;
+    uint32_t cmd;
+    /**
+     * The raw arguments after the CMIF header.
+     */
+    const uint8_t *in;
+    size_t nin;
+    /**
+     * The buffers of each descriptor kind (A in, B out, X in pointer, C out receive list), and how many there are.
+     */
+    struct PnSfBuffer a[4];
+    struct PnSfBuffer b[4];
+    struct PnSfBuffer x[4];
+    struct PnSfBuffer c[4];
+    int32_t na;
+    int32_t nb;
+    int32_t nx;
+    int32_t nc;
+    /**
+     * The handles copied to the service.
+     */
+    uint32_t copy_in[8];
+    int32_t ncopy_in;
+    /**
+     * The answer: the raw output, a handle copied to the client, and a new object, which is a session of the host's (`move`)
+     * or in a domain the ID the service chose (`child`).
+     */
+    uint8_t out[256];
+    size_t nout;
+    uint32_t copy;
+    uint32_t move;
+    uint32_t child;
+} PnSfRequest;
+
+/**
+ * A service: answers one request with a Horizon result.
+ */
+typedef uint32_t (*PnSfServe)(struct PnSfRequest *q);
+
+/**
+ * What the service uses of the host. Every function may be called from any thread.
+ */
+typedef struct PnAudrenSvcHost {
+    /**
+     * A symbol of the game's modules, null when none has it.
+     */
+    void *(*guest_sym)(const char *name);
+    /**
+     * The next object ID of a domain session, a new session answered by `serve`, and the slot of a session.
+     */
+    uint32_t (*new_object)(int32_t slot);
+    uint32_t (*new_session)(const char *name, PnSfServe serve);
+    int32_t (*session_slot)(uint32_t session);
+    /**
+     * Kernel events: a new one's read end, a second read end (0: `read_end` is none), a signal.
+     */
+    uint32_t (*new_event)(uint32_t *write_end);
+    uint32_t (*dup_readable)(uint32_t read_end);
+    int32_t (*signal)(uint32_t write_end);
+    /**
+     * The host's PCM output (`dm_pcmout_*`). It keeps the pointer to an appended block until it hands the block back.
+     */
+    void *(*out_open)(int32_t channels);
+    void (*out_start)(void *out);
+    int32_t (*out_append)(void *out, void *block);
+    void *(*out_released)(void *out);
+    void (*out_wait)(void *out, int32_t ms);
+    void (*out_close)(void *out);
+} PnAudrenSvcHost;
+
 /**
  * What a RequestUpdate held, for the log.
  */
@@ -768,7 +861,7 @@ typedef struct PnAudrenSvcVoice {
 } PnAudrenSvcVoice;
 
 /**
- * A renderer's state. The C side allocates it zeroed, sets the first three fields and holds its lock across every call.
+ * A renderer's state. `audren_service.rs` allocates it zeroed, sets the first three fields and holds its lock across every call.
  */
 typedef struct PnAudrenSvc {
     /**
@@ -1927,6 +2020,24 @@ int32_t pn_hz_audren_mix(struct PnAudrenMixer *mixer,
                          const struct PnAudrenFrame *frame,
                          int16_t *out,
                          bool *loud);
+
+/**
+ * Whether the host serves `audren:u`: neither renderer entry point is in the game's modules (else `hle_audren.c` runs the
+ * SDK's renderer on the CPU). Looked up once.
+ *
+ * # Safety
+ * `host` is readable and its functions are the ones described.
+ */
+int32_t pn_hz_audren_svc_served(const struct PnAudrenSvcHost *host);
+
+/**
+ * Answers a request to the manager, a renderer or an audio device object of `audren:u`.
+ *
+ * # Safety
+ * [`pn_hz_audren_svc_served`] has been called. `q` is a request only this call uses, its arguments and buffers are there,
+ * and what a renderer's updates name stays readable while it is open.
+ */
+uint32_t pn_hz_audren_svc_serve(struct PnSfRequest *q);
 
 /**
  * Answers a RequestUpdate and takes over what it says.

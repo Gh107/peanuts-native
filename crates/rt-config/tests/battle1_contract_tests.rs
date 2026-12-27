@@ -1234,6 +1234,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     let live = PnLiveControls::new();
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
+    assert_eq!(live.oq_sysmem.load(Ordering::Acquire), 0);
 
     let overrides = [
         ("DM_LSFG", "1"),
@@ -1573,6 +1574,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.dlss_mode.load(Ordering::Acquire), 1);
     assert!(!live.vk_stats.load(Ordering::Acquire));
     assert!(live.oq_split_pass.load(Ordering::Acquire));
+    assert_eq!(live.oq_sysmem.load(Ordering::Acquire), 2);
     assert_eq!(live.replay_nice.load(Ordering::Acquire), -4);
     assert_eq!(live.chunk_draws.load(Ordering::Acquire), 300);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), 75);
@@ -1666,6 +1668,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert_eq!(f32::from_bits(live.watchdog_s_bits.load(Ordering::Acquire)), 0.0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
+    assert_eq!(live.oq_sysmem.load(Ordering::Acquire), 0);
     assert!(!live.picture_stretch.load(Ordering::Acquire));
     assert_eq!(live.picture_size_pct.load(Ordering::Acquire), 100);
     assert_eq!(live.bisect_stage.load(Ordering::Acquire), -1);
