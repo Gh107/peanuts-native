@@ -262,7 +262,7 @@ public final class RustendoProvider implements OnlineProvider {
         }
         new Thread(() -> {
             try {
-                if (netDue) refreshNetConfig(app, a, titleId);
+                if (netDue) refreshNetConfig(app, a, uid, titleId);
                 if (tokenDue) a.gameToken(uid);
                 else if (recheck) a.checkOnline(uid);
                 if (idDue) a.fetchIdToken(uid);
@@ -317,9 +317,9 @@ public final class RustendoProvider implements OnlineProvider {
         return now - f.lastModified() > NET_CFG_TTL_MS;
     }
 
-    private static void refreshNetConfig(Context app, RustendoAccount acct, String titleId) {
+    private static void refreshNetConfig(Context app, RustendoAccount acct, String uid, String titleId) {
         String slug = OnlinePlayRow.parse(Nextendo.onlinePlay(titleId)).slugFor(ID);
-        RustendoAccount.NetConfig nc = acct.fetchNetConfig(slug);
+        RustendoAccount.NetConfig nc = acct.fetchNetConfig(uid, slug);
         if (nc != null) {
             Map<String, Object> saved = new LinkedHashMap<>();
             if (nc.serverHost != null) saved.put("server_host", nc.serverHost);
@@ -434,7 +434,7 @@ public final class RustendoProvider implements OnlineProvider {
         acct.fetchProfile(uid);
         NextendoAccount.Answer g = acct.gameToken(uid);
         acct.fetchIdToken(uid);
-        refreshNetConfig(app, acct, null);
+        refreshNetConfig(app, acct, uid, null);
         OnlineStatus.Reason r = refused(app, uid);
         if (r != null) return Nextendo.NO_GAME_TOKEN + ":" + r.name();
         return g.ok() ? null : Nextendo.NO_GAME_TOKEN + ":" + g.outcome.name();

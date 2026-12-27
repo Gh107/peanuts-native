@@ -644,10 +644,12 @@ final class RustendoAccount {
 
     // ---- Dynamic network config & TLS pins ----
 
-    NetConfig fetchNetConfig(String slugOrNull) {
+    NetConfig fetchNetConfig(String uid, String slugOrNull) {
         String slug = gameSlug(slugOrNull);
         String path = slug == null ? NET_CONFIG_PATH : NET_CONFIG_PATH + "?game=" + slug;
-        NextendoAccount.Answer a = once("GET", path, null, null, null);
+        NextendoAccount.Answer a = (uid != null && !uid.isEmpty())
+                ? authed(uid, "GET", path, null, null)
+                : once("GET", path, null, null, null);
         if (!a.ok() || a.reply.json == null) return null;
         return parseNetConfig(a.reply.json);
     }

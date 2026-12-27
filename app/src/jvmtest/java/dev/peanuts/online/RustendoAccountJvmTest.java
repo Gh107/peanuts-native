@@ -245,6 +245,7 @@ public final class RustendoAccountJvmTest {
             } else if (path.startsWith("/api/friends/")) {
                 send(ex, 200, "{\"ok\":true}");
             } else if ("/api/developers/network-config".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "network-config requires bearer");
                 check("game=mk8dx".equals(query), "network-config game slug: " + query);
                 String pemEsc = FAKE_PEM.replace("\n", "\\n");
                 send(ex, 200, "{\"server_host\":\"198.51.100.10\",\"nat_host\":\"198.51.100.11\",\"ca_pem\":\"" + pemEsc + "\"}");
@@ -320,7 +321,7 @@ public final class RustendoAccountJvmTest {
             check(!acct.friendAct(uid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).ok(), "block not sent");
 
             // Network config & TLS pins
-            RustendoAccount.NetConfig nc = acct.fetchNetConfig("mk8dx");
+            RustendoAccount.NetConfig nc = acct.fetchNetConfig(uid, "mk8dx");
             check(nc != null && "198.51.100.10".equals(nc.serverHost) && "198.51.100.11".equals(nc.natHost) && nc.caPem != null, "net config parsed");
             String pins = acct.fetchTlsPins();
             check(("mk8dx.rustendo.network=" + HEX_PIN).equals(pins), "tls pins parsed: " + pins);
