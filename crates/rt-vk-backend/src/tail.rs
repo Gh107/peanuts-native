@@ -318,7 +318,7 @@ struct Timer {
     stamps: Vec<Stamp>,
 }
 
-/// A timestamp the replay writes in a timed frame (`vka_gprof.c`).
+/// A timestamp the replay writes in a timed frame (`diag/gpu_marks.rs`).
 #[derive(Clone, Copy)]
 struct Stamp {
     place: usize,

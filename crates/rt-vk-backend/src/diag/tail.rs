@@ -6,7 +6,7 @@
 //! The replay names each pass, dispatch and copy as it records it, and what it reads and writes of guest memory. At the
 //! frame's end the operations are walked from the last one back: one that writes guest memory, or reads some that cannot
 //! be copied, ends the walk, and so does one that reads more in place than the budget for copies has left. Every few
-//! frames two in a row are timed with the timestamps of `DM_VK_GPUPROF` (`vka_gprof.c`), which give the tail's GPU time
+//! frames two in a row are timed with the timestamps of `DM_VK_GPUPROF` (`gpu_marks.rs`), which give the tail's GPU time
 //! and what a game's timestamp reports in it would have read, had they been guessed from the frame before.
 
 use super::PnVkbDiagHost;

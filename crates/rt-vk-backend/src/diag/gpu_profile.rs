@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The report is based on igawa6's C implementation in engine/gfx/vk_android/vka_gprof.c.
-//! `DM_VK_GPUPROF`: a profiled frame's GPU time by step, from its timestamps (`vka_gprof.c` writes and reads them).
+//! `DM_VK_GPUPROF`: a profiled frame's GPU time by step, from its timestamps ([`super::gpu_marks`] writes and reads them).
 //!
 //! A step is what was recorded between two timestamps. The time up to a submission's or a part's start is left out: the
 //! GPU waited for the recording there.
@@ -71,7 +71,7 @@ const STEP_TEXT: usize = 200;
 
 impl PnVkbGpStep {
     /// Counts a draw or dispatch of `work` vertices or workgroups. A step names its first [`PN_VKB_GP_KEYS`] shader pairs.
-    fn note(&mut self, k: u8, key: u64, pkey: u64, work: u64) {
+    pub(super) fn note(&mut self, k: u8, key: u64, pkey: u64, work: u64) {
         match k {
             b'm' => self.nm += 1,
             b'c' => self.nc += 1,

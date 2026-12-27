@@ -446,7 +446,7 @@ void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAcces
 void vka_ub_trk_clear(VkCommandBuffer cb);   // PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer
 void vka_ub_trk_mark_all(void);              // PEANUTS: mark unknown/global GPU memory access (dispatches, indirect, global memory)
 void vka_xp_ts(VkCommandBuffer cb, int site);   // DM_VK_XP_TS experiment (vka_tex.c)
-#define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (vka_gprof.c)
+#define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (rt-vk-backend gpu_marks.rs)
 #define vka_barrier_stages(cb, s, sa, d, da) vka_barrier_stages_at(cb, s, sa, d, da, __FILE_NAME__, __LINE__)
 int vka_bar_scoped(void);   // DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562
 // The barrier a dispatch leaves pending (vka_draw.c vka_dispatch, "Dispatch order"): NVN orders one dispatch against the next only through the game's own barriers, so the
@@ -455,16 +455,15 @@ extern _Atomic(VkCommandBuffer) vka_disp_pend;
 void vka_disp_settle(VkCommandBuffer cb);
 void vka_disp_census(uint64_t frame);   // the dispatches since the last call by shader and call site, one log line (vka_exec.c's statistics, every 1,800 frames)
 void vka_dobj_census(uint64_t frame);   // DM_VK_DISP_OBJ: the dispatch objects line(s), every 600 frames (vka_draw.c)
-// DM_VK_GPUPROF (vka_gprof.c): GPU timestamps between the steps of a profiled frame
-extern int vka_gp_active;
-int vka_gp_split(void);   // DM_VK_GPUPROF_SPLIT of the frame being profiled, 0 when none is
-void vka_gp_mark(VkCommandBuffer cb, const char *file, int line);
-void vka_gp_pass(const char *desc);
-void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work);   // DM_VK_GPUPROF: a draw ('v' / 'm') or dispatch ('c') in the open step
-void vka_gp_part(VkCommandBuffer cb);
-void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame);
-void vka_gp_commit(VkCommandBuffer cb, uint64_t fence);
-void vka_gp_sub_frame(uint64_t f);
+// DM_VK_GPUPROF (rt-vk-backend diag/gpu_marks.rs, before it vka_gprof.c): GPU timestamps between the steps of a profiled frame
+#define vka_gp_active pn_vkb_gp_active
+#define vka_gp_mark pn_vkb_gp_mark
+#define vka_gp_pass pn_vkb_gp_pass
+#define vka_gp_note pn_vkb_gp_recorded   // a draw ('v' / 'm') or dispatch ('c') in the open step
+#define vka_gp_part pn_vkb_gp_part
+#define vka_gp_sub_begin pn_vkb_gp_sub_begin   // returns DM_VK_GPUPROF_SPLIT of the frame being profiled, 0 when none is
+#define vka_gp_commit pn_vkb_gp_commit
+#define vka_gp_sub_frame pn_vkb_gp_sub_frame
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
 // NVN2's DLSS stand-in upscalers (vka_dlss.c): mode 2 = FSR 1 with the jitter taken out, 3 = Snapdragon GSR2 3-pass; writes the output rectangle of d (level dl) from
 // the input rectangle of s (level sl), outside any render pass. Returns the mode done (3, or 2 when GSR2 lacks depth / motion), 0 = not done (the caller blits).

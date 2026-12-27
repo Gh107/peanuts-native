@@ -5759,6 +5759,11 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * Marks are taken: the replay tests it before it calls anything here for a draw, a pass or a barrier.
+ */
+extern int pn_vkb_gp_active;
+
+/**
  * The textures' images. Under the cache's lock, but for its atomics.
  */
 extern PnTexCache pn_vkb_tex_cache;
@@ -6345,6 +6350,88 @@ void pn_vkb_enc_stats(const struct PnVkbEncStats *t, double frames, char *to, si
 void pn_vkb_fault_report(void *device,
                          const void *get,
                          const char *off);
+
+/**
+ * Hands over what the profile needs of the replay beside what [`crate::exec`] has: after the device, before the first
+ * submission that has one. The first call counts.
+ *
+ * # Safety
+ * The functions and the counter `passes` are the replay's and stay.
+ */
+void pn_vkb_gp_install(float period,
+                       uint64_t (*debug_flags)(void),
+                       void (*draws)(uint64_t *draws,
+                                     uint64_t *skipped,
+                                     uint64_t *dispatches,
+                                     uint64_t *pipelines),
+                       const uint64_t *passes,
+                       void (*counts)(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns),
+                       uint64_t (*done)(void),
+                       void (*enc_sync)(void));
+
+/**
+ * The replay worker: the game frame of the submission it replays next.
+ *
+ * # Safety
+ * On the replay's thread, as all that follow but [`pn_vkb_gp_mark`].
+ */
+void pn_vkb_gp_sub_frame(uint64_t frame);
+
+/**
+ * A submission begins, its command buffer has begun: reports a profile that is done, and begins one at a new frame. Returns
+ * after how many draws a pass is split (`DM_VK_GPUPROF_SPLIT`), 0 when the frame is not profiled.
+ *
+ * # Safety
+ * As [`pn_vkb_gp_sub_frame`].
+ */
+int pn_vkb_gp_sub_begin(void *cmd,
+                        uint64_t frame);
+
+/**
+ * The submission goes on in another command buffer.
+ *
+ * # Safety
+ * As [`pn_vkb_gp_sub_frame`].
+ */
+void pn_vkb_gp_part(void *cmd);
+
+/**
+ * The submission ends, `fence` is its own.
+ *
+ * # Safety
+ * As [`pn_vkb_gp_sub_frame`].
+ */
+void pn_vkb_gp_commit(void *cmd, uint64_t fence);
+
+/**
+ * A full barrier was recorded into `cmd`, at `line` of `file`: a step ends. Any thread may say so of a command buffer of its
+ * own.
+ *
+ * # Safety
+ * The profiled command buffer on the replay's thread only; `file` stays.
+ */
+void pn_vkb_gp_mark(void *cmd,
+                    const char *file,
+                    int line);
+
+/**
+ * A pass begins: what it is, for the step it ends.
+ *
+ * # Safety
+ * As [`pn_vkb_gp_sub_frame`]; `desc` is a string.
+ */
+void pn_vkb_gp_pass(const char *desc);
+
+/**
+ * A draw (`k` 'v', or 'm' for a mesh draw) or dispatch ('c') of `work` vertices or workgroups is recorded in the open step.
+ *
+ * # Safety
+ * As [`pn_vkb_gp_sub_frame`].
+ */
+void pn_vkb_gp_recorded(char k,
+                        uint64_t key,
+                        uint64_t pkey,
+                        uint64_t work);
 
 /**
  * A draw (`k` 'v', or 'm' for a mesh draw) or dispatch ('c') recorded in the open step.

@@ -44,7 +44,7 @@ pub mod sampled;
 pub mod targets_once;
 pub mod times;
 pub mod upscale;
-mod vk;
+pub(crate) mod vk;
 pub mod writes;
 
 use crate::diag::PnVkbEffect;
@@ -289,12 +289,17 @@ static EXEC: Exec = Exec::new(queries::Proofs::RULE_L6);
 static HOST: OnceLock<PnVkbExecHost> = OnceLock::new();
 static DEVICE: OnceLock<Device> = OnceLock::new();
 
-fn host() -> Option<&'static PnVkbExecHost> {
+pub(crate) fn host() -> Option<&'static PnVkbExecHost> {
     HOST.get()
 }
 
 fn device() -> Option<&'static Device> {
     DEVICE.get()
+}
+
+/// The device and its `vkGetDeviceProcAddr`.
+pub(crate) fn proc_addr() -> Option<(*mut c_void, PnVkbFn)> {
+    device().map(|d| (d.d.device, d.d.proc_addr))
 }
 
 impl PnVkbExecHost {

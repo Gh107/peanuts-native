@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr::null;
 
 /// A dispatchable handle: `VkDevice`, `VkCommandBuffer`. The others are 64-bit numbers here.
-pub(super) type Handle = *mut c_void;
+pub(crate) type Handle = *mut c_void;
 
 pub(super) const LAYOUT_GENERAL: i32 = 1;
 pub(super) const ASPECT_COLOR: u32 = 1;
@@ -28,13 +28,13 @@ pub(super) const STAGE_VERTEX: u32 = 1;
 pub(super) const STAGE_PIXEL: u32 = 0x10;
 pub(super) const FRONT_AND_BACK: u32 = 3;
 pub(super) const RESULT_AVAILABILITY: u32 = 4;
-const RESULT_64: u32 = 1;
+pub(crate) const RESULT_64: u32 = 1;
 /// `VkPipelineStageFlagBits`.
 pub(super) const STAGE_TOP: u32 = 1;
 pub(super) const STAGE_DEPTH_TESTS: u32 = 0x100 | 0x200;
 pub(super) const STAGE_COLOR_OUTPUT: u32 = 0x400;
 pub(super) const STAGE_TRANSFER: u32 = 0x1000;
-pub(super) const STAGE_BOTTOM: u32 = 0x2000;
+pub(crate) const STAGE_BOTTOM: u32 = 0x2000;
 /// `VkAccessFlagBits`.
 pub(super) const ACCESS_COLOR_WRITE: u32 = 0x100;
 pub(super) const ACCESS_DEPTH_WRITE: u32 = 0x400;

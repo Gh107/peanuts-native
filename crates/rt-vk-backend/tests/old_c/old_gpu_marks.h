@@ -1,32 +1,10 @@
-// GPU time by step (DM_VK_GPUPROF=n, live): one frame in every n (n >= 1) gets a GPU timestamp after each full barrier the replay records (vka_barrier) and at the start of
-// each submission and of each part of one (vka_exec.c chunk). Every full barrier waits for all earlier work, so the time between two timestamps is the GPU time of what was
-// recorded between them: one render pass, or the clears / copies / uploads of one op. Once the frame's last submission is done the log gets one "gpu prof" block:
-// the frame's GPU time by kind (passes, dispatches, transfers, barriers with nothing between them) and the steps that cost most, each with the recording site of the barrier that
-// ended it (file:line), the draws in it and the pass's attachments. Gaps between submissions and parts (the GPU waiting for recording) are left out.
-// Each step also names what ran in it (vka_gp_note from vka_draw / vka_dispatch): vertex, mesh and compute counts and the most used shaders (geometry key / pixel key,
-// with their draws or workgroups); a "by compute shader" line sums the dispatch steps' time by compute shader key (every dispatch ends in a full barrier: its own step).
-// It costs a stall per profiled frame (timestamps), nothing when off (one cached switch read per submission).
-// DM_VK_GPUPROF_SPLIT=n (live, 0 = off): in the profiled frame only, a render pass is ended after every n draws (vka_exec.c chunk_check) and the next draw opens it again over
-// the same targets (loadOp LOAD, as DM_VK_CHUNK_PASS does), so each step holds n draws (one with n = 1) and the frame's draws get a GPU time each. A pass cannot be timed
-// inside on a tiler (its draws run bin by bin), so this is the per-draw split. Each split adds the pass's load and store (and on a tiler a binning pass) to its step: the
-// report takes the cheapest step of each pass shape as that overhead (the floor) and gives each draw key its time above it ("gpu prof split:" lines, by vertex / pixel
-// key pair and by pixel key). The profiled frame then costs far more than the others (thousands of passes); its relative split is what counts
-#include "vka.h"
-#include "../../include/pn_vk_backend.h"
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
+// SPDX-License-Identifier: GPL-3.0-only
+// The queries of DM_VK_GPUPROF as engine/gfx/vk_android/vka_gprof.c had them before src/diag/gpu_marks.rs, by igawa6. Only what it included is the comparison's: compare_gpu_marks.c.
 #define GPROF_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
 #define GPROF_LIVE_BOOL(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
 #define GPROF_LIVE_I32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
-#else
-#define GPROF_DBG(mask) (0)
-#define GPROF_LIVE_BOOL(field, def) ((int)(def))
-#define GPROF_LIVE_I32(field, def) ((int)(def))
-#endif
-#include <string.h>
-
 enum { NQ = 8192 };   // NQ: room for DM_VK_GPUPROF_SPLIT=1 over a frame of ~4,000 draws
 static PnVkbGpMark g_m[NQ]; static int g_n;
 static VkQueryPool g_qp; static int g_ok = -1; static double g_tick_ns;

@@ -58,8 +58,14 @@ class DiagnosticsOff(unittest.TestCase):
         self.assertEqual({k: sorted(v) for k, v in calls.items()}, {
             'pn_vkb_overlap_read': ['vka_draw.c'], 'pn_vkb_overlap_args': ['vka_draw.c'], 'pn_vkb_overlap_write': ['vka_shadow.c'],
             'pn_vkb_overlap_mark': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_queued': ['vka_exec.c'], 'pn_vkb_overlap_now': ['vka_exec.c'], 'pn_vkb_overlap_wait': ['vka_exec.c'],
-            'pn_vkb_overlap_op': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_record': ['vka_exec.c'], 'pn_vkb_overlap_span': ['vka_gprof.c'],
-            'pn_vkb_overlap_present': ['vka_present.c'], 'pn_vkb_overlap_stamp': ['vka_gprof.c'], 'pn_vkb_overlap_times': ['vka_gprof.c']})
+            'pn_vkb_overlap_op': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_record': ['vka_exec.c'],
+            'pn_vkb_overlap_present': ['vka_present.c']})
+        # the GPU profile's three are in Rust
+        text = (ROOT / 'crates/rt-vk-backend/src/diag/gpu_marks.rs').read_text(encoding='utf-8')
+        found = re.findall(r'\bpn_vkb_overlap_\w+(?=\()', text)
+        self.assertEqual(sorted(found), ['pn_vkb_overlap_span', 'pn_vkb_overlap_stamp', 'pn_vkb_overlap_times'])
+        for name in found:
+            self.assertRegex(text, r'if on\(PN_VKB_DIAG_ACCESS\) \{\n(\s*//.*\n)?\s*(unsafe \{ )?' + name + r'\(')
 
     def test_the_tail_release_costs_nothing_while_it_is_off(self):
         found = set()

@@ -257,6 +257,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
         },
     };
     pn_vkb_exec_device(&d);
+    pn_vkb_gp_install(V.props.limits.timestampPeriod, vka_rt_debug_flags, vka_draw_stats, &vka_n_rp, vka_exec_counts, vka_done, vka_enc_sync);
     dev = 1;
 }
 int vka_oq_on(void) { exec_setup(); return pn_vkb_oq_on(); }
@@ -352,7 +353,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     int gpu_time_job = 1;
     { char gb[16]; int nxhost_env_str(const char *key, char *out, size_t n); if (nxhost_env_str("DM_VK_GPU_TIME_JOB", gb, sizeof gb)) gpu_time_job = atoi(gb) != 0; }
     pn_vkb_times_begin(g_cb, k, g_job_frame_set && gpu_time_job ? g_job_frame : g_frame);
-    vka_gp_sub_begin(g_cb, g_frame);
+    g_profile_split = vka_gp_sub_begin(g_cb, g_frame);
     vka_enc_start(g_cb);
     vka_barrier(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
     if (!cont) { uint64_t tp0 = now_ns(); vka_tex_prepare(g_cb, reserved ? reserved : vka_fence_last() + 1); g_t_prep += now_ns() - tp0;   // inline submits are serialized; their commit takes the next fence
@@ -363,7 +364,6 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     const PnBackendDefaults *defaults = vka_hal_defaults();
     g_chunks = pn_vkb_chunks(SUB_LIVE(chunk_draws, -1), SUB_LIVE(chunk_first_draws, -1), defaults->chunk_draws_default,
                              defaults->chunk_first_default, defaults->chunk_pass_default, vka_hal_no_midpass_split());
-    g_profile_split = vka_gp_split();   // vka_gp_sub_begin selects the profiled frame and its split
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -482,7 +482,7 @@ int vka_rg_switches(struct PnRgShadowSwitches *s) {
 }
 // DM_VK_CHUNK_PASS=n (live; default from HAL, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the same targets (loadOp LOAD, after the pass end's barrier), so its contents and the draws' order are kept. A pass of 1,700 draws whose GPU work (14-18 ms) only began after all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU time (20.2-20.5 ms a frame with them, 20.8-21.0 without); with the GPU clock floor the GPU finished 6-10 ms after recording instead of 10-33
 static inline void chunk_check(void) {
-    int gs = g_profile_split;   // DM_VK_GPUPROF_SPLIT (vka_gprof.c): in the profiled frame a pass ends after every gs draws and opens again at the next one, with no new part
+    int gs = g_profile_split;   // DM_VK_GPUPROF_SPLIT: in the profiled frame a pass ends after every gs draws and opens again at the next one, with no new part
     if (gs > 0 && g_cb) {   // nd: draws in the open pass; ob: the draw about to come opens a pass (none open over its targets, or this split ended it)
         static uint64_t rp; static uint32_t nd; static int ob;
         if (vka_rp_open_for(&S.rt, S.has_rt)) {
