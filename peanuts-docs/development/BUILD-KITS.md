@@ -93,7 +93,7 @@ such a version. A proven core fix of the replay becomes every game's default wit
 ## Minimum app version
 
 A kit fix may hold what an older app of its line cannot read: a `patches.tsv` row kind, binding key, rule or table format its rewriter does not take, or
-a `profile.bin` of another schema, which its host refuses (`profile_rt.c` reads one schema only). From 0.2.0 on the manifest's ninth column, `min_app`,
+a `profile.bin` of another schema, which its host refuses (`rt-config` reads one schema only). From 0.2.0 on the manifest's ninth column, `min_app`,
 names the oldest app version that reads all of a kit: the highest of its line's first version (X.Y.0) and the first app versions of what it holds, which
 `kits/first-versions.tsv` lists (`patch_format`, `patch_row`, `binding_key`, `patch_rule`, `profile_schema`). The line's first version, not the
 building tree's: a kit fix built on a 0.2.3 tree that holds nothing new still says 0.2.0, so every app of the line keeps taking it.

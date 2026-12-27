@@ -10,9 +10,14 @@ The runtime's configuration in one place: the environment and profile values rea
 | Takes the place of | `getenv()` reads spread through `engine/` (`scripts/check_no_hotpath_env.py` refuses new ones); the switch tables of `packer/env_switches.py` read their defaults from here |
 | More | [runtime-config.md](../../peanuts-docs/development/core/runtime-config.md) |
 
+The generic host loads its binary profile and optional prewarm seed through the existing
+`engine/peanuts/profile/profile_rt.h` ABI. Regenerate both layouts after a schema change with
+`python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --write`.
+
 ## Tests
 
 ```sh
+sh scripts/check-runtime-profile.sh
 cargo test --manifest-path crates/Cargo.toml -p rt-config --locked
 python3 -m unittest packer/tests/test_env_switches.py packer/tests/test_auto_defaults.py tests/test_check_no_hotpath_env.py
 ```

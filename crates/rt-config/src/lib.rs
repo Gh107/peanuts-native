@@ -10,6 +10,9 @@ pub mod log;
 pub mod online;
 pub mod parse;
 pub mod policy;
+// The existing profile_rt.h declares these legacy symbols separately.
+/// cbindgen:ignore
+mod profile;
 pub mod session;
 pub mod strings;
 pub mod temp_dir;

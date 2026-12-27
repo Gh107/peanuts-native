@@ -11,7 +11,7 @@ game's `<title ID>.profile.bin` at run time, or `libnxhost_<title ID>.so` in a p
 | `import/` | the importer, `libnximport.so`: NSP, XCI and NCZ dumps to a `.nup` (keys, NCA, decryption, LZ4, checks), with C tests in `import/tests/` ([import/HOOKS.md](import/HOOKS.md)) |
 | `net/` | online play on Nextendo Network, off unless a profile allows it ([net/README.md](net/README.md)) |
 | `coop/` | Peanuts Co-op: a game's local wireless mode carried over IP, used by Peanuts Local ([coop/README.md](coop/README.md)) |
-| `profile/` | the generic host's runtime profile: `gen_runtime_profile.py` writes `<title ID>.profile.bin`, `profile_rt.c` reads it |
+| `profile/` | the generic host's runtime profile: `gen_runtime_profile.py` writes `<title ID>.profile.bin`, `rt-config` reads it |
 | `reuse/` | what a rebuild keeps from earlier builds: shaders, rewrites, split results, and `equiv.tsv` ([INCREMENTAL-BUILD.md](../../peanuts-docs/development/INCREMENTAL-BUILD.md)) |
 | `pack_worker/` | small native helpers of the phone's build (`nxpack_worker`, AES, Yaz0) |
 | `mods/` | `mod_shaders.py`: the shaders a files mod brings |

@@ -3,7 +3,7 @@
 # -PnxGenericHost=true for a real build. For every games/<id> profile (131 at this writing, plus any under DM_GAMES_DIR):
 #   1. games/game.py header <id> <tmp>/<id>/game_profile.h      -- the exact header the per-title Android host compiles today
 #   2. engine/peanuts/profile/gen_runtime_profile.py profile <id> <tmp>/<id>.profile.bin  -- the generic host's runtime data for the same title
-#   3. compiles dump_const (against step 1's header) and, once, dump_runtime (against profile_rt.c) -- both print every DM_GAME_* field as
+#   3. compiles dump_const (against step 1's header) and, once, dump_runtime (against rt-host) -- both print every DM_GAME_* field as
 #      "name=value" / "name[i]=..." text, in the same order
 #   4. diffs the two outputs field by field; any difference is a real behavior divergence the generic host would have, not a formatting quirk
 #   5. (found in review) gen_runtime_profile.py seed <id> <tmp>/<id>.seed, cmp'd against games/<id>/vk_prewarm.bin (or an empty file when the
@@ -11,8 +11,7 @@
 #   6. env_override (test/env_override.c), once: DM_<KEY>=0 / 1 replaces a loaded profile's default-on switch for one run (profile_rt_env_overrides)
 #
 # Exits non-zero on the first profile that fails gen_runtime_profile.py's own build guard (an unknown macro - see check-all) or whose dump or seed
-# differs. Prints one OK/FAIL line per title and a final count. Host compiler: cc (plain PC build, no NDK -- game_profile.h and profile_rt.c have no
-# Android dependency).
+# differs. Prints one OK/FAIL line per title and a final count. Host compiler: cc and Cargo (plain PC build, no NDK).
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -23,13 +22,18 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "gen_runtime_profile.py check-all (build guard: every profile's macros are known, and the layout size) ..."
 python3 engine/peanuts/profile/gen_runtime_profile.py check-all
-echo "gen_runtime_profile.py c-regions --check (the four C files match the generator's tables) ..."
+echo "gen_runtime_profile.py c-regions --check (the C and Rust files match the generator's tables) ..."
 python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --check
 
 python3 engine/peanuts/profile/gen_runtime_profile.py schema-stamp "$TMP/schema_stamp.h"
-$CC -O1 -I engine/peanuts/profile -I "$TMP" -c engine/peanuts/profile/profile_rt.c -o "$TMP/profile_rt.o"
-$CC -O1 -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/dump_runtime.c "$TMP/profile_rt.o" -o "$TMP/dump_runtime"
-$CC -O1 -Wall -Werror -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/env_override.c "$TMP/profile_rt.o" -o "$TMP/env_override"
+(cd crates && cargo build --locked --offline -p rt-host --message-format=json) > "$TMP/build.json"
+rt=$(python3 -c 'import json, sys
+for line in sys.stdin:
+    item = json.loads(line)
+    if item.get("target", {}).get("name") == "rt_host" and item["reason"] == "compiler-artifact":
+        print(item["filenames"][0])' < "$TMP/build.json")
+$CC -O1 -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/dump_runtime.c "$rt" -lpthread -ldl -lm -o "$TMP/dump_runtime"
+$CC -O1 -Wall -Werror -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/env_override.c "$rt" -lpthread -ldl -lm -o "$TMP/env_override"
 
 titles=$(python3 games/game.py list | cut -f1)
 checked=0

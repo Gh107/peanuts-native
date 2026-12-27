@@ -247,7 +247,7 @@ endfunction()
 # one libnxhost.so for every title (-PnxGenericHost=true), no per-title game_profile.h/vk_prewarm_seed.h custom
 # command: the include path points at engine/peanuts/profile's fixed stand-ins instead (game_profile_generic.h, vk_prewarm_seed_generic.h, both named
 # game_profile.h / vk_prewarm_seed.h on that path so dm.h's #include "game_profile.h" and vka_pso.c's #include "vk_prewarm_seed.h" need no edit), and
-# engine/peanuts/profile/profile_rt.c (the runtime loader) plus a schema stamp (one per build, not per title) are compiled in.
+# rt-config (the runtime loader) plus a schema stamp (one per build, not per title) are compiled in.
 function(nxhost_add_generic tgt)
   set(PROFILE_DIR ${ROOT}/engine/peanuts/profile)
   set(GEN_INC ${GEN}/generic)
@@ -260,7 +260,7 @@ function(nxhost_add_generic tgt)
     COMMAND ${Python3_EXECUTABLE} ${PROFILE_DIR}/gen_runtime_profile.py schema-stamp ${SCHEMA_H}
     DEPENDS ${PROFILE_DIR}/gen_runtime_profile.py ${ROOT}/games/game.py
     COMMENT "generic host schema stamp")
-  add_library(${tgt} SHARED ${HOST_C} ${GFX_C} ${ASM_OUT} ${PROFILE_DIR}/profile_rt.c ${SCHEMA_H})
+  add_library(${tgt} SHARED ${HOST_C} ${GFX_C} ${ASM_OUT} ${SCHEMA_H})
   target_link_libraries(${tgt} PRIVATE peanuts_rt)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)

@@ -1,5 +1,5 @@
 // the generic host's runtime game profile (one libnxhost.so for every title, -PnxGenericHost=true).
-// This struct is the binary layout `gen_runtime_profile.py` writes into each title's <id>.profile.bin (packed, no padding: every field below is read back
+// This struct is the binary layout `gen_runtime_profile.py` writes into each title's <id>.profile.bin (natural C alignment: every field below is read back
 // by profile_rt_load() with the same offsets, in the same order). Do not reorder or resize a field without bumping DM_PROFILE_SCHEMA_VERSION in
 // gen_runtime_profile.py and rebuilding every title's .profile.bin; a mismatched schema hash is refused at load (profile_rt_load returns an error string).
 #pragma once
@@ -16,11 +16,7 @@
 #define DM_PROFILE_FPS_STEPS_CAP 8
 #define DM_PROFILE_DRS_CTL_CAP 8
 
-// Natural C alignment, not packed (found in review: #pragma pack(1) let call sites take a typed pointer into an unaligned uint64_t field -
-// UB even though AArch64 tolerates the actual load). gen_runtime_profile.py's Packer mirrors these same alignment rules field by field when it writes a
-// title's profile.bin, so the two stay in step; DM_PROFILE_LAYOUT_SIZE (schema_stamp.h, generated) plus the _Static_assert in profile_rt.c is the backstop
-// if they ever drift (a same-size reorder would otherwise pass the plain sizeof check).
-
+// Natural C alignment keeps pointers to 64-bit fields aligned. The encoder mirrors it.
 typedef struct { char build[48]; char ver[16]; } dm_pf_display_version_t;
 typedef struct { char build[48]; uint64_t wfn, hfn; uint32_t w, h; } dm_pf_window_fn_t;
 typedef uint64_t dm_pf_mesh_prepass_cut_t[4];   // {prepass key, colour key, map, has} - exactly the DM_GAME_MESH_PREPASS_CUT row shape (uint64_t[][4]), so the
@@ -117,9 +113,7 @@ typedef struct {
 // END GENERATED: struct-fields
 } dm_game_profile_t;
 
-// A few checkpoints along the layout (found in review), so a field inserted or resized in the wrong place fails the build here, at the
-// exact field, rather than only showing up as a total-size mismatch (profile_rt.c's _Static_assert against DM_PROFILE_LAYOUT_SIZE) that still has to be
-// tracked down by hand.
+// Catch alignment drift before any caller takes a typed pointer.
 _Static_assert(offsetof(dm_game_profile_t, id) == 8, "magic+schema must be exactly 8 bytes before id");
 _Static_assert(offsetof(dm_game_profile_t, nmod) % 4 == 0, "nmod must be 4-byte aligned");
 _Static_assert(offsetof(dm_game_profile_t, modules) % 4 == 0, "modules[] must be 4-byte aligned (char[32] rows need no more)");
@@ -129,21 +123,24 @@ _Static_assert(offsetof(dm_game_profile_t, fps_steps) % 8 == 0, "dm_pf_fps_steps
 _Static_assert(offsetof(dm_game_profile_t, drs_ctl) % 8 == 0, "dm_pf_drs_ctl_t has uint64_t members: must be 8-byte aligned");
 _Static_assert(sizeof(dm_game_profile_t) % 8 == 0, "the whole struct must round to its own (8-byte) alignment, like any C array of it would");
 
+#if __has_include("schema_stamp.h")
+#include "schema_stamp.h"
+#ifdef DM_PROFILE_LAYOUT_SIZE
+_Static_assert(sizeof(dm_game_profile_t) == DM_PROFILE_LAYOUT_SIZE, "profile layout differs from the encoder");
+#endif
+#endif
+
 extern dm_game_profile_t g_profile;   // the loaded profile; zeroed (all "off"/0/"") until profile_rt_load succeeds
 
 // Loads path (a title's <id>.profile.bin, written at pack time by gen_runtime_profile.py) into g_profile. NULL on success, else a message for the
 // caller to LOG and refuse to start with (never falls back to defaults: a schema or bounds mismatch is a hard stop, not game-specific guessing).
 const char *profile_rt_load(const char *path);
 
-// Some profile switches (profile_rt.c env_keys) have an environment override, so a device A/B needs no rebuilt profile: DM_<KEY>=0 / 1
+// Some profile switches (rt-config) have an environment override, so a device A/B needs no rebuilt profile: DM_<KEY>=0 / 1
 // (env-<title ID>.txt; unset: the profile's value). Call right after profile_rt_load. Writes "KEY=v ..." for what it changed into msg ("" for nothing)
 void profile_rt_env_overrides(char *msg, size_t n);
 
-// The prewarm seed (crates/rt-pso/src/prewarm), loaded the same way instead of being compiled in as vk_prewarm_seed.h (game.py seed <id>.seed.bin,
-// a verbatim copy of the title's vk_prewarm.bin, empty when it has none). Sets dm_vk_prewarm_seed / dm_vk_prewarm_seed_len below - the same symbol names
-// vka_pso.c already uses from the compiled vk_prewarm_seed.h, so engine/peanuts/profile/vk_prewarm_seed_generic.h (the generic build's stand-in for that
-// header) needs no per-call-site edit there, only this one load call at host start (nxhost_main, beside profile_rt_load()). NULL on success (including
-// "this title has no seed"); otherwise a message for the caller to LOG with a [RED] line - never fatal, a missing seed only costs a slower warm-up.
+// Load the optional prewarm seed at startup. A read error is nonfatal and leaves the seed empty.
 const char *profile_rt_load_seed(const char *path);
 
 extern const unsigned char *dm_vk_prewarm_seed;   // NULL / 0 until profile_rt_load_seed runs, same as an empty compiled-in seed
