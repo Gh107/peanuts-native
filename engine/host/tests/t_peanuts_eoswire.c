@@ -1,6 +1,6 @@
 // The offline EOS stand-in's wiring in the host, with the real hle.c (named stubs, unimpl_c), loader.c (nro_import_stub, the refused rows), hle_ro.c (nn::ro) and
-// hle_eos.c (the switch, the lock, the log); t_eos_standin.c drives eos_standin.h alone, t_peanuts_nroarena.c the detection from nro.tsv. Each case runs in a child of its own,
-// since hle_eos.c reads DM_EOS_STANDIN once:
+// rt-horizon's eos.rs (the switch, the answers, the log), whose own tests drive it alone; t_peanuts_nroarena.c has the detection from nro.tsv. Each case runs in a child of its own,
+// since the stand-in reads DM_EOS_STANDIN once:
 //   1. no switch: an EOS_* stub bound before the modules were known answers 0 until the game's modules include the SDK, then the stand-in's answer (hle.c asks at the call);
 //   2. a name from an nn::ro lookup is the game's buffer, which it reuses: the stub keeps its own copy (the stand-in's answer and the stub hash are the first name's);
 //   3. the stand-in's module defines the SDK's exports only: a lookup of an EOS_* name the SDK does not export fails, as on Horizon;
@@ -66,7 +66,7 @@ static int case_default(void) {
     uint64_t ns = resolve_import(&g_main_mod, "EOS_Platform_GetNetworkStatus");
     CHECK(call_stub(ns, 0) == 0 && !eos_standin_on(), "before the modules are known (no SDK): an EOS_* stub answers 0, as the unimplemented stub");
     g_eos_sdk = 1;   // preload_nros found the SDK (t_peanuts_nroarena checks how)
-    CHECK(eos_standin_on() && call_stub(ns, 0) == EOS_NS_Offline, "the game's modules include the SDK: the same stub, bound earlier, now answers EOS_NS_Offline");
+    CHECK(eos_standin_on() && call_stub(ns, 0) == 1, "the game's modules include the SDK: the same stub, bound earlier, now answers EOS_NS_Offline");
     uint64_t other = resolve_import(&g_main_mod, "nnSomethingElse");
     CHECK(call_stub(other, 0) == 0, "a stub of another name is not the stand-in's");
 
@@ -80,7 +80,7 @@ static int case_default(void) {
     CHECK(h_ro_LookupSymbol(&p, "EOS_NotAnExport") != 0, "so does LookupSymbol");
     CHECK(h_ro_LookupModuleSymbol(&p, &eh, "nnMain") != 0, "a name that is not EOS_* fails");
     CHECK(h_ro_LookupSymbol(&p, "EOS_Initialize") == 0 && p, "LookupSymbol of an export: a stub");
-    CHECK(call_stub(p, 0) == EOS_R_Success, "EOS_Initialize through it: EOS_Success");
+    CHECK(call_stub(p, 0) == 0, "EOS_Initialize through it: EOS_Success");
     uint64_t opts[4] = {1};
     uint64_t plat = call_stub(plat_create, (uint64_t)(uintptr_t)opts);
     CHECK(plat != 0, "EOS_Platform_Create through the looked-up stub: a platform");
@@ -91,9 +91,9 @@ static int case_default(void) {
     CHECK(h_ro_LookupModuleSymbol(&p, &eh, buf) == 0, "LookupModuleSymbol EOS_EResult_IsOperationComplete from the game's buffer");
     uint64_t first = p;
     strcpy(buf, "EOS_Platform_GetApplicationStatus");   // the game reuses the buffer
-    CHECK(call_stub(first, EOS_R_OperationWillRetry) == 0, "the first stub answers as EOS_EResult_IsOperationComplete(EOS_OperationWillRetry) = 0, not as the buffer's new name");
+    CHECK(call_stub(first, 19) == 0, "the first stub answers as EOS_EResult_IsOperationComplete(EOS_OperationWillRetry) = 0, not as the buffer's new name");
     CHECK(h_ro_LookupModuleSymbol(&p, &eh, buf) == 0 && p != first, "the buffer's new name gets a stub of its own");
-    CHECK(call_stub(p, 0) == EOS_AS_Foreground, "which answers EOS_AS_Foreground");
+    CHECK(call_stub(p, 0) == 3, "which answers EOS_AS_Foreground");
     memset(buf, 'x', sizeof buf - 1); buf[sizeof buf - 1] = 0;
     CHECK(nro_import_stub("EOS_EResult_IsOperationComplete") == (void *)(uintptr_t)first, "the stub hash still finds the first name's stub after the buffer changed");
     CHECK(nro_import_stub("EOS_Platform_GetApplicationStatus") == (void *)(uintptr_t)p, "and the second's");
@@ -117,7 +117,7 @@ static int case_off(void) {   // 4. DM_EOS_STANDIN=0, a game whose modules inclu
 
 static int case_on(void) {   // 5. DM_EOS_STANDIN=1, a game without the SDK
     uint64_t ns = resolve_import(&g_main_mod, "EOS_Platform_GetNetworkStatus");
-    CHECK(!eos_sdk_in_modules() && eos_standin_on() && call_stub(ns, 0) == EOS_NS_Offline, "DM_EOS_STANDIN=1: the stand-in answers for a game without the SDK");
+    CHECK(!eos_sdk_in_modules() && eos_standin_on() && call_stub(ns, 0) == 1, "DM_EOS_STANDIN=1: the stand-in answers for a game without the SDK");
     return failed != 0;
 }
 

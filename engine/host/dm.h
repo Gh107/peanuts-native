@@ -102,7 +102,7 @@ void run_module_inits(void);
 module_t *nro_find(const uint8_t sha256[32]);   // the mapped NRO with this hash (loader.c)
 int nro_refused(const uint8_t sha256[32]);      // an NRO the pack refused (an online SDK, nro.tsv "refused")
 void *nro_import_stub(const char *name);       // what an import of name binds to when no module defines it, taken under the module lock (loader.c)
-int eos_standin_on(void);                      // the offline Epic Online Services stand-in answers (hle_eos.c, eos_standin.h): the game's modules include the SDK, DM_EOS_STANDIN overrides
+int eos_standin_on(void);                      // the offline Epic Online Services stand-in answers (rt-horizon eos.rs): the game's modules include the SDK, DM_EOS_STANDIN overrides
 int eos_sdk_in_modules(void);                  // the game's modules include the EOS SDK: a refused online-SDK row in nro.tsv, or an NRO exporting EOS_Platform_Create (loader.c)
 void nro_load(module_t *m);     // relocate an NRO against the loaded modules and bind the earlier modules' imports it defines (the caller runs its init)
 void nro_unload(module_t *m);   // take an NRO out of the lookups and bind the imports that pointed into it again

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	eos_defined			moved	crates/rt-horizon/src/eos.rs::pn_hz_eos_defined	crates/rt-horizon/src/eos.rs::only_the_sdks_exports_are_defined	

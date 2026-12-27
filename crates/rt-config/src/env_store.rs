@@ -187,6 +187,43 @@ pub fn queue_fence() -> bool {
     *ON.get_or_init(|| switch("DM_NVN_QUEUE_FENCE") == Some(true))
 }
 
+/// `DM_EOS_STANDIN`, read once: 1 turns the offline EOS stand-in on whatever the modules (`rt-horizon` `eos.rs`), any other
+/// value off; `None` when it is not set or empty.
+pub fn eos_stand_in() -> Option<bool> {
+    static FORCED: OnceLock<Option<bool>> = OnceLock::new();
+    *FORCED.get_or_init(|| forced(&get_var("DM_EOS_STANDIN")?))
+}
+
+fn forced(value: &str) -> Option<bool> {
+    (!value.is_empty()).then(|| atoi(value) == 1)
+}
+
+/// C's `atoi`.
+fn atoi(value: &str) -> i32 {
+    let blank = |c| matches!(c, '\t'..='\r' | ' ');
+    let value = value.trim_start_matches(blank);
+    let (sign, digits) = match value.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, value.strip_prefix('+').unwrap_or(value)),
+    };
+    let digits = digits.bytes().take_while(u8::is_ascii_digit);
+    digits.fold(0i64, |v, b| {
+        v.saturating_mul(10)
+            .saturating_add(sign * i64::from(b - b'0'))
+    }) as i32
+}
+
+#[test]
+fn the_switch_is_on_for_one_only() {
+    assert_eq!(forced(""), None);
+    for on in ["1", " 1", "\x0b+1x", "01", "4294967297"] {
+        assert_eq!(forced(on), Some(true), "{on:?}");
+    }
+    for off in ["0", "2", "-1", "on", " ", "99999999999999999999"] {
+        assert_eq!(forced(off), Some(false), "{off:?}");
+    }
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

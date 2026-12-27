@@ -66,7 +66,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	TMPDIR="$(abspath $(B))" $(B)/t_hid
 	$(B)/t_haptics
 	$(B)/t_guest_layout
-	$(B)/t_eos_standin
 	$(B)/t_pack_modules
 	$(B)/t_game_args
 	$(B)/t_android_av
@@ -161,7 +160,7 @@ NO_HOST_BUILD = t_altstack t_audio t_audio_device t_audio_stats t_codec_video t_
 no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD))
 run: $(B)/t_pack_modules
 run: $(B)/t_game_args
-$(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-deprecated-declarations -I.. $(GINC) -o $@ t_symbols.c $(call RT_LINK,memory) $(PLAT_LIB)
 .PHONY: symbols
 symbols: $(B)/t_symbols
@@ -202,14 +201,7 @@ $(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../hle_misc
 .PHONY: system-event
 system-event: $(B)/t_system_event
 	$(B)/t_system_event
-# the offline EOS stand-in's answers (eos_standin.h alone: no host, no game profile)
-run: $(B)/t_eos_standin
-$(B)/t_eos_standin: t_eos_standin.c ../eos_standin.h ../eos_exports.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -o $@ t_eos_standin.c
-.PHONY: eos-standin
-eos-standin: $(B)/t_eos_standin
-	$(B)/t_eos_standin
-$(B)/t_nro: t_nro.c ../loader.c ../hle_ro.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_nro: t_nro.c ../loader.c ../hle_ro.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-deprecated-declarations -I.. $(GINC) -o $@ t_nro.c $(call RT_LINK,memory) $(PLAT_LIB)
 .PHONY: nro
 nro: $(B)/t_nro
@@ -851,13 +843,13 @@ peanuts-host: peanuts-sync
 peanuts-nro: $(B)/t_peanuts_nroarena
 	$(B)/t_peanuts_nroarena "$(abspath $(B))" 2> $(B)/t_peanuts_nroarena.log
 peanuts-host: peanuts-nro
-# t_peanuts_eoswire: the offline EOS stand-in in the host (hle.c's stubs, loader.c, hle_ro.c, hle_eos.c): asked at the call, DM_EOS_STANDIN=0 and =1, a reused lookup name, an unknown name
+# t_peanuts_eoswire: the offline EOS stand-in in the host (hle.c's stubs, loader.c, hle_ro.c, rt-horizon eos.rs): asked at the call, DM_EOS_STANDIN=0 and =1, a reused lookup name, an unknown name
 .PHONY: peanuts-eoswire
 peanuts-eoswire: $(B)/t_peanuts_eoswire
 	$(B)/t_peanuts_eoswire 2> $(B)/t_peanuts_eoswire.log
 peanuts-host: peanuts-eoswire
-$(B)/t_peanuts_eoswire: t_peanuts_eoswire.c t_pn_force_none.c ../hle.c ../loader.c ../hle_ro.c ../hle_eos.c ../eos_standin.h ../eos_exports.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_eoswire.c t_pn_force_none.c ../hle_eos.c $(call RT_LINK,memory)
+$(B)/t_peanuts_eoswire: t_peanuts_eoswire.c t_pn_force_none.c ../hle.c ../loader.c ../hle_ro.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_eoswire.c t_pn_force_none.c $(call RT_LINK,memory)
 # t_peanuts_time: hle_time.c's steady and user clocks on a phone that sleeps and restarts (GitHub issue #329): no user clock change from sleep or a restart, spans of
 # the real time that passed, a custom time as the one user change, the old monotonic steady clock's time points as another clock
 .PHONY: peanuts-time

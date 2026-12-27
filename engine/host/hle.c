@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <time.h>
 #include "../gfx/vk_android/vk_android.h"   // direct guest Vulkan imports
+#include "../include/pn_horizon.h"
 
 // ---------- Unimplemented imports: named stubs (the statically assembled stub table in entry.S, the k-th = movz x9,#k; b unimpl_entry) ----------
 #define MAX_STUB 4096                 // Matches the .rept count in entry.S
@@ -11,13 +12,11 @@ static const char *g_stub_name[MAX_STUB];
 static uint8_t g_stub_seen[MAX_STUB];
 extern uint64_t unimpl_stubs[MAX_STUB];   // 8 bytes per stub
 
-static uint8_t g_stub_eos[MAX_STUB];       // an EOS_* stub, which the offline EOS stand-in answers when it is on (hle_eos.c: for a game whose modules include the EOS SDK)
-// The stand-in is hle_eos.c's; units linked without it (host unit tests) take these, with the stand-in off
-__attribute__((weak)) int eos_standin_on(void) { return 0; }
-__attribute__((weak)) uint64_t eos_standin_call(const char *name, const uint64_t *regs, int first) { (void)name; (void)regs; (void)first; return 0; }
+static uint8_t g_stub_eos[MAX_STUB];       // an EOS_* stub, which the offline EOS stand-in answers when it is on (rt-horizon eos.rs: for a game whose modules include the EOS SDK)
+int eos_standin_on(void) { return pn_hz_eos_on(eos_sdk_in_modules()); }
 
 uint64_t unimpl_c(unsigned idx, uint64_t *regs) {
-    if (g_stub_eos[idx] && eos_standin_on()) { int first = !g_stub_seen[idx]; g_stub_seen[idx] = 1; return eos_standin_call(g_stub_name[idx], regs, first); }
+    if (g_stub_eos[idx] && eos_standin_on()) { int first = !g_stub_seen[idx]; g_stub_seen[idx] = 1; return pn_hz_eos_call(g_stub_name[idx], regs, first); }
     if (!g_stub_seen[idx]) {   // once per stub (a counter in the byte wrapped every 256 calls: Ace Attorney Investigations Collection calls nnProfilerRecordHeartbeat every frame)
         g_stub_seen[idx] = 1;
         LOG("UNIMPL %s (x0=%#llx x1=%#llx x2=%#llx)", g_stub_name[idx], regs[0], regs[1], regs[2]);

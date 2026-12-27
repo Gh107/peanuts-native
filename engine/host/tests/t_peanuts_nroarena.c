@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
     CHECK(g_no_nro_tsv == 1, "a pack without nro.tsv: the line waits for the game's first ro call");
     nro_refused((const uint8_t[32]){0}); nro_refused((const uint8_t[32]){0});
     CHECK(g_no_nro_tsv == 2, "the missing-manifest line is said at the first ro call, once");
-    CHECK(eos_sdk_in_modules(), "a refused row of the EOS SDK puts the offline EOS stand-in on (hle_eos.c)");
+    CHECK(eos_sdk_in_modules(), "a refused row of the EOS SDK puts the offline EOS stand-in on");
     uint8_t *t = dm_module_arena_tail(PAGE);
     CHECK(t == g_arena_end && !t[0] && (t[0] = 1), "the pages after the last module are handed out and writable");
     pid_t c = fork();

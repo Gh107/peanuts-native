@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	call			gone			replaced by Game::call of the tests in crates/rt-horizon/src/eos.rs
+function	call8			gone			replaced by Game::call of the tests in crates/rt-horizon/src/eos.rs
+function	cb16			gone			replaced by note_at_16 of the tests in crates/rt-horizon/src/eos.rs
+function	cb8			gone			replaced by note_at_8 of the tests in crates/rt-horizon/src/eos.rs
+function	cb_reenter			gone			replaced by the test a_delegate_may_call_the_sdk in crates/rt-horizon/src/eos.rs
+function	main			gone			replaced by the tests of crates/rt-horizon/src/eos.rs, one for each thing it checked
+function	on_login			gone			replaced by note_at_8 of the tests in crates/rt-horizon/src/eos.rs

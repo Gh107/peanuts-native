@@ -1104,6 +1104,29 @@ typedef struct PnOodle {
     uint64_t decode_some;
 } PnOodle;
 
+/**
+ * How many completions and refusals there were.
+ */
+typedef struct PnEosCounts {
+    /**
+     * Completions queued so far, and of those the ones a Tick took.
+     */
+    uint64_t queued;
+    uint64_t delivered;
+    /**
+     * Completions dropped: their platform was released, or the SDK shut down.
+     */
+    uint64_t dropped;
+    /**
+     * Objects refused because every one is in use.
+     */
+    uint64_t exhausted;
+    /**
+     * Completions waiting for a Tick now.
+     */
+    uint64_t pending;
+} PnEosCounts;
+
 typedef struct PnEventFd {
     uint64_t count;
     bool used;
@@ -2270,6 +2293,39 @@ bool pn_hz_oodle_find(const struct PnMainImage *m,
  */
 int pn_hz_oodle_compressor(const uint8_t *c,
                            int64_t n);
+
+/**
+ * Whether the stand-in answers. `sdk`: the game's modules include the EOS SDK (`loader.c` `eos_sdk_in_modules`: a refused online-SDK row in
+ * nro.tsv, or an NRO that exports `EOS_Platform_Create`). `DM_EOS_STANDIN=0` keeps such a game on the refused-load path (RegisterModuleInfo and
+ * LoadModule fail, every `EOS_*` import is a stub that returns 0), `DM_EOS_STANDIN=1` turns it on whatever the modules. The switch is read once,
+ * and the first answer is logged.
+ */
+bool pn_hz_eos_on(bool sdk);
+
+/**
+ * Whether the SDK's NRO exports `name`. Any other `EOS_*` name is not defined, and a lookup of it fails as on Horizon; an import of one still binds
+ * to a stub, which the stand-in answers by its name's pattern.
+ *
+ * # Safety
+ * `name` is NULL or a C string.
+ */
+bool pn_hz_eos_defined(const char *name);
+
+/**
+ * Answers one call of the `EOS_*` function `name` with the argument registers x0-x3; `first`: the first through its stub, which is logged. A Tick
+ * calls the game's delegates before it returns, outside the lock, since they may call the SDK again.
+ *
+ * # Safety
+ * `name` is a C string, `args` has four elements, and they are what the game called the function with.
+ */
+uint64_t pn_hz_eos_call(const char *name,
+                        const uint64_t *args,
+                        bool first);
+
+/**
+ * What the stand-in counted so far, for the comparison with the C it was ported from (`tests/old_c/compare_eos.c`).
+ */
+struct PnEosCounts pn_hz_eos_counts(void);
 
 /**
  * Makes an eventfd: its descriptor, or -1 when all are open.
