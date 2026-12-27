@@ -54,7 +54,7 @@ permissive licences (the library links those its Android target needs: the proc-
 
 Local wireless play between devices runs on pokopia-native's co-op module (`engine/peanuts/coop`, its `windows/src/coop` at
 commit 035bd9c, MIT: "Copyright (c) 2026 the pokopia-native contributors" with the MIT permission notice in
-[`LICENSE`](../engine/peanuts/coop/LICENSE); its room code, handshake and message tags are now `crates/rt-horizon/src/coop_auth.rs`, and its DNS-SD TXT, address ranking and name rules are now `crates/rt-horizon/src/coop_disc.rs`), as [Recompia](https://github.com/Dittobyte/Recompia) carries it at 75dae2f2. Recompia's relay UDP
+[`LICENSE`](../engine/peanuts/coop/LICENSE); its room code, handshake and message tags are now `crates/rt-horizon/src/coop_auth.rs`, its DNS-SD TXT, address ranking and name rules are now `crates/rt-horizon/src/coop_disc.rs`, and its address classes, config parsing, passphrase hash, `NetworkInfo` build/check and scan filter are now `crates/rt-horizon/src/coop_ldn.rs`), as [Recompia](https://github.com/Dittobyte/Recompia) carries it at 75dae2f2. Recompia's relay UDP
 extension in it (marked "relay UDP extension") comes from a GPL-3.0 repository, which the GPL-3.0 APK already covers. What was left out and the
 local changes are in the module's [README](../engine/peanuts/coop/README.md). Thanks to them.
 

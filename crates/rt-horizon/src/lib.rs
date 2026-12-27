@@ -18,6 +18,7 @@
 //! - [`coop_auth`]: internet play's room code, link keys and message tags (`engine/peanuts/coop`).
 //! - [`coop_mpnet`]: transport framing, validation, rate limits and host slot/backoff helpers (`engine/peanuts/coop/coop_mpnet.c`).
 //! - [`coop_disc`]: DNS-SD LAN discovery TXT records, address ranking, candidate selection and names (`engine/peanuts/coop/coop_disc.c`).
+//! - [`coop_ldn`]: co-op address classes, config parsing, passphrase hash, `NetworkInfo` build/check and scan filter (`engine/peanuts/coop/coop_ldn.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
@@ -75,8 +76,9 @@ pub mod cheat_vm;
 pub mod clock;
 pub mod console_six_axis;
 pub mod coop_auth;
-pub mod coop_mpnet;
 pub mod coop_disc;
+pub mod coop_ldn;
+pub mod coop_mpnet;
 pub mod decoder_search;
 pub mod eos;
 pub mod eventfd;
