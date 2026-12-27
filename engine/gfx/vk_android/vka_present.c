@@ -29,11 +29,9 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
 __attribute__((weak)) void dm_guest_frame_tick(void) {}   // nvn_present.c's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
 __attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // the stats block's corner chosen in the launcher (crates/rt-companion/src/graph.rs); absent in a build without engine/peanuts
-
 // ---------- The window ----------
 #include "vka_guest_wsi.h"  // the guest swapchain may reference the window without an NVN present thread.
 static guest_window_state g_guest_window;
@@ -504,6 +502,7 @@ static int present_one(const pq_item *it) {
         pn_sched_acq_wait_note(aw, ar != VK_SUCCESS);
         g_fg_acq_ns += aw;   // the display holding the image back, as a wait inside the acquire is
     }
+    // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain_until): on Turnip the driver would hold the copy back behind the gated work while Android already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; the HAL's present_gate_wait_ms: 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
     double gw_ms = present_gate_wait_ms();
     uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(), gw_until = gw_t0 + gw_ns; int gw_had = 0, gw_left = 0;   // (the deadline can pass while the queue lock is dropped)
     for (;;) {
@@ -691,6 +690,7 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_present();
     pq_item *it = &g_pq[(tk - 1) % PQ];
     it->t = *t; it->period = period_s; it->has_crop = crop != NULL; if (crop) memcpy(it->crop, crop, sizeof it->crop);
+    // The last submission handed to the queue, not the last fence reserved: a submission another thread is still recording (its fence taken at the top of gpb_sub_commit) would be queued after this copy, which then waits for it forever (a wait-before-signal on one queue). On the Adreno 840 phone that froze the queue while the first level loaded (fence N+2 never reached at N, android-perf c1ff15fa, three runs), and the compositor waiting on the frame restarted the system server
     it->ticket = tk; it->fence = vka_fence_queued(); it->src = NULL; it->hold = 0; it->pin = pin;   // it->pin
     uint64_t res = vka_fence_last();
     if (res > it->fence && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;

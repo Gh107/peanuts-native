@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Hokkaido contributors (the compute mesh emulation: pavelgajdo/Hokkaido #569 per-submission arena, #642 descriptor budget)
 // SPDX-FileCopyrightText: Copyright 2026 Banana Native (this port)
 // SPDX-License-Identifier: GPL-3.0-or-later
+// NVN2 task and mesh draws through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute"), the Vulkan side that is not a draw: each task / mesh shader's compute form and vertex shader (made from the library's own modules by vka_memu_spv.c, as derived shaders with keys of their own, so the pipeline cache and the prewarm list keep them), the arena the converted modules write into (device-local, one per submission in flight, grown when a submission asked for more), and the helper passes (memu/memu_setup.comp, memu/memu_dist.comp). The batches of a pass's draws are vka_draw.c's (vka_memu_draw.inc); the look-ahead that finds them is vka_exec.c's memu_scan. GPL-3.0-or-later: see vka_memu_abi.h.
 #include "vka.h"
 #include "vka_memu.h"
 #include "vka_memu_abi.h"
@@ -185,7 +186,6 @@ void vka_memu_retire(uint64_t fence) {
     if (g_cur >= 0) { g_ar[g_cur].fence = fence; g_ar[g_cur].used = 0; g_cur = -1; }
     if (fence > g_last_fence) g_last_fence = fence;
 }
-
 // Helper passes
 int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layout, VkDescriptorSetLayout *dsl) {
     static int state; static VkPipeline ps, pd; static VkPipelineLayout pl; static VkDescriptorSetLayout sl;

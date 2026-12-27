@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	arena_free		526d5fe78b	gone			replaced by single shared mesh arena (g_big, fence-retired g_old ring, and per-sub control buffers) in vka_memu.c
+function	arena_make		526d5fe78b	gone			replaced by single shared mesh arena allocation and doubling growth (big_grow) in vka_memu.c

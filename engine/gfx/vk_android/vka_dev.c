@@ -161,8 +161,7 @@ static void fp_wrap_compiles(void) {
     if ((g_cgp = vk.vkCreateGraphicsPipelines)) vk.vkCreateGraphicsPipelines = fp_cgp;
     if ((g_ccp = vk.vkCreateComputePipelines)) vk.vkCreateComputePipelines = fp_ccp;
 }
-
-// DM_VK_DESC_LOCK: serialize descriptor writes on Qualcomm drivers before 512.800 (see peanuts-docs/reference/rendering.md).
+// DM_VK_DESC_LOCK, descriptor writes one thread at a time on Qualcomm's driver before 512.800 (#888, #907, peanuts-docs/reference/rendering.md) The encoder thread (vka_enc.c) makes the replay's vkCmdPushDescriptorSetKHR calls while the replay thread goes on with its own vkUpdateDescriptorSets (texture pool, sets of layouts past maxPushDescriptors, the presenter's). Vulkan allows that: the two calls name different objects. 512.676.53 (AYN Thor) crashed in one place shared by both calls (vulkan.adreno.so+0x1ed124, a read at 0xa8: once from vkCmdPushDescriptorSetKHR on vk-enc, four times from vkUpdateDescriptorSets on vk-replay, TRIANGLE STRATEGY), and never with the encoder off (DM_VK_ENC=0) or with descriptor sets in place of pushes (DM_VK_PUSH_DESC=0), the two ways that leave one thread writing descriptors. The games that drew wrong with push descriptors on those drivers (flicker, whiteout, lighting) did so in the same state. So on those drivers every vkUpdateDescriptorSets and vkCmdPushDescriptorSetKHR of the vk table takes one mutex: the driver never writes descriptors on two threads at once, and push descriptors stay (descriptor sets cost Breath of the Wild about 45 % more replay CPU on 512.676). Unset: on with Qualcomm's own driver before 512.800 (the HAL's qcom_old: vka_hal_defaults), off elsewhere; DM_VK_DESC_LOCK=0 / 1 (restart) turns it off or on with any driver
 static pthread_mutex_t g_desc_mu = PTHREAD_MUTEX_INITIALIZER;
 static PFN_vkUpdateDescriptorSets g_desc_upd; static PFN_vkCmdPushDescriptorSetKHR g_desc_push;
 static PFN_vkDestroyImageView g_desc_div;
@@ -206,7 +205,6 @@ static void desc_lock_install(const char *driver_name) {
 static void push_storage_install(void) {
     pn_hal_push_storage_install((void **)&vk.vkCreateCommandPool, (void **)&vk.vkDestroyCommandPool, DEV_CFG(dev.push_storage, -1), vka_hal_defaults()->qcom_old);
 }
-
 static int init_once(void) {
     void *lib = vka_driver_open();   // DM_VK_DRIVER: a custom driver through libadrenotools (vka_driver.c); NULL = the system's
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
@@ -264,7 +262,6 @@ static int init_once(void) {
       V.sparse_res = pf.sparseBinding && pf.sparseResidencyImage2D && sp->residencyStandard2DBlockShape && sp->residencyNonResidentStrict && V.qf < nq && (qp[V.qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT); }
     free(qp);
     if (V.qf == UINT32_MAX) { VRED("no graphics + compute queue family"); return 0; }
-
     uint32_t nde = 0; vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, de);
     static const char *dext[40]; uint32_t ndext = 0;   // PEANUTS: 40 (includes Vulkan 1.2 KHR/EXT fallbacks)
@@ -571,7 +568,7 @@ static int init_once(void) {
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
-    // Probe unadvertised placed-map support (whole allocations only, no unmap-reserve).
+    // A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the extension (whole allocations only, no unmap-reserve).
     if (!V.placed && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) V.placed = vka_placed_probe();
     if (!V.placed && x_fd && vka_fd_enabled()) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, 0, why, sizeof why);
@@ -948,6 +945,29 @@ static VkResult submit_x(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, co
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("a submission");
     return r;
 }
+enum { CW_MAX = 64 };
+static pthread_mutex_t g_cw_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_cw_fences[CW_MAX], g_cw_max;
+static int gate_cw_enter(uint64_t fence) {
+    pthread_mutex_lock(&g_cw_mu);
+    int slot = -1;
+    for (int i = 0; i < CW_MAX; i++) if (!g_cw_fences[i]) { slot = i; break; }
+    if (slot >= 0) { g_cw_fences[slot] = fence; if (fence > g_cw_max) g_cw_max = fence; }
+    pthread_mutex_unlock(&g_cw_mu);
+    return slot;
+}
+static void gate_cw_leave(int slot) {
+    if (slot < 0) return;
+    pthread_mutex_lock(&g_cw_mu);
+    g_cw_fences[slot] = 0;
+    uint64_t m = 0;
+    for (int i = 0; i < CW_MAX; i++) if (g_cw_fences[i] > m) m = g_cw_fences[i];
+    g_cw_max = m;
+    pthread_mutex_unlock(&g_cw_mu);
+}
+static uint64_t gate_cw_get(void) {
+    pthread_mutex_lock(&g_cw_mu); uint64_t m = g_cw_max; pthread_mutex_unlock(&g_cw_mu); return m;
+}
 // The queue idle, bounded by the hang time; CPU waits open stuck gates before waiting for vkQueueWaitIdle.
 int vka_queue_idle(void) {
     if (vka_hung()) return 0;
@@ -1030,29 +1050,6 @@ uint64_t vka_done(void) { return __atomic_load_n(&g_done, __ATOMIC_ACQUIRE); }
 uint64_t vka_released(void) {
     uint64_t r = __atomic_load_n(&g_released, __ATOMIC_ACQUIRE), d = vka_done();
     return r > d ? r : d;
-}
-enum { CW_MAX = 64 };
-static pthread_mutex_t g_cw_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_cw_fences[CW_MAX], g_cw_max;
-static int gate_cw_enter(uint64_t fence) {
-    pthread_mutex_lock(&g_cw_mu);
-    int slot = -1;
-    for (int i = 0; i < CW_MAX; i++) if (!g_cw_fences[i]) { slot = i; break; }
-    if (slot >= 0) { g_cw_fences[slot] = fence; if (fence > g_cw_max) g_cw_max = fence; }
-    pthread_mutex_unlock(&g_cw_mu);
-    return slot;
-}
-static void gate_cw_leave(int slot) {
-    if (slot < 0) return;
-    pthread_mutex_lock(&g_cw_mu);
-    g_cw_fences[slot] = 0;
-    uint64_t m = 0;
-    for (int i = 0; i < CW_MAX; i++) if (g_cw_fences[i] > m) m = g_cw_fences[i];
-    g_cw_max = m;
-    pthread_mutex_unlock(&g_cw_mu);
-}
-static uint64_t gate_cw_get(void) {
-    pthread_mutex_lock(&g_cw_mu); uint64_t m = g_cw_max; pthread_mutex_unlock(&g_cw_mu); return m;
 }
 static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) {   // mark: g_done or g_released
     if (!timeout_ns) return 0;
@@ -1172,6 +1169,7 @@ static void gate_poll_locked(void) {
     while (g_gate_out < g_gate_in) {
         gate_t *x = &g_gate[g_gate_out % NGATE];
         if (gate_pred(*x->w, x->mode, x->value)) { gate_open_locked(0); continue; }
+        // Its time runs only once the GPU has done the work before it: the CPU's signal may itself wait for that work (Ocarina of Time signals after its SyncWait on the previous frame, which took 260-290 ms in heavy frames on Turnip v32: a clock from the gate's start banned its word there)
         if (!x->t_idle && vka_done() >= x->pre) x->t_idle = now_ns();
         if (cpu_ns && x->t_idle && gate_cw_get() >= x->fence) {
             if (!x->t_cpu) x->t_cpu = now_ns();
@@ -1186,7 +1184,7 @@ static void gate_poll_locked(void) {
         break;
     }
 }
-// Pause gate timers while the host stalls the present path (e.g. framegen chain rebuild).
+// The host's own stalls of the present path (vka_gate_host_stall): the game's thread waits for the present thread (vka_present_reserve, 8 frames in flight), so while that thread does long work of the host's (frame generation's chain, vka_framegen.c rebuild: 327 ms at 2560x1440 on the Adreno 740) the CPU cannot reach the signal a gate waits for. Super Mario Bros. Wonder's program 1 turned frame generation on mid-run: a gate waited 200 ms with the GPU idle, opened by its time and banned its event for the rest of the run, though the CPU was only held by the host. While a stall lasts a gate's time does not run; it starts again when the stall ends
 void vka_gate_host_stall(int on) { atomic_fetch_add(&g_gate_hold, on ? 1 : -1); }
 static void *gate_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-gate"); vka_fp_host("vk-gate");
@@ -1246,7 +1244,7 @@ void vka_gate_cpu_wait(uint64_t fence) {   // (the gate thread looks: gate_poll_
     pthread_mutex_lock(&g_gmu); pthread_cond_broadcast(&g_gcv); pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_stats(uint64_t *n_word, uint64_t *n_cpu, uint64_t *n_time, uint64_t *wait_ns) { *n_word = g_gate_nw; *n_cpu = g_gate_nc; *n_time = g_gate_nt; *wait_ns = g_gate_ns; }
-// On emulated timelines (Turnip/KGSL), wait for pending gates before present so the copy hits the kernel before vkQueuePresentKHR.
+// A present while a gate is pending, on a driver that emulates timeline semaphores (Turnip on KGSL): its queue holds back a submission that waits for a value the host has not signaled yet, and every submission after it (Mesa vk_queue.c, VK_QUEUE_SUBMIT_MODE_DEFERRED), so the present's copy too when the replay has already handed over the next frame's gated work. vkQueuePresentKHR then takes the copy's fence before the copy reached the kernel and gets none (tu_knl_kgsl.cc kgsl_syncobj_export: a sync object not yet submitted exports -1, "done"), and Android shows the swapchain image before the frame is in it: an earlier frame, or a half-copied one (tearing and frames out of order on Turnip since the gates came; a screenshot does not show it). vka_gate_pending: gates added and not yet opened. vka_gate_drain_until: waits until none is pending or the present's deadline passes (a gate opens a millisecond or two after the frame before it ends). Returns those still pending.
 int vka_gate_pending(void) { return g_gate_up > 0 ? atomic_load(&g_gate_pend) : 0; }
 int vka_gate_drain_until(uint64_t deadline_ns) {
     if (g_gate_up <= 0) return 0;
