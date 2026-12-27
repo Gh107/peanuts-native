@@ -69,7 +69,7 @@
 #define PN_AUDIO_CONCEAL_FRAMES 144
 
 /**
- * More channels than this: the gap is zero-filled, as without concealment.
+ * More channels than this: the gap stays silent, as without concealment.
  */
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
@@ -1663,7 +1663,7 @@ bool pn_sched_audio_gap_report(struct PnAudioGapStats *s,
                                struct PnAudioGapReport *out);
 
 /**
- * C entry: `buf` holds `(data + gap) * ch` samples.
+ * C entry: `buf` holds `(data + gap) * ch` samples, those of the gap zeroed.
  * # Safety
  * `c` is null or points to a valid state; `buf` is null or valid for reads and writes of `(data + gap) * ch` samples and does not
  * overlap `*c`.
