@@ -285,6 +285,13 @@ ICONS = {
 
     # Peanuts Online (the game page's tile and area, consent, Who can join)
     "globe": [("s", circle(12, 12, 8.5)), ("s", "M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5Z")],
+    # Online providers (Users -> Online, Online services, sign-in header, game page switch)
+    "rustendo": [("s", circle(12, 12, 9.25)),
+                 ("k", "M13 12.92C12.92 13.01 14.86 14.16 15.01 14.23C15.53 14.5 16.33 14.84 16.91 14.85C17.11 14.85 17.67 14.62 17.51 14.99C17.39 15.27 16.76 15.82 16.5 16.02C16.11 16.29 15.06 16.85 14.6 16.85C14.25 16.84 13.21 15.97 12.92 15.71C12.45 15.3 11.19 13.87 10.71 13.72C10.61 13.69 10.17 13.65 10.15 13.75C10.1 14.3 10.08 14.86 9.99 15.4C9.93 15.75 9.94 16.01 9.6 16.2C8.99 16.54 7.85 16.79 7.16 16.73C6.44 16.67 6.89 16.3 7.06 15.9C7.77 14.25 7.9 10.97 7.11 9.35C7.02 9.17 6.68 8.73 6.78 8.57C6.81 8.51 7.49 8.21 7.61 8.16C9.2 7.5 11.47 7.01 13.12 7.65C15.77 8.67 15.41 11.92 13 12.92ZM10.95 9.12C10.71 9.14 10.18 9.21 10.12 9.48L10.16 12.07C10.26 12.21 11.25 11.97 11.43 11.91C13.34 11.24 13.13 8.91 10.95 9.12Z")],
+    "openpak": [("s", "M7.46 18.16L5.89 15.91C3.35 12.28 4.18 8.81 7.43 6.54L8.56 5.75C10.68 4.26 13.02 4.02 14.97 5.08"),
+                ("s", "M16.54 5.84L18.11 8.09C20.65 11.72 19.82 15.19 16.57 17.46L15.44 18.25C13.32 19.74 10.98 19.98 9.03 18.92"),
+                ("k", circle(10.13, 13.31, 1.55)),
+                ("k", circle(13.87, 10.69, 1.55))],
 
     # Play together: the feature marks. Peanuts Local is the nut reaching the devices around it, Peanuts Online the nut with a ring around the world and
     # a dot on it (the ring: an ellipse 10.2 by 3.5 about the centre, tilted 24° up to the right; its back half stops where it passes behind the nut)

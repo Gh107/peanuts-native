@@ -20,6 +20,10 @@ public final class OnlineText {
     public static final String SIGNING_IN = "Signing in";
     public static final String SIGN_IN = "Sign in", VERIFY = "Verify";
     public static final String EMAIL_OR_HANDLE = "Email or handle", PASSWORD = "Password";
+    public static final String SHOW_PASSWORD = "Show password", HIDE_PASSWORD = "Hide password";
+    public static final String PASSWORD_NOTE = "Your password is sent once over HTTPS and is never saved on this device.";
+    public static final String SIGN_IN_NETWORK = "Could not reach the server. Check the internet connection and try again.";
+    public static final String SIGN_IN_FAILED = "Sign-in did not finish. Try again.";
     public static final String TWO_FACTOR_TITLE = "Two-step code";
     public static final String TWO_FACTOR_HINT = "6-digit code or recovery code";
     public static final String CREDENTIALS_WRONG = "Wrong email or password.";
@@ -43,6 +47,7 @@ public final class OnlineText {
     public static final String RESET_SERVER = "Use default server";
     public static final String ONLINE_PLAY = "Online play", GAMES = "Games that play online", GAMES_NONE = "None in the library";
     public static final String FRIENDS_AND_ACTIVITY = "Friends and activity", FRIENDS = "Friends", SHOW_PLAYING = "Show friends what I play", PLAY_HISTORY = "Play history";
+    public static final String REFRESH = "Refresh", PENDING = "Pending", YOUR_FRIEND_CODE = "Your friend code";
     public static final String CHANGE_FLAG = "Change flag", PHONE_OWN = "Use the phone's own", FLAG_PICK = "Your flag in games";
     public static final String FLAG_NONE = "Your flag in games: none yet";
     public static final String OPEN_ACCOUNT = "Opens the account's page";

@@ -188,6 +188,67 @@ pub unsafe extern "C" fn pn_rt_online_decode_pin(
     .unwrap_or(false)
 }
 
+/// Returns `true` when `host` matches a comma-separated redirect suffix list or exact host list.
+pub fn host_matches_redirect_lists(host: &str, suffixes_csv: &str, exact_csv: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    for raw in suffixes_csv.split(',') {
+        let dom = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+        if dom.is_empty() {
+            continue;
+        }
+        if h == dom
+            || (h.len() > dom.len()
+                && h.ends_with(&dom)
+                && h.as_bytes()[h.len() - dom.len() - 1] == b'.')
+        {
+            return true;
+        }
+    }
+    for raw in exact_csv.split(',') {
+        let ex = raw.trim().to_ascii_lowercase();
+        if !ex.is_empty() && h == ex {
+            return true;
+        }
+    }
+    false
+}
+
+/// C ABI wrapper for [`host_matches_redirect_lists`].
+///
+/// # Safety
+///
+/// `host`, `suffixes_csv`, and `exact_csv` must be null or valid NUL-terminated UTF-8 C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_online_host_matches_redirect(
+    host: *const c_char,
+    suffixes_csv: *const c_char,
+    exact_csv: *const c_char,
+) -> bool {
+    catch_unwind(|| {
+        if host.is_null() {
+            return false;
+        }
+        let Ok(h) = (unsafe { CStr::from_ptr(host) }).to_str() else {
+            return false;
+        };
+        let sfx = if suffixes_csv.is_null() {
+            ""
+        } else {
+            (unsafe { CStr::from_ptr(suffixes_csv) }).to_str().unwrap_or("")
+        };
+        let ex = if exact_csv.is_null() {
+            ""
+        } else {
+            (unsafe { CStr::from_ptr(exact_csv) }).to_str().unwrap_or("")
+        };
+        host_matches_redirect_lists(h, sfx, ex)
+    })
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +321,18 @@ mod tests {
             assert!(!pn_rt_online_decode_pin(b64.as_ptr().cast(), 0, out.as_mut_ptr()));
             assert!(!pn_rt_online_decode_pin(b64.as_ptr().cast(), b64.len(), ptr::null_mut()));
         }
+    }
+
+    #[test]
+    fn matches_dynamic_redirect_lists() {
+        let sfx = ".minecraft.net, .battle.net , ";
+        let exact = "api.minecraftservices.com, auth.example.org";
+        assert!(host_matches_redirect_lists("minecraft.net", sfx, exact));
+        assert!(host_matches_redirect_lists("API.MINECRAFT.NET", sfx, exact));
+        assert!(host_matches_redirect_lists("eu.battle.net", sfx, exact));
+        assert!(!host_matches_redirect_lists("notminecraft.net", sfx, exact));
+        assert!(host_matches_redirect_lists("api.minecraftservices.com", sfx, exact));
+        assert!(!host_matches_redirect_lists("sub.api.minecraftservices.com", sfx, exact));
+        assert!(!host_matches_redirect_lists("anything.example", "", ""));
     }
 }

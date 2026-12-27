@@ -392,7 +392,8 @@ public final class PUi {
             TextView s = text(c, subtitle, 11, R.color.pn_accent, 600);
             s.setSingleLine(true);
             s.setEllipsize(TextUtils.TruncateAt.END);
-            s.setTextIsSelectable(true);
+            s.setFocusable(false);
+            s.setFocusableInTouchMode(false);
             col.addView(s);
             h.addView(col, weight());
         }

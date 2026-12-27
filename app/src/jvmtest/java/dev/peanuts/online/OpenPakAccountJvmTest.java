@@ -127,6 +127,14 @@ public final class OpenPakAccountJvmTest {
         check(OpenPakAccount.sameOriginCaUrl("https://openpak.org", "https://openpak.org/api/v1/network/ca.pem"), "same origin CA");
         check(!OpenPakAccount.sameOriginCaUrl("https://openpak.org", "https://evil.example/ca.pem"), "cross origin CA rejected");
         check(!OpenPakAccount.sameOriginCaUrl("https://openpak.org", "http://openpak.org/ca.pem"), "downgraded http CA rejected");
+
+        // Redirect CSV join & sanitize bounds
+        String csv = OpenPakAccount.joinRedirectTokens(
+                Arrays.asList(".Minecraft.Net", "bad host!", "api..evil.com", ".minecraft.net", "api.minecraftservices.com"),
+                10, 200);
+        check(".minecraft.net,api.minecraftservices.com".equals(csv), "joinRedirectTokens: " + csv);
+        check(".minecraft.net,api.minecraftservices.com".equals(OpenPakAccount.sanitizeRedirectCsv(" .minecraft.net , , bad! , api.minecraftservices.com ", 10, 200)), "sanitizeRedirectCsv");
+        check("".equals(OpenPakAccount.joinRedirectTokens(Collections.singletonList(".a.example"), 10, 5)), "maxChars enforced");
     }
 
     private static void testFakeOpenPakServer(KeyPair kp, String keyId, Map<String, byte[]> pins) throws Exception {
@@ -152,18 +160,19 @@ public final class OpenPakAccountJvmTest {
             if ("/api/v1/token".equals(path)) {
                 if ("DELETE".equals(ex.getRequestMethod())) {
                     revokeCalled.incrementAndGet();
-                    sendJson(ex, 200, "{}");
+                    ex.sendResponseHeaders(204, -1);
+                    ex.close();
                     return;
                 }
                 int mode = loginMode.get();
                 if (mode == 1) sendJson(ex, 202, "{\"challenge\":\"ch_123\"}");
                 else if (mode == 2) sendJson(ex, 401, "{\"error\":\"invalid_credentials\"}");
                 else if (mode == 3) sendJson(ex, 409, "{\"error\":\"account_deletion_pending\"}");
-                else sendJson(ex, 200, "{\"token\":\"" + SECRET_TOK + "\"}");
+                else sendJson(ex, 201, "{\"token\":\"" + SECRET_TOK + "\"}");
             } else if ("/api/v1/token/2fa".equals(path)) {
                 Map<String, Object> j = NextendoJson.object(body);
                 if ("123456".equals(NextendoJson.str(j, "code", 16)) || "RECOV-AAAA".equals(NextendoJson.str(j, "recovery_code", 32))) {
-                    sendJson(ex, 200, "{\"token\":\"" + SECRET_TOK + "\"}");
+                    sendJson(ex, 201, "{\"token\":\"" + SECRET_TOK + "\"}");
                 } else {
                     sendJson(ex, 401, "{\"error\":\"invalid_code\"}");
                 }
@@ -182,7 +191,8 @@ public final class OpenPakAccountJvmTest {
             } else if ("/api/v1/me/friends/remove".equals(path)) {
                 check(body.contains("acc_88"), "remove uses cached account_id");
                 removedCalled.incrementAndGet();
-                sendJson(ex, 200, "{\"ok\":true}");
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
             } else if ("/api/v1/me/friends/block".equals(path)) {
                 check(body.contains("acc_88"), "block uses cached account_id");
                 blockedCalled.incrementAndGet();

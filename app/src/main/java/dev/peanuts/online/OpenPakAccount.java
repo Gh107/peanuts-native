@@ -216,12 +216,16 @@ final class OpenPakAccount {
         if (r.code == 401 || r.code == 403) {
             return new SignInResult(secondFactor ? SignInStatus.TWO_FACTOR_WRONG : SignInStatus.CREDENTIALS, null, r.code);
         }
-        if (!r.ok()) {
+        if ((r.code != 200 && r.code != 201) || r.json == null) {
             api.log.line(true, "openpak token failed (HTTP " + r.code + ")");
             return new SignInResult(r.code >= 500 ? SignInStatus.NETWORK : SignInStatus.REFUSED, null, r.code);
         }
         String tok = NextendoJson.str(r.json, "token", 4096);
-        if (tok == null || tok.isEmpty()) return new SignInResult(SignInStatus.REFUSED, null, r.code);
+        if (tok == null || tok.isEmpty()) tok = NextendoJson.str(r.json, "access_token", 4096);
+        if (tok == null || tok.isEmpty()) {
+            api.log.line(true, "openpak token missing in HTTP " + r.code);
+            return new SignInResult(SignInStatus.REFUSED, null, r.code);
+        }
         synchronized (write) {
             Map<String, Object> rec = read(uid);
             rec.put(BEARER, tok);
@@ -254,7 +258,8 @@ final class OpenPakAccount {
             return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGNED_OUT, r, null);
         }
         if (r.code >= 500) return new NextendoAccount.Answer(NextendoAccount.Outcome.UNAVAILABLE, r, null);
-        if (!r.ok()) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, r, null);
+        if (r.code == 204) return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, r, null);
+        if (r.code < 200 || r.code >= 300) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, r, null);
         return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, r, null);
     }
 
@@ -279,6 +284,8 @@ final class OpenPakAccount {
         NextendoAccount.Answer me = authed(uid, "GET", ME_PATH, null);
         if (me.ok() && me.reply != null && me.reply.json != null) {
             Map<String, Object> mj = me.reply.json;
+            Map<String, Object> acc = NextendoJson.obj(mj, "account");
+            if (acc != null) mj = acc;
             String display = NextendoJson.text(mj, "display_name", 64);
             if (display == null) display = NextendoJson.text(mj, "handle", 64);
             if (display == null) display = NextendoJson.text(mj, "username", 64);
@@ -589,6 +596,33 @@ final class OpenPakAccount {
             String s = ((String) item).trim().toLowerCase(Locale.ROOT);
             if (allowedByCeiling(s, families)) out.add(s);
         }
+    }
+
+    static String joinRedirectTokens(List<String> tokens, int maxEntries, int maxChars) {
+        if (tokens == null || tokens.isEmpty() || maxEntries <= 0 || maxChars <= 0) return "";
+        StringBuilder sb = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<>();
+        int count = 0;
+        for (String raw : tokens) {
+            if (raw == null) continue;
+            String s = raw.trim().toLowerCase(Locale.ROOT);
+            if (!validRedirectToken(s) || !seen.add(s)) continue;
+            int need = s.length() + (sb.length() == 0 ? 0 : 1);
+            if (count >= maxEntries || sb.length() + need > maxChars) break;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+            count++;
+        }
+        return sb.toString();
+    }
+
+    static String sanitizeRedirectCsv(String csv, int maxEntries, int maxChars) {
+        if (csv == null || csv.trim().isEmpty()) return "";
+        return joinRedirectTokens(Arrays.asList(csv.split(",")), maxEntries, maxChars);
+    }
+
+    private static boolean validRedirectToken(String s) {
+        return s != null && s.matches("\\.?[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?") && !s.contains("..");
     }
 
     static String normalizeCountry(String raw) {

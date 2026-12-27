@@ -62,35 +62,42 @@ final class SignInPage {
         urlField.setText(p.customServerUrl(a));
         urlField.setContentDescription(OnlineText.CUSTOM_SERVER);
         box.addView(urlField);
-        EditText clientField = new EditText(a);
-        clientField.setSingleLine(true);
-        clientField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        clientField.setHint(OnlineText.CUSTOM_CLIENT_HINT);
-        clientField.setText(p.customClientId(a));
-        clientField.setContentDescription(OnlineText.CUSTOM_CLIENT_HINT);
-        PUi.add(box, clientField, 8);
+        boolean needsClient = p.has(OnlineCapability.OAUTH_SIGN_IN);
+        EditText clientField = null;
+        if (needsClient) {
+            clientField = new EditText(a);
+            clientField.setSingleLine(true);
+            clientField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            clientField.setHint(OnlineText.CUSTOM_CLIENT_HINT);
+            clientField.setText(p.customClientId(a));
+            clientField.setContentDescription(OnlineText.CUSTOM_CLIENT_HINT);
+            PUi.add(box, clientField, 8);
+        }
+        EditText finalClientField = clientField;
         AlertDialog d = PUi.sheet(a, OnlineText.CUSTOM_SERVER_TITLE, box)
                 .setPositiveButton(OnlineText.SAVE, null)
                 .setNeutralButton(OnlineText.RESET_SERVER, Feel.confirm((x, w) -> { p.clearCustomServer(a); if (done != null) done.run(); }))
                 .setNegativeButton(OnlineText.CANCEL, null).create();
-        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Feel.button(v -> {
-            String rawUrl = urlField.getText().toString().trim();
-            String rawClient = clientField.getText().toString().trim();
-            if (!rawUrl.isEmpty() && RustendoAccount.validateBaseUrl(rawUrl) == null) {
-                Feel.refused(a);
-                Toasts.makeText(a, OnlineText.CUSTOM_SERVER_BAD, Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!rawClient.isEmpty() && !rawClient.matches("[A-Za-z0-9_.-]{4,128}")) {
-                Feel.refused(a);
-                Toasts.makeText(a, OnlineText.CUSTOM_CLIENT_HINT, Toast.LENGTH_LONG).show();
-                return;
-            }
-            p.setCustomServer(a, rawUrl, rawClient);
-            d.dismiss();
-            if (done != null) done.run();
-        })));
-        LocalPage.keys(d);
+        d.setOnShowListener(x -> {
+            if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Feel.button(v -> {
+                String rawUrl = urlField.getText().toString().trim();
+                String rawClient = finalClientField == null ? "" : finalClientField.getText().toString().trim();
+                if (!rawUrl.isEmpty() && RustendoAccount.validateBaseUrl(rawUrl) == null) {
+                    Feel.refused(a);
+                    Toasts.makeText(a, OnlineText.CUSTOM_SERVER_BAD, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (needsClient && !rawClient.isEmpty() && !rawClient.matches("[A-Za-z0-9_.-]{4,128}")) {
+                    Feel.refused(a);
+                    Toasts.makeText(a, OnlineText.CUSTOM_CLIENT_HINT, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                p.setCustomServer(a, rawUrl, rawClient);
+                d.dismiss();
+                if (done != null) done.run();
+            }));
+        });
         Feel.dialog(d);
         d.show();
     }
@@ -101,8 +108,11 @@ final class SignInPage {
 
     static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring, boolean badge) {
         FrameLayout f = new FrameLayout(c);
+        f.setClipChildren(false);
+        f.setClipToPadding(false);
         View pic = UserFace.box(c, u.name, UserPictures.of(c.getFilesDir(), u.uid, index), sizeDp, Math.max(14, sizeDp / 7), false);
-        f.addView(pic, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        int px = PUi.dp(c, sizeDp);
+        f.addView(pic, new FrameLayout.LayoutParams(px, px, Gravity.CENTER));
         if (ring) {
             View r = new View(c);
             GradientDrawable g = new GradientDrawable();

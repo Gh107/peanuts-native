@@ -66,6 +66,16 @@ class Wiring(unittest.TestCase):
         wide = page[page.index('        if (wide) {\n            passport.addView(PUi.spacer(a)'):]
         self.assertLess(wide.index('PUi.spacer(a)'), wide.index('PUi.add(passport, disconnect, 12);'), "wide: Disconnect pinned at passport foot")
         self.assertIn('PUi.add(page.main, disconnect, 24);', page, 'phone: Disconnect at bottom')
+        self.assertIn('page.fixed(row);', page, 'wide: independent scroll panes inside fixed container')
+        self.assertIn('LocalPage.scroll(a, list)', page, 'wide: right column scrolls independently')
+        self.assertIn('new FrameLayout.LayoutParams(px, px,', page, 'square avatar layout params')
+        self.assertIn('new FrameLayout.LayoutParams(px, px,', src(ONLINE / 'SignInPage.java'), 'square avatar layout params on SignInPage / second screen')
+        for ui_path in (APP / 'main/java/dev/peanuts/ui/PUi.java', APP / 'main/java/dev/peanuts/app/Ui.java'):
+            hdr = src(ui_path)
+            hdr = hdr[hdr.index('CharSequence subtitle, View trailing)'):]
+            hdr = hdr[:hdr.index('\n    }\n')]
+            self.assertNotIn('setTextIsSelectable(true)', hdr, ui_path.name + ' header subtitle must not be selectable/focusable')
+            self.assertIn('s.setFocusable(false);', hdr, ui_path.name + ' header subtitle must not take focus')
         for line in page.splitlines():
             if 'Log.' in line:
                 self.assertNotRegex(re.sub(r'"(?:[^"\\]|\\.)*"', '""', line), r'\b(cc|country|code|account)\b', 'nothing of the account in the log: ' + line.strip())
@@ -137,6 +147,28 @@ class Wiring(unittest.TestCase):
         self.assertIn('card.setVisibility(second.flag ? View.VISIBLE : View.GONE);', acc)
         self.assertIn('if (second.flag) SignInPage.pickFlag(a, provider, u.uid, picked)', acc)
         self.assertIn('root.setLayoutTransition(t);', acc)
+        bp = src(APP / 'main/java/dev/peanuts/ui/BottomPanel.java')
+        self.assertIn('viewBox.setClipChildren(false);', bp, 'scaled second-screen head must not clip inside viewBox')
+
+    def test_no_local_page_keys_after_on_show_listener(self):
+        for f in ONLINE.glob('*.java'):
+            text = src(f)
+            if 'setOnShowListener(' in text:
+                self.assertNotIn('LocalPage.keys(', text, f.name + ' must not call LocalPage.keys after setOnShowListener (it overwrites the listener)')
+        cred = src(ONLINE / 'CredentialsSignInSheet.java')
+        self.assertIn('new LocalPage(', cred, 'full-page credentials sign-in flow')
+        self.assertIn('errorBox.setVisibility(View.VISIBLE);', cred, 'inline error banner')
+        self.assertIn('SHOW_PASSWORD', cred, 'password visibility toggle')
+        self.assertIn('pass.setText("")', cred, 'password field cleared immediately')
+        self.assertIn("Arrays.fill(pwd, '\\0')", cred, 'password char array zeroed')
+
+    def test_provider_icons(self):
+        drawable = ROOT / 'app/src/main/res/drawable'
+        for name in ('pi_rustendo.xml', 'pi_openpak.xml'):
+            self.assertTrue((drawable / name).is_file(), name + ' missing')
+        self.assertIn('Icons.tile(tile, p.iconName());', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('public String iconName() { return "rustendo"; }', src(ONLINE / 'RustendoProvider.java'))
+        self.assertIn('public String iconName() { return "openpak"; }', src(ONLINE / 'OpenPakProvider.java'))
 
     def test_starts_as_its_user(self):
         p = src(PLAY)

@@ -309,7 +309,8 @@ public final class Ui {
             TextView s = text(c, subtitle, 11, R.color.pn_accent, 600);
             s.setMaxLines(3);   // the build tag and its commit wrap rather than end in an ellipsis
             s.setEllipsize(TextUtils.TruncateAt.END);
-            s.setTextIsSelectable(true);
+            s.setFocusable(false);
+            s.setFocusableInTouchMode(false);
             col.addView(s);
             h.addView(col, weight());
         }

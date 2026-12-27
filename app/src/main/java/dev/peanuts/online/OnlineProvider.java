@@ -18,6 +18,8 @@ public interface OnlineProvider {
     String defaultBaseUrl();
     String baseUrl(Context c);
     String hostLabel(Context c);
+    /** Peanuts icon name (from {@code scripts/icons.py}) for this provider. */
+    default String iconName() { return "globe"; }
     /** Attribution line shown subtly on the account passport (null when none is required). */
     String attributionLine();
 

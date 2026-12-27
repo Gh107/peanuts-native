@@ -3153,6 +3153,17 @@ bool pn_rt_online_valid_id_token(const char *tok);
 bool pn_rt_online_decode_pin(const char *pin, uintptr_t len, uint8_t *out_32);
 
 /**
+ * C ABI wrapper for [`host_matches_redirect_lists`].
+ *
+ * # Safety
+ *
+ * `host`, `suffixes_csv`, and `exact_csv` must be null or valid NUL-terminated UTF-8 C strings.
+ */
+bool pn_rt_online_host_matches_redirect(const char *host,
+                                        const char *suffixes_csv,
+                                        const char *exact_csv);
+
+/**
  * Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.
  */
 struct PnEngineConfig pn_engine_config_from_env(uint32_t baseline, uint64_t holds_mask);

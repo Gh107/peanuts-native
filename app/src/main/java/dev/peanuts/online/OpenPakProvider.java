@@ -74,6 +74,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
 
     @Override public String id() { return ID; }
     @Override public String displayName() { return "OpenPak"; }
+    @Override public String iconName() { return "openpak"; }
     @Override public String defaultBaseUrl() { return OpenPakAccount.DEFAULT_BASE; }
     @Override public String attributionLine() { return OnlineText.SERVICE_OPENPAK; }
     @Override public boolean enabled() { return dev.peanuts.app.BuildConfig.OPENPAK; }
@@ -169,7 +170,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
         Map<String, Object> r = OnlineStore.read(c, ID, uid);
         boolean hasAccount = OpenPakAccount.bearer(r) != null;
         long left = OpenPakAccount.nexToken(r) != null ? 24 * 3600_000L : 0;
-        return OnlineStatus.decide(enabled(), hasAccount, Nextendo.onlinePlay(titleId),
+        return OnlineStatus.decideForProvider(ID, enabled(), hasAccount, Nextendo.onlinePlay(titleId),
                 false, false, null, OnlineStore.installed(c, titleId), left, null);
     }
 
@@ -222,6 +223,10 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
         saved.put("server_host", np.serverHost);
         if (np.natHost != null) saved.put("nat_host", np.natHost);
         saved.put("ceiling_version", np.ceilingVersion);
+        String sfxCsv = OpenPakAccount.joinRedirectTokens(np.suffixes, 128, 3500);
+        String exactCsv = OpenPakAccount.joinRedirectTokens(np.exact, 128, 7500);
+        if (!sfxCsv.isEmpty()) saved.put("redirect_suffixes", sfxCsv);
+        if (!exactCsv.isEmpty()) saved.put("redirect_exact", exactCsv);
         saved.put("fetched_at", System.currentTimeMillis());
         try {
             OnlineStore.writePlain(OnlineStore.plain(app, ID, NET_CFG_FILE), NextendoJson.write(saved));
@@ -237,13 +242,17 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     }
 
     private static void addNetProfileLines(Context c, List<String> out) {
-        String raw = OnlineStore.readPlain(OnlineStore.plain(c, ID, NET_CFG_FILE), 16_384);
+        String raw = OnlineStore.readPlain(OnlineStore.plain(c, ID, NET_CFG_FILE), 32_768);
         if (raw != null) {
             Map<String, Object> j = NextendoJson.object(raw);
             String server = NextendoJson.str(j, "server_host", 128);
             String nat = NextendoJson.str(j, "nat_host", 128);
             if (RustendoAccount.validHostOrIp(server)) out.add(OnlineEnv.SERVER + "=" + server);
             if (RustendoAccount.validHostOrIp(nat)) out.add(OnlineEnv.NAT + "=" + nat);
+            String sfx = OpenPakAccount.sanitizeRedirectCsv(NextendoJson.str(j, "redirect_suffixes", 4096), 128, 3500);
+            String exact = OpenPakAccount.sanitizeRedirectCsv(NextendoJson.str(j, "redirect_exact", 8192), 128, 7500);
+            if (!sfx.isEmpty()) out.add(OnlineEnv.REDIRECT_SUFFIXES + "=" + sfx);
+            if (!exact.isEmpty()) out.add(OnlineEnv.REDIRECT_EXACT + "=" + exact);
         }
         File caFile = OnlineStore.plain(c, ID, CA_FILE);
         if (caFile != null && caFile.isFile() && caFile.length() > 64) {

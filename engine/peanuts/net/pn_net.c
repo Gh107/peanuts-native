@@ -1,8 +1,5 @@
-// Online networking for Peanuts Online (PN_ONLINE=1; pn_net.h, README.md): nifm, BSD sockets, resolver redirect,
-// nsd server names, and pctl free communication. Co-op (DM_COOP, hle_coop.c) shares the socket calls in one start.
-// SDK client API notes: option levels/names and sockaddr are FreeBSD's, while errno, O_NONBLOCK (0x800), poll events,
-// and MSG_* flags are Linux's (musl). Guest descriptors are 3..511 (below eventfds 512..575). Redirected hosts come from
-// PN_ONLINE_SERVER / PN_ONLINE_NAT (legacy Nextendo defaults only in legacy mode); each remembered for TLS SNI/trust.
+// Online networking (PN_ONLINE=1; pn_net.h, README.md): nifm, sockets, resolver redirect, nsd, and pctl.
+// Guest descriptors are 3..511 (below eventfds 512..575); hosts come from PN_ONLINE_SERVER / PN_ONLINE_NAT.
 #include "pn_net.h"
 #include "../../host/hle_coop.h"   // Peanuts Co-op (local wireless over IP) beside online play
 #include "../../include/pn_rt_env.h"
@@ -27,9 +24,8 @@ int dm_sk_poll(void *fds, uint64_t n, int ms);                                  
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv);
 
 // ---------- the switch and the table ----------
-// Which game, and which version of it, plays online is the launcher's call, not the host's: PN_ONLINE=1 reaches the host only from the launcher (GameActivity.guard
-// refuses it, and every PN_NEXTENDO_* line, from any file or setting), and the launcher writes it only for a game whose profile has an online_play row, at the one version
-// Nextendo's signed game catalog accepts (dev.peanuts.online.NextendoCatalog). So the host keeps no list of games: no account, no online; with one, online for this run
+// Online mode is the launcher's decision alone: GameActivity.guard blocks PN_ONLINE* and PN_NEXTENDO_* from files and settings.
+// The host keeps no game list: no account, no online; with one, online for this run.
 static const char *online_env(const char *k, const char *legacy) {
     const char *v = pn_env_get(k);
     return (v && *v) ? v : (legacy ? pn_env_get(legacy) : NULL);
@@ -217,8 +213,7 @@ static void sa_out(const struct sockaddr_storage *h, void *g, unsigned *glen) {
     memcpy(g, &s, *glen < sizeof s ? *glen : sizeof s); *glen = sizeof s;
 }
 static const char *ip_text(uint32_t a, char *b) { inet_ntop(AF_INET, &a, b, INET_ADDRSTRLEN); return b; }
-// An address as the log shows it (Play together's contract 8: a shared log hides addresses): Nextendo Network's two published server addresses in full, any
-// other (the phone's, a peer's, a host off the redirect) by its first number only ("203.*.*.*")
+// An address as the log shows it (Play together's contract 8): configured server addresses in full, others as "203.*.*.*".
 static int nextendo_addr(uint32_t a);
 static const char *log_ip(uint32_t a, char *b) {
     if (nextendo_addr(a)) return ip_text(a, b);
@@ -226,7 +221,7 @@ static const char *log_ip(uint32_t a, char *b) {
 }
 
 // ---------- the DNS redirect ----------
-static char g_server[128], g_nat[128];
+static char g_server[128], g_nat[128]; static const char *g_redir_sfx, *g_redir_exact;
 static pthread_once_t g_cfg_once = PTHREAD_ONCE_INIT;
 static void cfg_init(void) {
     const char *s = online_env("PN_ONLINE_SERVER", "PN_NEXTENDO_SERVER"), *n = online_env("PN_ONLINE_NAT", "PN_NEXTENDO_NAT");
@@ -236,6 +231,8 @@ static void cfg_init(void) {
     else if (use_legacy) snprintf(g_server, sizeof g_server, "%s", "51.178.29.194");
     if (n && *n) snprintf(g_nat, sizeof g_nat, "%s", n);
     else if (use_legacy) snprintf(g_nat, sizeof g_nat, "%s", "164.132.111.120");
+    g_redir_sfx = pn_env_get("PN_ONLINE_REDIRECT_SUFFIXES");
+    g_redir_exact = pn_env_get("PN_ONLINE_REDIRECT_EXACT");
     if (g_server[0])
         LOG("online: redirect server=%s nat=%s", g_server, g_nat[0] ? g_nat : g_server);
     else LOG("online: no redirect server configured");
@@ -257,6 +254,7 @@ static const char *redirect_of(const char *host) {
     if (g_nat[0] && !strncasecmp(host, "nncs2-", 6) && n > sfx && !strcasecmp(host + n - sfx, ".n.n.srv.nintendo.net")) return g_nat;
     static const char *const doms[] = {"nintendo.net", "nintendo.com", "nintendowifi.net", "nintendo.co.jp", "demonware.net"};
     for (unsigned i = 0; i < sizeof doms / sizeof *doms; i++) if (host_is(host, doms[i])) return g_server;
+    if (pn_rt_online_host_matches_redirect(host, g_redir_sfx, g_redir_exact)) return g_server;
     return NULL;
 }
 static struct { uint32_t addr; char host[128]; } g_red[32]; static unsigned g_nred; static pthread_mutex_t g_red_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -650,7 +648,7 @@ static int sk_getaddrinfo_(const char *node, const char *serv, const void *hints
     }
     freeaddrinfo(hr);
     if (!head) return EAI_NONAME;
-    LOG("online: resolve %s -> %s%s", node ? node : "(none)", b, red ? " (Nextendo Network)" : "");
+    LOG("online: resolve %s -> %s%s", node ? node : "(none)", b, red ? " (online redirect)" : "");
     if (res) *res = head; else for (struct addrinfo *a = head, *nx; a; a = nx) { nx = a->ai_next; free(a); }
     return 0;
 }

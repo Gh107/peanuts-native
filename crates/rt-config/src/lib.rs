@@ -28,8 +28,9 @@ pub use live::{
     pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
 pub use online::{
-    decode_pin_sha256, online_has_account, pn_rt_online_decode_pin, pn_rt_online_env,
-    pn_rt_online_has_account, pn_rt_online_valid_id_token,
+    decode_pin_sha256, host_matches_redirect_lists, online_has_account, pn_rt_online_decode_pin,
+    pn_rt_online_env, pn_rt_online_has_account, pn_rt_online_host_matches_redirect,
+    pn_rt_online_valid_id_token,
 };
 pub use parse::{
     pn_engine_config_from_env, pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,

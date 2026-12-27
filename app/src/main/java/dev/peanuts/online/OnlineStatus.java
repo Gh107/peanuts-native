@@ -93,6 +93,33 @@ public final class OnlineStatus {
         return new OnlineStatus(r, offered, tested, version);
     }
 
+    /**
+     * Provider-aware decision supporting per-provider version pins declared in {@code online_play}
+     * (for example {@code online_play rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3}).
+     * A live catalog entry ({@code catalogGame}) overrides the pinned list when present.
+     */
+    public static OnlineStatus decideForProvider(String providerId, boolean app, boolean signedIn, String onlinePlay,
+            boolean requiresCatalog, boolean catalogRead, Game catalogGame, String installed, long tokenMsLeft, Reason refused) {
+        OnlinePlayRow row = OnlinePlayRow.parse(onlinePlay);
+        boolean offered = row.supports(providerId);
+        boolean tested = offered && row.tested;
+        Game effectiveGame = catalogGame != null ? catalogGame : row.pinnedGame(providerId);
+        String version = effectiveGame == null ? null : effectiveGame.recommended != null && !effectiveGame.recommended.isEmpty()
+                ? effectiveGame.recommended : effectiveGame.accepted.isEmpty() ? null : effectiveGame.accepted.get(0);
+        Reason r;
+        if (!app) r = Reason.NO_APPLICATION;
+        else if (!offered) r = Reason.NOT_VERIFIED;
+        else if (!signedIn) r = Reason.SIGNED_OUT;
+        else if (requiresCatalog && !catalogRead) r = Reason.CATALOG_UNKNOWN;
+        else if (requiresCatalog && (catalogGame == null || !catalogGame.enabled)) r = Reason.NOT_VERIFIED;
+        else if (installed == null || installed.trim().isEmpty()) r = Reason.BUILD_UNKNOWN;
+        else if (effectiveGame != null && !accepts(effectiveGame, installed)) r = Reason.NEEDS_UPDATE;
+        else if (refused != null && refused.refusal()) r = refused;
+        else if (tokenMsLeft < MIN_TOKEN_MS) r = Reason.NO_GAME_TOKEN;
+        else r = Reason.AVAILABLE;
+        return new OnlineStatus(r, offered, tested, version);
+    }
+
     /** Whether the catalog's entry accepts this version: exact, where trailing ".0" parts do not count (4.0.1 is 4.0.1.0) */
     public static boolean accepts(Game game, String installed) {
         for (String v : game.accepted) if (same(v, installed)) return true;

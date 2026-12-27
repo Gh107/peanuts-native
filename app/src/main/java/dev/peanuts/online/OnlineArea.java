@@ -139,7 +139,7 @@ public final class OnlineArea {
         PUi.Setting sw = new PUi.Setting(a, "", OnlineText.SWITCH, null).value(OnlineText.switchLine(pName));
         sw.toggle(a, on(a, titleId), (b, checked) -> { on(a, titleId, checked); Log.i(TAG, "Online play " + (checked ? "on" : "off") + " for " + titleId); again.run(); });
         sw.view.setOnClickListener(Feel.row(v -> sw.toggle.toggle()));
-        UserFace.rowIcon(a, sw.view, "globe");
+        UserFace.rowIcon(a, sw.view, provider.iconName());
         sw.view.setContentDescription(OnlineText.SWITCH + ". " + OnlineText.switchLine(pName));
         card.addView(sw.view);
 
