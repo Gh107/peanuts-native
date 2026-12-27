@@ -181,7 +181,7 @@ public final class Ondevice {
         final TextView head, title, status, detail, tile;
         final ProgressBar bar;
         public final Button go, goOn, anyway, update;
-        final Ui.Details why;   // a failed job's technical part (the tool's error, the folders, the logs), closed by default
+        final dev.peanuts.ui.PUi.Details why;   // a failed job's technical part (the tool's error, the folders, the logs), closed by default
         final Ui.Action play;
         final View more;
         /** The job (file and creation time) whose game this app put into the list ("added" in the ondevice prefs): once per job, so a game the user removed stays removed */
