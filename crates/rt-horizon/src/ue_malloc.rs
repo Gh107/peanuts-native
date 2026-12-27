@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_uemalloc.c and engine/host/ue_malloc_row.h.
-//! Where Unreal Engine's allocator is in a main, and which slots of its vtable the host takes (`hle_uemalloc.c`, which has the
-//! allocator itself, the observation gate and the log, and tells how each layout was found).
+//! Where Unreal Engine's allocator is in a main, and which slots of its vtable the host takes. The allocator itself, the
+//! observation gate and the log are in [`heap`].
 //!
 //! A main the rewriter cannot search (Unreal Engine 3 has no FMallocBinned3 name) has a row in its game's profile (`game.tsv`
 //! `ue_malloc`, passed as `DM_UE_MALLOC`): `<main build>,<layout>,<object>,<vtable>,<cut>,<cut instruction>`, one per main build.
@@ -12,11 +12,45 @@ use std::ptr;
 
 use crate::rows::{c_bytes, fields, hex, lower_hex, rows};
 
-/// The slot layouts, by engine version.
+pub mod heap;
+
+/// The slot layouts, by engine version. Common to all: 0 and 1 are the destructors, then come FExec's slots.
+///
+/// Unreal Engine 5 (Octopath Traveler 0; measured from the vtable and the thread-local callbacks main+0x12e80 and main+0x12ec0,
+/// which call +0x30 and +0x50): 2-5 FExec, 6 Malloc, 7 TryMalloc, 8 Realloc, 9 TryRealloc, 10 Free, 11 QuantizeSize,
+/// 12 GetAllocationSize, 13 Trim, 14 SetupTLSCachesOnCurrentThread, 15 ClearAndDisableTLSCachesOnCurrentThread,
+/// 16 InitializeStatsMetadata, 17 UpdateStats, 18 GetAllocatorStats, 19 DumpAllocatorStats, 20 IsInternallyThreadSafe,
+/// 21 ValidateHeap, 22 GetDescriptiveName, 23-25 OnMallocInitialized, OnPreFork, OnPostFork.
 pub const PN_UE5: i32 = 0;
+/// Unreal Engine 4.26 and 4.27 (DRAGON QUEST VII Reimagined, Pikmin 4, OCTOPATH TRAVELER II) have one FExec slot and no fork
+/// callbacks: 2 Exec, 3 Malloc, 4 TryMalloc, 5 Realloc, 6 TryRealloc, 7 Free, 8 QuantizeSize, 9 GetAllocationSize, 10 Trim, 11 and
+/// 12 the TLS cache calls, 13 InitializeStatsMetadata, 14 UpdateStats, 15 GetAllocatorStats, 16 DumpAllocatorStats,
+/// 17 IsInternallyThreadSafe, 18 ValidateHeap, 19 GetDescriptiveName, 20 OnMallocInitialized (main+0x5e4c0e8: TryMalloc and
+/// TryRealloc call +0x18 and +0x28, GCreateMalloc calls +0x88 and +0xa0; Free is main+0x10, which reads the pool base as
+/// GetAllocationSize does). OCTOPATH TRAVELER II's vtable has no OnMallocInitialized, so the 21st word copied is the next vtable's
+/// offset to top, which nothing calls.
 pub const PN_UE4_27: i32 = 1;
+/// Unreal Engine 5.6 (FINAL FANTASY RESONANCE) adds MallocZeroed and TryMallocZeroed after Free, two TLS cache calls after the
+/// setup and two cached-memory queries at the end: 2-5 FExec, 6-10 as Unreal Engine 5, 11 MallocZeroed, 12 TryMallocZeroed,
+/// 13 QuantizeSize, 14 GetAllocationSize, 15 Trim, 16 SetupTLSCachesOnCurrentThread, 17 MarkTLSCachesAsUsedOnCurrentThread,
+/// 18 MarkTLSCachesAsUnusedOnCurrentThread, 19 ClearAndDisableTLSCachesOnCurrentThread, 20 InitializeStatsMetadata,
+/// 21 UpdateStats, 22 GetAllocatorStats, 23 DumpAllocatorStats, 24 IsInternallyThreadSafe, 25 ValidateHeap,
+/// 26 GetDescriptiveName, 27-29 OnMallocInitialized, OnPreFork, OnPostFork, 30 and 31 the free cached memory sizes
+/// (main+0x67df800; the base FMalloc vtable main+0x67dff48 has 0 for the three pure slots 6, 8 and 10, its 7 and 9 call +0x30 and
+/// +0x40, and its 11 and 12 are one function: +0x30, then memset). The zeroed slots keep the guest's function, which calls Malloc
+/// through the vtable.
 pub const PN_UE5_6: i32 = 2;
+/// Unreal Engine 3 (Batman: Arkham Knight, with a backported binned allocator) takes 32-bit sizes and has no Try* slots: 2 Exec,
+/// 3 QuantizeSize, 4 Malloc, 5 Realloc, 6 Free (call sites by vtable offset: 4, 5 and 6 at 8090, 8423 and 20308; malloc
+/// main+0xb2e3d0 calls +0x20 with alignment 16), 13 the TLS cache flush, 14 IsInternallyThreadSafe (1), 20 GetAllocationSize
+/// (stores a 32-bit size), 21 the TLS cache setup, 22 Trim (main+0x329a408).
 pub const PN_UE3: i32 = 3;
+/// Unreal Engine 4.20 (BORDERLANDS 3) has no TryMalloc and TryRealloc, which came later in Unreal Engine 4: 2 Exec, 3 Malloc,
+/// 4 Realloc, 5 Free, 6 QuantizeSize, 7 GetAllocationSize, 8 Trim, 9 and 10 the TLS cache calls, 11 InitializeStatsMetadata,
+/// 12 UpdateStats, 13 GetAllocatorStats, 14 DumpAllocatorStats, 15 IsInternallyThreadSafe, 16 ValidateHeap, 17 GetDescriptiveName.
+/// Measured on its update main from the game's own FMemory wrappers: slot 3 is called with (size, 0) from FMemory::Malloc, slot 5
+/// with one pointer from FMemory::Free; slots 11-13 are a bare ret, 15 and 16 return 1. Slot 5 read as Realloc made every Free
+/// pass its pointer as a size (the first call aborted the fit-out on a 2^57-byte Realloc), so the order matters.
 pub const PN_UE4_20: i32 = 4;
 
 /// The most words of a vtable any layout has.

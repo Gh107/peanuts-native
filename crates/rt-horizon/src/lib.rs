@@ -65,7 +65,7 @@
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).
-//! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
+//! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
 //! - [`trust`]: server TLS SPKI pin decoding, host pin table, and redirected-certificate pin-forgiveness policy (`engine/peanuts/net/pn_trust.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).

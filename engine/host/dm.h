@@ -53,10 +53,10 @@ typedef struct {
     uint8_t *base;             // Start address of the image (including the patch area) in the host address space
     size_t size;
     uint64_t text_end, ro_off, data_off, key_page_off, key_page_size;   // From the rewriter fixups header
-    uint64_t ue_malloc_vt;     // Unreal's FMallocBinned3 vtable, found by the rewriter (patch_nso.py, ue_malloc.py; hle_uemalloc.c); 0 = none
+    uint64_t ue_malloc_vt;     // Unreal's FMallocBinned3 vtable, found by the rewriter (patch_nso.py, ue_malloc.py; rt-horizon ue_malloc/heap.rs); 0 = none
     unsigned ue_malloc_slot;   // the slot of its name getter, which names the slot layout
     uint64_t ue_malloc_self, ue_malloc_self_ptr;   // GMalloc, and the GOT slot of the variable that holds its address, which the cut constructor would have set (ue_malloc.py self_stores); 0 = none
-    uint64_t ue_tls_alloc, ue_tls_free;   // the thread-local allocator pair over the cut FMallocBinned3 object (ue_malloc.py tls_pair; hle_uemalloc.c); 0 = none
+    uint64_t ue_tls_alloc, ue_tls_free;   // the thread-local allocator pair over the cut FMallocBinned3 object (ue_malloc.py tls_pair; rt-horizon ue_malloc/heap.rs); 0 = none
     uint64_t ue3_gmalloc_obj, ue3_gmalloc_vt, ue3_gmalloc_cut;   // Unreal Engine 3's GMalloc setup cut by the rewriter (patch_nso.py ue3_gmalloc_sites): its object, vtable and cut; 0 = none
     uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
     uint32_t fps_target_field;
@@ -127,7 +127,7 @@ void svc_hook_views_check(void);   // the guard over the views of main still map
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);
 // Observation gates (rewriter OBS tables in the profiles' patches.py, applied by patch_nso.py; numbering matches): read-only callbacks, called on a gate hit once attached
 // IDs 19 / 20 belonged to the removed movie request-ring workaround. Old rewritten modules may still contain them; without callbacks those gates are harmless passes through.
-enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMallocBinned3 constructor call, cut: the object in the register its upper bits name (patch_nso.py, hle_uemalloc.c)
+enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMallocBinned3 constructor call, cut: the object in the register its upper bits name (patch_nso.py, rt-horizon ue_malloc/heap.rs)
        OBS_REGION_ASK = 22, OBS_REGION_GOT = 23, OBS_REGION_FREE = 24,   // the SDK's address regions, gates the rewriter places by symbol in every sdk (patch_nso.py "Address regions", hle_svc.c)
        OBS_STDALLOC_INIT = 25,                                         // StandardAllocator::Initialize's entry, the same way: its callback writes the size (hle_svc.c)
        OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (packer/ue_region.py, hle_svc.c)

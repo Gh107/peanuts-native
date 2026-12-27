@@ -272,7 +272,7 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "UE_MALLOC_SELF_PTR")) m->ue_malloc_self_ptr = v;
         else if (!strcmp(key, "UE_TLS_ALLOC")) m->ue_tls_alloc = v;
         else if (!strcmp(key, "UE_TLS_FREE")) m->ue_tls_free = v;
-        else if (!strcmp(key, "UE3_GMALLOC_OBJ")) m->ue3_gmalloc_obj = v;   // rule ue3_gmalloc (hle_uemalloc.c)
+        else if (!strcmp(key, "UE3_GMALLOC_OBJ")) m->ue3_gmalloc_obj = v;   // rule ue3_gmalloc (rt-horizon ue_malloc/heap.rs)
         else if (!strcmp(key, "UE3_GMALLOC_VT")) m->ue3_gmalloc_vt = v;
         else if (!strcmp(key, "UE3_GMALLOC_CUT")) m->ue3_gmalloc_cut = v;
         else if (!strcmp(key, "FPS_TARGET_PTR")) m->fps_target_ptr = v;

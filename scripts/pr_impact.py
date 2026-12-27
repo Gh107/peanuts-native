@@ -25,7 +25,7 @@ import vk_impact   # noqa: E402
 SHORTLIST = 4
 # Shared-code subsystem matchers for non-blocking impact analysis: (path pattern, area label, profile predicate on (keys, text_lower))
 IMPACT_RULES = [
-    (re.compile(r'(uepak|ue_cvar|ue_region|hle_uemalloc|hle_uecvar)'), 'Unreal Engine games',
+    (re.compile(r'(uepak|ue_cvar|ue_region|ue_malloc|hle_uecvar)'), 'Unreal Engine games',
      lambda k, t: 'unreal' in t or '.pak' in t or 'ue_fps_cvar' in k or 'ue_texture_pool' in k),
     (re.compile(r'unityfs'), 'Unity games',
      lambda k, t: 'unity' in t or '.assets' in t or '.bundle' in t),

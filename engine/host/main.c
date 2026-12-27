@@ -55,13 +55,11 @@ static uint64_t proc_start_mono_ns(void) {
     return age > 0 ? mono - (uint64_t)age : mono;
 }
 
-// Host loading (independent of UIKit / Metal): read the NSO, relocate, forced take-over, probes / tick gate / keys, start prefetch. By default it runs synchronously in main;
-// the iOS front end can call dm_host_preload_start(same arguments) at the very start of the App's main() so that it runs first on a background thread, in parallel with the UIKit startup chain (⓪ + ① ≈ max(UIKit chain, host loading)).
+// Host loading: read the NSO, relocate, forced take-over, probes / tick gate / keys, start prefetch. By default it runs synchronously in main; dm_host_preload_start(same arguments), at the very start of the process, runs it on a background thread.
 static pthread_key_t g_race_keys[512];
 static unsigned g_race_n, g_race_want;
 static void *keyrace_thread(void *unused);
-// DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces), the scripted input and markers that take a run to its test scene as fast as the
-// game allows, without overriding a switch the environment (or env.txt) already sets. One line in env.txt instead of a list of presses each agent copies
+// DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces: scripted input and markers that take a run to its test scene as fast as the game allows) that the environment (or env.txt) does not set already
 static void fastboot_apply(void) {
     const char *e = pn_env_get("DM_FASTBOOT"); if (!e || !strcmp(e, "0")) return;
     if (!*DM_GAME_FASTBOOT_ENV) { LOG("[RED] DM_FASTBOOT: the game profile has no fastboot_env"); return; }
@@ -148,7 +146,12 @@ static void host_preload(int argc, char **argv) {
     stubs_report();
     if (g_flag.bootprof) LOG("① breakdown (after loading): probes / keys %.1f ms, stub report %.1f ms", (tb - ta) / 1e6, (now_ns() - tb) / 1e6);
     { void loader_hash_log(void); loader_hash_log(); }   // DM_LOADHASH=1: address-independent hash of the load result (loader.c)
-    { void dm_ue_malloc_install(void); dm_ue_malloc_install(); }   // Unreal's allocator on a host malloc zone, for the builds whose constructor call is cut (hle_uemalloc.c)
+    int dm_guest_as_contains(uintptr_t a), dm_map_source_overlap(uint64_t addr, uint64_t size, uint64_t *s, uint64_t *n);   // hle_svc.c
+    static const PnUeHost ue_host = {plat_zone_create, plat_zone_malloc, plat_zone_memalign, plat_zone_realloc, plat_zone_free, plat_malloc_size, plat_malloc_good_size, plat_mem_region,
+                                     dm_guest_as_contains, dm_map_source_overlap, guest_sym, gate_obs_present, gate_obs_set, OBS_UE_MALLOC};
+    const module_t *m = g_mod, *end = g_mod + g_nmod; while (m < end && strcmp(m->name, "main")) m++;
+    dm_ue_malloc_install(m == end ? NULL : &(PnUeModule){m->base, m->build_id, {m->text_end, m->ro_off, m->data_off, m->size}, m->ue_malloc_vt, m->ue_malloc_slot, m->ue_malloc_self, m->ue_malloc_self_ptr, m->ue_tls_alloc,
+                         m->ue_tls_free, m->ue3_gmalloc_obj, m->ue3_gmalloc_vt, m->ue3_gmalloc_cut}, &ue_host);   // Unreal's allocator on a host malloc zone, for the builds whose constructor call is cut (crates/rt-horizon/src/ue_malloc/heap.rs)
     int nxhost_env_str(const char *, char *, size_t) __attribute__((weak));
     dm_mod_load(DM_MOD_LIBS, nxhost_env_str);   // a mod library only for a gate the loaded modules name and nothing serves (mods.rs); none in the usual run
 }

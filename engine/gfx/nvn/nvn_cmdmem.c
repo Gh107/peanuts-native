@@ -1,6 +1,6 @@
 // NVN command buffers: room for a record, the game's memory callback, copied and called command lists. The segments, and what the host lends: crates/rt-nvn/src/cmd_memory.rs
 #include "nvn_internal.h"
-__attribute__((weak)) int dm_ue_malloc_ue4_20(void) { return 0; }   // hle_uemalloc.c; graphics unit tests have no host allocator
+__attribute__((weak)) int dm_ue_malloc_ue4_20(void) { return 0; }   // rt-horizon ue_malloc/heap.rs; graphics unit tests have no host allocator
 
 // ---------- Command buffer: record into the game's command memory, perform CPU-visible side effects at submit ----------
 NVN(nvnCommandBufferInitialize, NVNboolean, NVNcommandBuffer *c, NVNdevice *d) {

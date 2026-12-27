@@ -294,7 +294,7 @@ void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
 }
 #endif
 // [lo, hi) in order, without a gap; 0 = more than max runs, or not read. The cache answers only inside the guest block: memory outside it is the host allocator's (a game
-// whose heap is the host's malloc, hle_uemalloc.c), which unmaps a pool the game frees while its segment still lingers, and no call of this library tells
+// whose heap is the host's malloc, rt-horizon ue_malloc/heap.rs), which unmaps a pool the game frees while its segment still lingers, and no call of this library tells
 static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
     if (!MEM_LIVE_BOOL(maps_cache, 1)) return prot_runs_text(lo, hi, out, max);
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);

@@ -1,0 +1,33 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE)			moved	crates/rt-horizon/src/ue_malloc/heap.rs::set_tls_allocator	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	align_of			moved	crates/rt-horizon/src/ue_malloc/heap.rs::align_of	crates/rt-horizon/src/ue_malloc/heap.rs::ue4_gives_pages_outside_its_small_pools	
+function	alloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::alloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	check_freed			moved	crates/rt-horizon/src/ue_malloc/heap.rs::check_freed	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	dm_ue_heap_live			moved	crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_heap_live	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	dm_ue_heap_owns			moved	crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_heap_owns	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	dm_ue_heap_why			moved	crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_heap_why	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	dm_ue_malloc_install			moved	crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_malloc_install	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	dm_ue_malloc_ue4_20			moved	crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_malloc_ue4_20	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	fill			moved	crates/rt-horizon/src/ue_malloc/heap.rs::fill	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	free_check			moved	crates/rt-config/src/env_store.rs::ue_free_check	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Free			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_free	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_GetAllocationSize			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_allocation_size	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_GetAllocationSize32			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_allocation_size32	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Malloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_malloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Malloc32			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_malloc32	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Nothing			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_nothing	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_QuantizeSize			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_quantize_size	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_QuantizeSize32			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_quantize_size32	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Realloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_realloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_Realloc32			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_realloc32	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_TryMalloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_try_malloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	m_TryRealloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::m_try_realloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	malloc16_size			moved	crates/rt-horizon/src/ue_malloc/heap.rs::malloc16_size	crates/rt-horizon/src/ue_malloc/heap.rs::a_16_aligned_block_asks_for_16_bytes_at_least	
+function	obj_made			moved	crates/rt-horizon/src/ue_malloc/heap.rs::object_made	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	realloc_aligned			moved	crates/rt-horizon/src/ue_malloc/heap.rs::realloc_aligned	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	release			moved	crates/rt-horizon/src/ue_malloc/heap.rs::release	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	row_install			moved	crates/rt-horizon/src/ue_malloc/heap.rs::row_install	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	segments			gone			replaced by the PnUeMain that engine/host/main.c fills for dm_ue_malloc_install
+function	tls_alloc			moved	crates/rt-horizon/src/ue_malloc/heap.rs::tls_alloc	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	tls_free			moved	crates/rt-horizon/src/ue_malloc/heap.rs::tls_free	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	
+function	used			moved	crates/rt-horizon/src/ue_malloc/heap.rs::used	tests/test_ue_malloc_old_c.py::TestUeMallocOldC.test_the_heap_its_gate_and_its_log_as_the_old_c	

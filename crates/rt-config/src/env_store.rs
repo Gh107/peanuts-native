@@ -386,6 +386,18 @@ pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
+/// `DM_UE_MALLOC`: the `ue_malloc` rows of the game's profile (`rt-horizon` `ue_malloc.rs`).
+pub fn ue_malloc_rows() -> Option<&'static CStr> {
+    pn_env_get("DM_UE_MALLOC")
+}
+
+/// `DM_UE_FREE_CHECK=1`, read once: Unreal's heap checks what it frees (`rt-horizon` `ue_malloc/heap.rs`). Asked in a free of the
+/// game's, so nothing is allocated here.
+pub fn ue_free_check() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| pn_env_get("DM_UE_FREE_CHECK").is_some_and(|v| v.to_bytes().starts_with(b"1")))
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

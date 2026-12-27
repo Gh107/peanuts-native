@@ -1,6 +1,6 @@
 """Every profile's ue_malloc rows: what the launcher passes as DM_UE_MALLOC (app/build.gradle ueMallocOf), through the host's own parser (crates/rt-horizon/src/ue_malloc.rs).
 
-Batman: Arkham Knight 1.0.5's allocator row was compiled into hle_uemalloc.c (k_ue) until it moved to its profile. These checks hold the move to "no change": the string the
+Batman: Arkham Knight 1.0.5's allocator row was compiled into the host (k_ue) until it moved to its profile. These checks hold the move to "no change": the string the
 launcher builds from its game.tsv parses, for that main build, to exactly the values the compiled row had; no other profile gets the environment line; and each row's cut is
 the one its patch tables make (patches.tsv, or patches.py), leaving the instruction the host checks for."""
 import glob
@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 GAMES = ROOT / 'games'
 GRADLE = ROOT / 'app/build.gradle'
 BATMAN, BATMAN_MAIN = '0100ACD0163D0000', 'feae83dc9e9fb34c77d0a62f1fa9ae9f'
-# hle_uemalloc.c's k_ue row before the move: layout UE3, object, vtable, cut, the instruction the cut leaves
+# the k_ue row of hle_uemalloc.c (C, now crates/rt-horizon/src/ue_malloc) before the move: layout UE3, object, vtable, cut, the instruction the cut leaves
 OLD_K_UE = ('UE3', 0x51818c0, 0x329a408, 0x192ec14, 0x140004a4)
 LAYOUTS = ('UE5', 'UE4_27', 'UE5_6', 'UE3', 'UE4_20')   # by their numbers, PN_UE5 and on
 

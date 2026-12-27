@@ -469,16 +469,56 @@
 #define PN_UDP_WAIT -1001
 
 /**
- * The slot layouts, by engine version.
+ * The slot layouts, by engine version. Common to all: 0 and 1 are the destructors, then come FExec's slots.
+ *
+ * Unreal Engine 5 (Octopath Traveler 0; measured from the vtable and the thread-local callbacks main+0x12e80 and main+0x12ec0,
+ * which call +0x30 and +0x50): 2-5 FExec, 6 Malloc, 7 TryMalloc, 8 Realloc, 9 TryRealloc, 10 Free, 11 QuantizeSize,
+ * 12 GetAllocationSize, 13 Trim, 14 SetupTLSCachesOnCurrentThread, 15 ClearAndDisableTLSCachesOnCurrentThread,
+ * 16 InitializeStatsMetadata, 17 UpdateStats, 18 GetAllocatorStats, 19 DumpAllocatorStats, 20 IsInternallyThreadSafe,
+ * 21 ValidateHeap, 22 GetDescriptiveName, 23-25 OnMallocInitialized, OnPreFork, OnPostFork.
  */
 #define PN_UE5 0
 
+/**
+ * Unreal Engine 4.26 and 4.27 (DRAGON QUEST VII Reimagined, Pikmin 4, OCTOPATH TRAVELER II) have one FExec slot and no fork
+ * callbacks: 2 Exec, 3 Malloc, 4 TryMalloc, 5 Realloc, 6 TryRealloc, 7 Free, 8 QuantizeSize, 9 GetAllocationSize, 10 Trim, 11 and
+ * 12 the TLS cache calls, 13 InitializeStatsMetadata, 14 UpdateStats, 15 GetAllocatorStats, 16 DumpAllocatorStats,
+ * 17 IsInternallyThreadSafe, 18 ValidateHeap, 19 GetDescriptiveName, 20 OnMallocInitialized (main+0x5e4c0e8: TryMalloc and
+ * TryRealloc call +0x18 and +0x28, GCreateMalloc calls +0x88 and +0xa0; Free is main+0x10, which reads the pool base as
+ * GetAllocationSize does). OCTOPATH TRAVELER II's vtable has no OnMallocInitialized, so the 21st word copied is the next vtable's
+ * offset to top, which nothing calls.
+ */
 #define PN_UE4_27 1
 
+/**
+ * Unreal Engine 5.6 (FINAL FANTASY RESONANCE) adds MallocZeroed and TryMallocZeroed after Free, two TLS cache calls after the
+ * setup and two cached-memory queries at the end: 2-5 FExec, 6-10 as Unreal Engine 5, 11 MallocZeroed, 12 TryMallocZeroed,
+ * 13 QuantizeSize, 14 GetAllocationSize, 15 Trim, 16 SetupTLSCachesOnCurrentThread, 17 MarkTLSCachesAsUsedOnCurrentThread,
+ * 18 MarkTLSCachesAsUnusedOnCurrentThread, 19 ClearAndDisableTLSCachesOnCurrentThread, 20 InitializeStatsMetadata,
+ * 21 UpdateStats, 22 GetAllocatorStats, 23 DumpAllocatorStats, 24 IsInternallyThreadSafe, 25 ValidateHeap,
+ * 26 GetDescriptiveName, 27-29 OnMallocInitialized, OnPreFork, OnPostFork, 30 and 31 the free cached memory sizes
+ * (main+0x67df800; the base FMalloc vtable main+0x67dff48 has 0 for the three pure slots 6, 8 and 10, its 7 and 9 call +0x30 and
+ * +0x40, and its 11 and 12 are one function: +0x30, then memset). The zeroed slots keep the guest's function, which calls Malloc
+ * through the vtable.
+ */
 #define PN_UE5_6 2
 
+/**
+ * Unreal Engine 3 (Batman: Arkham Knight, with a backported binned allocator) takes 32-bit sizes and has no Try* slots: 2 Exec,
+ * 3 QuantizeSize, 4 Malloc, 5 Realloc, 6 Free (call sites by vtable offset: 4, 5 and 6 at 8090, 8423 and 20308; malloc
+ * main+0xb2e3d0 calls +0x20 with alignment 16), 13 the TLS cache flush, 14 IsInternallyThreadSafe (1), 20 GetAllocationSize
+ * (stores a 32-bit size), 21 the TLS cache setup, 22 Trim (main+0x329a408).
+ */
 #define PN_UE3 3
 
+/**
+ * Unreal Engine 4.20 (BORDERLANDS 3) has no TryMalloc and TryRealloc, which came later in Unreal Engine 4: 2 Exec, 3 Malloc,
+ * 4 Realloc, 5 Free, 6 QuantizeSize, 7 GetAllocationSize, 8 Trim, 9 and 10 the TLS cache calls, 11 InitializeStatsMetadata,
+ * 12 UpdateStats, 13 GetAllocatorStats, 14 DumpAllocatorStats, 15 IsInternallyThreadSafe, 16 ValidateHeap, 17 GetDescriptiveName.
+ * Measured on its update main from the game's own FMemory wrappers: slot 3 is called with (size, 0) from FMemory::Malloc, slot 5
+ * with one pointer from FMemory::Free; slots 11-13 are a bare ret, 15 and 16 return 1. Slot 5 read as Realloc made every Free
+ * pass its pointer as a size (the first call aborted the fit-out on a 2^57-byte Realloc), so the order matters.
+ */
 #define PN_UE4_20 4
 
 /**
@@ -766,6 +806,11 @@ typedef struct PnAac PnAac;
  * A cheat file and its meta file, read.
  */
 typedef struct PnCheatFile PnCheatFile;
+
+/**
+ * `plat_zone_t` of `plat.h`.
+ */
+typedef struct plat_zone plat_zone;
 
 /**
  * nn::account::Uid; all 0 is nobody.
@@ -2593,6 +2638,71 @@ typedef struct PnUeFns {
     const void *allocation_size;
     const void *nothing;
 } PnUeFns;
+
+/**
+ * The game's main, with what the rewriter's fixups say of its allocator (`module_t`, `dm.h`); 0 for what they do not name.
+ */
+typedef struct PnUeModule {
+    uint8_t *base;
+    const char *build_id;
+    struct PnUeMain image;
+    /**
+     * FMallocBinned3's vtable and the slot of its name getter.
+     */
+    uint64_t vtable;
+    uint32_t slot;
+    /**
+     * GMalloc, and the GOT slot of the variable that holds its address, which the cut constructor would have set.
+     */
+    uint64_t gmalloc;
+    uint64_t gmalloc_ptr;
+    /**
+     * The thread-local allocator pair over the cut object.
+     */
+    uint64_t tls_alloc;
+    uint64_t tls_free;
+    /**
+     * Unreal Engine 3's GMalloc setup: its object, vtable and cut.
+     */
+    uint64_t ue3_obj;
+    uint64_t ue3_vtable;
+    uint64_t ue3_cut;
+} PnUeModule;
+
+/**
+ * What the allocator uses of the host; it lives as long as the process. Every function may be called from any thread.
+ */
+typedef struct PnUeHost {
+    /**
+     * The platform's malloc zones (`plat.h`).
+     */
+    struct plat_zone *(*zone_create)(const char *name);
+    void *(*zone_malloc)(struct plat_zone *zone, size_t n);
+    void *(*zone_memalign)(struct plat_zone *zone, size_t align, size_t n);
+    void *(*zone_realloc)(struct plat_zone *zone, void *p, size_t n);
+    void (*zone_free)(struct plat_zone *zone, void *p);
+    size_t (*malloc_size)(const void *p);
+    size_t (*malloc_good_size)(size_t n);
+    /**
+     * The host mapping at or after an address: 0 with its start, size and protection.
+     */
+    int (*mem_region)(uint64_t at, uint64_t *start, uint64_t *size, int *prot);
+    /**
+     * `hle_svc.c`: whether an address is in the guest block, and whether a range overlaps the source of a live MapMemory.
+     */
+    int (*guest_as_contains)(size_t at);
+    int (*map_source_overlap)(uint64_t at, uint64_t size, uint64_t *source, uint64_t *n);
+    /**
+     * A symbol of the game's modules, NULL when none has it.
+     */
+    void *(*guest_sym)(const char *name);
+    int (*gate_present)(int gate);
+    void (*gate_set)(int gate, void (*handler)(uint64_t *regs, int param));
+    /**
+     * `OBS_UE_MALLOC`.
+     */
+    int gate;
+} PnUeHost;
 
 #ifdef __cplusplus
 extern "C" {
@@ -5806,6 +5916,58 @@ size_t pn_hz_ue_vtable(int32_t number,
                        const struct PnUeFns *wide,
                        const struct PnUeFns *narrow,
                        const void **out);
+
+/**
+ * Whether `[a, a + n)` may be Unreal heap memory: with the host allocator installed, a range outside the guest block that the
+ * host has mapped readable and writable.
+ *
+ * Unreal allocates the stacks of the threads it creates with FMemory (OCTOPATH TRAVELER II's game thread: nnMain at main+0x544
+ * mallocs it with 4 KB alignment; its FRunnableThreads take theirs from inside larger allocations, so a stack is not always a
+ * block's start, and malloc has no cheap lookup from an interior pointer), and nn::os::CreateThread moves such a stack into the
+ * stack region with svcMapMemory, whose source must be backed memory (`hle_svc.c` map_source_backed): this heap lives outside
+ * the guest block, so the check refused it and the SDK aborted in MapAliasStack before the game started (the caller has already
+ * checked the guest block's own regions).
+ *
+ * The range may span several host mappings: Android's Scudo maps its heap in pieces that /proc/self/maps lists as separate
+ * entries (Orbitals' first thread stack, 16 KB at 0x6fd233f000, lay across 0x6fd2301000+0x40000 and the next entry), so each
+ * mapping from `a` on is taken in turn, all of them read-write and with no gap between them.
+ */
+int dm_ue_heap_owns(uint64_t a,
+                    uint64_t n);
+
+/**
+ * The game's Unreal heap is on the host: a companion's reads and writes of its objects are let through
+ * (`engine/peanuts/peanuts.c` rt_mem_allowed).
+ */
+int dm_ue_heap_live(void);
+
+/**
+ * Why [`dm_ue_heap_owns`] refuses `[a, a + n)`, in a sentence for MapMemory's refusal line (the host mapping the platform
+ * reports around it).
+ *
+ * # Safety
+ * `buf` has room for `len` bytes.
+ */
+void dm_ue_heap_why(uint64_t a,
+                    uint64_t n,
+                    char *buf,
+                    size_t len);
+
+/**
+ * Whether the host allocator runs with the UE 4.20 layout (BORDERLANDS 3); set by host_preload before any guest code
+ * (`crates/rt-nvn/src/cmd_memory.rs`).
+ */
+int dm_ue_malloc_ue4_20(void);
+
+/**
+ * Puts Unreal's allocator on a host malloc zone, for the builds whose constructor call is cut. Called once the modules are
+ * loaded and relocated, before any guest code runs.
+ *
+ * # Safety
+ * `main` is NULL or the loaded main with its fixups, read only during this call; `host` lives as long as the process.
+ */
+void dm_ue_malloc_install(const struct PnUeModule *main,
+                          const struct PnUeHost *host);
 
 #ifdef __cplusplus
 }  // extern "C"
