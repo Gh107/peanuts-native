@@ -735,3 +735,89 @@ fn half_bcast_checks_effective_subgroup_size_and_library_lanes() {
     assert_eq!(count_spv_op(&out, 337), 0);
     assert_eq!(count_spv_op(&out, 345), 1);
 }
+
+#[test]
+fn fadd_reduce_gate_respects_switch_stage_and_one_lane() {
+    let op = |opcode: u32, args: &[u32]| {
+        let mut v = Vec::with_capacity(args.len() + 1);
+        v.push((((args.len() + 1) as u32) << 16) | opcode);
+        v.extend_from_slice(args);
+        v
+    };
+    let mut src = vec![0x0723_0203, 0x0001_0300, 0, 50, 0];
+    src.extend(op(17, &[1])); // Shader
+    src.extend(op(14, &[0, 1])); // Logical GLSL450
+    src.extend(op(15, &[5, 1, 0x6e69_616d, 0, 16])); // GLCompute
+    src.extend(op(16, &[1, 17, 64, 1, 1]));
+    src.extend(op(71, &[10, 6, 4])); // ArrayStride 4
+    src.extend(op(72, &[11, 0, 35, 0])); // Offset 0
+    src.extend(op(71, &[11, 2])); // Block
+    src.extend(op(71, &[15, 34, 0])); // DescriptorSet 0
+    src.extend(op(71, &[15, 33, 0])); // Binding 0
+    src.extend(op(71, &[16, 11, 28])); // GlobalInvocationId
+    src.extend(op(19, &[2]));
+    src.extend(op(33, &[3, 2]));
+    src.extend(op(21, &[4, 32, 0]));
+    src.extend(op(22, &[5, 32]));
+    src.extend(op(23, &[6, 4, 3]));
+    src.extend(op(32, &[7, 1, 6]));
+    src.extend(op(32, &[8, 1, 4]));
+    src.extend(op(32, &[9, 12, 4]));
+    src.extend(op(29, &[10, 4]));
+    src.extend(op(30, &[11, 10]));
+    src.extend(op(32, &[12, 12, 11]));
+    src.extend(op(59, &[12, 15, 12]));
+    src.extend(op(59, &[7, 16, 1]));
+    src.extend(op(43, &[4, 17, 0]));
+    src.extend(op(43, &[4, 18, 1]));
+    src.extend(op(43, &[4, 19, 0]));
+    src.extend(op(43, &[5, 20, 1.0f32.to_bits()]));
+    src.extend(op(20, &[21]));
+    src.extend(op(54, &[2, 1, 0, 3]));
+    src.extend(op(248, &[30]));
+    src.extend(op(65, &[8, 31, 16, 17]));
+    src.extend(op(61, &[4, 32, 31]));
+    src.extend(op(65, &[9, 33, 15, 17, 32]));
+    src.extend(op(227, &[4, 34, 33, 18, 19]));
+    src.extend(op(249, &[35]));
+    src.extend(op(248, &[35]));
+    src.extend(op(245, &[4, 36, 34, 30, 40, 35]));
+    src.extend(op(246, &[42, 35, 0]));
+    src.extend(op(124, &[5, 37, 36]));
+    src.extend(op(129, &[5, 38, 37, 20]));
+    src.extend(op(124, &[4, 39, 38]));
+    src.extend(op(230, &[4, 40, 33, 18, 19, 19, 39, 36]));
+    src.extend(op(171, &[21, 41, 40, 36]));
+    src.extend(op(250, &[41, 35, 42]));
+    src.extend(op(248, &[42]));
+    src.extend(op(253, &[]));
+    src.extend(op(56, &[]));
+
+    let lib = image(CS, 0, Vec::new(), src.clone(), &[BASE]);
+
+    // Active when fadd_reduce is on and compute subgroups run natively.
+    let on_out = base_words(&lib, |h| h.fadd_reduce = true);
+    assert_eq!(count_spv_op(&on_out, 350), 1);
+    assert_eq!(count_spv_op(&on_out, 333), 1);
+
+    // Skipped when disabled (DM_VK_FADD_REDUCE=0).
+    assert_eq!(base_words(&lib, |h| h.fadd_reduce = false), src);
+
+    // Skipped when compute stage has no subgroups.
+    assert_eq!(
+        base_words(&lib, |h| {
+            h.fadd_reduce = true;
+            h.c.subgroup_stages = 0x10;
+        }),
+        src
+    );
+
+    // Skipped when compute stage runs one-lane subgroups.
+    assert_eq!(
+        base_words(&lib, |h| {
+            h.fadd_reduce = true;
+            (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (16, 16, 16);
+        }),
+        src
+    );
+}

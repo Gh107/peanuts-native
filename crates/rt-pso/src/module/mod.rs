@@ -6,6 +6,7 @@
 
 mod centroid;
 pub mod chain;
+mod fadd;
 pub mod host;
 mod images;
 pub mod kept;

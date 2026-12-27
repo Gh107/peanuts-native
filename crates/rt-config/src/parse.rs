@@ -1720,6 +1720,20 @@ fn parse_img_park_frames(raw: Option<&str>) -> u64 {
     }
 }
 
+fn parse_fadd_reduce(raw: Option<&str>) -> bool {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    parse_c_bool(s).unwrap_or(false)
+}
+
+/// Reads `DM_VK_FADD_REDUCE` (default `false`, opt-in): subgroup-reduce uniform-address float
+/// atomic add CAS loops in compute shaders. Defaults off until `subgroup_vote`, `subgroup_arith`,
+/// and native float atomic add bits are plumbed through `PnModuleHost`.
+pub fn pn_rt_config_fadd_reduce_env() -> bool {
+    parse_fadd_reduce(env_nonempty("DM_VK_FADD_REDUCE").as_deref())
+}
+
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
 /// sampled pool registration.
 pub fn pn_rt_config_light_atlas_prefetch_env() -> bool {
@@ -1761,6 +1775,17 @@ mod texture_switch_tests {
         for off in ["0", "false", "FALSE", "off", "Off", "no", " 0 "] {
             assert!(!parse_default_on_bool(Some(off)), "{off}");
         }
+    }
+
+    #[test]
+    fn fadd_reduce_env_defaults_off_and_respects_zero_one() {
+        assert!(!parse_fadd_reduce(None));
+        assert!(!parse_fadd_reduce(Some("")));
+        assert!(!parse_fadd_reduce(Some("0")));
+        assert!(parse_fadd_reduce(Some("1")));
+        assert!(parse_fadd_reduce(Some("true")));
+        assert!(!parse_fadd_reduce(Some("invalid")));
+        let _ = pn_rt_config_fadd_reduce_env();
     }
 
     #[test]

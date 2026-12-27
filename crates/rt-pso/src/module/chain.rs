@@ -7,6 +7,7 @@
 //! 3. the recipe's own rewrite ([`Maker::words`]).
 
 use super::centroid::centroid_input;
+use super::fadd::fadd_reduce;
 use super::host::{Few, s};
 use super::library::*;
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
@@ -67,6 +68,7 @@ pub(super) struct Said {
     quads: Few,
     half_bcasts_refused: Few,
     half_bcasts: Few,
+    fadd: Few,
     memu_sinks_refused: Few,
     memu_sinks: Few,
     log2: Few,
@@ -327,6 +329,26 @@ impl Maker {
             w = self.single_lane(sh.key, stage, w);
             w = self.quad_shuffles(sh.key, stage, w);
             w = self.half_bcasts(sh.key, stage, stage, w);
+        }
+        // DM_VK_FADD_REDUCE (fadd.rs): opt-in (default off) subgroup reduction for uniform-address
+        // float atomic add CAS loops in compute shaders when compute subgroups are active and
+        // native float atomic add is absent. Placed outside F_SUBGROUP because original CAS loops
+        // have no subgroup ops. Remains default off until PnModuleHost carries subgroup_vote,
+        // subgroup_arith, and shaderBufferFloat32AtomicAdd bits.
+        if stage == CS
+            && h.fadd_reduce
+            && (h.c.subgroup_stages & STAGE_BIT[usize::from(CS)] != 0)
+            && !self.stages().one[usize::from(CS)]
+            && let Ok(Some(o)) = step(|| Ok(fadd_reduce(&w)))
+            && !self.one_lane_forced(sh.key)
+        {
+            w = o;
+            if self.said.fadd.within(8) {
+                h.log(&format!(
+                    "compute shader {:016x}: reduced uniform-address float atomic add CAS loop(s) across subgroup (DM_VK_FADD_REDUCE=0: off)",
+                    sh.key
+                ));
+            }
         }
         // DM_VK_GUARDED_LOG2 (guarded_log2.rs has the why): Arm's driver drew Trails in the Sky 1st Chapter's characters black
         if stage == FS
