@@ -754,6 +754,9 @@ mod tests {
 
     #[test]
     fn a_hot_sensor_alone_takes_nothing_back() {
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let zone = std::env::temp_dir().join(format!("pn-hot-sensor-{}", std::process::id()));
         std::fs::write(&zone, "94300\n").unwrap();
         {
