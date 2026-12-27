@@ -78,7 +78,7 @@ public final class Bridge {
     public static final int AMIIBO_OFF = -1, AMIIBO_NO_HOST = -2;
     /** amiiboWaitLib(was, ms), or AMIIBO_NO_HOST when the host is not loaded (yet), does not have it, or has not loaded the game's modules yet (the host says -2) */
     public static int amiiboWaitLibSafe(int was, int ms) { try { return amiiboWaitLib(was, ms); } catch (UnsatisfiedLinkError e) { return AMIIBO_NO_HOST; } }
-    /** The host's prewarm list for Smoother next start (engine/peanuts/peanuts_shaderwatch.c, vka_pso.c vka_pso_watch) into out[0..3]: the list (1 kept, 0 none, -1 not read
+    /** The host's prewarm list for Smoother next start (crates/rt-vk-backend pipeline/shaderwatch.rs) into out[0..3]: the list (1 kept, 0 none, -1 not read
      *  yet), the pipelines new to it this run, those the next start makes ahead on this driver, its records in all; false when the host cannot say */
     public static native boolean shaderWatch(int[] out);
     /** shaderWatch(out), false when the host does not have it (an older libnxhost) or is not loaded */

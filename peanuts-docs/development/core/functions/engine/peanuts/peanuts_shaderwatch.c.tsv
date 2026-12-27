@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	Java_dev_peanuts_Bridge_shaderWatch			moved	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::Java_dev_peanuts_Bridge_shaderWatch	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::a_list_not_read_yet_is_unknown	
+function	Java_dev_peanuts_Bridge_shaderWatchLearn			moved	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::Java_dev_peanuts_Bridge_shaderWatchLearn	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::the_menu_wins_over_the_switch_read_later	
+function	pn_shaderwatch			moved	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::Java_dev_peanuts_Bridge_shaderWatch	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::a_list_not_read_yet_is_unknown	
+function	pn_shaderwatch_learn			moved	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::Java_dev_peanuts_Bridge_shaderWatchLearn	crates/rt-vk-backend/src/pipeline/shaderwatch.rs::the_menu_wins_over_the_switch_read_later	

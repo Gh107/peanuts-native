@@ -40,6 +40,8 @@ static void pipeline_device(uint32_t at) {
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }
 #ifdef NEW
+#define vka_pso_watch pn_vkb_ahead_watch   // (the quick menu asks Rust itself)
+#define vka_pso_watch_learn(on) pn_prewarm_learn((on) != 0)
 #define MAY_SKIP , true   // (the old C skipped every dispatch whose pipeline was not made yet)
 #else
 #define MAY_SKIP

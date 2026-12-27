@@ -304,13 +304,6 @@ static void pipelines_open(void) {
     pn_vkb_pipelines_open(&h);
 }
 static int sw_on(void) { return pn_prewarm_learning(PSO_CFG_GET(shaderwatch, false)); }
-// The switch turned while the game runs (Bridge.shaderWatchLearn). What this start made ahead was the start's: the next start follows it
-void vka_pso_watch_learn(int on) {
-    sw_on();   // (the environment's value read first, so this one wins)
-    pn_prewarm_learn(on != 0);
-}
-// The numbers of the quick menu's Peanuts tab (dev.peanuts.shaders.HostWatch through Bridge.shaderWatch, engine/peanuts/peanuts_shaderwatch.c)
-void vka_pso_watch(int out[5]) { pn_vkb_ahead_watch(out); }
 int vka_pso_last_pending(void) { return pn_vkb_pending(); }
 // (a draw may also be skipped for a pipeline a prewarm thread is making, which is in no queue: counted as one while those threads run, so the notice stays up)
 int vka_pso_waiting(void) { int d = pn_vkb_missing(); return d + (!d && pn_vkb_ahead_running()); }

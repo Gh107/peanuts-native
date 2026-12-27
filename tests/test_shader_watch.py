@@ -1,5 +1,5 @@
 """Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): its backend dev.peanuts.shaders.HostWatch, the host's numbers
-(engine/gfx/vk_android/vka_pso.c vka_pso_watch, engine/peanuts/peanuts_shaderwatch.c) and learning on (crates/rt-pso/src/prewarm, whose tests and
+(crates/rt-vk-backend/src/pipeline/shaderwatch.rs) and learning on (crates/rt-pso/src/prewarm, whose tests and
 crates/rt-vk-backend/tests/c_pipeline check what is kept, in which files and in which order): what the runs of a game used, made first and before the game starts at the
 next start; the transform feedback capture pipelines too (engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK."""
 import shutil
@@ -17,7 +17,7 @@ BRIDGE = JAVA / 'dev/peanuts/Bridge.java'
 GAME = JAVA / 'dev/peanuts/app/GameActivity.java'
 JVM_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.java'
 PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
-JNI = REPO / 'engine/peanuts/peanuts_shaderwatch.c'
+JNI = REPO / 'crates/rt-vk-backend/src/pipeline/shaderwatch.rs'
 PREWARM = REPO / 'crates/rt-pso/src/prewarm'
 THREADS = REPO / 'crates/rt-vk-backend/src/pipeline/prewarm.rs'
 GUARD = REPO / 'crates/rt-gpu-hal/src/guard.rs'
@@ -77,11 +77,10 @@ class Wiring(unittest.TestCase):
         b, j = read(BRIDGE), read(JNI)
         self.assertIn('public static native boolean shaderWatch(int[] out);', b)
         self.assertIn('public static native boolean shaderWatchLearn(boolean on);', b)
-        self.assertIn('Java_dev_peanuts_Bridge_shaderWatch(JNIEnv *env, jclass cls, jintArray out)', j)
-        self.assertIn('Java_dev_peanuts_Bridge_shaderWatchLearn(JNIEnv *env, jclass cls, jboolean on)', j)
-        self.assertIn('void vka_pso_watch(int out[5]) __attribute__((weak));', j)
-        self.assertIn('void vka_pso_watch_learn(int on) __attribute__((weak));', j)
-        self.assertIn('${ROOT}/engine/peanuts/peanuts_shaderwatch.c', read(CMAKE))
+        kept = body(read(CMAKE).replace('(', '{').replace(')', '}'), 'foreach{sym')   # no C refers to them: the link must keep them
+        for name, args in (('shaderWatch', 'env: *mut JNIEnv, _: jclass, out: jintArray,'), ('shaderWatchLearn', '_env: *mut JNIEnv, _: jclass, on: jboolean,')):
+            self.assertIn(f'extern "system" fn Java_dev_peanuts_Bridge_{name}( {args} ) -> jboolean', ' '.join(j.split()))
+            self.assertIn(f'Java_dev_peanuts_Bridge_{name}', kept.replace('}', ' ').split())
 
 
 class OffMeansOff(unittest.TestCase):

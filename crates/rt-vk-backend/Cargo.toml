@@ -10,6 +10,7 @@ description = "The Vulkan output of the replay: the parts of the draw path that 
 crate-type = ["rlib"]
 
 [dependencies]
+jni-sys.workspace = true
 rt-config = { path = "../rt-config" }
 rt-framegen = { path = "../rt-framegen" }
 rt-gpu-hal = { path = "../rt-gpu-hal" }
