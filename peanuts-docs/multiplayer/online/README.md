@@ -1,157 +1,143 @@
 # Peanuts Online: play a game's own online mode
 
-Switched off for now: Nextendo has shut down its servers, so Peanuts Native 0.2.0 ships with the Nextendo provider switched off,
-and the app shows none of what this page describes. The code stays.
+Peanuts Online lets a game play its own online mode, the one that needs Nintendo's servers on a Switch, through a community
+online service. The architecture supports multiple providers side by side, with [Rustendo](https://rustendo.network) as the
+active default provider and Nextendo parked while its servers are offline.
 
-Peanuts Online lets a game play its own online mode, the one that needs Nintendo's servers on a Switch, on
-[Nextendo Network](https://nextendo.network). Nextendo is an independent community service: it is not part of Peanuts Native or
-Nintendo, and its own rules and privacy policy apply there. In Mario Kart 8 Deluxe that is Online Play: worldwide and regional races
-against everyone on Nextendo, whether they play on a console, a PC or another phone.
+Each provider is an independent community service: it is not part of Peanuts Native or Nintendo, and its own rules and
+privacy policy apply there. In Mario Kart 8 Deluxe that is Online Play: worldwide and regional races against players on
+the same service.
 
-Every device runs the game itself. Peanuts gives the game what a console's system gives it online: the network, the account and
-the secure connections to Nextendo's servers. The races themselves go between the players' devices, as on a Switch.
+Every device runs the game itself. Peanuts gives the game what a console's system gives it online: the network, the account
+and the verified TLS connections to the provider's servers. Matches themselves go between the players' devices, as on a
+Switch.
 
-Labels in bold are the words the app shows. For a game's local wireless mode on the same Wi-Fi, see [Peanuts Local](../local/README.md).
+Labels in bold are the words the app shows. For a game's local wireless mode on the same Wi-Fi, see
+[Peanuts Local](../local/README.md).
+
+## Providers
+
+| Provider | Status | Attribution | Capabilities |
+|---|---|---|---|
+| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | Sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, **Custom server** |
+| Nextendo (`nextendo.network`) | Parked (`-PnxNextendo=false`) | None | Legacy code kept intact; stored sign-ins under `files/nextendo/` are untouched |
+
+Features a provider does not expose yet are hidden cleanly in the UI. For Rustendo, the block list, recent players, play
+history, live player counts and signed game catalog check stay hidden until the backend offers them.
+
+Peanuts Native never bundles or copies server code from `RustendoNetwork/Backend` (AGPL-3.0-only). It communicates only as
+a client over HTTPS, OAuth and NEX and shows `Service provided by Rustendo` on the account passport.
 
 ## What you need
 
-- A Nextendo account: make one on [nextendo.network](https://nextendo.network). Nextendo may ask for more before it lets an account
-  play online, for example a confirmed e-mail address or a linked Discord account. Peanuts says which, and **Open nextendo.network**
-  takes you there.
-- The game at the version Nextendo plays it at: the base game and the update, built from your own dump. Nextendo keeps a signed list
-  of the games and versions it serves, and Peanuts reads it. Mario Kart 8 Deluxe plays at 4.0.1.
+- An account on the selected service (for example [rustendo.network](https://rustendo.network)) or a self-hosted server
+  configured under **Custom server**.
+- An OAuth client ID supplied at build time (`NX_RUSTENDO_CLIENT_ID` / `-PnxRustendoClientId=...`) or entered per device
+  under **Custom server**. No client ID is committed in the repository.
+- A built game whose profile declares `online_play` with a matching provider name.
 - The game without mods and cheats. Turn them off for the game under **Mods & Cheats** before you play online.
 - An internet connection. Wi-Fi is steadier than mobile data in a race.
 
-## Which games
+## Game profile and `.pnk` convention
 
-Peanuts Online is offered for a game when Nextendo's list has it and Peanuts knows the game's online play. The game page says
-**Tested** for the games that were played this way, and **Not tested yet** for the others.
+Each game enables online play via its `online_play` row in `game.tsv` or a `.pnk` kit (matching `catalog/features.tsv` in
+`davdxpx/peanuts-kits`):
 
-| Game | Version | State |
-|---|---|---|
-| Mario Kart 8 Deluxe | 4.0.1 | Tested: Worldwide races on an AYN Thor (Android 13) and a phone (Android 17), also both devices in one race |
-| Animal Crossing: New Horizons | 3.0.3 | Tested: signs in and opens the island to visitors (a Dodo Code); visiting another island is not tested |
+```text
+online_play	<provider>[:<slug>] [<provider>[:<slug>] ...]
+online_play	tested <provider>[:<slug>] [<provider>[:<slug>] ...]
+```
 
-## Connect your Nextendo account
+Examples:
 
-Every Peanuts user connects their own Nextendo account, so each player on a shared device plays as themselves.
+- `online_play rustendo` enables Rustendo (marked **Not tested yet**).
+- `online_play tested rustendo:mk8dx` marks it **Tested** and passes `game=mk8dx` when fetching dynamic network config.
+- `online_play rustendo:acnh dodo` offers two providers so the game page shows **Online service** to pick between them.
+- Legacy rows without a provider name (such as `online_play tested`) map to Nextendo.
+
+## Connect your online account
+
+Every Peanuts user connects their own account per provider, so each player on a shared device plays as themselves.
 
 1. Open Settings › Users and pick the user.
-2. Under **Online account**, tap **Connect**. The first time on a device, Peanuts first says what goes where
-   (**Online play with Nextendo**); read it and continue.
-3. Nextendo's sign-in page opens in the browser. Sign in there and allow what it asks. Peanuts never asks for your password, and
-   never sees it.
-4. Peanuts comes back to the front by itself, says the user is connected and opens the account's page. If the browser page stays,
-   tap **Back to Peanuts**.
+2. Under **Online**, tap **Connect** (or **Custom server** to enter a self-hosted HTTPS address or a local loopback address
+   with a port for local testing). The first time on a device for a provider, Peanuts shows a one-time notice first.
+3. The provider's sign-in page opens in the browser. Sign in there and allow what it asks. Peanuts never asks for your
+   password and never sees it.
+4. Peanuts comes back to the front, shows the account page and displays `Service provided by Rustendo` for Rustendo
+   accounts. If the browser page stays, tap **Back to Peanuts**.
 
-A sign-in that does not finish changes nothing: **The sign-in didn't finish in the browser. Nothing changed.** A running sign-in
-has **Cancel**. After you add a user, Peanuts asks once whether to connect the new user's account (**Later** connects nothing).
+A sign-in that does not finish changes nothing: **The sign-in didn't finish in the browser. Nothing changed.** A running
+sign-in has **Cancel**. After you add a user, Peanuts asks once whether to connect the new user's account (**Later**
+connects nothing).
 
-The account's page shows the **Nextendo name**, the **Friend code**, **Your flag in games** with **Change** (the flag Mario Kart 8
-Deluxe shows beside your name; the phone's country unless you pick another) and the games of your library that play online.
-**Disconnect** asks once, then removes the sign-in from the device and ends it at Nextendo too, unless another user on the device
-plays with the same Nextendo account.
+The account's page shows **Username**, **Friend code**, **Your flag in games** with **Change**, the games of your library
+that play online, and (when supported) **Server** to change or reset the custom server. **Disconnect** asks once, then
+removes the sign-in from the device and revokes it at the provider unless another user on the device shares the same
+account.
 
-When Nextendo holds an account back from online play, the account stays connected. Its page shows a red **Held back by Nextendo**
-and the way out, for example: **Nextendo needs a linked Discord account. Link it on nextendo.network.**
-When a sign-in ran out, the user's row and the page say **Sign in again**.
+When a sign-in ran out, the row and the page say **Sign in again**.
 
 ## Friends and activity
 
-The account's page has **Friends and activity**, from Nextendo:
+**Friends and activity** shows only the sections the active provider supports:
 
-- **Show friends what I play** is off until you turn it on. While it is on and a game plays online, your friends on Nextendo see which game.
-  Turned off, Peanuts tells Nextendo at once that you stopped.
-- **Friends** lists your friends on Nextendo. A **Favorite** has a star before its name and comes first; with several, the one you
-  played with last comes first. The others follow by what they do (playing, online, offline), then by name.
-  - **Friend requests** to you have Accept and Decline; yours that are open say **Waiting for an answer**.
-  - **Add a friend** takes your friend's code, two letters and twelve digits like SW-1234-5678-9012, then **Send request**. Your own
-    code is at the top of the page.
-  - A friend's menu has **Make a favorite** (or **No longer a favorite**), **Remove friend** and **Block**. Every change asks first.
-- **Play history** lists every game Nextendo saw the account play, newest first.
-
-When you change **Your flag in games**, Peanuts asks whether your Nextendo profile shows it too: **Show on Nextendo**, or
-**Not now** to keep the profile as it is.
-
-A sign-in from before Peanuts showed friends and play history says **This needs one more sign-in**: sign in again and allow them
-on Nextendo's page.
+- **Show friends what I play** is off until you turn it on. While it is on and a game plays online, friends see which game.
+  Turned off, Peanuts sends offline immediately.
+- **Friends** lists your friends and requests (**Friend requests** with Accept and Decline, **Waiting for an answer** for
+  outgoing requests, and **Add a friend** using a friend code).
+- **Blocked**, **Favorite**, and **Play history** appear only when the active provider advertises those capabilities.
 
 ## On a game's page
 
-The game's **Peanuts Online** tile and area say whether the game goes online, as whom, and if not, why and what to do:
+The game's **Peanuts Online** tile and area show whether the game goes online, as whom, and if not, why and what to do:
 
-- **Online play** switches it for this game. Off, the game stays offline.
-- **Playing as** names the user and their Nextendo account. Who plays is chosen on Home, as always.
-- **Game version** says which version Nextendo plays the game at and whether yours is the same. If not, the area says
-  **Needs another version** and which one: import that update, then build the game again.
-- **Friends playing now** shows your friends who play this game right now.
-- Without an account the area says so and **Connect** signs that user in. **Build the game first** comes before a game's first
-  build. **Online play needs the game without mods and cheats** names how many are on, with **Mods & Cheats** as the way out.
+- **Online play** switches online play for this game. Off, the game stays offline.
+- **Online service** appears when a game supports more than one enabled provider.
+- **Playing as** names the user and their connected account. Who plays is chosen on Home.
+- **Game version** appears for providers that use a signed game catalog.
+- **Friends playing now** appears when the provider supports both friends and presence.
 
 ## Play online
 
-Start the game with Play as always; there is nothing to choose before. In the game, open its online mode (in Mario Kart 8
-Deluxe: "Online Play"). Peanuts Local works in the same start: the game decides by what you pick in it.
+Start the game with Play as always; there is nothing to choose before. In the game, open its online mode. Peanuts Local
+works in the same start.
 
-The quick menu's Players tab shows **Online with Nextendo**:
+The quick menu's Players tab shows the live status card:
 
 | Pill | Means |
 |---|---|
 | **Not connected yet** | Pick the game's online mode to connect. |
-| **Connected** | The game reached Nextendo, for example in Mario Kart 8 Deluxe's online menus. |
-| **Playing online** | The game plays online now, in a room or a race. |
-| **No answer** | Nextendo didn't answer. Check the internet connection, then try again in the game. |
+| **Connected** | The game reached the provider. |
+| **Playing online** | The game plays online now, in a room or a match. |
+| **No answer** | The provider did not answer. Check the internet connection, then try again in the game. |
 
-While the game plays online, **Playing with you** lists the players of your room, by the names they set in their game. While
-the game is in its online menus, the tab shows the online part alone; while a Peanuts Local room has someone else in it, it shows
-the local part alone.
+While the game plays online, **Playing with you** lists the players of your room by the names they set in their game. If
+online play became possible only after the game started, the card offers **Restart online**. Progress since the last save
+is lost.
 
-If online play became possible only after the game started (you connected the account meanwhile), the card offers
-**Restart online**. Progress since the last save is lost.
+## Security and privacy
 
-A long session keeps working: Peanuts renews the game's online pass in the background while the game runs.
-
-## Who sees what
-
-- Nextendo gets your Nextendo account, the game and its version, and your internet address.
-- The other players in a match connect to your device directly, as on a Switch, and see your name and your internet address.
-- Your friends on Nextendo see which game you play online while **Show friends what I play** is on.
-- Your device keeps the sign-in encrypted, one per user, with a key that never leaves the device. A copy of the app's data does not
-  open on another phone.
-- Peanuts' logs, also the ones you share, never contain the Nextendo token, the account ID or the country.
-
-## Known limits
-
-- Nextendo's sign-in renewal can fail on Nextendo's side. On 2026-12-08, Nextendo's server stopped answering renewals for about
-  half an hour, and afterwards refused the sign-ins that had waited. Peanuts then signs the account out on the device, and its row
-  says **Sign in again**. Signing in again fixes it; nothing else is lost.
-- The game's own friend list stays empty: Mario Kart 8 Deluxe's Friends menu shows nobody yet, also friends you have on Nextendo,
-  so rooms with friends don't work there. Worldwide and Regional races do.
-- Error 2618-0201 means the game's own network test got no answer from Nextendo. Try again; it went through on the next try in
-  every case seen so far.
-- A race can end with a communication error when a player's connection drops, as on a Switch.
-- Mii heads draw nothing online, as offline.
-- Not tested yet: Peanuts Local and Online in one start on two devices, standby and quitting in the middle of an online race, and
-  visiting another island in Animal Crossing: New Horizons.
+- Each `(uid, provider)` sign-in is stored separately and encrypted under an Android Keystore key that never leaves the
+  device.
+- Neutral launch environment keys (`PN_ONLINE`, `PN_ONLINE_*`) and legacy `PN_NEXTENDO_*` keys are launcher-only:
+  `GameActivity.guard`, `nxlaunch.c`, `hle_hid.c`, and `main.c` reject or drop them from user files and control inputs.
+- Logs never include account IDs, tokens, or country codes.
+- TLS certificate verification is always required: connections to redirected hosts verify against the provider's CA or
+  pinned SHA-256 SPKI keys (hex or base64), and expired or not-yet-valid certificates are always refused.
+- Custom servers must use HTTPS (only a local loopback address with a port is permitted for development and tests).
 
 ## How it is built
 
 | Part | Where |
 |---|---|
-| The app: the Nextendo account, the start lines and the online parts of the game page and the quick menu | `app/src/main/java/dev/peanuts/online/` |
-| The host's online layer for Nextendo: sockets, TLS, the account | [engine/peanuts/net/README.md](../../../engine/peanuts/net/README.md) |
-| Rooms, room codes, the player list and the player ID that Online reuses | [Peanuts Local](../local/README.md), `app/src/main/java/dev/peanuts/local/` |
-| The Co-op module: its files, protocol and tests | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
-| The host's nn::ldn, nn::socket and nn::pctl hooks over it | `engine/host/hle_coop.c` |
+| Provider interface, registry, Rustendo client, account store and UI | `app/src/main/java/dev/peanuts/online/` |
+| Launcher-only key helpers and pin/token validators in Rust | `crates/rt-config/src/online.rs` |
+| Host online layer: sockets, TLS trust, account, direct `id_token` | [engine/peanuts/net/README.md](../../../engine/peanuts/net/README.md) |
+| Rooms, room codes, player list and shared player ID | [Peanuts Local](../local/README.md), `app/src/main/java/dev/peanuts/local/` |
+| Co-op module over `nn::ldn`, `nn::socket` and `nn::pctl` | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
 
-Online rooms, a game's local wireless mode with other Peanuts players over the internet by a room code, are in progress. The
-Co-op module's internet mode (`DM_COOP_INTERNET=1`: every link proves the host's room code and every frame and datagram carries a
-tag, `coop_auth.c`; a relay, `DM_COOP_RELAY`) is compiled only in a build with `COOP_INTERNET_PLAY` defined. The APK plays on the
-LAN only and logs that it ignores the switch ([engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md), The protocol).
-
-For how it works inside, see [engine/peanuts/net](../../../engine/peanuts/net/README.md) (the online host) and
-[Play together](../PLAY-TOGETHER.md) (how Peanuts Local and Peanuts Online share a start).
+For how Peanuts Local and Peanuts Online share a start, see [Play together](../PLAY-TOGETHER.md).
 
 ---
 

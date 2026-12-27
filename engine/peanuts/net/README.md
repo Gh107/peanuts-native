@@ -1,9 +1,8 @@
-# engine/peanuts/net: online play on Nextendo Network
+# engine/peanuts/net: Peanuts Online host layer
 
-Games go online on [Nextendo Network](https://nextendo.network), the community replacement for Nintendo's online
-services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game whose profile
-has an `online_play` row, at the one version Nextendo's signed game catalog accepts (`dev.peanuts.online.NextendoCatalog`). The host
-keeps no list of games: with `PN_ONLINE=1` and the account, the run is online. Off, every network call keeps
+Games go online through the configured Peanuts Online provider (for example Rustendo, or legacy Nextendo in legacy mode).
+Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and only for a game whose profile has
+an `online_play` row matching an enabled provider (`dev.peanuts.online.OnlineProviders`). Off, every network call keeps
 upstream's offline answers (`engine/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Local wireless over IP (`DM_COOP`,
 `hle_coop.c`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
 after `SetLocalNetworkMode(true)`) is the co-op module's virtual socket, every other socket is Android's, and each call tells them
@@ -98,18 +97,24 @@ and refuse any version but the one they serve the game at ([integration guide](h
 
 ## Settings
 
-`PN_ONLINE*` and `PN_NEXTENDO_*` are the launcher's alone (Play together, `peanuts-docs/multiplayer/PLAY-TOGETHER.md`, contract 3): a line that names one in `env.txt`,
-`env-<id>.txt`, Settings › Advanced, Link Play or a game's own lines is refused at the start (`GameActivity.guard`, `dev.peanuts.online.OnlineEnv`), so no file a
-game or a pack brings can start networking or stand in for the account. `PN_NET_TRACE` is a diagnostic switch and may come from `env.txt`.
+`PN_ONLINE`, `PN_ONLINE_*` and legacy `PN_NEXTENDO_*` are launcher-only (`dev.peanuts.online.OnlineEnv`): refused by
+`GameActivity.guard`, `hle_hid.c`, and `main.c`, and dropped before start in `nxlaunch.c`. `PN_NET_TRACE` is a diagnostic
+switch and may come from `env.txt`.
 
 | Key | Meaning |
 |---|---|
-| `PN_ONLINE=1` | online on (the launcher writes it for a game and version its signed catalog accepts) |
+| `PN_ONLINE=1` | online on (written by the launcher when an enabled provider approves the launch) |
+| `PN_ONLINE_PROVIDER` | active provider ID (for example `rustendo` or `nextendo`) |
+| `PN_ONLINE_PID` | account PID (decimal, hidden in logs; falls back to `PN_NEXTENDO_PID`) |
+| `PN_ONLINE_TOKEN` | provider game token (hidden in logs; falls back to `PN_NEXTENDO_TOKEN`) |
+| `PN_ONLINE_ID_TOKEN` | direct provider JWT `id_token` (hidden in logs; preferred over local RSA-2048 signing in `pn_account.c`) |
+| `PN_ONLINE_COUNTRY` | ISO 3166-1 alpha-2 country code (hidden in logs; falls back to `PN_NEXTENDO_COUNTRY`) |
+| `PN_ONLINE_SERVER`, `PN_ONLINE_NAT` | dynamic DNS redirect host/IP and NAT check responder (legacy Nextendo IPs are used only in explicit legacy mode) |
+| `PN_ONLINE_CA_FILE` | PEM file path for the active provider's root CA (`pn_trust.c`) |
+| `PN_ONLINE_PIN` | comma-separated `host=<pin>` or `*=<pin>` SHA-256 SPKI pins (64 hex chars or base64, optional `sha256/` prefix) |
+| `PN_ONLINE_LEGACY_NEXTENDO=1` | explicit legacy switch to keep Nextendo's historical default redirect addresses when no dynamic server is set |
 | `PN_NET_TRACE=1` | every socket and ssl call on the game's connections, with its result and the game's call site |
-| `PN_NEXTENDO_SERVER`, `PN_NEXTENDO_NAT` | test hooks: the redirect's addresses (default: Nextendo Network's). The launcher never writes them, so they have no effect on a phone |
-| `PN_NEXTENDO_PIN` | test hook: more pinned server keys, each for one host: `host=key`, comma-separated (the key: SHA-256 of the SubjectPublicKeyInfo, 64 hex digits); `tests/pn_trust_test.c` sets it. The launcher never writes it, so it has no effect on a phone |
-| `PN_NEXTENDO_PID`, `PN_NEXTENDO_TOKEN` | the signed-in account, from the launcher; never logged |
-| `PN_NEXTENDO_COUNTRY` | the account's country, an ISO 3166-1 alpha-2 code (`US`, `GB`, ...): Mario Kart 8 Deluxe's flag |
+| `PN_NEXTENDO_*` | legacy fallback keys kept for compatibility with parked Nextendo code and tests |
 
 ## Threads
 
