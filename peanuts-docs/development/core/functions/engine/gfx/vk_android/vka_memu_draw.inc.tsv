@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	memu_hoistable		413ba6eb6b	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_bind_flags	crates/rt-vk-backend/src/exec/meshes.rs::mesh_bind_flags_classifies_all_kinds	

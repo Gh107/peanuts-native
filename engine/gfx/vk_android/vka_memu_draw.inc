@@ -86,13 +86,12 @@ static void memu_helper(int dist) {
     vk.vkCmdPushConstants(g_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
     vk.vkCmdDispatch(g_cb, dist ? (uint32_t)MB.o.n : ((uint32_t)MB.o.n + 63) / 64, 1, 1);
 }
-// Step barriers are compute -> compute + indirect. End barrier (memu_bar(1)) narrows to indirect/index/VS reads unless a shader wrote memory (MB.rw) or uploaded an image (MB.xfer)
-// (pn_vkb_mesh_end_barrier). The batch's first barrier (MEMU_SETUP) stays full to order earlier work, arena counter clear, and indirect record copies.
+// The barriers between a batch's steps order only its own compute work (the setup, task, distribution and mesh dispatches write the records and the arena; the next step reads them, as shader reads and as dispatch arguments), so they are compute to compute and indirect; the last one hands the mesh output to the draws (index and vertex reads, the draw arguments) and the mesh shaders' own storage writes to whatever comes after: from compute (and the transfers of images first used in the batch) to everything. The first one stays a full barrier: it orders the work before the batch (the arena's control words cleared, the indirect records copied, the dispatches before). A full barrier there made the four a batch had flush and invalidate the colour and depth caches too (Turnip: the CCU), work that has none. A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a dispatch fewer
 static void memu_bar(int last) {
     uint32_t ss = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sa = VK_ACCESS_SHADER_WRITE_BIT,
              ds = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
              da = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-    if (last) pn_vkb_mesh_end_barrier(MB.rw != 0, MB.xfer != 0, &ss, &sa, &ds, &da);
+    if (last) pn_vkb_mesh_end_barrier(MB.rw != 0, MB.xfer != 0, &ss, &sa, &ds, &da);   // narrows to indirect/VS reads unless MB.rw or MB.xfer
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = sa, .dstAccessMask = da};
     vk.vkCmdPipelineBarrier(g_cb, ss, ds, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_memu_n_nbar++;
