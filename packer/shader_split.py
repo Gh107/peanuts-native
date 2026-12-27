@@ -3852,6 +3852,9 @@ def sarc_members(d, label='SARC'):
     if not names <= doff <= len(d): red(f'{label}: SARC data at {doff:#x}, its {n} entries and the names end at {names:#x}, the archive at {len(d):#x}')
     for i in range(n):
         h, attr, s, e = struct.unpack_from('<IIII', d, hl + 12 + 16 * i)
+        # An empty member may point into trailing alignment padding omitted from the file.
+        if s == e and len(d) - doff < s <= len(d) - doff + 0x100:
+            continue
         if not s <= e <= len(d) - doff: red(f'{label}: SARC member {i} at {s:#x}..{e:#x} of the data lies outside its {len(d) - doff:#x} bytes')
         if attr >> 24:   # up to the name's own NUL: splitting the rest of the archive per member was quadratic (Fire Emblem Fortune's Weave's Layout/Common.arc.zst: 6 minutes)
             o = names + (attr & 0xffffff) * 4; z = d.find(b'\0', o)

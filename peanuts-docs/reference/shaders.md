@@ -2436,6 +2436,13 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Found on:** [Xenoblade Chronicles 2](../../games/0100E95004038000/README.md) (12,028/12,028 built in 26.9 s, 0 discarded), [Xenoblade Chronicles: Definitive Edition](../../games/0100FF500E34A000/README.md) (10,681/10,681 in 29.7 s, 0 discarded), and [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) (17,648/17,648 in 154.3 s, 0 discarded) on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
 - **Check:** `python engine/peanuts/profile/gen_runtime_profile.py check-all` and `c-regions --check` (the field, its define and the dumps generated from `SCALAR`/`LAYOUT`). A profile without the row keeps the old guess (`near = 0`), so a `depth_mode gl` game needs the row stated.
 
+### Empty SARC member beyond the end of the shader archive
+
+- **Symptom:** The shader scan stops with `SARC member ... lies outside its ... bytes` for a member whose start and end are equal.
+- **Cause:** A zero-length member can point into alignment padding omitted from the end of the file.
+- **Fix:** Skip empty members pointing up to 256 bytes past the data. Keep empty members at EOF and reject out-of-range payloads.
+- **Found on:** Pikmin 3 Deluxe 1.2.0 during ARM32 bring-up (#3332). The regression fixture is `packer/tests/test_sarc_empty.py`.
+
 ### Scrambled ZIP shader archive (Data/Shaders/Shader.dat)
 
 <!-- an entry of this fork. -->
