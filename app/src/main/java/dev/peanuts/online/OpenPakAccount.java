@@ -598,6 +598,33 @@ final class OpenPakAccount {
         }
     }
 
+    static String joinRedirectTokens(List<String> tokens, int maxEntries, int maxChars) {
+        if (tokens == null || tokens.isEmpty() || maxEntries <= 0 || maxChars <= 0) return "";
+        StringBuilder sb = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<>();
+        int count = 0;
+        for (String raw : tokens) {
+            if (raw == null) continue;
+            String s = raw.trim().toLowerCase(Locale.ROOT);
+            if (!validRedirectToken(s) || !seen.add(s)) continue;
+            int need = s.length() + (sb.length() == 0 ? 0 : 1);
+            if (count >= maxEntries || sb.length() + need > maxChars) break;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+            count++;
+        }
+        return sb.toString();
+    }
+
+    static String sanitizeRedirectCsv(String csv, int maxEntries, int maxChars) {
+        if (csv == null || csv.trim().isEmpty()) return "";
+        return joinRedirectTokens(Arrays.asList(csv.split(",")), maxEntries, maxChars);
+    }
+
+    private static boolean validRedirectToken(String s) {
+        return s != null && s.matches("\\.?[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?") && !s.contains("..");
+    }
+
     static String normalizeCountry(String raw) {
         if (raw == null) return null;
         String cc = raw.trim().toUpperCase(Locale.ROOT);

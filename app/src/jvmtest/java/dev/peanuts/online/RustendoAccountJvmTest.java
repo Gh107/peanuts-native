@@ -114,6 +114,22 @@ public final class RustendoAccountJvmTest {
         check(susp.reason == OnlineStatus.Reason.ACCOUNT_SUSPENDED, "still honors refusal");
         OnlineStatus nextNeedsCat = OnlineStatus.decide(true, true, "tested nextendo", true, false, null, "4.0.1", 10 * h, null);
         check(nextNeedsCat.reason == OnlineStatus.Reason.CATALOG_UNKNOWN, "nextendo still checks catalog");
+
+        // Per-provider version pins
+        OnlinePlayRow pinned = OnlinePlayRow.parse("rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3 bad@not-a-ver");
+        check(pinned.versionsFor("rustendo").equals(Collections.singletonList("3.0.3")), "rustendo pin");
+        check(pinned.versionsFor("openpak").equals(Arrays.asList("2.0.6", "3.0.3")), "openpak pins");
+        check(pinned.versionsFor("bad").isEmpty(), "malformed version ignored");
+        check("acnh".equals(pinned.slugFor("rustendo")), "slug kept with version pin");
+
+        OnlineStatus notOffered = OnlineStatus.decideForProvider("other", true, true, "rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3", false, false, null, "3.0.3", 10 * h, null);
+        check(notOffered.reason == OnlineStatus.Reason.NOT_VERIFIED && !notOffered.offered, "unoffered provider");
+        OnlineStatus wrongVer = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3", false, false, null, "2.0.6", 10 * h, null);
+        check(wrongVer.reason == OnlineStatus.Reason.NEEDS_UPDATE && "3.0.3".equals(wrongVer.requiredVersion), "mismatch pin triggers NEEDS_UPDATE");
+        OnlineStatus opAltVer = OnlineStatus.decideForProvider("openpak", true, true, "rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3", false, false, null, "2.0.6", 10 * h, null);
+        check(opAltVer.available() && opAltVer.offered, "openpak accepts 2.0.6");
+        OnlineStatus normVer = OnlineStatus.decideForProvider("openpak", true, true, "openpak@1.1.3.0", false, false, null, "1.1.3", 10 * h, null);
+        check(normVer.available(), "trailing .0 normalized");
     }
 
     private static void testOnlineTextRules() throws Exception {

@@ -226,18 +226,16 @@ static const char *log_ip(uint32_t a, char *b) {
 }
 
 // ---------- the DNS redirect ----------
-static char g_server[128], g_nat[128];
+static char g_server[128], g_nat[128]; static const char *g_redir_sfx, *g_redir_exact;
 static pthread_once_t g_cfg_once = PTHREAD_ONCE_INIT;
 static void cfg_init(void) {
     const char *s = online_env("PN_ONLINE_SERVER", "PN_NEXTENDO_SERVER"), *n = online_env("PN_ONLINE_NAT", "PN_NEXTENDO_NAT");
     const char *prov = pn_env_get("PN_ONLINE_PROVIDER"), *leg = pn_env_get("PN_ONLINE_LEGACY_NEXTENDO"), *npid = pn_env_get("PN_NEXTENDO_PID");
     int use_legacy = (prov && !strcasecmp(prov, "nextendo")) || (leg && leg[0] == '1') || ((!prov || !*prov) && npid && *npid);
-    if (s && *s) snprintf(g_server, sizeof g_server, "%s", s);
-    else if (use_legacy) snprintf(g_server, sizeof g_server, "%s", "51.178.29.194");
-    if (n && *n) snprintf(g_nat, sizeof g_nat, "%s", n);
-    else if (use_legacy) snprintf(g_nat, sizeof g_nat, "%s", "164.132.111.120");
-    if (g_server[0])
-        LOG("online: redirect server=%s nat=%s", g_server, g_nat[0] ? g_nat : g_server);
+    if (s && *s) snprintf(g_server, sizeof g_server, "%s", s); else if (use_legacy) snprintf(g_server, sizeof g_server, "%s", "51.178.29.194");
+    if (n && *n) snprintf(g_nat, sizeof g_nat, "%s", n); else if (use_legacy) snprintf(g_nat, sizeof g_nat, "%s", "164.132.111.120");
+    g_redir_sfx = pn_env_get("PN_ONLINE_REDIRECT_SUFFIXES"); g_redir_exact = pn_env_get("PN_ONLINE_REDIRECT_EXACT");
+    if (g_server[0]) LOG("online: redirect server=%s nat=%s", g_server, g_nat[0] ? g_nat : g_server);
     else LOG("online: no redirect server configured");
 }
 static int nextendo_addr(uint32_t a) {
@@ -257,7 +255,7 @@ static const char *redirect_of(const char *host) {
     if (g_nat[0] && !strncasecmp(host, "nncs2-", 6) && n > sfx && !strcasecmp(host + n - sfx, ".n.n.srv.nintendo.net")) return g_nat;
     static const char *const doms[] = {"nintendo.net", "nintendo.com", "nintendowifi.net", "nintendo.co.jp", "demonware.net"};
     for (unsigned i = 0; i < sizeof doms / sizeof *doms; i++) if (host_is(host, doms[i])) return g_server;
-    return NULL;
+    return ((g_redir_sfx && *g_redir_sfx) || (g_redir_exact && *g_redir_exact)) && pn_rt_online_host_matches_redirect(host, g_redir_sfx, g_redir_exact) ? g_server : NULL;
 }
 static struct { uint32_t addr; char host[128]; } g_red[32]; static unsigned g_nred; static pthread_mutex_t g_red_mu = PTHREAD_MUTEX_INITIALIZER;
 static void remember(uint32_t addr, const char *host) {   // every redirected host shares one address, so the last name looked up wins (as in Lemon)
@@ -650,7 +648,7 @@ static int sk_getaddrinfo_(const char *node, const char *serv, const void *hints
     }
     freeaddrinfo(hr);
     if (!head) return EAI_NONAME;
-    LOG("online: resolve %s -> %s%s", node ? node : "(none)", b, red ? " (Nextendo Network)" : "");
+    LOG("online: resolve %s -> %s%s", node ? node : "(none)", b, red ? " (online redirect)" : "");
     if (res) *res = head; else for (struct addrinfo *a = head, *nx; a; a = nx) { nx = a->ai_next; free(a); }
     return 0;
 }

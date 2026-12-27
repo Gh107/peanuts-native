@@ -243,7 +243,7 @@ public final class RustendoProvider implements OnlineProvider {
         Map<String, Object> r = OnlineStore.read(c, ID, uid);
         Map<String, Object> g = RustendoAccount.game(r);
         long left = g == null ? 0 : Math.max(0, NextendoJson.num(g, RustendoAccount.UNTIL, 0) - now);
-        return OnlineStatus.decide(configured(c), RustendoAccount.refreshToken(r) != null,
+        return OnlineStatus.decideForProvider(ID, configured(c), RustendoAccount.refreshToken(r) != null,
                 Nextendo.onlinePlay(titleId), false, false, null,
                 OnlineStore.installed(c, titleId), left, RustendoAccount.refusal(r, now));
     }

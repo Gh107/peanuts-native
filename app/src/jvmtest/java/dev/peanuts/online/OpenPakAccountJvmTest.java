@@ -127,6 +127,14 @@ public final class OpenPakAccountJvmTest {
         check(OpenPakAccount.sameOriginCaUrl("https://openpak.org", "https://openpak.org/api/v1/network/ca.pem"), "same origin CA");
         check(!OpenPakAccount.sameOriginCaUrl("https://openpak.org", "https://evil.example/ca.pem"), "cross origin CA rejected");
         check(!OpenPakAccount.sameOriginCaUrl("https://openpak.org", "http://openpak.org/ca.pem"), "downgraded http CA rejected");
+
+        // Redirect CSV join & sanitize bounds
+        String csv = OpenPakAccount.joinRedirectTokens(
+                Arrays.asList(".Minecraft.Net", "bad host!", "api..evil.com", ".minecraft.net", "api.minecraftservices.com"),
+                10, 200);
+        check(".minecraft.net,api.minecraftservices.com".equals(csv), "joinRedirectTokens: " + csv);
+        check(".minecraft.net,api.minecraftservices.com".equals(OpenPakAccount.sanitizeRedirectCsv(" .minecraft.net , , bad! , api.minecraftservices.com ", 10, 200)), "sanitizeRedirectCsv");
+        check("".equals(OpenPakAccount.joinRedirectTokens(Collections.singletonList(".a.example"), 10, 5)), "maxChars enforced");
     }
 
     private static void testFakeOpenPakServer(KeyPair kp, String keyId, Map<String, byte[]> pins) throws Exception {
