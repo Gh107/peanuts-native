@@ -1113,6 +1113,16 @@ impl PnEngineConfig {
         {
             self.shader.quad_shfl = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_HALF_BCAST")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.half_bcast = i.clamp(-1, 2);
+        }
+        if let Some(v) = get_nonempty("DM_VK_MEMU_SINK")
+            && let Some(b) = parse_c_bool(&v)
+        {
+            self.shader.memu_sink = b;
+        }
         if let Some(v) = get_nonempty("DM_VK_GUARDED_LOG2")
             && let Some(i) = parse_c_i32(&v)
         {

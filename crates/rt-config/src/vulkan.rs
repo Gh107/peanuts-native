@@ -770,6 +770,8 @@ pub struct PnShaderConfig {
     pub gs_fill: i32,
     /// `DM_VK_QUAD_SHFL`: `-1` = auto (`driver == Turnip`), `0` = off, `1` = on.
     pub quad_shfl: i32,
+    /// `DM_VK_HALF_BCAST`: `-1` = HAL default (`half_bcast`), `0` = off, `1` = TS/MS, `2` = all stages.
+    pub half_bcast: i32,
     /// `DM_VK_GUARDED_LOG2`: `-1` = HAL default (`guarded_log2`: Arm's driver), `0` = off, `1` = on.
     pub guarded_log2: i32,
     /// `DM_VK_VS_LAYER`: how a vertex shader selects the layer it draws into: `-1` = what the device has, `0` = as the
@@ -804,6 +806,8 @@ pub struct PnShaderConfig {
     /// `DM_VK_DEMOTE_KILL`: a pixel discarded before its shader samples goes on as a helper, as on the console, where the
     /// device can (`crates/rt-pso` demote_kill; default `true`).
     pub demote_kill: bool,
+    /// `DM_VK_MEMU_SINK`: sink lookup-helper calls inside compute-form task/mesh blocks to their first use (`crates/rt-pso` memu_sink; default `true`).
+    pub memu_sink: bool,
     /// `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
     /// to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
     pub pool_relay: i32,
@@ -840,6 +844,7 @@ impl Default for PnShaderConfig {
             one_lane_nkeys: 0,
             gs_fill: -1,
             quad_shfl: -1,
+            half_bcast: -1,
             guarded_log2: -1,
             vs_layer: -1,
             msaa_down: 0,
@@ -855,6 +860,7 @@ impl Default for PnShaderConfig {
             gs_claim: true,
             pool_relay: 0,
             demote_kill: true,
+            memu_sink: true,
             alpha_freeze: true,
             spec_fold: false,
             pos_invariant: false,

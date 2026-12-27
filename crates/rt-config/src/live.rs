@@ -541,6 +541,8 @@ pub struct PnLiveControls {
     pub img_idle_wb: AtomicBool,
     /// `DM_VK_VPOOL_SPILL`: opt-in lossless async unlinked-file spill and restore of resting virtual-pool color targets (default `false`).
     pub vpool_spill: AtomicBool,
+    /// `DM_VK_MEMU_ARG_ALIGN`: use the 16-byte aligned copy of indirect mesh dispatch arguments (default `true`).
+    pub memu_arg_align: AtomicBool,
     /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
     /// giving the storage back).
     pub tiled_wb: AtomicI32,
@@ -889,6 +891,7 @@ impl PnLiveControls {
             b2t_mirror: AtomicBool::new(true),
             img_idle_wb: AtomicBool::new(false),
             vpool_spill: AtomicBool::new(false),
+            memu_arg_align: AtomicBool::new(true),
             tiled_wb: AtomicI32::new(1),
             cube_view_fix: AtomicBool::new(true),
             img_upgrade: AtomicBool::new(true),
@@ -1794,6 +1797,9 @@ impl PnLiveControls {
             "DM_VK_MESH_EMU_BAR" => {
                 self.mesh_emu_bar.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
+            "DM_VK_MEMU_ARG_ALIGN" => {
+                self.memu_arg_align.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
             "DM_VK_ENC" => {
                 self.enc_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2206,6 +2212,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_RC_QUERY_MEM",
     "DM_VK_MESH_EMU_MB",
     "DM_VK_MESH_EMU_BAR",
+    "DM_VK_MEMU_ARG_ALIGN",
     "DM_VK_ENC",
     "DM_VK_ENC_BATCH",
     "DM_VK_ENC_SPIN",

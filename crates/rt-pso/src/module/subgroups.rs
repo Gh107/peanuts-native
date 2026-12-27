@@ -29,6 +29,7 @@ const SHARED_MAX: u32 = 32768;
 /// By DMSH_VK_STAGE_*: the size pipelines pin, 0 for none, and the stages rewritten as one-invocation subgroups.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stages {
+    pub lib_lanes: u32,
     pub pin: [u32; 8],
     pub one: [bool; 8],
 }
@@ -71,7 +72,10 @@ impl Stages {
             h.defaults.subgroup_gs
         };
         let stages = c.subgroup_stages & if geometry { !0 } else { !GEOMETRY };
-        let mut plan = Self::default();
+        let mut plan = Self {
+            lib_lanes: lanes,
+            ..Self::default()
+        };
         let (mut line, mut wrong) = (String::new(), false);
         for (i, (bit, name)) in STAGE_BIT.iter().zip(STAGES).enumerate() {
             if i >= 6 && !c.mesh {

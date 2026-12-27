@@ -65,6 +65,10 @@ pub(super) struct Said {
     fill: Few,
     quads_refused: Few,
     quads: Few,
+    half_bcasts_refused: Few,
+    half_bcasts: Few,
+    memu_sinks_refused: Few,
+    memu_sinks: Few,
     log2: Few,
     nan_zero: Few,
     precise: Few,
@@ -322,6 +326,7 @@ impl Maker {
         if sh.entry.flags & F_SUBGROUP != 0 {
             w = self.single_lane(sh.key, stage, w);
             w = self.quad_shuffles(sh.key, stage, w);
+            w = self.half_bcasts(sh.key, stage, stage, w);
         }
         // DM_VK_GUARDED_LOG2 (guarded_log2.rs has the why): Arm's driver drew Trails in the Sky 1st Chapter's characters black
         if stage == FS
@@ -499,6 +504,83 @@ impl Maker {
         w
     }
 
+    /// Rewrites scalar 32-lane half-subgroup shuffles to pairs of broadcasts at subgroup size 64.
+    /// `DM_VK_HALF_BCAST` (restart): `-1` = HAL default (`1` on Turnip, `0` elsewhere), `0` = off,
+    /// `1` = task/mesh shaders, `2` = all stages.
+    fn half_bcasts(&self, key: u64, src_stage: u8, run_stage: u8, w: Vec<u32>) -> Vec<u32> {
+        let h = &self.host;
+        let mode = if h.cfg.half_bcast >= 0 {
+            h.cfg.half_bcast
+        } else {
+            i32::from(h.defaults.half_bcast)
+        };
+        let stage_ok = mode == 2 || (mode == 1 && matches!(src_stage, TS | MS));
+        let st = self.stages();
+        let pin = st.pin[usize::from(run_stage)];
+        let runs_64 = pin == 64 || (pin == 0 && h.c.subgroup_min == 64 && h.c.subgroup_max == 64);
+        if !stage_ok || st.lib_lanes != 64 || !runs_64 || self.runs_one_lane(key, run_stage) {
+            return w;
+        }
+        match step(|| half_bcast(&w)) {
+            Ok(Some((o, n))) => {
+                if self.said.half_bcasts.within(8) {
+                    h.log(&format!(
+                        "{} shader {key:016x}: {n} half-subgroup shuffle{} made pairs of broadcasts (DM_VK_HALF_BCAST)",
+                        STAGES[usize::from(src_stage)],
+                        s(n)
+                    ));
+                }
+                return o;
+            }
+            Err(why) if self.said.half_bcasts_refused.within(8) => h.red(&format!(
+                "{} shader {key:016x}: half-subgroup shuffles not made broadcasts: {why}",
+                STAGES[usize::from(src_stage)]
+            )),
+            _ => {}
+        }
+        w
+    }
+
+    /// Sinks lookup-helper calls within basic blocks of compute-form task/mesh modules (`DM_VK_MEMU_SINK`).
+    fn sink_memu(&self, key: u64, stage: u8, w: Vec<u32>) -> Vec<u32> {
+        let h = &self.host;
+        if !h.cfg.memu_sink {
+            return w;
+        }
+        match step(|| memu_sink(&w).map(|(o, st)| Some((o, st)))) {
+            Ok(Some((Some(o), st))) => {
+                if self.said.memu_sinks.within(8) {
+                    h.log(&format!(
+                        "{} shader {key:016x}: sunk {} of {} lookup-helper call{} ({} helper{}) (DM_VK_MEMU_SINK)",
+                        STAGES[usize::from(stage)],
+                        st.moved,
+                        st.units,
+                        s(st.units),
+                        st.helpers,
+                        s(st.helpers)
+                    ));
+                }
+                return o;
+            }
+            Ok(Some((None, st))) => {
+                if let Some(why) = st.refused
+                    && self.said.memu_sinks_refused.within(8)
+                {
+                    h.log(&format!(
+                        "{} shader {key:016x}: lookup-helper sinking skipped: {why}",
+                        STAGES[usize::from(stage)]
+                    ));
+                }
+            }
+            Err(why) if self.said.memu_sinks_refused.within(8) => h.red(&format!(
+                "{} shader {key:016x}: lookup-helper sinking failed: {why}",
+                STAGES[usize::from(stage)]
+            )),
+            _ => {}
+        }
+        w
+    }
+
     // ---------- The recipes ----------
 
     /// A geometry shader's memory writes, and with `make` its module with each made by one run per primitive: the Adreno
@@ -609,12 +691,13 @@ impl Maker {
             // A task or mesh shader's base words for its compute form: the rewrite of the device's compute stage, not the
             // mesh stage's
             PN_MODULE_COMPUTE_FORM => match variant(None, BASE, &mut out) {
-                Some(w) => w.map(|w| {
-                    Some(if sh.entry.flags & F_SUBGROUP != 0 {
-                        self.single_lane(sh.key, CS, w)
-                    } else {
-                        w
-                    })
+                Some(w) => w.map(|mut w| {
+                    w = self.sink_memu(sh.key, sh.entry.stage, w);
+                    if sh.entry.flags & F_SUBGROUP != 0 {
+                        w = self.single_lane(sh.key, CS, w);
+                        w = self.half_bcasts(sh.key, sh.entry.stage, CS, w);
+                    }
+                    Some(w)
                 }),
                 None => Err("no base module".into()),
             },

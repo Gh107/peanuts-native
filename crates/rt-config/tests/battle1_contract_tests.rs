@@ -614,6 +614,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.shader.one_lane_nkeys, 0);
     assert_eq!(cfg.shader.gs_fill, -1);
     assert_eq!(cfg.shader.quad_shfl, -1);
+    assert_eq!(cfg.shader.half_bcast, -1);
     assert_eq!(cfg.shader.guarded_log2, -1);
     assert_eq!(cfg.shader.vs_layer, -1);
     assert_eq!(cfg.shader.msaa_down, 0);
@@ -627,6 +628,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(cfg.shader.fout_comps);
     assert!(cfg.shader.gs_claim);
     assert!(cfg.shader.demote_kill);
+    assert!(cfg.shader.memu_sink);
     assert_eq!(cfg.shader.pool_relay, 0);
     assert!(cfg.shader.alpha_freeze, "on by default");
     assert!(!cfg.shader.spec_fold, "off until measured");
@@ -864,6 +866,8 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_ADAPT".into(), "-3".into());
     env.insert("DM_VK_GS_FILL".into(), "1".into());
     env.insert("DM_VK_QUAD_SHFL".into(), "0".into());
+    env.insert("DM_VK_HALF_BCAST".into(), "2".into());
+    env.insert("DM_VK_MEMU_SINK".into(), "0".into());
     env.insert("DM_VK_GUARDED_LOG2".into(), "1".into());
     env.insert("DM_VK_VS_LAYER".into(), "2".into());
     env.insert("DM_VK_MSAA_DOWN".into(), "1".into());
@@ -1075,6 +1079,8 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.adapt, 0, "clamped to 0..=1: off");
     assert_eq!(cfg.shader.gs_fill, 1);
     assert_eq!(cfg.shader.quad_shfl, 0);
+    assert_eq!(cfg.shader.half_bcast, 2);
+    assert!(!cfg.shader.memu_sink);
     assert_eq!(cfg.shader.guarded_log2, 1);
     assert_eq!(cfg.shader.vs_layer, 2);
     assert_eq!(cfg.shader.msaa_down, 1);
@@ -1433,6 +1439,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_RC_QUERY_MEM", "1"),
         ("DM_VK_MESH_EMU_MB", "192"),
         ("DM_VK_MESH_EMU_BAR", "0"),
+        ("DM_VK_MEMU_ARG_ALIGN", "0"),
         ("DM_VK_ENC", "0"),
         ("DM_VK_ENC_BATCH", "8192"),
         ("DM_VK_ENC_SPIN", "50"),
@@ -1593,6 +1600,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.rc_query_mem.load(Ordering::Acquire));
     assert_eq!(live.mesh_emu_mb.load(Ordering::Acquire), 192);
     assert!(!live.mesh_emu_bar.load(Ordering::Acquire));
+    assert!(!live.memu_arg_align.load(Ordering::Acquire));
     assert!(!live.enc_enabled.load(Ordering::Acquire));
     assert_eq!(live.enc_batch.load(Ordering::Acquire), 8192);
     assert_eq!(live.enc_spin_us.load(Ordering::Acquire), 50);

@@ -62,7 +62,7 @@
 /**
  * Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 15
+#define PN_BACKEND_DEFAULTS_VERSION 16
 
 /**
  * `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
@@ -710,6 +710,10 @@ typedef struct PnBackendDefaults {
      * (`rt-memory` `seg_linger.rs`). Turnip only: no other driver has shown on a device that the bytes stay right.
      */
     bool pool_giveback_thread;
+    /**
+     * `DM_VK_HALF_BCAST`: half-subgroup shuffles become two broadcasts at subgroup size 64.
+     */
+    bool half_bcast;
 } PnBackendDefaults;
 
 /**

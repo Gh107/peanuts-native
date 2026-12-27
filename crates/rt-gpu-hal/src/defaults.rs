@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults` and `PnBackendDefaultsInput`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 15;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 16;
 
 /// `DM_VK_CHUNK_PASS` on Qualcomm's own driver when unset (`chunk_pass_default`): an open pass is split and submitted
 /// after this many draws. None on the Adreno 810.
@@ -179,6 +179,8 @@ pub struct PnBackendDefaults {
     /// `DM_VK_GIVEBACK_ASYNC`: finalized memory pools go back on a thread of their own, and their memory serves the next ones
     /// (`rt-memory` `seg_linger.rs`). Turnip only: no other driver has shown on a device that the bytes stay right.
     pub pool_giveback_thread: bool,
+    /// `DM_VK_HALF_BCAST`: half-subgroup shuffles become two broadcasts at subgroup size 64.
+    pub half_bcast: bool,
 }
 
 /// A live switch's value, or `default` while it is unset (negative).
@@ -272,6 +274,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         one_lane_profile: qcom,
         gs_fill: qcom,
         quad_shfl: turnip,
+        half_bcast: turnip,
         img_decl: !old,
         prewarm_threads,
         prewarm_startup: !old,
