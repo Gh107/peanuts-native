@@ -118,6 +118,32 @@ const LEARN_NS: u64 = 1_000_000;
 const PERIOD_NS: std::ops::RangeInclusive<u64> = 2_000_000..=100_000_000;
 /// The sleeps keep this far from a learned deadline, on both sides.
 const PACE_GUARD_NS: u64 = 150_000;
+/// On Linux/Android, plain `sched_yield()` can park runnable worker threads for tens of milliseconds;
+/// after a short unmoved run, switch to a 10 us timed wait until normal back-off takes over.
+const SHORT_YIELD_AFTER_NS: u64 = 20_000;
+const SHORT_YIELD_SLEEP_NS: u64 = 10_000;
+
+/// Returns `sleep_ns` after applying the Android short-yield safeguard for tight no-progress polling loops.
+/// Generic (no game/thread names): leaves normal back-off, progressing yields, and `backoff=0` untouched.
+#[inline]
+fn short_yield_sleep_ns(
+    android_short_yield: bool,
+    moved: bool,
+    cap_ns: i64,
+    backoff_ns: u64,
+    run_ns: u64,
+) -> u64 {
+    if android_short_yield
+        && !moved
+        && cap_ns != 0
+        && backoff_ns == 0
+        && run_ns >= SHORT_YIELD_AFTER_NS
+    {
+        SHORT_YIELD_SLEEP_NS
+    } else {
+        backoff_ns
+    }
+}
 
 /// `DM_SPIN`, a comma list: `0` (the spin gate returns at once), `poll=<µs>`, `backoff=0` (off) or
 /// `<cap µs>[:<start µs>]` (the longest sleep and the run length after which it starts), `pace=0` (no yield pacing),
@@ -401,9 +427,16 @@ impl PnYieldWait {
             return PnYieldStep::default();
         }
         let run = now.wrapping_sub(self.t0);
-        let sleep = rules.backoff(run);
+        let base_sleep = rules.backoff(run);
+        let sleep = short_yield_sleep_ns(
+            cfg!(target_os = "android"),
+            false,
+            rules.cap_ns,
+            base_sleep,
+            run,
+        );
         let mut step = self.paced(rules, sleep, now);
-        step.ask_idle = rules.cap_ns != 0 && rules.pace && sleep == 0 && run >= YIELD_IDLE_NS;
+        step.ask_idle = rules.cap_ns != 0 && rules.pace && base_sleep == 0 && run >= YIELD_IDLE_NS;
         step
     }
 
@@ -1169,5 +1202,21 @@ mod tests {
         assert_eq!(t.sleeps.len(), 1, "poll=0: a plain yield before the start");
         t.rules.gate = false;
         assert!(!t.spin().0);
+    }
+
+    #[test]
+    fn short_yield_only_replaces_plain_yield_on_android_after_threshold() {
+        assert_eq!(short_yield_sleep_ns(false, false, 250_000, 0, 50_000), 0);
+        assert_eq!(short_yield_sleep_ns(true, true, 250_000, 0, 50_000), 0);
+        assert_eq!(short_yield_sleep_ns(true, false, 0, 0, 50_000), 0);
+        assert_eq!(short_yield_sleep_ns(true, false, 250_000, 0, 19_999), 0);
+        assert_eq!(
+            short_yield_sleep_ns(true, false, 250_000, 0, 20_000),
+            SHORT_YIELD_SLEEP_NS
+        );
+        assert_eq!(
+            short_yield_sleep_ns(true, false, 250_000, 50_000, 400_000),
+            50_000
+        );
     }
 }

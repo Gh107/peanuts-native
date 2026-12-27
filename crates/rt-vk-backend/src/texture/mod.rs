@@ -8,6 +8,7 @@
 
 mod aliases;
 mod astc;
+pub mod bands3d;
 mod bg_trim;
 mod buffers;
 mod compute;
@@ -18,6 +19,7 @@ mod first_use;
 mod follow;
 mod formats;
 mod images;
+pub mod imgmem_plan;
 mod lifetime;
 mod limit;
 mod park;

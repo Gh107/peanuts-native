@@ -1188,6 +1188,11 @@ typedef struct PnVkbEffects PnVkbEffects;
 typedef struct PnVkbPresent PnVkbPresent;
 
 /**
+ * Bounded spare-allocation pool for dedicated images between 4 MiB and 128 MiB.
+ */
+typedef struct SparePool SparePool;
+
+/**
  * Cache key for one shader stage.
  *
  * The C caller populates the shader, binding-stamp, buffer-epoch, submission, and draw-state
@@ -4433,6 +4438,24 @@ typedef struct PnVkbStartStatus {
 } PnVkbStartStatus;
 
 /**
+ * Host hooks needed to spin up and tear down a temporary compute-compile device.
+ */
+typedef struct PnVkbTempDevHost {
+    /**
+     * Callback provided by `vka_dev.c` to create a temporary `VkDevice` matching the game device recipe.
+     */
+    int (*create_device)(void **out_dev);
+    /**
+     * `vkGetDeviceProcAddr`
+     */
+    void *(*get_proc)(void *dev, const char *name);
+    /**
+     * True when the active driver retains shader private memory per `VkDevice` (e.g. Mesa Turnip).
+     */
+    bool default_on;
+} PnVkbTempDevHost;
+
+/**
  * What the steps ask the replay for beyond [`PnVkbTexHost`].
  */
 typedef struct PnVkbPresentHost {
@@ -5460,6 +5483,49 @@ typedef struct PnVkbNewImageBytes {
      */
     uint64_t made;
 } PnVkbNewImageBytes;
+
+/**
+ * Snapshot of a candidate shared image memory block for placement or drain planning.
+ */
+typedef struct PnImgBlockCand {
+    void *handle;
+    uint32_t mem_type;
+    uint32_t total_units;
+    uint32_t used_units;
+    uint32_t runs;
+    uint8_t kind;
+    uint8_t draining;
+    uint16_t _pad;
+    uint64_t failed_gen;
+} PnImgBlockCand;
+
+/**
+ * Counters passed from `vka_imgmem.c` to format the `image memory:` stats line in Rust.
+ */
+typedef struct PnImgMemStats {
+    uint64_t block_size;
+    uint64_t blocks;
+    uint64_t freed;
+    uint64_t req_bytes;
+    uint64_t runs;
+    uint64_t run_bytes;
+    uint64_t ded;
+    uint64_t ded_bytes;
+    uint64_t fail;
+    uint64_t spare_hit;
+    uint64_t z_images;
+    uint64_t z_allocs;
+    uint64_t z_bytes;
+    uint64_t z_saved;
+    uint64_t z_made;
+    uint64_t z_owned;
+    uint64_t fam_n;
+    uint64_t fam_bytes;
+    uint64_t fam_images;
+    uint64_t fam_saved;
+    uint64_t fam_zeroed;
+    uint64_t fam_own;
+} PnImgMemStats;
 
 /**
  * A slot of the pool's sampler table and the `VkSampler` it is to hold.
@@ -8624,6 +8690,23 @@ bool pn_vkb_dispatch_keeps(const struct PnVkbPipelineShader *cs,
                            bool indirect);
 
 /**
+ * Registers the temporary-device factory from `vka_dev.c`.
+ *
+ * # Safety
+ * `host` must be readable and contain valid process-lifetime function pointers.
+ */
+void pn_vkb_temp_device_init(const struct PnVkbTempDevHost *host);
+
+/**
+ * Computes target shared mesh arena size (in 32-bit words) given the last requested size, current size,
+ * configured cap (MiB), and device `maxStorageBufferRange / 4`.
+ */
+uint32_t pn_vkb_memu_arena_want(uint32_t asked,
+                                uint32_t cur,
+                                uint32_t cfg_mb,
+                                uint32_t max_range_words);
+
+/**
  * Pipelines draws and dispatches are skipped for now.
  */
 int pn_vkb_missing(void);
@@ -9552,6 +9635,102 @@ bool pn_vkb_tex_shares(const vka_img *im,
                        const PnFormatPlan *f,
                        bool learn,
                        bool run);
+
+/**
+ * Picks the best shared block index from `blocks[0..count]` for an image needing `need_units`.
+ * Returns the index, or `-1` if no block fits.
+ *
+ * # Safety
+ * `blocks` must be null (when `count == 0`) or readable for `count` elements.
+ */
+int32_t pn_imgmem_pick_block(const struct PnImgBlockCand *blocks,
+                             size_t count,
+                             uint32_t need_units,
+                             uint8_t req_kind,
+                             bool split,
+                             bool fullest_fit);
+
+/**
+ * Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram`).
+ */
+uint64_t pn_imgmem_block_bytes(int32_t requested_mb, bool low_ram);
+
+/**
+ * Attempts to park a freed dedicated allocation (4..=128 MiB) in the global spare pool.
+ */
+bool pn_imgmem_spare_park(uint64_t handle, uint32_t mem_type, uint64_t cap);
+
+/**
+ * Acquires the tightest-fitting spare allocation from the global spare pool (returns `0` if none fits).
+ *
+ * # Safety
+ * `out_cap` must be null or writable.
+ */
+uint64_t pn_imgmem_spare_acquire(uint32_t mem_type,
+                                 uint64_t need_size,
+                                 uint64_t *out_cap);
+
+/**
+ * Pops one parked spare handle from the global spare pool for freeing during trim (`0` when empty).
+ */
+uint64_t pn_imgmem_spare_drain_one(void);
+
+/**
+ * Formats the `image memory:` stats line into `out[0..cap]`.
+ *
+ * # Safety
+ * `stats` must be readable and `out` writable for `cap` bytes (or null when `cap == 0`).
+ */
+void pn_imgmem_stats_fmt(const struct PnImgMemStats *stats, char *out, size_t cap);
+
+/**
+ * Creates a new spare-allocation pool for dedicated 4–128 MiB image allocations.
+ */
+struct SparePool *pn_imgmem_spare_new(void);
+
+/**
+ * Frees a spare-allocation pool created by [`pn_imgmem_spare_new`].
+ *
+ * # Safety
+ * `pool` must be null or uniquely owned from [`pn_imgmem_spare_new`].
+ */
+void pn_imgmem_spare_free(struct SparePool *pool);
+
+/**
+ * Attempts to park a freed dedicated allocation (4..=128 MiB) in `pool`.
+ *
+ * # Safety
+ * `pool` must be null or a valid exclusive pointer.
+ */
+bool pn_imgmem_spare_put(struct SparePool *pool, uint64_t handle, uint32_t mem_type, uint64_t cap);
+
+/**
+ * Pops the tightest-fitting spare allocation from `pool` (4..=128 MiB, `size <= cap <= 2*size`).
+ * Returns `0` when none fits.
+ *
+ * # Safety
+ * `pool` must be null or valid; `out_cap` must be null or writable.
+ */
+uint64_t pn_imgmem_spare_take(struct SparePool *pool,
+                              uint32_t mem_type,
+                              uint64_t need_size,
+                              uint64_t *out_cap);
+
+/**
+ * Pops one parked spare handle from `pool` for freeing during trim; returns `0` when empty.
+ *
+ * # Safety
+ * `pool` must be null or valid; `out_cap` must be null or writable.
+ */
+uint64_t pn_imgmem_spare_pop(struct SparePool *pool, uint64_t *out_cap);
+
+/**
+ * Returns total bytes parked in `pool`.
+ *
+ * # Safety
+ * `pool` must be null or valid.
+ */
+uint64_t pn_imgmem_spare_bytes(const struct SparePool *pool);
 
 extern void free(void *p);
 

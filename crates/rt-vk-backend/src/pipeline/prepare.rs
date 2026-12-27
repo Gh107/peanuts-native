@@ -21,6 +21,7 @@
 
 use super::driver::log;
 use super::make::{Host, host, repeat};
+use super::modmap;
 use super::modules::pn_vkb_modules_allow_drop;
 use super::parts::PARTS;
 use super::parts_cache::{Written, patiently, purge};
@@ -665,7 +666,8 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     BUILDS.hold(true);
     let quiet = BUILDS.quiet();
     let kept = PARTS.any_compiled();
-    pn_vkb_modules_allow_drop(!kept && quiet);
+    let droppable = modmap::allow_drop_with_kept(quiet, kept);
+    pn_vkb_modules_allow_drop(droppable);
     let meanwhile = Meanwhile(step);
     let from_start = before.0 == 0 && (before.1 == 0 || !profile.is_empty());
     let Some(sharded) = programs.cache.begin_shards(from_start) else {
@@ -715,14 +717,7 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         }
         // (no more saves once the player goes on: the threads are ending)
         if !BUILDS.skipped() && !PARTS.off.load(SeqCst) {
-            keep_within(
-                step,
-                &mut budget,
-                crew.up,
-                low,
-                &mut persisted,
-                !kept && quiet,
-            );
+            keep_within(step, &mut budget, crew.up, low, &mut persisted, droppable);
         }
     }
     crew.join();
@@ -760,7 +755,11 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     }
     let quiet = BUILDS.quiet();
     let kept = PARTS.any_compiled();
-    let dropped = if kept || !quiet { 0 } else { drop_modules() };
+    let dropped = if modmap::allow_drop_with_kept(quiet, kept) {
+        drop_modules()
+    } else {
+        0
+    };
     step.purge();
     drop(meanwhile);
     let count = |n: &AtomicU64| n.load(SeqCst);
