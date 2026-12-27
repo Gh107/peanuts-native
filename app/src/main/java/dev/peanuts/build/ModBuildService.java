@@ -20,7 +20,7 @@ import java.io.IOException;
  * "Build with mods": a foreground service ("Building &lt;name&gt; with mods") that runs {@link Prepare#runModded} for one variant at a time — the
  * modded-variant counterpart of {@link BuildService}, but with none of its import/companion steps: a modded build always starts from a dump that is
  * already imported (the normal build's own), so there is nothing to import, and a companion is not mod content (DESIGN-MODS.md "Code injection").
- * ACTION_CANCEL stops the running build between progress updates (the packer's job stays saved; Retry from the Mods section resumes it).
+ * ACTION_CANCEL stops the running build between progress updates, and the packer with it (its job stays saved; Retry from the Mods section resumes it).
  */
 public final class ModBuildService extends Service {
     public static final String ACTION_BUILD = "dev.peanuts.build.MOD_BUILD", ACTION_CANCEL = "dev.peanuts.build.MOD_CANCEL";
@@ -128,6 +128,7 @@ public final class ModBuildService extends Service {
                 try {
                     Kits.fetch(this, r.titleId, name, (done, total) -> progress(0, "Getting the build kit"), line -> BuildLogShare.line(this, r.titleId, line));
                 } catch (IOException e) {
+                    if (cancelled) throw stopped();   // the Cancel's interrupt ended the download: no kit that is missing
                     if (!hasPnk) throw e;
                     BuildLogShare.line(this, r.titleId, "build kit: none downloaded (" + e.getMessage() + "): the installed .pnk kit of " + r.titleId + " builds the game");
                 }
@@ -135,6 +136,7 @@ public final class ModBuildService extends Service {
             File normalShaders = ModdedBuild.normalShadersDir(r.normalPack);
             Prepare p = new Prepare(this);
             prepare = p;
+            if (cancelled) throw stopped();   // a Cancel from before there was a Prepare to tell (while the kit was fetched)
             File pack;
             try {
                 if (cancelled) throw new BuildListener.Failure("Build cancelled.", BuildListener.CANCELLED);   // during the kit download, before there was a Prepare to cancel
@@ -172,6 +174,8 @@ public final class ModBuildService extends Service {
             stopSelf();
         });
     }
+
+    private static BuildListener.Failure stopped() { return new BuildListener.Failure("Build cancelled.", BuildListener.CANCELLED); }
 
     private void progress(int percent, String detail) {
         if (worker != null && !cancelled) nm.notify(NOTE, note(percent, detail));
