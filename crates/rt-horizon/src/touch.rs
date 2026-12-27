@@ -13,6 +13,7 @@
 
 use std::f32::consts::PI;
 use std::ffi::c_void;
+use std::mem::offset_of;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Fingers told apart, by their id.
@@ -563,7 +564,22 @@ impl Screen {
 /// The largest nn::hid::TouchScreenState.
 const STATE_MAX: usize = size_of::<ScreenHead>() + FINGERS * size_of::<TouchState>();
 
-/// The last reads of the touch screen, as the game was given them.
+/// Bytes of a state with room for `points` touch points.
+fn state_size(points: i32) -> usize {
+    size_of::<ScreenHead>() + points as usize * size_of::<TouchState>()
+}
+
+const COUNT: usize = offset_of!(ScreenHead, count);
+
+fn count_of(state: &[u8; STATE_MAX]) -> i32 {
+    i32::from_ne_bytes(state[COUNT..COUNT + 4].try_into().unwrap_or_default())
+}
+
+fn set_count(state: &mut [u8; STATE_MAX], count: i32) {
+    state[COUNT..COUNT + 4].copy_from_slice(&count.to_ne_bytes());
+}
+
+/// The last reads of the touch screen, with no touch point past the count.
 #[derive(Debug)]
 struct Reads {
     states: [[u8; STATE_MAX]; KEPT],
@@ -571,13 +587,68 @@ struct Reads {
     kept: usize,
 }
 
+impl Reads {
+    const NEW: Self = Self {
+        states: [[0; STATE_MAX]; KEPT],
+        next: 0,
+        kept: 0,
+    };
+
+    /// # Safety
+    ///
+    /// As [`pn_hz_touch_history`].
+    unsafe fn history(
+        &mut self,
+        out: *mut c_void,
+        max: i32,
+        n: i32,
+        read: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32 {
+        if n <= 0 {
+            return 0;
+        }
+        let n = n.min(KEPT as i32);
+        let max = max.clamp(1, FINGERS as i32);
+        let size = state_size(max);
+        let newest = self.next;
+        // SAFETY: as documented; a kept state has room for any `max`.
+        unsafe { read(self.states[newest].as_mut_ptr().cast(), max) };
+        let read = &mut self.states[newest];
+        let points = count_of(read).clamp(0, max);
+        set_count(read, points);
+        // what the slot held before: a read may write no more than its head
+        read[state_size(points)..].fill(0);
+        self.next = (newest + 1) % KEPT;
+        self.kept = (self.kept + 1).min(KEPT);
+        let mut oldest = 0;
+        for i in 0..n as usize {
+            // SAFETY: as documented: state `i` of the `n`.
+            let to = unsafe { out.cast::<u8>().add(i * size) };
+            if i < self.kept {
+                let state = &self.states[(newest + KEPT - i) % KEPT];
+                oldest = i64::from_ne_bytes(state[..8].try_into().unwrap_or_default());
+                // SAFETY: `size` bytes of a kept state, which is not the game's memory.
+                unsafe {
+                    to.copy_from_nonoverlapping(state.as_ptr(), size);
+                    let count = to.add(COUNT).cast::<i32>();
+                    count.write_unaligned(count_of(state).min(max));
+                }
+            } else {
+                oldest = if oldest > 0 { oldest - 1 } else { 0 };
+                // SAFETY: a state is `size` bytes and starts with its sampling number.
+                unsafe {
+                    to.write_bytes(0, size);
+                    to.cast::<i64>().write_unaligned(oldest);
+                }
+            }
+        }
+        n
+    }
+}
+
 // Reads run on the game's own threads, whose stack can be 8 KB: made here, and never a whole state on that stack
 static SCREEN: Mutex<Screen> = Mutex::new(Screen::NEW);
-static READS: Mutex<Reads> = Mutex::new(Reads {
-    states: [[0; STATE_MAX]; KEPT],
-    next: 0,
-    kept: 0,
-});
+static READS: Mutex<Reads> = Mutex::new(Reads::NEW);
 
 fn with_screen<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     let mut screen: MutexGuard<'_, _> = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -677,6 +748,9 @@ pub unsafe extern "C" fn pn_hz_gestures_read(
 /// Every state asked for is filled, as hid's ring does on a console once it has run for a moment: Brotato walks all 16
 /// whatever the count returned. Those older than the first read have a lower sampling number and no touch point.
 ///
+/// The game may ask with another `max` than before. A kept read with more touch points gives its first `max`, one with
+/// fewer has zeros after them.
+///
 /// # Safety
 ///
 /// `out` can be written for `n` states with room for `max` touch points each, 1 to 16, and `read` fills one such state.
@@ -687,37 +761,9 @@ pub unsafe extern "C" fn pn_hz_touch_history(
     n: i32,
     read: unsafe extern "C" fn(*mut c_void, i32),
 ) -> i32 {
-    if n <= 0 {
-        return 0;
-    }
-    let n = n.min(KEPT as i32);
-    let max = max.clamp(1, FINGERS as i32);
-    let size = size_of::<ScreenHead>() + max as usize * size_of::<TouchState>();
     let mut reads = READS.lock().unwrap_or_else(PoisonError::into_inner);
-    let newest = reads.next;
-    // SAFETY: as documented; a kept state has room for any `max`.
-    unsafe { read(reads.states[newest].as_mut_ptr().cast(), max) };
-    reads.next = (newest + 1) % KEPT;
-    reads.kept = (reads.kept + 1).min(KEPT);
-    let mut oldest = 0;
-    for i in 0..n as usize {
-        // SAFETY: as documented: state `i` of the `n`.
-        let to = unsafe { out.cast::<u8>().add(i * size) };
-        if i < reads.kept {
-            let state = &reads.states[(newest + KEPT - i) % KEPT];
-            oldest = i64::from_ne_bytes(state[..8].try_into().unwrap_or_default());
-            // SAFETY: `size` bytes of a kept state, which is not the game's memory.
-            unsafe { to.copy_from_nonoverlapping(state.as_ptr(), size) };
-        } else {
-            oldest = if oldest > 0 { oldest - 1 } else { 0 };
-            // SAFETY: a state is `size` bytes and starts with its sampling number.
-            unsafe {
-                to.write_bytes(0, size);
-                to.cast::<i64>().write_unaligned(oldest);
-            }
-        }
-    }
-    n
+    // SAFETY: as documented.
+    unsafe { reads.history(out, max, n, read) }
 }
 
 #[cfg(test)]
@@ -910,5 +956,54 @@ mod tests {
             unsafe { pn_hz_touch_history(out.as_mut_ptr().cast(), 1, 0, read) },
             0
         );
+    }
+
+    #[test]
+    fn a_read_kept_with_other_room_fits_the_room_asked_for() {
+        /// Every touch point there is room for, each finger its number.
+        unsafe extern "C" fn all(out: *mut c_void, max: i32) {
+            // SAFETY: a kept state.
+            unsafe {
+                out.byte_add(8).cast::<i32>().write_unaligned(max);
+                let points = out.byte_add(size_of::<ScreenHead>()).cast::<TouchState>();
+                for finger in 0..max {
+                    points.add(finger as usize).write_unaligned(TouchState {
+                        delta_ns: -1,
+                        attributes: START,
+                        finger,
+                        x: 1,
+                        y: 1,
+                        diameter: [DIAMETER; 2],
+                        angle: 0,
+                        reserved: 0,
+                    });
+                }
+            }
+        }
+        const POINT: usize = size_of::<TouchState>();
+        let mut reads = Reads::NEW;
+        let mut ask = |max: usize, n: usize| {
+            let size = size_of::<ScreenHead>() + max * POINT;
+            let mut out = vec![0xeeu8; n * size];
+            // SAFETY: `n` states with room for `max` touch points.
+            let got = unsafe { reads.history(out.as_mut_ptr().cast(), max as i32, n as i32, all) };
+            assert_eq!(got, n as i32);
+            out.chunks(size).map(<[u8]>::to_vec).collect::<Vec<_>>()
+        };
+        let count = |state: &[u8]| i32::from_ne_bytes(state[8..12].try_into().unwrap());
+        // more reads than are kept, so every slot held a full state before
+        for _ in 0..KEPT + 3 {
+            ask(FINGERS, 1);
+        }
+        let small = ask(1, 3);
+        assert_eq!(small.iter().map(|s| count(s)).collect::<Vec<_>>(), [1; 3]);
+        assert_eq!(small[0], small[1], "the first of the 16 fingers");
+        let large = ask(FINGERS, 3);
+        assert_eq!(
+            large.iter().map(|s| count(s)).collect::<Vec<_>>(),
+            [16, 1, 16]
+        );
+        let after = size_of::<ScreenHead>() + POINT;
+        assert!(large[1][after..].iter().all(|&b| b == 0), "no old finger");
     }
 }

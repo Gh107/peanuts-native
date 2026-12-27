@@ -5344,6 +5344,9 @@ int32_t pn_hz_gestures_read(struct PnGestureState *out,
  * Every state asked for is filled, as hid's ring does on a console once it has run for a moment: Brotato walks all 16
  * whatever the count returned. Those older than the first read have a lower sampling number and no touch point.
  *
+ * The game may ask with another `max` than before. A kept read with more touch points gives its first `max`, one with
+ * fewer has zeros after them.
+ *
  * # Safety
  *
  * `out` can be written for `n` states with room for `max` touch points each, 1 to 16, and `read` fills one such state.
