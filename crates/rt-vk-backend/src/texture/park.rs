@@ -9,10 +9,8 @@
 //! memory pressure is asserted (`lock_free_pressed()` or urgent prune) or on shutdown.
 
 use super::Tex;
-use rt_config::env_store::pn_rt_env_get;
 use rt_texture::image::{PN_TEX_LISTED, PnTexMemory};
 use std::collections::{HashSet, VecDeque};
-use std::ffi::CStr;
 use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -328,16 +326,9 @@ pub fn parse_park_frames(raw: Option<&str>) -> u64 {
     }
 }
 
-/// Reads `DM_VK_IMG_PARK` from `rt_config::env_store`.
+/// Reads `DM_VK_IMG_PARK` through `rt_config`.
 pub fn park_frames_from_env() -> u64 {
-    // SAFETY: static NUL-terminated UTF-8 key; returned pointer is static for process lifetime.
-    let ptr = unsafe { pn_rt_env_get(c"DM_VK_IMG_PARK".as_ptr()) };
-    if ptr.is_null() {
-        return 0;
-    }
-    // SAFETY: non-null NUL-terminated string owned by `rt_config::env_store`.
-    let raw = unsafe { CStr::from_ptr(ptr) }.to_str().ok();
-    parse_park_frames(raw)
+    rt_config::pn_rt_config_img_park_frames_env().min(IMG_PARK_MAX_FRAMES)
 }
 
 static PARK: OnceLock<Mutex<ImagePark>> = OnceLock::new();

@@ -129,6 +129,14 @@ impl Slots {
         self.held.get(id as usize).is_some_and(|s| s.image == GONE)
     }
 
+    /// The live image whose view slot `id` holds, or `None` when empty or gone.
+    pub fn live_image(&self, id: u32) -> Option<u64> {
+        self.held
+            .get(id as usize)
+            .map(|s| s.image)
+            .filter(|&im| im != 0 && im != GONE)
+    }
+
     /// Slot `id` is to hold `view` of `image` (0: of none that goes): the view it held (0: none known) when it is to be
     /// written, None when it holds that view already or there is none to hold.
     pub fn put(&mut self, id: u32, view: u64, image: u64) -> Option<u64> {
