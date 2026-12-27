@@ -17,6 +17,7 @@
 //!
 //! Where a function starts and ends is read from the module's `.eh_frame_hdr`.
 
+use std::cell::OnceCell;
 use std::ffi::{c_char, c_int};
 use std::slice;
 
@@ -56,6 +57,8 @@ struct Image<'a> {
     bytes: &'a [u8],
     text_end: usize,
     ro: usize,
+    /// [`Self::functions`], once they were asked for.
+    table: OnceCell<Vec<u64>>,
 }
 
 impl Image<'_> {
@@ -158,17 +161,27 @@ impl Image<'_> {
         Ok(starts)
     }
 
+    /// Where the functions start, read at the first question.
+    fn starts(&self) -> Result<impl Iterator<Item = u64>, String> {
+        let starts = match self.table.get() {
+            Some(starts) => starts,
+            None => {
+                let starts = self.functions()?;
+                self.table.get_or_init(|| starts)
+            }
+        };
+        Ok(starts.iter().copied())
+    }
+
     /// The start of the function that holds `at`.
     fn function_with(&self, at: u64) -> Result<u64, String> {
-        let starts = self.functions()?.into_iter();
-        Ok(starts.filter(|&s| s <= at).max().unwrap_or(0))
+        Ok(self.starts()?.filter(|&s| s <= at).max().unwrap_or(0))
     }
 
     /// The start of the function after the one that holds `at`; the code's end when there is none.
     fn function_after(&self, at: u64) -> Result<u64, String> {
         let end = self.text_end as u64;
-        let starts = self.functions()?.into_iter();
-        Ok(starts.filter(|&s| s > at).fold(end, u64::min))
+        Ok(self.starts()?.filter(|&s| s > at).fold(end, u64::min))
     }
 
     fn oodle(&self) -> Result<PnOodle, String> {
@@ -251,6 +264,7 @@ pub unsafe extern "C" fn pn_hz_oodle_find(
             bytes: unsafe { slice::from_raw_parts(m.base, m.ro_end) },
             text_end: m.text_end,
             ro: m.ro,
+            table: OnceCell::new(),
         }
         .oodle()
     });
