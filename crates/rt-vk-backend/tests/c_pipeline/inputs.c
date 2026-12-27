@@ -35,6 +35,7 @@ static void pipeline_device(uint32_t at) {
 #ifdef NEW
     cfg.pso.pso_careful = true;   // (linking() has it off where the driver ends the process: the old C skipped the draws of a pipeline that is left out)
     cfg.pso.prewarm_wait_s = 0;   // (the old C did not wait for a list that does not say what was used)
+    pn_vkb_prewarm_v2_set(false);   // (the old C had no Prewarm 2.0 dedup, checkpoints, or scratch caches)
 #endif
     guest_fp = one_in(12); str_tag = at % 3 ? NULL : "turnip";
 }

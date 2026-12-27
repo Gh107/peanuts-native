@@ -270,41 +270,32 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     // show the cold pipeline build while the native host waits to start the game.
     private final Runnable prewarmPoll = this::prewarmTick;
-    private dev.peanuts.ui.PrepareCover prewarmCover;   // the home screen's background, the game's cover, a peanut cracking open, the count (dev.peanuts.ui.PrepareCover)
-    private final int[] prewarmBuf = new int[9];   // reused per poll: [stage, readyToPlay, done, total, etaSec, threads, dedupSaved, tier1Done, tier1Total]
-
+    private dev.peanuts.ui.PrepareCover prewarmCover;   // dev.peanuts.ui.PrepareCover
+    private final int[] prewarmBuf = new int[9];   // [stage, readyToPlay, done, total, etaSec, threads, dedupSaved, tier1Done, tier1Total]
     private void prewarmTick() {
         ui.removeCallbacks(prewarmPoll);
         boolean hasStatus = false;
-        try {
-            hasStatus = Native.prewarmStatus(prewarmBuf);
-        } catch (UnsatisfiedLinkError ignored) {}
+        try { hasStatus = Native.prewarmStatus(prewarmBuf); } catch (UnsatisfiedLinkError ignored) {}
         long progress = Native.prewarmProgress();
         if ((hasStatus && prewarmBuf[0] == 0 && progress == 0) || (!hasStatus && progress == 0)) {
-            dev.peanuts.companion.Companion.preparing(false);   // the second screen's start page stays up meanwhile
-            if (prewarmCover != null) {
-                rootView.removeView(prewarmCover);
-                prewarmCover = null;
-            }
+            dev.peanuts.companion.Companion.preparing(false);
+            if (prewarmCover != null) { rootView.removeView(prewarmCover); prewarmCover = null; }
             return;
         }
-        dev.peanuts.companion.Companion.preparing(true);   // the second screen's start page stays up meanwhile
+        dev.peanuts.companion.Companion.preparing(true);
         if (hasStatus && (prewarmBuf[3] > 0 || (prewarmBuf[0] != 0 && prewarmCover != null))) {
             ensurePrewarmCover();
             prewarmCover.setStatus(prewarmBuf[0], prewarmBuf[1] != 0, prewarmBuf[2], prewarmBuf[3], prewarmBuf[4], prewarmBuf[6]);
         } else if (progress > 0) {
-            int total = (int) (progress >>> 32), done = (int) progress;
             ensurePrewarmCover();
-            prewarmCover.set(done, total);
+            prewarmCover.set((int) progress, (int) (progress >>> 32));
         }
         ui.postDelayed(prewarmPoll, 150);
     }
-
     private void ensurePrewarmCover() {
         if (prewarmCover != null) return;
         GpuDriver.Info drv = GpuDriver.selected(this, titleId(), driverFallbackId());
-        prewarmCover = new dev.peanuts.ui.PrepareCover(this, titleId(), getIntent().getStringExtra("name"), rFacts != null ? driverRuns : drv == null ? null : drv.label(),
-                Native::prewarmSkip, this::end);
+        prewarmCover = new dev.peanuts.ui.PrepareCover(this, titleId(), getIntent().getStringExtra("name"), rFacts != null ? driverRuns : drv == null ? null : drv.label(), Native::prewarmSkip, this::end);
         rootView.addView(prewarmCover, rootView.indexOfChild(pausedView), new FrameLayout.LayoutParams(-1, -1));
     }
 

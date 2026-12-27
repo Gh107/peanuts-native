@@ -270,7 +270,7 @@ impl Parts {
             With::Pipelines
         };
         if how == How::Prepare {
-            let mut claim = if startup::preparing() {
+            let mut claim = if startup::preparing() && startup::prewarm_v2() {
                 match self.claim_startup(&key) {
                     Ok(Some(c)) => Some(c),
                     Ok(None) => {

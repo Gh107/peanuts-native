@@ -8140,6 +8140,11 @@ void pn_vkb_program_put(uint64_t serial, const struct PnVkbProgramShaders *shade
 void pn_vkb_program_release(uint64_t serial);
 
 /**
+ * Enables or disables Prewarm 2.0 features at runtime (used by legacy C parity tests).
+ */
+void pn_vkb_prewarm_v2_set(bool on);
+
+/**
  * The game's start begins (`on`), or all it waits for is done.
  */
 void pn_vkb_start_preparing(bool on);

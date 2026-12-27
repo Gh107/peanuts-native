@@ -531,8 +531,8 @@ impl Run {
         let Some(_building) = BUILDS.enter() else {
             return false;
         };
-        let cache_only =
-            should_release_handle(self.cold_seed, self.order.learned(i), self.order.count);
+        let cache_only = startup::prewarm_v2()
+            && should_release_handle(self.cold_seed, self.order.learned(i), self.order.count);
         if let Some(shader) = shaders[COMPUTE] {
             let retyped = masks(r.key);
             if cache_only {
@@ -619,7 +619,7 @@ impl Run {
 
     /// Triggers an incremental checkpoint during cold startup prewarm every 256 pipelines or 20 s.
     fn maybe_checkpoint(&self, host: &Host, scratch: &mut ScratchCache) {
-        if !startup::counting() {
+        if !startup::prewarm_v2() || !startup::counting() {
             return;
         }
         let now = host.now();
@@ -661,7 +661,7 @@ impl Run {
         let tier1_s = startup::tier1_elapsed_s();
         let s = |ns: u64| ns as f64 / 1e9;
         log(&format!(
-            "prewarm: {} of {} pipeline keys in {:.1} s on {threads} threads: {made} made, {there} already there, {dropped} dropped (shaders no longer in the library, another device's keys), handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}; the frame path waited {:.0} ms for them; threads waited {:.1} s for memory (DM_VK_PREWARM_MEM_MB), {:.1} s for a long compile (VKPG_HEAVY_MS)",
+            "prewarm: {} of {} pipeline keys in {:.1} s on {threads} threads: {made} made, {there} already there, {dropped} dropped (shaders no longer in the library, another device's keys); the frame path waited {:.0} ms for them; threads waited {:.1} s for memory (DM_VK_PREWARM_MEM_MB), {:.1} s for a long compile (VKPG_HEAVY_MS)",
             made + there + dropped,
             self.listed,
             s(host.now() - self.since),
@@ -669,6 +669,12 @@ impl Run {
             s(self.memory_ns.load(SeqCst)),
             s(self.held_ns.load(SeqCst)),
         ));
+        if startup::prewarm_v2() && (released > 0 || checkpoints > 0 || dedup > 0 || tier1_s > 0.0)
+        {
+            log(&format!(
+                "prewarm2: handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}"
+            ));
+        }
     }
 }
 
@@ -741,7 +747,11 @@ fn make_list(host: &'static Host) {
     let Some(run) = RUN.get() else { return };
     let spawned = *run.threads.lock().unwrap_or_else(PoisonError::into_inner);
     let first = run.tickets.fetch_add(1, SeqCst) == 0;
-    let use_scratch = run.cold_seed && !compile::is_locked() && spawned > 1 && cache::handle() != 0;
+    let use_scratch = startup::prewarm_v2()
+        && run.cold_seed
+        && !compile::is_locked()
+        && spawned > 1
+        && cache::handle() != 0;
     let mut scratch = ScratchCache::new(use_scratch);
     let mut more = true;
     while more {
@@ -827,24 +837,26 @@ fn begin(host: &'static Host, cold: bool) {
         ));
     }
     WAITS_FOR_USED.store(wait == Wait::Used, SeqCst);
-    let now_ns = host.now();
-    let run = RUN.get_or_init(|| Run {
-        order,
-        captures,
-        used,
-        only,
-        cold_seed: first,
-        listed: known.records,
-        least_mb: host.cfg().map_or(2048, |c| c.pso.prewarm_mem_mb),
-        total_mb: now.total_mb,
-        since: now_ns,
-        last_checkpoint_ns: AtomicU64::new(now_ns),
-        most_ns: if let Wait::All(most) = wait {
-            most
-        } else {
-            u64::MAX
-        },
-        ..Run::default()
+    let run = RUN.get_or_init(|| {
+        let now_ns = host.now();
+        Run {
+            order,
+            captures,
+            used,
+            only,
+            cold_seed: first,
+            listed: known.records,
+            least_mb: host.cfg().map_or(2048, |c| c.pso.prewarm_mem_mb),
+            total_mb: now.total_mb,
+            since: now_ns,
+            last_checkpoint_ns: AtomicU64::new(now_ns),
+            most_ns: if let Wait::All(most) = wait {
+                most
+            } else {
+                u64::MAX
+            },
+            ..Run::default()
+        }
     });
     if order.count == 0 && captures == 0 {
         return;
@@ -925,8 +937,12 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
     };
     let (since, for_used) = (host.now(), WAITS_FOR_USED.load(SeqCst));
     let done = || run.used_done.load(SeqCst);
+    let v2 = startup::prewarm_v2();
     while running() {
         if BUILDS.skipped() {
+            if !v2 && for_used {
+                break;
+            }
             // Wait for every in-flight worker to exit so zero prewarm threads run during gameplay.
             sleep(Duration::from_millis(5));
             continue;
@@ -942,10 +958,10 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
     }
     let keys = startup::counted();
     let skipped = BUILDS.skipped();
-    if skipped {
+    if v2 && skipped {
         cache::checkpoint();
         add(&run.checkpoints);
-    } else {
+    } else if v2 {
         let tier1_total = if for_used { run.used } else { run.order.count };
         let tier1_done = if for_used {
             done().min(tier1_total)
@@ -967,7 +983,7 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
         WAITS_FOR_USED.store(false, SeqCst);
         let made = used_made();
         log(&format!(
-            "Smoother next start: {made} of the {} pipelines the runs before used made before the game starts, in {:.2} s (handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}){}{}",
+            "Smoother next start: {made} of the {} pipelines the runs before used made before the game starts, in {:.2} s{}{}",
             run.used,
             (host.now() - since) as f64 / 1e9,
             if skipped {
@@ -983,11 +999,16 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
                 "; the rest of the list follows in the background"
             }
         ));
-    } else {
+    } else if v2 {
         log(&format!(
-            "startup prewarm: Phase 1 finished ({keys} keys) in {:.2} s (handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}){}",
+            "startup prewarm: Phase 1 finished ({keys} keys) in {:.2} s{}",
             (host.now() - since) as f64 / 1e9,
             if skipped { " (Play anyway)" } else { "" }
+        ));
+    }
+    if v2 && (released > 0 || checkpoints > 0 || dedup > 0 || tier1_s > 0.0) {
+        log(&format!(
+            "prewarm2: handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}"
         ));
     }
     keys.into()

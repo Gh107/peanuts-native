@@ -329,6 +329,19 @@ pub fn waits() -> bool {
     TOTAL.load(SeqCst) > 0
 }
 
+/// Whether Prewarm 2.0 features (dedup, checkpoints, scratch caches, handle release, Tier 1 markers) are enabled.
+static PREWARM_V2: AtomicBool = AtomicBool::new(true);
+
+pub fn prewarm_v2() -> bool {
+    PREWARM_V2.load(SeqCst)
+}
+
+/// Enables or disables Prewarm 2.0 features at runtime (used by legacy C parity tests).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_prewarm_v2_set(on: bool) {
+    PREWARM_V2.store(on, SeqCst);
+}
+
 /// Whether the preparing step is due or runs.
 pub fn preparing() -> bool {
     PREPARING.load(SeqCst)
@@ -652,7 +665,7 @@ mod tests {
         assert_eq!(s.threads, 4);
         assert_eq!((s.tier1_done, s.tier1_total), (100, 100));
         assert!(s.dedup_saved >= 1);
-        assert_eq!(pn_vkb_start_progress(), (500i64 << 32) | 0);
+        assert_eq!(pn_vkb_start_progress(), 500i64 << 32);
         pn_vkb_start_preparing(false);
         // SAFETY: `s` is writable.
         unsafe { pn_vkb_start_status(&mut s) };

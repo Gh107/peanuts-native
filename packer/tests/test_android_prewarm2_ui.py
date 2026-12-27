@@ -357,7 +357,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('Native.prewarmStatus(prewarmBuf)', g)
         self.assertIn('catch (UnsatisfiedLinkError ignored)', g)
         self.assertIn('prewarmCover.setStatus(', g)
-        self.assertIn('prewarmCover.set(done, total);', g)
+        self.assertIn('prewarmCover.set((int) progress, (int) (progress >>> 32));', g)
         self.assertIn('prewarmBuf[0] == 0 && progress == 0', g)
         self.assertIn('prewarmBuf[3] > 0 || (prewarmBuf[0] != 0 && prewarmCover != null)', g)
 

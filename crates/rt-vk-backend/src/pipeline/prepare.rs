@@ -182,7 +182,7 @@ impl Step {
         if self.shown.load(SeqCst) {
             startup::step();
         }
-        if !startup::ready_to_play() && self.tier1_target > 0 {
+        if startup::prewarm_v2() && !startup::ready_to_play() && self.tier1_target > 0 {
             let done = (self.made.load(SeqCst) + self.without.load(SeqCst)) as u32
                 + self.left_out.load(SeqCst);
             startup::update_tier1_done(done);
@@ -561,12 +561,12 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         log("preparing shaders: skipped under classic render passes (DM_VK_CLASSIC_RP=1)");
         return;
     }
-    if BUILDS.skipped() {
+    if startup::prewarm_v2() && BUILDS.skipped() {
         log("preparing shaders: skipped (Play anyway / Ready to play)");
         return;
     }
     let force_all = cfg.is_some_and(|c| c.pso_prep >= 2);
-    if !force_all && programs.tier1_ok_valid() {
+    if startup::prewarm_v2() && !force_all && programs.tier1_ok_valid() {
         log(
             "preparing shaders: skipped (Tier 1 already completed for this shader library and profile; DM_VK_PSO_PREP=2 prepares remaining Tier 2 shaders)",
         );
@@ -730,18 +730,20 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     let up = crew.up;
     let done = finish(step, up, step.low(up), persisted);
     let mut wrote_tier1_ok = false;
-    if done == total {
-        programs.clear_tier1_ok();
-    } else if BUILDS.skipped()
-        && startup::ready_to_play()
-        && !PARTS.off.load(SeqCst)
-        && !step.failed.load(SeqCst)
-    {
-        wrote_tier1_ok = programs.write_tier1_ok();
-        if wrote_tier1_ok {
-            log(
-                "preparing shaders: wrote .tier1_ok marker; future starts will not re-block on Tier 2 unless DM_VK_PSO_PREP=2 or shader library/profile changes",
-            );
+    if startup::prewarm_v2() {
+        if done == total {
+            programs.clear_tier1_ok();
+        } else if BUILDS.skipped()
+            && startup::ready_to_play()
+            && !PARTS.off.load(SeqCst)
+            && !step.failed.load(SeqCst)
+        {
+            wrote_tier1_ok = programs.write_tier1_ok();
+            if wrote_tier1_ok {
+                log(
+                    "preparing shaders: wrote .tier1_ok marker; future starts will not re-block on Tier 2 unless DM_VK_PSO_PREP=2 or shader library/profile changes",
+                );
+            }
         }
     }
     if done < total && !PARTS.off.load(SeqCst) {
@@ -763,15 +765,12 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     drop(meanwhile);
     let count = |n: &AtomicU64| n.load(SeqCst);
     log(&format!(
-        "preparing shaders: done, {total} programs in {:.1} s ({} with their shader parts made, {} of them in under 3 ms: found in the cache; {} without: a shader the library lacks or the driver refused; {:.0} ms of compiles over {up} threads); dedup_saved {}, tier1_ready_s {:.1}, tier1_ok {}; {dropped} shader modules made for it dropped; budget: peak RssAnon {} MiB (baseline {base} MiB), peak shard {:.1} MiB, purges {}, recycles {}, shards {}, final MemAvailable {} MiB",
+        "preparing shaders: done, {total} programs in {:.1} s ({} with their shader parts made, {} of them in under 3 ms: found in the cache; {} without: a shader the library lacks or the driver refused; {:.0} ms of compiles over {up} threads); {dropped} shader modules made for it dropped; budget: peak RssAnon {} MiB (baseline {base} MiB), peak shard {:.1} MiB, purges {}, recycles {}, shards {}, final MemAvailable {} MiB",
         (host.now() - since) as f64 / 1e9,
         count(&step.made),
         count(&step.quick),
         count(&step.without),
         count(&step.ns) as f64 / 1e6,
-        startup::dedup_saved(),
-        startup::tier1_elapsed_s(),
-        i32::from(wrote_tier1_ok),
         budget.peak,
         count(&step.shard_peak) as f64 / 1048576.0,
         count(&step.purges),
@@ -779,6 +778,14 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         count(&step.shards),
         host.available_mb()
     ));
+    let dedup = startup::dedup_saved();
+    let tier1_s = startup::tier1_elapsed_s();
+    if startup::prewarm_v2() && (dedup > 0 || tier1_s > 0.0 || wrote_tier1_ok) {
+        log(&format!(
+            "prewarm2: dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}, tier1_ok {}",
+            i32::from(wrote_tier1_ok)
+        ));
+    }
 }
 
 /// What holds while the step runs, given back when it ends, by a panic too: then its threads end, as nobody looks after them.
