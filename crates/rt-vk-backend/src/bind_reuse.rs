@@ -399,12 +399,15 @@ fn bucket_index(key: &PnVkbStageKey, res: &[PnVkbStageRes]) -> usize {
     (h as usize) & (PN_VKB_REUSE_BUCKETS - 1)
 }
 
+/// Maxwell hardware uniform buffer limit, matching `pn_rg_ub_bind_size` in `rt-rendergraph`.
+const MAXWELL_UB_MAX: u64 = 65536;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BufRange {
     lo: u64,
     len: u64,
     /// When `true`, `len` is a lower bound and `invalidate_ub` expands it with `ub_range`
-    /// (or `u64::MAX` when `ub_range == 0`).
+    /// capped at `MAXWELL_UB_MAX` (or `u64::MAX` when `ub_range == 0`).
     unsized_ub: bool,
 }
 
@@ -649,7 +652,11 @@ impl BindReuseCache {
         }
         let end = dst.saturating_add(size);
         let cur = self.epoch;
-        let expand_ub = if ub_range > 0 { ub_range } else { u64::MAX };
+        let expand_ub = if ub_range > 0 {
+            ub_range.min(MAXWELL_UB_MAX)
+        } else {
+            u64::MAX
+        };
         for st in 0..PN_VKB_REUSE_STAGES {
             let bit = 1u8 << st;
             if (self.stage_has_buf & bit) == 0 {
@@ -2804,6 +2811,59 @@ mod tests {
         assert!(c.store(0, &k_ssbo, &r_ssbo, &[]) > 0);
         c.invalidate_ub(0x50_000, 0x10, 65536);
         assert!(c.lookup(true, 0, &k_ssbo, &r_ssbo, &mut out).is_none());
+    }
+
+    #[test]
+    fn invalidate_ub_caps_unsized_ub_at_maxwell_limit_and_keeps_larger_ec() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+        let r_unsized = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x100_000,
+            size: 0,
+            ..Default::default()
+        }];
+
+        // Large ub_range (1 MiB) with small e.c caps expansion at 65536 bytes.
+        let k_cap = sample_key(0x3101);
+        let e_small = [PnVkbDescEntry {
+            a: 0x1,
+            b: 0,
+            c: 0x100,
+            binding: 0,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_UNIFORM_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k_cap, &r_unsized, &e_small) > 0);
+        c.invalidate_ub(0x100_000 + MAXWELL_UB_MAX, 0x10, 1 << 20);
+        assert!(c.lookup(true, 0, &k_cap, &r_unsized, &mut out).is_some());
+        c.invalidate_ub(0x100_000 + MAXWELL_UB_MAX - 1, 1, 1 << 20);
+        assert!(c.lookup(true, 0, &k_cap, &r_unsized, &mut out).is_none());
+
+        // When e.c > MAXWELL_UB_MAX, br.len.max(ub_range.min(MAXWELL_UB_MAX)) still covers e.c.
+        let k_big = sample_key(0x3102);
+        let e_big = [PnVkbDescEntry {
+            a: 0x2,
+            b: 0,
+            c: 0x20_000,
+            binding: 0,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_UNIFORM_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k_big, &r_unsized, &e_big) > 0);
+        c.invalidate_ub(0x118_000, 0x10, 1 << 20);
+        assert!(c.lookup(true, 0, &k_big, &r_unsized, &mut out).is_none());
+
+        // ub_range == 0 still fails closed to u64::MAX.
+        assert!(c.store(0, &k_cap, &r_unsized, &e_small) > 0);
+        c.invalidate_ub(0x500_000, 0x10, 0);
+        assert!(c.lookup(true, 0, &k_cap, &r_unsized, &mut out).is_none());
     }
 
     #[test]

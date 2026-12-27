@@ -169,6 +169,11 @@ extern int g_vattr_clear;
 #define PN_VKB_DIAG_DRAWS (PN_VKB_DIAG_BISECT | PN_VKB_DIAG_SHADER_STATS)
 
 /**
+ * Diagnostics that never inspect, record, or alter `stage_writes` or descriptors; fail-closed for all other and future bits.
+ */
+#define PN_VKB_DIAG_BIND_REUSE_OK (((PN_VKB_DIAG_BISECT | PN_VKB_DIAG_SKIP_FS) | PN_VKB_DIAG_SHADER_STATS) | PN_VKB_DIAG_DISP_OBJ)
+
+/**
  * [`PnVkbRes::what`]: a buffer in guest memory.
  */
 #define PN_VKB_RES_BUF 1
