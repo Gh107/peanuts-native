@@ -12,6 +12,7 @@ use crate::framegen::vk::{
     self as base, Create, Destroy, Handle, ImageViewInfo, WHOLE, make, structures,
 };
 use crate::texture::PnVkbFn;
+use rt_config::PnLiveControls;
 use rt_scheduler::window_rate::PnWindowRate;
 use rt_scheduler::{PN_VK_PRESENT_MODE_MAILBOX_KHR, pn_sched_pick_present_mode};
 use std::ffi::{CStr, c_void};
@@ -169,6 +170,23 @@ pub struct PnVkbSwapchain {
     pub own_queue: bool,
     /// A new one is made at the next present.
     pub renew: bool,
+    /// Active game output dimensions for `DM_VK_PRESENT_SCALE=device` (0 = unset, use panel extent).
+    pub scale_w: u32,
+    pub scale_h: u32,
+    /// Game output dimensions used when this swapchain was created (for renewal detection).
+    pub scaled_w: u32,
+    pub scaled_h: u32,
+    /// Oriented panel extent and surface extent limits when this swapchain was created.
+    pub panel_w: u32,
+    pub panel_h: u32,
+    pub cap_min_w: u32,
+    pub cap_min_h: u32,
+    pub cap_max_w: u32,
+    pub cap_max_h: u32,
+    /// Whether `DM_VK_PRESENT_SCALE=device` was active (not overridden) when this swapchain was created.
+    pub scaled_device: bool,
+    /// Whether this swapchain extent was reduced below the panel extent by device scaling.
+    pub scaled_reduced: bool,
     pub rate: PnWindowRate,
 }
 
@@ -220,6 +238,183 @@ fn size(caps: &Capabilities, turn: u32, window: [i32; 2]) -> [u32; 2] {
     } else {
         now
     }
+}
+
+/// Whether any GPU screen-scaling pass overrides `DM_VK_PRESENT_SCALE=device`.
+fn gpu_scaler_active(live: Option<&PnLiveControls>, fsr: bool, framegen: bool) -> bool {
+    let (sgsr, fsr_live, crt) = live.map_or((false, false, false), |l| {
+        let crt_mode = l.crt_mode.load(Ordering::Acquire);
+        (
+            l.present_sgsr.load(Ordering::Acquire),
+            l.fsr_enabled.load(Ordering::Acquire),
+            (1..=5).contains(&crt_mode),
+        )
+    });
+    sgsr || fsr_live || fsr || crt || framegen
+}
+
+fn orient_for_turn(src: [u32; 2], turn: u32) -> [u32; 2] {
+    if quarter(turn) { [src[1], src[0]] } else { src }
+}
+
+/// Smallest extent matching `panel`'s aspect ratio whose dimensions are at least `req`.
+fn fit_covering(req: [u32; 2], panel: [u32; 2]) -> [u32; 2] {
+    let (rw, rh) = (u128::from(req[0]), u128::from(req[1]));
+    let (pw, ph) = (u128::from(panel[0]), u128::from(panel[1]));
+    if rw * ph >= pw * rh {
+        let h = (rw * ph).div_ceil(pw).max(1) as u32;
+        [req[0], h]
+    } else {
+        let w = (rh * pw).div_ceil(ph).max(1) as u32;
+        [w, req[1]]
+    }
+}
+
+/// Largest extent matching `panel`'s aspect ratio whose dimensions fit inside `limit`.
+fn fit_inside(limit: [u32; 2], panel: [u32; 2]) -> [u32; 2] {
+    let (lw, lh) = (u128::from(limit[0]), u128::from(limit[1]));
+    let (pw, ph) = (u128::from(panel[0]), u128::from(panel[1]));
+    if lw * ph >= pw * lh {
+        let w = (lh * pw / ph).clamp(1, lw) as u32;
+        [w, limit[1]]
+    } else {
+        let h = (lw * ph / pw).clamp(1, lh) as u32;
+        [limit[0], h]
+    }
+}
+
+/// Clamps `desired` to `caps.min_size..=caps.max_size` while preserving `panel`'s aspect ratio.
+/// Returns `None` if no aspect-preserving extent fits within the surface limits.
+fn clamp_to_caps_aspect(
+    desired: [u32; 2],
+    panel: [u32; 2],
+    caps: &Capabilities,
+) -> Option<[u32; 2]> {
+    let min = caps.min_size;
+    let max = [
+        if caps.max_size[0] == 0 {
+            u32::MAX
+        } else {
+            caps.max_size[0]
+        },
+        if caps.max_size[1] == 0 {
+            u32::MAX
+        } else {
+            caps.max_size[1]
+        },
+    ];
+    let mut out = desired;
+    if out[0] < min[0] || out[1] < min[1] {
+        out = fit_covering(min, panel);
+    }
+    if out[0] > max[0] || out[1] > max[1] {
+        out = fit_inside(max, panel);
+    }
+    let valid = out[0] > 0
+        && out[1] > 0
+        && out[0] >= min[0]
+        && out[1] >= min[1]
+        && out[0] <= max[0]
+        && out[1] <= max[1];
+    valid.then_some(out)
+}
+
+/// Selects the swapchain extent, applying `DM_VK_PRESENT_SCALE=device` when enabled, valid game
+/// dimensions are known, and no GPU screen-scaling pass overrides it.
+///
+/// Always preserves the oriented `panel`'s aspect ratio (uniform scale `max(src_w/win_w, src_h/win_h)`)
+/// so Android SurfaceFlinger scales the buffer uniformly without stretching or skewing touch mapping.
+fn select_extent(
+    panel: [u32; 2],
+    caps: &Capabilities,
+    turn: u32,
+    src: [u32; 2],
+    device_active: bool,
+) -> ([u32; 2], bool) {
+    if !device_active || src[0] == 0 || src[1] == 0 || panel[0] == 0 || panel[1] == 0 {
+        return (panel, false);
+    }
+    let [sw, sh] = orient_for_turn(src, turn);
+    if sw >= panel[0] || sh >= panel[1] {
+        return (panel, false);
+    }
+    let covered = fit_covering([sw, sh], panel);
+    let desired = [covered[0].min(panel[0]), covered[1].min(panel[1])];
+    let Some(extent) = clamp_to_caps_aspect(desired, panel, caps) else {
+        return (panel, false);
+    };
+    if extent[0] >= panel[0] && extent[1] >= panel[1] {
+        return (panel, false);
+    }
+    (extent, extent != panel)
+}
+
+/// Stored surface limits from `sc`, used by `note_source_state` to compute the exact same target
+/// extent as `select_extent` without querying Vulkan on the frame path.
+fn stored_caps(sc: &PnVkbSwapchain) -> Capabilities {
+    Capabilities {
+        min_size: [sc.cap_min_w, sc.cap_min_h],
+        max_size: [sc.cap_max_w, sc.cap_max_h],
+        ..Default::default()
+    }
+}
+
+/// Whether the window actually changed size relative to the swapchain's panel extent (when
+/// device scaling reduced the swapchain) or its own dimensions (otherwise).
+fn window_resized(sc: &PnVkbSwapchain, window: [u32; 2]) -> bool {
+    let [ref_w, ref_h] = if sc.scaled_reduced && sc.panel_w > 0 && sc.panel_h > 0 {
+        [sc.panel_w, sc.panel_h]
+    } else {
+        [sc.width, sc.height]
+    };
+    let [w, h] = window;
+    [w, h] != [ref_w, ref_h] && [h, w] != [ref_w, ref_h]
+}
+
+/// Updates tracked game output dimensions and returns `true` when `sc.renew` should be set for
+/// `DM_VK_PRESENT_SCALE=device`.
+fn note_source_state(
+    sc: &mut PnVkbSwapchain,
+    src_w: u32,
+    src_h: u32,
+    scale_device: bool,
+    gpu_override: bool,
+) -> bool {
+    if !scale_device {
+        return false;
+    }
+    // Never clobber the game's cropped source dimensions while a GPU scaler or framegen overrides it.
+    if !gpu_override && src_w > 0 && src_h > 0 {
+        sc.scale_w = src_w;
+        sc.scale_h = src_h;
+    }
+    if sc.handle == 0 || sc.renew {
+        return false;
+    }
+    let panel = if sc.panel_w > 0 && sc.panel_h > 0 {
+        [sc.panel_w, sc.panel_h]
+    } else {
+        [sc.width, sc.height]
+    };
+    let device_active = !gpu_override;
+    let caps = stored_caps(sc);
+    let (want, _) = select_extent(
+        panel,
+        &caps,
+        sc.turn,
+        [sc.scale_w, sc.scale_h],
+        device_active,
+    );
+    if want != [sc.width, sc.height] {
+        sc.renew = true;
+        return true;
+    }
+    sc.scaled_device = device_active;
+    if device_active && sc.scale_w > 0 && sc.scale_h > 0 {
+        sc.scaled_w = sc.scale_w;
+        sc.scaled_h = sc.scale_h;
+    }
+    false
 }
 
 fn image_count(caps: &Capabilities, framegen: bool) -> u32 {
@@ -474,10 +669,14 @@ impl PnVkbPresent {
             caps.turn
         };
         let Some(at) = self.at() else { return false };
-        let size = size(&caps, turn, at.window(window));
-        if size.contains(&0) {
+        let panel = size(&caps, turn, at.window(window));
+        if panel.contains(&0) {
             return false;
         }
+        let gpu_override = gpu_scaler_active(gpu.live(), fsr, framegen);
+        let device_active = at.host.scale_device && !gpu_override;
+        let (size, scaled_reduced) =
+            select_extent(panel, &caps, turn, [sc.scale_w, sc.scale_h], device_active);
         let (has, r) = if at.host.mailbox {
             at.has_mailbox(sc.surface)
         } else {
@@ -534,6 +733,13 @@ impl PnVkbPresent {
         }
         (sc.format, [sc.width, sc.height], sc.turn) = (pick.format, size, turn);
         (sc.fsr, sc.mailbox) = (fsr, mailbox);
+        (sc.panel_w, sc.panel_h) = (panel[0], panel[1]);
+        (sc.cap_min_w, sc.cap_min_h) = (caps.min_size[0], caps.min_size[1]);
+        (sc.cap_max_w, sc.cap_max_h) = (caps.max_size[0], caps.max_size[1]);
+        sc.scaled_w = if device_active { sc.scale_w } else { 0 };
+        sc.scaled_h = if device_active { sc.scale_h } else { 0 };
+        sc.scaled_device = device_active;
+        sc.scaled_reduced = scaled_reduced;
         sc.count = PN_VKB_SWAPCHAIN_IMAGES as u32;
         // SAFETY: a swapchain of the device and room for as many images as `count` says.
         let r = unsafe {
@@ -577,19 +783,45 @@ impl PnVkbPresent {
         sc.rate.refresh = at.refresh(sc.handle);
         sc.rate.reads = 0;
         sc.renew = false;
-        gpu.log(described(sc, caps.turn, at.host.display_timing));
+        gpu.log(described(
+            sc,
+            caps.turn,
+            at.host.display_timing,
+            panel,
+            gpu_override,
+            at.host.scale_device,
+        ));
         true
     }
 }
 
-fn described(sc: &PnVkbSwapchain, surface_turn: u32, display_timing: bool) -> String {
+fn described(
+    sc: &PnVkbSwapchain,
+    surface_turn: u32,
+    display_timing: bool,
+    panel: [u32; 2],
+    gpu_override: bool,
+    scale_device: bool,
+) -> String {
     let hz = if sc.rate.refresh == 0 {
         0.0
     } else {
         1e9 / sc.rate.refresh as f64
     };
+    let scale_note = if !scale_device {
+        String::new()
+    } else if sc.scaled_reduced {
+        format!(
+            ", device scaling {}x{} -> {}x{} (panel {}x{}, DM_VK_PRESENT_SCALE=device)",
+            sc.scale_w, sc.scale_h, sc.width, sc.height, panel[0], panel[1]
+        )
+    } else if gpu_override {
+        ", panel extent (GPU scaling overrides DM_VK_PRESENT_SCALE=device)".to_owned()
+    } else {
+        ", panel extent (DM_VK_PRESENT_SCALE=device)".to_owned()
+    };
     format!(
-        "swapchain {}x{}, {} images, format {}, {}, transform {:#x} (surface {surface_turn:#x}{}), refresh {hz:.2} Hz{}{}",
+        "swapchain {}x{}, {} images, format {}, {}, transform {:#x} (surface {surface_turn:#x}{}), refresh {hz:.2} Hz{}{}{}",
         sc.width,
         sc.height,
         sc.count,
@@ -613,6 +845,7 @@ fn described(sc: &PnVkbSwapchain, surface_turn: u32, display_timing: bool) -> St
         } else {
             ""
         },
+        scale_note,
     )
 }
 
@@ -692,7 +925,44 @@ pub unsafe extern "C" fn pn_vkb_swapchain_destroy(
         // SAFETY: its swapchain is gone.
         unsafe { (at.wsi.destroy_surface)(at.host.instance, sc.surface, null()) };
         sc.surface = 0;
+        sc.scaled_w = 0;
+        sc.scaled_h = 0;
+        sc.panel_w = 0;
+        sc.panel_h = 0;
+        sc.cap_min_w = 0;
+        sc.cap_min_h = 0;
+        sc.cap_max_w = 0;
+        sc.cap_max_h = 0;
+        sc.scaled_device = false;
+        sc.scaled_reduced = false;
     }
+}
+
+/// Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags
+/// `swapchain->renew` when the game resolution or GPU-scaler override state changes.
+///
+/// # Safety
+///
+/// As [`pn_vkb_swapchain_surface`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_swapchain_note_source(
+    present: *mut PnVkbPresent,
+    swapchain: *mut PnVkbSwapchain,
+    src_w: u32,
+    src_h: u32,
+    fsr: bool,
+    framegen: bool,
+) -> bool {
+    // SAFETY: as documented.
+    let (Some(p), Some(sc)) = (unsafe { (present.as_mut(), swapchain.as_mut()) }) else {
+        return false;
+    };
+    if !p.host.scale_device {
+        return false;
+    }
+    let live = p.gpu.as_ref().and_then(|g| g.live());
+    let gpu_override = gpu_scaler_active(live, fsr, framegen);
+    note_source_state(sc, src_w, src_h, true, gpu_override)
 }
 
 /// `VK_SUBOPTIMAL_KHR`: a new swapchain when the window has a new size, or the surface a new turn that the pre-rotation can
@@ -717,8 +987,8 @@ pub unsafe extern "C" fn pn_vkb_swapchain_suboptimal(
     }
     let follows = !(p.refused || p.turned.failed());
     let Some(at) = p.at() else { return };
-    let [w, h] = at.window(window).map(|side| side as u32);
-    if [w, h] != [sc.width, sc.height] && [h, w] != [sc.width, sc.height] {
+    let window = at.window(window).map(|side| side as u32);
+    if window_resized(sc, window) {
         sc.renew = true;
         return;
     }
@@ -841,5 +1111,300 @@ mod tests {
         assert_eq!(alpha(0b1111), ALPHA_OPAQUE);
         assert_eq!(alpha(0b1010), ALPHA_INHERIT);
         assert_eq!(alpha(0b0110), 0b0010);
+    }
+
+    fn zero_swapchain(width: u32, height: u32, turn: u32) -> PnVkbSwapchain {
+        // SAFETY: PnVkbSwapchain is a plain repr(C) struct where all zeros is valid.
+        let mut sc: PnVkbSwapchain = unsafe { std::mem::zeroed() };
+        sc.handle = 1;
+        sc.width = width;
+        sc.height = height;
+        sc.panel_w = width;
+        sc.panel_h = height;
+        sc.turn = turn;
+        sc
+    }
+
+    #[test]
+    fn device_scaling_off_returns_panel_extent() {
+        let caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [3840, 2160],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [1280, 720], false),
+            ([1920, 1080], false)
+        );
+    }
+
+    #[test]
+    fn device_scaling_preserves_panel_aspect_ratio() {
+        let caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [3840, 2160],
+            ..Default::default()
+        };
+        // Exact 16:9 match: 1280x720 on 1920x1080 -> 1280x720.
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [1280, 720], true),
+            ([1280, 720], true)
+        );
+        // 20:9 panel: 1280x720 on 2400x1080 -> 1600x720 (exact 20:9, full 720p vertical).
+        assert_eq!(
+            select_extent([2400, 1080], &caps, UPRIGHT, [1280, 720], true),
+            ([1600, 720], true)
+        );
+        // 4:3 panel: 1280x720 on 1440x1080 -> 1280x960 (exact 4:3, full 1280px horizontal).
+        assert_eq!(
+            select_extent([1440, 1080], &caps, UPRIGHT, [1280, 720], true),
+            ([1280, 960], true)
+        );
+        // Oversized guest on either axis returns panel extent unchanged.
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [2560, 1440], true),
+            ([1920, 1080], false)
+        );
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [3000, 1500], true),
+            ([1920, 1080], false)
+        );
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [2000, 720], true),
+            ([1920, 1080], false)
+        );
+    }
+
+    #[test]
+    fn device_scaling_swaps_source_for_quarter_turn() {
+        let caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [4096, 4096],
+            ..Default::default()
+        };
+        // Portrait 20:9 panel (1080x2400) with 90/270 preTransform: 1280x720 -> 720x1280 -> 720x1600.
+        assert_eq!(
+            select_extent([1080, 2400], &caps, TURN_90, [1280, 720], true),
+            ([720, 1600], true)
+        );
+        assert_eq!(
+            select_extent([1080, 2400], &caps, TURN_270, [1280, 720], true),
+            ([720, 1600], true)
+        );
+        // 180 does not swap sides.
+        assert_eq!(
+            select_extent([2400, 1080], &caps, TURN_180, [1280, 720], true),
+            ([1600, 720], true)
+        );
+        // Oversized 2560x1440 turned to 1440x2560 exceeds 1080x2400 -> panel extent.
+        assert_eq!(
+            select_extent([1080, 2400], &caps, TURN_270, [2560, 1440], true),
+            ([1080, 2400], false)
+        );
+    }
+
+    #[test]
+    fn device_scaling_clamps_to_caps_preserving_aspect() {
+        // min_size pushes 1600x720 up uniformly on 2400x1080 panel -> 2000x900 (exact 20:9).
+        let min_caps = Capabilities {
+            min_size: [1600, 900],
+            max_size: [2400, 1080],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([2400, 1080], &min_caps, UPRIGHT, [1280, 720], true),
+            ([2000, 900], true)
+        );
+        // max_size smaller than desired shrinks uniformly preserving 20:9 aspect -> 1920x864.
+        let max_caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [1920, 1080],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([2400, 1080], &max_caps, UPRIGHT, [2000, 900], true),
+            ([1920, 864], true)
+        );
+        // Incompatible min_size/max_size falls back to panel extent.
+        let impossible = Capabilities {
+            min_size: [1700, 800],
+            max_size: [1600, 900],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([2400, 1080], &impossible, UPRIGHT, [1280, 720], true),
+            ([2400, 1080], false)
+        );
+        // Fixed-extent surface keeps panel dimensions.
+        let fixed = Capabilities {
+            min_size: [1920, 1080],
+            max_size: [1920, 1080],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([1920, 1080], &fixed, UPRIGHT, [1280, 720], true),
+            ([1920, 1080], false)
+        );
+        // Zero max_size is treated as unbounded.
+        let unbounded = Capabilities {
+            min_size: [320, 240],
+            max_size: [0, 0],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([2400, 1080], &unbounded, UPRIGHT, [1280, 720], true),
+            ([1600, 720], true)
+        );
+    }
+
+    #[test]
+    fn suboptimal_uses_panel_extent_when_device_scaled() {
+        let mut sc = zero_swapchain(1600, 720, UPRIGHT);
+        sc.panel_w = 2400;
+        sc.panel_h = 1080;
+        sc.scaled_reduced = true;
+        // Same window (either orientation) must NOT trigger an infinite recreate loop.
+        assert!(!window_resized(&sc, [2400, 1080]));
+        assert!(!window_resized(&sc, [1080, 2400]));
+        // Actual window resize MUST trigger renewal.
+        assert!(window_resized(&sc, [1920, 1080]));
+        assert!(window_resized(&sc, [1600, 720]));
+        // When not reduced, compares against swapchain extent as before.
+        sc.scaled_reduced = false;
+        assert!(!window_resized(&sc, [1600, 720]));
+        assert!(window_resized(&sc, [2400, 1080]));
+    }
+
+    #[test]
+    fn device_scaling_falls_back_to_panel_when_game_size_is_zero() {
+        let caps = Capabilities {
+            min_size: [64, 64],
+            max_size: [3840, 2160],
+            ..Default::default()
+        };
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [0, 0], true),
+            ([1920, 1080], false)
+        );
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [1280, 0], true),
+            ([1920, 1080], false)
+        );
+        assert_eq!(
+            select_extent([1920, 1080], &caps, UPRIGHT, [0, 720], true),
+            ([1920, 1080], false)
+        );
+    }
+
+    #[test]
+    fn gpu_scalers_and_framegen_override_device_scaling() {
+        let live = PnLiveControls::default();
+        assert!(!gpu_scaler_active(None, false, false));
+        assert!(!gpu_scaler_active(Some(&live), false, false));
+        // fsr parameter & framegen parameter
+        assert!(gpu_scaler_active(Some(&live), true, false));
+        assert!(gpu_scaler_active(Some(&live), false, true));
+        // SGSR 1 live toggle
+        live.present_sgsr.store(true, Ordering::Release);
+        assert!(gpu_scaler_active(Some(&live), false, false));
+        live.present_sgsr.store(false, Ordering::Release);
+        // FSR 1 live toggle
+        live.fsr_enabled.store(true, Ordering::Release);
+        assert!(gpu_scaler_active(Some(&live), false, false));
+        live.fsr_enabled.store(false, Ordering::Release);
+        // CRT modes 1..=5 active; 0 and out-of-range 6 inactive
+        for m in 1..=5 {
+            live.crt_mode.store(m, Ordering::Release);
+            assert!(gpu_scaler_active(Some(&live), false, false));
+        }
+        live.crt_mode.store(6, Ordering::Release);
+        assert!(!gpu_scaler_active(Some(&live), false, false));
+    }
+
+    #[test]
+    fn renewal_helper_tracks_game_size_and_override_transitions() {
+        // Disabled mode never renews or mutates dimensions.
+        let mut sc = zero_swapchain(1920, 1080, UPRIGHT);
+        assert!(!note_source_state(&mut sc, 1280, 720, false, false));
+        assert!(!sc.renew);
+        assert_eq!([sc.scale_w, sc.scale_h], [0, 0]);
+
+        // Frame 1 with 1920x1080 or oversized 2560x1440 on 1920x1080 panel skips wasted renew.
+        let mut sc = zero_swapchain(1920, 1080, UPRIGHT);
+        sc.scaled_device = true;
+        assert!(!note_source_state(&mut sc, 1920, 1080, true, false));
+        assert!(!sc.renew);
+        assert_eq!([sc.scaled_w, sc.scaled_h], [1920, 1080]);
+
+        let mut sc = zero_swapchain(1920, 1080, UPRIGHT);
+        sc.scaled_device = true;
+        assert!(!note_source_state(&mut sc, 2560, 1440, true, false));
+        assert!(!sc.renew);
+        assert_eq!([sc.scaled_w, sc.scaled_h], [2560, 1440]);
+
+        // Frame 1 with 1280x720 on 2400x1080 triggers renew to 1600x720.
+        let mut sc = zero_swapchain(2400, 1080, UPRIGHT);
+        sc.scaled_device = true;
+        assert!(note_source_state(&mut sc, 1280, 720, true, false));
+        assert!(sc.renew);
+        assert_eq!([sc.scale_w, sc.scale_h], [1280, 720]);
+
+        // After swapchain recreated at 1600x720: same size does not renew; 960x540 does.
+        sc.renew = false;
+        sc.width = 1600;
+        sc.height = 720;
+        sc.scaled_w = 1280;
+        sc.scaled_h = 720;
+        sc.scaled_reduced = true;
+        assert!(!note_source_state(&mut sc, 1280, 720, true, false));
+        assert!(!sc.renew);
+        assert!(note_source_state(&mut sc, 960, 540, true, false));
+        assert!(sc.renew);
+
+        // GPU scaler turning on while reduced renews back to panel extent without clobbering scale_w/h.
+        sc.renew = false;
+        sc.scale_w = 1280;
+        sc.scale_h = 720;
+        sc.scaled_w = 1280;
+        sc.scaled_h = 720;
+        assert!(note_source_state(&mut sc, 2400, 1080, true, true));
+        assert!(sc.renew);
+        assert_eq!([sc.scale_w, sc.scale_h], [1280, 720]);
+
+        // Already at panel size (scaled_reduced == false): GPU scaler turning on does not renew.
+        let mut sc = zero_swapchain(1920, 1080, UPRIGHT);
+        sc.scaled_device = true;
+        sc.scaled_w = 1920;
+        sc.scaled_h = 1080;
+        sc.scaled_reduced = false;
+        assert!(!note_source_state(&mut sc, 1920, 1080, true, true));
+        assert!(!sc.renew);
+        assert!(!sc.scaled_device);
+
+        // GPU scaler turning off with smaller known game size renews to shrink.
+        sc.scale_w = 1280;
+        sc.scale_h = 720;
+        assert!(note_source_state(&mut sc, 0, 0, true, false));
+        assert!(sc.renew);
+
+        // Fixed-extent surface does not renew on frame 1 or on gpu_override true -> false.
+        let mut sc = zero_swapchain(1920, 1080, UPRIGHT);
+        sc.cap_min_w = 1920;
+        sc.cap_min_h = 1080;
+        sc.cap_max_w = 1920;
+        sc.cap_max_h = 1080;
+        sc.scaled_device = false;
+        sc.scale_w = 1280;
+        sc.scale_h = 720;
+        assert!(!note_source_state(&mut sc, 1280, 720, true, false));
+        assert!(!sc.renew);
+        assert!(sc.scaled_device);
+        assert!(!note_source_state(&mut sc, 960, 540, true, false));
+        assert!(!sc.renew);
+
+        // Null pointer safety.
+        assert!(!unsafe {
+            pn_vkb_swapchain_note_source(null_mut(), null_mut(), 1280, 720, false, false)
+        });
     }
 }
