@@ -78,6 +78,8 @@ public final class LibrarySettings {
         card.addView(pcRow.view);
         card.addView(new PUi.Setting(a, "🧹", "Free up space", Haptics.on(Haptics.Word.TICK, v -> freeUpSpace(a)))
                 .value("Delete original dumps of games already built").chevron(a).view);
+        card.addView(new PUi.Setting(a, "", "Cloud saves", Haptics.on(Haptics.Word.TICK, v -> dev.peanuts.cloud.CloudSavesHubPage.open(a, null, null)))
+                .value(dev.peanuts.cloud.CloudSavesHubPage.summaryLine(a)).chevron(a).view);
         String played = dev.peanuts.launch.PlayTime.totalLine(a);   // the total play time of every game (dev.peanuts.launch.PlayTime), once one was played
         if (played != null) { PUi.Setting pr = new PUi.Setting(a, "⏱️", "Played", null).value(played); pr.view.setClickable(false); pr.view.setFocusable(false); card.addView(pr.view); }
         // Home view (Settings › App › Look): how Home shows the games; the five at once, as the View button held on Home (Library.chooseView)

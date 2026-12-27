@@ -619,6 +619,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        dev.peanuts.cloud.CloudSaveAutoSync.onLauncherResumed(this);
         if (gameBox != null && Game.load(this).size() != games.size()) refresh();   // a card FrontendLaunch added while Home was in the background
         onResumeViews();
         Ondevice.resume(this);
@@ -995,6 +996,7 @@ public final class MainActivity extends Activity {
             saves.addView(new Ui.Setting(this, "💾", "Back up saves", v -> SaveUi.backup(this, g)).value(SaveUi.backupLine(this, g)).chevron(this).view);
             saves.addView(new Ui.Setting(this, "♻️", "Restore saves", v -> SaveUi.restoreList(this, g)).value("From a backup; the current save is backed up first").chevron(this).view);
             saves.addView(new Ui.Setting(this, "📥", "Import save", v -> SaveUi.importPick(this, g)).value("A .zip or a save folder").chevron(this).view);
+            saves.addView(new Ui.Setting(this, "☁️", "Cloud saves", v -> dev.peanuts.cloud.GameCloudSaveSheet.open(this, g.titleId, g.name, SaveCloudBridge.pickedOrDefaultUid(this, g.titleId), () -> UserSaves.changed(this, g))).value(dev.peanuts.cloud.GameCloudSaveSheet.rowLine(this, g.titleId, SaveCloudBridge.pickedOrDefaultUid(this, g.titleId))).chevron(this).view);
             UserSaves.copyRow(this, saves, g);   // Copy to another user
             saves.addView(new Ui.Setting(this, "🗑", "Delete save data", v -> SaveUi.delete(this, g)).value("Backed up first; the game starts from the beginning").chevron(this).view);
             File save = UserSaves.save(this, g);   // the picked user's save (upstream: Folders.save)
@@ -1532,6 +1534,7 @@ public final class MainActivity extends Activity {
         final boolean automated = dev.peanuts.ctl.Ctl.inControlPlay() || intentAutoLaunch;
         final Game asked = card;   // PEANUTS: the card as asked for, before its edition switch: what Play without mods starts again (modsNotReady)
         dev.peanuts.play.PlayMode.launching(this, card.titleId);   // PEANUTS: the device's player ID for Peanuts Local, made in the launcher before any start, and a fresh Nextendo game token (PlayMode)
+        dev.peanuts.cloud.CloudSaveAutoSync.noteLaunched(this, Users.defaultUid(this), card.titleId);
         if (needAccess(new File(card.gameDir))) return;
         if (Edition.on(this, card.titleId) && Edition.offered(card)) {   // the card's edition switch: program 1 of its set, as a game of its own (Edition.forPlay)
             Game e = Edition.forPlay(this, card);

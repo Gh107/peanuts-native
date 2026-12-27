@@ -146,12 +146,14 @@ final class AccountPage {
         boolean hasFriends = provider.has(OnlineCapability.FRIENDS);
         boolean hasPresence = provider.has(OnlineCapability.PRESENCE);
         boolean hasHistory = provider.has(OnlineCapability.PLAY_HISTORY);
-        if (hasFriends || hasPresence || hasHistory) {
+        boolean hasCloudSaves = provider.has(OnlineCapability.CLOUD_SAVES);
+        if (hasFriends || hasPresence || hasHistory || hasCloudSaves) {
             PUi.add(list, heading(a, "users", OnlineText.FRIENDS_AND_ACTIVITY, false), 10);
             LinearLayout social = group(a);
             if (hasFriends) line(social, a, OnlineText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, provider, uid, u.name)));
             if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> provider.showPlaying(a, uid, on));
             if (hasHistory) line(social, a, OnlineText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, provider, uid, u.name)));
+            if (hasCloudSaves) line(social, a, dev.peanuts.cloud.CloudSaveText.TITLE, null, Feel.row(v -> dev.peanuts.cloud.CloudSavesHubPage.open(a, provider.id(), uid)));
             PUi.add(list, social, 6);
         }
 
