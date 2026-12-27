@@ -123,7 +123,9 @@ impl Tex {
         // SAFETY: a complete description that outlives the call; the module is needed for the compile alone.
         let r = unsafe {
             let (what, made) = (from_ref(&pipeline).cast(), &mut k.pipeline);
+            let _main = crate::pipeline::cache::read_main_if(crate::pipeline::cache::handle());
             let r = (self.host.compile)(what, info.in_frame, info.stop, made, &mut ns);
+            drop(_main);
             (self.vk.destroy_shader)(self.device(), module, null());
             r
         };

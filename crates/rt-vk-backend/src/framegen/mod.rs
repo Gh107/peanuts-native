@@ -139,7 +139,9 @@ impl Gpu {
         let r = unsafe {
             let what = std::ptr::from_ref(&info).cast();
             // through the gate of the background compiles, after those a draw waits for: no frame waits for these
+            let _main = crate::pipeline::cache::read_main_if(crate::pipeline::cache::handle());
             let r = (self.host.compile)(what, false, &NEVER_STOPPED, &mut pipeline, &mut ns);
+            drop(_main);
             (self.vk.destroy_shader)(self.device, module, null());
             r
         };
