@@ -32,9 +32,13 @@ public final class PrepareCover extends FrameLayout {
     private final Peanut peanut;
     private final ProgressBar bar;
     private final TextView count;
+    private final TextView once;
+    private final TextView dedup;
     private final PeanutBackgroundView back;
+    private final View playSubtle;
+    private final LinearLayout playReady;
 
-    private boolean skipped, closed;
+    private boolean readyShown, skipped, closed;
 
     /** driver: the GPU driver's name as the settings show it, null for the system's; playAnyway: the step stops and the game starts; close: the game is left */
     public PrepareCover(Activity a, String titleId, String name, String driver, Runnable playAnyway, Runnable close) {
@@ -45,15 +49,21 @@ public final class PrepareCover extends FrameLayout {
         addView(back, new LayoutParams(-1, -1));
         back.setRunning(true);
 
+        int screenWdp = a.getResources().getConfiguration().screenWidthDp;
+        int screenHdp = a.getResources().getConfiguration().screenHeightDp;
+        boolean compact = screenHdp > 0 && screenHdp < 400;
+
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = PUi.dp(a, 24);
+        int pad = PUi.dp(a, compact ? 18 : 24);
         col.setPadding(pad, pad, pad, pad);
 
         // The cover, the peanut over its lower right corner (alone and larger when the game has no cover yet)
         Bitmap icon = cover(a, titleId);
-        int side = PUi.dp(a, 176), nut = PUi.dp(a, icon != null ? 104 : 140), out = PUi.dp(a, 44);
+        int side = PUi.dp(a, compact ? 136 : 176);
+        int nut = PUi.dp(a, icon != null ? (compact ? 80 : 104) : (compact ? 112 : 140));
+        int out = PUi.dp(a, compact ? 32 : 44);
         FrameLayout art = new FrameLayout(a);
         if (icon != null) {
             ImageView img = new ImageView(a);
@@ -75,64 +85,195 @@ public final class PrepareCover extends FrameLayout {
         col.addView(art, new LinearLayout.LayoutParams(-2, -2));
 
         if (name != null && !name.isEmpty() && !"null".equals(name)) {
-            TextView title = PUi.text(a, name, 22, R.color.pn_text, 700);
+            TextView title = PUi.text(a, name, compact ? 20 : 22, R.color.pn_text, 700);
             title.setGravity(Gravity.CENTER);
             title.setMaxLines(2);
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(PUi.dp(a, 420), -2);
-            tp.topMargin = PUi.dp(a, 18);
+            int titleW = Math.min(PUi.dp(a, 420), PUi.dp(a, Math.max(240, screenWdp - 64)));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(titleW, -2);
+            tp.topMargin = PUi.dp(a, compact ? 12 : 18);
             col.addView(title, tp);
         }
         bar = Strip.of(a, PUi.col(a, R.color.pn_card_stroke), false);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(PUi.dp(a, 340), -2);
-        bp.topMargin = PUi.dp(a, 16);
+        int barW = Math.min(PUi.dp(a, 340), PUi.dp(a, Math.max(220, screenWdp - 72)));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(barW, -2);
+        bp.topMargin = PUi.dp(a, compact ? 12 : 16);
         col.addView(bar, bp);
-        count = PUi.text(a, "Preparing shaders", 15, R.color.pn_text, 500);
+        count = PUi.text(a, stageHeading(0, false), 15, R.color.pn_text, 500);
         count.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
         cp.topMargin = PUi.dp(a, 10);
         col.addView(count, cp);
+        dedup = PUi.text(a, "", 12, R.color.pn_text_2, 500);
+        dedup.setGravity(Gravity.CENTER);
+        dedup.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ddp = new LinearLayout.LayoutParams(-2, -2);
+        ddp.topMargin = PUi.dp(a, 4);
+        col.addView(dedup, ddp);
         TextView drv = PUi.text(a, driver == null ? "For the system's graphics driver" : "For the graphics driver " + driver, 14, R.color.pn_text_2, 500);
         drv.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = PUi.dp(a, 6);
         col.addView(drv, dp);
-        TextView once = PUi.small(a, "This happens once for each graphics driver, and once more after some app updates.");
+        once = PUi.small(a, subtitleText(false));
         once.setGravity(Gravity.CENTER);
+        once.setMaxWidth(Math.min(PUi.dp(a, 460), PUi.dp(a, Math.max(240, screenWdp - 48))));
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-2, -2);
-        op.topMargin = PUi.dp(a, 14);
+        op.topMargin = PUi.dp(a, compact ? 10 : 14);
         col.addView(once, op);
 
         addView(col, new LayoutParams(-2, -2, Gravity.CENTER));
 
-        // Top right, as Home's header: Play anyway (what is prepared so far is kept, the rest at the next start) and Close
+        // Top right, as Home's header: subtle "Play anyway" in Stage 1, upgraded primary "Ready to play" pill once essential shaders are ready, plus Close
         LinearLayout actions = new LinearLayout(a);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        final View[] play = new View[1];
-        play[0] = Library.headerAction(a, R.drawable.ic_play, "Play anyway", "Play anyway: start the game now and prepare the rest next time", null, v -> {
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        final View[] playRef = new View[2];
+        View.OnClickListener skipClick = v -> {
             if (skipped) return;
             skipped = true;
-            play[0].setAlpha(0.4f);
-            count.setText("Finishing the shader in progress, then the game starts");   // (a large one can take most of a minute)
+            playRef[0].setAlpha(0.4f);
+            playRef[1].setAlpha(0.4f);
+            playRef[1].setEnabled(false);
+            if (playRef[0] instanceof android.view.ViewGroup && ((android.view.ViewGroup) playRef[0]).getChildCount() > 0)
+                ((android.view.ViewGroup) playRef[0]).getChildAt(0).setEnabled(false);
+            count.setText("Saving cache, starting game...");
             playAnyway.run();
-        });
-        actions.addView(play[0], PUi.wrap());
+        };
+        playSubtle = Library.headerAction(a, R.drawable.ic_play, buttonLabel(false),
+                "Play anyway: start the game now and prepare the rest next time", null, skipClick);
+        playRef[0] = playSubtle;
+        LinearLayout.LayoutParams psp = PUi.wrap();
+        psp.gravity = Gravity.CENTER_VERTICAL;
+        actions.addView(playSubtle, psp);
+
+        playReady = new LinearLayout(a);
+        playReady.setOrientation(LinearLayout.HORIZONTAL);
+        playReady.setGravity(Gravity.CENTER);
+        playReady.setMinimumHeight(PUi.dp(a, 44));
+        playReady.setPadding(PUi.dp(a, 18), PUi.dp(a, 10), PUi.dp(a, 18), PUi.dp(a, 10));
+        playReady.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.pn_primary), PUi.dp(a, 999), PUi.col(a, R.color.pn_primary_deep), PUi.dp(a, 1.5f)));
+        playReady.setElevation(PUi.dp(a, 6));
+        playReady.setClickable(true);
+        playReady.setFocusable(true);
+        ImageView readyIcon = new ImageView(a);
+        readyIcon.setImageDrawable(PUi.icon(a, R.drawable.ic_play, R.color.pn_on_primary));
+        readyIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        playReady.addView(readyIcon, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
+        TextView readyText = PUi.text(a, buttonLabel(true), 15, R.color.pn_on_primary, 700);
+        readyText.setSingleLine(true);
+        readyText.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams rtp = PUi.wrap();
+        rtp.leftMargin = PUi.dp(a, 8);
+        playReady.addView(readyText, rtp);
+        playReady.setContentDescription("Ready to play: essential shaders are ready, start the game now");
+        playReady.setOnClickListener(skipClick);
+        playReady.setVisibility(View.GONE);
+        playRef[1] = playReady;
+        LinearLayout.LayoutParams prp = PUi.wrap();
+        prp.gravity = Gravity.CENTER_VERTICAL;
+        actions.addView(playReady, prp);
+
         View shut = Library.headerAction(a, R.drawable.ic_close, "Close", "Close: leave the game. Shaders prepared up to the last half minute are kept", null, v -> { if (closed) return; closed = true; close.run(); });
         LinearLayout.LayoutParams sp = PUi.wrap();
         sp.leftMargin = PUi.dp(a, 14);
+        sp.gravity = Gravity.CENTER_VERTICAL;
         actions.addView(shut, sp);
         LayoutParams ap = new LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        ap.topMargin = PUi.dp(a, 16); ap.rightMargin = PUi.dp(a, 20);
+        ap.topMargin = PUi.dp(a, compact ? 12 : 16); ap.rightMargin = PUi.dp(a, 20);
         addView(actions, ap);
+    }
+
+    /** Formats a positive ETA in seconds as a compact label (e.g. "~35s left", "~1m 20s left", "~1h 2m left"), or "" when unknown. */
+    public static String formatEta(int etaSec) {
+        if (etaSec <= 0) return "";
+        if (etaSec < 60) return "~" + etaSec + "s left";
+        if (etaSec < 3600) {
+            int m = etaSec / 60;
+            int s = etaSec % 60;
+            return s == 0 ? "~" + m + "m left" : "~" + m + "m " + s + "s left";
+        }
+        int h = etaSec / 3600;
+        int m = (etaSec % 3600) / 60;
+        return m == 0 ? "~" + h + "h left" : "~" + h + "h " + m + "m left";
+    }
+
+    /** Heading for the current prewarm stage. */
+    public static String stageHeading(int stage, boolean readyToPlay) {
+        if (readyToPlay || stage == 2) return "Full shader cache";
+        if (stage == 1) return "Preparing essential shaders";
+        return "Preparing shaders";
+    }
+
+    /** Label for the top-right start action. */
+    public static String buttonLabel(boolean readyToPlay) {
+        return readyToPlay ? "Ready to play" : "Play anyway";
+    }
+
+    /** Subtitle explaining the current prewarm choice. */
+    public static String subtitleText(boolean readyToPlay) {
+        return readyToPlay
+                ? "Essential shaders ready. Tap Ready to play now, or wait for 100% cache."
+                : "This happens once for each graphics driver, and once more after some app updates.";
+    }
+
+    /** Plain-text count line for the current prewarm stage and optional ETA. */
+    public static String formatCountLine(int stage, boolean readyToPlay, int done, int total, int etaSec) {
+        String heading = stageHeading(stage, readyToPlay);
+        if (total <= 0) return heading;
+        int clamped = Math.max(0, Math.min(done, total));
+        int pct = (int) (100L * clamped / total);
+        String eta = formatEta(etaSec);
+        StringBuilder sb = new StringBuilder();
+        sb.append(heading).append(" | ").append(String.format(Locale.US, "%,d of %,d", clamped, total)).append(" | ").append(pct).append('%');
+        if (!eta.isEmpty()) sb.append(" | ").append(eta);
+        return sb.toString();
+    }
+
+    private void applyReadyState(boolean readyToPlay) {
+        if (readyToPlay == readyShown) return;
+        readyShown = readyToPlay;
+        playSubtle.setVisibility(readyToPlay ? View.GONE : View.VISIBLE);
+        playReady.setVisibility(readyToPlay ? View.VISIBLE : View.GONE);
+        once.setText(subtitleText(readyToPlay));
+        if (readyToPlay && !isInTouchMode()) playReady.requestFocus();
+    }
+
+    /** Structured status from the host (Native.prewarmStatus). */
+    public void setStatus(int stage, boolean readyToPlay, int done, int total, int etaSec, int dedupSaved) {
+        if (skipped) return;
+        applyReadyState(readyToPlay);
+        if (total <= 0) {
+            count.setText(stageHeading(stage, readyToPlay));
+            return;
+        }
+        int clamped = Math.max(0, Math.min(done, total));
+        bar.setMax(total);
+        bar.setProgress(clamped);
+        int pct = (int) (100L * clamped / total);
+        String eta = formatEta(etaSec);
+        String heading = stageHeading(stage, readyToPlay);
+        String progressText = String.format(Locale.US, "%,d of %,d", clamped, total);
+        count.setText(eta.isEmpty()
+                ? PUi.joined(heading, progressText, pct + "%")
+                : PUi.joined(heading, progressText, pct + "%", eta));
+        if (dedupSaved > 0) {
+            dedup.setText(String.format(Locale.US, "%,d duplicate shaders skipped", dedupSaved));
+            dedup.setVisibility(View.VISIBLE);
+        } else {
+            dedup.setVisibility(View.GONE);
+        }
+        peanut.open(clamped / (float) total);
     }
 
     /** done of total, from the host (Native.prewarmProgress) */
     public void set(int done, int total) {
         if (total <= 0 || skipped) return;
-        if (done > total) done = total;
+        int clamped = Math.max(0, Math.min(done, total));
         bar.setMax(total);
-        bar.setProgress(done);
-        count.setText(PUi.joined("Preparing shaders", String.format(Locale.US, "%,d of %,d", done, total), (int) (100L * done / total) + "%"));
-        peanut.open(done / (float) total);
+        bar.setProgress(clamped);
+        count.setText(PUi.joined(stageHeading(0, false), String.format(Locale.US, "%,d of %,d", clamped, total), (int) (100L * clamped / total) + "%"));
+        dedup.setVisibility(View.GONE);
+        peanut.open(clamped / (float) total);
     }
 
     @Override protected void onDetachedFromWindow() { back.setRunning(false); super.onDetachedFromWindow(); }
