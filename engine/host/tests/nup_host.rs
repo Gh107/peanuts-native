@@ -7,3 +7,12 @@ mod fs_paths;
 mod nsp_toc;
 #[path = "../../../crates/rt-scheduler/src/thread_name.rs"]
 mod thread_name;
+
+// hle_fs.c's stubs jump here. These tests have no guest stacks to leave (rt-scheduler big_stack.rs).
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+core::arch::global_asm!(
+    ".globl dm_bigstack_enter",
+    ".p2align 2",
+    "dm_bigstack_enter:",
+    "br x16"
+);

@@ -114,7 +114,7 @@ int main(void) {
     rm_tree(root);
     printf("== case: %d checks, %d failed ==\n", checks, fails); return fails != 0;
 }
-// the guest address space (hle_svc.c): the unit test has none, so every stack is a host stack (hle_bigstack.c)
+// the guest address space (hle_svc.c): the unit test has none, so every stack is a host stack (rt-scheduler big_stack.rs)
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 // main's imports (loader.c) and the MiiModel stand-in (hle_mii.c): no main module, no system data
 int dm_game_imports(const char *prefix) { (void)prefix; return 0; }

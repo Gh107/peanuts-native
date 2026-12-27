@@ -19,7 +19,7 @@
 #include "nup_image.h"
 #include "../peanuts/peanuts_nsp.h"   // DM_ROMFS=nsp:<dump>[|<dump>]: the RomFS read straight from the player's dumps (an image whose file entries have IMG_ENT_NSP)
 #include "save_sync.h"
-// Every take-over in this file runs on the big host stack (hle_bigstack.c): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
+// Every take-over in this file runs on the big host stack (rt-scheduler big_stack.rs): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
 #undef HLE_FORCE
 #define HLE_FORCE HLE_FORCE_BIG
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1

@@ -183,7 +183,7 @@ HLE_FORCE("_ZN2nn3ngc47CheckProfanityWordsInTextForPlatformRegionChinaEPbPKc", "
 HLE_FORCE("_ZN2nn3ngc46MaskProfanityWordsInTextForPlatformRegionChinaEPc", "China-region profanity masking (ngct:u): nothing is masked", Result, h_ngc_MaskCn, char *text) { (void)text; return RES_OK; }
 
 // ---------- err: error display applet. Only logged, no UI is shown ----------
-// every nn::err stand-in runs on the host's big stack (HLE_FORCE_BIG, hle_bigstack.c). Games call them from any thread, and Mario Kart 8 Deluxe's local
+// every nn::err stand-in runs on the host's big stack (HLE_FORCE_BIG, rt-scheduler big_stack.rs). Games call them from any thread, and Mario Kart 8 Deluxe's local
 // play shows its errors from a thread with a 4 KiB stack: the log line's fprintf (and DM_APPLET's own lines) ran past it (SIGSEGV). On hardware the call only starts the applet
 HLE_FORCE_BIG("_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", "error display applet; the host only logs it", void, h_err_ShowCode, uint64_t code) { DM_APPLET("error"); LOG("game asks to show an error: %04u-%04u", (unsigned)(code & 0xffffffff), (unsigned)(code >> 32)); }
 HLE_FORCE_BIG("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", "error display applet; the host only logs it", void, h_err_ShowVar, const void *v) { DM_APPLET("error"); (void)v; LOG("game asks to show an error (ErrorResultVariant)"); }

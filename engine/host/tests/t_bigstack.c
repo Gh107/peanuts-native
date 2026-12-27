@@ -1,4 +1,4 @@
-// Big-stack entry (hle_bigstack.c, hle.h HLE_FORCE_BIG): a take-over called on a small guest stack runs on the thread's host stack with its register arguments intact, and dm_bigstack_caller
+// Big-stack entry (rt-scheduler big_stack.rs, hle.h HLE_FORCE_BIG): a take-over called on a small guest stack runs on the thread's host stack with its register arguments intact, and dm_bigstack_caller
 // gives back the game's call site both after a switch and straight through off the guest block (the audio Start / Stop / Close log it, PR #721), and a take-over with a 9th and 10th
 // integer argument gets them from the caller's stack on either path (glTexImage2D / glTexSubImage2D have nine)   //
 #include "../hle.h"
