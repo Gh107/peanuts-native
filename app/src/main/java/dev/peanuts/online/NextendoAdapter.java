@@ -22,6 +22,7 @@ public final class NextendoAdapter implements OnlineProvider {
     private static final Set<OnlineCapability> CAPS = Collections.unmodifiableSet(EnumSet.of(
             OnlineCapability.OAUTH_SIGN_IN,
             OnlineCapability.FRIENDS,
+            OnlineCapability.FAVORITE_FRIENDS,
             OnlineCapability.BLOCK_LIST,
             OnlineCapability.RECENT_PLAYERS,
             OnlineCapability.PLAY_HISTORY,

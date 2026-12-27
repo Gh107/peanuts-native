@@ -242,7 +242,8 @@ final class FriendsPage {
         Context app = a.getApplicationContext();
         String n = x.shown(), pName = provider.displayName();
         boolean canBlock = provider.has(OnlineCapability.BLOCK_LIST);
-        if (!canBlock) {
+        boolean canFav = provider.has(OnlineCapability.FAVORITE_FRIENDS);
+        if (!canBlock && !canFav) {
             onConfirm(a, provider, body, NextendoText.removeTitle(n), OnlineText.removeText(pName, n), OnlineText.REMOVE_FRIEND, true,
                     () -> provider.friendsAct(app, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
             return;
@@ -250,12 +251,25 @@ final class FriendsPage {
         boolean fav = !x.favorite;
         String[] items = {fav ? OnlineText.MAKE_FAVORITE : OnlineText.NOT_FAVORITE, OnlineText.REMOVE_FRIEND, OnlineText.BLOCK};
         String[] icons = {fav ? "star" : "star_off", "trash", "block"};
-        AlertDialog d = new Sheet(a).setTitle(n).setAdapter(menu(a, items, icons), (dd, w) -> {
+        String[] shownItems;
+        String[] shownIcons;
+        if (canFav && canBlock) {
+            shownItems = items;
+            shownIcons = icons;
+        } else if (canFav) {
+            shownItems = new String[]{items[0], items[1]};
+            shownIcons = new String[]{icons[0], icons[1]};
+        } else {
+            shownItems = new String[]{items[1], items[2]};
+            shownIcons = new String[]{icons[1], icons[2]};
+        }
+        AlertDialog d = new Sheet(a).setTitle(n).setAdapter(menu(a, shownItems, shownIcons), (dd, w) -> {
             Feel.picked(dd);
             dd.dismiss();
-            if (w == 0) onConfirm(a, provider, body, NextendoText.favoriteTitle(n, fav), null, items[0], false,
+            int choice = canFav ? w : w + 1;
+            if (choice == 0) onConfirm(a, provider, body, NextendoText.favoriteTitle(n, fav), null, items[0], false,
                     () -> provider.friendsFavorite(app, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav)), again);
-            else if (w == 1) onConfirm(a, provider, body, NextendoText.removeTitle(n), OnlineText.removeText(pName, n), OnlineText.REMOVE_FRIEND, true,
+            else if (choice == 1) onConfirm(a, provider, body, NextendoText.removeTitle(n), OnlineText.removeText(pName, n), OnlineText.REMOVE_FRIEND, true,
                     () -> provider.friendsAct(app, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
             else onConfirm(a, provider, body, NextendoText.blockTitle(n), OnlineText.blockText(n), OnlineText.BLOCK, true,
                     () -> provider.friendsAct(app, uid, NextendoFriends.BLOCK, x.pid, new Confirmed(NextendoFriends.BLOCK, x.pid, null)), again);

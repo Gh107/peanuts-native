@@ -245,6 +245,17 @@ public final class RustendoAccountJvmTest {
                     check(body.contains("SW-1234-5678-9012"), "friend send code");
                     send(ex, 200, "{\"ok\":true}");
                 }
+            } else if ("/api/friends/blocked".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "blocked requires bearer");
+                send(ex, 200, "{\"blocked\":[{\"pid\":77,\"username\":\"troll\",\"display_name\":\"TrollUser\"}]}");
+            } else if ("/api/friends/block".equals(path) || "/api/friends/unblock".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "block/unblock requires bearer");
+                check(body.contains("\"pid\":77") || body.contains("\"pid\":99"), "block/unblock pid: " + body);
+                send(ex, 200, "{\"ok\":true}");
+            } else if ("/api/recent-players".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "recent-players requires bearer");
+                send(ex, 200, "{\"players\":[{\"pid\":55,\"username\":\"racer\",\"app_id\":\"0100152000022000\",\"game\":\"Mario Kart 8 Deluxe\",\"last_seen\":1700000500},"
+                        + "{\"pid\":56,\"name\":\"villager\",\"title_id\":\"01006F8002326000\",\"jeu\":\"Animal Crossing\",\"seen_at\":1700000400}]}");
             } else if (path.startsWith("/api/friends/")) {
                 send(ex, 200, "{\"ok\":true}");
             } else if ("/api/developers/network-config".equals(path)) {
@@ -355,14 +366,45 @@ public final class RustendoAccountJvmTest {
             check(!acct.setCountry(uid, "FR", null).ok(), "country requires confirm");
             check(acct.setCountry(uid, "DE", new Confirmed(NextendoProfile.COUNTRY, 0, "DE")).ok(), "country set");
 
-            // Friends supported subset
+            // Friends (list, send, accept, remove, decline, block, unblock, blocked list, recent players)
             NextendoAccount.Answer fl = acct.friendsLists(uid);
             check(fl.ok() && NextendoFriends.lists(fl.reply.json).friends.size() == 1, "friends list");
             check(acct.friendSend(uid, "SW-1234-5678-9012", new Confirmed(NextendoFriends.SEND, 0, "SW-1234-5678-9012")).ok(), "friend send");
             check(acct.friendAct(uid, NextendoFriends.ACCEPT, 99, new Confirmed(NextendoFriends.ACCEPT, 99, null)).ok(), "friend accept");
             check(acct.friendAct(uid, NextendoFriends.REMOVE, 99, new Confirmed(NextendoFriends.REMOVE, 99, null)).ok(), "friend remove");
             check(acct.friendAct(uid, NextendoFriends.DECLINE, 99, new Confirmed(NextendoFriends.DECLINE, 99, null)).ok(), "friend decline");
-            check(!acct.friendAct(uid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).ok(), "block not sent");
+            check(!acct.friendAct(uid, NextendoFriends.BLOCK, 99, null).ok(), "block requires confirm");
+            check(!acct.friendAct(uid, NextendoFriends.UNBLOCK, 77, new Confirmed(NextendoFriends.BLOCK, 77, null)).ok(), "unblock requires matching confirm");
+            check(acct.friendAct(uid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).ok(), "friend block");
+            check(acct.friendAct(uid, NextendoFriends.UNBLOCK, 77, new Confirmed(NextendoFriends.UNBLOCK, 77, null)).ok(), "friend unblock");
+            check(!acct.friendAct(uid, NextendoFriends.FAVORITE, 99, new Confirmed(NextendoFriends.FAVORITE, 99, true)).ok(), "favorite not supported");
+
+            NextendoAccount.Answer bl = acct.friendsBlocked(uid);
+            check(bl.ok(), "blocked list ok");
+            List<NextendoFriends.Person> blocked = NextendoFriends.blocked(bl.reply.json);
+            check(blocked.size() == 1 && blocked.get(0).pid == 77 && "TrollUser".equals(blocked.get(0).shown()), "blocked display_name parsed");
+
+            NextendoAccount.Answer rp = acct.friendsRecent(uid);
+            check(rp.ok(), "recent players ok");
+            List<NextendoFriends.Recent> recents = NextendoFriends.recent(rp.reply.json);
+            check(recents.size() == 2, "two recent players");
+            check("racer".equals(recents.get(0).name) && "0100152000022000".equals(recents.get(0).titleId)
+                    && "Mario Kart 8 Deluxe".equals(recents.get(0).game) && recents.get(0).seenAt == 1700000500L, "rustendo recent fields");
+            check("villager".equals(recents.get(1).name) && "01006F8002326000".equals(recents.get(1).titleId)
+                    && "Animal Crossing".equals(recents.get(1).game) && recents.get(1).seenAt == 1700000400L, "legacy recent fields");
+
+            // Missing friends scope fails closed without HTTP call
+            String noFriendsUid = "fedcba9876543210fedcba9876543210";
+            Map<String, Object> noFriendsRec = new LinkedHashMap<>();
+            noFriendsRec.put(RustendoAccount.REFRESH, "rt_nof");
+            noFriendsRec.put(RustendoAccount.SCOPE, "identity game presence");
+            records.write(noFriendsUid, noFriendsRec);
+            check(acct.friendsLists(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "lists need friends scope");
+            check(acct.friendsBlocked(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "blocked needs friends scope");
+            check(acct.friendsRecent(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "recent needs friends scope");
+            check(acct.friendSend(noFriendsUid, "SW-1234-5678-9012", new Confirmed(NextendoFriends.SEND, 0, "SW-1234-5678-9012")).outcome == NextendoAccount.Outcome.NOT_GRANTED, "send needs friends scope");
+            check(acct.friendAct(noFriendsUid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).outcome == NextendoAccount.Outcome.NOT_GRANTED, "act needs friends scope");
+            records.write(noFriendsUid, new LinkedHashMap<>());
 
             // Cloud saves (/api/saves, scsi.rs contract)
             byte[] fakeZip = "PK-fake-cloud-save".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -398,10 +440,8 @@ public final class RustendoAccountJvmTest {
             // Verify zero calls to unsupported endpoints
             Set<String> forbidden = new HashSet<>(Arrays.asList(
                     "/service-catalog/v1/game-catalog",
-                    "/api/friends/blocked",
-                    "/api/recent-players",
-                    "/api/history",
-                    "/api/status/live"
+                    "/api/friends/favorite",
+                    "/api/friends/history"
             ));
             for (String p : seenPaths) {
                 String clean = p.contains("?") ? p.substring(0, p.indexOf('?')) : p;
