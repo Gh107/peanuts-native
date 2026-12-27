@@ -662,15 +662,18 @@ impl TuneEngine {
         }
 
         let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
-        let matched = tables.find_cascade(rule.site_id, base).copied().filter(|e| {
-            e.splits_ptr == splits_ptr
-                && e.orig_count >= 2
-                && e.orig_count <= max_n + 1
-                && ((e.written_count == count
-                    && bits_equal_slice(&cur[..count], &e.last_written[..count]))
-                    || (e.orig_count == count
-                        && bits_equal_slice(&cur[..count], &e.orig[..count])))
-        });
+        let matched = tables
+            .find_cascade(rule.site_id, base)
+            .copied()
+            .filter(|e| {
+                e.splits_ptr == splits_ptr
+                    && e.orig_count >= 2
+                    && e.orig_count <= max_n + 1
+                    && ((e.written_count == count
+                        && bits_equal_slice(&cur[..count], &e.last_written[..count]))
+                        || (e.orig_count == count
+                            && bits_equal_slice(&cur[..count], &e.orig[..count])))
+            });
 
         let (orig_count, orig) = match matched {
             Some(entry) => (entry.orig_count, entry.orig),

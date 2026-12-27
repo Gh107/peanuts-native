@@ -851,7 +851,7 @@ static void msh_state(void) {
     memcpy(d->b.push[0], s->b.push[0], sizeof s->b.push[0]);
     d->b.tex_base = s->b.tex_base; d->b.samp_base = s->b.samp_base;
     d->b.tex_first = s->b.tex_first; d->b.samp_first = s->b.samp_first;
-    d->b.base_instance = s->b.base_instance; d->b.samples = s->b.samples; d->inited = s->inited;
+    d->b.base_instance = s->b.base_instance; d->b.samples = s->b.samples; d->inited = s->inited; d->chmask = s->chmask;
     d->s_ssbo[6] = s->s_ssbo[6]; d->s_ssbo[7] = s->s_ssbo[7];
     d->s_tex[6] = s->s_tex[6]; d->s_tex[7] = s->s_tex[7]; d->s_push = s->s_push;
     memset(d->bst, 0, sizeof d->bst); d->cprog = NULL;
@@ -859,8 +859,9 @@ static void msh_state(void) {
     for (int i = 0; i < 3; i++) {
         int st = i == 0 ? 1 : i == 1 ? 6 : 7;
         size_t sl = ((uintptr_t)s->bst[st] - (uintptr_t)s->pown) / sizeof s->pown[0];
-        if (s->bst[st] && sl < VKA_NSTAGE + 2) { d->pown[sl] = s->pown[sl]; d->bst[st] = (const prog_t *)&d->pown[sl]; }
+        if (s->bst[st] && sl < VKA_NSTAGE + 2) d->pown[sl] = s->pown[sl];
     }
+    vka_dstate_moved(d, s);
 }
 static void msh_take(uint32_t op, const void *a) { vka_state_op(&g_memu_st, op, a); }
 static int msh_batch(int phase, const void *dw, const uint8_t *p, int i, int bars, int rc) { return vka_memu_batch(phase, dw ? &g_memu_st : NULL, dw, p, i, bars, rc); }

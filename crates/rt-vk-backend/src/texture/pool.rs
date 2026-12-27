@@ -834,8 +834,7 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
                             );
                             if ok {
                                 let frame = t.frame();
-                                let ready_fence =
-                                    new_img.last_fence.max((t.host.retire_fence)());
+                                let ready_fence = new_img.last_fence.max((t.host.retire_fence)());
                                 let mut zombs = lock(&ZOMBIES);
                                 let pinned = zombs.iter().any(|z| z.im == prev_im as usize);
                                 if !pinned && zombs.len() >= ZOMB_MAX {
