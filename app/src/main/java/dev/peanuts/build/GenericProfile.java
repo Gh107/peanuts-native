@@ -83,7 +83,15 @@ public final class GenericProfile {
 
     private static File pnkTune(File packDir) {
         if (packDir == null) return null;
-        for (String rel : new String[] {"pnk_tune.tsv", "profile/pnk_tune.tsv", "tuning/pnk_tune.tsv"}) {
+        for (String rel : new String[] {
+                "tune.tsv",
+                "profile/tune.tsv",
+                "tuning.tsv",
+                "profile/tuning.tsv",
+                "pnk_tune.tsv",
+                "profile/pnk_tune.tsv",
+                "tuning/pnk_tune.tsv",
+        }) {
             File f = new File(packDir, rel);
             if (f.isFile() && f.length() > 0) return f;
         }

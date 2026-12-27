@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Generic, data-driven runtime tuning gates driven by a pack's `pnk_tune.tsv` rule table.
+//! Generic, data-driven runtime tuning gates driven by a pack's `profile/tune.tsv` rule table
+//! (with legacy `tuning.tsv` and `pnk_tune.tsv` fallbacks).
 //!
 //! A pack declares build-ID-guarded tuning sites (distance scaling, shadow cascade range clamping,
 //! density clamping/scaling) with no game IDs, game names, or shader keys compiled into the host.
@@ -82,7 +83,7 @@ pub enum RuleKind {
     ClampF32Field,
 }
 
-/// One validated row from `pnk_tune.tsv`.
+/// One validated row from `profile/tune.tsv` (or legacy `tuning.tsv` / `pnk_tune.tsv`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuneRule {
     pub site_id: u16,
@@ -923,7 +924,8 @@ impl TuneEngine {
     }
 }
 
-/// Initializes the global tuning engine from a `pnk_tune.tsv` file path and `main_build_id`.
+/// Initializes the global tuning engine from a `profile/tune.tsv` (or legacy `tuning.tsv` /
+/// `pnk_tune.tsv`) file path and `main_build_id`.
 ///
 /// Returns the number of matching rules loaded, `0` when the file is missing/empty or no rules
 /// match `main_build_id`, or `-1` on I/O error reading an existing file.
@@ -1024,17 +1026,25 @@ pub unsafe extern "C" fn pn_pnk_tune_obs_gate(regs: *mut u64, param: c_int) {
     unsafe { pn_pnk_tune_apply(param as u16, regs, usize::from(MAX_GATE_REG) + 1) };
 }
 
+const TUNE_CANDIDATES: [&str; 7] = [
+    "tune.tsv",
+    "profile/tune.tsv",
+    "tuning.tsv",
+    "profile/tuning.tsv",
+    "pnk_tune.tsv",
+    "profile/pnk_tune.tsv",
+    "tuning/pnk_tune.tsv",
+];
+
 fn discover_tune_path(explicit: Option<&str>, profile_path: Option<&str>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|s| !s.is_empty()) {
         return Some(PathBuf::from(p));
     }
     let dir = Path::new(profile_path.filter(|s| !s.is_empty())?).parent()?;
-    for sub in ["", "profile", "tuning"] {
-        let cand = if sub.is_empty() {
-            dir.join("pnk_tune.tsv")
-        } else {
-            dir.join(sub).join("pnk_tune.tsv")
-        };
+    for rel in TUNE_CANDIDATES {
+        let cand = rel
+            .split('/')
+            .fold(dir.to_path_buf(), |acc, part| acc.join(part));
         if cand.is_file() {
             return Some(cand);
         }
@@ -1045,8 +1055,10 @@ fn discover_tune_path(explicit: Option<&str>, profile_path: Option<&str>) -> Opt
 /// Initializes the global tuning engine from `DM_PNK_TUNE*` environment settings and `main_build_id`.
 ///
 /// Reads `DM_PNK_TUNE` (default `true`; `"0"` disables without touching disk),
-/// `DM_PNK_TUNE_PATH` (falling back to sibling `pnk_tune.tsv` next to `DM_PROFILE_PATH` in `""`,
-/// `"profile"`, or `"tuning"`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon `key=val` list).
+/// `DM_PNK_TUNE_PATH` (falling back to sibling candidates next to `DM_PROFILE_PATH` in priority
+/// order: `tune.tsv`, `profile/tune.tsv`, `tuning.tsv`, `profile/tuning.tsv`, `pnk_tune.tsv`,
+/// `profile/pnk_tune.tsv`, `tuning/pnk_tune.tsv`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon
+/// `key=val` list).
 ///
 /// Returns the number of matching rules loaded, `0` when disabled, missing, or unmatched, or `-1`
 /// on I/O error reading an existing file.
@@ -1543,27 +1555,82 @@ mod tests {
         assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 0);
         assert_eq!(pn_pnk_tune_rule_count(), 0);
 
-        // Sibling discovery checks "", "profile", and "tuning" next to DM_PROFILE_PATH.
-        for rel in [
-            "tuning/pnk_tune.tsv",
-            "profile/pnk_tune.tsv",
-            "pnk_tune.tsv",
-        ] {
-            let file = base.join(rel);
-            fs::write(&file, &tsv).unwrap();
+        // Sibling discovery checks all 7 candidates in canonical priority order:
+        // tune.tsv > profile/tune.tsv > tuning.tsv > profile/tuning.tsv >
+        // pnk_tune.tsv > profile/pnk_tune.tsv > tuning/pnk_tune.tsv.
+        let ranked = [
+            ("tune.tsv", 10i32),
+            ("profile/tune.tsv", 20),
+            ("tuning.tsv", 30),
+            ("profile/tuning.tsv", 40),
+            ("pnk_tune.tsv", 50),
+            ("profile/pnk_tune.tsv", 60),
+            ("tuning/pnk_tune.tsv", 70),
+        ];
+        for (rel, pct) in ranked {
+            let file = rel
+                .split('/')
+                .fold(base.clone(), |acc, part| acc.join(part));
+            let content =
+                format!("15\t{BUILD_A}\tscale_f32_load\tfoliage\t0\t16\t0\t0\t0\t10\t200\t{pct}\n");
+            fs::write(&file, content).unwrap();
+        }
+        let mut probe = Align16([0u8; 32]);
+        probe.0[16..20].copy_from_slice(&100.0f32.to_ne_bytes());
+        for (rel, expected_pct) in ranked {
+            let file = rel
+                .split('/')
+                .fold(base.clone(), |acc, part| acc.join(part));
+            assert_eq!(
+                discover_tune_path(None, profile_path.to_str()),
+                Some(file.clone()),
+                "expected {rel} to win discovery"
+            );
             assert_eq!(
                 unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) },
                 1,
                 "expected discovery for {rel}"
             );
             assert_eq!(pn_pnk_tune_rule_count(), 1);
+            let mut regs = [probe.0.as_mut_ptr() as u64; 30];
+            unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), 15) };
+            let scaled = unsafe { ((regs[0] + 16) as *const f32).read() };
+            assert!(
+                (scaled - expected_pct as f32).abs() < 1e-4,
+                "expected {rel} ({expected_pct}%) to win, got {scaled}"
+            );
             // Wrong build_id fails closed.
             assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_b.as_ptr()) }, 0);
             assert_eq!(pn_pnk_tune_rule_count(), 0);
+            fs::remove_file(&file).unwrap();
+        }
+        assert_eq!(discover_tune_path(None, profile_path.to_str()), None);
+        assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 0);
+        assert_eq!(pn_pnk_tune_rule_count(), 0);
+
+        // Explicit DM_PNK_TUNE_PATH beats all sibling candidates (including tune.tsv).
+        let explicit = base.join("explicit_override.tsv");
+        let explicit_tsv =
+            format!("15\t{BUILD_A}\tscale_f32_load\tfoliage\t0\t16\t0\t0\t0\t10\t200\t85\n");
+        fs::write(base.join("tune.tsv"), &tsv).unwrap();
+        fs::write(&explicit, &explicit_tsv).unwrap();
+        {
+            let _exp = EnvOverrideGuard::set(
+                &[("DM_PNK_TUNE_PATH", Some(explicit.to_str().unwrap()))],
+                &[],
+            );
+            assert_eq!(
+                discover_tune_path(explicit.to_str(), profile_path.to_str()),
+                Some(explicit.clone())
+            );
+            assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 1);
+            let mut regs = [probe.0.as_mut_ptr() as u64; 30];
+            unsafe { pn_pnk_tune_obs_gate(regs.as_mut_ptr(), 15) };
+            let scaled = unsafe { ((regs[0] + 16) as *const f32).read() };
+            assert!((scaled - 85.0).abs() < 1e-4);
         }
 
         // Disabled via DM_PNK_TUNE=0 does not load even with an explicit valid path.
-        let explicit = base.join("pnk_tune.tsv");
         let _dis = EnvOverrideGuard::set(
             &[
                 ("DM_PNK_TUNE", Some("0")),
