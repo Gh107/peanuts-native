@@ -860,7 +860,7 @@ static void rcl_op(uint32_t op, const void *a) {   // DM_VK_RC_LOG, after the op
 
 // What mesh draws need before their pass opens is crates/rt-vk-backend/src/exec/meshes.rs, over the batch of vka_memu_draw.inc where they go through compute
 static const uint8_t *g_xret[17]; static int g_nxret;   // exec's return points (the records after each OP_CALL being run), for the look-ahead
-int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars);
+int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int rc);
 int vka_memu_on(void); int vka_memu_has(const uint8_t *p); void vka_memu_cur(const uint8_t *p); void vka_memu_bar_met(int kept);
 bool pn_nvn_rec_meshes(void);   // crates/rt-nvn/src/record/nvn2.rs
 static bool g_memu_cover; static vka_dstate g_memu_st;
@@ -868,11 +868,12 @@ _Static_assert(NVN_PRIM_MESH == PN_VKB_PRIM_MESH, "a mesh draw, as meshes.rs kno
 static int msh_no_record(const uint8_t *p) { return vka_cmd_bad(p); }
 static void msh_state(void) { memcpy(&g_memu_st, &S.d, sizeof g_memu_st); vka_dstate_moved(&g_memu_st, &S.d); }
 static void msh_take(uint32_t op, const void *a) { vka_state_op(&g_memu_st, op, a); }
-static int msh_batch(int phase, const void *dw, const uint8_t *p, int i, int bars) { return vka_memu_batch(phase, dw ? &g_memu_st : NULL, dw, p, i, bars); }
+static int msh_batch(int phase, const void *dw, const uint8_t *p, int i, int bars, int rc) { return vka_memu_batch(phase, dw ? &g_memu_st : NULL, dw, p, i, bars, rc); }
+static int msh_same_rt(const void *a) { return vka_pass_keep() && a && (vka_rp_is_open() ? vka_rp_open_for(a, 1) : pn_vkb_targets_same(a, S.has_rt ? &S.rt : NULL, EXEC_LIVE_I32(rg_rules, -1))); }
 static void msh_split(void) { vka_memu_n_splits++; }
 static const PnVkbMeshHost mesh_host = {
     .no_record = msh_no_record, .read = vka_cpu_read, .state_begins = msh_state, .state_takes = msh_take, .batch = msh_batch, .has = vka_memu_has,
-    .reached = vka_memu_cur, .split = msh_split,
+    .reached = vka_memu_cur, .split = msh_split, .targets_same = msh_same_rt,
 };
 static void mesh_before_draw(const uint8_t *p, const p_draw *d) {
     bool compute = vka_memu_on();
@@ -926,7 +927,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
         uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 ? pn_vkb_work_begins() : 0;   // work is timed, state is not
         if (vka_tf_q.ended && !pn_rg_tf_keeps(&vka_tf_q, h.op, a, S.d.tf_on && S.d.rast_discard)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS: captures wait for the pass's end
-        if (g_memu_cover && pn_rg_mesh_stop(h.op) >= 0 && !(h.op == OP_BARRIER && pn_vkb_mesh_crosses())) g_memu_cover = 0;   // (mesh draws through compute: the look-ahead stopped here)
+        if (g_memu_cover && pn_rg_mesh_stop(h.op) >= 0 && !(h.op == OP_BARRIER && pn_vkb_mesh_crosses())
+            && h.op != OP_RENDER_COND && !(h.op == OP_SET_RT && h.size >= 8 + sizeof(p_set_rt) && msh_same_rt(a)))
+            g_memu_cover = 0;   // (mesh draws through compute: the look-ahead stopped here)
         int bar_kept = 0;   // a game barrier taken inside the open pass (vka_rp_game_barrier): no pass end, no full barrier
         if (S.rc.gpu && S.rc.sub != g_n_sub && (h.op == OP_UPDATE_UB || h.op == OP_COPY_B2B || h.op == OP_CLEAR_BUF || h.op == OP_COPY_T2B || h.op == OP_TF_STATE)) rc_settle();   // DM_VK_RC_GPU: the predicate reads memory before the block's own writes
         switch (h.op) {   // GPU work other than a dispatch: after the barrier the dispatches before it left pending (vka_draw.c "Dispatch order"), and before a part ends at a draw
