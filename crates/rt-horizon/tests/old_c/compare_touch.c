@@ -9,10 +9,21 @@ static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; retur
 static float at(void) { return (float)(rnd() % 1024) / 1024.f; }
 static long nf;
 #define CHECK(c, ...) do { if (!(c) && nf++ < 10) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static long seen[10], dirs[5], starts, ends, full, doubles;
+static long seen[10], dirs[5], starts, ends, full, doubles, mixed;
 static uint64_t g_now;
 static void old_read(void *s, int n) { touch_fill_n(s, n, g_now); }
 static void new_read(void *s, int n) { pn_hz_touch_read(s, n, g_now); }
+
+// The C gave a kept read as it was, also to a call with room for fewer or more touch points than it was read with: a count past the room, or an older read's points behind the count.
+static void fit(uint8_t *states, int N, int n) {
+    size_t size = 0x10 + 0x28 * (size_t)N;
+    for (int i = 0; i < n && i < 16; i++) {
+        uint8_t *s = states + size * (size_t)i, was[0x290]; int32_t count; memcpy(was, s, size); memcpy(&count, s + 8, 4);
+        if (count > N) { count = N; memcpy(s + 8, &count, 4); }
+        memset(s + 0x10 + 0x28 * (size_t)count, 0, 0x28 * (size_t)(N - count));
+        mixed += memcmp(was, s, size) != 0;
+    }
+}
 
 static void push(const dm_touch *t, int n) { touch_apply(t, n); pn_hz_touch_set((const PnTouch *)t, n); }
 static void reads(long r) {
@@ -21,7 +32,7 @@ static void reads(long r) {
     memset(a, 0xee, sizeof a); memset(b, 0xee, sizeof b);
     int N = room[rnd() % 6], n = (int)(rnd() % 19) - 1, x, y;
     if (rnd() & 1) { x = touch_fill_n(a, N, g_now); y = pn_hz_touch_read(b, N, g_now); }
-    else { x = touch_history(a, N, n, old_read); y = pn_hz_touch_history(b, N, n, new_read); }
+    else { x = touch_history(a, N, n, old_read); fit(a[0], N, n); y = pn_hz_touch_history(b, N, n, new_read); }
     CHECK(x == y && !memcmp(a, b, sizeof a), "touch states, step %ld, N %d n %d: C %d, Rust %d", r, N, n, x, y);
     int32_t cnt; memcpy(&cnt, a[0] + 8, 4);
     if (cnt == N) full++;
@@ -56,7 +67,7 @@ int main(void) {
     static const char *const name[10] = {"idle", "complete", "cancel", "touch", "press", "tap", "pan", "swipe", "pinch", "rotate"};
     for (int i = 0; i < 10; i++) { printf("  %s: %ld\n", name[i], seen[i]); CHECK(seen[i], "no gesture '%s'", name[i]); }
     for (int i = 1; i < 5; i++) CHECK(dirs[i], "no swipe in direction %d", i);
-    CHECK(starts && ends && full && doubles, "starts %ld, ends %ld, full reads %ld, double taps %ld", starts, ends, full, doubles);
+    CHECK(starts && ends && full && doubles && mixed, "starts %ld, ends %ld, full reads %ld, double taps %ld, reads of another room %ld", starts, ends, full, doubles, mixed);
     printf("touch: %ld different\n", nf);
     return nf != 0;
 }
