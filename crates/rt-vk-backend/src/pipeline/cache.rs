@@ -686,7 +686,7 @@ impl Cache {
 }
 
 /// The driver's cache, 0: pipelines are built without.
-pub(super) fn handle() -> u64 {
+pub(crate) fn handle() -> u64 {
     CACHE.get().map_or(0, |c| c.handle.load(Relaxed))
 }
 
@@ -802,7 +802,7 @@ pub(super) fn checkpoint() -> bool {
 
 /// Acquires a shared guard for the main `VkPipelineCache` when `cache` matches it (and is non-zero),
 /// preventing concurrent `vkMergePipelineCaches` on `main` during `vkCreate*Pipelines`.
-pub(super) fn read_main_if(cache: u64) -> Option<RwLockReadGuard<'static, ()>> {
+pub(crate) fn read_main_if(cache: u64) -> Option<RwLockReadGuard<'static, ()>> {
     if cache == 0 {
         return None;
     }
