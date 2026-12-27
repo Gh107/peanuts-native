@@ -66,6 +66,16 @@ class Wiring(unittest.TestCase):
         wide = page[page.index('        if (wide) {\n            passport.addView(PUi.spacer(a)'):]
         self.assertLess(wide.index('PUi.spacer(a)'), wide.index('PUi.add(passport, disconnect, 12);'), "wide: Disconnect pinned at passport foot")
         self.assertIn('PUi.add(page.main, disconnect, 24);', page, 'phone: Disconnect at bottom')
+        self.assertIn('page.fixed(row);', page, 'wide: independent scroll panes inside fixed container')
+        self.assertIn('LocalPage.scroll(a, list)', page, 'wide: right column scrolls independently')
+        self.assertIn('new FrameLayout.LayoutParams(px, px,', page, 'square avatar layout params')
+        self.assertIn('new FrameLayout.LayoutParams(px, px,', src(ONLINE / 'SignInPage.java'), 'square avatar layout params on SignInPage / second screen')
+        for ui_path in (APP / 'main/java/dev/peanuts/ui/PUi.java', APP / 'main/java/dev/peanuts/app/Ui.java'):
+            hdr = src(ui_path)
+            hdr = hdr[hdr.index('CharSequence subtitle, View trailing)'):]
+            hdr = hdr[:hdr.index('\n    }\n')]
+            self.assertNotIn('setTextIsSelectable(true)', hdr, ui_path.name + ' header subtitle must not be selectable/focusable')
+            self.assertIn('s.setFocusable(false);', hdr, ui_path.name + ' header subtitle must not take focus')
         for line in page.splitlines():
             if 'Log.' in line:
                 self.assertNotRegex(re.sub(r'"(?:[^"\\]|\\.)*"', '""', line), r'\b(cc|country|code|account)\b', 'nothing of the account in the log: ' + line.strip())

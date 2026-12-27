@@ -146,6 +146,14 @@ public final class LocalPage {
     /** The column's widest on a wide screen, dp (a one-column page that lays out two parts itself: the account page's passport and list) */
     public LocalPage width(int dp) { max = PUi.dp(a, dp); root.requestApplyInsets(); return this; }
 
+    /** Replaces the single scrolling column with a fixed-height container (for pages that manage independent scrolling panes, such as AccountPage on wide screens). */
+    public void fixed(View content) {
+        int i = root.indexOfChild(mainScroll);
+        if (i < 0) return;
+        root.removeViewAt(i);
+        root.addView(content, i, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+    }
+
     /** X or Y presses target from anywhere on the page, as the page's own buttons (target may be on the second screen) */
     public void press(String key, View target) {
         if ("X".equals(key)) faces.put(KeyEvent.KEYCODE_BUTTON_X, target);
@@ -276,7 +284,7 @@ public final class LocalPage {
         return l;
     }
 
-    private static ScrollView scroll(Context c, View content) {
+    public static ScrollView scroll(Context c, View content) {
         ScrollView s = new ScrollView(c);
         s.setFillViewport(true);
         s.setClipToPadding(false);

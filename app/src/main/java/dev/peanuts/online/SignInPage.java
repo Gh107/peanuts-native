@@ -101,8 +101,11 @@ final class SignInPage {
 
     static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring, boolean badge) {
         FrameLayout f = new FrameLayout(c);
+        f.setClipChildren(false);
+        f.setClipToPadding(false);
         View pic = UserFace.box(c, u.name, UserPictures.of(c.getFilesDir(), u.uid, index), sizeDp, Math.max(14, sizeDp / 7), false);
-        f.addView(pic, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        int px = PUi.dp(c, sizeDp);
+        f.addView(pic, new FrameLayout.LayoutParams(px, px, Gravity.CENTER));
         if (ring) {
             View r = new View(c);
             GradientDrawable g = new GradientDrawable();
