@@ -48,12 +48,12 @@ public final class RustendoAccountJvmTest {
         @Override public Held refreshLock(String uid) { return () -> {}; }
     }
 
-    private static String readBody(HttpExchange ex) throws IOException {
+    private static byte[] readBodyBytes(HttpExchange ex) throws IOException {
         try (InputStream in = ex.getRequestBody()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[1024];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return out.toByteArray();
         }
     }
 
@@ -195,6 +195,8 @@ public final class RustendoAccountJvmTest {
         AtomicInteger refreshCount = new AtomicInteger();
         AtomicInteger presenceStatus = new AtomicInteger(-1);
         AtomicInteger allowOnline = new AtomicInteger(1);
+        Map<String, byte[]> savedBlobs = new java.util.concurrent.ConcurrentHashMap<>();
+        Map<String, String> savedInfos = new java.util.concurrent.ConcurrentHashMap<>();
 
         HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = srv.getAddress().getPort();
@@ -204,12 +206,13 @@ public final class RustendoAccountJvmTest {
             String path = ex.getRequestURI().getPath();
             String query = ex.getRequestURI().getRawQuery();
             seenPaths.add(path + (query == null ? "" : "?" + query));
-            String body = readBody(ex);
+            byte[] rawBody = readBodyBytes(ex);
+            String body = new String(rawBody, StandardCharsets.UTF_8);
             String auth = ex.getRequestHeaders().getFirst("Authorization");
 
             if ("/oauth/token".equals(path)) {
                 if (body.contains("grant_type=authorization_code")) {
-                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence\"}");
+                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves\"}");
                 } else if (body.contains("grant_type=refresh_token")) {
                     int n = refreshCount.incrementAndGet();
                     send(ex, 200, "{\"access_token\":\"at" + (n + 1) + "\",\"refresh_token\":\"rt" + (n + 1) + "\",\"expires_in\":3600}");
@@ -251,6 +254,47 @@ public final class RustendoAccountJvmTest {
                 send(ex, 200, "{\"server_host\":\"198.51.100.10\",\"nat_host\":\"198.51.100.11\",\"ca_pem\":\"" + pemEsc + "\"}");
             } else if ("/api/tls-pins".equals(path)) {
                 send(ex, 200, "{\"pins\":[{\"host\":\"mk8dx.rustendo.network\",\"spki_sha256\":\"" + B64_PIN + "\"}]}");
+            } else if ("/api/saves".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "saves list requires bearer");
+                StringBuilder sb = new StringBuilder("{\"saves\":[");
+                boolean first = true;
+                for (Map.Entry<String, byte[]> e : savedBlobs.entrySet()) {
+                    if (!first) sb.append(',');
+                    first = false;
+                    String info = savedInfos.get(e.getKey());
+                    sb.append("{\"application_id\":\"").append(e.getKey()).append("\",\"size\":").append(e.getValue().length)
+                            .append(",\"modified\":1700000000,\"info\":")
+                            .append(info == null ? "null" : "\"" + info + "\"").append('}');
+                }
+                sb.append("]}");
+                send(ex, 200, sb.toString());
+            } else if (path.startsWith("/api/saves/")) {
+                check(auth != null && auth.startsWith("Bearer at"), "save route requires bearer");
+                String appId = path.substring("/api/saves/".length());
+                if ("PUT".equals(ex.getRequestMethod())) {
+                    savedBlobs.put(appId, rawBody);
+                    String info = ex.getRequestHeaders().getFirst("x-save-info");
+                    if (info != null) savedInfos.put(appId, info);
+                    else savedInfos.remove(appId);
+                    ex.sendResponseHeaders(200, -1);
+                    ex.close();
+                } else if ("GET".equals(ex.getRequestMethod())) {
+                    byte[] data = savedBlobs.get(appId);
+                    if (data == null) send(ex, 404, "{\"error\":\"not_found\"}");
+                    else {
+                        String info = savedInfos.get(appId);
+                        if (info != null) ex.getResponseHeaders().set("x-save-info", info);
+                        ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+                        ex.sendResponseHeaders(200, data.length);
+                        ex.getResponseBody().write(data);
+                        ex.close();
+                    }
+                } else if ("DELETE".equals(ex.getRequestMethod())) {
+                    savedBlobs.remove(appId);
+                    savedInfos.remove(appId);
+                    ex.sendResponseHeaders(204, -1);
+                    ex.close();
+                }
             } else {
                 send(ex, 404, "{\"error\":\"not_found\"}");
             }
@@ -268,7 +312,7 @@ public final class RustendoAccountJvmTest {
             String uid = "0123456789abcdef0123456789abcdef";
 
             // Authorize URL uses /oauth/authorize
-            check("identity game friends presence".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
+            check("identity game friends presence saves".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
             try (NextendoSignIn si = new NextendoSignIn(new java.security.SecureRandom())) {
                 String url = si.page(base, RustendoAccount.AUTHORIZE_PATH, "peanuts-test", RustendoAccount.DEFAULT_SCOPES);
                 check(url.startsWith(base + "/oauth/authorize?"), "authorize path");
@@ -283,10 +327,10 @@ public final class RustendoAccountJvmTest {
             check(acct.granted(uid, NextendoAccount.MATCHMAKING), "granted matchmaking alias");
             check(acct.granted(uid, NextendoFriends.SCOPE), "granted friends");
             check(acct.granted(uid, NextendoSession.PRESENCE), "granted presence");
-            check(!acct.granted(uid, RustendoAccount.SCOPE_SAVES), "saves not granted by default");
-            Map<String, Object> withSaves = new LinkedHashMap<>(acct.read(uid));
-            withSaves.put(RustendoAccount.SCOPE, "identity game friends presence saves");
-            check(RustendoAccount.granted(withSaves, RustendoAccount.SCOPE_SAVES), "saves granted when stored");
+            check(acct.granted(uid, RustendoAccount.SCOPE_SAVES), "saves granted by default");
+            Map<String, Object> withoutSaves = new LinkedHashMap<>(acct.read(uid));
+            withoutSaves.put(RustendoAccount.SCOPE, "identity game friends presence");
+            check(!RustendoAccount.granted(withoutSaves, RustendoAccount.SCOPE_SAVES), "saves false when omitted");
             check(acct.fetchProfile(uid).ok(), "profile");
             check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "username saved");
             check("DE".equals(NextendoJson.str(acct.read(uid), RustendoAccount.COUNTRY, 2)), "country normalized");
@@ -319,6 +363,21 @@ public final class RustendoAccountJvmTest {
             check(acct.friendAct(uid, NextendoFriends.REMOVE, 99, new Confirmed(NextendoFriends.REMOVE, 99, null)).ok(), "friend remove");
             check(acct.friendAct(uid, NextendoFriends.DECLINE, 99, new Confirmed(NextendoFriends.DECLINE, 99, null)).ok(), "friend decline");
             check(!acct.friendAct(uid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).ok(), "block not sent");
+
+            // Cloud saves (/api/saves, scsi.rs contract)
+            byte[] fakeZip = "PK-fake-cloud-save".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String saveId = "0100152000022000";
+            check(acct.uploadSave(uid, "bad-id", fakeZip, null) == NextendoAccount.Outcome.REFUSED, "invalid save title id rejected");
+            NextendoAccount.Outcome up = acct.uploadSave(uid, saveId, fakeZip, "pn1:1700000000:abc:3:Thor");
+            check(up == NextendoAccount.Outcome.OK, "upload save: " + up);
+            NextendoAccount.Answer listAns = acct.listSaves(uid);
+            check(listAns.ok(), "list saves ok");
+            List<RustendoAccount.SaveMeta> metas = RustendoAccount.parseSavesList(listAns.reply.json);
+            check(metas.size() == 1 && saveId.equals(metas.get(0).titleId) && "pn1:1700000000:abc:3:Thor".equals(metas.get(0).info), "save meta parsed");
+            RustendoAccount.BinaryResult dl = acct.downloadSave(uid, saveId);
+            check(dl.ok() && java.util.Arrays.equals(fakeZip, dl.data), "download save roundtrip");
+            check(acct.deleteSave(uid, saveId) == NextendoAccount.Outcome.OK, "delete save");
+            check(RustendoAccount.parseSavesList(acct.listSaves(uid).reply.json).isEmpty(), "save deleted from list");
 
             // Network config & TLS pins
             RustendoAccount.NetConfig nc = acct.fetchNetConfig(uid, "mk8dx");

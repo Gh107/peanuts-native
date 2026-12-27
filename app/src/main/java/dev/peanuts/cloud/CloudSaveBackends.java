@@ -13,6 +13,7 @@ import java.util.List;
  */
 public final class CloudSaveBackends {
     private static final List<CloudSaveBackend> ALL = Collections.unmodifiableList(Arrays.asList(
+            RustendoCloudBackend.INSTANCE,
             WebDavCloudBackend.INSTANCE,
             FolderCloudBackend.INSTANCE
     ));

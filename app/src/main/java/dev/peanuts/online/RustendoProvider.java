@@ -54,6 +54,7 @@ public final class RustendoProvider implements OnlineProvider {
             OnlineCapability.PRESENCE,
             OnlineCapability.COUNTRY_FLAG,
             OnlineCapability.DYNAMIC_NET_CONFIG,
+            OnlineCapability.CLOUD_SAVES,
             OnlineCapability.CUSTOM_SERVER
     ));
 
@@ -497,5 +498,74 @@ public final class RustendoProvider implements OnlineProvider {
 
     @Override public NextendoAccount.Outcome endSession(Context c, String uid) {
         return core(c).endPresence(uid);
+    }
+
+    // ---- Public cloud save bridge for dev.peanuts.cloud.RustendoCloudBackend ----
+
+    public static final class CloudEntryData {
+        public final String titleId;
+        public final long sizeBytes;
+        public final long modifiedEpochSec;
+        public final String info;
+        CloudEntryData(String titleId, long sizeBytes, long modifiedEpochSec, String info) {
+            this.titleId = titleId;
+            this.sizeBytes = sizeBytes;
+            this.modifiedEpochSec = modifiedEpochSec;
+            this.info = info;
+        }
+    }
+
+    public static final class CloudResult<T> {
+        public final boolean ok;
+        public final T value;
+        public final String outcome;
+        public final int httpCode;
+        CloudResult(boolean ok, T value, String outcome, int httpCode) {
+            this.ok = ok;
+            this.value = value;
+            this.outcome = outcome;
+            this.httpCode = httpCode;
+        }
+    }
+
+    public static boolean cloudConfigured(Context c, String uid) {
+        return INSTANCE.enabled() && INSTANCE.signedIn(c, uid) && INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES);
+    }
+
+    public static boolean cloudSignedIn(Context c, String uid) {
+        return INSTANCE.enabled() && INSTANCE.signedIn(c, uid);
+    }
+
+    public static String cloudSubtitle(Context c, String uid) {
+        if (!INSTANCE.enabled()) return "Disabled";
+        if (!INSTANCE.signedIn(c, uid)) return "Sign in under Users";
+        if (!INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES)) return "Sign in again to allow saves";
+        String u = INSTANCE.username(c, uid);
+        return u == null || u.isEmpty() ? INSTANCE.hostLabel(c) : u + " on " + INSTANCE.hostLabel(c);
+    }
+
+    public static CloudResult<List<CloudEntryData>> cloudList(Context c, String uid) {
+        NextendoAccount.Answer a = core(c).listSaves(uid);
+        if (!a.ok()) return new CloudResult<>(false, null, a.outcome.name(), a.code());
+        List<CloudEntryData> out = new ArrayList<>();
+        for (RustendoAccount.SaveMeta m : RustendoAccount.parseSavesList(a.reply == null ? null : a.reply.json)) {
+            out.add(new CloudEntryData(m.titleId, m.sizeBytes, m.modifiedEpochSec, m.info));
+        }
+        return new CloudResult<>(true, out, a.outcome.name(), a.code());
+    }
+
+    public static CloudResult<byte[]> cloudDownload(Context c, String uid, String titleId) {
+        RustendoAccount.BinaryResult r = core(c).downloadSave(uid, titleId);
+        return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode);
+    }
+
+    public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, byte[] zipBytes, String infoHeader) {
+        NextendoAccount.Outcome o = core(c).uploadSave(uid, titleId, zipBytes, infoHeader);
+        return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
+    }
+
+    public static CloudResult<Void> cloudDelete(Context c, String uid, String titleId) {
+        NextendoAccount.Outcome o = core(c).deleteSave(uid, titleId);
+        return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
     }
 }

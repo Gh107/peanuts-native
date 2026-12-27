@@ -41,9 +41,12 @@ final class RustendoAccount {
     static final String NET_CONFIG_PATH = "/api/developers/network-config";
     static final String TLS_PINS_PATH = "/api/tls-pins";
 
+    static final String SAVES_PATH = "/api/saves";
+    static final String INFO_HEADER = "x-save-info";
+    static final int MAX_SAVE_BYTES = 40 * 1024 * 1024;
     static final String SCOPE_IDENTITY = "identity", SCOPE_GAME = "game", SCOPE_FRIENDS = "friends",
             SCOPE_PRESENCE = "presence", SCOPE_SAVES = "saves";
-    static final String DEFAULT_SCOPES = "identity game friends presence";
+    static final String DEFAULT_SCOPES = "identity game friends presence saves";
 
     // Record keys
     static final String REFRESH = "refresh", SCOPE = "scope", NAME = "name", PID = "pid", FRIEND_CODE = "friendCode",
@@ -726,5 +729,108 @@ final class RustendoAccount {
         if (out.size() >= 16) return;
         String entry = host.toLowerCase(Locale.ROOT) + "=" + hex;
         if (!out.contains(entry)) out.add(entry);
+    }
+
+    // ---- Cloud saves (/api/saves, backed by scsi.rs on Rustendo) ----
+
+    static final class SaveMeta {
+        final String titleId;
+        final long sizeBytes;
+        final long modifiedEpochSec;
+        final String info;
+        SaveMeta(String titleId, long sizeBytes, long modifiedEpochSec, String info) {
+            this.titleId = titleId;
+            this.sizeBytes = sizeBytes;
+            this.modifiedEpochSec = modifiedEpochSec;
+            this.info = info;
+        }
+    }
+
+    static final class BinaryResult {
+        final NextendoAccount.Outcome outcome;
+        final int httpCode;
+        final byte[] data;
+        final String info;
+        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, byte[] data, String info) {
+            this.outcome = outcome;
+            this.httpCode = httpCode;
+            this.data = data;
+            this.info = info;
+        }
+        boolean ok() { return outcome == NextendoAccount.Outcome.OK && data != null; }
+    }
+
+    static boolean validSaveTitleId(String id) {
+        return id != null && id.matches("[0-9A-Fa-f]{16}");
+    }
+
+    NextendoAccount.Answer listSaves(String uid) {
+        if (!granted(uid, SCOPE_SAVES)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        return authed(uid, "GET", SAVES_PATH, null, null);
+    }
+
+    static List<SaveMeta> parseSavesList(Map<String, Object> json) {
+        List<SaveMeta> out = new ArrayList<>();
+        if (json == null) return out;
+        Object raw = json.get("saves");
+        if (!(raw instanceof List<?>)) return out;
+        for (Object item : (List<?>) raw) {
+            if (!(item instanceof Map<?, ?>)) continue;
+            Map<String, Object> m = NextendoJson.asObj(item);
+            String appId = NextendoJson.str(m, "application_id", 16);
+            if (!validSaveTitleId(appId)) continue;
+            long size = Math.max(0, NextendoJson.num(m, "size", 0));
+            long mod = Math.max(0, NextendoJson.num(m, "modified", 0));
+            String info = NextendoJson.str(m, "info", 4096);
+            out.add(new SaveMeta(appId.toUpperCase(Locale.ROOT), size, mod, info));
+        }
+        return out;
+    }
+
+    private BinaryResult callSaveBytes(String uid, String method, String titleId, byte[] body, String infoHeader) {
+        if (!granted(uid, SCOPE_SAVES)) return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
+        if (!validSaveTitleId(titleId)) return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null, null);
+        String path = SAVES_PATH + "/" + titleId.toLowerCase(Locale.ROOT);
+        Map<String, String> headers = null;
+        if (infoHeader != null && !infoHeader.isEmpty() && infoHeader.length() <= 4096) {
+            headers = new LinkedHashMap<>();
+            headers.put(INFO_HEADER, infoHeader);
+        }
+        NextendoAccount.Answer t = token(uid, null);
+        if (!t.ok()) return new BinaryResult(t.outcome, t.code(), null, null);
+        try {
+            NextendoApi.BinaryReply r = api.callBytes(method, path, t.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES);
+            if (r.code == 401) {
+                NextendoAccount.Answer t2 = token(uid, t.token);
+                if (!t2.ok()) return new BinaryResult(t2.outcome, t2.code(), null, null);
+                r = api.callBytes(method, path, t2.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES);
+            }
+            if (r.code == 429) return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null, null);
+            if (r.code == 401) return new BinaryResult(NextendoAccount.Outcome.SIGNED_OUT, 401, null, null);
+            if (r.code == 403) return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
+            if (r.code >= 500) return new BinaryResult(NextendoAccount.Outcome.UNAVAILABLE, r.code, null, null);
+            if (!r.ok()) return new BinaryResult(NextendoAccount.Outcome.REFUSED, r.code, null, null);
+            return new BinaryResult(NextendoAccount.Outcome.OK, r.code, r.body, r.infoHeader);
+        } catch (NextendoApi.Waiting e) {
+            return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null, null);
+        } catch (IOException e) {
+            api.log.line(true, "rustendo save " + method + ": " + e.getClass().getSimpleName());
+            return new BinaryResult(NextendoAccount.Outcome.NETWORK, 0, null, null);
+        }
+    }
+
+    BinaryResult downloadSave(String uid, String titleId) {
+        return callSaveBytes(uid, "GET", titleId, null, null);
+    }
+
+    NextendoAccount.Outcome uploadSave(String uid, String titleId, byte[] zipBytes, String infoHeader) {
+        if (zipBytes == null || zipBytes.length == 0 || zipBytes.length > MAX_SAVE_BYTES) {
+            return NextendoAccount.Outcome.REFUSED;
+        }
+        return callSaveBytes(uid, "PUT", titleId, zipBytes, infoHeader).outcome;
+    }
+
+    NextendoAccount.Outcome deleteSave(String uid, String titleId) {
+        return callSaveBytes(uid, "DELETE", titleId, null, null).outcome;
     }
 }
