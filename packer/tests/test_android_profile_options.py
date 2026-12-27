@@ -86,6 +86,138 @@ class ProfileOptionsJvm(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), 'ok')
 
 
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class PnkPerfPresetsJvm(unittest.TestCase):
+    def test_jvm(self):
+        sys.path.insert(0, str(REPO / 'tests'))
+        import test_pnk_importer as imp
+        app_src = REPO / 'app/src/main/java/dev/peanuts/app'
+        build_src = REPO / 'app/src/main/java/dev/peanuts/build'
+        test_src = REPO / 'app/src/jvmtest/java/dev/peanuts/app/PnkPerfPresetsJvmTest.java'
+        stubs = {
+            'android/content/Context.java': (
+                'package android.content;\n'
+                'import android.content.res.Resources;\n'
+                'import java.io.File;\n'
+                'public class Context {\n'
+                '    private final File filesDir, cacheDir;\n'
+                '    public Context() { this(new File("."), new File(".")); }\n'
+                '    public Context(File filesDir, File cacheDir) { this.filesDir = filesDir; this.cacheDir = cacheDir; }\n'
+                '    public File getFilesDir() { return filesDir; }\n'
+                '    public File getCacheDir() { return cacheDir; }\n'
+                '    public Resources getResources() { return new Resources(); }\n'
+                '}\n'
+            ),
+            'org/json/JSONException.java': imp.ORG_JSON_EXCEPTION,
+            'org/json/JsonParser.java': imp.ORG_JSON_SHIM,
+            'org/json/JSONObject.java': imp.ORG_JSON_OBJECT_JAVA,
+            'org/json/JSONArray.java': imp.ORG_JSON_ARRAY_JAVA,
+            'android/content/SharedPreferences.java': (
+                'package android.content;\n'
+                'public interface SharedPreferences {\n'
+                '    boolean contains(String k);\n'
+                '    int getInt(String k, int d);\n'
+                '    Editor edit();\n'
+                '    interface Editor { Editor putInt(String k, int v); Editor remove(String k); boolean commit(); }\n'
+                '}\n'
+            ),
+            'android/content/res/Resources.java': (
+                'package android.content.res;\n'
+                'import android.util.DisplayMetrics;\n'
+                'public class Resources { public DisplayMetrics getDisplayMetrics() { return new DisplayMetrics(); } }\n'
+            ),
+            'android/util/DisplayMetrics.java': (
+                'package android.util;\n'
+                'public class DisplayMetrics { public int widthPixels, heightPixels; }\n'
+            ),
+            'android/view/View.java': 'package android.view;\npublic class View { public interface OnClickListener { void onClick(View v); } }\n',
+            'dev/peanuts/app/BuildConfig.java': (
+                'package dev.peanuts.app;\n'
+                'public final class BuildConfig {\n'
+                '    public static final String NX_PROFILES = "";\n'
+                '    public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";\n'
+                '}\n'
+            ),
+            'dev/peanuts/app/Prefs.java': (
+                'package dev.peanuts.app;\n'
+                'import android.content.Context;\n'
+                'import android.content.SharedPreferences;\n'
+                'final class Prefs {\n'
+                '    static SharedPreferences of(Context c) { throw new UnsupportedOperationException(); }\n'
+                '    static String gameKey(String k, String id) { return k + "@" + id; }\n'
+                '    static String resolutionChoice(Context c, String id) { return ""; }\n'
+                '}\n'
+            ),
+            'dev/peanuts/app/Ui.java': (
+                'package dev.peanuts.app;\n'
+                'import android.content.Context;\n'
+                'import android.view.View;\n'
+                'final class Ui {\n'
+                '    static final class Setting {\n'
+                '        Setting(Context c, String icon, String title, View.OnClickListener l) {}\n'
+                '        Setting value(String s) { return this; }\n'
+                '        Setting chevron(Context c) { return this; }\n'
+                '        Setting note(String s) { return this; }\n'
+                '    }\n'
+                '}\n'
+            ),
+            'dev/peanuts/app/MainActivity.java': 'package dev.peanuts.app;\nimport android.content.Context;\npublic class MainActivity extends Context {}\n',
+            'dev/peanuts/app/Game.java': (
+                'package dev.peanuts.app;\n'
+                'import android.content.Context;\n'
+                'import java.util.Collections;\n'
+                'import java.util.List;\n'
+                'public final class Game {\n'
+                '    public final String titleId = "", name = "", packDir = "";\n'
+                '    public final long used = 0;\n'
+                '    public static List<Game> load(Context c) { return Collections.emptyList(); }\n'
+                '}\n'
+            ),
+            'dev/peanuts/ui/Sheet.java': (
+                'package dev.peanuts.ui;\n'
+                'import android.content.Context;\n'
+                'public class Sheet {\n'
+                '    public interface OnClickListener { void onClick(Sheet d, int w); }\n'
+                '    public Sheet(Context c) {}\n'
+                '    public Sheet setTitle(String t) { return this; }\n'
+                '    public Sheet setSingleChoiceItems(String[] a, int i, OnClickListener l) { return this; }\n'
+                '    public Sheet setNegativeButton(String t, OnClickListener l) { return this; }\n'
+                '    public void dismiss() {}\n'
+                '    public void show() {}\n'
+                '}\n'
+            ),
+        }
+        with tempfile.TemporaryDirectory(prefix='pnk-perf-presets-') as d:
+            td = Path(d)
+            classes = td / 'classes'
+            classes.mkdir()
+            src_files = []
+            for rel, code in stubs.items():
+                p = td / 'stubs' / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(code, encoding='utf-8', newline='\n')
+                src_files.append(str(p))
+            for n in ('Profile', 'Recommend', 'Readiness', 'ResPresets', 'SceneRes', 'ResScale',
+                      'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'ShaderLibs'):
+                src_files.append(str(app_src / f'{n}.java'))
+            src_files.append(str(REPO / 'app/src/main/java/dev/peanuts/online/OnlineEnv.java'))
+            src_files.append(str(build_src / 'PnkStore.java'))
+            src_files.append(str(build_src / 'PnkImporter.java'))
+            src_files.append(str(build_src / 'PnkNative.java'))
+            src_files.append(str(test_src))
+            comp = subprocess.run(
+                ['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(classes), *src_files],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+            run = subprocess.run(
+                ['java', '-cp', str(classes), 'dev.peanuts.app.PnkPerfPresetsJvmTest'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), 'ok')
+
+
 class OptionValueValidation(unittest.TestCase):
     ID = '0100000000F0F000'
     TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
