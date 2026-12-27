@@ -30,6 +30,7 @@
 #define R_BAD_CORE    0xE201u   // 113 InvalidCoreId
 #define R_BAD_COMBO   0xE801u   // 116 InvalidCombination
 #define PROC_CORES    7ull      // the process's cores, as GetInfo CoreMask reports them (hle_svc.c)
+#define PROC_CORES_OZ 0x3Full   // Switch 2 (Ounce): 6 cores (0..5)
 #define WAITERS_BIT   0x40000000u
 #define H_CUR_THREAD  0xFFFF8000u
 
@@ -128,7 +129,8 @@ static int g_core_preempt;   // also check already-runnable peers after every th
 static int g_core_lock = -1;
 // A thread of higher priority (a lower number) that waits for its core preempts the holder, as on Horizon: it signals the holder (SIGURG), whose handler, when the holder is
 // in guest code, gives the core up and queues for it again. In host code (an HLE function, which may hold host locks) the holder is not stopped; the waiter signals again
-static struct { pthread_mutex_t m; pthread_cond_t c; uint64_t next, serving; struct thr *owner; } g_core_lk[4] = {
+static struct { pthread_mutex_t m; pthread_cond_t c; uint64_t next, serving; struct thr *owner; } g_core_lk[6] = {
+    {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}, {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0},
     {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}, {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0},
     {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}, {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}};
 static uint64_t g_core_lock_end;   // the lock applies until then (DM_CORE_LOCK_SECS from the main thread's start, default 20; 0 = for good): Xenoblade's heap race is at boot, and the lock's waits cost 2-3 hitches of 70-100 ms in 5 min of play
@@ -708,7 +710,7 @@ static void core_lock_take(thr_t *t) {
     if (!core_lock_on() || t->clk >= 0 || t->host_owned) return;   // (a host-owned guest thread waits in host code: never)
     if (g_core_lock_end && now_ns() > g_core_lock_end) return;   // past the boot window: the threads run free
     uint64_t m = t->mask; if (!m || (m & (m - 1))) return;   // several cores: runs free
-    int c = __builtin_ctzll(m); if (c > 3) return;
+    int c = __builtin_ctzll(m); if (c > 5) return;
     pthread_once(&g_preempt_once, preempt_install);
     pthread_mutex_lock(&g_core_lk[c].m); uint64_t my = g_core_lk[c].next++;
     // Limits: a holder that blocks in host code without dm_thread_native_wait keeps this core's waiters waiting until it reaches an SVC (no known path does; documented
@@ -1546,7 +1548,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     switch (num) {
     case 0x08: {  // CreateThread(→w1 handle; x1 entry, x2 argument, x3 stack top, w4 priority, w5 core)
         int core = (int)regs[5] == -2 ? 0 : (int)regs[5];
-        if (core < 0 || core > 3 || !(PROC_CORES >> core & 1)) { regs[0] = R_BAD_CORE; return 1; }   // Horizon: -1 and -3 too
+        if (core < 0 || core > (dm_sdk_ounce() ? 5 : 3) || !((dm_sdk_ounce() ? PROC_CORES_OZ : PROC_CORES) >> core & 1)) { regs[0] = R_BAD_CORE; return 1; }   // Horizon: -1 and -3 too
         thr_t *t = calloc(1, sizeof *t);
         wait_cv_init(&t->cv); pthread_cond_init(&t->pcv, NULL);   // wait_cv_init (WAIT_CLOCK)
         t->entry = regs[1]; t->arg = regs[2]; t->stack_top = regs[3] & ~0xFull;
@@ -1611,9 +1613,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         int64_t r = 0;
         if (c == -2) { c = 0; m = 1; }
         if (!t) r = R_BAD_HANDLE;
-        else if (m & ~PROC_CORES) r = R_BAD_CORE;
+        else if (m & ~(dm_sdk_ounce() ? PROC_CORES_OZ : PROC_CORES)) r = R_BAD_CORE;
         else if (!m) r = R_BAD_COMBO;
-        else if (c > 3 || c < -3) r = R_BAD_CORE;
+        else if (c > (dm_sdk_ounce() ? 5 : 3) || c < -3) r = R_BAD_CORE;
         else if (c >= 0 && !(m >> c & 1)) r = R_BAD_COMBO;
         else { if (c >= 0) t->core = c; t->mask = m;
             // The ideal core is not in the new mask (-2/-3 keep the ideal core but pin the thread to other cores): as in Horizon, move the ideal core to the lowest core in the mask.

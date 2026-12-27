@@ -39,6 +39,7 @@ void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (vo
 void *guest_sym(const char *name) { (void)name; return NULL; }
 uint64_t guest_ns(void) { return clk; }
 int dm_detclock_enabled(void) { return 0; }
+int dm_sdk_ounce(void) { return 0; }
 void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) { (void)entry; (void)arg; (void)sp; abort(); }
 __thread _Atomic int dm_host_work;
 pthread_key_t g_key18;

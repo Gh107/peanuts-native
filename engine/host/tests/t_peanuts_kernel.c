@@ -7,8 +7,11 @@
 //   5. a lock word whose owner is no thread (KConditionVariable): ArbitrateLock answers InvalidHandle and does not wait, a signalled condition waiter gets InvalidState; an owner that
 //      is a thread, by handle or by ID, exited or not, is waited for.
 // The guest threads are real CreateThread / StartThread SVCs whose entries are C functions run by dm_thread_enter below.
+#define DM_TEST_OUNCE_STUB 1
 #include "t_peanuts_lockspin_host.c"
 #include <stdio.h>
+static int g_ounce;
+int dm_sdk_ounce(void) { return g_ounce; }
 
 void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) {
     (void)sp; ((void (*)(uint64_t))(uintptr_t)entry)(arg);
@@ -149,6 +152,35 @@ int main(void) {
     ok = ok && svc(0x32, h, 0, 0, 0, NULL) == 0 && wait_for(exited, h);
     check(ok, "a thread paused as it calls ExitThread waits for the resume, which succeeds, then exits");
     svc(0x16, h, 0, 0, 0, NULL);
+
+    // ---- 4a. Switch 2 (Ounce) 6 cores ----
+    g_ounce = 1;
+    for (int c = 3; c <= 5; c++) {
+        uint64_t r2 = 0, cm2[32];
+        uint32_t ho = create(nop, 0, c, &r2);
+        memset(cm2, 0, sizeof cm2);
+        cm2[2] = ho;
+        svc_thread(0x0E, cm2);
+        check(!r2 && ho && cm2[1] == (uint64_t)c && cm2[2] == (1ull << c),
+              "Ounce CreateThread accepts core 3..5");
+        if (ho) svc(0x16, ho, 0, 0, 0, NULL);
+    }
+    {
+        uint64_t r2 = 0, cm2[32] = {0};
+        create(nop, 0, 6, &r2);
+        check(r2 == R_BAD_CORE, "Ounce CreateThread refuses core 6 with InvalidCoreId");
+        uint32_t ho = create(nop, 0, 5, &r2);
+        check(!r2 && svc(0x0F, ho, 5, 0x3F, 0, NULL) == 0,
+              "Ounce SetThreadCoreMask accepts core 5 with mask 0x3F");
+        cm2[2] = ho;
+        svc_thread(0x0E, cm2);
+        check(cm2[1] == 5 && cm2[2] == 0x3F, "Ounce GetThreadCoreMask reports core 5 and mask 0x3F");
+        check(svc(0x0F, ho, 6, 0x3F, 0, NULL) == R_BAD_CORE &&
+              svc(0x0F, ho, 0, 0x40, 0, NULL) == R_BAD_CORE,
+              "Ounce SetThreadCoreMask refuses core 6 and mask 0x40 with InvalidCoreId");
+        svc(0x16, ho, 0, 0, 0, NULL);
+    }
+    g_ounce = 0;
 
     // ---- 4. cores and masks ----
     uint64_t res, core, mask;

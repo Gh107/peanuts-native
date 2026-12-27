@@ -56,6 +56,7 @@ void *guest_sym(const char *name) { (void)name; return NULL; }
 uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 uint64_t guest_ns(void) { return now_ns(); }
 int dm_detclock_enabled(void) { return 0; }
+int dm_sdk_ounce(void) { return 0; }
 __thread _Atomic int dm_host_work;
 pthread_key_t g_key18;
 #include <sys/uio.h>
