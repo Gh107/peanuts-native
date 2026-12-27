@@ -17,10 +17,10 @@ def main():
             data = open(spv, "rb").read()
             words = struct.unpack("<%dI" % (len(data) // 4), data)
             out.append("static const uint32_t %s[%d] = {" % (name, len(words)))
-            for i in range(0, len(words), 12):
-                out.append("    " + ", ".join("0x%08x" % w for w in words[i:i + 12]) + ",")
+            for i in range(0, len(words), 15):
+                out.append("    " + ", ".join("0x%08x" % w for w in words[i:i + 15]) + ",")
             out.append("};")
-    open(os.path.join(HERE, "..", "vka_memu_helpers_spv.h"), "w").write("\n".join(out) + "\n")
+    open(os.path.join(HERE, "..", "vka_memu_helpers_spv.h"), "w", newline="\n").write("\n".join(out) + "\n")
     return 0
 
 if __name__ == "__main__":

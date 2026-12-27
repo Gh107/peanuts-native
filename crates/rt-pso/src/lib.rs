@@ -22,6 +22,7 @@ pub mod gs_claim;
 pub mod gs_fill;
 pub mod gs_link;
 pub mod guarded_log2;
+pub mod half_bcast;
 pub mod has_cap;
 pub mod heavy;
 mod img_decl;
@@ -30,6 +31,7 @@ pub mod img_retype;
 pub mod input_remap;
 mod layouts;
 pub mod learned;
+pub mod memu_sink;
 pub mod memu_spv;
 pub mod module;
 #[cfg(test)]
@@ -94,6 +96,7 @@ pub use gs_claim::gs_claim;
 pub use gs_fill::gs_fill;
 pub use gs_link::gs_link;
 pub use guarded_log2::guarded_log2;
+pub use half_bcast::half_bcast;
 pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use img_decl::{
     PN_PSO_IMG_DECL_MAX, PN_PSO_IMG_FLOAT_CAST, PN_PSO_IMG_FLOAT_H2, PN_PSO_IMG_FLOAT_H4,
@@ -103,6 +106,7 @@ pub use img_decl::{
 pub use img_floatize::img_floatize;
 pub use img_retype::img_retype;
 pub use input_remap::input_remap;
+pub use memu_sink::{MemuSinkStats, memu_sink};
 pub use memu_spv::{
     memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok, memu_vs_locs,
     pn_pso_memu_fs_flat, pn_pso_memu_fs_input_locs, pn_pso_memu_payload_direct_ok,

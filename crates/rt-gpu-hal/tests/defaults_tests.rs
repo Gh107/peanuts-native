@@ -46,6 +46,7 @@ fn today(
         one_lane_profile: q,                      // rt-pso module/chain.rs one_lane_forced
         gs_fill: q,                               // rt-pso module/chain.rs gs_fill
         quad_shfl: t,                             // rt-pso module/chain.rs quad_shfl
+        half_bcast: t,                            // rt-pso module/chain.rs half_bcast
         img_decl: !old,                           // vka_shader.c idecl_views (enabled on Qualcomm >= 512.800)
         prewarm_threads: if old { 0 } else { 4 }, // vka_pso.c pso_prewarm_threads
         prewarm_startup: !old,                    // vka_pso.c startup wait
@@ -324,6 +325,7 @@ fn layout_is_stable() {
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, precise_pos), 66);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, scratch_depth), 67);
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, half_bcast), 74);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12

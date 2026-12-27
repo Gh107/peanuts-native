@@ -1817,6 +1817,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) vpool_spill;
     /**
+     * `DM_VK_MEMU_ARG_ALIGN`: use the 16-byte aligned copy of indirect mesh dispatch arguments (default `true`).
+     */
+    PN_ATOMIC(bool) memu_arg_align;
+    /**
      * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
      * giving the storage back).
      */
@@ -2798,6 +2802,10 @@ typedef struct PnShaderConfig {
      */
     int32_t quad_shfl;
     /**
+     * `DM_VK_HALF_BCAST`: `-1` = HAL default (`half_bcast`), `0` = off, `1` = TS/MS, `2` = all stages.
+     */
+    int32_t half_bcast;
+    /**
      * `DM_VK_GUARDED_LOG2`: `-1` = HAL default (`guarded_log2`: Arm's driver), `0` = off, `1` = on.
      */
     int32_t guarded_log2;
@@ -2859,6 +2867,10 @@ typedef struct PnShaderConfig {
      * device can (`crates/rt-pso` demote_kill; default `true`).
      */
     bool demote_kill;
+    /**
+     * `DM_VK_MEMU_SINK`: sink lookup-helper calls inside compute-form task/mesh blocks to their first use (`crates/rt-pso` memu_sink; default `true`).
+     */
+    bool memu_sink;
     /**
      * `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
      * to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
