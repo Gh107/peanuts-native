@@ -129,7 +129,10 @@ static void compile_trace(const char *kind, uint64_t begin, uint64_t end, VkResu
          (unsigned long long)begin, (unsigned long long)end, (unsigned long long)(end - begin), (long)gettid(), (int)result, count, bytes);
 }
 static PFN_vkCreateShaderModule g_csm; static PFN_vkCreateGraphicsPipelines g_cgp; static PFN_vkCreateComputePipelines g_ccp;
+static VkDeviceCreateInfo g_hold_dci; static VkDeviceQueueCreateInfo g_hold_qci; static float g_hold_qprio = 1.0f;
+static int hold_device_create(void **out) { VkDevice d = VK_NULL_HANDLE; VkResult r = vk.vkCreateDevice(V.pd, &g_hold_dci, NULL, &d); if (!r && out) *out = d; return (int)r; }
 static VkResult VKAPI_CALL fp_csm(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    if (d != V.dev) return ((PFN_vkCreateShaderModule)vk.vkGetDeviceProcAddr(d, "vkCreateShaderModule"))(d, ci, a, m);
     uint64_t f = vka_fp_host(NULL), begin = g_compile_trace ? now_ns() : 0;
     VkResult r = g_csm(d, ci, a, m); uint64_t end = g_compile_trace ? now_ns() : 0;
     vka_fp_back(f);
@@ -159,15 +162,7 @@ static void fp_wrap_compiles(void) {
     if ((g_ccp = vk.vkCreateComputePipelines)) vk.vkCreateComputePipelines = fp_ccp;
 }
 
-// DM_VK_DESC_LOCK, descriptor writes one thread at a time on Qualcomm's driver before 512.800 (#888, #907, peanuts-docs/reference/rendering.md)
-// The encoder thread (vka_enc.c) makes the replay's vkCmdPushDescriptorSetKHR calls while the replay thread goes on with its own vkUpdateDescriptorSets (texture
-// pool, sets of layouts past maxPushDescriptors, the presenter's). Vulkan allows that: the two calls name different objects. 512.676.53 (AYN Thor) crashed in one
-// place shared by both calls (vulkan.adreno.so+0x1ed124, a read at 0xa8: once from vkCmdPushDescriptorSetKHR on vk-enc, four times from vkUpdateDescriptorSets on
-// vk-replay, TRIANGLE STRATEGY), and never with the encoder off (DM_VK_ENC=0) or with descriptor sets in place of pushes (DM_VK_PUSH_DESC=0), the two ways that
-// leave one thread writing descriptors. The games that drew wrong with push descriptors on those drivers (flicker, whiteout, lighting) did so in the same state.
-// So on those drivers every vkUpdateDescriptorSets and vkCmdPushDescriptorSetKHR of the vk table takes one mutex: the driver never writes descriptors on two
-// threads at once, and push descriptors stay (descriptor sets cost Breath of the Wild about 45 % more replay CPU on 512.676). Unset: on with Qualcomm's own driver
-// before 512.800 (the HAL's qcom_old: vka_hal_defaults), off elsewhere; DM_VK_DESC_LOCK=0 / 1 (restart) turns it off or on with any driver
+// DM_VK_DESC_LOCK: serialize descriptor writes on Qualcomm drivers before 512.800 (see peanuts-docs/reference/rendering.md).
 static pthread_mutex_t g_desc_mu = PTHREAD_MUTEX_INITIALIZER;
 static PFN_vkUpdateDescriptorSets g_desc_upd; static PFN_vkCmdPushDescriptorSetKHR g_desc_push;
 static PFN_vkDestroyImageView g_desc_div;
@@ -272,7 +267,7 @@ static int init_once(void) {
 
     uint32_t nde = 0; vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, de);
-    const char *dext[40]; uint32_t ndext = 0;   // PEANUTS: 40 (includes Vulkan 1.2 KHR/EXT fallbacks)
+    static const char *dext[40]; uint32_t ndext = 0;   // PEANUTS: 40 (includes Vulkan 1.2 KHR/EXT fallbacks)
     { char q[700]; size_t qn = 0; q[0] = 0;   // the vendor's own extensions (tile properties, render pass transforms ...): what a tiler-specific path could use
       for (uint32_t i = 0; i < nde && qn < sizeof q; i++) if (strstr(de[i].extensionName, "_QCOM_")) qn += (size_t)snprintf(q + qn, sizeof q - qn, " %s", de[i].extensionName + 3);
       if (qn) VLOG("device extensions of the vendor:%s", q); }
@@ -395,44 +390,48 @@ static int init_once(void) {
     if (x_tl) dext[ndext++] = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME;
     free(de);
     // Every feature the device has, but capture-replay and robustness (they cost; buffer robustness is on where a driver needs it, below); the shader side takes what it needs from the same device
-    VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
-    VkPhysicalDeviceMaintenance5Features fm5 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES};   // bounded draw ranges
-    VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT fvin = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
-    VkPhysicalDeviceRobustness2FeaturesKHR frob = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
-    VkPhysicalDeviceIndexTypeUint8Features fi8 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES};
-    VkPhysicalDeviceVertexAttributeDivisorFeatures fdiv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES};
-    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT fgpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
-    VkPhysicalDeviceMeshShaderFeaturesEXT fmesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
-    VkPhysicalDeviceFaultFeaturesEXT ffault = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
-    VkPhysicalDeviceTransformFeedbackFeaturesEXT fxfb = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};   // transform feedback (vka_tf.c)
-    VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT ffbl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT};   // feedback loops
-    VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT ffbd = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT};
-    VkPhysicalDeviceImageCompressionControlFeaturesEXT ficc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};   // raw views without UBWC
-    VkPhysicalDeviceConditionalRenderingFeaturesEXT fcr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};   // DM_VK_RC_GPU (vka_exec.c)
+    static VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
+    static VkPhysicalDeviceMaintenance5Features fm5 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES};
+    static VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT fvin = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
+    static VkPhysicalDeviceRobustness2FeaturesKHR frob = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
+    static VkPhysicalDeviceIndexTypeUint8Features fi8 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES};
+    static VkPhysicalDeviceVertexAttributeDivisorFeatures fdiv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES};
+    static VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT fgpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    static VkPhysicalDeviceMeshShaderFeaturesEXT fmesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+    static VkPhysicalDeviceFaultFeaturesEXT ffault = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    static VkPhysicalDeviceTransformFeedbackFeaturesEXT fxfb = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};
+    static VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT ffbl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT};
+    static VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT ffbd = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT};
+    static VkPhysicalDeviceImageCompressionControlFeaturesEXT ficc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};
+    static VkPhysicalDeviceConditionalRenderingFeaturesEXT fcr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
     void *chain = placed ? &fmp : NULL;
 #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
-    struct { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; } fph = {(VkStructureType)1000302001};   // VkPhysicalDeviceQueuePerfHintFeaturesQCOM (not in the NDK's headers yet)
+    static struct { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; } fph = {(VkStructureType)1000302001};
     LINK(x_vin, fvin) LINK(x_rob, frob) LINK(x_i8, fi8) LINK(x_div, fdiv) LINK(x_ph, fph) LINK(x_gpl, fgpl) LINK(x_mesh, fmesh) LINK(x_fault, ffault)
     LINK(core_m5 || x_m5, fm5)   // PEANUTS: bounded draw ranges
     LINK(x_xfb, fxfb)   // PEANUTS: transform feedback (vka_tf.c)
     LINK(x_fbl, ffbl) LINK(x_fbl, ffbd)   // PEANUTS: feedback loops (vka_draw.c)
     LINK(x_icc, ficc)   // PEANUTS: raw views without UBWC (vka_tex.c)
     LINK(x_cr, fcr)   // PEANUTS: DM_VK_RC_GPU (vka_exec.c)
-    VkPhysicalDeviceDynamicRenderingFeaturesKHR f_dr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR};
-    VkPhysicalDeviceSynchronization2FeaturesKHR f_s2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR};
-    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT f_eds1 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
-    VkPhysicalDeviceExtendedDynamicState2FeaturesEXT f_eds2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT};
-    VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT f_pcc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES_EXT};
-    VkPhysicalDeviceSubgroupSizeControlFeaturesEXT f_ssc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT};
-    VkPhysicalDeviceTimelineSemaphoreFeaturesKHR f_tl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR};
+    static VkPhysicalDeviceDynamicRenderingFeaturesKHR f_dr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR};
+    static VkPhysicalDeviceSynchronization2FeaturesKHR f_s2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR};
+    static VkPhysicalDeviceExtendedDynamicStateFeaturesEXT f_eds1 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    static VkPhysicalDeviceExtendedDynamicState2FeaturesEXT f_eds2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT};
+    static VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT f_pcc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES_EXT};
+    static VkPhysicalDeviceSubgroupSizeControlFeaturesEXT f_ssc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT};
+    static VkPhysicalDeviceTimelineSemaphoreFeaturesKHR f_tl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR};
     if (!dev_v13) {
         LINK(x_dr, f_dr) LINK(x_s2, f_s2) LINK(x_eds1, f_eds1) LINK(x_eds2, f_eds2) LINK(x_pcc, f_pcc) LINK(x_ssc, f_ssc) LINK(x_tl, f_tl)
     }
 #undef LINK
-    VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = chain};
-    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = dev_v13 ? (void *)&f13 : chain};
-    VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
-    VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
+    static VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    static VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    static VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    static VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    f13.pNext = chain;
+    f12.pNext = dev_v13 ? (void *)&f13 : chain;
+    f11.pNext = &f12;
+    f2.pNext = &f11;
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
     {   // robustBufferAccess (a read past a buffer returns zero): DM_VK_ROBUST_BUFFER, unset the HAL's per-backend default (on Arm's Mali driver only)
         int rb = DEV_CFG(dev.robust_buffer, -1);
@@ -529,6 +528,8 @@ static int init_once(void) {
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
+    g_hold_qci = (VkDeviceQueueCreateInfo){VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = V.qf, .queueCount = 1, .pQueuePriorities = &g_hold_qprio};
+    g_hold_dci = dci; g_hold_dci.queueCreateInfoCount = 1; g_hold_dci.pQueueCreateInfos = &g_hold_qci;
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
     r = pn_hal_create_device((PnHalCreateDevice)vk.vkCreateDevice, V.pd, &dci, V.qf, &V.pqf, &V.pqi, (int)pdr0.driverID, DEV_LIVE(present_queue, -1), vka_hal_defaults()->present_queue, &V.pq_refused, (void **)&V.dev);
     if (r) { VRED("vkCreateDevice %d", r); return 0; }
@@ -570,9 +571,7 @@ static int init_once(void) {
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
-    // A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is
-    // not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the
-    // extension (whole allocations only, no unmap-reserve).
+    // Probe unadvertised placed-map support (whole allocations only, no unmap-reserve).
     if (!V.placed && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) V.placed = vka_placed_probe();
     if (!V.placed && x_fd && vka_fd_enabled()) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, 0, why, sizeof why);
@@ -610,6 +609,7 @@ static int init_once(void) {
     const char *profile_note = pn_hal_driver_profile_note(vka_hal_driver_profile_init((int)pdr.driverID, pdr.driverInfo));   // a driver build the HAL knows by name (rt-gpu-hal PnDriverProfile)
     if (profile_note) VRED("%s", profile_note);
     V.driver_id = (int)pdr.driverID;
+    { PnVkbTempDevHost th = {hold_device_create, (void *)vk.vkGetDeviceProcAddr, V.driver_id == VK_DRIVER_ID_MESA_TURNIP}; pn_vkb_temp_device_init(&th); }
     // PEANUTS: DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     if (cfg && cfg->dev.tu_flushall && vka_hal_defaults()->turnip_debug_env) {

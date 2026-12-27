@@ -131,6 +131,8 @@ struct Cache {
     gap: AtomicU64,
     /// A slow pipeline waits for its save: one refused for now is made as soon as it may be, by whoever asks next.
     slow: AtomicBool,
+    /// Tracks whether a non-forced save was deferred while memory pressure was elevated.
+    deferred_pressure: AtomicBool,
     saved_made: AtomicU64,
     saved_at: AtomicU64,
     spent: AtomicU64,
@@ -229,6 +231,7 @@ impl Cache {
             hurry: AtomicU32::new(0),
             gap: AtomicU64::new(0),
             slow: AtomicBool::new(false),
+            deferred_pressure: AtomicBool::new(false),
             saved_made: AtomicU64::new(0),
             saved_at: AtomicU64::new(0),
             spent: AtomicU64::new(0),
@@ -628,6 +631,20 @@ impl Cache {
             programs::reclaim(t);
         }
         if how != 1 {
+            // Defer mid-gameplay cache saves while memory pressure is elevated (psi/avail Tight or Critical).
+            // Forced saves (how == 1: pause/idle/exit) always flush immediately.
+            let trim = rt_gpu_hal::pn_hal_live_cache_trim();
+            if should_defer_save(how, trim) {
+                if !self.deferred_pressure.swap(true, Relaxed) {
+                    log(&format!(
+                        "pipeline cache: deferring mid-gameplay save while memory pressure is elevated (trim={trim})"
+                    ));
+                }
+                return;
+            }
+            if self.deferred_pressure.swap(false, Relaxed) {
+                log("pipeline cache: memory pressure eased; resuming deferred save");
+            }
             let (made, saved) = (self.made(), self.saved_made.load(Relaxed));
             if made == saved && !programs::due() && !pn_prewarm_due() {
                 return;
@@ -685,6 +702,12 @@ impl Cache {
             }
         }
     }
+}
+
+/// Whether a pipeline cache save should be deferred under memory pressure.
+/// Forced saves (`how == 1`, e.g. pause/idle/exit) are never deferred.
+fn should_defer_save(how: i32, mem_pressure_trim: u8) -> bool {
+    how != 1 && mem_pressure_trim >= 1
 }
 
 /// The driver's cache, 0: pipelines are built without.
@@ -902,6 +925,19 @@ pub extern "C" fn pn_vkb_cache_save_ns() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defer_save_skips_mid_gameplay_under_pressure_but_flushes_forced() {
+        assert!(!should_defer_save(0, 0));
+        assert!(!should_defer_save(2, 0));
+        assert!(should_defer_save(0, 1));
+        assert!(should_defer_save(0, 2));
+        assert!(should_defer_save(2, 1));
+        assert!(should_defer_save(2, 2));
+        assert!(!should_defer_save(1, 0));
+        assert!(!should_defer_save(1, 1));
+        assert!(!should_defer_save(1, 2));
+    }
 
     #[test]
     fn read_main_if_ignores_zero_and_main_sync_excludes_writer() {

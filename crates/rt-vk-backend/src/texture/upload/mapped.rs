@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! A sparse pool's texture: what the physical pages mapped behind it hold, gathered through the page table and taken out by
-//! bands (a volume by whole levels). Unmapped bands are zero texels from a buffer kept for them; runs of mapped ones go
+//! bands (including 3D volumes by block-row x depth-slab bands). Unmapped bands are zero texels from a buffer kept for them; runs of mapped ones go
 //! through at most 16 MiB of scratch, their unmapped pages as zeros, so staging takes the mapped bytes and not whole levels
 //! (6144x6144 RGBA8 arrays are 144 MiB a level, half of it mapped; 8192x8192x68 arrays have a few MiB in all).
 //!
 //! In a tiled level of a sparse residency image a band is one row of 64 KB tiles. Each changed tile gets memory when a page
 //! of it is mapped, and loses it when none is; only tiles with memory are copied, the others read as zero.
 
+use super::super::bands3d::{Bands3d, deswizzle_box};
 use super::super::vk::*;
 use super::super::{Tex, tex};
 use super::tracked::{pn_mem_vp_any, pn_mem_vp_copy, pn_mem_vp_since};
@@ -50,6 +51,7 @@ struct Part<'a> {
     im: &'a PnTexImg,
     shape: LevelShape,
     bands: Bands,
+    bands3d: Option<Bands3d>,
     /// In the image and in the texture.
     level: u32,
     of: u32,
@@ -90,8 +92,32 @@ impl Part<'_> {
         self.shape.w.div_ceil(self.im.rs_tw)
     }
 
+    fn band_count(&self) -> u32 {
+        self.bands3d.map_or(self.bands.n, |b| b.n)
+    }
+
+    fn band_range(&self, k: u32) -> (u64, u64) {
+        self.bands3d
+            .map_or_else(|| self.bands.range(k, self.len), |b| b.range(k, self.len))
+    }
+
+    fn band_run(&self, states: &[u8], k: u32) -> u32 {
+        self.bands3d
+            .map_or_else(|| self.bands.run(states, k), |b| b.run(states, k))
+    }
+
+    /// `(y0, y1, z0, z1)` in storage blocks/slices for band run `[k, end)`.
+    fn band_box(&self, k: u32, end: u32) -> (u32, u32, u32, u32) {
+        if let Some(b) = self.bands3d {
+            b.box_of(k, end)
+        } else {
+            let (y0, y1) = self.bands.block_rows(k, end);
+            (y0, y1, 0, self.shape.z)
+        }
+    }
+
     fn band_state(&self, k: u32, since: Option<(u64, u64)>) -> u8 {
-        let (at, n) = self.bands.range(k, self.len);
+        let (at, n) = self.band_range(k);
         // a band is redone only when it changed, being unmapped included: a run never mixes changed and unchanged ones
         if n == 0 {
             u8::from(since.is_none())
@@ -115,9 +141,29 @@ impl Tex {
         bind_only: bool,
     ) {
         static SAID: AtomicI32 = AtomicI32::new(0);
+        static SAID_BIG: AtomicI32 = AtomicI32::new(0);
         let mut tally = Tally::default();
         // cut short or not, what was done is said
         let _ = self.upload_levels(im, cmd, since, bind_only, &mut tally);
+        if tally.staged > (32 << 20) && SAID_BIG.fetch_add(1, Relaxed) < 16 {
+            self.log(format!(
+                "sparse texture serial {} {}x{}x{} layers {} levels {}+{} of {} format {} target {}: one upload staged {:.1} MiB ({:.1} MiB of pages mapped behind them; {:.1} MiB of zero texels){}",
+                im.serial,
+                im.d.width,
+                im.d.height,
+                im.depth,
+                im.layers,
+                im.base,
+                im.levels,
+                im.base + im.levels,
+                Hex(u64::from(im.d.format as u32)),
+                im.d.target,
+                tally.staged as f64 / MIB,
+                tally.mapped as f64 / MIB,
+                tally.zeroed as f64 / MIB,
+                if since.is_none() { "" } else { " (changed since the last upload)" }
+            ));
+        }
         if tally.parts != 0 && SAID.fetch_add(1, Relaxed) < 64 {
             self.log(format!(
                 "sparse texture serial {} {}x{} layers {} levels {}+{} of {} format {}: {} levels x layers uploaded ({} with nothing mapped), {:.1} MiB through staging, {:.1} MiB of zero texels, {:.1} MiB of pages mapped behind them{}",
@@ -152,12 +198,19 @@ impl Tex {
             let of = level + im.base;
             let shape = LevelShape::new(im, &im.d, level);
             let bands = Bands::new(&im.d, &im.L, of, &shape.stored);
+            let bands3d = (im.d.target == target::D3)
+                .then(|| {
+                    let tl = tiled_level(&im.d, &im.L, of, 0);
+                    Bands3d::from_tiled(&tl, shape.stored.down, shape.z, shape.stored.pitch)
+                })
+                .flatten();
             for layer in 0..im.layers {
                 let (start, len) = level_range(&im.d, &im.L, of, layer);
                 let mut part = Part {
                     im,
                     shape,
                     bands,
+                    bands3d,
                     level,
                     of,
                     layer,
@@ -173,7 +226,7 @@ impl Tex {
                 if bind_only && !part.tiled {
                     continue;
                 }
-                let states: Vec<u8> = (0..bands.n)
+                let states: Vec<u8> = (0..part.band_count())
                     .map(|k| {
                         if part.tiled {
                             self.bind_band(&part, k, since)
@@ -201,8 +254,9 @@ impl Tex {
     ) -> Option<Handle> {
         let mut alive = true;
         let mut next = 0;
-        while next < part.bands.n && alive {
-            let (k, end) = (next, part.bands.run(states, next));
+        let nb = part.band_count();
+        while next < nb && alive {
+            let (k, end) = (next, part.band_run(states, next));
             next = end;
             if states[k as usize] == LEFT {
                 continue;
@@ -231,16 +285,16 @@ impl Tex {
     ) -> Option<Option<Handle>> {
         let (im, shape) = (part.im, &part.shape);
         let astc = is_astc(im.f.vk);
-        let (y0, y1) = part.bands.block_rows(k, end);
+        let (y0, y1, z0, z1) = part.band_box(k, end);
+        let nz = z1 - z0;
         // the rows of the image's blocks: of decoded ones, four texels to a block
         let rows = if is_decoded(&im.d, &im.f) {
             [y0 * 4, (y1 * 4).min(shape.h)]
         } else {
             [y0, y1]
         };
-        let size = (rows[1] - rows[0]) as usize * shape.image.pitch * shape.z as usize;
-        let volume = im.d.target == target::D3;
-        if state == ZERO && !volume && self.copy_zeros(part, cmd, rows) {
+        let size = (rows[1] - rows[0]) as usize * shape.image.pitch * nz as usize;
+        if state == ZERO && self.copy_zeros(part, cmd, rows, [z0, z1]) {
             tally.zeroed += size;
             return Some(Some(cmd));
         }
@@ -262,7 +316,19 @@ impl Tex {
         if part.tiled {
             self.copy_tiles(part, cmd, &s, [k, end]);
         } else {
-            let region = rows_region(im, &s, shape, [part.level, part.layer], rows);
+            let (bw, bh) = (u32::from(im.f.bw), u32::from(im.f.bh));
+            let top = rows[0] * bh;
+            let region = BufferImageCopy {
+                buffer_offset: s.offset,
+                row_length: shape.image.across * bw,
+                image_height: (rows[1] - rows[0]) * bh,
+                aspect: im.aspect,
+                level: part.level,
+                layer: part.layer,
+                layers: 1,
+                offset: [0, top as i32, z0 as i32],
+                extent: [shape.w, (rows[1] * bh).min(shape.h) - top, nz],
+            };
             self.copy_in(cmd, s.buffer, im, &[region]);
         }
         Some(self.go_on(cmd))
@@ -280,8 +346,8 @@ impl Tex {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let (im, shape) = (part.im, &part.shape);
         let decoded = is_decoded(&im.d, &im.f);
-        let first = part.bands.range(k, part.len).0;
-        let (at, n) = part.bands.range(end - 1, part.len);
+        let first = part.band_range(k).0;
+        let (at, n) = part.band_range(end - 1);
         let bytes = at + n - first;
         let Some(storage) = rooms.storage.of(bytes as usize) else {
             self.say_red(&format!(
@@ -298,15 +364,17 @@ impl Tex {
             // SAFETY: written just now.
             zero_astc_blocks(unsafe { std::slice::from_raw_parts_mut(storage, bytes as usize) });
         }
-        let (y0, y1) = part.bands.block_rows(k, end);
+        let (y0, y1, z0, z1) = part.band_box(k, end);
+        let nz = z1 - z0;
+        let tl = tiled_level(&im.d, &im.L, part.of, part.layer);
         let rows = Rows {
-            level: tiled_level(&im.d, &im.L, part.of, part.layer),
+            level: tl,
             y0,
             y1,
             pitch: shape.stored.pitch,
         };
         let blocks = if decoded {
-            let size = (y1 - y0) as usize * shape.stored.pitch * shape.z as usize;
+            let size = (y1 - y0) as usize * shape.stored.pitch * nz as usize;
             let Some(blocks) = rooms.blocks.of(size) else {
                 self.say_red(&format!(
                     "sparse texture serial {}: BCn scratch {size} bytes not allocated",
@@ -320,8 +388,13 @@ impl Tex {
         };
         // The level lies at its offset in the whole storage, of which this copy has just the run's bytes.
         let whole = storage.wrapping_sub((part.start + first) as usize);
-        // SAFETY: the run's bytes hold these rows; room for them.
-        if !unsafe { rows.take(whole, blocks) } {
+        // SAFETY: the run's bytes hold this slab-box; room for them.
+        let ok = if part.bands3d.is_some() {
+            unsafe { deswizzle_box(&tl, whole, blocks, shape.stored.pitch, y0, y1, z0, z1) }
+        } else {
+            unsafe { rows.take(whole, blocks) }
+        };
+        if !ok {
             self.red_once(&SAID, || {
                 format!(
                     "texture serial {} format {} target {}: no CPU deswizzle",
@@ -334,7 +407,7 @@ impl Tex {
         }
         if decoded {
             let h = (y1 * 4).min(shape.h) - y0 * 4;
-            let size = [shape.w, h, shape.z];
+            let size = [shape.w, h, nz];
             let pitch = shape.stored.pitch;
             // SAFETY: the blocks just taken out, and room for their texels.
             unsafe { self.decode(im.d.format, size, blocks, pitch, to, shape.image.pitch) };
@@ -342,9 +415,9 @@ impl Tex {
         Some(())
     }
 
-    /// Rows `[y0, y1)` of the image's blocks as zero texels, without staging. false: there is no such buffer, or a row is
-    /// longer than it.
-    fn copy_zeros(&self, part: &Part, cmd: Handle, [y0, y1]: [u32; 2]) -> bool {
+    /// Rows `[y0, y1)` across slices `[z0, z1)` of the image's blocks as zero texels, without staging.
+    /// false: there is no such buffer, or a row is longer than it.
+    fn copy_zeros(&self, part: &Part, cmd: Handle, [y0, y1]: [u32; 2], [z0, z1]: [u32; 2]) -> bool {
         let (im, shape) = (part.im, &part.shape);
         let rows = (ZEROS / shape.image.pitch) as u32;
         if rows == 0 {
@@ -358,17 +431,22 @@ impl Tex {
             offset: if is_astc(im.f.vk) { ZEROS as u64 } else { 0 },
             ptr: null_mut(),
         };
-        let regions: Vec<_> = (y0..y1)
-            .step_by(rows as usize)
-            .map(|y| {
+        let (bw, bh) = (u32::from(im.f.bw), u32::from(im.f.bh));
+        let mut regions = Vec::new();
+        for z in z0..z1 {
+            for y in (y0..y1).step_by(rows as usize) {
                 let piece = [y, y1.min(y + rows)];
                 let at = [part.level, part.layer];
-                BufferImageCopy {
+                let mut r = BufferImageCopy {
                     image_height: 0,
                     ..rows_region(im, &zeros, shape, at, piece)
-                }
-            })
-            .collect();
+                };
+                r.offset[2] = z as i32;
+                r.extent = [shape.w, (piece[1] * bh).min(shape.h) - piece[0] * bh, 1];
+                r.row_length = shape.image.across * bw;
+                regions.push(r);
+            }
+        }
         for regions in regions.chunks(64) {
             self.copy_in(cmd, buffer, im, regions);
         }

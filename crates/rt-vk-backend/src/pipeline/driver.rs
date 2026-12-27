@@ -14,6 +14,7 @@
 //!   (rt-pso `addr64.rs`; peanuts-docs/reference/shaders.md "Shaders with 64-bit integers on a driver without
 //!   shaderInt64"). A module that rewrite refuses goes to the driver as it is.
 
+use super::modmap;
 use rt_pso::module::maker;
 use rt_pso::relay_cache::PnPsoModuleInfo;
 use rt_pso::{
@@ -132,7 +133,20 @@ impl Driver {
                 ..*ci
             };
             // SAFETY: per contract, with live words.
-            unsafe { (self.create)(self.c.device, &ci, a, m) }
+            let r = unsafe { (self.create)(self.c.device, &ci, a, m) };
+            // SAFETY: driver wrote `*m` on success.
+            if r == 0 && unsafe { *m } != 0 {
+                let id = modmap::content_id(w);
+                if modmap::add(unsafe { *m }, id) == 2 {
+                    static REUSED: AtomicU64 = AtomicU64::new(0);
+                    if REUSED.fetch_add(1, Relaxed) < 4 {
+                        log(
+                            "shader module handle reused without destroy hook; replaced content id",
+                        );
+                    }
+                }
+            }
+            r
         };
         if !self.lower64 {
             return call(words);
@@ -270,9 +284,11 @@ impl Driver {
     unsafe fn destroy(&self, m: u64, a: *const c_void) {
         let late = pn_pso_twin_take(m);
         pn_pso_relay_forget(m);
+        modmap::remove(m);
         // SAFETY: per contract.
         unsafe {
             if late != 0 {
+                modmap::remove(late);
                 (self.destroy)(self.c.device, late, a);
             }
             (self.destroy)(self.c.device, m, a);
@@ -404,6 +420,7 @@ pub unsafe extern "C" fn pn_vkb_modules_install(
     });
     *create = hook_create as *mut c_void;
     *destroy = hook_destroy as *mut c_void;
+    modmap::enable();
     pn_pso_relay_init(
         c.relay,
         c.report,

@@ -22,6 +22,7 @@ use super::compile::in_driver;
 use super::describe::{Description, PIXEL, first, key_of};
 use super::driver::{log, red};
 use super::make::{Host, STATS, With};
+use super::modmap;
 use super::slow_parts;
 use super::startup::{self, BUILDS};
 use super::vk::*;
@@ -614,7 +615,7 @@ fn keys(d: &Description, stages: &[Stage], pixel: Option<&Stage>) -> (VertexPart
     };
     for (to, s) in vertex.stages.iter_mut().zip(stages) {
         *to = StageKey {
-            module: s.module,
+            module: modmap::key_for(s.module),
             stage: s.stage,
             pin: pin(s),
             constants: !s.p_spec.is_null(),
@@ -629,7 +630,7 @@ fn keys(d: &Description, stages: &[Stage], pixel: Option<&Stage>) -> (VertexPart
         ..Default::default()
     };
     if let Some(s) = pixel {
-        part.module = s.module;
+        part.module = modmap::key_for(s.module);
         part.pin = pin(s);
         part.alpha_func = if s.p_spec.is_null() { 0 } else { d.alpha };
     }
