@@ -910,6 +910,11 @@ extern int g_vattr_clear;
 #define PN_VKB_DRAW_INDIRECT 67108864
 
 /**
+ * Vulkan restarts triangle lists too (`primitiveTopologyListRestart`).
+ */
+#define PN_VKB_DRAW_LIST_RESTART 134217728
+
+/**
  * `DMSH_VK_F_ALPHA_TEST`: the pixel shader has the alpha test's constant.
  */
 #define PN_VKB_ENTRY_ALPHA_TEST 2048
@@ -2595,6 +2600,10 @@ typedef struct PnVkbCall {
      * It captures transform feedback.
      */
     bool capture;
+    /**
+     * It is one record of a multi-draw whose count the CPU read.
+     */
+    bool part;
 } PnVkbCall;
 
 /**

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The draw call itself, once the pass, the pipeline, the bindings and the dynamic state are the draw's: its index buffer
-//! ([`crate::index`]), the indices the CPU makes for what Vulkan has no draw for (quads, line loops, 8-bit indices), its
-//! indirect arguments, and the `vkCmdDraw*` that fits.
+//! ([`crate::index`]), the indices the CPU makes for what Vulkan has no draw for (quads, line loops, triangle lists it does
+//! not restart, 8-bit indices), its indirect arguments, and the `vkCmdDraw*` that fits.
 //!
 //! Mesh draws the replay records itself; one made through compute ends in [`pn_vkb_draw_arena`].
 
 use crate::diag::{self, PN_VKB_DIAG_TAIL, PN_VKB_READ_INDEX};
+use crate::dynamic::list_restart_on_cpu;
 use crate::exec::copies::PnVkbScratch;
 use crate::exec::queries::{pn_vkb_proof_begin, pn_vkb_proof_end};
 use crate::facts::*;
@@ -109,6 +110,8 @@ pub struct PnVkbCall {
     pub proof: bool,
     /// It captures transform feedback.
     pub capture: bool,
+    /// It is one record of a multi-draw whose count the CPU read.
+    pub part: bool,
 }
 
 /// An address as C's `%#llx`.
@@ -138,6 +141,54 @@ unsafe fn function<F: Copy>(at: *const PnVkbFn) -> Option<F> {
     const { assert!(size_of::<F>() == size_of::<unsafe extern "C" fn()>()) };
     // SAFETY: as documented; both are plain function pointers.
     unsafe { at.read().map(|f| transmute_copy(&f)) }
+}
+
+/// Writes the triangles of a list that restarts at the index `restart` as 32-bit indices; how many indices they are. It ends
+/// the triangle begun before it and is no corner itself; a triangle cut short by it or by the list's end is left out.
+///
+/// # Safety
+///
+/// `out` has room for as many indices as `src` has.
+unsafe fn restarted<const N: usize>(
+    src: &[u8],
+    restart: u32,
+    out: *mut u32,
+    index: impl Fn([u8; N]) -> u32,
+) -> u32 {
+    let (mut corners, mut have, mut written) = ([0; 3], 0, 0);
+    for bytes in src.chunks_exact(N) {
+        let mut b = [0; N];
+        b.copy_from_slice(bytes);
+        let v = index(b);
+        if v == restart {
+            have = 0;
+            continue;
+        }
+        corners[have] = v;
+        have += 1;
+        if have == 3 {
+            // SAFETY: no more indices are written than were read.
+            unsafe { out.add(written).cast::<[u32; 3]>().write(corners) };
+            written += 3;
+            have = 0;
+        }
+    }
+    written as u32
+}
+
+/// Whether one of the indices of `size` bytes in `src` is `index`, which is one of that size.
+fn holds(src: &[u8], size: u32, index: u32) -> bool {
+    match size {
+        1 => src.contains(&(index as u8)),
+        2 => {
+            let at = (index as u16).to_ne_bytes();
+            src.chunks_exact(2).any(|i| i == at)
+        }
+        _ => {
+            let at = index.to_ne_bytes();
+            src.chunks_exact(4).any(|i| i == at)
+        }
+    }
 }
 
 /// The bytes of an index of a type (`NVNindexType`).
@@ -330,15 +381,20 @@ impl Recorder<'_> {
         });
     }
 
-    /// A draw whose 32-bit indices the CPU makes in scratch memory: quads and line loops.
-    fn draw_made(&mut self, c: &PnVkbCall, f: &PnVkbFacts) -> u32 {
-        let count = pn_rg_expanded_count(c.expand, c.count);
-        if count == 0 {
-            if c.expand == 1 && c.count < 4 {
-                return PN_VKB_CALL_NOTHING;
+    /// A draw whose 32-bit indices the CPU makes in scratch memory: quads and line loops, or with `restart` a triangle list
+    /// that restarts there. None: the list holds no such index and can be drawn where it is, which leaves the GPU's own writes
+    /// into it to the GPU (8-bit indices the device lacks are made anyway).
+    fn draw_made(&mut self, c: &PnVkbCall, f: &PnVkbFacts, restart: Option<u32>) -> Option<u32> {
+        let most = match restart {
+            Some(_) => c.count,
+            None => pn_rg_expanded_count(c.expand, c.count),
+        };
+        if most == 0 {
+            if restart.is_some() || (c.expand == 1 && c.count < 4) {
+                return Some(PN_VKB_CALL_NOTHING);
             }
             skip!(
-                PN_VKB_CALL_SKIPPED,
+                Some(PN_VKB_CALL_SKIPPED),
                 "expanded draw of {} elements exceeds the Vulkan index count",
                 c.count
             );
@@ -348,7 +404,7 @@ impl Recorder<'_> {
         let src = if indexed {
             let Some(src) = self.read(c.indices, u64::from(c.count) * u64::from(size)) else {
                 skip!(
-                    PN_VKB_CALL_SKIPPED,
+                    Some(PN_VKB_CALL_SKIPPED),
                     "indices at {} are not readable: the draw is skipped",
                     hex(c.indices)
                 );
@@ -357,18 +413,38 @@ impl Recorder<'_> {
         } else {
             None
         };
-        let Some(span) = self.scratch(4 * u64::from(count)) else {
-            return PN_VKB_CALL_NOTHING;
+        if let (Some(at), Some(src)) = (restart, &src)
+            && (size != 1 || c.bytes)
+            && !holds(src, size, at)
+        {
+            return None;
+        }
+        let Some(span) = self.scratch(4 * u64::from(most)) else {
+            return Some(PN_VKB_CALL_NOTHING);
         };
-        let from = src.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
-        // SAFETY: `src` holds the draw's indices, and the scratch memory `count` of 32 bits, at a multiple of four.
-        unsafe {
-            pn_rg_expand_indices(c.expand, from, size, c.first, c.count, span.bytes.cast());
+        let out = span.bytes.cast::<u32>();
+        // SAFETY: `src` holds the draw's indices, and the scratch memory `most` of 32 bits, at a multiple of four.
+        let count = unsafe {
+            match (restart, &src) {
+                (Some(at), Some(src)) => match size {
+                    1 => restarted(src, at, out, |[b]| b.into()),
+                    2 => restarted(src, at, out, |b| u16::from_ne_bytes(b).into()),
+                    _ => restarted(src, at, out, u32::from_ne_bytes),
+                },
+                _ => {
+                    let src = src.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+                    pn_rg_expand_indices(c.expand, src, size, c.first, c.count, out);
+                    most
+                }
+            }
+        };
+        if count == 0 {
+            return Some(PN_VKB_CALL_NOTHING); // no whole triangle between the restarts
         }
         self.bind_made(&span, 4 * u64::from(count), VK_UINT32);
         let base_vertex = if indexed { c.base_vertex } else { 0 };
         self.draw_indexed(c, count, base_vertex, false);
-        PN_VKB_CALL_DRAWN
+        Some(PN_VKB_CALL_DRAWN)
     }
 
     /// 8-bit indices on a device without them: made 16-bit in scratch memory. Their bytes there, or why not.
@@ -436,8 +512,15 @@ impl Recorder<'_> {
     fn record(&mut self, c: &PnVkbCall, f: &PnVkbFacts, diagnostics: u32) -> u32 {
         let indexed = f.index_type >= 0;
         let widened = f.index_type == 0 && !c.bytes;
-        if c.expand != 0 {
-            return self.draw_made(c, f);
+        // SAFETY: the draw's state, by the contract of the facts.
+        let restart = unsafe { f.state.as_ref() }
+            .filter(|s| c.expand == 0 && list_restart_on_cpu(s, f, widened, c.part))
+            .map(|s| s.restart[1]);
+        // (drawn in place, such a list cannot restart elsewhere: `restarts` left Vulkan's own off for it)
+        if (c.expand != 0 || restart.is_some())
+            && let Some(how) = self.draw_made(c, f, restart)
+        {
+            return how;
         }
         if indexed {
             if widened && c.args != 0 {
@@ -681,6 +764,7 @@ mod tests {
             restarts: false,
             proof: false,
             capture: false,
+            part: false,
         }
     }
 
@@ -732,6 +816,67 @@ mod tests {
             ..call(3)
         };
         assert_eq!(make(&mut d, &few), (PN_VKB_CALL_NOTHING, vec![]));
+        // a list cut by the restart index 0xff: 6 goes with it
+        d.state.restart = [1, 0xff];
+        d.facts.index_count = 11;
+        let list = ["bind 20 0 type 1", "indexed 9 2 0 7 3"];
+        assert_eq!(make(&mut d, &call(11)).1, list);
+        assert_eq!(scratch_holds(9), [0, 1, 2, 3, 4, 5, 0, 1, 2]);
+        d.facts.flags = PN_VKB_DRAW_LIST_RESTART;
+        assert_eq!(make(&mut d, &call(11)).1[0], "bind 10 16 type 1000265000");
+    }
+
+    #[test]
+    fn a_list_without_its_restart_index_is_drawn_where_it_is() {
+        // the guest's bytes are 0 to 6 and 0xff, and again: of each width, an index there and one that is not
+        for (ty, there, not, kept) in [
+            (0, 0xff, 0x80, 9),
+            (1, 0xff06, 0xffff, 9),
+            (2, 0xff06_0504, 0xffff, 0), // every other index
+        ] {
+            let mut d = Draw::new();
+            d.facts.topology = 3;
+            d.facts.flags = 0;
+            d.facts.index_type = ty;
+            d.facts.index_count = 11;
+            d.state.restart = [1, not];
+            let bytes = 11 << ty;
+            let vulkan = [1_000_265_000, 0, 1][ty as usize];
+            let in_place = [
+                format!("bind 10 16 type {vulkan}"),
+                format!("reads 1010 {bytes}"),
+                "indexed 11 2 0 7 3".into(), // two corners are left over, which Vulkan does not draw
+            ];
+            let drawn = (PN_VKB_CALL_DRAWN, in_place.to_vec());
+            assert_eq!(make(&mut d, &call(11)), drawn, "type {ty}");
+            d.state.restart = [1, there];
+            let made = ["bind 20 0 type 1".into(), format!("indexed {kept} 2 0 7 3")];
+            let drawn = match kept {
+                0 => (PN_VKB_CALL_NOTHING, vec![]),
+                _ => (PN_VKB_CALL_DRAWN, made.to_vec()),
+            };
+            assert_eq!(make(&mut d, &call(11)), drawn, "type {ty}");
+            // it cannot be told
+            let unreadable = PnVkbCall {
+                indices: 0x3010,
+                ..call(11)
+            };
+            assert_eq!(make(&mut d, &unreadable), (PN_VKB_CALL_SKIPPED, vec![]));
+        }
+        // 8-bit indices the device lacks are made one way or the other
+        let mut d = Draw::new();
+        d.facts.topology = 3;
+        d.facts.flags = 0;
+        (d.facts.index_type, d.facts.index_count) = (0, 6);
+        d.state.restart = [1, 0x80];
+        let lacks = PnVkbCall {
+            bytes: false,
+            ..call(6)
+        };
+        assert_eq!(
+            make(&mut d, &lacks).1,
+            ["bind 20 0 type 1", "indexed 6 2 0 7 3"]
+        );
     }
 
     #[test]
@@ -745,7 +890,7 @@ mod tests {
         c.args = 0x1102;
         assert_eq!(make(&mut d, &c), (PN_VKB_CALL_NO_ARGUMENTS, vec![]));
         // a multi-draw: the GPU reads the count, or the CPU where it is not placed
-        (c.args, c.draws, c.most, c.stride) = (0x1100, 0x1200, 4, 32);
+        (c.args, c.draws, c.most, c.stride, c.part) = (0x1100, 0x1200, 4, 32, true);
         assert_eq!(make(&mut d, &c).1, ["counted 256 512 4 32"]);
         c.draws = 0x3000;
         let each = ["indirect 256 1 16", "indirect 288 1 16"];
@@ -753,5 +898,41 @@ mod tests {
             make(&mut d, &c),
             (PN_VKB_CALL_DRAWN, each.map(String::from).to_vec())
         );
+    }
+
+    #[test]
+    fn a_restarted_list_keeps_its_whole_triangles() {
+        const R: u32 = 0xff;
+        let cases: [(&[u32], &[u32]); 9] = [
+            (&[1, 2, 3, 4, 5, 6], &[1, 2, 3, 4, 5, 6]),
+            (&[1, 2, 3, R, 4, 5, 6], &[1, 2, 3, 4, 5, 6]),
+            (&[R, R, 1, 2, 3, R], &[1, 2, 3]),
+            (&[1, R, 2, 3, 4], &[2, 3, 4]),
+            (&[1, 2, R, 3, 4, 5, R, 6], &[3, 4, 5]),
+            (&[1, 2, 3, 4, 5], &[1, 2, 3]),
+            (&[1, 2, R, 3, 4], &[]),
+            (&[R], &[]),
+            (&[], &[]),
+        ];
+        for (list, want) in cases {
+            for size in [1, 2, 4] {
+                let src: Vec<u8> = list
+                    .iter()
+                    .flat_map(|i| i.to_le_bytes().into_iter().take(size))
+                    .collect();
+                let mut out = vec![0xdead; list.len() + 1];
+                let to = out.as_mut_ptr();
+                // SAFETY: `out` has the room.
+                let n = unsafe {
+                    match size {
+                        1 => restarted(&src, R, to, |[b]| b.into()),
+                        2 => restarted(&src, R, to, |b| u16::from_le_bytes(b).into()),
+                        _ => restarted(&src, R, to, u32::from_le_bytes),
+                    }
+                };
+                assert_eq!(&out[..n as usize], want, "{list:?}, {size} bytes");
+                assert!(out[n as usize..].iter().all(|i| *i == 0xdead));
+            }
+        }
     }
 }
