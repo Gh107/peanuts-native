@@ -1,4 +1,5 @@
-// the audio renderer's output follows the game's pace (peanuts_audiosync.h has the why).
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/peanuts/peanuts_audiosync.c as it was in C, with the test's clock and log. compare_audio_follow.c checks crates/rt-scheduler/src/audio_follow.rs against it.
 //
 // Measuring (the render thread of renderer 0, every call, under g_mu):
 //   - game time: each presented frame adds 1 / fps (pn_as_frame, present thread);
@@ -9,8 +10,8 @@
 // Playing at T: the pitch part p = T within 0.99-1 goes to a 16-tap windowed-sinc resampler, the rest w = T / p to a WSOLA time-stretch (30 ms sequences,
 // 8 ms cross-fades, the best of 10 ms of offsets by normalized cross-correlation). At w = 1 the stretch takes the continuing offset, so its output is its input
 // 40 ms later, sample for sample; at p = 1 the resampler passes frames untouched until it first stretches. Each renderer has its own stretch and resampler.
-#include "peanuts_audiosync.h"
-#include "../include/pn_rt_env.h"
+#pragma once
+#include <stdint.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -19,7 +20,9 @@
 #include <string.h>
 #include <time.h>
 
-#define AS_LOG(...) do { flockfile(stderr); fprintf(stderr, "[dm] " __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); } while (0)
+static uint64_t test_now;
+static void old_log(const char *fmt, ...);
+#define AS_LOG(...) old_log(__VA_ARGS__)
 
 enum { AS_R = 4, RATE = 48000 };
 // the resampler
@@ -64,15 +67,15 @@ typedef struct {
 } as_t;
 static as_t *g_st[AS_R];
 
-static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+static uint64_t mono_ns(void) { return test_now; }
 
-void pn_as_frame(uint64_t now_ns, int fps) {
+static void old_as_frame(uint64_t now_ns, int fps) {
     if (fps <= 0) fps = 60;
     atomic_fetch_add_explicit(&g_game_ns, 1000000000ull / (uint64_t)fps, memory_order_relaxed);
     atomic_store_explicit(&g_last_frame_ns, now_ns, memory_order_relaxed);
 }
 
-void pn_as_frame_ns(uint64_t now_ns, uint64_t dt_ns) {
+static void old_as_frame_ns(uint64_t now_ns, uint64_t dt_ns) {
     atomic_fetch_add_explicit(&g_game_ns, dt_ns, memory_order_relaxed);
     atomic_store_explicit(&g_last_frame_ns, now_ns, memory_order_relaxed);
 }
@@ -96,7 +99,7 @@ static void cfg(void) {
     if (atomic_load_explicit(&g_on, memory_order_acquire) >= 0) return;
     pthread_mutex_lock(&g_cfg_mu);   // a second first caller waits here, not reading the taps while the first one writes them
     if (atomic_load_explicit(&g_on, memory_order_relaxed) >= 0) { pthread_mutex_unlock(&g_cfg_mu); return; }
-    const char *e = pn_env_get("PN_AUDIO_FOLLOW");
+    const char *e = getenv("PN_AUDIO_FOLLOW");
     int on = e ? atoi(e) : 1;
     if (on < 0 || on > 2) on = 1;
     if (on) taps_init();
@@ -243,7 +246,7 @@ static int rs_run(as_t *s, int16_t *buf, int n, int cap, double r) {
     return m;
 }
 
-int pn_audio_follow(int index, int16_t *buf, int n, int cap) {
+static int old_audio_follow(int index, int16_t *buf, int n, int cap) {
     cfg();
     if (!g_on || index < 0 || index >= AS_R || n < 0) return n;
     as_t *s = g_st[index];
@@ -267,9 +270,7 @@ int pn_audio_follow(int index, int16_t *buf, int n, int cap) {
     return rs_run(s, buf, k, cap, p);
 }
 
-double pn_as_ratio(void) { uint64_t b = atomic_load_explicit(&g_t_bits, memory_order_relaxed); double r; memcpy(&r, &b, 8); return b ? r : 1.0; }
-
-void pn_as_resync(uint64_t now_ns) {
+static void old_as_resync(uint64_t now_ns) {
     cfg();
     if (g_on != 1 || atomic_load(&g_told)) return;
     uint64_t qb = atomic_load_explicit(&g_qs_bits, memory_order_relaxed); double q; memcpy(&q, &qb, 8);
@@ -279,14 +280,4 @@ void pn_as_resync(uint64_t now_ns) {
     atomic_store(&g_told, 1);   // #600: only said, not acted on; the sound keeps its speed (a frame rate cap below the game's rate is the usual reason)
     AS_LOG("peanuts: the game paused and restarted its sound twice within %.1f s while it ran at %.3f of its pace: it may keep its sound in step with its frames; "
            "the sound keeps its speed (PN_AUDIO_FOLLOW=2 follows the game's pace in full)", (now_ns - last) / 1e9, q);
-}
-
-void pn_as_force(double t) { pthread_mutex_lock(&g_mu); g_force = t > 0 ? t : 0; pthread_mutex_unlock(&g_mu); }
-
-void pn_as_reset(void) {
-    pthread_mutex_lock(&g_mu);
-    for (int i = 0; i < AS_R; i++) { free(g_st[i]); g_st[i] = NULL; }
-    g_hn = g_hw = 0; g_last_sample = g_last_step = g_last_log = g_prev_game = 0; g_t = 1.0; g_q = 1.0; g_qs = 1.0; atomic_store(&g_qs_bits, 0); g_e = 0; g_force = 0; was_coupled = 0; g_on = -1; atomic_store(&g_told, 0); atomic_store(&g_coupled, 0); atomic_store(&g_rs_t, 0);
-    atomic_store(&g_t_bits, 0); atomic_store(&g_game_ns, 0); atomic_store(&g_last_frame_ns, 0);
-    pthread_mutex_unlock(&g_mu);
 }
