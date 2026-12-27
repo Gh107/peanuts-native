@@ -540,6 +540,11 @@ impl PartsCache {
         s.main.is_some() || !s.shards.is_empty()
     }
 
+    /// Whether the main parts cache is open (so Phase 1 can write cold seed shader parts without touching shard state).
+    pub fn has_main(&self) -> bool {
+        self.lock().main.is_some()
+    }
+
     /// Whether a delta merged at the start is not in the main file yet.
     pub fn owes(&self) -> bool {
         self.owed.load(Relaxed)

@@ -4276,6 +4276,30 @@ typedef struct PnVkbProgramShaders {
 } PnVkbProgramShaders;
 
 /**
+ * Rich startup prewarm status snapshot exposed to the launcher UI.
+ */
+typedef struct PnVkbStartStatus {
+    /**
+     * 0 = idle, 1 = Tier 1 (essential/seed), 2 = Tier 2 (optional full shader library).
+     */
+    uint32_t stage;
+    /**
+     * 0 = not yet, 1 = Tier 1 milestone reached (voluntary "Ready to play" available).
+     */
+    uint32_t ready_to_play;
+    uint32_t done;
+    uint32_t total;
+    /**
+     * Rolling rate ETA in seconds, 0 when unknown.
+     */
+    uint32_t eta_s;
+    uint32_t threads;
+    uint32_t dedup_saved;
+    uint32_t tier1_done;
+    uint32_t tier1_total;
+} PnVkbStartStatus;
+
+/**
  * What the steps ask the replay for beyond [`PnVkbTexHost`].
  */
 typedef struct PnVkbPresentHost {
@@ -8105,7 +8129,26 @@ void pn_vkb_start_preparing(bool on);
 int64_t pn_vkb_start_progress(void);
 
 /**
- * The player starts the game anyway: what is made ahead of the start stops where it is.
+ * Writes the rich startup prewarm status snapshot to `out` (null-safe).
+ *
+ * # Safety
+ * `out` is null or points to a writable `PnVkbStartStatus`.
+ */
+void pn_vkb_start_status(struct PnVkbStartStatus *out);
+
+/**
+ * Writes `[stage, ready_to_play, done, total, eta_s, threads, dedup_saved, tier1_done, tier1_total]`
+ * into `out` up to `count` entries (null-safe).
+ *
+ * # Safety
+ * `out` is null or points to `count` writable `int32_t` elements.
+ */
+void pn_vkb_start_status_i32(int32_t *out,
+                             int count);
+
+/**
+ * The player starts the game anyway: stops both Phase 1 and Phase 2 prewarm cleanly and purges heap.
+ * Persisted caches are flushed on the launch thread as soon as in-flight workers exit.
  */
 void pn_vkb_start_skip(void);
 

@@ -14,12 +14,17 @@
 //! the game's start waits for those alone; the rest goes on in the background. Until a run has written down what it used, the
 //! start waits for the whole list: a first start with the profile's to its end, another at most `DM_VK_PREWARM_WAIT_S`.
 
+use super::cache;
+use super::compile;
 use super::compute_warm;
 use super::describe::*;
 use super::driver::log;
 use super::gate::pn_vkb_long_load;
 use super::layouts::PnVkbLayout;
-use super::make::{Host, host};
+use super::make::{self, Host, host};
+use super::parts_cache;
+use super::programs::programs;
+use super::slow_parts;
 use super::startup::{self, BUILDS};
 use super::table::{dispatch_ahead, draw_ahead};
 use super::threads::{start, stay_back};
@@ -166,6 +171,99 @@ impl Wait {
     }
 }
 
+const CHECKPOINT_EVERY_PIPELINES: u32 = 256;
+const CHECKPOINT_EVERY_NS: u64 = 20_000_000_000;
+const SCRATCH_MERGE_EVERY: u32 = 64;
+const CACHE_ONLY_MIN_LIST: u32 = 256;
+
+/// Whether a cold non-hot seed record should compile cache-only and immediately release its temporary handle.
+fn should_release_handle(cold_seed: bool, learned: bool, count: u32) -> bool {
+    cold_seed && !learned && count > CACHE_ONLY_MIN_LIST
+}
+
+/// Whether a cold startup prewarm checkpoint is due by pipeline count or elapsed time.
+fn checkpoint_due(since_checkpoint: u32, elapsed_ns: u64) -> bool {
+    since_checkpoint >= CHECKPOINT_EVERY_PIPELINES || elapsed_ns >= CHECKPOINT_EVERY_NS
+}
+
+/// Worker-local scratch `VkPipelineCache` merged into the main cache in batches when `!compile::is_locked()`.
+struct ScratchCache {
+    cache: Option<cache::Owned>,
+    pending: u32,
+    failed: bool,
+}
+
+impl ScratchCache {
+    fn new(enabled: bool) -> Self {
+        let cache = if enabled {
+            cache::Owned::new(&[])
+        } else {
+            None
+        };
+        let failed = enabled && cache.is_none();
+        Self {
+            cache,
+            pending: 0,
+            failed,
+        }
+    }
+
+    fn handle(&self) -> Option<u64> {
+        (!self.failed)
+            .then(|| self.cache.as_ref().map(cache::Owned::handle))
+            .flatten()
+    }
+
+    fn record_one(&mut self) {
+        if self.cache.is_none() || self.failed {
+            return;
+        }
+        self.pending += 1;
+        if self.pending >= SCRATCH_MERGE_EVERY {
+            self.flush(true);
+        }
+    }
+
+    fn flush(&mut self, recreate: bool) {
+        let Some(old) = self.cache.take() else {
+            return;
+        };
+        let was_dirty = self.pending > 0;
+        if was_dirty {
+            if !cache::merge_into_main(&old) {
+                log("prewarm: scratch pipeline cache merge failed; falling back to main cache");
+                self.failed = true;
+                self.pending = 0;
+                drop(old);
+                return;
+            }
+            self.pending = 0;
+        }
+        drop(old);
+        if recreate && !self.failed {
+            self.cache = cache::Owned::new(&[]);
+            if self.cache.is_none() {
+                self.failed = true;
+            }
+        }
+    }
+}
+
+impl Drop for ScratchCache {
+    fn drop(&mut self) {
+        self.flush(false);
+    }
+}
+
+/// Clears `Run::checkpointing` even if checkpointing panics.
+struct CheckpointGuard<'a>(&'a AtomicBool);
+
+impl Drop for CheckpointGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, SeqCst);
+    }
+}
+
 /// This start's list and how far it is.
 #[derive(Default)]
 struct Run {
@@ -176,6 +274,8 @@ struct Run {
     used: u32,
     /// Nothing else is made: the driver holds memory for each pipeline.
     only: bool,
+    /// Cold pipeline cache with a profile seed list.
+    cold_seed: bool,
     listed: u32,
     least_mb: u32,
     /// Even one thread is too many: all end.
@@ -196,6 +296,11 @@ struct Run {
     made: AtomicU32,
     there: AtomicU32,
     dropped: AtomicU32,
+    handles_released: AtomicU32,
+    checkpoints: AtomicU32,
+    since_checkpoint: AtomicU32,
+    last_checkpoint_ns: AtomicU64,
+    checkpointing: AtomicBool,
     memory_ns: AtomicU64,
     held_ns: AtomicU64,
 }
@@ -247,9 +352,12 @@ fn long(s: Option<&PnVkbPipelineShader>) -> bool {
 
 impl Run {
     /// Makes the next one; false: this thread is done.
-    fn step(&self, host: &'static Host, first: bool) -> bool {
+    fn step(&self, host: &'static Host, first: bool, scratch: &mut ScratchCache) -> bool {
         host.pause(!startup::counting());
         BUILDS.park();
+        if BUILDS.skipped() {
+            return false;
+        }
         let least = self.least_mb.into();
         let mut available = 0;
         if self.only {
@@ -286,7 +394,7 @@ impl Run {
         // what only older runs used holds memory the game may need: made only with memory to spare
         if self.only && self.order.spares(i, available, least) {
             add(&self.spared);
-        } else if !self.record(host, i) {
+        } else if !self.record(host, i, scratch) {
             std::mem::forget(taken); // (nothing was)
             return false;
         }
@@ -391,7 +499,7 @@ impl Run {
     }
 
     /// The pipeline of the record at place `i`; false: there is none, or the player starts the game anyway.
-    fn record(&self, host: &'static Host, i: u32) -> bool {
+    fn record(&self, host: &'static Host, i: u32, scratch: &mut ScratchCache) -> bool {
         let Some(r) = prewarm::record(i) else {
             return false;
         };
@@ -423,28 +531,116 @@ impl Run {
         let Some(_building) = BUILDS.enter() else {
             return false;
         };
+        let cache_only =
+            should_release_handle(self.cold_seed, self.order.learned(i), self.order.count);
         if let Some(shader) = shaders[COMPUTE] {
+            let retyped = masks(r.key);
+            if cache_only {
+                let module = shader.compute_module(retyped);
+                if module == 0 {
+                    return true;
+                }
+                let scratch_h = scratch.handle();
+                let made = make::compute_cache_only(
+                    host,
+                    scratch_h,
+                    shader,
+                    layout.layout,
+                    module,
+                    &retyped,
+                );
+                if scratch_h.is_some() {
+                    scratch.record_one();
+                }
+                if made {
+                    add(&self.handles_released);
+                    add(&self.since_checkpoint);
+                }
+                self.done(made);
+                return true;
+            }
             let d = Dispatch {
                 shader,
                 layout,
-                retyped: masks(r.key),
+                retyped,
             };
-            self.done(dispatch_ahead(host, d, r.hash));
+            let made = dispatch_ahead(host, d, r.hash);
+            if made {
+                add(&self.since_checkpoint);
+            }
+            self.done(made);
             return true;
         }
         let mut key = Key::of(r.key);
         key.state = key_ahead(key.state);
         if key.vertex.vin_static == u32::from(ahead.static_input) {
+            if cache_only {
+                let can_gpl = r.kind == PN_PREWARM_GRAPHICS
+                    && host.links()
+                    && programs().is_some_and(|p| {
+                        p.cache.has_main() && !p.classic() && !slow_parts::whole()
+                    });
+                if can_gpl && make::prepare(host, true, shaders, &layout, &key) {
+                    add(&self.handles_released);
+                    add(&self.since_checkpoint);
+                    self.done(true);
+                    return true;
+                }
+                if BUILDS.skipped() {
+                    return false;
+                }
+                let scratch_h = scratch.handle();
+                let made = make::graphics_cache_only(host, scratch_h, shaders, &layout, &key);
+                if scratch_h.is_some() {
+                    scratch.record_one();
+                }
+                if made {
+                    add(&self.handles_released);
+                    add(&self.since_checkpoint);
+                }
+                self.done(made);
+                return true;
+            }
             let d = Draw {
                 shaders,
                 layout,
                 key,
             };
-            self.done(draw_ahead(host, d, r.hash));
+            let made = draw_ahead(host, d, r.hash);
+            if made {
+                add(&self.since_checkpoint);
+            }
+            self.done(made);
         } else {
             add(&self.dropped); // for this driver: the other vertex input form's stays in the list
         }
         true
+    }
+
+    /// Triggers an incremental checkpoint during cold startup prewarm every 256 pipelines or 20 s.
+    fn maybe_checkpoint(&self, host: &Host, scratch: &mut ScratchCache) {
+        if !startup::counting() {
+            return;
+        }
+        let now = host.now();
+        let last = self.last_checkpoint_ns.load(SeqCst);
+        let since = self.since_checkpoint.load(SeqCst);
+        if !checkpoint_due(since, now.saturating_sub(last)) {
+            return;
+        }
+        if self
+            .checkpointing
+            .compare_exchange(false, true, SeqCst, SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let _guard = CheckpointGuard(&self.checkpointing);
+        scratch.flush(true);
+        self.since_checkpoint.store(0, SeqCst);
+        self.last_checkpoint_ns.store(now, SeqCst);
+        cache::checkpoint();
+        add(&self.checkpoints);
     }
 
     /// The last thread is done.
@@ -453,11 +649,19 @@ impl Run {
             // SAFETY: this thread's last line, terminated.
             log(&unsafe { CStr::from_ptr(guard::pn_guard_line()) }.to_string_lossy());
         }
-        let [made, there, dropped] =
-            [&self.made, &self.there, &self.dropped].map(|n| n.load(SeqCst));
+        let [made, there, dropped, released, checkpoints] = [
+            &self.made,
+            &self.there,
+            &self.dropped,
+            &self.handles_released,
+            &self.checkpoints,
+        ]
+        .map(|n| n.load(SeqCst));
+        let dedup = startup::dedup_saved();
+        let tier1_s = startup::tier1_elapsed_s();
         let s = |ns: u64| ns as f64 / 1e9;
         log(&format!(
-            "prewarm: {} of {} pipeline keys in {:.1} s on {threads} threads: {made} made, {there} already there, {dropped} dropped (shaders no longer in the library, another device's keys); the frame path waited {:.0} ms for them; threads waited {:.1} s for memory (DM_VK_PREWARM_MEM_MB), {:.1} s for a long compile (VKPG_HEAVY_MS)",
+            "prewarm: {} of {} pipeline keys in {:.1} s on {threads} threads: {made} made, {there} already there, {dropped} dropped (shaders no longer in the library, another device's keys), handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}; the frame path waited {:.0} ms for them; threads waited {:.1} s for memory (DM_VK_PREWARM_MEM_MB), {:.1} s for a long compile (VKPG_HEAVY_MS)",
             made + there + dropped,
             self.listed,
             s(host.now() - self.since),
@@ -535,14 +739,21 @@ fn masks(key: &[u8]) -> [u64; 5] {
 fn make_list(host: &'static Host) {
     let _running = Running;
     let Some(run) = RUN.get() else { return };
-    drop(run.threads.lock());
+    let spawned = *run.threads.lock().unwrap_or_else(PoisonError::into_inner);
     let first = run.tickets.fetch_add(1, SeqCst) == 0;
+    let use_scratch = run.cold_seed && !compile::is_locked() && spawned > 1 && cache::handle() != 0;
+    let mut scratch = ScratchCache::new(use_scratch);
     let mut more = true;
     while more {
         // (one that panics is over, and the thread takes the next)
-        one(|| more = run.step(host, first));
+        one(|| more = run.step(host, first, &mut scratch));
+        if more {
+            run.maybe_checkpoint(host, &mut scratch);
+        }
         stay_back();
     }
+    // Merge and drop worker-local scratch cache before signaling thread exit.
+    drop(scratch);
     let threads = *run.threads.lock().unwrap_or_else(PoisonError::into_inner);
     if run.ended.fetch_add(1, SeqCst) + 1 == threads {
         run.over(host, threads);
@@ -616,15 +827,18 @@ fn begin(host: &'static Host, cold: bool) {
         ));
     }
     WAITS_FOR_USED.store(wait == Wait::Used, SeqCst);
+    let now_ns = host.now();
     let run = RUN.get_or_init(|| Run {
         order,
         captures,
         used,
         only,
+        cold_seed: first,
         listed: known.records,
         least_mb: host.cfg().map_or(2048, |c| c.pso.prewarm_mem_mb),
         total_mb: now.total_mb,
-        since: host.now(),
+        since: now_ns,
+        last_checkpoint_ns: AtomicU64::new(now_ns),
         most_ns: if let Wait::All(most) = wait {
             most
         } else {
@@ -651,7 +865,7 @@ fn begin(host: &'static Host, cold: bool) {
         } else {
             order.count
         };
-        startup::count(total);
+        startup::begin_tier1(total, *up);
         log(&format!(
             "startup prewarm: preparing {total} pipeline keys before guest entry"
         ));
@@ -711,22 +925,52 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
     };
     let (since, for_used) = (host.now(), WAITS_FOR_USED.load(SeqCst));
     let done = || run.used_done.load(SeqCst);
-    while running() && !(for_used && (done() >= run.used || BUILDS.skipped())) {
-        if host.now() - since >= run.most_ns {
+    while running() {
+        if BUILDS.skipped() {
+            // Wait for every in-flight worker to exit so zero prewarm threads run during gameplay.
+            sleep(Duration::from_millis(5));
+            continue;
+        }
+        if for_used && done() >= run.used {
+            break;
+        }
+        if !for_used && host.now() - since >= run.most_ns {
             log("startup prewarm: the rest of the list follows in the background");
             break;
         }
         sleep(Duration::from_millis(5));
     }
     let keys = startup::counted();
+    let skipped = BUILDS.skipped();
+    if skipped {
+        cache::checkpoint();
+        add(&run.checkpoints);
+    } else {
+        let tier1_total = if for_used { run.used } else { run.order.count };
+        let tier1_done = if for_used {
+            done().min(tier1_total)
+        } else {
+            keys.min(tier1_total)
+        };
+        if let Some(elapsed_s) = startup::mark_tier1_ready(tier1_done, tier1_total) {
+            log(&format!(
+                "startup prewarm: Tier 1 ready ({tier1_done}/{tier1_total}) in {elapsed_s:.1} s: ready to play"
+            ));
+        }
+        parts_cache::purge();
+    }
+    let released = run.handles_released.load(SeqCst);
+    let checkpoints = run.checkpoints.load(SeqCst);
+    let dedup = startup::dedup_saved();
+    let tier1_s = startup::tier1_elapsed_s();
     if for_used {
         WAITS_FOR_USED.store(false, SeqCst);
         let made = used_made();
         log(&format!(
-            "Smoother next start: {made} of the {} pipelines the runs before used made before the game starts, in {:.2} s{}{}",
+            "Smoother next start: {made} of the {} pipelines the runs before used made before the game starts, in {:.2} s (handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}){}{}",
             run.used,
             (host.now() - since) as f64 / 1e9,
-            if BUILDS.skipped() {
+            if skipped {
                 " (Play anyway)"
             } else if made < run.used {
                 " (the threads stopped: memory)"
@@ -738,6 +982,12 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
             } else {
                 "; the rest of the list follows in the background"
             }
+        ));
+    } else {
+        log(&format!(
+            "startup prewarm: Phase 1 finished ({keys} keys) in {:.2} s (handles_released {released}, checkpoints {checkpoints}, dedup_saved {dedup}, tier1_ready_s {tier1_s:.1}){}",
+            (host.now() - since) as f64 / 1e9,
+            if skipped { " (Play anyway)" } else { "" }
         ));
     }
     keys.into()
@@ -852,5 +1102,29 @@ mod tests {
         assert_eq!(masks(&bytes[..16]), [1, 2, 0, 0, 0]);
         assert_eq!(masks(&bytes[..24]), [0; 5]);
         assert_eq!(masks(&[]), [0; 5]);
+    }
+
+    #[test]
+    fn cache_only_handle_release_applies_only_to_large_cold_non_hot_lists() {
+        assert!(should_release_handle(true, false, 257));
+        assert!(!should_release_handle(true, false, 256));
+        assert!(!should_release_handle(true, true, 5000));
+        assert!(!should_release_handle(false, false, 5000));
+    }
+
+    #[test]
+    fn checkpoint_triggers_by_count_or_time() {
+        assert!(!checkpoint_due(255, 19_999_999_999));
+        assert!(checkpoint_due(256, 0));
+        assert!(checkpoint_due(0, 20_000_000_000));
+    }
+
+    #[test]
+    fn scratch_cache_disabled_falls_back_to_none() {
+        let mut s = ScratchCache::new(false);
+        assert_eq!(s.handle(), None);
+        s.record_one();
+        s.flush(true);
+        assert_eq!(s.handle(), None);
     }
 }

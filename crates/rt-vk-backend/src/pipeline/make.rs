@@ -230,6 +230,7 @@ impl Host {
     }
 
     pub fn graphics(&self, cache: u64, info: &Graphics) -> Result<u64, i32> {
+        let _main = cache::read_main_if(cache);
         let mut p = 0;
         // SAFETY: the device's function, a create info whose pointers live through the call.
         let r = unsafe {
@@ -246,6 +247,7 @@ impl Host {
     }
 
     fn compute(&self, cache: u64, info: &Compute) -> Result<u64, i32> {
+        let _main = cache::read_main_if(cache);
         let mut p = 0;
         // SAFETY: as above.
         let r = unsafe {
@@ -515,6 +517,16 @@ fn enter(kind: u32, sh: &Shaders, key: &Key) -> Entered {
 /// The whole, optimized pipeline, with creation feedback for the line of a slow one: whether the cache had it and each
 /// stage's share. False: the driver is not asked, it crashed on it before.
 fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) -> bool {
+    whole_with_cache(host, d, ask, cache::handle(), out)
+}
+
+fn whole_with_cache(
+    host: &Host,
+    d: &mut Description,
+    ask: Ask,
+    cache_handle: u64,
+    out: &mut Made,
+) -> bool {
     static REFUSED: Few = Few::new();
     static MESH_SAID: Few = Few::new();
     static SLOW: Few = Few::new();
@@ -544,7 +556,7 @@ fn whole(host: &Host, d: &mut Description, ask: Ask, out: &mut Made) -> bool {
     let since = host.now();
     let build = builds::begin(c"whole graphics pipeline", [pre, fs]);
     let before = compile::in_driver();
-    let made = host.graphics(cache::handle(), &info);
+    let made = host.graphics(cache_handle, &info);
     super::gate::built(build);
     token.leave(true);
     let ns = host.now() - since;
@@ -839,6 +851,18 @@ fn compute(
     masks: &[u64; 5],
     ask: Ask,
 ) -> Made {
+    compute_with_cache(host, cs, layout, module, masks, ask, cache::handle())
+}
+
+fn compute_with_cache(
+    host: &Host,
+    cs: &PnVkbPipelineShader,
+    layout: u64,
+    module: u64,
+    masks: &[u64; 5],
+    ask: Ask,
+    cache_handle: u64,
+) -> Made {
     static TOO_LARGE: Few = Few::new();
     static REFUSED: Few = Few::new();
     static SLOW: Few = Few::new();
@@ -884,7 +908,7 @@ fn compute(
     }
     if only_try {
         let build = builds::begin(c"compute pipeline (cache probe)", [0, 0]);
-        out.pipeline = host.compute(cache::handle(), &info).unwrap_or(0);
+        out.pipeline = host.compute(cache_handle, &info).unwrap_or(0);
         super::gate::built(build);
         token.leave(out.pipeline != 0);
         STATS.tried(out.pipeline != 0, host.now() - since, false);
@@ -903,7 +927,7 @@ fn compute(
         Err(ERROR_INITIALIZATION_FAILED)
     } else {
         let build = builds::begin(c"compute pipeline", [key, 0]);
-        let made = host.compute(cache::handle(), &info);
+        let made = host.compute(cache_handle, &info);
         super::gate::built(build);
         made
     };
@@ -1016,6 +1040,66 @@ pub fn prepare(host: &Host, guarded: bool, sh: Shaders, layout: &PnVkbLayout, ke
     let made = d.map(|d| PARTS.link(host, &d, How::Prepare) != 0);
     token.leave(made.is_some());
     made == Some(true)
+}
+
+/// Compiles a graphics pipeline into `cache_override` (or the main cache) and immediately destroys
+/// the temporary `VkPipeline` handle without inserting into `DRAWS`.
+pub(super) fn graphics_cache_only(
+    host: &Host,
+    cache_override: Option<u64>,
+    sh: Shaders,
+    layout: &PnVkbLayout,
+    key: &Key,
+) -> bool {
+    let cache_handle = cache_override.unwrap_or_else(cache::handle);
+    let make = || {
+        let mesh = sh[MESH].is_some();
+        let kind = compile::kind(true, host.links(), mesh);
+        let mut token = enter(kind, &sh, key);
+        if token.answer() == PN_COMPILE_LEFT_OUT {
+            return false;
+        }
+        let Some(mut d) = Description::new(host, sh, layout, key, false) else {
+            return false;
+        };
+        let mut out = Made::default();
+        let back = whole_with_cache(host, &mut d, Ask::Prewarm, cache_handle, &mut out);
+        if out.pipeline != 0 {
+            host.destroy(out.pipeline);
+        }
+        token.leave(back);
+        out.pipeline != 0
+    };
+    catch_unwind(AssertUnwindSafe(make)).unwrap_or(false)
+}
+
+/// Compiles a compute pipeline into `cache_override` (or the main cache) and immediately destroys
+/// the temporary `VkPipeline` handle without inserting into `DISPATCHES`.
+pub(super) fn compute_cache_only(
+    host: &Host,
+    cache_override: Option<u64>,
+    cs: &PnVkbPipelineShader,
+    layout: u64,
+    module: u64,
+    retyped: &[u64; 5],
+) -> bool {
+    let cache_handle = cache_override.unwrap_or_else(cache::handle);
+    let make = || {
+        let out = compute_with_cache(
+            host,
+            cs,
+            layout,
+            module,
+            retyped,
+            Ask::Prewarm,
+            cache_handle,
+        );
+        if out.pipeline != 0 {
+            host.destroy(out.pipeline);
+        }
+        out.pipeline != 0
+    };
+    catch_unwind(AssertUnwindSafe(make)).unwrap_or(false)
 }
 
 /// # Safety

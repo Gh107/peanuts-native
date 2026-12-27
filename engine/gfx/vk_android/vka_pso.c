@@ -211,11 +211,11 @@ void vka_pso_cache_note_made(uint64_t build_ns) {
     pn_vkb_pipelines_note();
     if (build_ns > 1000000000ull) vka_pso_save(2);
 }
-// the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start
 void nxhost_prewarm_skip(void) {
     pn_vkb_start_skip();
 }
 int64_t nxhost_prewarm_progress(void) { return pn_vkb_start_progress(); }
+void nxhost_prewarm_status(int32_t *out, int count) { pn_vkb_start_status_i32(out, count); }
 static PnVkbPipelineCounts counts(void) {
     PnVkbPipelineCounts c;
     pn_vkb_pipeline_counts(&c);

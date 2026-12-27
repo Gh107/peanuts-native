@@ -51,6 +51,15 @@ const SURE: u64 = 16;
 /// A cache with no more bytes than these holds none: its header and some of the driver's own. (A part takes thousands.)
 const NOTHING: usize = 1024;
 
+/// Tier 1 milestone target when Phase 2 runs without a seed list.
+fn tier1_target(profile_len: usize, learned_len: usize) -> u32 {
+    if profile_len == 0 {
+        return learned_len as u32;
+    }
+    let share = (profile_len / 8).clamp(256, 2048);
+    (learned_len + share).min(profile_len + learned_len) as u32
+}
+
 /// Whether a cache of `bytes` that parts were compiled into has none of them. Not of one the driver says nothing of, or
 /// less than a header: nobody knows then.
 fn keeps_none(bytes: Option<usize>) -> bool {
@@ -89,6 +98,9 @@ struct Step {
     /// How many of both lists were prepared before.
     before: (u32, u32),
     total: u32,
+    /// Tier 1 milestone inside Phase 2 when Phase 1 did not already mark ready.
+    tier1_target: u32,
+    most_threads: u32,
     next: AtomicU32,
     /// Held while a program is given to a thread: the lowest one not done is known then.
     claims: Mutex<()>,
@@ -157,7 +169,11 @@ impl Step {
         }
         let done = self.made.load(SeqCst) + self.without.load(SeqCst);
         let done = done as u32 + self.left_out.load(SeqCst);
-        startup::start_count(self.total.saturating_sub(done));
+        let remaining = self.total.saturating_sub(done);
+        startup::begin_tier2(remaining, self.most_threads);
+        if !startup::ready_to_play() {
+            startup::set_tier1_total(self.tier1_target);
+        }
         self.shown.store(true, SeqCst);
     }
 
@@ -165,6 +181,21 @@ impl Step {
     fn count(&self) {
         if self.shown.load(SeqCst) {
             startup::step();
+        }
+        if !startup::ready_to_play() && self.tier1_target > 0 {
+            let done = (self.made.load(SeqCst) + self.without.load(SeqCst)) as u32
+                + self.left_out.load(SeqCst);
+            startup::update_tier1_done(done);
+            if done >= self.tier1_target
+                && let Some(elapsed_s) =
+                    startup::mark_tier1_ready(done.min(self.tier1_target), self.tier1_target)
+            {
+                log(&format!(
+                    "preparing shaders: Tier 1 ready ({}/{}) in {elapsed_s:.1} s: ready to play",
+                    done.min(self.tier1_target),
+                    self.tier1_target
+                ));
+            }
         }
     }
 
@@ -530,6 +561,17 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         log("preparing shaders: skipped under classic render passes (DM_VK_CLASSIC_RP=1)");
         return;
     }
+    if BUILDS.skipped() {
+        log("preparing shaders: skipped (Play anyway / Ready to play)");
+        return;
+    }
+    let force_all = cfg.is_some_and(|c| c.pso_prep >= 2);
+    if !force_all && programs.tier1_ok_valid() {
+        log(
+            "preparing shaders: skipped (Tier 1 already completed for this shader library and profile; DM_VK_PSO_PREP=2 prepares remaining Tier 2 shaders)",
+        );
+        return;
+    }
     let before = (
         programs.profile_done.load(SeqCst),
         programs.learned_done.load(SeqCst),
@@ -554,6 +596,11 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     let set = cfg.map_or(4, |c| c.pso_prep_threads);
     let explicit = programs.c.threads_set;
     let most = pn_prep_threads(set, explicit, host.available_mb() as u32, THREADS as i32);
+    let t1_target = if startup::ready_to_play() {
+        0
+    } else {
+        tier1_target(profile.len(), of_learned)
+    };
     let step: &'static Step = Box::leak(Box::new(Step {
         host,
         programs,
@@ -561,6 +608,8 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
         learned,
         before,
         total,
+        tier1_target: t1_target,
+        most_threads: most as u32,
         next: AtomicU32::new(0),
         claims: Mutex::default(),
         left: AtomicU32::new(NONE),
@@ -680,6 +729,21 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     pn_vkb_modules_allow_drop(false);
     let up = crew.up;
     let done = finish(step, up, step.low(up), persisted);
+    let mut wrote_tier1_ok = false;
+    if done == total {
+        programs.clear_tier1_ok();
+    } else if BUILDS.skipped()
+        && startup::ready_to_play()
+        && !PARTS.off.load(SeqCst)
+        && !step.failed.load(SeqCst)
+    {
+        wrote_tier1_ok = programs.write_tier1_ok();
+        if wrote_tier1_ok {
+            log(
+                "preparing shaders: wrote .tier1_ok marker; future starts will not re-block on Tier 2 unless DM_VK_PSO_PREP=2 or shader library/profile changes",
+            );
+        }
+    }
     if done < total && !PARTS.off.load(SeqCst) {
         let why = if BUILDS.skipped() {
             "skipped"
@@ -699,12 +763,15 @@ fn prepare(host: &'static Host, programs: &'static Programs) {
     drop(meanwhile);
     let count = |n: &AtomicU64| n.load(SeqCst);
     log(&format!(
-        "preparing shaders: done, {total} programs in {:.1} s ({} with their shader parts made, {} of them in under 3 ms: found in the cache; {} without: a shader the library lacks or the driver refused; {:.0} ms of compiles over {up} threads); {dropped} shader modules made for it dropped; budget: peak RssAnon {} MiB (baseline {base} MiB), peak shard {:.1} MiB, purges {}, recycles {}, shards {}, final MemAvailable {} MiB",
+        "preparing shaders: done, {total} programs in {:.1} s ({} with their shader parts made, {} of them in under 3 ms: found in the cache; {} without: a shader the library lacks or the driver refused; {:.0} ms of compiles over {up} threads); dedup_saved {}, tier1_ready_s {:.1}, tier1_ok {}; {dropped} shader modules made for it dropped; budget: peak RssAnon {} MiB (baseline {base} MiB), peak shard {:.1} MiB, purges {}, recycles {}, shards {}, final MemAvailable {} MiB",
         (host.now() - since) as f64 / 1e9,
         count(&step.made),
         count(&step.quick),
         count(&step.without),
         count(&step.ns) as f64 / 1e6,
+        startup::dedup_saved(),
+        startup::tier1_elapsed_s(),
+        i32::from(wrote_tier1_ok),
         budget.peak,
         count(&step.shard_peak) as f64 / 1048576.0,
         count(&step.purges),
@@ -876,7 +943,17 @@ pub extern "C" fn pn_vkb_programs_prepare() {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOTHING, keeps_none, works};
+    use super::{NOTHING, keeps_none, tier1_target, works};
+
+    #[test]
+    fn tier1_target_clamps_profile_share_and_handles_empty() {
+        assert_eq!(tier1_target(0, 0), 0);
+        assert_eq!(tier1_target(0, 120), 120);
+        assert_eq!(tier1_target(50, 0), 50);
+        assert_eq!(tier1_target(500, 10), 266);
+        assert_eq!(tier1_target(8000, 100), 1100);
+        assert_eq!(tier1_target(32_330, 500), 2548);
+    }
 
     #[test]
     fn a_cache_with_no_more_than_its_header_keeps_none() {
