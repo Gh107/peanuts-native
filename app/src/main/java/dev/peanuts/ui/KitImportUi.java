@@ -17,7 +17,8 @@ import dev.peanuts.build.PnkStore;
 
 /**
  * Use a kit file… (peanuts-docs/development/BUILD-KITS.md): the system's file picker for a `.pnk` kit archive or legacy build/mod kit `.zip`,
- * for a phone without internet. A `.pnk` kit goes the way of Import a file ({@link KitFile}); a `.zip` one through `Kits.importFile`. The pick comes back through MainActivity.onActivityResult → LibrarySettings.result → {@link #result}.
+ * for a phone without internet. A `.pnk` kit goes the way of Import a file ({@link KitFile}); a `.zip` one through `Kits.importFile`. The pick comes back through the page's onActivityResult
+ * (MainActivity, ModShareActivity) → LibrarySettings.result → {@link #result}.
  */
 public final class KitImportUi {
     private KitImportUi() {}

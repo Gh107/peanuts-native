@@ -459,7 +459,8 @@ there: in a zip by its entries, before anything is extracted, in a folder by its
    **Allow downloads** for the newest or **Use 1.0.0**. Nothing is fetched before the yes.
 3. The download fails: **Try again**, **Use a kit file…** or **Cancel**, with the reason. A kit that is on the phone is used instead.
 
-Without a kit the mod is not installed, and nothing is left of the try.
+Without a kit the mod is not installed, and nothing is left of the try. A page that goes away while it asks (closed, or made again by Android) is a
+Cancel. The file picker's result comes to the page that asked, or to the launcher's page made again since; **Add mod**'s page made again starts over.
 
 ### A mod that was added before
 

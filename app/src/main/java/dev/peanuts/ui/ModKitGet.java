@@ -5,8 +5,8 @@ import android.app.AlertDialog;
 import android.content.Context;
 
 import java.io.IOException;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
 import dev.peanuts.build.BuildLogBundle;
@@ -29,6 +29,10 @@ public final class ModKitGet {
     private enum Answer { ALLOW, HERE, FILE, AGAIN, CANCEL }
 
     private static boolean offered;   // in this run of the app, the player kept to the kit that is here: not asked again at the next mod
+    private static Activity asking;   // the page whose question, or whose picker for a kit file, waits for the player (the main thread only)
+
+    /** Whether an install waits for the player on this page (Add mod's: that install ends with the page, Gone, and must not be saved as one that goes on). Main thread */
+    public static boolean asks(Activity a) { return a == asking; }
 
     /** Off the UI thread. say: what goes on, for the row or the dialog that shows the install */
     public static ModPort port(Activity a, ModKits.Mod mod, Consumer<String> say) throws NoKit {
@@ -54,18 +58,23 @@ public final class ModKitGet {
             switch (ask(a, mod, newest, here, may, failed)) {
                 case ALLOW: Kits.allow(app, true); KitsAhead.schedule(app); break;
                 case HERE: offered = true; break;
-                case FILE: file(a); picked = true; break;
+                case FILE: picked = true; break;   // its pick has ended: the loop looks whether the kit is here now
                 case AGAIN: break;
                 default: throw new NoKit(mod.name + " was made for another version of the game, and its mod kit converts it. Without the kit nothing was changed.");
             }
         }
     }
 
-    /** The question, on the UI thread, and the player's answer; a page that goes away under it is a Cancel */
+    /** The question, on the UI thread, and the player's answer, after Use a kit file… at the pick's end; a page that goes away under it is a Cancel */
     private static Answer ask(Activity a, ModKits.Mod mod, ModKits.Kit k, ModPort here, boolean may, String failed) {
-        BlockingQueue<Answer> answer = new ArrayBlockingQueue<>(1);
+        CompletableFuture<Answer> answer = new CompletableFuture<>();   // the first one counts
         a.runOnUiThread(() -> {
-            if (a.isFinishing() || a.isDestroyed()) { answer.offer(Answer.CANCEL); return; }
+            if (a.isFinishing() || a.isDestroyed()) { answer.complete(Answer.CANCEL); return; }
+            boolean[] picks = {false};
+            Gone gone = new Gone(answer, picks);
+            a.registerActivityLifecycleCallbacks(gone);
+            asking = a;
+            answer.thenRun(() -> { asking = null; a.unregisterActivityLifecycleCallbacks(gone); });
             Sheet.Body box = new Sheet.Body(a);
             String size = BuildLogBundle.size(k.size);
             box.text(here != null ? mod.name + " installs with its mod kit. Version " + here.version + " is on this device. Allow downloads to install with the newest one."
@@ -74,22 +83,37 @@ public final class ModKitGet {
                     : "Version " + k.version + " of " + mod.name + "'s mod kit could not be downloaded" + (failed == null ? "." : " (" + failed + ")."));
             box.note("Kits come from Peanuts Native's releases on GitHub, and Settings turns downloads off again. The mod itself is never downloaded.");
             AlertDialog.Builder d = PUi.sheet(a, here != null ? mod.name + "'s mod kit" : may ? "Mod kit not downloaded" : mod.name + " needs its mod kit", box);
-            if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> answer.offer(may ? Answer.AGAIN : Answer.ALLOW)));
-            if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> answer.offer(Answer.HERE));
+            if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> answer.complete(may ? Answer.AGAIN : Answer.ALLOW)));
+            if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> answer.complete(Answer.HERE));
             else {
-                d.setNeutralButton("Use a kit file…", (x, w) -> answer.offer(Answer.FILE));
-                d.setNegativeButton("Cancel", (x, w) -> answer.offer(Answer.CANCEL));
+                d.setNeutralButton("Use a kit file…", (x, w) -> { picks[0] = true; KitImportUi.pick(a, null, () -> answer.complete(Answer.FILE)); });
+                d.setNegativeButton("Cancel", (x, w) -> answer.complete(Answer.CANCEL));
             }
-            d.setOnDismissListener(x -> answer.offer(here != null ? Answer.HERE : Answer.CANCEL));   // after a button's own answer, which is the first
+            d.setOnDismissListener(x -> { if (!picks[0]) answer.complete(here != null ? Answer.HERE : Answer.CANCEL); });   // after a button's own answer, which is the first
             d.show();
         });
-        try { return answer.take(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return Answer.CANCEL; }
+        try { return answer.get(); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return Answer.CANCEL; }
+        catch (ExecutionException e) { throw new IllegalStateException(e); }   // never: an answer is only ever completed
     }
 
-    /** Use a kit file…, and its end: the loop above looks whether the kit is here now */
-    private static void file(Activity a) {
-        BlockingQueue<Boolean> end = new ArrayBlockingQueue<>(1);
-        a.runOnUiThread(() -> KitImportUi.pick(a, null, () -> end.offer(true)));
-        try { end.take(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    /**
+     * The page goes under its question: Android takes a destroyed page's dialogs away without their dismiss listener, so nothing else would end the wait, and with it
+     * the install. Under the file picker the launcher's page may be made again, and the new one gets the file (LibrarySettings.result): the wait goes on for it. Add mod's
+     * page made again starts over
+     */
+    private static final class Gone implements android.app.Application.ActivityLifecycleCallbacks {
+        private final CompletableFuture<Answer> answer;
+        private final boolean[] picks;
+        Gone(CompletableFuture<Answer> answer, boolean[] picks) { this.answer = answer; this.picks = picks; }
+        @Override public void onActivityDestroyed(Activity x) {
+            if (!picks[0] || x.isFinishing() || x instanceof dev.peanuts.mods.ModShareActivity) answer.complete(Answer.CANCEL);
+        }
+        @Override public void onActivityCreated(Activity x, android.os.Bundle b) {}
+        @Override public void onActivityStarted(Activity x) {}
+        @Override public void onActivityResumed(Activity x) {}
+        @Override public void onActivityPaused(Activity x) {}
+        @Override public void onActivityStopped(Activity x) {}
+        @Override public void onActivitySaveInstanceState(Activity x, android.os.Bundle b) {}
     }
 }

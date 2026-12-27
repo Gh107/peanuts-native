@@ -40,7 +40,8 @@ public final class ModShareActivity extends Activity {
     private boolean installing;         // the copy is the install's now
 
     // Android relaunches the page on changes it cannot opt out of (an app's assets changing while memory is short): the old page stops its copy and drops it,
-    // the new one starts over. An install already running goes on in the app, and its end shows as a toast.
+    // the new one starts over. An install already running goes on in the app, and its end shows as a toast; one that waits for an answer about its mod kit ends
+    // with the page (ModKitGet), and the new one starts over too.
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -184,7 +185,13 @@ public final class ModShareActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putBoolean("installing", installing);
+        out.putBoolean("installing", installing && !dev.peanuts.ui.ModKitGet.asks(this));
+    }
+
+    /** The mod kit question's Use a kit file… (ModKitGet): its picker was opened from this page */
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        dev.peanuts.ui.LibrarySettings.result(this, request, result, data);
     }
 
     @Override protected void onDestroy() {
