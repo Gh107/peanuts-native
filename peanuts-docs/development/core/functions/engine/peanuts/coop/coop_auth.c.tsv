@@ -1,0 +1,23 @@
+kind	name	function	commit	fate	where	test	why
+function	cauth_frame_tag			moved	crates/rt-horizon/src/coop_auth.rs::cauth_frame_tag	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	cauth_link_keys			moved	crates/rt-horizon/src/coop_auth.rs::cauth_link_keys	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	cauth_proof			moved	crates/rt-horizon/src/coop_auth.rs::cauth_proof	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	cauth_replay_ok			moved	crates/rt-horizon/src/coop_auth.rs::cauth_replay_ok	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	cauth_udp_tag			moved	crates/rt-horizon/src/coop_auth.rs::cauth_udp_tag	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	cct_eq			moved	crates/rt-horizon/src/coop_auth.rs::cct_eq	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	chkdf_expand			moved	crates/rt-horizon/src/coop_auth.rs::expand	crates/rt-horizon/src/coop_auth.rs::the_key_derivation_gives_the_answers_of_rfc_5869	
+function	chkdf_extract			moved	crates/rt-horizon/src/coop_auth.rs::hmac	crates/rt-horizon/src/coop_auth.rs::the_key_derivation_gives_the_answers_of_rfc_5869	
+function	chmac_end			moved	crates/rt-horizon/src/coop_auth.rs::tag	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	chmac_key			moved	crates/rt-horizon/src/coop_auth.rs::set_key	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	chmac_once			moved	crates/rt-horizon/src/coop_auth.rs::hmac	crates/rt-horizon/src/coop_auth.rs::the_mac_gives_the_answers_of_rfc_4231	
+function	chmac_start			gone			replaced by a clone of the hashed inner pad in coop_auth.rs::Hmac::tag
+function	coop_room_format			moved	crates/rt-horizon/src/coop_auth.rs::coop_room_format	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	coop_room_new			moved	crates/rt-horizon/src/coop_auth.rs::coop_room_new	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	coop_room_normalize			moved	crates/rt-horizon/src/coop_auth.rs::coop_room_normalize	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	croom_keys			moved	crates/rt-horizon/src/coop_auth.rs::croom_keys	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	csha256			gone			replaced by the sha2 crate
+function	csha_final			gone			replaced by the sha2 crate
+function	csha_init			gone			replaced by the sha2 crate
+function	csha_update			gone			replaced by the sha2 crate
+function	cwipe			moved	crates/rt-horizon/src/coop_auth.rs::cwipe	tests/test_coop_auth_old_c.py::TestCoopAuthOldC.test_same_bytes_as_the_old_c	
+function	sha_block			gone			replaced by the sha2 crate

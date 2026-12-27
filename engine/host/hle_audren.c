@@ -17,6 +17,7 @@
 #include "../include/pn_rt_env.h"
 #include "../include/pn_horizon.h"
 #include "../include/pn_scheduler.h"   // PEANUTS: the update rule (h_ars_Update) is crates/rt-scheduler's; every host links it, and so does t_audren_hold (engine/host/tests/Makefile)
+#include "../peanuts/peanuts_audiosync.h"   // PEANUTS: the output follows the game's pace (render_main)
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -26,7 +27,6 @@
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size);
 void dm_guest_thread_join(void *tt);
 unsigned dm_pcmout_depth(void *k);
-__attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int cap);   // PEANUTS: absent in a build without engine/peanuts
 
 // P_SIZE: bytes of the game's AudioRendererParameter copied before the two fields are changed. SDK 16's struct is 0x38 bytes; SDK 8's (Link's Awakening) has one more word,
 // its revision at +0x38: copying only 0x38 left the revision uninitialized and the SDK rejected it (CheckValidRevision, Result 0x499). The SDK reads only its own size of the copy
@@ -172,10 +172,10 @@ static void render_main(void *arg) {
         int n = got ? got : 240;
         gbuf *b = free_list[--nfree];
         if (got) memcpy(b->ptr, src, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);
-        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * PN_AUDIO_RENDER_STEP_NS / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
+        { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX, now_ns()); next += (int64_t)(f - n) * PN_AUDIO_RENDER_STEP_NS / 240; n = f; }   // stretched to the game's pace (engine/peanuts/peanuts_audiosync.h); the clock paces the frames played
         b->size = (uint64_t)n * 4;
         render_unlock();   // render lock (see above)
-        if (!n) { free_list[nfree++] = b; continue; }   // nothing to play yet (the stretch fills its look-ahead, peanuts_audiosync.c)
+        if (!n) { free_list[nfree++] = b; continue; }   // nothing to play yet (the stretch fills its look-ahead, rt-scheduler audio_follow)
         if (!dm_pcmout_append(out, b)) free_list[nfree++] = b;
         else PN_SCHED(pn_sched_audio_gap_appended(&st, now_ns()), (void)0);
         PnAudioGapReport sr = {0}; if (PN_SCHED(pn_sched_audio_gap_report(&st, 2000, &sr), ((void)sr, false))) LOG("audren: renderer %d: longest gap between blocks handed to the output %.1f ms; render lock wait mean %.2f ms / max %.1f ms (last %llu frames)", ar_index(a), sr.gap_max_ms, sr.lock_mean_ms, sr.lock_max_ms, (unsigned long long)sr.frames);

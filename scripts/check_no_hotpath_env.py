@@ -33,7 +33,6 @@ ALLOWLIST_MAX = 20
 # Files outside DENY_ROOTS that are checked by name (Peanuts host services, coop, net, profile, mod libraries).
 MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/coop/coop.h",
-    "engine/peanuts/coop/coop_auth.c",
     "engine/peanuts/coop/coop_disc.c",
     "engine/peanuts/coop/coop_int.h",
     "engine/peanuts/coop/coop_ldn.c",
@@ -53,7 +52,6 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/peanuts.c",
     "engine/peanuts/peanuts.h",
     "engine/peanuts/peanuts_amiibo.c",
-    "engine/peanuts/peanuts_audiosync.c",
     "engine/peanuts/peanuts_audiosync.h",
     "engine/peanuts/peanuts_audiovoice.c",
     "engine/peanuts/peanuts_cheats.h",

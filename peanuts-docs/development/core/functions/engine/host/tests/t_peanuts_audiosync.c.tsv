@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	check			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py
+function	main			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py
+function	play			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py
+function	play_elapsed			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py
+function	sine			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py
+function	start			gone			replaced by the tests in crates/rt-scheduler/src/audio_follow.rs and tests/test_audio_follow_old_c.py

@@ -432,22 +432,22 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Found on:** [DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition](../../games/01006C300E9F0000/README.md).
 - **Check:** `audren: rendered 12000 frames, N of them not silent` shows whether a game's sound reaches the output.
 
-<!-- the sound follows the game's pace (engine/peanuts/peanuts_audiosync.c) -->
+<!-- the sound follows the game's pace (crates/rt-scheduler/src/audio_follow.rs) -->
 ### A game that keeps its sound in step with its frames
 
 - **Symptom:** short dropouts in cutscenes and heavy scenes, 85–115 ms of exact zeros every few seconds (every 0.5 s at 47 fps), each with a one-frame volume ramp down before and up after; the output has no underruns and every rendered frame sounds.
 - **Cause:** the game's timeline counts frames, while its sound plays in real time. Below its frame rate (a panel slower than 60 Hz: the AYN Thor's measures 59.84 Hz; dropped frames) the timeline falls behind the sound, and the game resyncs: it sets the volume of a synced stream's voices to 0, pauses them (`nn::audio::SetVoicePlayState`) and starts them again about 70 ms later, each time the sound is about 100 ms ahead.
 - **Fix:** the host plays the renderer's output at the game's pace (presented frames / the game's frame rate, against real time, and the sound's lead): within 1 % for every game (a resampler, inaudible), which is the default (`PN_AUDIO_FOLLOW=1`). Following fully (a WSOLA time-stretch, pitch kept) is `PN_AUDIO_FOLLOW=2` only: 0.1.8 also turned it on for a game seen pausing and restarting a group of voices within 300 ms twice within 60 s while it ran slow, kept in `<DM_TEMP>/audio_follow`, which slowed the sound under a frame rate cap (below). `PN_AUDIO_FOLLOW=0` off.
 - **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md) 1.4.1 on the AYN Thor.
-- **Check:** `t_peanuts_audiosync` (`make -C engine/host/tests GAME=<id> peanuts-host`); on the phone the log's `peanuts: the sound follows the game's pace` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
+- **Check:** the tests of `rt-scheduler` `audio_follow.rs` and `tests/test_audio_follow_old_c.py`; on the phone the log's `peanuts: the sound follows the game's pace` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
 
 ### Sound slowed and stretched under a frame rate cap (0.1.8)
 
 - **Symptom:** with a frame rate cap below the game's own rate (Breath of the Wild or Tears of the Kingdom with the 60 fps rows at a 30 to 45 fps cap), the sound plays slower than normal, stretched, with an echo or crackling; at the game's full rate it is normal. `PN_AUDIO_FOLLOW=0` brings it back. Since 0.1.8; GitHub issue #600 (and #592, #627, #730, #768).
 - **Cause:** under the cap the game runs slower than real time and resyncs its sound, which the automatic mode of [the section above](#a-game-that-keeps-its-sound-in-step-with-its-frames) took as a game that keeps its sound in step with its frames: it then followed the game's pace in full, down to 0.5, and kept that finding for every later start in `<DM_TEMP>/audio_follow`.
-- **Fix:** the automatic mode keeps to the inaudible 1 % (the finding is logged once, `the sound keeps its speed`); an `audio_follow` file from 0.1.8 is ignored; full following is `PN_AUDIO_FOLLOW=2` only (`peanuts_audiosync.c`).
+- **Fix:** the automatic mode keeps to the inaudible 1 % (the finding is logged once, `the sound keeps its speed`); an `audio_follow` file from 0.1.8 is ignored; full following is `PN_AUDIO_FOLLOW=2` only (`rt-scheduler` `audio_follow.rs`).
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) and [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md), several phones.
-- **Check:** `t_peanuts_audiosync`: a game at 0.85 of its pace with two resyncs stays at the inaudible tempo, and an old finding does not turn full following on.
+- **Check:** `rt-scheduler` `automatic_keeps_to_the_inaudible_part_whatever_the_game_shows`: a game at 0.85 of its pace with two resyncs stays at the inaudible tempo.
 
 ### Sound held 1 % slow in a game on an elapsed-time frame step under a cap (Android)
 
@@ -455,7 +455,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** the game's pace for the audio output counted 1 / (the game's frame rate) of game time a presented frame (`pn_as_frame`). A game on an elapsed-time frame step (`dm_fps_elapsed_step`: its frame-rate hooks advance the world by the time between frames) runs in real time at any cap, so at a 30 cap it counted half the game time it played.
 - **Fix:** for such a game each presented frame adds the real time since the one before, at most 1/15 s (`pn_as_frame_ns`, from `peanuts_tick`); other games are counted as before.
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) 1.4.3 on a Lenovo TB520FU.
-- **Check:** `t_peanuts_audiosync`: a game on an elapsed-time frame step presenting at 30 fps counts 0.993 of real time as game time (0.507 counted at 1 / 60 a frame, which fails the check). On the tablet, Tears of the Kingdom at a 30 cap for 2 minutes (30.2 fps): the pace lines read the game at 0.998 of real time (median of 33; 0.95 to 1.01) and the tempo 0.998 (0.994 to 1.000), against 0.52 and a tempo held 1 % slow before.
+- **Check:** `rt-scheduler` `in_full_the_tempo_is_the_games_pace`: a game presenting at 30 fps, counted by the time between frames, keeps a tempo near 1. On the tablet, Tears of the Kingdom at a 30 cap for 2 minutes (30.2 fps): the pace lines read the game at 0.998 of real time (median of 33; 0.95 to 1.01) and the tempo 0.998 (0.994 to 1.000), against 0.52 and a tempo held 1 % slow before.
 
 ### Sound held 1 % slow in an Unreal game under a cap the engine holds (Android)
 
@@ -479,7 +479,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** the follower counts each presented frame as 1 / `nvn_game_fps` of game time. That is the game's pace only for a game that steps by frames: one that steps by measured time keeps real time whatever it presents, so at 51 fps under a 60 limit it was read as a game at 0.86, and the automatic mode, which slows the sound by at most 1 %, let the lead grow to the 0.4 s reset.
 - **Fix:** the profile key `audio_clock own` (`peanuts.c` `audio_clock_own`; `DM_AUDIO_CLOCK=own` / `frames` overrides it): `peanuts_tick` counts each presented frame by the real time since the one before, at most 1/15 s (`pn_as_frame_ns`), the path a game on an elapsed-time frame step or an Unreal main takes without a key (see the two entries above), so the sound keeps real time. Only for a game shown to step by measured time: a game that steps by frames (Fire Emblem: Three Houses steps each update by 1/60 s) runs slower than real time when frames are dropped, and the follower's frame count is the closer pace for it. Without the key every game is counted as before.
 - **Found on:** Red Dead Redemption (`01007820196A6000`, RAGE's `TIME::Update` adds the tick delta) with 60 fps rows on the AYN Thor: a lead of median 188 ms, up to 392 ms, and 28 underruns in 16 minutes counted by frames; tempo 1.000, its game clock at 0.994 of real time and no underruns in 18 minutes with its frames not counted.
-- **Check:** `t_peanuts_audiosync`: frames counted by real time keep the game's pace at 1 at any frame rate (the elapsed-time case above); the key only chooses that path in `peanuts_tick`.
+- **Check:** `rt-scheduler` `in_full_the_tempo_is_the_games_pace`: frames counted by real time keep the game's pace at 1 at any frame rate (the elapsed-time case above); the key only chooses that path in `peanuts_tick`.
 
 ### Audio pace drift under a frame cap
 
@@ -487,7 +487,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** `peanuts_tick()` passed `nvn_game_fps()` (60) to `pn_as_frame()` even when `nxhost_fps_limit_get()` (a 30 fps cap, or a cutscene `flag_cap_u8`) paced the game at 30 fps, so the audio follower took 30 fps for half-speed slow-down.
 - **Fix:** `peanuts.c` clamps the frame rate it passes to `pn_as_frame()` to `nxhost_fps_limit_get()`. The renderer update's wait for the render thread (`h_ars_Update`, `DM_AUDREN_WAIT`) stays as it was: up to 15 ms, so a held update with effects does not render a catch-up frame that runs its voices 5 ms ahead (the Fire Emblem: Three Houses / Animal Crossing crackle); renderers without effects are not held since #1917.
 - **Found on:** [Xenoblade Chronicles 2](../../games/0100E95004038000/README.md) 2.1.0, [Xenoblade Chronicles: Definitive Edition](../../games/0100FF500E34A000/README.md) 1.1.2, and [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) 2.2.1 on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
-- **Check:** `t_peanuts_audiosync` checks that a 30 fps capped stream passed with `game_fps = 30` stays at tempo 1.000 without drift.
+- **Check:** `rt-scheduler` `in_full_the_tempo_is_the_games_pace`: a 30 fps capped stream passed with `game_fps = 30` stays near tempo 1.
 
 ### No virtual audio input devices (SDK 22)
 

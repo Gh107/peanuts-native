@@ -1,4 +1,4 @@
-// the audio renderer's output follows the game's pace (peanuts_audiosync.c).
+// the audio renderer's output follows the game's pace (crates/rt-scheduler audio_follow.rs).
 // A Switch game whose logic counts frames runs its timeline at 1/60 s per presented frame, while its sound plays in real time. On the console both come from one
 // clock and the game holds its frame rate. Here the panel can refresh slower than 60 Hz (the AYN Thor: 59.84 Hz) and a heavy scene runs slower than 60 fps, so
 // the frame timeline falls behind the sound. A game that keeps a sound in step with its timeline catches up itself: Super Mario Odyssey pauses its synced
@@ -20,12 +20,6 @@ void pn_as_frame(uint64_t now_ns, int fps);
 void pn_as_frame_ns(uint64_t now_ns, uint64_t dt_ns);
 // The render thread of renderer `index`: `n` stereo int16 frames of the renderer's 48 kHz output in buf, replaced by what to play now, at the game's pace (at
 // most `cap` frames; 0 while the stretch fills its look-ahead). Returns the number of frames now in buf
-int pn_audio_follow(int index, int16_t *buf, int n, int cap);
-// The tempo the output follows now (1 = real time); for the log and the tests
-double pn_as_ratio(void);
+int pn_audio_follow(int index, int16_t *buf, int n, int cap, uint64_t now_ns);
 // A group of the game's voices was paused and started again within 300 ms (peanuts_audiovoice.c, the game's thread)
 void pn_as_resync(uint64_t now_ns);
-// For the tests: forget every state (renderers, frames, tempo) and read PN_AUDIO_FOLLOW again
-void pn_as_reset(void);
-// For the tests: the tempo is `t` from now on (no measurement), or measured again with t <= 0
-void pn_as_force(double t);

@@ -1,0 +1,19 @@
+kind	name	function	commit	fate	where	test	why
+function	bessel_i0			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::bessel_i0	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	cfg			moved	crates/rt-scheduler/src/audio_follow.rs::setup	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	clampd			gone			replaced by f64::clamp
+function	mono_ns			gone			replaced by the caller's now_ns (hle_audren.c render_main)
+function	pn_as_force			gone			dead: only the C test called it
+function	pn_as_frame			moved	crates/rt-scheduler/src/audio_follow.rs::pn_as_frame	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	pn_as_frame_ns			moved	crates/rt-scheduler/src/audio_follow.rs::pn_as_frame_ns	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	pn_as_ratio			gone			dead: only the C test called it
+function	pn_as_reset			gone			dead: only the C test called it
+function	pn_as_resync			moved	crates/rt-scheduler/src/audio_follow.rs::pn_as_resync	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	pn_audio_follow			moved	crates/rt-scheduler/src/audio_follow.rs::pn_audio_follow	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	rs_run			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::resample	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	s16			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::to_i16	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	taps_init			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::taps	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	tempo_step			moved	crates/rt-scheduler/src/audio_follow.rs::tempo	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	ws_best			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::best	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	ws_push			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::push	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	
+function	ws_run			moved	crates/rt-scheduler/src/audio_follow/stretch.rs::stretch	tests/test_audio_follow_old_c.py::TestAudioFollowOldC.test_same_samples_and_log_as_the_old_c	

@@ -164,6 +164,42 @@ pub fn sparse_3d_standard() -> bool {
     *ON.get_or_init(|| switch("DM_SPARSE3D_STD").unwrap_or(true))
 }
 
+/// `PN_AUDIO_FOLLOW`: how far the sound follows the game's pace, 0 off, 1 within 1 % (the default), 2 in full (`rt-scheduler`
+/// `audio_follow`).
+pub fn audio_follow() -> u8 {
+    get_var("PN_AUDIO_FOLLOW").map_or(1, |v| follow_mode(&v))
+}
+
+/// As C's `atoi` read it: 0 for text that is no number. Another number is the default.
+fn follow_mode(value: &str) -> u8 {
+    let value = value.trim_start();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    match digits[..end.unwrap_or(digits.len())].trim_start_matches('0') {
+        "" => 0,
+        "2" if !value.starts_with('-') => 2,
+        _ => 1,
+    }
+}
+
+#[test]
+fn how_far_the_sound_follows() {
+    for (value, mode) in [
+        ("0", 0),
+        ("1", 1),
+        (" 2", 2),
+        ("+02x", 2),
+        ("", 0),
+        ("on", 0),
+        ("-2", 1),
+        ("-0", 0),
+        ("3", 1),
+        ("20", 1),
+    ] {
+        assert_eq!(follow_mode(value), mode, "{value:?}");
+    }
+}
+
 /// Initializes the single-boundary process environment snapshot if not yet initialized.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_env_init() {

@@ -315,7 +315,7 @@ static void refresh(void) {
 void peanuts_tick(void) {
     pn_ft_note();   // the frame time first: it runs whatever the rest of this tick does
     pn_graph_frame(nxhost_overlay_set, nxhost_overlay_state);   // the overlay graph's new bar (rt-companion graph.rs)
-    {   // the game's pace for the audio output (peanuts_audiosync.c). A game on an elapsed-time frame step (hle.h dm_fps_elapsed_step) advances by the time between
+    {   // the game's pace for the audio output (rt-scheduler audio_follow.rs). A game on an elapsed-time frame step (hle.h dm_fps_elapsed_step) advances by the time between
         // frames (at most 1/15 s, as its hooks catch up), so its game time is real time at any cap; so does an Unreal game (dm_fps_lock_unreal), whose engine steps
         // by elapsed time itself, at a cap the host writes into its frame limit (LEGO Horizon Adventures at 45) or below its rate. A game whose step the FPS plan
         // writes (time_step_pair_f32, Super Mario Bros. Wonder) advances by the steps the plan gave it

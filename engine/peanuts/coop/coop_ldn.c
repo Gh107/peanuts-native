@@ -169,7 +169,7 @@ int coop_cfg_parse_ex(coop_cfg *c, const char *coop, const char *uid, const char
     if (room && *room) {
         if (!coop_room_normalize(room, c->room)) { snprintf(err, errn, "DM_COOP_ROOM: a room code is 16 letters and digits, XXXX-XXXX-XXXX-XXXX as the host's log shows it"); return -1; }
     } else if (c->role == COOP_ROLE_JOIN) { snprintf(err, errn, "DM_COOP_INTERNET=1: joining needs the host's room code (DM_COOP_ROOM=XXXX-XXXX-XXXX-XXXX)"); return -1; }
-    else { coop_room_new(c->room); c->room_new = 1; }
+    else { coop_room_new(c->room, cplat_random); c->room_new = 1; }
     if (relay && *relay) {
         const char *re = relay + strlen(relay), *colon = memchr(relay, ':', (size_t)(re - relay)), *ie = colon ? colon : re;
         port = COOP_RELAY_PORT_DEFAULT;

@@ -8,10 +8,12 @@ Peanuts Co-op carries a game's local wireless mode between devices on the same n
 | `coop_ldn.c` | the nn::ldn state machine and the 0x480-byte NetworkInfo the host builds; scan and connect over the transport |
 | `coop_vnet.c` | the game's UDP sockets on a virtual 169.254.S.0/24 (descriptors 0x100 and up; the host is .1, a station with node id k is .k+1) |
 | `coop_mpnet.c` | the transport between the devices: a star of TCP control links around the host, game datagrams over UDP |
-| `coop_auth.c` | internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) |
 | `coop_disc.c` | DNS-SD discovery (Apple and Windows; Peanuts Local finds rooms through the app's own beacon instead) |
 | `coop_plat.c` | sockets, threads, locks, time and randomness |
 | `coop_int.h` | what the files share; not for the host |
+
+Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust, `crates/rt-horizon/src/coop_auth.rs`, so a program that
+builds these files links `librt_host.a` too.
 
 ## How it is used
 
@@ -28,7 +30,7 @@ Peanuts Co-op carries a game's local wireless mode between devices on the same n
 - **Roles.** The host is the LDN access point and listens on its control port (47600 unless the start line names another) only while the
   game hosts. A station dials it, asks for its NetworkInfo, then joins; the host checks the network, the passphrase, the game build and the
   mods value before it accepts. Game datagrams between the virtual addresses go over UDP; broadcasts reach every other node.
-- **Names on the wire.** The DNS-SD service type (`COOP_SERVICE`), its instance names and the room code's key salt (`coop_auth.c`) are the
+- **Names on the wire.** The DNS-SD service type (`COOP_SERVICE`), its instance names and the room code's key salt (`coop_auth.rs`) are the
   protocol's own and stay as they are: other builds of the protocol, the PC hosts of Link Play among them, use the same.
 - **What games ask of the sockets.** Datagram sockets only (a stream socket stays offline). `fcntl`'s `O_NONBLOCK` is Linux's 0x800, as
   `nn::socket` numbers it (FreeBSD's 4 is taken too); `MSG_DONTWAIT` and the socket options are FreeBSD's. `connect` gives a
@@ -66,5 +68,8 @@ are zero hashes the same either way, so other builds of the protocol agree for s
 - `coop-links` (`t_coop_links.c`, Linux, with ASan and UBSan): a station that stops reading (its datagrams dropped past 64 KiB, the link kept),
   links that never join (4 per address; in a full host the address with the most of them gives up its oldest, at most 8 a poll), and malformed frames and NetworkInfos fed straight to
   `host_frame`, `station_frame`, `conn_read` and `cldn_info_sane`; then a 3 s fuzz. `coop-fuzz SECS=60` fuzzes longer.
+
+`python3 -m unittest tests/test_coop_auth_old_c.py`: internet play's room code, keys and tags against the C they replaced, and whole sessions on 127.0.0.1
+between a build with that C and one with the Rust, each as host and as visitor.
 
 `LICENSE` is in this folder. The relay UDP extension parts come from Recompia (GPL-3.0); the folder ships as part of the GPL-3.0-or-later APK.
