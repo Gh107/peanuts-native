@@ -143,6 +143,12 @@ mod platform {
     #[unsafe(no_mangle)]
     pub static mut g_t0_ns: u64 = 0;
 
+    // DM_HITCH_DUMP's clock: engine/host/hle_thread.c owns the hitch dump thread and this
+    // variable, and desktop-host's Rust platform layer does not compile that host unit. The
+    // replay's present path (vka_present.c) still stores it after vkQueuePresentKHR.
+    #[unsafe(no_mangle)]
+    pub static dm_present_ns: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
     pub fn init_runtime() {
         let t = plat_abs_time();
         unsafe {
@@ -637,6 +643,12 @@ mod platform {
     // The replay's GL layer, vka_gl.c, needs EGL and is left out of this build. Since the NVN
     // split (#3472) the NVN files call it with no weak defaults, so these answer as a build
     // without a GL layer: no shareable GL texture, no GL fence.
+    // vka_gl.c also owns this flag (read by vka_dev.c's tail check); no GL texture is ever
+    // bound here, so it stays clear.
+    #[unsafe(no_mangle)]
+    pub static vka_gl_any_bind: core::sync::atomic::AtomicI32 =
+        core::sync::atomic::AtomicI32::new(0);
+
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn nvn_gl_tex_desc(_name: u32, _d: *mut c_void) -> c_int {
         note("nvn_gl_tex_desc");
@@ -840,6 +852,15 @@ mod platform {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn crash_set_wait_dump(_hook: Option<unsafe extern "C" fn()>) {
         note("crash_set_wait_dump");
+    }
+
+    // engine/host/crash.c owns this registration; desktop-host answers crash hooks as stubs
+    // (crash_install above), so there is no signal handler to call the compile note back.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn crash_set_compile_note(
+        _note: Option<unsafe extern "C" fn(c_int, u64, u64)>,
+    ) {
+        note("crash_set_compile_note");
     }
 
     #[unsafe(no_mangle)]

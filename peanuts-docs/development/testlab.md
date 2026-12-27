@@ -14,7 +14,7 @@ when levels 0 and 1 can run and 2 otherwise.
 copyright, game-ID, core-purity, hotpath, reflection and CRLF guards, the conformance scenarios and
 known-file validation, and `scripts/rust_core_gate.py` when that script is present.
 
-`python3 scripts/testlab.py run --level 1` adds Rust formatting, tests and clippy, the `tests/test_*.py` loop, the
+`python3 scripts/testlab.py run --level 1` adds Rust formatting, tests and clippy, the `desktop-host` `native-replay` build (needs a C compiler), the `tests/test_*.py` loop, the
 importer ctest and runtime profile checks. It needs a Python interpreter with the `capstone` and `lz4` modules for
 the Rust golden parity tests: set `TESTLAB_PYTHON=/path/to/python3` to an interpreter that has both, or create
 `.venv` with `python3 -m venv .venv && .venv/bin/pip install capstone lz4`. Without one the run exits 2 as an
@@ -51,8 +51,8 @@ for a crash). Reports are written to `build/testlab/reports/desktop-<sha>-<times
 `build/testlab/logs/`.
 
 The C replay is an opt-in Cargo feature, `native-replay`: level 2 builds `desktop-host` with
-`--features native-replay`, and the desktop lane workflow enables it through this command. `cargo build/test
---workspace` and `scripts/rust_core_gate.py` build `desktop-host` without the feature, so they compile no C replay and
+`--features native-replay`. The desktop lane workflow YAML is proposed in the PR text; `.github/workflows/` does not contain it.
+`cargo build/test --workspace` and `scripts/rust_core_gate.py` build `desktop-host` without the feature, so they compile no C replay and
 need no Vulkan or Linux desktop headers on any host while still building and testing the pure Rust CLI (argument
 and filter parsing, report validation and tagging, and path guards). A `desktop-host` binary built without the
 feature prints a clear `native-replay` error and exits non-zero; it never falls back to a fake pass.

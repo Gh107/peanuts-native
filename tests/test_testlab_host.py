@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import platform
 import re
 import subprocess
 import sys
@@ -507,6 +508,237 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("capstone and lz4", stderr.getvalue())
         self.assertIn("TESTLAB_PYTHON=/path/to/python3", stderr.getvalue())
+
+
+class DesktopBuildStepTests(unittest.TestCase):
+    def _step(self):
+        return next(step for step in testlab.STEPS if step.name == "desktop_build")
+
+    def _repo(self, base: Path, *, vulkan_headers: bool = True) -> Path:
+        repo = base / "repo"
+        if vulkan_headers:
+            for name in testlab.DESKTOP_VULKAN_HEADERS:
+                header = repo / name
+                header.parent.mkdir(parents=True, exist_ok=True)
+                header.write_text("", encoding="utf-8")
+        return repo
+
+    @staticmethod
+    def _c_compiler(name, _env):
+        return "cc" if name in ("cc", "clang", "gcc") else None
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _host(sys_platform: str, machine: str):
+        with (
+            mock.patch.object(sys, "platform", sys_platform),
+            mock.patch.object(platform, "machine", return_value=machine),
+        ):
+            yield
+
+    def test_desktop_build_is_a_level1_step_that_builds_native_replay(self):
+        step = self._step()
+        self.assertEqual(step.levels, (1,))
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = self._repo(base)
+            log_path = base / "desktop_build.log"
+            calls = []
+
+            def fake_run_logged(cmd, log_path, **kwargs):
+                calls.append((list(cmd), kwargs))
+                return completed(cmd, 0, "finished\n")
+
+            with (
+                self._host("linux", "x86_64"),
+                mock.patch.object(
+                    testlab, "_find_executable", side_effect=self._c_compiler
+                ),
+                mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged),
+            ):
+                outcome = testlab.execute_step(
+                    step,
+                    log_path,
+                    testlab.RunContext(level=1, repo=repo, env={}),
+                )
+            self.assertEqual(outcome.exit_code, 0)
+            self.assertEqual(outcome.failures, [])
+            self.assertEqual(len(calls), 1)
+            cmd, kwargs = calls[0]
+            self.assertEqual(
+                cmd,
+                [
+                    "cargo",
+                    "build",
+                    "--locked",
+                    "--manifest-path",
+                    "crates/Cargo.toml",
+                    "-p",
+                    "desktop-host",
+                    "--features",
+                    "native-replay",
+                ],
+            )
+            self.assertEqual(kwargs["cwd"], repo)
+            verdict = testlab.judge_host_step(step, outcome, {}, "log")
+            self.assertEqual(verdict.verdict, "PASS")
+            self.assertIn("native-replay", verdict.reason)
+
+    def test_desktop_build_failure_is_new_fail(self):
+        step = self._step()
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = self._repo(base)
+            log_path = base / "desktop_build.log"
+            fake = completed(["cargo"], 101, "", "error: build failed\n")
+            with (
+                self._host("linux", "x86_64"),
+                mock.patch.object(
+                    testlab, "_find_executable", side_effect=self._c_compiler
+                ),
+                mock.patch.object(testlab, "_run_logged", return_value=fake),
+            ):
+                outcome = testlab.execute_step(
+                    step,
+                    log_path,
+                    testlab.RunContext(level=1, repo=repo, env={}),
+                )
+            self.assertEqual(outcome.exit_code, 101)
+            self.assertEqual(outcome.failures, ["desktop_build"])
+            verdict = testlab.judge_host_step(step, outcome, {}, "log")
+            self.assertEqual(verdict.verdict, "NEW-FAIL")
+            self.assertEqual(testlab.host_exit_code([verdict]), 1)
+
+    def test_desktop_build_skips_without_c_compiler(self):
+        step = self._step()
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = self._repo(base)
+            log_path = base / "desktop_build.log"
+            with (
+                self._host("linux", "x86_64"),
+                mock.patch.object(testlab, "_find_executable", return_value=None),
+                mock.patch.object(
+                    testlab,
+                    "_run_logged",
+                    side_effect=AssertionError("must not build without a C compiler"),
+                ),
+            ):
+                outcome = testlab.execute_step(
+                    step,
+                    log_path,
+                    testlab.RunContext(level=1, repo=repo, env={}),
+                )
+            self.assertEqual(outcome.exit_code, 0)
+            self.assertEqual(outcome.failures, [])
+            self.assertIn("skipped", outcome.note)
+            self.assertIn("C compiler", outcome.note)
+            self.assertIn("SKIP", log_path.read_text(encoding="utf-8"))
+            verdict = testlab.judge_host_step(step, outcome, {}, "log")
+            self.assertEqual(verdict.verdict, "PASS")
+            self.assertIn("skipped", verdict.reason)
+
+    def test_desktop_build_fails_without_vendored_vulkan_headers(self):
+        step = self._step()
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = self._repo(base)
+            missing = testlab.DESKTOP_VULKAN_HEADERS[0]
+            (repo / missing).unlink()
+            log_path = base / "desktop_build.log"
+            with (
+                self._host("linux", "x86_64"),
+                mock.patch.object(
+                    testlab, "_find_executable", side_effect=self._c_compiler
+                ),
+                mock.patch.object(
+                    testlab,
+                    "_run_logged",
+                    side_effect=AssertionError("must not build without Vulkan headers"),
+                ),
+            ):
+                outcome = testlab.execute_step(
+                    step,
+                    log_path,
+                    testlab.RunContext(level=1, repo=repo, env={}),
+                )
+            self.assertEqual(outcome.exit_code, 1)
+            self.assertEqual(outcome.failures, ["desktop_build"])
+            self.assertNotIn("skipped", outcome.note)
+            text = log_path.read_text(encoding="utf-8")
+            self.assertIn("FAIL", text)
+            self.assertIn(missing, text)
+            for other in testlab.DESKTOP_VULKAN_HEADERS:
+                if other != missing:
+                    self.assertNotIn(other, text)
+            verdict = testlab.judge_host_step(step, outcome, {}, "log")
+            self.assertEqual(verdict.verdict, "NEW-FAIL")
+            self.assertEqual(testlab.host_exit_code([verdict]), 1)
+
+    def test_desktop_build_skips_on_hosts_where_native_replay_does_not_build(self):
+        step = self._step()
+        for sys_platform, machine in (("win32", "AMD64"), ("darwin", "x86_64")):
+            with (
+                self.subTest(sys_platform=sys_platform, machine=machine),
+                tempfile.TemporaryDirectory() as td,
+            ):
+                base = Path(td)
+                repo = self._repo(base)
+                log_path = base / "desktop_build.log"
+                with (
+                    self._host(sys_platform, machine),
+                    mock.patch.object(
+                        testlab, "_find_executable", side_effect=self._c_compiler
+                    ),
+                    mock.patch.object(
+                        testlab,
+                        "_run_logged",
+                        side_effect=AssertionError(
+                            "must not build on a host where build.rs builds no C replay"
+                        ),
+                    ),
+                ):
+                    outcome = testlab.execute_step(
+                        step,
+                        log_path,
+                        testlab.RunContext(level=1, repo=repo, env={}),
+                    )
+                self.assertEqual(outcome.exit_code, 0)
+                self.assertEqual(outcome.failures, [])
+                self.assertEqual(outcome.note, testlab.DESKTOP_NATIVE_REPLAY_SKIP_REASON)
+                self.assertIn("SKIP", log_path.read_text(encoding="utf-8"))
+                verdict = testlab.judge_host_step(step, outcome, {}, "log")
+                self.assertEqual(verdict.verdict, "PASS")
+                self.assertIn("skipped", verdict.reason)
+                self.assertNotIn("built with native-replay", verdict.reason)
+
+    def test_desktop_build_runs_on_arm64_macos(self):
+        step = self._step()
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = self._repo(base)
+            log_path = base / "desktop_build.log"
+            calls = []
+
+            def fake_run_logged(cmd, log_path, **kwargs):
+                calls.append(list(cmd))
+                return completed(cmd, 0, "finished\n")
+
+            with (
+                self._host("darwin", "arm64"),
+                mock.patch.object(
+                    testlab, "_find_executable", side_effect=self._c_compiler
+                ),
+                mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged),
+            ):
+                outcome = testlab.execute_step(
+                    step,
+                    log_path,
+                    testlab.RunContext(level=1, repo=repo, env={}),
+                )
+            self.assertEqual(outcome.exit_code, 0)
+            self.assertEqual(outcome.note, "desktop-host built with native-replay")
+            self.assertEqual(len(calls), 1)
 
 
 class StepPathsTests(unittest.TestCase):

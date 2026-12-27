@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -599,6 +600,83 @@ def _profiles_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
         note="; ".join(notes) if notes else "profiles, runtime profile and runtime version checks passed",
     )
 
+# The host pairs crates/desktop-host/build.rs compiles the native-replay C replay on
+# (CARGO_CFG_TARGET_OS / CARGO_CFG_TARGET_ARCH there; keep both lists in step). On any
+# other pair `cargo build --features native-replay` builds no C replay.
+DESKTOP_NATIVE_REPLAY_HOSTS = (
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
+    ("macos", "aarch64"),
+)
+DESKTOP_NATIVE_REPLAY_SKIP_REASON = (
+    "skipped: native-replay builds only on x86_64/aarch64 Linux or arm64 macOS"
+)
+
+DESKTOP_VULKAN_HEADERS = (
+    "third_party/vulkan-headers/include/vulkan/vulkan_core.h",
+    "third_party/vulkan-headers/include/vulkan/vk_platform.h",
+    "third_party/vulkan-headers/include/vulkan/vulkan_vi.h",
+)
+
+def _desktop_native_replay_host() -> tuple[str, str]:
+    """This host's OS and CPU in build.rs's CARGO_CFG_TARGET_* spelling."""
+    if sys.platform.startswith("linux"):
+        target_os = "linux"
+    elif sys.platform == "darwin":
+        target_os = "macos"
+    else:
+        target_os = sys.platform
+    machine = platform.machine().lower()
+    target_arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+    return target_os, target_arch
+
+def _desktop_build_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
+    missing_headers = [
+        name for name in DESKTOP_VULKAN_HEADERS if not (ctx.repo / name).is_file()
+    ]
+    if missing_headers:
+        reason = "missing vendored Vulkan headers: " + ", ".join(missing_headers)
+        _write_log(log_path, f"FAIL: {step.name}: {reason}\n", append=False)
+        return StepOutcome(failures=[step.name], log=log_path, exit_code=1)
+    if _desktop_native_replay_host() not in DESKTOP_NATIVE_REPLAY_HOSTS:
+        _write_log(
+            log_path,
+            f"SKIP: {step.name}: {DESKTOP_NATIVE_REPLAY_SKIP_REASON}\n",
+            append=False,
+        )
+        return StepOutcome(
+            exit_code=0, log=log_path, note=DESKTOP_NATIVE_REPLAY_SKIP_REASON
+        )
+    if not any(
+        _find_executable(name, ctx.env) for name in ("cc", "clang", "gcc")
+    ):
+        reason = "skipped: no C compiler (cc, clang or gcc on PATH or CC set)"
+        _write_log(log_path, f"SKIP: {step.name}: {reason}\n", append=False)
+        return StepOutcome(exit_code=0, log=log_path, note=reason)
+    cmd = [
+        "cargo",
+        "build",
+        "--locked",
+        "--manifest-path",
+        "crates/Cargo.toml",
+        "-p",
+        "desktop-host",
+        "--features",
+        "native-replay",
+    ]
+    proc = _run_logged(cmd, log_path, env=ctx.env, cwd=ctx.repo, timeout=1800)
+    if proc.returncode == 0:
+        return StepOutcome(
+            exit_code=0,
+            log=log_path,
+            note="desktop-host built with native-replay",
+        )
+    return StepOutcome(
+        failures=[step.name],
+        log=log_path,
+        exit_code=proc.returncode,
+    )
+
 def execute_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
     _write_log(
         log_path,
@@ -625,6 +703,8 @@ def execute_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
         return _importer_step(step, log_path, ctx)
     if step.kind == "profiles":
         return _profiles_step(step, log_path, ctx)
+    if step.kind == "desktop_build":
+        return _desktop_build_step(step, log_path, ctx)
     raise InputError(f"unknown step kind {step.kind!r} for {step.name!r}")
 
 STEPS: tuple[Step, ...] = (
@@ -686,6 +766,12 @@ STEPS: tuple[Step, ...] = (
         "command",
         ("cargo", "fmt", "--manifest-path", "crates/Cargo.toml", "-p", "spv-passes", "--", "--check"),
         "rustfmt check",
+    ),
+    Step(
+        "desktop_build",
+        (1,),
+        "desktop_build",
+        description="cargo build desktop-host --features native-replay",
     ),
     Step(
         "rust_tests",

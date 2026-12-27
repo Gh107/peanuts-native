@@ -5,6 +5,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    // Native-replay C build hosts: keep in step with scripts/testlab/host.py
+    // DESKTOP_NATIVE_REPLAY_HOSTS, which skips the level-1 build on any other host.
     if (target_os == "linux" && (target_arch == "x86_64" || target_arch == "aarch64"))
         || (target_os == "macos" && target_arch == "aarch64")
     {
@@ -338,10 +340,20 @@ mod native {
             .define("__ANDROID__", "1")
             .define("_GNU_SOURCE", None)
             .define("DM_NUP_ZSTD", None)
+            // The crates native-replay links: the same PN_HAS_RT_* set as the Android host
+            // (app/host/CMakeLists.txt pn_rt_link), so the C replay calls the Rust core.
             .define("PN_HAS_RT_CONFIG", "1")
             .define("PN_HAS_RT_GPU_HAL", "1")
+            .define("PN_HAS_RT_FRAMEGEN", "1")
+            .define("PN_HAS_RT_COMPANION", "1")
+            .define("PN_HAS_RT_RENDERGRAPH", "1")
             .define("PN_HAS_RT_MEMORY", "1")
             .define("PN_HAS_RT_SCHEDULER", "1")
+            .define("PN_HAS_RT_PSO", "1")
+            .define("PN_HAS_RT_TEXTURE", "1")
+            .define("PN_HAS_RT_VK_BACKEND", "1")
+            .define("PN_HAS_RT_NVN", "1")
+            .define("PN_HAS_RT_HORIZON", "1")
             // Only the replay's C units call dlopen; keep the libvulkan.so -> libvulkan.so.1
             // fallback out of the process-wide dynamic symbol table (libLLVM, libxml2, ICU).
             .define("dlopen", "dm_desktop_dlopen")
