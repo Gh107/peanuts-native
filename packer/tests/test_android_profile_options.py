@@ -1,8 +1,10 @@
 """Profile option rows and environment variable generation (Profile.java with app/src/jvmtest's
 ProfileOptionsJvmTest, and build.gradle's optionsOf). The JVM part is skipped without a JDK."""
 # omit the unused re import.
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,7 +38,7 @@ class OptionTsv(unittest.TestCase):
         for p in (REPO / 'games').glob('*/game.tsv'):
             for r in (l.split('\t') for l in p.read_text(encoding='utf-8').splitlines() if l.startswith('option\t')):
                 self.assertRegex(r[1].strip(), r'^DM_[A-Z0-9_]+$', p)
-                for tok in (t for col in r[4:] for t in col.split()): self.assertRegex(tok, r'^(restart|live|implies=DM_[A-Z0-9_,]+|needs=[A-Z0-9_]+|group=[a-z0-9_]+)$', f'{p}: {tok}')
+                for tok in (t for col in r[4:] for t in col.split()): self.assertRegex(tok, r'^(restart|live|implies=DM_[A-Z0-9_,]+|needs=[A-Z0-9_]+|group=[a-z0-9_]+|value=[A-Za-z0-9._:/+-]{1,64})$', f'{p}: {tok}')
 
     def test_oot_options_in_game_tsv(self):
         rows = [line.split('\t') for line in OOT_ROWS.splitlines() if line.startswith('option\t')]   # the fixture
@@ -67,6 +69,7 @@ class OptionTsv(unittest.TestCase):
         self.assertIn("needs=", gradle)
         # group= is written as a <key>=<value> token only when set, so an option without a group keeps the 7-field encoding
         self.assertIn("(group ? ['group=' + group] : [])", gradle)
+        self.assertIn("((value && value != '1') ? ['value=' + value] : [])", gradle)
         self.assertIn("tsvRows(g, 'thermal_cap').isEmpty() ? '' : '1', optionGroupsOf(g), localPlayOf(g), androidThreadTuningOf(g), opModeOf(g), codeOf(g), ueMallocOf(g), screenModeFreeOf(g)", gradle)   # local_play after option groups, op_mode and code (47, 48), ue_malloc (49); later columns follow: test_android_screen_mode_facts
 
 
@@ -81,6 +84,45 @@ class ProfileOptionsJvm(unittest.TestCase):
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.ProfileOptionsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
+
+
+class OptionValueValidation(unittest.TestCase):
+    ID = '0100000000F0F000'
+    TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
+           'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
+
+    def _run_header(self, extra_rows):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / self.ID
+            p.mkdir()
+            (p / 'game.tsv').write_text(self.TSV + extra_rows, encoding='utf-8', newline='\n')
+            r = subprocess.run([sys.executable, str(REPO / 'games/game.py'), 'header', self.ID, str(p / 'game.h')],
+                               env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+        return r.returncode, (r.stderr + r.stdout).strip()
+
+    def test_valid_values(self):
+        max64 = 'a' * 64
+        for val in ('2', '0', 'device', '53', 'a:b/c+d-e_f.g', max64):
+            with self.subTest(val=val):
+                rc, out = self._run_header(f'option\tDM_TEST\tTest\tDesc.\trestart value={val}\n')
+                self.assertEqual((rc, out), (0, ''), val)
+
+    def test_rejected_values(self):
+        cases = (
+            ('restart value=', 'option value takes'),
+            ('restart value=' + 'a' * 65, 'option value takes'),
+            ('restart value=a;b', 'option value takes'),
+            ('restart value=a|b', 'option value takes'),
+            ('restart value=a$b', 'option value takes'),
+            ('restart value=a\x01b', 'option value takes'),
+            ('restart value=2 value=3', 'option repeats value='),
+            ('restart value=2\tvalue=2', 'option repeats value='),
+        )
+        for attrs, msg in cases:
+            with self.subTest(attrs=attrs):
+                rc, out = self._run_header(f'option\tDM_TEST\tTest\tDesc.\t{attrs}\n')
+                self.assertNotEqual(rc, 0, attrs)
+                self.assertIn(msg, out, attrs)
 
 
 class FillOpenedCard(unittest.TestCase):   # #701 review: the Display dialog and its row follow the opened card's build, not the card played last

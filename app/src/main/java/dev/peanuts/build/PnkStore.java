@@ -1475,7 +1475,8 @@ public final class PnkStore {
         Set<String> seen = new HashSet<>();
         for (String[] c : list) {
             if (c.length < 4 || !c[1].matches("[A-Za-z_][A-Za-z0-9_]*") || c[2].isEmpty() || c[3].isEmpty()) continue;
-            String mode = "restart", implies = "", needs = "", group = "";
+            String mode = "restart", implies = "", needs = "", group = "", value = "";
+            boolean seenValue = false;
             boolean ok = true;
             for (int i = 4; i < c.length; i++) {
                 for (String tok : c[i].split("\\s+")) {
@@ -1484,6 +1485,11 @@ public final class PnkStore {
                     else if (tok.matches("implies=[A-Za-z_][A-Za-z0-9_]*")) implies = tok.substring(8);
                     else if (tok.matches("needs=[A-Za-z0-9_]+")) needs = tok.substring(6);
                     else if (tok.matches("group=[a-z0-9_]+")) group = tok.substring(6);
+                    else if (tok.startsWith("value=")) {
+                        String v = tok.substring(6);
+                        if (seenValue || !v.matches("[A-Za-z0-9._:/+-]{1,64}")) ok = false;
+                        else { value = v; seenValue = true; }
+                    }
                     else ok = false;
                 }
             }
@@ -1496,7 +1502,8 @@ public final class PnkStore {
             }
             if (!ok || !seen.add(c[1])) continue;
             out.add(String.join("|", c[1], optionText(c[2]), optionText(c[3]), mode, implies, needs, String.join("~", patches))
-                    + (group.isEmpty() ? "" : "|group=" + group));
+                    + (group.isEmpty() ? "" : "|group=" + group)
+                    + (value.isEmpty() || "1".equals(value) ? "" : "|value=" + value));
         }
         return out.isEmpty() ? null : String.join(";", out);
     }

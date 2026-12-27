@@ -502,11 +502,7 @@ fn what_the_kernel_has_after_threads_of_mprotect() {
 #[test]
 fn pages_outside_the_block_that_went_away_unseen_are_not_mapped() {
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
-    // SAFETY: a new mapping of this test's own.
-    let map = unsafe { libc::mmap(std::ptr::null_mut(), 0x10000, 3, flags, -1, 0) };
-    assert_ne!(map, libc::MAP_FAILED);
-    let (lo, hi) = (map as u64, map as u64 + 0x10000);
-    let ask = |block, size| {
+    let ask = |lo: u64, hi: u64, block: u64, size: u64| {
         let mut out = [PnMemProtRun::default(); 4];
         let (mut lines, mut note, mut red) = (0, [0; 512], false);
         // SAFETY: everything pointed to lives here.
@@ -527,16 +523,77 @@ fn pages_outside_the_block_that_went_away_unseen_are_not_mapped() {
         assert!(!red);
         out[..n].to_vec()
     };
-    // A block elsewhere (first: the cache is made for it), one whose edge the range crosses, and none
-    let blocks = [(BLOCK, PAGES * PAGE), (lo + 0x4000, 0x10000), (0, 0)];
+    let direct = |lo: u64, hi: u64| {
+        let mut out = [PnMemProtRun::default(); 4];
+        let mut lines = 0;
+        // SAFETY: everything pointed to lives here.
+        let n = unsafe {
+            crate::ffi::pn_mem_prot_runs(lo, hi, out.as_mut_ptr(), out.len(), &raw mut lines)
+        };
+        out[..n].to_vec()
+    };
+    let blocks_for = |lo: u64| {
+        // A block elsewhere (outside the range), one whose edge the range crosses, and none
+        [(BLOCK, PAGES * PAGE), (lo + 0x4000, 0x10000), (0, 0)]
+    };
+
+    // Part 1: keep the mapping alive while testing unseen mprotect changes (cannot be reused).
+    // SAFETY: a new mapping of this test's own.
+    let map = unsafe { libc::mmap(std::ptr::null_mut(), 0x10000, 3, flags, -1, 0) };
+    assert_ne!(map, libc::MAP_FAILED);
+    let (lo, hi) = (map as u64, map as u64 + 0x10000);
     let one = |prot| [PnMemProtRun { lo, hi, prot }];
+    let blocks = blocks_for(lo);
     // Past the first 16 answers of a cache, which are checked against the text
     for (block, size) in blocks.into_iter().cycle().take(60) {
-        assert_eq!(ask(block, size), one(3));
+        assert_eq!(ask(lo, hi, block, size), one(3));
+    }
+    // SAFETY: the mapping above is live and owned by this test.
+    assert_eq!(unsafe { libc::mprotect(map, 0x10000, libc::PROT_READ) }, 0);
+    for (block, size) in blocks {
+        assert_eq!(ask(lo, hi, block, size), one(1), "{block:#x}");
+    }
+    // SAFETY: the mapping above is live and owned by this test.
+    assert_eq!(unsafe { libc::mprotect(map, 0x10000, libc::PROT_NONE) }, 0);
+    for (block, size) in blocks {
+        assert_eq!(ask(lo, hi, block, size), one(0), "{block:#x}");
     }
     // SAFETY: the mapping above, used no more.
-    unsafe { libc::syscall(libc::SYS_munmap, map, 0x10000_usize) };
-    for (block, size) in blocks {
-        assert_eq!(ask(block, size), one(-1), "{block:#x}");
+    unsafe { libc::munmap(map, 0x10000) };
+
+    // Part 2: unseen SYS_munmap. Under parallel tests another allocation can reuse the hole
+    // immediately after munmap; verify against direct pn_mem_prot_runs and retry up to 6 times.
+    let mut saw_unreused_hole = false;
+    for _attempt in 0..6 {
+        // SAFETY: a new mapping of this test's own.
+        let map = unsafe { libc::mmap(std::ptr::null_mut(), 0x10000, 3, flags, -1, 0) };
+        assert_ne!(map, libc::MAP_FAILED);
+        let (lo, hi) = (map as u64, map as u64 + 0x10000);
+        let one = |prot| [PnMemProtRun { lo, hi, prot }];
+        let blocks = blocks_for(lo);
+        for (block, size) in blocks.into_iter().cycle().take(60) {
+            assert_eq!(ask(lo, hi, block, size), one(3));
+        }
+        // SAFETY: the mapping above, used no more.
+        unsafe { libc::syscall(libc::SYS_munmap, map, 0x10000_usize) };
+        let mut reused = false;
+        for (block, size) in blocks {
+            let got = ask(lo, hi, block, size);
+            if got != one(-1) {
+                if direct(lo, hi) != one(-1) {
+                    reused = true;
+                    break;
+                }
+                assert_eq!(got, one(-1), "{block:#x}");
+            }
+        }
+        if !reused && direct(lo, hi) == one(-1) {
+            saw_unreused_hole = true;
+            break;
+        }
     }
+    assert!(
+        saw_unreused_hole,
+        "never observed an un-reused hole after 6 munmap attempts"
+    );
 }
