@@ -41,6 +41,7 @@
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
+//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`hle_oe.c`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
@@ -91,6 +92,7 @@ pub mod movie_colour;
 pub mod movie_picture;
 pub mod movie_stream;
 pub mod nsp_toc;
+pub mod oe;
 pub mod pack_modules;
 pub mod pad_gyro;
 pub mod pad_join;

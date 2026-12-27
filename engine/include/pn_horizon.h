@@ -320,6 +320,20 @@
 
 #define PN_HZ_YUV_NV21 3
 
+#define PN_OE_MSG_FOCUS 15
+
+#define PN_OE_MSG_OPMODE 30
+
+#define PN_OE_MSG_PERFMODE 31
+
+#define PN_OE_MSG_GFXSCALE 300
+
+#define PN_OE_MQ_CAP 32
+
+#define PN_OE_GFX_SCALE_FOLLOW 3
+
+#define PN_OE_GFX_SCALE_KEEP -2
+
 /**
  * The bytes of a game's ControllerSupportArg.
  */
@@ -658,6 +672,25 @@ typedef enum PnKeyDiagKind {
     PnKeyDiagKind_UnknownKey = 1,
     PnKeyDiagKind_Overflow = 2,
 } PnKeyDiagKind;
+
+typedef enum PnOePushResult {
+    PnOePushResult_Pushed = 0,
+    PnOePushResult_Coalesced = 1,
+    PnOePushResult_Overflow = 2,
+} PnOePushResult;
+
+typedef enum PnOeScriptStatus {
+    PnOeScriptStatus_Ok = 0,
+    PnOeScriptStatus_BadFormat = 1,
+    PnOeScriptStatus_UnknownKey = 2,
+} PnOeScriptStatus;
+
+typedef enum PnOeScriptKind {
+    PnOeScriptKind_Focus = 0,
+    PnOeScriptKind_OpMode = 1,
+    PnOeScriptKind_GfxScale = 2,
+    PnOeScriptKind_Bg = 3,
+} PnOeScriptKind;
 
 /**
  * The decoder of one AAC track.
@@ -1827,6 +1860,56 @@ typedef struct PnNspToc {
     uint64_t size;
     uint32_t packages;
 } PnNspToc;
+
+/**
+ * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
+ */
+typedef struct PnOeQueue {
+    uint32_t buf[PN_OE_MQ_CAP];
+    int32_t head;
+    int32_t len;
+} PnOeQueue;
+
+/**
+ * Focus and library-applet nesting step: updated count, visible state, underflow/change/notify flags.
+ */
+typedef struct PnOeFocusStep {
+    int32_t applets;
+    int32_t seen;
+    bool underflow;
+    bool changed;
+    bool notify;
+} PnOeFocusStep;
+
+/**
+ * Result of parsing `DM_GRAPHICS_SCALE` (`0..=2` fixed or `PN_OE_GFX_SCALE_FOLLOW`).
+ */
+typedef struct PnOeGfxScaleParse {
+    int32_t setting;
+    bool invalid;
+} PnOeGfxScaleParse;
+
+/**
+ * Computed operation-mode / graphics-scale transition and change flags.
+ */
+typedef struct PnOeStateTransition {
+    int32_t new_opmode;
+    int32_t new_scale_setting;
+    int32_t new_gfx_scale;
+    bool opmode_changed;
+    bool scale_setting_changed;
+    bool scale_changed;
+} PnOeStateTransition;
+
+/**
+ * Parsed `DM_OE_SCRIPT` entry (`key=value@seconds`; `at_ns` clamped to `0..=1 year`).
+ */
+typedef struct PnOeScriptEntry {
+    enum PnOeScriptStatus status;
+    enum PnOeScriptKind kind;
+    int32_t value;
+    uint64_t at_ns;
+} PnOeScriptEntry;
 
 /**
  * The rest offset of one controller's gyroscope, zeroed for a new controller.
@@ -3740,6 +3823,56 @@ bool pn_hz_nsp_toc(const struct PnNspFile *file,
                    struct PnNspToc *toc,
                    char *why,
                    size_t why_size);
+
+/**
+ * Pushes `msg` into `q`, coalescing 15/30/31/300 at their first queued position.
+ *
+ * # Safety
+ * `q` must be null or an exclusively locked pointer to an initialized [`PnOeQueue`].
+ */
+enum PnOePushResult pn_hz_oe_mq_push(struct PnOeQueue *q, uint32_t msg);
+
+/**
+ * Pops the oldest notification from `q` into `out`; leaves `*out` untouched when empty.
+ *
+ * # Safety
+ * `q` must be null or an exclusively locked pointer to [`PnOeQueue`]; `out` must be null or writable.
+ */
+bool pn_hz_oe_mq_pop(struct PnOeQueue *q,
+                     uint32_t *out);
+
+/**
+ * Computes one focus / library-applet nesting step.
+ */
+struct PnOeFocusStep pn_hz_oe_focus_step(int32_t applets,
+                                         int32_t window_focus,
+                                         int32_t prev_seen,
+                                         int32_t focus_mode,
+                                         int32_t delta);
+
+/**
+ * Parses `DM_GRAPHICS_SCALE` (`env` may be null).
+ *
+ * # Safety
+ * `env` must be null or a NUL-terminated C string.
+ */
+struct PnOeGfxScaleParse pn_hz_oe_parse_gfx_scale(const char *env);
+
+/**
+ * Computes an operation-mode / graphics-scale transition and which answers changed.
+ */
+struct PnOeStateTransition pn_hz_oe_state_transition(int32_t cur_opmode,
+                                                     int32_t cur_scale_setting,
+                                                     int32_t req_opmode,
+                                                     int32_t req_scale_setting);
+
+/**
+ * Parses one comma-delimited `DM_OE_SCRIPT` entry (`key=value@seconds`).
+ *
+ * # Safety
+ * `entry` must be null or a NUL-terminated C string.
+ */
+struct PnOeScriptEntry pn_hz_oe_script_parse_entry(const char *entry);
 
 /**
  * Fills `names` (at most `max` pointers into `buf`) from `<dir>/pack.tsv` and returns how many. 0 when the row cannot be

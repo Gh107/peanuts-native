@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	dm_lang_code			moved	crates/rt-horizon/src/language.rs::code_of_tag	crates/rt-horizon/src/language.rs::a_phones_tag_is_the_nearest_language	
+function	focus_notifies			moved	crates/rt-horizon/src/oe.rs::focus_notifies	crates/rt-horizon/src/oe.rs::focus_modes_and_library_applet_nesting	
+function	mq_push_			moved	crates/rt-horizon/src/oe.rs::push	crates/rt-horizon/src/oe.rs::mq_coalesces_wraps_and_detects_overflow	
