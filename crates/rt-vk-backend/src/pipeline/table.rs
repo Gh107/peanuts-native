@@ -355,7 +355,9 @@ fn dispatch(
         retyped: d.retyped,
     };
     let epoch = DISPATCH_CACHE_GEN.load(Acquire);
-    if ahead.is_none() {
+    let base_unknown =
+        d.retyped[0] | d.retyped[1] | d.retyped[2] == 0 && !d.shader.compute_module_known();
+    if ahead.is_none() && !base_unknown {
         if let Some(e) = COMPUTE_CACHE.with(|c| c.get(&key, epoch)) {
             return dispatch_result(e, frame);
         }

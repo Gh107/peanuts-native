@@ -188,6 +188,14 @@ impl PnVkbPipelineShader {
         known.unwrap_or_else(|| self.owner().map_or(0, |o| compute(&o)))
     }
 
+    /// Whether this shader's un-retyped compute module is already cached in [`Kept`].
+    pub fn compute_module_known(&self) -> bool {
+        // SAFETY: null or its modules, which live as long as it does.
+        unsafe { self.modules.cast::<Kept>().as_ref() }
+            .and_then(Kept::compute)
+            .is_some()
+    }
+
     /// The bytes of its base module, and more for one known to compile long ([`rt_pso::pipeline_queue`]).
     pub fn cost(&self) -> u64 {
         // SAFETY: its library, open for the life of the process, or null.
