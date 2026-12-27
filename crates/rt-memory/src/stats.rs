@@ -1034,4 +1034,60 @@ mod tests {
             assert!(why.contains("128 MiB"));
         }
     }
+
+    #[test]
+    fn fileback_default_ram_threshold_and_explicit_kinds() {
+        let mut buf = [0i8; 256];
+        let mut lvl = 0i32;
+        unsafe {
+            // Auto default (< 9 GiB RAM): shader kind bit (1) enabled.
+            assert_eq!(
+                pn_mem_fb_kinds(
+                    -1,
+                    core::ptr::null(),
+                    true,
+                    8192,
+                    9,
+                    true,
+                    c"/tmp".as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut lvl,
+                ),
+                1
+            );
+            // Auto default (>= 9 GiB RAM): off (0).
+            assert_eq!(
+                pn_mem_fb_kinds(
+                    -1,
+                    core::ptr::null(),
+                    true,
+                    10240,
+                    9,
+                    true,
+                    c"/tmp".as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut lvl,
+                ),
+                0
+            );
+            // Explicit DM_MEM_FILEBACK_KINDS enables even above RAM limit.
+            assert_eq!(
+                pn_mem_fb_kinds(
+                    -1,
+                    c"shader".as_ptr(),
+                    true,
+                    15360,
+                    9,
+                    true,
+                    c"/tmp".as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut lvl,
+                ),
+                1
+            );
+        }
+    }
 }

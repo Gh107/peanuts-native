@@ -1998,6 +1998,10 @@ fn pre_init_non_latching_env_helpers_work() {
     // the same unset environment they give what it gives, so frame generation keeps its flow (auto, 0)
     let live = PnLiveControls::from_env_with(|_| None);
     assert!(live.apply_kv("DM_VK_CRT", Some("1")));
+    for (val, want) in [(None, 0), (Some("auto"), 0), (Some("kgsl"), 1), (Some("adpf"), 2), (Some("off"), 3)] {
+        assert!(live.apply_kv("DM_VK_GPU_FLOOR_VIA", val));
+        assert_eq!(live.gpu_floor_via.load(Ordering::Acquire), want, "DM_VK_GPU_FLOOR_VIA={val:?}");
+    }
     assert_eq!(live.lsfg_enabled.load(Ordering::Acquire), on);
     assert_eq!(live.lsfg_mult.load(Ordering::Acquire) as i32, mult);
     assert_eq!(live.lsfg_target.load(Ordering::Acquire) as i32, target);

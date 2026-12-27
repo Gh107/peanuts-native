@@ -608,3 +608,11 @@ fn fs_nan_zero_gate_modes_and_keys() {
     h.cfg.fs_nan_zero_mode = 0;
     assert!(!h.fs_nan_zero_wanted(0xaaaa_bbbb_cccc_dddd));
 }
+
+#[test]
+fn abi_compat_kind_numbers_match_c_header() {
+    assert_eq!(TEX_DYN, 23);
+    assert_eq!(SAMP_DYN, 24);
+    assert_eq!(IMG_UBO, 25);
+    assert_eq!(SAMP_RAW, 16);
+}

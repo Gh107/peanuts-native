@@ -3,7 +3,7 @@ line	ref	note	disposition	proof	phase	function
 14	PEANUTS	PEANUTS: startup pipeline prewarm	obsolete	Include label for vk_android.h (vka_pso.c:14); prewarm lives in crates/rt-vk-backend/src/pipeline/prewarm.rs and startup.rs.	w20	
 147	PEANUTS	PEANUTS: share cache key path selection	obsolete	Call-site label on pw_path (vka_pso.c:147).	w20	pc_open_once
 180	PEANUTS	PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.	obsolete	API call-site documentation comment above vka_pso_prepare_launch (vka_pso.c:180).	w20	vka_pso_prepare_launch
-187	PEANUTS	PEANUTS: Smoother next start (learning on): a start without the profile's seed, and one on a driver that does not prewarm, waits too	open			vka_pso_prepare_launch
+187	PEANUTS	PEANUTS: Smoother next start (learning on): a start without the profile's seed, and one on a driver that does not prewarm, waits too	test	crates/rt-vk-backend/src/pipeline/prewarm.rs:1081::the_first_start_that_learns_waits_for_the_list (asserts learning on a cold start waits for the list up to the timeout, and cold/no-prewarm starts wait per Wait::of).		vka_pso_prepare_launch
 188	PEANUTS	PEANUTS: sw	obsolete	Bare inline variable tag (sw) on vka_pso_prepare_launch condition (vka_pso.c:188).	w20	vka_pso_prepare_launch
 189	PEANUTS	PEANUTS: sw	obsolete	Bare inline variable tag (sw) on vka_pso_prepare_launch condition (vka_pso.c:189).	w20	vka_pso_prepare_launch
 213	note	the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start	test	engine/gfx/vk_android/vka_pso.c:213 (nxhost_prewarm_skip) -> pn_vkb_start_skip; test crates/rt-vk-backend/src/pipeline/startup.rs::play_anyway_waits_for_nobody	w20	nxhost_prewarm_skip
