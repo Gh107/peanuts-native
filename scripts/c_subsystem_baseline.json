@@ -626,7 +626,6 @@
       "ceiling": 970,
       "exception": "upstream/dev intake cd676cc6d6"
     },
-    "engine/peanuts/import/nx_ncz.c": 446,
     "engine/peanuts/import/nx_zip.h": 30,
     "engine/peanuts/import/nximport.c": 1126,
     "engine/peanuts/import/nximport.h": 123,
