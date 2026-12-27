@@ -1,12 +1,12 @@
 line	ref	note	disposition	proof	phase	function
 1	note	Pipelines of the Vulkan replay. The device has no extended dynamic state 3 and no shader objects (android/spike results), so a graphics pipeline is keyed on the state those would have made dynamic: attachment formats and sample count, blending and write masks per attachment, logic operation, polygon mode, depth clamp, alpha to coverage, the topology class and the depth convention (SpecId 0 on the last pre-raster stage), with vertex input in the key only on a device without VK_EXT_vertex_input_dynamic_state. Everything else is dynamic (EDS1 / EDS2): viewport and scissor (one of each), cull mode, front face, topology, depth and stencil tests, depth bias, rasterizer discard, primitive restart, blend constants. Pipelines and set layouts live as long as the process; the VkPipelineCache goes to the app's files (DM_TEMP, the game's own temp folder) so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex_desc.c)	open		intake	
-14	PEANUTS	PEANUTS: startup pipeline prewarm	open			
-147	PEANUTS	PEANUTS: share cache key path selection	open			pc_open_once
-180	PEANUTS	PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.	open			vka_pso_prepare_launch
+14	PEANUTS	PEANUTS: startup pipeline prewarm	obsolete	Include label for vk_android.h (vka_pso.c:14); prewarm lives in crates/rt-vk-backend/src/pipeline/prewarm.rs and startup.rs.	w20	
+147	PEANUTS	PEANUTS: share cache key path selection	obsolete	Call-site label on pw_path (vka_pso.c:147).	w20	pc_open_once
+180	PEANUTS	PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.	obsolete	API call-site documentation comment above vka_pso_prepare_launch (vka_pso.c:180).	w20	vka_pso_prepare_launch
 187	PEANUTS	PEANUTS: Smoother next start (learning on): a start without the profile's seed, and one on a driver that does not prewarm, waits too	open			vka_pso_prepare_launch
-188	PEANUTS	PEANUTS: sw	open			vka_pso_prepare_launch
-189	PEANUTS	PEANUTS: sw	open			vka_pso_prepare_launch
-213	note	the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start	open		intake	nxhost_prewarm_skip
+188	PEANUTS	PEANUTS: sw	obsolete	Bare inline variable tag (sw) on vka_pso_prepare_launch condition (vka_pso.c:188).	w20	vka_pso_prepare_launch
+189	PEANUTS	PEANUTS: sw	obsolete	Bare inline variable tag (sw) on vka_pso_prepare_launch condition (vka_pso.c:189).	w20	vka_pso_prepare_launch
+213	note	the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start	test	engine/gfx/vk_android/vka_pso.c:213 (nxhost_prewarm_skip) -> pn_vkb_start_skip; test crates/rt-vk-backend/src/pipeline/startup.rs::play_anyway_waits_for_nobody	w20	nxhost_prewarm_skip
 232	PEANUTS	PEANUTS: the prefetch and the frame path's links on a line of their own, when they changed (the line above is already cut by some callers) PEANUTS: 1024, was 520: the misses by part and by list, the state fills (2026-12-06)	obsolete	upstream #3446 renamed mtl_pso_line to gpb_pso_line		gpb_pso_line
 -	note	pause detached vk-prewarm workers during pp_prepare so shader modules can be dropped safely	test	crates/rt-vk-backend/src/pipeline/startup.rs::nothing_is_built_while_the_modules_go	intake	
 -	note	startup pipeline prewarm and its progress counters.	obsolete	a label of the lines that moved to crates/rt-vk-backend/src/pipeline/prewarm.rs, compute_warm.rs and startup.rs	intake	

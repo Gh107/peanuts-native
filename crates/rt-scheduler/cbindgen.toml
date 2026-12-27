@@ -49,6 +49,14 @@ include = [
     "PnSpinRules",
     "PnYieldStep",
     "PnYieldWait",
+    "PN_FONT_ENGINES",
+    "PnFontEngines",
+    "PnThreadBands",
+    "PnReplayNice",
+    "PN_THREAD_UTILITY",
+    "PN_THREAD_INITIATED",
+    "PN_THREAD_INTERACTIVE",
+    "PN_REPLAY_NICE",
 ]
 
 [enum]

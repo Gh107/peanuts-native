@@ -15,35 +15,27 @@
 //     and scale, as there. Exclusion per call alone would leave a thread's CheckGlyphExist or GetAdvance working on the font the other thread set in between;
 //   - any other pair (a thread that may run on other cores, a host thread) waits only for the call in progress. Such threads would be on different cores, with different
 //     engines, on Horizon. The host's core number for a thread that may run on several cores is one core of its mask, so they can still share an engine here.
+// Who has which engine, who takes it over and who waits are Rust's (pn_sched_font_*, crates/rt-scheduler/src/font_engines.rs); here are the lock, the waits, the hooks and the log
 #include "hle.h"
+#include "../include/pn_scheduler.h"
 #include <pthread.h>
 #include <time.h>
 
-#define FONT_ENG_SLOTS 64
-typedef struct { void *self; uint64_t owner; int inside, waiters; } font_eng_t;   // owner: a guest thread's ID (dm_thread_id_self), a host thread's FONT_HOST_ID; 0 = free
-static font_eng_t font_eng[FONT_ENG_SLOTS];
-static int font_eng_n;
+static PnFontEngines font_engs;   // font_eng_mu; an owner is a guest thread's ID (dm_thread_id_self) or a host thread's FONT_HOST_ID
 static pthread_mutex_t font_eng_mu = PTHREAD_MUTEX_INITIALIZER;   // lock order: an HLE call's own mutex, then font_eng_mu, then hle_thread.c's G
 static pthread_cond_t font_eng_cv;     // made in font_attach: on Android for CLOCK_MONOTONIC, as hle_thread.c's waits (Android's wall clock is set while a game runs)
 #define FONT_CLOCK CLOCK_MONOTONIC
-static unsigned font_eng_waits, font_eng_takes;   // font_eng_mu: waits and take-overs so far (the log names the first and each power of two)
 static char font_who[2][160];          // font_eng_mu: the two threads those lines name, off the guest stack (a game thread's can be 8 KB, and these take-overs are not on the big stack)
 static __thread int font_eng_waiting;    // this thread enters its wait in font_enter: the native wait's release must not take font_eng_mu, which it holds
 #define FONT_HOST_ID(me) ((me) ? (me) : ((uint64_t)(uintptr_t)pthread_self() | 1ull << 63))
 // A wait looks again this often: an owner can stop being runnable without passing an SVC or a native wait (a pause by the game, host GPU work)
 #define FONT_RECHECK_NS 1000000
 
-// Holding font_eng_mu: the engines me owns and is not inside go back
+// Holding font_eng_mu: the engines me owns and is not inside go back (an engine call that itself makes an SVC, an allocator's mutex, keeps its engine)
 static void font_release_locked(uint64_t me) {
-    int still = 0, woke = 0;
-    for (int i = 0; i < font_eng_n; i++) {
-        font_eng_t *e = &font_eng[i];
-        if (!e->self || e->owner != me) continue;
-        if (e->inside) { still = 1; continue; }   // an engine call that itself makes an SVC (an allocator's mutex) keeps its engine
-        e->owner = 0; woke |= e->waiters;
-    }
-    dm_core_excl_held = still;
-    if (woke) pthread_cond_broadcast(&font_eng_cv);
+    PnFontRelease r = pn_sched_font_release(&font_engs, me);
+    dm_core_excl_held = r.held;
+    if (r.wake) pthread_cond_broadcast(&font_eng_cv);
 }
 // dm_core_excl_release: the calling thread blocks (hle_thread.c, at an SVC and at a native HLE wait)
 static void font_release_self(void) {
@@ -52,67 +44,50 @@ static void font_release_self(void) {
     if (!me) { dm_core_excl_held = 0; return; }
     pthread_mutex_lock(&font_eng_mu); font_release_locked(me); pthread_mutex_unlock(&font_eng_mu);
 }
-static font_eng_t *font_slot(void *self) {   // holding font_eng_mu; NULL when the table is full
-    font_eng_t *free_slot = NULL;
-    for (int i = 0; i < font_eng_n; i++) {
-        if (font_eng[i].self == self) return &font_eng[i];
-        if (!font_eng[i].self && !free_slot) free_slot = &font_eng[i];
-    }
-    if (!free_slot && font_eng_n < FONT_ENG_SLOTS) free_slot = &font_eng[font_eng_n++];
-    if (free_slot) *free_slot = (font_eng_t){.self = self};
-    return free_slot;
-}
-static font_eng_t *font_enter(void *self, const char *what) {
+static int font_enter(void *self, const char *what) {   // the engine's place, -1 for none: font_leave takes it
     uint64_t me = FONT_HOST_ID(dm_thread_id_self());
     pthread_mutex_lock(&font_eng_mu);
-    font_eng_t *e = font_slot(self);
-    if (!e) {
-        static int said; if (!said++) LOG("[RED] more than %d font engines: engine %p is used without the exclusion of a core (hle_fontll.c)", FONT_ENG_SLOTS, self);
-        pthread_mutex_unlock(&font_eng_mu); return NULL;
+    int at = pn_sched_font_place(&font_engs, (uintptr_t)self);
+    if (at < 0) {
+        static int said; if (!said++) LOG("[RED] more than %d font engines: engine %p is used without the exclusion of a core (hle_fontll.c)", PN_FONT_ENGINES, self);
+        pthread_mutex_unlock(&font_eng_mu); return -1;
     }
-    while (e->owner && e->owner != me) {
-        int in_call = e->inside > 0;
-        if (!in_call && !dm_thread_core_excl_wait(e->owner)) {   // free between two calls for this thread: it takes the engine over
-            unsigned n = ++font_eng_takes;
-            if (!(n & (n - 1))) {
-                char *a = font_who[0], *b = font_who[1]; dm_thread_describe(me >> 63 ? 0 : me, a, sizeof font_who[0]); dm_thread_describe(e->owner >> 63 ? 0 : e->owner, b, sizeof font_who[1]);
-                LOG("font engine %p: %s takes it in %s from %s between two of its calls (take-over %u)", self, a, what, b, n);
-            }
+    for (;;) {
+        PnFontAnswer r = pn_sched_font_ask(&font_engs, at, me, dm_thread_core_excl_wait);
+        if (r.say) {
+            dm_thread_describe(me >> 63 ? 0 : me, font_who[0], sizeof font_who[0]);
+            dm_thread_describe(r.owner >> 63 ? 0 : r.owner, font_who[1], sizeof font_who[1]);
+        }
+        if (r.step == PnFontStep_Enter || r.step == PnFontStep_Take) {
+            if (r.say)
+                LOG("font engine %p: %s takes it in %s from %s between two of its calls (take-over %u)", self, font_who[0], what, font_who[1], r.say);
             break;
         }
-        unsigned n = ++font_eng_waits;
-        if (!(n & (n - 1))) {
-            char *a = font_who[0], *b = font_who[1]; dm_thread_describe(me >> 63 ? 0 : me, a, sizeof font_who[0]); dm_thread_describe(e->owner >> 63 ? 0 : e->owner, b, sizeof font_who[1]);
-            LOG("font engine %p: %s waits in %s for %s, %s (wait %u; two threads of one core in one engine, which Horizon's core keeps apart)", self, a, what, b,
-                in_call ? "inside a call" : "until it blocks", n);
-        }
+        if (r.say) LOG("font engine %p: %s waits in %s for %s, %s (wait %u; two threads of one core in one engine, which Horizon's core keeps apart)", self, font_who[0], what, font_who[1],
+                       r.step == PnFontStep_WaitCall ? "inside a call" : "until it blocks", r.say);
         font_release_locked(me);   // a wait blocks this thread: the engines it holds go back, as its core would
-        e->waiters++;
+        pn_sched_font_wait(&font_engs, at, true);
         struct timespec ts; clock_gettime(FONT_CLOCK, &ts);
         ts.tv_nsec += FONT_RECHECK_NS; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         font_eng_waiting = 1; dm_thread_native_wait(1); font_eng_waiting = 0;
         pthread_cond_timedwait(&font_eng_cv, &font_eng_mu, &ts);
         // Back to runnable without font_eng_mu: a thread paused meanwhile (the game's SetThreadActivity, a stop of all threads) waits in there until it is resumed
         pthread_mutex_unlock(&font_eng_mu); dm_thread_native_wait(0); pthread_mutex_lock(&font_eng_mu);
-        e->waiters--;
+        pn_sched_font_wait(&font_engs, at, false);
     }
-    e->owner = me; e->inside++;
     if (!(me >> 63)) dm_core_excl_held = 1;
     pthread_mutex_unlock(&font_eng_mu);
-    return e;
+    return at;
 }
-static void font_leave(font_eng_t *e, int finalized) {
-    if (!e) return;
+static void font_leave(int at, int finalized) {   // finalized: the engine's place is free for another one (an engine made again at the same address takes it anew)
+    if (at < 0) return;
     pthread_mutex_lock(&font_eng_mu);
-    if (!--e->inside) {
-        if (e->waiters) pthread_cond_broadcast(&font_eng_cv);
-        else if (finalized) e->self = NULL, e->owner = 0;   // Finalize: the slot is free for another engine (an engine made again at the same address takes it anew)
-    }
+    if (pn_sched_font_leave(&font_engs, at, finalized)) pthread_cond_broadcast(&font_eng_cv);
     pthread_mutex_unlock(&font_eng_mu);
 }
 // hle_sdk16.c's take-overs of Initialize and LoadFont come here too, and hle_thread.c gives a blocking thread's engines back
-static void *font_enter_load(void *self, const char *what) { return font_enter(self, what); }
-static void font_leave_load(void *e) { font_leave(e, 0); }
+static void *font_enter_load(void *self, const char *what) { return (void *)(intptr_t)(font_enter(self, what) + 1); }   // (NULL: none)
+static void font_leave_load(void *e) { font_leave((int)(intptr_t)e - 1, 0); }
 __attribute__((constructor)) static void font_attach(void) {
     pthread_condattr_t a; pthread_condattr_init(&a);
     pthread_condattr_setclock(&a, FONT_CLOCK);
@@ -136,7 +111,7 @@ static font_fn_t font_orig(font_fn_t *cache, const char *mangled) {
     HLE_FORCE(mangled, "one thread at a time in a font engine, as a Horizon core keeps it (hle_fontll.c); the engine itself stays in the SDK", uint64_t, cname, \
               void *self, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) { \
         static font_fn_t orig; font_fn_t f = font_orig(&orig, mangled); \
-        font_eng_t *e = font_enter(self, &#cname[9]);   /* the member's name, past "h_fontll_" */ \
+        int e = font_enter(self, &#cname[9]);   /* the member's name, past "h_fontll_" */ \
         uint64_t r = f(self, a1, a2, a3, a4, a5, a6, a7); \
         font_leave(e, fin); \
         return r; \

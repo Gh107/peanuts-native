@@ -74,6 +74,11 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * How many engines there can be at once.
+ */
+#define PN_FONT_ENGINES 64
+
+/**
  * The profile's `gpu_timestamps` (`DM_GAME_GPU_TS_SEGMENT`; any other value: not set).
  */
 #define PN_GPU_TS_PROFILE_SEGMENT 1
@@ -286,6 +291,20 @@
 #define PN_FPS_LIMIT_AUTO 1
 
 /**
+ * The classes, in rising order (engine/host/plat/plat.h `plat_qos_t`).
+ */
+#define PN_THREAD_UTILITY 17
+
+#define PN_THREAD_INITIATED 25
+
+#define PN_THREAD_INTERACTIVE 33
+
+/**
+ * The recording thread's priority where `DM_VK_REPLAY_NICE` says nothing that can be one: the encoder's and the completion thread's.
+ */
+#define PN_REPLAY_NICE -8
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -343,6 +362,28 @@ typedef enum PnAudioUpdateStep {
      */
     PnAudioUpdateStep_CatchUpDropped,
 } PnAudioUpdateStep;
+
+/**
+ * What a thread that asks for an engine does.
+ */
+typedef enum PnFontStep {
+    /**
+     * It has the engine: it was free, or its own.
+     */
+    PnFontStep_Enter,
+    /**
+     * It has the engine, taken from the owner between two of that one's calls.
+     */
+    PnFontStep_Take,
+    /**
+     * It waits for a call in progress, then asks again.
+     */
+    PnFontStep_WaitCall,
+    /**
+     * It waits until the owner blocks, then asks again.
+     */
+    PnFontStep_WaitOwner,
+} PnFontStep;
 
 /**
  * Driver-agnostic classification of the active GPU clock floor transport.
@@ -483,6 +524,73 @@ typedef struct PnAudioConceal {
      */
     uint32_t out_pos;
 } PnAudioConceal;
+
+/**
+ * An engine that is in use.
+ */
+typedef struct PnFontEngine {
+    /**
+     * Its address, 0 for a free place.
+     */
+    uint64_t engine;
+    /**
+     * The thread that has it, 0 for none.
+     */
+    uint64_t owner;
+    /**
+     * The owner's calls that are in it: an engine call can come back into it.
+     */
+    uint32_t inside;
+    /**
+     * The threads that wait for it.
+     */
+    uint32_t waiters;
+} PnFontEngine;
+
+/**
+ * Every engine, in the C side's memory and under its lock. All zero at the start.
+ */
+typedef struct PnFontEngines {
+    struct PnFontEngine engines[PN_FONT_ENGINES];
+    /**
+     * The places used so far.
+     */
+    uint32_t n;
+    /**
+     * Waits, and engines taken over between two of their owner's calls.
+     */
+    uint32_t waits;
+    uint32_t takes;
+} PnFontEngines;
+
+/**
+ * The answer to a thread that asks for an engine.
+ */
+typedef struct PnFontAnswer {
+    enum PnFontStep step;
+    /**
+     * How many waits or take-overs there were with this one, when the log is to name it (the first and each power of two); else 0.
+     */
+    uint32_t say;
+    /**
+     * The owner it waits for or took the engine from.
+     */
+    uint64_t owner;
+} PnFontAnswer;
+
+/**
+ * What a thread that blocks gave back.
+ */
+typedef struct PnFontRelease {
+    /**
+     * It keeps an engine: it is inside a call.
+     */
+    bool held;
+    /**
+     * A thread waits for one that is free now.
+     */
+    bool wake;
+} PnFontRelease;
 
 /**
  * What the host knows and the player sets. The calls are made from the threads that acquire and present.
@@ -1230,6 +1338,43 @@ typedef struct PnQueueSched {
 } PnQueueSched;
 
 /**
+ * Which Switch priorities get which class. A lower number is more urgent; the main thread is 44. All zero: no map.
+ */
+typedef struct PnThreadBands {
+    /**
+     * Classes follow the priorities; without it every guest thread is `PN_THREAD_INTERACTIVE`.
+     */
+    bool map;
+    /**
+     * The last priority that is `PN_THREAD_INTERACTIVE`.
+     */
+    int32_t interactive;
+    /**
+     * The last that is `PN_THREAD_INITIATED`; what comes after it is `PN_THREAD_UTILITY`.
+     */
+    int32_t initiated;
+} PnThreadBands;
+
+/**
+ * The priority of the thread that records submissions. All zero: none has yet.
+ */
+typedef struct PnReplayNice {
+    /**
+     * The thread, 0 for none.
+     */
+    int32_t tid;
+    /**
+     * The nice value it was made with.
+     */
+    int32_t own;
+    /**
+     * What was asked for last, once `asked`: a nice value, 0 for its own.
+     */
+    int32_t want;
+    bool asked;
+} PnReplayNice;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -1536,6 +1681,52 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
  * `seen` is null or points to a writable `u64`.
  */
 uint64_t pn_sched_latency_slip(uint64_t *seen);
+
+/**
+ * [`PnFontEngines::place`], -1 when all are taken.
+ *
+ * # Safety
+ * `s` must point to the engines, under the C side's lock.
+ */
+int32_t pn_sched_font_place(struct PnFontEngines *s, uint64_t engine);
+
+/**
+ * [`PnFontEngines::ask`]. After a `WaitCall` or `WaitOwner` the thread counts itself in with [`pn_sched_font_wait`].
+ *
+ * # Safety
+ * `s` must point to the engines, under the C side's lock, and `at` be a place of [`pn_sched_font_place`]; `keeps` must take a
+ * thread's ID and not come back here.
+ */
+struct PnFontAnswer pn_sched_font_ask(struct PnFontEngines *s,
+                                      int32_t at,
+                                      uint64_t me,
+                                      int32_t (*keeps)(uint64_t));
+
+/**
+ * A thread starts (`on`) or ends its wait for the engine at `at`. The place is not freed while one waits.
+ *
+ * # Safety
+ * As [`pn_sched_font_ask`].
+ */
+void pn_sched_font_wait(struct PnFontEngines *s,
+                        int32_t at,
+                        bool on);
+
+/**
+ * [`PnFontEngines::release`].
+ *
+ * # Safety
+ * `s` must point to the engines, under the C side's lock.
+ */
+struct PnFontRelease pn_sched_font_release(struct PnFontEngines *s, uint64_t me);
+
+/**
+ * [`PnFontEngines::leave`].
+ *
+ * # Safety
+ * As [`pn_sched_font_ask`], by a thread that is inside the engine.
+ */
+bool pn_sched_font_leave(struct PnFontEngines *s, int32_t at, bool finalized);
 
 /**
  * Until when the frame at `now` waits, 0 = not at all. `next` is its deadline (0: no schedule yet) and becomes the next
@@ -2495,6 +2686,41 @@ int32_t nxhost_auto_status(char *out,
  * the first NUL or until 15 output bytes have been produced.
  */
 void pn_sched_thread_name_ascii(char *out, const char *name);
+
+/**
+ * The classes `DM_QOS_MAP` and `DM_QOS_EDGES` (`e1,e2`, by default 44,59) ask for; NULL: not set.
+ *
+ * # Safety
+ *
+ * Each must be NULL or a C string.
+ */
+struct PnThreadBands pn_sched_thread_bands(const char *map, const char *edges);
+
+/**
+ * The class of a guest thread with this Switch priority.
+ */
+uint32_t pn_sched_thread_class(struct PnThreadBands bands, int32_t priority);
+
+/**
+ * Whether the owner of a lock runs in the class of a thread that waits for it until the lock is handed over, as Horizon's kernel
+ * lends the waiter's priority: an urgent waiter is never held up by an owner on a slow core.
+ */
+bool pn_sched_thread_lends(struct PnThreadBands bands,
+                           uint32_t waiter,
+                           uint32_t owner);
+
+/**
+ * Another thread records from now on: its nice value, 0 when it is not `known`.
+ */
+void pn_sched_replay_thread(struct PnReplayNice *s, int32_t tid, bool known, int32_t own);
+
+/**
+ * Whether the recording thread's nice value is to be set, to `nice`: `want` is `DM_VK_REPLAY_NICE`, which can change while the game
+ * runs, 0 for the one the thread was made with. Each value is asked for once, whether or not the system takes it.
+ */
+bool pn_sched_replay_nice(struct PnReplayNice *s,
+                          int32_t want,
+                          int32_t *nice);
 
 /**
  * Whether this tick needs a snapshot of the blocking calls. The queue hang

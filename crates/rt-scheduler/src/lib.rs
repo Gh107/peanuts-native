@@ -7,8 +7,8 @@
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, the frame limiter's schedule, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
-// the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, and the yield and spin
-// waits of guest threads. New: when a fence may
+// the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, the class of a guest thread and
+// the priority of the recording one, the yield and spin waits of guest threads, and which thread has a font engine of the SDK's. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
@@ -17,6 +17,7 @@
 pub mod audio;
 pub mod conceal;
 pub mod drain;
+pub mod font_engines;
 pub mod frame_limit;
 pub mod frame_rate;
 pub mod frame_step;
@@ -37,6 +38,7 @@ pub mod rate_auto;
 /// cbindgen:ignore
 pub mod tail;
 pub mod thread_name;
+pub mod thread_sched;
 pub mod watchdog;
 pub mod window_rate;
 pub mod yield_sites;
@@ -57,6 +59,11 @@ pub use audio::{
 pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,
     pn_sched_audio_conceal_fill,
+};
+pub use font_engines::{
+    PN_FONT_ENGINES, PnFontAnswer, PnFontEngine, PnFontEngines, PnFontRelease, PnFontStep,
+    pn_sched_font_ask, pn_sched_font_leave, pn_sched_font_place, pn_sched_font_release,
+    pn_sched_font_wait,
 };
 pub use frame_limit::{limit_next, pn_sched_limit_next};
 pub use frame_rate::{
@@ -112,6 +119,11 @@ pub use present_time::{
 };
 pub use rate_auto::PN_FPS_LIMIT_AUTO;
 pub use thread_name::pn_sched_thread_name_ascii;
+pub use thread_sched::{
+    PN_REPLAY_NICE, PN_THREAD_INITIATED, PN_THREAD_INTERACTIVE, PN_THREAD_UTILITY, PnReplayNice,
+    PnThreadBands, pn_sched_replay_nice, pn_sched_replay_thread, pn_sched_thread_bands,
+    pn_sched_thread_class, pn_sched_thread_lends,
+};
 pub use watchdog::{
     PN_QCALL_HANG_LOOKS, PN_QCALL_LOOK_STEP_MS, PN_WATCHDOG_DEFAULT_PERIOD_MS,
     PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS, PnWatchdog, PnWatchdogAction,

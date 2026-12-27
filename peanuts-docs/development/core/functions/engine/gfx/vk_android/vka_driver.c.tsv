@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	set_tag			moved	crates/rt-vk-backend/src/custom_driver.rs::pn_vkb_driver_tag	crates/rt-vk-backend/src/custom_driver.rs::the_name_is_the_folders_and_safe_in_a_file	
+branch	if (strncmp(m, "Adreno740", 9))	ubwc_hint		moved	crates/rt-gpu-hal/src/turnip_hints.rs::needs_ubwc_hint	crates/rt-gpu-hal/src/turnip_hints.rs::turnip_and_the_gpu_are_told_by_their_names	
