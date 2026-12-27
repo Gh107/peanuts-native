@@ -1434,7 +1434,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBuffer
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
-enum { DM_WAYS = 4 };   // per-submission memo for c0/c2/push/gmem (DM_VK_DRV_MEMO, default 1; indirect bypasses)
+enum { DM_WAYS = 8 };   // per-submission memo for c0/c2/push/gmem (DM_VK_DRV_MEMO, default 1; indirect bypasses)
 static struct { int valid; uint64_t use; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3][DM_WAYS];   // k: what the bytes were filled from (drv_key)
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)

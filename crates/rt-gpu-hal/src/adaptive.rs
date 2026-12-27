@@ -869,11 +869,15 @@ pub unsafe extern "C" fn pn_hal_pace_gpu(out: *mut c_char, cap: usize) {
 }
 
 #[cfg(test)]
+pub(crate) static BACKOFF_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod backoff_tests {
     use super::*;
 
     #[test]
     fn backoff_sample_pack_round_trip() {
+        let _guard = BACKOFF_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let s = PnBackoffSample {
             temp_c_tenths: 947,
             android_thermal_status: 3,

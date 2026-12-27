@@ -348,6 +348,7 @@ pub extern "C" fn pn_hal_live_reset() {
         };
     }
     crate::heat::reset();
+    crate::adaptive::publish_backoff_sample(crate::adaptive::PnBackoffSample::default());
     TRIM.store(0, Ordering::Relaxed);
     STAGING.store(100, Ordering::Relaxed);
     FLOOR_CAP.store(100, Ordering::Relaxed);
@@ -753,6 +754,9 @@ mod tests {
 
     #[test]
     fn a_hot_sensor_alone_takes_nothing_back() {
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let zone = std::env::temp_dir().join(format!("pn-hot-sensor-{}", std::process::id()));
         std::fs::write(&zone, "94300\n").unwrap();
         {
