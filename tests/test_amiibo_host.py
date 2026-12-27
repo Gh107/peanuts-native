@@ -287,17 +287,24 @@ class Host(unittest.TestCase):
     # ELF only: the table is a section the linker bounds with __start_ and __stop_ symbols, as on Android (Mach-O has none)
     @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc'), 'a C compiler for ELF (Linux) required')
     def test_virtual_tag(self):
+        if __package__:
+            from .native_tools import host_hal_lib
+        else:
+            from native_tools import host_hal_lib
+        lib = host_hal_lib()
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             for d in ('peanuts', 'host', 'include'): (t / d).mkdir()
             shutil.copy(SRC, t / 'peanuts' / SRC.name)
+            shutil.copy(ROOT / 'engine/include/pn_horizon.h', t / 'include')
             shutil.copy(ROOT / 'engine/include/pn_rt_env.h', t / 'include')   # without PN_HAS_RT_CONFIG: the process's environment
             (t / 'host' / 'hle.h').write_text(STAND_IN, encoding='utf-8')
             (t / 'harness.c').write_text(HARNESS, encoding='utf-8')
             out = t / 'data'; out.mkdir()
             exe = t / 'amiibo'
             cc = subprocess.run(['cc', '-O1', '-g', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', '-fsanitize=address,undefined',
-                                 f'-DENTRIES={len(own_entries())}', '-o', str(exe), str(t / 'harness.c')], capture_output=True, text=True)
+                                 f'-DENTRIES={len(own_entries())}', '-o', str(exe), str(t / 'harness.c'), str(lib), '-lpthread', '-ldl', '-lm'],
+                                capture_output=True, text=True)
             self.assertEqual(cc.returncode, 0, cc.stderr[-4000:])
             env = {k: v for k, v in os.environ.items() if k != 'PN_AMIIBO'}
             for mode, line in (('off', 'amiibo host (off): '), ('on', 'amiibo host: ')):
