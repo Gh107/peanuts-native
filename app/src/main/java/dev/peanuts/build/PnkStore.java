@@ -1195,8 +1195,7 @@ public final class PnkStore {
             row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
         }
         // Safe metadata columns matching app/build.gradle nxProfiles wire formats verbatim.
-        // Complex derived columns (scenes, presets, preset_from, aspect_untested, fps_rates)
-        // preserve the existing APK column value on supersede rather than risking corruption.
+        // scene_arg (DM_GAME_ARGS_ADD) and code/address columns remain gated to verified Tier 0/1 kits.
         String gpuTs = firstColVal(rows, "gpu_timestamps");
         if ("segment".equals(gpuTs) || "submission".equals(gpuTs)) row[11] = gpuTs;
         String fpsLimit = firstColVal(rows, "fps_limit");
@@ -1225,8 +1224,15 @@ public final class PnkStore {
         String onlinePlay = joinTailSpace(rows.get("online_play"));
         if (onlinePlay != null) row[56] = onlinePlay;
 
+        String presets = formatPresets(rows);
+        if (presets != null) row[22] = presets;
+        String presetFrom = formatPresetFrom(rows.get("res_preset_from"), row[22]);
+        if (presetFrom != null) row[26] = presetFrom;
+
         // Strictly gate code-writing and address-bearing columns (and derived flags from CODE_KEYS) to verified Tier 0/1 kits.
         boolean trusted = "verified".equals(kit.signatureState) && kit.tierLevel <= 1;
+        String scenes = formatScenes(rows, trusted);
+        if (scenes != null) row[21] = scenes;
         if (trusted) {
             if (rows.containsKey("window_fn")) {
                 row[9] = "window";
@@ -1466,6 +1472,135 @@ public final class PnkStore {
 
     private static String optionText(String s) {
         return s.replaceAll("[\\t\\n\\\\\"]", " ").replaceAll("[;|]", ",").trim();
+    }
+
+    private static String joinRange(String[] cols, int start, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < cols.length; i++) {
+            String t = cols[i].trim();
+            if (t.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(sep);
+            sb.append(t);
+        }
+        return sb.toString();
+    }
+
+    /** Formats `scene_scale` (when `scene_scale_palette` is present) and trusted `scene_arg` rows matching `app/build.gradle` `sceneOf`. */
+    private static String formatScenes(Map<String, List<String[]>> rows, boolean trusted) {
+        List<String> out = new ArrayList<>();
+        if (rows.containsKey("scene_scale_palette")) {
+            List<String[]> scales = rows.get("scene_scale");
+            if (scales != null) {
+                for (String[] c : scales) {
+                    if (c.length < 4) continue;
+                    String name = c[1];
+                    String scale = c[2];
+                    String mode = c[3];
+                    if (!name.matches("[A-Za-z0-9_-]+") || scale.isEmpty()
+                            || (!"fixed".equals(mode) && !"floor".equals(mode))) {
+                        continue;
+                    }
+                    String label = joinRange(c, 4, " ");
+                    if (label.isEmpty()) label = name;
+                    out.add(String.join("|", optionText(name), optionText(label), optionText(scale), mode));
+                }
+            }
+        }
+        if (trusted) {
+            List<String[]> args = rows.get("scene_arg");
+            if (args != null) {
+                for (String[] c : args) {
+                    if (c.length < 5) continue;
+                    String name = c[1];
+                    String scale = c[2];
+                    if (!name.matches("[A-Za-z0-9_-]+")) continue;
+                    String rawArg = c[3].replace("{s}", scale);
+                    List<String> cleanedParts = new ArrayList<>();
+                    for (String p : rawArg.trim().split("\\s+")) {
+                        if (!p.isEmpty()) cleanedParts.add(p);
+                    }
+                    if (cleanedParts.isEmpty()) continue;
+                    String argJoined = String.join(" ", cleanedParts);
+                    if (!argJoined.startsWith("-")) continue;
+                    String label = joinRange(c, 4, " ");
+                    if (label.isEmpty()) label = name;
+                    out.add(String.join("|", optionText(name), optionText(label), optionText(scale), "arg", optionText(argJoined)));
+                }
+            }
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    /** Formats `res_preset` rows paired with `scene_output` (and `scene_scale_palette` for `floor`/`fixed`) matching `app/build.gradle` `presetsOf`. */
+    private static String formatPresets(Map<String, List<String[]>> rows) {
+        List<String[]> presets = rows.get("res_preset");
+        if (presets == null || presets.isEmpty()) return null;
+        Map<String, String[]> outs = new LinkedHashMap<>();
+        List<String[]> outRows = rows.get("scene_output");
+        if (outRows != null) {
+            for (String[] c : outRows) {
+                if (c.length < 4 || c[1].isEmpty() || !c[2].matches("\\d+x\\d+")) continue;
+                String[] wh = c[2].split("x", 2);
+                outs.put(c[1], new String[] {wh[0], wh[1], c[3].isEmpty() ? "open" : c[3]});
+            }
+        }
+        boolean hasPalette = rows.containsKey("scene_scale_palette");
+        Pattern modePat = Pattern.compile("^(floor|fixed):(\\d+)$");
+        List<String> out = new ArrayList<>();
+        for (String[] c : presets) {
+            if (c.length < 4) continue;
+            String id = c[1];
+            String win = c[2];
+            String target = c[3];
+            if (!id.matches("[A-Za-z0-9_-]+") || win.isEmpty()) continue;
+            String mode;
+            String height;
+            if ("default".equals(target)) {
+                mode = "default";
+                height = "0";
+            } else {
+                Matcher m = modePat.matcher(target);
+                if (!m.matches()) continue;
+                mode = m.group(1);
+                height = m.group(2);
+            }
+            String[] o = outs.get(win);
+            if (!"default".equals(mode)) {
+                if (!hasPalette || o == null) continue;
+                int h, ow, oh;
+                try {
+                    h = Integer.parseInt(height);
+                    ow = Integer.parseInt(o[0]);
+                    oh = Integer.parseInt(o[1]);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (h <= 0 || ow <= 0 || oh <= 0 || h > oh) continue;
+            }
+            String label = joinRange(c, 4, " ");
+            if (label.isEmpty()) label = id;
+            String outW = o != null ? o[0] : "0";
+            String outH = o != null ? o[1] : "0";
+            String status = o != null ? o[2] : "open";
+            out.add(String.join("|", optionText(id), optionText(label), optionText(win), mode, height, outW, outH, optionText(status)));
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    /** Formats `res_preset_from` mappings against active preset IDs matching `app/build.gradle` `presetFromOf`. */
+    private static String formatPresetFrom(List<String[]> list, String presetsCol) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> ids = firstPipeTokens(presetsCol);
+        if (ids.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length < 3) continue;
+            String oldId = c[1];
+            String newId = c[2];
+            if (!oldId.matches("[A-Za-z0-9_-]+") || !ids.contains(newId) || ids.contains(oldId)) continue;
+            out.add(oldId + "=" + newId);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
     }
 
     /** game.tsv option rows with their option_patch words, as app/build.gradle optionsOf writes them (Profile.parseOptions); a row games/game.py refuses is left out. */
@@ -2436,7 +2571,7 @@ public final class PnkStore {
         return v == null || v.isEmpty() ? null : v;
     }
 
-    /** Generic keys permitted from a kit's `profile/runtime.toml` `[legacy_env]` table. */
+    /** Generic keys permitted from a kit's `profile/runtime.toml` `[legacy_env]` table and unconditional `[[driver_rules]]`. */
     public static final Set<String> RUNTIME_LEGACY_ENV_ALLOWLIST = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "DM_VK_OCCLUSION",
             "DM_VK_RC_GPU",
@@ -2448,7 +2583,13 @@ public final class PnkStore {
             "DM_VK_PREWARM",
             "DM_VK_PSO_SLOTS",
             "DM_VK_PRESENT_SCALE",
-            "DM_QOS_MAP")));
+            "DM_QOS_MAP",
+            "DM_VK_PUSH_DELTA",
+            "DM_VK_TS_GAIN",
+            "DM_RES_SCALE",
+            "DM_FPS_LIMIT",
+            "DM_VK_POOL_BLOCKS",
+            "DM_VK_PRESENT_SGSR")));
 
     // Mirrors dev.peanuts.app.RamSaver.ENV_LINES without importing app-package classes.
     private static final List<String> RAM_SAVER_DEFAULT_ENV = Collections.unmodifiableList(Arrays.asList(
@@ -2543,7 +2684,7 @@ public final class PnkStore {
         if (legacy != null) {
             for (Map.Entry<String, String> e : legacy.entrySet()) {
                 String k = e.getKey().trim();
-                if (!RUNTIME_LEGACY_ENV_ALLOWLIST.contains(k) || blocked.contains(k)) {
+                if (!RUNTIME_LEGACY_ENV_ALLOWLIST.contains(k) || blocked.contains(k) || out.containsKey(k)) {
                     continue;
                 }
                 String v = unquoteTomlScalar(e.getValue());
@@ -2554,12 +2695,251 @@ public final class PnkStore {
             }
         }
 
+        // Unconditional [[driver_rules]] (when.any = true) take precedence over stale [legacy_env] defaults,
+        // while explicit caller/user keys in `blocked` always win.
+        applyUnconditionalDriverRules(toml, blocked, out);
+
         if (out.isEmpty()) return Collections.emptyList();
         List<String> lines = new ArrayList<>(out.size());
         for (Map.Entry<String, String> e : out.entrySet()) {
             lines.add(e.getKey() + "=" + e.getValue());
         }
         return lines;
+    }
+
+    private static final class ParsedDriverRule {
+        boolean any;
+        boolean hasCondition;
+        String setOption;
+        String setPolicy;
+        final List<Map<String, String>> actions = new ArrayList<>();
+    }
+
+    private static void applyUnconditionalDriverRules(String toml, Set<String> blocked, Map<String, String> out) {
+        List<ParsedDriverRule> rules = parseDriverRules(toml);
+        for (ParsedDriverRule rule : rules) {
+            if (!rule.any || rule.hasCondition) continue;
+            if (rule.setPolicy != null) {
+                for (String tok : rule.setPolicy.trim().split("\\s+")) {
+                    int eq = tok.indexOf('=');
+                    if (eq > 0 && eq < tok.length() - 1) {
+                        applyDriverSettingAction(tok.substring(0, eq), tok.substring(eq + 1), blocked, out);
+                    }
+                }
+            }
+            if (rule.setOption != null) {
+                for (String tok : rule.setOption.trim().split("\\s+")) {
+                    if (tok.isEmpty()) continue;
+                    int eq = tok.indexOf('=');
+                    if (eq > 0) {
+                        applyDriverOptionAction(tok.substring(0, eq), tok.substring(eq + 1), blocked, out);
+                    } else {
+                        applyDriverOptionAction(tok, "on", blocked, out);
+                    }
+                }
+            }
+            for (Map<String, String> act : rule.actions) {
+                String kind = unquoteTomlScalar(act.get("kind"));
+                if ("option".equals(kind)) {
+                    String name = unquoteTomlScalar(act.get("name"));
+                    String value = unquoteTomlScalar(act.get("value"));
+                    if (name != null) applyDriverOptionAction(name, value == null ? "on" : value, blocked, out);
+                } else if ("setting".equals(kind)) {
+                    String key = unquoteTomlScalar(act.get("key"));
+                    String value = unquoteTomlScalar(act.get("value"));
+                    if (key != null && value != null) applyDriverSettingAction(key, value, blocked, out);
+                }
+            }
+        }
+    }
+
+    private static void applyDriverOptionAction(String rawName, String rawValue, Set<String> blocked, Map<String, String> out) {
+        String name = rawName.trim();
+        if (!RUNTIME_LEGACY_ENV_ALLOWLIST.contains(name) || blocked.contains(name)) return;
+        String val = rawValue.trim();
+        if ("on".equalsIgnoreCase(val)) val = "1";
+        else if ("off".equalsIgnoreCase(val)) val = "0";
+        if (val.isEmpty() || val.indexOf('\n') >= 0 || val.indexOf('\r') >= 0 || val.indexOf('\0') >= 0) return;
+        out.put(name, val);
+    }
+
+    private static void applyDriverSettingAction(String rawKey, String rawValue, Set<String> blocked, Map<String, String> out) {
+        String key = rawKey.trim();
+        String val = rawValue.trim();
+        if ("fps_cap".equals(key) && val.matches("[1-9][0-9]*") && !blocked.contains("DM_FPS_LIMIT")) {
+            out.put("DM_FPS_LIMIT", val);
+        } else if ("upscaler".equals(key) && "sgsr1".equals(val) && !blocked.contains("DM_VK_PRESENT_SGSR")) {
+            out.put("DM_VK_PRESENT_SGSR", "1");
+        }
+    }
+
+    private static List<ParsedDriverRule> parseDriverRules(String toml) {
+        List<ParsedDriverRule> rules = new ArrayList<>();
+        ParsedDriverRule current = null;
+        String subSection = "";
+        Map<String, String> currentAction = null;
+        String[] rawLines = toml.split("\n", -1);
+        for (int i = 0; i < rawLines.length; i++) {
+            String raw = rawLines[i].endsWith("\r") ? rawLines[i].substring(0, rawLines[i].length() - 1) : rawLines[i];
+            String line = stripTomlComment(raw).trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("[[") && line.endsWith("]]")) {
+                String hdr = line.substring(2, line.length() - 2).trim();
+                currentAction = null;
+                if ("driver_rules".equals(hdr)) {
+                    current = new ParsedDriverRule();
+                    rules.add(current);
+                    subSection = "";
+                } else if ("driver_rules.actions".equals(hdr) && current != null) {
+                    currentAction = new LinkedHashMap<>();
+                    current.actions.add(currentAction);
+                    subSection = "actions";
+                } else {
+                    current = null;
+                    subSection = "";
+                }
+                continue;
+            }
+            if (line.startsWith("[") && line.endsWith("]")) {
+                String hdr = line.substring(1, line.length() - 1).trim();
+                currentAction = null;
+                if ("driver_rules.when".equals(hdr) && current != null) {
+                    subSection = "when";
+                } else {
+                    current = null;
+                    subSection = "";
+                }
+                continue;
+            }
+            if (current == null) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String key = unquoteTomlKey(line.substring(0, eq).trim());
+            String val = line.substring(eq + 1).trim();
+            if ((val.startsWith("[") && !hasClosingBracketOutsideQuotes(val))
+                    || (val.startsWith("{") && !hasClosingBraceOutsideQuotes(val))) {
+                char open = val.charAt(0);
+                StringBuilder buf = new StringBuilder(val);
+                while (i + 1 < rawLines.length) {
+                    i++;
+                    String contRaw = rawLines[i].endsWith("\r") ? rawLines[i].substring(0, rawLines[i].length() - 1) : rawLines[i];
+                    String cont = stripTomlComment(contRaw).trim();
+                    if (!cont.isEmpty()) {
+                        buf.append(' ').append(cont);
+                        if (open == '[' ? hasClosingBracketOutsideQuotes(cont) : hasClosingBraceOutsideQuotes(cont)) break;
+                    }
+                }
+                val = buf.toString();
+            }
+            if ("when".equals(subSection)) {
+                applyRulePredicateField(current, key, val);
+            } else if ("actions".equals(subSection) && currentAction != null) {
+                currentAction.put(key, val);
+            } else if ("when".equals(key) && val.startsWith("{") && val.endsWith("}")) {
+                for (Map.Entry<String, String> e : parseInlineTableEntries(val).entrySet()) {
+                    applyRulePredicateField(current, e.getKey(), e.getValue());
+                }
+            } else if ("actions".equals(key) && val.startsWith("[") && val.endsWith("]")) {
+                for (Map<String, String> act : parseInlineTableArray(val)) {
+                    current.actions.add(act);
+                }
+            } else if ("set_option".equals(key)) {
+                current.setOption = unquoteTomlScalar(val);
+            } else if ("set_policy".equals(key)) {
+                current.setPolicy = unquoteTomlScalar(val);
+            }
+        }
+        return rules;
+    }
+
+    private static void applyRulePredicateField(ParsedDriverRule rule, String key, String val) {
+        if ("any".equals(key)) {
+            if (parseTomlBool(val)) rule.any = true;
+        } else if ("raw_terms".equals(key)) {
+            String inner = val.trim();
+            if (inner.startsWith("[") && inner.endsWith("]")) {
+                inner = inner.substring(1, inner.length() - 1).trim();
+                if (!inner.isEmpty()) rule.hasCondition = true;
+            }
+        } else {
+            rule.hasCondition = true;
+        }
+    }
+
+    private static List<Map<String, String>> parseInlineTableArray(String raw) {
+        List<Map<String, String>> out = new ArrayList<>();
+        String inner = raw.substring(1, raw.length() - 1);
+        int depth = 0;
+        int start = -1;
+        boolean inDouble = false;
+        boolean inSingle = false;
+        for (int i = 0; i < inner.length(); i++) {
+            char c = inner.charAt(i);
+            if (c == '\\' && inDouble && i + 1 < inner.length()) { i++; continue; }
+            if (c == DQUOTE && !inSingle) inDouble = !inDouble;
+            else if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (!inDouble && !inSingle) {
+                if (c == '{') {
+                    if (depth == 0) start = i;
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0 && start >= 0) {
+                        out.add(parseInlineTableEntries(inner.substring(start, i + 1)));
+                        start = -1;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, String> parseInlineTableEntries(String raw) {
+        Map<String, String> out = new LinkedHashMap<>();
+        String inner = raw.substring(1, raw.length() - 1).trim();
+        if (inner.isEmpty()) return out;
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        boolean inDouble = false;
+        boolean inSingle = false;
+        int depth = 0;
+        for (int i = 0; i < inner.length(); i++) {
+            char c = inner.charAt(i);
+            if (c == '\\' && inDouble && i + 1 < inner.length()) { i++; continue; }
+            if (c == DQUOTE && !inSingle) inDouble = !inDouble;
+            else if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (!inDouble && !inSingle) {
+                if (c == '[' || c == '{') depth++;
+                else if (c == ']' || c == '}') depth--;
+                else if (c == ',' && depth == 0) {
+                    parts.add(inner.substring(start, i));
+                    start = i + 1;
+                }
+            }
+        }
+        parts.add(inner.substring(start));
+        for (String p : parts) {
+            int eq = p.indexOf('=');
+            if (eq <= 0) continue;
+            out.put(unquoteTomlKey(p.substring(0, eq).trim()), p.substring(eq + 1).trim());
+        }
+        return out;
+    }
+
+    private static boolean hasClosingBraceOutsideQuotes(String s) {
+        boolean inDouble = false;
+        boolean inSingle = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && inDouble && i + 1 < s.length()) {
+                i++;
+                continue;
+            }
+            if (c == DQUOTE && !inSingle) inDouble = !inDouble;
+            else if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (c == '}' && !inDouble && !inSingle) return true;
+        }
+        return false;
     }
 
     private static boolean parseRuntimeRamSaverRequested(String toml) {
@@ -2582,7 +2962,11 @@ public final class PnkStore {
             String raw = rawLines[i].endsWith("\r") ? rawLines[i].substring(0, rawLines[i].length() - 1) : rawLines[i];
             String line = stripTomlComment(raw).trim();
             if (line.isEmpty()) continue;
-            if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+            if (line.startsWith("[[") && line.endsWith("]]")) {
+                current = "";
+                continue;
+            }
+            if (line.startsWith("[") && line.endsWith("]")) {
                 current = line.substring(1, line.length() - 1).trim();
                 sections.computeIfAbsent(current, k -> new LinkedHashMap<>());
                 continue;

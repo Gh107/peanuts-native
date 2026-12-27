@@ -5,8 +5,13 @@ package dev.peanuts.app;
 // package-private; the hooks are one line each (Prefs.GAME_SETTINGS, GameActivity.settingsEnv, GameSettings' Picture, MainActivity's Settings, the card Performance and picture), as ScreenMode's.
 
 import android.content.Context;
+import android.util.DisplayMetrics;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public final class ResScale {
     private ResScale() {}
@@ -45,10 +50,87 @@ public final class ResScale {
     /** Whether the game is drawn at 0.75x or less by a choice of the player's (Automatic is none: what it picks is the host's) */
     static boolean small(Context c, String id) { int q = quarters(c, id); return q != AUTO && q < ONE; }
 
-    /** The host's line: none at 1x */
+    static int parseWindowHeight(String window) {
+        if (window == null) return 0;
+        int x = window.indexOf('x');
+        if (x <= 0 || x == window.length() - 1) return 0;
+        try {
+            int h = Integer.parseInt(window.substring(x + 1).trim());
+            return h > 0 ? h : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Generic DM_RES_SCALE fallback ("0.5" or "0.75") when the active resolution preset requests a
+     * downscaled scene (floor/fixed, or a smaller WxH window without window_fn/graphics_scale) and
+     * the pack has no scene_scale RomFS overlay. Returns null when the user chose a custom scale,
+     * an overlay is present, or the target is near-native.
+     */
+    static String fallbackValue(
+            ResPresets.Preset preset,
+            boolean profileHasResolution,
+            File packDir,
+            Map<String, String> packScenes,
+            boolean userOwnScale,
+            int globalQuarters,
+            int nativeHeight) {
+        if (userOwnScale || globalQuarters != ONE || preset == null) return null;
+        int targetH;
+        if (preset.overlay()) {
+            if (SceneRes.overlay(packScenes, packDir, preset.id) != null) return null;
+            targetH = preset.height;
+        } else {
+            if (profileHasResolution) return null;
+            targetH = parseWindowHeight(preset.window);
+        }
+        if (targetH <= 0) return null;
+        int refH = nativeHeight > 0 ? nativeHeight : (preset.outH > 0 ? preset.outH : 1080);
+        double ratio = (double) targetH / (double) refH;
+        if (ratio <= 0.60) return "0.5";
+        if (ratio <= 0.85) return "0.75";
+        return null;
+    }
+
+    /** The host's line: explicit user/global scale, else generic fallback for an overlay-less performance preset */
     static void env(Context c, String id, List<String> env) {
+        boolean userOwn = own(c, id);
+        int glob = global(c);
         int q = quarters(c, id);
-        if (q != ONE) env.add("DM_RES_SCALE=" + VALUE[index(q)]);
+        if (q != ONE) {
+            env.add("DM_RES_SCALE=" + VALUE[index(q)]);
+            return;
+        }
+        if (userOwn || glob != ONE) return;
+        Profile p = Profile.of(id);
+        if (p == null) return;
+        ResPresets.Preset rp = ResPresets.of(ResPresets.presets(p), Prefs.resolutionChoice(c, id));
+        if (rp == null) return;
+        File packDir = null;
+        Map<String, String> packScenes = Collections.emptyMap();
+        Game last = null;
+        for (Game g : Game.load(c)) {
+            if (g.titleId.equalsIgnoreCase(id) && (last == null || g.used > last.used)) last = g;
+        }
+        if (last != null && last.packDir != null && !last.packDir.isEmpty()) {
+            File dir = new File(last.packDir);
+            if (dir.isDirectory()) {
+                packDir = dir;
+                try {
+                    packScenes = Pack.read(dir).scenes;
+                } catch (IOException | RuntimeException ignored) {
+                    return;
+                }
+            }
+        }
+        int nativeH = 0;
+        if (c.getResources() != null && c.getResources().getDisplayMetrics() != null) {
+            DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            nativeH = Math.min(dm.widthPixels, dm.heightPixels);
+        }
+        String fb = fallbackValue(rp, p.hasResolution(), packDir, packScenes, false, glob, nativeH);
+        if (fb != null) env.add("DM_RES_SCALE=" + fb);
     }
 
     /** The game's row in Picture */
