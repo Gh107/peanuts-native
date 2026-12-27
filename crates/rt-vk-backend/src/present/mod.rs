@@ -39,7 +39,8 @@ pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
 pub use scale::{clamp_present_scale, pn_vkb_present_scale_clamp};
 pub use swapchain::{
     PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,
-    pn_vkb_swapchain_refresh, pn_vkb_swapchain_suboptimal, pn_vkb_swapchain_surface,
+    pn_vkb_swapchain_note_source, pn_vkb_swapchain_refresh, pn_vkb_swapchain_suboptimal,
+    pn_vkb_swapchain_surface,
 };
 
 use crate::framegen::vk::{Handle, ImageBarrier};
@@ -86,6 +87,9 @@ pub struct PnVkbPresentHost {
     /// `DM_VK_SWAP_RB` at the start: only whether the turned copy, which swaps them, is made ahead. What a picture does is in
     /// [`PnVkbPresentPicture::swap_rb`].
     pub swap_rb: bool,
+    /// `DM_VK_PRESENT_SCALE=device`: size the swapchain to the active game output clamped to surface
+    /// capabilities when no GPU screen-scaling pass overrides it.
+    pub scale_device: bool,
     /// The size of an `ANativeWindow`.
     pub window_size: unsafe extern "C" fn(window: *mut c_void, width: *mut i32, height: *mut i32),
 }

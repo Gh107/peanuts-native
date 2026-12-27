@@ -4363,6 +4363,11 @@ typedef struct PnVkbPresentHost {
      */
     bool swap_rb;
     /**
+     * `DM_VK_PRESENT_SCALE=device`: size the swapchain to the active game output clamped to surface
+     * capabilities when no GPU screen-scaling pass overrides it.
+     */
+    bool scale_device;
+    /**
      * The size of an `ANativeWindow`.
      */
     void (*window_size)(void *window, int32_t *width, int32_t *height);
@@ -4488,6 +4493,24 @@ typedef struct PnVkbSwapchain {
      * A new one is made at the next present.
      */
     bool renew;
+    /**
+     * Active game output dimensions for `DM_VK_PRESENT_SCALE=device` (0 = unset, use panel extent).
+     */
+    uint32_t scale_w;
+    uint32_t scale_h;
+    /**
+     * Game output dimensions used when this swapchain was created (for renewal detection).
+     */
+    uint32_t scaled_w;
+    uint32_t scaled_h;
+    /**
+     * Whether `DM_VK_PRESENT_SCALE=device` was active (not overridden) when this swapchain was created.
+     */
+    bool scaled_device;
+    /**
+     * Whether this swapchain extent was reduced below the panel extent by device scaling.
+     */
+    bool scaled_reduced;
     PnWindowRate rate;
 } PnVkbSwapchain;
 
@@ -8613,6 +8636,21 @@ bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
 void pn_vkb_swapchain_destroy(struct PnVkbPresent *present,
                               struct PnVkbSwapchain *swapchain,
                               bool surface_too);
+
+/**
+ * Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags
+ * `swapchain->renew` when the game resolution or GPU-scaler override state changes.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_swapchain_surface`].
+ */
+bool pn_vkb_swapchain_note_source(struct PnVkbPresent *present,
+                                  struct PnVkbSwapchain *swapchain,
+                                  uint32_t src_w,
+                                  uint32_t src_h,
+                                  bool fsr,
+                                  bool framegen);
 
 /**
  * `VK_SUBOPTIMAL_KHR`: a new swapchain when the window has a new size, or the surface a new turn that the pre-rotation can

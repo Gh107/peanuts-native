@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 //! Pure aspect-preserving present/swapchain dimension clamping for `DM_VK_PRESENT_SCALE=device`.
 //!
-//! `vka_present.c` is at its line ceiling (791/791), so this module exposes the validated math
-//! and C ABI helper ready for a Rust present path or future hook without modifying any C file.
+//! Used by [`super::swapchain`] when `DM_VK_PRESENT_SCALE=device` is active and no GPU
+//! screen-scaling pass (SGSR 1, FSR 1, CRT, frame generation) overrides it.
 
 /// Clamps oversized guest swapchain or crop dimensions to the Android surface size while
 /// preserving aspect ratio when `device_mode` is enabled (`DM_VK_PRESENT_SCALE=device`).
