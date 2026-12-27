@@ -3266,12 +3266,13 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     VkPipeline p = vka_gfx_pipeline(sh, &lay, &k);
     int warm = !p && vka_pso_last_pending();   // PEANUTS: being made in the background, not refused (g_skip_warm)
     // PEANUTS begin: with DM_VK_PSO_ASYNC a pipeline the cache lacks is made in the background and its draws skipped until then. Not the draws whose result the game
-    // keeps (vka_psosync.h vkps_why: a draw into a target of at most 64x64 of the game's pixels, or 128x128 a layer for a layered one, a draw that writes memory
-    // or runs with the rasterizer off): theirs is made now, on the frame path (Super Mario Odyssey stayed black for a whole first run). Looked at only when a
-    // pipeline is missing. A fixed rule, no switch
+    // keeps (crates/rt-pso/src/pso_atlas.rs pn_pso_sync_miss_reason: a draw into a target of at most 64x64 of the game's pixels, or 128x128 a layer for a layered
+    // one, a draw that writes memory or runs with the rasterizer off, a draw into a block-compressed target drawn through its shadow and copied back at the pass
+    // end): theirs is made now, on the frame path (Super Mario Odyssey stayed black for a whole first run; Mario Golf: Super Rush kept a black Mii face). No switch
     if (!p && !mesh) {
         uint32_t qw, qh;
-        int why = pn_pso_sync_miss_reason(d->rast_discard || draw_writes(sh, d), vka_frame(), DRAW_LIVE_I32(pso_miss_budget_ms, -1), vka_hal_defaults()->pso_miss_frame_budget_ms,
+        int copyback = 0; for (int i = 0; i < R.nbc && !copyback; i++) if (!R.bc[i].zb) copyback = 1;   // (bcrt_attach's shadow, copied back by bcrt_flush; zrt_attach's staging buffer zb is not this kind)
+        int why = pn_pso_sync_miss_reason(d->rast_discard || draw_writes(sh, d), copyback, vka_frame(), DRAW_LIVE_I32(pso_miss_budget_ms, -1), vka_hal_defaults()->pso_miss_frame_budget_ms,
                                           R.first_square, R.full_w, R.full_h, R.rsf, R.layers, warm, &qw, &qh);
         if (why > 0) {
             uint64_t ts = now_ns();

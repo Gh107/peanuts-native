@@ -22,6 +22,8 @@ pub enum Run {
         report: PathBuf,
         code: i32,
         tail: String,
+        #[serde(default)]
+        known_dir: Option<PathBuf>,
     },
 }
 
@@ -34,7 +36,12 @@ fn row(verdict: &str, id: &str, reason: String) -> VerdictRow {
     }
 }
 
-fn desktop_rows(report_path: PathBuf, code: i32, tail: String) -> Vec<VerdictRow> {
+fn desktop_rows(
+    report_path: PathBuf,
+    code: i32,
+    tail: String,
+    known_dir: Option<PathBuf>,
+) -> Vec<VerdictRow> {
     let mut rows = Vec::new();
     if report_path.is_file() {
         let report = match Report::load(&report_path) {
@@ -49,7 +56,8 @@ fn desktop_rows(report_path: PathBuf, code: i32, tail: String) -> Vec<VerdictRow
         };
         let scenarios = load_scenarios(&crate::default_scenarios()).ok();
         let key = report.device_key().unwrap_or_default();
-        let known = load_known(&crate::default_known_dir(), &key).unwrap_or_default();
+        let known_dir = known_dir.unwrap_or_else(crate::default_known_dir);
+        let known = load_known(&known_dir, &key).unwrap_or_default();
         let mut warnings = WarningSink::new();
         let verdicts = scenarios
             .as_ref()
@@ -142,7 +150,12 @@ fn desktop_rows(report_path: PathBuf, code: i32, tail: String) -> Vec<VerdictRow
 
 pub fn render(run: Run) -> Value {
     let (rows, flaky) = match run {
-        Run::Desktop { report, code, tail } => (desktop_rows(report, code, tail), 0),
+        Run::Desktop {
+            report,
+            code,
+            tail,
+            known_dir,
+        } => (desktop_rows(report, code, tail, known_dir), 0),
         Run::Host { rows, flaky } => (
             rows.into_iter()
                 .map(|(v, id, reason)| row(&v, &id, reason))

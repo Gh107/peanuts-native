@@ -1,2 +1,1 @@
 scenario_id	version	expect	issue	note
-pipe.bake_once	1	FAIL	-	one-time BC3 shadow bake skipped by async pipelines until the draw takes its pipeline on the frame path (a copy-back reason in pn_pso_sync_miss_reason)

@@ -24,7 +24,9 @@ use rt_pso::module::library::{Bind, GMEM_LOG, RW, SBUF, SBUF_UBO};
 use rt_pso::pipeline_table::*;
 use rt_pso::prewarm;
 use rt_pso::prewarm::record::*;
-use rt_pso::{PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_SMALL, pn_pso_sync_reason_name};
+use rt_pso::{
+    PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_COPYBACK, PN_PSO_SYNC_SMALL, pn_pso_sync_reason_name,
+};
 use std::cell::Cell;
 use std::ffi::{CStr, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -508,6 +510,16 @@ pub extern "C" fn pn_vkb_pending() -> c_int {
     PENDING.get()
 }
 
+/// The slot of `workers::kept` a `PN_PSO_SYNC_*` reason counts in, in the order the asynchronous line prints them.
+fn kept_slot(why: c_int) -> usize {
+    match why {
+        PN_PSO_SYNC_SMALL => 0,
+        PN_PSO_SYNC_BUDGET => 2,
+        PN_PSO_SYNC_COPYBACK => 3,
+        _ => 1, // PN_PSO_SYNC_WRITES
+    }
+}
+
 /// The pipeline [`pn_vkb_draw_pipeline`] just returned none of, for a draw whose result the game keeps (`why`: a
 /// `PN_PSO_SYNC_*`): skipped, such draws left Super Mario Odyssey black for a whole first run. The queued job is taken
 /// back and made here; when a thread has it already the frame waits for that build, but not for the frame's budget alone:
@@ -558,12 +570,7 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline_now(
     }
     let ns = host.now() - since;
     let cached = STATS.lock().cache_hits != hits;
-    let reason = match why {
-        PN_PSO_SYNC_SMALL => 0,
-        PN_PSO_SYNC_BUDGET => 2,
-        _ => 1,
-    };
-    let first = workers::kept(reason, ns, cached, waited);
+    let first = workers::kept(kept_slot(why), ns, cached, waited);
     PENDING.set(0);
     let pipeline = e.now().1;
     if first {
@@ -669,6 +676,7 @@ pub fn dispatch_ahead(host: &'static Host, d: Dispatch, record: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rt_pso::PN_PSO_SYNC_WRITES;
     use rt_pso::module::library::{CBUF, IMG};
 
     #[test]
@@ -710,6 +718,18 @@ mod tests {
         assert_eq!(used(e), 0);
         assert_eq!(PENDING.get(), 0);
         assert_eq!(SKIPPED.load(Relaxed), before_refused);
+    }
+
+    #[test]
+    fn each_sync_reason_counts_in_its_own_slot() {
+        let slots = [
+            PN_PSO_SYNC_SMALL,
+            PN_PSO_SYNC_WRITES,
+            PN_PSO_SYNC_BUDGET,
+            PN_PSO_SYNC_COPYBACK,
+        ]
+        .map(kept_slot);
+        assert_eq!(slots, [0, 1, 2, 3]);
     }
 
     fn leak_compute(key: ComputeKey, state: State, pipeline: u64) -> ComputePair {

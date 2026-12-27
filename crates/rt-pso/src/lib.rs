@@ -124,9 +124,10 @@ pub use ppcover::{
 pub use precise_depth::precise_depth;
 pub use precise_pos::precise_pos;
 pub use pso_atlas::{
-    PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL, PN_PSO_SYNC_SMALL_PX,
-    PN_PSO_SYNC_WRITES, is_first_cubemap_draw, is_first_square_draw, pn_pso_is_first_square_draw,
-    pn_pso_sync_miss_finish, pn_pso_sync_miss_reason, pn_pso_sync_reason_name, pn_pso_sync_why,
+    PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_COPYBACK, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL,
+    PN_PSO_SYNC_SMALL_PX, PN_PSO_SYNC_WRITES, is_first_cubemap_draw, is_first_square_draw,
+    pn_pso_is_first_square_draw, pn_pso_sync_miss_finish, pn_pso_sync_miss_reason,
+    pn_pso_sync_reason_name, pn_pso_sync_why,
 };
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_LOW_MEM, PN_PSO_PREWARM_MIN_AVAIL_PCT,

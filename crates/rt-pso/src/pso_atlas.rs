@@ -27,6 +27,8 @@ pub const PN_PSO_SYNC_SMALL: i32 = 1;
 pub const PN_PSO_SYNC_WRITES: i32 = 2;
 /// Sync miss reason: compiled synchronously within the frame's miss budget.
 pub const PN_PSO_SYNC_BUDGET: i32 = 3;
+/// Sync miss reason: draw renders into a block-compressed target drawn through its shadow and copied back at the pass end.
+pub const PN_PSO_SYNC_COPYBACK: i32 = 4;
 /// Maximum side length (game pixels) for a single-layer small target.
 pub const PN_PSO_SYNC_SMALL_PX: u32 = 64;
 /// Maximum side length (game pixels) for a layered small target (`layers > 1`).
@@ -87,6 +89,7 @@ impl AtlasState {
     fn sync_miss_reason(
         &mut self,
         writes: bool,
+        copyback: bool,
         first_square: bool,
         w: u32,
         h: u32,
@@ -95,7 +98,7 @@ impl AtlasState {
         frame: u64,
         budget_ms: u32,
     ) -> i32 {
-        let why = pn_pso_sync_why(writes, w, h, layers);
+        let why = pn_pso_sync_why(writes, copyback, w, h, layers);
         if why != 0 {
             return why;
         }
@@ -155,12 +158,13 @@ pub fn pn_pso_sync_reason_name(why: i32) -> *const std::ffi::c_char {
         PN_PSO_SYNC_SMALL => c"a small target".as_ptr(),
         PN_PSO_SYNC_WRITES => c"it writes memory".as_ptr(),
         PN_PSO_SYNC_BUDGET => c"within the frame's budget".as_ptr(),
+        PN_PSO_SYNC_COPYBACK => c"its target is copied back".as_ptr(),
         _ => c"none".as_ptr(),
     }
 }
 
-/// Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, or `0` for a graphics pipeline miss.
-pub fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> i32 {
+/// Returns `PN_PSO_SYNC_SMALL`, `PN_PSO_SYNC_WRITES`, `PN_PSO_SYNC_COPYBACK`, or `0` for a graphics pipeline miss.
+pub fn pn_pso_sync_why(writes: bool, copyback: bool, w: u32, h: u32, layers: u32) -> i32 {
     let px = if layers > 1 {
         PN_PSO_SYNC_LAYERED_PX
     } else {
@@ -171,6 +175,9 @@ pub fn pn_pso_sync_why(writes: bool, w: u32, h: u32, layers: u32) -> i32 {
     }
     if writes {
         return PN_PSO_SYNC_WRITES;
+    }
+    if copyback {
+        return PN_PSO_SYNC_COPYBACK;
     }
     0
 }
@@ -213,8 +220,9 @@ pub extern "C" fn pn_pso_is_first_square_draw(
 }
 
 /// Decides whether a missing graphics pipeline is built synchronously on the frame path
-/// (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, or `0` to skip while
-/// background compiles), writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
+/// (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, `PN_PSO_SYNC_COPYBACK=4`,
+/// or `0` to skip while background compiles), writing the unscaled game-pixel target dimensions to
+/// `*out_w` / `*out_h`.
 ///
 /// # Safety
 /// `out_w` and `out_h` may be null or valid writable pointers.
@@ -222,6 +230,7 @@ pub extern "C" fn pn_pso_is_first_square_draw(
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn pn_pso_sync_miss_reason(
     writes: bool,
+    copyback: bool,
     frame: u64,
     budget_env: i32,
     budget_default_ms: u32,
@@ -250,7 +259,7 @@ pub unsafe extern "C" fn pn_pso_sync_miss_reason(
     };
     catch_unwind(AssertUnwindSafe(|| {
         let mut st = atlas_state().lock().unwrap_or_else(|e| e.into_inner());
-        st.sync_miss_reason(writes, first_square, w, h, layers, warm, frame, budget_ms)
+        st.sync_miss_reason(writes, copyback, first_square, w, h, layers, warm, frame, budget_ms)
     }))
     .unwrap_or(0)
 }
@@ -335,26 +344,26 @@ mod tests {
         unsafe {
             assert_eq!(
                 pn_pso_sync_miss_reason(
-                    false, 10, -1, 0, false, 64, 64, 1.0, 1, false, &mut w, &mut h
+                    false, false, 10, -1, 0, false, 64, 64, 1.0, 1, false, &mut w, &mut h
                 ),
                 PN_PSO_SYNC_SMALL
             );
             assert_eq!((w, h), (64, 64));
             assert_eq!(
                 pn_pso_sync_miss_reason(
-                    false, 10, -1, 0, false, 128, 128, 1.0, 6, false, &mut w, &mut h
+                    false, false, 10, -1, 0, false, 128, 128, 1.0, 6, false, &mut w, &mut h
                 ),
                 PN_PSO_SYNC_SMALL
             );
             assert_eq!(
                 pn_pso_sync_miss_reason(
-                    false, 10, -1, 0, true, 2048, 2048, 1.0, 1, false, &mut w, &mut h
+                    false, false, 10, -1, 0, true, 2048, 2048, 1.0, 1, false, &mut w, &mut h
                 ),
                 PN_PSO_SYNC_WRITES
             );
             assert_eq!(
                 pn_pso_sync_miss_reason(
-                    false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
+                    false, false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
                 ),
                 PN_PSO_SYNC_BUDGET
             );
@@ -362,7 +371,7 @@ mod tests {
             assert_eq!(pn_pso_sync_miss_finish(PN_PSO_SYNC_WRITES, 3_000_000, 1), 0);
             assert_eq!(
                 pn_pso_sync_miss_reason(
-                    false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
+                    false, false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
                 ),
                 0
             );
@@ -486,7 +495,7 @@ mod tests {
     fn sync_why_and_name() {
         use std::ffi::CStr;
 
-        let plain = |w, h, layers| pn_pso_sync_why(false, w, h, layers);
+        let plain = |w, h, layers| pn_pso_sync_why(false, false, w, h, layers);
         for (w, h, layers) in [(1, 1, 0), (64, 1, 0), (64, 64, 1), (32, 32, 6), (96, 96, 2), (128, 128, 6)] {
             assert_eq!(plain(w, h, layers), PN_PSO_SYNC_SMALL);
         }
@@ -504,9 +513,9 @@ mod tests {
             (0, 32, 0),
         ] {
             assert_eq!(plain(w, h, layers), 0);
-            assert_eq!(pn_pso_sync_why(true, w, h, layers), PN_PSO_SYNC_WRITES);
+            assert_eq!(pn_pso_sync_why(true, false, w, h, layers), PN_PSO_SYNC_WRITES);
         }
-        assert_eq!(pn_pso_sync_why(true, 16, 16, 1), PN_PSO_SYNC_SMALL);
+        assert_eq!(pn_pso_sync_why(true, false, 16, 16, 1), PN_PSO_SYNC_SMALL);
 
         unsafe {
             assert_eq!(
@@ -526,5 +535,69 @@ mod tests {
                 "none"
             );
         }
+    }
+
+    #[test]
+    fn copyback_sync_reason_and_priority() {
+        use std::ffi::CStr;
+
+        // A copied-back colour target takes the frame path; the same draw without it is skipped.
+        assert_eq!(
+            pn_pso_sync_why(false, true, 1280, 720, 1),
+            PN_PSO_SYNC_COPYBACK
+        );
+        assert_eq!(pn_pso_sync_why(false, false, 1280, 720, 1), 0);
+        // Priority: small target first, then memory writes, then copyback.
+        assert_eq!(
+            pn_pso_sync_why(true, true, 1280, 720, 1),
+            PN_PSO_SYNC_WRITES
+        );
+        assert_eq!(pn_pso_sync_why(false, true, 64, 64, 1), PN_PSO_SYNC_SMALL);
+        assert_eq!(pn_pso_sync_why(true, true, 16, 16, 1), PN_PSO_SYNC_SMALL);
+        assert_eq!(
+            pn_pso_sync_why(false, true, 128, 128, 1),
+            PN_PSO_SYNC_COPYBACK
+        );
+        assert_eq!(pn_pso_sync_why(false, true, 128, 128, 6), PN_PSO_SYNC_SMALL);
+
+        unsafe {
+            assert_eq!(
+                CStr::from_ptr(pn_pso_sync_reason_name(PN_PSO_SYNC_COPYBACK))
+                    .to_str()
+                    .unwrap(),
+                "its target is copied back"
+            );
+            // Without a warm budget the wrapper leaves the process-wide budget state alone, which
+            // `ffi_wrapper_respects_enabled_target_linear_and_budget` spends from while this runs.
+            let (mut w, mut h) = (0u32, 0u32);
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, true, 11, -1, 0, false, 1280, 720, 1.0, 1, false, &mut w, &mut h
+                ),
+                PN_PSO_SYNC_COPYBACK
+            );
+            assert_eq!((w, h), (1280, 720));
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, false, 12, -1, 0, false, 1280, 720, 1.0, 1, false, &mut w, &mut h
+                ),
+                0
+            );
+        }
+        // Against a warm budget, on a state of its own: the shared one belongs to the other test.
+        let mut st = AtlasState::default();
+        assert_eq!(
+            st.sync_miss_reason(false, true, false, 1280, 720, 1, true, 11, 2),
+            PN_PSO_SYNC_COPYBACK
+        );
+        assert_eq!(
+            st.sync_miss_reason(false, false, false, 1280, 720, 1, true, 11, 2),
+            PN_PSO_SYNC_BUDGET
+        );
+        // Copy-back also comes before the first-frame atlas rule.
+        assert_eq!(
+            st.sync_miss_reason(false, true, true, 1024, 1024, 1, false, 13, 0),
+            PN_PSO_SYNC_COPYBACK
+        );
     }
 }

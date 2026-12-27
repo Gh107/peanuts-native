@@ -435,7 +435,7 @@ fn rejects_mixed_repeats_before_combining_or_judging() {
     }
 }
 
-fn host_run(report: &Value, temp: &TempDir, name: &str) -> Value {
+fn host_run(report: &Value, temp: &TempDir, name: &str, known_dir: &std::path::Path) -> Value {
     let report_path = temp.path().join(name);
     write_json(&report_path, report);
     let payload = json!({
@@ -443,6 +443,7 @@ fn host_run(report: &Value, temp: &TempDir, name: &str) -> Value {
             "report": path_string(&report_path),
             "code": 0,
             "tail": "",
+            "known_dir": path_string(known_dir),
         }
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_conformance-judge"))
@@ -512,6 +513,13 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
     let repo = repo_root();
     let temp = TempDir::new("host-run-pipe");
     let env = pipe_env(&repo);
+    let known = temp.path().join("known");
+    fs::create_dir_all(&known).expect("known dir");
+    write_text(
+        &known.join("any.tsv"),
+        "scenario_id\tversion\texpect\tissue\tnote\n\
+         pipe.bake_once\t1\tFAIL\t-\tsynthetic known entry\n",
+    );
 
     let failing = desktop_report_with_pipe_row(
         &repo,
@@ -519,7 +527,7 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
         Some(env.clone()),
         json!({"bad_count": 1, "cold_miss": 1}),
     );
-    let out = host_run(&failing, &temp, "fail.json");
+    let out = host_run(&failing, &temp, "fail.json", &known);
     assert!(
         out["lines"]
             .as_array()
@@ -538,7 +546,7 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
         Some(env.clone()),
         json!({"bad_count": 0, "cold_miss": 1}),
     );
-    let out = host_run(&passing, &temp, "pass.json");
+    let out = host_run(&passing, &temp, "pass.json", &known);
     assert!(
         out["lines"]
             .as_array()
@@ -552,7 +560,7 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
 
     let no_env =
         desktop_report_with_pipe_row(&repo, "PASS", None, json!({"bad_count": 0, "cold_miss": 1}));
-    let out = host_run(&no_env, &temp, "no-env.json");
+    let out = host_run(&no_env, &temp, "no-env.json", &known);
     assert!(
         out["lines"]
             .as_array()
@@ -571,7 +579,7 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
         Some(env),
         json!({"bad_count": 0, "cold_miss": 0}),
     );
-    let out = host_run(&budget_failed, &temp, "budget.json");
+    let out = host_run(&budget_failed, &temp, "budget.json", &known);
     assert!(
         out["lines"]
             .as_array()

@@ -249,6 +249,11 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_SYNC_BUDGET 3
 
 /**
+ * Sync miss reason: draw renders into a block-compressed target drawn through its shadow and copied back at the pass end.
+ */
+#define PN_PSO_SYNC_COPYBACK 4
+
+/**
  * Maximum side length (game pixels) for a single-layer small target.
  */
 #define PN_PSO_SYNC_SMALL_PX 64
@@ -1077,13 +1082,15 @@ bool pn_pso_is_first_square_draw(bool enabled,
 
 /**
  * Decides whether a missing graphics pipeline is built synchronously on the frame path
- * (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, or `0` to skip while
- * background compiles), writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
+ * (`PN_PSO_SYNC_SMALL=1`, `PN_PSO_SYNC_WRITES=2`, `PN_PSO_SYNC_BUDGET=3`, `PN_PSO_SYNC_COPYBACK=4`,
+ * or `0` to skip while background compiles), writing the unscaled game-pixel target dimensions to
+ * `*out_w` / `*out_h`.
  *
  * # Safety
  * `out_w` and `out_h` may be null or valid writable pointers.
  */
 int32_t pn_pso_sync_miss_reason(bool writes,
+                                bool copyback,
                                 uint64_t frame,
                                 int32_t budget_env,
                                 uint32_t budget_default_ms,

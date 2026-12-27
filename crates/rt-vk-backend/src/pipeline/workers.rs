@@ -195,9 +195,9 @@ struct Counts {
     ns: u64,
     longest_ns: u64,
     deepest: i32,
-    /// The draws not skipped, by reason (a small target, memory written, the frame's budget); their time, and of them
-    /// those the cache had after all and those a thread was making already.
-    kept: [u64; 3],
+    /// The draws not skipped, by reason (a small target, memory written, the frame's budget, a copied-back target);
+    /// their time, and of them those the cache had after all and those a thread was making already.
+    kept: [u64; 4],
     kept_ns: u64,
     kept_cached: u64,
     kept_waited: u64,
@@ -210,7 +210,7 @@ static COUNTS: Mutex<Counts> = Mutex::new(Counts {
     ns: 0,
     longest_ns: 0,
     deepest: 0,
-    kept: [0; 3],
+    kept: [0; 4],
     kept_ns: 0,
     kept_cached: 0,
     kept_waited: 0,
@@ -596,10 +596,10 @@ pub unsafe extern "C" fn pn_vkb_async_line(out: *mut c_char, n: usize) {
         unsafe { pn_vkb_gate_waits(&mut slots, frame, ahead) };
         let ms = |ns: u64| ns as f64 / 1e6;
         let c = counts();
-        let [small, writes, budget] = c.kept;
+        let [small, writes, budget, copyback] = c.kept;
         // (what was not skipped comes after the skipped, so that a cut line still has it)
         line = format!(
-            "asynchronous: {} queued, {} made ({} of them linked from parts without the gate; {:.0} ms in all, longest wait from the miss {:.0} ms), deepest queue {}, draws skipped waiting {}, not skipped {small} pipelines of small targets + {writes} writing memory + {budget} within the frame's budget ({:.0} ms of frame time, {} were in the cache, {} waited for a background thread); background compiles {slots} at once (by memory, DM_VK_PSO_SLOTS), their gate held the frame's {:.0} ms and the speculative ones {:.0} ms; taken least cost first, the oldest in turn: {} cheapest (mean wait {:.0} ms), {} oldest (mean wait {:.0} ms)",
+            "asynchronous: {} queued, {} made ({} of them linked from parts without the gate; {:.0} ms in all, longest wait from the miss {:.0} ms), deepest queue {}, draws skipped waiting {}, not skipped {small} pipelines of small targets + {writes} writing memory + {budget} within the frame's budget + {copyback} copied-back targets ({:.0} ms of frame time, {} were in the cache, {} waited for a background thread); background compiles {slots} at once (by memory, DM_VK_PSO_SLOTS), their gate held the frame's {:.0} ms and the speculative ones {:.0} ms; taken least cost first, the oldest in turn: {} cheapest (mean wait {:.0} ms), {} oldest (mean wait {:.0} ms)",
             c.queued,
             c.made,
             c.fetched,
