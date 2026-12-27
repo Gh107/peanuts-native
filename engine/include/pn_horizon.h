@@ -3520,7 +3520,8 @@ int32_t pn_hz_pad_vib_handles(uint32_t *out,
                               uint32_t style);
 
 /**
- * Initializes the global tuning engine from a `pnk_tune.tsv` file path and `main_build_id`.
+ * Initializes the global tuning engine from a `profile/tune.tsv` (or legacy `tuning.tsv` /
+ * `pnk_tune.tsv`) file path and `main_build_id`.
  *
  * Returns the number of matching rules loaded, `0` when the file is missing/empty or no rules
  * match `main_build_id`, or `-1` on I/O error reading an existing file.
@@ -3556,8 +3557,10 @@ void pn_pnk_tune_obs_gate(uint64_t *regs, int param);
  * Initializes the global tuning engine from `DM_PNK_TUNE*` environment settings and `main_build_id`.
  *
  * Reads `DM_PNK_TUNE` (default `true`; `"0"` disables without touching disk),
- * `DM_PNK_TUNE_PATH` (falling back to sibling `pnk_tune.tsv` next to `DM_PROFILE_PATH` in `""`,
- * `"profile"`, or `"tuning"`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon `key=val` list).
+ * `DM_PNK_TUNE_PATH` (falling back to sibling candidates next to `DM_PROFILE_PATH` in priority
+ * order: `tune.tsv`, `profile/tune.tsv`, `tuning.tsv`, `profile/tuning.tsv`, `pnk_tune.tsv`,
+ * `profile/pnk_tune.tsv`, `tuning/pnk_tune.tsv`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon
+ * `key=val` list).
  *
  * Returns the number of matching rules loaded, `0` when disabled, missing, or unmatched, or `-1`
  * on I/O error reading an existing file.

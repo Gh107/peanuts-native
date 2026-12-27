@@ -1045,7 +1045,7 @@ fn discover_tune_path(explicit: Option<&str>, profile_path: Option<&str>) -> Opt
         let cand = rel
             .split('/')
             .fold(dir.to_path_buf(), |acc, part| acc.join(part));
-        if cand.is_file() {
+        if cand.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
             return Some(cand);
         }
     }
@@ -1608,6 +1608,19 @@ mod tests {
         assert_eq!(unsafe { pn_pnk_tune_init_from_env(c_build_a.as_ptr()) }, 0);
         assert_eq!(pn_pnk_tune_rule_count(), 0);
 
+        // Empty higher-priority tune.tsv is skipped in favor of non-empty profile/tune.tsv.
+        let empty_top = base.join("tune.tsv");
+        let fallback = base.join("profile").join("tune.tsv");
+        fs::create_dir_all(fallback.parent().unwrap()).unwrap();
+        fs::write(&empty_top, "").unwrap();
+        fs::write(&fallback, &tsv).unwrap();
+        assert_eq!(
+            discover_tune_path(None, profile_path.to_str()),
+            Some(fallback.clone())
+        );
+        fs::remove_file(&empty_top).unwrap();
+        fs::remove_file(&fallback).unwrap();
+
         // Explicit DM_PNK_TUNE_PATH beats all sibling candidates (including tune.tsv).
         let explicit = base.join("explicit_override.tsv");
         let explicit_tsv =
@@ -1617,7 +1630,7 @@ mod tests {
         {
             let _exp = EnvOverrideGuard::set(
                 &[("DM_PNK_TUNE_PATH", Some(explicit.to_str().unwrap()))],
-                &[],
+                &["DM_PNK_TUNE_PATH"],
             );
             assert_eq!(
                 discover_tune_path(explicit.to_str(), profile_path.to_str()),
