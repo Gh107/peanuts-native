@@ -145,6 +145,10 @@ pub struct PnTexLimitState {
     pub trim: PnTexTrim,
 }
 
+/// Under critical trim (`trim >= 2`), a limit climb of at least this much logs so rising
+/// limits under memory pressure are visible without spamming.
+const CRITICAL_TRIM_LOG_STEP: u64 = 256 * MIB;
+
 impl PnTexLimitState {
     /// The limit in bytes: [`limit`] and what the trim level `i` brings asks for, or a step towards it.
     pub fn limit(&mut self, i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bool) -> u64 {
@@ -199,12 +203,15 @@ impl PnTexLimitState {
         frames >= 60 / part || ns >= 1_000_000_000 / part
     }
 
-    /// Whether the measurement that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, or a
-    /// trim level other than the one last logged.
+    /// Whether the measurement that went from `old` to `limit` logs its line: the first, a change of 512 MiB or more, a
+    /// trim level other than the one last logged, or a climb of at least 256 MiB under critical trim (`trim >= 2`).
     pub fn log_due(&mut self, old: u64, limit: u64) -> bool {
         let level = self.trim.level;
         let changed = std::mem::replace(&mut self.logged_level, level) != level;
-        old == 0 || old.abs_diff(limit) >= 512 * MIB || changed
+        let crit_climb = level >= PN_TEX_TRIM_CRITICAL
+            && limit > old
+            && limit - old >= CRITICAL_TRIM_LOG_STEP;
+        old == 0 || old.abs_diff(limit) >= 512 * MIB || changed || crit_climb
     }
 }
 
@@ -760,4 +767,36 @@ pub fn overwritten_upload(
         return false;
     }
     upload_storage(old).is_some_and(|r| r.start < new.end && new.start < r.end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_due_catches_critical_trim_climbs_without_spam() {
+        let mut s = PnTexLimitState::default();
+        // First measurement always logs.
+        assert!(s.log_due(0, 512 * MIB));
+        // Normal trim level ignores changes under 512 MiB.
+        assert!(!s.log_due(512 * MIB, 897 * MIB));
+        assert!(s.log_due(512 * MIB, 1024 * MIB));
+
+        // Transitioning to tight (trim=1) logs once, then keeps 512 MiB threshold.
+        s.trim.level = PN_TEX_TRIM_TIGHT;
+        assert!(s.log_due(512 * MIB, 512 * MIB));
+        assert!(!s.log_due(512 * MIB, 897 * MIB));
+        assert!(s.log_due(512 * MIB, 1024 * MIB));
+
+        // Transitioning to critical (trim=2) logs once.
+        s.trim.level = PN_TEX_TRIM_CRITICAL;
+        assert!(s.log_due(512 * MIB, 512 * MIB));
+        // Small fluctuations and downward steps under 512 MiB stay quiet.
+        assert!(!s.log_due(512 * MIB, 512 * MIB + 255 * MIB));
+        assert!(!s.log_due(512 * MIB, 256 * MIB));
+        assert!(s.log_due(768 * MIB, 256 * MIB));
+        // Meaningful climb under trim=2 (like Wave 31 kokiri 512 -> 897 MiB, +385 MiB) logs.
+        assert!(s.log_due(512 * MIB, 768 * MIB));
+        assert!(s.log_due(512 * MIB, 897 * MIB));
+    }
 }
