@@ -987,6 +987,18 @@ void pn_hal_pace_gpu(char *out,
                      uintptr_t cap);
 
 /**
+ * Mask contribution of one BC1..BC7 probe (zero-based), from VkFormatProperties.optimalTilingFeatures.
+ */
+uint8_t pn_hal_bcn_probe_bit(uint32_t index,
+                             uint32_t features);
+
+const char *pn_hal_bcn_mode_name(bool forced, uint8_t native_mask);
+
+uint8_t pn_hal_bcn_nvn_bit(int32_t nvn_format);
+
+bool pn_hal_bcn_needs_fallback(uint8_t effective_mask, int32_t nvn_format);
+
+/**
  * Notes a draw: its pass serial and its pixel shader's key. Nothing while the guard is closed.
  */
 void pn_budget_note(uint64_t pass, uint64_t ps_key);
@@ -1361,12 +1373,6 @@ bool pn_hal_evaluate(const struct PnHalProbeInput *input, struct PnHalProfile *o
 const char *pn_hal_backend_name(PnGpuBackend backend);
 
 const char *pn_hal_mem_strategy_name(PnMemStrategy strategy);
-
-const char *pn_hal_bcn_mode_name(bool forced, uint8_t native_mask);
-
-uint8_t pn_hal_bcn_nvn_bit(int32_t nvn_format);
-
-bool pn_hal_bcn_needs_fallback(uint8_t effective_mask, int32_t nvn_format);
 
 uint32_t pn_hal_tex_cache_cap_mb(PnDeviceTier device_tier,
                                  uint32_t tex_cache_budget_mb,

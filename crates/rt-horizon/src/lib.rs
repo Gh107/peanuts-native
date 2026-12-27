@@ -28,6 +28,7 @@
 //!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
+//! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`hle_movie_avc.c`, `movie_avc_android.c`).
@@ -46,6 +47,7 @@
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
+//! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
@@ -73,6 +75,7 @@ pub mod hipc;
 pub mod hook_guard;
 pub mod inline_keyboard;
 pub mod keys;
+pub mod language;
 pub mod mii;
 pub mod motion;
 pub mod movie_colour;
@@ -89,5 +92,6 @@ pub mod save_notice;
 pub mod sf;
 pub mod single_joy;
 pub mod swkbd;
+pub mod touch;
 pub mod udp_local;
 pub mod ue_malloc;
