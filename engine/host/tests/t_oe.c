@@ -229,11 +229,11 @@ int main(void) {
         {"zh", "zh-Hans"}, {"zh-CN", "zh-Hans"}, {"zh-TW", "zh-Hant"}, {"zh-HK", "zh-Hant"}, {"zh-Hant-HK", "zh-Hant"}, {"zh-Hans-SG", "zh-Hans"},
     };
     for (unsigned i = 0; i < sizeof lang_in / sizeof *lang_in; i++) {
-        char out[8]; char msg[64]; snprintf(msg, sizeof msg, "DM_LANG %s is %s", lang_in[i][0], lang_in[i][1]);
-        CHECK(dm_lang_code(lang_in[i][0], out) == 1 && !strcmp(out, lang_in[i][1]) && !out[7], msg);
+        char msg[64]; snprintf(msg, sizeof msg, "DM_LANG %s is %s", lang_in[i][0], lang_in[i][1]);
+        setenv("DM_LANG", lang_in[i][0], 1); uint64_t v = h_oe_GetLang(); CHECK(!strncmp((const char *)&v, lang_in[i][1], 8), msg);
     }
     static const char *const lang_bad[] = {"xx", "sv-SE", "", "e", "english"};
-    for (unsigned i = 0; i < sizeof lang_bad / sizeof *lang_bad; i++) { char out[8]; CHECK(dm_lang_code(lang_bad[i], out) == 0 && !strcmp(out, "en-US"), "an unknown language tag gives en-US"); }
+    for (unsigned i = 0; i < sizeof lang_bad / sizeof *lang_bad; i++) CHECK(!setenv("DM_LANG", lang_bad[i], 1) && h_oe_GetLang() == pn_hz_language_code(PN_LANGUAGE_DEFAULT), "an unknown language tag gives en-US");
     setenv("DM_LANG", "fr-FR", 1);
     { uint64_t v = h_oe_GetLang(); char c[9] = {0}; memcpy(c, &v, 8); CHECK(!strcmp(c, "fr"), "GetDesiredLanguage maps DM_LANG=fr-FR to fr"); }
     CHECK(h_oe_GetRegion() == 2, "fr-FR is a European console");
