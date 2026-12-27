@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import lz4.block
@@ -56,11 +57,21 @@ class WideMvgl(unittest.TestCase):
     def test_reader(self):
         with tempfile.TemporaryDirectory() as t:
             a = mvgl.Archive(self.write(t, self.arc))
-            self.assertTrue(a.wide)
-            self.assertEqual(sorted(a.files), ['images\\b.img', 'shaders\\a_fp.shad', 'shaders\\a_vp.shad'])
-            self.assertEqual(a.read('shaders\\a_vp.shad'), self.vs)   # an LZ4 entry
-            self.assertEqual(a.read('shaders\\a_fp.shad'), self.ps)   # a stored entry
-            self.assertEqual(a.read('images\\b.img'), b'not a shader' * 40)
+            try:
+                self.assertTrue(a.wide)
+                self.assertEqual(sorted(a.files), ['images\\b.img', 'shaders\\a_fp.shad', 'shaders\\a_vp.shad'])
+                self.assertEqual(a.read('shaders\\a_vp.shad'), self.vs)   # an LZ4 entry
+                self.assertEqual(a.read('shaders\\a_fp.shad'), self.ps)   # a stored entry
+                self.assertEqual(a.read('images\\b.img'), b'not a shader' * 40)
+            finally: a.f.close()
+
+    def test_an_archive_that_does_not_read_is_closed(self):
+        opened = []
+        def keep(*a, **k): opened.append(open(*a, **k)); return opened[-1]
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(mvgl, 'open', keep, create=True):
+            for data, error in ((self.arc[:0x30], struct.error), (b'not an MVGL archive'.ljust(0x20, b'\0'), ValueError)):
+                with self.assertRaises(error): mvgl.Archive(self.write(t, data))
+                self.assertTrue(opened[-1].closed)
 
     # The Hundred Line's 24-byte data entries (mvgl.data_entry)
     def test_reader_24(self):
