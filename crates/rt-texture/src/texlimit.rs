@@ -149,9 +149,27 @@ pub struct PnTexLimitState {
 /// limits under memory pressure are visible without spamming.
 const CRITICAL_TRIM_LOG_STEP: u64 = 256 * MIB;
 
+/// Available RAM headroom above `reserve` at or below which `at_once` may not pull `limit`
+/// upward above the previous measured limit.
+pub const CRITICAL_CAP_HEADROOM: u64 = 512 * MIB;
+
 impl PnTexLimitState {
     /// The limit in bytes: [`limit`] and what the trim level `i` brings asks for, or a step towards it.
     pub fn limit(&mut self, i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bool) -> u64 {
+        self.limit_with_prev(i, c, pressed, 0)
+    }
+
+    /// Like [`Self::limit`], also preventing `at_once` from pulling the limit upward above
+    /// `prev_limit` (when non-zero) under critical trim (`trim >= 2`) or low available RAM
+    /// (`avail <= reserve + 512 MiB`). Keeps healthy-RAM behavior (`trim < 2` and ample RAM)
+    /// and existing floors (`PN_TEX_TL_FLOOR`, trim floors, `ws_bytes`) intact.
+    pub fn limit_with_prev(
+        &mut self,
+        i: &PnTexLimitIn,
+        c: &PnTexLimitCfg,
+        pressed: bool,
+        prev_limit: u64,
+    ) -> u64 {
         let least = self.trim.update(i.trim_level, i.img_bytes, i.ws_bytes);
         let trimmed = least.map_or(u64::MAX, |least| match (i.mem_avail, i.relief) {
             // not known what is missing
@@ -169,9 +187,19 @@ impl PnTexLimitState {
         } else {
             PSI_STEP
         };
-        let step = (sub(i.img_bytes, i.ws_bytes) / part).max(STEP_MIN);
+        let avail = sub(i.mem_avail, i.fb_bytes);
+        let low_avail = i.mem_total != 0
+            && i.mem_avail != 0
+            && avail <= reserve(i.mem_total, c, pressed).saturating_add(CRITICAL_CAP_HEADROOM);
+        let pressure_cap = self.trim.level >= PN_TEX_TRIM_CRITICAL || low_avail;
+        let step_from = if pressure_cap && prev_limit != 0 {
+            i.img_bytes.min(prev_limit)
+        } else {
+            i.img_bytes
+        };
+        let step = (sub(step_from, i.ws_bytes) / part).max(STEP_MIN);
         let critical = i.mem_avail != 0 && i.mem_avail < i.critical;
-        let stepped = sub(i.img_bytes, step);
+        let stepped = sub(step_from, step);
         let at_once = if critical {
             // what is missing until the advice ends, and no more: the HAL's cap goes on in steps
             stepped.min(sub(i.img_bytes.saturating_add(i.mem_avail), i.relief))
@@ -798,5 +826,133 @@ mod tests {
         // Meaningful climb under trim=2 (like Wave 31 kokiri 512 -> 897 MiB, +385 MiB) logs.
         assert!(s.log_due(512 * MIB, 768 * MIB));
         assert!(s.log_due(512 * MIB, 897 * MIB));
+    }
+
+    #[test]
+    fn pressure_cap_blocks_at_once_upward_climb_and_ratchets_down() {
+        let cfg = PnTexLimitCfg::default();
+        // Kokiri Forest-like 12 GB device under critical trim and low MemAvailable:
+        // prev_limit already at 1024 MiB, img_bytes balloons to 1870 MiB.
+        let mut s = PnTexLimitState::default();
+        let kokiri = PnTexLimitIn {
+            mem_total: 11_264 * MIB,
+            mem_avail: 600 * MIB,
+            img_bytes: 1_870 * MIB,
+            ws_bytes: 800 * MIB,
+            psi_some10: -1.0,
+            hal_cap_bytes: 1_024 * MIB,
+            relief: 1_351 * MIB,
+            critical: 450 * MIB,
+            trim_level: PN_TEX_TRIM_CRITICAL,
+            ..Default::default()
+        };
+        // Without prev_limit (fresh state), stepped = 1870 - (1870-800)/4 = 1602.5 MiB.
+        assert_eq!(s.limit(&kokiri, &cfg, false) / MIB, 1_602);
+        // With prev_limit = 1024 MiB, at_once must NOT pull limit up to 1603 MiB.
+        let capped = s.limit_with_prev(&kokiri, &cfg, false, 1_024 * MIB);
+        assert_eq!(capped, 1_024 * MIB);
+        assert!(!s.falling);
+
+        // Even when prev_limit started high (1603 MiB) and img_bytes stays stuck at 1870 MiB
+        // (or climbs further to 2100 MiB), limit ratchets smoothly down to asked (1024 MiB).
+        let mut s = PnTexLimitState::default();
+        let mut prev = 1_603 * MIB;
+        let growing = PnTexLimitIn {
+            img_bytes: 2_100 * MIB,
+            ..kokiri
+        };
+        let mut seq = Vec::new();
+        for _ in 0..8 {
+            let next = s.limit_with_prev(&growing, &cfg, false, prev);
+            assert!(next <= prev, "limit climbed: {prev} -> {next}");
+            seq.push(next / MIB);
+            prev = next;
+        }
+        assert_eq!(seq.last(), Some(&1_024));
+        assert!(seq[0] < 1_603, "expected downward step from 1603: {seq:?}");
+
+        // Never collapses below safe floors / working set even under critical trim.
+        let mut s = PnTexLimitState::default();
+        let low_ws = PnTexLimitIn {
+            mem_total: 11_264 * MIB,
+            mem_avail: 500 * MIB,
+            img_bytes: 2_000 * MIB,
+            ws_bytes: 1_235 * MIB,
+            psi_some10: -1.0,
+            hal_cap_bytes: 1_024 * MIB,
+            relief: 1_351 * MIB,
+            critical: 450 * MIB,
+            trim_level: PN_TEX_TRIM_CRITICAL,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.limit_with_prev(&low_ws, &cfg, false, 1_024 * MIB),
+            1_235 * MIB
+        );
+
+        let mut s = PnTexLimitState::default();
+        let tiny_cache = PnTexLimitIn {
+            mem_total: 7_391 * MIB,
+            mem_avail: 400 * MIB,
+            img_bytes: 200 * MIB,
+            ws_bytes: 0,
+            psi_some10: -1.0,
+            relief: 1_575 * MIB,
+            trim_level: PN_TEX_TRIM_CRITICAL,
+            ..Default::default()
+        };
+        assert!(s.limit_with_prev(&tiny_cache, &cfg, false, 200 * MIB) >= PN_TEX_TRIM_FLOOR_CRIT);
+
+        // Low available RAM (<= reserve + 512 MiB) alone also prevents at_once upward climb
+        // at trim < 2, while staying >= PN_TEX_TL_FLOOR (512 MiB).
+        let mut s = PnTexLimitState::default();
+        let low_ram_trim0 = PnTexLimitIn {
+            mem_total: 11_264 * MIB,
+            mem_avail: 900 * MIB, // reserve=512, 900 <= 512+512=1024
+            img_bytes: 1_870 * MIB,
+            ws_bytes: 800 * MIB,
+            psi_some10: -1.0,
+            hal_cap_bytes: 1_024 * MIB,
+            trim_level: PN_TEX_TRIM_NONE,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.limit_with_prev(&low_ram_trim0, &cfg, false, 1_024 * MIB),
+            1_024 * MIB
+        );
+        // fb_bytes reducing effective avail below reserve + 512 MiB also triggers the cap.
+        let mut s = PnTexLimitState::default();
+        let fb_low = PnTexLimitIn {
+            mem_avail: 1_400 * MIB,
+            fb_bytes: 500 * MIB, // effective avail = 900 <= 1024
+            ..low_ram_trim0
+        };
+        assert_eq!(
+            s.limit_with_prev(&fb_low, &cfg, false, 1_024 * MIB),
+            1_024 * MIB
+        );
+    }
+
+    #[test]
+    fn healthy_ram_keeps_exact_existing_limit_with_prev() {
+        let cfg = PnTexLimitCfg::default();
+        // trim < 2 and avail > reserve + 512 MiB: prev_limit has zero effect.
+        let healthy = PnTexLimitIn {
+            mem_total: 11_264 * MIB,
+            mem_avail: 2_500 * MIB, // > 512 + 512 = 1024
+            img_bytes: 1_870 * MIB,
+            ws_bytes: 800 * MIB,
+            psi_some10: -1.0,
+            hal_cap_bytes: 1_024 * MIB,
+            trim_level: PN_TEX_TRIM_TIGHT,
+            relief: 1_351 * MIB,
+            ..Default::default()
+        };
+        let mut a = PnTexLimitState::default();
+        let mut b = PnTexLimitState::default();
+        let lim_a = a.limit(&healthy, &cfg, false);
+        let lim_b = b.limit_with_prev(&healthy, &cfg, false, 1_024 * MIB);
+        assert_eq!(lim_a, lim_b);
+        assert_eq!(a, b);
     }
 }

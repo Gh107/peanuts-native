@@ -68,6 +68,35 @@ fn next_proactive_frame(frame: u64, found_dead: bool) -> u64 {
     }
 }
 
+/// Whether the proactive dead GPU-written image sweep runs eagerly after `measure()`.
+///
+/// Always respects explicit `DM_VK_IMG_DEAD=0` (count-only mode) and the 10-frame backoff when
+/// the previous proactive sweep found nothing dead. In addition to the legacy default-off
+/// over-limit trigger (`switch < 0 && !gate_on`), fires eagerly when:
+/// - `trim_level >= PN_TEX_TRIM_CRITICAL` (even before `total` crosses `limit`), or
+/// - `trim_level >= PN_TEX_TRIM_TIGHT && limit != 0 && total > limit`.
+///
+/// `sweep_dead` still enforces every `holds`, `busy`, `last_fence`, `PN_TEX_TL_GPU_FRAMES`, and
+/// `registered` safety guard.
+fn eager_dead_sweep_due(
+    switch: i32,
+    gate_on: bool,
+    trim_level: u32,
+    limit: u64,
+    total: u64,
+    next_at: u64,
+    frame: u64,
+) -> bool {
+    if switch == 0 || !proactive_sweep_due(next_at, frame) {
+        return false;
+    }
+    let over_limit = limit != 0 && total > limit;
+    let default_over_limit = over_limit && switch < 0 && !gate_on;
+    let pressure_eager =
+        trim_level >= PN_TEX_TRIM_CRITICAL || (trim_level >= PN_TEX_TRIM_TIGHT && over_limit);
+    default_over_limit || pressure_eager
+}
+
 /// Next frame eligible for a proactive dead-image sweep over the cache limit.
 static PROACTIVE_SWEEP_AT: AtomicU64 = AtomicU64::new(0);
 /// Cumulative dead GPU-written image evictions, independent of the 64-line log cap.
@@ -719,6 +748,7 @@ impl Tex {
         let (b, retiring) = unsafe { (&mut (*c).budget, (*c).retiring.load(Relaxed)) };
         let pin = self.live().map_or(0, |l| l.img_limit_mb.load(Relaxed));
         let pin = u64::from(pin.min(i32::MAX as u32)) << 20;
+        let was_pinned = b.pinned;
         b.pinned = pin != 0;
         // SAFETY: a plain query.
         let now = unsafe { (host.now)() };
@@ -767,7 +797,8 @@ impl Tex {
             let (tight, critical, margin) = mem_thresholds_mb((i.mem_total >> 20) as u32);
             i.relief = u64::from(tight + margin) << 20;
             i.critical = u64::from(critical) << 20;
-            b.state.limit(&i, cfg, pressed)
+            let prev_limit = if was_pinned { 0 } else { b.limit };
+            b.state.limit_with_prev(&i, cfg, pressed, prev_limit)
         };
         self.shadow_line();
         // where the pressure rule gives memory back, GPU-written images may go
@@ -1499,12 +1530,16 @@ impl Tex {
         // Over it the dead ones go before the textures below, which the game may need again. Not left to the sweep's turn: these
         // would be back under the limit by then. If a proactive sweep finds nothing dead, skip the next 10 frames.
         let switch = self.live().map_or(-1, |l| l.img_dead.load(Relaxed));
-        if limit != 0
-            && total > limit
-            && switch < 0
-            && !self.gated(switch, PnEpochGateId::VkImgDead)
-            && proactive_sweep_due(PROACTIVE_SWEEP_AT.load(Relaxed), frame)
-        {
+        let gate_on = self.gated(switch, PnEpochGateId::VkImgDead);
+        if eager_dead_sweep_due(
+            switch,
+            gate_on,
+            state.trim.level,
+            limit,
+            total,
+            PROACTIVE_SWEEP_AT.load(Relaxed),
+            frame,
+        ) {
             // SAFETY: as above.
             unsafe {
                 let extra = self.sweep_dead(c, frame, true, urgent);
@@ -2558,5 +2593,157 @@ mod tests {
         }
         // Gradual climb 512 -> 897 logs once when crossing +256 MiB instead of staying silent.
         assert_eq!(logged, [780]);
+    }
+
+    #[test]
+    fn eager_dead_sweep_fires_under_tight_over_limit_or_critical_trim() {
+        // Healthy trim=0 keeps legacy behavior: only when unset and gate off and over limit.
+        assert!(!eager_dead_sweep_due(
+            -1,
+            true,
+            PN_TEX_TRIM_NONE,
+            1000,
+            1500,
+            0,
+            100
+        ));
+        assert!(!eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_NONE,
+            1000,
+            1500,
+            0,
+            100
+        ));
+        assert!(eager_dead_sweep_due(
+            -1,
+            false,
+            PN_TEX_TRIM_NONE,
+            1000,
+            1500,
+            0,
+            100
+        ));
+        assert!(!eager_dead_sweep_due(
+            -1,
+            false,
+            PN_TEX_TRIM_NONE,
+            1000,
+            900,
+            0,
+            100
+        ));
+
+        // Tight trim (1) fires eagerly when over limit, even when img_dead gate/switch is ON.
+        assert!(eager_dead_sweep_due(
+            -1,
+            true,
+            PN_TEX_TRIM_TIGHT,
+            1000,
+            1001,
+            0,
+            100
+        ));
+        assert!(eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_TIGHT,
+            1000,
+            1001,
+            0,
+            100
+        ));
+        assert!(!eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_TIGHT,
+            1000,
+            1000,
+            0,
+            100
+        ));
+        assert!(!eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_TIGHT,
+            0,
+            1500,
+            0,
+            100
+        ));
+
+        // Critical trim (2) fires eagerly even before total crosses limit.
+        assert!(eager_dead_sweep_due(
+            -1,
+            true,
+            PN_TEX_TRIM_CRITICAL,
+            1000,
+            800,
+            0,
+            100
+        ));
+        assert!(eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_CRITICAL,
+            0,
+            0,
+            0,
+            100
+        ));
+
+        // Explicit DM_VK_IMG_DEAD=0 (count-only mode) and backoff window are always honored.
+        assert!(!eager_dead_sweep_due(
+            0,
+            false,
+            PN_TEX_TRIM_CRITICAL,
+            1000,
+            2000,
+            0,
+            100
+        ));
+        assert!(!eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_CRITICAL,
+            1000,
+            2000,
+            105,
+            100
+        ));
+        assert!(eager_dead_sweep_due(
+            1,
+            true,
+            PN_TEX_TRIM_CRITICAL,
+            1000,
+            2000,
+            105,
+            105
+        ));
+    }
+
+    #[test]
+    fn eager_dead_sweep_preserves_safety_guards_for_live_and_inflight_images() {
+        let cur = 500;
+        let old = cur - PN_TEX_TL_GPU_FRAMES;
+        // Superseded GPU-written image past rest frames with no busy/fence guards is evicted (kind 2).
+        assert_eq!(dead_kind(cur, old, true, false, false, true, false, false), 2);
+        // Busy (holds/nkids/linger/video/rw_pend/cpu_dirty/par) or in-flight fence is never evicted.
+        assert_eq!(dead_kind(cur, old, true, true, false, true, false, false), 0);
+        assert_eq!(dead_kind(cur, old, true, false, true, true, false, false), 0);
+        // Too recent (< PN_TEX_TL_GPU_FRAMES) is never evicted.
+        assert_eq!(
+            dead_kind(cur, old + 1, true, false, false, true, false, false),
+            0
+        );
+        // Orphaned image still referenced by a live texture pool is kept when not pressed/urgent.
+        assert!(keeps_named_image(false, false));
+        assert_eq!(
+            dead_kind(cur, old, true, false, false, false, true, true),
+            0
+        );
+        // Superseded image goes even if registered, once rest + fence + busy guards pass.
+        assert_eq!(dead_kind(cur, old, true, false, false, true, true, true), 2);
     }
 }
