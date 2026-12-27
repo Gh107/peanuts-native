@@ -99,7 +99,7 @@ final class PadOrder {
         if (!on) return;
         if (!controller()) return;
         for (Pad p : new ArrayList<>(pads.values())) if (rank(p, chosen, true) == BUILT_IN && playing.remove(p.id)) host.release(p.id);
-        choose(chosen);
+        settle();
     }
 
     /** An external controller is connected (gamepad buttons and a stick) */
@@ -115,10 +115,11 @@ final class PadOrder {
     }
 
     /** The devices connected at the start: best rank first, then by id */
-    void start(List<Pad> list) {
+    PadOrder start(List<Pad> list) {
         List<Pad> l = new ArrayList<>(list);
         l.sort(Comparator.<Pad>comparingInt(p -> rank(p, chosen, tv)).thenComparingInt(p -> p.id));
         for (Pad p : l) connected(p);
+        return this;
     }
 
     /** The players' order a swap on the Controllers page made (Prefs.padOrder), empty for none. now: a new swap, taken at once; else it only counts for a built-in pad's first press (active) */
@@ -212,9 +213,16 @@ final class PadOrder {
     /** The device on player 1, null for none */
     Pad first() { return holder(0); }
 
-    /** The Player 1 choice: a descriptor ("" = automatic). The chosen device, if it is connected, becomes player 1; automatic gives it to the best-ranked one */
+    /** The Player 1 choice: a descriptor ("" = automatic). The chosen device, if it is connected, becomes player 1; automatic gives it to the best-ranked one. It replaces
+     *  the order of the page's swaps */
     void choose(String key) {
         chosen = key == null ? "" : key;
+        order = new ArrayList<>();
+        settle();
+    }
+
+    /** Player 1 goes to the best-ranked device */
+    private void settle() {
         Pad best = null;
         for (Pad p : pads.values()) {
             if (!playing.contains(p.id) && !atConnect(p, chosen, tv)) continue;

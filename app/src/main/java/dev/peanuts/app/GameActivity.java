@@ -68,7 +68,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView gameSurface;   // its last frame is kept when the game pauses (GameCapture.keepFrame)
     private SidePanel panel;
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
-    private static long padOrderAt;   // the last swap on the Controllers page this run took (Prefs.padOrderAt); static: this screen can be created again over the running game
     private PadOrder order;   // which gamepad gets a player, and which is player 1 (hostSetup)
     // The in-game panel with a controller (PadPanel): the open / close combination; the pad keys the host holds down (released when the panel opens: releaseGameInput),
     // and the keys the panel took a press of (their release is the panel's too, also after it closed)
@@ -1327,18 +1326,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     void choosePlayerOne(String key) {
         Prefs.padFirst(this, key);
         if (order == null) return;
-        order.order(java.util.Collections.emptyList(), false);
         order.choose(key);
         PadOrder.Pad one = order.first();
         Native.note("input: player 1 " + (key.isEmpty() ? "automatic" : "chosen") + " (the in-game panel): " + (one != null ? one.name : "no gamepad"));
-    }
-
-    /** Takes the Controllers page's last swap, once: the game's own controller screen may move the players after it */
-    private void swapped() {
-        long at = Prefs.padOrderAt(this);
-        if (order == null) return;
-        order.order(Prefs.padOrder(this), at != padOrderAt);
-        padOrderAt = at;
     }
 
     /** The in-game panel's Button mapping shortcut: this game as Game settings sees it */
@@ -1620,8 +1610,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         ui.postDelayed(padPlayers, 1000);
         java.util.List<PadOrder.Pad> now = new java.util.ArrayList<>();
         for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d)) now.add(pad(d)); }
-        order.start(now);   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
-        swapped();
+        ControllersBridge.swapped(this, order.start(now));   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
         usbPads = new UsbPad(this, ui, new UsbPad.Host() {   // after the order: a USB controller connected now joins as one plugged in during the game
             @Override public void connected(PadOrder.Pad p) { if (order != null) order.connected(p); }
             @Override public void key(KeyEvent e) { if (dev.peanuts.ingame.Pop.showing()) dev.peanuts.ingame.Pop.feed(e); else dispatchKeyEvent(e); }
@@ -1945,7 +1934,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
         for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
-        swapped();
+        ControllersBridge.swapped(this, order);
         if (rumble != null) rumble.reroute(pads);
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }

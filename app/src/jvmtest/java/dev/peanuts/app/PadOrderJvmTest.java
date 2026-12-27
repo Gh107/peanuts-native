@@ -223,7 +223,7 @@ public final class PadOrderJvmTest {
         check(h.player(30) == 0 && h.player(35) == 1, "a built-in pad named between two controllers: no player before its press");
         o.active(BUILT_IN);
         check(h.player(30) == 0 && h.player(5) == 1 && h.player(35) == 2, "pressed: the player the page shows");
-        o.order(java.util.Collections.emptyList(), false); o.choose("d-ps"); o.removed(5); h.owner[1] = -1;
+        o.choose("d-ps"); o.removed(5); h.owner[1] = -1;
         o.active(BUILT_IN);
         check(h.player(35) == 0 && h.player(5) == 1, "a Player 1 choice after a swap: the old order is gone");
         h = new Slots(); o = new PadOrder(h, "d-xbox", false);

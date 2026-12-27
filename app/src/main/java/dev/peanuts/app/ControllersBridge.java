@@ -30,4 +30,13 @@ public final class ControllersBridge {
     /** The players' order a swap on the page made (descriptors, player 1's first), and a list of controllers put in it */
     public static void padOrder(Context c, java.util.List<String> keys) { Prefs.padOrder(c, keys); }
     public static <T> void inPadOrder(Context c, java.util.List<T> l, java.util.function.Function<T, String> key) { PadOrder.arranged(l, key, Prefs.padOrder(c)); }
+
+    private static long swapAt;   // the last swap the running game took (Prefs.padOrderAt); static: its screen can be created again over the running game
+    /** A running game takes the page's last swap, once: its own controller screen may move the players after it */
+    static void swapped(Context c, PadOrder order) {
+        long at = Prefs.padOrderAt(c);
+        if (order == null) return;
+        order.order(Prefs.padOrder(c), at != swapAt);
+        swapAt = at;
+    }
 }
