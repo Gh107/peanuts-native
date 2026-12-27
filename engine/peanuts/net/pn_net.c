@@ -254,7 +254,9 @@ static const char *redirect_of(const char *host) {
     if (g_nat[0] && !strncasecmp(host, "nncs2-", 6) && n > sfx && !strcasecmp(host + n - sfx, ".n.n.srv.nintendo.net")) return g_nat;
     static const char *const doms[] = {"nintendo.net", "nintendo.com", "nintendowifi.net", "nintendo.co.jp", "demonware.net"};
     for (unsigned i = 0; i < sizeof doms / sizeof *doms; i++) if (host_is(host, doms[i])) return g_server;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     if (pn_rt_online_host_matches_redirect(host, g_redir_sfx, g_redir_exact)) return g_server;
+#endif
     return NULL;
 }
 static struct { uint32_t addr; char host[128]; } g_red[32]; static unsigned g_nred; static pthread_mutex_t g_red_mu = PTHREAD_MUTEX_INITIALIZER;
