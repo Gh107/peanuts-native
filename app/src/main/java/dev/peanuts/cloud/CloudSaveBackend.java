@@ -1,0 +1,55 @@
+package dev.peanuts.cloud;
+
+import android.content.Context;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Provider-neutral cloud save backend contract. Implemented by online providers (such as Rustendo),
+ * universal self-hosted protocols (WebDAV / Nextcloud), and non-online storage adapters (Synced folder).
+ */
+public interface CloudSaveBackend {
+    enum Kind { ONLINE_PROVIDER, WEBDAV, FOLDER, STORAGE_SERVICE }
+
+    final class Result<T> {
+        public final boolean ok;
+        public final T value;
+        public final String errorCode;
+        public final int httpCode;
+        public final String message;
+
+        private Result(boolean ok, T value, String errorCode, int httpCode, String message) {
+            this.ok = ok;
+            this.value = value;
+            this.errorCode = errorCode == null ? "" : errorCode;
+            this.httpCode = httpCode;
+            this.message = message == null ? "" : message;
+        }
+
+        public static <T> Result<T> ok(T value) { return new Result<>(true, value, "", 200, ""); }
+        public static <T> Result<T> ok(T value, int httpCode) { return new Result<>(true, value, "", httpCode, ""); }
+        public static <T> Result<T> fail(String errorCode, int httpCode, String message) {
+            return new Result<>(false, null, errorCode, httpCode, message);
+        }
+    }
+
+    String id();
+    String displayName();
+    Kind kind();
+    String subtitle(Context c, String uid);
+    String attributionLine();
+
+    boolean enabled();
+    boolean configured(Context c, String uid);
+    Set<CloudSaveCapability> capabilities();
+    default boolean has(CloudSaveCapability cap) { return capabilities().contains(cap); }
+    long maxSaveBytes();
+
+    // Blocking calls (invoke off the UI thread).
+    Result<List<CloudSaveEntry>> list(Context c, String uid);
+    Result<byte[]> download(Context c, String uid, String titleId);
+    Result<Void> upload(Context c, String uid, String titleId, byte[] zipBytes, CloudSaveEntry meta);
+    Result<Void> delete(Context c, String uid, String titleId);
+    Result<Void> testConnection(Context c, String uid);
+}
