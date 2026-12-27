@@ -17,8 +17,7 @@
 struct dm_flags g_flag;
 uint64_t now_ns(void) { return 0; }
 void gate_register(uint64_t a, const char *k, int n, uint64_t o) { (void)a; (void)k; (void)n; (void)o; }
-void hlecount_seal(void) {}
-void *hlecount_wrap(const char *kind, const char *name, void *fn) { (void)kind; (void)name; return fn; }
+uint64_t g_t0_ns;
 uint64_t resolve_import(module_t *m, const char *name) { (void)m; (void)name; return 0; }
 int hle_implements(const char *name) { (void)name; return 0; }
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }

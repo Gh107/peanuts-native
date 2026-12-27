@@ -142,7 +142,7 @@ static _Atomic(oe_exec_fn) g_exec_cb;
 static _Atomic(void *) g_exec_ctx;
 __attribute__((visibility("default"))) void nxhost_exec_program_callback(oe_exec_fn fn, void *ctx) { atomic_store(&g_exec_ctx, ctx); atomic_store(&g_exec_cb, fn); }
 __attribute__((weak)) void diag_flush_repeats(int force);   // weak: the unit test builds this file alone
-__attribute__((weak)) void hlecount_flush(void);
+__attribute__((weak)) void pn_hz_count_flush(void);
 __attribute__((weak)) void dm_rec_finish(void);
 __attribute__((weak)) void dm_cheats_exit(void);
 __attribute__((weak)) void plat_after_ns(uint64_t ns, void (*fn)(void *), void *arg);
@@ -157,7 +157,7 @@ typedef struct { oe_exec_fn cb; void *ctx; int index; size_t n; pthread_mutex_t 
 static void *oe_exec_thread(void *arg) {
     oe_exec_req_t *r = arg;
     if (diag_flush_repeats) diag_flush_repeats(1);
-    if (hlecount_flush) hlecount_flush();
+    if (pn_hz_count_flush) pn_hz_count_flush();
     dm_audio_suspend(1);
     dm_gfx_suspend(1);
     int ok = r->cb(r->ctx, r->index, r->n ? r->buf : NULL, r->n);

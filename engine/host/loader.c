@@ -221,7 +221,7 @@ static void force_init(void) {
 }
 static void *force_lookup(const char *name) {
 #ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets engine/peanuts/peanuts_amiibo.c's nfc and nfp in place of hle_sdk16.c's; NULL for any other
-    { void *peanuts_amiibo_force(const char *), *hlecount_wrap(const char *, const char *, void *); void *p = peanuts_amiibo_force(name); if (p) return hlecount_wrap("FORCE", name, p); }
+    { void *peanuts_amiibo_force(const char *), *pn_hz_count_wrap(const char *, const char *, void *); void *p = peanuts_amiibo_force(name); if (p) return pn_hz_count_wrap("FORCE", name, p); }
 #endif
 #if PLAT_ANDROID   // the online hooks (engine/peanuts/net, Android's host only) win while PN_ONLINE=1
     { void *pn_force_lookup(const char *); void *pn = pn_force_lookup(name); if (pn) return pn; }
@@ -231,7 +231,7 @@ static void *force_lookup(const char *name) {
         unsigned i = g_fidx[j] - 1;
         if (!strcmp(g_force[i].name, name)) {
             if (!g_force_hits[i]++ && g_flag.imports) LOG("force %s  (%s)", name, g_force[i].why);
-            void *hlecount_wrap(const char *, const char *, void *); return hlecount_wrap("FORCE", name, g_force[i].fn);   // A counting stub when DM_HLECOUNT is set
+            void *pn_hz_count_wrap(const char *, const char *, void *); return pn_hz_count_wrap("FORCE", name, g_force[i].fn);   // A counting stub when DM_HLECOUNT is set
         }
     }
     return NULL;
@@ -1096,7 +1096,7 @@ void load_modules(const char *dir, const char **names, int n) {
     __atomic_store_n(&dm_mods_ready, 1, __ATOMIC_RELEASE);   // hle_fpslock.c: its by-name scans read relocated data
     force_check();
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
-    { void hlecount_seal(void); hlecount_seal(); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
+    { void pn_hz_count_seal(uint64_t); pn_hz_count_seal(now_ns() - g_t0_ns); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
     if (pn_env_get("DM_SYMCHECK")) LOG("DM_SYMCHECK: %lu symbol lookups at load time, hash and linear disagree %lu", g_symchk_n, g_symchk_bad);
     if (g_flag.bootprof) LOG("① breakdown: mapping (read + copy + seal pages) %.1f ms, dynamic section parsing %.1f ms, gate registration %.1f ms, relocation + forced takeover %.1f ms, total %.1f ms",
                              tm / 1e6, tp / 1e6, tg / 1e6, tr / 1e6, (now_ns() - t0) / 1e6);

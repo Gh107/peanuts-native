@@ -72,7 +72,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `hle_cheats.c`, `probe.c` | `mach_vm_remap` (a writable alias of main's code, the write watch) | a second `mmap` of a memfd, which needs memfd-backed modules in the loader (`plat_mem_alias`) | stub: cheats write data only |
 | `nvn_vpool.c` | `vm_remap` (NVN virtual pools aliasing physical pools) | the placed Vulkan memory design below: pools are sub-ranges of guest RAM, a virtual pool is a second placed mapping | stub: physical pools done (`vka_mem.c`), virtual pools have no GPU side |
 | `loader.c` | `vm_remap` of signed `__TEXT` sections (iOS embedding) | not needed: Android takes the macOS path (mmap RW, copy, mprotect RX), which the probe found allowed | done |
-| `crash.c`, `probe.c`, `hle_count.c`, `hle_cheats.c` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
+| `crash.c`, `probe.c`, `hle_cheats.c` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
 | `crash.c`, `probe.c`, `hle_thread.c` | `uc_mcontext->__ss` / `__ns` / `__es` | `uc_mcontext.regs` / `sp` / `pc` / `pstate`; the `fpsimd_context` and `esr_context` records of `__reserved` (`PLAT_UC_*`, `plat_uc_fpsimd`, `plat_uc_esr`) | done |
 | `loader.c`, `hle.c`, `nvn_slots.c` | `getsectiondata(&_mh_execute_header, "__DATA", …)` | ELF sections `swhle`, `swforce`, `swnvn` bounded by `__start_` / `__stop_` (`plat_table`) | done |
 | `loader.c`, `hle_ro.c`, `save_sync.c`, `nvn_program.c` | CommonCrypto SHA-256 | a FIPS 180-4 implementation in `plat_android.c` (`plat_sha256_*`); the program keys: the `sha2` crate (`crates/rt-nvn/src/programs.rs`). No AES or other hash is used by the host | done |

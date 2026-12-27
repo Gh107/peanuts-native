@@ -25,7 +25,6 @@ static _Noreturn void heap_abort(void);
 module_t *g_mod;
 int g_nmod;
 struct dm_flags g_flag;
-void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 int g_hook_pack; uint8_t *g_rtld;   // no hook module in this fixture

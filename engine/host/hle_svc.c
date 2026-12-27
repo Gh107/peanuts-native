@@ -709,7 +709,7 @@ static uint32_t process_perm(uint64_t *regs) {
 }
 int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchronization kind
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
-    { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
+    { void pn_hz_count_svc(int); pn_hz_count_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
     if (svc_thread(num, regs)) return regs[0];
     switch (num) {

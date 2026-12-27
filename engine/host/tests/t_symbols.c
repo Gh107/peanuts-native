@@ -1,5 +1,6 @@
 // Exercise the real HLE, forced-takeover and stub indexes with synthetic tables (plat_table); no game files required.
 #include "../hle.h"
+#include "../../include/pn_horizon.h"
 #include <assert.h>
 #include <signal.h>
 #include <sys/resource.h>
@@ -26,17 +27,14 @@ uint64_t now_ns(void) { return 0; }
 uint64_t guest_ns(void) { return 0; }
 uint64_t guest_ticks(void) { return 0; }
 void guest_clock_read_wait(void) {}
-void hlecount_seal(void) {}
+uint64_t g_t0_ns;
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory mappings in this fixture
 void thr_svc_enter(uint64_t *r, uint64_t a) { (void)r; (void)a; }
 void thr_svc_leave(void) {}
 void dm_spin_wait(uint64_t r, uint64_t a) { (void)r; (void)a; }
 uint64_t svc_dispatch(int n, uint64_t *r, uint64_t a) { (void)n; (void)r; (void)a; return 0; }
-static const char *wrap_kind, *wrap_name;
-static unsigned wraps;
-void *hlecount_wrap(const char *kind, const char *name, void *fn) {
-    wrap_kind = kind; wrap_name = name; wraps++; return fn;
-}
+// DM_HLECOUNT is on, so that each resolution shows in its file: what an import resolves to is a stub with the function at 0x20, and a row says its kind and name
+static uint64_t counted(const void *stub) { uint64_t fn; memcpy(&fn, (const char *)stub + 0x20, 8); return fn; }
 
 static void reset_sections(void) {
     free(g_hle_idx); g_hle_idx = NULL; g_hle_mask = 0; g_hle_sec = NULL;
@@ -59,6 +57,7 @@ static void expect_abort(int duplicate) {
 }
 
 int main(void) {
+    char line[64], want[64]; FILE *f = tmpfile(); assert(f); snprintf(line, sizeof line, "/proc/self/fd/%d", fileno(f)); setenv("DM_HLECOUNT", line, 1);
     // Empty/missing sections must still give misses after lazy initialization.
     assert(!hle_implements("absent")); assert(!hle_implements("absent"));
     force_init(); assert(!force_lookup("absent")); reset_sections();
@@ -69,39 +68,40 @@ int main(void) {
         char candidate[32]; snprintf(candidate, sizeof candidate, "symbol_%u", i);
         if ((name_h(candidate) & 15) == 15) strcpy(names[found++], candidate);
     }
-    int values[5];
+    int values[4], forced[3];
     entries[0] = (hle_ent){names[0], &values[0]};
     entries[1] = (hle_ent){names[1], &values[1]};
     entries[2] = (hle_ent){names[1], &values[2]};
     entries[3] = (hle_ent){names[2], &values[3]};
-    for (unsigned i = 0; i < 3; i++) forces[i] = (hle_force_ent){names[i], &values[i], "test"};
+    for (unsigned i = 0; i < 3; i++) forces[i] = (hle_force_ent){names[i], &forced[i], "test"};
     have_sections = 1; force_init();
     for (unsigned i = 0; i < 3; i++) {
-        unsigned before = wraps;
-        assert(hle_implements(names[i]) && wraps == before);
-        uint64_t want = (uint64_t)&values[i == 2 ? 3 : i];
-        assert(resolve_import(NULL, names[i]) == want);
-        assert(!strcmp(wrap_kind, "HLE") && !strcmp(wrap_name, names[i]));
-        assert(force_lookup(names[i]) == &values[i]);
-        assert(!strcmp(wrap_kind, "FORCE") && !strcmp(wrap_name, names[i]));
+        assert(hle_implements(names[i]));
+        assert(counted((void *)resolve_import(NULL, names[i])) == (uint64_t)&values[i == 2 ? 3 : i]);
+        assert(counted(force_lookup(names[i])) == (uint64_t)&forced[i]);
         assert(g_force_hits[i] == 1);
     }
     assert(!hle_implements("absent") && !force_lookup("absent") && !g_nstub);
-    assert(force_lookup(names[0]) == &values[0] && g_force_hits[0] == 2);
+    assert(counted(force_lookup(names[0])) == (uint64_t)&forced[0] && g_force_hits[0] == 2);
     expect_abort(1);
 
     // Fill through every growth boundary, then query in reverse using different pointers to the same names.
     static char missing[MAX_STUB][32];
     for (unsigned i = 0; i < MAX_STUB; i++) {
         snprintf(missing[i], sizeof missing[i], "missing_%u", i);
-        assert(resolve_import(NULL, missing[i]) == (uint64_t)&unimpl_stubs[i]);
-        assert(!strcmp(wrap_kind, "STUB") && !strcmp(wrap_name, missing[i]));
+        assert(counted((void *)resolve_import(NULL, missing[i])) == (uint64_t)&unimpl_stubs[i]);
     }
     for (unsigned i = MAX_STUB; i-- > 0;) {
         char copy[32]; strcpy(copy, missing[i]);
-        assert(resolve_import(NULL, copy) == (uint64_t)&unimpl_stubs[i]);
+        assert(counted((void *)resolve_import(NULL, copy)) == (uint64_t)&unimpl_stubs[i]);
     }
     assert(g_nstub == MAX_STUB); expect_abort(0);
+    pn_hz_count_flush(); assert(fgets(line, sizeof line, f));
+    for (unsigned i = 0; i < 6 + MAX_STUB; i++) {
+        snprintf(want, sizeof want, "%s\t%s\t0\n", i >= 6 ? "STUB" : i & 1 ? "FORCE" : "HLE", i >= 6 ? missing[i - 6] : names[i / 2]);
+        assert(fgets(line, sizeof line, f) && !strcmp(line, want));
+    }
+    assert(!fgets(line, sizeof line, f));
     reset_sections();
     puts("Symbol indexes: collisions, duplicate precedence/rejection, misses, wrappers and 4096 reusable stubs: OK");
     return 0;

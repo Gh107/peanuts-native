@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	hc_at_main			moved	crates/rt-horizon/src/hle_count.rs::snapshots	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hc_on			moved	crates/rt-config/src/env_store.rs::hle_count	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hc_write			moved	crates/rt-horizon/src/hle_count.rs::write_at_exit	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hc_write_to			moved	crates/rt-horizon/src/hle_count.rs::write_file	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hlecount_flush			moved	crates/rt-horizon/src/hle_count.rs::pn_hz_count_flush	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hlecount_seal			moved	crates/rt-horizon/src/hle_count.rs::pn_hz_count_seal	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hlecount_svc			moved	crates/rt-horizon/src/hle_count.rs::pn_hz_count_svc	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	
+function	hlecount_wrap			moved	crates/rt-horizon/src/hle_count.rs::pn_hz_count_wrap	tests/test_hle_count_old_c.py::test_same_stubs_files_and_log_as_the_old_c	

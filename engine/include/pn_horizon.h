@@ -4147,6 +4147,34 @@ size_t pn_hz_hipc_answer(uint8_t *m,
 uint64_t pn_hz_hipc_seen_bit(uint32_t object, uint32_t command);
 
 /**
+ * What a guest import resolves to: `function`, or with `DM_HLECOUNT` the stub that counts it under `name` (`kind`:
+ * HLE, STUB or FORCE). `function` itself when it is null, and once the stubs are sealed.
+ *
+ * # Safety
+ *
+ * `kind` and `name` must be valid NUL-terminated strings.
+ */
+void *pn_hz_count_wrap(const char *kind,
+                       const char *name,
+                       void *function);
+
+/**
+ * The modules are loaded: the stubs become executable, and `DM_HLECOUNT_AT` counts its seconds from `since_start_ns`
+ * after the process started.
+ */
+void pn_hz_count_seal(uint64_t since_start_ns);
+
+/**
+ * The guest called SVC `number`.
+ */
+void pn_hz_count_svc(int number);
+
+/**
+ * Writes the file now, where the process leaves without its exit handlers.
+ */
+void pn_hz_count_flush(void);
+
+/**
  * What a writable view changed in main at [`off`, `off` + `n`), against the rewriter's tables: `view` holds the words now, `before`
  * what they were. Writes back the far hooks it refuses and returns their words, and logs every piece written. A rest of `n` that is
  * no whole word is not looked at.

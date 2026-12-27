@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	hlecount_seal			gone			replaced by pn_hz_count_seal, which the test links from librt_host.a
+function	hlecount_wrap			gone			replaced by pn_hz_count_wrap, which the test links from librt_host.a

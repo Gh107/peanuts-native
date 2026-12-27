@@ -33,6 +33,7 @@
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
+//! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
 //! - [`local_room`]: Peanuts Local room state formatting, UTF-8 name cleaning, host kick validation and host-list parsing (`peanuts_local.c`).
@@ -89,6 +90,7 @@ pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
 pub mod hipc;
+pub mod hle_count;
 pub mod hook_guard;
 pub mod inline_keyboard;
 pub mod keys;

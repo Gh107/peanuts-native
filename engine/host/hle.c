@@ -53,14 +53,14 @@ uint64_t resolve_import(module_t *m, const char *name) {
     const hle_ent *e = hle_find(name);
     if (e) {
         if (g_flag.imports) { Dl_info di; dladdr(e->fn, &di); LOG("import %s -> %s", name, di.dli_sname); }
-        void *hlecount_wrap(const char *, const char *, void *); return (uint64_t)hlecount_wrap("HLE", name, e->fn);   // With DM_HLECOUNT it is a counting stub (including the libc passthrough table)
+        void *pn_hz_count_wrap(const char *, const char *, void *); return (uint64_t)pn_hz_count_wrap("HLE", name, e->fn);   // With DM_HLECOUNT it is a counting stub (including the libc passthrough table)
     }
     // Reuse the stub if one was already allocated for the same name (its own hash: the reuse scan over every stub was quadratic in the stub count)
-    void *hlecount_wrap(const char *, const char *, void *);
+    void *pn_hz_count_wrap(const char *, const char *, void *);
     static unsigned *stub_idx, stub_mask;
     if (stub_idx)
         for (unsigned j = name_h(name) & stub_mask; stub_idx[j]; j = (j + 1) & stub_mask)
-            if (!strcmp(g_stub_name[stub_idx[j] - 1], name)) return (uint64_t)hlecount_wrap("STUB", name, (void *)&unimpl_stubs[stub_idx[j] - 1]);
+            if (!strcmp(g_stub_name[stub_idx[j] - 1], name)) return (uint64_t)pn_hz_count_wrap("STUB", name, (void *)&unimpl_stubs[stub_idx[j] - 1]);
     if (g_nstub >= MAX_STUB) die("stub overflow");
     unsigned k = g_nstub++;
     // An import's name is in its module's string table, mapped for the whole run. An nn::ro lookup's (nro_import_stub, no module) is the game's own buffer, which it may reuse for the
@@ -80,7 +80,7 @@ uint64_t resolve_import(module_t *m, const char *name) {
         for (unsigned j = name_h(name) & stub_mask;; j = (j + 1) & stub_mask)
             if (!stub_idx[j]) { stub_idx[j] = k + 1; break; }
     (void)m;
-    return (uint64_t)hlecount_wrap("STUB", name, (void *)&unimpl_stubs[k]);
+    return (uint64_t)pn_hz_count_wrap("STUB", name, (void *)&unimpl_stubs[k]);
 }
 
 // The host implements this import (the swhle table), without allocating a stub for it

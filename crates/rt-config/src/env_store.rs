@@ -287,6 +287,26 @@ fn the_switch_is_on_for_one_only() {
     }
 }
 
+/// `DM_HLECOUNT` and `DM_HLECOUNT_AT`: the file of the HLE call counts, and the seconds of its snapshots.
+pub struct HleCount {
+    /// `%d` in it is the process ID.
+    pub file: String,
+    /// `<s>[,<s>…]` from process start, empty without the switch.
+    pub at: String,
+}
+
+/// [`HleCount`], read once, `None` without `DM_HLECOUNT`.
+pub fn hle_count() -> Option<&'static HleCount> {
+    static ASKED: OnceLock<Option<HleCount>> = OnceLock::new();
+    let read = || {
+        Some(HleCount {
+            file: get_var("DM_HLECOUNT")?,
+            at: get_var("DM_HLECOUNT_AT").unwrap_or_default(),
+        })
+    };
+    ASKED.get_or_init(read).as_ref()
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

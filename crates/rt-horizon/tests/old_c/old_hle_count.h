@@ -1,13 +1,21 @@
-// DM_HLECOUNT=<output file, may contain %d = process id> (Mac diagnostic, for HLE coverage audit): count how many times each HLE is called by the guest and write a TSV "category name count" on exit (including 0 counts).
-// Method: at load time, resolve guest references to host implementations (forced takeover / HLE table / libc passthrough / unimplemented stubs) to a counting stub:
-//   ldr x16, =&count; movz x17, #1; stadd x17, [x16]; ldr x16, =implementation; br x16
-// Touches only x16 / x17, which may be clobbered between calls; arguments and return values pass through unchanged. Stubs are written in a writable page and sealed read-only executable when loading ends (hlecount_seal).
-// svc is counted separately by number (the hle_svc.c dispatch entry calls hlecount_svc). Unavailable on iOS (code written at runtime cannot execute).
-#include "dm.h"
-#include "../include/pn_rt_env.h"
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/hle_count.c as it was in C: compare_hle_count.c holds rt-horizon's hle_count to it. The host's own functions it called are the ones below.
+#ifndef OLD_HLE_COUNT_H
+#define OLD_HLE_COUNT_H
+#include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
+#define LOG(fmt, ...) ((void)fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__))
+#define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
+static const char *pn_env_get(const char *key);
+static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
+static void plat_icache_invalidate(void *p, size_t len) { __builtin___clear_cache((char *)p, (char *)p + len); }
 #define HC_MAX 8192
 static struct { const char *kind, *name; void *fn; _Atomic uint64_t n; } g_hc[HC_MAX];
 static unsigned g_nhc; static uint32_t *g_hcode; static int g_hon = -1, g_hsealed; static const char *g_hpath;
@@ -25,7 +33,7 @@ static void hc_write_to(const char *suffix) {
 static void hc_write(void) { hc_write_to(NULL); }
 // DM_HLECOUNT_AT=<s>[,<s>…]: also a snapshot at those seconds from process start, as <file>.<s>: the difference of two shows what the guest calls in between (where the exit
 // never comes, as on Android, where the launcher kills the game process; or to see what a game polls while it waits, Donkey Kong Bananza's boot screen)
-extern uint64_t g_t0_ns;
+static uint64_t g_t0_ns;
 static void *hc_at_main(void *arg) {
     char *list = arg, *save = NULL;
     for (char *t = strtok_r(list, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
@@ -34,7 +42,7 @@ static void *hc_at_main(void *arg) {
     }
     free(list); return NULL;
 }
-void *hlecount_wrap(const char *kind, const char *name, void *fn) {
+static void *hlecount_wrap(const char *kind, const char *name, void *fn) {
     if (!hc_on() || !fn) return fn;
     if (g_hsealed) { static int once; if (!once++) LOG("[RED] DM_HLECOUNT: resolution after the pages were sealed (%s), later entries are not counted", name); return fn; }
     for (unsigned i = 0; i < g_nhc; i++) if (g_hc[i].fn == fn && !strcmp(g_hc[i].name, name)) return g_hcode + 12 * i;   // Same name and same implementation reuse one stub
@@ -51,7 +59,7 @@ void *hlecount_wrap(const char *kind, const char *name, void *fn) {
     uint64_t a = (uint64_t)&g_hc[i].n, b = (uint64_t)fn; memcpy(w + 6, &a, 8); memcpy(w + 8, &b, 8);
     return w;
 }
-void hlecount_seal(void) {
+static void hlecount_seal(void) {
     if (!hc_on() || !g_hcode) return;
     if (mprotect(g_hcode, HC_MAX * 48, PROT_READ | PROT_EXEC)) die("DM_HLECOUNT mprotect");
     g_hsealed = 1;
@@ -60,5 +68,6 @@ void hlecount_seal(void) {
     const char *at = pn_env_get("DM_HLECOUNT_AT"); pthread_t th;
     if (at && *at && !pthread_create(&th, NULL, hc_at_main, strdup(at))) pthread_detach(th);
 }
-void hlecount_svc(int num) { if (g_hon > 0 && num >= 0 && num < 256) atomic_fetch_add(&g_hsvc[num], 1); }
-void hlecount_flush(void) { if (hc_on() && g_hcode) hc_write(); }   // Also write a copy on the graceful exit path (SIGTERM / scene disconnect)
+static void hlecount_svc(int num) { if (g_hon > 0 && num >= 0 && num < 256) atomic_fetch_add(&g_hsvc[num], 1); }
+static void hlecount_flush(void) { if (hc_on() && g_hcode) hc_write(); }   // Also write a copy on the graceful exit path (SIGTERM / scene disconnect)
+#endif

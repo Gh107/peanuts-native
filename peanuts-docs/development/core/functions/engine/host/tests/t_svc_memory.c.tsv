@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	hlecount_svc			gone			replaced by pn_hz_count_svc, which the test links from librt_host.a
