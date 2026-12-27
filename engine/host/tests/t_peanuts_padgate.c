@@ -52,7 +52,7 @@ int main(void) {
     dm_pad_set(0, 0, 0, 0, 0);
 
     // the controller applet right after an operation mode change is answered with the connected players, without the front end's join screen; once, and only for 5 s
-    { static uint8_t arg[CTRL_ARG_SIZE]; arg[0] = 1; arg[1] = 1; arg[5] = 1; int32_t info[2] = {-1, -1};
+    { static uint8_t arg[PN_JOIN_ARG_SIZE]; arg[0] = 1; arg[1] = 1; arg[5] = 1; int32_t info[2] = {-1, -1};
       motion_now += 10000000000ull;   // the mode changes above are long ago
       CHECK(ctrl_support(info, (const int8_t *)arg) == RES_OK && front_calls == 0 && info[0] == 1 && info[1] == NPAD_NO1, "one player wanted, one controller: OK with player 1 at once, no join screen");
       dm_pad_players(3);   // a second controller holds player 2 (which this game does not read): the join screen has something to choose

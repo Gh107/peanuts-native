@@ -4,6 +4,7 @@
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`hle_account.c`).
+//! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
@@ -12,22 +13,32 @@
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
+//! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
+//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`hle_fs.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
+//! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`hle_sf.c`).
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).
+//! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
+//! - [`movie_colour`]: the colour space an H.264 stream declares (`hle_movie_avc.c`, `movie_avc_android.c`).
+//! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`hle_movie_av1.c`,
+//!   `movie_avc_android.c`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
+//! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
+//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
+//! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
@@ -38,6 +49,7 @@
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod account;
+pub mod add_on;
 pub mod app_error;
 pub mod audren;
 pub mod audren_mix;
@@ -46,19 +58,28 @@ pub mod cheat_file;
 pub mod cheat_vm;
 pub mod clock;
 pub mod console_six_axis;
+pub mod decoder_search;
 pub mod eventfd;
 pub mod font_file;
+pub mod fps_lock;
 pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
+pub mod hipc;
 pub mod hook_guard;
+pub mod inline_keyboard;
 pub mod keys;
 pub mod mii;
 pub mod motion;
+pub mod movie_colour;
+pub mod movie_picture;
 pub mod movie_stream;
+pub mod nsp_toc;
 pub mod pack_modules;
 pub mod pad_gyro;
+pub mod pad_join;
+pub mod pad_slots;
 pub mod pads;
 mod rows;
 pub mod save_notice;

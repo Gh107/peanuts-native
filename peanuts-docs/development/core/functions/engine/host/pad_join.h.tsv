@@ -1,0 +1,20 @@
+kind	name	function	commit	fate	where	test	why
+function	ctrl_arg_parse			moved	crates/rt-horizon/src/pad_join.rs::pn_hz_join_arg	crates/rt-horizon/src/pad_join.rs::the_argument_as_the_sdk_lays_it_out	
+function	pad_join_can_end			moved	crates/rt-horizon/src/pad_join.rs::can_end	crates/rt-horizon/src/pad_join.rs::bounds_and_places	
+function	pad_join_cancel			moved	crates/rt-horizon/src/pad_join.rs::pn_hz_join_cancel	crates/rt-horizon/src/pad_join.rs::the_screens_button_takes_player_1	
+function	pad_join_count			moved	crates/rt-horizon/src/pad_join.rs::count	crates/rt-horizon/src/pad_join.rs::bounds_and_places	
+function	pad_join_finish			moved	crates/rt-horizon/src/pad_join.rs::finish	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+function	pad_join_first			moved	crates/rt-horizon/src/pad_join.rs::pn_hz_join_first	crates/rt-horizon/src/pad_join.rs::the_screens_button_takes_player_1	
+function	pad_join_first_free			moved	crates/rt-horizon/src/pad_join.rs::first_free	crates/rt-horizon/src/pad_join.rs::the_screens_button_takes_player_1	
+function	pad_join_gone			moved	crates/rt-horizon/src/pad_join.rs::gone	crates/rt-horizon/src/pad_join.rs::a_controller_that_goes_leaves_its_player	
+function	pad_join_justify			moved	crates/rt-horizon/src/pad_join.rs::gone	crates/rt-horizon/src/pad_join.rs::a_controller_that_goes_leaves_its_player	
+function	pad_join_keep			moved	crates/rt-horizon/src/pad_join.rs::pn_hz_join_keep	crates/rt-horizon/src/pad_join.rs::a_player_1_just_used_stays	
+function	pad_join_key			moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+function	pad_join_of			moved	crates/rt-horizon/src/pad_join.rs::of	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+function	pad_join_start			moved	crates/rt-horizon/src/pad_join.rs::start	crates/rt-horizon/src/pad_join.rs::bounds_and_places	
+branch	if ((button == DM_BTN_L || button == DM_BTN_R) && down && j->k[s].l && j->k[s].r && (j->provisional || pad_join_of(j, o) < 0))	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+branch	if (button == DM_BTN_A && down && pad_join_of(j, o) >= 0)	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+branch	if (button == DM_BTN_B && down && pad_join_of(j, o) == 0)	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::only_player_1_cancels	
+branch	if (button == DM_BTN_L)	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+branch	if (button == DM_BTN_R)	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::key	crates/rt-horizon/src/pad_join.rs::l_and_r_number_the_players	
+branch	if (s < 0 && (button == DM_BTN_L || button == DM_BTN_R))	pad_join_key		moved	crates/rt-horizon/src/pad_join.rs::keys_of	crates/rt-horizon/src/pad_join.rs::bounds_and_places	

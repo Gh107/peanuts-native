@@ -10,7 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * A plaintext NSP (NSP Box: a PFS0 of unsigned NCAs; packer/nsp.py, engine/host/nsp_toc.h) read where it is. {@link #build} makes the TOC of a NUP file (SPEC section 3)
+ * A plaintext NSP (NSP Box: a PFS0 of unsigned NCAs; packer/nsp.py, crates/rt-horizon/src/nsp_toc.rs) read where it is. {@link #build} makes the TOC of a NUP file (SPEC section 3)
  * that describes it, every RomFS file a raw extent of the NSP, and Nup goes on with it as with the TOC of a .nup: a package is update/&lt;version&gt; for a game of
  * that version (a base-less update: an NSP is a whole snapshot of one version), base for version 0, addon/&lt;title ID&gt; for a DLC. Only the RomFS of a package is
  * in the tree (the ExeFS, with main and main.npdm, is too: the launcher reads those). No keys: a header that is not plain NCA3, an encrypted section and a content

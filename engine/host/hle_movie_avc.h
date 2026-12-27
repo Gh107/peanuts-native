@@ -15,6 +15,6 @@ int mavc_take(mavc *a, int flush, uint8_t *nv12, int w, int h, int64_t *pts_us);
 int mavc_queued(const mavc *a);
 void mavc_set_rgba(mavc *a);   // pictures come out as 4-byte RGBA (stride w * 4) instead of NV12: the native texture mode
 void mavc_drop(mavc *a);   // a flush / seek: queued pictures are discarded
-// the colour space the stream's SPS declares, by the rule of the SDK's decoder (movie_vui.h): 1 with *bt709 (0 BT.601, 1 BT.709, 2 BT.2020) and
+// the colour space the stream's SPS declares, by the rule of the SDK's decoder (rt-horizon movie_colour.rs): 1 with *bt709 (0 BT.601, 1 BT.709, 2 BT.2020) and
 // *full set, 0 while no SPS has been read
 int mavc_colour(const mavc *a, int *bt709, int *full);

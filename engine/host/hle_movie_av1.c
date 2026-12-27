@@ -5,7 +5,7 @@
 // configuration for AV1, so the sequence header comes from the stream, where every key frame carries one (AV1 5.5); a changed one makes a new session. A temporal unit goes in whole, its OBUs in
 // the low-overhead format WebM and the SDK's demuxer keep them in (each with its size). Decoding is synchronous and a temporal unit shows at most one frame, in presentation order, so no queue.
 // On Android a third backend: the phone's hardware AV1 decoder through AMediaCodec ("video/av01"; Qualcomm's c2.qti.av1.decoder on the Snapdragon 8 Gen 2 on), configured as VideoToolbox is,
-// from the stream's first sequence header (its av1C record as csd-0), output as NV12 in a ByteBuffer read through its stride, slice height and crop (android/av_android.h). dav1d on the CPU could
+// from the stream's first sequence header (its av1C record as csd-0), output as NV12 in a ByteBuffer read through its stride, slice height and crop (rt-horizon movie_picture.rs). dav1d on the CPU could
 // not keep up with Ocarina of Time's 1920x1080 60 fps opening once the phone throttled (a Galaxy S25 at 2 GHz: 87-216 pictures in 5 s, the movie player waiting for them), the hardware
 // decoder costs the CPU nothing. Only a hardware decoder is taken: Android's own software ones (c2.android.*, OMX.google.*) are not faster than dav1d. MediaCodec gives a picture a few
 // packets after its packet, so a picture carries its packet's time (mav1_picture.has_pts); the end of a stream drains them all. DM_AV1_DAV1D=1 keeps dav1d
@@ -24,7 +24,7 @@
 #define MC_QMAX 40   // pictures waiting to be given: the hardware decoder's, or after it failed the CPU decoder's of the packets it held (mc_fail)
 struct mav1 {
     uint8_t seq[512]; size_t nseq;
-    AMediaCodec *mc; char mcname[64]; nx_yuv_layout L; int bt709, full, eos_sent, eos_done, pending, ndiag; int64_t next_pts;   // pending: packets in without a picture out; ndiag: pictures probed (mc_keep); next_pts: mav1_set_time
+    AMediaCodec *mc; char mcname[64]; PnHzYuvLayout L; int bt709, full, eos_sent, eos_done, pending, ndiag; int64_t next_pts;   // pending: packets in without a picture out; ndiag: pictures probed (mc_keep); next_pts: mav1_set_time
     struct { uint8_t *nv12; int w, h, matrix, full; int64_t pts; } q[MC_QMAX]; int nq;   // pictures taken from the decoder, in order
     uint8_t *cur;   // the picture the last call gave (freed at the next)
     nx_mck keep; const char *fail; long fail_code; uint64_t pkts;   // packets since the last key frame (mc_fail); why and with what the hardware decoder failed; packets of the stream
@@ -93,13 +93,13 @@ static int mc_open(mav1 *a, const uint8_t *seq, size_t n) {
         AMediaCodec_delete(a->mc); a->mc = NULL; a->mcname[0] = 0; return 0;
     }
     atomic_store(&g_mc_av1, 1);
-    a->L = (nx_yuv_layout){NXYUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0; a->eos_sent = a->eos_done = 0; a->nq = 0; a->ndiag = 0;
+    a->L = (PnHzYuvLayout){PN_HZ_YUV_NV12, w, h, 0, 0, w, h}; a->bt709 = h >= 720; a->full = 0; a->eos_sent = a->eos_done = 0; a->nq = 0; a->ndiag = 0;
     memcpy(a->seq, seq, n); a->nseq = n;
     LOG("[movie] AV1: %s (hardware) decoding %dx%d, profile %d level %d", a->mcname, w, h, rec[1] >> 5, rec[1] & 31);
     return 1;
 }
 static void mc_out_format(mav1 *a) {
-    AMediaFormat *f = AMediaCodec_getOutputFormat(a->mc); int32_t v, w = a->L.cw, h = a->L.ch, stride, slice, cf = 21;
+    AMediaFormat *f = AMediaCodec_getOutputFormat(a->mc); int32_t v, w = a->L.width, h = a->L.height, stride, slice, cf = 21;
     AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w); AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h);
     AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, &cf);
     if (!AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_STRIDE, &stride) || stride < w) stride = w;
@@ -109,12 +109,12 @@ static void mc_out_format(mav1 *a) {
         AMediaFormat_getInt32(f, "crop-left", &l); AMediaFormat_getInt32(f, "crop-top", &t); AMediaFormat_getInt32(f, "crop-right", &r); AMediaFormat_getInt32(f, "crop-bottom", &b);
     }
     if (l < 0 || t < 0 || r < l || b < t || r >= stride || b >= slice) { l = t = 0; r = w - 1; b = h - 1; }
-    a->L = (nx_yuv_layout){nx_yuv_kind(cf), stride, slice, l, t, r - l + 1, b - t + 1};
-    a->bt709 = a->L.ch >= 720; if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_STANDARD, &v)) a->bt709 = v == 1 ? 1 : v == 6 ? 2 : 0;   // BT709, BT2020 (2), else BT.601
+    a->L = (PnHzYuvLayout){pn_hz_movie_yuv_kind(cf), stride, slice, l, t, r - l + 1, b - t + 1};
+    a->bt709 = a->L.height >= 720; if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_STANDARD, &v)) a->bt709 = v == 1 ? 1 : v == 6 ? 2 : 0;   // BT709, BT2020 (2), else BT.601
     a->full = AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_RANGE, &v) && v == 1;
     AMediaFormat_delete(f);
-    if (a->L.kind == NXYUV_NONE && !a->fail) { a->fail = "an output colour format the host cannot read"; a->fail_code = cf; }
-    LOG("[movie] AV1 output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.cw, a->L.ch, stride, slice, cf,
+    if (a->L.kind == PN_HZ_YUV_NONE && !a->fail) { a->fail = "an output colour format the host cannot read"; a->fail_code = cf; }
+    LOG("[movie] AV1 output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.width, a->L.height, stride, slice, cf,
         a->bt709 == 2 ? "BT.2020" : a->bt709 ? "BT.709" : "BT.601", a->full ? "full" : "limited");
 }
 // Mean and spread of the 8 rows from byte off (the probe below); -1 when the buffer does not reach them
@@ -137,22 +137,22 @@ static void mc_q_add_pic(mav1 *a, const mav1_picture *p, int64_t pts) {   // a c
     mc_q_add(a, f, W, H, p->matrix, p->full_range, pts);
 }
 static void mc_keep(mav1 *a, const uint8_t *p, size_t n, size_t cap, int64_t pts) {
-    nx_yuv_layout L = a->L;
-    if (L.kind == NXYUV_NONE) return;
+    PnHzYuvLayout L = a->L;
+    if (L.kind == PN_HZ_YUV_NONE) return;
     // The first pictures of each stream, where the decoder's first output format (slice height 1088) and the next one (1080) disagree, and green stripes showed before
     // Ocarina of Time's movies (Galaxy S25, c2.qti.av1.decoder): the buffer's size, and the 8 rows where the chroma plane starts under each slice height. Chroma in a
     // movie sits near 128 with a small spread; luma, or padding, does not
     if (a->ndiag < 3) {
         a->ndiag++;
-        double m1, s1, m2, s2; size_t r1 = (size_t)L.stride * (size_t)(L.ct + L.ch), r2 = (size_t)L.stride * (size_t)L.slice;
+        double m1, s1, m2, s2; size_t r1 = (size_t)L.stride * (size_t)(L.top + L.height), r2 = (size_t)L.stride * (size_t)L.slice;
         mc_rows(p, n, r1, (size_t)L.stride, &m1, &s1); mc_rows(p, n, r2, (size_t)L.stride, &m2, &s2);
         LOG("[movie] AV1 picture %d of the stream: %zu bytes (buffer %zu), layout stride %d slice %d crop %d,%d %dx%d needs %zu; after row %d: mean %.1f spread %.1f; after row %d: mean %.1f spread %.1f",
-            a->ndiag, n, cap, L.stride, L.slice, L.cl, L.ct, L.cw, L.ch, nx_yuv_bytes(&L), L.ct + L.ch, m1, s1, L.slice, m2, s2);
+            a->ndiag, n, cap, L.stride, L.slice, L.left, L.top, L.width, L.height, pn_hz_movie_yuv_bytes(&L), L.top + L.height, m1, s1, L.slice, m2, s2);
     }
-    if (n < nx_yuv_bytes(&L) && L.slice > L.ct + L.ch) L.slice = L.ct + L.ch;   // a decoder whose slice height overstates its buffer: the picture's own height
-    int W = (L.cw + 1) & ~1, H = (L.ch + 1) & ~1;
+    if (n < pn_hz_movie_yuv_bytes(&L) && L.slice > L.top + L.height) L.slice = L.top + L.height;   // a decoder whose slice height overstates its buffer: the picture's own height
+    int W = (L.width + 1) & ~1, H = (L.height + 1) & ~1;
     uint8_t *f = malloc((size_t)W * H * 3 / 2); if (!f) return;
-    if (nx_yuv_to_nv12(p, n, &L, f)) { free(f); if (!a->fail) { a->fail = "a picture smaller than its output format"; a->fail_code = (long)n; } return; }
+    if (!pn_hz_movie_yuv_to_nv12(p, n, &L, f, (size_t)W * H * 3 / 2)) { free(f); if (!a->fail) { a->fail = "a picture smaller than its output format"; a->fail_code = (long)n; } return; }
     nx_mck_picture(&a->keep);
     mc_q_add(a, f, W, H, a->bt709 == 2 ? 5 : a->bt709 ? 2 : 1, a->full, pts);
 }

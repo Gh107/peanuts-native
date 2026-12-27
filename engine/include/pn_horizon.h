@@ -23,6 +23,11 @@
 #define PN_USER_NOBODY -1
 
 /**
+ * The highest index taken, and so the most there can be.
+ */
+#define PN_ADD_ON_MAX 2000
+
+/**
  * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
  */
 #define PN_AUDREN_HEADER_SDK6 1
@@ -183,6 +188,18 @@
 #define PN_FS_TOO_LONG -2
 
 /**
+ * The most buffers of a kind and handles a request is read for.
+ */
+#define PN_HIPC_BUFFERS 4
+
+#define PN_HIPC_HANDLES 8
+
+/**
+ * The keyboards a game can have at once.
+ */
+#define PN_IKB_MAX 4
+
+/**
  * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
@@ -198,6 +215,46 @@
 #define PN_MII_TEXTURE_FILE 9256
 
 #define PN_MII_SHAPE_FILE 85515
+
+/**
+ * The layouts of a ByteBuffer output picture: none the host can read, planar, and semi-planar with U or V first.
+ */
+#define PN_HZ_YUV_NONE 0
+
+#define PN_HZ_YUV_I420 1
+
+#define PN_HZ_YUV_NV12 2
+
+#define PN_HZ_YUV_NV21 3
+
+/**
+ * The bytes of a game's ControllerSupportArg.
+ */
+#define PN_JOIN_ARG_SIZE 1072
+
+/**
+ * A player's explain text, with its NUL.
+ */
+#define PN_JOIN_TEXT 129
+
+/**
+ * The controllers whose L and R the screen follows at once.
+ */
+#define PN_JOIN_KEYS 16
+
+/**
+ * [`PnPadJoin::done`].
+ */
+#define PN_JOIN_OPEN 0
+
+#define PN_JOIN_OK 1
+
+#define PN_JOIN_CANCELED -1
+
+/**
+ * A controller's name in a slot, with its NUL.
+ */
+#define PN_PAD_NAME 64
 
 /**
  * The players, on npads No1 to No8 (engine/host/dm_input.h `DM_PLAYERS`).
@@ -353,6 +410,39 @@ typedef enum PnEfd {
 } PnEfd;
 
 /**
+ * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ */
+enum PnFpsKind
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnFpsKind_FpsF32,
+    PnFpsKind_VsyncsI32,
+    PnFpsKind_MsF32,
+    PnFpsKind_FpsI32,
+    PnFpsKind_TicksU32,
+    PnFpsKind_SecsF32,
+    PnFpsKind_ModeU32,
+    PnFpsKind_FpsF64,
+    PnFpsKind_MinVsyncsI32,
+    /**
+     * A framework's step count: the profile's `fps_steps` rows, never a row here.
+     */
+    PnFpsKind_StepsI32,
+    PnFpsKind_ExtraVsyncsU8,
+    PnFpsKind_IntervalI32,
+    PnFpsKind_IntervalModeU32,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnFpsKind PnFpsKind;
+#else
+typedef uint8_t PnFpsKind;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * What a memory row writes, or reads.
  */
 enum PnFpwKind
@@ -423,37 +513,34 @@ typedef uint32_t PnFpwKind;
 #endif // __cplusplus
 
 /**
- * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ * What a message is.
  */
-enum PnFpsKind
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    PnFpsKind_FpsF32,
-    PnFpsKind_VsyncsI32,
-    PnFpsKind_MsF32,
-    PnFpsKind_FpsI32,
-    PnFpsKind_TicksU32,
-    PnFpsKind_SecsF32,
-    PnFpsKind_ModeU32,
-    PnFpsKind_FpsF64,
-    PnFpsKind_MinVsyncsI32,
+typedef enum PnHipcMessage {
     /**
-     * A framework's step count: the profile's `fps_steps` rows, never a row here.
+     * A command for the session or one of its objects.
      */
-    PnFpsKind_StepsI32,
-    PnFpsKind_ExtraVsyncsU8,
-    PnFpsKind_IntervalI32,
-    PnFpsKind_IntervalModeU32,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnFpsKind PnFpsKind;
-#else
-typedef uint8_t PnFpsKind;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
+    PnHipcMessage_Command,
+    /**
+     * Its descriptors and data words do not fit the buffer.
+     */
+    PnHipcMessage_TooLong,
+    /**
+     * The session ends.
+     */
+    PnHipcMessage_Close,
+    /**
+     * A type the host does not serve.
+     */
+    PnHipcMessage_OtherType,
+    /**
+     * The client is done with a domain's object.
+     */
+    PnHipcMessage_CloseObject,
+    /**
+     * A request without its "SFCI".
+     */
+    PnHipcMessage_NoCommand,
+} PnHipcMessage;
 
 /**
  * Diagnostic events reported while parsing a `DM_KEYS` or `DM_CTL` specification.
@@ -512,6 +599,14 @@ typedef struct PnUserOffer {
      */
     int pick;
 } PnUserOffer;
+
+/**
+ * The indices a game has, each once and ascending. Zeroed at first.
+ */
+typedef struct PnAddOns {
+    int count;
+    int index[PN_ADD_ON_MAX];
+} PnAddOns;
 
 /**
  * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
@@ -885,6 +980,27 @@ typedef struct PnClockChange {
     int64_t nanoseconds;
 } PnClockChange;
 
+/**
+ * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
+ */
+typedef struct PnMainImage {
+    const uint8_t *base;
+    size_t text_end;
+    size_t ro;
+    size_t ro_end;
+} PnMainImage;
+
+/**
+ * Oodle's functions in a main, as offsets: `decompress`, or the streaming decoder's four when that is 0.
+ */
+typedef struct PnOodle {
+    uint64_t decompress;
+    uint64_t memory_size_needed;
+    uint64_t create;
+    uint64_t destroy;
+    uint64_t decode_some;
+} PnOodle;
+
 typedef struct PnEventFd {
     uint64_t count;
     bool used;
@@ -1047,6 +1163,170 @@ typedef struct PnHapticLevel {
 } PnHapticLevel;
 
 /**
+ * A buffer of the game's: its address and size.
+ */
+typedef struct PnHipcBuffer {
+    uint64_t addr;
+    uint64_t size;
+} PnHipcBuffer;
+
+/**
+ * A request as it was read. What a message ends before is 0.
+ */
+typedef struct PnHipcRequest {
+    /**
+     * The HIPC message type, and the count of data words.
+     */
+    uint32_t kind;
+    uint32_t words;
+    /**
+     * Whether it went to an object of a domain, and to which.
+     */
+    bool domain;
+    uint32_t object;
+    /**
+     * The CMIF header: its magic, version and command.
+     */
+    uint32_t magic;
+    uint32_t version;
+    uint32_t command;
+    /**
+     * The arguments: where they start in the message, and their bytes.
+     */
+    size_t input;
+    size_t input_size;
+    /**
+     * The buffers by their descriptors (`c`: the receive list), and the handles copied to the service.
+     */
+    struct PnHipcBuffer a[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer b[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer x[PN_HIPC_BUFFERS];
+    struct PnHipcBuffer c[PN_HIPC_BUFFERS];
+    uint32_t na;
+    uint32_t nb;
+    uint32_t nx;
+    uint32_t nc;
+    uint32_t handles[PN_HIPC_HANDLES];
+    uint32_t nhandles;
+} PnHipcRequest;
+
+/**
+ * What a service answers. A handle, an object or a value of 0 is none.
+ */
+typedef struct PnHipcAnswer {
+    uint32_t result;
+    /**
+     * The kernel handle copied to the client, or the session moved to it (which goes out when there are both).
+     */
+    uint32_t copied;
+    uint32_t moved;
+    /**
+     * The new object of a domain, after the output.
+     */
+    uint32_t object;
+    /**
+     * The first word of the output, for an answer that is one word.
+     */
+    uint32_t value;
+    /**
+     * The output.
+     */
+    const uint8_t *output;
+    size_t output_size;
+} PnHipcAnswer;
+
+/**
+ * A callback of the game's without an argument, one with a text, and one with a text in UTF-8.
+ */
+typedef void (*PnIkbCall)(void);
+
+/**
+ * The argument of the changed-string and enter callbacks, as the game reads it (Monster Hunter Rise main+0x6fb3910 and
+ * main+0x6fb3afc): the text inline, then its length; the changed-string one adds three cursor positions.
+ */
+typedef struct PnIkbText {
+    uint16_t str[502];
+    int32_t length;
+    int32_t dic_start;
+    int32_t dic_end;
+    int32_t cursor;
+} PnIkbText;
+
+typedef void (*PnIkbTextCall)(const struct PnIkbText*);
+
+/**
+ * The same for the UTF-8 callbacks (ChangedStringArgUtf8, DecidedEnterArgUtf8).
+ */
+typedef struct PnIkbTextUtf8 {
+    char str[2004];
+    int32_t length;
+    int32_t dic_start;
+    int32_t dic_end;
+    int32_t cursor;
+} PnIkbTextUtf8;
+
+typedef void (*PnIkbTextUtf8Call)(const struct PnIkbTextUtf8*);
+
+/**
+ * A keyboard: zeros are a free place.
+ */
+typedef struct PnIkb {
+    /**
+     * The game's object.
+     */
+    const void *kb;
+    PnIkbCall cancel;
+    /**
+     * Called once `Initialize`, `UnsetUserWordInfo` and `Disappear` have finished, from the next `Calc`.
+     */
+    PnIkbCall fin_init;
+    PnIkbCall released;
+    PnIkbCall finished;
+    PnIkbTextCall enter;
+    PnIkbTextCall changed;
+    PnIkbTextUtf8Call enter_u8;
+    PnIkbTextUtf8Call changed_u8;
+    /**
+     * The `Calc`s until the text is asked for, the one that asks included; 0: nothing to ask.
+     */
+    int32_t pending;
+    int32_t fin_init_due;
+    int32_t released_due;
+    int32_t finished_due;
+    int32_t has_words;
+    int32_t utf8_mode;
+    /**
+     * The most characters of the text; 0: no limit of the game's.
+     */
+    int32_t max_len;
+    int32_t state;
+} PnIkb;
+
+/**
+ * What a `Calc` does: the calls that are due, in this order, then the text if it is asked for.
+ */
+typedef struct PnIkbCalc {
+    PnIkbCall fin_init;
+    PnIkbCall released;
+    PnIkbCall finished;
+    /**
+     * Whether the request is answered now, and whether the game takes a text at all (else it is cancelled).
+     */
+    bool ask;
+    bool takes_text;
+    /**
+     * The text goes to the UTF-8 callbacks, not to the others: never to both.
+     */
+    bool utf8;
+    int32_t max_len;
+    PnIkbCall cancel;
+    PnIkbTextCall enter;
+    PnIkbTextCall changed;
+    PnIkbTextUtf8Call enter_u8;
+    PnIkbTextUtf8Call changed_u8;
+} PnIkbCalc;
+
+/**
  * One scripted input step (`engine/host/hle_hid.c` `key_step`).
  */
 typedef struct PnKeyStep {
@@ -1150,6 +1430,43 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
+ */
+typedef struct PnHzYuvLayout {
+    /**
+     * `PN_HZ_YUV_*`.
+     */
+    int32_t kind;
+    /**
+     * The format's "stride" and "slice-height".
+     */
+    int32_t stride;
+    int32_t slice;
+    int32_t left;
+    int32_t top;
+    int32_t width;
+    int32_t height;
+} PnHzYuvLayout;
+
+/**
+ * An open NSP: `read` fills `n` bytes from `offset` and answers 0 if it cannot.
+ */
+typedef struct PnNspFile {
+    int fd;
+    uint64_t size;
+    int (*read)(int fd, void *out, size_t n, int64_t offset);
+} PnNspFile;
+
+/**
+ * The TOC, in memory of the caller's `alloc`.
+ */
+typedef struct PnNspToc {
+    uint8_t *data;
+    uint64_t size;
+    uint32_t packages;
+} PnNspToc;
+
+/**
  * The rest offset of one controller's gyroscope, zeroed for a new controller.
  */
 typedef struct PnPadGyro {
@@ -1178,6 +1495,90 @@ typedef struct PnPadGyro {
      */
     uint64_t last;
 } PnPadGyro;
+
+/**
+ * The game's request.
+ */
+typedef struct PnJoinArg {
+    int32_t min;
+    int32_t max;
+    bool take_over;
+    bool left_justify;
+    bool permit_dual;
+    bool single;
+    bool color_on;
+    bool text_on;
+    /**
+     * R, G, B, A of each player; zero without `color_on`.
+     */
+    uint8_t color[PN_PAD_PLAYERS][4];
+    /**
+     * Each player's text, NUL-terminated; empty without `text_on`.
+     */
+    char text[PN_PAD_PLAYERS][PN_JOIN_TEXT];
+} PnJoinArg;
+
+/**
+ * Whether one controller holds L and R.
+ */
+typedef struct PnJoinKeys {
+    /**
+     * The controller, NULL: this place is free.
+     */
+    const void *owner;
+    bool l;
+    bool r;
+} PnJoinKeys;
+
+/**
+ * The join screen. [`pn_hz_join_start`] sets all of it.
+ */
+typedef struct PnPadJoin {
+    struct PnJoinArg arg;
+    /**
+     * The most players: 1 to `PN_PAD_PLAYERS`, 1 in single mode.
+     */
+    int32_t max;
+    /**
+     * The fewest: 0 to `max`.
+     */
+    int32_t min;
+    /**
+     * The controller joined on each player, NULL: open.
+     */
+    const void *player[PN_PAD_PLAYERS];
+    struct PnJoinKeys keys[PN_JOIN_KEYS];
+    /**
+     * `PN_JOIN_OPEN`, `PN_JOIN_OK` or `PN_JOIN_CANCELED`.
+     */
+    int32_t done;
+    /**
+     * The players are the taken-over ones until the first L + R.
+     */
+    bool provisional;
+    /**
+     * The taken-over player 1 that stays at that L + R ([`pn_hz_join_keep`]), NULL: none.
+     */
+    const void *keep;
+} PnPadJoin;
+
+/**
+ * The players' controllers. All zero: none has been connected.
+ */
+typedef struct PnPadSlots {
+    /**
+     * The controller on each slot, NULL: free.
+     */
+    const void *owner[PN_PAD_PLAYERS];
+    /**
+     * The name of each slot's last holder, cut to fit; empty: never held.
+     */
+    char last[PN_PAD_PLAYERS][PN_PAD_NAME];
+    /**
+     * The time of each slot's last button press, 0: none since it connected.
+     */
+    uint64_t pressed[PN_PAD_PLAYERS];
+} PnPadSlots;
 
 /**
  * What the game finds on one npad.
@@ -1428,6 +1829,35 @@ const char *pn_hz_user_image_why(const uint8_t *image,
                                  size_t n);
 
 /**
+ * An entry of the folder: its index joins the list if it names one.
+ *
+ * # Safety
+ * `name` must be a NUL-terminated string.
+ */
+void pn_hz_add_on_entry(struct PnAddOns *list, const char *name);
+
+/**
+ * Leaves out each index for which `opens` answers 0. It is asked once for each, in order.
+ */
+void pn_hz_add_on_keep(struct PnAddOns *list, int (*opens)(int index));
+
+/**
+ * `nn::aoc::ListAddOnContent`: at most `most` indices from place `from` on; how many it wrote.
+ *
+ * # Safety
+ * `out` must be writable for `most` indices; it is not touched when there are none to write.
+ */
+int pn_hz_add_on_list(const struct PnAddOns *list, int *out, int from, int most);
+
+/**
+ * The list for the log, "1,2,5", cut off to fit `cap` bytes with its 0.
+ *
+ * # Safety
+ * `out` must be writable for `cap` bytes.
+ */
+void pn_hz_add_on_text(const struct PnAddOns *list, char *out, size_t cap);
+
+/**
  * The error number and texts of the ApplicationErrorArg at `arg` as one line in `out`, cut to `n` bytes with its 0.
  *
  * # Safety
@@ -1645,6 +2075,31 @@ struct PnClockChange pn_clock_user_change(const uint8_t *a, const uint8_t *b);
 void pn_hz_console_six_axis_handle(uint32_t *out);
 
 /**
+ * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).
+ *
+ * # Safety
+ *
+ * `m` is null or an image whose bytes up to `ro_end` can be read; `out` is null or valid, `why` null or `n` bytes.
+ */
+bool pn_hz_oodle_find(const struct PnMainImage *m,
+                      struct PnOodle *out,
+                      char *why,
+                      size_t n);
+
+/**
+ * The compressor an Oodle stream of `n` bytes names in its first block header, as the API's `OodleLZ_Compressor` (Kraken
+ * 8, Mermaid and Selkie 9, Leviathan 13); -1 when it is none of them. Byte 0 is 0x8C or 0xCC, byte 1 names the decoder in
+ * its low 7 bits. `OodleLZDecoder_Create` sizes its memory for it, and only these take `OodleLZ_Decompress`'s fuzz safe
+ * mode: it aborts on LZNA (5, NBA 2K26) with it, and Bitknit (11) does not take it either.
+ *
+ * # Safety
+ *
+ * `c` is null or `n` bytes.
+ */
+int pn_hz_oodle_compressor(const uint8_t *c,
+                           int64_t n);
+
+/**
  * Makes an eventfd: its descriptor, or -1 when all are open.
  */
 int32_t pn_hz_efd_open(struct PnEventFds *table, uint64_t count, int32_t flags);
@@ -1768,6 +2223,41 @@ bool pn_hz_font_variable(const uint8_t *font, size_t size);
  */
 void pn_hz_font_header(uint8_t *out,
                        size_t size);
+
+/**
+ * Whether a player can choose the cap `fps`: 0 (the game's own), 15, 20, 30, 40, 45 or 60.
+ */
+bool pn_hz_fps_cap_ok(int fps);
+
+/**
+ * The cap of bit `i` in the set the front end reads (`dm_fps_lock_rates`); 0 past the last.
+ */
+int pn_hz_fps_cap_at(uint32_t i);
+
+/**
+ * Whether the game still sets its present interval itself beside a field of `kind`: at or above the floor, by the step count, or
+ * within the range written there.
+ */
+bool pn_hz_fps_lock_follows_game(PnFpsKind kind);
+
+/**
+ * Whether a field of `kind` can hold `fps`, which for a count of refreshes is a rate that divides 60, of at most `most` refreshes
+ * a frame (0: no such limit, or not known yet).
+ */
+bool pn_hz_fps_lock_holds(PnFpsKind kind,
+                          int fps,
+                          int most);
+
+/**
+ * What to write into a field of `kind` that holds `now` (the field's own bytes, zeros above them), for `fps`; `scale` is the
+ * ticks a second of a ticks row. False: nothing, because it is there already, the game has not set the field yet, or the kind
+ * cannot hold the rate.
+ */
+bool pn_hz_fps_lock_value(PnFpsKind kind,
+                          uint32_t scale,
+                          int fps,
+                          uint64_t now,
+                          uint64_t *value);
 
 /**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
@@ -2004,6 +2494,34 @@ struct PnHapticLevel dm_haptics_level(const struct PnVibration *values,
                                       float gain);
 
 /**
+ * Reads the `size` bytes of a session's message at `m` into `out`. A message that is no [`PnHipcMessage::Command`] has its
+ * headers there alone.
+ *
+ * # Safety
+ * `m` must have `size` readable bytes and `out` be writable.
+ */
+enum PnHipcMessage pn_hz_hipc_read(const uint8_t *m,
+                                   size_t size,
+                                   bool domain,
+                                   struct PnHipcRequest *out);
+
+/**
+ * Writes the answer to `q` into the `size` bytes of its message at `m`, and gives how much of the output fit.
+ *
+ * # Safety
+ * `m` must have `size` writable bytes, `q` and `a` be readable, and the output have its bytes, none of them in the message.
+ */
+size_t pn_hz_hipc_answer(uint8_t *m,
+                         size_t size,
+                         const struct PnHipcRequest *q,
+                         const struct PnHipcAnswer *a);
+
+/**
+ * The bit of an object and command in a session's set of those that were logged.
+ */
+uint64_t pn_hz_hipc_seen_bit(uint32_t object, uint32_t command);
+
+/**
  * What a writable view changed in main at [`off`, `off` + `n`), against the rewriter's tables: `view` holds the words now, `before`
  * what they were. Writes back the far hooks it refuses and returns their words, and logs every piece written. A rest of `n` that is
  * no whole word is not looked at.
@@ -2021,6 +2539,82 @@ int pn_hz_hook_guard(const char *dir,
                      uint8_t *view,
                      const uint8_t *before,
                      size_t n);
+
+/**
+ * The place of `kb` in the table, given to it if it has none; -1 when the table is full.
+ *
+ * # Safety
+ * `all` is the table, `PN_IKB_MAX` keyboards, and nothing else uses it meanwhile.
+ */
+int32_t pn_hz_ikb_place(struct PnIkb *all, const void *kb);
+
+/**
+ * `Finalize` and the destructor: the keyboard's place is free again.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_finalize(struct PnIkb *all, const void *kb);
+
+/**
+ * `Appear`: the keyboard is shown, and the `delay`th `Calc` from now asks for a text of at most `max` characters (a limit that is
+ * not 1 to 500 is none).
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_appear(struct PnIkb *all,
+                      const void *kb,
+                      int32_t max,
+                      int32_t delay);
+
+/**
+ * `Disappear`: a request not yet answered is dropped, and the next `Calc` calls the finished callback.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_disappear(struct PnIkb *all,
+                         const void *kb);
+
+/**
+ * `Calc`: takes what is due out of the keyboard. The caller makes the calls without its lock, since the game's callbacks call the
+ * keyboard again.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`]; `out` is writable.
+ */
+void pn_hz_ikb_calc(struct PnIkb *all,
+                    const void *kb,
+                    struct PnIkbCalc *out);
+
+/**
+ * The keyboard closes once its text is decided or cancelled.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+void pn_hz_ikb_closed(struct PnIkb *all, const void *kb);
+
+/**
+ * What `Calc` returns; 0 for a keyboard with no place.
+ *
+ * # Safety
+ * `all` is the table, `PN_IKB_MAX` keyboards, and nothing writes it meanwhile.
+ */
+int32_t pn_hz_ikb_state(const struct PnIkb *all, const void *kb);
+
+/**
+ * The callbacks' arguments for a typed text of at most `max` UTF-16 units (0 or less: 500), with the cursor at its end. The
+ * length and the cursor count UTF-16 units in both.
+ *
+ * # Safety
+ * `typed` ends with a 0; `text` and `utf8` are writable.
+ */
+void pn_hz_ikb_text(const char *typed,
+                    int32_t max,
+                    struct PnIkbText *text,
+                    struct PnIkbTextUtf8 *utf8);
 
 /**
  * Parses one `key[+key]` combo into `st` (the hold and repeat already cut off).
@@ -2219,6 +2813,47 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
+ * 1 for the full range. False, with nothing written, when it cannot be read: the caller keeps its own default.
+ *
+ * # Safety
+ * `sps` is readable for `n` bytes; `matrix` and `full` are writable.
+ */
+bool pn_hz_movie_h264_colour(const uint8_t *sps,
+                             size_t n,
+                             int32_t *matrix,
+                             int32_t *full);
+
+/**
+ * The layout (`PN_HZ_YUV_*`) of a MediaCodec colour format: COLOR_FormatYUV420Planar 19 and PackedPlanar 20; SemiPlanar 21,
+ * PackedSemiPlanar 39, Flexible 0x7f420888 when 21 was asked for and Qualcomm's 32m 0x7fa30c04; Qualcomm's NV21 0x7fa30c00.
+ */
+int32_t pn_hz_movie_yuv_kind(int32_t color_format);
+
+/**
+ * The bytes a buffer with a picture of this layout has at least, 0 for a layout that cannot be.
+ *
+ * # Safety
+ * `layout` points to a layout.
+ */
+size_t pn_hz_movie_yuv_bytes(const struct PnHzYuvLayout *layout);
+
+/**
+ * The cropped picture as tight NV12 at `out`: width and height rounded up to even (the last column and row repeated), the
+ * luma, then the chroma, both with the width as their stride. False, with `out` as it was, when the buffer is smaller than
+ * the layout says or `room` than the picture.
+ *
+ * # Safety
+ * `src` is readable for `n` bytes, `layout` points to a layout, and `out` is writable for `room` bytes apart from both;
+ * its bytes need not be initialised.
+ */
+bool pn_hz_movie_yuv_to_nv12(const uint8_t *src,
+                             size_t n,
+                             const struct PnHzYuvLayout *layout,
+                             uint8_t *out,
+                             size_t room);
+
+/**
  * The picture size a VP9 key frame declares; false, with `w` and `h` as they were, for any other packet.
  *
  * # Safety
@@ -2280,6 +2915,19 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             bool first);
 
 /**
+ * Makes the TOC of `file` in memory from `alloc`, which the caller frees. False if the file is not such an NSP or cannot be read, with
+ * the reason in `why` (cut off to fit `why_size` bytes with its 0).
+ *
+ * # Safety
+ * `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, `toc` be null or writable, and `why` be writable for `why_size` bytes.
+ */
+bool pn_hz_nsp_toc(const struct PnNspFile *file,
+                   void *(*alloc)(size_t size),
+                   struct PnNspToc *toc,
+                   char *why,
+                   size_t why_size);
+
+/**
  * Fills `names` (at most `max` pointers into `buf`) from `<dir>/pack.tsv` and returns how many. 0 when the row cannot be
  * trusted, or is not there: the caller then takes the profile's list.
  *
@@ -2308,6 +2956,164 @@ void pn_hz_pad_gyro_sample(struct PnPadGyro *pad,
                            uint64_t now,
                            float *acc_g,
                            float *rate);
+
+/**
+ * Reads the game's argument, or SetDefault's values for NULL. The colours and the texts are read only when they are on: an older SDK's
+ * argument is shorter.
+ *
+ * # Safety
+ *
+ * `b` must be NULL or point to the argument: 0x28 bytes, and `PN_JOIN_ARG_SIZE` when the texts are on (its byte 0x27).
+ */
+struct PnJoinArg pn_hz_join_arg(const uint8_t *b);
+
+/**
+ * Opens the screen. `held`: the controller on each player before it (NULL: nobody on any); `usable`: the players the game reads
+ * (dm_pad_usable).
+ *
+ * # Safety
+ *
+ * `join` must be writable; what it held does not matter. `held` must be NULL or point to `PN_PAD_PLAYERS` controllers.
+ */
+void pn_hz_join_start(struct PnPadJoin *join,
+                      const struct PnJoinArg *arg,
+                      const void *const *held,
+                      uint32_t usable);
+
+/**
+ * How many controllers have joined.
+ */
+int32_t pn_hz_join_count(const struct PnPadJoin *join);
+
+/**
+ * Whether enough have joined to end it.
+ */
+bool pn_hz_join_can_end(const struct PnPadJoin *join);
+
+/**
+ * A on a joined controller, or the screen's own OK (a touch): ends it when enough have joined.
+ */
+void pn_hz_join_finish(struct PnPadJoin *join);
+
+/**
+ * `owner` stays player 1 at the first L + R of another controller, when it is the taken-over player 1 and the game wants more than one
+ * player (the front end: it was just used).
+ */
+void pn_hz_join_keep(struct PnPadJoin *join,
+                     const void *owner);
+
+/**
+ * A controller's L, R, A or B (`DM_BTN_*`) going down or up. The player a controller joined on, else -1.
+ */
+int32_t pn_hz_join_key(struct PnPadJoin *join,
+                       const void *owner,
+                       uint64_t button,
+                       bool down);
+
+/**
+ * Whether the screen's own button can give `owner` (the on-screen controls) player 1: when it is open, or over the taken-over players,
+ * who press L + R to join after it.
+ */
+bool pn_hz_join_first_free(const struct PnPadJoin *join,
+                           const void *owner);
+
+/**
+ * Gives `owner` player 1 by the screen's own button. Whether it did.
+ */
+bool pn_hz_join_first(struct PnPadJoin *join, const void *owner);
+
+/**
+ * A controller disconnected.
+ */
+void pn_hz_join_gone(struct PnPadJoin *join, const void *owner);
+
+/**
+ * Back, or the screen's Cancel.
+ */
+void pn_hz_join_cancel(struct PnPadJoin *join);
+
+/**
+ * The slot of a controller, -1 for none.
+ */
+int32_t pn_hz_slot_of(const struct PnPadSlots *slots, const void *owner);
+
+/**
+ * Bit p: slot p is held.
+ */
+uint32_t pn_hz_slot_mask(const struct PnPadSlots *slots);
+
+/**
+ * Gives a controller a slot, or tells the one it has; -1 with every slot held.
+ *
+ * # Safety
+ *
+ * `name` must be NULL or a C string.
+ */
+int32_t pn_hz_slot_take(struct PnPadSlots *slots, const void *owner, const char *name);
+
+/**
+ * A controller went away: the slot it had, -1 for none. Its name stays there.
+ */
+int32_t pn_hz_slot_free(struct PnPadSlots *slots, const void *owner);
+
+/**
+ * A button press of the controller at time `t` (any clock that only goes forward), which [`pn_hz_slot_fill`] picks by.
+ */
+void pn_hz_slot_press(struct PnPadSlots *slots,
+                      const void *owner,
+                      uint64_t t);
+
+/**
+ * Makes a controller player 1 (the launcher's choice, PadOrder.java): it takes a slot if it has none, then trades it with player 1's
+ * holder, names and press times included. 0, or -1 with every slot held; `moved_from` gets the slot the old holder went to, -1 for
+ * none moved.
+ *
+ * # Safety
+ *
+ * `name` must be NULL or a C string, and `moved_from` must be NULL or writable.
+ */
+int32_t pn_hz_slot_first(struct PnPadSlots *slots,
+                         const void *owner,
+                         const char *name,
+                         int32_t *moved_from);
+
+/**
+ * A controller on a slot the game does not read (its bit in `usable` is 0) moves to the lowest free one it reads: `only` that
+ * controller, or with NULL the one that pressed a button last, of equal ones the lowest. A Switch gives players in the order the
+ * controllers connect; Android gives a slot as devices come and go (an Xbox controller paired during play was device 12 on player 2,
+ * then device 13 on player 3, then device 12 went), and a two-player game (Orbitals) never reads player 3. The slot it went to, -1:
+ * nothing moved; `from` gets the slot it left, -1 for none.
+ *
+ * # Safety
+ *
+ * `from` must be NULL or writable.
+ */
+int32_t pn_hz_slot_fill(struct PnPadSlots *slots,
+                        uint32_t usable,
+                        const void *only,
+                        int32_t *from);
+
+/**
+ * The slot a controller just left ([`pn_hz_slot_free`]) goes to the controller with the same name on a higher slot that connected less
+ * than `window` ago (`since`: when each slot's holder connected, on the caller's clock), as the same controller come back. Android lists
+ * a Bluetooth controller again as a new device while the old one is still there (an Xbox controller: device 18 on player 2, device 19 on
+ * player 3, then device 18 went), and its descriptor does not tell them apart: a controller without a unique id gets a new one while the
+ * old device is listed. The slot it came from, -1 for none; `since` moves with it.
+ *
+ * # Safety
+ *
+ * `since` must point to `PN_PAD_PLAYERS` times that nothing else uses during the call.
+ */
+int32_t pn_hz_slot_back(struct PnPadSlots *slots,
+                        int32_t slot,
+                        uint64_t *since,
+                        uint64_t now,
+                        uint64_t window);
+
+/**
+ * The holders of two slots trade places (either may be empty), with their names and press times.
+ */
+void pn_hz_slot_swap(struct PnPadSlots *slots, int32_t a, int32_t b);
 
 /**
  * What the game finds on npad `id`.
