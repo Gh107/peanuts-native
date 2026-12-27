@@ -6,14 +6,20 @@ import dev.peanuts.app.R;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.animation.LinearInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -35,8 +41,22 @@ public final class PrepareCover extends FrameLayout {
     private final TextView once;
     private final TextView dedup;
     private final PeanutBackgroundView back;
-    private final View playSubtle;
-    private final LinearLayout playReady;
+    private final LinearLayout playAction;
+    private final LinearLayout playPill;
+    private final ImageView playIcon;
+    private final Drawable playIconDrawable;
+    private final TextView playLabel;
+    private final TextView playCaption;
+    private final GradientDrawable pillBg;
+    private final GradientDrawable pillMask;
+    private final int pillCollapsedW, pillExpandedW, labelTargetW, pillH;
+    private final int pillIconSize, pillIconPadCollapsed, pillIconPadExpanded, pillLabelGap;
+    private final int pillRightMarginCollapsed, pillRightMarginExpanded;
+    private final int colTonalFill, colReadyFill, colReadyStroke, colTonalIcon, colReadyIcon;
+    private final float pillStrokePx, pillElevPx, pillRadiusCollapsedPx, pillRadiusExpandedPx;
+    private final float labelSlidePx, captionSlidePx;
+    private float morphT = 0f;
+    private ValueAnimator morphAnim;
 
     private boolean readyShown, skipped, closed;
     private int lastStage = -1, lastDone = -1, lastTotal = -1, lastEta = -1, lastDedup = -1;
@@ -135,60 +155,104 @@ public final class PrepareCover extends FrameLayout {
             addView(col, new LayoutParams(-2, -2, Gravity.CENTER));
         }
 
-        // Top right, as Home's header: subtle "Play anyway" in Stage 1, upgraded primary "Ready to play" pill once essential shaders are ready, plus Close
+        // Top right, as Home's header: single 44dp play button aligned to Close's icon square that morphs into the golden "Ready to play" pill
         LinearLayout actions = new LinearLayout(a);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        final View[] playRef = new View[2];
+        actions.setGravity(Gravity.TOP);
+        actions.setClipChildren(false);
+        actions.setClipToPadding(false);
+
+        int cellW = PUi.dp(a, Library.HEADER_CELL);
+        pillH = PUi.dp(a, 44);
+        pillCollapsedW = pillH;
+        pillIconSize = PUi.dp(a, 20);
+        pillIconPadCollapsed = (pillCollapsedW - pillIconSize) / 2;
+        pillIconPadExpanded = PUi.dp(a, 16);
+        pillLabelGap = PUi.dp(a, 8);
+        pillRightMarginCollapsed = Math.max(0, (cellW - pillCollapsedW) / 2);
+        pillRightMarginExpanded = 0;
+
+        colTonalFill = PUi.col(a, R.color.pn_tint);
+        colReadyFill = PUi.col(a, R.color.pn_primary);
+        colReadyStroke = PUi.col(a, R.color.pn_primary_deep);
+        colTonalIcon = PUi.col(a, R.color.pn_text);
+        colReadyIcon = PUi.col(a, R.color.pn_on_primary);
+
+        pillStrokePx = PUi.dp(a, 1.5f);
+        pillElevPx = PUi.dp(a, 6);
+        pillRadiusCollapsedPx = PUi.dp(a, morphPillRadiusDp(0f));
+        pillRadiusExpandedPx = PUi.dp(a, morphPillRadiusDp(1f));
+        labelSlidePx = PUi.dp(a, 10);
+        captionSlidePx = PUi.dp(a, 6);
+
+        playAction = new LinearLayout(a);
+        playAction.setOrientation(LinearLayout.VERTICAL);
+        playAction.setGravity(Gravity.END);
+        playAction.setMinimumWidth(cellW);
+        playAction.setClipChildren(false);
+
+        playPill = new LinearLayout(a);
+        playPill.setOrientation(LinearLayout.HORIZONTAL);
+        playPill.setGravity(Gravity.CENTER_VERTICAL);
+        playPill.setClickable(true);
+        playPill.setFocusable(true);
+        playPill.setClipToOutline(true);
+        pillBg = new GradientDrawable();
+        pillMask = new GradientDrawable();
+        pillMask.setColor(Color.BLACK);
+        playPill.setBackground(new RippleDrawable(ColorStateList.valueOf(0x336B4423), pillBg, pillMask));
+
+        playIcon = new ImageView(a);
+        playIconDrawable = PUi.icon(a, R.drawable.ic_play, R.color.pn_text);
+        playIcon.setImageDrawable(playIconDrawable);
+        playIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(pillIconSize, pillIconSize);
+        iconLp.leftMargin = pillIconPadCollapsed;
+        playPill.addView(playIcon, iconLp);
+
+        playLabel = PUi.text(a, buttonLabel(true), 15, R.color.pn_on_primary, 700);
+        playLabel.setSingleLine(true);
+        playLabel.setIncludeFontPadding(false);
+        playLabel.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+        labelTargetW = Math.max(playLabel.getMeasuredWidth(), PUi.dp(a, 96));
+        pillExpandedW = pillIconPadExpanded + pillIconSize + pillLabelGap + labelTargetW + PUi.dp(a, 18);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0, -2);
+        labelLp.leftMargin = 0;
+        playPill.addView(playLabel, labelLp);
+
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(pillCollapsedW, pillH);
+        pillLp.rightMargin = pillRightMarginCollapsed;
+        playAction.addView(playPill, pillLp);
+
+        playCaption = PUi.text(a, buttonLabel(false), 10, R.color.pn_accent, 700);
+        playCaption.setSingleLine(true);
+        playCaption.setGravity(Gravity.CENTER);
+        playCaption.setPadding(0, PUi.dp(a, 2), 0, 0);
+        playCaption.setMinHeight(PUi.dp(a, 16));
+        playCaption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        playAction.addView(playCaption, new LinearLayout.LayoutParams(cellW, -2));
+
         View.OnClickListener skipClick = v -> {
             if (skipped) return;
             skipped = true;
-            playRef[0].setAlpha(0.4f);
-            playRef[1].setAlpha(0.4f);
-            playRef[1].setEnabled(false);
-            if (playRef[0] instanceof android.view.ViewGroup && ((android.view.ViewGroup) playRef[0]).getChildCount() > 0)
-                ((android.view.ViewGroup) playRef[0]).getChildAt(0).setEnabled(false);
+            if (morphAnim != null) { morphAnim.cancel(); morphAnim = null; }
+            playAction.setAlpha(0.4f);
+            playPill.setEnabled(false);
             count.setText("Saving cache, starting game...");
             playAnyway.run();
         };
-        playSubtle = Library.headerAction(a, R.drawable.ic_play, buttonLabel(false),
-                "Play anyway: start the game now and prepare the rest next time", null, skipClick);
-        playRef[0] = playSubtle;
-        LinearLayout.LayoutParams psp = PUi.wrap();
-        psp.gravity = Gravity.CENTER_VERTICAL;
-        actions.addView(playSubtle, psp);
+        playPill.setContentDescription("Play anyway: start the game now and prepare the rest next time");
+        playPill.setOnClickListener(skipClick);
+        applyMorph(0f);
 
-        playReady = new LinearLayout(a);
-        playReady.setOrientation(LinearLayout.HORIZONTAL);
-        playReady.setGravity(Gravity.CENTER);
-        playReady.setMinimumHeight(PUi.dp(a, 44));
-        playReady.setPadding(PUi.dp(a, 18), PUi.dp(a, 10), PUi.dp(a, 18), PUi.dp(a, 10));
-        playReady.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.pn_primary), PUi.dp(a, 999), PUi.col(a, R.color.pn_primary_deep), PUi.dp(a, 1.5f)));
-        playReady.setElevation(PUi.dp(a, 6));
-        playReady.setClickable(true);
-        playReady.setFocusable(true);
-        ImageView readyIcon = new ImageView(a);
-        readyIcon.setImageDrawable(PUi.icon(a, R.drawable.ic_play, R.color.pn_on_primary));
-        readyIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        playReady.addView(readyIcon, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
-        TextView readyText = PUi.text(a, buttonLabel(true), 15, R.color.pn_on_primary, 700);
-        readyText.setSingleLine(true);
-        readyText.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams rtp = PUi.wrap();
-        rtp.leftMargin = PUi.dp(a, 8);
-        playReady.addView(readyText, rtp);
-        playReady.setContentDescription("Ready to play: essential shaders are ready, start the game now");
-        playReady.setOnClickListener(skipClick);
-        playReady.setVisibility(View.GONE);
-        playRef[1] = playReady;
-        LinearLayout.LayoutParams prp = PUi.wrap();
-        prp.gravity = Gravity.CENTER_VERTICAL;
-        actions.addView(playReady, prp);
+        LinearLayout.LayoutParams pap = PUi.wrap();
+        pap.gravity = Gravity.TOP;
+        actions.addView(playAction, pap);
 
         View shut = Library.headerAction(a, R.drawable.ic_close, "Close", "Close: leave the game. Shaders prepared up to the last half minute are kept", null, v -> { if (closed) return; closed = true; close.run(); });
         LinearLayout.LayoutParams sp = PUi.wrap();
-        sp.leftMargin = PUi.dp(a, 14);
-        sp.gravity = Gravity.CENTER_VERTICAL;
+        sp.leftMargin = PUi.dp(a, 4);
+        sp.gravity = Gravity.TOP;
         actions.addView(shut, sp);
         LayoutParams ap = new LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         ap.topMargin = PUi.dp(a, compact ? 8 : tight ? 12 : 16); ap.rightMargin = PUi.dp(a, tight ? 16 : 20);
@@ -244,13 +308,104 @@ public final class PrepareCover extends FrameLayout {
         return sb.toString();
     }
 
+    /** Clamps a float into [0, 1]. */
+    static float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+
+    /** Linear interpolation clamped to [0, 1]. */
+    static float lerp(float a, float b, float t) { return a + (b - a) * clamp01(t); }
+
+    /** Corner radius (dp) of the morphing play button from tonal icon square (14dp) to full pill (22dp). */
+    static float morphPillRadiusDp(float t) { return lerp(14f, 22f, clamp01(t)); }
+
+    /** ARGB color interpolation clamped to [0, 1]. */
+    static int lerpColor(int from, int to, float t) {
+        float c = clamp01(t);
+        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * c);
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * c);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * c);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * c);
+        return Color.argb(a, r, g, b);
+    }
+
+    private void animateMorph(float target) {
+        if (morphAnim != null) { morphAnim.cancel(); morphAnim = null; }
+        if (!ValueAnimator.areAnimatorsEnabled() || Math.abs(morphT - target) < 0.001f) {
+            applyMorph(target);
+            return;
+        }
+        morphAnim = ValueAnimator.ofFloat(morphT, target);
+        morphAnim.setDuration(420);
+        morphAnim.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        morphAnim.addUpdateListener(v -> applyMorph((float) v.getAnimatedValue()));
+        morphAnim.start();
+    }
+
+    private void applyMorph(float rawT) {
+        float t = clamp01(rawT);
+        morphT = t;
+        int w = Math.round(lerp(pillCollapsedW, pillExpandedW, t));
+        int rm = Math.round(lerp(pillRightMarginCollapsed, pillRightMarginExpanded, t));
+        LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) playPill.getLayoutParams();
+        plp.width = w;
+        plp.height = pillH;
+        plp.rightMargin = rm;
+        playPill.setLayoutParams(plp);
+
+        float r = lerp(pillRadiusCollapsedPx, pillRadiusExpandedPx, t);
+        pillBg.setCornerRadius(r);
+        pillMask.setCornerRadius(r);
+        pillBg.setColor(lerpColor(colTonalFill, colReadyFill, t));
+        int strokeAlpha = Math.round(Color.alpha(colReadyStroke) * t);
+        pillBg.setStroke(strokeAlpha > 0 ? Math.max(1, Math.round(pillStrokePx)) : 0,
+                (strokeAlpha << 24) | (colReadyStroke & 0x00FFFFFF));
+        playIconDrawable.setTint(lerpColor(colTonalIcon, colReadyIcon, t));
+        playPill.setElevation(pillElevPx * t);
+
+        LinearLayout.LayoutParams ilp = (LinearLayout.LayoutParams) playIcon.getLayoutParams();
+        ilp.leftMargin = Math.round(lerp(pillIconPadCollapsed, pillIconPadExpanded, t));
+        playIcon.setLayoutParams(ilp);
+
+        float labelT = clamp01((t - 0.18f) / 0.82f);
+        if (t <= 0.01f) {
+            playLabel.setVisibility(View.GONE);
+        } else {
+            playLabel.setVisibility(View.VISIBLE);
+            LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) playLabel.getLayoutParams();
+            llp.leftMargin = Math.round(pillLabelGap * t);
+            llp.width = Math.max(0, Math.round(labelTargetW * labelT));
+            playLabel.setLayoutParams(llp);
+            playLabel.setAlpha(clamp01((t - 0.28f) / 0.72f));
+            playLabel.setTranslationX((1f - labelT) * labelSlidePx);
+        }
+
+        float capAlpha = clamp01(1f - t / 0.42f);
+        if (capAlpha <= 0.01f) {
+            playCaption.setVisibility(View.GONE);
+        } else {
+            playCaption.setVisibility(View.VISIBLE);
+            playCaption.setAlpha(capAlpha);
+            playCaption.setTranslationY(-captionSlidePx * (1f - capAlpha));
+        }
+
+        float pulse = (t > 0.65f && t < 1f)
+                ? 1f + 0.03f * (float) Math.sin(Math.PI * (t - 0.65f) / 0.35f)
+                : 1f;
+        playPill.setPivotX(w);
+        playPill.setPivotY(pillH * 0.5f);
+        playPill.setScaleX(pulse);
+        playPill.setScaleY(pulse);
+        playPill.requestLayout();
+    }
+
     private boolean applyReadyState(boolean readyToPlay) {
         if (readyToPlay == readyShown) return false;
         readyShown = readyToPlay;
-        playSubtle.setVisibility(readyToPlay ? View.GONE : View.VISIBLE);
-        playReady.setVisibility(readyToPlay ? View.VISIBLE : View.GONE);
+        playPill.setContentDescription(readyToPlay
+                ? "Ready to play: essential shaders are ready, start the game now"
+                : "Play anyway: start the game now and prepare the rest next time");
         once.setText(subtitleText(readyToPlay));
-        if (readyToPlay && !isInTouchMode()) playReady.requestFocus();
+        animateMorph(readyToPlay ? 1f : 0f);
+        if (readyToPlay && !isInTouchMode()) playPill.requestFocus();
         return true;
     }
 
@@ -321,7 +476,11 @@ public final class PrepareCover extends FrameLayout {
         }
     }
 
-    @Override protected void onDetachedFromWindow() { back.setRunning(false); super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() {
+        if (morphAnim != null) { morphAnim.cancel(); morphAnim = null; }
+        back.setRunning(false);
+        super.onDetachedFromWindow();
+    }
 
     private static Bitmap cover(Context c, String titleId) {
         if (titleId == null || titleId.isEmpty() || "null".equals(titleId)) return null;

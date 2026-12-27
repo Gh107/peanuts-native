@@ -35,6 +35,28 @@ public class ValueAnimator {
     'android/view/animation/LinearInterpolator.java': '''package android.view.animation;
 public class LinearInterpolator {}
 ''',
+    'android/view/animation/PathInterpolator.java': '''package android.view.animation;
+public class PathInterpolator {
+    public PathInterpolator(float x1, float y1, float x2, float y2) {}
+}
+''',
+    'android/content/res/ColorStateList.java': '''package android.content.res;
+public class ColorStateList {
+    public static ColorStateList valueOf(int color) { return new ColorStateList(); }
+}
+''',
+    'android/graphics/Color.java': '''package android.graphics;
+public class Color {
+    public static final int BLACK = 0xFF000000;
+    public static int alpha(int c) { return (c >>> 24) & 0xFF; }
+    public static int red(int c) { return (c >>> 16) & 0xFF; }
+    public static int green(int c) { return (c >>> 8) & 0xFF; }
+    public static int blue(int c) { return c & 0xFF; }
+    public static int argb(int a, int r, int g, int b) {
+        return ((a & 0xFF) << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    }
+}
+''',
     'android/content/res/Configuration.java': '''package android.content.res;
 public class Configuration { public int screenWidthDp = 731, screenHeightDp = 411; }
 ''',
@@ -82,10 +104,22 @@ public class Canvas {
 public class Outline { public void setRoundRect(int l, int t, int r, int b, float rad) {} }
 ''',
     'android/graphics/drawable/Drawable.java': '''package android.graphics.drawable;
-public class Drawable {}
+public class Drawable {
+    public void setTint(int color) {}
+}
 ''',
     'android/graphics/drawable/GradientDrawable.java': '''package android.graphics.drawable;
-public class GradientDrawable extends Drawable {}
+public class GradientDrawable extends Drawable {
+    public void setColor(int color) {}
+    public void setCornerRadius(float r) {}
+    public void setStroke(int width, int color) {}
+}
+''',
+    'android/graphics/drawable/RippleDrawable.java': '''package android.graphics.drawable;
+import android.content.res.ColorStateList;
+public class RippleDrawable extends Drawable {
+    public RippleDrawable(ColorStateList color, Drawable content, Drawable mask) {}
+}
 ''',
     'android/view/Gravity.java': '''package android.view;
 public class Gravity {
@@ -103,7 +137,9 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 public class View {
     public static final int VISIBLE = 0, GONE = 8, LAYER_TYPE_SOFTWARE = 1, IMPORTANT_FOR_ACCESSIBILITY_NO = 2;
+    public static class MeasureSpec { public static final int UNSPECIFIED = 0; }
     public interface OnClickListener { void onClick(View v); }
+    private ViewGroup.LayoutParams layoutParams;
     public View(Context c) {}
     public void setClickable(boolean b) {}
     public void setFocusable(boolean b) {}
@@ -115,12 +151,24 @@ public class View {
     public void setBackgroundColor(int c) {}
     public void setPadding(int l, int t, int r, int b) {}
     public void setMinimumHeight(int h) {}
+    public void setMinimumWidth(int w) {}
     public void setOutlineProvider(ViewOutlineProvider p) {}
     public void setClipToOutline(boolean b) {}
     public void setContentDescription(CharSequence s) {}
     public void setImportantForAccessibility(int m) {}
     public void setOnClickListener(OnClickListener l) {}
     public void setLayerType(int t, Object p) {}
+    public void setPivotX(float x) {}
+    public void setPivotY(float y) {}
+    public void setScaleX(float s) {}
+    public void setScaleY(float s) {}
+    public void setTranslationX(float x) {}
+    public void setTranslationY(float y) {}
+    public void measure(int w, int h) {}
+    public int getMeasuredWidth() { return 0; }
+    public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
+    public void setLayoutParams(ViewGroup.LayoutParams lp) { layoutParams = lp; }
+    public void requestLayout() {}
     public boolean isInTouchMode() { return true; }
     public boolean requestFocus() { return true; }
     public int getWidth() { return 100; }
@@ -139,7 +187,9 @@ public class ViewGroup extends View {
         public LayoutParams(int w, int h) { width = w; height = h; }
     }
     public ViewGroup(Context c) { super(c); }
-    public void addView(View v, LayoutParams lp) {}
+    public void addView(View v, LayoutParams lp) { v.setLayoutParams(lp); }
+    public void setClipChildren(boolean b) {}
+    public void setClipToPadding(boolean b) {}
     public int getChildCount() { return 0; }
     public View getChildAt(int i) { return null; }
 }
@@ -201,13 +251,14 @@ public class TextView extends View {
     public void setMaxWidth(int w) {}
     public void setSingleLine(boolean b) {}
     public void setIncludeFontPadding(boolean b) {}
+    public void setMinHeight(int h) {}
 }
 ''',
     'dev/peanuts/app/R.java': '''package dev.peanuts.app;
 public final class R {
     public static final class color {
         public static final int pn_bg = 1, pn_card = 2, pn_primary_deep = 3, pn_text = 4, pn_card_stroke = 5;
-        public static final int pn_text_2 = 6, pn_primary = 7, pn_on_primary = 8;
+        public static final int pn_text_2 = 6, pn_primary = 7, pn_on_primary = 8, pn_tint = 9, pn_accent = 10;
     }
     public static final class drawable {
         public static final int ic_play = 10, ic_close = 11;
@@ -261,6 +312,7 @@ import android.app.Activity;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 public final class Library {
+    public static final int HEADER_CELL = 66;
     public static View headerAction(Activity a, int icon, String label, String desc, Drawable key, View.OnClickListener l) {
         return new View(a);
     }
@@ -328,7 +380,29 @@ public final class PrepareCoverJvmTest {
         eq(PrepareCover.formatCountLine(0, false, 50, 100, 0),
                 "Preparing shaders | 50 of 100 | 50%", "count s0");
 
-        System.out.println("ok 33");
+        if (PrepareCover.clamp01(-0.5f) != 0f || PrepareCover.clamp01(0.4f) != 0.4f || PrepareCover.clamp01(1.8f) != 1f) {
+            throw new AssertionError("clamp01 failed");
+        }
+        if (Math.abs(PrepareCover.lerp(10f, 30f, 0.25f) - 15f) > 0.001f
+                || PrepareCover.lerp(10f, 30f, -2f) != 10f
+                || PrepareCover.lerp(10f, 30f, 3f) != 30f) {
+            throw new AssertionError("lerp failed");
+        }
+        if (PrepareCover.morphPillRadiusDp(0f) != 14f
+                || PrepareCover.morphPillRadiusDp(0.5f) != 18f
+                || PrepareCover.morphPillRadiusDp(1f) != 22f) {
+            throw new AssertionError("morphPillRadiusDp failed");
+        }
+        int c0 = 0x00102030, c1 = 0xFF304050;
+        if (PrepareCover.lerpColor(c0, c1, 0f) != c0
+                || PrepareCover.lerpColor(c0, c1, -1f) != c0
+                || PrepareCover.lerpColor(c0, c1, 1f) != c1
+                || PrepareCover.lerpColor(c0, c1, 2f) != c1
+                || PrepareCover.lerpColor(c0, c1, 0.5f) != 0x80203040) {
+            throw new AssertionError("lerpColor failed");
+        }
+
+        System.out.println("ok 42");
     }
 }
 ''',
@@ -371,6 +445,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('boolean narrow = screenWdp > 0 && screenWdp < 680;', p)
         self.assertIn('updateDedup(0);', p)
         self.assertIn('lastStage', p)
+        self.assertIn('actions.setGravity(Gravity.TOP);', p)
+        self.assertIn('animateMorph(', p)
+        self.assertIn('applyMorph(', p)
+        self.assertIn('morphAnim.cancel();', p)
+        self.assertIn('R.color.pn_tint', p)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
