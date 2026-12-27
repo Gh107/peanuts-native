@@ -15,6 +15,8 @@
 const BLOCK: u64 = 16 << 20;
 /// Kept at any time.
 const FLOOR: u64 = 4 * BLOCK;
+/// The most that is kept under mild pressure (`trim_level == 1`), what is in use counted in.
+const CAP_TIGHT: u64 = 8 * BLOCK;
 /// The most that is kept, what is in use counted in.
 const CAP: u64 = 12 * BLOCK;
 /// The sizes between the two, one block apart.
@@ -54,18 +56,19 @@ impl ScratchKeep {
 
     /// The bytes of idle common blocks to keep at `now` (ns) next to `live` bytes of them in use:
     /// - `trim_level == 0`: remember peak working set for [`KEEP_NS`] (2 s).
-    /// - `trim_level == 1` (mild pressure): keep steady working set with shorter retention ([`KEEP_TIGHT_NS`], 500 ms)
-    ///   so active frames do not thrash 16 MiB alloc/free cycles.
+    /// - `trim_level == 1` (mild pressure): keep steady working set up to [`CAP_TIGHT`] (128 MiB)
+    ///   with shorter retention ([`KEEP_TIGHT_NS`], 500 ms) so active frames do not thrash 16 MiB
+    ///   alloc/free cycles while preserving extra LMK headroom.
     /// - `trim_level >= 2` (critical pressure): forget peaks immediately and return [`FLOOR`].
     pub fn idle_cap_level(&mut self, now: u64, live: u64, trim_level: u8) -> u64 {
         if trim_level >= 2 {
             *self = Self::new();
             return FLOOR;
         }
-        let keep_ns = if trim_level == 1 {
-            KEEP_TIGHT_NS
+        let (keep_ns, cap) = if trim_level == 1 {
+            (KEEP_TIGHT_NS, CAP_TIGHT)
         } else {
-            KEEP_NS
+            (KEEP_NS, CAP)
         };
         let mut target = FLOOR;
         let mut step = FLOOR;
@@ -75,7 +78,7 @@ impl ScratchKeep {
             }
             step += BLOCK;
             match *needed {
-                Some(at) if now.saturating_sub(at) < keep_ns => target = step,
+                Some(at) if now.saturating_sub(at) < keep_ns => target = step.min(cap),
                 _ => *needed = None,
             }
         }
@@ -126,22 +129,22 @@ mod tests {
     }
 
     #[test]
-    fn mild_trim_keeps_steady_working_set_but_shortens_retention() {
+    fn mild_trim_keeps_steady_working_set_but_caps_at_128_mib() {
         let mut k = ScratchKeep::new();
         assert_eq!(k.idle_cap_level(0, 160 * MIB, 1), 64 * MIB);
-        assert_eq!(k.idle_cap_level(FRAME, 0, 1), 160 * MIB);
-        assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS - 1, 0, 1), 160 * MIB);
+        assert_eq!(k.idle_cap_level(FRAME, 0, 1), 128 * MIB);
+        assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS - 1, 0, 1), 128 * MIB);
         assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS, 0, 1), 64 * MIB);
         // Critical trim still forgets immediately.
         k.idle_cap_level(KEEP_TIGHT_NS + 1, 160 * MIB, 1);
         assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS + 2, 0, 2), 64 * MIB);
         assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS + 3, 0, 0), 64 * MIB);
-        // Steady 12-block (192 MiB) need under mild trim=1 allocates nothing.
+        // Steady 8-block (128 MiB) need under mild trim=1 allocates nothing.
         let mut k2 = ScratchKeep::new();
-        assert_eq!(
-            made(12, 600, |now, live| k2.idle_cap_level(now, live, 1)),
-            0
-        );
+        assert_eq!(made(8, 600, |now, live| k2.idle_cap_level(now, live, 1)), 0);
+        // Normal trim=0 still retains up to 192 MiB.
+        assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS + 4, 160 * MIB, 0), 64 * MIB);
+        assert_eq!(k.idle_cap_level(KEEP_TIGHT_NS + 5, 0, 0), 160 * MIB);
     }
 
     #[test]
