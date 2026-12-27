@@ -67,17 +67,26 @@ public final class OnlineStatus {
      * installed: the installed version (null: not known); tokenMsLeft: the stored game token's time left; refused: Nextendo's last refusal of the account
      */
     public static OnlineStatus decide(boolean app, boolean signedIn, String onlinePlay, boolean catalogRead, Game game, String installed, long tokenMsLeft, Reason refused) {
-        boolean offered = onlinePlay != null && !onlinePlay.trim().isEmpty() && !onlinePlay.trim().equals("0");
-        boolean tested = offered && onlinePlay.trim().toLowerCase(Locale.ROOT).startsWith("tested");
+        return decide(app, signedIn, onlinePlay, true, catalogRead, game, installed, tokenMsLeft, refused);
+    }
+
+    /**
+     * Same decision with an explicit {@code requiresCatalog} flag. Providers without {@link OnlineCapability#SIGNED_CATALOG}
+     * skip the signed catalog and version match checks while still checking online_play, sign-in, build state, refusals, and token life.
+     */
+    public static OnlineStatus decide(boolean app, boolean signedIn, String onlinePlay, boolean requiresCatalog, boolean catalogRead, Game game, String installed, long tokenMsLeft, Reason refused) {
+        OnlinePlayRow row = OnlinePlayRow.parse(onlinePlay);
+        boolean offered = row.offered;
+        boolean tested = row.tested;
         String version = game == null ? null : game.recommended != null && !game.recommended.isEmpty() ? game.recommended : game.accepted.isEmpty() ? null : game.accepted.get(0);
         Reason r;
         if (!app) r = Reason.NO_APPLICATION;
         else if (!offered) r = Reason.NOT_VERIFIED;
         else if (!signedIn) r = Reason.SIGNED_OUT;
-        else if (!catalogRead) r = Reason.CATALOG_UNKNOWN;
-        else if (game == null || !game.enabled) r = Reason.NOT_VERIFIED;
+        else if (requiresCatalog && !catalogRead) r = Reason.CATALOG_UNKNOWN;
+        else if (requiresCatalog && (game == null || !game.enabled)) r = Reason.NOT_VERIFIED;
         else if (installed == null || installed.trim().isEmpty()) r = Reason.BUILD_UNKNOWN;
-        else if (!accepts(game, installed)) r = Reason.NEEDS_UPDATE;
+        else if (requiresCatalog && !accepts(game, installed)) r = Reason.NEEDS_UPDATE;
         else if (refused != null && refused.refusal()) r = refused;
         else if (tokenMsLeft < MIN_TOKEN_MS) r = Reason.NO_GAME_TOKEN;
         else r = Reason.AVAILABLE;

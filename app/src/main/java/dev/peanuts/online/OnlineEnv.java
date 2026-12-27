@@ -9,10 +9,15 @@ package dev.peanuts.online;
 public final class OnlineEnv {
     private OnlineEnv() {}
 
-    /** The keys a start's online lines carry (Nextendo.envLines, through PlayMode): the switch, the account and its country */
-    public static final String ONLINE = "PN_ONLINE", PID = "PN_NEXTENDO_PID", TOKEN = "PN_NEXTENDO_TOKEN", COUNTRY = "PN_NEXTENDO_COUNTRY";
+    /** Neutral launcher-only keys written by active online providers (PlayMode -> engine/peanuts/net). */
+    public static final String ONLINE = "PN_ONLINE", PROVIDER = "PN_ONLINE_PROVIDER", PID = "PN_ONLINE_PID",
+            TOKEN = "PN_ONLINE_TOKEN", ID_TOKEN = "PN_ONLINE_ID_TOKEN", COUNTRY = "PN_ONLINE_COUNTRY",
+            SERVER = "PN_ONLINE_SERVER", NAT = "PN_ONLINE_NAT", CA_FILE = "PN_ONLINE_CA_FILE", PIN = "PN_ONLINE_PIN";
 
-    /** PN_ONLINE, PN_ONLINE_UNVERIFIED and every PN_NEXTENDO_* key (the account, the redirect's addresses, the extra pins, the country) */
+    /** Legacy Nextendo-specific keys (kept for parked Nextendo compatibility and refused by GameActivity.guard). */
+    public static final String NEXTENDO_PID = "PN_NEXTENDO_PID", NEXTENDO_TOKEN = "PN_NEXTENDO_TOKEN", NEXTENDO_COUNTRY = "PN_NEXTENDO_COUNTRY";
+
+    /** PN_ONLINE, every PN_ONLINE_* key, and every legacy PN_NEXTENDO_* key are launcher-only. */
     public static boolean launcherOnly(String key) {
         return key.startsWith("PN_ONLINE") || key.startsWith("PN_NEXTENDO_");
     }

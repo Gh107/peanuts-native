@@ -46,15 +46,20 @@ final class NextendoApi {
     static volatile long unansweredAt;
     static final long WAIT_DEFAULT_S = 60, WAIT_MAX_S = 3600;
 
-    final String base, clientId;
+    final String base, clientId, clientIdHeader;
     final Log log;
     private final Wait wait;
     private final LongSupplier clock;
 
     NextendoApi(String base, String clientId, Log log, Wait wait, LongSupplier clock) {
-        if (!base.startsWith("https://") && !base.matches("http://127\\.0\\.0\\.1:[0-9]+")) throw new IllegalArgumentException("Nextendo is called over https only");
+        this(base, clientId, "X-Nextendo-Client-Id", log, wait, clock);
+    }
+
+    NextendoApi(String base, String clientId, String clientIdHeader, Log log, Wait wait, LongSupplier clock) {
+        if (!base.startsWith("https://") && !base.matches("http://127\\.0\\.0\\.1:[0-9]+")) throw new IllegalArgumentException("Provider is called over https only");
         this.base = base;
-        this.clientId = clientId;
+        this.clientId = clientId == null ? "" : clientId;
+        this.clientIdHeader = clientIdHeader;
         this.log = log;
         this.wait = wait;
         this.clock = clock;
@@ -92,7 +97,7 @@ final class NextendoApi {
             h.setInstanceFollowRedirects(false);
             h.setUseCaches(false);
             h.setRequestMethod(method);
-            h.setRequestProperty("X-Nextendo-Client-Id", clientId);
+            if (clientIdHeader != null && !clientIdHeader.isEmpty() && !clientId.isEmpty()) h.setRequestProperty(clientIdHeader, clientId);
             h.setRequestProperty("Accept", "application/json");
             if (bearer != null) h.setRequestProperty("Authorization", "Bearer " + bearer);
             String body = form != null ? form : json != null ? json : "POST".equals(method) || "PUT".equals(method) ? "" : null;
@@ -130,7 +135,7 @@ final class NextendoApi {
             h.setReadTimeout(HTTP_MS);
             h.setInstanceFollowRedirects(false);
             h.setUseCaches(false);
-            h.setRequestProperty("X-Nextendo-Client-Id", clientId);
+            if (clientIdHeader != null && !clientIdHeader.isEmpty() && !clientId.isEmpty()) h.setRequestProperty(clientIdHeader, clientId);
             int code = h.getResponseCode();
             if (code == 429) { long s = retryAfter(h.getHeaderField("Retry-After"), now()); wait.until(now() + s * 1000); return null; }
             if (code != 200 || h.getContentLengthLong() > max) return null;

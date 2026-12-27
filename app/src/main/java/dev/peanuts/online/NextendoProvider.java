@@ -16,7 +16,8 @@ import android.os.Process;
  * kept game token when it is not the one the running host was given. call("token", scope, {uid, rejected}): an access token for another part of Peanuts (Nextendo.accessToken), "token".
  */
 public final class NextendoProvider extends ContentProvider {
-    static final String BEAT = "beat", END = "end", TOKEN = "token", UID = "uid", OUTCOME = "outcome", NX2 = "nx2", REJECTED = "rejected", GIVEN = "given";
+    static final String BEAT = "beat", END = "end", TOKEN = "token", UID = "uid", PROVIDER = "provider",
+            OUTCOME = "outcome", NX2 = "nx2", ID_TOKEN = "id_token", REJECTED = "rejected", GIVEN = "given", GIVEN_ID = "given_id";
 
     /** Its address for this app */
     static Uri uri(android.content.Context c) { return Uri.parse("content://" + c.getPackageName() + ".nextendo"); }
@@ -32,6 +33,11 @@ public final class NextendoProvider extends ContentProvider {
     private Bundle answer(String method, String arg, Bundle extras) {
         String uid = extras == null ? null : extras.getString(UID);
         if (!Nextendo.user(uid) || getContext() == null) return null;
+        String providerId = extras.getString(PROVIDER, NextendoAdapter.ID);
+        OnlineProvider provider = OnlineProviders.byId(providerId);
+        if (provider != null && !NextendoAdapter.ID.equals(provider.id())) {
+            return answerProvider(provider, method, arg, uid, extras);
+        }
         NextendoAccount a = Nextendo.core(getContext());
         Bundle b = new Bundle();
         if (BEAT.equals(method)) {
@@ -46,6 +52,25 @@ public final class NextendoProvider extends ContentProvider {
             b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
         } else if (TOKEN.equals(method)) b.putString(TOKEN, Nextendo.accessTokenHere(getContext(), uid, arg, extras.getString(REJECTED)));
         else return null;
+        return b;
+    }
+
+    private Bundle answerProvider(OnlineProvider provider, String method, String arg, String uid, Bundle extras) {
+        Bundle b = new Bundle();
+        if (BEAT.equals(method)) {
+            OnlineProvider.BeatResult beat = provider.beat(getContext(), uid, arg, extras.getString(GIVEN), extras.getString(GIVEN_ID));
+            b.putString(OUTCOME, beat.outcome.name());
+            if (beat.renewedToken != null) b.putString(NX2, beat.renewedToken);
+            if (beat.renewedIdToken != null) b.putString(ID_TOKEN, beat.renewedIdToken);
+        } else if (END.equals(method)) {
+            new Thread(() -> {
+                NextendoAccount.Outcome o = provider.endSession(getContext(), uid);
+                if (o != NextendoAccount.Outcome.OK) android.util.Log.i("peanuts-online", "end: " + o);
+            }, "online-end").start();
+            b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
+        } else {
+            return null;
+        }
         return b;
     }
 

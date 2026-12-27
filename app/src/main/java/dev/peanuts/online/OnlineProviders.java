@@ -1,0 +1,75 @@
+package dev.peanuts.online;
+
+import android.content.Context;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Registry of all online service providers known to this build. Ready for additional single-game or community
+ * providers (for example Project Dodo for ACNH) without changing UI pages or launch hooks.
+ */
+public final class OnlineProviders {
+    private static final List<OnlineProvider> ALL = Collections.unmodifiableList(Arrays.asList(
+            RustendoProvider.INSTANCE,
+            NextendoAdapter.INSTANCE
+    ));
+
+    private OnlineProviders() {}
+
+    public static List<OnlineProvider> all() { return ALL; }
+
+    public static List<OnlineProvider> enabled() {
+        List<OnlineProvider> out = new ArrayList<>();
+        for (OnlineProvider p : ALL) if (p.enabled()) out.add(p);
+        return out;
+    }
+
+    public static boolean any() {
+        for (OnlineProvider p : ALL) if (p.enabled()) return true;
+        return false;
+    }
+
+    public static OnlineProvider primary() {
+        for (OnlineProvider p : ALL) if (p.enabled()) return p;
+        return null;
+    }
+
+    public static OnlineProvider byId(String id) {
+        if (id == null) return null;
+        for (OnlineProvider p : ALL) if (p.id().equalsIgnoreCase(id)) return p;
+        return null;
+    }
+
+    public static List<OnlineProvider> forTitle(String titleId) {
+        List<OnlineProvider> out = new ArrayList<>();
+        for (OnlineProvider p : ALL) if (p.enabled() && p.offered(titleId)) out.add(p);
+        return out;
+    }
+
+    public static OnlineProvider selectedForTitle(Context c, String titleId) {
+        List<OnlineProvider> avail = forTitle(titleId);
+        if (avail.isEmpty()) return null;
+        String chosen = OnlineStore.selectedProvider(c, titleId);
+        if (chosen != null) {
+            for (OnlineProvider p : avail) if (p.id().equalsIgnoreCase(chosen)) return p;
+        }
+        return avail.get(0);
+    }
+
+    public static void selectForTitle(Context c, String titleId, String providerId) {
+        OnlineStore.selectProvider(c, titleId, providerId);
+    }
+
+    /** True while any enabled provider is waiting for an OAuth browser callback. */
+    public static boolean anyWaitingForBrowser() {
+        for (OnlineProvider p : ALL) if (p.enabled() && p.waitingForBrowser()) return true;
+        return false;
+    }
+
+    public static void cancelAnySignIn() {
+        for (OnlineProvider p : ALL) if (p.enabled() && p.waitingForBrowser()) p.cancelSignIn();
+    }
+}

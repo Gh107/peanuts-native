@@ -82,6 +82,11 @@ def nxPackEngine = providers.gradleProperty('nxPackEngine').getOrElse(nxConforma
 // Nextendo, one provider of Peanuts Online, is parked while its servers are gone: off unless -PnxNextendo=true (BuildConfig.NEXTENDO). Off, nothing of it shows or starts (dev.peanuts.online.Nextendo.on),
 // the build carries no client ID and the release needs none; the players' stored sign-ins stay as they are, for when it is on again
 def nxNextendo = providers.gradleProperty('nxNextendo').getOrElse('false').toBoolean()
+// Online play on Rustendo Network (https://rustendo.network): on by default (-PnxRustendo=false to disable).
+// The OAuth client ID stays out of the repo: read from NX_RUSTENDO_CLIENT_ID (release) or -PnxRustendoClientId=... (empty allowed for custom servers).
+def nxRustendo = providers.gradleProperty('nxRustendo').getOrElse('true').toBoolean()
+def nxRustendoClientId = nxRustendo ? providers.gradleProperty('nxRustendoClientId').getOrElse(nxRelease ? (System.getenv('NX_RUSTENDO_CLIENT_ID') ?: '') : '').trim() : ''
+if (!(nxRustendoClientId ==~ /([A-Za-z0-9_.-]{4,128})?/)) throw new GradleException("nxRustendoClientId must be 4-128 characters of letters, digits, _, . or -, not $nxRustendoClientId")
 // The peanuts-native.dev device link and reports (Settings › App › Account, Send report): off unless -PnxSiteLink=true (BuildConfig.NX_SITE_LINK), so nothing of it
 // shows or runs in other builds. The site accepts links only from the release's signing key (key attestation); -PnxSiteUrl=https://... points a test build at a staging site
 def nxSiteLink = providers.gradleProperty('nxSiteLink').getOrElse('false').toBoolean()
@@ -512,6 +517,8 @@ android {
         buildConfigField 'String', 'NX_PEANUTS_ID', "\"$nxPeanutsId\""   // see nxPeanutsId above
         buildConfigField 'String', 'NEXTENDO_CLIENT_ID', "\"$nxNextendoClientId\""   // see nxNextendoClientId above
         buildConfigField 'boolean', 'NEXTENDO', "$nxNextendo"   // see nxNextendo above
+        buildConfigField 'String', 'RUSTENDO_CLIENT_ID', "\"$nxRustendoClientId\""   // see nxRustendoClientId above
+        buildConfigField 'boolean', 'RUSTENDO', "$nxRustendo"   // see nxRustendo above
         buildConfigField 'boolean', 'NX_SITE_LINK', "$nxSiteLink"   // see nxSiteLink above
         buildConfigField 'String', 'NX_SITE_URL', "\"$nxSiteUrl\""
         buildConfigField 'boolean', 'NX_LSFG', "$nxLsfg"

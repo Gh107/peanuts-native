@@ -1,0 +1,728 @@
+package dev.peanuts.online;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+/**
+ * Pure Java client rules for Rustendo-compatible backends ({@code https://rustendo.network} or a self-hosted HTTPS /
+ * {@code http://127.0.0.1:<port>} instance). Tested on the JVM against a local fake HTTP server
+ * ({@code RustendoAccountJvmTest}).
+ *
+ * <p>Implements only client-side HTTPS/OAuth protocol calls and intentionally omits endpoints Rustendo does not expose
+ * yet ({@code /service-catalog/v1/game-catalog}, {@code /api/friends/blocked}, {@code /api/recent-players},
+ * {@code /api/history}, {@code /api/status/live}).
+ */
+final class RustendoAccount {
+    static final String DEFAULT_BASE = "https://rustendo.network";
+    static final String AUTHORIZE_PATH = "/oauth/authorize";
+    static final String TOKEN_PATH = "/oauth/token";
+    static final String TOKEN_ALT_PATH = "/api/oauth/token";
+    static final String REVOKE_PATH = "/oauth/revoke";
+    static final String REVOKE_ALT_PATH = "/api/oauth/revoke";
+    static final String ME_PATH = "/api/me";
+    static final String USERINFO_PATH = "/api/oauth/userinfo";
+    static final String COUNTRY_PATH = "/country";
+    static final String ID_TOKEN_PATH = "/api/game/id-token";
+    static final String NEX_TOKEN_PATH = "/api/nex-token";
+    static final String ONLINE_STATUS_PATH = "/api/online-status";
+    static final String PRESENCE_PATH = "/api/presence";
+    static final String FRIENDS_PATH = "/api/friends";
+    static final String NET_CONFIG_PATH = "/api/developers/network-config";
+    static final String TLS_PINS_PATH = "/api/tls-pins";
+
+    static final String SCOPE_IDENTITY = "identity", SCOPE_GAME = "game", SCOPE_FRIENDS = "friends",
+            SCOPE_PRESENCE = "presence", SCOPE_SAVES = "saves";
+    static final String DEFAULT_SCOPES = "identity game friends presence";
+
+    // Record keys
+    static final String REFRESH = "refresh", SCOPE = "scope", NAME = "name", PID = "pid", FRIEND_CODE = "friendCode",
+            GAME = "game", NEX_TOKEN = "nexToken", UNTIL = "until", ID_TOKEN = "idToken", ID_UNTIL = "idUntil",
+            REFUSED = "refused", REFUSED_AT = "refusedAt", COUNTRY = "country";
+
+    static final long RECHECK_MS = 60_000L;
+    static final long ELSEWHERE_MS = 5 * 60_000L;
+    static final long RENEW_IN_RUN_MS = 3 * 3600_000L;
+    static final long RETRY_MS = 10 * 60_000L;
+    static final long ID_RENEW_IN_RUN_MS = 30 * 60_000L;
+
+    /** Dynamic network configuration returned by {@code /api/developers/network-config}. */
+    static final class NetConfig {
+        final String serverHost;
+        final String natHost;
+        final String caPem;
+        NetConfig(String serverHost, String natHost, String caPem) {
+            this.serverHost = serverHost;
+            this.natHost = natHost;
+            this.caPem = caPem;
+        }
+    }
+
+    final NextendoApi api;
+    private final NextendoAccount.Records records;
+    private final Object write = new Object();
+    private final Map<String, Object> refreshing = new ConcurrentHashMap<>();
+    private final Map<String, Long> generation = new ConcurrentHashMap<>();
+    private final Map<String, Access> access = new ConcurrentHashMap<>();
+    private final Map<String, Long> renewTried = new ConcurrentHashMap<>();
+
+    private static final class Access {
+        final String token;
+        final long until, gen;
+        Access(String token, long until, long gen) { this.token = token; this.until = until; this.gen = gen; }
+    }
+
+    RustendoAccount(NextendoApi api, NextendoAccount.Records records) {
+        this.api = api;
+        this.records = records;
+    }
+
+    // ---- Validation helpers ----
+
+    /**
+     * Validates a provider base URL: {@code https://<host>[:port]} (no userinfo, query, or fragment; trailing slash stripped)
+     * or {@code http://127.0.0.1:<port>} for local development and tests. Returns normalized URL or null if rejected.
+     */
+    static String validateBaseUrl(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty() || s.length() > 256) return null;
+        if (s.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}")) {
+            int port = Integer.parseInt(s.substring(s.lastIndexOf(':') + 1));
+            return port >= 1 && port <= 65535 ? s : null;
+        }
+        if (!s.startsWith("https://")) return null;
+        try {
+            URI u = URI.create(s);
+            if (!"https".equalsIgnoreCase(u.getScheme())) return null;
+            if (u.getRawUserInfo() != null || u.getRawQuery() != null || u.getRawFragment() != null) return null;
+            String path = u.getRawPath();
+            if (path != null && !path.isEmpty()) return null;
+            String host = u.getHost();
+            if (host == null || !host.matches("[A-Za-z0-9.-]{1,128}")) return null;
+            int port = u.getPort();
+            if (port != -1 && (port < 1 || port > 65535)) return null;
+            return port == -1 ? "https://" + host.toLowerCase(Locale.ROOT) : "https://" + host.toLowerCase(Locale.ROOT) + ":" + port;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    static String hostLabel(String baseUrl) {
+        if (baseUrl == null) return "";
+        try {
+            URI u = URI.create(baseUrl);
+            String host = u.getHost();
+            if (host == null) return baseUrl;
+            return u.getPort() == -1 ? host : host + ":" + u.getPort();
+        } catch (IllegalArgumentException e) {
+            return baseUrl;
+        }
+    }
+
+    static boolean validHostOrIp(String s) {
+        return s != null && !s.isEmpty() && s.length() <= 128 && s.matches("[A-Za-z0-9.-]+") && !s.startsWith(".") && !s.contains("..");
+    }
+
+    static boolean validNexToken(String t) {
+        return t != null && t.length() >= 1 && t.length() < 2048 && t.matches("[\\x21-\\x7E]+") && !t.contains("\"") && !t.contains("\\");
+    }
+
+    static boolean validIdToken(String t) {
+        return t != null && t.length() >= 16 && t.length() < 4096 && t.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
+    }
+
+    static boolean validCaPem(String pem) {
+        return pem != null && pem.length() >= 64 && pem.length() <= 262_144 && pem.contains("-----BEGIN CERTIFICATE-----") && pem.contains("-----END CERTIFICATE-----");
+    }
+
+    /** Converts a base64 SPKI SHA-256 (32 decoded bytes) or 64-char hex string into lowercase 64-char hex, or null. */
+    static String normalizePinHex(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.startsWith("sha256/")) s = s.substring(7).trim();
+        if (s.matches("[0-9A-Fa-f]{64}")) return s.toLowerCase(Locale.ROOT);
+        try {
+            byte[] decoded = Base64.getDecoder().decode(s);
+            if (decoded.length != 32) return null;
+            return toHex(decoded);
+        } catch (IllegalArgumentException e) {
+            try {
+                byte[] decoded = Base64.getUrlDecoder().decode(s);
+                if (decoded.length != 32) return null;
+                return toHex(decoded);
+            } catch (IllegalArgumentException x) {
+                return null;
+            }
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xff;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0f];
+        }
+        return new String(out);
+    }
+
+    /** Optional game slug passed to {@code /api/developers/network-config?game=} (no title IDs hardcoded in shared code). */
+    static String gameSlug(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return s.matches("[a-z0-9_-]{2,24}") ? s : null;
+    }
+
+    // ---- Record helpers ----
+
+    Map<String, Object> read(String uid) {
+        Map<String, Object> r = records.read(uid);
+        return r == null ? new LinkedHashMap<>() : new LinkedHashMap<>(r);
+    }
+
+    boolean update(String uid, boolean create, Consumer<Map<String, Object>> change) throws IOException {
+        synchronized (write) {
+            Map<String, Object> r = read(uid);
+            if (r.isEmpty() && !create) return false;
+            change.accept(r);
+            records.write(uid, r);
+            return true;
+        }
+    }
+
+    private long gen(String uid) { Long g = generation.get(uid); return g == null ? 0 : g; }
+    long signInGen(String uid) { return gen(uid); }
+
+    static String refreshToken(Map<String, Object> r) {
+        String t = NextendoJson.str(r, REFRESH, 4096);
+        return t == null || t.isEmpty() ? null : t;
+    }
+
+    boolean granted(String uid, String scope) { return granted(read(uid), scope); }
+
+    static boolean granted(Map<String, Object> rec, String scope) {
+        if (rec == null || rec.isEmpty() || scope == null || scope.isEmpty() || refreshToken(rec) == null) return false;
+        String s = NextendoJson.str(rec, SCOPE, 1024);
+        String raw = s == null ? DEFAULT_SCOPES : s;
+        Set<String> have = new HashSet<>(Arrays.asList(raw.split("[ ,+]+")));
+        if ("game.matchmaking".equals(scope)) return have.contains(SCOPE_GAME) || have.contains("game.matchmaking");
+        if ("profil".equals(scope)) return have.contains(SCOPE_IDENTITY) || have.contains("profile") || have.contains("profil");
+        return have.contains(scope);
+    }
+
+    static Map<String, Object> game(Map<String, Object> rec) {
+        Map<String, Object> g = NextendoJson.obj(rec, GAME);
+        String tok = NextendoJson.str(g, NEX_TOKEN, 2048);
+        return tok == null || tok.isEmpty() || NextendoJson.num(g, PID, 0) <= 0 ? null : g;
+    }
+
+    static String idToken(Map<String, Object> rec, long now) {
+        String t = NextendoJson.str(rec, ID_TOKEN, 4096);
+        long until = NextendoJson.num(rec, ID_UNTIL, 0);
+        return validIdToken(t) && (until == 0 || until > now) ? t : null;
+    }
+
+    static OnlineStatus.Reason refusal(Map<String, Object> rec, long now) {
+        String w = NextendoJson.str(rec, REFUSED, 40);
+        if (w == null) return null;
+        OnlineStatus.Reason r;
+        try { r = OnlineStatus.Reason.valueOf(w); } catch (IllegalArgumentException e) { return null; }
+        if (r == OnlineStatus.Reason.ONLINE_ELSEWHERE && now - NextendoJson.num(rec, REFUSED_AT, 0) > ELSEWHERE_MS) return null;
+        return r;
+    }
+
+    static boolean recheck(Map<String, Object> rec, long now) {
+        return NextendoJson.str(rec, REFUSED, 40) != null && now - NextendoJson.num(rec, REFUSED_AT, 0) > RECHECK_MS;
+    }
+
+    static boolean appRefused(Map<String, Object> rec) {
+        String w = NextendoJson.str(rec, REFUSED, 40);
+        try { return w != null && OnlineStatus.Reason.valueOf(w).app(); } catch (IllegalArgumentException e) { return false; }
+    }
+
+    private static NextendoAccount.Answer of(NextendoAccount.Outcome o) { return new NextendoAccount.Answer(o, null, null); }
+
+    private static NextendoAccount.Outcome failure(NextendoApi.Reply r) {
+        if (r.code == 429) return NextendoAccount.Outcome.WAITING;
+        if (r.code >= 500) return NextendoAccount.Outcome.UNAVAILABLE;
+        OnlineStatus.Reason ref = OnlineStatus.refusal(r.reason());
+        if (r.code == 403 && ref != null && ref.app()) return NextendoAccount.Outcome.APP_SUSPENDED;
+        return null;
+    }
+
+    private NextendoApi.Reply postFormWithAlt(String primary, String alt, String body) throws IOException {
+        NextendoApi.Reply r = api.call("POST", primary, null, body, null);
+        if (r.code == 404 && alt != null) return api.call("POST", alt, null, body, null);
+        return r;
+    }
+
+    // ---- OAuth 2.0 + PKCE ----
+
+    NextendoAccount.Answer exchange(String uid, long started, String code, String redirect, String verifier, String asked) {
+        if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
+        NextendoApi.Reply t;
+        String body = NextendoAccount.form("grant_type", "authorization_code", "code", code, "client_id", api.clientId,
+                "redirect_uri", redirect, "code_verifier", verifier);
+        try { t = postFormWithAlt(TOKEN_PATH, TOKEN_ALT_PATH, body); }
+        catch (NextendoApi.Waiting e) { return of(NextendoAccount.Outcome.WAITING); }
+        catch (IOException e) { api.log.line(true, "rustendo exchange: " + e.getClass().getSimpleName()); return of(NextendoAccount.Outcome.NETWORK); }
+        NextendoAccount.Outcome f = failure(t);
+        if (f != null) return new NextendoAccount.Answer(f, t, null);
+        String at = NextendoJson.str(t.json, "access_token", 4096);
+        String rt = NextendoJson.str(t.json, "refresh_token", 4096);
+        if (!t.ok() || at == null || at.isEmpty() || rt == null || rt.isEmpty()) {
+            api.log.line(true, "rustendo exchange refused (HTTP " + t.code + " " + t.error() + ")");
+            return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, t, null);
+        }
+        String scope = NextendoAccount.scopes(t.json);
+        boolean gone, unkept = false;
+        synchronized (write) {
+            gone = gen(uid) != started;
+            if (!gone) {
+                Map<String, Object> rec = read(uid);
+                rec.put(REFRESH, rt);
+                rec.put(SCOPE, scope != null ? scope : asked);
+                rec.remove(REFUSED);
+                rec.remove(REFUSED_AT);
+                rec.remove(GAME);
+                rec.remove(ID_TOKEN);
+                rec.remove(ID_UNTIL);
+                rec.remove(NAME);
+                rec.remove(PID);
+                rec.remove(FRIEND_CODE);
+                try { records.write(uid, rec); } catch (IOException e) { unkept = true; }
+            }
+        }
+        if (unkept) { revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.REFUSED); }
+        if (gone) { revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.SIGNED_OUT); }
+        long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
+        access.put(uid, new Access(at, api.now() + ttl * 1000, started));
+        return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, t, at);
+    }
+
+    NextendoAccount.Answer token(String uid, String rejected) {
+        Object lock = refreshing.computeIfAbsent(uid, k -> new Object());
+        synchronized (lock) {
+            long g = gen(uid);
+            Access a = access.get(uid);
+            if (a != null && a.gen == g && a.until - api.now() > 60_000 && !a.token.equals(rejected)) {
+                return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, null, a.token);
+            }
+            NextendoAccount.Records.Held held;
+            try { held = records.refreshLock(uid); }
+            catch (IOException | RuntimeException e) { return of(NextendoAccount.Outcome.NETWORK); }
+            try { return refresh(uid, g, false); } finally { held.release(); }
+        }
+    }
+
+    private NextendoAccount.Answer refresh(String uid, long g, boolean again) {
+        String rt = refreshToken(read(uid));
+        if (rt == null) return of(NextendoAccount.Outcome.SIGNED_OUT);
+        NextendoApi.Reply t;
+        String body = NextendoAccount.form("grant_type", "refresh_token", "refresh_token", rt, "client_id", api.clientId);
+        try { t = postFormWithAlt(TOKEN_PATH, TOKEN_ALT_PATH, body); }
+        catch (NextendoApi.Waiting e) { return of(NextendoAccount.Outcome.WAITING); }
+        catch (IOException e) { return of(NextendoAccount.Outcome.NETWORK); }
+        if (t.code == 400 && "invalid_grant".equals(t.error())) {
+            String kept = refreshToken(read(uid));
+            if (!again && kept != null && !kept.equals(rt)) return refresh(uid, g, true);
+            forgetSignIn(uid, g, rt);
+            return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGN_IN_AGAIN, t, null);
+        }
+        NextendoAccount.Outcome f = failure(t);
+        if (f != null) {
+            if (f == NextendoAccount.Outcome.APP_SUSPENDED) refuse(uid, OnlineStatus.refusal(t.reason()));
+            return new NextendoAccount.Answer(f, t, null);
+        }
+        String at = NextendoJson.str(t.json, "access_token", 4096);
+        String nrt = NextendoJson.str(t.json, "refresh_token", 4096);
+        if (!t.ok() || at == null || at.isEmpty()) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, t, null);
+        long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
+        String scope = NextendoAccount.scopes(t.json);
+        boolean kept = false, signedOut = false;
+        synchronized (write) {
+            Map<String, Object> rec = read(uid);
+            if (gen(uid) != g || !rt.equals(refreshToken(rec))) {
+                signedOut = refreshToken(rec) == null;
+            } else {
+                kept = true;
+                if (nrt != null && !nrt.isEmpty()) rec.put(REFRESH, nrt);
+                if (scope != null) rec.put(SCOPE, scope);
+                if (appRefused(rec)) { rec.remove(REFUSED); rec.remove(REFUSED_AT); }
+                try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "rustendo refresh write failed"); }
+            }
+        }
+        if (!kept) {
+            if (signedOut && nrt != null && !nrt.isEmpty()) revokeUnkept(uid, nrt);
+            return of(NextendoAccount.Outcome.SIGNED_OUT);
+        }
+        access.put(uid, new Access(at, api.now() + ttl * 1000, g));
+        return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, t, at);
+    }
+
+    NextendoAccount.Answer authed(String uid, String method, String path, String form, String json) {
+        Map<String, Object> rec = read(uid);
+        if (refreshToken(rec) == null) return of(NextendoAccount.Outcome.SIGNED_OUT);
+        NextendoAccount.Answer t = token(uid, null);
+        if (!t.ok()) return t;
+        NextendoAccount.Answer r = once(method, path, t.token, form, json);
+        if (r.code() != 401) return r;
+        NextendoAccount.Answer t2 = token(uid, t.token);
+        if (!t2.ok()) return t2;
+        r = once(method, path, t2.token, form, json);
+        if (r.code() != 401) return r;
+        access.remove(uid);
+        return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGN_IN_AGAIN, r.reply, null);
+    }
+
+    NextendoAccount.Answer once(String method, String path, String bearer, String form, String json) {
+        NextendoApi.Reply r;
+        try { r = api.call(method, path, bearer, form, json); }
+        catch (NextendoApi.Waiting e) { return of(NextendoAccount.Outcome.WAITING); }
+        catch (IOException e) { return of(NextendoAccount.Outcome.NETWORK); }
+        NextendoAccount.Outcome f = failure(r);
+        if (f != null) return new NextendoAccount.Answer(f, r, null);
+        return new NextendoAccount.Answer(r.code >= 200 && r.code < 300 ? NextendoAccount.Outcome.OK : NextendoAccount.Outcome.REFUSED, r, null);
+    }
+
+    void notRefreshing(String uid, NextendoAccount.Locked work) throws IOException {
+        synchronized (refreshing.computeIfAbsent(uid, k -> new Object())) { work.run(); }
+    }
+
+    String signOut(String uid) throws IOException {
+        synchronized (write) {
+            generation.merge(uid, 1L, Long::sum);
+            access.remove(uid);
+            Map<String, Object> rec = read(uid);
+            String rt = refreshToken(rec);
+            long pid = NextendoJson.num(rec, PID, 0);
+            records.write(uid, new LinkedHashMap<>());
+            if (rt == null) return null;
+            for (String other : records.users()) {
+                if (other.equals(uid)) continue;
+                Map<String, Object> o = read(other);
+                if (pid > 0 && NextendoJson.num(o, PID, 0) == pid && refreshToken(o) != null) return null;
+            }
+            return rt;
+        }
+    }
+
+    void revoke(String refresh) {
+        if (refresh == null) return;
+        String body = NextendoAccount.form("token", refresh, "token_type_hint", "refresh_token", "client_id", api.clientId);
+        try { postFormWithAlt(REVOKE_PATH, REVOKE_ALT_PATH, body); }
+        catch (IOException e) { api.log.line(true, "rustendo revoke: " + e.getClass().getSimpleName()); }
+    }
+
+    private void revokeUnkept(String uid, String refresh) {
+        for (String other : records.users()) if (!other.equals(uid) && refreshToken(read(other)) != null) return;
+        revoke(refresh);
+    }
+
+    private void forgetSignIn(String uid, long g, String spent) {
+        access.remove(uid);
+        synchronized (write) {
+            if (gen(uid) != g) return;
+            try {
+                Map<String, Object> rec = read(uid);
+                if (rec.isEmpty() || (spent != null && !spent.equals(refreshToken(rec)))) return;
+                rec.remove(REFRESH);
+                rec.remove(GAME);
+                rec.remove(ID_TOKEN);
+                rec.remove(ID_UNTIL);
+                records.write(uid, rec);
+            } catch (IOException e) { /* ignore */ }
+        }
+    }
+
+    private void refuse(String uid, OnlineStatus.Reason r) {
+        try {
+            update(uid, false, rec -> {
+                if (r == null) { rec.remove(REFUSED); rec.remove(REFUSED_AT); }
+                else { rec.put(REFUSED, r.name()); rec.put(REFUSED_AT, api.now()); }
+            });
+        } catch (IOException e) { /* ignore */ }
+    }
+
+    // ---- Profile, tokens, and status ----
+
+    NextendoAccount.Answer fetchProfile(String uid) {
+        long started = gen(uid);
+        NextendoAccount.Answer a = authed(uid, "GET", ME_PATH, null, null);
+        if (!a.ok() && a.code() == 404) a = authed(uid, "GET", USERINFO_PATH, null, null);
+        if (!a.ok() || a.reply.json == null) return a;
+        Map<String, Object> j = a.reply.json;
+        String name = NextendoJson.str(j, "username", 32);
+        if (name == null) name = NextendoJson.str(j, "preferred_username", 32);
+        long pid = NextendoJson.num(j, "pid", 0);
+        String fc = NextendoJson.str(j, "friend_code", 32);
+        String cc = NextendoJson.str(j, "country", 2);
+        String finalName = name;
+        try {
+            synchronized (write) {
+                if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
+                update(uid, false, rec -> {
+                    if (finalName != null && finalName.matches("[A-Za-z0-9_.-]{1,32}")) rec.put(NAME, finalName);
+                    if (pid > 0) rec.put(PID, pid);
+                    if (fc != null && fc.matches("[A-Z0-9-]{1,32}")) rec.put(FRIEND_CODE, fc);
+                    if (cc != null && cc.matches("[A-Za-z]{2}")) rec.put(COUNTRY, cc.toUpperCase(Locale.ROOT));
+                });
+            }
+        } catch (IOException e) { return of(NextendoAccount.Outcome.REFUSED); }
+        return a;
+    }
+
+    NextendoAccount.Answer gameToken(String uid) {
+        long started = gen(uid);
+        NextendoAccount.Answer a = authed(uid, "GET", NEX_TOKEN_PATH, null, null);
+        if (!a.ok() && a.code() == 405) a = authed(uid, "POST", NEX_TOKEN_PATH, null, "{}");
+        if (!a.ok() || a.reply.json == null) return a;
+        Map<String, Object> j = a.reply.json;
+        String tok = NextendoJson.str(j, "nex_token", 2048);
+        if (tok == null) tok = NextendoJson.str(j, "token", 2048);
+        long pid = NextendoJson.num(j, "pid", 0);
+        if (pid <= 0) pid = NextendoJson.num(read(uid), PID, 0);
+        if (!validNexToken(tok) || pid <= 0) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, a.reply, null);
+        long ttl = Math.max(60, Math.min(86400, NextendoJson.num(j, "expires_in", 86400)));
+        String name = NextendoJson.str(j, "username", 32);
+        String fc = NextendoJson.str(j, "friend_code", 32);
+        long until = api.now() + ttl * 1000;
+        String finalTok = tok;
+        long finalPid = pid;
+        try {
+            synchronized (write) {
+                if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
+                update(uid, false, rec -> {
+                    Map<String, Object> g = new LinkedHashMap<>();
+                    g.put(NEX_TOKEN, finalTok);
+                    g.put(PID, finalPid);
+                    g.put(UNTIL, until);
+                    rec.put(GAME, g);
+                    rec.put(PID, finalPid);
+                    if (name != null && name.matches("[A-Za-z0-9_.-]{1,32}")) rec.put(NAME, name);
+                    if (fc != null && fc.matches("[A-Z0-9-]{1,32}")) rec.put(FRIEND_CODE, fc);
+                });
+            }
+        } catch (IOException e) { return of(NextendoAccount.Outcome.REFUSED); }
+        checkOnline(uid);
+        return a;
+    }
+
+    NextendoAccount.Answer fetchIdToken(String uid) {
+        long started = gen(uid);
+        NextendoAccount.Answer a = authed(uid, "GET", ID_TOKEN_PATH, null, null);
+        if (!a.ok() || a.reply.json == null) return a;
+        String idTok = NextendoJson.str(a.reply.json, "id_token", 4096);
+        if (!validIdToken(idTok)) return new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, a.reply, null);
+        long ttl = Math.max(60, Math.min(86400, NextendoJson.num(a.reply.json, "expires_in", 3 * 3600)));
+        long until = api.now() + ttl * 1000;
+        try {
+            synchronized (write) {
+                if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
+                update(uid, false, rec -> {
+                    rec.put(ID_TOKEN, idTok);
+                    rec.put(ID_UNTIL, until);
+                });
+            }
+        } catch (IOException e) { return of(NextendoAccount.Outcome.REFUSED); }
+        return a;
+    }
+
+    NextendoAccount.Answer checkOnline(String uid) {
+        Map<String, Object> g = game(read(uid));
+        String tok = g == null ? null : NextendoJson.str(g, NEX_TOKEN, 2048);
+        NextendoAccount.Answer a = tok != null
+                ? once("GET", ONLINE_STATUS_PATH, tok, null, null)
+                : authed(uid, "GET", ONLINE_STATUS_PATH, null, null);
+        if (a.code() == 401 && tok != null) {
+            dropGame(uid);
+            return a;
+        }
+        if (!a.ok() || a.reply.json == null) return a;
+        boolean allow = NextendoJson.bool(a.reply.json, "allow", false);
+        String word = NextendoJson.str(a.reply.json, "reason", 32);
+        if (allow) {
+            try { update(uid, false, rec -> { if (!appRefused(rec)) { rec.remove(REFUSED); rec.remove(REFUSED_AT); } }); }
+            catch (IOException e) { /* ignore */ }
+        } else {
+            OnlineStatus.Reason r = OnlineStatus.refusal(word);
+            refuse(uid, r != null ? r : OnlineStatus.Reason.ACCOUNT_REFUSED);
+        }
+        return a;
+    }
+
+    void dropGame(String uid) {
+        try { update(uid, false, rec -> rec.remove(GAME)); } catch (IOException e) { /* ignore */ }
+    }
+
+    // ---- Country & presence ----
+
+    NextendoAccount.Answer setCountry(String uid, String cc, Confirmed c) {
+        if (cc == null || !cc.matches("[A-Z]{2}") || c == null || !c.is(NextendoProfile.COUNTRY, 0, cc)) {
+            return NextendoFriends.refused();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("country", cc);
+        return authed(uid, "POST", COUNTRY_PATH, null, NextendoJson.write(body));
+    }
+
+    NextendoAccount.Answer presence(String uid, long status, String titleId) {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("status", status);
+        if (titleId != null && titleId.matches("[0-9A-Fa-f]{16}")) b.put("app_id", titleId.toUpperCase(Locale.ROOT));
+        return authed(uid, "POST", PRESENCE_PATH, null, NextendoJson.write(b));
+    }
+
+    synchronized OnlineProvider.BeatResult beat(String uid, String titleId, String givenToken, String givenIdToken, boolean showPlaying) {
+        if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) {
+            return new OnlineProvider.BeatResult(NextendoAccount.Outcome.REFUSED, null, null);
+        }
+        Map<String, Object> rec = read(uid);
+        Map<String, Object> g = game(rec);
+        long now = api.now();
+        boolean lowGame = g == null || NextendoJson.num(g, UNTIL, 0) - now < RENEW_IN_RUN_MS;
+        boolean lowId = idToken(rec, now) == null || NextendoJson.num(rec, ID_UNTIL, 0) - now < ID_RENEW_IN_RUN_MS;
+        if ((lowGame || lowId) && refreshToken(rec) != null && now - renewTried.getOrDefault(uid, 0L) > RETRY_MS) {
+            renewTried.put(uid, now);
+            if (lowGame) gameToken(uid);
+            if (lowId) fetchIdToken(uid);
+            rec = read(uid);
+            g = game(rec);
+        }
+        if (g == null) return new OnlineProvider.BeatResult(NextendoAccount.Outcome.SIGNED_OUT, null, null);
+        String tok = NextendoJson.str(g, NEX_TOKEN, 2048);
+        String renewedTok = tok != null && !tok.equals(givenToken) ? tok : null;
+        String idTok = idToken(rec, now);
+        String renewedId = idTok != null && !idTok.equals(givenIdToken) ? idTok : null;
+        NextendoAccount.Outcome out = NextendoAccount.Outcome.OK;
+        if (showPlaying) {
+            NextendoAccount.Answer p = presence(uid, NextendoSession.PLAYING, titleId);
+            out = p.outcome;
+        }
+        return new OnlineProvider.BeatResult(out, renewedTok, renewedId);
+    }
+
+    synchronized NextendoAccount.Outcome endPresence(String uid) {
+        if (refreshToken(read(uid)) == null) return NextendoAccount.Outcome.OK;
+        return presence(uid, NextendoSession.OFFLINE, null).outcome;
+    }
+
+    // ---- Friends (supported subset: list, send, accept, remove, decline) ----
+
+    NextendoAccount.Answer friendsLists(String uid) { return authed(uid, "GET", FRIENDS_PATH, null, null); }
+
+    NextendoAccount.Answer friendSend(String uid, String friendCode, Confirmed c) {
+        String code = friendCode == null ? null : friendCode.trim().toUpperCase(Locale.ROOT);
+        if (code == null || !code.matches("[A-Z]{2}-[0-9]{4}-[0-9]{4}-[0-9]{4}") || c == null || !c.is(NextendoFriends.SEND, 0, code)) {
+            return NextendoFriends.refused();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("friend_code", code);
+        return authed(uid, "POST", FRIENDS_PATH, null, NextendoJson.write(body));
+    }
+
+    NextendoAccount.Answer friendAct(String uid, String action, long pid, Confirmed c) {
+        boolean supported = NextendoFriends.ACCEPT.equals(action) || NextendoFriends.REMOVE.equals(action) || NextendoFriends.DECLINE.equals(action);
+        if (!supported || pid <= 0 || c == null || !c.is(action, pid, null)) return NextendoFriends.refused();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("pid", pid);
+        return authed(uid, "POST", FRIENDS_PATH + "/" + action, null, NextendoJson.write(body));
+    }
+
+    // ---- Dynamic network config & TLS pins ----
+
+    NetConfig fetchNetConfig(String slugOrNull) {
+        String slug = gameSlug(slugOrNull);
+        String path = slug == null ? NET_CONFIG_PATH : NET_CONFIG_PATH + "?game=" + slug;
+        NextendoAccount.Answer a = once("GET", path, null, null, null);
+        if (!a.ok() || a.reply.json == null) return null;
+        return parseNetConfig(a.reply.json);
+    }
+
+    static NetConfig parseNetConfig(Map<String, Object> json) {
+        if (json == null) return null;
+        String server = NextendoJson.str(json, "server_host", 128);
+        String nat = NextendoJson.str(json, "nat_host", 128);
+        String ca = NextendoJson.str(json, "ca_pem", 262_144);
+        if (server != null && !validHostOrIp(server)) server = null;
+        if (nat != null && !validHostOrIp(nat)) nat = null;
+        if (ca != null && !validCaPem(ca)) ca = null;
+        if (server == null && nat == null && ca == null) return null;
+        return new NetConfig(server, nat, ca);
+    }
+
+    String fetchTlsPins() {
+        NextendoAccount.Answer a = once("GET", TLS_PINS_PATH, null, null, null);
+        if (!a.ok() || a.reply.json == null) return null;
+        return parseTlsPins(a.reply.json);
+    }
+
+    /**
+     * Parses {@code /api/tls-pins} into comma-separated {@code host=hex64} entries (or {@code *=hex64} when host-agnostic).
+     * Accepts {@code {"pins":["base64..."]}}, {@code {"pins":[{"host":"...","pin":"..."}]}}, or a map of {@code host -> pin}.
+     */
+    static String parseTlsPins(Map<String, Object> json) {
+        if (json == null) return "";
+        List<String> out = new ArrayList<>();
+        Object pinsObj = json.get("pins");
+        if (pinsObj instanceof List) {
+            for (Object item : (List<?>) pinsObj) {
+                if (item instanceof String) {
+                    String hex = normalizePinHex((String) item);
+                    if (hex != null) addPin(out, "*", hex);
+                } else if (item instanceof Map) {
+                    Map<String, Object> m = NextendoJson.asObj(item);
+                    String host = NextendoJson.str(m, "host", 128);
+                    String raw = NextendoJson.str(m, "pin", 128);
+                    if (raw == null) raw = NextendoJson.str(m, "spki_sha256", 128);
+                    if (raw == null) raw = NextendoJson.str(m, "sha256", 128);
+                    String hex = normalizePinHex(raw);
+                    if (hex != null) addPin(out, validHostOrIp(host) ? host : "*", hex);
+                }
+            }
+        } else if (pinsObj instanceof Map) {
+            appendMapPins(out, NextendoJson.asObj(pinsObj));
+        } else {
+            appendMapPins(out, json);
+        }
+        return String.join(",", out);
+    }
+
+    private static void appendMapPins(List<String> out, Map<String, Object> map) {
+        if (map == null) return;
+        for (Map.Entry<String, Object> e : map.entrySet()) {
+            String host = e.getKey();
+            if (!"*".equals(host) && !validHostOrIp(host)) continue;
+            if (e.getValue() instanceof String) {
+                String hex = normalizePinHex((String) e.getValue());
+                if (hex != null) addPin(out, host, hex);
+            } else if (e.getValue() instanceof List) {
+                for (Object v : (List<?>) e.getValue()) {
+                    if (v instanceof String) {
+                        String hex = normalizePinHex((String) v);
+                        if (hex != null) addPin(out, host, hex);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void addPin(List<String> out, String host, String hex) {
+        if (out.size() >= 16) return;
+        String entry = host.toLowerCase(Locale.ROOT) + "=" + hex;
+        if (!out.contains(entry)) out.add(entry);
+    }
+}

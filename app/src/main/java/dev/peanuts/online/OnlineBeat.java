@@ -24,8 +24,8 @@ public final class OnlineBeat {
     private static long last;                 // elapsedRealtime of the last beat, 0 none (UI thread)
     private static volatile boolean busy;
     private static String uid, title;         // what the last beat was for (UI thread)
-    /** The game token the running host has: the start's (Nextendo.envLines), then each one handed over */
-    static volatile String given;
+    /** The game token and direct id_token the running host has: start's values, then each one handed over. */
+    static volatile String given, givenIdToken;
 
     /** GameActivity's tick, twice a second on the UI thread: running while the game runs in front */
     public static void tick(Context c, String titleId, boolean running) {
@@ -38,7 +38,8 @@ public final class OnlineBeat {
         title = titleId;
         busy = true;
         Context app = c.getApplicationContext();
-        ONE.execute(() -> { try { call(app, NextendoProvider.BEAT, titleId, u); } finally { busy = false; } });
+        String providerId = dev.peanuts.play.PlayMode.providerId();
+        ONE.execute(() -> { try { call(app, NextendoProvider.BEAT, titleId, u, providerId); } finally { busy = false; } });
     }
 
     /**
@@ -49,19 +50,25 @@ public final class OnlineBeat {
         if (last == 0) return;
         String u = uid, t = title;
         last = 0;
-        call(c.getApplicationContext(), NextendoProvider.END, t, u);
+        call(c.getApplicationContext(), NextendoProvider.END, t, u, dev.peanuts.play.PlayMode.providerId());
     }
 
-    private static void call(Context app, String method, String titleId, String u) {
+    private static void call(Context app, String method, String titleId, String u, String providerId) {
         Bundle extras = new Bundle();
         extras.putString(NextendoProvider.UID, u);
-        if (NextendoProvider.BEAT.equals(method)) extras.putString(NextendoProvider.GIVEN, given);
+        if (providerId != null && !providerId.isEmpty()) extras.putString(NextendoProvider.PROVIDER, providerId);
+        if (NextendoProvider.BEAT.equals(method)) {
+            extras.putString(NextendoProvider.GIVEN, given);
+            if (givenIdToken != null) extras.putString(NextendoProvider.GIVEN_ID, givenIdToken);
+        }
         try {
             Bundle b = app.getContentResolver().call(NextendoProvider.uri(app), method, titleId, extras);
             String o = b == null ? "no answer" : b.getString(NextendoProvider.OUTCOME, "");
             if (!"OK".equals(o)) Log.i(TAG, method + ": " + o);
             String renewed = b == null ? null : b.getString(NextendoProvider.NX2);
             if (renewed != null) { dev.peanuts.app.OnlineBridge.nextendoToken(renewed); given = renewed; }   // the host's next sign-in takes the renewed game token
+            String renewedId = b == null ? null : b.getString(NextendoProvider.ID_TOKEN);
+            if (renewedId != null) { dev.peanuts.app.OnlineBridge.onlineIdToken(renewedId); givenIdToken = renewedId; }
         } catch (RuntimeException e) {
             Log.w(TAG, method + ": " + e.getClass().getSimpleName());
         }

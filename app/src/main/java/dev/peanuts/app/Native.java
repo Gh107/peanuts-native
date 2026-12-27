@@ -61,6 +61,9 @@ public final class Native {
     /** a Nextendo game token renewed during the run, for the host's next sign-in (engine/peanuts/net/pn_account.c); nothing in a host without online play. */
     static native void nextendoToken(String token);
 
+    /** A direct provider id_token renewed during the run, for the host's next sign-in (engine/peanuts/net/pn_account.c); never logged. */
+    static native void onlineIdToken(String token);
+
     /** The game screen's surface for the host (nxhost_set_window), null when it goes. */
     static native void setSurface(Surface surface);
 

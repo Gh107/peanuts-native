@@ -57,7 +57,12 @@ final class NextendoSignIn implements AutoCloseable {
 
     /** Nextendo's sign-in page for this sign-in */
     String page(String base, String clientId, String scopes) {
-        return base + "/api/oauth/authorize?" + NextendoAccount.form("response_type", "code", "client_id", clientId, "redirect_uri", redirect, "scope", scopes,
+        return page(base, "/api/oauth/authorize", clientId, scopes);
+    }
+
+    /** Provider sign-in page for a given authorize path (for example {@code /oauth/authorize}). */
+    String page(String base, String authorizePath, String clientId, String scopes) {
+        return base + authorizePath + "?" + NextendoAccount.form("response_type", "code", "client_id", clientId, "redirect_uri", redirect, "scope", scopes,
                 "state", state, "code_challenge", challenge, "code_challenge_method", "S256");
     }
 
