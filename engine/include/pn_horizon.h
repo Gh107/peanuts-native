@@ -2427,6 +2427,24 @@ typedef struct PnUdpWait {
 } PnUdpWait;
 
 /**
+ * An Unreal console variable the rewriter found in main: its registered name and its `TAutoConsoleVariable`'s offset in main.
+ */
+typedef struct PnUeCvar {
+    char name[32];
+    uint64_t off;
+} PnUeCvar;
+
+/**
+ * `plat_mem_read`: 0 when all of it was read, without a fault when it cannot be.
+ */
+typedef int (*PnGuestRead)(uint64_t, void*, size_t);
+
+/**
+ * `dm_guest_write_prepare`.
+ */
+typedef void (*PnGuestPrepare)(void*, size_t);
+
+/**
  * Where a main has the allocator, as offsets in main.
  */
 typedef struct PnUeRow {
@@ -5488,6 +5506,28 @@ int64_t pn_hz_udp_recv(struct PnUdpWait *wait,
                        int32_t flags,
                        void *a,
                        uint32_t *an);
+
+/**
+ * Main, before the game runs: where it is loaded, the `n` console variables the rewriter found in it, and its profile's
+ * `ue_texture_pool`, as it is and as `pn_mem_ue_pool_target_mb` caps it. `read` is `plat_mem_read`, `prepare`
+ * `dm_guest_write_prepare`. Only the first call counts.
+ *
+ * # Safety
+ * `vars` has `n` variables (NULL only with 0). Main stays loaded at `base`; `read` and `prepare` hold to what those two do.
+ */
+void pn_hz_ue_cvar_main(const uint8_t *base,
+                        const struct PnUeCvar *vars,
+                        size_t n,
+                        int32_t profile_mb,
+                        int32_t capped_mb,
+                        PnGuestRead read,
+                        PnGuestPrepare prepare);
+
+/**
+ * Every present (`nvn_present.c`, whose own empty one is weak): raises the pool the game set too small. Nothing in a program that
+ * loaded no main.
+ */
+void dm_ue_cvar_tick(void);
 
 /**
  * The layout whose name getter is at `slot`, as the rewriter reports it; -1 for none.

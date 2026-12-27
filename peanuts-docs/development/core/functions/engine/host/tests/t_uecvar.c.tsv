@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	cvar			gone			replaced by the PnUeCvar list the test hands to pn_hz_ue_cvar_main
+function	dm_guest_write_prepare			gone			replaced by prepare in the same file, which the test hands to pn_hz_ue_cvar_main

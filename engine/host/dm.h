@@ -46,6 +46,7 @@ enum { R_AARCH64_ABS64 = 257, R_AARCH64_GLOB_DAT = 1025, R_AARCH64_JUMP_SLOT = 1
 #define ELF64_ST_VISIBILITY(o) ((o) & 3)       // visibility: 0 = STV_DEFAULT
 enum { STB_LOCAL = 0, STB_WEAK = 2, STV_DEFAULT = 0 };
 
+#include "../include/pn_horizon.h"   // PnUeCvar; pn_hz_hook_guard: what a writable view changed in main's text, against the rewriter's tables
 // Run-time state of one NSO module
 typedef struct {
     char name[16];
@@ -59,7 +60,7 @@ typedef struct {
     uint64_t ue3_gmalloc_obj, ue3_gmalloc_vt, ue3_gmalloc_cut;   // Unreal Engine 3's GMalloc setup cut by the rewriter (patch_nso.py ue3_gmalloc_sites): its object, vtable and cut; 0 = none
     uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
     uint32_t fps_target_field;
-    struct { char name[32]; uint64_t off; } ue_cvar[8];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
+    PnUeCvar ue_cvar[8];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
     int n_ue_cvar;
     uint64_t fps_state_off;    // frame step state page (patch_nso.py FRAME_STEP: Tears of the Kingdom 1.4.3 and Breath of the Wild 1.9.0 main); 0 = none
     uint64_t fps_limit_state_off;   // selected host limit without an engine frame step
@@ -121,7 +122,6 @@ module_t *module_of(const void *p);
 extern int g_hook_pack;
 extern uint8_t *g_rtld;   // the stand-in rtld's three pages before main (code, read-only, data; RTLD_PAGE bytes each), or NULL
 #define RTLD_PAGE 0x4000
-#include "../include/pn_horizon.h"   // pn_hz_hook_guard: what a writable view changed in main's text, against the rewriter's tables
 void svc_hook_views_check(void);   // the guard over the views of main still mapped (hle_svc.c), after each module's init
 // Gate dispatch: rewritten svc / timer reads come in through the common entry, ret_addr = the return point of that gate block, regs points to the saved x0..x30
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);

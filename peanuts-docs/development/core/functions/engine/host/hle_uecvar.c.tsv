@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_ue_cvar			moved	crates/rt-horizon/src/ue_cvar.rs::offset	crates/rt-horizon/src/ue_cvar.rs::a_variable_is_found_by_its_whole_name	
+function	rd			moved	crates/rt-horizon/src/ue_cvar.rs::get	crates/rt-horizon/src/ue_cvar.rs::only_a_smaller_pool_is_raised_and_eight_raises_are_logged	
+branch	if (DM_GAME_UE_TEXTURE_POOL)	dm_ue_cvar_tick		moved	crates/rt-horizon/src/ue_cvar.rs::target	crates/rt-horizon/src/ue_cvar.rs::a_pool_left_alone_is_named_only_for_a_game_with_a_size	

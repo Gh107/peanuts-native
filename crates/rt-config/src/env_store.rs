@@ -200,6 +200,32 @@ fn how_far_the_sound_follows() {
     }
 }
 
+/// `DM_UE_TEXTURE_POOL`, the megabytes Unreal's texture streaming pool is raised to (`rt-horizon` `ue_cvar.rs`, which asks once);
+/// `None` when it is not set.
+pub fn ue_texture_pool() -> Option<i32> {
+    get_var("DM_UE_TEXTURE_POOL").map(|value| atoi(&value))
+}
+
+#[test]
+fn a_number_as_c_reads_it() {
+    for (text, number) in [
+        ("1000", 1000),
+        (" \t\n\x0b\x0c\r+12 MB", 12),
+        ("-1", -1),
+        ("0x10", 0),
+        ("", 0),
+        ("- 5", 0),
+        ("+-5", 0),
+        ("\u{a0}5", 0),
+        ("4294967297", 1),
+        ("9223372036854775807", -1),
+        ("99999999999999999999", -1),
+        ("-99999999999999999999", 0),
+    ] {
+        assert_eq!(atoi(text), number, "{text:?}");
+    }
+}
+
 /// Initializes the single-boundary process environment snapshot if not yet initialized.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_env_init() {

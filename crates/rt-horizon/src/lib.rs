@@ -57,6 +57,8 @@
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `hle_sf.c`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
+//! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
+//!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
 //! - [`trust`]: server TLS SPKI pin decoding, host pin table, and redirected-certificate pin-forgiveness policy (`engine/peanuts/net/pn_trust.c`).
@@ -123,4 +125,5 @@ pub mod swkbd;
 pub mod touch;
 pub mod trust;
 pub mod udp_local;
+pub mod ue_cvar;
 pub mod ue_malloc;

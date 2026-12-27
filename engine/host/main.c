@@ -1,7 +1,7 @@
 // Bootstrap: after loading the modules, initialize the SDK runtime in the real order of nn::init::Start (sdk+0x2b0470) in the SDK, then enter nnMain.
 #include "dm.h"
 #include "front.h"
-#include "../include/pn_horizon.h"
+#include "../include/pn_memory.h"
 #include "game_args.h"
 #include "../include/pn_rt_env.h"
 #include "../gfx/nvn/dmsh_chain.h"
@@ -10,7 +10,6 @@
 #include <unistd.h>
 void probe_install(void); void hid_keys_init(void); void stubs_report(void); void crash_install(void); void guest_thread_init(void); void guest_gate_stack(int own_stack); uint32_t svc_thread_main_init(void);
 typedef void (*fn0)(void); typedef void (*fn2)(uint64_t, uint64_t); typedef void (*fnp)(void *);
-static int pack_modules(const char *dir, char *buf, size_t n, const char **names, int max) { return pn_hz_pack_modules(dir, buf, n, names, max); }   // rt-horizon/src/pack_modules.rs
 static void *req(const char *n){ void *p=guest_sym(n); if(!p) die("missing symbol %s", n); return p; }
 
 // Game arguments: argv[0] is fixed to "game", and whatever follows "--" is appended as is (else the profile's game_args), then DM_GAME_ARGS_ADD's words (on a real device nn::init takes them from the process argument area and hands them to the SDK through SetHostArgc/Argv)
@@ -130,7 +129,7 @@ static void host_preload(int argc, char **argv) {
     const char *add = pn_env_get("DM_GAME_ARGS_ADD");   // run-time arguments after those (the Android launcher's engine settings, profile key scene_arg; game_args.h)
     if (add && *add) { g_argc = game_args_add(g_argv, g_argc, 63, strdup(add)); LOG("game arguments added: %s", add); }
     static char pm[512];   // an Android pack names the modules it was made with (pack.tsv "modules"): a game whose registered builds have different module sets loads those of its dump's build
-    if (!n) n = pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);
+    if (!n) n = pn_hz_pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);
 #ifdef DM_RUNTIME_PROFILE   // the generic host reads the profile's own module list instead of a static const initialized from the macro
     if (!n) { for (int k = 0; k < (int)DM_GAME_NMOD; k++) names[n++] = g_profile.modules[k]; }
 #else
@@ -138,6 +137,7 @@ static void host_preload(int argc, char **argv) {
 #endif
     load_modules(argv[1], names, n);
     pn_pnk_tune_init_from_env(dm_main_build());
+    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) pn_hz_ue_cvar_main(g_mod[i].base, g_mod[i].ue_cvar, (size_t)g_mod[i].n_ue_cvar, DM_GAME_UE_TEXTURE_POOL, pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, false), plat_mem_read, dm_guest_write_prepare);   // rt-horizon ue_cvar.rs, for dm_ue_cvar_tick
     dm_cheats_init();   // the Atmosphère cheat files for this build (hle_cheats.c): picked by first 16 hex digits of main's build ID, which the loader knows now
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)
     uint64_t ta = now_ns();
