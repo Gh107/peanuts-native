@@ -67,22 +67,26 @@ final class StorageUi {
         List<Game> games = Game.load(a);
         String why = busy(a, games);
         if (why != null) { a.error(why); return; }
+        Map<String, String> names = new java.util.HashMap<>();
+        for (Game g : games) names.put(g.titleId.toUpperCase(java.util.Locale.ROOT), g.name);
         AlertDialog wait = new dev.peanuts.ui.Sheet(a).setMessage("Looking at the app's storage…").setCancelable(false).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
             StorageScan.Roots r = roots(app, games);
-            List<StorageScan.Item> items = StorageScan.scan(r, listed(games), BuildConfig.NX_DMSH_VK_CHAIN, Updater.pending());
+            List<StorageScan.Listed> listedGames = listed(games);
+            List<StorageScan.Item> items = StorageScan.scan(r, listedGames, BuildConfig.NX_DMSH_VK_CHAIN, Updater.pending());
+            List<StorageScan.ShaderCacheEntry> caches = StorageScan.shaderCaches(r, listedGames, names);
             a.runOnUiThread(() -> {
                 if (gone(a)) return;
                 wait.dismiss();
-                show(a, r, games, items);
+                show(a, r, games, items, caches);
             });
         }, "nxstorage-scan").start();
     }
 
     private static boolean gone(Activity a) { return a.isFinishing() || a.isDestroyed(); }
 
-    private static void show(MainActivity a, StorageScan.Roots r, List<Game> games, List<StorageScan.Item> items) {
+    private static void show(MainActivity a, StorageScan.Roots r, List<Game> games, List<StorageScan.Item> items, List<StorageScan.ShaderCacheEntry> caches) {
         dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
         TextView total = box.text("");
         List<CheckBox> boxes = new ArrayList<>();
@@ -108,11 +112,24 @@ final class StorageUi {
             }
         }
         sum.run();
+        AlertDialog[] d = {null};
+        if (!caches.isEmpty()) {
+            long cacheTotal = 0;
+            for (StorageScan.ShaderCacheEntry ce : caches) cacheTotal += ce.bytes;
+            box.group(Ui.section(a, "Shader caches \u00b7 " + StorageScan.bytes(cacheTotal)));
+            box.note("Clear one game's shader cache for a driver without touching other drivers or your saves.");
+            for (StorageScan.ShaderCacheEntry ce : caches) {
+                String label = "Clear " + ce.gameName + " \u00b7 " + ce.driverName + " \u00b7 " + StorageScan.bytes(ce.bytes) + (ce.tier1Ready ? " \u00b7 Ready" : "");
+                box.under(Ui.button(a, label, Ui.Kind.TONAL, v -> {
+                    d[0].dismiss();
+                    confirm(a, r, "Clear shader cache?", StorageScan.shaderCacheItems(ce), "Your saves stay. Shaders will be prepared again next time you play with this driver.");
+                }));
+            }
+        }
         if (!games.isEmpty()) {
             box.group(Ui.section(a, "A game's data"));
             box.note("A game's pack and shaders are kept while it is in your list. Remove game data… shows what it takes first.");
         }
-        AlertDialog[] d = {null};
         for (Game g : games) box.under(Ui.button(a, "Remove " + g.name + " data…", Ui.Kind.TONAL, v -> { d[0].dismiss(); gameData(a, r, games, g); }));
         AlertDialog.Builder b = Ui.sheet(a, "Storage", box).setNegativeButton("Close", null);
         if (!items.isEmpty()) b.setPositiveButton("Remove ticked", (x, w) -> {

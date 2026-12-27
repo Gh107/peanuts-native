@@ -582,8 +582,8 @@ impl Cache {
         }
     }
 
-    /// Synchronous checkpoint of the pipeline cache + stamp (plus active parts cache/shard).
-    fn checkpoint_now(&self) -> bool {
+    /// Synchronous checkpoint of the pipeline cache + stamp (and active parts cache when `save_parts` is set).
+    fn checkpoint_now(&self, save_parts: bool) -> bool {
         let mut saves = self.alone();
         saves.took = Duration::ZERO;
         let t = self.now();
@@ -598,7 +598,9 @@ impl Cache {
             self.saved_at.store(t, Relaxed);
         }
         drop(saves);
-        programs::save(true);
+        if save_parts {
+            programs::save(true);
+        }
         if let Some(s) = written {
             log(&format!(
                 "pipeline cache checkpoint: {} bytes{} {} ({made} pipelines made, {:.0} ms)",
@@ -792,10 +794,10 @@ pub(super) fn slow_one() {
     }
 }
 
-/// Synchronously persists the pipeline cache + stamp and active parts cache, then purges allocator heap.
-pub(super) fn checkpoint() -> bool {
+/// Synchronously persists the pipeline cache + stamp (and active parts cache when `save_parts` is set), then purges allocator heap.
+pub(super) fn checkpoint(save_parts: bool) -> bool {
     let Some(c) = CACHE.get() else { return false };
-    let saved = catch_unwind(AssertUnwindSafe(|| c.checkpoint_now())).unwrap_or(false);
+    let saved = catch_unwind(AssertUnwindSafe(|| c.checkpoint_now(save_parts))).unwrap_or(false);
     super::parts_cache::purge();
     saved
 }
