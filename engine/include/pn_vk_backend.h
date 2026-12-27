@@ -6016,6 +6016,29 @@ void pn_vkb_driver_tag(const struct PnVkbDriver *driver,
                        size_t cap);
 
 /**
+ * Asks for the extensions above that are among the `n` in `props` (`VkExtensionProperties`): adds their names to the `count` the
+ * device is made with, and their features in front of the chain `next`. The chain's new head.
+ *
+ * # Safety
+ * `props` holds `n` `VkExtensionProperties`; `names` has room for two more names after the `count` in it.
+ */
+void *pn_vkb_dev_extensions(const void *props,
+                            uint32_t n,
+                            const char **names,
+                            uint32_t *count,
+                            void *next);
+
+/**
+ * Whether the device restarts triangle lists (`primitiveTopologyListRestart`).
+ */
+bool pn_vkb_list_restart_on(void);
+
+/**
+ * Whether the device's queues take a performance hint (`queuePerfHint`).
+ */
+bool pn_vkb_perf_hint_on(void);
+
+/**
  * Hands over the replay's callbacks. The first call counts; null is ignored.
  *
  * # Safety
