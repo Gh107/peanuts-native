@@ -218,7 +218,7 @@ Escalation is immediate whenever a 5-second sample crosses into a higher severit
 |---|---|---|---|
 | `LowMem` | `512 MiB` | `512 MiB` (`< 1024 MiB` or `pressed`) | `max(ws_bytes, texlimit::PN_TEX_TL_FLOOR)` (`512 MiB`) |
 | `MidRange` | `768 MiB` (or `tex_cache_budget_mb` if higher) | `512 MiB` (`< 1024 MiB` or `pressed`, `512..640 MiB` budget band) | `max(ws_bytes, texlimit::PN_TEX_TL_FLOOR)` (`512 MiB`) |
-| `HighEnd` | Uncapped (`0`, governed by `MemAvailable` + heap budget) | `1024 MiB` (`< 1536 MiB` or `pressed`, or `tex_cache_budget_mb` if higher) | `max(ws_bytes, texlimit::PN_TEX_TL_FLOOR)` (`512 MiB`) |
+| `HighEnd` | Uncapped (`0`, governed by `MemAvailable` + heap budget) | `1024 MiB` (`< 1024 MiB` or `pressed`) / `1536 MiB` (`1024..1535 MiB`), or `tex_cache_budget_mb` if higher | `max(ws_bytes, texlimit::PN_TEX_TL_FLOOR)` (`512 MiB`) |
 
 Key eviction invariants enforced in `rt-texture texlimit.rs`:
 

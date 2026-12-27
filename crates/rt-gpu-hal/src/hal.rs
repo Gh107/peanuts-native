@@ -311,12 +311,17 @@ pub const fn tex_cache_cap_mb(
             }
         }
         PnDeviceTier::HighEnd => {
-            let tight = pressed || (mem_avail_mb > 0 && mem_avail_mb < 1536);
-            if tight {
+            if pressed || (mem_avail_mb > 0 && mem_avail_mb < 1024) {
                 if tex_cache_budget_mb > 1024 {
                     tex_cache_budget_mb
                 } else {
                     1024
+                }
+            } else if mem_avail_mb > 0 && mem_avail_mb < 1536 {
+                if tex_cache_budget_mb > 1536 {
+                    tex_cache_budget_mb
+                } else {
+                    1536
                 }
             } else {
                 0

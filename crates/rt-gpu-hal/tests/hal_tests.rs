@@ -552,7 +552,29 @@ fn adaptive_tex_cache_cap_by_tier_and_pressure() {
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 600, 900, true), 600);
 
     assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, 5983, false), 0);
-    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, 1200, false), 1024);
+    assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 512, 0, false), 0);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, 0, false), 0);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1792, 0, false), 0);
+    for mem in [700, 1023] {
+        assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 512, mem, false), 1024);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, mem, false), 1024);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1280, mem, false), 1280);
+    }
+    for mem in [1024, 1300, 1535] {
+        assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, mem, false), 1536);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1280, mem, false), 1536);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1792, mem, false), 1792);
+    }
+    for mem in [1536, 2000] {
+        assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, mem, false), 0);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1792, mem, false), 0);
+    }
+    for mem in [0, 700, 1023, 1024, 1300, 1535, 1536, 2000] {
+        assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 512, mem, true), 1024);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, mem, true), 1024);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1280, mem, true), 1280);
+        assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1792, mem, true), 1792);
+    }
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1280, 4000, true), 1280);
 }
 
