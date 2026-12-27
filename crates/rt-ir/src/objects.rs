@@ -260,6 +260,48 @@ pub struct PnNvnQueueBuilder {
     pub mem_sz: u64,
 }
 
+/// `NVNwindowBuilder`. Packed to 0x40 bytes so `acquire_timeout` fits the SDK's reserved size.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnWindowBuilder {
+    pub dev: *mut c_void,
+    pub native: *mut c_void,
+    pub tex: [*mut PnNvnTexture; 4],
+    pub acquire_timeout: i64,
+    pub interval: i32,
+    pub ntex: i16,
+    pub nactive: i16,
+}
+
+/// `NVNwindow`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnWindow {
+    pub magic: u32,
+    pub native: *mut c_void,
+    pub ntex: i32,
+    pub interval: i32,
+    /// `pn_sched_window_image`.
+    pub order: u32,
+    pub crop: [i32; 4],
+    pub tex: [*mut PnNvnTexture; 4],
+    pub presents: u64,
+    /// Time at which swapchain image `i` can be acquired again (ns, monotonic clock).
+    pub avail: [u64; 4],
+    /// Target time of this window's present pacer.
+    pub pace: u64,
+    /// Ticket of the most recent present of image `i`.
+    pub ticket: [u64; 4],
+    /// Last fence reserved when image `i` was presented.
+    pub pfence: [u64; 4],
+    /// Device origin when the window was initialized (`nvn_present.c` `nvnWindowInitialize`).
+    pub origin_ll: i32,
+    /// `SetNumActiveTextures` (0: all).
+    pub nactive: i32,
+    /// `SetAcquireTimeout` (ns; -1 = wait indefinitely).
+    pub acquire_timeout: i64,
+}
+
 /// `NVNevent`: a word in a memory pool, which commands write and wait for.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -321,4 +363,8 @@ const _: () = {
     assert!(offset_of!(PnNvnProgram, serial) == 104);
     assert!(size_of::<PnNvnProgramCopy>() == 168 && offset_of!(PnNvnProgramCopy, key) == 112);
     assert!(offset_of!(PnNvnProgramCopy, ok) == 160);
+    assert!(size_of::<PnNvnWindowBuilder>() == 0x40);
+    assert!(offset_of!(PnNvnWindowBuilder, acquire_timeout) == 48);
+    assert!(size_of::<PnNvnWindow>() == 208 && size_of::<PnNvnWindow>() <= 384);
+    assert!(offset_of!(PnNvnWindow, acquire_timeout) == 200);
 };

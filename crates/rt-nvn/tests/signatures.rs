@@ -123,9 +123,16 @@ fn an_implementation_takes_what_the_game_passes() {
     }
 
     let (mut functions_of, mut tables) = (HashMap::new(), Vec::new());
-    let mut files = ["state_objects", "textures", "samplers", "syncs", "queues"]
-        .map(|file| here.join(format!("src/{file}.rs")))
-        .to_vec();
+    let mut files = [
+        "state_objects",
+        "textures",
+        "samplers",
+        "syncs",
+        "queues",
+        "window",
+    ]
+    .map(|file| here.join(format!("src/{file}.rs")))
+    .to_vec();
     for file in fs::read_dir(here.join("src/record")).unwrap() {
         files.push(file.unwrap().path());
     }

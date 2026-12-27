@@ -24,6 +24,7 @@
 //! - [`shader_pools`]: which uses of a shader-code pool the GPU needs its memory for (`nvn_shpool.c`).
 //! - [`syncs`]: syncs and events, and which wait a sync gets (`nvn_sync.c`).
 //! - [`textures`]: texture builders and views, and what a game asks a texture (`nvn_texture.c`).
+//! - [`window`]: window builders and acquire timeouts (`nvn_present.c`).
 //!
 //! The two NVN generations share all of it. What sets them apart is described in `generation`, one file each.
 //!
@@ -52,3 +53,4 @@ pub mod slots;
 mod state_objects;
 pub mod syncs;
 mod textures;
+pub mod window;
