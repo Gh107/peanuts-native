@@ -2174,7 +2174,7 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
 _Static_assert(sizeof(PnVkbStageRes) == sizeof(vka_res) && offsetof(PnVkbStageRes, tid) == offsetof(vka_res, tid) && offsetof(PnVkbStageRes, addr) == offsetof(vka_res, addr) && sizeof(PnVkbVkWrite) == sizeof(VkWriteDescriptorSet) && offsetof(PnVkbVkWrite, p_buffer_info) == offsetof(VkWriteDescriptorSet, pBufferInfo), "bind_reuse ABI 1");
 _Static_assert(offsetof(PnVkbVkWrite, p_image_info) == offsetof(VkWriteDescriptorSet, pImageInfo) && offsetof(PnVkbVkWrite, p_texel_buffer_view) == offsetof(VkWriteDescriptorSet, pTexelBufferView) && sizeof(PnVkbVkBufInfo) == sizeof(VkDescriptorBufferInfo) && sizeof(PnVkbVkImgInfo) == sizeof(VkDescriptorImageInfo), "bind_reuse ABI 2");
 _Static_assert(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET == 35 && VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER == 4 && VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER == 5 && VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == 6 && VK_DESCRIPTOR_TYPE_STORAGE_BUFFER == 7 && DMSH_VK_BF_RW == 1 && DMSH_VK_BF_ATOMIC == 2 && VKA_R_BUF == 1 && VKA_R_TEX == 5 && VKA_R_IMG == 6 && VKA_R_TBUF == 7 && VKA_R_GMEM_MAP == 8 && VKA_R_GMEM_LOG == 9 && VKA_R_SHARED_SPILL == 10, "bind_reuse ABI 3");
-_Static_assert(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER == 1 && VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == 2, "bind_reuse ABI 4");
+_Static_assert(VK_DESCRIPTOR_TYPE_SAMPLER == 0 && VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER == 1 && VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == 2, "bind_reuse ABI 4");
 static PnVkbDescEntry g_we[VKA_DESC_MAX];
 static uint32_t g_dw_idx[VKA_DESC_MAX], g_dwn, g_bs_fbl;
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX];
