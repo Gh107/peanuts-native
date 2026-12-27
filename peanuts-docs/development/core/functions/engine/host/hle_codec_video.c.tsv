@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	blank_stride		dab395a13	gone			dead: no caller since the first import; GameChat pictures come from dm_chat_camera_image
+function	dm_native_image_blank		dab395a13	gone			dead: no caller since the first import; GameChat pictures come from dm_chat_camera_image
+function	dm_native_image_blank_free		dab395a13	gone			dead: no caller since the first import; GameChat pictures come from dm_chat_camera_image
