@@ -90,6 +90,7 @@ static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, bool>>> = LazyLock::new(Rw
 /// SPIR-V constants for [`scan_inst_unsafe`].
 const SPV_MAGIC: u32 = 0x0723_0203;
 const SPV_OP_TYPE_INT: u32 = 21;
+const SPV_OP_TYPE_FLOAT: u32 = 22;
 const SPV_OP_TYPE_VECTOR: u32 = 23;
 const SPV_OP_TYPE_ARRAY: u32 = 28;
 const SPV_OP_TYPE_RUNTIME_ARRAY: u32 = 29;
@@ -101,6 +102,8 @@ const SPV_OP_VARIABLE: u32 = 59;
 const SPV_OP_LOAD: u32 = 61;
 const SPV_OP_ACCESS_CHAIN: u32 = 65;
 const SPV_OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
+const SPV_OP_PTR_ACCESS_CHAIN: u32 = 67;
+const SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN: u32 = 70;
 const SPV_OP_DECORATE: u32 = 71;
 const SPV_OP_MEMBER_DECORATE: u32 = 72;
 const SPV_OP_COPY_OBJECT: u32 = 83;
@@ -131,7 +134,8 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
         return true;
     }
     let mut int32_types = HashSet::<u32>::new();
-    let mut vec4_types = HashSet::<u32>::new();
+    let mut float32_types = HashSet::<u32>::new();
+    let mut vec4_raw = HashMap::<u32, u32>::new();
     let mut array_elem = HashMap::<u32, u32>::new();
     let mut struct_members = HashMap::<u32, Vec<u32>>::new();
     let mut ptr_pointee = HashMap::<u32, u32>::new();
@@ -172,8 +176,11 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
             SPV_OP_TYPE_INT if len >= 4 && x[2] == 32 => {
                 int32_types.insert(x[1]);
             }
+            SPV_OP_TYPE_FLOAT if len >= 3 && x[2] == 32 => {
+                float32_types.insert(x[1]);
+            }
             SPV_OP_TYPE_VECTOR if len >= 4 && x[3] == 4 => {
-                vec4_types.insert(x[1]);
+                vec4_raw.insert(x[1], x[2]);
             }
             SPV_OP_TYPE_ARRAY if len >= 4 => {
                 array_elem.insert(x[1], x[2]);
@@ -201,6 +208,11 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
     if c0_bindings.is_empty() {
         return false;
     }
+    let vec4_types: HashSet<u32> = vec4_raw
+        .into_iter()
+        .filter(|(_, et)| int32_types.contains(et) || float32_types.contains(et))
+        .map(|(vt, _)| vt)
+        .collect();
     let c0_vars: HashMap<u32, C0Elem> = {
         let mut m = HashMap::new();
         for (vid, pty) in vars {
@@ -249,6 +261,11 @@ pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
         match op {
             SPV_OP_LOAD if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
             SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
+            SPV_OP_PTR_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN
+                if len >= 4 && c0_vars.contains_key(&x[3]) =>
+            {
+                return true;
+            }
             SPV_OP_FUNCTION_CALL if len >= 4 => {
                 if x[4..].iter().any(|arg| c0_vars.contains_key(arg)) {
                     return true;
@@ -1253,6 +1270,117 @@ mod tests {
         // malformed SPIR-V -> fail closed
         assert!(scan_inst_unsafe(&[0xdead_beef], &[0]));
         assert!(scan_inst_unsafe(&[], &[]));
+
+        // OpPtrAccessChain (67) and OpInBoundsPtrAccessChain (70) on c0 -> fail closed
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_PTR_ACCESS_CHAIN, 6), 6, 30, 20, 10, 11]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[
+            spv_word(SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN, 6),
+            6,
+            30,
+            20,
+            10,
+            11,
+        ]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // vec4<f32> c0: safe at row 100 comp 0 / row 1 comp 0, unsafe at row 100 comp 1
+        let spv_c0_vec4_elem = |elem_op: u32, elem_words: &[u32], access: &[u32]| -> Vec<u32> {
+            let mut m = vec![
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_DESCRIPTOR_SET,
+                0,
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_BINDING,
+                0,
+                spv_word(SPV_OP_TYPE_INT, 4),
+                1,
+                32,
+                0,
+                spv_word(elem_op, (2 + elem_words.len()) as u32),
+                2,
+            ];
+            m.extend_from_slice(elem_words);
+            m.extend_from_slice(&[
+                spv_word(SPV_OP_TYPE_VECTOR, 4),
+                3,
+                2,
+                4,
+                spv_word(SPV_OP_CONSTANT, 4),
+                1,
+                10,
+                0,
+                spv_word(SPV_OP_CONSTANT, 4),
+                1,
+                11,
+                1,
+                spv_word(SPV_OP_CONSTANT, 4),
+                1,
+                12,
+                C0_BASE_INSTANCE_VEC4_ROW,
+                spv_word(SPV_OP_CONSTANT, 4),
+                1,
+                13,
+                16,
+                spv_word(SPV_OP_TYPE_ARRAY, 4),
+                4,
+                3,
+                13,
+                spv_word(SPV_OP_TYPE_STRUCT, 3),
+                5,
+                4,
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                6,
+                2,
+                5,
+                spv_word(SPV_OP_VARIABLE, 4),
+                6,
+                20,
+                2,
+            ]);
+            m.extend_from_slice(access);
+            spv_module(&m)
+        };
+        assert!(!scan_inst_unsafe(
+            &spv_c0_vec4_elem(
+                SPV_OP_TYPE_FLOAT,
+                &[32],
+                &[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 12, 10]
+            ),
+            &[0]
+        ));
+        assert!(!scan_inst_unsafe(
+            &spv_c0_vec4_elem(
+                SPV_OP_TYPE_FLOAT,
+                &[32],
+                &[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 11, 10]
+            ),
+            &[0]
+        ));
+        assert!(scan_inst_unsafe(
+            &spv_c0_vec4_elem(
+                SPV_OP_TYPE_FLOAT,
+                &[32],
+                &[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 12, 11]
+            ),
+            &[0]
+        ));
+        // vec4<u64> c0 -> fail closed even at row 1 comp 0
+        assert!(scan_inst_unsafe(
+            &spv_c0_vec4_elem(
+                SPV_OP_TYPE_INT,
+                &[64, 0],
+                &[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 11, 10]
+            ),
+            &[0]
+        ));
     }
 
     #[test]

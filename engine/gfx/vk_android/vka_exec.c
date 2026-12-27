@@ -1024,13 +1024,13 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 for (int i = 0; i < 5; i++) ps[i] = S.d.bst[i] ? S.d.bst[i]->serial : 0;
                 merged = pn_vkb_instance_coalesce(p, (const PnVkbState *)&S.d, ps, S.rc.gpu ? PN_VKB_INST_COND_ACTIVE : 0, di ? (void *)&ti : (void *)&t, &adv);
                 if (merged > 1) { if (d) d = &t; else di = &ti; }
-                if (merged > 1 && vka_rg_n) vka_rg_at = (*vka_rg_n += merged - 1) - 1;
             }
             g_stat_draws += merged; mesh_before_draw(p, d);
             int counting = pn_vkb_oq_counting(); uint64_t before = 0, after = 0;
             if (counting) vka_draw_stats(NULL, &before, NULL, NULL);
             rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, di); rc_draw_end();
             if (counting) { vka_draw_stats(NULL, &after, NULL, NULL); if (after > before) pn_vkb_oq_lost(merged, true); }
+            if (merged > 1 && vka_rg_n) vka_rg_at = (*vka_rg_n += merged - 1) - 1;
             p += adv;
             break;
         }

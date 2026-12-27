@@ -12,23 +12,27 @@ use crate::index::{FastMap, FastSet};
 use crate::module::{
     DEC_ARRAY_STRIDE, DEC_BINDING, DEC_BUFFER_BLOCK, DEC_BUILTIN, DEC_LOCATION, DEC_NON_UNIFORM,
     DEC_SET, DEC_SPEC_ID, DimInfo, IoEntry, NONE_ID, OP_ACCESS_CHAIN, OP_ATOMIC_STORE, OP_BITCAST,
-    OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_CAPABILITY, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT,
-    OP_CONSTANT, OP_CONSTANT_COMPOSITE, OP_CONSTANT_FALSE, OP_CONSTANT_NULL, OP_CONSTANT_TRUE,
-    OP_CONVERT_U_TO_PTR, OP_COPY_OBJECT, OP_DECORATE, OP_EMIT_STREAM_VERTEX, OP_EMIT_VERTEX,
-    OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_EXT_INST, OP_EXT_INST_IMPORT, OP_EXTENSION, OP_FMUL,
-    OP_FORD_EQUAL, OP_FORD_GREATER, OP_FORD_GREATER_EQUAL, OP_FORD_LESS, OP_FORD_LESS_EQUAL,
-    OP_FUNCTION, OP_FUNCTION_CALL, OP_FUNCTION_END, OP_FUNCTION_PARAMETER, OP_FUNORD_NOT_EQUAL,
-    OP_GROUP_NON_UNIFORM_SHUFFLE, OP_IADD, OP_IEQUAL, OP_IMAGE, OP_IMAGE_FETCH, OP_IMAGE_READ,
-    OP_IMAGE_TEXEL_POINTER, OP_IMAGE_WRITE, OP_IN_BOUNDS_ACCESS_CHAIN, OP_KILL, OP_LABEL, OP_LOAD,
-    OP_LOOP_MERGE, OP_MEMBER_DECORATE, OP_MEMORY_MODEL, OP_NAME, OP_RETURN, OP_RETURN_VALUE,
-    OP_SAMPLED_IMAGE, OP_SELECT, OP_SELECTION_MERGE, OP_SPEC_CONSTANT, OP_SPEC_CONSTANT_FALSE,
-    OP_STORE, OP_SWITCH, OP_TYPE_ARRAY, OP_TYPE_BOOL, OP_TYPE_FLOAT, OP_TYPE_FUNCTION,
-    OP_TYPE_IMAGE, OP_TYPE_INT, OP_TYPE_POINTER, OP_TYPE_RUNTIME_ARRAY, OP_TYPE_SAMPLED_IMAGE,
-    OP_TYPE_SAMPLER, OP_TYPE_STRUCT, OP_TYPE_VECTOR, OP_VARIABLE, OP_VECTOR_SHUFFLE, ResourceInfo,
-    SC_FUNCTION, SC_INPUT, SC_OUTPUT, SC_STORAGE_BUFFER, SC_UNIFORM, SC_UNIFORM_CONSTANT,
-    SC_WORKGROUP, SpvError, SpvModule, VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER,
-    VK_STORAGE_BUFFER, VK_STORAGE_IMAGE, VK_STORAGE_TEXEL, VK_UNIFORM_BUFFER, VK_UNIFORM_TEXEL, at,
-    lit_string, no_result_op, opc, set_word, str_is, string_at,
+    OP_BITWISE_AND, OP_BITWISE_OR, OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_CAPABILITY,
+    OP_COMPOSITE_CONSTRUCT, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT, OP_CONSTANT,
+    OP_CONSTANT_COMPOSITE, OP_CONSTANT_FALSE, OP_CONSTANT_NULL, OP_CONSTANT_TRUE,
+    OP_CONTROL_BARRIER, OP_CONVERT_U_TO_PTR, OP_COPY_OBJECT, OP_DECORATE, OP_EMIT_STREAM_VERTEX,
+    OP_EMIT_VERTEX, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_EXT_INST, OP_EXT_INST_IMPORT,
+    OP_EXTENSION, OP_FMUL, OP_FORD_EQUAL, OP_FORD_GREATER, OP_FORD_GREATER_EQUAL, OP_FORD_LESS,
+    OP_FORD_LESS_EQUAL, OP_FUNCTION, OP_FUNCTION_CALL, OP_FUNCTION_END, OP_FUNCTION_PARAMETER,
+    OP_FUNORD_NOT_EQUAL, OP_GROUP_NON_UNIFORM_SHUFFLE, OP_IADD, OP_IEQUAL, OP_IMAGE,
+    OP_IMAGE_FETCH, OP_IMAGE_READ, OP_IMAGE_TEXEL_POINTER, OP_IMAGE_WRITE, OP_IMUL,
+    OP_IN_BOUNDS_ACCESS_CHAIN, OP_INOT_EQUAL, OP_KILL, OP_LABEL, OP_LOAD, OP_LOGICAL_AND,
+    OP_LOGICAL_OR, OP_LOOP_MERGE, OP_MEMBER_DECORATE, OP_MEMORY_BARRIER, OP_MEMORY_MODEL, OP_NAME,
+    OP_PHI, OP_RETURN, OP_RETURN_VALUE, OP_SAMPLED_IMAGE, OP_SELECT, OP_SELECTION_MERGE,
+    OP_SHL_LOGICAL, OP_SHR_LOGICAL, OP_SPEC_CONSTANT, OP_SPEC_CONSTANT_FALSE, OP_STORE, OP_SWITCH,
+    OP_TYPE_ARRAY, OP_TYPE_BOOL, OP_TYPE_FLOAT, OP_TYPE_FUNCTION, OP_TYPE_IMAGE, OP_TYPE_INT,
+    OP_TYPE_POINTER, OP_TYPE_RUNTIME_ARRAY, OP_TYPE_SAMPLED_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_STRUCT,
+    OP_TYPE_VECTOR, OP_ULESS_THAN, OP_ULESS_THAN_EQUAL, OP_VARIABLE, OP_VECTOR_INSERT_DYNAMIC,
+    OP_VECTOR_SHUFFLE, ResourceInfo, SC_FUNCTION, SC_INPUT, SC_OUTPUT, SC_PHYSICAL_STORAGE_BUFFER,
+    SC_PRIVATE, SC_STORAGE_BUFFER, SC_UNIFORM, SC_UNIFORM_CONSTANT, SC_WORKGROUP, SpvError,
+    SpvModule, VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER, VK_STORAGE_BUFFER, VK_STORAGE_IMAGE,
+    VK_STORAGE_TEXEL, VK_UNIFORM_BUFFER, VK_UNIFORM_TEXEL, at, lit_string, no_result_op, opc,
+    set_word, str_is, string_at,
 };
 
 pub const SPVN_ABI_VERSION: i32 = 1;
@@ -81,6 +85,111 @@ const CAP_SUBGROUP: [u32; 10] = [61, 62, 63, 64, 65, 66, 67, 68, 4423, 4431];
 const CAP_INTERLOCK: [u32; 3] = [5363, 5372, 5378];
 const INTERLOCK_MODES: [u32; 6] = [5366, 5367, 5368, 5369, 5370, 5371];
 const BASE_IMAGE_FORMATS: [u32; 14] = [0, 1, 2, 3, 4, 5, 21, 22, 23, 24, 30, 31, 32, 33];
+const LOOP_DONT_UNROLL: u32 = 0x2;
+const GMEM_RUN_WORDS: usize = 4;
+const GMEM_CACHE_MIN_CALLS: usize = 4;
+
+struct RawLoadHelper {
+    lo: u32,
+    hi: u32,
+    table: u32,
+    tptr: u32,
+    telem: u32,
+    ity: u32,
+    word: u32,
+    pptr: u32,
+    member: Option<(u32, u32)>,
+    mem: Vec<u32>,
+}
+
+struct RunCall {
+    k: usize,
+    callee: u32,
+    addr: Option<(u32, u32, u32)>,
+}
+
+struct CachedLoadTypes {
+    bty: u32,
+    u32_ty: u32,
+    v2: u32,
+    v4: u32,
+    u64_ty: u32,
+    z4: u32,
+    u_consts: FastMap<u32, u32>,
+}
+
+#[inline]
+fn is_run_breaker(op: u16) -> bool {
+    matches!(
+        op,
+        63 | 64
+            | OP_IMAGE_WRITE
+            | 218..=221
+            | OP_CONTROL_BARRIER
+            | OP_MEMORY_BARRIER
+            | 227..=242
+            | OP_KILL
+            | 4416
+            | 4448
+            | 5294
+            | 5295
+            | 5364
+            | 5365
+            | 5380
+    )
+}
+
+fn body_defs(body: &[Vec<u32>]) -> FastMap<u32, usize> {
+    let mut defs: FastMap<u32, usize> = FastMap::default();
+    for (k, x) in body.iter().enumerate() {
+        let op = opc(x);
+        if x.len() > 2 && !no_result_op(op) && op != OP_LABEL {
+            defs.insert(x[2], k);
+        }
+    }
+    defs
+}
+
+fn bits_root(body: &[Vec<u32>], defs: &FastMap<u32, usize>, mut v: u32) -> u32 {
+    let mut steps = 0usize;
+    while steps < body.len() {
+        let Some(&k) = defs.get(&v) else {
+            break;
+        };
+        let x = &body[k];
+        if !matches!(opc(x), OP_BITCAST | OP_COPY_OBJECT) || x.len() <= 3 {
+            break;
+        }
+        v = x[3];
+        steps += 1;
+    }
+    v
+}
+
+fn store_class_in(
+    m: &SpvModule,
+    body: &[Vec<u32>],
+    defs: &FastMap<u32, usize>,
+    mut p: u32,
+) -> Option<u32> {
+    let mut steps = 0usize;
+    while steps < body.len() {
+        let Some(&k) = defs.get(&p) else {
+            break;
+        };
+        let x = &body[k];
+        if !matches!(
+            opc(x),
+            OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN | OP_COPY_OBJECT
+        ) || x.len() <= 3
+        {
+            break;
+        }
+        p = x[3];
+        steps += 1;
+    }
+    m.index.vars.get(&p).map(|&(_, sc)| sc)
+}
 
 type FnNameWords = (u32, Option<Vec<u32>>);
 
@@ -506,7 +615,17 @@ impl SpvModule {
                 need_args(args, 1, line!())?;
                 let ntables = usize::try_from(args[0]).unwrap_or(1);
                 let mode = args.get(1).copied().unwrap_or(1);
-                self.cache_raw_loads_mode(ntables, mode)? as i64
+                if ntables == 0 || mode == 0 {
+                    0
+                } else if args.len() >= 2 + ntables {
+                    let mut tables = Vec::with_capacity(ntables);
+                    for &v in &args[2..2 + ntables] {
+                        tables.push(u32_arg(v, line!())?);
+                    }
+                    self.cache_raw_loads_tables(&tables)? as i64
+                } else {
+                    self.cache_raw_loads_mode(ntables, mode)? as i64
+                }
             }
             P_INIT_OUTPUTS => {
                 let mut extra = Vec::with_capacity(args.len());
@@ -1857,10 +1976,904 @@ impl SpvModule {
             return Err(SpvError::fallback(
                 "cache_raw_loads",
                 line!(),
-                "raw GlobalToStorage helper requires Python lowering",
+                "raw GlobalToStorage helper requires table IDs",
             ));
         }
         Ok(0)
+    }
+
+    pub fn cache_raw_loads_tables(&mut self, tables: &[u32]) -> Result<usize, SpvError> {
+        if tables.is_empty() {
+            return Ok(0);
+        }
+        let table_set: FastSet<u32> = tables.iter().copied().collect();
+        let ent = self.entry_function()?;
+        let fns: Vec<u32> = self
+            .ins
+            .iter()
+            .filter(|x| opc(x) == OP_FUNCTION && x.len() > 2)
+            .map(|x| x[2])
+            .collect();
+
+        let mut helpers: Vec<(u32, RawLoadHelper)> = Vec::new();
+        let mut helper_ids: FastSet<u32> = FastSet::default();
+        for &f in &fns {
+            if f == ent {
+                continue;
+            }
+            if let Some(h) = self.raw_load_helper(f, &table_set)? {
+                helper_ids.insert(f);
+                helpers.push((f, h));
+            }
+        }
+        if helpers.is_empty() {
+            return Ok(0);
+        }
+
+        // Collect runs of calls: one block, consecutive calls of one helper, nothing between
+        // them that writes or orders memory, addresses (H:B) + c, c + 4, ... (no carry out of c).
+        let mut runs: Vec<(u32, Vec<RunCall>)> = Vec::new();
+        for &f in &fns {
+            if helper_ids.contains(&f) {
+                continue;
+            }
+            let (a, e) = self.function_range(f)?;
+            let body = &self.ins[a..=e];
+            let defs = body_defs(body);
+            let mut cur: Vec<RunCall> = Vec::new();
+            for (k, x) in body.iter().enumerate() {
+                let op = opc(x);
+                if op == OP_FUNCTION_CALL && x.len() == 6 && helper_ids.contains(&x[3]) {
+                    let ad = self.run_addr(body, &defs, x[4], x[5]);
+                    let joins = if let (Some(last), Some(cur_ad)) = (cur.last(), ad) {
+                        last.addr.is_some_and(|la| {
+                            x[3] == last.callee
+                                && cur_ad.0 == la.0
+                                && cur_ad.1 == la.1
+                                && la.2.checked_add(4) == Some(cur_ad.2)
+                        }) && cur.len() < GMEM_RUN_WORDS
+                    } else {
+                        false
+                    };
+                    if joins {
+                        cur.push(RunCall {
+                            k,
+                            callee: x[3],
+                            addr: ad,
+                        });
+                        continue;
+                    }
+                    if !cur.is_empty() {
+                        runs.push((f, std::mem::take(&mut cur)));
+                    }
+                    cur.push(RunCall {
+                        k,
+                        callee: x[3],
+                        addr: ad,
+                    });
+                    continue;
+                }
+                let is_nonlocal_store = op == OP_STORE
+                    && x.len() > 1
+                    && !matches!(
+                        store_class_in(self, body, &defs, x[1]),
+                        Some(SC_FUNCTION | SC_PRIVATE)
+                    );
+                if op == OP_LABEL
+                    || is_run_breaker(op)
+                    || op == OP_FUNCTION_CALL
+                    || is_nonlocal_store
+                {
+                    if !cur.is_empty() {
+                        runs.push((f, std::mem::take(&mut cur)));
+                    }
+                }
+            }
+            if !cur.is_empty() {
+                runs.push((f, cur));
+            }
+        }
+        let total_calls: usize = runs.iter().map(|(_, c)| c.len()).sum();
+        if total_calls < GMEM_CACHE_MIN_CALLS {
+            return Ok(0);
+        }
+
+        // Declarations matching vk_android_spv.py order.
+        let bty = self.add_type(OP_TYPE_BOOL, &[])?;
+        let u32_ty = self.add_type(OP_TYPE_INT, &[32, 0])?;
+        let v2 = self.add_type(OP_TYPE_VECTOR, &[u32_ty, 2])?;
+        let v4 = self.add_type(OP_TYPE_VECTOR, &[u32_ty, 4])?;
+        let u64_ty = self.add_type(OP_TYPE_INT, &[64, 0])?;
+        let ppriv = self.add_type(OP_TYPE_POINTER, &[SC_PRIVATE, u32_ty])?;
+
+        let mut u_consts: FastMap<u32, u32> = FastMap::default();
+        for v in [0u32, 1, 4, 11, 13, 21, 256, 8191, 0xffff_ffff] {
+            u_consts.insert(v, self.add_const(u32_ty, v)?);
+        }
+        for k in 1..GMEM_RUN_WORDS {
+            let v = (4 * k) as u32;
+            u_consts.insert(v, self.add_const(u32_ty, v)?);
+        }
+        let z4 = self.alloc_id()?;
+        self.insert_decl(vec![(3u32 << 16) | u32::from(OP_CONSTANT_NULL), v4, z4])?;
+
+        let mut caches: FastMap<u32, [u32; 6]> = FastMap::default();
+        let mut new_globals: Vec<u32> = Vec::new();
+        for (_, h) in &helpers {
+            if caches.contains_key(&h.table) {
+                continue;
+            }
+            let mut cv = [0u32; 6];
+            for (k, slot) in cv.iter_mut().enumerate() {
+                let id = self.alloc_id()?;
+                let init = if k < 2 {
+                    u_consts[&0xffff_ffff]
+                } else {
+                    u_consts[&0]
+                };
+                self.insert_decl(vec![
+                    (5u32 << 16) | u32::from(OP_VARIABLE),
+                    ppriv,
+                    id,
+                    SC_PRIVATE,
+                    init,
+                ])?;
+                *slot = id;
+                new_globals.push(id);
+            }
+            caches.insert(h.table, cv);
+        }
+        if self.header[1] >= 0x10400 && !new_globals.is_empty() {
+            let ep_pos = self.first_op(OP_ENTRY_POINT)?;
+            self.ins[ep_pos].extend_from_slice(&new_globals);
+            let new_len = self.ins[ep_pos].len() as u32;
+            self.ins[ep_pos][0] = (new_len << 16) | u32::from(OP_ENTRY_POINT);
+            if let Some(ref mut e) = self.index.entry {
+                e.extend_from_slice(&new_globals);
+                e[0] = (new_len << 16) | u32::from(OP_ENTRY_POINT);
+            }
+        }
+
+        let types = CachedLoadTypes {
+            bty,
+            u32_ty,
+            v2,
+            v4,
+            u64_ty,
+            z4,
+            u_consts,
+        };
+        let mut gfns: FastMap<(u32, usize), u32> = FastMap::default();
+        for (f, h) in &helpers {
+            let mut lens: Vec<usize> = runs
+                .iter()
+                .filter(|(_, c)| c[0].callee == *f)
+                .map(|(_, c)| c.len())
+                .collect();
+            lens.sort_unstable();
+            lens.dedup();
+            for n in lens {
+                let cache = caches[&h.table];
+                let fid = self.emit_cached_load_fn(h, n, cache, &types)?;
+                gfns.insert((*f, n), fid);
+            }
+        }
+
+        // Rewrite call sites.
+        let mut done = 0usize;
+        for &f in &fns {
+            if helper_ids.contains(&f) {
+                continue;
+            }
+            let mine: Vec<&[RunCall]> = runs
+                .iter()
+                .filter(|(g, _)| *g == f)
+                .map(|(_, c)| c.as_slice())
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let (a, e) = self.function_range(f)?;
+            let body: Vec<Vec<u32>> = self.ins[a..=e].to_vec();
+            let mut rep: FastMap<usize, Vec<Vec<u32>>> = FastMap::default();
+            for c in mine {
+                let k0 = c[0].k;
+                let callee = c[0].callee;
+                let n = c.len();
+                let r = self.alloc_id()?;
+                let mut new_ins = Vec::with_capacity(1 + 2 * n);
+                new_ins.push(vec![
+                    (6u32 << 16) | u32::from(OP_FUNCTION_CALL),
+                    v4,
+                    r,
+                    gfns[&(callee, n)],
+                    body[k0][4],
+                    body[k0][5],
+                ]);
+                for (j, rc) in c.iter().enumerate() {
+                    let orig = &body[rc.k];
+                    let w = self.alloc_id()?;
+                    new_ins.push(vec![
+                        (5u32 << 16) | u32::from(OP_COMPOSITE_EXTRACT),
+                        u32_ty,
+                        w,
+                        r,
+                        j as u32,
+                    ]);
+                    let cast_op = if orig[1] == u32_ty {
+                        OP_COPY_OBJECT
+                    } else {
+                        OP_BITCAST
+                    };
+                    new_ins.push(vec![(4u32 << 16) | u32::from(cast_op), orig[1], orig[2], w]);
+                }
+                rep.insert(k0, new_ins);
+                for rc in &c[1..] {
+                    rep.insert(rc.k, Vec::new());
+                }
+                done += n;
+            }
+            let mut out = Vec::with_capacity(body.len() + done * 2);
+            for (k, x) in body.into_iter().enumerate() {
+                if let Some(repl) = rep.remove(&k) {
+                    out.extend(repl);
+                } else {
+                    out.push(x);
+                }
+            }
+            self.ins.splice(a..=e, out);
+        }
+
+        // Remove helpers with no remaining callers (and their OpName / OpDecorate).
+        let called: FastSet<u32> = self
+            .ins
+            .iter()
+            .filter(|x| opc(x) == OP_FUNCTION_CALL && x.len() > 3)
+            .map(|x| x[3])
+            .collect();
+        for (f, _) in &helpers {
+            if called.contains(f) {
+                continue;
+            }
+            let (a, e) = self.function_range(*f)?;
+            let mut gone: FastSet<u32> = FastSet::default();
+            for x in &self.ins[a..=e] {
+                let op = opc(x);
+                if op == OP_LABEL && x.len() > 1 {
+                    gone.insert(x[1]);
+                } else if !no_result_op(op) && x.len() > 2 {
+                    gone.insert(x[2]);
+                }
+            }
+            self.ins.drain(a..=e);
+            self.ins.retain(|y| {
+                !matches!(opc(y), OP_NAME | OP_DECORATE) || y.len() <= 1 || !gone.contains(&y[1])
+            });
+        }
+
+        self.reindex()?;
+        Ok(done)
+    }
+
+    fn raw_load_helper(
+        &self,
+        f: u32,
+        tables: &FastSet<u32>,
+    ) -> Result<Option<RawLoadHelper>, SpvError> {
+        let (a, e) = self.function_range(f)?;
+        let body = &self.ins[a..=e];
+        if body.len() < 4 {
+            return Ok(None);
+        }
+        let rty = body[0][1];
+        let params: Vec<&[u32]> = body[1..3]
+            .iter()
+            .filter(|x| opc(x) == OP_FUNCTION_PARAMETER)
+            .map(Vec::as_slice)
+            .collect();
+        if params.len() != 2 || opc(&body[3]) == OP_FUNCTION_PARAMETER {
+            return Ok(None);
+        }
+        for t in [rty, params[0][1], params[1][1]] {
+            if self.int_type(t).map(|(w, _)| w) != Some(32) {
+                return Ok(None);
+            }
+        }
+        let cu: Vec<&[u32]> = body
+            .iter()
+            .filter(|x| opc(x) == OP_CONVERT_U_TO_PTR)
+            .map(Vec::as_slice)
+            .collect();
+        if cu.len() != 1 || cu[0].len() < 3 {
+            return Ok(None);
+        }
+        let cu_ins = cu[0];
+        let pptr = cu_ins[1];
+        if self.op_of(pptr) != Some(OP_TYPE_POINTER) {
+            return Ok(None);
+        }
+        let (sc, mut pt) = self.pointee(pptr)?;
+        if sc != SC_PHYSICAL_STORAGE_BUFFER {
+            return Ok(None);
+        }
+        let mut ptr = cu_ins[2];
+        let mut member: Option<(u32, u32)> = None;
+        if self.op_of(pt) == Some(OP_TYPE_STRUCT) {
+            let uses: Vec<&[u32]> = body
+                .iter()
+                .filter(|x| x[1..].contains(&ptr) && x.as_slice() != cu_ins)
+                .map(Vec::as_slice)
+                .collect();
+            if uses.len() != 1
+                || opc(uses[0]) != OP_ACCESS_CHAIN
+                || uses[0].len() != 5
+                || uses[0][3] != ptr
+                || !self.is_const_zero(uses[0][4])
+            {
+                return Ok(None);
+            }
+            let u = uses[0];
+            if self.op_of(u[1]) != Some(OP_TYPE_POINTER) {
+                return Ok(None);
+            }
+            member = Some((u[1], u[4]));
+            ptr = u[2];
+            pt = self.pointee(u[1])?.1;
+        }
+        if self.int_type(pt).map(|(w, _)| w) != Some(32) {
+            return Ok(None);
+        }
+        let uses: Vec<&[u32]> = body
+            .iter()
+            .filter(|x| x[1..].contains(&ptr) && x.get(2).copied() != Some(ptr))
+            .map(Vec::as_slice)
+            .collect();
+        if uses.len() != 1 || opc(uses[0]) != OP_LOAD || uses[0].len() < 4 || uses[0][3] != ptr {
+            return Ok(None);
+        }
+        let load = uses[0];
+        let defs = body_defs(body);
+        for x in body {
+            let op = opc(x);
+            let bad_store = op == OP_STORE
+                && x.len() > 1
+                && !matches!(
+                    store_class_in(self, body, &defs, x[1]),
+                    Some(SC_FUNCTION | SC_PRIVATE)
+                );
+            if is_run_breaker(op) || op == OP_FUNCTION_CALL || bad_store {
+                return Ok(None);
+            }
+        }
+        let chains: Vec<&[u32]> = body
+            .iter()
+            .filter(|x| opc(x) == OP_ACCESS_CHAIN && x.len() > 3 && tables.contains(&x[3]))
+            .map(Vec::as_slice)
+            .collect();
+        if chains.is_empty() {
+            return Ok(None);
+        }
+        let table = chains[0][3];
+        if chains
+            .iter()
+            .any(|x| x[3] != table || x.len() != 6 || !self.is_const_zero(x[4]))
+        {
+            return Ok(None);
+        }
+        let tptr = chains[0][1];
+        if self.op_of(tptr) != Some(OP_TYPE_POINTER) {
+            return Ok(None);
+        }
+        let (tsc, telem) = self.pointee(tptr)?;
+        if !matches!(tsc, SC_UNIFORM | SC_STORAGE_BUFFER)
+            || self.int_type(telem).map(|(w, _)| w) != Some(32)
+        {
+            return Ok(None);
+        }
+        let Some(idx_const) = self.index.consts.get(&chains[0][4]) else {
+            return Ok(None);
+        };
+        let ity = idx_const[1];
+        let rets: Vec<u32> = body
+            .iter()
+            .filter(|x| opc(x) == OP_RETURN_VALUE && x.len() > 1)
+            .map(|x| x[1])
+            .collect();
+        if rets.is_empty() {
+            return Ok(None);
+        }
+        let mut saw_load = false;
+        for &v in &rets {
+            let rv = bits_root(body, &defs, v);
+            if rv == load[2] {
+                saw_load = true;
+            } else if !self.is_const_or_null_zero(a, v) {
+                return Ok(None);
+            }
+        }
+        if !saw_load {
+            return Ok(None);
+        }
+        Ok(Some(RawLoadHelper {
+            lo: params[0][1],
+            hi: params[1][1],
+            table,
+            tptr,
+            telem,
+            ity,
+            word: pt,
+            pptr,
+            member,
+            mem: load[4..].to_vec(),
+        }))
+    }
+
+    fn is_const_zero(&self, id: u32) -> bool {
+        matches!(self.index.consts.get(&id), Some(c) if c.len() == 4 && c[3] == 0)
+    }
+
+    fn is_const_or_null_zero(&self, decl_end: usize, id: u32) -> bool {
+        if self.is_const_zero(id) {
+            return true;
+        }
+        self.ins[..decl_end]
+            .iter()
+            .any(|y| opc(y) == OP_CONSTANT_NULL && y.len() > 2 && y[2] == id)
+    }
+
+    fn cval_of(&self, body: &[Vec<u32>], defs: &FastMap<u32, usize>, v: u32) -> Option<u32> {
+        let r = bits_root(body, defs, v);
+        self.index
+            .consts
+            .get(&r)
+            .filter(|c| c.len() == 4)
+            .map(|c| c[3])
+    }
+
+    fn run_addr(
+        &self,
+        body: &[Vec<u32>],
+        defs: &FastMap<u32, usize>,
+        lo: u32,
+        hi: u32,
+    ) -> Option<(u32, u32, u32)> {
+        let rlo = bits_root(body, defs, lo);
+        let rhi = bits_root(body, defs, hi);
+        if let Some(&idx) = defs.get(&rlo) {
+            let x = &body[idx];
+            if opc(x) == OP_IADD && x.len() >= 5 {
+                let c3 = self.cval_of(body, defs, x[3]);
+                let c4 = self.cval_of(body, defs, x[4]);
+                if c3.is_some() != c4.is_some() {
+                    let (b, c) = if let Some(cv) = c3 {
+                        (bits_root(body, defs, x[4]), cv)
+                    } else {
+                        (bits_root(body, defs, x[3]), c4.unwrap())
+                    };
+                    if let Some(&yidx) = defs.get(&rhi) {
+                        let y = &body[yidx];
+                        if opc(y) == OP_IADD && y.len() >= 5 {
+                            for (h, s_id) in [(y[3], y[4]), (y[4], y[3])] {
+                                let rs = bits_root(body, defs, s_id);
+                                let Some(&sidx) = defs.get(&rs) else {
+                                    continue;
+                                };
+                                let s = &body[sidx];
+                                if opc(s) != OP_SELECT
+                                    || s.len() < 6
+                                    || self.cval_of(body, defs, s[4]) != Some(1)
+                                    || self.cval_of(body, defs, s[5]) != Some(0)
+                                {
+                                    continue;
+                                }
+                                let rlt = bits_root(body, defs, s[3]);
+                                if let Some(&ltidx) = defs.get(&rlt) {
+                                    let lt = &body[ltidx];
+                                    if opc(lt) == OP_ULESS_THAN
+                                        && lt.len() >= 5
+                                        && bits_root(body, defs, lt[3]) == rlo
+                                        && bits_root(body, defs, lt[4]) == b
+                                    {
+                                        return Some((b, bits_root(body, defs, h), c));
+                                    }
+                                }
+                            }
+                            return None;
+                        }
+                    }
+                    return if c == 0 { Some((b, rhi, 0)) } else { None };
+                }
+            }
+        }
+        Some((rlo, rhi, 0))
+    }
+
+    fn emit_cached_load_fn(
+        &mut self,
+        h: &RawLoadHelper,
+        n: usize,
+        cache: [u32; 6],
+        t: &CachedLoadTypes,
+    ) -> Result<u32, SpvError> {
+        let mut ic = [0u32; 10];
+        let ivals = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 4096];
+        for (slot, &v) in ic.iter_mut().zip(&ivals) {
+            *slot = self.add_const(h.ity, v)?;
+        }
+        let mut ins: Vec<Vec<u32>> = Vec::new();
+        let emit_op = |ins: &mut Vec<Vec<u32>>, o: u16, w: &[u32]| {
+            let mut v = Vec::with_capacity(w.len() + 1);
+            v.push((((w.len() + 1) as u32) << 16) | u32::from(o));
+            v.extend_from_slice(w);
+            ins.push(v);
+        };
+        let emit_val = |m: &mut SpvModule,
+                        ins: &mut Vec<Vec<u32>>,
+                        o: u16,
+                        ty: u32,
+                        w: &[u32]|
+         -> Result<u32, SpvError> {
+            let r = m.alloc_id()?;
+            let mut v = Vec::with_capacity(w.len() + 3);
+            v.push((((w.len() + 3) as u32) << 16) | u32::from(o));
+            v.push(ty);
+            v.push(r);
+            v.extend_from_slice(w);
+            ins.push(v);
+            Ok(r)
+        };
+        let emit_cast = |m: &mut SpvModule,
+                         ins: &mut Vec<Vec<u32>>,
+                         v: u32,
+                         frm: u32,
+                         to: u32|
+         -> Result<u32, SpvError> {
+            if frm == to {
+                Ok(v)
+            } else {
+                emit_val(m, ins, OP_BITCAST, to, &[v])
+            }
+        };
+        let emit_word = |m: &mut SpvModule,
+                         ins: &mut Vec<Vec<u32>>,
+                         idx_i: u32,
+                         w: usize|
+         -> Result<u32, SpvError> {
+            let mul = emit_val(m, ins, OP_IMUL, h.ity, &[idx_i, ic[8]])?;
+            let off = emit_val(m, ins, OP_IADD, h.ity, &[mul, ic[w]])?;
+            let p = emit_val(m, ins, OP_ACCESS_CHAIN, h.tptr, &[h.table, ic[0], off])?;
+            let ld = emit_val(m, ins, OP_LOAD, h.telem, &[p])?;
+            emit_cast(m, ins, ld, h.telem, t.u32_ty)
+        };
+        let emit_lt = |m: &mut SpvModule,
+                       ins: &mut Vec<Vec<u32>>,
+                       ahi: u32,
+                       alo: u32,
+                       bhi: u32,
+                       blo: u32,
+                       eq: bool|
+         -> Result<u32, SpvError> {
+            let t1 = emit_val(m, ins, OP_ULESS_THAN, t.bty, &[ahi, bhi])?;
+            let t2 = emit_val(m, ins, OP_IEQUAL, t.bty, &[ahi, bhi])?;
+            let lop = if eq {
+                OP_ULESS_THAN_EQUAL
+            } else {
+                OP_ULESS_THAN
+            };
+            let t3 = emit_val(m, ins, lop, t.bty, &[alo, blo])?;
+            let t4 = emit_val(m, ins, OP_LOGICAL_AND, t.bty, &[t2, t3])?;
+            emit_val(m, ins, OP_LOGICAL_OR, t.bty, &[t1, t4])
+        };
+        let emit_add64 = |m: &mut SpvModule,
+                          ins: &mut Vec<Vec<u32>>,
+                          alo: u32,
+                          ahi: u32,
+                          blo: u32,
+                          bhi: u32|
+         -> Result<(u32, u32), SpvError> {
+            let lo = emit_val(m, ins, OP_IADD, t.u32_ty, &[alo, blo])?;
+            let hsum = emit_val(m, ins, OP_IADD, t.u32_ty, &[ahi, bhi])?;
+            let cb = emit_val(m, ins, OP_ULESS_THAN, t.bty, &[lo, alo])?;
+            let cv = emit_val(
+                m,
+                ins,
+                OP_SELECT,
+                t.u32_ty,
+                &[cb, t.u_consts[&1], t.u_consts[&0]],
+            )?;
+            let hi = emit_val(m, ins, OP_IADD, t.u32_ty, &[hsum, cv])?;
+            Ok((lo, hi))
+        };
+        let emit_access = |m: &mut SpvModule,
+                           ins: &mut Vec<Vec<u32>>,
+                           alo: u32,
+                           ahi: u32|
+         -> Result<u32, SpvError> {
+            let vec = emit_val(m, ins, OP_COMPOSITE_CONSTRUCT, t.v2, &[alo, ahi])?;
+            let addr = emit_val(m, ins, OP_BITCAST, t.u64_ty, &[vec])?;
+            let mut p = emit_val(m, ins, OP_CONVERT_U_TO_PTR, h.pptr, &[addr])?;
+            if let Some((mpty, midx)) = h.member {
+                p = emit_val(m, ins, OP_ACCESS_CHAIN, mpty, &[p, midx])?;
+            }
+            let mut ld_ops = Vec::with_capacity(1 + h.mem.len());
+            ld_ops.push(p);
+            ld_ops.extend_from_slice(&h.mem);
+            let ld = emit_val(m, ins, OP_LOAD, h.word, &ld_ops)?;
+            emit_cast(m, ins, ld, h.word, t.u32_ty)
+        };
+
+        let fid = self.alloc_id()?;
+        let plo = self.alloc_id()?;
+        let phi = self.alloc_id()?;
+        let fty = self.add_type(OP_TYPE_FUNCTION, &[t.v4, h.lo, h.hi])?;
+        let lbl_e = self.alloc_id()?;
+        let lbl_hot = self.alloc_id()?;
+        let lbl_cold = self.alloc_id()?;
+        let lbl_m = self.alloc_id()?;
+
+        ins.push(vec![
+            (5u32 << 16) | u32::from(OP_FUNCTION),
+            t.v4,
+            fid,
+            0,
+            fty,
+        ]);
+        ins.push(vec![
+            (3u32 << 16) | u32::from(OP_FUNCTION_PARAMETER),
+            h.lo,
+            plo,
+        ]);
+        ins.push(vec![
+            (3u32 << 16) | u32::from(OP_FUNCTION_PARAMETER),
+            h.hi,
+            phi,
+        ]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_e]);
+        let lu = emit_cast(self, &mut ins, plo, h.lo, t.u32_ty)?;
+        let hu = emit_cast(self, &mut ins, phi, h.hi, t.u32_ty)?;
+        let mut al = vec![lu];
+        let mut ah = vec![hu];
+        for k in 1..n {
+            let (x, y) = emit_add64(
+                self,
+                &mut ins,
+                lu,
+                hu,
+                t.u_consts[&((4 * k) as u32)],
+                t.u_consts[&0],
+            )?;
+            al.push(x);
+            ah.push(y);
+        }
+        let mut c = [0u32; 6];
+        for (slot, &cv) in c.iter_mut().zip(&cache) {
+            *slot = emit_val(self, &mut ins, OP_LOAD, t.u32_ty, &[cv])?;
+        }
+        let h1 = emit_lt(self, &mut ins, c[1], c[0], hu, lu, true)?;
+        let h2 = emit_lt(self, &mut ins, ah[n - 1], al[n - 1], c[3], c[2], false)?;
+        let hit = emit_val(self, &mut ins, OP_LOGICAL_AND, t.bty, &[h1, h2])?;
+        emit_op(&mut ins, OP_SELECTION_MERGE, &[lbl_m, 0]);
+        emit_op(&mut ins, OP_BRANCH_CONDITIONAL, &[hit, lbl_hot, lbl_cold]);
+
+        // Hot path: every word lies inside the cached entry.
+        emit_op(&mut ins, OP_LABEL, &[lbl_hot]);
+        let mut hv = [t.u_consts[&0]; 4];
+        for k in 0..n {
+            let (ax, ay) = emit_add64(self, &mut ins, al[k], ah[k], c[4], c[5])?;
+            hv[k] = emit_access(self, &mut ins, ax, ay)?;
+        }
+        let hr = emit_val(self, &mut ins, OP_COMPOSITE_CONSTRUCT, t.v4, &hv)?;
+        emit_op(&mut ins, OP_BRANCH, &[lbl_m]);
+
+        // Cold path: look up each word (chunk hint, else 13-step search), update cache, read.
+        let lbl_lh = self.alloc_id()?;
+        let lbl_lb = self.alloc_id()?;
+        let lbl_lc = self.alloc_id()?;
+        let lbl_lm = self.alloc_id()?;
+        let lbl_sb = self.alloc_id()?;
+        let lbl_sh = self.alloc_id()?;
+        let lbl_sbb = self.alloc_id()?;
+        let lbl_sc = self.alloc_id()?;
+        let lbl_sm = self.alloc_id()?;
+        let lbl_smm = self.alloc_id()?;
+        let k0 = self.alloc_id()?;
+        let acc = self.alloc_id()?;
+        let k1 = self.alloc_id()?;
+        let acc2 = self.alloc_id()?;
+        let x0 = self.alloc_id()?;
+        let s0 = self.alloc_id()?;
+        let x1 = self.alloc_id()?;
+        let s1 = self.alloc_id()?;
+
+        emit_op(&mut ins, OP_LABEL, &[lbl_cold]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_lh]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_lh]);
+        ins.push(vec![
+            (7u32 << 16) | u32::from(OP_PHI),
+            t.u32_ty,
+            k0,
+            t.u_consts[&0],
+            lbl_cold,
+            k1,
+            lbl_lc,
+        ]);
+        ins.push(vec![
+            (7u32 << 16) | u32::from(OP_PHI),
+            t.v4,
+            acc,
+            t.z4,
+            lbl_cold,
+            acc2,
+            lbl_lc,
+        ]);
+        emit_op(&mut ins, OP_LOOP_MERGE, &[lbl_lm, lbl_lc, LOOP_DONT_UNROLL]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_lb]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_lb]);
+        let off = emit_val(self, &mut ins, OP_IMUL, t.u32_ty, &[k0, t.u_consts[&4]])?;
+        let (x, y) = emit_add64(self, &mut ins, lu, hu, off, t.u_consts[&0])?;
+        let c_hi = emit_val(
+            self,
+            &mut ins,
+            OP_SHL_LOGICAL,
+            t.u32_ty,
+            &[y, t.u_consts[&11]],
+        )?;
+        let c_lo = emit_val(
+            self,
+            &mut ins,
+            OP_SHR_LOGICAL,
+            t.u32_ty,
+            &[x, t.u_consts[&21]],
+        )?;
+        let chunk = emit_val(self, &mut ins, OP_BITWISE_OR, t.u32_ty, &[c_hi, c_lo])?;
+        let hslot = emit_val(
+            self,
+            &mut ins,
+            OP_BITWISE_AND,
+            t.u32_ty,
+            &[chunk, t.u_consts[&8191]],
+        )?;
+        let hslot_i = emit_cast(self, &mut ins, hslot, t.u32_ty, h.ity)?;
+        let hw = emit_word(self, &mut ins, hslot_i, 6)?;
+        let hidx = emit_val(
+            self,
+            &mut ins,
+            OP_BITWISE_AND,
+            t.u32_ty,
+            &[hw, t.u_consts[&8191]],
+        )?;
+        let hnz = emit_val(
+            self,
+            &mut ins,
+            OP_INOT_EQUAL,
+            t.bty,
+            &[hidx, t.u_consts[&0]],
+        )?;
+        let htag = emit_val(
+            self,
+            &mut ins,
+            OP_SHR_LOGICAL,
+            t.u32_ty,
+            &[hw, t.u_consts[&13]],
+        )?;
+        let htag_ok = emit_val(self, &mut ins, OP_IEQUAL, t.bty, &[htag, chunk])?;
+        let hok1 = emit_val(self, &mut ins, OP_LOGICAL_AND, t.bty, &[hnz, htag_ok])?;
+        let hrange = emit_val(self, &mut ins, OP_ULESS_THAN, t.bty, &[y, t.u_consts[&256]])?;
+        let mut hok = emit_val(self, &mut ins, OP_LOGICAL_AND, t.bty, &[hok1, hrange])?;
+        let hidx_i = emit_cast(self, &mut ins, hidx, t.u32_ty, h.ity)?;
+        let hend_hi = emit_word(self, &mut ins, hidx_i, 3)?;
+        let hend_lo = emit_word(self, &mut ins, hidx_i, 2)?;
+        let hin = emit_lt(self, &mut ins, y, x, hend_hi, hend_lo, false)?;
+        hok = emit_val(self, &mut ins, OP_LOGICAL_AND, t.bty, &[hok, hin])?;
+        emit_op(&mut ins, OP_SELECTION_MERGE, &[lbl_smm, 0]);
+        emit_op(&mut ins, OP_BRANCH_CONDITIONAL, &[hok, lbl_smm, lbl_sb]);
+
+        emit_op(&mut ins, OP_LABEL, &[lbl_sb]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_sh]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_sh]);
+        ins.push(vec![
+            (7u32 << 16) | u32::from(OP_PHI),
+            h.ity,
+            x0,
+            ic[0],
+            lbl_sb,
+            x1,
+            lbl_sc,
+        ]);
+        ins.push(vec![
+            (7u32 << 16) | u32::from(OP_PHI),
+            h.ity,
+            s0,
+            ic[9],
+            lbl_sb,
+            s1,
+            lbl_sc,
+        ]);
+        emit_op(&mut ins, OP_LOOP_MERGE, &[lbl_sm, lbl_sc, LOOP_DONT_UNROLL]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_sbb]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_sbb]);
+        let nx = emit_val(self, &mut ins, OP_IADD, h.ity, &[x0, s0])?;
+        let n_hi = emit_word(self, &mut ins, nx, 1)?;
+        let n_lo = emit_word(self, &mut ins, nx, 0)?;
+        let n_le = emit_lt(self, &mut ins, n_hi, n_lo, y, x, true)?;
+        ins.push(vec![
+            (6u32 << 16) | u32::from(OP_SELECT),
+            h.ity,
+            x1,
+            n_le,
+            nx,
+            x0,
+        ]);
+        ins.push(vec![
+            (5u32 << 16) | u32::from(OP_SHR_LOGICAL),
+            h.ity,
+            s1,
+            s0,
+            ic[1],
+        ]);
+        let more = emit_val(self, &mut ins, OP_INOT_EQUAL, t.bty, &[s1, ic[0]])?;
+        emit_op(&mut ins, OP_BRANCH, &[lbl_sc]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_sc]);
+        emit_op(&mut ins, OP_BRANCH_CONDITIONAL, &[more, lbl_sh, lbl_sm]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_sm]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_smm]);
+
+        emit_op(&mut ins, OP_LABEL, &[lbl_smm]);
+        let idx = emit_val(self, &mut ins, OP_PHI, h.ity, &[hidx_i, lbl_lb, x1, lbl_sm])?;
+        let mut ws = [0u32; 6];
+        for (w, slot) in ws.iter_mut().enumerate() {
+            *slot = emit_word(self, &mut ins, idx, w)?;
+        }
+        let f1 = emit_lt(self, &mut ins, ws[1], ws[0], y, x, true)?;
+        let f2 = emit_lt(self, &mut ins, y, x, ws[3], ws[2], false)?;
+        let found = emit_val(self, &mut ins, OP_LOGICAL_AND, t.bty, &[f1, f2])?;
+        for (&cv, &wv) in cache.iter().zip(&ws) {
+            let old = emit_val(self, &mut ins, OP_LOAD, t.u32_ty, &[cv])?;
+            let sel = emit_val(self, &mut ins, OP_SELECT, t.u32_ty, &[found, wv, old])?;
+            emit_op(&mut ins, OP_STORE, &[cv, sel]);
+        }
+        let (pl, ph) = emit_add64(self, &mut ins, x, y, ws[4], ws[5])?;
+        let sink0 = emit_word(self, &mut ins, ic[0], 6)?;
+        let sink1 = emit_word(self, &mut ins, ic[0], 7)?;
+        let gl = emit_val(self, &mut ins, OP_SELECT, t.u32_ty, &[found, pl, sink0])?;
+        let gh = emit_val(self, &mut ins, OP_SELECT, t.u32_ty, &[found, ph, sink1])?;
+        let got = emit_access(self, &mut ins, gl, gh)?;
+        let kept = emit_val(
+            self,
+            &mut ins,
+            OP_SELECT,
+            t.u32_ty,
+            &[found, got, t.u_consts[&0]],
+        )?;
+        ins.push(vec![
+            (6u32 << 16) | u32::from(OP_VECTOR_INSERT_DYNAMIC),
+            t.v4,
+            acc2,
+            acc,
+            kept,
+            k0,
+        ]);
+        ins.push(vec![
+            (5u32 << 16) | u32::from(OP_IADD),
+            t.u32_ty,
+            k1,
+            k0,
+            t.u_consts[&1],
+        ]);
+        let n_const = self.add_const(t.u32_ty, n as u32)?;
+        let more2 = emit_val(self, &mut ins, OP_ULESS_THAN, t.bty, &[k1, n_const])?;
+        emit_op(&mut ins, OP_BRANCH, &[lbl_lc]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_lc]);
+        emit_op(&mut ins, OP_BRANCH_CONDITIONAL, &[more2, lbl_lh, lbl_lm]);
+        emit_op(&mut ins, OP_LABEL, &[lbl_lm]);
+        emit_op(&mut ins, OP_BRANCH, &[lbl_m]);
+
+        emit_op(&mut ins, OP_LABEL, &[lbl_m]);
+        let ret = emit_val(self, &mut ins, OP_PHI, t.v4, &[hr, lbl_hot, acc2, lbl_lm])?;
+        emit_op(&mut ins, OP_RETURN_VALUE, &[ret]);
+        emit_op(&mut ins, OP_FUNCTION_END, &[]);
+        self.ins.extend(ins);
+        Ok(fid)
     }
 
     fn vec4_const(&mut self, f32_ty: u32, vals: [f32; 4]) -> Result<u32, SpvError> {

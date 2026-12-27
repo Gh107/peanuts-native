@@ -643,3 +643,250 @@ fn cyclic_array_types_fail_safely_and_unaligned_ffi_args_work() {
     );
     unsafe { spvn_free(handle) };
 }
+
+fn build_raw_load_spv(version: u32, extra_pair: bool) -> (Vec<u8>, u32, u32) {
+    let mut b = SpvBuilder::new();
+    b.cap(1); // Shader
+    b.cap(11); // Int64
+    b.cap(5347); // PhysicalStorageBufferAddresses
+    b.ext("SPV_KHR_physical_storage_buffer");
+    b.push(14, &[5348, 1]); // PhysicalStorageBuffer64 GLSL450
+
+    let void = b.ty_void();
+    let bty = b.ty_bool();
+    let u32t = b.ty_int(32, 0);
+    let u64t = b.ty_int(64, 0);
+    let v2u = b.ty_vec(u32t, 2);
+    let rt_u32 = b.id();
+    b.push(29, &[rt_u32, u32t]);
+    let map_st = b.ty_struct(&[rt_u32]);
+    let io_st = b.ty_struct(&[rt_u32]);
+    let word_st = b.ty_struct(&[u32t]);
+    let p_sb_st = b.ty_ptr(12, map_st);
+    let p_sb_u32 = b.ty_ptr(12, u32t);
+    let p_io_st = b.ty_ptr(12, io_st);
+    let p_psb_st = b.ty_ptr(5349, word_st);
+    let p_psb_u32 = b.ty_ptr(5349, u32t);
+    let fn_helper = b.ty_fn(u32t, &[u32t, u32t]);
+    let fn_main = b.ty_fn(void, &[]);
+
+    let c0 = b.const_u32(u32t, 0);
+    let c1 = b.const_u32(u32t, 1);
+    let c2 = b.const_u32(u32t, 2);
+    let c3 = b.const_u32(u32t, 3);
+    let c4 = b.const_u32(u32t, 4);
+    let c8 = b.const_u32(u32t, 8);
+    let c12 = b.const_u32(u32t, 12);
+
+    let map_var = b.var(p_sb_st, 12);
+    let io_var = b.var(p_io_st, 12);
+    let helper = b.id();
+    let main = b.id();
+
+    b.entry_point(5, main, "main", &[map_var, io_var]);
+    b.exec_mode(main, 17, &[1, 1, 1]);
+    b.name(helper, "gload");
+    b.decorate(rt_u32, 6, &[4]); // ArrayStride 4
+    b.decorate(map_st, 2, &[]); // Block
+    b.member_decorate(map_st, 0, 35, &[0]); // Offset 0
+    b.decorate(io_st, 2, &[]); // Block
+    b.member_decorate(io_st, 0, 35, &[0]); // Offset 0
+    b.decorate(word_st, 2, &[]); // Block
+    b.member_decorate(word_st, 0, 35, &[0]); // Offset 0
+    b.decorate(map_var, 34, &[0]); // DescriptorSet 0
+    b.decorate(map_var, 33, &[0]); // Binding 0
+    b.decorate(map_var, 24, &[]); // NonWritable
+    b.decorate(io_var, 34, &[0]); // DescriptorSet 0
+    b.decorate(io_var, 33, &[1]); // Binding 1
+
+    // Helper: uint gload(uint lo, uint hi)
+    b.push(54, &[u32t, helper, 0, fn_helper]);
+    let p_lo = b.id();
+    let p_hi = b.id();
+    b.push(55, &[u32t, p_lo]);
+    b.push(55, &[u32t, p_hi]);
+    let lh = b.id();
+    let l_hit = b.id();
+    let l_miss = b.id();
+    b.push(248, &[lh]);
+    let tp = b.id();
+    b.push(65, &[p_sb_u32, tp, map_var, c0, c0]);
+    let tw = b.id();
+    b.push(61, &[u32t, tw, tp]);
+    let ok = b.id();
+    b.push(171, &[bty, ok, tw, c0]);
+    b.push(250, &[ok, l_hit, l_miss]);
+    b.push(248, &[l_hit]);
+    let pv = b.id();
+    b.push(80, &[v2u, pv, p_lo, p_hi]);
+    let pa = b.id();
+    b.push(124, &[u64t, pa, pv]);
+    let pstr = b.id();
+    b.push(120, &[p_psb_st, pstr, pa]);
+    let pw = b.id();
+    b.push(65, &[p_psb_u32, pw, pstr, c0]);
+    let ld = b.id();
+    b.push(61, &[u32t, ld, pw, 0x2, 4]); // Aligned 4
+    b.push(254, &[ld]);
+    b.push(248, &[l_miss]);
+    b.push(254, &[c0]);
+    b.push(56, &[]);
+
+    // Entry point: 4-word run, non-local store, optional 2-word run.
+    b.push(54, &[void, main, 0, fn_main]);
+    let lm = b.id();
+    b.push(248, &[lm]);
+    let p0 = b.id();
+    b.push(65, &[p_sb_u32, p0, io_var, c0, c0]);
+    let lo = b.id();
+    b.push(61, &[u32t, lo, p0]);
+    let p1 = b.id();
+    b.push(65, &[p_sb_u32, p1, io_var, c0, c1]);
+    let hi = b.id();
+    b.push(61, &[u32t, hi, p1]);
+
+    let mk_addr = |b: &mut SpvBuilder, off_c: u32| -> (u32, u32) {
+        let al = b.id();
+        b.push(128, &[u32t, al, lo, off_c]);
+        let lt = b.id();
+        b.push(176, &[bty, lt, al, lo]);
+        let cy = b.id();
+        b.push(169, &[u32t, cy, lt, c1, c0]);
+        let ah = b.id();
+        b.push(128, &[u32t, ah, hi, cy]);
+        (al, ah)
+    };
+    let (lo1, hi1) = mk_addr(&mut b, c4);
+    let (lo2, hi2) = mk_addr(&mut b, c8);
+    let (lo3, hi3) = mk_addr(&mut b, c12);
+
+    let r0 = b.id();
+    b.push(57, &[u32t, r0, helper, lo, hi]);
+    let r1 = b.id();
+    b.push(57, &[u32t, r1, helper, lo1, hi1]);
+    let r2 = b.id();
+    b.push(57, &[u32t, r2, helper, lo2, hi2]);
+    let r3 = b.id();
+    b.push(57, &[u32t, r3, helper, lo3, hi3]);
+    let s1 = b.id();
+    b.push(128, &[u32t, s1, r0, r1]);
+    let s2 = b.id();
+    b.push(128, &[u32t, s2, r2, r3]);
+    let sum = b.id();
+    b.push(128, &[u32t, sum, s1, s2]);
+    let p2 = b.id();
+    b.push(65, &[p_sb_u32, p2, io_var, c0, c2]);
+    b.push(62, &[p2, sum]);
+
+    if extra_pair {
+        let q0 = b.id();
+        b.push(57, &[u32t, q0, helper, lo, hi]);
+        let q1 = b.id();
+        b.push(57, &[u32t, q1, helper, lo1, hi1]);
+        let qsum = b.id();
+        b.push(128, &[u32t, qsum, q0, q1]);
+        let p3 = b.id();
+        b.push(65, &[p_sb_u32, p3, io_var, c0, c3]);
+        b.push(62, &[p3, qsum]);
+    }
+    b.push(253, &[]);
+    b.push(56, &[]);
+
+    let mut words = vec![SPIRV_MAGIC, version, 0, b.bound, 0];
+    for x in &b.ins {
+        words.extend_from_slice(x);
+    }
+    let mut out = Vec::with_capacity(words.len() * 4);
+    for w in words {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    (out, map_var, helper)
+}
+
+#[test]
+fn cache_raw_loads_transforms_runs_and_updates_spirv14_entry() {
+    // 1. mode=0 / ntables=0 -> no-op
+    let (bytes, map_var, helper) = build_raw_load_spv(0x0001_0400, true);
+    let mut m0 = SpvModule::parse(&bytes).unwrap();
+    assert_eq!(m0.cache_raw_loads_mode(0, 1).unwrap(), 0);
+    assert_eq!(m0.cache_raw_loads_mode(1, 0).unwrap(), 0);
+    assert_eq!(m0.cache_raw_loads_tables(&[]).unwrap(), 0);
+    assert_eq!(m0.to_bytes(), bytes);
+
+    // 2. Real raw helper + 6 calls (4-word run + 2-word run) in SPIR-V 1.4
+    let mut m = SpvModule::parse(&bytes).unwrap();
+    let orig_itf_len = m.interface().unwrap().len();
+    let replaced = m
+        .call_pass(P_CACHE_RAW_LOADS, &[1, 1, i64::from(map_var)])
+        .unwrap();
+    assert_eq!(replaced, 6);
+
+    // Dead helper and its OpName removed
+    assert!(
+        !m.ins
+            .iter()
+            .any(|x| (x[0] & 0xffff) == 54 && x[2] == helper),
+        "dead helper function must be removed"
+    );
+    assert!(
+        !m.ins
+            .iter()
+            .any(|x| (x[0] & 0xffff) == 5 && x.get(1) == Some(&helper)),
+        "dead helper OpName must be removed"
+    );
+
+    // 6 Private u32 cache vars added (init 0xffffffff x2, 0 x4) and listed in OpEntryPoint
+    let priv_vars: Vec<&Vec<u32>> = m
+        .ins
+        .iter()
+        .filter(|x| (x[0] & 0xffff) == 59 && x.get(3) == Some(&6))
+        .collect();
+    assert_eq!(priv_vars.len(), 6);
+    for (k, v) in priv_vars.iter().enumerate() {
+        assert_eq!(v.len(), 5, "cache var must have initializer");
+        let init_c = m
+            .ins
+            .iter()
+            .find(|x| (x[0] & 0xffff) == 43 && x[2] == v[4])
+            .expect("cache var initializer must be OpConstant");
+        assert_eq!(init_c[3], if k < 2 { 0xffff_ffff } else { 0 });
+    }
+    let new_itf = m.interface().unwrap();
+    assert_eq!(new_itf.len(), orig_itf_len + 6);
+    for v in &priv_vars {
+        assert!(
+            new_itf.contains(&v[2]),
+            "SPIR-V 1.4 entry point must list cache var {}",
+            v[2]
+        );
+    }
+
+    // Re-parse succeeds and 2 cached-load calls exist (one 4-word, one 2-word)
+    let out_bytes = m.to_bytes();
+    let reparsed = SpvModule::parse(&out_bytes).unwrap();
+    let call_count = reparsed
+        .ins
+        .iter()
+        .filter(|x| (x[0] & 0xffff) == 57)
+        .count();
+    assert_eq!(call_count, 2);
+
+    // 3. Verify below GMEM_CACHE_MIN_CALLS (3 calls) -> no-op
+    let (few_bytes, few_map, few_helper) = build_raw_load_spv(0x0001_0400, false);
+    let mut mf = SpvModule::parse(&few_bytes).unwrap();
+    // Drop one call from main (leaving 3 calls).
+    let mut dropped = false;
+    mf.ins.retain(|x| {
+        if !dropped && (x[0] & 0xffff) == 57 && x[3] == few_helper {
+            dropped = true;
+            return false;
+        }
+        true
+    });
+    assert_eq!(mf.cache_raw_loads_tables(&[few_map]).unwrap(), 0);
+    assert!(
+        mf.ins
+            .iter()
+            .any(|x| (x[0] & 0xffff) == 54 && x[2] == few_helper)
+    );
+}
