@@ -14,12 +14,13 @@
 //! A mesh draw the look did not cover ends the pass, and the look begins again there.
 
 use super::copies::{Address, Copying, Scale, copying};
+use crate::diag::{PN_VKB_WORK_MEMU, pn_vkb_work_begins, pn_vkb_work_ends};
 use rt_ir::*;
 use rt_rendergraph::PN_RG_END_MESH;
 use rt_rendergraph::replay::pn_rg_mesh_stop;
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr::null;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 const HERE: &CStr = c"meshes.rs";
@@ -50,6 +51,23 @@ const BATCH_TASK: c_int = 3;
 const BATCH_DISTRIBUTE: c_int = 4;
 const BATCH_RUN: c_int = 5;
 const BATCH_END: c_int = 6;
+
+/// State records read by task/mesh compute emulation (`vka_walk`, `stage_writes`, `vka_drv_fill`, `vka_memu_batch`).
+/// Strictly graphics-only state records (`OP_BIND_STATE`, `OP_BIND_V*`, `OP_STENCIL`, `OP_POLY_OFFSET`, `OP_VIEWPORTS`,
+/// `OP_DEPTH_*`, `OP_VP_SWIZZLE`, `OP_BLEND_COLOR`, `OP_ALPHA_REF`, `OP_PRIM_RESTART`, `OP_PATCH_SIZE`, `OP_RAST_DISCARD`,
+/// `OP_TF_*`) and non-state records (`OP_SCISSOR`, `OP_DISCARD`, `OP_TILED_CACHE`) are skipped during look-ahead walks.
+/// `vka_depth_zero()` is a device-level queue flag not modified by any state record.
+const MEMU_STATE_OPS: u64 = (1u64 << OP_BIND_PROGRAM)
+    | (1u64 << OP_BIND_UBO)
+    | (1u64 << OP_BIND_UBO_SMALL)
+    | (1u64 << OP_BIND_SSBO)
+    | (1u64 << OP_BIND_TEX)
+    | (1u64 << OP_BIND_TEX1)
+    | (1u64 << OP_BIND_SAMP)
+    | (1u64 << OP_BIND_IMG)
+    | (1u64 << OP_SET_TEX_POOL)
+    | (1u64 << OP_SET_SAMP_POOL)
+    | (1u64 << OP_PUSH_CONST);
 
 /// What the look needs of the replay beside the clears' and the copies' callbacks.
 #[repr(C)]
@@ -477,7 +495,7 @@ impl PnVkbMeshHost {
                     }
                     n += 1;
                 }
-            } else if r.op != OP_DRAW_IDX && how != Walk::Any {
+            } else if r.op < 64 && (MEMU_STATE_OPS >> r.op) & 1 != 0 && how != Walk::Any {
                 // SAFETY: a state record's payload.
                 unsafe { (self.state_takes)(r.op, r.payload()) };
             }
@@ -491,11 +509,13 @@ impl PnVkbMeshHost {
     }
 
     fn look(&self, d: &PnVkbMeshDraw) {
+        let began = pn_vkb_work_begins();
         // SAFETY: the replay's flag.
         unsafe { *d.covered = true };
         // (also with no mesh draw ahead: a draw of the last batch that the replay passed over is not taken later)
         self.all(BATCH_BEGIN);
         if d.skip {
+            pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
             return;
         }
         // SAFETY: null or the draw and command-list record header `[op, size]`.
@@ -507,6 +527,7 @@ impl PnVkbMeshHost {
                 op == OP_DRAW && size >= 8
             };
         if (!on_mesh && self.walk(d, Walk::Any) == 0) || self.walk(d, Walk::Phase(BATCH_ADD)) == 0 {
+            pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
             return;
         }
         let has_task = self.all(BATCH_SETUP) != 0;
@@ -516,23 +537,28 @@ impl PnVkbMeshHost {
         }
         self.walk(d, Walk::Phase(BATCH_RUN));
         self.all(BATCH_END);
+        pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
     }
 
     fn before(&self, x: &Copying<'_>, d: &PnVkbMeshDraw) {
-        static SUBMISSION: Mutex<u64> = Mutex::new(u64::MAX);
-        let last = {
-            let mut s = SUBMISSION.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::replace(&mut *s, d.submission)
-        };
+        static SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
+        let last = SUBMISSION.swap(d.submission, Relaxed);
         // SAFETY: the replay's flag; null or the draw; on the replay thread.
         unsafe {
             if last != d.submission {
                 *d.covered = false;
             }
-            let draw = d.draw.cast::<PDraw>().as_ref();
-            let missing =
-                || draw.is_some_and(|d| d.prim == PN_VKB_PRIM_MESH) && (self.has)(d.record) == 0;
-            if (x.p.pass_open)() == 0 {
+            let is_mesh = d
+                .draw
+                .cast::<PDraw>()
+                .as_ref()
+                .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH);
+            if !is_mesh && *d.covered {
+                return;
+            }
+            let pass_open = (x.p.pass_open)() != 0;
+            let missing = || is_mesh && (self.has)(d.record) == 0;
+            if !pass_open {
                 if !*d.covered || missing() {
                     self.look(d);
                 }
@@ -542,7 +568,9 @@ impl PnVkbMeshHost {
                 self.look(d);
             }
             // (after the look: a record met twice in one has an entry for each time)
-            (self.reached)(d.record);
+            if is_mesh {
+                (self.reached)(d.record);
+            }
         }
     }
 }
@@ -1898,5 +1926,237 @@ mod tests {
         assert_eq!(LOOK_PHASES.with(|p| p.borrow().clone()), vec![BATCH_BEGIN]);
         assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 0);
         assert!(WALK_SAME_RT.with(|s| s.borrow().is_empty()));
+    }
+
+    thread_local! {
+        static TAKEN_OPS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        static BEFORE_EVENTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+        static PASS_OPEN_RET: std::cell::Cell<c_int> = const { std::cell::Cell::new(0) };
+    }
+
+    unsafe extern "C" fn rec_state_takes(op: u32, _: *const c_void) {
+        TAKEN_OPS.with(|v| v.borrow_mut().push(op));
+    }
+    unsafe extern "C" fn rec_pass_open() -> c_int {
+        BEFORE_EVENTS.with(|v| v.borrow_mut().push("pass_open"));
+        PASS_OPEN_RET.with(|c| c.get())
+    }
+    unsafe extern "C" fn rec_has(_: *const u8) -> c_int {
+        BEFORE_EVENTS.with(|v| v.borrow_mut().push("has"));
+        1
+    }
+    unsafe extern "C" fn rec_reached(_: *const u8) {
+        BEFORE_EVENTS.with(|v| v.borrow_mut().push("reached"));
+    }
+
+    #[test]
+    fn walk_skips_graphics_only_state_ops_and_keeps_memu_ops() {
+        let kept = [
+            OP_BIND_PROGRAM,
+            OP_BIND_UBO,
+            OP_BIND_UBO_SMALL,
+            OP_BIND_SSBO,
+            OP_BIND_TEX,
+            OP_BIND_TEX1,
+            OP_BIND_SAMP,
+            OP_BIND_IMG,
+            OP_SET_TEX_POOL,
+            OP_SET_SAMP_POOL,
+            OP_PUSH_CONST,
+        ];
+        let skipped = [
+            OP_BIND_STATE,
+            OP_BIND_VATTR,
+            OP_BIND_VSTREAM,
+            OP_BIND_VBUF,
+            OP_BIND_VBUF1,
+            OP_STENCIL,
+            OP_POLY_OFFSET,
+            OP_VIEWPORTS,
+            OP_DEPTH_RANGE,
+            OP_DEPTH_CLAMP,
+            OP_VP_SWIZZLE,
+            OP_BLEND_COLOR,
+            OP_ALPHA_REF,
+            OP_PRIM_RESTART,
+            OP_PATCH_SIZE,
+            OP_RAST_DISCARD,
+            OP_TF_BIND,
+            OP_SCISSOR,
+        ];
+        let mut stream = Vec::new();
+        let dummy = 0u64;
+        for &op in skipped.iter().chain(kept.iter()) {
+            push_rec(&mut stream, op, &dummy);
+        }
+        push_rec(&mut stream, OP_DRAW, &mesh_draw_rec(1));
+        stream.extend_from_slice(&OP_END.to_ne_bytes());
+        stream.extend_from_slice(&8u32.to_ne_bytes());
+
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: rec_state_takes,
+            batch: walk_batch,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d = PnVkbMeshDraw {
+            record: stream.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 1,
+            skip: false,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+        TAKEN_OPS.with(|v| v.borrow_mut().clear());
+        WALK_CALLS.with(|c| c.borrow_mut().clear());
+        WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 1);
+        assert_eq!(TAKEN_OPS.with(|v| v.borrow().clone()), kept);
+    }
+
+    #[test]
+    fn before_fast_exits_covered_non_mesh_and_reaches_mesh() {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&OP_END.to_ne_bytes());
+        stream.extend_from_slice(&8u32.to_ne_bytes());
+
+        let exec = PnVkbExecHost {
+            cfg: stub_cfg,
+            live: stub_live,
+            log: stub_log,
+            red: stub_red,
+            red_repeat: stub_red_repeat,
+            now: stub_u64,
+            guest_now: stub_u64,
+            store: stub_store,
+            event: stub_event,
+            zero_counters: stub_bool,
+            report_times: stub_report_times,
+            floor_done: stub_done,
+            floor_span: stub_span,
+            sync_log: stub_bool,
+            shadow_on: stub_cint,
+            shadow_done: stub_shadow_done,
+        };
+        let clear = PnVkbClearHost {
+            cmd: stub_cmd,
+            end_pass: stub_end_pass,
+            prepare: stub_noop,
+            rescale: stub_pass_open,
+            in_pass: stub_in_pass,
+            image: stub_img,
+            own: stub_own,
+            view: stub_view,
+            written: stub_written,
+            operation: stub_noop,
+            as_target: stub_as_target,
+            barrier: stub_barrier,
+            barrier_from: stub_barrier_from,
+            clear_only: stub_clear_only,
+            clear_end: stub_clear_end,
+            pipeline_changed: stub_noop,
+        };
+        let copy_host = PnVkbCopyHost {
+            gpu_run: stub_gpu_run,
+            scratch: stub_scratch,
+            gpu_copies: stub_gpu_copies,
+            gpu_fills: stub_gpu_fills,
+            gpu_updates: stub_gpu_updates,
+            gpu_writes: stub_gpu_writes,
+            read_as_gpu: stub_read_addr,
+            read_now: stub_read_addr,
+            shadow_reads: stub_shadow,
+            shadow_writes: stub_shadow,
+            image: stub_img_copy,
+            make_plain: stub_make_plain,
+            unscale: stub_unscale,
+            scale: stub_scale,
+            complete: stub_complete,
+            mirror: stub_mirror,
+            mirror_copy: stub_mirror_copy,
+            written_part: stub_written_part,
+            lay_out: stub_lay_out,
+            decode: stub_decode,
+            pass_open: rec_pass_open,
+            flush_updates: stub_noop,
+            submit_and_wait: stub_pass_open,
+            decoded: std::ptr::null(),
+        };
+        // SAFETY: plain function-pointer/integer struct, never invokes device fns.
+        let dev: Device = unsafe { std::mem::zeroed() };
+        let ctx = Copying {
+            h: &exec,
+            c: &clear,
+            p: &copy_host,
+            d: &dev,
+            t: Scale::default(),
+        };
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: stub_state_takes,
+            batch: stub_batch,
+            has: rec_has,
+            reached: rec_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+
+        // First call on submission 42 with pass closed sets covered = true via look().
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d_idx = PnVkbMeshDraw {
+            record: stream.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 42,
+            skip: true,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+        PASS_OPEN_RET.with(|c| c.set(0));
+        BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
+        host.before(&ctx, &d_idx);
+        assert!(covered);
+        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), vec!["pass_open"]);
+
+        // Second call (same submission, pass open, covered non-mesh) fast-exits with zero callbacks.
+        PASS_OPEN_RET.with(|c| c.set(1));
+        BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
+        host.before(&ctx, &d_idx);
+        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), Vec::<&str>::new());
+
+        // Third call (same submission, pass closed, covered non-mesh) also fast-exits with zero callbacks.
+        PASS_OPEN_RET.with(|c| c.set(0));
+        BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
+        host.before(&ctx, &d_idx);
+        assert_eq!(BEFORE_EVENTS.with(|v| v.borrow().clone()), Vec::<&str>::new());
+
+        // Mesh draw on the same submission (pass open) checks pass_open, has, and reached.
+        let mesh_dw = mesh_draw_rec(1);
+        let d_mesh = PnVkbMeshDraw {
+            draw: (&raw const mesh_dw).cast(),
+            ..d_idx
+        };
+        PASS_OPEN_RET.with(|c| c.set(1));
+        BEFORE_EVENTS.with(|v| v.borrow_mut().clear());
+        host.before(&ctx, &d_mesh);
+        assert_eq!(
+            BEFORE_EVENTS.with(|v| v.borrow().clone()),
+            vec!["pass_open", "has", "reached"]
+        );
     }
 }
