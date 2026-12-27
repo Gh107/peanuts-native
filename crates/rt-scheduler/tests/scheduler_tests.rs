@@ -278,12 +278,11 @@ fn conceal_fades_out_and_back_in() {
 }
 
 #[test]
-fn conceal_more_than_eight_channels_zero_fills() {
+fn conceal_leaves_more_than_eight_channels_alone() {
     let mut c = PnAudioConceal::default();
     let mut buf = vec![7i16; 3 * 10];
     c.fill(&mut buf, 1, 2, 10);
-    assert!(buf[..10].iter().all(|&v| v == 7));
-    assert!(buf[10..].iter().all(|&v| v == 0));
+    assert!(buf.iter().all(|&v| v == 7));
     assert_eq!(c, PnAudioConceal::default());
 }
 
@@ -472,7 +471,7 @@ fn conceal_fade_out_spans_short_callbacks() {
 }
 
 #[test]
-fn conceal_clears_only_the_requested_gap_after_the_fade() {
+fn conceal_writes_only_the_fade() {
     let mut c = PnAudioConceal {
         out_pos: PN_AUDIO_CONCEAL_FRAMES - 2,
         ..Default::default()
@@ -481,15 +480,15 @@ fn conceal_clears_only_the_requested_gap_after_the_fade() {
     let mut buf = [123i16; 18];
     c.fill(&mut buf, 0, 8, 2);
     assert_eq!(&buf[..2], &[10, -20]);
-    assert_eq!(&buf[2..16], &[0; 14]);
-    assert_eq!(&buf[16..], &[123; 2]);
+    assert_eq!(&buf[2..4], &[0; 2], "the end of the fade");
+    assert_eq!(&buf[4..], &[123; 14], "the caller's silence");
     assert_eq!(c.out_pos, PN_AUDIO_CONCEAL_FRAMES + 6);
     assert_eq!(c.ramp_in, PN_AUDIO_CONCEAL_FRAMES);
 
     c.out_pos = u32::MAX;
     buf.fill(123);
     c.fill(&mut buf, 0, 9, 2);
-    assert_eq!(buf, [0; 18]);
+    assert_eq!(buf, [123; 18]);
     assert_eq!(c.out_pos, u32::MAX);
 }
 
