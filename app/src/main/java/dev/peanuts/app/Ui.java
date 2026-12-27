@@ -134,55 +134,8 @@ public final class Ui {
         t.setTextColor(col(t.getContext(), colorRes));
     }
 
-    /**
-     * Details, closed by default: a "Details" text button that opens the technical part of a message (file paths, a tool's last error line, build IDs, the logs'
-     * folder) as selectable text with Copy, so the main text stays short and plain and the rest can still be read, copied and sent with a report. set("") hides it all
-     */
-    static final class Details extends LinearLayout {
-        final Button toggle;
-        final TextView text;
-        final Button copy;
-
-        Details(Context c) {
-            super(c);
-            setOrientation(VERTICAL);
-            toggle = button(c, "Details", Kind.QUIET, v -> open(!isOpen()));
-            toggle.setPadding(dp(c, 4), 0, dp(c, 4), 0);
-            addView(toggle, wrap());
-            text = small(c, "");
-            text.setTextIsSelectable(true);
-            text.setVisibility(GONE);
-            addView(text, fill());
-            copy = button(c, "Copy details", Kind.QUIET, v -> {
-                android.content.ClipboardManager cm = c.getSystemService(android.content.ClipboardManager.class);
-                if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Peanuts Native details", text.getText()));   // rebrand
-                android.widget.Toast.makeText(c, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
-            });
-            copy.setPadding(dp(c, 4), 0, dp(c, 4), 0);
-            copy.setVisibility(GONE);
-            addView(copy, wrap());
-            open(false);
-        }
-
-        boolean isOpen() { return text.getVisibility() == VISIBLE; }
-
-        void open(boolean on) {
-            text.setVisibility(on ? VISIBLE : GONE);
-            copy.setVisibility(on ? VISIBLE : GONE);
-            toggle.setText(on ? "Hide details" : "Details");
-            toggle.setContentDescription(on ? "Hide details" : "Show details");
-        }
-
-        /** The details to show (the view hides when there are none); an open view stays open */
-        Details set(CharSequence s) {
-            boolean none = s == null || s.length() == 0;
-            if (!none && !s.toString().contentEquals(text.getText())) text.setText(s);
-            setVisibility(none ? GONE : VISIBLE);
-            return this;
-        }
-    }
-
-    static Details details(Context c, CharSequence s) { return new Details(c).set(s); }
+    /** Details, closed by default (dev.peanuts.ui.PUi.Details), with this class's click on its buttons */
+    static dev.peanuts.ui.PUi.Details details(Context c, CharSequence s) { return new dev.peanuts.ui.PUi.Details(c, dev.peanuts.ui.Feel::button).set(s); }
 
     /** What went wrong, never null: an error without words of its own (a file that ends too early has none) read as "it went well" where null means that */
     static String why(Exception e) {
@@ -201,16 +154,7 @@ public final class Ui {
     }
 
     /** A small warning chip ("! Pack from other tools") whose tap shows the whole sentence in a small dialog */
-    static TextView warnChip(Activity a, CharSequence s, CharSequence title, CharSequence message) {
-        TextView t = text(a, "!  " + s, 12, R.color.pn_text, 600);
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, col(a, R.color.pn_warn_tint), dp(a, 999), 0, 0));
-        t.setPadding(dp(a, 10), dp(a, 5), dp(a, 12), dp(a, 5));
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setContentDescription(s + ": tap for details");
-        t.setOnClickListener(v -> new dev.peanuts.ui.Sheet(a).setTitle(title).setMessage(message).setPositiveButton("OK", null).show());
-        return t;
-    }
+    static TextView warnChip(Activity a, CharSequence s, CharSequence title, CharSequence message) { return dev.peanuts.ui.PUi.warnChip(a, s, title, message); }
 
     /** A game's tile: the first letter of its name on banana yellow, rounded */
     static TextView tile(Context c, String name, int sizeDp) {

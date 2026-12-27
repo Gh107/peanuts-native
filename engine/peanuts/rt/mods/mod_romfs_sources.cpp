@@ -35,6 +35,37 @@ namespace Core::Mods {
 
 namespace {
 
+struct CachedRoot {
+    u64 program_id = 0;
+    FileSys::VirtualFile game_file; // identity of the boot the root belongs to
+    bool tried = false;
+    FileSys::VirtualDir root;
+};
+
+// Never destroyed: a chain's host files refer back to the System's filesystem, which is gone by
+// the time static destructors run at exit.
+struct Cache {
+    std::mutex mutex;
+    CachedRoot base;
+    CachedRoot aoc;
+};
+Cache& GetCache() {
+    static Cache* const cache = new Cache;
+    return *cache;
+}
+
+#if PNRT // PNRT: no loader / content provider; "base:" is the host's romfs directory, "aoc:" none
+FileSys::VirtualDir BuildBase(Core::System& system, u64 program_id) {
+    auto root = system.RomfsBaseRoot(); // PNRT: without the mods' folders
+    LOG_INFO(Core, "DSMod: base romfs of {:016X} {} (host directory)", program_id,
+             root ? "opened" : "unavailable");
+    return root;
+}
+
+FileSys::VirtualDir BuildAoc(Core::System&, u64 program_id) {
+    return PnShim::AocRoot(program_id); // PNRT: the lowest add-on content index the host mounts (DM_AOC_DIR)
+}
+#else
 /// Serialises reads of one private storage chain: its cipher and table layers keep state across
 /// a read, and asset workers, the tick thread and module threads all read it. Long reads go in
 /// chunks so no reader waits for more than one. (Same approach as mod_assets.cpp's romfs.)
@@ -89,25 +120,6 @@ private:
     mutable std::mutex mutex;
 };
 
-struct CachedRoot {
-    u64 program_id = 0;
-    FileSys::VirtualFile game_file; // identity of the boot the root belongs to
-    bool tried = false;
-    FileSys::VirtualDir root;
-};
-
-// Never destroyed: a chain's host files refer back to the System's filesystem, which is gone by
-// the time static destructors run at exit.
-struct Cache {
-    std::mutex mutex;
-    CachedRoot base;
-    CachedRoot aoc;
-};
-Cache& GetCache() {
-    static Cache* const cache = new Cache;
-    return *cache;
-}
-
 FileSys::VirtualDir Extract(FileSys::VirtualFile raw) {
     return raw ? FileSys::ExtractRomFS(std::make_shared<SerialRomfsFile>(std::move(raw))) : nullptr;
 }
@@ -117,18 +129,6 @@ double MsSince(std::chrono::steady_clock::time_point started) {
         .count();
 }
 
-#if PNRT // PNRT: no loader / content provider; "base:" is the host's romfs directory, "aoc:" none
-FileSys::VirtualDir BuildBase(Core::System& system, u64 program_id) {
-    auto root = system.RomfsBaseRoot(); // PNRT: without the mods' folders
-    LOG_INFO(Core, "DSMod: base romfs of {:016X} {} (host directory)", program_id,
-             root ? "opened" : "unavailable");
-    return root;
-}
-
-FileSys::VirtualDir BuildAoc(Core::System&, u64 program_id) {
-    return PnShim::AocRoot(program_id); // PNRT: the lowest add-on content index the host mounts (DM_AOC_DIR)
-}
-#else
 FileSys::VirtualDir BuildBase(Core::System& system, u64 program_id) {
     const auto started = std::chrono::steady_clock::now();
     FileSys::VirtualFile raw;

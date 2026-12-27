@@ -8,7 +8,7 @@
 
 /// Frames of each fade (3 ms at 48 kHz).
 pub const PN_AUDIO_CONCEAL_FRAMES: u32 = 144;
-/// More channels than this: the gap is zero-filled, as without concealment.
+/// More channels than this: the gap stays silent, as without concealment.
 pub const PN_AUDIO_CONCEAL_MAX_CHANNELS: usize = 8;
 
 /// The state of one output: the last frame played and the frames still to fade in. Owned by the
@@ -26,7 +26,8 @@ pub struct PnAudioConceal {
 impl PnAudioConceal {
     /// `buf` holds `data` frames of real samples followed by `gap` frames that were not there, PCM16
     /// interleaved with `ch` channels: the data fades in after an earlier gap, the gap fades out from
-    /// the last frame. `buf` must hold `(data + gap) * ch` samples.
+    /// the last frame. `buf` must hold `(data + gap) * ch` samples, and the caller has zeroed the gap: only the fade is
+    /// written there.
     pub fn fill(&mut self, buf: &mut [i16], data: usize, gap: usize, ch: usize) {
         let total = (data + gap) * ch;
         assert!(
@@ -36,11 +37,7 @@ impl PnAudioConceal {
             data + gap,
             ch
         );
-        if ch == 0 {
-            return;
-        }
-        if ch > PN_AUDIO_CONCEAL_MAX_CHANNELS {
-            buf[data * ch..total].fill(0);
+        if ch == 0 || ch > PN_AUDIO_CONCEAL_MAX_CHANNELS {
             return;
         }
         let n = PN_AUDIO_CONCEAL_FRAMES as i32;
@@ -64,15 +61,13 @@ impl PnAudioConceal {
         // Only the remaining fade needs per-channel arithmetic, even across callbacks.
         let remaining = PN_AUDIO_CONCEAL_FRAMES.saturating_sub(self.out_pos) as usize;
         let fade = gap.min(remaining);
-        let missing = &mut buf[data * ch..total];
-        let (ramp, silence) = missing.split_at_mut(fade * ch);
+        let ramp = &mut buf[data * ch..(data + fade) * ch];
         for (f, frame) in ramp.chunks_exact_mut(ch).enumerate() {
             let k = (remaining - 1 - f) as i32;
             for (sample, &last) in frame.iter_mut().zip(&self.last) {
                 *sample = (last as i32 * k / n) as i16;
             }
         }
-        silence.fill(0);
         self.out_pos = self
             .out_pos
             .saturating_add(gap.min(u32::MAX as usize) as u32);
@@ -80,7 +75,7 @@ impl PnAudioConceal {
     }
 }
 
-/// C entry: `buf` holds `(data + gap) * ch` samples.
+/// C entry: `buf` holds `(data + gap) * ch` samples, those of the gap zeroed.
 /// # Safety
 /// `c` is null or points to a valid state; `buf` is null or valid for reads and writes of `(data + gap) * ch` samples and does not
 /// overlap `*c`.

@@ -437,7 +437,7 @@ class Parts(unittest.TestCase):
 
     def test_the_shared_builders_ask_for_their_parts(self):
         """Every surface Ui and PUi make goes through ThemeParts; a plain round() is left only where no part applies (a mark's dot, a divider)"""
-        want = {'Ui.java': {'CARD': 2, 'INNER': 1, 'TILE': 1, 'PILL': 6, 'ROW': 4, 'TAB': 1, 'TOPBAR': 1, 'COVER': 3, 'PRIMARY': 2},
+        want = {'Ui.java': {'CARD': 2, 'INNER': 1, 'TILE': 1, 'PILL': 5, 'ROW': 4, 'TAB': 1, 'TOPBAR': 1, 'COVER': 3, 'PRIMARY': 2},
                 'PUi.java': {'CARD': 1, 'INNER': 1, 'TILE': 1, 'PILL': 3, 'ROW': 2, 'TOPBAR': 1, 'COVER': 3, 'PRIMARY': 2}}
         for name, parts in want.items():
             java = self.src(name, name == 'Ui.java')

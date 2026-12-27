@@ -13,6 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try: import resource   # the child measures with it
+except ImportError: resource = None
+
 PACKER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKER))
 GAME = '01007BB017812000'   # shader_split loads a profile at import; any game's will do
@@ -53,7 +56,7 @@ try:
 except SystemExit as e: res = str(e.code)
 after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 print('RESULT', res)
-print('GROWTH', (after - before) // 1024)
+print('GROWTH', (after - before) // (1 << 20 if sys.platform == 'darwin' else 1024))   # bytes on macOS, KiB elsewhere
 '''
 
 
@@ -62,18 +65,21 @@ def child(kind, data):
         p = Path(t) / 'bomb'; p.write_bytes(data)
         r = subprocess.run([sys.executable, '-c', CHILD, str(PACKER), kind, str(p)], capture_output=True, text=True, env=dict(os.environ, DM_GAME=GAME))
     lines = dict(line.split(' ', 1) for line in r.stdout.splitlines() if line.startswith(('RESULT', 'GROWTH')))
-    return lines.get('RESULT', r.stdout + r.stderr), int(lines.get('GROWTH', 1 << 30)), r.stdout
+    if r.returncode or len(lines) != 2: raise AssertionError(f'the child ended with {r.returncode} and measured nothing:\n{r.stdout}{r.stderr}')
+    return lines['RESULT'], int(lines['GROWTH']), r.stdout
 
 
 class Bombs(unittest.TestCase):
     BOMB = 256 * MiB
 
+    @unittest.skipUnless(resource, 'no peak RSS here (the resource module)')
     def test_zstd_bomb_refused_by_unzs(self):
         data = zeros_frame(self.BOMB); self.assertLess(len(data), 64 << 10)
         res, growth, _ = child('unzs', data)
         self.assertLess(growth, 64, 'peak RSS grew by MiB')
         self.assertIn('/bomb: zstd stream expands beyond its 0x100000 byte budget', res)
 
+    @unittest.skipUnless(resource, 'no peak RSS here (the resource module)')
     def test_zstd_bomb_refused_by_unsized(self):
         data = struct.pack('<I', 1000) + zeros_frame(self.BOMB, size_flag=False)
         res, growth, out = child('unsized', data)
@@ -81,6 +87,7 @@ class Bombs(unittest.TestCase):
         self.assertEqual(res, 'len %d same True' % len(data))
         self.assertIn('the size prefix says 1000 bytes, the frame holds more', out)
 
+    @unittest.skipUnless(resource, 'no peak RSS here (the resource module)')
     def test_lz4_bomb_refused_by_unsized(self):
         data = struct.pack('<I', 1000) + lz4_zeros_frame(self.BOMB)
         self.assertIsNone(ss.frame_size(data[4:]))
@@ -88,6 +95,9 @@ class Bombs(unittest.TestCase):
         self.assertLess(growth, 64, 'peak RSS grew by MiB')
         self.assertEqual(res, 'len %d same True' % len(data))
         self.assertIn('the size prefix says 1000 bytes, the frame holds more', out)
+
+    def test_a_child_that_fails_is_no_measurement(self):
+        with mock.patch.dict(globals(), CHILD='raise SystemExit("broken")'), self.assertRaisesRegex(AssertionError, 'broken'): child('unzs', b'')
 
     def test_chain_over_its_budget_is_not_read(self):
         def chunk(c): return struct.pack('<I', len(c) + 4) + c

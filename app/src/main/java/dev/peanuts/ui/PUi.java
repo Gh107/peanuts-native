@@ -176,21 +176,24 @@ public final class PUi {
         public final TextView text;
         public final Button copy;
 
-        public Details(Context c) {
+        public Details(Context c) { this(c, l -> l); }
+
+        /** feel: what a button's listener is wrapped in (Feel.button) */
+        public Details(Context c, java.util.function.UnaryOperator<View.OnClickListener> feel) {
             super(c);
             setOrientation(VERTICAL);
-            toggle = button(c, "Details", Kind.QUIET, v -> open(!isOpen()));
+            toggle = button(c, "Details", Kind.QUIET, feel.apply(v -> open(!isOpen())));
             toggle.setPadding(dp(c, 4), 0, dp(c, 4), 0);
             addView(toggle, wrap());
             text = small(c, "");
             text.setTextIsSelectable(true);
             text.setVisibility(GONE);
             addView(text, fill());
-            copy = button(c, "Copy details", Kind.QUIET, v -> {
+            copy = button(c, "Copy details", Kind.QUIET, feel.apply(v -> {
                 android.content.ClipboardManager cm = c.getSystemService(android.content.ClipboardManager.class);
                 if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Peanuts Native details", text.getText()));   // rebrand
                 android.widget.Toast.makeText(c, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
-            });
+            }));
             copy.setPadding(dp(c, 4), 0, dp(c, 4), 0);
             copy.setVisibility(GONE);
             addView(copy, wrap());
