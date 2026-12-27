@@ -18,20 +18,78 @@ import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Toasts;
 
 /**
- * In-app sign-in sheet for OpenPak (email or handle, password, and optional two-step code). Built with
- * {@code dev.peanuts.ui.Sheet}. The password is copied into a {@code char[]}, immediately cleared from the input field,
- * sent once over HTTPS (or loopback for local tests), and zeroed in {@code finally}.
+ * Reusable in-app credentials and optional two-step verification sign-in sheet for any {@link OnlineProvider} that uses
+ * identifier/password authentication instead of browser OAuth. Built with {@code dev.peanuts.ui.Sheet}. The password
+ * is copied into a {@code char[]}, cleared from the input field immediately, passed once to the {@link Backend}, and
+ * zeroed in {@code finally}.
  */
-final class OpenPakSignInSheet {
-    private OpenPakSignInSheet() {}
+final class CredentialsSignInSheet {
+    private CredentialsSignInSheet() {}
 
-    static void show(Activity a, OpenPakProvider provider, String uid, Consumer<String> done) {
-        EditText email = new EditText(a);
-        email.setSingleLine(true);
-        email.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        email.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        email.setHint(OnlineText.EMAIL_OR_HANDLE);
-        email.setContentDescription(OnlineText.EMAIL_OR_HANDLE);
+    enum Status {
+        OK,
+        TWO_FACTOR_REQUIRED,
+        CREDENTIALS,
+        TWO_FACTOR_WRONG,
+        RATE_LIMITED,
+        DELETION_PENDING,
+        NETWORK,
+        FAILED
+    }
+
+    static final class Result {
+        final Status status;
+        final String challenge;
+
+        Result(Status status, String challenge) {
+            this.status = status;
+            this.challenge = challenge;
+        }
+
+        static Result ok() { return new Result(Status.OK, null); }
+        static Result twoFactor(String challenge) { return new Result(Status.TWO_FACTOR_REQUIRED, challenge); }
+        static Result failed() { return new Result(Status.FAILED, null); }
+        boolean isOk() { return status == Status.OK; }
+    }
+
+    static final class Options {
+        final String identifierHint;
+        final boolean emailInput;
+        final boolean supportsTwoFactor;
+
+        Options(String identifierHint, boolean emailInput, boolean supportsTwoFactor) {
+            this.identifierHint = identifierHint == null || identifierHint.isEmpty() ? OnlineText.EMAIL_OR_HANDLE : identifierHint;
+            this.emailInput = emailInput;
+            this.supportsTwoFactor = supportsTwoFactor;
+        }
+
+        static Options defaults() {
+            return new Options(OnlineText.EMAIL_OR_HANDLE, true, true);
+        }
+    }
+
+    interface Backend {
+        void signInCredentials(Context app, String uid, String identifier, char[] password, Consumer<Result> done);
+
+        default void signInTwoFactor(Context app, String uid, String challenge, String code, Consumer<Result> done) {
+            done.accept(Result.failed());
+        }
+    }
+
+    static void show(Activity a, OnlineProvider provider, Backend backend, String uid, Consumer<String> done) {
+        show(a, provider, backend, uid, Options.defaults(), done);
+    }
+
+    static void show(Activity a, OnlineProvider provider, Backend backend, String uid, Options options, Consumer<String> done) {
+        Options opts = options == null ? Options.defaults() : options;
+        EditText identifier = new EditText(a);
+        identifier.setSingleLine(true);
+        int idType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (opts.emailInput) idType |= InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+        identifier.setInputType(idType);
+        identifier.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        identifier.setHint(opts.identifierHint);
+        identifier.setContentDescription(opts.identifierHint);
 
         EditText pass = new EditText(a);
         pass.setSingleLine(true);
@@ -42,7 +100,7 @@ final class OpenPakSignInSheet {
 
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(email, PUi.fill());
+        box.addView(identifier, PUi.fill());
         PUi.add(box, pass, 10, PUi.fill());
         PUi.add(box, PUi.small(a, OnlineText.SERVER + ": " + provider.hostLabel(a)), 10);
 
@@ -56,13 +114,13 @@ final class OpenPakSignInSheet {
         if (provider.has(OnlineCapability.CUSTOM_SERVER)) {
             builder.setNeutralButton(OnlineText.CUSTOM_SERVER, Feel.confirm((d, w) -> {
                 submitted[0] = true;
-                SignInPage.customServerSheet(a, provider, () -> show(a, provider, uid, done));
+                SignInPage.customServerSheet(a, provider, () -> show(a, provider, backend, uid, opts, done));
             }));
         }
         AlertDialog d = builder.create();
         d.setOnDismissListener(x -> { if (!submitted[0]) done.accept(Nextendo.CANCELLED); });
         d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Feel.button(v -> {
-            String user = email.getText().toString().trim();
+            String user = identifier.getText().toString().trim();
             int len = pass.getText().length();
             if (user.isEmpty() || len == 0) {
                 Feel.refused(a);
@@ -75,9 +133,9 @@ final class OpenPakSignInSheet {
             submitted[0] = true;
             d.dismiss();
             Context app = a.getApplicationContext();
-            provider.signInCredentials(app, uid, user, pwd, res -> {
+            backend.signInCredentials(app, uid, user, pwd, res -> {
                 Arrays.fill(pwd, '\0');
-                handleResult(a, provider, uid, res, done);
+                handleResult(a, provider, backend, uid, opts, res, done);
             });
         })));
         LocalPage.keys(d);
@@ -85,14 +143,19 @@ final class OpenPakSignInSheet {
         d.show();
     }
 
-    private static void handleResult(Activity a, OpenPakProvider provider, String uid, OpenPakAccount.SignInResult res, Consumer<String> done) {
-        if (res.ok()) {
+    private static void handleResult(Activity a, OnlineProvider provider, Backend backend, String uid,
+                                     Options opts, Result res, Consumer<String> done) {
+        if (res == null) {
+            done.accept(Nextendo.DENIED);
+            return;
+        }
+        if (res.isOk()) {
             done.accept(null);
             return;
         }
-        if (res.status == OpenPakAccount.SignInStatus.TWO_FACTOR_REQUIRED) {
+        if (res.status == Status.TWO_FACTOR_REQUIRED && opts.supportsTwoFactor) {
             if (a.isFinishing() || a.isDestroyed()) { done.accept(Nextendo.CANCELLED); return; }
-            showTwoFactor(a, provider, uid, res.challenge, done);
+            showTwoFactor(a, provider, backend, uid, opts, res.challenge, done);
             return;
         }
         String msg;
@@ -106,12 +169,13 @@ final class OpenPakSignInSheet {
         if (msg != null && !a.isFinishing() && !a.isDestroyed()) {
             Toasts.makeText(a, msg, Toast.LENGTH_LONG).show();
         }
-        if (res.status == OpenPakAccount.SignInStatus.RATE_LIMITED) done.accept(Nextendo.WAIT);
-        else if (res.status == OpenPakAccount.SignInStatus.NETWORK) done.accept(Nextendo.NETWORK);
+        if (res.status == Status.RATE_LIMITED) done.accept(Nextendo.WAIT);
+        else if (res.status == Status.NETWORK) done.accept(Nextendo.NETWORK);
         else done.accept(Nextendo.DENIED);
     }
 
-    private static void showTwoFactor(Activity a, OpenPakProvider provider, String uid, String challenge, Consumer<String> done) {
+    private static void showTwoFactor(Activity a, OnlineProvider provider, Backend backend, String uid,
+                                      Options opts, String challenge, Consumer<String> done) {
         EditText code = new EditText(a);
         code.setSingleLine(true);
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -142,7 +206,8 @@ final class OpenPakSignInSheet {
             code.setText("");
             submitted[0] = true;
             d.dismiss();
-            provider.signInTwoFactor(a.getApplicationContext(), uid, challenge, raw, res -> handleResult(a, provider, uid, res, done));
+            backend.signInTwoFactor(a.getApplicationContext(), uid, challenge, raw,
+                    res -> handleResult(a, provider, backend, uid, opts, res, done));
         })));
         LocalPage.keys(d);
         Feel.dialog(d);

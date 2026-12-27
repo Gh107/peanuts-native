@@ -109,7 +109,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (p == null || !p.configured(a)) return;', acc[acc.index('public static void askAfterAdd('):])
         self.assertIn('noticeKey(p)', acc[acc.index('static void connect('):])
         for f in ONLINE.glob('*.java'):
-            if f.name == 'OpenPakSignInSheet.java':
+            if f.name == 'CredentialsSignInSheet.java':
                 s = src(f)
                 self.assertIn('pass.setText("")', s, 'password field cleared immediately')
                 self.assertIn("Arrays.fill(pwd, '\\0')", s, 'password char array zeroed')

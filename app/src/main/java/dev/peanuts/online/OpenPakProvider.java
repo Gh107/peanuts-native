@@ -28,7 +28,7 @@ import java.util.function.Consumer;
  * {@code files/online/openpak/}, verifies the Ed25519 signed redirect ceiling, and emits neutral {@code PN_ONLINE_*}
  * launch lines.
  */
-final class OpenPakProvider implements OnlineProvider {
+final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Backend {
     static final String ID = "openpak";
     static final OpenPakProvider INSTANCE = new OpenPakProvider();
 
@@ -255,13 +255,29 @@ final class OpenPakProvider implements OnlineProvider {
 
     @Override public void signIn(Activity a, String uid, Consumer<String> done) {
         if (!Nextendo.user(uid) || !Nextendo.launcherProcess(a)) { done.accept(Nextendo.MISMATCH); return; }
-        OpenPakSignInSheet.show(a, this, uid, done);
+        CredentialsSignInSheet.show(a, this, this, uid, done);
     }
 
-    void signInCredentials(Context app, String uid, String emailOrHandle, char[] password, Consumer<OpenPakAccount.SignInResult> done) {
+    private static CredentialsSignInSheet.Result mapResult(OpenPakAccount.SignInResult res) {
+        if (res == null) return CredentialsSignInSheet.Result.failed();
+        CredentialsSignInSheet.Status st;
+        switch (res.status) {
+            case OK: st = CredentialsSignInSheet.Status.OK; break;
+            case TWO_FACTOR_REQUIRED: st = CredentialsSignInSheet.Status.TWO_FACTOR_REQUIRED; break;
+            case CREDENTIALS: st = CredentialsSignInSheet.Status.CREDENTIALS; break;
+            case TWO_FACTOR_WRONG: st = CredentialsSignInSheet.Status.TWO_FACTOR_WRONG; break;
+            case RATE_LIMITED: st = CredentialsSignInSheet.Status.RATE_LIMITED; break;
+            case DELETION_PENDING: st = CredentialsSignInSheet.Status.DELETION_PENDING; break;
+            case NETWORK: st = CredentialsSignInSheet.Status.NETWORK; break;
+            default: st = CredentialsSignInSheet.Status.FAILED; break;
+        }
+        return new CredentialsSignInSheet.Result(st, res.challenge);
+    }
+
+    @Override public void signInCredentials(Context app, String uid, String emailOrHandle, char[] password, Consumer<CredentialsSignInSheet.Result> done) {
         if (!BUSY.compareAndSet(false, true)) {
             Arrays.fill(password, '\0');
-            done.accept(new OpenPakAccount.SignInResult(OpenPakAccount.SignInStatus.RATE_LIMITED, null, 0));
+            done.accept(new CredentialsSignInSheet.Result(CredentialsSignInSheet.Status.RATE_LIMITED, null));
             return;
         }
         new Thread(() -> {
@@ -277,14 +293,14 @@ final class OpenPakProvider implements OnlineProvider {
             } finally {
                 BUSY.set(false);
             }
-            OpenPakAccount.SignInResult out = res;
+            CredentialsSignInSheet.Result out = mapResult(res);
             UI.post(() -> done.accept(out));
         }, "openpak-signin").start();
     }
 
-    void signInTwoFactor(Context app, String uid, String challenge, String codeOrRecovery, Consumer<OpenPakAccount.SignInResult> done) {
+    @Override public void signInTwoFactor(Context app, String uid, String challenge, String codeOrRecovery, Consumer<CredentialsSignInSheet.Result> done) {
         if (!BUSY.compareAndSet(false, true)) {
-            done.accept(new OpenPakAccount.SignInResult(OpenPakAccount.SignInStatus.RATE_LIMITED, null, 0));
+            done.accept(new CredentialsSignInSheet.Result(CredentialsSignInSheet.Status.RATE_LIMITED, null));
             return;
         }
         new Thread(() -> {
@@ -299,7 +315,7 @@ final class OpenPakProvider implements OnlineProvider {
             } finally {
                 BUSY.set(false);
             }
-            OpenPakAccount.SignInResult out = res;
+            CredentialsSignInSheet.Result out = mapResult(res);
             UI.post(() -> done.accept(out));
         }, "openpak-2fa").start();
     }
