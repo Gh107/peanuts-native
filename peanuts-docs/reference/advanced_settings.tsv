@@ -431,7 +431,10 @@ DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 w
 DM_VK_FSR_SHARP	developer	Graphics			text			both						
 DM_VK_FS_NAN_ZERO	developer	Graphics			text			both						
 DM_VK_GAR_MEMO	developer	Performance			text			both						
+DM_VK_GATE_AFTER_PRESENT	developer	Graphics			text			both						
+DM_VK_GATE_CPU_MS	developer	Graphics			text			both						
 DM_VK_GATE_EVENT	developer	Graphics			text			both						
+DM_VK_GATE_SYNC_OPENS	developer	Graphics			text			both						
 DM_VK_GIVEBACK_ASYNC	developer	Graphics			text			both						
 DM_VK_GMEM_BYPASS	developer	Graphics			text		On	both						
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both						

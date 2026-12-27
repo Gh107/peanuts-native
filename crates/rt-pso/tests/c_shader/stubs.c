@@ -132,7 +132,18 @@ dm_game_profile_t g_profile;
 static struct PnEngineConfig cfg;
 static int has_cfg;
 static const char *str_lib, *str_mods, *str_temp, *str_cache, *str_prewarm, *str_lists[3];   // (the last: the programs of the profile, rt-vk-backend/tests/c_pipeline)
-const struct PnEngineConfig *vka_rt_cfg(void) { return has_cfg ? &cfg : NULL; }
+const struct PnEngineConfig *vka_rt_cfg(void) {
+#ifdef NEW
+    if (!has_cfg) {
+        static struct PnEngineConfig def;
+        def = pn_engine_config_default();
+        def.shader.memu_sink = false;
+        def.shader.half_bcast = 0;
+        return &def;
+    }
+#endif
+    return has_cfg ? &cfg : NULL;
+}
 const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_Temp ? str_temp : id == PnConfigStrId_Pcache ? str_cache : id == PnConfigStrId_Prewarm ? str_prewarm
     : id == PnConfigStrId_ProfilePairs ? str_lists[0] : id == PnConfigStrId_ProfilePrograms ? str_lists[1] : id == PnConfigStrId_ProfileManifest ? str_lists[2] : NULL; }
 int vka_rt_red_repeat(void) { return 2; }

@@ -544,7 +544,7 @@ impl Maker {
     /// Sinks lookup-helper calls within basic blocks of compute-form task/mesh modules (`DM_VK_MEMU_SINK`).
     fn sink_memu(&self, key: u64, stage: u8, w: Vec<u32>) -> Vec<u32> {
         let h = &self.host;
-        if !h.cfg.memu_sink {
+        if !h.cfg.memu_sink || !matches!(stage, TS | MS) {
             return w;
         }
         match step(|| memu_sink(&w).map(|(o, st)| Some((o, st)))) {

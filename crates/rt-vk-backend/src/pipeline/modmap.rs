@@ -55,7 +55,7 @@ pub fn enable() {
 
 /// Whether `VkShaderModule` handles are tracked by SPIR-V content ID so modules can be released while GPL parts stay.
 pub fn is_enabled() -> bool {
-    ENABLED.load(Relaxed)
+    ENABLED.load(Relaxed) && super::startup::prewarm_v2()
 }
 
 /// Registers `handle -> id` after `vkCreateShaderModule` succeeds.
@@ -91,6 +91,9 @@ pub fn get(handle: u64) -> Option<u64> {
 
 /// Returns the part-key identifier for `handle`: its content ID when tracked, otherwise `handle`.
 pub fn key_for(handle: u64) -> u64 {
+    if !super::startup::prewarm_v2() {
+        return handle;
+    }
     get(handle).unwrap_or(handle)
 }
 

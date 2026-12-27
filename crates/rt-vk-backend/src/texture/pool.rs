@@ -788,7 +788,7 @@ pub unsafe extern "C" fn pn_vkb_pool_slot_put(
                     matured_swap = Some(key);
                 } else {
                     // Never defer a swap unless we have zombie capacity to pin `old_img`.
-                    let mut zombs = lock(&ZOMBIES);
+                    let zombs = lock(&ZOMBIES);
                     let can_pin = zombs.len() < ZOMB_MAX;
                     drop(zombs);
                     // SAFETY: `slot_put_locked` holds `g_tmu`; single pass confirms both pointers are live.

@@ -9657,6 +9657,7 @@ uint64_t pn_imgmem_block_bytes(int32_t requested_mb, bool low_ram);
 
 /**
  * Attempts to park a freed dedicated allocation (4..=128 MiB) in the global spare pool.
+ * Refuses to park while memory pressure trim advice is active (`trim >= 1`).
  */
 bool pn_imgmem_spare_park(uint64_t handle, uint32_t mem_type, uint64_t cap);
 
@@ -9950,7 +9951,8 @@ bool pn_vkb_pool_next(uint32_t *id);
 /**
  * Whether slot `id` of the table of sampled or storage (`storage`) images is to be written: it is to hold `view` of the
  * image `im` (0: of none that goes) and holds another, which `old` takes (0: none known). Not while the GPU has yet to fill
- * that image and the slot names the one it had before ([`slots_wait`]).
+ * that image and the slot names the one it had before ([`slots_wait`]), nor while a re-registered slot's old live image of
+ * the same shape stays queued behind the frame gate (`DM_VK_POOL_SWAP_LATE_LIVE`).
  *
  * # Safety
  *
@@ -10055,8 +10057,35 @@ void pn_vkb_pool_reads_take(uint64_t done,
 
 /**
  * Whether the image of `id` is to be made for a read, as its slot is written now.
+ * Also eagerly prepares generic baked-lighting atlases (`DM_VK_LIGHT_ATLAS_PREFETCH`, default 1)
+ * on sampled pool registration so indirect shader reads hit a valid image on first use.
  */
 bool pn_vkb_pool_reads_wanted(uint32_t id);
+
+/**
+ * Scans a compute dispatch's uniform buffers (overlaying pending GPU writes via `read_ubo`)
+ * and its compute push-constant block for bindless texture handles whose sampled pool slots
+ * do not yet hold a live image, preparing them via `make_view` (`vka_tex_id_view`, which
+ * calls `slot_put_locked` + `pool_write` with `vka_tail_settle`).
+ *
+ * # Safety
+ *
+ * `cmd` is a valid recording command buffer outside a render pass; `res` has `n` entries;
+ * `push_compute` is null or readable for `push_size` bytes; caller does NOT hold `g_tmu`.
+ */
+void pn_vkb_pool_prefetch_compute(void *cmd,
+                                  const struct PnVkbRes *res,
+                                  uint32_t n,
+                                  uint64_t fence,
+                                  uint64_t gw_seq,
+                                  const uint8_t *push_compute,
+                                  size_t push_size,
+                                  int (*read_ubo)(uint64_t addr, uint64_t size, void *out),
+                                  uint64_t (*make_view)(int id,
+                                                        void *cb,
+                                                        uint8_t dim,
+                                                        int storage,
+                                                        uint32_t *layout));
 
 /**
  * The slot of the sampled texture `id` holds the null view (`null`) or one of its image; `made`: the bytes of the image made

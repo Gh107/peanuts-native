@@ -56,6 +56,10 @@ static void switches(void) {
     has_cfg = !one_in(5);
     cfg = pn_engine_config_default();
     struct PnShaderConfig *s = &cfg.shader;
+#ifdef NEW
+    s->memu_sink = false;
+    s->half_bcast = 0;
+#endif
     if (one_in(2)) {
         s->subgroup_pin = one_in(3) ? 0x30 : switched(); s->subgroup_gs = switched(); s->shuffle_lds = switched(); s->gs_fill = switched();
         s->quad_shfl = switched(); s->guarded_log2 = switched(); s->img_decl = switched(); s->tex_dyn = switched(); s->i64_addr_lower = switched();

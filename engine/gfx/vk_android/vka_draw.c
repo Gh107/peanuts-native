@@ -2235,7 +2235,6 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     return 1;
 }
 static void memu_bind_arena(void);
-void pn_vkb_pool_prefetch_compute(void *cmd, const PnVkbRes *res, uint32_t n, uint64_t fence, uint64_t gw_seq, const uint8_t *push_cs, size_t push_sz, int (*read_ubo)(uint64_t, uint64_t, void *), uint64_t (*make_view)(int, void *, uint8_t, int, uint32_t *));
 static uint64_t cs_make_view_cb(int id, void *cb, uint8_t dim, int st, uint32_t *lay) { return (uint64_t)(uintptr_t)vka_tex_id_view(id, (VkCommandBuffer)cb, dim, st, (VkImageLayout *)lay); }
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
     g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_retire_fence();
