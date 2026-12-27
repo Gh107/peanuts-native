@@ -1505,4 +1505,73 @@ mod tests {
         assert!(WALK_SAME_RT.with(|s| s.borrow().is_empty()));
         assert_eq!(stops[2], 1);
     }
+
+    #[test]
+    fn walk_records_duplicate_op_call_meetings_across_render_cond() {
+        let mut callee = Vec::new();
+        push_rec(&mut callee, OP_DRAW, &mesh_draw_rec(7));
+        callee.extend_from_slice(&OP_END.to_ne_bytes());
+        callee.extend_from_slice(&8u32.to_ne_bytes());
+        let target = callee.as_ptr() as u64;
+
+        let mut main = Vec::new();
+        push_rec(
+            &mut main,
+            OP_RENDER_COND,
+            &PRenderCond {
+                mode: 0,
+                pad: 0,
+                addr: 0x3000,
+            },
+        );
+        push_rec(&mut main, OP_CALL, &target);
+        push_rec(
+            &mut main,
+            OP_RENDER_COND,
+            &PRenderCond {
+                mode: 2,
+                pad: 0,
+                addr: 0,
+            },
+        );
+        push_rec(&mut main, OP_CALL, &target);
+        main.extend_from_slice(&OP_END.to_ne_bytes());
+        main.extend_from_slice(&8u32.to_ne_bytes());
+
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: stub_noop,
+            state_takes: stub_state_takes,
+            batch: walk_batch,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d = PnVkbMeshDraw {
+            record: main.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 1,
+            skip: false,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+
+        // Both OP_CALL meetings of the same callee record pointer are added in order,
+        // first with rc=1 (skipped at replay time via vka_memu_cur) and second with rc=0.
+        WALK_CALLS.with(|c| c.borrow_mut().clear());
+        WALK_REFUSE_RC.with(|r| *r.borrow_mut() = None);
+        assert_eq!(host.walk(&d, Walk::Phase(BATCH_ADD)), 2);
+        assert_eq!(
+            WALK_CALLS.with(|c| c.borrow().clone()),
+            vec![(0, 0, 1), (1, 0, 0)]
+        );
+        assert_eq!(stops, [0; 10]);
+    }
 }

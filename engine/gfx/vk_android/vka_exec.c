@@ -1020,7 +1020,10 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: case OP_DRAW_IDX: {
             rc_settle();
-            if (draw_skip()) { vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition"); break; }
+            if (draw_skip()) {
+                if (h.op == OP_DRAW && vka_memu_on() && g_memu_cover) vka_memu_cur(p);
+                vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition"); break;
+            }
             if (!g_cb) { pn_vkb_oq_lost(1, false); break; }
             p_draw t; p_draw_idx ti; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &t) : NULL;
             g_stat_draws++; mesh_before_draw(p, d);
