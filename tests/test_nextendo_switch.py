@@ -67,7 +67,7 @@ class Switch(unittest.TestCase):
 
     def test_no_other_way_in(self):
         known = {'dev/peanuts/app/GameActivity.java', 'dev/peanuts/app/InGamePanel.java', 'dev/peanuts/app/ModsPanel.java', 'dev/peanuts/app/OnlineBridge.java',
-                 'dev/peanuts/app/Profile.java', 'dev/peanuts/app/Readiness.java',
+                 'dev/peanuts/app/Profile.java', 'dev/peanuts/app/Readiness.java', 'dev/peanuts/cloud/RustendoCloudBackend.java',
                  'dev/peanuts/ingame/OnlineCard.java', 'dev/peanuts/play/OnlineRun.java', 'dev/peanuts/play/PlayMode.java', 'dev/peanuts/ui/GameAreas.java',
                  'dev/peanuts/ui/GamePage.java', 'dev/peanuts/users/UsersPage.java'}
         found = {f.relative_to(JAVA).as_posix() for f in JAVA.rglob('*.java')

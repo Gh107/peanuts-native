@@ -1,13 +1,19 @@
 package dev.peanuts.cloud;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -139,14 +145,190 @@ public final class WebDavCloudClient {
         return out.toByteArray();
     }
 
-    private int mkcol(String url) throws IOException {
-        HttpURLConnection h = open("MKCOL", url);
-        try {
-            int code = h.getResponseCode();
-            return code;
-        } finally {
-            h.disconnect();
+    private static final int MAX_HEADER_LINE_BYTES = 8192;
+    private static final int MAX_HEADER_LINES = 128;
+
+    private static final class RawResponse {
+        final int code;
+        final byte[] body;
+        RawResponse(int code, byte[] body) {
+            this.code = code;
+            this.body = body;
         }
+    }
+
+    private static String readHeaderLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        int prev = -1;
+        while (true) {
+            int b = in.read();
+            if (b == -1) {
+                if (buf.size() == 0) return null;
+                break;
+            }
+            if (b == '\n') break;
+            if (buf.size() >= MAX_HEADER_LINE_BYTES) throw new IOException("header line too long");
+            if (prev == '\r') buf.write('\r');
+            if (b != '\r') buf.write(b);
+            prev = b;
+        }
+        return buf.toString(StandardCharsets.ISO_8859_1.name());
+    }
+
+    private static byte[] readExactCapped(InputStream in, long length, int maxBytes) throws IOException {
+        if (length <= 0) return new byte[0];
+        if (length > maxBytes) throw new IOException("response exceeds limit");
+        int target = (int) length;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(target, 16_384));
+        byte[] buf = new byte[16_384];
+        int remaining = target;
+        while (remaining > 0) {
+            int n = in.read(buf, 0, Math.min(buf.length, remaining));
+            if (n == -1) throw new IOException("unexpected end of response");
+            out.write(buf, 0, n);
+            remaining -= n;
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] readChunkedCapped(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16_384];
+        int total = 0;
+        while (true) {
+            String sizeLine = readHeaderLine(in);
+            if (sizeLine == null) throw new IOException("unexpected end of chunked response");
+            int semi = sizeLine.indexOf(';');
+            String hex = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+            int chunkLen;
+            try {
+                chunkLen = Integer.parseInt(hex, 16);
+            } catch (NumberFormatException e) {
+                throw new IOException("invalid chunk size");
+            }
+            if (chunkLen < 0) throw new IOException("negative chunk size");
+            if (chunkLen == 0) {
+                // Consume optional trailer headers until empty line
+                for (int i = 0; i < MAX_HEADER_LINES; i++) {
+                    String trailer = readHeaderLine(in);
+                    if (trailer == null || trailer.isEmpty()) break;
+                }
+                break;
+            }
+            if (chunkLen > maxBytes - total) throw new IOException("response exceeds limit");
+            int remaining = chunkLen;
+            while (remaining > 0) {
+                int n = in.read(buf, 0, Math.min(buf.length, remaining));
+                if (n == -1) throw new IOException("unexpected end of chunk");
+                out.write(buf, 0, n);
+                remaining -= n;
+                total += n;
+            }
+            String crlf = readHeaderLine(in);
+            if (crlf == null) throw new IOException("missing chunk terminator");
+        }
+        return out.toByteArray();
+    }
+
+    private RawResponse rawWebDav(String method, String url, String depth, String contentType, byte[] body, int maxBytes) throws IOException {
+        URI u = URI.create(url);
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+        String host = u.getHost();
+        if (host == null || host.isEmpty()) throw new IOException("invalid WebDAV host");
+        int defaultPort = "https".equals(scheme) ? 443 : 80;
+        int port = u.getPort() == -1 ? defaultPort : u.getPort();
+        String path = (u.getRawPath() == null || u.getRawPath().isEmpty()) ? "/" : u.getRawPath();
+        byte[] payload = body == null ? new byte[0] : body;
+
+        Socket plain = new Socket();
+        Socket active = plain;
+        boolean wrapped = false;
+        try {
+            plain.connect(new InetSocketAddress(host, port), TIMEOUT_MS);
+            plain.setSoTimeout(TIMEOUT_MS);
+            if ("https".equals(scheme)) {
+                SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(plain, host, port, true);
+                wrapped = true;
+                active = ssl;
+                SSLParameters params = ssl.getSSLParameters();
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                ssl.setSSLParameters(params);
+                ssl.setSoTimeout(TIMEOUT_MS);
+                ssl.startHandshake();
+            }
+
+            String hostHeader = port == defaultPort ? host : host + ":" + port;
+            StringBuilder req = new StringBuilder(256);
+            req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+            req.append("Host: ").append(hostHeader).append("\r\n");
+            req.append("Connection: close\r\n");
+            req.append("User-Agent: Peanuts-Native\r\n");
+            if (authHeader != null) req.append("Authorization: ").append(authHeader).append("\r\n");
+            if (depth != null) req.append("Depth: ").append(depth).append("\r\n");
+            if (contentType != null) req.append("Content-Type: ").append(contentType).append("\r\n");
+            req.append("Content-Length: ").append(payload.length).append("\r\n\r\n");
+
+            OutputStream out = active.getOutputStream();
+            out.write(req.toString().getBytes(StandardCharsets.ISO_8859_1));
+            if (payload.length > 0) out.write(payload);
+            out.flush();
+
+            BufferedInputStream in = new BufferedInputStream(active.getInputStream());
+            String statusLine = readHeaderLine(in);
+            if (statusLine == null || !statusLine.startsWith("HTTP/1.")) {
+                throw new IOException("invalid HTTP response");
+            }
+            int sp1 = statusLine.indexOf(' ');
+            if (sp1 < 0) throw new IOException("invalid HTTP status line");
+            int sp2 = statusLine.indexOf(' ', sp1 + 1);
+            String codeStr = (sp2 > sp1 ? statusLine.substring(sp1 + 1, sp2) : statusLine.substring(sp1 + 1)).trim();
+            int code;
+            try {
+                code = Integer.parseInt(codeStr);
+            } catch (NumberFormatException e) {
+                throw new IOException("invalid HTTP status code");
+            }
+
+            long contentLength = -1;
+            boolean chunked = false;
+            int headerCount = 0;
+            while (true) {
+                String line = readHeaderLine(in);
+                if (line == null || line.isEmpty()) break;
+                if (++headerCount > MAX_HEADER_LINES) throw new IOException("too many response headers");
+                int colon = line.indexOf(':');
+                if (colon <= 0) continue;
+                String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                String val = line.substring(colon + 1).trim();
+                if ("content-length".equals(name)) {
+                    try { contentLength = Long.parseLong(val); }
+                    catch (NumberFormatException e) { /* ignore malformed */ }
+                } else if ("transfer-encoding".equals(name)) {
+                    if (val.toLowerCase(Locale.ROOT).contains("chunked")) chunked = true;
+                }
+            }
+
+            byte[] respBody;
+            if (maxBytes <= 0 || code == 204 || code == 304 || (code >= 100 && code < 200)) {
+                respBody = new byte[0];
+            } else if (chunked) {
+                respBody = readChunkedCapped(in, maxBytes);
+            } else if (contentLength >= 0) {
+                respBody = readExactCapped(in, contentLength, maxBytes);
+            } else {
+                respBody = readCapped(in, maxBytes);
+            }
+            return new RawResponse(code, respBody);
+        } finally {
+            try { active.close(); } catch (IOException e) { /* ignore */ }
+            if (!wrapped && active != plain) {
+                try { plain.close(); } catch (IOException e) { /* ignore */ }
+            }
+        }
+    }
+
+    private int mkcol(String url) throws IOException {
+        return rawWebDav("MKCOL", url, null, null, null, 0).code;
     }
 
     private void ensureDir(String uid) throws IOException {
@@ -166,47 +348,24 @@ public final class WebDavCloudClient {
     }
 
     public int testConnection() throws IOException {
-        HttpURLConnection h = open("PROPFIND", baseUrl + "/");
-        try {
-            h.setRequestProperty("Depth", "0");
-            h.setRequestProperty("Content-Type", "application/xml; charset=utf-8");
-            byte[] b = PROPFIND_BODY.getBytes(StandardCharsets.UTF_8);
-            h.setDoOutput(true);
-            h.setFixedLengthStreamingMode(b.length);
-            try (OutputStream o = h.getOutputStream()) { o.write(b); }
-            int code = h.getResponseCode();
-            if (code == 405) {
-                h.disconnect();
-                HttpURLConnection opt = open("OPTIONS", baseUrl + "/");
-                try { return opt.getResponseCode(); } finally { opt.disconnect(); }
-            }
-            return code;
-        } finally {
-            h.disconnect();
+        byte[] b = PROPFIND_BODY.getBytes(StandardCharsets.UTF_8);
+        int code = rawWebDav("PROPFIND", baseUrl + "/", "0", "application/xml; charset=utf-8", b, 0).code;
+        if (code == 405) {
+            HttpURLConnection opt = open("OPTIONS", baseUrl + "/");
+            try { return opt.getResponseCode(); } finally { opt.disconnect(); }
         }
+        return code;
     }
 
     public List<CloudSaveEntry> list(String uid) throws IOException {
         String dUrl = dirUrl(uid) + "/";
-        HttpURLConnection h = open("PROPFIND", dUrl);
-        String xml;
-        try {
-            h.setRequestProperty("Depth", "1");
-            h.setRequestProperty("Content-Type", "application/xml; charset=utf-8");
-            byte[] b = PROPFIND_BODY.getBytes(StandardCharsets.UTF_8);
-            h.setDoOutput(true);
-            h.setFixedLengthStreamingMode(b.length);
-            try (OutputStream o = h.getOutputStream()) { o.write(b); }
-            int code = h.getResponseCode();
-            if (code == 404) return Collections.emptyList();
-            if (code == 401 || code == 403) throw new AuthException(code);
-            if (code < 200 || code >= 300) throw new IOException("PROPFIND HTTP " + code);
-            try (InputStream in = h.getInputStream()) {
-                xml = new String(readCapped(in, MAX_XML_BYTES), StandardCharsets.UTF_8);
-            }
-        } finally {
-            h.disconnect();
-        }
+        byte[] b = PROPFIND_BODY.getBytes(StandardCharsets.UTF_8);
+        RawResponse resp = rawWebDav("PROPFIND", dUrl, "1", "application/xml; charset=utf-8", b, MAX_XML_BYTES);
+        int code = resp.code;
+        if (code == 404) return Collections.emptyList();
+        if (code == 401 || code == 403) throw new AuthException(code);
+        if (code < 200 || code >= 300) throw new IOException("PROPFIND HTTP " + code);
+        String xml = new String(resp.body, StandardCharsets.UTF_8);
 
         Map<String, CloudSaveEntry> raw = parsePropfind(xml);
         List<CloudSaveEntry> out = new ArrayList<>();
@@ -348,6 +507,7 @@ public final class WebDavCloudClient {
     }
 
     public static final class AuthException extends IOException {
+        private static final long serialVersionUID = 1L;
         public final int httpCode;
         AuthException(int httpCode) { super("authentication failed"); this.httpCode = httpCode; }
     }

@@ -19,7 +19,7 @@ Labels in bold are the words the app shows. For a game's local wireless mode on 
 
 | Provider | Status | Attribution | Capabilities |
 |---|---|---|---|
-| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | OAuth sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, **Custom server** |
+| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | OAuth sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, cloud saves, **Custom server** |
 | OpenPak (`openpak.org`) | Default (`-PnxOpenPak=true`) | Service provided by OpenPak | Email or handle sign-in with two-step verification, friends and requests, live counts, Ed25519 signed redirect ceiling, **Custom server** |
 | Nextendo (`nextendo.network`) | Parked (`-PnxNextendo=false`) | None | Legacy code kept intact; stored sign-ins under `files/nextendo/` are untouched |
 
@@ -142,7 +142,9 @@ is lost.
 | Rooms, room codes, player list and shared player ID | [Peanuts Local](../local/README.md), `app/src/main/java/dev/peanuts/local/` |
 | Co-op module over `nn::ldn`, `nn::socket` and `nn::pctl` | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
 
-For how Peanuts Local and Peanuts Online share a start, see [Play together](../PLAY-TOGETHER.md).
+For how Peanuts Local and Peanuts Online share a start, see [Play together](../PLAY-TOGETHER.md). For cloud saves across
+online providers and non-online storage (WebDAV / Nextcloud, synced folder), see
+[Cloud saves](../../players/cloud-saves.md).
 
 ---
 
