@@ -277,6 +277,16 @@
 #define PN_PAD_DEVICE (int32_t)PN_PAD_PLAYERS
 
 /**
+ * Maximum number of bytes in the per-thread scratch copy used by `scale_f32_load`.
+ */
+#define PNK_TUNE_SCRATCH_SIZE 4096
+
+/**
+ * Maximum number of entries tracked in each bounded restore table.
+ */
+#define PNK_TUNE_RESTORE_CAP 16
+
+/**
  * The command of a [`PnSfRequest`] that is none: the object or the session ended, and there is nothing to answer.
  */
 #define PN_SF_CLOSE 4294967295
@@ -3452,6 +3462,62 @@ int32_t pn_hz_pad_vib_handles(uint32_t *out,
                               int32_t room,
                               uint32_t id,
                               uint32_t style);
+
+/**
+ * Initializes the global tuning engine from a `pnk_tune.tsv` file path and `main_build_id`.
+ *
+ * Returns the number of matching rules loaded, `0` when the file is missing/empty or no rules
+ * match `main_build_id`, or `-1` on I/O error reading an existing file.
+ *
+ * # Safety
+ * `rules_path` and `main_build_id` must each be NULL or a valid NUL-terminated C string.
+ */
+int pn_pnk_tune_init(const char *rules_path, const char *main_build_id);
+
+/**
+ * Replaces the live override table from a `key=value,...` specification string.
+ *
+ * Returns the number of valid overrides accepted.
+ *
+ * # Safety
+ * `spec` must be NULL or a valid NUL-terminated C string.
+ */
+int pn_pnk_tune_set_overrides(const char *spec);
+
+/**
+ * Applies the tuning rule registered for `site_id` against the saved guest register frame.
+ *
+ * Fast path when no rules are loaded is a single relaxed atomic load.
+ *
+ * # Safety
+ * When rules are active, `regs` must be valid for `nregs` `u64` elements and any guest memory
+ * accessed by the matched rule must be valid and writable as required by its kind.
+ */
+void pn_pnk_tune_apply(uint16_t site_id, uint64_t *regs, size_t nregs);
+
+/**
+ * Returns the number of currently active tuning rules.
+ */
+size_t pn_pnk_tune_rule_count(void);
+
+/**
+ * Looks up a live override value by key name.
+ *
+ * Returns `true` and writes `*out_value` if present.
+ *
+ * # Safety
+ * `key` must be NULL or a valid NUL-terminated C string; `out_value` may be NULL or writable.
+ */
+bool pn_pnk_tune_get_override(const char *key, int32_t *out_value);
+
+/**
+ * Clears active tuning rules and restore tables (keeps global state ready for re-init).
+ *
+ * # Safety
+ * Must not race with concurrent callers passing dangling pointers; internal locks prevent data
+ * races on engine state.
+ */
+void pn_pnk_tune_reset(void);
 
 /**
  * The launcher says whom to tell; NULL for nobody.
