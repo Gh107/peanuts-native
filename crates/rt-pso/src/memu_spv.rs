@@ -300,8 +300,13 @@ fn has_result(op: u32) -> bool {
             | OP_ATOMIC_STORE
             | OP_TERMINATE_INVOCATION
             | OP_FUNCTION_END
+            | 220 // OpEmitStreamVertex
+            | 221 // OpEndStreamPrimitive
             | 224 // OpControlBarrier
             | 225 // OpMemoryBarrier
+            | 256 // OpLifetimeStart
+            | 257 // OpLifetimeStop
+            | 260 // OpGroupWaitEvents
             | OP_LINE
             | OP_NO_LINE
             | 0 // OpNop
@@ -449,7 +454,7 @@ pub fn memu_payload_direct_ok(w: &[u32], payload: u32) -> bool {
         ) && len >= 2
         {
             let target = w[i + 1] as usize;
-            if target < bound && kind[target] == 2 {
+            if target < bound && kind[target] != 0 && target != payload as usize {
                 return false;
             }
         }
@@ -460,9 +465,26 @@ pub fn memu_payload_direct_ok(w: &[u32], payload: u32) -> bool {
                 return false;
             }
         }
-        if op == OP_DECORATE_ID || op == OP_GROUP_DECORATE || op == OP_GROUP_MEMBER_DECORATE {
+        if op == OP_GROUP_DECORATE {
             for &id in &w[i + 1..i + len] {
-                if (id as usize) < bound && kind[id as usize] != 0 && id != payload {
+                if (id as usize) < bound && kind[id as usize] != 0 {
+                    return false;
+                }
+            }
+        } else if op == OP_GROUP_MEMBER_DECORATE {
+            if len >= 2 {
+                for &id in w[i + 2..i + len].iter().step_by(2) {
+                    if (id as usize) < bound && kind[id as usize] != 0 {
+                        return false;
+                    }
+                }
+            }
+        } else if op == OP_DECORATE_ID {
+            if len < 4 {
+                return false;
+            }
+            for &id in &w[i + 3..i + len] {
+                if (id as usize) < bound && kind[id as usize] != 0 {
                     return false;
                 }
             }
@@ -788,12 +810,9 @@ mod tests {
         let (ptr_ac, pid) = build_mesh_payload(&[ins(OP_PTR_ACCESS_CHAIN, &[10, 13, 2, 7])], 0, 32, None);
         assert!(!memu_payload_direct_ok(&ptr_ac, pid));
 
-        // 32-bit signed index on a uint array is allowed (bitcast to u32 before bounds check)
-        let mut sidx = ok.clone();
-        // Replace OpConstant [6, 7, 8] usage with signed int type? Just check extra signed constant:
-        assert!(memu_payload_direct_ok(&sidx, pid));
-        sidx.clear();
-        assert!(!memu_payload_direct_ok(&sidx, pid));
+        let mut empty = ok;
+        empty.clear();
+        assert!(!memu_payload_direct_ok(&empty, pid));
     }
 
     #[test]
@@ -816,10 +835,64 @@ mod tests {
         w.extend(ins(OP_VARIABLE, &[9, 2, SC_TASK_PAYLOAD_EXT]));
         w.extend(ins(OP_FUNCTION, &[3, 1, 0, 4]));
         w.extend(ins(OP_LABEL, &[11]));
-        w.extend(ins(OP_ACCESS_CHAIN, &[10, 12, 2, 14]));
+        // Chained 0-index OpAccessChain aliasing the whole payload array, then i32 element index.
+        w.extend(ins(OP_ACCESS_CHAIN, &[9, 15, 2]));
+        w.extend(ins(OP_ACCESS_CHAIN, &[10, 12, 15, 14]));
         w.extend(ins(OP_LOAD, &[5, 13, 12]));
         w.extend(ins(OP_RETURN, &[]));
         w.extend(ins(OP_FUNCTION_END, &[]));
         assert!(memu_payload_direct_ok(&w, 2));
+    }
+
+    #[test]
+    fn payload_direct_rejects_decorated_alias_group_decorate_and_decorate_id() {
+        let mut base = vec![SPV_MAGIC, 0x0001_0400, 0, 40, 0];
+        base.extend(ins(OP_CAPABILITY, &[1]));
+        base.extend(ins(OP_CAPABILITY, &[CAP_MESH_SHADING_EXT]));
+        base.extend(ins(OP_EXTENSION, &ext_words(b"SPV_EXT_mesh_shader")));
+        base.extend(ins(OP_MEMORY_MODEL, &[0, 1]));
+        base.extend(ins(OP_ENTRY_POINT, &[5365, 1, 0x6e69_616d, 0, 2]));
+        let dec_pos = base.len();
+        base.extend(ins(OP_TYPE_VOID, &[3]));
+        base.extend(ins(OP_TYPE_FUNCTION, &[4, 3]));
+        base.extend(ins(OP_TYPE_INT, &[5, 32, 0]));
+        base.extend(ins(OP_CONSTANT, &[5, 7, 8]));
+        base.extend(ins(OP_TYPE_ARRAY, &[8, 5, 7]));
+        base.extend(ins(OP_TYPE_POINTER, &[9, SC_TASK_PAYLOAD_EXT, 8]));
+        base.extend(ins(OP_TYPE_POINTER, &[10, SC_TASK_PAYLOAD_EXT, 5]));
+        base.extend(ins(OP_VARIABLE, &[9, 2, SC_TASK_PAYLOAD_EXT]));
+        base.extend(ins(OP_FUNCTION, &[3, 1, 0, 4]));
+        base.extend(ins(OP_LABEL, &[11]));
+        // Clean 0-index alias %15 -> element %12 -> OpLoad %13.
+        base.extend(ins(OP_ACCESS_CHAIN, &[9, 15, 2]));
+        base.extend(ins(OP_ACCESS_CHAIN, &[10, 12, 15, 7]));
+        base.extend(ins(OP_LOAD, &[5, 13, 12]));
+        base.extend(ins(OP_RETURN, &[]));
+        base.extend(ins(OP_FUNCTION_END, &[]));
+        assert!(memu_payload_direct_ok(&base, 2));
+
+        let with_dec = |dec: Vec<u32>| {
+            let mut m = base.clone();
+            m.splice(dec_pos..dec_pos, dec);
+            m
+        };
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE, &[15, DEC_RELAXED_PRECISION])), 2));
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_GROUP_DECORATE, &[16, 2])), 2));
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_GROUP_MEMBER_DECORATE, &[16, 2, 0])), 2));
+        // Member literal equal to payload ID (2) on a non-payload target (17) is not a payload reference.
+        assert!(memu_payload_direct_ok(&with_dec(ins(OP_GROUP_MEMBER_DECORATE, &[16, 17, 2])), 2));
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[16, 47, 2])), 2));
+        // Decoration enum literal equal to payload ID (2) in OpDecorateId is not a payload reference.
+        assert!(memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[16, 2, 7])), 2));
+        // Malformed len == 1 OpDecorateId fails closed without panicking.
+        assert!(!memu_payload_direct_ok(&with_dec(ins(OP_DECORATE_ID, &[])), 2));
+    }
+
+    #[test]
+    fn has_result_covers_rare_void_and_atomic_umax() {
+        for op in [220, 221, 256, 257, 260] {
+            assert!(!has_result(op), "opcode {op} has no result");
+        }
+        assert!(has_result(OP_ATOMIC_U_MAX));
     }
 }

@@ -18,6 +18,7 @@
 #include "vka_memu_spv.h"
 #include "vka_memu_abi.h"
 #include "../../include/pn_pso.h"
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -304,6 +305,7 @@ static void fn_endif(fn_t *f, uint32_t mg) { INS(f->F, OpBranch, mg); INS(f->F, 
 
 // ---------- Task / mesh as compute ----------
 typedef struct { uint32_t var; uint32_t idx[6]; int n; } chain_t;
+_Atomic uint64_t vka_memu_n_dp_hit, vka_memu_n_dp_fb;
 uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn) {
     return vka_memu_cs_ex(w, nw, 0, out_nw, err, errn);
 }
@@ -616,6 +618,8 @@ uint32_t *vka_memu_cs_ex(const uint32_t *w, size_t nw, uint32_t flags, size_t *o
         uint32_t *o = malloc((O.n + B.T.n) * 4); if (!o) FAIL("out of memory");
         memcpy(o, O.w, tpos * 4); memcpy(o + tpos, B.T.w, B.T.n * 4); memcpy(o + tpos + B.T.n, O.w + tpos, (O.n - tpos) * 4);
         o[3] = B.next; *out_nw = O.n + B.T.n;
+        if ((flags & VKA_MEMU_CS_DIRECT_PAYLOAD) && !L.task && payload)
+            atomic_fetch_add_explicit(direct ? &vka_memu_n_dp_hit : &vka_memu_n_dp_fb, 1, memory_order_relaxed);
         free(O.w); free(A.w); free(B.T.w); free(F.w); free(ch); free(oid); free(wgch); mod_free(&m);
         free(pch); free(pid);
         return o;
@@ -697,3 +701,13 @@ uint32_t *vka_memu_vs(const vka_memu_layout *L, size_t *out_nw, char *err, size_
 uint32_t *vka_memu_fs_flat(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn) { return pn_pso_memu_fs_flat(w, nw, out_nw, err, errn); }
 uint64_t vka_memu_vs_locs(const vka_memu_layout *L) { return L ? pn_pso_memu_vs_locs(L->vloc, L->nvloc, L->ploc, L->nploc) : 0; }
 int vka_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask) { return pn_pso_memu_fs_input_locs(w, nw, mask); }
+void vka_memu_stats_fmt(char *b, size_t n, uint64_t nd, uint64_t nb, uint64_t ns, uint64_t nk, uint64_t nc, uint64_t nx, uint64_t nr) {
+    static uint64_t nh0, nf0;
+    uint64_t nh = atomic_load_explicit(&vka_memu_n_dp_hit, memory_order_relaxed);
+    uint64_t nf = atomic_load_explicit(&vka_memu_n_dp_fb, memory_order_relaxed);
+    if (!nb && !nd && nh == nh0 && nf == nf0) { if (n) b[0] = 0; return; }
+    nh0 = nh;
+    nf0 = nf;
+    snprintf(b, n, "mesh draws through compute: %llu draws in %llu batches (%.1f a batch), %llu render passes split for one, %llu not prepared; %llu draws prepared past a game barrier (DM_VK_MESH_EMU_BAR), %llu of them dropped at a barrier that ended the pass; %llu compute barriers besides one full barrier a batch; direct payload %llu direct, %llu fallback",
+             (unsigned long long)nd, (unsigned long long)nb, nb ? (double)nd / (double)nb : 0.0, (unsigned long long)ns, (unsigned long long)nk, (unsigned long long)nc, (unsigned long long)nx, (unsigned long long)nr, (unsigned long long)nh, (unsigned long long)nf);
+}

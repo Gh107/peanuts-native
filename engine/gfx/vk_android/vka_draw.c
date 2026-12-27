@@ -3481,34 +3481,31 @@ int vka_is_ndve_key(uint64_t k) {
 // From the walk (walk_all, just before); the base pipeline p when nothing is retyped or the module cannot be made. DM_VK_IMG_RETYPE=0: never (the class twin views, as before)
 static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p, bool may_skip) {
     if (!DRAW_LIVE_BOOL(img_retype, 1)) return p;
-    vka_res *r = g_wk.r[5]; uint64_t um = 0, sm = 0, fm = 0, one = 0, many = 0;
-    for (int i = 0; i < g_wk.n[5]; i++) {
-        int img = r[i].what == VKA_R_IMG && (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER);   // PEANUTS: + texel buffers (tbuf_view)
-        int tex = (r[i].what == VKA_R_TEX && (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r[i].desc == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)) || (r[i].what == VKA_R_TBUF && r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER);   // (a texture: its fetches and samples)
-        if (!(img || tex) || r[i].binding >= 64) continue;
-        int k = r[i].tid ? vka_tex_id_class_rec(r[i].tid) : 0, c = k & ~VKA_CLASS_ONE; uint64_t bit = 1ull << r[i].binding;
-        if (r[i].dim & DMSH_VK_DIM_MS) *(k != c && !r[i].elem ? &one : &many) |= bit;   // (DM_VK_MSAA_DOWN)
-        if (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT)) continue;
-        if (r[i].elem) c = 0;   // (an array binding keeps its float type)
-        if (c == 1) um |= bit; else if (c == 2) sm |= bit; else fm |= bit;
-    }
-    PnClassMasks cm = pn_pso_class_masks(um, sm, fm, one, many); um = cm.u; sm = cm.s;   // (as tex_masks; an array binding with elements of more than one class keeps its float type)
     // The other direction (vka_spvpatch.c vka_spv_img_floatize): integer storage images the translator declared for a raw or unformatted surface access, bound to float
     // textures, read and write as float images in the texture's own format, the bits handed over as the Switch does (FINAL FANTASY RESONANCE's translucency lighting volume,
     // #489). DM_VK_IMG_FLOAT: 2 (the default, every game) by the per-access rule of pn_pso_img_float_rule (rt-pso), on the declared format and the texel: a formatted read; a
     // raw read of an RGBA16F / RG16F / 32-bit float texel without its declared-format view; never a raw read of a texel of 8-bit, packed or 16-bit UNORM channels, whose bits
     // only the declared format's view gives. 1 over every float texture (a texel of 8-bit or packed channels then hands the shader float bits, not its raw word); 0 never
-    uint64_t flm = 0, h4 = 0, h2 = 0; int imf = (int)DRAW_LIVE_U32(img_float, 2u);
-    if (imf)
-        for (int i = 0; i < g_wk.n[5]; i++) {
-            if (r[i].what != VKA_R_IMG || r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || r[i].binding >= 64 || r[i].elem || !r[i].tid || !(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) continue;
-            if (vka_tex_id_class_rec(r[i].tid) & ~VKA_CLASS_ONE) continue;   // (an integer texture: the declared class is its own)
-            VkFormat tf; int tb = vka_tex_id_texel(r[i].tid, &tf); uint64_t bit = 1ull << r[i].binding;
-            int k = imf == 1 ? (tf == VK_FORMAT_R16G16B16A16_SFLOAT ? PN_PSO_IMG_FLOAT_H4 : tf == VK_FORMAT_R16G16_SFLOAT ? PN_PSO_IMG_FLOAT_H2 : PN_PSO_IMG_FLOAT_CAST)
-                             : pn_pso_img_float_rule(pn_pso_img_decl_find(&cs->idecl, r[i].binding), (uint32_t)tf, tb, cs->idecl_views);
-            if (k == PN_PSO_IMG_FLOAT_NONE) continue;
-            flm |= bit; if (k == PN_PSO_IMG_FLOAT_H4) h4 |= bit; else if (k == PN_PSO_IMG_FLOAT_H2) h2 |= bit;
+    vka_res *r = g_wk.r[5]; uint64_t um = 0, sm = 0, fm = 0, one = 0, many = 0, flm = 0, h4 = 0, h2 = 0;
+    int imf = (int)DRAW_LIVE_U32(img_float, 2u);
+    for (int i = 0; i < g_wk.n[5]; i++) {
+        int img = r[i].what == VKA_R_IMG && (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER);   // PEANUTS: + texel buffers (tbuf_view)
+        int tex = (r[i].what == VKA_R_TEX && (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r[i].desc == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)) || (r[i].what == VKA_R_TBUF && r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER);   // (a texture: its fetches and samples)
+        if (!(img || tex) || r[i].binding >= 64) continue;
+        int is_int = (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT)) != 0;
+        if (is_int && !(r[i].dim & DMSH_VK_DIM_MS) && !(imf && r[i].what == VKA_R_IMG && r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && !r[i].elem && r[i].tid)) continue;
+        int k = r[i].tid ? vka_tex_id_class_rec(r[i].tid) : 0, c = k & ~VKA_CLASS_ONE; uint64_t bit = 1ull << r[i].binding;
+        if (r[i].dim & DMSH_VK_DIM_MS) *(k != c && !r[i].elem ? &one : &many) |= bit;   // (DM_VK_MSAA_DOWN)
+        if (is_int && !c && imf && r[i].what == VKA_R_IMG && r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && !r[i].elem && r[i].tid) {
+            VkFormat tf; int tb = vka_tex_id_texel(r[i].tid, &tf);
+            int fk = imf == 1 ? (tf == VK_FORMAT_R16G16B16A16_SFLOAT ? PN_PSO_IMG_FLOAT_H4 : tf == VK_FORMAT_R16G16_SFLOAT ? PN_PSO_IMG_FLOAT_H2 : PN_PSO_IMG_FLOAT_CAST) : pn_pso_img_float_rule(pn_pso_img_decl_find(&cs->idecl, r[i].binding), (uint32_t)tf, tb, cs->idecl_views);
+            if (fk != PN_PSO_IMG_FLOAT_NONE) { flm |= bit; if (fk == PN_PSO_IMG_FLOAT_H4) h4 |= bit; else if (fk == PN_PSO_IMG_FLOAT_H2) h2 |= bit; }
+        } else if (!is_int) {
+            if (r[i].elem) c = 0;   // (an array binding keeps its float type)
+            if (c == 1) um |= bit; else if (c == 2) sm |= bit; else fm |= bit;
         }
+    }
+    PnClassMasks cm = pn_pso_class_masks(um, sm, fm, one, many); um = cm.u; sm = cm.s;   // (as tex_masks; an array binding with elements of more than one class keeps its float type)
     if (!(um | sm | flm)) return p;
     VkPipeline q = vka_cs_pipeline_img(cs, lay, may_skip, um, sm, flm, h4, h2);
     if (!q && vka_pso_last_pending()) return VK_NULL_HANDLE;   // PEANUTS: being made in the background (DM_VK_CS_ASYNC_RETYPE): no pipeline, the dispatch skipped
@@ -3744,7 +3741,9 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         return;
     }
     vka_layout lay; if (!vka_layout_of(sh, 1, &lay)) SKIP("dispatch skipped: no pipeline layout");
-    bool may_skip = !pn_vkb_dispatch_keeps((const PnVkbPipelineShader *)sh[5], dp->x, dp->y, dp->z, dp->ind != 0);
+    bool may_skip = true;
+    if (!dp->ind && dp->x == 1 && dp->y == 1 && dp->z == 1)
+        may_skip = !pn_vkb_dispatch_keeps((const PnVkbPipelineShader *)sh[5], 1, 1, 1, false);
     VkPipeline p = vka_cs_pipeline_frame(sh[5], &lay, may_skip);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
     if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
     if (!p) { skip_no_pipe(); return; }   // PEANUTS: g_skip_warm
@@ -3850,7 +3849,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
       } }
   ndsr_net:
     g_tig.n = 0;   // PEANUTS: this dispatch's answers (tbuf_img_gpu)
-    for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(g_wk.r[5][i].tid)
+    if (vka_tex_gw_tbuf_has())
+        for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(g_wk.r[5][i].tid)
                                             && tbuf_img_gpu(g_wk.r[5][i].tid, g_wk.r[5][i].dim))   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
         tbuf_img_make(g_wk.r[5][i].tid, g_wk.r[5][i].dim, 0);   // buffer textures read as images: their copies (rt-vk-backend texture/buffers.rs; no pass is open)   // PEANUTS: tbuf_img_make (upstream: vka_tbuf_refresh when vka_tbuf_pending)
     cs_img_alias_prep(sh[5]);   // PEANUTS: cross-format compute storage image alias copy

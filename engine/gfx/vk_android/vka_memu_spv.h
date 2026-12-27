@@ -46,3 +46,4 @@ uint64_t vka_memu_vs_locs(const vka_memu_layout *L);
 // The user input locations a pixel shader reads (bit L for location L; an array takes one location per element) into *mask: 1, or 0 when it cannot tell (a block of
 // inputs, a 64-bit or matrix input, a location past 63, not SPIR-V)
 int vka_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask);
+void vka_memu_stats_fmt(char *b, size_t n, uint64_t nd, uint64_t nb, uint64_t ns, uint64_t nk, uint64_t nc, uint64_t nx, uint64_t nr);

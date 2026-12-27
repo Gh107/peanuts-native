@@ -37,7 +37,7 @@ READ = r'(?:getenv\(|pn_env_get\(|environ(?:\.get\(|\[))\s*["\'](' + NAME + r')[
 
 def tracked():
     # app/src/main/cpp: the launcher's JNI shim (nxlaunch.c), which reads the game process's own switches (DM_TEST_CRASH)
-    out = subprocess.run(['git', 'ls-files', 'engine', 'packer', 'games', 'third_party', 'tools/ghidra', 'scripts', 'peanuts-docs', 'README.md', 'app/src/main/cpp', RT_CONFIG], cwd=REPO, capture_output=True, text=True, encoding='utf-8', check=True).stdout.split('\n')
+    out = subprocess.run(['git', 'ls-files', 'engine', 'packer', 'games', 'third_party', 'tools/ghidra', 'scripts', 'peanuts-docs', 'README.md', 'app/src/main/cpp', RT_CONFIG, 'crates/rt-memory/src/seg_linger.rs'], cwd=REPO, capture_output=True, text=True, encoding='utf-8', check=True).stdout.split('\n')
     return [p for p in out if p and 'third_party' not in p.split('/')]
 
 
