@@ -157,9 +157,14 @@ final class KitFile {
             else no("This file cannot be used", fileName, KitImportUi.userErrorMessage(e.code, e.getMessage(), e));
         }
 
-        /** The kit or companion is in place: Home, the pages and the feed's answers are read again */
-        private void changed(boolean kit) {
-            if (kit) { KitsUi.kitChanged(); Library.rescan(a, then); } else if (then != null) then.run();
+        /** Refresh Home even if the activity that picked the file has closed */
+        private void kitInstalled(String name, String id, String version, boolean unsigned) {
+            a.runOnUiThread(() -> {
+                KitsUi.kitChanged(then == null ? null : () -> {
+                    if (!a.isFinishing() && !a.isDestroyed()) then.run();
+                });
+                ui(() -> { closeSteps(); drop(); Feel.accepted(a); done(name, id, version, unsigned); });
+            });
         }
 
         // ---- Reading ----
@@ -317,7 +322,7 @@ final class KitFile {
                 KitWork.put(app, f, p, unsigned);
                 step(1);
                 PnkFeedClient.hold(app, id, held);
-                ui(() -> { closeSteps(); drop(); Feel.accepted(a); changed(true); done(p.name, id, p.version, unsigned); });
+                kitInstalled(p.name, id, p.version, unsigned);
             });
         }
 
@@ -501,7 +506,7 @@ final class KitFile {
             closeSteps();
             drop();
             Feel.accepted(a);
-            changed(false);
+            if (then != null) then.run();
             ask("check", !changed ? "You have this companion already" : t.inLibrary && t.built ? "The companion is installed" : "The companion waits for its game", name + ", companion " + version)
                     .say(!changed ? "Nothing was changed." : !t.inLibrary ? "That game is not in your library yet. The companion shows once you add and build it."
                             : !t.built ? name + " is not built yet. The companion shows once you have built the game." : "It shows on the second screen the next time the game starts.")

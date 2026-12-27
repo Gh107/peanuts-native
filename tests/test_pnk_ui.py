@@ -63,6 +63,32 @@ class SettingsAndFeedUi(unittest.TestCase):
         self.assertEqual(file.count('KitWork.put(app, f, p, unsigned)'), 1, 'both the .pnk and the one made from a .zip go through put')
         self.assertEqual(file.count('PnkStore.install('), 0)
 
+    def test_a_kit_file_rescans_the_library_from_another_activity(self):
+        page, file = read_ui('KitsPage.java'), read_ui('KitFile.java')
+        self.assertIn('KitFile.pick(this, companions, null, this::load)', page)
+        for signature in ('private void put(', 'private void convert('):
+            with self.subTest(method=signature):
+                install = file.split(signature, 1)[1].split('\n        }', 1)[0]
+                self.assertLess(install.index('KitWork.put('), install.index('kitInstalled('))
+
+        installed = file.split('private void kitInstalled(', 1)[1].split('\n        }', 1)[0]
+        self.assertLess(installed.index('a.runOnUiThread('), installed.index('KitsUi.kitChanged('))
+        self.assertLess(installed.index('KitsUi.kitChanged('), installed.index('ui(() ->'))
+        self.assertIn('if (!a.isFinishing() && !a.isDestroyed()) then.run();', installed)
+
+    def test_kit_changes_rescan_live_home(self):
+        kits = read_ui('KitsUi.java')
+        changed = kits.split('static void kitChanged() {', 1)[1].split('}', 1)[0]
+        self.assertIn('kitChanged(null);', changed)
+        with_callback = kits.split('static void kitChanged(Runnable after) {', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('invalidateFeedCache();', with_callback)
+        self.assertIn('Library.kitsChanged(after);', with_callback)
+        library = read_ui('Library.java')
+        changed = library.split('static void kitsChanged(Runnable after) {', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('Library l = current;', changed)
+        self.assertRegex(changed, r'if \(l == null \|\| l.a == null \|\| l.a.isFinishing\(\) \|\| l.a.isDestroyed\(\)\) \{'
+                                  r'\s+if \(after != null\) after.run\(\);\s+return;\s+\}\s+rescan\(l.a, after\);')
+
     def test_the_signed_kit_never_replaces_a_file_by_itself(self):
         kits, shelf = read_ui('KitsUi.java'), read_ui('KitShelf.java')
         get = kits[kits.index('static void downloadPnkUpdate('):]

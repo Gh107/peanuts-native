@@ -155,7 +155,7 @@ final class KitVersions {
             e.version = before.version;
             e.text = before.tierLevel >= 2 ? "From a file, not signed. It stays on this device." : "It stays on this device.";
             e.action = before.tierLevel >= 2 ? "Go back to my file" : "Go back to " + before.version;
-            e.run = () -> KitWork.add(a, i.key(), before.version, s -> { s.checks(); KitWork.back(a.getApplicationContext(), i.titleId); }, x -> KitsUi.kitChanged());
+            e.run = () -> KitWork.add(a, i.key(), before.version, s -> { s.checks(); KitWork.back(a.getApplicationContext(), i.titleId); }, x -> { if (x == null) KitsUi.kitChanged(); });
             out.add(e);
         }
         if (i.entry == null) for (KitNotes.Version v : Kits.history(c, i.titleId)) {   // no feed read yet: what the app brings

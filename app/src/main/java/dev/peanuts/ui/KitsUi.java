@@ -519,15 +519,24 @@ final class KitsUi {
                 return;
             }
             Feel.accepted(a);
-            Library.rescan(a, () -> { if (!a.isFinishing() && !a.isDestroyed() && afterInstalled != null) afterInstalled.run(); });
+            if (afterInstalled != null) afterInstalled.run();
         });
         tick.run();
     }
 
     /** A game's kit was installed, removed or changed: what was read of the feed is read again, and Home with it */
-    static void kitChanged() {
+    static void kitChanged() { kitChanged(null); }
+
+    /** A feed or version preference changed: update the kit badges and lists */
+    static void feedChanged() {
         invalidateFeedCache();
         Library.kitsChanged();
+    }
+
+    /** A kit is in place: the page that installed it can be on another activity */
+    static void kitChanged(Runnable after) {
+        invalidateFeedCache();
+        Library.kitsChanged(after);
     }
 
     /** The feed as it was read last, null before the first read in this process */

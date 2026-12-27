@@ -100,7 +100,7 @@ public final class KitWork {
             if (why != null && !s.stop) Log.w("peanuts", key + " " + version + ": " + why);
             UI.post(() -> {
                 for (Runnable r : LISTENERS) r.run();
-                if (end != null) end.accept(s.stop ? new Stopped() : why);
+                if (end != null) end.accept(why != null && s.stop ? new Stopped() : why);
             });
         });
     }
@@ -134,7 +134,14 @@ public final class KitWork {
     static void kit(Context c, String titleId, PnkFeedClient.KitVersion v, java.util.function.Consumer<Exception> end) {
         Context app = c.getApplicationContext();
         String id = PnkStore.requireTitleId(titleId);
-        add(app, "k:" + id, v.version, s -> bring(app, id, v, progress(s), s::checks), x -> { KitsUi.kitChanged(); if (end != null) end.accept(x); });
+        add(app, "k:" + id, v.version, s -> bring(app, id, v, progress(s), s::checks), x -> {
+            if (x == null) {
+                KitsUi.kitChanged(end == null ? null : () -> end.accept(null));
+            } else {
+                KitsUi.feedChanged();
+                if (end != null) end.accept(x);
+            }
+        });
     }
 
     private static void bring(Context app, String id, PnkFeedClient.KitVersion v, PnkFeedClient.Progress p, Runnable checks) throws IOException, PnkImporter.PnkException {
@@ -217,12 +224,11 @@ public final class KitWork {
     }
 
     /** The kit the game had before the one it has now, back in place; a version above it is not offered again. Off the main thread */
-    static boolean back(Context app, String titleId) throws IOException {
+    static void back(Context app, String titleId) throws IOException {
         PnkStore.InstalledKit now = PnkStore.installedMeta(app, titleId), then = PnkStore.goBack(app, titleId);
-        if (then == null) return false;
+        if (then == null) throw new IOException("The previous kit is no longer available.");
         PnkFeedClient.hold(app, titleId, now != null && PnkStore.compareVersions(then.version, now.version) < 0 ? now.version : null);
         Upstream.reloadProfiles();
-        return true;
     }
 
     /** Removes the game's kit and its controller layouts. Off the main thread */

@@ -229,7 +229,7 @@ final class AboutPage {
                 if (ok) KitsUi.cacheSnapshot(s);
                 else android.util.Log.w("peanuts", "games: the kits' list was not checked: " + s.error);
                 a.runOnUiThread(() -> {
-                    if (ok) KitsUi.kitChanged();
+                    if (ok) KitsUi.feedChanged();
                     if (!row.isAttachedToWindow()) return;
                     source(a, row, results, wide, ok ? null : "The list could not be checked. Try again with an internet connection.");
                     if (ok) results(a, results, wide);

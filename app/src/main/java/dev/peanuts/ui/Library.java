@@ -3321,6 +3321,17 @@ public final class Library {
         }
     }
 
+    /** An installed kit changes the scan's profiles and status. Scan Home even when the kit page is a separate activity */
+    static void kitsChanged(Runnable after) {
+        KitsUi.updateSyncButtons();
+        Library l = current;
+        if (l == null || l.a == null || l.a.isFinishing() || l.a.isDestroyed()) {
+            if (after != null) after.run();
+            return;
+        }
+        rescan(l.a, after);
+    }
+
     /** What an Import again would add to a built game (GameSheet.found) */
     private UpdateFound.Found found(Row r) { return GameSheet.found(a, r.title); }
 
@@ -3508,7 +3519,7 @@ public final class Library {
                 .show("Update", () -> KitsUi.downloadPnkUpdate(a, fe, () -> { kits(); if (r.title != null) resumeBuild(r.title); }),
                         "Skip this version", () -> new Thread(() -> {
                             dev.peanuts.build.PnkFeedClient.hold(a.getApplicationContext(), fe.titleId, v.version);
-                            UI.post(KitsUi::kitChanged);
+                            UI.post(KitsUi::feedChanged);
                         }, "kit-skip").start(),
                         "Play now", () -> { if (r.game != null) play(r); else render(); });
     }

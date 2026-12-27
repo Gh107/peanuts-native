@@ -333,7 +333,7 @@ public final class KitsPage extends Activity {
                 refused = offline ? null : ok ? sources : companions ? CATALOG : "The list of kits was not used. " + (reason == null ? "" : reason);
                 if (reason != null) android.util.Log.w("peanuts", "kits: not checked: " + reason);
                 if (sources != null) android.util.Log.w("peanuts", "kit sources: " + sources);
-                if (ok && !companions) KitsUi.kitChanged();
+                if (ok && !companions) KitsUi.feedChanged();
                 work();
                 load();
             });
