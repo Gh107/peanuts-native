@@ -727,21 +727,45 @@ pub extern "C" fn pn_vkb_mesh_bind_flags(kind: u8, flags: u8) -> u8 {
     }
 }
 
-/// Fills the Vulkan pipeline barrier stage and access masks for the end of a compute-mesh emulation batch (`memu_bar(1)`).
+/// Pure stage/access mask selection for compute-mesh emulation barriers (`memu_bar(mode)`).
 ///
-/// # Safety
-///
-/// Each non-null output pointer must be valid and writable for one `u32`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_mesh_end_barrier(
-    rw: bool,
-    did_transfer: bool,
+/// - `kind == 0`: between compute-mesh steps (setup/task/distribute/mesh dispatches)
+/// - `kind == 1`: end of batch (delegates to [`mesh_end_barrier`])
+/// - `kind == 2`: `MEMU_SETUP` before `memu_helper(0)`; scoped waits on prior transfer/compute writes
+///   consumed by the setup compute shader, unscoped keeps a full `ALL_COMMANDS` barrier
+/// - any other `kind`: fail-closed to a full `ALL_COMMANDS` barrier
+pub fn mesh_barrier(kind: u32, rw: bool, did_transfer: bool, scoped: bool) -> (u32, u32, u32, u32) {
+    match kind {
+        0 => (
+            STAGE_COMPUTE_SHADER,
+            ACCESS_SHADER_WRITE,
+            STAGE_COMPUTE_SHADER | STAGE_DRAW_INDIRECT,
+            ACCESS_SHADER_READ | ACCESS_SHADER_WRITE | ACCESS_INDIRECT_COMMAND_READ,
+        ),
+        1 => mesh_end_barrier(rw, did_transfer),
+        2 if scoped => (
+            STAGE_TRANSFER | STAGE_COMPUTE_SHADER,
+            ACCESS_TRANSFER_WRITE | ACCESS_SHADER_WRITE,
+            STAGE_COMPUTE_SHADER,
+            ACCESS_SHADER_READ | ACCESS_SHADER_WRITE,
+        ),
+        _ => (
+            STAGE_ALL_COMMANDS,
+            ACCESS_MEMORY_WRITE,
+            STAGE_ALL_COMMANDS,
+            ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE,
+        ),
+    }
+}
+
+unsafe fn write_barrier_masks(
+    masks: (u32, u32, u32, u32),
     src_stage: *mut u32,
     src_access: *mut u32,
     dst_stage: *mut u32,
     dst_access: *mut u32,
 ) {
-    let (ss, sa, ds, da) = mesh_end_barrier(rw, did_transfer);
+    let (ss, sa, ds, da) = masks;
     // SAFETY: caller guarantees each non-null pointer is writable for one `u32`.
     unsafe {
         if !src_stage.is_null() {
@@ -756,6 +780,60 @@ pub unsafe extern "C" fn pn_vkb_mesh_end_barrier(
         if !dst_access.is_null() {
             dst_access.write(da);
         }
+    }
+}
+
+/// Fills the Vulkan pipeline barrier stage and access masks for a compute-mesh emulation barrier (`memu_bar(mode)`).
+///
+/// # Safety
+///
+/// Each non-null output pointer must be valid and writable for one `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mesh_barrier(
+    kind: u32,
+    rw: bool,
+    did_transfer: bool,
+    scoped: bool,
+    src_stage: *mut u32,
+    src_access: *mut u32,
+    dst_stage: *mut u32,
+    dst_access: *mut u32,
+) {
+    // SAFETY: as documented.
+    unsafe {
+        write_barrier_masks(
+            mesh_barrier(kind, rw, did_transfer, scoped),
+            src_stage,
+            src_access,
+            dst_stage,
+            dst_access,
+        );
+    }
+}
+
+/// Fills the Vulkan pipeline barrier stage and access masks for the end of a compute-mesh emulation batch (`memu_bar(1)`).
+///
+/// # Safety
+///
+/// Each non-null output pointer must be valid and writable for one `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mesh_end_barrier(
+    rw: bool,
+    did_transfer: bool,
+    src_stage: *mut u32,
+    src_access: *mut u32,
+    dst_stage: *mut u32,
+    dst_access: *mut u32,
+) {
+    // SAFETY: as documented.
+    unsafe {
+        write_barrier_masks(
+            mesh_end_barrier(rw, did_transfer),
+            src_stage,
+            src_access,
+            dst_stage,
+            dst_access,
+        );
     }
 }
 
@@ -869,6 +947,62 @@ mod tests {
                 )
             );
             pn_vkb_mesh_end_barrier(
+                true,
+                true,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    #[test]
+    fn mesh_barrier_covers_all_kinds_and_null_pointers() {
+        let step_masks = (
+            STAGE_COMPUTE_SHADER,
+            ACCESS_SHADER_WRITE,
+            STAGE_COMPUTE_SHADER | STAGE_DRAW_INDIRECT,
+            ACCESS_SHADER_READ | ACCESS_SHADER_WRITE | ACCESS_INDIRECT_COMMAND_READ,
+        );
+        let setup_scoped = (
+            STAGE_TRANSFER | STAGE_COMPUTE_SHADER,
+            ACCESS_TRANSFER_WRITE | ACCESS_SHADER_WRITE,
+            STAGE_COMPUTE_SHADER,
+            ACCESS_SHADER_READ | ACCESS_SHADER_WRITE,
+        );
+        let full = (
+            STAGE_ALL_COMMANDS,
+            ACCESS_MEMORY_WRITE,
+            STAGE_ALL_COMMANDS,
+            ACCESS_MEMORY_READ | ACCESS_MEMORY_WRITE,
+        );
+        for rw in [false, true] {
+            for xfer in [false, true] {
+                for scoped in [false, true] {
+                    assert_eq!(mesh_barrier(0, rw, xfer, scoped), step_masks);
+                    assert_eq!(
+                        mesh_barrier(1, rw, xfer, scoped),
+                        mesh_end_barrier(rw, xfer)
+                    );
+                    assert_eq!(
+                        mesh_barrier(2, rw, xfer, scoped),
+                        if scoped { setup_scoped } else { full }
+                    );
+                    assert_eq!(mesh_barrier(99, rw, xfer, scoped), full);
+                }
+            }
+        }
+        let (mut ss, mut sa, mut ds, mut da) = (0, 0, 0, 0);
+        // SAFETY: local `u32` variables are valid and writable; null checks are exercised too.
+        unsafe {
+            pn_vkb_mesh_barrier(2, false, false, true, &mut ss, &mut sa, &mut ds, &mut da);
+            assert_eq!((ss, sa, ds, da), setup_scoped);
+            pn_vkb_mesh_barrier(2, false, false, false, &mut ss, &mut sa, &mut ds, &mut da);
+            assert_eq!((ss, sa, ds, da), full);
+            pn_vkb_mesh_barrier(
+                99,
+                true,
                 true,
                 true,
                 std::ptr::null_mut(),

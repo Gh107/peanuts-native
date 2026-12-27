@@ -7132,6 +7132,22 @@ uint8_t pn_vkb_mesh_bind_flags(uint8_t kind,
                                uint8_t flags);
 
 /**
+ * Fills the Vulkan pipeline barrier stage and access masks for a compute-mesh emulation barrier (`memu_bar(mode)`).
+ *
+ * # Safety
+ *
+ * Each non-null output pointer must be valid and writable for one `u32`.
+ */
+void pn_vkb_mesh_barrier(uint32_t kind,
+                         bool rw,
+                         bool did_transfer,
+                         bool scoped,
+                         uint32_t *src_stage,
+                         uint32_t *src_access,
+                         uint32_t *dst_stage,
+                         uint32_t *dst_access);
+
+/**
  * Fills the Vulkan pipeline barrier stage and access masks for the end of a compute-mesh emulation batch (`memu_bar(1)`).
  *
  * # Safety

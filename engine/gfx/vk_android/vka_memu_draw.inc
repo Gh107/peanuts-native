@@ -87,15 +87,13 @@ static void memu_helper(int dist) {
     vk.vkCmdDispatch(g_cb, dist ? (uint32_t)MB.o.n : ((uint32_t)MB.o.n + 63) / 64, 1, 1);
 }
 // The barriers between a batch's steps order only its own compute work (the setup, task, distribution and mesh dispatches write the records and the arena; the next step reads them, as shader reads and as dispatch arguments), so they are compute to compute and indirect; the last one hands the mesh output to the draws (index and vertex reads, the draw arguments) and the mesh shaders' own storage writes to whatever comes after: from compute (and the transfers of images first used in the batch) to everything. The first one stays a full barrier: it orders the work before the batch (the arena's control words cleared, the indirect records copied, the dispatches before). A full barrier there made the four a batch had flush and invalidate the colour and depth caches too (Turnip: the CCU), work that has none. A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a dispatch fewer
-static void memu_bar(int last) {
-    uint32_t ss = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, sa = VK_ACCESS_SHADER_WRITE_BIT,
-             ds = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
-             da = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-    if (last) pn_vkb_mesh_end_barrier(MB.rw != 0, MB.xfer != 0, &ss, &sa, &ds, &da);   // narrows to indirect/VS reads unless MB.rw or MB.xfer
+static void memu_bar(int mode) {
+    uint32_t ss, sa, ds, da;
+    pn_vkb_mesh_barrier((uint32_t)mode, MB.rw != 0, MB.xfer != 0, vka_bar_scoped() != 0, &ss, &sa, &ds, &da);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = sa, .dstAccessMask = da};
     vk.vkCmdPipelineBarrier(g_cb, ss, ds, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_memu_n_nbar++;
-    if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + last);   // (DM_VK_GPUPROF: a step ends here)
+    if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + mode);   // (DM_VK_GPUPROF: a step ends here)
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
 // Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), else 1
@@ -144,7 +142,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     }
     if (MB.live <= 0 || !MB.o.n) return 1;
     switch (phase) {
-    case MEMU_SETUP: vka_barrier(g_cb); memu_helper(0); memu_bar(0); break;
+    case MEMU_SETUP: memu_bar(2); memu_helper(0); memu_bar(0); break;
     case MEMU_TASK: if (idx < MB.o.n && MB.e[idx].ok && MB.e[idx].tcs) memu_dispatch(d, 6, MB.e[idx].tcs, &MB.e[idx].tl, MB.e[idx].tp, idx, VKA_MEMU_R_TASK_X); break;
     case MEMU_DIST: if (MB.ntask) { memu_bar(0); memu_helper(1); memu_bar(0); } break;
     case MEMU_MESH: if (idx < MB.o.n && MB.e[idx].ok) memu_dispatch(d, 7, MB.e[idx].mcs, &MB.e[idx].ml, MB.e[idx].mp, idx, VKA_MEMU_R_MESH_X); break;
