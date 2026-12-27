@@ -7,8 +7,9 @@
 //! draw flags (including resolution-scale support state), and the exact walked resource list.
 //! `pass_id` is omitted because every `stage_writes` output for a cacheable stage is invariant
 //! across render passes when those key fields match:
-//! - Buffer descriptors (`ubo_desc` / `ssbo_desc`): depend on `UB.q.n == 0` (bypassed when
-//!   non-zero), `mem_seg_gen`, `mem_sparse_gen`, `trk_epoch`, and `submission_id` (scratch).
+//! - Buffer descriptors (`ubo_desc` / `ssbo_desc`): depend on `mem_seg_gen`, `mem_sparse_gen`,
+//!   `trk_epoch`, `ub_flush_epoch`, `submission_id` (scratch), and `invalidate_ub` range checks
+//!   on deferred `OP_UPDATE_UB` writes (using `vka_tex_gw_other()` as `gw_seq`).
 //!   Writable SSBOs are rejected by `is_stage_cacheable`.
 //! - Support buffer (`VKA_R_SUPPORT`): depends on `alpha_on`, `alpha_ref_bits`, `submission_id`
 //!   (scratch spans in `g_sm_ref` / `g_sm_rs`), and `rs_support` state (`vka_rs_q`,
@@ -48,6 +49,7 @@ const VK_DESC_COMBINED_IMAGE_SAMPLER: u8 = 1;
 const VK_DESC_SAMPLED_IMAGE: u8 = 2;
 const VK_DESC_UNIFORM_TEXEL_BUFFER: u8 = 4;
 const VK_DESC_STORAGE_TEXEL_BUFFER: u8 = 5;
+const VK_DESC_UNIFORM_BUFFER: u8 = 6;
 const VK_DESC_STORAGE_BUFFER: u8 = 7;
 const VKA_R_BUF: u8 = 1;
 const VKA_R_TEX: u8 = 5;
@@ -397,6 +399,46 @@ fn bucket_index(key: &PnVkbStageKey, res: &[PnVkbStageRes]) -> usize {
     (h as usize) & (PN_VKB_REUSE_BUCKETS - 1)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct BufRange {
+    lo: u64,
+    len: u64,
+    /// When `true`, `len` is a lower bound and `invalidate_ub` expands it with `ub_range`
+    /// (or `u64::MAX` when `ub_range == 0`).
+    unsized_ub: bool,
+}
+
+fn collect_buf_ranges(res: &[PnVkbStageRes], entries: &[PnVkbDescEntry], out: &mut Vec<BufRange>) {
+    out.clear();
+    for r in res {
+        if r.what != VKA_R_BUF {
+            continue;
+        }
+        let matched_c = entries
+            .iter()
+            .find(|e| e.kind == PN_VKB_DESC_BUF && e.binding == r.binding && e.elem == r.elem)
+            .map(|e| e.c);
+        let (len, unsized_ub) = match (r.desc == VK_DESC_UNIFORM_BUFFER, r.size == 0, matched_c) {
+            // Unsized UBO: expand at invalidation time with max(e.c, ub_range).
+            (true, true, c) => (c.unwrap_or(0), true),
+            // Sized UBO: cover declared size and descriptor range (handles ub_round expansion).
+            (true, false, Some(c)) => (r.size.max(c), false),
+            (true, false, None) => (r.size.saturating_add(255) & !255, false),
+            // Unsized read-only SSBO: use descriptor range when non-zero, else fail closed.
+            (false, true, Some(c)) if c > 0 => (c, false),
+            (false, true, _) => (0, false),
+            // Sized read-only SSBO: cover declared size and descriptor range.
+            (false, false, Some(c)) => (r.size.max(c), false),
+            (false, false, None) => (r.size, false),
+        };
+        out.push(BufRange {
+            lo: r.addr,
+            len,
+            unsized_ub,
+        });
+    }
+}
+
 #[derive(Default)]
 struct StageSlot {
     epoch: u64,
@@ -407,6 +449,8 @@ struct StageSlot {
     entries: Vec<PnVkbDescEntry>,
     /// Mapped `vka_img*` pointers (as `u64`) for non-storage sampled bindings in `res`.
     tex_imgs: Vec<u64>,
+    /// Conservative buffer ranges for `VKA_R_BUF` entries (UBOs and read-only SSBOs).
+    buf_ranges: Vec<BufRange>,
 }
 
 #[derive(Default)]
@@ -464,6 +508,8 @@ pub struct BindReuseCache {
     /// Reusable scratch buffer for `store_with_imgs` so pass-cut entries are rejected before any
     /// slot is touched or evicted (zero heap allocation once warmed).
     scratch_imgs: Vec<u64>,
+    /// Bitmask of stages that may hold at least one live slot with `buf_ranges`.
+    stage_has_buf: u8,
     /// Generation stamp; `0` means no store/reset has occurred yet (keeps static instance in `.bss`).
     epoch: u64,
     tick: u64,
@@ -507,6 +553,7 @@ impl BindReuseCache {
             res: Vec::new(),
             entries: Vec::new(),
             tex_imgs: Vec::new(),
+            buf_ranges: Vec::new(),
         };
         const EMPTY_BUCKET: [StageSlot; PN_VKB_REUSE_WAYS] = [EMPTY_SLOT; PN_VKB_REUSE_WAYS];
         #[allow(clippy::large_const_arrays)]
@@ -526,6 +573,7 @@ impl BindReuseCache {
             fb_imgs: [0; PN_VKB_REUSE_MAX_FB],
             fb_count: 0,
             scratch_imgs: Vec::new(),
+            stage_has_buf: 0,
             epoch: 0,
             tick: 0,
             next_gen: 1,
@@ -587,8 +635,59 @@ impl BindReuseCache {
                 }
             }
         }
+        self.stage_has_buf = 0;
         self.fb_count = 0;
         self.invalidate_push(-1);
+    }
+
+    /// Invalidates every live stage cache slot whose UBO or read-only SSBO range overlaps
+    /// `[dst, dst + size)`, and clears graphics fast-push state if an active stage slot was
+    /// invalidated.
+    pub fn invalidate_ub(&mut self, dst: u64, size: u64, ub_range: u64) {
+        if size == 0 || self.epoch == 0 || self.stage_has_buf == 0 {
+            return;
+        }
+        let end = dst.saturating_add(size);
+        let cur = self.epoch;
+        let expand_ub = if ub_range > 0 { ub_range } else { u64::MAX };
+        for st in 0..PN_VKB_REUSE_STAGES {
+            let bit = 1u8 << st;
+            if (self.stage_has_buf & bit) == 0 {
+                continue;
+            }
+            let mut any_remaining = false;
+            for bucket in &mut self.stages[st] {
+                for slot in bucket {
+                    if slot.epoch != cur || slot.buf_ranges.is_empty() {
+                        continue;
+                    }
+                    let overlaps = slot.buf_ranges.iter().any(|br| {
+                        let len = if br.unsized_ub {
+                            br.len.max(expand_ub)
+                        } else if br.len == 0 {
+                            u64::MAX
+                        } else {
+                            br.len
+                        };
+                        let hi = br.lo.saturating_add(len);
+                        br.lo < end && dst < hi
+                    });
+                    if overlaps {
+                        let old_gen = slot.entry_gen;
+                        slot.epoch = 0;
+                        slot.entry_gen = 0;
+                        if self.push[0].fast_valid && self.push[0].fast_gens[st] == old_gen {
+                            self.push[0].invalidate();
+                        }
+                    } else {
+                        any_remaining = true;
+                    }
+                }
+            }
+            if !any_remaining {
+                self.stage_has_buf &= !bit;
+            }
+        }
     }
 
     /// Invalidates last-pushed descriptor state (`-1` = both, `0` = graphics, `1` = compute).
@@ -804,6 +903,10 @@ impl BindReuseCache {
         slot.entries.extend_from_slice(entries);
         slot.tex_imgs.clear();
         slot.tex_imgs.extend_from_slice(&self.scratch_imgs);
+        collect_buf_ranges(res, entries, &mut slot.buf_ranges);
+        if !slot.buf_ranges.is_empty() {
+            self.stage_has_buf |= 1u8 << stage;
+        }
         entry_gen
     }
 
@@ -986,7 +1089,19 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_invalidate_push(which: i32) {
     unsafe { cache() }.invalidate_push(which);
 }
 
-/// Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, deferred UB, compute, etc.).
+/// Invalidates live stage cache entries whose UBO or read-only SSBO range overlaps
+/// `[dst, dst + size)`, and clears graphics fast-push state if an active stage slot was
+/// invalidated.
+///
+/// # Safety
+/// Called on the recording thread only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_bind_reuse_invalidate_ub(dst: u64, size: u64, ub_range: u64) {
+    // SAFETY: single recording thread.
+    unsafe { cache() }.invalidate_ub(dst, size, ub_range);
+}
+
+/// Records one cache bypass (diagnostics, `DM_VK_BIND_REUSE=0`, compute, etc.).
 ///
 /// # Safety
 /// Called on the recording thread only.
@@ -2427,5 +2542,301 @@ mod tests {
             )
         };
         assert_eq!(g_buf, 0);
+    }
+
+    #[test]
+    fn hit_while_ub_q_nonzero_with_unchanged_flush_epoch() {
+        let mut c = new_cache();
+        let vs_k = sample_key(0x1010);
+        let fs_k = sample_key(0x2020);
+        let vs_r = sample_res();
+        let fs_r = [PnVkbStageRes {
+            what: VKA_R_TEX,
+            desc: VK_DESC_COMBINED_IMAGE_SAMPLER,
+            dim: 1,
+            binding: 16,
+            tid: 42,
+            sid: 7,
+            ..Default::default()
+        }];
+        let vs_e = sample_entries(1);
+        let fs_e = [sample_entries(2)[1]];
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        let g_vs = c.store(0, &vs_k, &vs_r, &vs_e);
+        let g_fs = c.store(1, &fs_k, &fs_r, &fs_e);
+        assert!(g_vs > 0 && g_fs > 0);
+
+        // Simulate OP_UPDATE_UB touching the VS UBO while gw_seq (vka_tex_gw_other) and
+        // ub_flush_epoch stay unchanged: VS must rebuild, FS stays hot.
+        c.invalidate_ub(0x1040, 0x20, 65536);
+        assert!(c.lookup(true, 0, &vs_k, &vs_r, &mut out).is_none());
+        assert_eq!(c.lookup(true, 1, &fs_k, &fs_r, &mut out), Some((1, g_fs)));
+
+        // Re-storing VS with the deferred shadow succeeds and hits while ub_flush_epoch is unchanged.
+        let vs_shadow = sample_entries(9);
+        let g_vs2 = c.store(0, &vs_k, &vs_r, &vs_shadow);
+        assert!(g_vs2 > 0);
+        assert_eq!(c.lookup(true, 0, &vs_k, &vs_r, &mut out), Some((2, g_vs2)));
+        assert_eq!(&out[..2], &vs_shadow);
+    }
+
+    #[test]
+    fn invalidate_ub_targets_only_overlapping_slots_and_stages() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        let k_a = sample_key(0xaa01);
+        let r_a = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x1000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let e_a = [sample_entries(1)[0]];
+
+        let k_b = sample_key(0xbb02);
+        let r_b = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x2000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let e_b = [sample_entries(2)[0]];
+
+        let k_ssbo_hit = sample_key(0xcc03);
+        let r_ssbo_hit = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            binding: 1,
+            addr: 0x10f0,
+            size: 0x40,
+            ..Default::default()
+        }];
+        let e_ssbo = [PnVkbDescEntry {
+            a: 0x5555,
+            b: 0,
+            c: 0x40,
+            binding: 1,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_STORAGE_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+
+        let k_ssbo_miss = sample_key(0xdd04);
+        let r_ssbo_miss = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            binding: 1,
+            addr: 0x3000,
+            size: 0x40,
+            ..Default::default()
+        }];
+
+        let k_tex = sample_key(0xee05);
+        let r_tex = [PnVkbStageRes {
+            what: VKA_R_TEX,
+            desc: VK_DESC_COMBINED_IMAGE_SAMPLER,
+            dim: 1,
+            binding: 16,
+            tid: 9,
+            sid: 1,
+            ..Default::default()
+        }];
+        let e_tex = [sample_entries(3)[1]];
+
+        assert!(c.store(0, &k_a, &r_a, &e_a) > 0);
+        assert!(c.store(0, &k_b, &r_b, &e_b) > 0);
+        assert!(c.store(2, &k_ssbo_hit, &r_ssbo_hit, &e_ssbo) > 0);
+        assert!(c.store(2, &k_ssbo_miss, &r_ssbo_miss, &e_ssbo) > 0);
+        assert!(c.store(1, &k_tex, &r_tex, &e_tex) > 0);
+
+        // Adjacent non-overlapping write [0x1100, 0x1200) hits only r_ssbo_hit [0x10f0, 0x1130).
+        c.invalidate_ub(0x1100, 0x100, 65536);
+        assert!(c.lookup(true, 0, &k_a, &r_a, &mut out).is_some());
+        assert!(c.lookup(true, 0, &k_b, &r_b, &mut out).is_some());
+        assert!(
+            c.lookup(true, 2, &k_ssbo_hit, &r_ssbo_hit, &mut out)
+                .is_none()
+        );
+        assert!(
+            c.lookup(true, 2, &k_ssbo_miss, &r_ssbo_miss, &mut out)
+                .is_some()
+        );
+        assert!(c.lookup(true, 1, &k_tex, &r_tex, &mut out).is_some());
+
+        // Overlapping write on last byte of k_a invalidates k_a only.
+        c.invalidate_ub(0x10ff, 1, 65536);
+        assert!(c.lookup(true, 0, &k_a, &r_a, &mut out).is_none());
+        assert!(c.lookup(true, 0, &k_b, &r_b, &mut out).is_some());
+        assert!(c.lookup(true, 1, &k_tex, &r_tex, &mut out).is_some());
+    }
+
+    #[test]
+    fn invalidate_ub_clears_fast_push_only_when_active_slot_invalidated() {
+        let mut c = new_cache();
+        let k_active = sample_key(0x1100);
+        let r_active = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x4000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let e_active = [sample_entries(1)[0]];
+
+        let k_other = sample_key(0x2200);
+        let r_other = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x8000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let e_other = [sample_entries(2)[0]];
+
+        let g_active = c.store(0, &k_active, &r_active, &e_active);
+        let g_other = c.store(0, &k_other, &r_other, &e_other);
+        assert!(g_active > 0 && g_other > 0 && g_active != g_other);
+
+        let mut idx = [0u32; 4];
+        c.push_diff(false, 0x99, &e_active, true, &mut idx);
+        let gens = [g_active, 0, 0, 0, 0, 0, 0, 0];
+        c.push_fast_record(false, 0x99, &gens);
+        assert!(c.push_fast_check(false, 0x99, &gens));
+
+        // Invalidating an unrelated slot keeps fast push intact.
+        c.invalidate_ub(0x8010, 0x10, 65536);
+        assert!(c.push_fast_check(false, 0x99, &gens));
+
+        // Invalidating the active slot clears both fast_valid and push[0].count.
+        c.invalidate_ub(0x4010, 0x10, 65536);
+        assert!(!c.push_fast_check(false, 0x99, &gens));
+        assert_eq!(c.push[0].count, 0);
+    }
+
+    #[test]
+    fn invalidate_ub_handles_unsized_and_rounded_ubos_conservatively() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+
+        // Sized UBO whose descriptor range was rounded up (e.c = 0x100 > r.size = 0x40).
+        let k_round = sample_key(0x3001);
+        let r_round = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x10_000,
+            size: 0x40,
+            ..Default::default()
+        }];
+        let e_round = [PnVkbDescEntry {
+            a: 0x1,
+            b: 0,
+            c: 0x100,
+            binding: 0,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_UNIFORM_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k_round, &r_round, &e_round) > 0);
+        c.invalidate_ub(0x10_0c0, 0x10, 65536);
+        assert!(c.lookup(true, 0, &k_round, &r_round, &mut out).is_none());
+
+        // Unsized UBO (r.size == 0) expands to ub_range even when e.c is smaller.
+        let k_unsized = sample_key(0x3002);
+        let r_unsized = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x20_000,
+            size: 0,
+            ..Default::default()
+        }];
+        let e_small = [PnVkbDescEntry {
+            a: 0x2,
+            b: 0,
+            c: 0x100,
+            binding: 0,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_UNIFORM_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k_unsized, &r_unsized, &e_small) > 0);
+        c.invalidate_ub(0x2f_000, 0x10, 0x1_0000);
+        assert!(
+            c.lookup(true, 0, &k_unsized, &r_unsized, &mut out)
+                .is_none()
+        );
+
+        // Unsized UBO with ub_range == 0 fails closed to u64::MAX (still spares earlier addrs).
+        assert!(c.store(0, &k_unsized, &r_unsized, &[]) > 0);
+        c.invalidate_ub(0x1000, 0x100, 0);
+        assert!(
+            c.lookup(true, 0, &k_unsized, &r_unsized, &mut out)
+                .is_some()
+        );
+        c.invalidate_ub(0x90_000, 0x10, 0);
+        assert!(
+            c.lookup(true, 0, &k_unsized, &r_unsized, &mut out)
+                .is_none()
+        );
+
+        // Unsized read-only SSBO with zero descriptor range fails closed.
+        let k_ssbo = sample_key(0x3003);
+        let r_ssbo = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            binding: 1,
+            addr: 0x40_000,
+            size: 0,
+            ..Default::default()
+        }];
+        assert!(c.store(0, &k_ssbo, &r_ssbo, &[]) > 0);
+        c.invalidate_ub(0x50_000, 0x10, 65536);
+        assert!(c.lookup(true, 0, &k_ssbo, &r_ssbo, &mut out).is_none());
+    }
+
+    #[test]
+    fn invalidate_ub_zero_size_overflow_and_flush_epoch() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+        let k = sample_key(0x4001);
+        let r = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: u64::MAX - 0x100,
+            size: 0x80,
+            ..Default::default()
+        }];
+        let e = [sample_entries(1)[0]];
+        assert!(c.store(0, &k, &r, &e) > 0);
+        assert_eq!(c.stage_has_buf, 1);
+
+        // size == 0 is a no-op.
+        c.invalidate_ub(u64::MAX - 0x100, 0, 65536);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_some());
+
+        // Near-overflow dst + size saturates cleanly and invalidates overlapping high slot.
+        c.invalidate_ub(u64::MAX - 0x90, 0x200, 65536);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+        // Last buffer slot in stage 0 was invalidated so bit 0 self-clears.
+        assert_eq!(c.stage_has_buf, 0);
+
+        // ub_flush_epoch bump invalidates pre-flush slots even without invalidate_ub.
+        assert!(c.store(0, &k, &r, &e) > 0);
+        let mut k_flushed = k;
+        k_flushed.ub_flush_epoch += 1;
+        assert!(c.lookup(true, 0, &k_flushed, &r, &mut out).is_none());
     }
 }

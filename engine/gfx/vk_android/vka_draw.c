@@ -407,8 +407,8 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     bool changed = false;
     if (!pn_rg_ub_defer(&UB.q, dst, n, (const uint8_t *)data, &changed)) return 0;   // PEANUTS: coalesced inline uniform buffer updates
     if (!changed) return 1;
-    // PEANUTS: the update log in vka_ub_defer.h replaces UB.seq and UB.m_valid here
     vka_tex_gw_update(dst, n, data);
+    pn_vkb_bind_reuse_invalidate_ub(dst, n, V.ub_range);
     return 1;
 }
 // Clears waiting for the pass of their targets (vka_rp_clear), in order: the next draw over the same targets opens its pass with them (loadOp CLEAR, or vkCmdClearAttachments),
@@ -2246,9 +2246,9 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     g_bs_fbl = g_bs_fast = 0;
     int any_pool = 0, all_cached = 0;
     int bind_cfg = bp == VK_PIPELINE_BIND_POINT_GRAPHICS && DRAW_LIVE_BOOL(bind_reuse, 0);
-    int reuse_on = bind_cfg && !g_diag && !g_rtl_pass && !g_tbuf_disp && !UB.q.n && !vka_nan_on();
+    int reuse_on = bind_cfg && !g_diag && !g_rtl_pass && !g_tbuf_disp && !vka_nan_on();
     vka_gmem_gen_t mg = reuse_on ? vka_gmem_gen() : (vka_gmem_gen_t){0, 0};
-    uint64_t gw = reuse_on ? vka_tex_gw_seq() : 0, t1_ = g_prof ? cntvct() : 0;
+    uint64_t gw = reuse_on ? vka_tex_gw_other() : 0, t1_ = g_prof ? cntvct() : 0;
     if (__builtin_expect(reuse_on, 0)) {
         memset(g_bs_gens, 0, sizeof g_bs_gens);
         all_cached = !(sh[2] && sh[2]->gs_fx > 0) && !(sh[0] && sh[0]->memu == 2);
