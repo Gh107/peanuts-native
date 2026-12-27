@@ -7,6 +7,7 @@ pub mod env_store;
 pub mod epochs;
 pub mod live;
 pub mod log;
+pub mod online;
 pub mod parse;
 pub mod policy;
 pub mod session;
@@ -25,6 +26,10 @@ pub use live::{
     pn_live_controls_apply_kv, pn_live_controls_debug_flags, pn_live_controls_from_env,
     pn_live_controls_generation, pn_live_controls_init,
     pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
+};
+pub use online::{
+    decode_pin_sha256, online_has_account, pn_rt_online_decode_pin, pn_rt_online_env,
+    pn_rt_online_has_account, pn_rt_online_valid_id_token,
 };
 pub use parse::{
     pn_engine_config_from_env, pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,

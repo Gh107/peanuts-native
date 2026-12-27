@@ -421,7 +421,8 @@ static int g_win_ready;
 // a start line into the run log with every device address as <lan> (a Peanuts Local join starts with DM_COOP=join:<address>:<port>; run logs
 // are what players attach to issues). The same rule as the host's own log lines (pn_local_ipv4_at)
 static void log_env(const char *k, const char *v) {
-    if (!strncmp(k, "PN_NEXTENDO_", 12)) v = "(hidden)";   // nothing of the Nextendo account reaches a run log: its ID, game token and country (engine/peanuts/net)
+    if (!strncmp(k, "PN_NEXTENDO_", 12) || !strcmp(k, "PN_ONLINE_PID") || !strcmp(k, "PN_ONLINE_TOKEN")
+        || !strcmp(k, "PN_ONLINE_ID_TOKEN") || !strcmp(k, "PN_ONLINE_COUNTRY")) v = "(hidden)";   // never log account IDs, tokens, or country
     flockfile(stderr);
     fprintf(stderr, "[nxlaunch] env %s=", k);
     for (const char *p = v; *p;) {
@@ -512,6 +513,14 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_nextendoToken(JNIEnv *env, jc
     (void)cls; if (!token || !nxhost_nextendo_token) return;
     const char *s = (*env)->GetStringUTFChars(env, token, NULL); if (!s) return;
     nxhost_nextendo_token(s);
+    (*env)->ReleaseStringUTFChars(env, token, s);
+}
+#pragma weak nxhost_online_id_token
+void nxhost_online_id_token(const char *token);
+JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_onlineIdToken(JNIEnv *env, jclass cls, jstring token) {
+    (void)cls; if (!token || !nxhost_online_id_token) return;
+    const char *s = (*env)->GetStringUTFChars(env, token, NULL); if (!s) return;
+    nxhost_online_id_token(s);
     (*env)->ReleaseStringUTFChars(env, token, s);
 }
 

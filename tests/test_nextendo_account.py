@@ -50,7 +50,7 @@ class Sources(unittest.TestCase):
         self.assertEqual([f.name for f in ONLINE.glob('*.java') if 'new URL(' in src(f)], ['NextendoApi.java'], 'one class makes every call')
         self.assertIn('new URL(base + path)', api)
         self.assertIn(r'if (!base.startsWith("https://") && !base.matches("http://127\\.0\\.0\\.1:[0-9]+"))', api, "https only (the JVM test's fake on 127.0.0.1 aside)")
-        self.assertIn('h.setRequestProperty("X-Nextendo-Client-Id", clientId);', api)
+        self.assertIn('if (clientIdHeader != null && !clientIdHeader.isEmpty() && !clientId.isEmpty()) h.setRequestProperty(clientIdHeader, clientId);', api)
         self.assertIn('h.setInstanceFollowRedirects(false);', api)
         self.assertIn('wait.until(now() + s * 1000);', api, "a 429's Retry-After holds every call")
         self.assertIn('if (waiting()) throw new Waiting();', api)
@@ -96,7 +96,7 @@ class Sources(unittest.TestCase):
         for key in ('ONLINE', 'PID', 'TOKEN', 'COUNTRY'):
             self.assertIn('out.add(OnlineEnv.' + key + ' + "=', n, "the lines use OnlineEnv's names")
         x = src(APP / 'main/cpp/nxlaunch.c')
-        self.assertIn('if (!strncmp(k, "PN_NEXTENDO_", 12)) v = "(hidden)";', x, 'nothing of the account reaches the run log (log_env): its ID, token and country')
+        self.assertIn('if (!strncmp(k, "PN_NEXTENDO_", 12) || !strcmp(k, "PN_ONLINE_PID") || !strcmp(k, "PN_ONLINE_TOKEN")', x, 'nothing of the account reaches the run log (log_env): its ID, token and country')
         g = src(ROOT / 'app/build.gradle')
         self.assertIn("providers.gradleProperty('nxNextendoClientId')", g)
         self.assertIn("buildConfigField 'String', 'NEXTENDO_CLIENT_ID'", g)
@@ -148,14 +148,14 @@ class Jvm(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), 'ok')
 
     def test_status(self):
-        self.run_test('dev.peanuts.online.OnlineStatusJvmTest', [ONLINE / 'OnlineStatus.java', JVM / 'OnlineStatusJvmTest.java'])
+        self.run_test('dev.peanuts.online.OnlineStatusJvmTest', [ONLINE / 'OnlinePlayRow.java', ONLINE / 'OnlineStatus.java', JVM / 'OnlineStatusJvmTest.java'])
 
     def test_ed25519(self):
         self.run_test('dev.peanuts.online.Ed25519JvmTest', [ONLINE / 'Ed25519.java', JVM / 'Ed25519JvmTest.java'])
 
     def test_account_against_a_fake_nextendo(self):
         self.run_test('dev.peanuts.online.NextendoAccountJvmTest', [ONLINE / f for f in ('NextendoJson.java', 'NextendoApi.java', 'NextendoAccount.java',
-                      'NextendoSignIn.java', 'NextendoCatalog.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java'])
+                      'NextendoSignIn.java', 'NextendoCatalog.java', 'OnlinePlayRow.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java'])
 
 
 if __name__ == '__main__':

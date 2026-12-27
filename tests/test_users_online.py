@@ -41,31 +41,31 @@ class Wiring(unittest.TestCase):
     def test_a_sign_in_survives_peanuts_coming_back(self):
         self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
-        self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
-        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 4, "Nextendo.cancelSignIn: its definition and the Cancel buttons (a wide screen's card, a phone's button, the Friends and Play history pages' Sign in again), nothing else")
+        self.assertIn('Feel.button(v -> p.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 9, "cancelSignIn definitions and Cancel buttons across providers/UI")
 
     def test_the_account_page(self):
         acc = src(ONLINE / 'OnlineAccount.java')
-        self.assertIn('card.setOnClickListener(Feel.row(v -> AccountPage.open(a, u, index, sink, changed)));', acc, "connected, the row opens the account's page")
-        row = acc[acc.index('    public static View row('):acc.index('    /** What the row says and offers')]
+        self.assertIn('card.setOnClickListener(Feel.row(v -> AccountPage.open(a, p, u, index, sink, changed)));', acc, "connected, the row opens the account's page")
+        row = acc[acc.index('    private static View providerRow('):acc.index('    static final class State')]
         self.assertNotIn('signOut', row, 'no Disconnect on the row: it lives on the page')
         page = src(ONLINE / 'AccountPage.java')
-        self.assertIn('PUi.action(a, 0, NextendoText.DISCONNECT, PUi.Kind.DANGER,', page, 'Disconnect in the danger style')
-        self.assertIn('Icons.get(a, "unlink", Icons.Ink.NORMAL)', page, "with its icon: a Peanuts icon needs Icons' theme, PUi.action's tint alone draws nothing")
-        self.assertIn('.onBack(changed).secondScreen().themed();', page, "the second screen's buttons stay lit and work while the page is up; the theme's backdrop behind it, as the app's other pages")
-        self.assertIn('if (wide) p.width(1100);', page, 'a wide screen: the passport and the list use its width, as the canvas')
-        for row in ('NextendoText.NEXTENDO_NAME', 'NextendoText.FRIEND_CODE', 'NextendoText.FLAG_PICK', 'NextendoText.GAMES', 'NextendoText.FRIENDS_AND_ACTIVITY'):
-            self.assertIn(row, page, 'the canvas row ' + row)
-        self.assertIn('p.press("Y", phone);', page, "the second screen's Y is pressed from the top screen's page too")
-        self.assertIn('SignInPage.picture(c, u, index, 100, true, false)', page, 'the second screen: the ring, no badge (as the canvas)')
+        self.assertIn('PUi.action(a, 0, OnlineText.DISCONNECT, PUi.Kind.DANGER,', page, 'Disconnect in the danger style')
+        self.assertIn('Icons.get(a, "unlink", Icons.Ink.NORMAL)', page, "with its icon")
+        self.assertIn('.onBack(changed).secondScreen().themed();', page, "second screen stays lit; themed backdrop")
+        self.assertIn('if (wide) page.width(1100);', page, 'wide screen width')
+        for row in ('OnlineText.USERNAME', 'OnlineText.FRIEND_CODE', 'OnlineText.FLAG_PICK', 'OnlineText.GAMES', 'OnlineText.FRIENDS_AND_ACTIVITY'):
+            self.assertIn(row, page, 'account page row ' + row)
+        self.assertIn('page.press("Y", phone);', page, "second screen Y")
+        self.assertIn('SignInPage.picture(c, u, index, 100, true, false)', page, 'second screen ring, no badge')
         confirm = page[page.index('PUi.confirmDanger('):]
-        self.assertLess(confirm.index('NextendoText.disconnectTitle('), confirm.index('Nextendo.signOut(a, uid, '), 'asked first, then signed out')
-        self.assertIn('Nextendo.sharedAccount(a, uid)', page, 'the question says when Nextendo keeps the sign-in for another user here')
-        self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', page, 'the flag row')
-        self.assertIn('Nextendo.country(a, u.uid, null); picked.run();', page, "the second screen's Use the phone's own")
+        self.assertLess(confirm.index('OnlineText.disconnectTitle('), confirm.index('provider.signOut(a, uid, '), 'asked first, then signed out')
+        self.assertIn('provider.sharedAccount(a, uid)', page, 'mentions shared account')
+        self.assertIn('SignInPage.pickFlag(a, provider, uid, picked[0])', page, 'the flag row')
+        self.assertIn('provider.country(a, u.uid, null); picked.run();', page, "second screen Use the phone's own")
         wide = page[page.index('        if (wide) {\n            passport.addView(PUi.spacer(a)'):]
-        self.assertLess(wide.index('PUi.spacer(a)'), wide.index('PUi.add(passport, disconnect, 12);'), "wide: Disconnect pinned at the passport's foot")
-        self.assertIn('PUi.add(p.main, disconnect, 24);', page, 'a phone: Disconnect at the very bottom')
+        self.assertLess(wide.index('PUi.spacer(a)'), wide.index('PUi.add(passport, disconnect, 12);'), "wide: Disconnect pinned at passport foot")
+        self.assertIn('PUi.add(page.main, disconnect, 24);', page, 'phone: Disconnect at bottom')
         for line in page.splitlines():
             if 'Log.' in line:
                 self.assertNotRegex(re.sub(r'"(?:[^"\\]|\\.)*"', '""', line), r'\b(cc|country|code|account)\b', 'nothing of the account in the log: ' + line.strip())
@@ -73,13 +73,13 @@ class Wiring(unittest.TestCase):
 
     def test_a_phone_has_peanuts_online_as_one_more_button(self):
         acc = src(ONLINE / 'OnlineAccount.java')
-        self.assertIn('if (!wide) return phoneRow(a, u, index, sink, changed);', acc)
-        phone = acc[acc.index('    private static View phoneRow('):acc.index('    /** What the row says and offers')]
+        self.assertIn('if (!wide) return phoneRow(a, p, u, index, sink, changed);', acc)
+        phone = acc[acc.index('    private static View phoneRow('):acc.index('    static final class State')]
         self.assertIn('Icons.get(a, "peanuts_online",', phone, "Peanuts Online's own icon")
-        self.assertIn('NextendoText.PEANUTS_ONLINE', phone)
-        self.assertIn('Feel.button(v -> connect(a, u, index, sink, changed))', phone, 'not connected: Connect on its right')
-        self.assertIn('r.setOnClickListener(Feel.button(v -> AccountPage.open(a, u, index, sink, changed)));', phone, "connected: the button opens the account's page")
-        self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', phone, 'a running sign-in: Cancel there too')
+        self.assertIn('OnlineText.ROW', phone)
+        self.assertIn('Feel.button(v -> connect(a, p, u, index, sink, changed))', phone, 'not connected: Connect on its right')
+        self.assertIn('r.setOnClickListener(Feel.button(v -> AccountPage.open(a, p, u, index, sink, changed)));', phone, "connected: opens account page")
+        self.assertIn('Feel.button(v -> p.cancelSignIn())', phone, 'running sign-in: Cancel there too')
         self.assertNotIn('signOut', phone, 'Disconnect lives on the page')
 
     def test_a_page_with_its_own_second_screen_keeps_it_lit(self):
@@ -98,51 +98,51 @@ class Wiring(unittest.TestCase):
         u = src(USERS)
         box = u[u.index('    private View box(UsersPort.User u) {'):]
         box = box[:box.index('\n    }\n')]
-        self.assertTrue(box.rstrip().endswith('if (dev.peanuts.online.Nextendo.on()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);   // Nextendo parked: no row\n        return b;'.rstrip()))
+        self.assertTrue(box.rstrip().endswith('if (dev.peanuts.online.OnlineArea.anyProvider()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);\n        return b;'.rstrip()))
         add = u[u.index('    private void addUser() {'):]
         self.assertLess(add.index('refresh();'), add.index('OnlineAccount.askAfterAdd('))
         rm = u[u.index('    private void remove(UsersPort.User u) {'):]
         self.assertLess(rm.index('UsersPort.remove(a, u.uid);'), rm.index('OnlineAccount.removed(a, u.uid);'))
         acc = src(ONLINE / 'OnlineAccount.java')
-        self.assertIn('if (!Nextendo.configured()) return;', acc[acc.index('public static void askAfterAdd('):])
-        self.assertIn('NOTICE_SEEN', acc[acc.index('static void connect('):])
+        self.assertIn('if (p == null || !p.configured(a)) return;', acc[acc.index('public static void askAfterAdd('):])
+        self.assertIn('noticeKey(p)', acc[acc.index('static void connect('):])
         for f in ONLINE.glob('*.java'):
             self.assertNotIn('TYPE_TEXT_VARIATION_PASSWORD', src(f), f.name)
 
     def test_page_after_the_sign_in(self):
         s = src(ONLINE / 'SignInPage.java')
-        ready = s[s.index('    static List<String[]> ready(Context c) {'):]
+        ready = s[s.index('    static List<String[]> ready(Context c, OnlineProvider p) {'):]
         self.assertIn('RoomBrowser.library(c)', ready[:500])
-        self.assertIn('Nextendo.offered(', ready[:500])
+        self.assertIn('p.offered(', ready[:500])
         self.assertNotIn('static void done(', s, 'no page of its own after a sign-in: the account page is that page')
         acc = src(ONLINE / 'AccountPage.java')
-        self.assertLess(acc.index('new Thread(() -> {   // the library is read off the UI thread'), acc.index('SignInPage.ready(a)'))
+        self.assertLess(acc.index('new Thread(() -> {'), acc.index('SignInPage.ready(a, provider)'))
         o = src(ONLINE / 'OnlineAccount.java')
-        cb = o[o.index('    private static void signIn(Activity a'):]
+        cb = o[o.index('    private static void signIn(Activity a, OnlineProvider p'):]
         cb = cb[:cb.index('\n    }\n')]
-        self.assertIn('if (why == null || Nextendo.signedIn(a, u.uid)) {', cb, 'held back by Nextendo (a Discord to link) is still connected')
-        self.assertLess(cb.index('NextendoText.connectedNote('), cb.index('AccountPage.open(a, u, index, sink, changed);'), 'a short note, then the account page')
-        self.assertIn('if (NextendoText.fixedOnNextendo(refused)) {', acc, "the account page's way out of a refusal fixed on nextendo.network")
+        self.assertIn('if (why == null || p.signedIn(a, u.uid)) {', cb, 'held back account stays connected')
+        self.assertLess(cb.index('OnlineText.connectedNote('), cb.index('AccountPage.open(a, p, u, index, sink, changed);'), 'short note, then account page')
+        self.assertIn('if (OnlineText.fixedOnProviderSite(refused)) {', acc, "way out of a refusal fixed on provider site")
 
     def test_second_screen_flag_on_focus(self):
         acc = src(ONLINE / 'AccountPage.java')
-        self.assertIn('flagRow.setOnFocusChangeListener((v, has) -> second.flag(has));', acc, "the flag's card on the second screen only while the flag row has focus")
+        self.assertIn('flagRow.setOnFocusChangeListener((v, has) -> second.flag(has));', acc)
         self.assertIn('card.setVisibility(second.flag ? View.VISIBLE : View.GONE);', acc)
-        self.assertIn('if (second.flag) SignInPage.pickFlag(a, u.uid, ', acc, 'X presses it only while it shows')
-        self.assertIn('root.setLayoutTransition(t);', acc, 'the block moves, it does not jump')
+        self.assertIn('if (second.flag) SignInPage.pickFlag(a, provider, u.uid, picked)', acc)
+        self.assertIn('root.setLayoutTransition(t);', acc)
 
     def test_starts_as_its_user(self):
         p = src(PLAY)
         self.assertIn('uid = WhoPlaysActivity.startUser(a, a.getIntent(), UsersPort.defaultUid(a));', p)
-        self.assertIn('Nextendo.envLines(a, uid, title)', p)
-        self.assertIn('if (Nextendo.signedIn(c, u.uid)) uids.add(u.uid);', p)
+        self.assertIn('activeProvider.envLines(a, uid, title)', p)
+        self.assertIn('if (p.signedIn(c, u.uid)) uids.add(u.uid);', p)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):
     def test_text(self):
         with tempfile.TemporaryDirectory() as d:
-            srcs = [ONLINE / 'OnlineStatus.java', ONLINE / 'NextendoText.java', APP / 'jvmtest/java/dev/peanuts/online/NextendoTextJvmTest.java']
+            srcs = [ONLINE / 'OnlinePlayRow.java', ONLINE / 'OnlineStatus.java', ONLINE / 'NextendoText.java', APP / 'jvmtest/java/dev/peanuts/online/NextendoTextJvmTest.java']
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.online.NextendoTextJvmTest'], capture_output=True, text=True)

@@ -1,0 +1,363 @@
+package dev.peanuts.online;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Full JVM test of {@link RustendoAccount}, {@link OnlinePlayRow}, {@link OnlineStatus} without signed catalog,
+ * and {@link OnlineText} UI rules against a real local fake Rustendo HTTP server on {@code 127.0.0.1:0}.
+ */
+public final class RustendoAccountJvmTest {
+    private static void check(boolean ok, String msg) { if (!ok) throw new AssertionError(msg); }
+
+    private static final String FAKE_JWT = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NSIsInBpZCI6NDIwMDF9.c2lnbmF0dXJlMTIzNDU2";
+    private static final String HEX_PIN = "770551f13152f3d55370de6c039d3859cff0d39882f27c6c9fc6cfdb327d74b8";
+    private static final String B64_PIN = "dwVR8TFS89VTcN5sA504Wc/w05iC8nxsn8bP2zJ9dLg=";
+    private static final String FAKE_PEM = "-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END CERTIFICATE-----\n";
+
+    private static final class MemRecords implements NextendoAccount.Records {
+        final Map<String, Map<String, Object>> store = new LinkedHashMap<>();
+        @Override public synchronized Map<String, Object> read(String uid) {
+            Map<String, Object> r = store.get(uid);
+            return r == null ? new LinkedHashMap<>() : new LinkedHashMap<>(r);
+        }
+        @Override public synchronized void write(String uid, Map<String, Object> rec) {
+            if (rec.isEmpty()) store.remove(uid);
+            else store.put(uid, new LinkedHashMap<>(rec));
+        }
+        @Override public synchronized List<String> users() { return new ArrayList<>(store.keySet()); }
+        @Override public Held refreshLock(String uid) { return () -> {}; }
+    }
+
+    private static String readBody(HttpExchange ex) throws IOException {
+        try (InputStream in = ex.getRequestBody()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void send(HttpExchange ex, int status, String json) throws IOException {
+        byte[] b = json.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "application/json");
+        ex.sendResponseHeaders(status, b.length);
+        ex.getResponseBody().write(b);
+        ex.close();
+    }
+
+    private static void testValidation() {
+        check("https://rustendo.network".equals(RustendoAccount.validateBaseUrl("https://rustendo.network/")), "default https");
+        check("https://my.host:8443".equals(RustendoAccount.validateBaseUrl("https://MY.HOST:8443///")), "custom https with port");
+        check("http://127.0.0.1:8080".equals(RustendoAccount.validateBaseUrl("http://127.0.0.1:8080/")), "loopback http");
+        check(RustendoAccount.validateBaseUrl("http://rustendo.network") == null, "reject non-loopback http");
+        check(RustendoAccount.validateBaseUrl("https://user:pass@rustendo.network") == null, "reject userinfo");
+        check(RustendoAccount.validateBaseUrl("https://rustendo.network?x=1") == null, "reject query");
+        check(RustendoAccount.validateBaseUrl("https://rustendo.network/api") == null, "reject path");
+        check(RustendoAccount.validateBaseUrl("javascript:alert(1)") == null, "reject bad scheme");
+        check("rustendo.network".equals(RustendoAccount.hostLabel("https://rustendo.network")), "hostLabel");
+        check(HEX_PIN.equals(RustendoAccount.normalizePinHex(B64_PIN)), "b64 pin to hex");
+        check(HEX_PIN.equals(RustendoAccount.normalizePinHex("sha256/" + B64_PIN)), "sha256/ prefix pin");
+        check(HEX_PIN.equals(RustendoAccount.normalizePinHex(HEX_PIN.toUpperCase(java.util.Locale.ROOT))), "upper hex pin");
+        check(RustendoAccount.normalizePinHex("invalid") == null, "bad pin rejected");
+        check(RustendoAccount.validIdToken(FAKE_JWT), "valid JWT");
+        check(!RustendoAccount.validIdToken("not-a-jwt"), "invalid JWT");
+        check(RustendoAccount.validNexToken("rst_abc123"), "opaque non-nx2 token allowed");
+        check(!RustendoAccount.validNexToken("bad\"token"), "quote rejected");
+        check("mk8dx".equals(RustendoAccount.gameSlug("MK8DX")), "slug normalized");
+        check("acnh".equals(RustendoAccount.gameSlug("acnh")), "acnh slug");
+        check(RustendoAccount.gameSlug("bad/slug?x=1") == null, "unsafe slug rejected");
+    }
+
+    private static void testOnlinePlayRowAndCatalogSkip() {
+        OnlinePlayRow none = OnlinePlayRow.parse("");
+        check(!none.offered && none.providers.isEmpty(), "empty row");
+        check(!OnlinePlayRow.parse("0").offered, "zero row");
+        OnlinePlayRow legacy = OnlinePlayRow.parse("tested");
+        check(legacy.offered && legacy.tested && legacy.supports("nextendo") && !legacy.supports("rustendo"), "legacy tested");
+        OnlinePlayRow rust = OnlinePlayRow.parse("rustendo");
+        check(rust.offered && !rust.tested && rust.supports("rustendo") && !rust.supports("nextendo"), "rustendo row");
+        OnlinePlayRow multi = OnlinePlayRow.parse("tested rustendo dodo");
+        check(multi.offered && multi.tested && multi.supports("rustendo") && multi.supports("dodo")
+                && multi.providers.equals(Arrays.asList("rustendo", "dodo")), "multi provider row");
+        OnlinePlayRow slugRow = OnlinePlayRow.parse("tested rustendo:mk8dx dodo");
+        check(slugRow.offered && slugRow.tested && slugRow.supports("rustendo") && slugRow.supports("dodo")
+                && "mk8dx".equals(slugRow.slugFor("rustendo")) && slugRow.slugFor("dodo") == null, "provider:slug row");
+
+        long h = 3600_000L;
+        OnlineStatus ok = OnlineStatus.decide(true, true, "rustendo", false, false, null, "4.0.1", 10 * h, null);
+        check(ok.available() && ok.offered && !ok.tested, "rustendo skips catalog check");
+        OnlineStatus noBuild = OnlineStatus.decide(true, true, "rustendo", false, false, null, null, 10 * h, null);
+        check(noBuild.reason == OnlineStatus.Reason.BUILD_UNKNOWN, "still needs build");
+        OnlineStatus noTok = OnlineStatus.decide(true, true, "rustendo", false, false, null, "4.0.1", h, null);
+        check(noTok.reason == OnlineStatus.Reason.NO_GAME_TOKEN, "still needs token life");
+        OnlineStatus susp = OnlineStatus.decide(true, true, "rustendo", false, false, null, "4.0.1", 10 * h, OnlineStatus.Reason.ACCOUNT_SUSPENDED);
+        check(susp.reason == OnlineStatus.Reason.ACCOUNT_SUSPENDED, "still honors refusal");
+        OnlineStatus nextNeedsCat = OnlineStatus.decide(true, true, "tested nextendo", true, false, null, "4.0.1", 10 * h, null);
+        check(nextNeedsCat.reason == OnlineStatus.Reason.CATALOG_UNKNOWN, "nextendo still checks catalog");
+    }
+
+    private static void testOnlineTextRules() throws Exception {
+        List<String> all = new ArrayList<>();
+        for (Field f : OnlineText.class.getFields()) {
+            if (!Modifier.isStatic(f.getModifiers())) continue;
+            Object v = f.get(null);
+            if (v instanceof String) all.add((String) v);
+        }
+        String p = "Rustendo", h = "rustendo.network", u = "David", a = "david_r";
+        all.add(OnlineText.notConnected(p));
+        all.add(OnlineText.notConnectedShort(p));
+        all.add(OnlineText.noApplication(p));
+        all.add(OnlineText.noApplicationCustom(p));
+        all.add(OnlineText.signInWith(p));
+        all.add(OnlineText.connected(p, a));
+        all.add(OnlineText.expired(p, a));
+        all.add(OnlineText.stateHeld(p));
+        all.add(OnlineText.accountOf(p, u));
+        all.add(OnlineText.onProviderLine(p, a));
+        all.add(OnlineText.openSite(h));
+        all.add(OnlineText.section(p));
+        all.add(OnlineText.cardOn(p));
+        all.add(OnlineText.switchLine(p));
+        all.add(OnlineText.intro("Mario Kart 8 Deluxe", p));
+        all.add(OnlineText.playingAs(u));
+        all.add(OnlineText.playingLine(p, a));
+        all.add(OnlineText.noAccount(u));
+        all.add(OnlineText.version(p, "4.0.1", "4.0.1"));
+        all.add(OnlineText.cardAccount(p, a));
+        all.add(OnlineText.cardFlag("Germany"));
+        all.add(OnlineText.flagHelp(u));
+        all.add(OnlineText.flagTitle("Germany"));
+        all.add(OnlineText.phoneFlag("Germany"));
+        all.add(OnlineText.rowSpoken(OnlineText.connected(p, a), OnlineText.OPEN_ACCOUNT));
+        all.add(OnlineText.askTitle(u));
+        all.add(OnlineText.askText(p, u));
+        all.add(OnlineText.disconnectTitle(p, a, u));
+        all.add(OnlineText.disconnectText(p, u, false));
+        all.add(OnlineText.disconnectText(p, u, true));
+        all.add(OnlineText.noticeTitle(p));
+        all.addAll(Arrays.asList(OnlineText.notice(p, h)));
+        all.add(OnlineText.connectedNote(p, u, a));
+        all.add(OnlineText.failTitle(u));
+        for (String w : new String[] {"timeout", "denied", "mismatch", "no_tokens", "no_game_token:UNAVAILABLE", "no_game_token:ONLINE_ELSEWHERE", "wait", "busy", "no_application", "network"}) {
+            all.add(OnlineText.failLine(p, h, w));
+        }
+        all.add(OnlineText.noFriends(p));
+        all.add(OnlineText.listCut(p));
+        all.add(OnlineText.friendCodeLine(h));
+        all.add(OnlineText.removeText(p, "Alex"));
+        all.add(OnlineText.blockText("Alex"));
+        all.add(OnlineText.signInRanOut(p));
+        all.add(OnlineText.needsSignInText(p));
+        all.add(OnlineText.noHistory(p));
+        all.add(OnlineText.profileFlagTitle(p, "Germany"));
+        all.add(OnlineText.profileFlagLine(h));
+        all.add(OnlineText.showOnProvider(p));
+        all.add(OnlineText.profileFlagDone(p, "Germany"));
+        all.add(OnlineText.chooseService("Animal Crossing"));
+        for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) {
+            String ref = OnlineText.refused(p, h, r);
+            if (ref != null) all.add(ref);
+            NextendoText.Say s = OnlineText.say(p, h, NextendoText.Reach.OK, false, r, 0, false, u, a, "4.0.1", "4.0.1");
+            all.add(s.tile);
+            all.add(s.sentence);
+            if (s.action != null) all.add(s.action);
+        }
+        for (String s : all) {
+            check(s != null && !s.isEmpty(), "empty OnlineText string");
+            NextendoTextJvmTest.rules(s);
+        }
+        check("Online".equals(OnlineText.ROW), "Users row must be Online");
+        check("Service provided by Rustendo".equals(OnlineText.SERVICE_RUSTENDO), "attribution string");
+    }
+
+    private static void testFakeRustendoServer() throws Exception {
+        List<String> seenPaths = new CopyOnWriteArrayList<>();
+        AtomicInteger refreshCount = new AtomicInteger();
+        AtomicInteger presenceStatus = new AtomicInteger(-1);
+        AtomicInteger allowOnline = new AtomicInteger(1);
+
+        HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = srv.getAddress().getPort();
+        String base = "http://127.0.0.1:" + port;
+
+        srv.createContext("/", ex -> {
+            String path = ex.getRequestURI().getPath();
+            String query = ex.getRequestURI().getRawQuery();
+            seenPaths.add(path + (query == null ? "" : "?" + query));
+            String body = readBody(ex);
+            String auth = ex.getRequestHeaders().getFirst("Authorization");
+
+            if ("/oauth/token".equals(path)) {
+                if (body.contains("grant_type=authorization_code")) {
+                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence\"}");
+                } else if (body.contains("grant_type=refresh_token")) {
+                    int n = refreshCount.incrementAndGet();
+                    send(ex, 200, "{\"access_token\":\"at" + (n + 1) + "\",\"refresh_token\":\"rt" + (n + 1) + "\",\"expires_in\":3600}");
+                } else {
+                    send(ex, 400, "{\"error\":\"unsupported_grant_type\"}");
+                }
+            } else if ("/oauth/revoke".equals(path)) {
+                send(ex, 200, "{}");
+            } else if ("/api/me".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "me requires bearer");
+                send(ex, 200, "{\"pid\":42001,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\",\"country\":\"de\"}");
+            } else if ("/country".equals(path)) {
+                check(body.contains("\"DE\""), "country payload");
+                send(ex, 200, "{\"ok\":true}");
+            } else if ("/api/nex-token".equals(path)) {
+                send(ex, 200, "{\"nex_token\":\"rst_tok_999\",\"pid\":42001,\"expires_in\":86400,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\"}");
+            } else if ("/api/game/id-token".equals(path)) {
+                send(ex, 200, "{\"id_token\":\"" + FAKE_JWT + "\",\"expires_in\":10800}");
+            } else if ("/api/online-status".equals(path)) {
+                if (allowOnline.get() == 1) send(ex, 200, "{\"allow\":true}");
+                else send(ex, 200, "{\"allow\":false,\"reason\":\"suspended\"}");
+            } else if ("/api/presence".equals(path)) {
+                Map<String, Object> j = NextendoJson.object(body);
+                presenceStatus.set((int) NextendoJson.num(j, "status", -1));
+                send(ex, 200, "{\"ok\":true}");
+            } else if ("/api/friends".equals(path)) {
+                if ("GET".equals(ex.getRequestMethod())) {
+                    send(ex, 200, "{\"friends\":[{\"pid\":99,\"username\":\"alex\",\"friend_code\":\"SW-4444-5555-6666\"}],\"requests\":[],\"sent\":[]}");
+                } else {
+                    check(body.contains("SW-1234-5678-9012"), "friend send code");
+                    send(ex, 200, "{\"ok\":true}");
+                }
+            } else if (path.startsWith("/api/friends/")) {
+                send(ex, 200, "{\"ok\":true}");
+            } else if ("/api/developers/network-config".equals(path)) {
+                check("game=mk8dx".equals(query), "network-config game slug: " + query);
+                String pemEsc = FAKE_PEM.replace("\n", "\\n");
+                send(ex, 200, "{\"server_host\":\"198.51.100.10\",\"nat_host\":\"198.51.100.11\",\"ca_pem\":\"" + pemEsc + "\"}");
+            } else if ("/api/tls-pins".equals(path)) {
+                send(ex, 200, "{\"pins\":[{\"host\":\"mk8dx.rustendo.network\",\"spki_sha256\":\"" + B64_PIN + "\"}]}");
+            } else {
+                send(ex, 404, "{\"error\":\"not_found\"}");
+            }
+        });
+        srv.start();
+        try {
+            AtomicLong clock = new AtomicLong(1_700_000_000_000L);
+            AtomicLong waitUntil = new AtomicLong(0);
+            NextendoApi api = new NextendoApi(base, "peanuts-test", null, (w, t) -> {}, new NextendoApi.Wait() {
+                @Override public long until() { return waitUntil.get(); }
+                @Override public void until(long ms) { waitUntil.set(ms); }
+            }, clock::get);
+            MemRecords records = new MemRecords();
+            RustendoAccount acct = new RustendoAccount(api, records);
+            String uid = "0123456789abcdef0123456789abcdef";
+
+            // Authorize URL uses /oauth/authorize
+            check("identity game friends presence".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
+            try (NextendoSignIn si = new NextendoSignIn(new java.security.SecureRandom())) {
+                String url = si.page(base, RustendoAccount.AUTHORIZE_PATH, "peanuts-test", RustendoAccount.DEFAULT_SCOPES);
+                check(url.startsWith(base + "/oauth/authorize?"), "authorize path");
+                check(url.contains("code_challenge_method=S256"), "PKCE S256");
+            }
+
+            long gen = acct.signInGen(uid);
+            check(acct.exchange(uid, gen, "code1", "http://127.0.0.1:1234/callback", "ver1", RustendoAccount.DEFAULT_SCOPES).ok(), "exchange");
+            check(acct.granted(uid, "identity"), "granted identity");
+            check(acct.granted(uid, NextendoProfile.SCOPE), "granted profile alias");
+            check(acct.granted(uid, "game"), "granted game");
+            check(acct.granted(uid, NextendoAccount.MATCHMAKING), "granted matchmaking alias");
+            check(acct.granted(uid, NextendoFriends.SCOPE), "granted friends");
+            check(acct.granted(uid, NextendoSession.PRESENCE), "granted presence");
+            check(!acct.granted(uid, RustendoAccount.SCOPE_SAVES), "saves not granted by default");
+            Map<String, Object> withSaves = new LinkedHashMap<>(acct.read(uid));
+            withSaves.put(RustendoAccount.SCOPE, "identity game friends presence saves");
+            check(RustendoAccount.granted(withSaves, RustendoAccount.SCOPE_SAVES), "saves granted when stored");
+            check(acct.fetchProfile(uid).ok(), "profile");
+            check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "username saved");
+            check("DE".equals(NextendoJson.str(acct.read(uid), RustendoAccount.COUNTRY, 2)), "country normalized");
+            check(acct.gameToken(uid).ok(), "game token");
+            check(acct.fetchIdToken(uid).ok(), "id token");
+            check(FAKE_JWT.equals(RustendoAccount.idToken(acct.read(uid), clock.get())), "id token stored");
+
+            // Online status refusal and recovery
+            allowOnline.set(0);
+            acct.checkOnline(uid);
+            check(RustendoAccount.refusal(acct.read(uid), clock.get()) == OnlineStatus.Reason.ACCOUNT_SUSPENDED, "refusal recorded");
+            allowOnline.set(1);
+            acct.checkOnline(uid);
+            check(RustendoAccount.refusal(acct.read(uid), clock.get()) == null, "refusal cleared");
+
+            // Presence beat + end
+            OnlineProvider.BeatResult beat = acct.beat(uid, "0000000000000001", "rst_tok_999", FAKE_JWT, true);
+            check(beat.outcome == NextendoAccount.Outcome.OK && presenceStatus.get() == 2, "presence playing");
+            check(acct.endPresence(uid) == NextendoAccount.Outcome.OK && presenceStatus.get() == 0, "presence offline");
+
+            // Country update requires matching Confirmed
+            check(!acct.setCountry(uid, "FR", null).ok(), "country requires confirm");
+            check(acct.setCountry(uid, "DE", new Confirmed(NextendoProfile.COUNTRY, 0, "DE")).ok(), "country set");
+
+            // Friends supported subset
+            NextendoAccount.Answer fl = acct.friendsLists(uid);
+            check(fl.ok() && NextendoFriends.lists(fl.reply.json).friends.size() == 1, "friends list");
+            check(acct.friendSend(uid, "SW-1234-5678-9012", new Confirmed(NextendoFriends.SEND, 0, "SW-1234-5678-9012")).ok(), "friend send");
+            check(acct.friendAct(uid, NextendoFriends.ACCEPT, 99, new Confirmed(NextendoFriends.ACCEPT, 99, null)).ok(), "friend accept");
+            check(acct.friendAct(uid, NextendoFriends.REMOVE, 99, new Confirmed(NextendoFriends.REMOVE, 99, null)).ok(), "friend remove");
+            check(acct.friendAct(uid, NextendoFriends.DECLINE, 99, new Confirmed(NextendoFriends.DECLINE, 99, null)).ok(), "friend decline");
+            check(!acct.friendAct(uid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).ok(), "block not sent");
+
+            // Network config & TLS pins
+            RustendoAccount.NetConfig nc = acct.fetchNetConfig("mk8dx");
+            check(nc != null && "198.51.100.10".equals(nc.serverHost) && "198.51.100.11".equals(nc.natHost) && nc.caPem != null, "net config parsed");
+            String pins = acct.fetchTlsPins();
+            check(("mk8dx.rustendo.network=" + HEX_PIN).equals(pins), "tls pins parsed: " + pins);
+
+            // Token rotation
+            clock.addAndGet(3600_000L);
+            check(acct.token(uid, null).ok() && refreshCount.get() == 1, "refresh rotation");
+            check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "rotated refresh token stored");
+
+            // Sign out + revoke
+            String rt = acct.signOut(uid);
+            check("rt2".equals(rt) && acct.read(uid).isEmpty(), "signed out cleanly");
+            acct.revoke(rt);
+
+            // Verify zero calls to unsupported endpoints
+            Set<String> forbidden = new HashSet<>(Arrays.asList(
+                    "/service-catalog/v1/game-catalog",
+                    "/api/friends/blocked",
+                    "/api/recent-players",
+                    "/api/history",
+                    "/api/status/live"
+            ));
+            for (String p : seenPaths) {
+                String clean = p.contains("?") ? p.substring(0, p.indexOf('?')) : p;
+                check(!forbidden.contains(clean), "forbidden endpoint called: " + p);
+            }
+            check(seenPaths.stream().anyMatch(p -> p.equals("/oauth/revoke")), "revoke called");
+        } finally {
+            srv.stop(0);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        testValidation();
+        testOnlinePlayRowAndCatalogSkip();
+        testOnlineTextRules();
+        testFakeRustendoServer();
+        System.out.println("ok");
+    }
+}

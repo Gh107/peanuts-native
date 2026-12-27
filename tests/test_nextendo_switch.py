@@ -47,19 +47,20 @@ class Switch(unittest.TestCase):
         self.assertIn('public static boolean offered(String titleId) { if (!on()) return false;', n, "the game page's Peanuts Online (OnlineArea.offered)")
         self.assertIn('if (!on() || !launcherProcess(app) ||', method(n, '    public static void prepare('), 'no catalog fetch, token renewal or recheck')
         p = src(JAVA / 'dev/peanuts/play/PlayMode.java')
-        self.assertIn('if (!Nextendo.on()) return;', method(p, '    public static void renew(Context c) {'))
-        self.assertIn('online = Nextendo.on() ? OnlineRun.decide(Nextendo.status(a, uid, titleId), false, off) : OnlineRun.NONE;', p, 'no online start')
-        self.assertIn('if (held != a || !online.on()) return;', method(p, '    public static void complete('), 'so no PN_ONLINE line')
+        self.assertIn('List<OnlineProvider> enabled = OnlineProviders.enabled();', method(p, '    public static void renew(Context c) {'))
+        self.assertIn('activeProvider = OnlineProviders.selectedForTitle(a, titleId);', p, 'multi-provider selection')
+        self.assertIn('online = activeProvider != null ? OnlineRun.decide(activeProvider.status(a, uid, titleId), false, off) : OnlineRun.NONE;', p, 'no online start when no provider')
+        self.assertIn('if (held != a || !online.on() || activeProvider == null) return;', method(p, '    public static void complete('), 'so no PN_ONLINE line')
         self.assertIn('!dev.peanuts.play.PlayMode.online().on()) return;', src(ONLINE / 'OnlineBeat.java'), 'so no presence beat')
         u = src(JAVA / 'dev/peanuts/users/UsersPage.java')
-        self.assertIn('if (dev.peanuts.online.Nextendo.on()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(', u)
-        self.assertIn('if (dev.peanuts.online.Nextendo.on()) dev.peanuts.online.OnlineAccount.removed(a, u.uid);', u, 'the stored sign-in stays')
-        self.assertIn('if (added != null && dev.peanuts.online.Nextendo.on()) dev.peanuts.online.OnlineAccount.askAfterAdd(', u)
+        self.assertIn('if (dev.peanuts.online.OnlineArea.anyProvider()) PUi.add(b, dev.peanuts.online.OnlineAccount.row(', u)
+        self.assertIn('if (dev.peanuts.online.OnlineArea.anyProvider()) dev.peanuts.online.OnlineAccount.removed(a, u.uid);', u)
+        self.assertIn('if (added != null && dev.peanuts.online.OnlineArea.anyProvider()) dev.peanuts.online.OnlineAccount.askAfterAdd(', u)
 
     def test_surfaces_ask_for_any_provider(self):
         a = src(ONLINE / 'OnlineArea.java')
-        self.assertIn('public static boolean anyProvider() { return Nextendo.on(); }', a, 'Nextendo alone so far')
-        self.assertIn('public static boolean offered(String titleId) { return anyProvider() && Nextendo.offered(titleId); }', a)
+        self.assertIn('public static boolean anyProvider() { return OnlineProviders.any(); }', a, 'multi-provider registry')
+        self.assertIn('public static boolean offered(String titleId) { return anyProvider() && !OnlineProviders.forTitle(titleId).isEmpty(); }', a)
         self.assertIn('case GameAreas.ONLINE: return dev.peanuts.online.OnlineArea.offered(f.titleId);', src(JAVA / 'dev/peanuts/ui/GamePage.java'), "the game page's part")
         self.assertIn('static boolean wanted() { return OnlineArea.anyProvider() && PlayMode.online().offered(); }', src(JAVA / 'dev/peanuts/ingame/OnlineCard.java'),
                       "the quick menu's and the Players tab's card")
@@ -82,7 +83,7 @@ class Switch(unittest.TestCase):
 class Jvm(unittest.TestCase):
     def test_switch(self):
         with tempfile.TemporaryDirectory() as d:
-            srcs = [ONLINE / 'OnlineStatus.java', JAVA / 'dev/peanuts/play/OnlineRun.java', APP / 'jvmtest/java/dev/peanuts/play/NextendoSwitchJvmTest.java']
+            srcs = [ONLINE / 'OnlinePlayRow.java', ONLINE / 'OnlineStatus.java', JAVA / 'dev/peanuts/play/OnlineRun.java', APP / 'jvmtest/java/dev/peanuts/play/NextendoSwitchJvmTest.java']
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.play.NextendoSwitchJvmTest'], capture_output=True, text=True)

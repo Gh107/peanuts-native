@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (Boolean.TRUE.equals(couldNow) && c instanceof Activity) {', c)
         re_ = c[c.index('    private static void recheck('):]
         self.assertLess(re_.index('new Thread('), re_.index('RoomBrowser.local('), 'the fresh check reads files off the UI thread')
-        self.assertLess(re_.index('Nextendo.installed('), re_.index('Nextendo.status('), 'with the version as it is now')
+        self.assertLess(re_.index('Nextendo.installed('), re_.index('p.status('), 'with the version as it is now')
         self.assertNotIn('Nextendo.signIn(', c, "the game's process does not sign in")
         self.assertNotIn('friends', c.split('*/', 1)[1].lower(), 'no friends list')
 

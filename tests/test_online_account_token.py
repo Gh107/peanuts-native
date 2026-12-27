@@ -38,6 +38,14 @@ class Wiring(unittest.TestCase):
         make = function(account, 'static int make_token(char *out, size_t cap) {')
         self.assertIn('memcpy(nex, g_nex, sizeof nex)', make)
         self.assertNotIn('g_nex)', make.replace('sizeof g_nex', ''))   # the id_token takes the copy made under the lock
+        # Direct provider id_token path (PN_ONLINE_ID_TOKEN + nxhost_online_id_token) and nxlaunch log masking.
+        self.assertIn('static native void onlineIdToken(String token);', NATIVE.read_text(encoding='utf-8'))
+        self.assertIn('#pragma weak nxhost_online_id_token', launch)
+        for hidden in ('PN_ONLINE_PID', 'PN_ONLINE_TOKEN', 'PN_ONLINE_ID_TOKEN', 'PN_ONLINE_COUNTRY'):
+            self.assertIn(f'"{hidden}"', launch, f'{hidden} must be masked in log_env')
+        self.assertIn('PN_ONLINE_ID_TOKEN', account)
+        self.assertIn('nxhost_online_id_token', account)
+        self.assertIn('id_token_ok', account)
 
 
 class TokenOk(unittest.TestCase):

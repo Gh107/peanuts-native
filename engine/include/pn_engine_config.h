@@ -3109,6 +3109,38 @@ uint64_t pn_live_controls_debug_flags(const struct PnLiveControls *ctl);
 uint32_t pn_live_controls_generation(const struct PnLiveControls *ctl);
 
 /**
+ * Reads `neutral` from the env snapshot, falling back to `legacy` when unset or empty.
+ *
+ * # Safety
+ *
+ * `neutral` and `legacy` must be null or valid NUL-terminated UTF-8 C strings.
+ */
+const char *pn_rt_online_env(const char *neutral, const char *legacy);
+
+/**
+ * Returns `true` when `PN_ONLINE=1` and a neutral or legacy online account is configured.
+ */
+bool pn_rt_online_has_account(void);
+
+/**
+ * Validates a 3-segment base64url JWT `id_token` (`header.payload.signature`).
+ *
+ * # Safety
+ *
+ * `tok` must be null or a valid NUL-terminated C string.
+ */
+bool pn_rt_online_valid_id_token(const char *tok);
+
+/**
+ * Decodes a 64-char hex or base64/base64url SHA-256 SPKI pin into `out_32`.
+ *
+ * # Safety
+ *
+ * `pin` must point to at least `len` readable bytes; `out_32` must be writable for 32 bytes.
+ */
+bool pn_rt_online_decode_pin(const char *pin, uintptr_t len, uint8_t *out_32);
+
+/**
  * Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.
  */
 struct PnEngineConfig pn_engine_config_from_env(uint32_t baseline, uint64_t holds_mask);

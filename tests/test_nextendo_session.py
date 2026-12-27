@@ -39,9 +39,9 @@ class Sources(unittest.TestCase):
 
     def test_the_end_before_the_process_ends(self):
         b = src(ONLINE / 'OnlineBeat.java')
-        end = b[b.index('    public static void end(Context c) {'):]
-        end = end[:end.index('\n    }\n')]
-        self.assertIn('call(c.getApplicationContext(), NextendoProvider.END, t, u);', end, "on the caller's thread, before the kill")
+        call = b[b.index('    public static void end(Context c) {'):]
+        end = call[:call.index('\n    }\n')]
+        self.assertIn('call(c.getApplicationContext(), NextendoProvider.END, t, u, dev.peanuts.play.PlayMode.providerId());', end, "on the caller's thread, before the kill")
         self.assertNotIn('ONE.', end, "not the beats' daemon thread: a beat may hold it while the process ends")
         p = src(ONLINE / 'NextendoProvider.java')
         e = p[p.index('} else if (END.equals(method)) {'):p.index('} else if (TOKEN.equals(method))')]
@@ -73,12 +73,13 @@ class Sources(unittest.TestCase):
         self.assertIn('for (int i = 0; i < 2; i++) if (choices(app).edit().remove(SHOW_PLAYING + uid).commit()) return;', reset[:reset.index('\n    }\n')], 'the commit is checked, and tried once more')
         self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')
         p = src(ONLINE / 'AccountPage.java')
-        self.assertIn('switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));', p)
+        self.assertIn('if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> provider.showPlaying(a, uid, on));', p)
 
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')
         self.assertIn('if (renewed != null) { dev.peanuts.app.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)
-        self.assertIn('if (NextendoProvider.BEAT.equals(method)) extras.putString(NextendoProvider.GIVEN, given);', b, 'each beat says which token the host has')
+        self.assertIn('if (renewedId != null) { dev.peanuts.app.OnlineBridge.onlineIdToken(renewedId); givenIdToken = renewedId; }', b)
+        self.assertIn('extras.putString(NextendoProvider.GIVEN, given);', b, 'each beat says which token the host has')
         self.assertIn('OnlineBeat.given = nx2;', src(ONLINE / 'Nextendo.java'), "the start's token is the first one the host has")
         p = src(ONLINE / 'NextendoProvider.java')
         self.assertIn('catch (RuntimeException e) {', p[p.index('public Bundle call('):], 'an exception never leaves the provider: Android would log its message')
@@ -116,7 +117,7 @@ class Sources(unittest.TestCase):
 class Jvm(unittest.TestCase):
     def test_session_against_a_fake_nextendo(self):
         srcs = [ONLINE / f for f in ('NextendoJson.java', 'NextendoApi.java', 'NextendoAccount.java', 'NextendoSignIn.java', 'NextendoCatalog.java',
-                                     'NextendoSession.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java', JVM / 'NextendoSessionJvmTest.java']
+                                     'NextendoSession.java', 'OnlinePlayRow.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java', JVM / 'NextendoSessionJvmTest.java']
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)

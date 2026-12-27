@@ -29,59 +29,60 @@ class Sources(unittest.TestCase):
         for f in makers:   # the UI's confirm buttons only: a click listener of a dialog's positive button
             for line in src(f).splitlines():
                 if 'new Confirmed(' in line:
-                    self.assertRegex(line, r'setPositiveButton|onConfirm|confirmed\(', f'{f.name}: a Confirmed outside a confirm: {line.strip()}')
+                    self.assertRegex(line, r'setPositiveButton|onConfirm|confirmed\(|-> provider\.(friends|profile)', f'{f.name}: a Confirmed outside a confirm: {line.strip()}')
 
     def test_the_friends_page(self):
         f = src(ONLINE / 'FriendsPage.java')
         for action in ('ACCEPT', 'DECLINE', 'UNBLOCK', 'REMOVE', 'BLOCK'):
-            self.assertIn(f'NextendoFriends.act(acct, uid, NextendoFriends.{action}, x.pid, new Confirmed(NextendoFriends.{action}, x.pid, null))', f)
-        self.assertIn('NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav))', f)
-        self.assertIn('NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code))', f)
+            self.assertIn(f'provider.friendsAct(app, uid, NextendoFriends.{action}, x.pid, new Confirmed(NextendoFriends.{action}, x.pid, null))', f)
+        self.assertIn('provider.friendsFavorite(app, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav))', f)
+        self.assertIn('provider.friendsSend(app, uid, code, new Confirmed(NextendoFriends.SEND, 0, code))', f)
         self.assertIn('if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }', f, 'remove, block and decline ask in the danger colour')
-        self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer res;\n            try { res = change.apply(Nextendo.core(app)); }', f, 'writes off the UI thread')
-        self.assertIn('NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);', f)
-        self.assertIn('boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED, signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
+        self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer res;\n            try { res = op.get(); }', f, 'writes off the UI thread')
+        self.assertIn('NextendoAccount.Answer l = provider.friendsLists(app, uid);', f)
+        self.assertIn('boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED;', f,
                       'a sign-in from before Friends: Sign in again')
-        self.assertIn('line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('if (hasFriends) line(social, a, OnlineText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, provider, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoFriends.SCOPE', src(ONLINE / 'Nextendo.java'), 'the friends scope comes in with its page')
 
     def test_the_friend_menu_and_favorites(self):
         f = src(ONLINE / 'FriendsPage.java')
         menu = f[f.index('    private static void friend(Activity a'):]
         menu = menu[:menu.index('show(d);')]
-        self.assertLess(menu.index('dd.dismiss();'), menu.index('onConfirm('), 'the menu closes before its question: one dialog at a time would drop it (Make a favorite did nothing)')
+        sheet = menu[menu.index('AlertDialog d = new Sheet(a)'):]
+        self.assertLess(sheet.index('dd.dismiss();'), sheet.index('onConfirm('), 'the menu closes before its question: one dialog at a time would drop it')
         self.assertIn('String[] icons = {fav ? "star" : "star_off", "trash", "block"};', menu, 'each choice with its icon')
         for icon in ('star', 'star_off', 'block', 'trash'):
             self.assertTrue((ROOT / f'app/src/main/res/drawable/pi_{icon}.xml').is_file(), icon)
-        self.assertIn('star.setImageDrawable(dev.peanuts.ui.Icons.get(c, "star", dev.peanuts.ui.Icons.Ink.NORMAL));', f, "a favorite's star left of the name")
+        self.assertIn('star.setImageDrawable(Icons.get(c, "star", Icons.Ink.NORMAL));', f, "a favorite's star left of the name")
         self.assertIn('NextendoFriends.ordered(l.friends, seen)', f, 'favorites first on the Friends page')
         self.assertIn('NextendoFriends.ordered(f.all, java.util.Collections.emptyMap())', src(ONLINE / 'OnlineArea.java'), 'and on the game page')
-        self.assertIn('Log.i(TAG, "a change on Nextendo: " + r.outcome + " (HTTP " + r.code() + ")");', f, "each write's outcome with Nextendo's status in the log")
+        self.assertIn('Log.i(TAG, "online change (" + provider.id() + "): " + r.outcome + " (HTTP " + r.code() + ")");', f, "each write's outcome with HTTP status in the log")
 
     def test_the_history_page(self):
         h = src(ONLINE / 'HistoryPage.java')
-        self.assertIn('NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);', h)
-        self.assertIn('sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));   // newest first', h)
-        self.assertIn('long ms = g.lastPlayed * 1000L;   // Nextendo sends seconds', h)
-        self.assertIn('if (!r.ok()) return () -> FriendsPage.trouble(a, body, uid, r, again);', h)
-        self.assertIn('FriendsPage.read(a, body, uid, again, "pn-online-history", () -> {', h, "the friends page's read: the ring, Try again when it broke")
-        self.assertIn('line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('NextendoAccount.Answer r = provider.playHistory(app, uid);', h)
+        self.assertIn('sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));', h)
+        self.assertIn('long ms = g.lastPlayed * 1000L;', h)
+        self.assertIn('if (!r.ok()) return () -> FriendsPage.trouble(a, provider, body, uid, r, again);', h)
+        self.assertIn('FriendsPage.read(a, provider, body, uid, again, "pn-online-history", () -> {', h)
+        self.assertIn('if (hasHistory) line(social, a, OnlineText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, provider, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoHistory.SCOPE', src(ONLINE / 'Nextendo.java'), 'the history scope comes in with its page')
 
     def test_a_new_flag_on_the_profile(self):
         p = src(ONLINE / 'AccountPage.java')
-        self.assertIn('if (cc == null || !Nextendo.granted(a, uid, NextendoProfile.SCOPE)) return;', p, 'only when the sign-in allows the profile')
-        self.assertIn('acct -> NextendoProfile.country(acct, uid, cc, new Confirmed(NextendoProfile.COUNTRY, 0, cc))', p)
-        self.assertIn('.setNegativeButton(NextendoText.NOT_NOW, null)', p, "Not now keeps the profile's own flag")
-        self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', p)
+        self.assertIn('if (cc == null || !provider.granted(a, uid, NextendoProfile.SCOPE)) return;', p, 'only when the sign-in allows the profile')
+        self.assertIn('provider.profileCountry(a.getApplicationContext(), uid, cc, new Confirmed(NextendoProfile.COUNTRY, 0, cc))', p)
+        self.assertIn('.setNegativeButton(OnlineText.NOT_NOW, null)', p, "Not now keeps the profile's own flag")
+        self.assertIn('SignInPage.pickFlag(a, provider, uid, picked[0])', p)
         self.assertIn('+ " " + NextendoProfile.SCOPE', src(ONLINE / 'Nextendo.java'), 'the profil scope comes in with its question')
 
     def test_review_fixes(self):
         f = src(ONLINE / 'FriendsPage.java')
-        self.assertIn('Runnable go = () -> {\n            keepFocus(body);\n            ring(a, body);\n            change(a, kind, change, ok -> again.run());', f,
+        self.assertIn('Runnable go = () -> {\n            keepFocus(body);\n            ring(a, body);\n            change(a, provider, kind, op, ok -> again.run());', f,
                       'one change at a time: the ring takes the lists place until they are read again')
         self.assertIn('if (back == null || !back.requestFocus()) add.requestFocus();', f, 'the focus comes back to the same player')
-        self.assertIn('.setPositiveButton(NextendoText.CONTINUE, null)', f, 'a wrong friend code keeps the dialog and the text')
+        self.assertIn('.setPositiveButton(OnlineText.CONTINUE, null)', f, 'a wrong friend code keeps the dialog and the text')
         p = src(ONLINE / 'AccountPage.java')
         self.assertIn('if (!kept.test(to)) {', p, 'a switch that was not kept goes back')
         n = src(ONLINE / 'Nextendo.java')
@@ -90,12 +91,12 @@ class Sources(unittest.TestCase):
         f = src(ONLINE / 'FriendsPage.java')
         for page in (f, src(ONLINE / 'HistoryPage.java')):
             self.assertNotIn('Nextendo.signIn(', page, "Sign in again goes the Users page's way: the notice, the ring, Cancel")
-        self.assertIn('OnlineAccount.connect(a, all.get(i), i, null, again);', f)
-        self.assertIn('if (running) { Nextendo.cancelSignIn(); return; }', f)
+        self.assertIn('OnlineAccount.connect(a, provider, all.get(i), i, null, again);', f)
+        self.assertIn('if (running) { provider.cancelSignIn(); return; }', f)
         self.assertEqual(f.count('Feel.dialog(d);'), 1, 'every dialog of the page goes through show(): one at a time')
         self.assertIn('if (o != null && o.isShowing()) return;', f)
         a = src(ONLINE / 'OnlineArea.java')
-        self.assertIn('String key = uid + " " + Nextendo.pid(a, uid);', a, 'the game page keeps friends per Nextendo account (its PID: a name may be unknown or reused)')
+        self.assertIn('String key = provider.id() + " " + uid + " " + provider.pid(a, uid);', a, 'the game page keeps friends per provider account')
         self.assertIn('if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();', a)
 
     def test_worker_threads_never_crash(self):
@@ -105,13 +106,13 @@ class Sources(unittest.TestCase):
             for m in re.finditer(r'new Thread\(', s):
                 body = s[m.start():s.index('.start();', m.start())]
                 self.assertIn('catch (RuntimeException e)', body, f'{name}: a worker thread without a catch: {body[:120]}')
-                self.assertNotIn('e.getMessage()', body, f"{name}: an exception's message may hold Nextendo's text")
+                self.assertNotIn('e.getMessage()', body, f"{name}: an exception's message may hold provider text")
         f = src(ONLINE / 'FriendsPage.java')
         read = f[f.index('    static void read(Activity a'):]
         read = read[:read.index('\n    }\n')]
-        self.assertIn('lay = () -> trouble(a, body, uid, BROKE, again);', read, 'Try again in the ring\'s place')
-        self.assertIn('read(a, body, uid, again, "pn-online-friends", () -> {', f)
-        self.assertIn('catch (RuntimeException e) { Log.w(TAG, "a change on Nextendo: " + e.getClass().getSimpleName()); res = BROKE; }', f, 'a change that broke: as not taken')
+        self.assertIn('lay = () -> trouble(a, provider, body, uid, BROKE, again);', read, 'Try again in the ring\'s place')
+        self.assertIn('read(a, provider, body, uid, again, "pn-online-friends", () -> {', f)
+        self.assertIn('catch (RuntimeException e) { Log.w(TAG, "online change (" + provider.id() + "): " + e.getClass().getSimpleName()); res = BROKE; }', f, 'a change that broke: as not taken')
         a = src(ONLINE / 'OnlineArea.java')
         self.assertIn('if (kept) friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
         self.assertIn('readingFriends.remove(key);', a, 'a read that broke still lets the next one run')
@@ -139,14 +140,14 @@ class Sources(unittest.TestCase):
         held = acct[acct.index('    void notRefreshing(String uid, Locked work) throws IOException {'):]
         self.assertIn('synchronized (refreshing.computeIfAbsent(uid, k -> new Object())) { work.run(); }', held[:held.index('\n    }\n')], "token()'s lock, then the file: the same order")
         self.assertIn('OnlineArea.forget(uid);', out[:out.index('new Thread(')], "the game page's friends, on the UI thread whose map it is")
-        self.assertIn('static void forget(String uid) { friends.keySet().removeIf(k -> k.startsWith(uid + " ")); }', src(ONLINE / 'OnlineArea.java'))
+        self.assertIn('static void forget(String uid) { friends.keySet().removeIf(k -> k.contains(" " + uid + " ")); }', src(ONLINE / 'OnlineArea.java'))
         s = src(ONLINE / 'NextendoStore.java')
         drop = s[s.index('    static void dropLock(Context c, String uid) throws IOException {'):]
         drop = drop[:drop.index('\n    }\n')]
         self.assertLess(drop.index('lock(c, uid);'), drop.index('.delete()'), 'taken first: a refresh under way in another process ends before')
         self.assertIn('finally { held.release(); }', drop)
-        self.assertIn('Nextendo.signOut(c, uid, null);', src(ONLINE / 'OnlineAccount.java'), 'Remove user')
-        self.assertIn('Nextendo.signOut(a, uid, () -> {', src(ONLINE / 'AccountPage.java'), 'Disconnect')
+        self.assertIn('p.signOut(c, uid, null);', src(ONLINE / 'OnlineAccount.java'), 'Remove user')
+        self.assertIn('provider.signOut(a, uid, () -> {', src(ONLINE / 'AccountPage.java'), 'Disconnect')
 
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')
@@ -168,7 +169,7 @@ class Sources(unittest.TestCase):
 class Jvm(unittest.TestCase):
     def test_social_against_a_fake_nextendo(self):
         srcs = [ONLINE / f for f in ('NextendoJson.java', 'NextendoApi.java', 'NextendoAccount.java', 'NextendoSignIn.java', 'NextendoCatalog.java', 'NextendoFriends.java',
-                                     'NextendoProfile.java', 'NextendoHistory.java', 'NextendoImages.java', 'Confirmed.java', 'OnlineStatus.java', 'Ed25519.java')]
+                                     'NextendoProfile.java', 'NextendoHistory.java', 'NextendoImages.java', 'Confirmed.java', 'OnlinePlayRow.java', 'OnlineStatus.java', 'Ed25519.java')]
         srcs += [JVM / 'NextendoAccountJvmTest.java', JVM / 'NextendoSocialJvmTest.java']
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)

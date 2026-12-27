@@ -32,7 +32,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('new GameAreas.Area("local", dev.peanuts.local.LocalText.TILE, "peanuts_local", dev.peanuts.local.LocalText.TILE_TEXT)', p)
         self.assertIn('case GameAreas.ONLINE: return dev.peanuts.online.OnlineArea.offered(f.titleId);', p)
         self.assertIn('return dev.peanuts.online.OnlineArea.tileLine(a, f.titleId, f.again);', p)
-        self.assertIn('return again != null && read.get(titleId) == null && say.way == NextendoText.Way.BUILD ? NextendoText.READING_VERSION : say.tile;',
+        self.assertIn('return again != null && read.get(titleId) == null && say.way == NextendoText.Way.BUILD ? OnlineText.READING_VERSION : say.tile;',
                       src('online/OnlineArea.java'), 'before the first read the tile waits for the version instead of asking for a build')
         self.assertIn('dev.peanuts.online.OnlineArea.area(a, body, f.titleId, f.name, wide, f.again, GamePage::open);', p)
         for icon in ('pi_globe.xml', 'pi_peanuts_local.xml', 'pi_peanuts_online.xml'):
@@ -40,27 +40,28 @@ class Wiring(unittest.TestCase):
 
     def test_friends_playing_now(self):
         a = src('online/OnlineArea.java')
-        self.assertIn('friendsNow(a, body, uid, titleId, again);', a)
-        self.assertIn('if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;', a, 'only with the friends scope')
+        self.assertIn('friendsNow(a, provider, body, uid, titleId, again);', a)
+        self.assertIn('if (!provider.has(OnlineCapability.FRIENDS) || !provider.has(OnlineCapability.PRESENCE)) return;', a, 'only when provider supports friends & presence')
+        self.assertIn('if (!provider.granted(a, uid, NextendoFriends.SCOPE)) return;', a, 'only with the friends scope')
         self.assertIn('if (x.presence != null && x.presence.status == 2 && titleId.equalsIgnoreCase(x.presence.titleId))', a, 'only friends playing this title')
-        self.assertIn('if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, key, again);', a, 'a lay reads again at most once a minute')
+        self.assertIn('if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, provider, uid, key, again);', a, 'a lay reads again at most once a minute')
         self.assertIn('if (!readingFriends.add(key)) return;', a, 'one read at a time')
         self.assertIn('static final long FRIENDS_MS = 60_000;', a)
 
     def test_area(self):
         a = src('online/OnlineArea.java')
-        self.assertIn('PUi.add(body, PUi.section(a, NextendoText.SECTION), 18);', a, 'Nextendo is a section of Peanuts Online')
-        self.assertIn('public static boolean offered(String titleId) { return anyProvider() && Nextendo.offered(titleId); }', a)   # the game's profile (online_play)
-        self.assertIn('Nextendo.installed(app, titleId, l.display);', a, 'the version read here is the one status compares with the catalog')
+        self.assertIn('PUi.add(body, PUi.section(a, OnlineText.section(pName)), 18);', a, 'provider section of Peanuts Online')
+        self.assertIn('public static boolean offered(String titleId) { return anyProvider() && !OnlineProviders.forTitle(titleId).isEmpty(); }', a)
+        self.assertIn('OnlineStore.installed(app, titleId, l.display);', a)
         read = a[a.index('    private static void readFiles('):]
         read = read[:read.index('\n    }\n')]
         self.assertLess(read.index('new Thread('), read.index('RoomBrowser.local('), 'the files are read off the UI thread')
-        self.assertIn('if (old == null || old.mods != got.mods || !java.util.Objects.equals(old.installed, got.installed)) done.run();', read, 'laid again only on a change')
+        self.assertIn('if (old == null || old.mods != got.mods || !Objects.equals(old.installed, got.installed)) done.run();', read, 'laid again only on a change')
         self.assertIn('case BUILD: openArea.accept(dev.peanuts.ui.GameAreas.BUILD); break;', a)
         self.assertIn('case MODS: openArea.accept(dev.peanuts.ui.GameAreas.MODS); break;', a)
         way = a[a.index('    private static void wayOut('):]
         way = way[:way.index('\n    }\n')]
-        self.assertIn('case CONNECT: case SIGN_IN_AGAIN: connect(a, uid, again); break;', way, 'Connect signs in the user the page was laid out for')
+        self.assertIn('case CONNECT: case SIGN_IN_AGAIN: connect(a, provider, uid, again); break;', way, 'Connect signs in the user the page was laid out for')
         self.assertNotIn('defaultUid', way, 'not whoever is the default when the button is pressed')
         self.assertIn('getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS)', a)
         self.assertIn('.commit();', a[a.index('static void on(Context c, String titleId, boolean on)'):][:200])
@@ -68,7 +69,7 @@ class Wiring(unittest.TestCase):
     def test_play_mode_honours_the_switch(self):
         p = src('play/PlayMode.java')
         self.assertIn('boolean off = !dev.peanuts.online.OnlineArea.on(a, titleId);', p)
-        self.assertIn('online = Nextendo.on() ? OnlineRun.decide(Nextendo.status(a, uid, titleId), false, off) : OnlineRun.NONE;', p)
+        self.assertIn('online = activeProvider != null ? OnlineRun.decide(activeProvider.status(a, uid, titleId), false, off) : OnlineRun.NONE;', p)
         r = src('play/OnlineRun.java')
         d = r[r.index('public static OnlineRun decide(OnlineStatus status, boolean modsOn, boolean turnedOff) {'):]
         self.assertLess(d.index('if (turnedOff)'), d.index('if (!status.available())'))
