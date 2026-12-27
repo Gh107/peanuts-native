@@ -369,7 +369,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `1`).
     pub tf_pass: AtomicI32,
 
-    // ---- Boolean atomic controls (106 fields: 14 quick-menu, the Vulkan live controls) ----
+    // ---- Boolean atomic controls (107 fields: 14 quick-menu, the Vulkan live controls) ----
     /// `DM_LSFG`: enable frame generation.
     pub lsfg_enabled: AtomicBool,
     /// `DM_VK_FSR`: FSR 1 EASU/RCAS toggle.
@@ -475,6 +475,8 @@ pub struct PnLiveControls {
     pub drv_stamp: AtomicBool,
     /// `DM_VK_BIND_REUSE`: stage-level descriptor reuse cache (default `false`).
     pub bind_reuse: AtomicBool,
+    /// `DM_VK_INSTANCE`: merge consecutive identical direct draws with contiguous `firstInstance` (default `false`).
+    pub instance_coalesce: AtomicBool,
     /// `DM_VK_TBUF_GW`: track storage texel buffer writes across reads (default `true`).
     pub tbuf_gw: AtomicBool,
     /// `DM_VK_SB_GW`: track sized storage buffer writes as texel-buffer writes (default `true`).
@@ -854,6 +856,7 @@ impl PnLiveControls {
             drv_memo: AtomicBool::new(true),
             drv_stamp: AtomicBool::new(true),
             bind_reuse: AtomicBool::new(false),
+            instance_coalesce: AtomicBool::new(false),
             tbuf_gw: AtomicBool::new(true),
             sb_gw: AtomicBool::new(true),
             texu_elem: AtomicBool::new(true),
@@ -1351,6 +1354,9 @@ impl PnLiveControls {
             }
             "DM_VK_BIND_REUSE" => {
                 self.bind_reuse.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_INSTANCE" => {
+                self.instance_coalesce.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TBUF" => {
                 self.tbuf_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
@@ -2110,6 +2116,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_DRV_MEMO",
     "DM_VK_DRV_STAMP",
     "DM_VK_BIND_REUSE",
+    "DM_VK_INSTANCE",
     "DM_VK_TBUF",
     "DM_VK_TBUF_GW",
     "DM_VK_TBUF_COPY",
