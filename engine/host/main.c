@@ -78,9 +78,8 @@ static void fastboot_apply(void) {
 }
 static void host_preload(int argc, char **argv) {
     pn_env_refresh();
-#ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host (-PnxGenericHost=true): load the title's profile before anything below reads
-    // DM_GAME_* (a profile/schema mismatch is a hard stop, never a silent default). DM_PROFILE_PATH is set by the launcher (GameActivity/PackService) beside DM_ROMFS;
-    // DM_PROFILE_SEED (optional) is the same title's vk_prewarm.bin copy, "" when it has none.
+#ifdef DM_RUNTIME_PROFILE   // PEANUTS: generic host (-PnxGenericHost=true) loads the title profile before DM_GAME_* reads (mismatch is fatal).
+    // DM_PROFILE_PATH sits beside DM_ROMFS; DM_PROFILE_SEED (optional) points to vk_prewarm.bin.
     { const char *pp = pn_env_get("DM_PROFILE_PATH");
       if (!pp || !*pp) die("[RED] DM_RUNTIME_PROFILE build with no DM_PROFILE_PATH: the generic host has no game profile to load");
       const char *err = profile_rt_load(pp);
@@ -138,6 +137,7 @@ static void host_preload(int argc, char **argv) {
     if (!n) { static const char *def[] = DM_GAME_MODULES; for (int k = 0; k < DM_GAME_NMOD; k++) names[n++] = def[k]; }   // default module list from the game profile's modules (Mario: main sdk)
 #endif
     load_modules(argv[1], names, n);
+    pn_pnk_tune_init_from_env(dm_main_build());
     dm_cheats_init();   // the Atmosphère cheat files for this build (hle_cheats.c): picked by first 16 hex digits of main's build ID, which the loader knows now
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)
     uint64_t ta = now_ns();

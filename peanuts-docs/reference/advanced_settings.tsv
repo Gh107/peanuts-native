@@ -230,6 +230,9 @@ DM_PAD_MOTION	developer	Input			text			both
 DM_PATCH_FRONT	developer	Game			text			both						
 DM_PATCH_VARIANT	developer	Game			text			both						
 DM_PHONE_MOTION	developer	Input			text			both						
+DM_PNK_TUNE	developer	Game			text			both						
+DM_PNK_TUNE_OVERRIDES	developer	Game			text			both						
+DM_PNK_TUNE_PATH	developer	Diagnostics			text			both						
 DM_PRELOAD	developer	Diagnostics			text			both						
 DM_PRESENT_HZ	developer	Performance			text			both						
 DM_PRESENT_INTERVAL	developer	Performance			text			both						

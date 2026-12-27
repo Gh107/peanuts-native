@@ -3485,6 +3485,33 @@ int pn_pnk_tune_init(const char *rules_path, const char *main_build_id);
 int pn_pnk_tune_set_overrides(const char *spec);
 
 /**
+ * Observation gate callback matching `gate_obs_set`'s `void (*)(uint64_t *, int)` signature.
+ *
+ * Forwards `param` (the gate's `arg >> 8` site ID) and `regs` (`x0..=x29`) to
+ * [`pn_pnk_tune_apply`]. Out-of-range or non-positive site IDs fail closed without touching state.
+ *
+ * # Safety
+ * When rules are active, `regs` must be valid for 30 `u64` elements (`x0..=x29`) and any guest
+ * memory accessed by the matched rule must be valid and writable as required by its kind.
+ */
+void pn_pnk_tune_obs_gate(uint64_t *regs, int param);
+
+/**
+ * Initializes the global tuning engine from `DM_PNK_TUNE*` environment settings and `main_build_id`.
+ *
+ * Reads `DM_PNK_TUNE` (default `true`; `"0"` disables without touching disk),
+ * `DM_PNK_TUNE_PATH` (falling back to sibling `pnk_tune.tsv` next to `DM_PROFILE_PATH` in `""`,
+ * `"profile"`, or `"tuning"`), and `DM_PNK_TUNE_OVERRIDES` (comma/semicolon `key=val` list).
+ *
+ * Returns the number of matching rules loaded, `0` when disabled, missing, or unmatched, or `-1`
+ * on I/O error reading an existing file.
+ *
+ * # Safety
+ * `main_build_id` must be NULL or a valid NUL-terminated C string.
+ */
+int pn_pnk_tune_init_from_env(const char *main_build_id);
+
+/**
  * Applies the tuning rule registered for `site_id` against the saved guest register frame.
  *
  * Fast path when no rules are loaded is a single relaxed atomic load.
