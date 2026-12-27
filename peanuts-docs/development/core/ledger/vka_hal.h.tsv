@@ -1,2 +1,2 @@
 line	ref	note	disposition	proof	phase	function
-199	driver	"mesa:turnip", "mesa:panvk", "mesa:radv" or "native"	open			
+199	driver	"mesa:turnip", "mesa:panvk", "mesa:radv" or "native"	test	tests/test_conformance_apk.py:115 (checks conformance APK uses vka_hal_vulkan_impl(driver_id))	w21	
