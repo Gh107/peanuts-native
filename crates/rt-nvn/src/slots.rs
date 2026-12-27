@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// How many names there are.
-pub const PN_NVN_NAMES: usize = 739;
+pub const PN_NVN_NAMES: usize = 743;
 
 const LINES: &[u8] = include_bytes!("../../../engine/gfx/nvn/names.txt");
 
@@ -397,7 +397,12 @@ mod tests {
         assert_eq!(index_of(c"nvnDevice"), None);
         // The stub finds the name by the slot, the last one too.
         // SAFETY: a slot of the table.
-        unsafe { assert_eq!(nvn_unimpl_c(&raw const nvn_slot[738], 1, 2, 3), 0) };
+        unsafe {
+            assert_eq!(
+                nvn_unimpl_c(&raw const nvn_slot[PN_NVN_NAMES - 1], 1, 2, 3),
+                0
+            )
+        };
     }
 
     #[test]

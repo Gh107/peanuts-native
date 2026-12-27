@@ -352,6 +352,64 @@ typedef struct PnNvnTextureBuilder {
     uint32_t gl_name;
 } PnNvnTextureBuilder;
 
+/**
+ * `NVNwindowBuilder`. Packed to 0x40 bytes so `acquire_timeout` fits the SDK's reserved size.
+ */
+typedef struct PnNvnWindowBuilder {
+    void *dev;
+    void *native;
+    struct PnNvnTexture *tex[4];
+    int64_t acquire_timeout;
+    int32_t interval;
+    int16_t ntex;
+    int16_t nactive;
+} PnNvnWindowBuilder;
+
+/**
+ * `NVNwindow`.
+ */
+typedef struct PnNvnWindow {
+    uint32_t magic;
+    void *native;
+    int32_t ntex;
+    int32_t interval;
+    /**
+     * `pn_sched_window_image`.
+     */
+    uint32_t order;
+    int32_t crop[4];
+    struct PnNvnTexture *tex[4];
+    uint64_t presents;
+    /**
+     * Time at which swapchain image `i` can be acquired again (ns, monotonic clock).
+     */
+    uint64_t avail[4];
+    /**
+     * Target time of this window's present pacer.
+     */
+    uint64_t pace;
+    /**
+     * Ticket of the most recent present of image `i`.
+     */
+    uint64_t ticket[4];
+    /**
+     * Last fence reserved when image `i` was presented.
+     */
+    uint64_t pfence[4];
+    /**
+     * Device origin when the window was initialized (`nvn_present.c` `nvnWindowInitialize`).
+     */
+    int32_t origin_ll;
+    /**
+     * `SetNumActiveTextures` (0: all).
+     */
+    int32_t nactive;
+    /**
+     * `SetAcquireTimeout` (ns; -1 = wait indefinitely).
+     */
+    int64_t acquire_timeout;
+} PnNvnWindow;
+
 #endif  /* PN_NVN_OBJECTS_H */
 
 #ifndef __cplusplus
@@ -369,4 +427,6 @@ _Static_assert(sizeof(PnNvnTextureView) == 16 && offsetof(PnNvnTextureView, swiz
 _Static_assert(sizeof(PnNvnCommandBuffer) == 120 && offsetof(PnNvnCommandBuffer, nvn_flag10) == 16, "PnNvnCommandBuffer");
 _Static_assert(sizeof(PnNvnProgram) == 112 && offsetof(PnNvnProgram, sd) == 8 && offsetof(PnNvnProgram, serial) == 104, "PnNvnProgram");
 _Static_assert(sizeof(PnNvnProgramCopy) == 168 && offsetof(PnNvnProgramCopy, key) == 112 && offsetof(PnNvnProgramCopy, ok) == 160, "PnNvnProgramCopy");
+_Static_assert(sizeof(PnNvnWindowBuilder) == 0x40 && offsetof(PnNvnWindowBuilder, acquire_timeout) == 48, "PnNvnWindowBuilder");
+_Static_assert(sizeof(PnNvnWindow) == 208 && sizeof(PnNvnWindow) <= 384 && offsetof(PnNvnWindow, acquire_timeout) == 200, "PnNvnWindow");
 #endif

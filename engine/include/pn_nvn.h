@@ -64,7 +64,7 @@
 /**
  * How many names there are.
  */
-#define PN_NVN_NAMES 739
+#define PN_NVN_NAMES 743
 
 /**
  * Where a device item's value comes from.
@@ -1501,6 +1501,54 @@ uint64_t pn_nvn_sync_known(const PnNvnSync *s);
  * `s` must be null or point to memory of a sync's size.
  */
 int nvn_host_signal_sync(void *s);
+
+/**
+ * Resets `b` to NVN defaults while preserving `b.dev`.
+ *
+ * # Safety
+ * `b` must be null or a valid, writable `PnNvnWindowBuilder`.
+ */
+void pn_nvn_window_builder_defaults(PnNvnWindowBuilder *b);
+
+/**
+ * Copies `nactive` and `acquire_timeout` from builder `s` into initialized window `o`.
+ *
+ * # Safety
+ * `o` and `s` must be null or valid pointers to their respective structs.
+ */
+void pn_nvn_window_init_meta(PnNvnWindow *o, const PnNvnWindowBuilder *s);
+
+/**
+ * Sets `acquire_timeout` on a window builder. Null-safe.
+ *
+ * # Safety
+ * `b` must be null or a valid, writable `PnNvnWindowBuilder`.
+ */
+void h_nvnWindowBuilderSetAcquireTimeout(PnNvnWindowBuilder *b, int64_t timeout);
+
+/**
+ * Returns `acquire_timeout` from a window builder, or `0` if `b` is null.
+ *
+ * # Safety
+ * `b` must be null or a valid, readable `PnNvnWindowBuilder`.
+ */
+int64_t h_nvnWindowBuilderGetAcquireTimeout(const PnNvnWindowBuilder *b);
+
+/**
+ * Sets `acquire_timeout` on a window. Null-safe.
+ *
+ * # Safety
+ * `w` must be null or a valid, writable `PnNvnWindow`.
+ */
+void h_nvnWindowSetAcquireTimeout(PnNvnWindow *w, int64_t timeout);
+
+/**
+ * Returns `acquire_timeout` from a window, or `0` if `w` is null.
+ *
+ * # Safety
+ * `w` must be null or a valid, readable `PnNvnWindow`.
+ */
+int64_t h_nvnWindowGetAcquireTimeout(const PnNvnWindow *w);
 
 #ifdef __cplusplus
 }  // extern "C"
