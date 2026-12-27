@@ -450,6 +450,11 @@ pub unsafe extern "C" fn pn_hal_live_step(
     STAGING.store(adv.staging_burst_pct, Ordering::Relaxed);
     FLOOR_CAP.store(adv.gpu_floor_cap_pct, Ordering::Relaxed);
     let effective_trim = adv.cache_trim_level.max(os_trim_advice(os_level));
+    crate::adaptive::publish_backoff_sample(crate::adaptive::PnBackoffSample {
+        temp_c_tenths,
+        android_thermal_status: sample.android_thermal_status,
+        mem_pressure: effective_trim,
+    });
     let key = (
         adv.thermal_level as u8,
         adv.mem_pressure as u8,

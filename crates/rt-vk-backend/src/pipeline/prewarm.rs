@@ -405,11 +405,24 @@ fn gameplay_backoff_step(
 }
 
 impl Run {
+    /// True once no more work remains for this worker (`first` also builds mesh records).
+    fn work_exhausted(&self, first: bool) -> bool {
+        let others = self.order.count.saturating_sub(self.order.mesh);
+        self.next_capture.load(SeqCst) >= self.captures
+            && self.next.load(SeqCst) >= others
+            && (!first || self.next_mesh.load(SeqCst) >= self.order.mesh)
+    }
+
     /// Applies gameplay thermal/memory backoff to background prewarm workers without affecting
-    /// startup prewarm or on-demand gameplay pipeline compiles. Returns `false` if aborted.
+    /// startup prewarm or on-demand gameplay pipeline compiles. Returns `false` if aborted or done.
     fn gameplay_backoff(&self, host: &Host, first: bool) -> bool {
         loop {
-            if BUILDS.skipped() {
+            if BUILDS.skipped() || self.low_memory.load(SeqCst) || self.work_exhausted(first) {
+                return false;
+            }
+            if self.only
+                && prewarm_should_stop(host.available_mb(), self.total_mb, self.least_mb.into())
+            {
                 return false;
             }
             let gameplay = !startup::counting();
@@ -440,6 +453,9 @@ impl Run {
                 return true;
             }
             sleep(Duration::from_millis(250));
+            if BUILDS.skipped() {
+                return false;
+            }
             host.pause(!startup::counting());
         }
     }
@@ -1317,5 +1333,27 @@ mod tests {
             gameplay_backoff_step(true, true, s(820, 0, 0)),
             GameplayBackoffMode::SingleWorker
         );
+    }
+
+    #[test]
+    fn work_exhausted_distinguishes_first_and_other_workers() {
+        let mut r = run(); // order.count=5, order.mesh=2 (3 others), captures=0
+        assert!(!r.work_exhausted(false));
+        assert!(!r.work_exhausted(true));
+        r.next.store(3, SeqCst);
+        assert!(
+            r.work_exhausted(false),
+            "non-first exits when non-mesh work is done"
+        );
+        assert!(
+            !r.work_exhausted(true),
+            "first stays while mesh work remains"
+        );
+        r.next_mesh.store(2, SeqCst);
+        assert!(r.work_exhausted(true));
+        r.captures = 1;
+        assert!(!r.work_exhausted(false));
+        r.next_capture.store(1, SeqCst);
+        assert!(r.work_exhausted(false));
     }
 }
