@@ -9,7 +9,7 @@ use super::driver::{create, log, red};
 use super::modules::{drop_all, pn_vkb_modules_free, pn_vkb_modules_new, x};
 use crate::facts::PnVkbShader;
 use rt_pso::module::host::{Few, doubled, s};
-use rt_pso::module::library::{BASE, CS, Entry, FS, GS, MS, STAGES, STORAGE_IMAGE, Shader, TS};
+use rt_pso::module::library::{BASE, CS, DRVCB, Entry, FS, GS, MS, STAGES, STORAGE_IMAGE, Shader, TS};
 use rt_pso::module::{Maker, PN_MODULE_CLAIMED, PN_MODULE_REMAPPED, PnModuleRecipe, maker};
 use rt_pso::played::{pn_played_game, refusal};
 use rt_pso::res_scale::{self, PN_PSO_RS_HELPER, PN_PSO_RS_PIXEL, PnPsoRsFetch};
@@ -213,6 +213,14 @@ impl PnVkbReplayShader {
             if images {
                 self.formats.scan(w);
                 declared = self.formats.n.into();
+            }
+            if !deferred && e.stage != CS {
+                let c0_bindings: Vec<u32> = binds
+                    .iter()
+                    .filter(|b| b.kind == DRVCB && b.reg == 0 && b.set == SET_DRAW)
+                    .map(|b| u32::from(b.binding))
+                    .collect();
+                crate::exec::instance::note_shader_spv(key, w, &c0_bindings);
             }
         }
         self.drawn.shader.fcomp = [0xf; 8];

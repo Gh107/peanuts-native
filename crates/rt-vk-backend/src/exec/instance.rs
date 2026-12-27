@@ -8,18 +8,20 @@
 //!
 //! Disabled (`false`) by default so replay behavior is unchanged unless opted in.
 //!
-//! Known limitation: `dmsh_vk.lib` does not currently carry a per-shader bit for reads of
-//! `c0 + DMSH_C0_BASE_INSTANCE` (`0x644`) or `OpBuiltIn DrawIndex`. Callers that know a
-//! shader uses either should set [`PN_VKB_INST_BASE_INSTANCE`] or [`PN_VKB_INST_DRAW_ID`]
-//! to refuse merging.
+//! When shaders are loaded in `pipeline::shaders`, [`note_shader_spv`] scans their SPIR-V for
+//! `OpBuiltIn BaseInstance` (4425), `OpBuiltIn DrawIndex` (4426), and reads of driver CB `c0`
+//! offset `0x644` (`DMSH_C0_BASE_INSTANCE`) or dynamic/ambiguous indexing of `c0`.
+//! Unscanned shaders fail closed and are not coalesced.
 
 use crate::pipeline::shaders::{PnVkbProgramShaders, pn_vkb_program_find};
 use crate::state::PnVkbState;
 use rt_ir::{OP_DRAW, OP_DRAW_IDX, PDraw, PDrawIdx};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void};
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::copy_nonoverlapping;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{LazyLock, RwLock};
 
 /// `op_hdr` (`nvn_obj.h`).
 #[repr(C)]
@@ -79,6 +81,229 @@ static COALESCED_BATCHES: AtomicU64 = AtomicU64::new(0);
 static COALESCED_DRAWS: AtomicU64 = AtomicU64::new(0);
 static LAST_BATCHES: AtomicU64 = AtomicU64::new(0);
 static LAST_DRAWS: AtomicU64 = AtomicU64::new(0);
+
+/// Per-shader instancing safety cache populated from decoded SPIR-V in `pipeline::shaders`.
+/// `true` = safe (no `BaseInstance`, `DrawIndex`, or `c0[0x644]` / dynamic `c0` read).
+/// Missing entries fail closed.
+static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, bool>>> = LazyLock::new(RwLock::default);
+
+/// SPIR-V constants for [`scan_inst_unsafe`].
+const SPV_MAGIC: u32 = 0x0723_0203;
+const SPV_OP_TYPE_INT: u32 = 21;
+const SPV_OP_TYPE_VECTOR: u32 = 23;
+const SPV_OP_TYPE_ARRAY: u32 = 28;
+const SPV_OP_TYPE_RUNTIME_ARRAY: u32 = 29;
+const SPV_OP_TYPE_STRUCT: u32 = 30;
+const SPV_OP_TYPE_POINTER: u32 = 32;
+const SPV_OP_CONSTANT: u32 = 43;
+const SPV_OP_FUNCTION_CALL: u32 = 57;
+const SPV_OP_VARIABLE: u32 = 59;
+const SPV_OP_LOAD: u32 = 61;
+const SPV_OP_ACCESS_CHAIN: u32 = 65;
+const SPV_OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
+const SPV_OP_DECORATE: u32 = 71;
+const SPV_OP_MEMBER_DECORATE: u32 = 72;
+const SPV_OP_COPY_OBJECT: u32 = 83;
+const SPV_DEC_BUILTIN: u32 = 11;
+const SPV_DEC_BINDING: u32 = 33;
+const SPV_DEC_DESCRIPTOR_SET: u32 = 34;
+const SPV_BI_BASE_INSTANCE: u32 = 4425;
+const SPV_BI_DRAW_INDEX: u32 = 4426;
+/// `DMSH_C0_BASE_INSTANCE` (`0x644`): vec4 row 100 (`0x640..0x64f`), component 1; scalar word 401.
+const C0_BASE_INSTANCE_VEC4_ROW: u32 = 100;
+const C0_BASE_INSTANCE_VEC4_COMP: u32 = 1;
+const C0_BASE_INSTANCE_SCALAR_WORD: u32 = 401;
+
+#[derive(Clone, Copy)]
+enum C0Elem {
+    Vec4,
+    Scalar32,
+}
+
+/// Scans decoded SPIR-V words for constructs that break draw-call instancing coalescing:
+/// - `OpDecorate` / `OpMemberDecorate` with `BuiltIn BaseInstance` (4425) or `BuiltIn DrawIndex` (4426).
+/// - Reads of driver constant buffer `c0` (set 0, binding in `c0_bindings`) at byte offset `0x644`,
+///   whole-block/whole-row reads covering `0x644`, dynamic/non-constant indices, or aliasing/calls.
+///
+/// Returns `true` when unsafe or malformed (fail closed).
+pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
+    if words.len() < 5 || words[0] != SPV_MAGIC {
+        return true;
+    }
+    let mut int32_types = HashSet::<u32>::new();
+    let mut vec4_types = HashSet::<u32>::new();
+    let mut array_elem = HashMap::<u32, u32>::new();
+    let mut struct_members = HashMap::<u32, Vec<u32>>::new();
+    let mut ptr_pointee = HashMap::<u32, u32>::new();
+    let mut const_i32 = HashMap::<u32, u32>::new();
+    let mut dec_set = HashMap::<u32, u32>::new();
+    let mut dec_bind = HashMap::<u32, u32>::new();
+    let mut vars: Vec<(u32, u32)> = Vec::new(); // (var_id, ptr_type_id)
+
+    // Pass 1: validate framing, reject BuiltIn BaseInstance / DrawIndex, gather types/constants/decorations.
+    let mut i = 5usize;
+    while i < words.len() {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if len == 0 || i + len > words.len() {
+            return true;
+        }
+        let x = &words[i..i + len];
+        match op {
+            SPV_OP_DECORATE if len >= 4 => match x[2] {
+                SPV_DEC_BUILTIN if x[3] == SPV_BI_BASE_INSTANCE || x[3] == SPV_BI_DRAW_INDEX => {
+                    return true;
+                }
+                SPV_DEC_DESCRIPTOR_SET => {
+                    dec_set.insert(x[1], x[3]);
+                }
+                SPV_DEC_BINDING => {
+                    dec_bind.insert(x[1], x[3]);
+                }
+                _ => {}
+            },
+            SPV_OP_MEMBER_DECORATE if len >= 5 => {
+                if x[3] == SPV_DEC_BUILTIN
+                    && (x[4] == SPV_BI_BASE_INSTANCE || x[4] == SPV_BI_DRAW_INDEX)
+                {
+                    return true;
+                }
+            }
+            SPV_OP_TYPE_INT if len >= 4 && x[2] == 32 => {
+                int32_types.insert(x[1]);
+            }
+            SPV_OP_TYPE_VECTOR if len >= 4 && x[3] == 4 => {
+                vec4_types.insert(x[1]);
+            }
+            SPV_OP_TYPE_ARRAY if len >= 4 => {
+                array_elem.insert(x[1], x[2]);
+            }
+            SPV_OP_TYPE_RUNTIME_ARRAY if len >= 3 => {
+                array_elem.insert(x[1], x[2]);
+            }
+            SPV_OP_TYPE_STRUCT if len >= 2 => {
+                struct_members.insert(x[1], x[2..].to_vec());
+            }
+            SPV_OP_TYPE_POINTER if len >= 4 => {
+                ptr_pointee.insert(x[1], x[3]);
+            }
+            SPV_OP_CONSTANT if len >= 4 && int32_types.contains(&x[1]) => {
+                const_i32.insert(x[2], x[3]);
+            }
+            SPV_OP_VARIABLE if len >= 4 => {
+                vars.push((x[2], x[1]));
+            }
+            _ => {}
+        }
+        i += len;
+    }
+
+    if c0_bindings.is_empty() {
+        return false;
+    }
+    let c0_vars: HashMap<u32, C0Elem> = {
+        let mut m = HashMap::new();
+        for (vid, pty) in vars {
+            if dec_set.get(&vid) != Some(&0) {
+                continue;
+            }
+            let Some(&bind) = dec_bind.get(&vid) else {
+                continue;
+            };
+            if !c0_bindings.contains(&bind) {
+                continue;
+            }
+            let Some(&sty) = ptr_pointee.get(&pty) else {
+                return true;
+            };
+            let Some(members) = struct_members.get(&sty) else {
+                return true;
+            };
+            if members.len() != 1 {
+                return true;
+            }
+            let Some(&elem_ty) = array_elem.get(&members[0]) else {
+                return true;
+            };
+            let elem_kind = if vec4_types.contains(&elem_ty) {
+                C0Elem::Vec4
+            } else if int32_types.contains(&elem_ty) {
+                C0Elem::Scalar32
+            } else {
+                return true;
+            };
+            m.insert(vid, elem_kind);
+        }
+        m
+    };
+    if c0_vars.is_empty() {
+        return false;
+    }
+
+    // Pass 2: check every reference to a c0 variable.
+    i = 5;
+    while i < words.len() {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        let x = &words[i..i + len];
+        match op {
+            SPV_OP_LOAD if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
+            SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => return true,
+            SPV_OP_FUNCTION_CALL if len >= 4 => {
+                if x[4..].iter().any(|arg| c0_vars.contains_key(arg)) {
+                    return true;
+                }
+            }
+            SPV_OP_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_ACCESS_CHAIN if len >= 4 => {
+                if let Some(&kind) = c0_vars.get(&x[3]) {
+                    if len < 6 {
+                        return true;
+                    }
+                    if const_i32.get(&x[4]) != Some(&0) {
+                        return true;
+                    }
+                    let Some(&idx) = const_i32.get(&x[5]) else {
+                        return true;
+                    };
+                    match kind {
+                        C0Elem::Vec4 => {
+                            if idx == C0_BASE_INSTANCE_VEC4_ROW {
+                                if len < 7 {
+                                    return true;
+                                }
+                                match const_i32.get(&x[6]) {
+                                    Some(&c) if c != C0_BASE_INSTANCE_VEC4_COMP => {}
+                                    _ => return true,
+                                }
+                            }
+                        }
+                        C0Elem::Scalar32 => {
+                            if idx == C0_BASE_INSTANCE_SCALAR_WORD {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += len;
+    }
+    false
+}
+
+/// Records a shader's SPIR-V instancing safety scan result in [`SHADER_INST_SAFE`].
+pub(crate) fn note_shader_spv(key: u64, words: &[u32], c0_bindings: &[u32]) {
+    let safe = !scan_inst_unsafe(words, c0_bindings);
+    if let Ok(mut map) = SHADER_INST_SAFE.write() {
+        map.insert(key, safe);
+    }
+}
+
+#[inline]
+fn shader_inst_safe(key: u64) -> Option<bool> {
+    SHADER_INST_SAFE.read().ok()?.get(&key).copied()
+}
 
 /// Snapshot of cumulative coalescer counters.
 #[repr(C)]
@@ -464,6 +689,17 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
             known = false;
             break;
         }
+        match shader_inst_safe(sh.drawn.shader.key) {
+            Some(true) => {}
+            Some(false) => {
+                flags |= PN_VKB_INST_BASE_INSTANCE;
+                break;
+            }
+            None => {
+                known = false;
+                break;
+            }
+        }
         for b in sh.drawn.binds() {
             if b.kind == DMSH_VK_KIND_UNKNOWN {
                 known = false;
@@ -841,5 +1077,117 @@ mod tests {
         unsafe { pn_vkb_instance_stats(line.as_mut_ptr(), line.len(), 1.0) };
         let text = unsafe { CStr::from_ptr(line.as_ptr()) }.to_str().unwrap();
         assert!(text.starts_with("instance coalesce:"), "got: {text}");
+    }
+
+    fn spv_word(op: u32, len: u32) -> u32 {
+        (len << 16) | op
+    }
+
+    fn spv_module(body: &[u32]) -> Vec<u32> {
+        let mut w = vec![SPV_MAGIC, 0x0001_0000, 0, 100, 0];
+        w.extend_from_slice(body);
+        w
+    }
+
+    fn spv_c0_header(scalar: bool, body: &mut Vec<u32>) {
+        // Types: 1 = i32, 2 = u32 (also 1 for simplicity), 3 = vec4, 4 = array, 5 = struct, 6 = ptr_struct
+        // Constants: 10 = 0, 11 = 1, 12 = 100, 13 = 401, 14 = 16
+        body.extend_from_slice(&[
+            spv_word(SPV_OP_DECORATE, 4), 20, SPV_DEC_DESCRIPTOR_SET, 0,
+            spv_word(SPV_OP_DECORATE, 4), 20, SPV_DEC_BINDING, 0,
+            spv_word(SPV_OP_TYPE_INT, 4), 1, 32, 0,
+            spv_word(SPV_OP_TYPE_VECTOR, 4), 3, 1, 4,
+            spv_word(SPV_OP_CONSTANT, 4), 1, 10, 0,
+            spv_word(SPV_OP_CONSTANT, 4), 1, 11, 1,
+            spv_word(SPV_OP_CONSTANT, 4), 1, 12, C0_BASE_INSTANCE_VEC4_ROW,
+            spv_word(SPV_OP_CONSTANT, 4), 1, 13, C0_BASE_INSTANCE_SCALAR_WORD,
+            spv_word(SPV_OP_CONSTANT, 4), 1, 14, 16,
+            spv_word(SPV_OP_TYPE_ARRAY, 4), 4, if scalar { 1 } else { 3 }, 13,
+            spv_word(SPV_OP_TYPE_STRUCT, 3), 5, 4,
+            spv_word(SPV_OP_TYPE_POINTER, 4), 6, 2, 5,
+            spv_word(SPV_OP_VARIABLE, 4), 6, 20, 2,
+        ]);
+    }
+
+    #[test]
+    fn spv_scan_rejects_builtin_base_instance_and_draw_index() {
+        let bi = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE]);
+        assert!(scan_inst_unsafe(&bi, &[]));
+        let di = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_DRAW_INDEX]);
+        assert!(scan_inst_unsafe(&di, &[]));
+        let mbi = spv_module(&[
+            spv_word(SPV_OP_MEMBER_DECORATE, 5), 7, 0, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE,
+        ]);
+        assert!(scan_inst_unsafe(&mbi, &[]));
+        // BaseVertex (4424) is safe because base_vertex must match to coalesce.
+        let bv = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, 4424]);
+        assert!(!scan_inst_unsafe(&bv, &[]));
+    }
+
+    #[test]
+    fn spv_scan_guards_c0_base_instance_and_dynamic_index() {
+        // c0[0][100][1] == 0x644 -> unsafe
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 12, 11]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // c0[0][100] (whole vec4 covering 0x644) -> unsafe
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 6), 6, 30, 20, 10, 12]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // c0[0][100][0] == 0x640 (different word in same row) -> safe
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 12, 10]);
+        assert!(!scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // c0[0][1][0] == 0x10 -> safe
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 11, 10]);
+        assert!(!scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // c0[0][dynamic_id] -> unsafe
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 99, 10]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // scalar c0[0][401] == 0x644 -> unsafe
+        let mut b = Vec::new();
+        spv_c0_header(true, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 6), 6, 30, 20, 10, 13]);
+        assert!(scan_inst_unsafe(&spv_module(&b), &[0]));
+
+        // malformed SPIR-V -> fail closed
+        assert!(scan_inst_unsafe(&[0xdead_beef], &[0]));
+        assert!(scan_inst_unsafe(&[], &[]));
+    }
+
+    #[test]
+    fn unscanned_shader_fails_closed_and_clean_shader_passes() {
+        let key_unknown = 0xdead_cafe_0000_0001u64;
+        assert_eq!(shader_inst_safe(key_unknown), None);
+
+        let key_clean = 0xdead_cafe_0000_0002u64;
+        let mut b = Vec::new();
+        spv_c0_header(false, &mut b);
+        b.extend_from_slice(&[spv_word(SPV_OP_ACCESS_CHAIN, 7), 6, 30, 20, 10, 11, 10]);
+        note_shader_spv(key_clean, &spv_module(&b), &[0]);
+        assert_eq!(shader_inst_safe(key_clean), Some(true));
+
+        let key_unsafe = 0xdead_cafe_0000_0003u64;
+        let bi = spv_module(&[spv_word(SPV_OP_DECORATE, 4), 7, SPV_DEC_BUILTIN, SPV_BI_BASE_INSTANCE]);
+        note_shader_spv(key_unsafe, &bi, &[]);
+        assert_eq!(shader_inst_safe(key_unsafe), Some(false));
+
+        // Verify derive_state_flags fails closed for unscanned shaders even when state looks clean.
+        let mut st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        st.tf_on = 0;
+        let flags = derive_state_flags(&st, &[0, 0, 0, 0, 0], 0);
+        assert_eq!(flags & PN_VKB_INST_STATE_KNOWN, 0);
     }
 }

@@ -79,8 +79,7 @@ void gpb_set_present_origin_lower_left(int on) {
 }
 int vka_present_origin_ll(void) { int v = __atomic_load_n(&g_present_ll, __ATOMIC_RELAXED); return v < 0 ? vka_origin_ll() : v; }
 void gpb_set_depth_zero(int on) { g_depth_zero = on != 0; }
-// Replay statistics every 300 frames (DM_VK_STATS=0: none): what a frame costs the GPU in passes and barriers (each pass loads and stores its attachments on a tiler), and the
-// CPU per draw (recording: gpb_sub_begin to vkEndCommandBuffer)
+// Replay statistics every 300 frames (DM_VK_STATS=0: none): what a frame costs the GPU in passes and barriers (each pass loads and stores its attachments on a tiler), and the CPU per draw (recording: gpb_sub_begin to vkEndCommandBuffer)
 extern uint64_t vka_n_rp, vka_n_bar, vka_n_sbar; static uint64_t g_n_ub, g_n_sub, g_rec_ns, g_n_pclear, g_n_chunks, g_n_gate, g_n_fw;   // PEANUTS: vka_n_sbar; command buffer switches at a gate and a flush wait
 static uint64_t g_job_frame; static int g_job_frame_set;   // the frame of the submission the worker replays (vka_exec_sub_frame)
 void vka_exec_sub_frame(uint64_t f) { g_job_frame = f; g_job_frame_set = 1; }
@@ -1025,6 +1024,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 for (int i = 0; i < 5; i++) ps[i] = S.d.bst[i] ? S.d.bst[i]->serial : 0;
                 merged = pn_vkb_instance_coalesce(p, (const PnVkbState *)&S.d, ps, S.rc.gpu ? PN_VKB_INST_COND_ACTIVE : 0, di ? (void *)&ti : (void *)&t, &adv);
                 if (merged > 1) { if (d) d = &t; else di = &ti; }
+                if (merged > 1 && vka_rg_n) vka_rg_at = (*vka_rg_n += merged - 1) - 1;
             }
             g_stat_draws += merged; mesh_before_draw(p, d);
             int counting = pn_vkb_oq_counting(); uint64_t before = 0, after = 0;

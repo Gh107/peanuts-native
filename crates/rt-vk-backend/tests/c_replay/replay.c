@@ -397,8 +397,9 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {   // one refused, one w
     if (i == 6) out->sh[0] = &shaders[7];
     return 1;
 }
-static uint32_t rg_records, *rg_on;
+static uint32_t rg_records, rg_at, *rg_on;
 #define vka_rg_n rg_on
+#define vka_rg_at rg_at
 void vka_rg_cond(uint32_t how) { EVENT(86, "decided"); hash(how); }
 static pop posted[64]; static int n_posted;
 static void post(pop o) { if (n_posted < 64) posted[n_posted++] = o; }
