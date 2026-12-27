@@ -710,10 +710,26 @@ mod tests {
             adpf_legacy_report_ns(3 * MS, 40 * MS, 35 * MS, target),
             3 * MS
         );
+        // Exact boundary: cpu == target / 8 is allowed when combined > target_ns
+        let eighth = target / 8;
+        assert_eq!(
+            adpf_legacy_report_ns(eighth, 45 * MS, 35 * MS, target),
+            eighth + 35 * MS
+        );
         // Loading stall: wall > 4 * target -> exact cpu_ns
         assert_eq!(
             adpf_legacy_report_ns(18 * MS, target * 4 + 1, 26 * MS, target),
             18 * MS
+        );
+        // Exact boundary: wall == 4 * target is allowed when combined > target_ns
+        assert_eq!(
+            adpf_legacy_report_ns(18 * MS, target * 4, 26 * MS, target),
+            44 * MS
+        );
+        // cpu > 2 * target_ns -> returns cpu_ns (never under-reports CPU time)
+        assert_eq!(
+            adpf_legacy_report_ns(75 * MS, 100 * MS, 20 * MS, target),
+            75 * MS
         );
 
         // Zero and negative inputs
