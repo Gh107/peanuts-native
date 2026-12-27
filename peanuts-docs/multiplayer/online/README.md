@@ -19,12 +19,12 @@ Labels in bold are the words the app shows. For a game's local wireless mode on 
 
 | Provider | Status | Attribution | Capabilities |
 |---|---|---|---|
-| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | OAuth sign-in, friends and requests, presence, country flag, dynamic network config and TLS pins, cloud saves, **Custom server** |
+| Rustendo (`rustendo.network`) | Default (`-PnxRustendo=true`) | Service provided by Rustendo | OAuth sign-in, friends, requests, block list and recent players, presence, live counts, country flag, dynamic network config and TLS pins, cloud saves, **Custom server** |
 | OpenPak (`openpak.org`) | Default (`-PnxOpenPak=true`) | Service provided by OpenPak | Email or handle sign-in with two-step verification, friends and requests, live counts, Ed25519 signed redirect ceiling, **Custom server** |
 | Nextendo (`nextendo.network`) | Parked (`-PnxNextendo=false`) | None | Legacy code kept intact; stored sign-ins under `files/nextendo/` are untouched |
 
-Features a provider does not expose yet are hidden cleanly in the UI. For Rustendo, the block list, recent players, play
-history, live player counts and signed game catalog check stay hidden until the backend offers them.
+Features a provider does not expose yet are hidden cleanly in the UI. For Rustendo, friend favorites, play history and the
+signed game catalog check stay hidden until the backend offers them.
 
 Peanuts Native never bundles or copies server or client code from `RustendoNetwork/Backend` or `openpak/*` (AGPL-3.0-only).
 It communicates only as a client over documented HTTPS, OAuth and NEX protocols and shows `Service provided by Rustendo` or

@@ -20,8 +20,7 @@ import java.util.function.Consumer;
  * ({@code RustendoAccountJvmTest}).
  *
  * <p>Implements only client-side HTTPS/OAuth protocol calls and intentionally omits endpoints Rustendo does not expose
- * yet ({@code /service-catalog/v1/game-catalog}, {@code /api/friends/blocked}, {@code /api/recent-players},
- * {@code /api/history}, {@code /api/status/live}).
+ * yet ({@code /service-catalog/v1/game-catalog}, {@code /api/friends/favorite}, {@code /api/friends/history}).
  */
 final class RustendoAccount {
     static final String DEFAULT_BASE = "https://rustendo.network";
@@ -38,6 +37,8 @@ final class RustendoAccount {
     static final String ONLINE_STATUS_PATH = "/api/online-status";
     static final String PRESENCE_PATH = "/api/presence";
     static final String FRIENDS_PATH = "/api/friends";
+    static final String FRIENDS_BLOCKED_PATH = "/api/friends/blocked";
+    static final String RECENT_PLAYERS_PATH = "/api/recent-players";
     static final String NET_CONFIG_PATH = "/api/developers/network-config";
     static final String TLS_PINS_PATH = "/api/tls-pins";
 
@@ -623,11 +624,25 @@ final class RustendoAccount {
         return presence(uid, NextendoSession.OFFLINE, null).outcome;
     }
 
-    // ---- Friends (supported subset: list, send, accept, remove, decline) ----
+    // ---- Friends (list, blocked, recent players, send, accept, remove, decline, block, unblock) ----
 
-    NextendoAccount.Answer friendsLists(String uid) { return authed(uid, "GET", FRIENDS_PATH, null, null); }
+    NextendoAccount.Answer friendsLists(String uid) {
+        if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        return authed(uid, "GET", FRIENDS_PATH, null, null);
+    }
+
+    NextendoAccount.Answer friendsBlocked(String uid) {
+        if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        return authed(uid, "GET", FRIENDS_BLOCKED_PATH, null, null);
+    }
+
+    NextendoAccount.Answer friendsRecent(String uid) {
+        if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        return authed(uid, "GET", RECENT_PLAYERS_PATH, null, null);
+    }
 
     NextendoAccount.Answer friendSend(String uid, String friendCode, Confirmed c) {
+        if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
         String code = friendCode == null ? null : friendCode.trim().toUpperCase(Locale.ROOT);
         if (code == null || !code.matches("[A-Z]{2}-[0-9]{4}-[0-9]{4}-[0-9]{4}") || c == null || !c.is(NextendoFriends.SEND, 0, code)) {
             return NextendoFriends.refused();
@@ -638,7 +653,12 @@ final class RustendoAccount {
     }
 
     NextendoAccount.Answer friendAct(String uid, String action, long pid, Confirmed c) {
-        boolean supported = NextendoFriends.ACCEPT.equals(action) || NextendoFriends.REMOVE.equals(action) || NextendoFriends.DECLINE.equals(action);
+        if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        boolean supported = NextendoFriends.ACCEPT.equals(action)
+                || NextendoFriends.REMOVE.equals(action)
+                || NextendoFriends.DECLINE.equals(action)
+                || NextendoFriends.BLOCK.equals(action)
+                || NextendoFriends.UNBLOCK.equals(action);
         if (!supported || pid <= 0 || c == null || !c.is(action, pid, null)) return NextendoFriends.refused();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("pid", pid);

@@ -7,6 +7,7 @@ package dev.peanuts.online;
 public enum OnlineCapability {
     OAUTH_SIGN_IN,
     FRIENDS,
+    FAVORITE_FRIENDS,
     BLOCK_LIST,
     RECENT_PLAYERS,
     PLAY_HISTORY,

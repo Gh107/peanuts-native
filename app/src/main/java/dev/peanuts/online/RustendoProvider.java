@@ -51,9 +51,12 @@ public final class RustendoProvider implements OnlineProvider {
     private static final Set<OnlineCapability> CAPS = Collections.unmodifiableSet(EnumSet.of(
             OnlineCapability.OAUTH_SIGN_IN,
             OnlineCapability.FRIENDS,
+            OnlineCapability.BLOCK_LIST,
+            OnlineCapability.RECENT_PLAYERS,
             OnlineCapability.PRESENCE,
             OnlineCapability.COUNTRY_FLAG,
             OnlineCapability.DYNAMIC_NET_CONFIG,
+            OnlineCapability.LIVE_COUNTS,
             OnlineCapability.CLOUD_SAVES,
             OnlineCapability.CUSTOM_SERVER
     ));
@@ -484,8 +487,8 @@ public final class RustendoProvider implements OnlineProvider {
     // ---- Social, profile, and session ----
 
     @Override public NextendoAccount.Answer friendsLists(Context c, String uid) { return core(c).friendsLists(uid); }
-    @Override public NextendoAccount.Answer friendsBlocked(Context c, String uid) { return NextendoFriends.refused(); }
-    @Override public NextendoAccount.Answer friendsRecent(Context c, String uid) { return NextendoFriends.refused(); }
+    @Override public NextendoAccount.Answer friendsBlocked(Context c, String uid) { return core(c).friendsBlocked(uid); }
+    @Override public NextendoAccount.Answer friendsRecent(Context c, String uid) { return core(c).friendsRecent(uid); }
     @Override public NextendoAccount.Answer friendsSend(Context c, String uid, String code, Confirmed confirm) { return core(c).friendSend(uid, code, confirm); }
     @Override public NextendoAccount.Answer friendsAct(Context c, String uid, String action, long pid, Confirmed confirm) { return core(c).friendAct(uid, action, pid, confirm); }
     @Override public NextendoAccount.Answer friendsFavorite(Context c, String uid, long pid, boolean on, Confirmed confirm) { return NextendoFriends.refused(); }

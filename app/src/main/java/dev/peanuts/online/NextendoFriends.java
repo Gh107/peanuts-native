@@ -109,13 +109,24 @@ final class NextendoFriends {
     }
     static List<Recent> recent(Map<String, Object> json) {
         List<Recent> out = new ArrayList<>();
-        for (Object o : NextendoJson.list(json, "players")) {
+        List<Object> rows = NextendoJson.list(json, "players");
+        if (rows.isEmpty()) rows = NextendoJson.list(json, "recent_players");
+        for (Object o : rows) {
             Map<String, Object> p = NextendoJson.asObj(o);
             long pid = NextendoJson.num(p, "pid", 0);
             if (pid <= 0) continue;
             if (out.size() >= MAX) break;
-            out.add(new Recent(pid, NextendoJson.text(p, "name", 40), code(p), titleId(NextendoJson.str(p, "title_id", 16)), NextendoJson.text(p, "jeu", 80),
-                    NextendoJson.bool(p, "known", false), Math.max(0, NextendoJson.num(p, "seen_at", 0))));
+            String name = NextendoJson.text(p, "name", 40);
+            if (name == null) name = NextendoJson.text(p, "username", 40);
+            String tid = titleId(NextendoJson.str(p, "title_id", 16));
+            if (tid == null) tid = titleId(NextendoJson.str(p, "app_id", 16));
+            String game = NextendoJson.text(p, "game", 80);
+            if (game == null) game = NextendoJson.text(p, "jeu", 80);
+            long seenAt = NextendoJson.num(p, "seen_at", 0);
+            if (seenAt <= 0) seenAt = NextendoJson.num(p, "last_seen", 0);
+            if (seenAt <= 0) seenAt = NextendoJson.num(p, "met_at", 0);
+            out.add(new Recent(pid, name, code(p), tid, game,
+                    NextendoJson.bool(p, "known", false), Math.max(0, seenAt)));
         }
         return out;
     }
@@ -189,12 +200,15 @@ final class NextendoFriends {
     static Person person(Map<String, Object> m) {
         long pid = NextendoJson.num(m, "pid", 0);
         String user = NextendoJson.text(m, "username", 32), name = NextendoJson.text(m, "name", 40);
+        if (name == null) name = NextendoJson.text(m, "display_name", 40);
         if (pid <= 0 || (user == null && name == null)) return null;
         Map<String, Object> pr = NextendoJson.obj(m, "presence");
         Presence presence = null;
         if (pr != null) {
             long st = NextendoJson.num(pr, "status", 0);
-            presence = new Presence(st == 1 || st == 2 ? (int) st : 0, titleId(NextendoJson.str(pr, "app_id", 16)), NextendoJson.text(pr, "game", 80),
+            String appId = titleId(NextendoJson.str(pr, "app_id", 16));
+            if (appId == null) appId = titleId(NextendoJson.str(pr, "title_id", 16));
+            presence = new Presence(st == 1 || st == 2 ? (int) st : 0, appId, NextendoJson.text(pr, "game", 80),
                     NextendoJson.text(pr, "app_detail", 64));
         }
         return new Person(pid, user, name, code(m), NextendoJson.bool(m, "favorite", false), Math.max(0, NextendoJson.num(m, "since", 0)), presence);
