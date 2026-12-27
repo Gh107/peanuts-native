@@ -3001,6 +3001,29 @@ mod tests {
             ..Default::default()
         }];
         let e_img = [sample_entries(2)[1]];
+        // TOCTOU rejections: sampled-image-only rejects image_epoch or reg_epoch drift,
+        // and accepts samp_epoch drift.
+        assert_eq!(
+            c.store_if_epochs_unchanged(
+                1,
+                &k,
+                (k.image_epoch + 1, k.reg_epoch, k.samp_epoch),
+                &r_img_only,
+                &e_img,
+            ),
+            0
+        );
+        assert_eq!(
+            c.store_if_epochs_unchanged(
+                1,
+                &k,
+                (k.image_epoch, k.reg_epoch + 1, k.samp_epoch),
+                &r_img_only,
+                &e_img,
+            ),
+            0
+        );
+        assert!(c.lookup(true, 1, &k, &r_img_only, &mut out).is_none());
         let g_img = c.store_if_epochs_unchanged(
             1,
             &k,
@@ -3032,6 +3055,19 @@ mod tests {
             sid: 7,
             ..Default::default()
         }];
+        // TOCTOU rejection: sampler-only rejects samp_epoch drift, and accepts
+        // image_epoch/reg_epoch drift.
+        assert_eq!(
+            c.store_if_epochs_unchanged(
+                2,
+                &k,
+                (k.image_epoch, k.reg_epoch, k.samp_epoch + 1),
+                &r_samp_only,
+                &e_img,
+            ),
+            0
+        );
+        assert!(c.lookup(true, 2, &k, &r_samp_only, &mut out).is_none());
         let g_samp = c.store_if_epochs_unchanged(
             2,
             &k,
