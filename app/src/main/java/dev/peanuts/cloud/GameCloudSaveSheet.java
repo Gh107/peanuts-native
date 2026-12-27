@@ -55,6 +55,12 @@ public final class GameCloudSaveSheet {
         inspectAndShow(a, initial, cfg, titleId.toUpperCase(Locale.ROOT), gameName, uid, changed);
     }
 
+    /** Opens the per-game Cloud saves sheet scoped strictly to one backend without changing the global default service. */
+    public static void openForBackend(Activity a, CloudSaveBackend backend, String titleId, String gameName, String uid, Runnable changed) {
+        if (backend == null) { open(a, titleId, gameName, uid, changed); return; }
+        inspectAndShow(a, backend, java.util.Collections.singletonList(backend), titleId.toUpperCase(Locale.ROOT), gameName, uid, changed);
+    }
+
     private static void inspectAndShow(Activity a, CloudSaveBackend backend, List<CloudSaveBackend> choices,
                                        String titleId, String gameName, String uid, Runnable changed) {
         AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.CHECKING).setCancelable(false).show();

@@ -52,10 +52,6 @@ public final class CloudSavesHubPage {
 
     public static void open(Activity a, String focusBackendId, String uidOrNull) {
         String uid = uidOrNull == null || uidOrNull.isEmpty() ? UsersPort.defaultUid(a) : uidOrNull;
-        if (focusBackendId != null && !focusBackendId.isEmpty()) {
-            CloudSaveBackend b = CloudSaveBackends.byId(focusBackendId);
-            if (b != null && b.configured(a, uid)) CloudSaveStore.activeBackendId(a, b.id());
-        }
         LocalPage page = new LocalPage(a, CloudSaveText.TITLE, "", false).secondScreen().themed();
         Configuration cf = a.getResources().getConfiguration();
         boolean wide = cf.screenWidthDp >= 600 && cf.screenWidthDp >= cf.screenHeightDp * 1.25f;
@@ -69,6 +65,79 @@ public final class CloudSavesHubPage {
         redraw[0] = () -> draw(a, container, uid, redraw[0]);
         draw(a, container, uid, redraw[0]);
         page.show(null);
+    }
+
+    /** Opens a strictly provider-scoped Cloud saves view without WebDAV, synced folders, or global sync toggles. */
+    public static void openProvider(Activity a, String backendId, String uidOrNull, String userName) {
+        String uid = uidOrNull == null || uidOrNull.isEmpty() ? UsersPort.defaultUid(a) : uidOrNull;
+        CloudSaveBackend backend = CloudSaveBackends.byId(backendId);
+        if (backend == null) { open(a, null, uid); return; }
+        LocalPage page = new LocalPage(a, CloudSaveText.TITLE, userName == null ? "" : userName, false).secondScreen().themed();
+        Configuration cf = a.getResources().getConfiguration();
+        boolean wide = cf.screenWidthDp >= 600 && cf.screenWidthDp >= cf.screenHeightDp * 1.25f;
+        if (wide) page.width(960);
+
+        LinearLayout container = new LinearLayout(a);
+        container.setOrientation(LinearLayout.VERTICAL);
+        page.main.addView(container, PUi.fill());
+
+        Runnable[] redraw = new Runnable[1];
+        redraw[0] = () -> drawProvider(a, container, backend, uid, redraw[0]);
+        drawProvider(a, container, backend, uid, redraw[0]);
+        page.show(null);
+    }
+
+    private static void drawProvider(Activity a, LinearLayout container, CloudSaveBackend backend, String uid, Runnable redraw) {
+        container.removeAllViews();
+
+        // ---- Provider summary ----
+        LinearLayout summary = PUi.card(a);
+        LinearLayout head = PUi.row(a);
+        TextView tile = PUi.text(a, "", 17, R.color.pn_text, 400);
+        tile.setGravity(android.view.Gravity.CENTER);
+        tile.setBackground(dev.peanuts.ui.ThemeParts.surface(a, dev.peanuts.ui.ThemeParts.Part.TILE,
+                PUi.col(a, R.color.pn_tint), PUi.dp(a, 12), 0, 0));
+        tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Icons.tile(tile, "globe");
+        head.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 42), PUi.dp(a, 42)));
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(PUi.dp(a, 12), 0, 0, 0);
+        words.addView(PUi.text(a, backend.displayName(), 17, R.color.pn_text, 700));
+        PUi.add(words, PUi.small(a, backend.subtitle(a, uid)), 2);
+        String attr = backend.attributionLine();
+        if (attr != null && !attr.isEmpty()) PUi.add(words, PUi.text(a, attr, 12, R.color.pn_text_2, 400), 2);
+        head.addView(words, PUi.weight());
+        summary.addView(head, PUi.fill());
+        if (backend.configured(a, uid)) {
+            PUi.add(summary, PUi.button(a, CloudSaveText.TEST_CONNECTION, PUi.Kind.TONAL, Feel.button(v -> runTest(a, backend, uid))), 12, PUi.wrap());
+        }
+        PUi.add(container, summary, 4);
+
+        // ---- Provider-only games & saves ----
+        PUi.add(container, PUi.section(a, CloudSaveText.SAVED_IN_CLOUD), 18);
+        if (!backend.configured(a, uid)) {
+            LinearLayout card = PUi.card(a);
+            card.addView(PUi.small(a, backend.subtitle(a, uid)));
+            PUi.add(container, card, 6);
+        } else {
+            LinearLayout actions = PUi.row(a);
+            LinearLayout listBox = new LinearLayout(a);
+            listBox.setOrientation(LinearLayout.VERTICAL);
+            Button refreshBtn = PUi.button(a, CloudSaveText.CHECK_ALL, PUi.Kind.TONAL, Feel.button(v -> loadSaves(a, backend, uid, listBox, redraw, true)));
+            Button uploadAllBtn = PUi.button(a, CloudSaveText.UPLOAD_ALL_NEWER, PUi.Kind.PRIMARY, Feel.button(v -> uploadAllNewer(a, backend, uid, listBox, redraw, true)));
+            actions.addView(refreshBtn, PUi.wrap());
+            LinearLayout.LayoutParams lp = PUi.wrap();
+            lp.leftMargin = PUi.dp(a, 10);
+            actions.addView(uploadAllBtn, lp);
+            PUi.add(container, actions, 6);
+            PUi.add(container, listBox, 10);
+            loadSaves(a, backend, uid, listBox, redraw, true);
+        }
+
+        // ---- Link to global hub ----
+        PUi.add(container, PUi.small(a, CloudSaveText.ALL_SERVICES_NOTE), 18);
+        PUi.add(container, PUi.button(a, CloudSaveText.OPEN_ALL_SERVICES, PUi.Kind.TONAL, Feel.button(v -> open(a, null, uid))), 8, PUi.wrap());
     }
 
     private static void draw(Activity a, LinearLayout container, String uid, Runnable redraw) {
@@ -121,15 +190,15 @@ public final class CloudSavesHubPage {
         LinearLayout actions = PUi.row(a);
         LinearLayout listBox = new LinearLayout(a);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        Button refreshBtn = PUi.button(a, CloudSaveText.CHECK_ALL, PUi.Kind.TONAL, Feel.button(v -> loadSaves(a, active, uid, listBox, redraw)));
-        Button uploadAllBtn = PUi.button(a, CloudSaveText.UPLOAD_ALL_NEWER, PUi.Kind.PRIMARY, Feel.button(v -> uploadAllNewer(a, active, uid, listBox, redraw)));
+        Button refreshBtn = PUi.button(a, CloudSaveText.CHECK_ALL, PUi.Kind.TONAL, Feel.button(v -> loadSaves(a, active, uid, listBox, redraw, false)));
+        Button uploadAllBtn = PUi.button(a, CloudSaveText.UPLOAD_ALL_NEWER, PUi.Kind.PRIMARY, Feel.button(v -> uploadAllNewer(a, active, uid, listBox, redraw, false)));
         actions.addView(refreshBtn, PUi.wrap());
         LinearLayout.LayoutParams lp = PUi.wrap();
         lp.leftMargin = PUi.dp(a, 10);
         actions.addView(uploadAllBtn, lp);
         PUi.add(container, actions, 6);
         PUi.add(container, listBox, 10);
-        loadSaves(a, active, uid, listBox, redraw);
+        loadSaves(a, active, uid, listBox, redraw, false);
     }
 
     private static View backendRow(Activity a, CloudSaveBackend b, String uid, Runnable redraw) {
@@ -272,7 +341,7 @@ public final class CloudSavesHubPage {
         }, "pn-cloud-test").start();
     }
 
-    private static void loadSaves(Activity a, CloudSaveBackend backend, String uid, LinearLayout listBox, Runnable redraw) {
+    private static void loadSaves(Activity a, CloudSaveBackend backend, String uid, LinearLayout listBox, Runnable redraw, boolean providerScoped) {
         listBox.removeAllViews();
         listBox.addView(PUi.small(a, CloudSaveText.CHECKING));
         Context app = a.getApplicationContext();
@@ -314,8 +383,10 @@ public final class CloudSavesHubPage {
                     String tid = e.getKey();
                     String name = e.getValue()[0];
                     String stLabel = e.getValue()[1];
-                    PUi.Setting r = new PUi.Setting(a, "", name, Feel.row(v ->
-                            GameCloudSaveSheet.open(a, tid, name, uid, redraw))).value(stLabel).chevron(a);
+                    PUi.Setting r = new PUi.Setting(a, "", name, Feel.row(v -> {
+                        if (providerScoped) GameCloudSaveSheet.openForBackend(a, backend, tid, name, uid, redraw);
+                        else GameCloudSaveSheet.open(a, tid, name, uid, redraw);
+                    })).value(stLabel).chevron(a);
                     Icons.tile((TextView) r.view.getChildAt(0), "saves");
                     card.addView(r.view, PUi.fill());
                 }
@@ -324,7 +395,7 @@ public final class CloudSavesHubPage {
         }, "pn-cloud-list").start();
     }
 
-    private static void uploadAllNewer(Activity a, CloudSaveBackend backend, String uid, LinearLayout listBox, Runnable redraw) {
+    private static void uploadAllNewer(Activity a, CloudSaveBackend backend, String uid, LinearLayout listBox, Runnable redraw, boolean providerScoped) {
         if (!backend.has(CloudSaveCapability.UPLOAD)) return;
         AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.UPLOADING).setCancelable(false).show();
         Context app = a.getApplicationContext();
@@ -359,7 +430,7 @@ public final class CloudSavesHubPage {
             UI.post(() -> {
                 try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
                 Toasts.makeText(app, summary, Toast.LENGTH_LONG).show();
-                loadSaves(a, backend, uid, listBox, redraw);
+                loadSaves(a, backend, uid, listBox, redraw, providerScoped);
             });
         }, "pn-cloud-upall").start();
     }

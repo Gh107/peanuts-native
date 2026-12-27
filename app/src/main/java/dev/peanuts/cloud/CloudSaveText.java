@@ -61,6 +61,8 @@ public final class CloudSaveText {
     public static final String CONNECTION_OK = "Connection works.";
     public static final String SAVED_SETTINGS = "Saved.";
     public static final String CONFLICT_TITLE = "Both saves changed";
+    public static final String ALL_SERVICES_NOTE = "For WebDAV, synced folders, and automatic upload settings, open Cloud saves in Library settings.";
+    public static final String OPEN_ALL_SERVICES = "Open all cloud save settings";
 
     public static String statusLabel(CloudSaveState.Status s) {
         if (s == null) return "Not checked";

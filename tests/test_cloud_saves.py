@@ -32,5 +32,18 @@ class CloudSavesJvm(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), 'ok')
 
 
+class Wiring(unittest.TestCase):
+    def test_provider_scoped_view_does_not_change_global_default(self):
+        acc = (ROOT / 'app/src/main/java/dev/peanuts/online/AccountPage.java').read_text(encoding='utf-8')
+        self.assertIn('CloudSavesHubPage.openProvider(a, provider.id(), uid, u.name)', acc)
+        hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
+        self.assertIn('public static void openProvider(', hub)
+        self.assertIn('GameCloudSaveSheet.openForBackend(', hub)
+        open_fn = hub[hub.index('    public static void open('):hub.index('    private static void draw(')]
+        self.assertNotIn('CloudSaveStore.activeBackendId', open_fn, 'opening hub or provider view must not overwrite global default backend')
+        sheet = (CLOUD / 'GameCloudSaveSheet.java').read_text(encoding='utf-8')
+        self.assertIn('public static void openForBackend(', sheet)
+
+
 if __name__ == '__main__':
     unittest.main()
