@@ -52,7 +52,7 @@ typedef int32_t (*lz5_fn)(const void *, void *, int32_t, int32_t);
 static struct { const char *name; oodle_fn oodle; lz5_fn lz5; uint64_t off; } g_dec;
 static void oodle_find(const module_t *m) {
     PnMainImage image = {m->base, m->text_end, m->ro_off, m->data_off};
-    PnOodle f;
+    PnOodle f = {0};
     char why[256];
     if (!pn_hz_oodle_find(&image, &f, why, sizeof why)) die("DM_OODLE_JOB: %s", why);
     uint8_t *b = m->base;

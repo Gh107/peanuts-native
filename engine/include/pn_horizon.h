@@ -2919,7 +2919,7 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
  * the reason in `why` (cut off to fit `why_size` bytes with its 0).
  *
  * # Safety
- * `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, and `why` be writable for `why_size` bytes.
+ * `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, `toc` be null or writable, and `why` be writable for `why_size` bytes.
  */
 bool pn_hz_nsp_toc(const struct PnNspFile *file,
                    void *(*alloc)(size_t size),
@@ -3070,7 +3070,7 @@ void pn_hz_slot_press(struct PnPadSlots *slots,
  *
  * # Safety
  *
- * `name` must be NULL or a C string.
+ * `name` must be NULL or a C string, and `moved_from` must be NULL or writable.
  */
 int32_t pn_hz_slot_first(struct PnPadSlots *slots,
                          const void *owner,
@@ -3083,6 +3083,10 @@ int32_t pn_hz_slot_first(struct PnPadSlots *slots,
  * controllers connect; Android gives a slot as devices come and go (an Xbox controller paired during play was device 12 on player 2,
  * then device 13 on player 3, then device 12 went), and a two-player game (Orbitals) never reads player 3. The slot it went to, -1:
  * nothing moved; `from` gets the slot it left, -1 for none.
+ *
+ * # Safety
+ *
+ * `from` must be NULL or writable.
  */
 int32_t pn_hz_slot_fill(struct PnPadSlots *slots,
                         uint32_t usable,

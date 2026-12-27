@@ -242,7 +242,7 @@ pub unsafe extern "C" fn pn_hz_oodle_find(
     n: usize,
 ) -> bool {
     // SAFETY: as documented.
-    let (m, out) = unsafe { (m.as_ref(), out.as_mut()) };
+    let m = unsafe { m.as_ref() };
     let m = m.filter(|m| !m.base.is_null() && m.text_end <= m.ro_end && m.ro <= m.ro_end);
     let found = m.ok_or_else(|| "main's image has no layout".to_owned());
     let found = found.and_then(|m| {
@@ -254,13 +254,14 @@ pub unsafe extern "C" fn pn_hz_oodle_find(
         }
         .oodle()
     });
-    match (found, out) {
-        (Ok(found), Some(out)) => {
-            *out = found;
+    match found {
+        Ok(found) if !out.is_null() => {
+            // SAFETY: `out` is non-null and valid per the contract; `write` avoids reading uninitialized memory.
+            unsafe { out.write(found) };
             true
         }
-        (Ok(_), None) => false,
-        (Err(e), _) => {
+        Ok(_) => false,
+        Err(e) => {
             if !why.is_null() && n != 0 {
                 let len = e.len().min(n - 1);
                 // SAFETY: `len` bytes and a NUL fit.

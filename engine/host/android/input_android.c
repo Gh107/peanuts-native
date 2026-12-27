@@ -118,7 +118,8 @@ static void move_state(int from, int to) {   // under g_mu: a controller's state
     dm_pad_players(pn_hz_slot_mask(&g_slots)); publish_pad(to);
 }
 static void fill(const void *only) {   // under g_mu
-    uint32_t usable = dm_pad_usable(); int from, to;
+    uint32_t usable = dm_pad_usable();
+    int from = -1, to;
     while ((to = pn_hz_slot_fill(&g_slots, usable, only, &from)) >= 0) {
         move_state(from, to);
         LOG("input: device %d (%s) moves from player %d to player %d: the game reads no player %d", (int)((intptr_t)g_slots.owner[to] - 0x100000000ll),

@@ -225,13 +225,13 @@ pub extern "C" fn pn_hz_slot_press(slots: &mut PnPadSlots, owner: *const c_void,
 ///
 /// # Safety
 ///
-/// `name` must be NULL or a C string.
+/// `name` must be NULL or a C string, and `moved_from` must be NULL or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_slot_first(
     slots: &mut PnPadSlots,
     owner: *const c_void,
     name: *const c_char,
-    moved_from: Option<&mut i32>,
+    moved_from: *mut i32,
 ) -> i32 {
     // SAFETY: the caller's contract above.
     let slot = slots.take(owner, unsafe { bytes(name) });
@@ -242,8 +242,9 @@ pub unsafe extern "C" fn pn_hz_slot_first(
         }
         slots.swap(0, slot);
     }
-    if let Some(out) = moved_from {
-        *out = moved;
+    if !moved_from.is_null() {
+        // SAFETY: `moved_from` is non-null and writable per the contract; `write` avoids reading uninitialized memory.
+        unsafe { moved_from.write(moved) };
     }
     if slot.is_some() { 0 } else { -1 }
 }
@@ -253,16 +254,21 @@ pub unsafe extern "C" fn pn_hz_slot_first(
 /// controllers connect; Android gives a slot as devices come and go (an Xbox controller paired during play was device 12 on player 2,
 /// then device 13 on player 3, then device 12 went), and a two-player game (Orbitals) never reads player 3. The slot it went to, -1:
 /// nothing moved; `from` gets the slot it left, -1 for none.
+///
+/// # Safety
+///
+/// `from` must be NULL or writable.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_slot_fill(
+pub unsafe extern "C" fn pn_hz_slot_fill(
     slots: &mut PnPadSlots,
     usable: u32,
     only: *const c_void,
-    from: Option<&mut i32>,
+    from: *mut i32,
 ) -> i32 {
     let moved = slots.fill(usable, only);
-    if let Some(out) = from {
-        *out = index(moved.map(|(_, from)| from));
+    if !from.is_null() {
+        // SAFETY: `from` is non-null and writable per the contract; `write` avoids reading uninitialized memory.
+        unsafe { from.write(index(moved.map(|(_, from)| from))) };
     }
     index(moved.map(|(to, _)| to))
 }
@@ -368,28 +374,25 @@ mod tests {
         s.take(pad(1), b"system");
         s.take(pad(2), b"GameSir");
         let mut moved = 9;
-        // SAFETY: C string literals.
+        // SAFETY: C string literals and valid out pointer.
         unsafe {
             assert_eq!(
-                pn_hz_slot_first(&mut s, pad(2), c"GameSir".as_ptr(), Some(&mut moved)),
+                pn_hz_slot_first(&mut s, pad(2), c"GameSir".as_ptr(), &raw mut moved),
                 0
             );
             assert_eq!(
                 (moved, name(&s, 0).as_str(), name(&s, 1).as_str()),
                 (1, "GameSir", "system")
             );
-            assert_eq!(
-                pn_hz_slot_first(&mut s, pad(2), null(), Some(&mut moved)),
-                0
-            );
+            assert_eq!(pn_hz_slot_first(&mut s, pad(2), null(), &raw mut moved), 0);
             assert_eq!(moved, -1, "player 1 already");
             s.release(pad(2));
-            assert_eq!(
-                pn_hz_slot_first(&mut s, pad(1), null(), Some(&mut moved)),
-                0
-            );
+            assert_eq!(pn_hz_slot_first(&mut s, pad(1), null(), &raw mut moved), 0);
             assert_eq!((moved, s.of(pad(1))), (-1, Some(0)), "nobody was there");
-            assert_eq!(pn_hz_slot_first(&mut s, null(), null(), None), -1);
+            assert_eq!(
+                pn_hz_slot_first(&mut s, null(), null(), std::ptr::null_mut()),
+                -1
+            );
         }
     }
 

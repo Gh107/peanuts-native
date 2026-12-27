@@ -78,9 +78,9 @@ static void t_slots(void) {
     CHECK(pn_hz_slot_take(&s, NULL, "x") == -1 && pn_hz_slot_free(&s, NULL) == -1, "no owner, no slot");
     memset(&s, 0, sizeof s);   // DM_KBD_PLAYER=own: the keyboard holds player 1 for good
     CHECK(pn_hz_slot_take(&s, &kbd, "keyboard") == 0 && pn_hz_slot_take(&s, &a, "Xbox Wireless Controller") == 1, "with the keyboard on its own the first controller is player 2");
-
     // pn_hz_slot_first: a controller chosen as player 1 trades slots with player 1's holder (the Android launcher: a real controller before a system input device)
-    memset(&s, 0, sizeof s); int moved;
+    memset(&s, 0, sizeof s);
+    int moved = -1;
     CHECK(pn_hz_slot_take(&s, &a, "uinput-xiaomi") == 0 && pn_hz_slot_take(&s, &b, "GameSir-X3 Pro") == 1, "a system device took player 1 first");
     CHECK(pn_hz_slot_first(&s, &b, "GameSir-X3 Pro", &moved) == 0 && moved == 1, "the controller becomes player 1, the other moves to its slot");
     CHECK(pn_hz_slot_of(&s, &b) == 0 && pn_hz_slot_of(&s, &a) == 1 && !strcmp(s.last[0], "GameSir-X3 Pro") && !strcmp(s.last[1], "uinput-xiaomi"), "owners and names traded");
@@ -196,11 +196,13 @@ static void t_npads(void) {
 // 13 on player 3 before device 12 went, and the controller applet then counted one player for ever (2202-3101 at every co-op start)
 static PnPadSlots fs; static int fill_calls;
 static void test_fill(void) {   // the front end's callback, as input_android.c fill(NULL)
-    fill_calls++; int from, to;
+    fill_calls++;
+    int from = -1, to;
     while ((to = pn_hz_slot_fill(&fs, dm_pad_usable(), NULL, &from)) >= 0) dm_pad_players(pn_hz_slot_mask(&fs));
 }
 static void t_fill(void) {
-    PnPadSlots s; memset(&s, 0, sizeof s); int from;
+    PnPadSlots s; memset(&s, 0, sizeof s);
+    int from = -1;
     static char a, b, c, d, e;
     CHECK(pn_hz_slot_take(&s, &a, "Odin Controller") == 0 && pn_hz_slot_take(&s, &b, "Xbox Wireless Controller") == 1, "players 1 and 2");
     CHECK(pn_hz_slot_take(&s, &c, "Xbox Wireless Controller") == 2 && pn_hz_slot_free(&s, &b) == 1, "the controller back as a new device on player 3, then the old device goes");
@@ -211,7 +213,6 @@ static void t_fill(void) {
     CHECK(!strcmp(s.last[1], "Xbox Wireless Controller") && !s.last[2][0] && s.pressed[1] == 5 && !s.pressed[2], "its name and press time go with it");
     CHECK(pn_hz_slot_fill(&s, 0x3, NULL, &from) == -1, "nothing more to move");
     CHECK(pn_hz_slot_take(&s, &d, "Pro Controller") == 2 && pn_hz_slot_fill(&s, 0x3, NULL, &from) == -1 && pn_hz_slot_of(&s, &d) == 2, "no free player the game reads: it stays unused");
-
     // Three controllers for two players: whoever presses gets the free player, not the lowest slot
     CHECK(pn_hz_slot_take(&s, &e, "8BitDo") == 3 && pn_hz_slot_free(&s, &c) == 1, "players 3 and 4 unused, player 2 freed");
     pn_hz_slot_press(&s, &d, 10); pn_hz_slot_press(&s, &e, 20);

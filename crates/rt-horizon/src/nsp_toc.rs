@@ -615,15 +615,18 @@ impl Toc {
 /// the reason in `why` (cut off to fit `why_size` bytes with its 0).
 ///
 /// # Safety
-/// `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, and `why` be writable for `why_size` bytes.
+/// `file.read` must fill what it is given, `alloc` give memory as `malloc` does or null, `toc` be null or writable, and `why` be writable for `why_size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_nsp_toc(
     file: &PnNspFile,
     alloc: unsafe extern "C" fn(size: usize) -> *mut c_void,
-    toc: &mut PnNspToc,
+    toc: *mut PnNspToc,
     why: *mut c_char,
     why_size: usize,
 ) -> bool {
+    if toc.is_null() {
+        return false;
+    }
     let read = |out: &mut [u8], off: u64| {
         let Ok(off) = i64::try_from(off) else {
             return false;
@@ -648,11 +651,14 @@ pub unsafe extern "C" fn pn_hz_nsp_toc(
             std::slice::from_raw_parts_mut(data, size)
         };
         t.write(out);
-        *toc = PnNspToc {
-            data,
-            size: size as u64,
-            packages: t.packages.len() as u32,
-        };
+        // SAFETY: `toc` is non-null and writable per the contract; `write` avoids reading uninitialized memory.
+        unsafe {
+            toc.write(PnNspToc {
+                data,
+                size: size as u64,
+                packages: t.packages.len() as u32,
+            });
+        }
         Ok(())
     });
     let Err(text) = made else {

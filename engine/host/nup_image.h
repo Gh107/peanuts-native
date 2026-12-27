@@ -130,7 +130,7 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     uint64_t toc_off = nup_u64(sb + 8), toc_size = nup_u64(sb + 0x10), blob = nup_u64(sb + 0x38), fsize = nup_u64(sb + 0x40);
     uint32_t npk = nup_u32(sb + 0x48), sflags = nup_u32(sb + 0x4C);
     if (nsp) {
-        PnNspToc made; const PnNspFile in = {.fd = fd, .size = (uint64_t)st.st_size, .read = romfs_image_read};
+        PnNspToc made = {0}; const PnNspFile in = {.fd = fd, .size = (uint64_t)st.st_size, .read = romfs_image_read};
         if (!pn_hz_nsp_toc(&in, malloc, &made, why, wn)) goto bad;
         toc = made.data; toc_size = made.size; npk = made.packages;
         blob = 0; fsize = (uint64_t)st.st_size;
