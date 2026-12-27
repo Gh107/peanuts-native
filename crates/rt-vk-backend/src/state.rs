@@ -205,9 +205,24 @@ const DS_DEFAULT: u64 =
 const TEX1_NOBASE: i32 = 0x100;
 
 /// A new stamp, never 0 and never given twice, whichever queue's state asks.
+/// Allocates thread-local chunks of 4096 stamps from a global atomic counter to avoid
+/// per-bind atomic RMWs while remaining globally unique and strictly monotonic per thread.
 fn stamp() -> u64 {
+    const CHUNK: u64 = 4096;
     static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Relaxed) + 1
+    thread_local! {
+        static LOCAL: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    LOCAL.with(|cell| {
+        let (mut next, mut end) = cell.get();
+        if next == end {
+            let base = LAST.fetch_add(CHUNK, Relaxed);
+            next = base + 1;
+            end = base + CHUNK + 1;
+        }
+        cell.set((next + 1, end));
+        next
+    })
 }
 
 /// `first .. first + n` when it lies inside `max` slots.
@@ -302,11 +317,17 @@ impl PnVkbState {
     fn vertex_attributes(&mut self, at: Range<usize>, attrs: &[u32], whole: bool) {
         let changed = if whole {
             let count = at.end as i32;
-            let mut all = [0; 16];
-            all[at].copy_from_slice(attrs);
-            let changed = self.nattr != count;
+            let same = self.attr[..at.start].iter().all(|&v| v == 0)
+                && self.attr[at.start..at.end] == *attrs
+                && self.attr[at.end..].iter().all(|&v| v == 0);
+            if !same {
+                self.attr[..at.start].fill(0);
+                self.attr[at.start..at.end].copy_from_slice(attrs);
+                self.attr[at.end..].fill(0);
+            }
+            let changed = self.nattr != count || !same;
             self.nattr = count;
-            replace(&mut self.attr, &all) | changed
+            changed
         } else {
             replace_counted(&mut self.attr, at, attrs, &mut self.nattr)
         };
@@ -373,9 +394,16 @@ impl PnVkbState {
                 }
                 OP_BIND_VBUF1 => {
                     let PBindVbuf1 { index, size, addr } = a.cast::<PBindVbuf1>().read();
-                    let size = u64::from(size);
-                    if let Some(at) = span(index as i32, 1, 16) {
-                        self.vertex_buffers(at, &[PnVkbRange { addr, size }]);
+                    let index = index as usize;
+                    if index < 16 {
+                        let r = PnVkbRange {
+                            addr,
+                            size: u64::from(size),
+                        };
+                        if self.vbuf[index] != r {
+                            self.vbuf[index] = r;
+                            self.s_vbuf = stamp();
+                        }
                     }
                 }
                 OP_BIND_UBO => {
@@ -436,9 +464,12 @@ impl PnVkbState {
                         _ => id.wrapping_add_signed(base.into()),
                     };
                     let handle = id(h & 0xfffff, textures) | id(h >> 20 & 0xfff, samplers) << 20;
-                    let stage = stage & !TEX1_NOBASE;
-                    let stamps = &mut self.s_tex;
-                    bind_handles(&mut self.b.tex, stamps, stage, (*a).slot, &[handle]);
+                    if let Some((stage, index)) = slot(stage & !TEX1_NOBASE, (*a).slot, 256)
+                        && self.b.tex[stage][index] != handle
+                    {
+                        self.b.tex[stage][index] = handle;
+                        self.s_tex[stage] = stamp();
+                    }
                 }
                 OP_STENCIL => {
                     let a = a.cast::<PStencil>().read();
@@ -1070,5 +1101,111 @@ mod tests {
             });
         }
         assert_eq!(&d.b.push[0][0..4], &[0; 4]);
+    }
+
+    #[test]
+    fn stamp_allocator_is_unique_across_threads_and_monotonic_per_thread() {
+        let mut prev = 0u64;
+        let mut main_stamps = Vec::with_capacity(5000);
+        for _ in 0..5000 {
+            let s = stamp();
+            assert!(s > prev);
+            prev = s;
+            main_stamps.push(s);
+        }
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let mut out = Vec::with_capacity(200);
+                    let mut last = 0u64;
+                    for _ in 0..200 {
+                        let s = stamp();
+                        assert!(s > last);
+                        last = s;
+                        out.push(s);
+                    }
+                    out
+                })
+            })
+            .collect();
+        let mut all: std::collections::HashSet<u64> = main_stamps.into_iter().collect();
+        for h in handles {
+            for s in h.join().expect("thread finished") {
+                assert!(all.insert(s), "duplicate stamp {s}");
+            }
+        }
+        assert_eq!(all.len(), 5000 + 4 * 200);
+    }
+
+    #[test]
+    fn vattr_whole_and_single_slot_fast_paths_preserve_stamps() {
+        let mut d = PnVkbState::fresh();
+        let mut vattr = PBindVattr {
+            first: 1,
+            n: 2,
+            st: [0; 16],
+        };
+        vattr.st[0] = 0x11;
+        vattr.st[1] = 0x22;
+        let s0 = d.s_vfmt;
+        assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
+        let s1 = d.s_vfmt;
+        assert!(s1 > s0);
+        assert_eq!(d.nattr, 3);
+        assert_eq!(&d.attr[..4], &[0, 0x11, 0x22, 0]);
+        // Repeating the exact same whole bind must not bump stamp.
+        assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
+        assert_eq!(d.s_vfmt, s1);
+        // Dirty tail beyond `nattr` must still be detected and cleared.
+        d.attr[7] = 0x99;
+        assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
+        assert!(d.s_vfmt > s1);
+        assert_eq!(d.attr[7], 0);
+
+        // OP_BIND_VBUF1 fast path.
+        let vb = PBindVbuf1 {
+            index: 4,
+            size: 128,
+            addr: 0x4000,
+        };
+        let vs0 = d.s_vbuf;
+        assert_eq!(op(&mut d, OP_BIND_VBUF1, &vb), 1);
+        let vs1 = d.s_vbuf;
+        assert!(vs1 > vs0);
+        assert_eq!(
+            d.vbuf[4],
+            PnVkbRange {
+                addr: 0x4000,
+                size: 128
+            }
+        );
+        assert_eq!(op(&mut d, OP_BIND_VBUF1, &vb), 1);
+        assert_eq!(d.s_vbuf, vs1);
+
+        // OP_BIND_TEX1 fast path (with and without TEX1_NOBASE).
+        let t1 = PBindTex1 {
+            stage: 1 | TEX1_NOBASE,
+            slot: 3,
+            h: 0x0020_0005,
+            tbase: 100,
+            sbase: 10,
+        };
+        let ts0 = d.s_tex[1];
+        assert_eq!(op(&mut d, OP_BIND_TEX1, &t1), 1);
+        let ts1 = d.s_tex[1];
+        assert!(ts1 > ts0);
+        assert_eq!(d.b.tex[1][3], 0x0020_0005);
+        assert_eq!(op(&mut d, OP_BIND_TEX1, &t1), 1);
+        assert_eq!(d.s_tex[1], ts1);
+        let t2 = PBindTex1 {
+            stage: 1,
+            slot: 3,
+            h: 0x0020_0005,
+            tbase: 100,
+            sbase: 10,
+        };
+        assert_eq!(op(&mut d, OP_BIND_TEX1, &t2), 1);
+        assert!(d.s_tex[1] > ts1);
+        assert_eq!(d.b.tex[1][3], 105 | (12 << 20));
     }
 }

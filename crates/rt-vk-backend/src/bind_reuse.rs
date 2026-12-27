@@ -1284,53 +1284,49 @@ impl BindReuseCache {
         let p = &mut self.push[usize::from(compute)];
         p.clear_fast();
         let n = entries.len();
-        if p.count == n && p.layout == layout && p.words.len() >= n {
-            let mut same_meta = true;
-            let mut changed = 0usize;
-            for (i, e) in entries.iter().enumerate() {
-                let w0 = e.meta_word();
-                let [w1, w2, w3] = e.payload_words();
-                let prev = &mut p.words[i];
-                if prev[0] != w0 {
-                    same_meta = false;
-                    *prev = [w0, w1, w2, w3];
-                } else if prev[1] != w1 || prev[2] != w2 || prev[3] != w3 {
-                    prev[1] = w1;
-                    prev[2] = w2;
-                    prev[3] = w3;
-                    if same_meta && changed < out_changed.len() {
-                        out_changed[changed] = i as u32;
-                        changed += 1;
-                    } else {
-                        same_meta = false;
-                    }
-                }
+        if p.count != n || p.layout != layout || p.words.len() < n {
+            if p.words.len() < n {
+                p.words.resize(n, [0; 4]);
             }
-            if same_meta && changed == 0 {
-                self.stats.push_skip_all += 1;
-                self.stats.push_skip_win += 1;
-                return (1, 0);
+            p.layout = layout;
+            p.count = n;
+            for (dst, e) in p.words[..n].iter_mut().zip(entries.iter()) {
+                let [w1, w2, w3] = e.payload_words();
+                *dst = [e.meta_word(), w1, w2, w3];
             }
             self.stats.push_push_all += 1;
             self.stats.push_push_win += 1;
-            if same_meta && delta_enabled && changed > 0 {
-                self.stats.push_delta_w += changed as u64;
-                self.stats.push_delta_all += n as u64;
-                return (2, changed);
-            }
             return (0, 0);
         }
-        if p.words.len() < n {
-            p.words.resize(n, [0; 4]);
-        }
-        p.layout = layout;
-        p.count = n;
-        for (dst, e) in p.words[..n].iter_mut().zip(entries.iter()) {
+        let max_delta = if delta_enabled { out_changed.len() } else { 0 };
+        let mut same_meta = true;
+        let mut changed = 0usize;
+        for (i, (prev, e)) in p.words[..n].iter_mut().zip(entries.iter()).enumerate() {
             let [w1, w2, w3] = e.payload_words();
-            *dst = [e.meta_word(), w1, w2, w3];
+            let cur = [e.meta_word(), w1, w2, w3];
+            if *prev == cur {
+                continue;
+            }
+            if same_meta && prev[0] == cur[0] && changed < max_delta {
+                out_changed[changed] = i as u32;
+                changed += 1;
+            } else {
+                same_meta = false;
+            }
+            *prev = cur;
+        }
+        if same_meta && changed == 0 {
+            self.stats.push_skip_all += 1;
+            self.stats.push_skip_win += 1;
+            return (1, 0);
         }
         self.stats.push_push_all += 1;
         self.stats.push_push_win += 1;
+        if same_meta {
+            self.stats.push_delta_w += changed as u64;
+            self.stats.push_delta_all += n as u64;
+            return (2, changed);
+        }
         (0, 0)
     }
 
@@ -2391,6 +2387,26 @@ mod tests {
         c.invalidate_push(0);
         assert!(!c.push_fast_check(false, 0x100, &gens));
         assert_eq!(c.stats().fast_push_skips, 1);
+
+        // Overflowing delta cap falls back to full push while updating cached words.
+        let mut e2 = e0;
+        e2[0].b += 1;
+        e2[1].b += 2;
+        let mut one = [0u32; 1];
+        assert_eq!(c.push_diff(false, 0x100, &e0, true, &mut one), (0, 0));
+        assert_eq!(c.push_diff(false, 0x100, &e2, true, &mut one), (0, 0));
+        assert_eq!(c.push_diff(false, 0x100, &e2, true, &mut one), (1, 0));
+
+        // Metadata change after payload change still forces full push.
+        let mut e3 = e2;
+        e3[0].a += 1;
+        e3[1].binding += 1;
+        assert_eq!(c.push_diff(false, 0x100, &e3, true, &mut idx), (0, 0));
+        assert_eq!(c.push_diff(false, 0x100, &e3, true, &mut idx), (1, 0));
+
+        // Empty slice with matching layout skips cleanly.
+        assert_eq!(c.push_diff(false, 0x300, &[], true, &mut idx), (0, 0));
+        assert_eq!(c.push_diff(false, 0x300, &[], false, &mut idx), (1, 0));
     }
 
     #[test]

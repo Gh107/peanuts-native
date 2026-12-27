@@ -761,6 +761,22 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce(
     if record.is_null() || state.is_null() || prog_serials.is_null() || out_draw.is_null() {
         return 1;
     }
+    // Peek current and next record headers before running expensive state/shader lookups.
+    // SAFETY: `record` points to a valid command record followed by valid records through `OP_END`.
+    let first = unsafe { read_hdr(record) };
+    let min_size = match first.op {
+        OP_DRAW => MIN_DRAW_REC,
+        OP_DRAW_IDX => MIN_DRAW_IDX_REC,
+        _ => return 1,
+    };
+    if first.size < min_size {
+        return 1;
+    }
+    // SAFETY: command stream continues past `first` record to `OP_END` or next record.
+    let next = unsafe { read_hdr(record.wrapping_add(first.size as usize)) };
+    if next.op != first.op || next.size < min_size {
+        return 1;
+    }
     // SAFETY: state and prog_serials are non-null and readable per contract.
     let (st, serials) = unsafe { (&*state, &*prog_serials.cast::<[u64; 5]>()) };
     let flags = derive_state_flags(st, serials, extra_flags);
@@ -1410,5 +1426,41 @@ mod tests {
         st.tf_on = 0;
         let flags = derive_state_flags(&st, &[0, 0, 0, 0, 0], 0);
         assert_eq!(flags & PN_VKB_INST_STATE_KNOWN, 0);
+    }
+
+    #[test]
+    fn coalesce_bails_out_early_on_non_matching_next_record() {
+        let mut buf = Vec::new();
+        let d0 = PDraw {
+            prim: 4,
+            first: 0,
+            count: 6,
+            instances: 1,
+            base_instance: 0,
+            ind: 0,
+            mdi_cnt: 0,
+            mdi_i: 0,
+            mdi_n: 0,
+            mdi_stride: 0,
+        };
+        push_rec(&mut buf, OP_DRAW, &d0);
+        push_rec(&mut buf, 12 /* OP_SCISSOR */, &[0u32; 4]);
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let serials = [0u64; 5];
+        let mut out = d0;
+        let mut adv = 99usize;
+        // SAFETY: `buf` contains two valid records; `out` and `adv` are writable.
+        let merged = unsafe {
+            pn_vkb_instance_coalesce(
+                buf.as_ptr(),
+                &st,
+                serials.as_ptr(),
+                0,
+                (&raw mut out).cast(),
+                &mut adv,
+            )
+        };
+        assert_eq!(merged, 1);
+        assert_eq!(adv, 0);
     }
 }
