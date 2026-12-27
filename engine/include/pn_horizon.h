@@ -584,6 +584,11 @@ typedef enum PnKeyDiagKind {
 } PnKeyDiagKind;
 
 /**
+ * The decoder of one AAC track.
+ */
+typedef struct PnAac PnAac;
+
+/**
  * A cheat file and its meta file, read.
  */
 typedef struct PnCheatFile PnCheatFile;
@@ -1603,6 +1608,48 @@ typedef struct PnMotion {
      */
     bool primed;
 } PnMotion;
+
+/**
+ * `AMediaCodecBufferInfo`.
+ */
+typedef struct PnAacBufferInfo {
+    int32_t offset;
+    int32_t size;
+    int64_t time_us;
+    uint32_t flags;
+} PnAacBufferInfo;
+
+/**
+ * The functions of `AMediaCodec` and `AMediaFormat` the decoder calls, each as `media/NdkMediaCodec.h` and
+ * `media/NdkMediaFormat.h` have it; a codec and a format are the pointers these give.
+ */
+typedef struct PnAacCodec {
+    void *(*create_decoder)(const char *mime);
+    int (*configure)(void *codec, const void *format, void *surface, void *crypto, uint32_t flags);
+    int (*start)(void *codec);
+    int (*stop)(void *codec);
+    int (*delete_codec)(void *codec);
+    int (*name)(void *codec, char **name);
+    void (*release_name)(void *codec, char *name);
+    ptrdiff_t (*dequeue_input)(void *codec, int64_t wait_us);
+    uint8_t *(*input)(void *codec, size_t i, size_t *size);
+    int (*queue_input)(void *codec,
+                       size_t i,
+                       int64_t offset,
+                       size_t size,
+                       uint64_t time_us,
+                       uint32_t flags);
+    ptrdiff_t (*dequeue_output)(void *codec, struct PnAacBufferInfo *info, int64_t wait_us);
+    uint8_t *(*output)(void *codec, size_t i, size_t *size);
+    int (*release_output)(void *codec, size_t i, bool render);
+    void *(*output_format)(void *codec);
+    void *(*new_format)(void);
+    int (*delete_format)(void *format);
+    void (*set_string)(void *format, const char *key, const char *value);
+    void (*set_int32)(void *format, const char *key, int32_t value);
+    void (*set_buffer)(void *format, const char *key, const void *data, size_t size);
+    bool (*get_int32)(void *format, const char *key, int32_t *value);
+} PnAacCodec;
 
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
@@ -3241,6 +3288,46 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *gyro,
                        float *angle,
                        float *direction);
+
+/**
+ * A decoder for an AAC track; NULL, with the reason in the log, when the phone has none or it refuses the configuration.
+ *
+ * `rate` and `channels`: the track's (Configure's MediaData), 0 when not known; filled from the AudioSpecificConfig `config`, or
+ * 48 kHz stereo. Without a configuration an AAC-LC one is made from them. `codec`: the functions to decode with, NULL for the
+ * phone's `AMediaCodec`.
+ *
+ * # Safety
+ * `codec` is NULL or functions that do what the NDK's do; `rate` and `channels` are writable; `config` is readable for `n` bytes.
+ */
+struct PnAac *pn_hz_aac_new(const struct PnAacCodec *codec,
+                            int32_t *rate,
+                            int32_t *channels,
+                            const uint8_t *config,
+                            int32_t n);
+
+/**
+ * Ends a decoder; NULL is none.
+ *
+ * # Safety
+ * `aac` is NULL or came from `pn_hz_aac_new`, and is not used again.
+ */
+void pn_hz_aac_free(struct PnAac *aac);
+
+/**
+ * One AAC frame in (none with `n` of 0 or less); 16-bit PCM, interleaved in the track's channel count, out: at most `most`
+ * samples, one output's worth. Returns the samples written, 0 while the decoder is still priming. Samples beyond `most` wait for
+ * the next call.
+ *
+ * # Safety
+ * `aac` came from `pn_hz_aac_new`, and no other thread uses it; `packet` is readable for `n` bytes, `out` writable for `most`
+ * samples.
+ */
+int32_t pn_hz_aac_decode(struct PnAac *aac,
+                         const uint8_t *packet,
+                         int32_t n,
+                         int64_t time_us,
+                         int16_t *out,
+                         int32_t most);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`

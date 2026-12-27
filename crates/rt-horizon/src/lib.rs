@@ -33,6 +33,7 @@
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
+//! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`hle_movie_avc.c`, `movie_avc_android.c`).
 //! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`hle_movie_av1.c`,
 //!   `movie_avc_android.c`).
@@ -83,6 +84,7 @@ pub mod keys;
 pub mod language;
 pub mod mii;
 pub mod motion;
+pub mod movie_aac;
 pub mod movie_colour;
 pub mod movie_picture;
 pub mod movie_stream;

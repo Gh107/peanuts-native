@@ -3,7 +3,7 @@
 // The host takes over Decoder (below; VP8 / VP9 are decoded with libvpx, H.264 with VideoToolbox in hle_movie_avc.c, Vorbis audio with stb_vorbis): Engage's movies are 103 VP9 WebM files under RomFS/Data/StreamingAssets/Movie (2.7 GB, no audio track), and the game does not go on until the opening movie S01F has played.
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_horizon.h"   // pn_hz_movie_*: picture sizes and Ogg pages (crates/rt-horizon/src/movie_stream.rs)
+#include "../include/pn_horizon.h"   // pn_hz_movie_*: picture sizes and Ogg pages (crates/rt-horizon/src/movie_stream.rs); pn_hz_aac_*: AAC on AMediaCodec (movie_aac.rs)
 #include <arm_neon.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -12,7 +12,6 @@
 #include "vpx/vp8dx.h"
 #include "hle_movie_avc.h"   // H.264 on VideoToolbox
 #include "hle_movie_yuv.h"   // md_nv12 / md_rgba, shared with hle_codec_video.c
-#include "android/aac_android.h"         // AAC on AMediaCodec
 // Vorbis (movie audio tracks, Link's Awakening): stb_vorbis, built into this file (third_party/stb_vorbis); only its push-data API, floats out
 #define STB_VORBIS_NO_STDIO
 #define STB_VORBIS_NO_PULLDATA_API
@@ -92,7 +91,7 @@ typedef struct {
     uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb;
     int16_t *hold; size_t hold_n, hold_cap; int vb_prev;   // decoded samples (interleaved values) not handed out yet, and the last packet's blocksize, 0 at a stream's start (md_vorbis)
     // AAC (Monster Hunter Rise's movies): AudioToolbox's converter, opened at the first packet from the AudioSpecificConfig (Configure's csd-0, kept in vhdr[0]); the packet being fed
-    maac *aac;   // AMediaCodec (android/aac_android.c), opened at the first packet as on the Mac
+    PnAac *aac;   // AMediaCodec (crates/rt-horizon/src/movie_aac.rs), opened at the first packet as on the Mac
     uint64_t dec_n, dec_ns, dec_max;            // decode timing (on the host thread, per packet)
     unsigned long avc_ahead;                     // H.264 pictures handed out with no packet waiting (md_pump)
     unsigned long ncall[24];
@@ -401,18 +400,18 @@ static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
 // ---------- AAC ----------
 // The demuxer hands over raw AAC frames (1024 samples each) and the AudioSpecificConfig in csd-0. AudioToolbox takes the configuration as an MPEG-4 ES descriptor (the magic cookie built
 // here as FFmpeg's AudioToolbox decoder builds it); without csd-0 an AAC-LC configuration is made from the sample rate and channel count
-// one packet → at most one AAC frame of PCM16 in the slot (the size GetOutputBufferSize promised); samples the decoder gave beyond it wait in maac for the next packet
+// one packet → at most one AAC frame of PCM16 in the slot (the size GetOutputBufferSize promised); samples the decoder gave beyond it wait in the decoder for the next packet
 static int md_aac(mdec_t *d, const uint8_t *p, int n, int slot) {
-    if (!d->aac) { if (d->red_vb) return 0; if (!(d->aac = maac_new(&d->rate, &d->ch, d->vhdr[0], d->vhdr_n[0]))) { d->red_vb++; return 0; } }
+    if (!d->aac) { if (d->red_vb) return 0; if (!(d->aac = pn_hz_aac_new(NULL, &d->rate, &d->ch, d->vhdr[0], d->vhdr_n[0]))) { d->red_vb++; return 0; } }
     if (n <= 0) return 0;
     if (d->out[slot].cap < MD_PCM_CAP) { free(d->out[slot].frm); d->out[slot].frm = malloc(MD_PCM_CAP); d->out[slot].cap = MD_PCM_CAP; }
     int sbr = d->vhdr_n[0] > 0 && ((d->vhdr[0][0] >> 3) == 5 || (d->vhdr[0][0] >> 3) == 29);
     int max = 1024 * (sbr ? 2 : 1) * d->ch; if (max * 2 > MD_PCM_CAP) max = MD_PCM_CAP / 2;
-    int v = maac_decode(d->aac, p, n, d->jpts, (int16_t *)d->out[slot].frm, max);
+    int v = pn_hz_aac_decode(d->aac, p, n, d->jpts, (int16_t *)d->out[slot].frm, max);
     d->out[slot].bytes = (size_t)v * 2;
     return v > 0;
 }
-static void md_aac_close(mdec_t *d) { maac_free(d->aac); d->aac = NULL; }
+static void md_aac_close(mdec_t *d) { pn_hz_aac_free(d->aac); d->aac = NULL; }
 // The H.264 decoder, made by Configure (when the stream's parameter sets come with it) or by the first packet; RGBA pictures in the native texture mode either way.
 // Absolum's movies bring csd-0 / csd-1 to Configure, and a decoder made there used to stay NV12: the frames' bytes went into the RGBA texture as they were
 static void md_avc_open(mdec_t *d) { if (!d->avc) { d->avc = mavc_new(); if (d->fmt == MD_FMT_ABGR) mavc_set_rgba(d->avc); } }

@@ -1,5 +1,5 @@
-// The Android host's pure audio / picture helpers (android/av_android.h), on the Mac: the AAudio fallback resampler, AAC channel mapping, the SPS size MediaCodec is configured
-// with, MediaCodec output layouts into NV12 / RGBA, and what a stream keeps for a hardware decoder that fails inside it
+// The Android host's pure audio / picture helpers (android/av_android.h), on the Mac: the AAudio fallback resampler, the SPS size MediaCodec is configured with,
+// MediaCodec output layouts into NV12 / RGBA, and what a stream keeps for a hardware decoder that fails inside it
 #include "android/av_android.h"
 #include "../../include/pn_horizon.h"   // MediaCodec output layouts (crates/rt-horizon/src/movie_picture.rs)
 #include <stdio.h>
@@ -36,19 +36,6 @@ static void t_resample(void) {
     need = rs_need(&r, 12); CHECK(need == 6, "48→96 needs %u for 12", need);
     rs_run(&r, s2, need, o2, 12);
     CHECK(o2[4] == 0 && o2[5] == 50 && o2[6] == 100 && o2[7] == 150, "48→96 interpolates: %d %d %d %d", o2[4], o2[5], o2[6], o2[7]);
-}
-static void t_chmap(void) {
-    int16_t m[4] = {1, 2, 3, 4}, s[8];
-    ch_map(m, 1, s, 2, 4); CHECK(s[0] == 1 && s[1] == 1 && s[6] == 4 && s[7] == 4, "mono → stereo");
-    int16_t st[6] = {10, 20, -10, -30, 7, 9}, mo[3];
-    ch_map(st, 2, mo, 1, 3); CHECK(mo[0] == 15 && mo[1] == -20 && mo[2] == 8, "stereo → mono: %d %d %d", mo[0], mo[1], mo[2]);
-    int16_t buf[12] = {1, 2, 3, 4, 5, 6};   // in place, growing: mono 6 frames would need 12; stereo 3 frames → 4 channels
-    ch_map(buf, 2, buf, 4, 3);
-    CHECK(buf[0] == 1 && buf[1] == 2 && buf[2] == 0 && buf[3] == 0 && buf[4] == 3 && buf[5] == 4 && buf[8] == 5 && buf[9] == 6 && buf[11] == 0, "2 → 4 in place");
-    int16_t g[8] = {5, 6, 7, 0, 0, 0, 0, 0};
-    ch_map(g, 1, g, 2, 3); CHECK(g[0] == 5 && g[1] == 5 && g[2] == 6 && g[3] == 6 && g[4] == 7 && g[5] == 7, "1 → 2 in place");
-    int16_t six[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-    ch_map(six, 6, six, 2, 2); CHECK(six[0] == 1 && six[1] == 2 && six[2] == 7 && six[3] == 8, "6 → 2 keeps the front pair");
 }
 static void t_sps(void) {
     // from libx264 (ffmpeg testsrc): High 1080p (cropped from 1088), Main 720p, Baseline with odd crop, High interlaced (frame_mbs_only 0)
@@ -336,7 +323,7 @@ static void t_reorder_measure(void) {
       int w = 0, h = 0; CHECK(avc_sps_size(out, no, &w, &h) && w == 1600 && h == 912, "the rewritten SPS keeps its size: %dx%d", w, h); }
 }
 int main(void) {
-    t_resample(); t_chmap(); t_sps(); t_yuv(); t_rgba(); t_mck(); t_reorder_measure();
+    t_resample(); t_sps(); t_yuv(); t_rgba(); t_mck(); t_reorder_measure();
     if (fails) { printf("t_android_av: %d failures\n", fails); return 1; }
     printf("t_android_av: ok\n");
     return 0;
