@@ -15,7 +15,7 @@ uint64_t resolve_import(module_t *m, const char *name) { (void)m; (void)name; re
 int hle_implements(const char *name) { (void)name; return 0; }
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory mappings in this fixture
 static int eos_on;
-int eos_standin_on(void) { return eos_on; }   // DM_EOS_STANDIN (hle_eos.c), set by the test
+int eos_standin_on(void) { return eos_on; }   // DM_EOS_STANDIN (hle.c), set by the test
 
 typedef struct {
     Elf64_Sym sym[4];

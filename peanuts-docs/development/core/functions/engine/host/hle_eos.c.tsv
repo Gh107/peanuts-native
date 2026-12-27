@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	eos_standin_call			moved	crates/rt-horizon/src/eos.rs::pn_hz_eos_call	tests/test_eos_old_c.py::TestEosOldC.test_same_answers_as_the_old_c	
+function	eos_standin_on			moved	crates/rt-horizon/src/eos.rs::pn_hz_eos_on	crates/rt-config/src/env_store.rs::the_switch_is_on_for_one_only	

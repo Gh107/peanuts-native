@@ -1,0 +1,16 @@
+kind	name	function	commit	fate	where	test	why
+function	eos_drop			moved	crates/rt-horizon/src/eos.rs::drop_queued	crates/rt-horizon/src/eos.rs::a_released_platform_calls_nothing_back	
+function	eos_ends			gone			replaced by the standard library, <[u8]>::ends_with
+function	eos_export_find			moved	crates/rt-horizon/src/eos.rs::find	crates/rt-horizon/src/eos.rs::the_table_is_sorted_and_complete	
+function	eos_guess			moved	crates/rt-horizon/src/eos.rs::guess	crates/rt-horizon/src/eos.rs::another_sdk_versions_name_is_answered_by_its_pattern	
+function	eos_is_name			moved	crates/rt-horizon/src/eos.rs::pn_hz_eos_defined	crates/rt-horizon/src/eos.rs::only_the_sdks_exports_are_defined	
+function	eos_obj_free			moved	crates/rt-horizon/src/eos.rs::free_object	crates/rt-horizon/src/eos.rs::local_objects_live_until_their_release	
+function	eos_obj_new			moved	crates/rt-horizon/src/eos.rs::new_object	crates/rt-horizon/src/eos.rs::local_objects_live_until_their_release	
+function	eos_platform_of			moved	crates/rt-horizon/src/eos.rs::platform	crates/rt-horizon/src/eos.rs::every_interface_has_a_handle_of_its_own	
+function	eos_platform_owning			moved	crates/rt-horizon/src/eos.rs::owner	crates/rt-horizon/src/eos.rs::a_tick_completes_its_own_platforms_calls	
+function	eos_queue			moved	crates/rt-horizon/src/eos.rs::queue	crates/rt-horizon/src/eos.rs::every_async_call_completes_once_on_the_next_tick	
+function	eos_result_name			moved	crates/rt-horizon/src/eos.rs::name_of	crates/rt-horizon/src/eos.rs::values_have_the_sdks_names	
+function	eos_standin_answer			moved	crates/rt-horizon/src/eos.rs::answer	tests/test_eos_old_c.py::TestEosOldC.test_same_answers_as_the_old_c	
+function	eos_standin_deliver			moved	crates/rt-horizon/src/eos.rs::deliver	crates/rt-horizon/src/eos.rs::every_async_call_completes_once_on_the_next_tick	
+function	eos_starts			gone			replaced by the standard library, <[u8]>::starts_with
+branch	#ifndef DM_EOS_STANDIN_H			gone			dead: the include guard of a removed header

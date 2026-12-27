@@ -7,18 +7,17 @@
 // (on Horizon they become the module's memory; the game keeps them until UnloadModule).
 // Only success matters for the failures: the game checks IsSuccess only, so a failure code is a non-zero value under the ro module number 22.
 #include "hle.h"
-#include "eos_standin.h"
+#include "../include/pn_horizon.h"
 
 #define RO_FAIL ((Result)(22 | (1 << 9)))   // a failure under ro module 22
 #define RO_NOT_NRO ((Result)0x816)           // the SDK's result for an image without NRO0 (sdk+0x3471e8)
 static pthread_mutex_t g_ro_mu = PTHREAD_MUTEX_INITIALIZER;   // the SDK holds g_RoLock over a load as well
-// The offline Epic Online Services stand-in (hle_eos.c: on for a game whose modules include the SDK, unless DM_EOS_STANDIN=0): a LoadModule of the SDK succeeds without loading it,
+// The offline Epic Online Services stand-in (rt-horizon eos.rs: on for a game whose modules include the SDK, unless DM_EOS_STANDIN=0): a LoadModule of the SDK succeeds without loading it,
 // and the game's handle points here
 static char g_eos_module;
 static int g_eos_loads;   // handles of the stand-in the game holds (LoadModule minus UnloadModule)
-// A function the stand-in's SDK defines: an export of the SDK NRO (eos_exports.h). Any other EOS_* name is not defined, and a lookup of it fails as on Horizon; an import of one still
-// binds to a stub the stand-in answers by its name's pattern (eos_guess)
-static int eos_defined(const char *name) { return eos_is_name(name) && eos_export_find(name); }
+// pn_hz_eos_defined: a function the stand-in's SDK defines, an export of the SDK NRO (rt-horizon eos/exports.rs). Any other EOS_* name is not defined, and a lookup of it fails as on Horizon; an import of one still
+// binds to a stub the stand-in answers by its name's pattern
 
 HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host has none, symbol lookups search the loaded modules directly", Result, h_ro_Initialize, void) { LOG("init takeover: ro::Initialize (no-op)"); dm_thread_service_connect(); return 0; }
 
@@ -37,7 +36,7 @@ HLE_FORCE("_ZN2nn2ro16LookupNextSymbolEPmPKc", "look up the next definition of a
 
 HLE_FORCE("_ZN2nn2ro12LookupSymbolEPmPKc", "look up a definition by name in the loaded modules", Result, h_ro_LookupSymbol, uintptr_t *out, const char *name) {
     void *p = name ? guest_sym(name) : NULL;
-    if (!p && g_eos_loads > 0 && eos_defined(name)) p = nro_import_stub(name);   // the stand-in "defines" the SDK's EOS_* functions: its stubs (hle_eos.c)
+    if (!p && g_eos_loads > 0 && pn_hz_eos_defined(name)) p = nro_import_stub(name);   // the stand-in "defines" the SDK's EOS_* functions: its stubs
     static int n; if (n++ < 40) LOG("ro::LookupSymbol %s → %p", name ? name : "(null)", p);
     if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); return RO_FAIL; }
     if (out) *out = (uintptr_t)p;
@@ -55,7 +54,7 @@ static module_t *module_from(const ro_module *rm) {
 HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", "look up a definition by name in one loaded NRO", Result, h_ro_LookupModuleSymbol, uintptr_t *out, const void *mod, const char *name) {
     const ro_module *em = mod;
     if (em && em->module == &g_eos_module && em->state == 1) {   // the EOS stand-in: its EOS_* functions are the stubs the stand-in answers; any other name is not defined
-        void *e = eos_defined(name) ? nro_import_stub(name) : NULL;
+        void *e = pn_hz_eos_defined(name) ? nro_import_stub(name) : NULL;
         if (!e) return RO_FAIL;
         if (out) *out = (uintptr_t)e;
         return 0;
@@ -78,7 +77,7 @@ HLE_FORCE("_ZN2nn2ro13GetBufferSizeEPmPKv", "the bss size from the NRO header, a
 }
 
 // With the stand-in on, a LoadModule of the online SDK succeeds without loading anything: the handle names the stand-in, and the game's EOS_* imports (stubs since load time)
-// answer as the SDK would offline (hle_eos.c). The game takes the path of an SDK that loaded but has no network, not of one that failed to load
+// answer as the SDK would offline (rt-horizon eos.rs). The game takes the path of an SDK that loaded but has no network, not of one that failed to load
 static Result eos_standin_load(void *mod, const void *image, void *buf, const char *hx, uint32_t n) {
     ro_module *rm = mod;
     if (rm) { rm->module = &g_eos_module; rm->state = 1; rm->image = image; rm->buffer = buf; }

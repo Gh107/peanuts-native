@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+branch	#ifndef DM_EOS_EXPORTS_H			gone			dead: the include guard of a removed header

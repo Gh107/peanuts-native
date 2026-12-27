@@ -482,7 +482,7 @@ static void map_image(module_t *m, const char *dir);
 static uint8_t g_refused[16][32]; static int g_nrefused;   // NROs the pack refused (online SDKs, nro.tsv rows named "refused")
 static int g_eos_sdk;   // the game's modules include the Epic Online Services SDK (eos_sdk_in_modules), known once preload_nros has read nro.tsv
 // The game's modules include the EOS SDK: nro.tsv has a refused row that names it ("(Epic Online Services SDK)", nro_collect.py ONLINE_SDKS; a refused row of another online SDK
-// does not count) or an NRO that exports EOS_Platform_Create (an older nro.tsv, written before the refusal). The offline EOS stand-in is on for such a game (hle_eos.c)
+// does not count) or an NRO that exports EOS_Platform_Create (an older nro.tsv, written before the refusal). The offline EOS stand-in is on for such a game (rt-horizon eos.rs)
 int eos_sdk_in_modules(void) { return g_eos_sdk; }
 static int g_no_nro_tsv;   // the pack has no nro.tsv (preload_nros): 1 until the ro service first asks, then 2 (one line)
 int nro_refused(const uint8_t sha256[32]) {   // asked by ro::RegisterModuleInfo and ro::LoadModule (hle_ro.c)
