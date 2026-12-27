@@ -123,7 +123,7 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_local.c)   # Peanuts Local, th
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
 # the file of the importer that reads them (keys, containers, NCA sections; engine/peanuts/import); its AES, SHA-256, LZ4 and section maps come from librt_host.a. -O2 as the
 # importer's own build
-set(NSP_C ${ROOT}/engine/peanuts/peanuts_nsp.c ${ROOT}/engine/peanuts/import/nx_nca.c)
+set(NSP_C ${ROOT}/engine/peanuts/import/nx_nca.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND HOST_C ${NSP_C})
 file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/engine/peanuts/net/*.c)   # online play on Nextendo Network (PN_ONLINE=1, engine/peanuts/net), with Mbed TLS (third_party/mbedtls)

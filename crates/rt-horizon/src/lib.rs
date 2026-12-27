@@ -117,6 +117,18 @@ pub mod movie_aac;
 pub mod movie_colour;
 pub mod movie_picture;
 pub mod movie_stream;
+// The host links the importer section reader on Android. Standalone tests
+// include the same module from engine/host/tests/nsp_host.rs.
+/// cbindgen:ignore
+#[cfg(any(
+    target_os = "android",
+    all(
+        test,
+        target_pointer_width = "64",
+        any(target_os = "linux", target_os = "macos")
+    )
+))]
+mod nsp;
 pub mod nsp_toc;
 pub mod oe;
 pub mod pack_modules;

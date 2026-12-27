@@ -154,7 +154,7 @@ else()
     target_compile_options(xci_test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-misleading-indentation)
     add_test(NAME xci_test COMMAND xci_test)
   endif()
-  # The RomFS read straight from dumps at run time (engine/peanuts/peanuts_nsp.c; peanuts-docs/development/NSP-DIRECT.md), on x86-64 Linux:
+  # The RomFS read straight from dumps at run time (crates/rt-horizon/src/nsp; peanuts-docs/development/NSP-DIRECT.md), on x86-64 Linux:
   #   nsp_test     no game data: dumps written by the test with made-up keys (tests/nsp_fixture.h), read through the importer, through the host's file system
   #                (engine/host/hle_fs.c, the file as it is) beside the .nup the importer makes of them, and through the companion runtime's provider
   #   nsp_compare  a real game both ways, every byte compared; skipped unless NSP_CMP_KEYS, NSP_CMP_BASE and NSP_CMP_NUP name the files (tests/nsp_compare.c)
@@ -175,20 +175,21 @@ else()
     set(NSP_HOST_UNITS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${NSP_ROOT}/engine/host/save_sync.c)
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
-    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c PROPERTIES COMPILE_DEFINITIONS "DM_NSP_DIRECT" COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-function")
     # how hle_fs.c reads a guest path (pn_hz_fs_*) and nup_image.h a plaintext NSP (pn_hz_nsp_toc): files of the host's Rust core that need no other, with their own copy of
     # Rust's core library
-    set(NUP_HOST_RS ${NSP_ROOT}/engine/host/tests/nup_host.rs)
+    set(NUP_HOST_RS ${NSP_ROOT}/engine/host/tests/nsp_host.rs)
     set(NUP_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_nup_host.a)
     add_custom_command(OUTPUT ${NUP_HOST_LIB}
       COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${NUP_HOST_RS} -o ${NUP_HOST_LIB}
-      DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
+      DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/engine/host/tests/nup_host.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
               ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs VERBATIM)
     add_custom_target(pn_nup_host DEPENDS ${NUP_HOST_LIB})
-    add_executable(nsp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${NSP_GEN}/game_profile.h ${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c
+    add_executable(nsp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${NSP_GEN}/game_profile.h
                    ${NSP_ROOT}/engine/host/save_sync.c ${NXIMPORT_SOURCES})   # NXIMPORT_SOURCES has zstd's decoder
     target_include_directories(nsp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host ${NSP_GEN} ${NSP_ROOT}/games/${NSP_GAME})
-    add_executable(nsp_compare ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${CMAKE_CURRENT_SOURCE_DIR}/../peanuts_nsp.c ${NXIMPORT_SOURCES})
+    add_executable(nsp_compare ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${NXIMPORT_SOURCES})
     target_include_directories(nsp_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host)
     foreach(t nsp_test nsp_compare)
       add_dependencies(${t} pn_nup_host)

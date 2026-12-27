@@ -22,6 +22,8 @@ What Horizon does for a game, part by part as it leaves `engine/host`: what its 
 | Clock snapshots | `clock.rs` compares steady sources, network times and user offsets. `hle_time.c` reads the clocks, builds snapshots and logs comparisons. |
 | More | [audio.md](../../peanuts-docs/reference/audio.md), [cheats.md](../../peanuts-docs/reference/cheats.md), [memory.md](../../peanuts-docs/reference/memory.md), [movies.md](../../peanuts-docs/reference/movies.md) |
 
+The Android host and companion share direct NSP/XCI mounts through `src/nsp/mod.rs` and `engine/peanuts/peanuts_nsp.h`. The importer supplies the container and section readers. The Linux `nsp_test` target exercises both clients with synthetic fixtures.
+
 ## Tests
 
 ```sh

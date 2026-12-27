@@ -6,9 +6,6 @@
 // code for all three. A file's entry has IMG_ENT_NSP set: a is its offset in the NCA section, b its size, and its bytes come from pn_nsp_read (the importer's
 // section reader, engine/peanuts/import: decrypted, patched and decompressed as they are read; nothing is hashed, as on the import path's readers).
 //
-// The app does not use any of this yet: its launcher sets no dump spec and writes no <index>.nsp entry (that side is not built). The one way in on a device is
-// the diagnostic switch DM_NSP_ROMFS (hle_fs.c h_fs_MountRom) with DM_NX_KEYS; with it unset the host opens what it opened before.
-//
 // Spec (DM_ROMFS, and what the host makes of a DM_AOC_DIR entry <index>.nsp):
 //   nsp:<file>[|<file>...]              the game: its base, and its update when one is among the files (the highest version); which file is which is read from
 //                                       the files (their CNMT), not from their order
@@ -19,7 +16,7 @@
 // dump (NSZ / XCZ), a personalized ticket, an encryption the importer does not read, or dumps of another title or version than the running game, the open
 // fails with the reason in why and nothing is mounted.
 //
-// Built into the host where DM_NSP_DIRECT is defined (the Android host: app/host/CMakeLists.txt, with the importer's three reader files). Elsewhere the
+// Built into the host where DM_NSP_DIRECT is defined (the Android host: app/host/CMakeLists.txt, with nx_nca.c). Elsewhere the
 // spec is recognised and refused, so a host without the reader says so instead of taking "nsp:..." for a folder.
 #pragma once
 #include <errno.h>
@@ -28,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../host/romfs_image.h"
+#include "../include/pn_rt_env.h"
 
 #define IMG_ENT_NSP 8        // in memory only (an image over dumps): a = the file's offset in its NCA section
 #define PN_NSP_FILES 4
@@ -37,12 +35,14 @@ extern "C" {
 #endif
 
 #ifdef DM_NSP_DIRECT
-// 1 when spec is a dump spec ("nsp:...")
 int pn_nsp_is_spec(const char *spec);
 // Opens spec as an image; NULL with errno set and the reason in why. title_id: the running game's application ID, 0 to take the dumps' own; main_build: the
 // first 16 bytes of the running main module's build ID as hex (dm.h dm_main_build), NULL or "" not to check. Both are checked for the game's RomFS; an add-on
 // is checked against title_id only. Close with romfs_image_close.
-romfs_img *pn_nsp_open(const char *spec, uint64_t title_id, const char *main_build, char *why, size_t wn);
+romfs_img *pn_nsp_open_with_keys(const char *, uint64_t, const char *, const char *, char *, size_t);
+static inline romfs_img *pn_nsp_open(const char *spec, uint64_t title_id, const char *main_build, char *why, size_t wn) {
+    return pn_nsp_open_with_keys(spec, title_id, main_build, pn_env_get("DM_NX_KEYS"), why, wn);
+}
 // Bytes [off, off + len) of file entry e (inside the file: the caller clamps) into buf. 1 ok; 0 with errno set (EFAULT when the system could not write
 // buf, else EIO) and the reason in pn_nsp_last_error().
 // Any number of threads may read one image at once.
