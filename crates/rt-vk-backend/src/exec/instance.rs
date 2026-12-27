@@ -1788,7 +1788,7 @@ mod tests {
         st.stream[2] = [64, 4];
         st.nattr = 2;
         // loc 0 reads stream 0 (format 1), loc 1 reads stream 1 (format 1).
-        st.attr[0] = (0u32 << 27) | 1;
+        st.attr[0] = 1; // stream 0, format 1
         st.attr[1] = (1u32 << 27) | 1;
         // loc 2 points at stream 2 (divisor 4) but is past nattr=2.
         st.attr[2] = (2u32 << 27) | 1;
