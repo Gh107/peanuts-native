@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	android_extension_name			moved	crates/rt-vk-backend/src/present/guest_ext.rs::pn_vkb_guest_extension	crates/rt-vk-backend/src/present/guest_ext.rs::the_game_sees_vi_and_android_its_own_surface	
+function	guest_extension_names			moved	crates/rt-vk-backend/src/present/guest_ext.rs::pn_vkb_guest_extensions	crates/rt-vk-backend/src/present/guest_ext.rs::the_game_sees_vi_and_android_its_own_surface	
+function	guest_instance_app_info			moved	crates/rt-vk-backend/src/present/guest_ext.rs::pn_vkb_guest_app_info	crates/rt-vk-backend/src/present/guest_ext.rs::an_instance_is_at_least_1_1_where_the_loader_is	
+function	guest_title_selected			moved	crates/rt-vk-backend/src/present/guest_ext.rs::pn_vkb_guest_title	crates/rt-vk-backend/src/present/guest_ext.rs::only_the_title_the_switch_names_draws_itself	

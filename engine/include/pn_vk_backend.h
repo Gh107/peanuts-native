@@ -4417,6 +4417,37 @@ typedef struct PnVkbPresentPicture {
 } PnVkbPresentPicture;
 
 /**
+ * The shown part of a buffer, as Android's `ARect`; all zero for the whole buffer.
+ */
+typedef struct PnVkbGuestCrop {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} PnVkbGuestCrop;
+
+/**
+ * `VkExtensionProperties`.
+ */
+typedef struct PnVkbVkExtension {
+    char name[256];
+    uint32_t version;
+} PnVkbVkExtension;
+
+/**
+ * `VkApplicationInfo`. Zeroed, it is one that says nothing (`VK_STRUCTURE_TYPE_APPLICATION_INFO` is 0).
+ */
+typedef struct PnVkbVkAppInfo {
+    uint32_t kind;
+    const void *next;
+    const char *app_name;
+    uint32_t app_version;
+    const char *engine_name;
+    uint32_t engine_version;
+    uint32_t api_version;
+} PnVkbVkAppInfo;
+
+/**
  * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
  */
 typedef struct PnVkbSwapchain {
@@ -8405,6 +8436,66 @@ bool pn_vkb_fg_phase_slot_complete(uint32_t slot,
  * Resets all per-slot FG phase-done state (e.g. on swapchain recreation or FG teardown).
  */
 void pn_vkb_fg_phase_slots_reset(void);
+
+/**
+ * The part of a guest's image of `width` x `height` that VI's crop `xywh` (x, y, width, height) shows. A crop that is not set or
+ * not within the image is the whole image, as is one of the image's size.
+ *
+ * # Safety
+ * `xywh` must point to 4 values.
+ */
+struct PnVkbGuestCrop pn_vkb_guest_crop(const int32_t *xywh,
+                                        uint32_t width,
+                                        uint32_t height);
+
+/**
+ * Tells `window`, an `ANativeWindow`, the part of the next buffers it shows; the whole buffer also takes an earlier part back.
+ * 0, or a negative error: the window's own, or `-EINVAL` for one that is not laid out as expected.
+ *
+ * # Safety
+ * `window` must be a live `ANativeWindow` and `crop` valid.
+ */
+int32_t pn_vkb_guest_crop_set(void *window,
+                              const struct PnVkbGuestCrop *crop);
+
+/**
+ * Whether the switch names this game: `selected` is its title ID. Null or empty names none.
+ *
+ * # Safety
+ * `selected` must be null or a string, `title` a string.
+ */
+bool pn_vkb_guest_title(const char *selected, const char *title);
+
+/**
+ * The extension Android's loader is asked for when the game asks for `name`: `name` itself, but for VI's surface.
+ *
+ * # Safety
+ * `name` must be a string.
+ */
+const char *pn_vkb_guest_extension(const char *name);
+
+/**
+ * Android's `count` instance extensions as the game is told of them: its surface as Nintendo's.
+ *
+ * # Safety
+ * `extensions` must point to `count` extensions, as the loader filled them in.
+ */
+void pn_vkb_guest_extensions(struct PnVkbVkExtension *extensions, uint32_t count);
+
+/**
+ * The application info for Android's loader, whose highest version is `loader`: the game's own, or that with version 1.1 in `raised`
+ * if the game asks for less and the loader has it.
+ *
+ * Android 17's `libvulkan.so` calls `vkGetPhysicalDeviceImageFormatProperties2` from `vkGetPhysicalDeviceSurfaceFormatsKHR` without a
+ * look at whether the driver has it (Android issue 558150893), and Mesa's drivers, as the specification says, have no 1.1 function on
+ * a 1.0 instance.
+ *
+ * # Safety
+ * `info` must be null or valid, and `raised` writable; it need not be initialised.
+ */
+const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *info,
+                                                   uint32_t loader,
+                                                   struct PnVkbVkAppInfo *raised);
 
 /**
  * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no

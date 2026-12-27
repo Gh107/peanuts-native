@@ -92,7 +92,11 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/old_c/compare_skipwarn.c` runs the skipped-work warning against the C it was on 200,000 random runs (`python3 -m unittest tests/test_skipwarn_old_c.py`).
 
+`tests/old_c/compare_guest_crop.c` runs the crop of a direct Vulkan guest's buffers against the C it was on 4,000,000 random crops, and what a window is told on a quarter of them (`python3 -m unittest tests/test_guest_crop_old_c.py`).
+
 `tests/old_c/compare_driver.c` does the same for the custom GPU driver's rules: made-up settings, `meta.json` files, driver files and GPUs (`python3 -m unittest tests/test_driver_old_c.py`).
+
+`tests/old_c/compare_guest_ext.c` does the same for the extensions and the instance version a game that draws with Vulkan itself sees (`python3 -m unittest tests/test_guest_ext_old_c.py`).
 
 `tests/old_c/compare_warmnote.c` does the same for the "Preparing graphics" notice (`python3 -m unittest tests/test_warmnote_old_c.py`).
 

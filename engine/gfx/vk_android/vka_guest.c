@@ -2,8 +2,9 @@
 // The Android loader owns dispatch; the VI surface is presented through the current game window.
 #include "vka.h"
 #include "vk_android.h"
-#include "vka_guest_ext.h"
-#include "vka_guest_crop.h"
+#include <vulkan/vulkan_vi.h>
+#include "../../include/pn_vk_backend.h"
+#define guest_title_selected pn_vkb_guest_title   // crates/rt-vk-backend/src/present/guest_ext.rs
 #include "game_profile.h"
 #include <dlfcn.h>
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -126,7 +127,7 @@ static void open_loader(void) {
 
 static VkResult enumerate(const char *layer, uint32_t *count, VkExtensionProperties *props) {
     VkResult r = enumerate_extensions(layer, count, props);
-    if (props && (r == VK_SUCCESS || r == VK_INCOMPLETE)) guest_extension_names(props, *count);
+    if (props && (r == VK_SUCCESS || r == VK_INCOMPLETE)) pn_vkb_guest_extensions((PnVkbVkExtension *)props, *count);
     return r;
 }
 
@@ -136,16 +137,16 @@ static VkResult create(const VkInstanceCreateInfo *in, const VkAllocationCallbac
         names = malloc((size_t)in->enabledExtensionCount * sizeof *names);
         if (!names) return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
-    for (uint32_t i = 0; i < in->enabledExtensionCount; ++i) names[i] = android_extension_name(in->ppEnabledExtensionNames[i]);
+    for (uint32_t i = 0; i < in->enabledExtensionCount; ++i) names[i] = pn_vkb_guest_extension(in->ppEnabledExtensionNames[i]);
     VkInstanceCreateInfo ci = *in;
     ci.ppEnabledExtensionNames = names;
-    VkApplicationInfo app;
+    PnVkbVkAppInfo app;
     uint32_t loader_api = VK_API_VERSION_1_0;
     FP_IN;
     if (!enumerate_instance_version || enumerate_instance_version(&loader_api) != VK_SUCCESS) loader_api = VK_API_VERSION_1_0;
-    ci.pApplicationInfo = guest_instance_app_info(in->pApplicationInfo, loader_api, &app);
+    ci.pApplicationInfo = (const VkApplicationInfo *)pn_vkb_guest_app_info((const PnVkbVkAppInfo *)in->pApplicationInfo, loader_api, &app);
     VkResult r = create_instance(&ci, NULL, instance);
-    if (r != VK_SUCCESS && ci.pApplicationInfo == &app) {   // a driver that refuses the raised version: as the game asked
+    if (r != VK_SUCCESS && ci.pApplicationInfo == (const VkApplicationInfo *)&app) {   // a driver that refuses the raised version: as the game asked
         ci.pApplicationInfo = in->pApplicationInfo;
         r = create_instance(&ci, NULL, instance);
     }
@@ -180,7 +181,7 @@ typedef struct GSwap {
 static GSurf *surfaces; static GSwap *swaps;
 static pthread_mutex_t present_mu = PTHREAD_MUTEX_INITIALIZER;   // the surface / swapchain lists and every real swapchain call but the acquire
 static int crop_applied;  // reset on swapchain creation, even for a recycled native window
-static guest_crop_rect last_crop;
+static PnVkbGuestCrop last_crop;
 static struct { VkQueue q; uint32_t family; pthread_mutex_t mu; } queues[16] = {[0 ... 15] = {.mu = PTHREAD_MUTEX_INITIALIZER}}; static _Atomic unsigned nqueues;
 static pthread_mutex_t other_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // a queue not from vkGetDeviceQueue
 static pthread_mutex_t *queue_lock(VkQueue q) {
@@ -590,9 +591,9 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
     if (r == VK_SUCCESS) {
         // The Android swapchain scales the queued source rectangle to the window. Do not redraw or resize the guest image
         int xywh[4]; dm_vi_layer_crop(xywh);
-        guest_crop_rect rect = guest_buffer_crop(xywh, s->ci.imageExtent.width, s->ci.imageExtent.height);
+        PnVkbGuestCrop rect = pn_vkb_guest_crop(xywh, s->ci.imageExtent.width, s->ci.imageExtent.height);
         if (!crop_applied || memcmp(&rect, &last_crop, sizeof rect)) {
-            int err = guest_set_buffer_crop(win, &rect);
+            int err = pn_vkb_guest_crop_set(win, &rect);
             if (err) VRED("guest VI buffer crop rejected: %d", err);
             else { last_crop = rect; crop_applied = 1; VLOG("guest VI source [%d,%d..%d,%d] on %ux%u (empty = full)", rect.left, rect.top, rect.right, rect.bottom, s->ci.imageExtent.width, s->ci.imageExtent.height); }
         }
@@ -773,9 +774,8 @@ static const char *const direct[] = {
 int vka_guest_enabled(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     return guest_title_selected(vka_rt_str(PnConfigStrId_GuestVulkan), DM_GAME_ID);
-#else
-    return guest_title_selected(NULL, DM_GAME_ID);
 #endif
+    return 0;
 }
 
 // The host's own entry for a wrapped name (WSI, VI surface, instance, the FPCR / big-stack calls, the ProcAddr pair); NULL for a plain one
