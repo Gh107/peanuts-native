@@ -1,5 +1,5 @@
 """The host's LOG macro and the host's own locks (GitHub issue #2314). A game's start hung about once in 10: the main thread logged a StandardAllocator
-line (hle_os.c) whose arguments call the game's allocator, which asks svcGetInfo, which takes g_map_lock. At the same time the game's network thread held
+line (rt-memory sa_align/hook.rs) whose arguments call the game's allocator, which asks svcGetInfo, which takes g_map_lock. At the same time the game's network thread held
 g_map_lock in MapPhysicalMemory and logged its alias line (hle_svc.c). LOG took stderr's lock before it evaluated its arguments, so each thread waited for
 the lock the other held.
 

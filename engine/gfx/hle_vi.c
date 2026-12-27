@@ -77,7 +77,7 @@ void dm_vi_frame_queued(uint64_t frame) {   // nvn_present.c, at each present th
     uint64_t q, d; gpb_present_progress(&q, &d); (void)d;
     pthread_mutex_lock(&g_vfh_mu); g_vfh[frame % VFH] = (vfh_ent){frame, q, guest_ns(), 0}; pthread_mutex_unlock(&g_vfh_mu);
 }
-static uint64_t vfh_ticks(uint64_t ns) { return dm_sdk_ounce() ? ns / 32 : ns * 12 / 625; }   // as guest_ticks (hle_os.c)
+static uint64_t vfh_ticks(uint64_t ns) { return dm_sdk_ounce() ? ns / 32 : ns * 12 / 625; }   // as guest_ticks (host_os.rs)
 HLE_FORCE("_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE", "the layer's frame history: the last 8 presents, newest first, shown once the present handed them on", int, h_vi_FrameHist, void *out, int n, const void *layer) {
     (void)layer;
     if (!out || n <= 0) return VFH;

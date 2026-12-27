@@ -43,8 +43,8 @@ def main() -> int:
         programs = [to / 'record_old', to / 'record_new']
         for exe, lib in zip(programs, (None, args[0])):
             # -O1 as the APK's C
-            # and for a phone without the parts of LIB that call the rest of the host
-            build('record', lib, exe, tmp, 'times.c', ('-O1', f'-DBUILD="{exe.name[7:]}"', *(['-static', '-Wl,--gc-sections,-z,nostart-stop-gc'] if phone else [])))
+            # and for a phone without the parts of LIB that call the rest of the host (its hook tables stay, and are never read here)
+            build('record', lib, exe, tmp, 'times.c', ('-O1', f'-DBUILD="{exe.name[7:]}"', *(['-static', '-Wl,--gc-sections,-z,nostart-stop-gc,--unresolved-symbols=ignore-all'] if phone else [])))
         if not phone:
             print(table(''.join(subprocess.run([exe, '1000'], capture_output=True, text=True, check=True).stdout for _ in range(3) for exe in programs)))
     return 0

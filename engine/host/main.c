@@ -1,6 +1,7 @@
 // Bootstrap: after loading the modules, initialize the SDK runtime in the real order of nn::init::Start (sdk+0x2b0470) in the SDK, then enter nnMain.
 #include "dm.h"
 #include "front.h"
+#include "../include/pn_horizon.h"
 #include "../include/pn_memory.h"
 #include "game_args.h"
 #include "../include/pn_rt_env.h"
@@ -90,11 +91,12 @@ static void host_preload(int argc, char **argv) {
 #endif
     g_t0_ns = proc_start_mono_ns();
     fastboot_apply();
+    pn_hz_host_os_init(DM_GAME_ENV);   // the game's getenv, getentropy (rt-horizon/src/host_os.rs)
+    pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
-    // Time zone: the game converts absolute time to local time along two paths, both ending in the host libc -- nn::time::ToCalendarTime (hle_time.c, localtime_r) and the guest libc's
-    // localtime_r / mktime (hle_table.c wires them straight to the host). So only when the host follows the system time zone do the original game's screens (chronicle discovery time etc.) show this machine's time.
-    // Only deterministic comparison (DM_FIXED_TIME) pins it to UTC: the same replay must convert to the same calendar time on this machine (UTC+8) and on the second Mac (UTC+9)
+    // Time zone: nn::time::ToCalendarTime (hle_time.c) and the guest libc's localtime_r / mktime (hle_table.c) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME
+    // pins it to UTC: a replay must convert to the same calendar time on every machine
     if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
     // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
     struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {
@@ -157,9 +159,7 @@ static void *keyrace_thread(void *unused) {
     for (unsigned i = 0; i < g_race_want; i++) if (pthread_key_create(&g_race_keys[g_race_n++], NULL)) break;
     return NULL;
 }
-// Start host loading early. When to call: as one of the first things in the process (iOS: in the App's main() before entering UIApplicationMain); the environment variables loading needs must already be set
-// (DM_ROMFS / DM_SAVE / DM_TEMP etc. and the cwd -- loading and the prefetch start read them); the arguments must be identical, item by item, to those of the later dm_main (a difference reports a failure and exits).
-// May be called only once; if not called, loading is synchronous inside main and behavior is exactly as before this call existed. Does not depend on UIKit / Metal.
+// Start host loading early, once, as one of the first things in the process: its environment variables (DM_ROMFS, DM_SAVE, DM_TEMP ...) and the cwd must be set, and the arguments must be those of the later main. Without this call main loads
 void dm_host_preload_start(int argc, char **argv) {
     if (atomic_exchange(&g_pre.started, 1)) return;
     g_pre.argc = argc; g_pre.argv = calloc((size_t)argc + 1, sizeof(char *));

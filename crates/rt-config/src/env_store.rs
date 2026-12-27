@@ -9,7 +9,7 @@
 //! `setenv()` or repeatedly scanning `environ`.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_int, c_ulonglong};
 use std::ptr;
 use std::sync::{OnceLock, RwLock};
 
@@ -331,6 +331,35 @@ pub fn hle_count() -> Option<&'static HleCount> {
         })
     };
     ASKED.get_or_init(read).as_ref()
+}
+
+/// The C side's `pn_env_get`: the value as it is, valid for the whole run.
+fn pn_env_get(key: &str) -> Option<&'static CStr> {
+    let value = global_store().read().ok()?.get_ptr(key);
+    // SAFETY: the store never moves or frees a string.
+    (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) })
+}
+
+/// `DM_DETCLOCK`, read once: the guest clock's step per present in ns, 0 without it (`rt-horizon` `host_os`).
+pub fn det_clock_step() -> u64 {
+    unsafe extern "C" {
+        fn strtoull(text: *const c_char, end: *mut *mut c_char, base: c_int) -> c_ulonglong;
+    }
+    static STEP: OnceLock<u64> = OnceLock::new();
+    *STEP.get_or_init(|| {
+        // SAFETY: a C string; no end is asked for.
+        pn_env_get("DM_DETCLOCK").map_or(0, |v| unsafe { strtoull(v.as_ptr(), ptr::null_mut(), 0) })
+    })
+}
+
+/// `DM_GAME_ENV`: what the game's own `getenv` answers, in place of the profile's `game_env` (`rt-horizon` `host_os`).
+pub fn game_env() -> Option<&'static CStr> {
+    pn_env_get("DM_GAME_ENV")
+}
+
+/// `DM_ALLOC_BIG_ALIGN` (`rt-memory` `sa_align`).
+pub fn alloc_big_align() -> Option<&'static CStr> {
+    pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or

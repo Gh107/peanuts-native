@@ -15,3 +15,7 @@ rt-ir = { path = "../rt-ir" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[features]
+# sa_align/hook.rs, which calls back into the C host, off Android too: for its comparison with the old C
+c-host = []

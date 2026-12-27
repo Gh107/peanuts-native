@@ -1,0 +1,30 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE(getentropy)			moved	crates/rt-horizon/src/host_os/entropy.rs::getentropy	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn3mem17StandardAllocator8AllocateEm)			moved	crates/rt-memory/src/sa_align/hook.rs::allocate	tests/test_sa_hook_old_c.py::TestSaHookOldC.test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm)			moved	crates/rt-horizon/src/host_os/entropy.rs::csrng_bytes	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	HLE_FORCE(getenv)			moved	crates/rt-horizon/src/host_os/game_env.rs::guest_getenv	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	detclock_cfg			moved	crates/rt-config/src/env_store.rs::det_clock_step	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_detclock_enabled			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_detclock_enabled	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_entropy64			moved	crates/rt-horizon/src/host_os/entropy.rs::dm_entropy64	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_guest_frame			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_guest_frame	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_guest_frame_tick			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_guest_frame_tick	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_guest_suspend			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_guest_suspend	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_guest_suspend_wait			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_guest_suspend_wait	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_guest_suspended			moved	crates/rt-horizon/src/host_os/guest_clock.rs::dm_guest_suspended	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	dm_is_guest_thread			gone			replaced by the definition in engine/host/hle_thread.c, which overrode this weak one in every host
+function	game_env			moved	crates/rt-horizon/src/host_os/game_env.rs::guest_getenv	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	game_env_init			moved	crates/rt-horizon/src/host_os/game_env.rs::entries	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_clock_freeze			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_clock_freeze	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_clock_freeze_apply			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_clock_freeze_for	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_clock_freeze_for			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_clock_freeze_for	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_clock_read_wait			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_clock_read_wait	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_ns			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_ns	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	guest_ticks			moved	crates/rt-horizon/src/host_os/guest_clock.rs::guest_ticks	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	now_ns			moved	crates/rt-horizon/src/host_os/guest_clock.rs::now_ns	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	objmap_del			moved	crates/rt-horizon/src/host_os/objmap.rs::objmap_del	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	objmap_get			moved	crates/rt-horizon/src/host_os/objmap.rs::objmap_get	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	objmap_put			moved	crates/rt-horizon/src/host_os/objmap.rs::objmap_put	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	om_h			moved	crates/rt-horizon/src/host_os/objmap.rs::places	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+function	sa_init			moved	crates/rt-memory/src/sa_align/hook.rs::find	tests/test_sa_hook_old_c.py::TestSaHookOldC.test_same_as_the_old_c	
+function	wall_guest_ns			moved	crates/rt-horizon/src/host_os/guest_clock.rs::wall_ns	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	
+branch	if (!orig && !(orig = guest_sym("getenv")))	HLE_FORCE(getenv)		moved	crates/rt-horizon/src/host_os/game_env.rs::guest_getenv	tests/test_host_os_old_c.py::TestHostOsOldC.test_same_as_the_old_c	

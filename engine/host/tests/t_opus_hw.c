@@ -12,7 +12,7 @@
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s\n", msg); } } while (0)
 
-// objmap (hle_os.c) as a small table
+// objmap (host_os.rs) as a small table
 static const void *om_k[64]; static void *om_v[64];
 void *objmap_get(const void *k) { for (int i = 0; i < 64; i++) if (om_k[i] == k) return om_v[i]; return NULL; }
 void objmap_put(const void *k, void *v) { for (int i = 0; i < 64; i++) if (!om_k[i]) { om_k[i] = k; om_v[i] = v; return; } abort(); }

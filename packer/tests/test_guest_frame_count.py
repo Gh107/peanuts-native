@@ -1,4 +1,4 @@
-"""The presented-frame count that DM_KEYS `f<frame>` steps, DM_REC and DM_DETCLOCK follow (hle_os.c dm_guest_frame) advances once per game frame.
+"""The presented-frame count that DM_KEYS `f<frame>` steps, DM_REC and DM_DETCLOCK follow (host_os.rs dm_guest_frame) advances once per game frame.
 
 An NVN game's present goes through nvn_present.c (dump_frame, which also numbers the log's `[nvn] frame <n>` lines) and, on Android, through
 vka_present.c's present thread as well. Both called dm_guest_frame_tick, so on a phone the count ran at twice the `[nvn] frame` count

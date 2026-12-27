@@ -20,7 +20,7 @@ class Naming(unittest.TestCase):
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\nDM_OLD\tswitch\told\nPN_NEXTENDO_PID\tswitch\tid\n')
         for n in ('draw', 'tex', 'pso'): self.write(f'engine/gfx/vk_android/vka_{n}.c', f'int vka_{n}_go(int a) {{\n    return a;\n}}\n')
         self.write('engine/gfx/vk_android/vka_panel.h', 'static inline int vkpanel_fit(int a) { return a; }\n')
-        self.write('engine/host/hle_os.c', 'void dm_guest_open(void) {\n}\nstatic void moved_helper(void) {\n}\n')
+        self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\nstatic void moved_helper(void) {\n}\n')
         self.write('engine/peanuts/import/nx_nca.c', 'int nx_nca_open(void) { return 0; }\n')
         for n in ('a', 'b', 'c'): self.write(f'tests/test_{n}.py', 'import unittest\n')
         self.commit('base')
@@ -52,7 +52,7 @@ class Naming(unittest.TestCase):
     def test_names_that_follow_the_standard_pass(self):
         self.write('engine/gfx/vk_android/vka_new.c', 'int vka_new_go(void) {\n    return 0;\n}\nstatic int any_helper(void) {\n    return 1;\n}\n')
         self.write('engine/gfx/vk_android/vka_panel.h', 'static inline int vkpanel_fit(int a) { return a; }\nstatic inline int vkpanel_more(int a) { return a; }\n')
-        self.write('engine/host/hle_os.c', 'void dm_guest_open(void) {\n}\nvoid dm_guest_close(void) {\n}\nvoid pn_host_new(void) {\n}\n'
+        self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\nvoid dm_guest_close(void) {\n}\nvoid pn_host_new(void) {\n}\n'
                                            'static void moved_helper(void) {\n}\n')
         self.write('engine/peanuts/import/nx_ncz.c', 'int nx_ncz_open(void) { return 0; }\n')
         self.write('tests/test_d.py', 'import unittest\n')
@@ -65,11 +65,11 @@ class Naming(unittest.TestCase):
         self.assertEqual(self.naming(), [])
 
     def test_a_historical_prefix_on_a_new_family_warns(self):
-        self.write('engine/host/hle_os.c', 'void dm_guest_open(void) {\n}\nvoid dm_brandnew_thing(void) {\n}\n')
+        self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\nvoid dm_brandnew_thing(void) {\n}\n')
         self.write('engine/gfx/vk_android/vka_draw.c', 'int vka_draw_go(int a) {\n    return a;\n}\nint nx_draw_extra(void) {\n    return 0;\n}\n')
         got = self.naming()
         self.assertEqual(len(got), 2, got)
-        self.assertIn('engine/host/hle_os.c:3: dm_brandnew_thing: dm_ is a historical prefix', got[0] + got[1])
+        self.assertIn('engine/host/hle_oe.c:3: dm_brandnew_thing: dm_ is a historical prefix', got[0] + got[1])
         self.assertTrue(any('nx_draw_extra: nx_ is a historical prefix' in w and 'takes pn_' in w for w in got), got)
 
     def test_a_new_prefix_in_a_folder_with_a_convention_warns_once_per_file(self):
@@ -82,8 +82,8 @@ class Naming(unittest.TestCase):
         self.assertTrue(any(w.startswith('engine/gfx/vk_android/vka_limit.h:1: vkl_cap: ') for w in got), got)
 
     def test_code_moved_from_another_file_does_not_warn(self):
-        self.write('engine/host/hle_os.c', 'void dm_guest_open(void) {\n}\n')
-        self.write('engine/host/hle_other.c', 'void moved_helper(void) {\n}\n')   # was static in hle_os.c: moved, not a new name
+        self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\n')
+        self.write('engine/host/hle_other.c', 'void moved_helper(void) {\n}\n')   # was static in hle_oe.c: moved, not a new name
         self.assertEqual(self.naming(), [])
 
     def test_new_files_named_against_the_folder_warn(self):
@@ -100,7 +100,7 @@ class Naming(unittest.TestCase):
         self.assertEqual(len(got), 5, got)
 
     def test_a_new_switch_outside_DM_warns(self):
-        self.write('engine/host/hle_os.c', 'void dm_guest_open(void) {\n    if (getenv("PN_FANCY")) return;\n}\n')
+        self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n    if (getenv("PN_FANCY")) return;\n}\n')
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\nDM_OLD\tswitch\told\nPN_NEXTENDO_PID\tswitch\tid\nNXPACK_FANCY\tswitch\tx\nCOOP_LOG\tswitch\tx\n')
         got = self.naming()
         self.assertEqual(sorted(w.split(':')[0] for w in got), ['new switch NXPACK_FANCY', 'new switch PN_FANCY'], got)

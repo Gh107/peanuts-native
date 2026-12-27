@@ -127,7 +127,7 @@ void gate_register(uint64_t ret_abs, const char *kind, int arg, uint64_t orig) {
 
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr);   // hle_svc.c
 
-// The suspend gate is hle_os.c's (dm_guest_suspend); units linked without it (host unit tests) take this one, which never suspends
+// The suspend gate is host_os.rs's (dm_guest_suspend); units linked without it (host unit tests) take this one, which never suspends
 __attribute__((weak)) void dm_guest_suspend_wait(void) {}
 
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
@@ -146,7 +146,7 @@ uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
                 thr_svc_enter(regs, g->orig); dm_guest_suspend_wait(); dm_spin_wait(ret_addr, g->orig); thr_svc_leave(); return 0; }
             default: {   // register the gate frame on SVC entry / exit: it is the context of a paused thread (hle_thread.c)
                 void thr_svc_enter(uint64_t *, uint64_t), thr_svc_leave(void);
-                thr_svc_enter(regs, g->orig); dm_guest_suspend_wait(); uint64_t r = svc_dispatch(g->arg, regs, g->orig); thr_svc_leave(); return r; }   // a suspended app stops here (hle_os.c dm_guest_suspend)
+                thr_svc_enter(regs, g->orig); dm_guest_suspend_wait(); uint64_t r = svc_dispatch(g->arg, regs, g->orig); thr_svc_leave(); return r; }   // a suspended app stops here (host_os.rs dm_guest_suspend)
         }
         if (!g->ret) die("unknown gate at %#llx", ret_addr);
     }

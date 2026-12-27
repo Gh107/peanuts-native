@@ -162,7 +162,7 @@ static void dump_frame(void) {
         if (foot >= 0) { unsigned long long mb = (unsigned long long)((uint64_t)foot >> 20);
             static long cap = -1; if (cap < 0) { const char *e = pn_env_get("DM_MEM_CAP_GB"); cap = e ? atol(e) : DM_MEM_CAP_DEFAULT_GB; }
             if (cap > 0 && mb > (unsigned long long)cap * 1024) { LOG("[RED] memory watchdog: resident %llu MB over the limit of %ld GB (frame %llu), exiting", mb, cap, (unsigned long long)g_frame); _exit(86); } } }
-    dm_guest_frame_tick();   // Deterministic guest clock (DM_DETCLOCK, host hle_os.c): each present advances a fixed step; a no-op when not enabled
+    dm_guest_frame_tick();   // Deterministic guest clock (DM_DETCLOCK, rt-horizon host_os.rs): each present advances a fixed step; a no-op when not enabled
     dm_cheats_present();   // Atmosphère cheat files (hle_cheats.c): enabled cheats apply once per presented frame; the ~60 Hz idle thread only covers gaps
 }
 // ---------- What a frame took: crates/rt-nvn/src/frame_stats.rs ----------

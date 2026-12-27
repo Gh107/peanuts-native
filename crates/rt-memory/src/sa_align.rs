@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! `nn::mem::StandardAllocator::Allocate(size)`: large blocks start on a 64 KB boundary, where a memory pool's GPU
-//! address is on hardware (`hle_os.c` `h_mem_SAAllocate`). The policy and its counters.
+//! address is on hardware. The policy and its counters; [`hook`] is the takeover itself, in the Android host only.
 //!
 //! On the Switch a memory pool's storage is the game's (4 KB aligned, NVN's rule), and NVN maps it at a GPU address of
 //! its own, aligned to the GPU's big page (64 KB). The host has no GPU address space of its own: a pool's GPU address is
@@ -18,6 +18,9 @@
 //! can hold unused is 60 KB per live aligned block. A heap with a free span big enough for the block but not for the block
 //! plus 60 KB refuses the aligned request; the hook then asks again without the alignment, as hardware would have been
 //! asked (a fallback, counted and logged).
+
+#[cfg(any(target_os = "android", feature = "c-host"))]
+mod hook;
 
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -118,14 +121,19 @@ pub unsafe extern "C" fn pn_mem_sa_align_on(
 ) -> bool {
     // SAFETY: the caller passes null or a C string.
     let env = (!env.is_null()).then(|| unsafe { CStr::from_ptr(env) }.to_bytes());
-    let (on, source) = match env {
-        Some(v) if !v.is_empty() => (atoi_nonzero(v), c"DM_ALLOC_BIG_ALIGN"),
-        _ if profile_on => (true, c"game profile alloc_big_align on, also the default"),
-        _ => (true, c"the default for every game"),
-    };
+    let (on, source) = mode(env, profile_on);
     // SAFETY: the caller passes a writable pointer.
     unsafe { why.write(source.as_ptr()) };
     on
+}
+
+/// Whether they are aligned, and what says so.
+fn mode(env: Option<&[u8]>, profile_on: bool) -> (bool, &'static CStr) {
+    match env {
+        Some(v) if !v.is_empty() => (atoi_nonzero(v), c"DM_ALLOC_BIG_ALIGN"),
+        _ if profile_on => (true, c"game profile alloc_big_align on, also the default"),
+        _ => (true, c"the default for every game"),
+    }
 }
 
 /// C's `atoi(v) != 0`.

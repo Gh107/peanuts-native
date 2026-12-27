@@ -117,7 +117,7 @@ typedef struct thr {
 
 } thr_t;
 static thr_t *g_all;
-extern __thread _Atomic int dm_host_work;   // declared in hle.h too; defined in nvn_present.c
+int pn_in_host_work(void) { return dm_host_work; }   // the calling thread is inside host work (dm.h; the count is defined in nvn_present.c): rt-horizon/src/host_os/guest_clock.rs asks
 static _Atomic uint64_t g_preempt_n, g_preempt_ns;   // same-core handoffs: count and total wait (svc_thread)
 static int g_core_preempt;   // also check already-runnable peers after every thread SVC (profile / DM_CORE_PREEMPT=1)
 // DM_CORE_PREEMPT=lock (restart; experiment): the threads of one core take turns as on Horizon, where two threads of a core never run at the same moment and a running
@@ -1493,11 +1493,11 @@ static void sleep_precise(uint64_t dl) {
 }
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
 // call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)
-int dm_is_guest_thread(void) { return pthread_getspecific(g_keythr) != NULL; }   // a guest thread (a thread record): hle_os.c's suspend gate stops only these
-__attribute__((weak)) void dm_guest_suspend_wait(void) {}   // hle_os.c's suspend gate; the unit tests that link this file without it never suspend
+int dm_is_guest_thread(void) { return pthread_getspecific(g_keythr) != NULL; }   // a guest thread (a thread record): host_os.rs's suspend gate stops only these
+__attribute__((weak)) void dm_guest_suspend_wait(void) {}   // host_os.rs's suspend gate; the unit tests that link this file without it never suspend
 void dm_guest_sleep_ns(int64_t ns) {
     if (ns <= 0) return;
-    dm_guest_suspend_wait();   // a suspended app does not sleep on host time (hle_os.c dm_guest_suspend); the host hooks that call this are not SVCs
+    dm_guest_suspend_wait();   // a suspended app does not sleep on host time (host_os.rs dm_guest_suspend); the host hooks that call this are not SVCs
     if (dm_detclock_enabled()) {
         uint64_t deadline = guest_ns() + (uint64_t)ns;
         while (guest_ns() < deadline) { struct timespec ts = {0, 1000000}; nanosleep(&ts, 0); }

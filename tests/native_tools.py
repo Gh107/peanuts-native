@@ -50,6 +50,15 @@ def host_hal_lib() -> Path:
     return ROOT / "crates" / target / "debug/librt_host.a"
 
 
+def c_host_lib(crate: str) -> Path:
+    """One runtime crate as a static library with the parts that call back into the C host (its feature c-host), which librt_host.a has on Android only"""
+    if not HOST_CC or not shutil.which("cargo") or os.name == "nt":
+        raise unittest.SkipTest("this comparison needs a C compiler, cargo and fork")
+    subprocess.run(["cargo", "rustc", "-p", crate, "--locked", "--features", "c-host", "--crate-type", "staticlib"], cwd=ROOT / "crates", check=True)
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+    return ROOT / "crates" / target / f"debug/lib{crate.replace('-', '_')}.a"
+
+
 def run_native(name: str, *args: str | Path) -> None:
     if not HOST_CC:
         raise unittest.SkipTest("no host C compiler installed")

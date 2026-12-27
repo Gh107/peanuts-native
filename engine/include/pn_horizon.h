@@ -4212,6 +4212,16 @@ int pn_hz_hook_guard(const char *dir,
                      size_t n);
 
 /**
+ * Called before the modules are loaded, with the profile's `game_env`.
+ *
+ * C has to call something of this file: that takes it out of the archive, and the two tables above with it.
+ *
+ * # Safety
+ * `profile_env` is a C string that stays valid.
+ */
+void pn_hz_host_os_init(const char *profile_env);
+
+/**
  * The place of `kb` in the table, given to it if it has none; -1 when the table is full.
  *
  * # Safety

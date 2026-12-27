@@ -9,5 +9,31 @@ tab_width = 4
 style = "both"
 usize_is_size_t = true
 
+[export]
+# host_os.rs keeps the names C had, which hle.h, dm.h and vka_guest.c declare; a unit test defines its own.
+exclude = [
+    "objmap_get",
+    "objmap_put",
+    "objmap_del",
+    "now_ns",
+    "guest_ns",
+    "guest_ticks",
+    "guest_clock_read_wait",
+    "guest_clock_freeze_for",
+    "guest_clock_freeze",
+    "dm_detclock_enabled",
+    "dm_guest_frame",
+    "dm_guest_frame_tick",
+    "dm_guest_suspend",
+    "dm_guest_suspended",
+    "dm_guest_suspend_wait",
+    "dm_entropy64",
+    # and what it calls of the C host
+    "Timebase",
+    "plat_timebase",
+    "guest_sym",
+    "arc4random_buf",
+]
+
 [enum]
 prefix_with_name = true

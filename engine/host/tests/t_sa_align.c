@@ -1,4 +1,4 @@
-// StandardAllocator blocks of 64 KB and more aligned to 64 KB for every game (rt-memory sa_align.rs, hle_os.c h_mem_SAAllocate): the switch and the counters
+// StandardAllocator blocks of 64 KB and more aligned to 64 KB for every game (rt-memory sa_align.rs; its hook.rs is the takeover): the switch and the counters
 #include "pn_memory.h"
 #include <assert.h>
 #include <stdio.h>

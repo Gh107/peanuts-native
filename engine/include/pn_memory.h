@@ -3571,6 +3571,13 @@ size_t pn_mem_sa_align_for(size_t size, bool on);
 bool pn_mem_sa_note(size_t size, PnSaResult result, struct PnSaCounts *out);
 
 /**
+ * Called before the modules are loaded, with the profile's `alloc_big_align`.
+ *
+ * C has to call something of this file: that takes it out of the archive, and the entry above with it.
+ */
+void pn_mem_sa_init(bool profile_on);
+
+/**
  * Takes a free 64 KiB slot of memory type `kind`: its ID, 0 when the caller has to add a block first.
  */
 uint32_t pn_mem_tile_take(uint32_t kind);

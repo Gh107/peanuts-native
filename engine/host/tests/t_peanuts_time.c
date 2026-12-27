@@ -27,8 +27,8 @@ uint64_t plat_clock_ns(clockid_t c) {
     if (c == CLOCK_BOOTTIME) return (uint64_t)g_boot * 1000000000ull + g_mono_sub;
     return (uint64_t)g_mono * 1000000000ull + g_mono_sub;
 }
-void guest_clock_read_wait(void) {}   // hle_os.c: waits while the app is in the background
-uint64_t guest_ns(void) { return (uint64_t)g_mono * 1000000000ull + g_mono_sub; }   // the guest ticks run on the monotonic clock (hle_os.c now_ns)
+void guest_clock_read_wait(void) {}   // host_os.rs: waits while the app is in the background
+uint64_t guest_ns(void) { return (uint64_t)g_mono * 1000000000ull + g_mono_sub; }   // the guest ticks run on the monotonic clock (host_os.rs now_ns)
 
 static int checks, failed;
 #define CHECK(c, ...) do { checks++; if (!(c)) { failed++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } else { printf("ok   "); printf(__VA_ARGS__); printf("\n"); } } while (0)

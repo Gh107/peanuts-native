@@ -227,6 +227,10 @@ mod native {
                     .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                     .next()
                     .unwrap_or("");
+                // the Android host's alone (rt-horizon host_os.rs, rt-memory sa_align/hook.rs)
+                if matches!(name, "pn_hz_host_os_init" | "pn_mem_sa_init") {
+                    continue;
+                }
                 if name.starts_with("pn_") && !names.iter().any(|n| n == name) {
                     names.push(name.to_string());
                 }

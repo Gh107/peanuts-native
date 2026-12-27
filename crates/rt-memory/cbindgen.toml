@@ -26,6 +26,10 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 # null handle in C.)
 exclude = [
     "DROP_SOON_FRAMES",
+    # what sa_align/hook.rs calls of the C host (dm.h, loader.h)
+    "module_of",
+    "module_sym",
+    "dm_module_base",
 ]
 include = [
     "PN_MEM_ABI_VERSION",
