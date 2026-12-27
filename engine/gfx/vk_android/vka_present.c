@@ -632,8 +632,7 @@ static void *present_main(void *arg) {
         int shown = present_one(&it);
         vka_tex_drop(it.pin);   // the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;
-        // The game's present already counted this frame (nvn_present.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
-        // DM_KEYS / DM_REC frame count and the DM_DETCLOCK clock at twice that count on Android (GitHub issue #2462)
+        // Present already ticks dm_guest_frame_tick in nvn_present.c; only run peanuts_tick here.
         if (shown && peanuts_tick) peanuts_tick();   // the companion's per-frame tick (engine/peanuts)
         if (!shown || !V.display_timing || g_sc.mailbox) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
@@ -656,10 +655,11 @@ void vka_present_init(void) {
 }
 
 void vka_present_settle(void) {
-    static int on = -1;
-    if (on < 0) { const char *e = pn_env_get("DM_VK_GATE_AFTER_PRESENT"); on = !(e && *e == '0'); }
+    static _Atomic int on = -1;
+    int en = atomic_load_explicit(&on, memory_order_relaxed);
+    if (en < 0) { const char *e = pn_env_get("DM_VK_GATE_AFTER_PRESENT"); en = !(e && *e == '0'); atomic_store_explicit(&on, en, memory_order_relaxed); }
     double ms = present_gate_wait_ms();
-    if (!(ms > 0) || vka_hung() || !on) return;
+    if (!(ms > 0) || vka_hung() || !en) return;
     pthread_mutex_lock(&g_pmu);
     if (g_thread_up && g_pq_done < g_pq_fill) {
         uint64_t ns = (uint64_t)((ms + 50.0) * 1e6); struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);

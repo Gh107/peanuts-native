@@ -56,6 +56,12 @@ fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
     !pressed && !urgent
 }
 
+/// Maximum total bytes of pool-named baked lightmaps protected simultaneously under mild/moderate pressure.
+const LIGHTMAP_PROTECT_TOTAL_MAX: u64 = 128 * 1024 * 1024;
+/// Maximum frames between background `mark_registered` refreshes when `DM_VK_EAGER_TEX=0`.
+const LIGHTMAP_MARK_INTERVAL_FRAMES: u64 = 60;
+static LAST_LM_MARK_FRAME: AtomicU64 = AtomicU64::new(0);
+
 #[allow(clippy::too_many_arguments)]
 fn protects_pool_lightmap(
     urgent: bool,
@@ -72,7 +78,8 @@ fn protects_pool_lightmap(
         && trim_level < PN_TEX_TRIM_CRITICAL
         && !gpu_owned
         && !is_child
-        && pool_frame == frame
+        && pool_frame != 0
+        && frame.saturating_sub(pool_frame) <= LIGHTMAP_MARK_INTERVAL_FRAMES
         && bytes <= LIGHTMAP_PROTECT_MAX_BYTES
         && is_baked_lightmap_desc(false, has_mem, desc)
 }
@@ -1622,9 +1629,18 @@ impl Tex {
             l.debug_flags.load(Relaxed) & DEBUG_EAGER != 0 && l.eager_tex.load(Relaxed)
         });
         let protect_lightmaps = !urgent && state.trim.level < PN_TEX_TRIM_CRITICAL;
-        let registered = if eager || protect_lightmaps {
+        let last_lm = LAST_LM_MARK_FRAME.load(Relaxed);
+        let refresh_lm = protect_lightmaps
+            && (last_lm == 0
+                || frame < last_lm
+                || frame.saturating_sub(last_lm) >= LIGHTMAP_MARK_INTERVAL_FRAMES);
+        let registered = if eager || refresh_lm {
             // SAFETY: the lock is held.
-            marked.unwrap_or_else(|| unsafe { self.mark_registered(frame) })
+            let count = marked.unwrap_or_else(|| unsafe { self.mark_registered(frame) });
+            if refresh_lm {
+                LAST_LM_MARK_FRAME.store(frame, Relaxed);
+            }
+            count
         } else {
             0
         };
@@ -1632,6 +1648,7 @@ impl Tex {
         let mut plan = PLAN.lock().unwrap_or_else(PoisonError::into_inner);
         let Plan { images, order } = &mut *plan;
         images.clear();
+        let mut protected_bytes = 0u64;
         // SAFETY: the live images.
         images.extend(unsafe { (*c).live() }.iter().map(|&im| {
             // SAFETY: as above.
@@ -1647,7 +1664,11 @@ impl Tex {
                 im.bytes,
                 !im.mem.is_null(),
                 &im.d,
-            );
+            ) && protected_bytes.saturating_add(im.bytes)
+                <= LIGHTMAP_PROTECT_TOTAL_MAX;
+            if lightmap_keep {
+                protected_bytes = protected_bytes.saturating_add(im.bytes);
+            }
             PnEvictCand {
                 last_frame: im.last_frame,
                 last_fence: im.last_fence,
@@ -2895,7 +2916,29 @@ mod tests {
         assert!(!protects_pool_lightmap(
             false,
             PN_TEX_TRIM_NONE,
-            99,
+            0,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            40,
+            100,
+            false,
+            false,
+            4 << 20,
+            true,
+            &bc5
+        ));
+        assert!(!protects_pool_lightmap(
+            false,
+            PN_TEX_TRIM_NONE,
+            39,
             100,
             false,
             false,

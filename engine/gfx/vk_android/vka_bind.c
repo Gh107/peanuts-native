@@ -19,7 +19,7 @@ uint64_t vka_c2_handle(const vka_bstate *s, int st, unsigned b) {
 static uint64_t ubo_word(const vka_bstate *s, int st, int reg, unsigned off, unsigned n, vka_read_fn rd, void *ctx) {
     uint64_t v = 0;
     if (reg == DMSH_PUSH_BANK - 3) {
-        if (off <= DMSH_PUSH_SIZE && n <= DMSH_PUSH_SIZE - off && n <= sizeof v) memcpy(&v, s->push[st == 5] + off, n);
+        if (n && off <= DMSH_PUSH_SIZE && n <= DMSH_PUSH_SIZE - off && n <= sizeof v) memcpy(&v, s->push[st == 5] + off, n);
         return v;
     }
     if (reg < 0 || reg >= 16 || !s->ubo[st][reg].addr || !rd) return 0;

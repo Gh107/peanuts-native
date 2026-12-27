@@ -3246,10 +3246,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         else R.dread = 1;
     }
     if (depth_writes(d)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
-    if (!R.swrite && draw_writes(sh, d)) {
-        R.swrite = 1;
-        if (V.memu) vka_memu_bar_met(0);
-    }
+    if (!R.swrite && draw_writes(sh, d)) R.swrite = 1;
     if (!R.sread && draw_reads_img(sh, d)) R.sread = 1;
     d->b.samples = R.samples;
     if (g_fs_sub) { int rg = vka_shader_tex_range(g_fs_sub);   // a texture retype starts from the library's module, not the moved inputs: not drawn (the colour draw then tests LEQUAL)
