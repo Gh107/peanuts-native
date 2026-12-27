@@ -15,6 +15,7 @@ void vka_guest_end_wsi(void);
 void vka_pso_prepare_launch(void);
 __attribute__((visibility("default"))) int64_t nxhost_prewarm_progress(void);
 __attribute__((visibility("default"))) void nxhost_prewarm_skip(void);   // Play anyway on the Preparing shaders screen (vka_pso.c)
+__attribute__((visibility("default"))) void nxhost_prewarm_status(int32_t *out, int count);
 
 // The surface to present to: the launcher calls it from any thread, before or after nxhost_main, again with every new surface (surfaceCreated / surfaceChanged) and with NULL when the
 // surface goes (surfaceDestroyed, before it returns). The replay holds its own reference (ANativeWindow_acquire) until the next call. Without a window, presents are counted and dropped
@@ -61,7 +62,6 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
 // Standalone synthetic conformance suite (vka_conformance.c): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes
 // "peanuts-conformance/2" JSON (embedding driver_profile) to json_out. 0 = zero failures (skips allowed), >0 = failure count, -1 = error
 __attribute__((visibility("default"))) int nxhost_vk_conformance(struct ANativeWindow *w, const char *filter, const char *json_out);
-// Standalone Conformance APK entry point (vka_conformance.c): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running the suite.
-// Returns 0 on pass, nonzero on failure/error, and writes "peanuts-conformance/2" JSON to out_json_path when non-NULL/non-empty.
+// Standalone Conformance APK entry point (vka_conformance.c): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running; returns 0 on pass, nonzero on error, and writes "peanuts-conformance/2" JSON to out_json_path when non-empty.
 __attribute__((visibility("default"))) int nxhost_conformance_run(const char *filter, const char *out_json_path,
                                                                   int force_shadow, int force_bcn_fallback, int force_no_null_desc);

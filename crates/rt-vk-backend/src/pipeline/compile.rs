@@ -67,6 +67,11 @@ fn active() -> bool {
     INSTALLED.load(Ordering::Acquire) && !PARALLEL.load(Ordering::Relaxed)
 }
 
+/// Whether calls into the driver's compiler and pipeline caches are serialized one at a time.
+pub fn is_locked() -> bool {
+    active()
+}
+
 /// Says that `thread` hangs in the driver, once per hang, and has the crash guard remember its pipeline: the player's Stop
 /// that follows is no word about it.
 fn tell_hang(thread: Option<u32>) {

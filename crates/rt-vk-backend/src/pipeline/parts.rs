@@ -23,16 +23,19 @@ use super::describe::{Description, PIXEL, first, key_of};
 use super::driver::{log, red};
 use super::make::{Host, STATS, With};
 use super::slow_parts;
+use super::startup::{self, BUILDS};
 use super::vk::*;
 use rt_pso::builds;
 use rt_pso::description::*;
 use rt_pso::module::host::Few;
+use rt_pso::prep_guard::pn_prep_gone_any;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry::*;
 use std::ffi::CStr;
 use std::ptr::{from_ref, null};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// How the compiled parts of a link are got; the others are always made.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,9 +65,16 @@ const RETAIN: u32 = 2;
 const NO_RENDERING: u32 = 4;
 const COMBINED: u32 = 8;
 
+/// Non-zero sentinel returned by `How::Prepare` when a `PartKey` was already prepared during startup.
+/// Never dereferenced or passed to `vkDestroyPipeline`.
+const PREPARED_DEDUP: u64 = 1;
+
 #[derive(Default)]
 pub struct Parts {
     kept: Mutex<HashMap<PartKey, Slot>>,
+    /// Shader parts prepared during the current startup prewarm (Phase 1 + Phase 2): `false` = in flight, `true` = done.
+    startup_prepared: Mutex<HashMap<PartKey, bool>>,
+    startup_done: Condvar,
     done: Condvar,
     adapted: AtomicU32,
     refusals: AtomicU32,
@@ -76,6 +86,42 @@ pub struct Parts {
 }
 
 pub static PARTS: LazyLock<Parts> = LazyLock::new(Parts::default);
+
+/// Clears the startup `PartKey` dedup set and wakes any waiters.
+pub fn clear_startup_prepared() {
+    PARTS.clear_startup_prepared_inner();
+}
+
+/// Wakes threads waiting on an in-flight startup `PartKey` (e.g. when Play anyway is tapped).
+pub fn wake_startup() {
+    PARTS.startup_done.notify_all();
+}
+
+/// RAII claim for compiling a `PartKey` during startup `How::Prepare`.
+struct StartupClaim<'a> {
+    parts: &'a Parts,
+    key: PartKey,
+    ok: bool,
+}
+
+impl Drop for StartupClaim<'_> {
+    fn drop(&mut self) {
+        let mut map = self
+            .parts
+            .startup_prepared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(done) = map.get_mut(&self.key) {
+            if self.ok {
+                *done = true;
+            } else {
+                map.remove(&self.key);
+            }
+        }
+        drop(map);
+        self.parts.startup_done.notify_all();
+    }
+}
 
 /// The pipeline whose parts are made, for the list of builds and the caches' index.
 #[derive(Clone, Copy)]
@@ -128,9 +174,57 @@ impl Parts {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn clear_startup_prepared_inner(&self) {
+        self.startup_prepared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.startup_done.notify_all();
+    }
+
     /// Whether compiled parts are kept: their modules may not go.
     pub fn any_compiled(&self) -> bool {
         self.lock().keys().any(|k| k.part().compiled())
+    }
+
+    /// Attempts to claim `key` for startup `How::Prepare`.
+    /// Returns `Ok(Some(claim))` to compile, `Ok(None)` if already prepared (dedup hit), or `Err(())` if skipped.
+    fn claim_startup(&self, key: &PartKey) -> Result<Option<StartupClaim<'_>>, ()> {
+        let mut map = self
+            .startup_prepared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match map.get(key) {
+                Some(&true) => return Ok(None),
+                Some(&false) => {
+                    if BUILDS.skipped() {
+                        return Err(());
+                    }
+                    if pn_prep_gone_any() {
+                        // A stuck thread may own this key; compile independently rather than blocking forever.
+                        return Ok(Some(StartupClaim {
+                            parts: self,
+                            key: key.clone(),
+                            ok: false,
+                        }));
+                    }
+                    let (guard, _) = self
+                        .startup_done
+                        .wait_timeout(map, Duration::from_millis(200))
+                        .unwrap_or_else(PoisonError::into_inner);
+                    map = guard;
+                }
+                None => {
+                    map.insert(key.clone(), false);
+                    return Ok(Some(StartupClaim {
+                        parts: self,
+                        key: key.clone(),
+                        ok: false,
+                    }));
+                }
+            }
+        }
     }
 
     /// The part of `key`, made by `info` if it is not there. The driver's answer when it refuses it now.
@@ -168,6 +262,18 @@ impl Parts {
             With::Pipelines
         };
         if how == How::Prepare {
+            let mut claim = if startup::preparing() {
+                match self.claim_startup(&key) {
+                    Ok(Some(c)) => Some(c),
+                    Ok(None) => {
+                        startup::note_dedup();
+                        return Ok(Some(PREPARED_DEDUP));
+                    }
+                    Err(()) => return Ok(None),
+                }
+            } else {
+                None
+            };
             let p = host.make_part(with, part, (of.vertex, of.pixel), false, None, &info)?;
             if p == 0 {
                 return Ok(None);
@@ -177,6 +283,9 @@ impl Parts {
             }
             host.destroy(p);
             self.compiled.fetch_add(1, SeqCst);
+            if let Some(c) = claim.as_mut() {
+                c.ok = true;
+            }
             return Ok(Some(p));
         }
         let mut kept = self.lock();
@@ -793,5 +902,59 @@ mod tests {
             assert!(lost.join().is_err());
         });
         assert!(matches!(parts.lock()[&key], Slot::Free));
+    }
+
+    #[test]
+    fn startup_part_dedup_skips_completed_and_releases_on_failure_or_panic() {
+        let parts = Parts::default();
+        let vs = PartKey::Vertex(VertexPart::default());
+        let ps = PartKey::Pixel(PixelPart::default());
+
+        // First claim compiles, marks ok, second claim skips (Ok(None)).
+        let mut c1 = parts
+            .claim_startup(&vs)
+            .unwrap()
+            .expect("first must compile");
+        c1.ok = true;
+        drop(c1);
+        assert!(
+            parts.claim_startup(&vs).unwrap().is_none(),
+            "already prepared"
+        );
+
+        // Concurrent claim waits for first claim to finish, then dedups.
+        thread::scope(|s| {
+            let mut c2 = parts.claim_startup(&ps).unwrap().expect("owner");
+            let waiter = s.spawn(|| parts.claim_startup(&ps));
+            thread::sleep(Duration::from_millis(20));
+            c2.ok = true;
+            drop(c2);
+            assert!(
+                waiter.join().unwrap().unwrap().is_none(),
+                "waiter must dedup"
+            );
+        });
+
+        // Failed/panicked claim removes key so next caller retries.
+        let other = PartKey::Pixel(PixelPart {
+            module: 0x1234,
+            ..Default::default()
+        });
+        let lost = thread::scope(|s| {
+            s.spawn(|| {
+                let _c = parts.claim_startup(&other).unwrap().expect("retry owner");
+                panic!("boom");
+            })
+            .join()
+        });
+        assert!(lost.is_err());
+        assert!(
+            parts.claim_startup(&other).unwrap().is_some(),
+            "must retry after panic"
+        );
+
+        // Clear removes all prepared keys.
+        parts.clear_startup_prepared_inner();
+        assert!(parts.claim_startup(&vs).unwrap().is_some());
     }
 }

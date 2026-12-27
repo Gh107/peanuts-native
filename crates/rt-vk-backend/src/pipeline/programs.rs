@@ -236,6 +236,9 @@ impl Programs {
         }
         if !any {
             parts.start_empty();
+            if !parts.path.is_empty() {
+                _ = std::fs::remove_file(format!("{}.tier1_ok", parts.path));
+            }
             (found.main, found.shards, found.count) = (0, 0, 0);
         }
         if kept {
@@ -395,6 +398,39 @@ impl Programs {
 
     pub fn set_sharding(&self, on: bool) {
         self.sharding.store(on, SeqCst);
+    }
+
+    fn tier1_ok_path(&self) -> String {
+        if self.cache.path.is_empty() {
+            String::new()
+        } else {
+            format!("{}.tier1_ok", self.cache.path)
+        }
+    }
+
+    pub fn tier1_ok_valid(&self) -> bool {
+        let path = self.tier1_ok_path();
+        if path.is_empty() {
+            return false;
+        }
+        let bytes = slurp(&path, false);
+        tier1_ok_matches(&bytes, pn_played_id(), self.profile.id)
+    }
+
+    pub fn write_tier1_ok(&self) -> bool {
+        let path = self.tier1_ok_path();
+        let lib = pn_played_id();
+        if path.is_empty() || lib == 0 {
+            return false;
+        }
+        write_whole(&path, &encode_tier1_ok(lib, self.profile.id))
+    }
+
+    pub fn clear_tier1_ok(&self) {
+        let path = self.tier1_ok_path();
+        if !path.is_empty() {
+            _ = std::fs::remove_file(path);
+        }
     }
 
     /// The shards hold what is done now: the stamp says so.
@@ -751,6 +787,35 @@ fn keep_most(mb: u32, set: bool) -> usize {
     (mb as usize) << 20
 }
 
+/// Marker `<parts>.tier1_ok`: magic + `(library_id, profile_id)` pair.
+const TIER1_OK_MAGIC: u64 = 0x314b_4f31_5245_4954; // "TIER1OK1"
+const TIER1_OK_LEN: usize = 24;
+
+pub fn encode_tier1_ok(library: u64, profile: u64) -> [u8; TIER1_OK_LEN] {
+    let mut buf = [0u8; TIER1_OK_LEN];
+    buf[0..8].copy_from_slice(&TIER1_OK_MAGIC.to_le_bytes());
+    buf[8..16].copy_from_slice(&library.to_le_bytes());
+    buf[16..24].copy_from_slice(&profile.to_le_bytes());
+    buf
+}
+
+pub fn decode_tier1_ok(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() != TIER1_OK_LEN {
+        return None;
+    }
+    let magic = u64::from_le_bytes(bytes[0..8].try_into().ok()?);
+    if magic != TIER1_OK_MAGIC {
+        return None;
+    }
+    let library = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    let profile = u64::from_le_bytes(bytes[16..24].try_into().ok()?);
+    Some((library, profile))
+}
+
+pub fn tier1_ok_matches(bytes: &[u8], library: u64, profile: u64) -> bool {
+    library != 0 && decode_tier1_ok(bytes) == Some((library, profile))
+}
+
 fn depth_name(zero: bool) -> &'static str {
     if zero { "near = 0" } else { "near = -w" }
 }
@@ -954,5 +1019,26 @@ mod tests {
         assert_eq!(keep_most(100, false), 100 << 20);
         assert_eq!(keep_most(640, true), 640 << 20);
         assert_eq!(keep_most(0, true), 0);
+    }
+
+    #[test]
+    fn tier1_ok_marker_round_trips_and_invalidates_on_mismatch() {
+        let bytes = encode_tier1_ok(0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00);
+        assert_eq!(
+            decode_tier1_ok(&bytes),
+            Some((0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00))
+        );
+        assert!(tier1_ok_matches(
+            &bytes,
+            0x1122_3344_5566_7788,
+            0x99aa_bbcc_ddee_ff00
+        ));
+        assert!(!tier1_ok_matches(&bytes, 0x1122, 0x99aa_bbcc_ddee_ff00));
+        assert!(!tier1_ok_matches(&bytes, 0x1122_3344_5566_7788, 0x1234));
+        assert!(!tier1_ok_matches(&encode_tier1_ok(0, 1), 0, 1));
+        assert_eq!(decode_tier1_ok(&bytes[..8]), None);
+        let mut corrupt = bytes;
+        corrupt[0] ^= 0xff;
+        assert_eq!(decode_tier1_ok(&corrupt), None);
     }
 }

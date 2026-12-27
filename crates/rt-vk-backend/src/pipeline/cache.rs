@@ -578,6 +578,40 @@ impl Cache {
         }
     }
 
+    /// Synchronous checkpoint of the pipeline cache + stamp (plus active parts cache/shard).
+    fn checkpoint_now(&self) -> bool {
+        let mut saves = self.alone();
+        saves.took = Duration::ZERO;
+        let t = self.now();
+        let made = self.made();
+        let open = self.handle.load(Relaxed) != 0 && !self.path.is_empty();
+        let written = if open && made != self.saved_made.load(Relaxed) {
+            self.write(&mut saves, made, false)
+        } else {
+            None
+        };
+        if open {
+            self.saved_at.store(t, Relaxed);
+        }
+        drop(saves);
+        programs::save(true);
+        if let Some(s) = written {
+            log(&format!(
+                "pipeline cache checkpoint: {} bytes{} {} ({made} pipelines made, {:.0} ms)",
+                s.bytes,
+                if s.same {
+                    ", nothing new for"
+                } else {
+                    " written to"
+                },
+                self.path,
+                (self.now() - t) as f64 / 1e6
+            ));
+            return true;
+        }
+        false
+    }
+
     /// See [`pn_vkb_cache_save`].
     fn ask(&self, how: i32, every: i32, every_big: i32) {
         if self.handle.load(Relaxed) == 0 {
@@ -751,6 +785,29 @@ pub(super) fn soon(work: fn()) {
 pub(super) fn slow_one() {
     if let Some(c) = CACHE.get() {
         _ = catch_unwind(AssertUnwindSafe(|| c.ask(2, 0, 0)));
+    }
+}
+
+/// Synchronously persists the pipeline cache + stamp and active parts cache, then purges allocator heap.
+pub(super) fn checkpoint() -> bool {
+    let Some(c) = CACHE.get() else { return false };
+    let saved = catch_unwind(AssertUnwindSafe(|| c.checkpoint_now())).unwrap_or(false);
+    super::parts_cache::purge();
+    saved
+}
+
+/// Merges a worker-local scratch pipeline cache into the main cache, serialized against saves and other merges.
+pub(super) fn merge_into_main(from: &Owned) -> bool {
+    let Some(c) = CACHE.get() else { return false };
+    let _saves = lock(&c.saves);
+    let main = c.handle.load(Relaxed);
+    if main == 0 {
+        return false;
+    }
+    // SAFETY: serialized against saves and other merges via `c.saves`; `from` is worker-local.
+    unsafe {
+        let f = std::mem::transmute::<*mut c_void, Merge>(c.host.merge);
+        f(c.host.device, main, 1, &from.0) == 0
     }
 }
 
