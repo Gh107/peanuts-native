@@ -777,6 +777,8 @@ PN_ONLINE_LEGACY_NEXTENDO	internal	Game			text			both						the launcher's alone;
 PN_ONLINE_PID	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
 PN_ONLINE_PIN	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
 PN_ONLINE_PROVIDER	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
+PN_ONLINE_REDIRECT_EXACT	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
+PN_ONLINE_REDIRECT_SUFFIXES	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
 PN_ONLINE_TOKEN	internal	Game			text			both						the launcher's alone; an env.txt line is dropped
 PN_SHADERWATCH	developer	Graphics			text		off	both						
 PN_TEST_ENV_STORE_KEY	internal	Diagnostics			text			both						test harness
