@@ -1,6 +1,6 @@
 line	ref	note	disposition	proof	phase	function
 13	PEANUTS	PEANUTS	obsolete	Include label; the include itself and row vka_exec.c "PEANUTS begin: channel-masked colour clears A colour clear w..." carry the behaviour.	1	
-87	PEANUTS	PEANUTS: vka_n_sbar; command buffer switches at a gate and a flush wait	open		1	
+87	PEANUTS	PEANUTS: vka_n_sbar; command buffer switches at a gate and a flush wait	obsolete	Static counter declaration label (vka_exec.c:85).	w23	
 -	note	the "Preparing graphics" notice (vka_warmnote.h): nxhost_warm_status is the pipelines still waiting while draws are skipped for them, 0 = no notice	test	crates/rt-vk-backend/src/warm_notice.rs::shows_at_the_end_of_a_window_that_skipped_draws	intake	
 123	PEANUTS	PEANUTS	obsolete	Include label for the warm-up notice; see row vka_exec.c "PEANUTS begin: the "Preparing graphics" notice (vka_warmnote...".	1	gpb_set_frame
 124	PEANUTS	PEANUTS: sb0	obsolete	Statistics variable label; self-evident from mtl_set_frame.	1	gpb_set_frame
@@ -21,14 +21,14 @@ line	ref	note	disposition	proof	phase	function
 536	note	a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking	open	plan: test - rt-rendergraph shadow mode: very large targets are never split mid-pass for chunking	1	chunk_check
 566	PEANUTS	PEANUTS: flush outside-pass deferred inline uniform updates before submission end	obsolete	Inline call-site label on vka_ub_flush() in sub_commit (vka_exec.c:571).	w22	sub_commit
 572	note	GPU texture writes made visible in guest storage before the host barrier	open		intake	sub_commit
-879	note	virtual pool indirect mesh	open		intake	vka_mdx_args
+879	note	virtual pool indirect mesh	obsolete	Inline call-site label on vka_gpu_addr in vka_mdx_args (vka_exec.c:884).	w23	vka_mdx_args
 884	note	NVN queue waits (vka_qsched.h): the replay worker answers whether a wait holds (vka_wait_pass); one that does not ends the replay of this submission here, and its continuation (the record after the wait and the return points of the lists that called it) is written to g_pk for vka_rp_resume. Replays outside the worker pass every wait	open	plan: test - rt-rendergraph shadow mode: a queue wait that does not hold ends the replay here and resumes at the continuation record	1	
-891	note	bounded draw ranges	open		intake	mdi_rest
+891	note	bounded draw ranges	obsolete	Inline call-site label on vka_mdi_gpu in mdi_rest (vka_exec.c:896).	w23	mdi_rest
 904	driver	On Qualcomm 891.14, closing the depth pass after a counted query keeps Ocarina of Time's cave geometry stable. Store and reload the attachments through vka_rp_end. The reported count and its completion fence still use the regular query path.	open	plan: quirk - Qualcomm 891.14: split the depth pass after a counted query (Ocarina of Time cave geometry); today only the off-by-default switch DM_VK_OQ_SPLIT_PASS exists, no HAL quirk.	1	oq_report
-919	PEANUTS	PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)	open			exec
+919	PEANUTS	PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)	obsolete	Inline call-site pointer on vka_rg_rec(h.op) in exec (vka_exec.c:924); implementation in engine/gfx/vk_android/vka_rg_facts.c.	w23	exec
 929	note	OP_UPDATE_UB settles only on fallback / flush	open		intake	exec
 943	note	a render pass a draw opened stays open across draws and state; anything else closes it first	open	plan: test - rt-rendergraph shadow mode: a draw pass stays open across draws and state; anything else closes it first	1	exec
-950	note	the pass is ended by the next draw over other targets, or the clear (vka_rp_clear)	open	plan: test - rt-rendergraph shadow mode: a state op leaves the pass open until a draw over other targets or a clear ends it	1	exec
+950	note	the pass is ended by the next draw over other targets, or the clear (vka_rp_clear)	obsolete	Inline switch-case pointer on OP_CLEAR_COLOR / OP_CLEAR_DS in exec (vka_exec.c:955) referring to vka_rp_clear.	w23	exec
 997	PEANUTS	PEANUTS: DM_VK_RG_SHADOW: how it was decided	test	crates/rt-rendergraph/src/shadow.rs::render_conditions_are_planned_with_the_replays_outcomes: exec reports render-condition outcomes to pn_rg_shadow_cond (crates/rt-rendergraph/src/shadow.rs:1231) via vka_rg_cond.		exec
 1001	PEANUTS	PEANUTS	obsolete	Tag on the zero-length update skip, which the line itself states.	1	exec
 1001	PEANUTS	PEANUTS: flush outside-pass UBs and settle dispatches before fallback	open	plan: test - command-recording crate: a non-deferrable inline update first flushes outside-pass updates and settles dispatches.	1	exec

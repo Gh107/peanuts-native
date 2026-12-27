@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-28	note	step (an array read by record, dmsh_abi_vk.h)	open		intake	
+28	note	step (an array read by record, dmsh_abi_vk.h)	obsolete	Inline label on ubo_elem (vka_bind.c:28) referring to dmsh_abi_vk.h.	w23	
 -	note	a small pool's reserved IDs (below tex_first / samp_first) have no host entries: base + ID would land in the previous pool's range (nvn_dpool.h)	test	crates/rt-nvn/src/desc_pools.rs::an_id_without_a_range_is_skipped	intake	samp_host
 34	note	Texture and sampler fields are pool-local. Add the queue's base only after extracting a field. The sampler half of a combined image sampler (skind, sreg, soff); element k of an array	test	engine/host/tests/t_android_shlib.c:214-216,236-243,274 (test_walk: initial combined/separate/UBO bases, 3x 20-bit pool rotation, and array element k pool-local bases)	w21	samp_of
 43	note	handle type 2, the word is the sampler ID (nvn_mtl.m sampu_id)	test	engine/host/tests/t_android_shlib.c:229 (test_walk: DMSH_VK_BF_SAMP_RAW reads raw sampler ID plus samp_base)	w21	samp_of

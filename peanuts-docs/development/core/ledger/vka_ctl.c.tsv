@@ -12,8 +12,8 @@ line	ref	note	disposition	proof	phase	function
 78	PEANUTS	PEANUTS	obsolete	Bare PEANUTS marker inside g_live[] switch list (vka_ctl.c:78).	w20	
 378	note	total barriers	obsolete	Self-evident inline label on r->bar = vka_n_bar + vka_n_sbar (vka_ctl.c:378).	w20	snap
 404	note	the exact total (vka_shader.c)	obsolete	Stats-line call-site label pointing to vka_shader_imgdecl_count (vka_shader.c:204).	w20	stats_line
-478	note	the presented window's origin	open		intake	vka_ctl_shot_record
-509	note	DM_VK_IMG_DUMP's files beside the screenshot	open		intake	vka_ctl_shot_done
+478	note	the presented window's origin	obsolete	Inline field label on g_rec_shot.flip in vka_ctl_shot_record (vka_ctl.c:478).	w23	vka_ctl_shot_record
+509	note	DM_VK_IMG_DUMP's files beside the screenshot	obsolete	Inline call-site label on vka_tex_dump_done in vka_ctl_shot_done (vka_ctl.c:509).	w23	vka_ctl_shot_done
 -	PEANUTS	PEANUTS: handle tables through the pool (vka_shader.c tabpool)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: compute UBO_PTR storage images (vka_shader.c csimg_of)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS: transform feedback (vka_tf.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
