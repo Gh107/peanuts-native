@@ -37,7 +37,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 /// A cache over this many bytes with fewer than [`FEW`] new pipelines waits longer for its save: a save copies and
@@ -121,6 +121,9 @@ struct Cache {
     bytes: AtomicUsize,
     /// What the saves know; held while one runs.
     saves: Mutex<Saves>,
+    /// External synchronization for the main `VkPipelineCache`: shared during `vkCreate*Pipelines`,
+    /// exclusive during `vkMergePipelineCaches`. Lock order: `saves` -> `main_sync` -> `compile::TURN`.
+    main_sync: RwLock<()>,
     /// Threads that wait for the save that runs: it does not rest.
     hurry: AtomicU32,
     /// Seconds the next save keeps from the last one's start: the longest while the saving thread is at one, so that what
@@ -222,6 +225,7 @@ impl Cache {
             library: AtomicU64::new(0),
             bytes: AtomicUsize::new(0),
             saves: Mutex::default(),
+            main_sync: RwLock::new(()),
             hurry: AtomicU32::new(0),
             gap: AtomicU64::new(0),
             slow: AtomicBool::new(false),
@@ -796,15 +800,30 @@ pub(super) fn checkpoint() -> bool {
     saved
 }
 
-/// Merges a worker-local scratch pipeline cache into the main cache, serialized against saves and other merges.
+/// Acquires a shared guard for the main `VkPipelineCache` when `cache` matches it (and is non-zero),
+/// preventing concurrent `vkMergePipelineCaches` on `main` during `vkCreate*Pipelines`.
+pub(super) fn read_main_if(cache: u64) -> Option<RwLockReadGuard<'static, ()>> {
+    if cache == 0 {
+        return None;
+    }
+    let c = CACHE.get()?;
+    if cache != c.handle.load(Relaxed) {
+        return None;
+    }
+    Some(c.main_sync.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Merges a worker-local scratch pipeline cache into the main cache, serialized against saves,
+/// other merges, and concurrent `vkCreate*Pipelines` targeting `main`.
 pub(super) fn merge_into_main(from: &Owned) -> bool {
     let Some(c) = CACHE.get() else { return false };
     let _saves = lock(&c.saves);
+    let _main = c.main_sync.write().unwrap_or_else(PoisonError::into_inner);
     let main = c.handle.load(Relaxed);
     if main == 0 {
         return false;
     }
-    // SAFETY: serialized against saves and other merges via `c.saves`; `from` is worker-local.
+    // SAFETY: serialized against saves/merges via `c.saves` and against creates on `main` via `c.main_sync`.
     unsafe {
         let f = std::mem::transmute::<*mut c_void, Merge>(c.host.merge);
         f(c.host.device, main, 1, &from.0) == 0
@@ -876,4 +895,25 @@ pub extern "C" fn pn_vkb_cache_library() -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_cache_save_ns() -> u64 {
     CACHE.get().map_or(0, |c| c.spent.load(Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_main_if_ignores_zero_and_main_sync_excludes_writer() {
+        assert!(read_main_if(0).is_none());
+        let main_sync = RwLock::new(());
+        let r1 = main_sync.read().unwrap();
+        let r2 = main_sync.try_read();
+        assert!(r2.is_ok(), "concurrent pipeline creates share main_sync");
+        assert!(
+            main_sync.try_write().is_err(),
+            "merge must wait while a pipeline create holds main_sync"
+        );
+        drop(r2);
+        drop(r1);
+        assert!(main_sync.try_write().is_ok());
+    }
 }

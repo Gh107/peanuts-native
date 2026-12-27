@@ -414,7 +414,12 @@ impl Programs {
             return false;
         }
         let bytes = slurp(&path, false);
-        tier1_ok_matches(&bytes, pn_played_id(), self.profile.id)
+        tier1_ok_matches(
+            &bytes,
+            pn_played_id(),
+            self.profile.id,
+            self.depth_zero.load(SeqCst),
+        )
     }
 
     pub fn write_tier1_ok(&self) -> bool {
@@ -423,7 +428,10 @@ impl Programs {
         if path.is_empty() || lib == 0 {
             return false;
         }
-        write_whole(&path, &encode_tier1_ok(lib, self.profile.id))
+        write_whole(
+            &path,
+            &encode_tier1_ok(lib, self.profile.id, self.depth_zero.load(SeqCst)),
+        )
     }
 
     pub fn clear_tier1_ok(&self) {
@@ -787,19 +795,20 @@ fn keep_most(mb: u32, set: bool) -> usize {
     (mb as usize) << 20
 }
 
-/// Marker `<parts>.tier1_ok`: magic + `(library_id, profile_id)` pair.
-const TIER1_OK_MAGIC: u64 = 0x314b_4f31_5245_4954; // "TIER1OK1"
-const TIER1_OK_LEN: usize = 24;
+/// Marker `<parts>.tier1_ok`: magic + `(library_id, profile_id, depth_zero)`.
+const TIER1_OK_MAGIC: u64 = 0x324b_4f31_5245_4954; // "TIER1OK2"
+const TIER1_OK_LEN: usize = 25;
 
-pub fn encode_tier1_ok(library: u64, profile: u64) -> [u8; TIER1_OK_LEN] {
+pub fn encode_tier1_ok(library: u64, profile: u64, depth_zero: bool) -> [u8; TIER1_OK_LEN] {
     let mut buf = [0u8; TIER1_OK_LEN];
     buf[0..8].copy_from_slice(&TIER1_OK_MAGIC.to_le_bytes());
     buf[8..16].copy_from_slice(&library.to_le_bytes());
     buf[16..24].copy_from_slice(&profile.to_le_bytes());
+    buf[24] = u8::from(depth_zero);
     buf
 }
 
-pub fn decode_tier1_ok(bytes: &[u8]) -> Option<(u64, u64)> {
+pub fn decode_tier1_ok(bytes: &[u8]) -> Option<(u64, u64, bool)> {
     if bytes.len() != TIER1_OK_LEN {
         return None;
     }
@@ -809,11 +818,16 @@ pub fn decode_tier1_ok(bytes: &[u8]) -> Option<(u64, u64)> {
     }
     let library = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
     let profile = u64::from_le_bytes(bytes[16..24].try_into().ok()?);
-    Some((library, profile))
+    let depth_zero = match bytes[24] {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some((library, profile, depth_zero))
 }
 
-pub fn tier1_ok_matches(bytes: &[u8], library: u64, profile: u64) -> bool {
-    library != 0 && decode_tier1_ok(bytes) == Some((library, profile))
+pub fn tier1_ok_matches(bytes: &[u8], library: u64, profile: u64, depth_zero: bool) -> bool {
+    library != 0 && decode_tier1_ok(bytes) == Some((library, profile, depth_zero))
 }
 
 fn depth_name(zero: bool) -> &'static str {
@@ -1023,22 +1037,42 @@ mod tests {
 
     #[test]
     fn tier1_ok_marker_round_trips_and_invalidates_on_mismatch() {
-        let bytes = encode_tier1_ok(0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00);
+        let bytes = encode_tier1_ok(0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00, true);
         assert_eq!(
             decode_tier1_ok(&bytes),
-            Some((0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00))
+            Some((0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00, true))
         );
         assert!(tier1_ok_matches(
             &bytes,
             0x1122_3344_5566_7788,
-            0x99aa_bbcc_ddee_ff00
+            0x99aa_bbcc_ddee_ff00,
+            true
         ));
-        assert!(!tier1_ok_matches(&bytes, 0x1122, 0x99aa_bbcc_ddee_ff00));
-        assert!(!tier1_ok_matches(&bytes, 0x1122_3344_5566_7788, 0x1234));
-        assert!(!tier1_ok_matches(&encode_tier1_ok(0, 1), 0, 1));
+        assert!(!tier1_ok_matches(
+            &bytes,
+            0x1122_3344_5566_7788,
+            0x99aa_bbcc_ddee_ff00,
+            false
+        ));
+        assert!(!tier1_ok_matches(
+            &bytes,
+            0x1122,
+            0x99aa_bbcc_ddee_ff00,
+            true
+        ));
+        assert!(!tier1_ok_matches(
+            &bytes,
+            0x1122_3344_5566_7788,
+            0x1234,
+            true
+        ));
+        assert!(!tier1_ok_matches(&encode_tier1_ok(0, 1, true), 0, 1, true));
         assert_eq!(decode_tier1_ok(&bytes[..8]), None);
         let mut corrupt = bytes;
-        corrupt[0] ^= 0xff;
+        corrupt[24] = 2;
         assert_eq!(decode_tier1_ok(&corrupt), None);
+        let mut bad_magic = bytes;
+        bad_magic[0] ^= 0xff;
+        assert_eq!(decode_tier1_ok(&bad_magic), None);
     }
 }

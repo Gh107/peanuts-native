@@ -230,6 +230,7 @@ impl Host {
     }
 
     pub fn graphics(&self, cache: u64, info: &Graphics) -> Result<u64, i32> {
+        let _main = cache::read_main_if(cache);
         let mut p = 0;
         // SAFETY: the device's function, a create info whose pointers live through the call.
         let r = unsafe {
@@ -246,6 +247,7 @@ impl Host {
     }
 
     fn compute(&self, cache: u64, info: &Compute) -> Result<u64, i32> {
+        let _main = cache::read_main_if(cache);
         let mut p = 0;
         // SAFETY: as above.
         let r = unsafe {

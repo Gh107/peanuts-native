@@ -101,11 +101,17 @@ pub fn wake_startup() {
 struct StartupClaim<'a> {
     parts: &'a Parts,
     key: PartKey,
+    /// True when this claim inserted the in-flight entry; false for a `pn_prep_gone_any()` bypass compile
+    /// so dropping it never mutates or deletes the healthy owner's map entry.
+    owns: bool,
     ok: bool,
 }
 
 impl Drop for StartupClaim<'_> {
     fn drop(&mut self) {
+        if !self.owns {
+            return;
+        }
         let mut map = self
             .parts
             .startup_prepared
@@ -202,10 +208,11 @@ impl Parts {
                         return Err(());
                     }
                     if pn_prep_gone_any() {
-                        // A stuck thread may own this key; compile independently rather than blocking forever.
+                        // A stuck thread may own this key; compile independently without mutating its entry.
                         return Ok(Some(StartupClaim {
                             parts: self,
                             key: key.clone(),
+                            owns: false,
                             ok: false,
                         }));
                     }
@@ -220,6 +227,7 @@ impl Parts {
                     return Ok(Some(StartupClaim {
                         parts: self,
                         key: key.clone(),
+                        owns: true,
                         ok: false,
                     }));
                 }
@@ -951,6 +959,43 @@ mod tests {
         assert!(
             parts.claim_startup(&other).unwrap().is_some(),
             "must retry after panic"
+        );
+
+        // Non-owning bypass claim must never delete or mutate the owner's in-flight entry.
+        let bypass_key = PartKey::Pixel(PixelPart {
+            module: 0x5678,
+            ..Default::default()
+        });
+        let owner = parts.claim_startup(&bypass_key).unwrap().expect("owner");
+        let bypass = StartupClaim {
+            parts: &parts,
+            key: bypass_key.clone(),
+            owns: false,
+            ok: false,
+        };
+        drop(bypass);
+        assert_eq!(
+            parts
+                .startup_prepared
+                .lock()
+                .unwrap()
+                .get(&bypass_key)
+                .copied(),
+            Some(false),
+            "bypass drop must leave owner entry in flight"
+        );
+        let mut owner = owner;
+        owner.ok = true;
+        drop(owner);
+        assert_eq!(
+            parts
+                .startup_prepared
+                .lock()
+                .unwrap()
+                .get(&bypass_key)
+                .copied(),
+            Some(true),
+            "owner completion still commits"
         );
 
         // Clear removes all prepared keys.

@@ -246,9 +246,6 @@ impl ScratchCache {
                 self.failed = true;
             }
         }
-        if was_dirty {
-            parts_cache::purge();
-        }
     }
 }
 
@@ -588,6 +585,9 @@ impl Run {
                     add(&self.since_checkpoint);
                     self.done(true);
                     return true;
+                }
+                if BUILDS.skipped() {
+                    return false;
                 }
                 let scratch_h = scratch.handle();
                 let made = make::graphics_cache_only(host, scratch_h, shaders, &layout, &key);
