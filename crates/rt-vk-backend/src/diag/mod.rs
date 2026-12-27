@@ -103,6 +103,9 @@ pub const PN_VKB_DIAG_BUFFERS: u32 =
     PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK | PN_VKB_DIAG_OVERLAP;
 /// What [`pn_vkb_diag_draw`] has to see of a draw.
 pub const PN_VKB_DIAG_DRAWS: u32 = PN_VKB_DIAG_BISECT | PN_VKB_DIAG_SHADER_STATS;
+/// Diagnostics that never inspect, record, or alter `stage_writes` or descriptors; fail-closed for all other and future bits.
+pub const PN_VKB_DIAG_BIND_REUSE_OK: u32 =
+    PN_VKB_DIAG_BISECT | PN_VKB_DIAG_SKIP_FS | PN_VKB_DIAG_SHADER_STATS | PN_VKB_DIAG_DISP_OBJ;
 
 /// The engine's debug flags and the bits they have here.
 const FLAGS: [(u64, u32); 11] = [
@@ -614,6 +617,45 @@ mod tests {
         assert!(!take_line(&mut lines, 1));
         assert!(!take_line(&mut lines, 1));
         assert!(take_line(&mut lines, 2));
+    }
+
+    #[test]
+    fn bind_reuse_diag_mask_allows_only_non_descriptor_bits() {
+        let allowed = [
+            PN_VKB_DIAG_BISECT,
+            PN_VKB_DIAG_SKIP_FS,
+            PN_VKB_DIAG_SHADER_STATS,
+            PN_VKB_DIAG_DISP_OBJ,
+        ];
+        for bit in allowed {
+            assert_eq!(bit & !PN_VKB_DIAG_BIND_REUSE_OK, 0, "should allow {bit:#x}");
+        }
+        assert_eq!(
+            allowed.into_iter().fold(0u32, |m, b| m | b),
+            PN_VKB_DIAG_BIND_REUSE_OK
+        );
+
+        let rejected = [
+            PN_VKB_DIAG_SB_PEEK,
+            PN_VKB_DIAG_UB_PEEK,
+            PN_VKB_DIAG_TEX_PEEK,
+            PN_VKB_DIAG_RANGE_WATCH,
+            PN_VKB_DIAG_PEEK_DUMP,
+            PN_VKB_DIAG_SB_WATCH,
+            PN_VKB_DIAG_GMEM_REACH,
+            PN_VKB_DIAG_OVERLAP,
+            PN_VKB_DIAG_TAIL,
+            PN_VKB_DIAG_LOOKUPS,
+            1 << 14,
+            1 << 31,
+        ];
+        for bit in rejected {
+            assert_ne!(
+                bit & !PN_VKB_DIAG_BIND_REUSE_OK,
+                0,
+                "should reject {bit:#x}"
+            );
+        }
     }
 
     #[test]
