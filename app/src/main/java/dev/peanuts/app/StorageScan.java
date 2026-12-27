@@ -60,6 +60,24 @@ final class StorageScan {
         @Override public String toString() { return kind + " " + label + " " + bytes; }
     }
 
+    /** One game's shader cache for one GPU driver (vk_pipelines*.bin and its sibling files under temp/&lt;title ID&gt;/) */
+    static final class ShaderCacheEntry {
+        final String titleId;
+        final String gameName;
+        final String driverName;
+        final long bytes;
+        final boolean tier1Ready;
+        final List<File> files;
+        ShaderCacheEntry(String titleId, String gameName, String driverName, long bytes, boolean tier1Ready, List<File> files) {
+            this.titleId = titleId;
+            this.gameName = gameName;
+            this.driverName = driverName;
+            this.bytes = bytes;
+            this.tier1Ready = tier1Ready;
+            this.files = files;
+        }
+    }
+
     /** A game of the list: its title ID, game file or folder, pack folder */
     static final class Listed {
         final String titleId, gameDir, packDir;
@@ -89,7 +107,10 @@ final class StorageScan {
 
     // ---- The guard ----
 
-    private static String canon(File f) throws IOException { return f.getCanonicalPath(); }
+    private static String canon(File f) throws IOException {
+        Path p = f.toPath();
+        return Files.exists(p) ? p.toRealPath().toString() : f.getCanonicalPath();
+    }
 
     private static boolean inside(String child, String parent) { return child.startsWith(parent.endsWith(File.separator) ? parent : parent + File.separator); }
 
@@ -336,6 +357,85 @@ final class StorageScan {
             for (File f : list(new File(r.ext, "logs"))) if (f.getName().startsWith(g.titleId + "-")) add(r, out, Kind.GAME_DATA, f, r.ext);
         }
         if (r.files != null) add(r, out, Kind.GAME_DATA, new File(r.files, "aoc/" + g.titleId), r.files);
+        return out;
+    }
+
+    /** Parses the driver name from a pipeline cache filename (vk_pipelines[-&lt;driver&gt;][-fp&lt;n&gt;].bin), or null if not one. */
+    static String parseDriverName(String binName) {
+        if (binName == null || !binName.startsWith("vk_pipelines") || !binName.endsWith(".bin") || binName.contains(".bin.")) return null;
+        String mid = binName.substring("vk_pipelines".length(), binName.length() - ".bin".length());
+        if (mid.isEmpty()) return "System driver";
+        if (!mid.startsWith("-")) return null;
+        String body = mid.substring(1);
+        if (body.isEmpty() || body.matches("fp[0-9]+")) return "System driver";
+        String drv = body.replaceFirst("-fp[0-9]+$", "");
+        return drv.isEmpty() ? "System driver" : drv;
+    }
+
+    /**
+     * Lists per-game, per-driver shader caches under temp/&lt;title ID&gt;/ (never temp/&lt;id&gt;_cache*). Each vk_pipelines*.bin is grouped strictly with its
+     * &lt;binName&gt;.* sibling files (including .lib, .heavy, .parts, .parts.done, .parts.delta, .parts.sNNNN.bin, .parts.sidx, .parts.tier1_ok). Every file is
+     * checked by {@link #refuse} before inclusion.
+     */
+    static List<ShaderCacheEntry> shaderCaches(Roots r, List<Listed> listed, Map<String, String> names) {
+        List<ShaderCacheEntry> out = new ArrayList<>();
+        if (r == null || r.ext == null) return out;
+        File temp = new File(r.ext, "temp");
+        for (File dir : list(temp)) {
+            String titleId = dir.getName();
+            if (!titleId.matches(TITLE) || !dir.isDirectory()) continue;
+            Map<String, List<File>> groups = new java.util.LinkedHashMap<>();
+            for (File f : list(dir)) {
+                String n = f.getName();
+                if (!n.startsWith("vk_pipelines")) continue;
+                int dotBin = n.indexOf(".bin.");
+                String baseBin = dotBin >= 0 ? n.substring(0, dotBin + 4) : n;
+                if (parseDriverName(baseBin) == null) continue;
+                if (!n.equals(baseBin) && !n.startsWith(baseBin + ".")) continue;
+                if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) continue;
+                if (refuse(r, f) != null) continue;
+                groups.computeIfAbsent(baseBin, x -> new ArrayList<>()).add(f);
+            }
+            String gameName = null;
+            if (names != null) {
+                String upper = titleId.toUpperCase(Locale.ROOT);
+                gameName = names.get(upper);
+                if (gameName == null) gameName = names.get(titleId);
+                if (gameName == null) {
+                    for (Map.Entry<String, String> e : names.entrySet()) {
+                        if (e.getKey() != null && e.getKey().equalsIgnoreCase(titleId)) { gameName = e.getValue(); break; }
+                    }
+                }
+            }
+            if (gameName == null || gameName.isEmpty()) gameName = titleId;
+            for (Map.Entry<String, List<File>> e : groups.entrySet()) {
+                String baseBin = e.getKey();
+                List<File> files = e.getValue();
+                long total = 0;
+                boolean tier1Ready = false;
+                String tier1Name = baseBin + ".parts.tier1_ok";
+                for (File f : files) {
+                    total += size(f);
+                    if (f.getName().equals(tier1Name)) tier1Ready = true;
+                }
+                out.add(new ShaderCacheEntry(titleId, gameName, parseDriverName(baseBin), total, tier1Ready, files));
+            }
+        }
+        out.sort((a, b) -> {
+            int cmp = Long.compare(b.bytes, a.bytes);
+            if (cmp != 0) return cmp;
+            cmp = a.gameName.compareToIgnoreCase(b.gameName);
+            if (cmp != 0) return cmp;
+            return a.driverName.compareToIgnoreCase(b.driverName);
+        });
+        return out;
+    }
+
+    /** Converts a driver shader cache entry into deletable items checked again by {@link #delete}. */
+    static List<Item> shaderCacheItems(ShaderCacheEntry e) {
+        List<Item> out = new ArrayList<>();
+        if (e == null || e.files == null) return out;
+        for (File f : e.files) out.add(new Item(Kind.GAME_TEMP, f, e.titleId + "/" + f.getName(), size(f)));
         return out;
     }
 

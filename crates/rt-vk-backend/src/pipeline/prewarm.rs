@@ -22,7 +22,6 @@ use super::driver::log;
 use super::gate::pn_vkb_long_load;
 use super::layouts::PnVkbLayout;
 use super::make::{self, Host, host};
-use super::parts_cache;
 use super::programs::programs;
 use super::slow_parts;
 use super::startup::{self, BUILDS};
@@ -173,6 +172,8 @@ impl Wait {
 
 const CHECKPOINT_EVERY_PIPELINES: u32 = 256;
 const CHECKPOINT_EVERY_NS: u64 = 20_000_000_000;
+const PARTS_CHECKPOINT_EVERY_PIPELINES: u32 = 1000;
+const PARTS_CHECKPOINT_EVERY_NS: u64 = 60_000_000_000;
 const SCRATCH_MERGE_EVERY: u32 = 64;
 const CACHE_ONLY_MIN_LIST: u32 = 256;
 
@@ -184,6 +185,11 @@ fn should_release_handle(cold_seed: bool, learned: bool, count: u32) -> bool {
 /// Whether a cold startup prewarm checkpoint is due by pipeline count or elapsed time.
 fn checkpoint_due(since_checkpoint: u32, elapsed_ns: u64) -> bool {
     since_checkpoint >= CHECKPOINT_EVERY_PIPELINES || elapsed_ns >= CHECKPOINT_EVERY_NS
+}
+
+/// Whether flushing the `.parts` shader parts cache is due by pipeline count or elapsed time.
+fn parts_checkpoint_due(since_parts: u32, elapsed_ns: u64) -> bool {
+    since_parts >= PARTS_CHECKPOINT_EVERY_PIPELINES || elapsed_ns >= PARTS_CHECKPOINT_EVERY_NS
 }
 
 /// Worker-local scratch `VkPipelineCache` merged into the main cache in batches when `!compile::is_locked()`.
@@ -300,6 +306,8 @@ struct Run {
     checkpoints: AtomicU32,
     since_checkpoint: AtomicU32,
     last_checkpoint_ns: AtomicU64,
+    since_parts_checkpoint: AtomicU32,
+    last_parts_checkpoint_ns: AtomicU64,
     checkpointing: AtomicBool,
     memory_ns: AtomicU64,
     held_ns: AtomicU64,
@@ -555,6 +563,7 @@ impl Run {
                 if made {
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
+                    add(&self.since_parts_checkpoint);
                 }
                 self.done(made);
                 return true;
@@ -567,6 +576,7 @@ impl Run {
             let made = dispatch_ahead(host, d, r.hash);
             if made {
                 add(&self.since_checkpoint);
+                add(&self.since_parts_checkpoint);
             }
             self.done(made);
             return true;
@@ -583,6 +593,7 @@ impl Run {
                 if can_gpl && make::prepare(host, true, shaders, &layout, &key) {
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
+                    add(&self.since_parts_checkpoint);
                     self.done(true);
                     return true;
                 }
@@ -597,6 +608,7 @@ impl Run {
                 if made {
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
+                    add(&self.since_parts_checkpoint);
                 }
                 self.done(made);
                 return true;
@@ -609,6 +621,7 @@ impl Run {
             let made = draw_ahead(host, d, r.hash);
             if made {
                 add(&self.since_checkpoint);
+                add(&self.since_parts_checkpoint);
             }
             self.done(made);
         } else {
@@ -637,9 +650,17 @@ impl Run {
         }
         let _guard = CheckpointGuard(&self.checkpointing);
         scratch.flush(true);
+        let save_parts = parts_checkpoint_due(
+            self.since_parts_checkpoint.load(SeqCst),
+            now.saturating_sub(self.last_parts_checkpoint_ns.load(SeqCst)),
+        );
         self.since_checkpoint.store(0, SeqCst);
         self.last_checkpoint_ns.store(now, SeqCst);
-        cache::checkpoint();
+        if save_parts {
+            self.since_parts_checkpoint.store(0, SeqCst);
+            self.last_parts_checkpoint_ns.store(now, SeqCst);
+        }
+        cache::checkpoint(save_parts);
         add(&self.checkpoints);
     }
 
@@ -850,6 +871,7 @@ fn begin(host: &'static Host, cold: bool) {
             total_mb: now.total_mb,
             since: now_ns,
             last_checkpoint_ns: AtomicU64::new(now_ns),
+            last_parts_checkpoint_ns: AtomicU64::new(now_ns),
             most_ns: if let Wait::All(most) = wait {
                 most
             } else {
@@ -959,7 +981,7 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
     let keys = startup::counted();
     let skipped = BUILDS.skipped();
     if v2 && skipped {
-        cache::checkpoint();
+        cache::checkpoint(true);
         add(&run.checkpoints);
     } else if v2 {
         let tier1_total = if for_used { run.used } else { run.order.count };
@@ -973,7 +995,7 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
                 "startup prewarm: Tier 1 ready ({tier1_done}/{tier1_total}) in {elapsed_s:.1} s: ready to play"
             ));
         }
-        parts_cache::purge();
+        cache::checkpoint(true);
     }
     let released = run.handles_released.load(SeqCst);
     let checkpoints = run.checkpoints.load(SeqCst);
@@ -1138,6 +1160,15 @@ mod tests {
         assert!(!checkpoint_due(255, 19_999_999_999));
         assert!(checkpoint_due(256, 0));
         assert!(checkpoint_due(0, 20_000_000_000));
+    }
+
+    #[test]
+    fn parts_checkpoint_triggers_by_count_or_time() {
+        assert!(!parts_checkpoint_due(0, 0));
+        assert!(!parts_checkpoint_due(999, 59_999_999_999));
+        assert!(parts_checkpoint_due(1000, 0));
+        assert!(parts_checkpoint_due(0, 60_000_000_000));
+        assert!(parts_checkpoint_due(1000, 60_000_000_000));
     }
 
     #[test]

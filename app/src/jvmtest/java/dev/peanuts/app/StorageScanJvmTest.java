@@ -158,6 +158,57 @@ public final class StorageScanJvmTest {
                 && new File(files, "save/" + A + "/save.bin").isFile() && new File(pickedInTemp, "s.bin").isFile() && new File(picked, "s.bin").isFile()
                 && new File(pickedDev, "d.bin").isFile() && pickedLock.isFile(), "every save stays");
         check(target.isFile() && cacheA.isDirectory() && root.isDirectory() && other.isFile() && upKeep.isFile() && packCur.isDirectory() && onlyOld.isDirectory(), "what was not listed stays");
+
+        // Per-game per-driver shader caches: driver parsing, grouping with companion files, prefix collision safety, save guard, targeted delete
+        check("System driver".equals(StorageScan.parseDriverName("vk_pipelines-fp0.bin")), "system driver fp0");
+        check("System driver".equals(StorageScan.parseDriverName("vk_pipelines.bin")), "system driver legacy");
+        check("Turnip_T30".equals(StorageScan.parseDriverName("vk_pipelines-Turnip_T30-fp0.bin")), "custom driver Turnip_T30");
+        check("Turnip-v32".equals(StorageScan.parseDriverName("vk_pipelines-Turnip-v32-fp0.bin")), "custom driver with hyphen");
+        check("Turnip".equals(StorageScan.parseDriverName("vk_pipelines-Turnip-fp0.bin")), "custom driver Turnip");
+        check(StorageScan.parseDriverName("vk_pipelines-fp0.bin.parts.s0000.bin") == null, "shard is not a base cache");
+        check(StorageScan.parseDriverName("vk_pipelines.keys") == null, "keys file is not a base cache");
+
+        String F = "0100000000004000";
+        File fBinSys = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin"), "12");
+        File fSysStamp = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin.lib"), "123");
+        File fSysParts = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin.parts"), "1234567890");
+        File fSysHeavy = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin.heavy"), "1");
+        File fSysShard = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin.parts.s0000.bin"), "1234");
+        File fSysTier1 = put(new File(ext, "temp/" + F + "/vk_pipelines-fp0.bin.parts.tier1_ok"), "ok");
+        File fKeys = put(new File(ext, "temp/" + F + "/vk_pipelines.keys"), "shared-keys");
+        File fCacheDir = put(new File(ext, "temp/" + F + "_cache0/c.bin"), "keep-cache0");
+        File fDrvShort = put(new File(ext, "temp/" + F + "/vk_pipelines-Turnip-fp0.bin"), "12345");
+        File fDrvShortLib = put(new File(ext, "temp/" + F + "/vk_pipelines-Turnip-fp0.bin.lib"), "1");
+        File fDrvLong = put(new File(ext, "temp/" + F + "/vk_pipelines-Turnip_T30-fp0.bin"), "12345678901234567890");
+        File fDrvLongParts = put(new File(ext, "temp/" + F + "/vk_pipelines-Turnip_T30-fp0.bin.parts"), "123456");
+        // Save guard inside temp/<D>: a symlink to a save named like a shader cache must be refused, and pickedInTemp stays untouched
+        File fSaveLink = new File(ext, "temp/" + D + "/vk_pipelines-fp0.bin");
+        Files.createSymbolicLink(fSaveLink.toPath(), saveA.toPath());
+        File fGuardedBin = put(new File(ext, "temp/" + D + "/vk_pipelines-Guarded-fp0.bin"), "g");
+        // Also protect a file explicitly registered as a save inside temp/<D>
+        StorageScan.Roots rGuard = new StorageScan.Roots(ext, files, cache, nb).save(saveA).save(pickedInTemp).save(picked).save(fGuardedBin);
+
+        java.util.Map<String, String> gameNames = new java.util.HashMap<>();
+        gameNames.put(F.toUpperCase(java.util.Locale.ROOT), "Test Game");
+        List<StorageScan.ShaderCacheEntry> sc = StorageScan.shaderCaches(rGuard, games, gameNames);
+        check(sc.size() == 3, "expected 3 driver cache entries (guarded and symlink refused): " + sc.size());
+        // Sorted by bytes descending: Turnip_T30 (26), System driver (22), Turnip (6)
+        check("Turnip_T30".equals(sc.get(0).driverName) && sc.get(0).bytes == 26 && !sc.get(0).tier1Ready && sc.get(0).files.size() == 2, "Turnip_T30 entry");
+        check("Test Game".equals(sc.get(0).gameName) && F.equals(sc.get(0).titleId), "gameName lookup");
+        check("System driver".equals(sc.get(1).driverName) && sc.get(1).bytes == 22 && sc.get(1).tier1Ready && sc.get(1).files.size() == 6, "System driver entry");
+        check("Turnip".equals(sc.get(2).driverName) && sc.get(2).bytes == 6 && !sc.get(2).tier1Ready && sc.get(2).files.size() == 2, "Turnip entry");
+        for (StorageScan.ShaderCacheEntry ce : sc) {
+            for (File f : ce.files) check(StorageScan.refuse(rGuard, f) == null, "shader cache file passes guard: " + f);
+        }
+
+        // Targeted deletion of Turnip removes ONLY Turnip files, leaving Turnip_T30, System driver, keys, _cache0, and saves untouched
+        StorageScan.Result delTurnip = StorageScan.delete(rGuard, StorageScan.shaderCacheItems(sc.get(2)));
+        check(delTurnip.problems.isEmpty(), "Turnip delete clean: " + delTurnip.problems);
+        check(!fDrvShort.exists() && !fDrvShortLib.exists(), "Turnip files deleted");
+        check(fDrvLong.isFile() && fDrvLongParts.isFile(), "Turnip_T30 untouched");
+        check(fBinSys.isFile() && fSysStamp.isFile() && fSysParts.isFile() && fSysHeavy.isFile() && fSysShard.isFile() && fSysTier1.isFile(), "System driver untouched");
+        check(fKeys.isFile() && fCacheDir.isFile(), "shared keys and _cache0 untouched");
+        check(fGuardedBin.isFile() && new File(pickedInTemp, "s.bin").isFile() && new File(saveA, "save.bin").isFile(), "saves and guarded file untouched");
         System.out.println("ok");
     }
 }
