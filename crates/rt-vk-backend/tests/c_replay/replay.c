@@ -503,9 +503,23 @@ bool meshes_recorded(void) { return any_recorded; }
 #define pn_nvn_rec_meshes meshes_recorded
 int vka_cpu_read(uint64_t a, void *out, size_t n) { EVENT(92, "cpu read"); hash(a); hash(n); guest_bytes(a, n, out); if (a % 64 < 32) memset((uint8_t *)out + 4, 0, 4); return a % 5 != 1; }
 void vka_dstate_moved(vka_dstate *to, const vka_dstate *from) { EVENT(93, "state copied"); hash(from == &S.d); hash(to != from); hash(to->chmask.mask == from->chmask.mask); }
+static int memu_state_op(uint32_t op) {
+    return op == OP_BIND_PROGRAM || op == OP_BIND_UBO || op == OP_BIND_UBO_SMALL || op == OP_BIND_SSBO || op == OP_BIND_TEX || op == OP_BIND_TEX1 || op == OP_BIND_SAMP || op == OP_BIND_IMG || op == OP_SET_TEX_POOL || op == OP_SET_SAMP_POOL || op == OP_PUSH_CONST;
+}
+static int rec_is_mesh(const uint8_t *p) {
+    op_hdr h; if (!p) return 0; memcpy(&h, p, 8);
+    if (h.op != OP_DRAW || h.size < 8) return 0;
+    p_draw t; return draw_rec(p + 8, h.size, &t) && t.prim == NVN_PRIM_MESH;
+}
+#ifdef NEW
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a) { EVENT(93, "state taken"); hash(d != &S.d); hash(op); hash_record(a); d->chmask.mask++; return 1; }
 int vka_memu_has(const uint8_t *p) { EVENT(94, "has"); hash_record(p); return rnd(3) != 0; }
 void vka_memu_cur(const uint8_t *p) { EVENT(94, "reached"); hash_record(p); }
+#else
+int vka_state_op(vka_dstate *d, uint32_t op, const void *a) { if (!memu_state_op(op)) return 1; EVENT(93, "state taken"); hash(d != &S.d); hash(op); hash_record(a); d->chmask.mask++; return 1; }
+int vka_memu_has(const uint8_t *p) { EVENT(94, "has"); hash_record(p); return rnd(3) != 0; }
+void vka_memu_cur(const uint8_t *p) { if (g_memu_cover && !rec_is_mesh(p)) return; EVENT(94, "reached"); hash_record(p); }
+#endif
 void vka_memu_bar_met(int kept) { EVENT(94, "barrier met"); hash(kept); }
 #ifdef NEW
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int i, int bars, int rc) {
