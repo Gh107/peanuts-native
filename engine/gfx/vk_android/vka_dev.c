@@ -1222,7 +1222,7 @@ out:
     return g;
 }
 void vka_gate_poll(void) {
-    if (g_gate_up <= 0 || !atomic_load_explicit(&g_gate_pend, memory_order_acquire)) return;
+    if (g_gate_up <= 0 || !atomic_load(&g_gate_pend)) return;
     pthread_mutex_lock(&g_gmu); if (g_gate_out < g_gate_in) { uint64_t f = vka_fp_host(NULL); gate_poll_locked(); vka_fp_back(f); } pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_cpu_wait(uint64_t fence) {   // (the gate thread looks: gate_poll_locked)
