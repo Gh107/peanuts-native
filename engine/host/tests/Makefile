@@ -747,8 +747,8 @@ MBED_OBJ = $(patsubst $(MBED)/library/%.c,$(B)/mbedtls/%.o,$(wildcard $(MBED)/li
 $(B)/mbedtls/%.o: $(MBED)/library/%.c | $(B)
 	@mkdir -p $(B)/mbedtls
 	$(CLANG) -O1 -w $(MBED_FLAGS) -c $< -o $@
-$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h $(GAME_H) $(MBED_OBJ) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) -lpthread
+$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(MBED_OBJ) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) $(call RT_LINK,horizon)
 .PHONY: pn-ssl-destroy
 pn-ssl-destroy: $(B)/t_pn_ssl_destroy
 	$(B)/t_pn_ssl_destroy
