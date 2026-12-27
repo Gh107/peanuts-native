@@ -77,8 +77,6 @@ const MEMU_STATE_OPS: u64 = (1u64 << OP_BIND_PROGRAM)
 
 /// `BIND_TEX1_NOBASE` (`nvn_obj.h`): masked out when reading `PBindTex1::stage`.
 const TEX1_NOBASE: i32 = 0x100;
-/// `OP_BIND_PROGRAM` stage bits read by `vka_memu_batch` (`d->bst[1]`, `d->bst[7]`, and task stage 6).
-const PROG_MESH_STAGES: i32 = (1 << 1) | (1 << 6) | (1 << 7);
 
 /// Last submission seen by `PnVkbMeshHost::before`, shared with the fast-exit check in `pn_vkb_mesh_before_draw`.
 static MESH_SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -496,23 +494,7 @@ fn memu_state_stage_mask(r: &Record) -> Option<u8> {
                     Some(STAGE_MASK_BOTH)
                 }
             }
-            OP_BIND_PROGRAM => {
-                if r.size < 20 {
-                    return Some(STAGE_MASK_BOTH);
-                }
-                let stages = r
-                    .payload()
-                    .cast::<u8>()
-                    .add(std::mem::offset_of!(PBindProgram, stages))
-                    .cast::<i32>()
-                    .read_unaligned();
-                if (stages & PROG_MESH_STAGES) == 0 {
-                    None
-                } else {
-                    Some(STAGE_MASK_BOTH)
-                }
-            }
-            OP_SET_TEX_POOL | OP_SET_SAMP_POOL => Some(STAGE_MASK_BOTH),
+            OP_BIND_PROGRAM | OP_SET_TEX_POOL | OP_SET_SAMP_POOL => Some(STAGE_MASK_BOTH),
             _ => None,
         }
     }
@@ -2981,17 +2963,17 @@ mod tests {
             );
         }
 
-        // OP_BIND_PROGRAM keeps only when any of stages 1, 6, or 7 is set.
-        for (stages, want) in [
-            (0i32, None),
-            (1 << 0, None),
-            (1 << 2, None),
-            (1 << 5, None),
-            ((1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5), None),
-            (1 << 1, Some(STAGE_MASK_BOTH)),
-            (1 << 6, Some(STAGE_MASK_BOTH)),
-            (1 << 7, Some(STAGE_MASK_BOTH)),
-            ((1 << 0) | (1 << 1), Some(STAGE_MASK_BOTH)),
+        // OP_BIND_PROGRAM stays shared (STAGE_MASK_BOTH) for c_replay parity with the old C look.
+        for stages in [
+            0i32,
+            1 << 0,
+            1 << 2,
+            1 << 5,
+            (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5),
+            1 << 1,
+            1 << 6,
+            1 << 7,
+            (1 << 0) | (1 << 1),
         ] {
             let (buf, r) = make_rec(OP_BIND_PROGRAM, &PBindProgram { prog: 0, stages });
             assert_eq!(
@@ -2999,7 +2981,7 @@ mod tests {
                     at: buf.as_ptr(),
                     ..r
                 }),
-                want,
+                Some(STAGE_MASK_BOTH),
                 "stages={stages:#x}"
             );
         }
