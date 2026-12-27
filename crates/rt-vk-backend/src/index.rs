@@ -38,7 +38,14 @@ pub struct PnVkbIndex {
 }
 
 impl PnVkbIndex {
-    fn bind(&mut self, buf: *mut c_void, at: u64, size: u64, ty: i32, flags: u32) -> u32 {
+    pub(crate) fn bind(
+        &mut self,
+        buf: *mut c_void,
+        at: u64,
+        size: u64,
+        ty: i32,
+        flags: u32,
+    ) -> u32 {
         let has = |flag| flags & flag != 0;
         // the older call has no size
         let size = if has(PN_VKB_DRAW_INDEX_RANGE) {
@@ -65,7 +72,7 @@ impl PnVkbIndex {
         }
     }
 
-    fn draw(&mut self, f: &PnVkbFacts, run: u64, buf: *mut c_void, at: u64) -> u32 {
+    pub(crate) fn draw(&mut self, f: &PnVkbFacts, run: u64, buf: *mut c_void, at: u64) -> u32 {
         let (ty, width) = match f.index_type {
             0 => (VK_UINT8, 1),
             1 => (VK_UINT16, 2),
