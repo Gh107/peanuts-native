@@ -1,10 +1,4 @@
-// Draws and dispatches of the Vulkan replay: nvn_mtl.m's draw path on Vulkan. vka_exec.c walks the records; state records land in the queue's vka_dstate (vka_state_op),
-// and each draw resolves its program to shaders (vka_shader.c), opens the dynamic-rendering pass of the bound targets if none is open, takes a pipeline keyed on the state
-// Vulkan cannot set dynamically here (vka_pso.c), writes set 0 from the binding records (vka_bind.c's walker: push descriptors when they fit, else a set from the submission
-// slot's pool), sets the dynamic state and draws. The pass stays open across draws and closes at anything else (vka_rp_end), followed by a full barrier.
-// What is not here yet, each logged once: SINT attachments and integer vertex formats (no variants), line loops and quads through indirect draws,
-// tessellation's patch size, texel buffers, viewport swizzles other than a y flip
-// PEANUTS: transform feedback from the vertex stage is captured (vka_tf.c); from a geometry stage, or of an indirect draw, it is not (logged once)
+// Draws and dispatches of the Vulkan replay (state -> shaders -> dynamic-rendering pass -> set 0 -> draw).
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_hal.h"
@@ -2241,6 +2235,8 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     return 1;
 }
 static void memu_bind_arena(void);
+void pn_vkb_pool_prefetch_compute(void *cmd, const PnVkbRes *res, uint32_t n, uint64_t fence, uint64_t gw_seq, const uint8_t *push_cs, size_t push_sz, int (*read_ubo)(uint64_t, uint64_t, void *), uint64_t (*make_view)(int, void *, uint8_t, int, uint32_t *));
+static uint64_t cs_make_view_cb(int id, void *cb, uint8_t dim, int st, uint32_t *lay) { return (uint64_t)(uintptr_t)vka_tex_id_view(id, (VkCommandBuffer)cb, dim, st, (VkImageLayout *)lay); }
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
     g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_retire_fence();
     g_bs_fbl = g_bs_fast = 0;
@@ -2281,13 +2277,15 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
             else all_cached = 0;
         } else {
             all_cached = 0;
+            if (st == 5 && bp == VK_PIPELINE_BIND_POINT_COMPUTE && (g_wk.pool[5] & VKA_POOL_READS))
+                pn_vkb_pool_prefetch_compute(g_cb, (const PnVkbRes *)g_wk.r[5], (uint32_t)n, vka_retire_fence(), vka_tex_gw_other(), d->b.push[1], DMSH_PUSH_SIZE, vka_tex_gw_read, cs_make_view_cb);
             if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
         }
     }
     g_bs_fast = all_cached;
     if (g_prof) g_ps[1] += cntvct() - t1_;
-    if (sh[2] && sh[2]->gs_fx > 0 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {   // the claim words, zeroed (vka_spv_gs_claim); bound also when the draw takes no claim (the layout has them)
-        if (g_w.n == VKA_DESC_MAX) { VRED_ONCE("more than %d descriptors in one draw", (int)VKA_DESC_MAX); return 0; }   // PEANUTS: VKA_DESC_MAX
+    if (sh[2] && sh[2]->gs_fx > 0 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+        if (g_w.n == VKA_DESC_MAX) { VRED_ONCE("more than %d descriptors in one draw", (int)VKA_DESC_MAX); return 0; }
         VkDeviceSize n = 4 * (VkDeviceSize)(g_claim_words ? g_claim_words : 1); vka_span cs;
         if (!vka_scratch(n, V.sb_align, &cs)) return 0;
         memset(cs.ptr, 0, (size_t)n);
@@ -2295,13 +2293,9 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
         g_w.bi[k] = (VkDescriptorBufferInfo){cs.buf, cs.off, n};
         g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = VKA_GS_CLAIM_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &g_w.bi[k]};
     }
-    if (sh[0] && sh[0]->memu == 2 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) memu_bind_arena();   // a mesh draw through compute: the arena it draws (vka_memu_draw.inc)
+    if (sh[0] && sh[0]->memu == 2 && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) memu_bind_arena();
     return sets_push(lay, bp, any_pool);
 }
-// PEANUTS begin: resolution scale: the stages of this draw or dispatch whose shader fetches by pixel (vka_shader.rs_fetch): their plain 2D textures (not arrays, not
-// multisampled) that it fetches from or sizes by pixel (vka_shader.rs_fb; one it only samples reads right at any scale, #703) are all scaled images or none is, for
-// rs_support's one factor. A mix scales the scaled ones down for good (RS_WHY_FETCH_MIX), outside any pass.
-// After make_images (every image exists), from the walk
 static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = sh[st]; if (!s || !s->rs_fetch || (st == 1 && d->rast_discard)) continue;
@@ -3252,7 +3246,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         else R.dread = 1;
     }
     if (depth_writes(d)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
-    if (!R.swrite && draw_writes(sh, d)) R.swrite = 1;   // (a game barrier in this pass from now on ends it: vka_rp_game_barrier)
+    if (!R.swrite && draw_writes(sh, d)) R.swrite = 1;
     if (!R.sread && draw_reads_img(sh, d)) R.sread = 1;
     d->b.samples = R.samples;
     if (g_fs_sub) { int rg = vka_shader_tex_range(g_fs_sub);   // a texture retype starts from the library's module, not the moved inputs: not drawn (the colour draw then tests LEQUAL)
