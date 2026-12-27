@@ -81,7 +81,13 @@ const ONE: [bool; 8] = [true, true, true, true, false, false, false, false];
 fn stages_pin_what_the_library_is_right_for() {
     // Qualcomm's fixed 64: as built in every stage that has the operations
     let mut h = host();
-    assert_eq!(Stages::of(&h, 64), Stages::default());
+    assert_eq!(
+        Stages::of(&h, 64),
+        Stages {
+            lib_lanes: 64,
+            ..Stages::default()
+        }
+    );
     h.c.subgroup_stages = 0x30;
     assert_eq!(Stages::of(&h, 64).one, ONE);
     // Turnip on the Adreno 840: 128 lanes, 64 to 128, pixel and compute stages pinnable
@@ -615,4 +621,117 @@ fn abi_compat_kind_numbers_match_c_header() {
     assert_eq!(SAMP_DYN, 24);
     assert_eq!(IMG_UBO, 25);
     assert_eq!(SAMP_RAW, 16);
+}
+
+fn half_shuffle_compute_form() -> Vec<u32> {
+    let op = |opcode: u32, args: &[u32]| {
+        let mut v = Vec::with_capacity(args.len() + 1);
+        v.push((((args.len() + 1) as u32) << 16) | opcode);
+        v.extend_from_slice(args);
+        v
+    };
+    let mut w = vec![0x0723_0203, 0x0001_0300, 0, 20, 0];
+    w.extend(op(17, &[1])); // OpCapability Shader
+    w.extend(op(17, &[65])); // OpCapability GroupNonUniformShuffle
+    w.extend(op(14, &[0, 1])); // OpMemoryModel Logical GLSL450
+    w.extend(op(15, &[5, 11, 0x6e69_616d, 0, 7])); // OpEntryPoint GLCompute
+    w.extend(op(16, &[11, 17, 64, 1, 1])); // LocalSize 64x1x1
+    w.extend(op(71, &[7, 11, 41])); // BuiltIn SubgroupLocalInvocationId
+    w.extend(op(19, &[1])); // void
+    w.extend(op(33, &[2, 1])); // fn()
+    w.extend(op(21, &[3, 32, 0])); // u32
+    w.extend(op(22, &[4, 32])); // f32
+    w.extend(op(32, &[5, 1, 3])); // ptr Input u32
+    w.extend(op(59, &[5, 7, 1])); // lane var
+    w.extend(op(43, &[3, 8, 3])); // Subgroup scope
+    w.extend(op(43, &[3, 9, 0xffff_ffe0])); // half mask
+    w.extend(op(43, &[3, 10, 7])); // k = 7
+    w.extend(op(43, &[4, 12, 1.0f32.to_bits()])); // value
+    w.extend(op(54, &[1, 11, 0, 2])); // OpFunction
+    w.extend(op(248, &[13])); // OpLabel
+    w.extend(op(61, &[3, 14, 7])); // OpLoad lane
+    w.extend(op(199, &[3, 15, 14, 9])); // lane & 0xffffffe0
+    w.extend(op(197, &[3, 16, 15, 10])); // (lane & ~31) | 7
+    w.extend(op(345, &[4, 17, 8, 12, 16])); // OpGroupNonUniformShuffle
+    w.extend(op(253, &[])); // OpReturn
+    w.extend(op(56, &[])); // OpFunctionEnd
+    w
+}
+
+fn count_spv_op(w: &[u32], opcode: u32) -> usize {
+    let mut n = 0;
+    let mut i = 5;
+    while i < w.len() {
+        let len = (w[i] >> 16) as usize;
+        if (w[i] & 0xffff) == opcode {
+            n += 1;
+        }
+        i += len;
+    }
+    n
+}
+
+#[test]
+fn half_bcast_checks_effective_subgroup_size_and_library_lanes() {
+    let lib = image(MS, F_SUBGROUP, Vec::new(), half_shuffle_compute_form(), &[BASE]);
+    let recipe = PnModuleRecipe {
+        kind: PN_MODULE_COMPUTE_FORM,
+        ..Default::default()
+    };
+    let run = |m: &Maker| m.words(&lib.shader(), &recipe, None, None).words.unwrap().unwrap();
+
+    // 1. Adreno 840 Turnip style: reports 128 (64-128), CS pinned to 64, 64-lane library -> RUNS.
+    let mut h = host();
+    h.defaults.half_bcast = true;
+    (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (128, 64, 128);
+    (h.c.subgroup_stages, h.c.subgroup_req_stages) = (0x30, 0x30);
+    h.cfg.subgroup_pin = 1;
+    let m = Maker::new(h);
+    m.library(64);
+    assert_eq!(m.stages().pin[usize::from(CS)], 64);
+    let out = run(&m);
+    assert_eq!(count_spv_op(&out, 337), 2);
+    assert_eq!(count_spv_op(&out, 345), 0);
+
+    // 2. Reports 64 (32-64), CS pinned to 32, 32-lane library -> SKIPPED.
+    let mut h = host();
+    h.defaults.half_bcast = true;
+    (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (64, 32, 64);
+    (h.c.subgroup_stages, h.c.subgroup_req_stages) = (0x30, 0x30);
+    h.cfg.subgroup_pin = 1;
+    let m = Maker::new(h);
+    m.library(32);
+    assert_eq!(m.stages().pin[usize::from(CS)], 32);
+    let out = run(&m);
+    assert_eq!(count_spv_op(&out, 337), 0);
+    assert_eq!(count_spv_op(&out, 345), 1);
+
+    // 3. Fixed 64 (pin = 0), 64-lane library -> RUNS.
+    let mut h = host();
+    h.defaults.half_bcast = true;
+    (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (64, 64, 64);
+    let m = Maker::new(h);
+    m.library(64);
+    assert_eq!(m.stages().pin[usize::from(CS)], 0);
+    let out = run(&m);
+    assert_eq!(count_spv_op(&out, 337), 2);
+    assert_eq!(count_spv_op(&out, 345), 0);
+
+    // 4. 32-lane library even when CS pin is forced to 64 -> SKIPPED.
+    let mut h = host();
+    h.defaults.half_bcast = true;
+    (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (128, 64, 128);
+    (h.c.subgroup_stages, h.c.subgroup_req_stages) = (0x30, 0x30);
+    let m = Maker::new(h);
+    {
+        let mut plan = m.plan.lock().unwrap();
+        plan.0 = Stages {
+            lib_lanes: 32,
+            pin: [0, 0, 0, 0, 0, 64, 0, 0],
+            one: [false; 8],
+        };
+    }
+    let out = run(&m);
+    assert_eq!(count_spv_op(&out, 337), 0);
+    assert_eq!(count_spv_op(&out, 345), 1);
 }
