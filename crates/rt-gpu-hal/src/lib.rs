@@ -9,6 +9,7 @@ fn log(line: &str) {
 }
 
 pub mod adaptive;
+pub mod bcn;
 pub mod budget;
 pub mod caps_off;
 pub mod clear_readback;

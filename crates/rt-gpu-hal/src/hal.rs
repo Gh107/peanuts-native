@@ -3,6 +3,10 @@
 // Multi-GPU HAL backend classification, memory strategy selection, quirk bitflags, and LSFG defaults
 // refactored from engine/gfx/vk_android/vka_hal.c and vka_readiness.c (igawa6).
 
+pub use crate::bcn::{
+    bcn_mode_name, bcn_needs_fallback, bcn_nvn_bit, pn_hal_bcn_mode_name, pn_hal_bcn_needs_fallback,
+    pn_hal_bcn_nvn_bit,
+};
 use core::ffi::{CStr, c_char};
 
 /// Vulkan driver IDs matching `VkDriverId`.
@@ -284,24 +288,6 @@ pub fn lsfg_defaults_for_backend(
     }
 }
 
-pub const fn bcn_nvn_bit(nvn_format: i32) -> u8 {
-    match nvn_format {
-        0x41 | 0x42 | 0x45 | 0x46 => 1 << 0,
-        0x43 | 0x47 => 1 << 1,
-        0x44 | 0x48 => 1 << 2,
-        0x49 | 0x4A => 1 << 3,
-        0x4B | 0x4C => 1 << 4,
-        0x4F | 0x50 => 1 << 5,
-        0x4D | 0x4E => 1 << 6,
-        _ => 0,
-    }
-}
-
-pub const fn bcn_needs_fallback(effective_mask: u8, nvn_format: i32) -> bool {
-    let bit = bcn_nvn_bit(nvn_format);
-    bit != 0 && (effective_mask & bit) == 0
-}
-
 pub const fn tex_cache_cap_mb(
     device_tier: PnDeviceTier,
     tex_cache_budget_mb: u32,
@@ -356,15 +342,7 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
         PnMemStrategy::ShadowBufferPool
     };
 
-    let effective_bcn_mask = if input.force_bcn_fallback {
-        PN_BCN_MASK_NONE
-    } else if input.bcn_mask_probed {
-        input.bcn_native_mask & PN_BCN_MASK_ALL
-    } else if input.has_bcn_native {
-        PN_BCN_MASK_ALL
-    } else {
-        PN_BCN_MASK_NONE
-    };
+    let effective_bcn_mask = crate::bcn::effective_mask(input);
     let bcn_native = effective_bcn_mask != 0;
     let bcn_fallback = effective_bcn_mask != PN_BCN_MASK_ALL;
 
@@ -576,32 +554,6 @@ pub extern "C" fn pn_hal_backend_name(backend: PnGpuBackend) -> *const c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_mem_strategy_name(strategy: PnMemStrategy) -> *const c_char {
     mem_strategy_name(strategy).as_ptr()
-}
-
-/// How BCn textures are sampled, for the log: `software-forced` (`DM_VK_FORCE_BCN_FALLBACK`), `software` (no format
-/// native), `native` (every one) or `partial`.
-pub fn bcn_mode_name(forced: bool, native_mask: u8) -> &'static CStr {
-    match (forced, native_mask & PN_BCN_MASK_ALL) {
-        (true, _) => c"software-forced",
-        (false, PN_BCN_MASK_NONE) => c"software",
-        (false, PN_BCN_MASK_ALL) => c"native",
-        _ => c"partial",
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_bcn_mode_name(forced: bool, native_mask: u8) -> *const c_char {
-    bcn_mode_name(forced, native_mask).as_ptr()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_bcn_nvn_bit(nvn_format: i32) -> u8 {
-    bcn_nvn_bit(nvn_format)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hal_bcn_needs_fallback(effective_mask: u8, nvn_format: i32) -> bool {
-    bcn_needs_fallback(effective_mask, nvn_format)
 }
 
 #[unsafe(no_mangle)]

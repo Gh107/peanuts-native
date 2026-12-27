@@ -464,11 +464,10 @@ static int init_once(void) {
         VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
         VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK,
     };
-    const VkFormatFeatureFlags bcn_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     for (size_t i = 0; i < sizeof bcn_req / sizeof *bcn_req; i++) {
         VkFormatProperties fp;
         vk.vkGetPhysicalDeviceFormatProperties(V.pd, bcn_req[i], &fp);
-        if ((fp.optimalTilingFeatures & bcn_feats) == bcn_feats) bcn_mask |= (uint8_t)(1u << i);
+        bcn_mask |= pn_hal_bcn_probe_bit((uint32_t)i, fp.optimalTilingFeatures);
     }
     int bcn_native = bcn_mask != 0u;
     int has_d24_s8 = 0;
