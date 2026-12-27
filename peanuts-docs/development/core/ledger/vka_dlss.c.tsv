@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-135	note	recorded between the game's dispatches (vka_exec.c dlss_eval): the next dispatch pushes again (vka_draw.c push_same), as after nf_pass	obsolete	Inline call-site pointer on vka_dyn_invalidate() in dpass (vka_dlss.c:111).	w23	dpass
+135	note	recorded between the game's dispatches (vka_exec.c dlss_eval): the next dispatch pushes again (vka_draw.c push_same), as after nf_pass	open			dpass
 -	PEANUTS	PEANUTS(upstream-candidate): recorded between the game's dispatches (vka_exec.c dlss_eval): the next dispatch pushes again (vka_draw.c push_same), as after nf_pass	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		dpass

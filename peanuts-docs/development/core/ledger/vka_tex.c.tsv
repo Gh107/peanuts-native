@@ -46,7 +46,7 @@ line	ref	note	disposition	proof	phase	function
 1344	PEANUTS	PEANUTS: report the format actually bound after format-list fallback; neither the registration nor the shader's requested class is sufficient to choose a sampler.	open			image_view
 1351	PEANUTS	PEANUTS: by the texture's size for a scaled image (DM_RES_SCALE)	test	crates/rt-texture/tests/viewlearn_tests.rs::an_image_takes_its_size_s_pairs_and_with_image_intent_those_for_every_size: verifies size-keyed view-format learning (vka_tex.c:1340 selects logical d.width/d.height when im->rsc is set in C).	w23	image_view
 1359	PEANUTS	PEANUTS	obsolete	Bare PEANUTS marker in image_view (vka_tex.c:1348).	w20	image_view
-1362	PEANUTS	PEANUTS: also on a view cache hit	obsolete	Inline assignment label on *actual = fmt in image_view (vka_tex.c:1351).	w23	image_view
+1362	PEANUTS	PEANUTS: also on a view cache hit	open			image_view
 1383	PEANUTS	PEANUTS	obsolete	Bare PEANUTS marker on image_view tail return (vka_tex.c:1372).	w20	vka_view
 1389	PEANUTS	PEANUTS: DM_VK_REUP_SAME: the image's content is this upload's now (same_note sets the hashes again after a tracked one)	open			upload
 1390	PEANUTS	PEANUTS: the storage's texels are the texture's size: a scaled image is made 1x first (vka_resscale.inc); when that cannot be done now, the upload is left out	open			upload
