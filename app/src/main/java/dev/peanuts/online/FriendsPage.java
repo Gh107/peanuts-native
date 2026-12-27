@@ -3,15 +3,22 @@ package dev.peanuts.online;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -42,18 +49,31 @@ final class FriendsPage {
     static final NextendoAccount.Answer BROKE = new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, null, null);
     private static java.lang.ref.WeakReference<AlertDialog> open = new java.lang.ref.WeakReference<>(null);
 
+    private static final int[] AVATAR_COLORS = {
+        0xFF2B4A6F, 0xFF5A3E6B, 0xFF2F5E4E, 0xFF6B4423,
+        0xFF7A3B3B, 0xFF3A5A6B, 0xFF565A2F, 0xFF4A4063
+    };
+
     static void open(Activity a, OnlineProvider provider, String uid, String userName) {
-        LocalPage p = new LocalPage(a, OnlineText.FRIENDS, userName, false).themed();
+        LocalPage p = new LocalPage(a, OnlineText.FRIENDS, userName, false).secondScreen().themed();
+        Configuration cf = a.getResources().getConfiguration();
+        boolean wide = cf.screenWidthDp >= 600 && cf.screenWidthDp >= cf.screenHeightDp * 1.25f;
         LinearLayout body = new LinearLayout(a);
         body.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(p.main, body, 4);
+        if (wide) {
+            p.width(1100);
+            body.setPadding(0, PUi.dp(a, 4), 0, 0);
+            p.fixed(body);
+        } else {
+            PUi.add(p.main, body, 4);
+        }
         Runnable[] again = new Runnable[1];
-        again[0] = () -> load(a, provider, body, uid, again[0]);
+        again[0] = () -> load(a, provider, body, uid, wide, again[0]);
         again[0].run();
         p.show(null);
     }
 
-    private static void load(Activity a, OnlineProvider provider, LinearLayout body, String uid, Runnable again) {
+    private static void load(Activity a, OnlineProvider provider, LinearLayout body, String uid, boolean wide, Runnable again) {
         Context app = a.getApplicationContext();
         read(a, provider, body, uid, again, "pn-online-friends", () -> {
             NextendoAccount.Answer l = provider.friendsLists(app, uid);
@@ -71,7 +91,7 @@ final class FriendsPage {
             }
             List<NextendoFriends.Person> finalBlocked = blocked;
             Map<Long, Long> finalSeen = seen;
-            return () -> lay(a, provider, body, uid, lists, finalBlocked, finalSeen, again);
+            return () -> lay(a, provider, body, uid, wide, lists, finalBlocked, finalSeen, again);
         });
     }
 
@@ -95,9 +115,15 @@ final class FriendsPage {
 
     private static void ring(Activity a, LinearLayout body) {
         body.removeAllViews();
+        LinearLayout wrap = new LinearLayout(a);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER);
+        int pad = PUi.dp(a, 32);
+        wrap.setPadding(pad, pad, pad, pad);
         ProgressBar ring = PUi.progress(a);
         ring.setIndeterminate(true);
-        body.addView(ring, PUi.wrap());
+        wrap.addView(ring, PUi.wrap());
+        body.addView(wrap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private static void keepFocus(LinearLayout body) {
@@ -166,21 +192,151 @@ final class FriendsPage {
         d.show();
     }
 
-    private static void lay(Activity a, OnlineProvider provider, LinearLayout body, String uid, NextendoFriends.Lists l, List<NextendoFriends.Person> blocked, Map<Long, Long> seen, Runnable again) {
+    private static int raised(Context c) {
+        int card = PUi.col(c, R.color.pn_card), tint = PUi.col(c, R.color.pn_tint);
+        float t = 0.35f;
+        return Color.rgb(Math.round(Color.red(card) + (Color.red(tint) - Color.red(card)) * t),
+                Math.round(Color.green(card) + (Color.green(tint) - Color.green(card)) * t),
+                Math.round(Color.blue(card) + (Color.blue(tint) - Color.blue(card)) * t));
+    }
+
+    private static TextView pill(Context c, String text, int colorRes) {
+        TextView t = PUi.text(c, text, 12.5f, colorRes, 600);
+        int col = PUi.col(c, colorRes);
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, (col & 0x00FFFFFF) | 0x24000000, PUi.dp(c, 10), 0, 0));
+        t.setPadding(PUi.dp(c, 10), PUi.dp(c, 4), PUi.dp(c, 10), PUi.dp(c, 4));
+        t.setSingleLine(true);
+        return t;
+    }
+
+    private static View heading(Context c, String icon, String title, int count) {
+        LinearLayout h = PUi.row(c);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(PUi.dp(c, 4), 0, 0, 0);
+        ImageView i = new ImageView(c);
+        i.setImageDrawable(Icons.get(c, icon, Icons.Ink.NORMAL));
+        i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        h.addView(i, new LinearLayout.LayoutParams(PUi.dp(c, 18), PUi.dp(c, 18)));
+        TextView t = PUi.text(c, title, 16, R.color.pn_text, 700);
+        t.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams lp = PUi.wrap();
+        lp.leftMargin = PUi.dp(c, 9);
+        h.addView(t, lp);
+        if (count >= 0) {
+            LinearLayout.LayoutParams cl = PUi.wrap();
+            cl.leftMargin = PUi.dp(c, 8);
+            h.addView(pill(c, String.valueOf(count), R.color.pn_text_2), cl);
+        }
+        return h;
+    }
+
+    private static View rule(Context c) {
+        View v = PUi.divider(c);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, PUi.dp(c, 1)));
+        lp.leftMargin = lp.rightMargin = PUi.dp(c, 12);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private static void actionIcon(Context c, PUi.Action b, String name) {
+        Drawable d = Icons.get(c, name, Icons.Ink.NORMAL);
+        if (d == null) return;
+        d.mutate().setTint(b.label.getCurrentTextColor());
+        b.icon.setImageDrawable(d);
+        b.icon.setVisibility(View.VISIBLE);
+    }
+
+    private static void lay(Activity a, OnlineProvider provider, LinearLayout body, String uid, boolean wide, NextendoFriends.Lists l, List<NextendoFriends.Person> blocked, Map<Long, Long> seen, Runnable again) {
         Context app = a.getApplicationContext();
         String pName = provider.displayName();
-        LinearLayout top = PUi.row(a);
-        top.setGravity(Gravity.CENTER_VERTICAL);
         String mine = provider.friendCode(a, uid);
-        top.addView(PUi.small(a, mine == null ? "" : NextendoText.yourCode(mine)), PUi.weight());
-        View add = PUi.button(a, OnlineText.ADD_FRIEND, PUi.Kind.PRIMARY, Feel.button(v -> addFriend(a, provider, body, uid, again)));
-        top.addView(add, PUi.wrap());
-        PUi.add(body, top, 0);
+        int friendsCount = l.friends.size();
+        int onlineCount = 0;
+        for (NextendoFriends.Person x : l.friends) if (status(x) > 0) onlineCount++;
+        int reqCount = l.requests.size();
+
+        // ---- Summary & actions card ----
+        LinearLayout summary = new LinearLayout(a);
+        summary.setOrientation(LinearLayout.VERTICAL);
+        summary.setBackground(ThemeParts.surface(a, ThemeParts.Part.CARD, raised(a), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
+        int sp = PUi.dp(a, 18);
+        summary.setPadding(sp, sp, sp, sp);
+
+        LinearLayout head = PUi.row(a);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tile = PUi.text(a, "", 17, R.color.pn_text, 400);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 12), 0, 0));
+        tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Icons.tile(tile, "users");
+        head.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 42), PUi.dp(a, 42)));
+        LinearLayout titleCol = new LinearLayout(a);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(PUi.dp(a, 12), 0, 0, 0);
+        titleCol.addView(PUi.text(a, pName, 19, R.color.pn_text, 800));
+        String attr = provider.attributionLine();
+        if (attr != null && !attr.isEmpty()) PUi.add(titleCol, PUi.text(a, attr, 12, R.color.pn_text_2, 400), 2);
+        head.addView(titleCol, PUi.weight());
+        summary.addView(head, PUi.fill());
+
+        LinearLayout pills = PUi.row(a);
+        pills.addView(pill(a, friendsCount + (friendsCount == 1 ? " friend" : " friends"), R.color.pn_text_2), PUi.wrap());
+        if (onlineCount > 0) {
+            LinearLayout.LayoutParams pl = PUi.wrap();
+            pl.leftMargin = PUi.dp(a, 6);
+            pills.addView(pill(a, onlineCount + " online", R.color.pn_leaf), pl);
+        }
+        if (reqCount > 0) {
+            LinearLayout.LayoutParams pl = PUi.wrap();
+            pl.leftMargin = PUi.dp(a, 6);
+            pills.addView(pill(a, reqCount + " pending", R.color.pn_accent), pl);
+        }
+        PUi.add(summary, pills, 12);
+
+        if (mine != null && !mine.isEmpty()) {
+            LinearLayout codeBox = PUi.inner(a, R.color.pn_tint);
+            TextView lbl = PUi.text(a, OnlineText.YOUR_FRIEND_CODE, 11, R.color.pn_text_2, 700);
+            lbl.setAllCaps(true);
+            lbl.setLetterSpacing(0.06f);
+            codeBox.addView(lbl);
+            TextView val = PUi.text(a, mine, 18, R.color.pn_text, 800);
+            val.setLetterSpacing(0.03f);
+            val.setSingleLine(true);
+            val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            PUi.add(codeBox, val, 2);
+            PUi.add(summary, codeBox, 12);
+        }
+
+        PUi.Action add = PUi.action(a, 0, OnlineText.ADD_FRIEND, PUi.Kind.PRIMARY, Feel.button(v -> addFriend(a, provider, body, uid, again)));
+        actionIcon(a, add, "add");
+        add.setMinimumHeight(PUi.dp(a, 48));
+        PUi.Action refresh = PUi.action(a, 0, OnlineText.REFRESH, PUi.Kind.TONAL, Feel.button(v -> again.run()));
+        actionIcon(a, refresh, "sync");
+        refresh.setMinimumHeight(PUi.dp(a, 48));
+
+        if (wide) {
+            summary.addView(PUi.spacer(a), new LinearLayout.LayoutParams(1, 0, 1));
+            PUi.add(summary, add, 14);
+            PUi.add(summary, refresh, 8);
+        } else {
+            LinearLayout btns = PUi.row(a);
+            btns.addView(add, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            rl.leftMargin = PUi.dp(a, 10);
+            btns.addView(refresh, rl);
+            PUi.add(summary, btns, 14);
+        }
+
+        // ---- Right lists column ----
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
 
         if (!l.requests.isEmpty()) {
-            PUi.add(body, PUi.section(a, OnlineText.FRIENDS_REQUESTS), 18);
+            list.addView(heading(a, "users", OnlineText.FRIENDS_REQUESTS, l.requests.size()));
             LinearLayout card = PUi.listCard(a);
-            for (NextendoFriends.Person x : l.requests) {
+            for (int i = 0; i < l.requests.size(); i++) {
+                if (i > 0) card.addView(rule(a));
+                NextendoFriends.Person x = l.requests.get(i);
                 LinearLayout r = row(a, x, OnlineText.WANTS_TO_BE_FRIENDS);
                 r.setTag(x.pid);
                 String n = x.shown();
@@ -192,37 +348,65 @@ final class FriendsPage {
                         () -> provider.friendsAct(app, uid, NextendoFriends.DECLINE, x.pid, new Confirmed(NextendoFriends.DECLINE, x.pid, null)), again))), dl);
                 card.addView(r, PUi.fill());
             }
-            PUi.add(body, card, 6);
+            PUi.add(list, card, 6);
         }
 
-        PUi.add(body, PUi.section(a, OnlineText.FRIENDS), 18);
-        if (l.friends.isEmpty()) PUi.add(body, PUi.body(a, OnlineText.noFriends(pName)), 6);
-        else {
+        PUi.add(list, heading(a, "users", OnlineText.FRIENDS, friendsCount), list.getChildCount() > 0 ? 18 : 0);
+        if (l.friends.isEmpty()) {
+            LinearLayout empty = PUi.card(a);
+            LinearLayout er = PUi.row(a);
+            er.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView ei = new ImageView(a);
+            ei.setImageDrawable(Icons.get(a, "users", Icons.Ink.NORMAL));
+            ei.setAlpha(0.6f);
+            ei.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            er.addView(ei, new LinearLayout.LayoutParams(PUi.dp(a, 24), PUi.dp(a, 24)));
+            TextView et = PUi.body(a, OnlineText.noFriends(pName));
+            LinearLayout.LayoutParams el = PUi.weight();
+            el.leftMargin = PUi.dp(a, 12);
+            er.addView(et, el);
+            empty.addView(er, PUi.fill());
+            PUi.add(list, empty, 6);
+        } else {
             LinearLayout card = PUi.listCard(a);
-            for (NextendoFriends.Person x : NextendoFriends.ordered(l.friends, seen)) {
+            List<NextendoFriends.Person> ordered = NextendoFriends.ordered(l.friends, seen);
+            for (int i = 0; i < ordered.size(); i++) {
+                if (i > 0) card.addView(rule(a));
+                NextendoFriends.Person x = ordered.get(i);
                 LinearLayout r = row(a, x, line(x));
+                ImageView ch = new ImageView(a);
+                ch.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
+                ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                r.addView(ch, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
                 r.setTag(x.pid);
                 r.setFocusable(true);
                 r.setClickable(true);
-                r.setBackground(ThemeParts.pressable(a, ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, PUi.dp(a, 14), 0, 0));
+                r.setBackground(ThemeParts.pressable(a, ThemeParts.Part.ROW, Color.TRANSPARENT, PUi.dp(a, 14), 0, 0));
                 r.setOnClickListener(Feel.row(v -> friend(a, provider, body, uid, x, again)));
                 card.addView(r, PUi.fill());
             }
-            PUi.add(body, card, 6);
-            if (l.cut) PUi.add(body, PUi.small(a, OnlineText.listCut(pName)), 6);
+            PUi.add(list, card, 6);
+            if (l.cut) PUi.add(list, PUi.small(a, OnlineText.listCut(pName)), 6);
         }
 
         if (!l.sent.isEmpty()) {
-            PUi.add(body, PUi.section(a, OnlineText.FRIENDS_SENT), 18);
+            PUi.add(list, heading(a, "clock", OnlineText.FRIENDS_SENT, l.sent.size()), 18);
             LinearLayout card = PUi.listCard(a);
-            for (NextendoFriends.Person x : l.sent) card.addView(row(a, x, OnlineText.WAITING_FOR_ANSWER), PUi.fill());
-            PUi.add(body, card, 6);
+            for (int i = 0; i < l.sent.size(); i++) {
+                if (i > 0) card.addView(rule(a));
+                LinearLayout r = row(a, l.sent.get(i), OnlineText.WAITING_FOR_ANSWER);
+                r.addView(pill(a, OnlineText.PENDING, R.color.pn_accent), PUi.wrap());
+                card.addView(r, PUi.fill());
+            }
+            PUi.add(list, card, 6);
         }
 
         if (provider.has(OnlineCapability.BLOCK_LIST) && !blocked.isEmpty()) {
-            PUi.add(body, PUi.section(a, OnlineText.FRIENDS_BLOCKED), 18);
+            PUi.add(list, heading(a, "block", OnlineText.FRIENDS_BLOCKED, blocked.size()), 18);
             LinearLayout card = PUi.listCard(a);
-            for (NextendoFriends.Person x : blocked) {
+            for (int i = 0; i < blocked.size(); i++) {
+                if (i > 0) card.addView(rule(a));
+                NextendoFriends.Person x = blocked.get(i);
                 LinearLayout r = row(a, x, null);
                 r.setTag(x.pid);
                 String n = x.shown();
@@ -230,8 +414,25 @@ final class FriendsPage {
                         () -> provider.friendsAct(app, uid, NextendoFriends.UNBLOCK, x.pid, new Confirmed(NextendoFriends.UNBLOCK, x.pid, null)), again))), PUi.wrap());
                 card.addView(r, PUi.fill());
             }
-            PUi.add(body, card, 6);
+            PUi.add(list, card, 6);
         }
+
+        if (wide) {
+            LinearLayout panes = PUi.row(a);
+            panes.setGravity(Gravity.TOP);
+            panes.setBaselineAligned(false);
+            ScrollView leftScroll = LocalPage.scroll(a, summary);
+            panes.addView(leftScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.35f));
+            ScrollView rightScroll = LocalPage.scroll(a, list);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.65f);
+            lp.leftMargin = PUi.dp(a, 18);
+            panes.addView(rightScroll, lp);
+            body.addView(panes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        } else {
+            body.addView(summary, PUi.fill());
+            PUi.add(body, list, 18);
+        }
+
         Object kept = body.getTag();
         body.setTag(null);
         View back = kept == null ? null : body.findViewWithTag(kept);
@@ -355,17 +556,34 @@ final class FriendsPage {
     static LinearLayout row(Context c, NextendoFriends.Person x, String line) {
         LinearLayout r = PUi.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinimumHeight(PUi.dp(c, 56));
-        r.setPadding(PUi.dp(c, 12), PUi.dp(c, 6), PUi.dp(c, 12), PUi.dp(c, 6));
+        r.setMinimumHeight(PUi.dp(c, 58));
+        r.setPadding(PUi.dp(c, 12), PUi.dp(c, 8), PUi.dp(c, 12), PUi.dp(c, 8));
         String n = x.shown();
-        TextView face = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), 16, R.color.pn_text, 800);
+        int avPx = PUi.dp(c, 42);
+        FrameLayout avatarWrap = new FrameLayout(c);
+        TextView face = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), 17, R.color.pn_text, 800);
+        face.setTextColor(0xE6FFF1D2);
+        face.setIncludeFontPadding(false);
         face.setGravity(Gravity.CENTER);
-        GradientDrawable dot = new GradientDrawable();
-        dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(PUi.col(c, R.color.pn_tint));
-        face.setBackground(dot);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        int colorIdx = (int) (Math.abs(x.pid) % AVATAR_COLORS.length);
+        disc.setColor(AVATAR_COLORS[colorIdx]);
+        face.setBackground(disc);
         face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        r.addView(face, new LinearLayout.LayoutParams(PUi.dp(c, 38), PUi.dp(c, 38)));
+        avatarWrap.addView(face, new FrameLayout.LayoutParams(avPx, avPx, Gravity.CENTER));
+        if (status(x) > 0) {
+            View dot = new View(c);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setShape(GradientDrawable.OVAL);
+            gd.setColor(PUi.col(c, R.color.pn_leaf));
+            gd.setStroke(PUi.dp(c, 2), PUi.col(c, R.color.pn_card));
+            dot.setBackground(gd);
+            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int dpDot = PUi.dp(c, 13);
+            avatarWrap.addView(dot, new FrameLayout.LayoutParams(dpDot, dpDot, Gravity.BOTTOM | Gravity.END));
+        }
+        r.addView(avatarWrap, new LinearLayout.LayoutParams(avPx, avPx));
         LinearLayout words = new LinearLayout(c);
         words.setOrientation(LinearLayout.VERTICAL);
         TextView name = PUi.text(c, n, 16, R.color.pn_text, 600);
@@ -384,7 +602,7 @@ final class FriendsPage {
             words.addView(top);
         } else words.addView(name);
         if (line != null) {
-            TextView l = PUi.small(c, line);
+            TextView l = status(x) > 0 ? PUi.text(c, line, 13, R.color.pn_leaf, 500) : PUi.small(c, line);
             l.setSingleLine(true);
             l.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(l);
