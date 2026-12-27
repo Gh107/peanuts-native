@@ -29,6 +29,7 @@ use super::table::{dispatch_ahead, draw_ahead};
 use super::threads::{start, stay_back};
 use super::workers::{Dispatch, Draw, Pass, WAITED_NS, one, waiting_draws};
 use crate::texture::key_ahead;
+use rt_gpu_hal::adaptive::{PnBackoffSample, latest_backoff_sample};
 use rt_gpu_hal::guard::{self, PN_GUARD_PREWARM};
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
@@ -37,7 +38,7 @@ use rt_pso::prewarm::{self, Listed};
 use rt_pso::pso_cache::{PrewarmOrder, prewarm_cap_for_ram, prewarm_should_stop};
 use rt_pso::{PnTfLayout, prewarm::used::Capture};
 use std::ffi::{CStr, c_int};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::Duration;
@@ -286,6 +287,10 @@ struct Run {
     least_mb: u32,
     /// Even one thread is too many: all end.
     low_memory: AtomicBool,
+    /// Gameplay thermal pause hysteresis latch (`>= 90 C` until `<= 82 C`).
+    thermal_paused: AtomicBool,
+    /// Last logged gameplay backoff mode (0..=3) so transitions log once.
+    last_backoff: AtomicU8,
     total_mb: u64,
     since: u64,
     /// The longest the start waits for the whole list.
@@ -358,12 +363,108 @@ fn long(s: Option<&PnVkbPipelineShader>) -> bool {
     s.is_some_and(|s| pn_heavy_has(s.key()))
 }
 
+/// Background `vk-prewarm` CPU/thermal backoff mode during active gameplay.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GameplayBackoffMode {
+    Full = 0,
+    SingleWorker = 1,
+    Throttle25ms = 2,
+    Paused = 3,
+}
+
+impl GameplayBackoffMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::SingleWorker => "1 worker",
+            Self::Throttle25ms => "1 worker + 25 ms sleep",
+            Self::Paused => "paused",
+        }
+    }
+}
+
+fn gameplay_backoff_step(
+    was_paused: bool,
+    gameplay: bool,
+    sample: PnBackoffSample,
+) -> GameplayBackoffMode {
+    if !gameplay {
+        return GameplayBackoffMode::Full;
+    }
+    let temp = sample.temp_c_tenths;
+    if temp >= 900 || (was_paused && temp > 820) {
+        GameplayBackoffMode::Paused
+    } else if temp >= 850 {
+        GameplayBackoffMode::Throttle25ms
+    } else if temp >= 800 || sample.mem_pressure >= 1 || sample.android_thermal_status > 0 {
+        GameplayBackoffMode::SingleWorker
+    } else {
+        GameplayBackoffMode::Full
+    }
+}
+
 impl Run {
+    /// True once no more work remains for this worker (`first` also builds mesh records).
+    fn work_exhausted(&self, first: bool) -> bool {
+        let others = self.order.count.saturating_sub(self.order.mesh);
+        self.next_capture.load(SeqCst) >= self.captures
+            && self.next.load(SeqCst) >= others
+            && (!first || self.next_mesh.load(SeqCst) >= self.order.mesh)
+    }
+
+    /// Applies gameplay thermal/memory backoff to background prewarm workers without affecting
+    /// startup prewarm or on-demand gameplay pipeline compiles. Returns `false` if aborted or done.
+    fn gameplay_backoff(&self, host: &Host, first: bool) -> bool {
+        loop {
+            if BUILDS.skipped() || self.low_memory.load(SeqCst) || self.work_exhausted(first) {
+                return false;
+            }
+            if self.only
+                && prewarm_should_stop(host.available_mb(), self.total_mb, self.least_mb.into())
+            {
+                return false;
+            }
+            let gameplay = !startup::counting();
+            let sample = latest_backoff_sample();
+            let was_paused = self.thermal_paused.load(Relaxed);
+            let mode = gameplay_backoff_step(was_paused, gameplay, sample);
+            let paused_now = mode == GameplayBackoffMode::Paused;
+            if paused_now != was_paused {
+                self.thermal_paused.store(paused_now, Relaxed);
+            }
+            if gameplay {
+                let prev = self.last_backoff.swap(mode as u8, Relaxed);
+                if prev != mode as u8 {
+                    let temp_c = sample.temp_c_tenths as f32 / 10.0;
+                    log(&format!(
+                        "prewarm: gameplay backoff -> {} (temp={temp_c:.1} C, thermal={}, mem_pressure={})",
+                        mode.label(),
+                        sample.android_thermal_status,
+                        sample.mem_pressure
+                    ));
+                }
+            }
+            let must_wait = paused_now || (!first && mode != GameplayBackoffMode::Full);
+            if !must_wait {
+                if mode == GameplayBackoffMode::Throttle25ms {
+                    sleep(Duration::from_millis(25));
+                }
+                return true;
+            }
+            sleep(Duration::from_millis(250));
+            if BUILDS.skipped() {
+                return false;
+            }
+            host.pause(!startup::counting());
+        }
+    }
+
     /// Makes the next one; false: this thread is done.
     fn step(&self, host: &'static Host, first: bool, scratch: &mut ScratchCache) -> bool {
         host.pause(!startup::counting());
         BUILDS.park();
-        if BUILDS.skipped() {
+        if BUILDS.skipped() || !self.gameplay_backoff(host, first) {
             return false;
         }
         let least = self.least_mb.into();
@@ -1178,5 +1279,81 @@ mod tests {
         s.record_one();
         s.flush(true);
         assert_eq!(s.handle(), None);
+    }
+
+    #[test]
+    fn gameplay_backoff_thresholds_and_hysteresis() {
+        let s = |temp_c_tenths, android_thermal_status, mem_pressure| PnBackoffSample {
+            temp_c_tenths,
+            android_thermal_status,
+            mem_pressure,
+        };
+        // Never slows down startup prewarm even at critical temperature/pressure.
+        assert_eq!(
+            gameplay_backoff_step(true, false, s(950, 4, 2)),
+            GameplayBackoffMode::Full
+        );
+        // Cool gameplay stays at full worker count.
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(750, 0, 0)),
+            GameplayBackoffMode::Full
+        );
+        // Single-worker cap triggers on >=80 C, mem_pressure >= 1, or thermal > 0.
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(800, 0, 0)),
+            GameplayBackoffMode::SingleWorker
+        );
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(600, 0, 1)),
+            GameplayBackoffMode::SingleWorker
+        );
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(600, 1, 0)),
+            GameplayBackoffMode::SingleWorker
+        );
+        // >=85 C throttles the single worker with a 25 ms sleep.
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(850, 0, 0)),
+            GameplayBackoffMode::Throttle25ms
+        );
+        // >=90 C pauses; stays paused until <=82.0 C (hysteresis).
+        assert_eq!(
+            gameplay_backoff_step(false, true, s(900, 0, 0)),
+            GameplayBackoffMode::Paused
+        );
+        assert_eq!(
+            gameplay_backoff_step(true, true, s(850, 0, 0)),
+            GameplayBackoffMode::Paused
+        );
+        assert_eq!(
+            gameplay_backoff_step(true, true, s(821, 0, 0)),
+            GameplayBackoffMode::Paused
+        );
+        assert_eq!(
+            gameplay_backoff_step(true, true, s(820, 0, 0)),
+            GameplayBackoffMode::SingleWorker
+        );
+    }
+
+    #[test]
+    fn work_exhausted_distinguishes_first_and_other_workers() {
+        let mut r = run(); // order.count=5, order.mesh=2 (3 others), captures=0
+        assert!(!r.work_exhausted(false));
+        assert!(!r.work_exhausted(true));
+        r.next.store(3, SeqCst);
+        assert!(
+            r.work_exhausted(false),
+            "non-first exits when non-mesh work is done"
+        );
+        assert!(
+            !r.work_exhausted(true),
+            "first stays while mesh work remains"
+        );
+        r.next_mesh.store(2, SeqCst);
+        assert!(r.work_exhausted(true));
+        r.captures = 1;
+        assert!(!r.work_exhausted(false));
+        r.next_capture.store(1, SeqCst);
+        assert!(r.work_exhausted(false));
     }
 }

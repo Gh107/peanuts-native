@@ -5,7 +5,7 @@
 use std::ffi::{CStr, c_char};
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -776,6 +776,35 @@ pub unsafe extern "C" fn pn_hal_pace_cpu(out: *mut c_char, cap: usize) {
     }
 }
 
+/// Latest adaptive telemetry snapshot published by `pn_hal_live_step` for background workers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnBackoffSample {
+    pub temp_c_tenths: i32,
+    pub android_thermal_status: u8,
+    pub mem_pressure: u8,
+}
+
+/// Packed latest adaptive telemetry snapshot published by `pn_hal_live_step`.
+static LATEST_BACKOFF: AtomicU64 = AtomicU64::new(0);
+
+/// Publishes the live gameplay thermal and memory-pressure snapshot atomically (no torn reads).
+pub(crate) fn publish_backoff_sample(sample: PnBackoffSample) {
+    let packed = (sample.temp_c_tenths as u32 as u64)
+        | ((sample.android_thermal_status as u64) << 32)
+        | ((sample.mem_pressure as u64) << 40);
+    LATEST_BACKOFF.store(packed, Ordering::Relaxed);
+}
+
+/// Returns the most recent thermal and memory-pressure snapshot observed by `pn_hal_live_step`.
+pub fn latest_backoff_sample() -> PnBackoffSample {
+    let packed = LATEST_BACKOFF.load(Ordering::Relaxed);
+    PnBackoffSample {
+        temp_c_tenths: (packed & 0xffff_ffff) as u32 as i32,
+        android_thermal_status: ((packed >> 32) & 0xff) as u8,
+        mem_pressure: ((packed >> 40) & 0xff) as u8,
+    }
+}
+
 /// The battery's power in mW as the session report averages it (`dev.peanuts.ingame.Session`), 0: not known.
 static POWER_MW: AtomicI32 = AtomicI32::new(0);
 
@@ -836,5 +865,30 @@ pub unsafe extern "C" fn pn_hal_pace_gpu(out: *mut c_char, cap: usize) {
     }));
     if res.is_err() {
         unsafe { *out = 0 };
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::*;
+
+    #[test]
+    fn backoff_sample_pack_round_trip() {
+        let s = PnBackoffSample {
+            temp_c_tenths: 947,
+            android_thermal_status: 3,
+            mem_pressure: 2,
+        };
+        publish_backoff_sample(s);
+        assert_eq!(latest_backoff_sample(), s);
+
+        let neg = PnBackoffSample {
+            temp_c_tenths: -5,
+            android_thermal_status: 0,
+            mem_pressure: 1,
+        };
+        publish_backoff_sample(neg);
+        assert_eq!(latest_backoff_sample(), neg);
+        publish_backoff_sample(PnBackoffSample::default());
     }
 }
