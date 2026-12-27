@@ -9,6 +9,7 @@
 mod crop;
 mod fg_state;
 mod guest_crop;
+mod guest_ext;
 mod overlay;
 mod pane;
 mod passes;
@@ -29,6 +30,10 @@ pub use fg_state::{
     pn_vkb_fg_phase_slot_record, pn_vkb_fg_phase_slots_reset,
 };
 pub use guest_crop::{PnVkbGuestCrop, pn_vkb_guest_crop, pn_vkb_guest_crop_set};
+pub use guest_ext::{
+    PnVkbVkAppInfo, PnVkbVkExtension, pn_vkb_guest_app_info, pn_vkb_guest_extension,
+    pn_vkb_guest_extensions, pn_vkb_guest_title,
+};
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
 pub use scale::{clamp_present_scale, pn_vkb_present_scale_clamp};
