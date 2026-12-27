@@ -359,7 +359,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('prewarmCover.setStatus(', g)
         self.assertIn('prewarmCover.set(done, total);', g)
         self.assertIn('prewarmBuf[0] == 0 && progress == 0', g)
-        self.assertIn('prewarmBuf[3] > 0', g)
+        self.assertIn('prewarmBuf[3] > 0 || (prewarmBuf[0] != 0 && prewarmCover != null)', g)
 
     def test_prepare_cover_ux(self):
         p = PREPARE.read_text(encoding='utf-8')
@@ -368,6 +368,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('Saving cache, starting game...', p)
         self.assertNotIn('\u2013', p)
         self.assertNotIn('\u2014', p)
+        self.assertIn('boolean narrow = screenWdp > 0 && screenWdp < 680;', p)
+        self.assertIn('updateDedup(0);', p)
+        self.assertIn('lastStage', p)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

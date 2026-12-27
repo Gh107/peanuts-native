@@ -289,7 +289,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
         dev.peanuts.companion.Companion.preparing(true);   // the second screen's start page stays up meanwhile
-        if (hasStatus && prewarmBuf[3] > 0) {
+        if (hasStatus && (prewarmBuf[3] > 0 || (prewarmBuf[0] != 0 && prewarmCover != null))) {
             ensurePrewarmCover();
             prewarmCover.setStatus(prewarmBuf[0], prewarmBuf[1] != 0, prewarmBuf[2], prewarmBuf[3], prewarmBuf[4], prewarmBuf[6]);
         } else if (progress > 0) {
