@@ -696,9 +696,6 @@ impl Clearing<'_> {
     }
 
     fn color(&self, c: &PClearColor) -> u32 {
-        if c.mask == 0 {
-            return 0;
-        }
         let rt = match self.targets() {
             Ok(rt) => rt,
             Err(r) => return r,
@@ -797,9 +794,6 @@ impl Clearing<'_> {
     }
 
     fn depth(&self, c: &PClearDs) -> u32 {
-        if c.depth_mask == 0 && (c.stencil_mask & 0xff) == 0 {
-            return 0;
-        }
         let rt = match self.targets() {
             Ok(rt) => rt,
             Err(r) => return r,
