@@ -73,6 +73,12 @@ const ADD: u32 = 1;
 
 impl PnVkbConfHost {
     pub(super) fn submit(&self, queue: usize, list: &List) -> u64 {
+        #[cfg(test)]
+        assert!(
+            list.ends_with_op_end(),
+            "a submitted command list ({} words) does not end with OP_END",
+            list.0.len()
+        );
         // SAFETY: the host's function; the list lives as long as the check, which waits for the fence.
         unsafe { (self.submit)(self.queues[queue], list.0.as_ptr().cast()) }
     }
@@ -194,6 +200,22 @@ impl List {
     pub(super) fn end(mut self) -> Self {
         self.0.push(u64::from(OP_END) | 8 << 32);
         self
+    }
+
+    /// Whether the last record of the list is `OP_END`, walking the records by their size word as the replay does.
+    #[cfg(test)]
+    fn ends_with_op_end(&self) -> bool {
+        let (mut at, mut last) = (0usize, None);
+        while at < self.0.len() {
+            let word = self.0[at];
+            let len = (word >> 32) as usize;
+            if len < 8 || len % 8 != 0 || at + len / 8 > self.0.len() {
+                return false;
+            }
+            last = Some(word as u32);
+            at += len / 8;
+        }
+        last == Some(OP_END)
     }
 }
 

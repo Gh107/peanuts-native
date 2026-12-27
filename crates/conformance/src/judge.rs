@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::known::KnownEntries;
+use crate::known::{KnownEntries, KnownEntry};
 use crate::report::Report;
 use crate::scenarios::Scenarios;
 use crate::value::{
@@ -121,6 +121,72 @@ pub fn judge_status(row: &Value) -> Vec<String> {
         }
     }
     vec![reason]
+}
+
+fn row_version(row: &Value) -> i64 {
+    match row.get("version") {
+        None => 1,
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| number.as_u64().map(|value| value as i64))
+            .unwrap_or(1),
+        _ => 1,
+    }
+}
+
+/// The known entry that names this row's scenario id and version, if any.
+pub fn known_entry_for_row<'a>(row: &Value, known: &'a KnownEntries) -> Option<&'a KnownEntry> {
+    let sid = row.get("id").and_then(Value::as_str)?;
+    known.get(&(sid.to_string(), row_version(row)))
+}
+
+/// What a known row says in a verdict reason: its issue URL, else its note.
+pub fn known_tag(entry: &KnownEntry) -> String {
+    if entry.issue.is_empty() || entry.issue == "-" {
+        if entry.note.is_empty() {
+            "listed in known".to_string()
+        } else {
+            entry.note.clone()
+        }
+    } else {
+        entry.issue.clone()
+    }
+}
+
+/// Why a report row's `env` differs from the scenario's registry env, if it does.
+pub fn env_mismatch(scenario: &crate::scenarios::Scenario, row: &Value) -> Option<String> {
+    let expected = scenario.env.clone();
+    let mut actual: Vec<(String, String)> = row
+        .get("env")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| {
+                    value.as_str().map(|value| (key.clone(), value.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    actual.sort();
+    if expected == actual {
+        return None;
+    }
+    let show = |pairs: &[(String, String)]| {
+        if pairs.is_empty() {
+            "(none)".to_string()
+        } else {
+            pairs
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        }
+    };
+    Some(format!(
+        "env mismatch: registry expects {}; report shows {}",
+        show(&expected),
+        show(&actual)
+    ))
 }
 
 fn row_metrics(row: &Value) -> Option<&Map<String, Value>> {
@@ -409,14 +475,7 @@ pub fn judge_report(
     for row in report.results() {
         let sid = row.get("id").map(value_text).unwrap_or_default();
         present.insert(sid.clone());
-        let version = match row.get("version") {
-            None => 1i64,
-            Some(Value::Number(number)) if number.is_i64() || number.is_u64() => number
-                .as_i64()
-                .or_else(|| number.as_u64().map(|value| value as i64))
-                .unwrap_or(1),
-            _ => 1i64,
-        };
+        let version = row_version(row);
         let status = row.get("status").map(value_text).unwrap_or_default();
         let path = row
             .get("path")
@@ -447,10 +506,14 @@ pub fn judge_report(
                 .map(value_text)
                 .unwrap_or_else(|| "none".to_string())
         });
-        let known_entry = known.get(&(sid.clone(), version));
+        let known_entry = known_entry_for_row(row, known);
         let known_fail = known_entry.is_some_and(|entry| entry.expect == "FAIL");
         let known_skip = known_entry.is_some_and(|entry| entry.expect == "SKIP");
         let mut failures = judge_status(row);
+        let env_failure = scenario.and_then(|scenario| env_mismatch(scenario, row));
+        if let Some(reason) = &env_failure {
+            failures.push(reason.clone());
+        }
         failures.extend(judge_budgets(row, scenario));
         let is_failing = !failures.is_empty();
         let is_skip = status == "SKIP";
@@ -466,16 +529,9 @@ pub fn judge_report(
             format!("; {}", tracked_notes.join("; "))
         };
         let (verdict, reason);
-        if is_failing && known_fail {
+        if is_failing && known_fail && env_failure.is_none() {
             let entry = known_entry.expect("known fail entry");
-            let mut tag = entry.issue.clone();
-            if tag == "-" || tag.is_empty() {
-                tag = if entry.note.is_empty() {
-                    "listed in known".to_string()
-                } else {
-                    entry.note.clone()
-                };
-            }
+            let tag = known_tag(entry);
             verdict = "KNOWN".to_string();
             reason = format!("{} (known FAIL: {})", failures.join("; "), tag);
         } else if is_failing {

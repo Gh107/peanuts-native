@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits, buf.fill, tex.lone_rt, gfx.depth_equal)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits, buf.fill, tex.lone_rt, gfx.depth_equal, pipe.bake_once)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -1934,11 +1934,9 @@ static conf_status_t conf_draws(conf_res_t *out, uint32_t which) {
     size_t size;
     const uint8_t *image = pn_vkb_conf_library(DMSH_CHAIN, DMSH_VK_CHAIN, &size);
     if (!vka_shlib_check(&lib, image, size, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, out->detail, sizeof out->detail)) return CONF_FAIL;
-    snprintf(out->detail, sizeof out->detail, "no shader or no pool");
     PnVkbConfDraws need = pn_vkb_conf_draws(which);
     conf_pool_t pool; prog_t prog[2] = {0}; tex_t tex[3] = {0}; uint64_t progs[2] = {0}, texs[3] = {0};
-    if (!conf_pool_create(&pool, need.bytes, "conformance draws")) return CONF_FAIL;
-    int made = 1;
+    int made = conf_pool_create(&pool, need.bytes, "conformance draws");
     for (int i = 0; i < 2 && need.shaders[i][0]; i++) {
         vka_progsh shaders = {.sh = {vka_shader_make(&lib, need.shaders[i][0]), vka_shader_make(&lib, need.shaders[i][1])}};
         made &= shaders.sh[0] && shaders.sh[1];
@@ -1946,28 +1944,28 @@ static conf_status_t conf_draws(conf_res_t *out, uint32_t which) {
         vka_prog_put(prog[i].serial, &shaders);
         progs[i] = (uintptr_t)&prog[i];
     }
-    for (int i = 0; i < 3 && need.tex[i].format; i++) {
-        PnVkbConfTex t = need.tex[i];
-        tex[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base + t.at, .serial = nvn_new_serial()};
-        tex[i].d = (nvn_texdesc){.target = t.target, .format = t.format, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = t.size[0], .height = t.size[1], .depth = t.size[2], .levels = 1};
+    for (int i = 0; i < 3 && made && need.tex[i].format; i++) {
+        tex[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base + need.tex[i].at, .serial = nvn_new_serial()};
+        tex[i].d = (nvn_texdesc){.target = need.tex[i].target, .format = need.tex[i].format, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = need.tex[i].size[0], .height = need.tex[i].size[1], .depth = need.tex[i].size[2], .levels = 1};
         nvn_tex_layout(&tex[i].d, 0, &tex[i].L);
         gpb_tex_init(&tex[i]);
         texs[i] = (uintptr_t)&tex[i];
     }
     PnVkbConfHost host = conf_host();
     vka_draw_force(1);
-    out->bad_count = !(made && pn_vkb_conf_draw(which, &host, texs, progs, pool.base, out->detail, sizeof out->detail));
+    conf_status_t st = (conf_status_t)pn_vkb_conf_draw(which, made, &out->bad_count, &host, texs, progs, pool.base, out->detail, sizeof out->detail);
     vka_draw_force(0);
     out->metrics_mask |= CM_BAD_COUNT;
     conf_host_end(&host);
     for (int i = 0; i < 2; i++) if (progs[i]) gpb_prog_release(&prog[i]);
     for (int i = 0; i < 3; i++) if (texs[i]) gpb_tex_release(&tex[i]);
     conf_pool_destroy(&pool);
-    return out->bad_count ? CONF_FAIL : CONF_PASS;
+    return st;
 }
 static conf_status_t run_tex_layers(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_LAYERS); }
 static conf_status_t run_tex_lone_rt(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_LONE); }
 static conf_status_t run_gfx_depth_equal(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_EQUAL); }
+static conf_status_t run_pipe_bake_once(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_BAKE); }
 
 static long conf_proc_kb(const char *path, const char *key) {
     FILE *f = fopen(path, "r");
@@ -2099,6 +2097,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"tex.lone_rt",   1, "textures",    "Passes into one R11G11B10F, RGBA32F or RG8 image without a depth buffer, every texel",  run_tex_lone_rt},
     {"gfx.depth_equal", 1, "pipelines", "The same triangles from two vertex shaders, the second time where the depth is EQUAL",  run_gfx_depth_equal},
     {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
+    {"pipe.bake_once", 1, "pipelines",  "One BC3 render target drawn once through its RGBA32UI shadow with a cold pipeline, every block",  run_pipe_bake_once},
 };
 
 static int filter_matches(const char *filter, const char *id) {
@@ -2170,8 +2169,9 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
         if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
         if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
-    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits") || !strcmp(id, "buf.fill") || !strcmp(id, "tex.lone_rt") || !strcmp(id, "gfx.depth_equal")) {
+    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits") || !strcmp(id, "buf.fill") || !strcmp(id, "tex.lone_rt") || !strcmp(id, "gfx.depth_equal") || !strcmp(id, "pipe.bake_once")) {
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
+        if (!strcmp(id, "pipe.bake_once") && (m & CM_BAD_COUNT) && pn_vkb_conf_cold_miss() >= 0) JM_ITEM(b, first, "\"cold_miss\": %d", pn_vkb_conf_cold_miss());
     } else if (!strcmp(id, "tex.rt_linger")) {
         if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);

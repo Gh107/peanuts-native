@@ -371,14 +371,21 @@ fn c_limits_match_scenarios_toml() {
 }
 
 #[test]
-fn known_any_is_header_only() {
+fn known_any_rows_name_registered_scenarios() {
     let repo = repo_root();
-    let text = fs::read_to_string(known_dir(&repo).join("any.tsv")).expect("any.tsv");
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
-        .collect();
-    assert_eq!(lines, vec!["scenario_id\tversion\texpect\tissue\tnote"]);
+    let scenarios = load_scenarios_default(&repo);
+    let rows =
+        conformance::parse_known_file(&known_dir(&repo).join("any.tsv")).expect("any.tsv parses");
+    for row in &rows {
+        let scenario = scenarios
+            .get(&row.scenario_id)
+            .unwrap_or_else(|| panic!("known row names unknown scenario {}", row.scenario_id));
+        assert_eq!(
+            scenario.version, row.version,
+            "known row version for {}",
+            row.scenario_id
+        );
+    }
 }
 
 type MetricSetMap = HashMap<&'static str, HashSet<&'static str>>;

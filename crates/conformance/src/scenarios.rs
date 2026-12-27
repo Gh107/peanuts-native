@@ -65,6 +65,26 @@ pub struct Scenario {
     /// `new = true`: added after some baselines were recorded. A report without it gets no row for it,
     /// unless its baseline has the scenario (then it is missing, as for any other).
     pub new: bool,
+    /// `env`: `DM_*` switches set for this scenario's own process only, sorted by key.
+    pub env: Vec<(String, String)>,
+}
+
+/// Whether a registry `env` key is an allowed switch name: `DM_` and upper-case ASCII letters, digits or `_`.
+pub fn valid_env_key(key: &str) -> bool {
+    let Some(rest) = key.strip_prefix("DM_") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Whether a registry `env` value is allowed: non-empty printable ASCII without whitespace, at most 128 bytes.
+pub fn valid_env_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
 #[derive(Clone, Debug)]
@@ -413,6 +433,53 @@ pub fn load_scenarios(path: &Path) -> Result<Scenarios, InputError> {
                 )));
             }
         };
+        let env = match entry.get("env") {
+            None => Vec::new(),
+            Some(Value::Object(map)) => {
+                let line = scenario_key_line(&text, sid, Some("env"));
+                let mut pairs: Vec<(String, String)> = Vec::with_capacity(map.len());
+                for (key, value) in map {
+                    if !valid_env_key(key) {
+                        return Err(InputError::new(format!(
+                            "{}:{}: scenario {} env key {} must be a DM_* upper-case switch name",
+                            where_path,
+                            line,
+                            quote_str(sid),
+                            quote_str(key)
+                        )));
+                    }
+                    let Some(value) = value.as_str() else {
+                        return Err(InputError::new(format!(
+                            "{}:{}: scenario {} env {} must be a string",
+                            where_path,
+                            line,
+                            quote_str(sid),
+                            quote_str(key)
+                        )));
+                    };
+                    if !valid_env_value(value) {
+                        return Err(InputError::new(format!(
+                            "{}:{}: scenario {} env {} must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+                            where_path,
+                            line,
+                            quote_str(sid),
+                            quote_str(key)
+                        )));
+                    }
+                    pairs.push((key.clone(), value.to_string()));
+                }
+                pairs.sort();
+                pairs
+            }
+            Some(_) => {
+                return Err(InputError::new(format!(
+                    "{}:{}: scenario {} env must be a table",
+                    where_path,
+                    scenario_key_line(&text, sid, Some("env")),
+                    quote_str(sid)
+                )));
+            }
+        };
         let budgets_line = scenario_key_line(&text, sid, Some("budgets"));
         let budgets_where = format!("{}:{}", where_path, budgets_line);
         let mut budgets = Vec::new();
@@ -436,8 +503,46 @@ pub fn load_scenarios(path: &Path) -> Result<Scenarios, InputError> {
                 budgets,
                 tracked,
                 new,
+                env,
             },
         );
     }
     Ok(Scenarios { order, by_id })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{valid_env_key, valid_env_value};
+
+    #[test]
+    fn env_keys_are_dm_upper_case_switch_names() {
+        for key in ["DM_VK_PSO_ASYNC", "DM_VK_PCACHE", "DM_A1_0", "DM_X"] {
+            assert!(valid_env_key(key), "{key}");
+        }
+        for key in [
+            "", "FOO", "DM_", "DM_vk", "dm_VK", "DM_X/Y", "DM_X Y", "DM_X\t", "DM_X-1", "DM_X.1",
+            "XDM_Y",
+        ] {
+            assert!(!valid_env_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn env_values_are_non_empty_printable_ascii_without_whitespace_up_to_128_bytes() {
+        for value in ["0", "2", "a-b_c.d/e", "~!@#$%^&*()", &"x".repeat(128)] {
+            assert!(valid_env_value(value), "{value}");
+        }
+        for value in [
+            String::new(),
+            " ".to_string(),
+            "2 0".to_string(),
+            "2\t0".to_string(),
+            "2\n0".to_string(),
+            "é".to_string(),
+            "\u{7f}".to_string(),
+            "x".repeat(129),
+        ] {
+            assert!(!valid_env_value(&value), "{value:?}");
+        }
+    }
 }

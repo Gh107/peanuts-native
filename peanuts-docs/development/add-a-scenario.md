@@ -67,6 +67,10 @@ repeat spread and defaults to 30. A row whose status is `SKIP` is never budget-j
 `crates/conformance/tests/judging.rs` extracts each numeric limit from the C function and compares it with the
 matching budget. Do not raise a budget to make a failing scenario pass: fix the code or record a known failure.
 
+An optional `env = { DM_* = "value" }` table sets `DM_*` switches for that scenario's own process only: keys
+`DM_[A-Z0-9_]+`, values non-empty printable ASCII without whitespace up to 128 bytes; the report row shows the
+applied env and `validate-report` and `compare` fail a row whose env differs from the registry.
+
 Adding a scenario also touches the conformance test fixtures and callers that hardcode the scenario list:
 
 - `ALL_IDS`, `metric_sets()` and the `c_limits_match_scenarios_toml` checks in

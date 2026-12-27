@@ -40,15 +40,20 @@ fn main() {
 ))]
 #[cfg_attr(not(feature = "native-replay"), allow(dead_code))]
 mod linux {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     #[cfg(feature = "native-replay")]
     use std::ffi::CString;
     use std::fs;
     #[cfg(feature = "native-replay")]
     use std::os::unix::ffi::OsStrExt;
+    #[cfg(feature = "native-replay")]
+    use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
 
-    use conformance::{is_device_baseline_path, judge::desktop_passed};
+    use conformance::{
+        JudgeOptions, KnownEntries, Scenarios, WarningSink, is_device_baseline_path, judge_report,
+        load_known,
+    };
     use serde_json::{Value, json};
 
     const DEFAULT_FILTER: &str = "hal.probe,hal.adaptive,mem.alias";
@@ -71,6 +76,7 @@ mod linux {
         force_shadow: bool,
         force_bcn_fallback: bool,
         force_no_null_desc: bool,
+        direct: bool,
     }
 
     fn usage() -> &'static str {
@@ -83,6 +89,7 @@ mod linux {
         let mut force_shadow = false;
         let mut force_bcn_fallback = false;
         let mut force_no_null_desc = false;
+        let mut direct = false;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -101,6 +108,7 @@ mod linux {
                 "--force-shadow" => force_shadow = true,
                 "--force-bcn-fallback" => force_bcn_fallback = true,
                 "--force-no-null-desc" => force_no_null_desc = true,
+                "--direct" => direct = true,
                 other => return Err(format!("unknown argument {other}\n{}", usage())),
             }
         }
@@ -110,7 +118,135 @@ mod linux {
             force_shadow,
             force_bcn_fallback,
             force_no_null_desc,
+            direct,
         })
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Job {
+        filter: String,
+        env: Vec<(String, String)>,
+    }
+
+    fn expand_jobs(tokens: &[String], scenarios: &Scenarios) -> Vec<Job> {
+        let mut jobs = Vec::new();
+        for token in tokens {
+            let matched: Vec<(&str, &conformance::Scenario)> = scenarios
+                .iter()
+                .filter(|(id, _)| id_matches(token, id))
+                .collect();
+            if matched.is_empty() || matched.iter().all(|(_, scenario)| scenario.env.is_empty()) {
+                jobs.push(Job {
+                    filter: token.clone(),
+                    env: Vec::new(),
+                });
+                continue;
+            }
+            for (id, scenario) in matched {
+                jobs.push(Job {
+                    filter: id.to_string(),
+                    env: scenario.env.clone(),
+                });
+            }
+        }
+        jobs
+    }
+
+    /// The registry env values a `--direct` process actually has: only keys whose process value equals the registry's.
+    fn applied_env(
+        env: &[(String, String)],
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        env.iter()
+            .filter(|(key, value)| lookup(key).is_some_and(|actual| actual == *value))
+            .cloned()
+            .collect()
+    }
+
+    /// The job a `--direct` invocation runs: the registry env it was actually given, never env it was not given.
+    fn direct_job(
+        raw: &str,
+        scenarios: &Scenarios,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Job {
+        Job {
+            filter: raw.to_string(),
+            env: scenarios
+                .get(raw)
+                .map(|scenario| applied_env(&scenario.env, &lookup))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Whether a job runs in a child process with its env, rather than in this process.
+    fn uses_child(args: &Args, job: &Job) -> bool {
+        !args.direct && !job.env.is_empty()
+    }
+
+    fn annotate_env(report: &mut Value, job: &Job) {
+        if job.env.is_empty() {
+            return;
+        }
+        let env: serde_json::Map<String, Value> = job
+            .env
+            .iter()
+            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+            .collect();
+        if let Some(rows) = report.get_mut("results").and_then(Value::as_array_mut) {
+            for row in rows {
+                if row.get("id").and_then(Value::as_str) == Some(job.filter.as_str()) {
+                    if let Some(map) = row.as_object_mut() {
+                        map.insert("env".to_string(), Value::Object(env.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn load_known_for_report(report: &Value) -> Result<KnownEntries, String> {
+        let key = conformance::report_device_key(report).map_err(|err| err.to_string())?;
+        load_known(&conformance::default_known_dir(), &key).map_err(|err| err.to_string())
+    }
+
+    fn child_command(job: &Job, out: &Path, args: &Args) -> Result<std::process::Command, String> {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("cannot find desktop-host executable: {e}"))?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--filter")
+            .arg(&job.filter)
+            .arg("--out")
+            .arg(out)
+            .arg("--direct");
+        if args.force_shadow {
+            cmd.arg("--force-shadow");
+        }
+        if args.force_bcn_fallback {
+            cmd.arg("--force-bcn-fallback");
+        }
+        if args.force_no_null_desc {
+            cmd.arg("--force-no-null-desc");
+        }
+        for (key, value) in &job.env {
+            cmd.env(key, value);
+        }
+        Ok(cmd)
+    }
+
+    #[cfg(feature = "native-replay")]
+    fn child_exit(filter: &str, status: std::process::ExitStatus) -> Result<i32, String> {
+        if let Some(signal) = status.signal() {
+            return Err(format!("scenario {filter} crashed (signal {signal})"));
+        }
+        Ok(status.code().unwrap_or(1))
+    }
+
+    #[cfg(feature = "native-replay")]
+    fn run_child(job: &Job, out: &Path, args: &Args) -> Result<i32, String> {
+        let mut cmd = child_command(job, out, args)?;
+        let status = cmd
+            .status()
+            .map_err(|e| format!("cannot run scenario {}: {e}", job.filter))?;
+        child_exit(&job.filter, status)
     }
 
     #[cfg(feature = "native-replay")]
@@ -297,11 +433,15 @@ mod linux {
 
     // Every requested scenario must have a PASS or PASS-FALLBACK row: a SKIP or FAIL
     // exits 1, and a filter that matches no scenario exits 2.
-    fn validate_results(tokens: &[String], rows: &[Value]) -> Result<(), (i32, String)> {
+    fn validate_results(
+        tokens: &[String],
+        rows: &[Value],
+        accepted: &dyn Fn(&Value) -> bool,
+    ) -> Result<(), (i32, String)> {
         let mut missing = Vec::new();
         let mut bad = Vec::new();
         let mut check = |row: &Value| {
-            if !desktop_passed(row) {
+            if !accepted(row) {
                 let id = row["id"].as_str().unwrap_or("?");
                 let status = row["status"].as_str().unwrap_or("");
                 let detail = row["detail"].as_str().unwrap_or("");
@@ -352,6 +492,30 @@ mod linux {
                         .is_some_and(|id| id != "hal.probe")
                 })
             })
+    }
+
+    /// The verdicts the desktop lane accepts: PASS, FIXED and KNOWN (the same judging the host rows show).
+    fn accepted_verdict(verdict: Option<&str>) -> bool {
+        matches!(verdict, Some("KNOWN" | "FIXED" | "PASS"))
+    }
+
+    fn desktop_verdicts(
+        report: &conformance::Report,
+        scenarios: &Scenarios,
+        known: &KnownEntries,
+    ) -> HashMap<String, String> {
+        let mut warnings = WarningSink::new();
+        judge_report(
+            report,
+            scenarios,
+            known,
+            None,
+            &JudgeOptions::default(),
+            &mut warnings,
+        )
+        .into_iter()
+        .map(|verdict| (verdict.id, verdict.verdict))
+        .collect()
     }
 
     fn merge_reports(raw_filter: &str, reports: &[Value]) -> Result<Value, String> {
@@ -435,25 +599,29 @@ mod linux {
     // android/native report at --out. Only a report that was read back and tagged
     // desktop/software is written to --out.
     fn collect_run_reports<F>(
-        tokens: &[String],
+        jobs: &[Job],
         raw_filter: &str,
         mut run: F,
     ) -> Result<(Value, bool), String>
     where
-        F: FnMut(&str, &Path) -> Result<i32, String>,
+        F: FnMut(&Job, &Path) -> Result<i32, String>,
     {
         let temp_dir = create_temp_dir()?;
         let result = (|| {
             let mut reports = Vec::new();
             let mut any_failed = false;
-            for (idx, token) in tokens.iter().enumerate() {
+            for (idx, job) in jobs.iter().enumerate() {
                 let path = temp_dir.join(format!("report-{idx}.json"));
-                let rc = run(token, &path)?;
+                let rc = run(job, &path)?;
                 if rc < 0 {
-                    return Err(format!("conformance runner returned {rc} for {token}"));
+                    return Err(format!(
+                        "conformance runner returned {rc} for {}",
+                        job.filter
+                    ));
                 }
                 let mut value = read_report(&path)?;
                 tag_desktop_report(&mut value)?;
+                annotate_env(&mut value, job);
                 reports.push(value);
                 if rc != 0 {
                     any_failed = true;
@@ -464,6 +632,9 @@ mod linux {
             } else {
                 merge_reports(raw_filter, &reports)?
             };
+            if let Some(obj) = merged.as_object_mut() {
+                obj.insert("filter".to_string(), Value::String(raw_filter.to_string()));
+            }
             tag_desktop_report(&mut merged)?;
             Ok((merged, any_failed))
         })();
@@ -502,25 +673,39 @@ mod linux {
         desktop_host::preflight_vulkan()?;
         desktop_host::keep_rt_symbols();
         desktop_host::init_runtime();
+        let scenarios = conformance::load_scenarios(&conformance::default_scenarios_path())
+            .map_err(|err| err.to_string())?;
+        let jobs = if args.direct {
+            vec![direct_job(&raw, &scenarios, |key| std::env::var(key).ok())]
+        } else {
+            expand_jobs(&tokens, &scenarios)
+        };
 
-        let (report, any_failed) = collect_run_reports(&tokens, &raw, |token, path| {
-            run_one(
-                token,
-                path,
-                args.force_shadow,
-                args.force_bcn_fallback,
-                args.force_no_null_desc,
-            )
+        let (report, _any_failed) = collect_run_reports(&jobs, &raw, |job, path| {
+            if uses_child(&args, job) {
+                run_child(job, path, &args)
+            } else {
+                run_one(
+                    &job.filter,
+                    path,
+                    args.force_shadow,
+                    args.force_bcn_fallback,
+                    args.force_no_null_desc,
+                )
+            }
         })?;
         write_report(&args.out, &report)?;
+        let known = load_known_for_report(&report)?;
+        let report_view = conformance::Report::load(&args.out).map_err(|err| err.to_string())?;
+        let verdicts = desktop_verdicts(&report_view, &scenarios, &known);
+        let accepted = |row: &Value| {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+            accepted_verdict(verdicts.get(id).map(String::as_str))
+        };
         let rows = report_rows(&report);
-        if let Err((code, msg)) = validate_results(&tokens, &rows) {
+        if let Err((code, msg)) = validate_results(&tokens, &rows, &accepted) {
             eprintln!("desktop-host: {msg}");
             return Ok(code);
-        }
-        if any_failed {
-            eprintln!("desktop-host: conformance runner reported failures");
-            return Ok(1);
         }
         Ok(0)
     }
@@ -534,6 +719,7 @@ mod linux {
             args.force_shadow,
             args.force_bcn_fallback,
             args.force_no_null_desc,
+            args.direct,
         );
         remove_old_report(&args.out)?;
         Err(
@@ -555,17 +741,24 @@ mod linux {
             list.iter().map(|s| (*s).to_string()).collect()
         }
 
+        fn accepted(row: &Value) -> bool {
+            conformance::judge::desktop_passed(row)
+        }
+
         #[test]
         fn accepts_pass_rows_for_requested_ids() {
             let rows = vec![row("hal.probe", "PASS"), row("mem.alias", "PASS-FALLBACK")];
-            assert!(validate_results(&tokens(&["hal.probe", "mem.alias"]), &rows).is_ok());
+            assert!(
+                validate_results(&tokens(&["hal.probe", "mem.alias"]), &rows, &accepted).is_ok()
+            );
         }
 
         #[test]
         fn skip_exits_one() {
             let rows = vec![row("hal.probe", "PASS"), row("hal.adaptive", "SKIP")];
-            let (code, msg) = validate_results(&tokens(&["hal.probe", "hal.adaptive"]), &rows)
-                .expect_err("SKIP must fail");
+            let (code, msg) =
+                validate_results(&tokens(&["hal.probe", "hal.adaptive"]), &rows, &accepted)
+                    .expect_err("SKIP must fail");
             assert_eq!(code, 1);
             assert!(msg.contains("hal.adaptive"), "{msg}");
             assert!(msg.contains("did not run"), "{msg}");
@@ -574,15 +767,17 @@ mod linux {
         #[test]
         fn fail_exits_one() {
             let rows = vec![row("mem.alias", "FAIL")];
-            let (code, _) = validate_results(&tokens(&["mem.alias"]), &rows).expect_err("FAIL");
+            let (code, _) =
+                validate_results(&tokens(&["mem.alias"]), &rows, &accepted).expect_err("FAIL");
             assert_eq!(code, 1);
         }
 
         #[test]
         fn unmatched_filter_exits_two() {
             let rows = vec![row("hal.probe", "PASS")];
-            let (code, msg) = validate_results(&tokens(&["hal.probe", "mem.alais"]), &rows)
-                .expect_err("unmatched id");
+            let (code, msg) =
+                validate_results(&tokens(&["hal.probe", "mem.alais"]), &rows, &accepted)
+                    .expect_err("unmatched id");
             assert_eq!(code, 2);
             assert!(msg.contains("mem.alais"), "{msg}");
             assert!(msg.contains("matched no scenario"), "{msg}");
@@ -590,7 +785,8 @@ mod linux {
 
         #[test]
         fn empty_report_exits_two() {
-            let (code, _) = validate_results(&tokens(&["nothing.here"]), &[]).expect_err("no rows");
+            let (code, _) =
+                validate_results(&tokens(&["nothing.here"]), &[], &accepted).expect_err("no rows");
             assert_eq!(code, 2);
         }
 
@@ -618,6 +814,174 @@ mod linux {
                 parse_filter("hal.probe, mem.alias").expect("ids"),
                 tokens(&["hal.probe", "mem.alias"])
             );
+        }
+
+        #[test]
+        fn scenario_env_jobs_isolate_the_scenario_that_asks_for_env() {
+            let dir = new_temp_dir("env-jobs");
+            let path = dir.join("scenarios.toml");
+            fs::write(
+                &path,
+                "schema = \"peanuts-testlab-scenarios/1\"\n\n\
+                 [scenario.\"a.one\"]\nversion = 1\nsource = \"x:run_a\"\n\n\
+                 [scenario.\"pipe.bake_once\"]\nversion = 1\nsource = \"x:run_b\"\n\
+                 env = { DM_VK_PSO_ASYNC = \"2\" }\n",
+            )
+            .expect("write scenarios");
+            let scenarios = conformance::load_scenarios(&path).expect("scenarios");
+            let jobs = expand_jobs(&tokens(&["a.one", "pipe"]), &scenarios);
+            assert_eq!(
+                jobs,
+                vec![
+                    Job {
+                        filter: "a.one".to_string(),
+                        env: Vec::new(),
+                    },
+                    Job {
+                        filter: "pipe.bake_once".to_string(),
+                        env: vec![("DM_VK_PSO_ASYNC".to_string(), "2".to_string())],
+                    },
+                ]
+            );
+            let mut report = json!({
+                "results": [row("a.one", "PASS"), row("pipe.bake_once", "PASS")],
+            });
+            annotate_env(&mut report, &jobs[1]);
+            assert!(report["results"][0].get("env").is_none());
+            assert_eq!(report["results"][1]["env"], json!({"DM_VK_PSO_ASYNC": "2"}));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn direct_mode_annotates_only_env_the_process_actually_has() {
+            let scenarios = conformance::load_scenarios(&conformance::default_scenarios_path())
+                .expect("scenarios");
+            let matching = direct_job("pipe.bake_once", &scenarios, |key| {
+                (key == "DM_VK_PSO_ASYNC").then(|| "2".to_string())
+            });
+            assert_eq!(
+                matching.env,
+                vec![("DM_VK_PSO_ASYNC".to_string(), "2".to_string())]
+            );
+            let mut report = json!({"results": [row("pipe.bake_once", "PASS")]});
+            annotate_env(&mut report, &matching);
+            assert_eq!(report["results"][0]["env"], json!({"DM_VK_PSO_ASYNC": "2"}));
+
+            let mismatched = direct_job("pipe.bake_once", &scenarios, |key| {
+                (key == "DM_VK_PSO_ASYNC").then(|| "1".to_string())
+            });
+            assert!(mismatched.env.is_empty());
+            let mut report = json!({"results": [row("pipe.bake_once", "PASS")]});
+            annotate_env(&mut report, &mismatched);
+            assert!(report["results"][0].get("env").is_none());
+
+            let plain = direct_job("hal.probe", &scenarios, |_| Some("1".to_string()));
+            assert!(plain.env.is_empty());
+        }
+
+        #[test]
+        fn child_command_applies_exactly_the_job_env() {
+            let args = Args {
+                filter: String::new(),
+                out: PathBuf::new(),
+                force_shadow: true,
+                force_bcn_fallback: false,
+                force_no_null_desc: true,
+                direct: false,
+            };
+            let job = Job {
+                filter: "pipe.bake_once".to_string(),
+                env: vec![
+                    ("DM_VK_PCACHE".to_string(), "0".to_string()),
+                    ("DM_VK_PSO_ASYNC".to_string(), "2".to_string()),
+                ],
+            };
+            let out = Path::new("report.json");
+            let cmd = child_command(&job, out, &args).expect("child command");
+            let envs: std::collections::BTreeMap<String, String> = cmd
+                .get_envs()
+                .filter_map(|(key, value)| {
+                    Some((key.to_str()?.to_string(), value?.to_str()?.to_string()))
+                })
+                .collect();
+            assert_eq!(envs.len(), job.env.len());
+            for (key, value) in &job.env {
+                assert_eq!(envs.get(key), Some(value));
+            }
+            let argv: Vec<String> = cmd
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(
+                argv[argv.iter().position(|a| a == "--filter").unwrap() + 1],
+                "pipe.bake_once"
+            );
+            assert_eq!(
+                argv[argv.iter().position(|a| a == "--out").unwrap() + 1],
+                "report.json"
+            );
+            assert!(argv.contains(&"--direct".to_string()));
+            assert!(argv.contains(&"--force-shadow".to_string()));
+            assert!(argv.contains(&"--force-no-null-desc".to_string()));
+            assert!(!argv.contains(&"--force-bcn-fallback".to_string()));
+        }
+
+        #[test]
+        fn only_env_jobs_outside_direct_run_a_child_process() {
+            let args = |direct| Args {
+                filter: String::new(),
+                out: PathBuf::new(),
+                force_shadow: false,
+                force_bcn_fallback: false,
+                force_no_null_desc: false,
+                direct,
+            };
+            let env_job = Job {
+                filter: "pipe.bake_once".to_string(),
+                env: vec![("DM_VK_PSO_ASYNC".to_string(), "2".to_string())],
+            };
+            let plain_job = Job {
+                filter: "hal.probe".to_string(),
+                env: Vec::new(),
+            };
+            assert!(!uses_child(&args(false), &plain_job));
+            assert!(uses_child(&args(false), &env_job));
+            assert!(!uses_child(&args(true), &env_job));
+        }
+
+        #[test]
+        #[cfg(feature = "native-replay")]
+        fn a_crashed_child_names_the_scenario_and_signal() {
+            use std::os::unix::process::ExitStatusExt;
+            let crashed = child_exit("pipe.bake_once", std::process::ExitStatus::from_raw(11))
+                .expect_err("a signal is a crash");
+            assert_eq!(crashed, "scenario pipe.bake_once crashed (signal 11)");
+            assert_eq!(
+                child_exit("pipe.bake_once", std::process::ExitStatus::from_raw(0)),
+                Ok(0)
+            );
+            assert_eq!(
+                child_exit("pipe.bake_once", std::process::ExitStatus::from_raw(1 << 8)),
+                Ok(1)
+            );
+        }
+
+        #[test]
+        fn accepted_verdicts_are_the_ones_the_judge_passes() {
+            for verdict in ["KNOWN", "FIXED", "PASS"] {
+                assert!(accepted_verdict(Some(verdict)), "{verdict}");
+            }
+            for verdict in [
+                "NEW-FAIL",
+                "NEW-SKIP",
+                "REGRESSION",
+                "REGRESSION?",
+                "SKIP",
+                "NOT-RUN",
+            ] {
+                assert!(!accepted_verdict(Some(verdict)), "{verdict}");
+            }
+            assert!(!accepted_verdict(None));
         }
 
         #[test]
@@ -741,16 +1105,20 @@ mod linux {
             let dir = new_temp_dir("crash");
             let out = dir.join("out.json");
             let mut seen: Vec<PathBuf> = Vec::new();
-            let result =
-                collect_run_reports(&tokens(&["hal.probe"]), "hal.probe", |_token, path| {
-                    seen.push(path.to_path_buf());
-                    fs::write(
-                        path,
-                        "{\"platform\":\"android\",\"vulkan_impl\":\"native\",\"results\":[]}\n",
-                    )
-                    .expect("write raw report");
-                    Err("conformance runner crashed".to_string())
-                });
+            let jobs = expand_jobs(
+                &tokens(&["hal.probe"]),
+                &conformance::load_scenarios(&conformance::default_scenarios_path())
+                    .expect("scenarios"),
+            );
+            let result = collect_run_reports(&jobs, "hal.probe", |_job, path| {
+                seen.push(path.to_path_buf());
+                fs::write(
+                    path,
+                    "{\"platform\":\"android\",\"vulkan_impl\":\"native\",\"results\":[]}\n",
+                )
+                .expect("write raw report");
+                Err("conformance runner crashed".to_string())
+            });
             assert!(result.is_err(), "a crash must fail the run");
             assert_eq!(seen.len(), 1);
             assert_ne!(seen[0], out, "the C runner must not write to --out");
@@ -763,8 +1131,13 @@ mod linux {
             let dir = new_temp_dir("tagged");
             let out = dir.join("out.json");
             let mut runner_path = PathBuf::new();
+            let jobs = expand_jobs(
+                &tokens(&["hal.probe"]),
+                &conformance::load_scenarios(&conformance::default_scenarios_path())
+                    .expect("scenarios"),
+            );
             let (report, any_failed) =
-                collect_run_reports(&tokens(&["hal.probe"]), "hal.probe", |_token, path| {
+                collect_run_reports(&jobs, "hal.probe", |_job, path| {
                     runner_path = path.to_path_buf();
                     assert!(!out.exists(), "old --out must be gone while the runner runs");
                     fs::write(

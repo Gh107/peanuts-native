@@ -1,7 +1,10 @@
 """Spike F conformance & HAL probe wiring, Turnip driver ID 18 fix, and SelftestActivity decoupling tests."""
+import copy
+import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -45,7 +48,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
         for field in ('\\"ram_total_mb\\"', '\\"ram_available_start_mb\\"', '\\"memory_class_mb\\"',
                       '\\"thermal_status_start\\"', '\\"passed_fallback\\"', '\\"mem_available_end_mb\\"'):
             self.assertIn(field, c)
-        for sid in ('hal.probe', 'hal.adaptive', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
+        for sid in ('hal.probe', 'hal.adaptive', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak', 'pipe.bake_once'):
             self.assertIn(f'"{sid}"', c)
         cli = (ROOT / 'app/host/nxconformance.c').read_text(encoding='utf-8')
         self.assertIn('nxhost_conformance_run(', cli)
@@ -63,7 +66,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
         branches = {sid: body for ids, body in re.findall(r'if \(((?:!strcmp\(id, "[^"]+"\)(?: \|\| )?)+)\) \{(.*?)\n    \}', chain, re.S)
                     for sid in re.findall(r'"([^"]+)"', ids)}
         scenarios = tomllib.loads((ROOT / 'tests/conformance/scenarios.toml').read_text(encoding='utf-8'))['scenario']
-        for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal'):
+        for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal', 'pipe.bake_once'):
             self.assertIn(new, scenarios)
         for sid, scenario in scenarios.items():
             for rule in scenario.get('budgets', ()):
@@ -80,6 +83,139 @@ class ConformanceHalWiringTests(unittest.TestCase):
         )
         self.assertEqual(body.count('CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK'), 1)
         self.assertIn('ok ? "done" : "timed out"', body)
+
+    def test_env_scenario_is_handled_by_every_registry_reader(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import testlab
+
+        scenarios_path = ROOT / 'tests/conformance/scenarios.toml'
+        registry = tomllib.loads(scenarios_path.read_text(encoding='utf-8'))['scenario']
+        env_scenarios = {
+            sid: entry['env'] for sid, entry in registry.items() if entry.get('env')
+        }
+        self.assertIn('pipe.bake_once', env_scenarios)
+        judge = testlab.ensure_judge_binary()
+
+        # The registry loader (scenario-list) exposes the validated per-scenario env.
+        proc = subprocess.run(
+            [str(judge), 'scenario-list', '--scenarios', str(scenarios_path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        listed = json.loads(proc.stdout)
+        self.assertEqual(listed['env'], env_scenarios)
+
+        # device.py builds the env only into the env scenario's own command.
+        for sid, env in env_scenarios.items():
+            command = testlab.device_run_shell_command(sid, extra_env=env)
+            for key, value in env.items():
+                self.assertIn(f'{key}={value}', command)
+            plain = testlab.device_run_shell_command('hal.probe')
+            for key in env:
+                self.assertNotIn(f'{key}=', plain)
+        self.assertEqual(
+            [sid for sid, _ in testlab.env_scenarios_for_filter('pipe.')],
+            ['pipe.bake_once'],
+        )
+
+        # validate-report and compare enforce the report's env against the registry.
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            temp_scenarios = base / 'scenarios.toml'
+            temp_scenarios.write_text(
+                'schema = "peanuts-testlab-scenarios/1"\n\n'
+                '[scenario."test.env"]\n'
+                'version = 1\n'
+                'source = "engine/gfx/vk_android/vka_conformance.c:run_mem_alias"\n'
+                'env = { DM_VK_PSO_ASYNC = "2" }\n'
+                'budgets = [ { metric = "pass1_ok", eq = 1 } ]\n',
+                encoding='utf-8',
+            )
+            known = base / 'known'
+            known.mkdir()
+            (known / 'any.tsv').write_text(
+                'scenario_id\tversion\texpect\tissue\tnote\n', encoding='utf-8'
+            )
+            fixture = json.loads(
+                (ROOT / 'tests/testlab/fixtures/validate_report/report.json').read_text(
+                    encoding='utf-8'
+                )
+            )
+            template = next(row for row in fixture['results'] if row['id'] == 'mem.alias')
+            report = copy.deepcopy(fixture)
+            report['results'] = [
+                dict(template, id='test.env', env={'DM_VK_PSO_ASYNC': '2'})
+            ]
+            matching = base / 'matching.json'
+            matching.write_text(json.dumps(report), encoding='utf-8')
+            mismatch = copy.deepcopy(report)
+            del mismatch['results'][0]['env']
+            wrong = base / 'wrong.json'
+            wrong.write_text(json.dumps(mismatch), encoding='utf-8')
+
+            def run(*args):
+                return subprocess.run(
+                    [str(judge), *args], capture_output=True, text=True
+                )
+
+            ok = run(
+                'validate-report',
+                str(matching),
+                '--scenarios',
+                str(temp_scenarios),
+                '--known-dir',
+                str(known),
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn('overall: OK', ok.stdout)
+            bad = run(
+                'validate-report',
+                str(wrong),
+                '--scenarios',
+                str(temp_scenarios),
+                '--known-dir',
+                str(known),
+            )
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            self.assertIn('env mismatch', bad.stdout)
+
+            ok = run(
+                'compare',
+                str(matching),
+                '--scenarios',
+                str(temp_scenarios),
+                '--known-dir',
+                str(known),
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn('PASS  test.env', ok.stdout)
+            bad = run(
+                'compare',
+                str(wrong),
+                '--scenarios',
+                str(temp_scenarios),
+                '--known-dir',
+                str(known),
+            )
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            self.assertIn('NEW-FAIL  test.env', bad.stdout)
+            self.assertIn('env mismatch', bad.stdout)
+
+    def test_device_run_command_rejects_bad_scenario_env(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import testlab
+
+        for key in ('FOO', 'DM_lower', 'DM_X-Y', 'DM_'):
+            with self.subTest(key=key), self.assertRaises(testlab.InputError):
+                testlab.device_run_shell_command(
+                    'pipe.bake_once', extra_env={key: '1'}
+                )
+        for value in ('', '2 0', '2\t0', 'é', 'x' * 129):
+            with self.subTest(value=value), self.assertRaises(testlab.InputError):
+                testlab.device_run_shell_command(
+                    'pipe.bake_once', extra_env={'DM_VK_PSO_ASYNC': value}
+                )
 
     def test_jni_and_selftest_decoupling(self):
         nx = (ROOT / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')

@@ -9,21 +9,29 @@
 //! - **`gfx.depth_equal`:** the same triangles from two vertex shaders, the second time where the depth is `EQUAL`. Arm's and
 //!   Samsung's drivers fuse the multiplies and adds of two programs differently, and texels are left out
 //!   (`DM_VK_PRECISE_POS`).
+//! - **`pipe.bake_once`:** a BC3 target drawn once through its RGBA32UI shadow and read in a later submission. A game keeps
+//!   what it drew; with asynchronous pipelines a missing pipeline must not skip that draw (its first lookup is cold,
+//!   `DM_VK_PSO_ASYNC`).
 
 use super::conf_submit::{List, PnVkbConfHost};
 use super::conformance::put_text;
+use crate::pipeline::make::PnVkbPipelineCounts;
+use crate::pipeline::{make, prewarm, workers};
 use rt_ir::{
     OP_BIND_PROGRAM, OP_BIND_STATE, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_COPY_T2B, OP_DRAW, OP_SCISSOR,
     OP_SET_RT, OP_VIEWPORTS, PBindProgram, PBindState, PClearColor, PClearDs, PCopyB2t, PDraw,
     PScissor, PSetRt, PViewports,
 };
 use rt_pso::module::library::{Entry, FS};
+use rt_texture::format::{PnFormatPlan, PnTexDecode};
 use std::ffi::{CStr, c_char};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The checks.
 pub const PN_CONF_DRAW_LAYERS: u32 = 0;
 pub const PN_CONF_DRAW_LONE: u32 = 1;
 pub const PN_CONF_DRAW_EQUAL: u32 = 2;
+pub const PN_CONF_DRAW_BAKE: u32 = 3;
 
 /// A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`), `at` bytes into the check's memory; no format: none.
 #[repr(C)]
@@ -58,38 +66,99 @@ const TARGET_3D: i32 = 2;
 const RG8: i32 = 0xd;
 const RGBA8: i32 = 0x25;
 const RGBA32F: i32 = 0x2e;
+const RGBA32UI: i32 = 0x2f;
 const DEPTH32F: i32 = 0x34;
 const R11G11B10F: i32 = 0x3f;
+const BC3: i32 = 0x44;
 const TRIANGLE_LIST: i32 = 4;
 const LESS: u64 = 2;
 const EQUAL: u64 = 3;
 const STATE_DEPTH_STENCIL: i32 = 5;
+// (A 256x256 BC3 target's shadow is 64x64, which the async pipeline path makes on the frame path as a
+// small target; 512x512 is 128x128 blocks, past that exception.)
+const BAKE_W: i32 = 512;
+const BAKE_H: i32 = 512;
+const BAKE_BLOCKS_W: i32 = BAKE_W / 4;
+const BAKE_BLOCKS: i32 = (BAKE_W / 4) * (BAKE_H / 4);
+const _: () = assert!(BAKE_W / 4 > rt_pso::pso_atlas::PN_PSO_SYNC_SMALL_PX as i32);
 
 const KEY: u64 = 0x5e1f_7e57_0000_0010;
+/// Whether the last `pipe.bake_once` lookup missed while asynchronous pipelines were on: 1 missed, 0 did not,
+/// -1 not measured.
+static COLD_MISS: AtomicI32 = AtomicI32::new(-1);
 /// The modules of the library and their stages (0: vertex); the key is `KEY` + 1 + its place.
-const MODULES: [(&[u8], u8); 8] = [
-    (include_bytes!("draw/layers.vert.spv"), 0),
-    (include_bytes!("draw/layers.frag.spv"), FS),
-    (include_bytes!("draw/lone.vert.spv"), 0),
-    (include_bytes!("draw/lone.frag.spv"), FS),
-    (include_bytes!("draw/equal.vert.spv"), 0),
-    (include_bytes!("draw/depth.frag.spv"), FS),
-    (include_bytes!("draw/equal_lit.vert.spv"), 0),
-    (include_bytes!("draw/light.frag.spv"), FS),
+const MODULES: [(&[u8], u8, u16); 10] = [
+    (include_bytes!("draw/layers.vert.spv"), 0, 0),
+    (include_bytes!("draw/layers.frag.spv"), FS, 0),
+    (include_bytes!("draw/lone.vert.spv"), 0, 0),
+    (include_bytes!("draw/lone.frag.spv"), FS, 0),
+    (include_bytes!("draw/equal.vert.spv"), 0, 0),
+    (include_bytes!("draw/depth.frag.spv"), FS, 0),
+    (include_bytes!("draw/equal_lit.vert.spv"), 0, 0),
+    (include_bytes!("draw/light.frag.spv"), FS, 0),
+    (include_bytes!("draw/bake.vert.spv"), 0, 0),
+    (include_bytes!("draw/bake.frag.spv"), FS, 2), // DMSH_VK_TYPE_UINT
 ];
 
 const fn key(module: u64) -> u64 {
     KEY + 1 + module
 }
 
+fn pipeline_counts() -> PnVkbPipelineCounts {
+    let mut all = *make::STATS.lock();
+    workers::count(&mut all);
+    all
+}
+
+/// Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
+/// 1 missed, 0 did not, -1 not measured.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_conf_cold_miss() -> i32 {
+    COLD_MISS.load(Ordering::Relaxed)
+}
+
+/// 0 pass, 1 fail, 2 skip: a wrong read-back is a failure with or without the precondition; a right one without the
+/// first-lookup miss proves nothing.
+pub fn bake_status(bad: bool, cold_miss: bool) -> u32 {
+    if bad {
+        1
+    } else if !cold_miss {
+        2
+    } else {
+        0
+    }
+}
+
+/// Why `pipe.bake_once` is not judged where BC3 is not stored as blocks, `None` where it is.
+///
+/// A device that cannot sample BCn (or `DM_VK_FORCE_BCN_FALLBACK`) holds a BC3 texture as decoded texels (CPU decode or ASTC). A
+/// draw into it through the RGBA32UI shadow is decoded into those texels (`bcrt_flush`), but a texture-to-buffer copy cannot give
+/// the blocks back (BC3 is lossy: there is no encoder), so the engine refuses it and the check would read its own fill.
+pub fn bake_skip_reason(decode: PnTexDecode) -> Option<&'static str> {
+    (decode != PnTexDecode::Native).then_some(
+        "BC3 is software-decoded on this device: the image holds decoded texels, a texture-to-buffer copy cannot return the blocks the draw wrote",
+    )
+}
+
+/// Whether the device stores BC3 as blocks (an unknown format, as before the replay is up, counts as blocks).
+fn bake_decode() -> PnTexDecode {
+    let mut plan = PnFormatPlan::default();
+    // SAFETY: `plan` is writable.
+    match unsafe { crate::texture::pn_vkb_tex_format(BC3, &mut plan) } {
+        0 => PnTexDecode::Native,
+        _ => plan.decode,
+    }
+}
+
 /// The shader library of the checks (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each.
 fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
     const HEAD: usize = 128;
-    let entry = |(i, (_, stage)): (usize, &(&[u8], u8))| Entry {
+    let entry = |(i, (_, stage, fout_types)): (usize, &(&[u8], u8, u16))| Entry {
         key: key(i as u64),
         stage: *stage,
         mod_count: 1,
         module: i as u32,
+        fout_types: *fout_types,
         fout_mask: u8::from(*stage != 0),
         ..Default::default()
     };
@@ -130,11 +199,11 @@ fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
         o.extend_from_slice(bytes);
     }
     let mut at = 0;
-    for (m, _) in MODULES {
+    for (m, _, _) in MODULES {
         words(&mut o, &[at as u32, m.len() as u32, m.len() as u32, 0]);
         at += m.len().next_multiple_of(16);
     }
-    for (m, _) in MODULES {
+    for (m, _, _) in MODULES {
         o.extend_from_slice(m);
         o.resize(o.len().next_multiple_of(16), 0);
     }
@@ -208,13 +277,31 @@ pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
             ],
             shaders: [[key(4), key(5)], [key(6), key(7)]],
         },
+        PN_CONF_DRAW_BAKE => PnVkbConfDraws {
+            bytes: 4 * MIB,
+            tex: [
+                PnVkbConfTex {
+                    target: TARGET_2D,
+                    format: BC3,
+                    size: [BAKE_W, BAKE_H, 1],
+                    at: 0,
+                },
+                PnVkbConfTex::default(),
+                PnVkbConfTex::default(),
+            ],
+            shaders: [[key(8), key(9)], [0; 2]],
+        },
         _ => PnVkbConfDraws::default(),
     }
 }
 
 /// Where a check reads its texels back to: behind its textures.
 fn texels_at(which: u32) -> usize {
-    MIB as usize * if which == PN_CONF_DRAW_LAYERS { 2 } else { 5 }
+    MIB as usize
+        * match which {
+            PN_CONF_DRAW_LAYERS | PN_CONF_DRAW_BAKE => 2,
+            _ => 5,
+        }
 }
 
 struct Draws<'a> {
@@ -387,6 +474,105 @@ impl Draws<'_> {
         }
         Ok((left == 0, said))
     }
+
+    /// One BC3 512x512 target drawn once through its 128x128 RGBA32UI shadow, then read in a later submission.
+    fn bake(&self) -> Result<(bool, String), String> {
+        let before = pipeline_counts();
+        let (w, h) = (BAKE_W / 4, BAKE_H / 4);
+        let mut view = [0u16; 8];
+        view[0] = 1 << 2; // set_format
+        view[2] = RGBA32UI as u16;
+        let target = PSetRt {
+            n: 1,
+            color: [self.tex[0], 0, 0, 0, 0, 0, 0, 0],
+            cview: [view; 8],
+            has_cview: [1, 0, 0, 0, 0, 0, 0, 0],
+            depth: 0,
+            dview: [0; 8],
+            has_dview: 0,
+        };
+        let mut vp = PViewports {
+            first: 0,
+            n: 1,
+            v: [[0.0; 6]; 16],
+        };
+        vp.v[0] = [0.0, 0.0, w as f32, h as f32, 0.0, 1.0];
+        let list = List::default()
+            .put(OP_SET_RT, target)
+            .put(OP_SCISSOR, PScissor { x: 0, y: 0, w, h })
+            .put(OP_VIEWPORTS, vp);
+        let list = self.draw(list, 0, 3, 1, 0).end();
+        let fence = self.host.submit(0, &list);
+        if !self.host.wait(fence, TIMEOUT) {
+            std::mem::forget(list);
+            return Err("timed out".into());
+        }
+        let after = pipeline_counts();
+        let skipped = after.skipped.saturating_sub(before.skipped);
+        let cold = make::host().is_some_and(|host| workers::threads(host) > 0)
+            && (after.skipped > before.skipped
+                || after.kept_ns > before.kept_ns
+                || after.cache_misses > before.cache_misses);
+        COLD_MISS.store(i32::from(cold), Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        while (workers::pn_vkb_missing() != 0 || prewarm::pn_vkb_ahead_running())
+            && started.elapsed() < std::time::Duration::from_secs(10)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if workers::pn_vkb_missing() != 0 || prewarm::pn_vkb_ahead_running() {
+            return Err("background pipeline compiles did not drain in 10 s".into());
+        }
+        let bytes = BAKE_BLOCKS as usize * 16;
+        // SAFETY: the read-back's room (`pn_vkb_conf_draws`); no list that writes it runs.
+        unsafe { self.texels.write_bytes(0xa5, bytes) };
+        let back = PCopyB2t {
+            src: self.texels.addr() as u64,
+            tex: self.tex[0],
+            view: [0; 8],
+            has_view: 0,
+            r: [0, 0, 0, BAKE_W, BAKE_H, 1],
+            flags: 0,
+        };
+        let list = List::default().put(OP_COPY_T2B, back).end();
+        if !self.host.wait(self.host.submit(0, &list), TIMEOUT) {
+            std::mem::forget(list);
+            return Err("read-back timed out".into());
+        }
+        // SAFETY: as above, and the GPU is done with it.
+        let texels = unsafe { std::slice::from_raw_parts(self.texels, bytes) };
+        let total = BAKE_BLOCKS as usize;
+        let (mut wrong, mut written) = (0usize, 0usize);
+        for (i, block) in texels.chunks_exact(16).enumerate() {
+            let (x, y) = (
+                (i % BAKE_BLOCKS_W as usize) as u32,
+                (i / BAKE_BLOCKS_W as usize) as u32,
+            );
+            let got: [u32; 4] = std::array::from_fn(|k| {
+                u32::from_le_bytes(block[4 * k..4 * k + 4].try_into().unwrap())
+            });
+            if got != [x, y, 0xB10C_0000 | (x ^ y), 0xFFFF_FFFF] {
+                wrong += 1;
+            }
+            if got != [0; 4] {
+                written += 1;
+            }
+        }
+        let said = if wrong == 0 {
+            format!("0 of {total} blocks wrong")
+        } else if written == 0 {
+            if skipped > 0 {
+                format!(
+                    "the draw was skipped (pipeline not ready), 0 of {total} blocks written; skipped draws +{skipped}"
+                )
+            } else {
+                format!("0 of {total} blocks written")
+            }
+        } else {
+            format!("{wrong} of {total} blocks wrong, {written} of {total} blocks written")
+        };
+        Ok((wrong == 0 && written == total, said))
+    }
 }
 
 /// What `lone.frag` writes to column `x`, in sixteenths.
@@ -431,21 +617,45 @@ fn depth_state(func: u64, write: bool) -> PBindState {
     }
 }
 
-/// The check `which`: whether every texel is right; the text says what was wrong.
+/// The check `which`: 0 pass, 1 fail, 2 skip; `bad_count` is 0 or 1; the text says what was wrong.
 ///
 /// # Safety
 /// `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
-/// `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes.
+/// `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes;
+/// `bad_count` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_conf_draw(
     which: u32,
+    made: bool,
+    bad_count: *mut i32,
     host: &PnVkbConfHost,
     tex: *const u64,
     prog: *const u64,
     base: *mut u8,
     text: *mut c_char,
     cap: usize,
-) -> bool {
+) -> u32 {
+    if which == PN_CONF_DRAW_BAKE {
+        COLD_MISS.store(-1, Ordering::Relaxed);
+    }
+    if !made {
+        // SAFETY: the caller's room.
+        unsafe {
+            bad_count.write(1);
+            put_text("no shader or no pool", text, cap);
+        }
+        return 1;
+    }
+    if which == PN_CONF_DRAW_BAKE
+        && let Some(why) = bake_skip_reason(bake_decode())
+    {
+        // SAFETY: the caller's room.
+        unsafe {
+            bad_count.write(0);
+            put_text(why, text, cap);
+        }
+        return 2;
+    }
     // SAFETY: the caller's addresses, and a place inside the memory.
     let draws = unsafe {
         Draws {
@@ -459,12 +669,31 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
         PN_CONF_DRAW_LAYERS => draws.layers(),
         PN_CONF_DRAW_LONE => draws.lone(),
         PN_CONF_DRAW_EQUAL => draws.equal(),
+        PN_CONF_DRAW_BAKE => draws.bake().map(|(right, said)| {
+            if right && COLD_MISS.load(Ordering::Relaxed) == 0 {
+                (
+                    right,
+                    "cold_miss=0: the first lookup did not miss on the asynchronous pipeline path"
+                        .into(),
+                )
+            } else {
+                (right, said)
+            }
+        }),
         _ => Err("no such check".into()),
     }
     .unwrap_or_else(|e| (false, e));
+    let bad = !right;
     // SAFETY: the caller's room.
-    unsafe { put_text(&said, text, cap) };
-    right
+    unsafe {
+        bad_count.write(i32::from(bad));
+        put_text(&said, text, cap);
+    }
+    if which == PN_CONF_DRAW_BAKE {
+        bake_status(bad, COLD_MISS.load(Ordering::Relaxed) == 1)
+    } else {
+        u32::from(bad)
+    }
 }
 
 #[cfg(test)]
@@ -473,6 +702,10 @@ mod tests {
     use rt_ir::OP_END;
     use std::cell::Cell;
     use std::ptr::null;
+    use std::sync::Mutex;
+
+    /// `COLD_MISS` is one global: bake tests that read it do not overlap with tests that write it.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// How the replay is wrong.
     #[derive(Clone, Copy, PartialEq)]
@@ -490,11 +723,14 @@ mod tests {
         LeftOut,
         /// Nothing is drawn at all.
         Nothing,
+        /// The draw is dropped, as with a pipeline not ready on the asynchronous path.
+        Skipped,
         Hangs,
     }
     thread_local!(static FAULT: Cell<Fault> = const { Cell::new(Fault::None) });
+    thread_local!(static DRAWN: Cell<bool> = const { Cell::new(false) });
 
-    const TEX: [[u64; 3]; 3] = [[1, 0, 0], [2, 3, 4], [5, 6, 0]];
+    const TEX: [[u64; 3]; 4] = [[1, 0, 0], [2, 3, 4], [5, 6, 0], [7, 0, 0]];
 
     /// Draws a list's last pass into the memory its copy names.
     unsafe extern "C" fn submit(_: u64, list: *const u8) -> u64 {
@@ -508,7 +744,10 @@ mod tests {
             match word as u32 {
                 OP_END => return 1,
                 OP_DRAW => {
-                    draws += 1;
+                    if fault != Fault::Skipped {
+                        draws += 1;
+                        DRAWN.set(true);
+                    }
                     // SAFETY: as above.
                     turn =
                         unsafe { list.add(payload).cast::<PDraw>().read_unaligned() }.base_instance;
@@ -527,8 +766,28 @@ mod tests {
     /// # Safety
     /// `copy.src` has room for the texture.
     unsafe fn paint(fault: Fault, copy: PCopyB2t, mut turn: i32, draws: i32) {
-        let [w, h, d] = [copy.r[3], copy.r[4], copy.r[5]];
         let to = copy.src as *mut u8;
+        if copy.tex == 7 {
+            for i in 0..BAKE_BLOCKS as usize {
+                let (x, y) = (
+                    (i % BAKE_BLOCKS_W as usize) as u32,
+                    (i / BAKE_BLOCKS_W as usize) as u32,
+                );
+                let words = if DRAWN.get() {
+                    [x, y, 0xB10C_0000 | (x ^ y), 0xFFFF_FFFF]
+                } else {
+                    [0; 4]
+                };
+                let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+                // SAFETY: the caller's room.
+                unsafe {
+                    to.add(i * 16)
+                        .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+                }
+            }
+            return;
+        }
+        let [w, h, d] = [copy.r[3], copy.r[4], copy.r[5]];
         if fault == Fault::Stale && turn == 7 {
             turn = 6;
         }
@@ -584,8 +843,9 @@ mod tests {
     }
     unsafe extern "C" fn signalled() {}
 
-    fn run(which: u32, fault: Fault) -> (bool, String) {
+    fn run_with_made(which: u32, fault: Fault, made: bool) -> (u32, i32, String) {
         FAULT.set(fault);
+        DRAWN.set(false);
         let mut pool = vec![0u64; pn_vkb_conf_draws(which).bytes as usize / 8];
         let host = PnVkbConfHost {
             submit,
@@ -597,10 +857,13 @@ mod tests {
             queues: [1, 2, 3],
         };
         let mut text = [0; 256];
-        // SAFETY: the check's memory, and room for the text.
-        let right = unsafe {
+        let mut bad = 0;
+        // SAFETY: the check's memory, and room for the text and the count.
+        let status = unsafe {
             pn_vkb_conf_draw(
                 which,
+                made,
+                &mut bad,
                 &host,
                 TEX[which as usize].as_ptr(),
                 [7, 8].as_ptr(),
@@ -611,16 +874,38 @@ mod tests {
         };
         // SAFETY: `put_text` ends it.
         let said = unsafe { CStr::from_ptr(text.as_ptr()) };
-        (right, said.to_string_lossy().into_owned())
+        (status, bad, said.to_string_lossy().into_owned())
+    }
+
+    fn run(which: u32, fault: Fault) -> (u32, i32, String) {
+        run_with_made(which, fault, true)
     }
 
     #[test]
     fn a_right_replay_passes_and_every_fault_is_told() {
-        for which in [PN_CONF_DRAW_LAYERS, PN_CONF_DRAW_LONE, PN_CONF_DRAW_EQUAL] {
-            let (right, said) = run(which, Fault::None);
-            assert!(right, "{which}: {said}");
-            assert!(!run(which, Fault::Hangs).0);
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for which in [
+            PN_CONF_DRAW_LAYERS,
+            PN_CONF_DRAW_LONE,
+            PN_CONF_DRAW_EQUAL,
+            PN_CONF_DRAW_BAKE,
+        ] {
+            let (status, bad, said) = run(which, Fault::None);
+            assert_eq!(bad, 0, "{which}: {said}");
+            if which == PN_CONF_DRAW_BAKE {
+                // The unit host has no asynchronous workers, so the first lookup did not miss: the check runs
+                // right and says it proves nothing about the asynchronous path.
+                assert_eq!(status, 2, "{which}: {said}");
+                assert!(said.starts_with("cold_miss=0:"), "{which}: {said}");
+            } else {
+                assert_eq!(status, 0, "{which}: {said}");
+            }
+            let (status, bad, said) = run(which, Fault::Hangs);
+            assert_eq!((status, bad), (1, 1), "{which}: {said}");
         }
+        let bake_said = format!("0 of {BAKE_BLOCKS} blocks written");
         for (which, fault, says) in [
             (
                 PN_CONF_DRAW_LAYERS,
@@ -640,19 +925,64 @@ mod tests {
             (PN_CONF_DRAW_LONE, Fault::NoGreen, "RG8: 12 of 12"),
             (PN_CONF_DRAW_EQUAL, Fault::LeftOut, "in 2 of 12 passes"),
             (PN_CONF_DRAW_EQUAL, Fault::Nothing, "too little drawn"),
+            (PN_CONF_DRAW_BAKE, Fault::Skipped, bake_said.as_str()),
         ] {
-            let (right, said) = run(which, fault);
-            assert!(!right && said.contains(says), "{which}: {said}");
+            let (status, bad, said) = run(which, fault);
+            assert_eq!((status, bad), (1, 1), "{which}: {said}");
+            assert!(said.contains(says), "{which}: {said}");
         }
     }
 
     #[test]
+    fn bake_is_skipped_only_where_bc3_is_not_blocks() {
+        assert_eq!(bake_skip_reason(PnTexDecode::Native), None);
+        for decode in [PnTexDecode::CpuBcn, PnTexDecode::GpuBcnToAstc] {
+            assert!(bake_skip_reason(decode).is_some_and(|why| why.contains("software-decoded")));
+        }
+    }
+
+    #[test]
+    fn bake_status_is_pass_only_with_the_cold_miss_and_fail_over_skip() {
+        assert_eq!(bake_status(false, true), 0);
+        assert_eq!(bake_status(false, false), 2);
+        assert_eq!(bake_status(true, true), 1);
+        assert_eq!(bake_status(true, false), 1);
+    }
+
+    #[test]
+    fn bake_setup_failure_and_timeout_are_failures_with_detail() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (status, bad, said) = run_with_made(PN_CONF_DRAW_BAKE, Fault::None, false);
+        assert_eq!((status, bad), (1, 1));
+        assert!(said.contains("no shader or no pool"), "{said}");
+        assert_eq!(pn_vkb_conf_cold_miss(), -1);
+
+        let (status, bad, said) = run(PN_CONF_DRAW_BAKE, Fault::Hangs);
+        assert_eq!((status, bad), (1, 1));
+        assert!(said.contains("timed out"), "{said}");
+        assert_eq!(pn_vkb_conf_cold_miss(), -1);
+
+        let (status, bad, said) = run(PN_CONF_DRAW_BAKE, Fault::None);
+        assert_eq!((status, bad), (2, 0));
+        assert!(said.starts_with("cold_miss=0:"), "{said}");
+        assert_eq!(pn_vkb_conf_cold_miss(), 0);
+    }
+
+    #[test]
     fn the_textures_and_the_read_back_have_room() {
-        for which in [PN_CONF_DRAW_LAYERS, PN_CONF_DRAW_LONE, PN_CONF_DRAW_EQUAL] {
+        for which in [
+            PN_CONF_DRAW_LAYERS,
+            PN_CONF_DRAW_LONE,
+            PN_CONF_DRAW_EQUAL,
+            PN_CONF_DRAW_BAKE,
+        ] {
             let need = pn_vkb_conf_draws(which);
             let texel = |f| match f {
                 RG8 => 2,
                 RGBA32F => 16,
+                BC3 => 1,
                 _ => 4,
             };
             let used = need.tex.iter().filter(|t| t.format != 0);

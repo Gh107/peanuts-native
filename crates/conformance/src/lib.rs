@@ -21,17 +21,22 @@ pub use combine::{combine_reports, format_report_json, judge_repeated_reports, s
 pub use error::InputError;
 pub use judge::{
     ACTIONABLE, JudgeOptions, PASS_STATUSES, VERDICTS, VerdictRow, baseline_spread_warnings,
-    exit_code, format_json, format_text, gate_state_diffs, injected_tag, injected_tags,
-    judge_budgets, judge_report, judge_status, judge_tracked, row_is_legacy,
+    env_mismatch, exit_code, format_json, format_text, gate_state_diffs, injected_tag,
+    injected_tags, judge_budgets, judge_report, judge_status, judge_tracked, known_entry_for_row,
+    known_tag, row_is_legacy,
 };
 pub use known::{KnownEntries, KnownEntry, load_known, parse_known_file};
-pub use paths::{is_device_baseline_path, resolve_output_path};
+pub use paths::{
+    default_known_dir, default_scenarios_path, is_device_baseline_path, repo_root,
+    resolve_output_path,
+};
 pub use report::{
-    REPORT_SCHEMA, Report, device_key, driver_backend, load_report, report_has_force_flags,
-    report_has_simulated,
+    REPORT_SCHEMA, Report, device_key, driver_backend, load_report, report_device_key,
+    report_has_force_flags, report_has_simulated,
 };
 pub use scenarios::{
     DEFAULT_SPREAD_CAP_PCT, Rule, SCENARIOS_SCHEMA, Scenario, Scenarios, load_scenarios,
+    valid_env_key, valid_env_value,
 };
 pub use state::{
     STATE_SCHEMA, compare_device_states, format_state_warn, load_state_sidecar, report_injected,

@@ -23,13 +23,13 @@ FIXTURES = REPO / "tests" / "testlab" / "fixtures"
 RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
-
-FAKE_PATH = str(Path("fake-bin"))
-FAKE_ADB = str(Path(FAKE_PATH) / ("adb.cmd" if os.name == "nt" else "adb"))
-
-
-def completed(cmd, rc=0, out="", err=""):
-    return subprocess.CompletedProcess(cmd, rc, out, err)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lab_helpers import (  # noqa: E402
+    FAKE_ADB,
+    FAKE_PATH,
+    completed,
+    shell_runs_per_repeat,
+)
 
 
 def rp6() -> dict:
@@ -275,7 +275,10 @@ class DeviceRunInjectionTests(unittest.TestCase):
         self.assertIsNotNone(sidecar)
         assert sidecar is not None
         self.assertNotIn("injected", sidecar)
-        self.assertEqual(len([c for c in events if any("--out" in p for p in c)]), 3)
+        self.assertEqual(
+            len([c for c in events if any("--out" in p for p in c)]),
+            3 * shell_runs_per_repeat(()),
+        )
         self.assertNotIn("[injected=", out)
 
     def test_repeat_one_tracked_regression_is_regression_q_exit_2(self):
@@ -289,7 +292,10 @@ class DeviceRunInjectionTests(unittest.TestCase):
             baseline_state={"performance_mode": 0, "charging": False},
         )
         self.assertEqual(rc, 2, err)
-        self.assertEqual(len([c for c in events if any("--out" in p for p in c)]), 1)
+        self.assertEqual(
+            len([c for c in events if any("--out" in p for p in c)]),
+            shell_runs_per_repeat(("--repeat", "1")),
+        )
         self.assertIn("REGRESSION?  perf.soak", out)
         self.assertIn("single run: rerun with --repeat 3 to confirm", out)
         self.assertIn("REGRESSION?=1", out.splitlines()[-1])
@@ -309,7 +315,10 @@ class DeviceRunInjectionTests(unittest.TestCase):
             baseline_state={"performance_mode": 0, "charging": False},
         )
         self.assertEqual(rc, 1, err)
-        self.assertEqual(len([c for c in events if any("--out" in p for p in c)]), 1)
+        self.assertEqual(
+            len([c for c in events if any("--out" in p for p in c)]),
+            shell_runs_per_repeat(("--repeat", "1")),
+        )
         self.assertIn("NEW-FAIL  perf.soak", out)
         self.assertIn("slope_rss_mb=3.00 > max 2.0", out)
         self.assertNotIn("REGRESSION?  perf.soak", out)

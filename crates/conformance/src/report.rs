@@ -178,6 +178,35 @@ pub fn validate_report(path: &Path, raw: Value) -> Result<Report, InputError> {
                 )));
             }
         }
+        if let Some(env) = row.get("env") {
+            let Some(map) = env.as_object() else {
+                return Err(InputError::new(format!(
+                    "report {}: results[{}].env must be an object",
+                    where_, index
+                )));
+            };
+            for (key, value) in map {
+                if !crate::scenarios::valid_env_key(key) {
+                    return Err(InputError::new(format!(
+                        "report {}: results[{}].env key {} must be a DM_* upper-case switch name",
+                        where_,
+                        index,
+                        crate::value::quote_str(key)
+                    )));
+                }
+                let valid = value
+                    .as_str()
+                    .is_some_and(crate::scenarios::valid_env_value);
+                if !valid {
+                    return Err(InputError::new(format!(
+                        "report {}: results[{}].env {} must be a non-empty printable ASCII string without whitespace",
+                        where_,
+                        index,
+                        crate::value::quote_str(key)
+                    )));
+                }
+            }
+        }
     }
     if !filter.is_empty() {
         let prefixes: Vec<&str> = filter
@@ -300,6 +329,11 @@ fn device_key_value(report: &Value) -> Result<String, InputError> {
         )));
     }
     Ok(format!("{}{}", key, if simulated { "-sim" } else { "" }))
+}
+
+/// The device key of a raw report value (the same key `load_known` and baselines use).
+pub fn report_device_key(value: &Value) -> Result<String, InputError> {
+    device_key_value(value)
 }
 
 fn sanitize_device_key(text: &str) -> String {

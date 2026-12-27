@@ -219,6 +219,8 @@ extern int g_vattr_clear;
 
 #define PN_CONF_DRAW_EQUAL 2
 
+#define PN_CONF_DRAW_BAKE 3
+
 /**
  * The memory `buf.fill` needs.
  */
@@ -6074,6 +6076,12 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         uint8_t *out);
 
 /**
+ * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
+ * 1 missed, 0 did not, -1 not measured.
+ */
+int32_t pn_vkb_conf_cold_miss(void);
+
+/**
  * The library the checks draw with, for good; its length goes to `size`.
  *
  * # Safety
@@ -6087,19 +6095,22 @@ const uint8_t *pn_vkb_conf_library(const char *chain, const char *vk_chain, size
 struct PnVkbConfDraws pn_vkb_conf_draws(uint32_t which);
 
 /**
- * The check `which`: whether every texel is right; the text says what was wrong.
+ * The check `which`: 0 pass, 1 fail, 2 skip; `bad_count` is 0 or 1; the text says what was wrong.
  *
  * # Safety
  * `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
- * `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes.
+ * `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes;
+ * `bad_count` is writable.
  */
-bool pn_vkb_conf_draw(uint32_t which,
-                      const struct PnVkbConfHost *host,
-                      const uint64_t *tex,
-                      const uint64_t *prog,
-                      uint8_t *base,
-                      char *text,
-                      size_t cap);
+uint32_t pn_vkb_conf_draw(uint32_t which,
+                          bool made,
+                          int32_t *bad_count,
+                          const struct PnVkbConfHost *host,
+                          const uint64_t *tex,
+                          const uint64_t *prog,
+                          uint8_t *base,
+                          char *text,
+                          size_t cap);
 
 /**
  * `buf.fill`: whether every fill arrived and nothing beside it changed; the text names the first wrong ones.

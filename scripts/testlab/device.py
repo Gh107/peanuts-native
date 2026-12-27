@@ -93,6 +93,7 @@ def device_run_shell_command(
     sim_mali: bool = False,
     app_version: str = "",
     commit: str = "",
+    extra_env: dict[str, str] | None = None,
 ) -> str:
     assignments: list[str] = ["LD_LIBRARY_PATH=."]
     if app_version:
@@ -107,12 +108,95 @@ def device_run_shell_command(
                 "DM_VK_FORCE_NO_NULL_DESC=1",
             ]
         )
+    for key, value in sorted((extra_env or {}).items()):
+        if not re.fullmatch(r"DM_[A-Z0-9_]+", key):
+            raise InputError(f"invalid scenario env key {key!r}")
+        if not re.fullmatch(r"[\x21-\x7e]{1,128}", value):
+            raise InputError(f"invalid scenario env value for {key}")
+        assignments.append(f"{key}={shlex.quote(value)}")
     filter_arg = f"--filter {shlex.quote(filter_text)} " if filter_text else "--filter '' "
     return (
         f"cd {DEVICE_STAGE} && rm -f report.json && {' '.join(assignments)} "
         f"./nxconformance {filter_arg}--out {DEVICE_STAGE}/report.json; "
         "rc=$?; echo __TESTLAB_RC__=$rc"
     )
+
+
+def scenario_envs() -> tuple[list[str], dict[str, dict[str, str]]]:
+    """Scenario ids in registry order and the per-scenario DM_* environment from scenarios.toml."""
+    data = _judge_json(["scenario-list", "--scenarios", str(DEFAULT_SCENARIOS)])
+    if not isinstance(data, dict):
+        raise InputError("conformance-judge scenario-list did not return an object")
+    ids = data.get("ids")
+    if not isinstance(ids, list):
+        raise InputError("conformance-judge scenario-list did not return ids")
+    raw_env = data.get("env") or {}
+    if not isinstance(raw_env, dict):
+        raise InputError("conformance-judge scenario-list env is not an object")
+    envs: dict[str, dict[str, str]] = {}
+    for sid, mapping in raw_env.items():
+        if not isinstance(mapping, dict):
+            raise InputError(f"scenario {sid!r} env is not an object")
+        clean: dict[str, str] = {}
+        for key, value in mapping.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise InputError(f"scenario {sid!r} env entries must be strings")
+            if not re.fullmatch(r"DM_[A-Z0-9_]+", key) or not re.fullmatch(
+                r"[\x21-\x7e]{1,128}", value
+            ):
+                raise InputError(f"scenario {sid!r} env {key!r} is not a valid DM_* assignment")
+            clean[key] = value
+        envs[str(sid)] = clean
+    return [str(sid) for sid in ids], envs
+
+
+def env_scenarios_for_filter(filter_text: str = "") -> list[tuple[str, dict[str, str]]]:
+    ids, envs = scenario_envs()
+    return [
+        (sid, envs[sid])
+        for sid in ids
+        if sid in envs and (not filter_text or sid == filter_text or sid.startswith(filter_text))
+    ]
+
+
+def merge_scenario_env_report(
+    base: dict[str, Any], scenario_id: str, env_report: dict[str, Any], env: dict[str, str]
+) -> bool:
+    """Put the env scenario's row from its own process into the suite report, with its env shown."""
+    rows = base.get("results")
+    env_rows = env_report.get("results")
+    if not isinstance(rows, list) or not isinstance(env_rows, list):
+        return False
+    row = next(
+        (item for item in env_rows if isinstance(item, dict) and item.get("id") == scenario_id),
+        None,
+    )
+    if row is None:
+        return False
+    replacement = dict(row)
+    replacement["env"] = dict(env)
+    for index, item in enumerate(rows):
+        if isinstance(item, dict) and item.get("id") == scenario_id:
+            rows[index] = replacement
+            break
+    else:
+        rows.append(replacement)
+    summary = base.setdefault("summary", {})
+    summary["passed"] = sum(
+        1 for item in rows if item.get("status") in ("PASS", "PASS-FALLBACK")
+    )
+    summary["passed_fallback"] = sum(
+        1 for item in rows if item.get("status") == "PASS-FALLBACK"
+    )
+    summary["failed"] = sum(
+        1 for item in rows if item.get("status") not in ("PASS", "PASS-FALLBACK", "SKIP")
+    )
+    summary["skipped"] = sum(1 for item in rows if item.get("status") == "SKIP")
+    base_sec = summary.get("duration_sec")
+    env_sec = (env_report.get("summary") or {}).get("duration_sec")
+    if isinstance(base_sec, (int, float)) and isinstance(env_sec, (int, float)):
+        summary["duration_sec"] = round(float(base_sec) + float(env_sec), 3)
+    return True
 
 
 def normalize_injection(value: str | None) -> str:
@@ -430,12 +514,29 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                 raise EnvironmentProblem(
                     f"adb {label} failed; see {_display_path(run_log)}"
                 )
+        app_version = _app_version(REPO)
+        commit = short_commit(REPO)
         command = device_run_shell_command(
             filter_text,
             sim_mali=args.sim_mali,
-            app_version=_app_version(REPO),
-            commit=short_commit(REPO),
+            app_version=app_version,
+            commit=commit,
         )
+        # Each env scenario's own adb shell command carries its VAR=value prefix, so the report row shows what ran.
+        env_commands = [
+            (
+                sid,
+                scenario_env,
+                device_run_shell_command(
+                    sid,
+                    sim_mali=args.sim_mali,
+                    app_version=app_version,
+                    commit=commit,
+                    extra_env=scenario_env,
+                ),
+            )
+            for sid, scenario_env in env_scenarios_for_filter(filter_text)
+        ]
 
         states: list[dict[str, Any]] = []
         raw_reports: list[Path] = []
@@ -507,6 +608,81 @@ def cmd_run_device(args: argparse.Namespace) -> int:
             except InputError:
                 tmp_report.unlink(missing_ok=True)
                 raise
+            if env_commands:
+                with open(tmp_report, "r", encoding="utf-8") as fh:
+                    base_data = json.load(fh)
+                merged_env = False
+                for env_index, (sid, scenario_env, env_command) in enumerate(env_commands):
+                    assignments = " ".join(
+                        f"{key}={value}" for key, value in sorted(scenario_env.items())
+                    )
+                    _write_log(
+                        run_log,
+                        f"\n=== env run {sid}: {assignments} ===\n",
+                    )
+                    _write_log(run_log, "\n=== adb shell nxconformance ===\n")
+                    proc = _run_logged(
+                        [adb, "-s", serial, "shell", env_command],
+                        run_log,
+                        env=env,
+                        cwd=REPO,
+                        timeout=600,
+                    )
+                    output = (proc.stdout or "") + (proc.stderr or "")
+                    match = re.search(r"__TESTLAB_RC__=(-?\d+)", output)
+                    env_rc = int(match.group(1)) if match else None
+                    if env_rc is None:
+                        raise EnvironmentProblem(
+                            f"adb shell nxconformance did not report an exit status; "
+                            f"see {_display_path(run_log)}"
+                        )
+                    env_report = report_dir / f".pull-{timestamp}-{index}-env-{env_index}.json"
+                    if env_report.exists():
+                        env_report.unlink()
+                    _write_log(run_log, "\n=== adb pull report.json ===\n")
+                    pull = _run_logged(
+                        [
+                            adb,
+                            "-s",
+                            serial,
+                            "pull",
+                            f"{DEVICE_STAGE}/report.json",
+                            str(env_report),
+                        ],
+                        run_log,
+                        env=env,
+                        cwd=REPO,
+                        timeout=120,
+                    )
+                    if pull.returncode != 0 or not env_report.is_file():
+                        env_report.unlink(missing_ok=True)
+                        if env_rc != 0:
+                            sys.stdout.write(
+                                format_device_run(
+                                    _crash_verdict(index, repeat, env_rc),
+                                    [build_log, run_log],
+                                    None,
+                                    "device run failed; no report to compare",
+                                )
+                            )
+                            return 1
+                        raise EnvironmentProblem(
+                            f"adb pull of the conformance report failed "
+                            f"(exit {pull.returncode}); see {_display_path(run_log)}"
+                        )
+                    try:
+                        with open(env_report, "r", encoding="utf-8") as fh:
+                            env_data = json.load(fh)
+                    except (OSError, ValueError) as exc:
+                        env_report.unlink(missing_ok=True)
+                        raise InputError(
+                            f"cannot read env report for {sid}: {exc}"
+                        ) from exc
+                    if merge_scenario_env_report(base_data, sid, env_data, scenario_env):
+                        merged_env = True
+                    env_report.unlink(missing_ok=True)
+                if merged_env:
+                    tmp_report.write_text(json.dumps(base_data), encoding="utf-8")
             raw_reports.append(tmp_report)
 
         end_state = capture_device_state(adb, serial, env, run=run_logged_cmd)

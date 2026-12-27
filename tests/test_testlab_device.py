@@ -23,18 +23,18 @@ RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
 RP6_SIM_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1-sim.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
-
-FAKE_PATH = str(Path("fake-bin"))
-FAKE_ADB = str(Path(FAKE_PATH) / ("adb.cmd" if os.name == "nt" else "adb"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lab_helpers import (  # noqa: E402
+    FAKE_ADB,
+    FAKE_PATH,
+    SCENARIO_TABLE,
+    completed,
+    shell_runs_per_repeat,
+)
 
 SCENARIOS = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
 # The scenarios every checked-in report has: a `new = true` entry is judged only where a report or its baseline has it
-with open(CONFORMANCE / "scenarios.toml", "rb") as _f:
-    ESTABLISHED = [sid for sid, e in tomllib.load(_f)["scenario"].items() if not e.get("new")]
-
-
-def completed(cmd, rc=0, out="", err=""):
-    return subprocess.CompletedProcess(cmd, rc, out, err)
+ESTABLISHED = [sid for sid, e in SCENARIO_TABLE.items() if not e.get("new")]
 
 
 def rp6() -> dict:
@@ -108,6 +108,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
             events: list[list[str]] = []
             pull_index = {"value": 0}
             state_mode_now = {"value": state_mode}
+            runs_per_repeat = shell_runs_per_repeat(extra_args)
 
             def fake_run_logged(cmd, log_path, **kwargs):
                 rendered = [str(part) for part in cmd]
@@ -118,8 +119,9 @@ class DeviceRunRepeatTests(unittest.TestCase):
                     index = pull_index["value"]
                     pull_index["value"] += 1
                     destination = Path(rendered[-1])
+                    repeat_index = index // runs_per_repeat
                     destination.write_text(
-                        json.dumps(reports[min(index, len(reports) - 1)]),
+                        json.dumps(reports[min(repeat_index, len(reports) - 1)]),
                         encoding="utf-8",
                     )
                     return completed(cmd, 0, "1 file pulled\n")
@@ -220,7 +222,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
         shell_runs = [
             cmd for cmd in events if any("--out" in part for part in cmd)
         ]
-        self.assertEqual(len(shell_runs), 3)
+        self.assertEqual(len(shell_runs), 3 * shell_runs_per_repeat(()))
         self.assertIn("3/3 PASS", out)
         self.assertIn("spread  perf.soak  fps_avg", out)
         self.assertIn("median 200.00", out)
@@ -240,6 +242,56 @@ class DeviceRunRepeatTests(unittest.TestCase):
         self.assertEqual(len(state["runs"]), 3)
         self.assertNotIn("SER1", json.dumps(state))
         self.assertIsNotNone(report_state)
+
+    def test_env_scenario_runs_in_its_own_process_and_the_row_shows_it(self):
+        report = rp6()
+        report["results"].append(
+            {
+                "id": "pipe.bake_once",
+                "version": 1,
+                "status": "PASS",
+                "path": "shadow",
+                "simulated": False,
+                "detail": "synthetic fixture",
+                "metrics": {"bad_count": 0, "cold_miss": 1},
+            }
+        )
+        rc, _out, err, events, saved, _state, _sidecar = self._run_device(
+            [report], extra_args=("--repeat", "1")
+        )
+        self.assertEqual(rc, 0, err)
+        shell_runs = [
+            cmd for cmd in events if any("--out" in part for part in cmd)
+        ]
+        self.assertEqual(
+            len(shell_runs), shell_runs_per_repeat(("--repeat", "1"))
+        )
+        env = SCENARIO_TABLE["pipe.bake_once"]["env"]
+        self.assertTrue(env)
+        assignments = [f"{key}={value}" for key, value in env.items()]
+        env_runs = [
+            cmd
+            for cmd in shell_runs
+            if any(
+                assignment in part for part in cmd for assignment in assignments
+            )
+        ]
+        self.assertEqual(len(env_runs), 1)
+        self.assertTrue(
+            any("pipe.bake_once" in part for part in env_runs[0]), env_runs[0]
+        )
+        self.assertFalse(
+            any(
+                assignment in part
+                for part in shell_runs[0]
+                for assignment in assignments
+            ),
+            shell_runs[0],
+        )
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        final = row(saved, "pipe.bake_once")
+        self.assertEqual(final["env"], env)
 
     def test_save_baseline_warns_when_spread_would_be_capped(self):
         reports = []

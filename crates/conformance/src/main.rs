@@ -18,10 +18,11 @@ use conformance::validate_report::OutputFormat;
 use conformance::value::quote_str;
 use conformance::{
     InputError, JudgeOptions, Report, WarningSink, baseline_spread_warnings, combine_reports,
-    compare_device_states, exit_code, format_json, format_report_json, format_state_warn,
-    format_text, injected_tag, is_device_baseline_path, judge_repeated_reports, judge_report,
-    load_known, load_scenarios, load_state_sidecar, parse_known_file, report_injected,
-    row_is_legacy, spread_lines_for, state_thermal_throttled,
+    compare_device_states, default_known_dir, default_scenarios_path as default_scenarios,
+    exit_code, format_json, format_report_json, format_state_warn, format_text, injected_tag,
+    is_device_baseline_path, judge_repeated_reports, judge_report, load_known, load_scenarios,
+    load_state_sidecar, parse_known_file, repo_root, report_injected, row_is_legacy,
+    spread_lines_for, state_thermal_throttled,
 };
 
 const USAGE: &str = "usage: conformance-judge <corpus|corpus-times|compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|validate-report|host-run|write-state|device-crash|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
@@ -85,25 +86,6 @@ enum Command {
         known_dir: Option<String>,
     },
     Help,
-}
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf()
-}
-
-fn default_scenarios() -> PathBuf {
-    repo_root()
-        .join("tests")
-        .join("conformance")
-        .join("scenarios.toml")
-}
-
-fn default_known_dir() -> PathBuf {
-    repo_root().join("tests").join("conformance").join("known")
 }
 
 fn default_certified() -> PathBuf {
@@ -816,10 +798,18 @@ fn run_scenario_list(scenarios_path: &Path) -> Result<Value, InputError> {
         .map(|id| Value::String(id.to_string()))
         .collect();
     let mut sources = serde_json::Map::new();
+    let mut envs = serde_json::Map::new();
     for (id, scenario) in scenarios.iter() {
         sources.insert(id.to_string(), Value::String(scenario.source.clone()));
+        if !scenario.env.is_empty() {
+            let mut map = serde_json::Map::new();
+            for (key, value) in &scenario.env {
+                map.insert(key.clone(), Value::String(value.clone()));
+            }
+            envs.insert(id.to_string(), Value::Object(map));
+        }
     }
-    Ok(json!({"ids": ids, "sources": sources}))
+    Ok(json!({"ids": ids, "sources": sources, "env": envs}))
 }
 
 fn checked_baseline(

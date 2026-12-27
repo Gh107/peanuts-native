@@ -48,6 +48,14 @@ def fixture_report() -> dict:
     return json.loads(REPORT_FIXTURE.read_text(encoding="utf-8"))
 
 
+def verdict_pass_count(report: dict) -> int:
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "report.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        verdicts = testlab._judge_json(["rejudge", str(path), "--json"])
+    return sum(1 for verdict in verdicts if verdict["verdict"] == "PASS")
+
+
 def run_main(argv: list[str]) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -129,8 +137,7 @@ def encrypted_zip(path: Path, data: bytes | None = None) -> Path:
 class EntryPointTests(unittest.TestCase):
     def test_json_zip_and_folder_entry_points_agree(self):
         data = fixture_report()
-        rows = data["results"]
-        expected_pass = sum(1 for row in rows if row["status"] in ("PASS", "PASS-FALLBACK"))
+        expected_pass = verdict_pass_count(data)
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             json_path = base / "conformance-report.json"
@@ -817,9 +824,10 @@ class ZipSafetyTests(unittest.TestCase):
 class OutputFormatTests(unittest.TestCase):
     def test_tsv_and_markdown_rows(self):
         data = fixture_report()
-        expected_pass = sum(
+        passing_statuses = sum(
             1 for row in data["results"] if row["status"] in ("PASS", "PASS-FALLBACK")
         )
+        expected_pass = verdict_pass_count(data)
         code, out, err = run_main(
             ["validate-report", str(REPORT_FIXTURE), "--format", "tsv"]
         )
@@ -843,7 +851,7 @@ class OutputFormatTests(unittest.TestCase):
         self.assertEqual(lines[0], MD_HEADER)
         self.assertEqual(lines[1], MD_SEPARATOR)
         self.assertIn(
-            f"| {expected_pass}/{len(data['results'])} PASS |", lines[2]
+            f"| {passing_statuses}/{len(data['results'])} PASS |", lines[2]
         )
 
     def test_invalid_rows_in_tsv_and_markdown(self):

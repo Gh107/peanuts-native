@@ -4,6 +4,8 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 use common::{
     TempDir, base_report, path_string, repo_root, row, row_mut, run_cli, write_json, write_text,
@@ -122,6 +124,91 @@ fn scenario_list_preserves_toml_order_and_sources() {
             .expect("source")
             .starts_with("engine/gfx/vk_android/vka_conformance.c:")
     );
+    let scenarios = common::load_scenarios_default(&repo);
+    let env = data["env"].as_object().expect("env");
+    let env_scenarios: Vec<_> = scenarios
+        .iter()
+        .filter(|(_, scenario)| !scenario.env.is_empty())
+        .collect();
+    assert_eq!(env.len(), env_scenarios.len());
+    for (id, scenario) in env_scenarios {
+        let listed = env[id].as_object().expect("scenario env");
+        assert_eq!(listed.len(), scenario.env.len());
+        for (key, value) in &scenario.env {
+            assert_eq!(
+                listed.get(key).and_then(Value::as_str),
+                Some(value.as_str())
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_scenario_env_is_rejected_with_clear_errors() {
+    let temp = TempDir::new("scenario-env-errors");
+    let cases = [
+        (
+            "env = { FOO = \"1\" }",
+            "env key \"FOO\" must be a DM_* upper-case switch name",
+        ),
+        (
+            "env = { DM_bad = \"1\" }",
+            "env key \"DM_bad\" must be a DM_* upper-case switch name",
+        ),
+        (
+            "env = { DM_X-Y = \"1\" }",
+            "env key \"DM_X-Y\" must be a DM_* upper-case switch name",
+        ),
+        (
+            "env = { DM_VK_PSO_ASYNC = \"\" }",
+            "env \"DM_VK_PSO_ASYNC\" must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+        ),
+        (
+            "env = { DM_VK_PSO_ASYNC = \"2 0\" }",
+            "env \"DM_VK_PSO_ASYNC\" must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+        ),
+        (
+            "env = { DM_VK_PSO_ASYNC = \"2\\t0\" }",
+            "env \"DM_VK_PSO_ASYNC\" must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+        ),
+        (
+            "env = { DM_VK_PSO_ASYNC = \"é\" }",
+            "env \"DM_VK_PSO_ASYNC\" must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+        ),
+        (
+            "env = { DM_VK_PSO_ASYNC = 2 }",
+            "env \"DM_VK_PSO_ASYNC\" must be a string",
+        ),
+        ("env = \"DM_VK_PSO_ASYNC=2\"", "env must be a table"),
+    ];
+    let too_long = format!("env = {{ DM_VK_PSO_ASYNC = \"{}\" }}", "x".repeat(129));
+    let mut all: Vec<(String, &str)> = cases
+        .into_iter()
+        .map(|(env, want)| (env.to_string(), want))
+        .collect();
+    all.push((
+        too_long,
+        "env \"DM_VK_PSO_ASYNC\" must be non-empty printable ASCII without whitespace (at most 128 bytes)",
+    ));
+    for (index, (env_line, want)) in all.iter().enumerate() {
+        let path = temp.path().join(format!("scenarios-{index}.toml"));
+        write_text(
+            &path,
+            &format!(
+                "schema = \"peanuts-testlab-scenarios/1\"\n\n\
+                 [scenario.\"test.env\"]\nversion = 1\n\
+                 source = \"engine/gfx/vk_android/vka_conformance.c:run_pipe_bake_once\"\n\
+                 {env_line}\n"
+            ),
+        );
+        let proc = run_cli(&[
+            "scenario-list".into(),
+            "--scenarios".into(),
+            path_string(&path),
+        ]);
+        assert_eq!(proc.code, 2, "{env_line}: {}", proc.stderr);
+        assert!(proc.stderr.contains(want), "{env_line}: {}", proc.stderr);
+    }
 }
 
 #[test]
@@ -136,7 +223,9 @@ fn validate_reports_counts_and_warnings() {
         common::load_scenarios_default(&repo).len()
     );
     assert_eq!(data["known_files"], 1);
-    assert_eq!(data["known_rows"], 0);
+    let any_known =
+        conformance::parse_known_file(&common::known_dir(&repo).join("any.tsv")).expect("any.tsv");
+    assert_eq!(data["known_rows"], any_known.len());
 
     let known = temp.path().join("known");
     fs::create_dir_all(&known).expect("known dir");
@@ -344,4 +433,154 @@ fn rejects_mixed_repeats_before_combining_or_judging() {
         assert_eq!(proc.code, 2, "{}", proc.stderr);
         assert!(proc.stderr.contains("runs disagreed on device_key"));
     }
+}
+
+fn host_run(report: &Value, temp: &TempDir, name: &str) -> Value {
+    let report_path = temp.path().join(name);
+    write_json(&report_path, report);
+    let payload = json!({
+        "desktop": {
+            "report": path_string(&report_path),
+            "code": 0,
+            "tail": "",
+        }
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_conformance-judge"))
+        .arg("host-run")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn host-run");
+    child
+        .stdin
+        .take()
+        .expect("host-run stdin")
+        .write_all(payload.to_string().as_bytes())
+        .expect("write host-run payload");
+    let output = child.wait_with_output().expect("host-run output");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("host-run json")
+}
+
+fn desktop_report_with_pipe_row(
+    repo: &std::path::Path,
+    status: &str,
+    env: Option<Value>,
+    metrics: Value,
+) -> Value {
+    let fixture = repo.join("tests/testlab/fixtures/validate_report/desktop.json");
+    let mut report: Value =
+        serde_json::from_str(&fs::read_to_string(fixture).expect("desktop fixture"))
+            .expect("desktop fixture json");
+    let mut row = json!({
+        "id": "pipe.bake_once",
+        "version": 1,
+        "category": "pipelines",
+        "status": status,
+        "path": "shadow",
+        "simulated": false,
+        "detail": "synthetic fixture",
+        "metrics": metrics,
+    });
+    if let Some(env) = env {
+        row["env"] = env;
+    }
+    report["results"].as_array_mut().expect("results").push(row);
+    report
+}
+
+fn pipe_env(repo: &std::path::Path) -> Value {
+    let scenario = common::load_scenarios_default(repo)
+        .get("pipe.bake_once")
+        .expect("pipe.bake_once")
+        .clone();
+    let map: serde_json::Map<_, _> = scenario
+        .env
+        .iter()
+        .map(|(key, value)| (key.clone(), json!(value)))
+        .collect();
+    Value::Object(map)
+}
+
+#[test]
+fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
+    let repo = repo_root();
+    let temp = TempDir::new("host-run-pipe");
+    let env = pipe_env(&repo);
+
+    let failing = desktop_report_with_pipe_row(
+        &repo,
+        "FAIL",
+        Some(env.clone()),
+        json!({"bad_count": 1, "cold_miss": 1}),
+    );
+    let out = host_run(&failing, &temp, "fail.json");
+    assert!(
+        out["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|text| text.starts_with("KNOWN  pipe.bake_once  FAIL"))),
+        "{out}"
+    );
+    assert_eq!(out["failed"], json!([]));
+
+    let passing = desktop_report_with_pipe_row(
+        &repo,
+        "PASS",
+        Some(env.clone()),
+        json!({"bad_count": 0, "cold_miss": 1}),
+    );
+    let out = host_run(&passing, &temp, "pass.json");
+    assert!(
+        out["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|text| text.starts_with("FIXED  pipe.bake_once"))),
+        "{out}"
+    );
+
+    let no_env =
+        desktop_report_with_pipe_row(&repo, "PASS", None, json!({"bad_count": 0, "cold_miss": 1}));
+    let out = host_run(&no_env, &temp, "no-env.json");
+    assert!(
+        out["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .any(|line| line.as_str().is_some_and(|text| {
+                text.starts_with("NEW-FAIL  pipe.bake_once") && text.contains("env mismatch")
+            })),
+        "{out}"
+    );
+    assert_eq!(out["failed"], json!(["pipe.bake_once"]));
+
+    let budget_failed = desktop_report_with_pipe_row(
+        &repo,
+        "PASS",
+        Some(env),
+        json!({"bad_count": 0, "cold_miss": 0}),
+    );
+    let out = host_run(&budget_failed, &temp, "budget.json");
+    assert!(
+        out["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .any(|line| line.as_str().is_some_and(|text| {
+                text.starts_with("NEW-FAIL  pipe.bake_once") && text.contains("cold_miss=0 != eq 1")
+            })),
+        "{out}"
+    );
+    assert_eq!(out["failed"], json!(["pipe.bake_once"]));
 }

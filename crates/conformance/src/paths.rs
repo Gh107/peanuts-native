@@ -7,6 +7,26 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+/// The repository this binary was built from.
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+pub fn default_scenarios_path() -> PathBuf {
+    repo_root()
+        .join("tests")
+        .join("conformance")
+        .join("scenarios.toml")
+}
+
+pub fn default_known_dir() -> PathBuf {
+    repo_root().join("tests").join("conformance").join("known")
+}
+
 enum Part {
     Prefix(OsString),
     Root,

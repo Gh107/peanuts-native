@@ -26,10 +26,19 @@ fn powervr_value(repo: &Path) -> Value {
                 (rule.metric().to_string(), limit.expect("a limit"))
             };
             let metrics: serde_json::Map<_, _> = scenario.budgets.iter().map(kept).collect();
-            rows.push(json!({
+            let mut row = json!({
                 "id": id, "version": scenario.version, "category": "textures", "status": "PASS",
                 "path": "aliased", "simulated": false, "ms": 1.0, "detail": "", "metrics": metrics,
-            }));
+            });
+            if !scenario.env.is_empty() {
+                let env: serde_json::Map<_, _> = scenario
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.clone(), json!(value)))
+                    .collect();
+                row["env"] = Value::Object(env);
+            }
+            rows.push(row);
         }
     }
     value
@@ -75,6 +84,43 @@ fn counts(output: &str) -> HashMap<String, usize> {
                 .map(|value| (name.to_string(), value))
         })
         .collect()
+}
+
+/// Passing-status rows that the repository's known/any.tsv turns into FIXED rather than PASS.
+fn known_passing_rows(repo: &Path, value: &Value) -> usize {
+    let known =
+        conformance::parse_known_file(&common::known_dir(repo).join("any.tsv")).expect("any.tsv");
+    value["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter(|row| {
+            let id = row["id"].as_str().unwrap_or("");
+            let version = row.get("version").and_then(Value::as_i64).unwrap_or(1);
+            let passes = row["status"]
+                .as_str()
+                .is_some_and(|status| conformance::PASS_STATUSES.contains(&status));
+            passes
+                && known
+                    .iter()
+                    .any(|entry| entry.scenario_id == id && entry.version == version)
+        })
+        .count()
+}
+
+/// A fully passing synthetic report shows no non-pass rows except the known rows now reported FIXED.
+fn assert_only_known_fixed(stdout: &str, repo: &Path, value: &Value) {
+    if known_passing_rows(repo, value) == 0 {
+        assert!(stdout.contains("non-pass: none"), "{stdout}");
+        return;
+    }
+    assert!(stdout.contains("non-pass: FIXED "), "{stdout}");
+    for verdict in ["NEW-FAIL", "NEW-SKIP", "REGRESSION", "KNOWN"] {
+        assert!(
+            !stdout.contains(&format!("non-pass: {verdict}")),
+            "{stdout}"
+        );
+    }
 }
 
 #[test]
@@ -131,7 +177,7 @@ fn committed_powervr_baseline_prints_the_verdict_block() {
             .contains("baseline: powervr.json (certified model Google Pixel 10)")
     );
     assert_eq!(counts(&proc.stdout).get("PASS"), Some(&expected_pass));
-    assert!(proc.stdout.contains("non-pass: none"));
+    assert_only_known_fixed(&proc.stdout, &repo, &value);
     assert!(proc.stdout.contains("labels: device, headless"));
     assert!(proc.stdout.starts_with("```text\n"), "{}", proc.stdout);
     assert!(proc.stdout.trim_end().ends_with("```"), "{}", proc.stdout);
@@ -192,8 +238,11 @@ fn unknown_and_stale_scenarios_are_flagged_without_a_baseline() {
         registry_version + 1,
         registry_version
     )));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
-    assert!(proc.stdout.contains("non-pass: none"));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &value)))
+    );
+    assert_only_known_fixed(&proc.stdout, &repo, &value);
     assert!(proc.stdout.contains("overall: ATTENTION (stale suite)"));
 
     let mut missing_new = powervr_value(&repo);
@@ -215,7 +264,10 @@ fn unknown_and_stale_scenarios_are_flagged_without_a_baseline() {
         "suite: {rows}/{} scenarios | missing={new_id}",
         scenarios.len()
     )));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &missing_new)))
+    );
     assert!(proc.stdout.contains("overall: ATTENTION (stale suite)"));
 }
 
@@ -243,7 +295,10 @@ fn budget_failure_is_new_fail_and_exits_one() {
     let proc = run_validate(&path, &[]);
     assert_eq!(proc.code, 1, "{}", proc.stderr);
     let verdict_counts = counts(&proc.stdout);
-    assert_eq!(verdict_counts.get("PASS"), Some(&(row_count - 1)));
+    assert_eq!(
+        verdict_counts.get("PASS"),
+        Some(&(row_count - 1 - known_passing_rows(&repo, &value)))
+    );
     assert_eq!(verdict_counts.get("NEW-FAIL"), Some(&1));
     assert!(
         proc.stdout
@@ -282,7 +337,10 @@ fn matched_baseline_regression_exits_one() {
             .contains("baseline: powervr.json (certified model Google Pixel 10)")
     );
     let verdict_counts = counts(&proc.stdout);
-    assert_eq!(verdict_counts.get("PASS"), Some(&(row_count - 1)));
+    assert_eq!(
+        verdict_counts.get("PASS"),
+        Some(&(row_count - 1 - known_passing_rows(&repo, &value)))
+    );
     assert_eq!(verdict_counts.get("REGRESSION"), Some(&1));
     assert!(
         proc.stdout
@@ -317,7 +375,10 @@ fn fingerprint_commit_and_headless_checks() {
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     assert!(proc.stdout.contains("ram=11544 MB | memory=headless"));
     assert!(proc.stdout.contains("labels: device, headless"));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &headless)))
+    );
     assert!(proc.stdout.contains("overall: OK\n```"), "{}", proc.stdout);
 
     let mut missing = powervr_value(&repo);
@@ -333,7 +394,10 @@ fn fingerprint_commit_and_headless_checks() {
     assert!(proc.stdout.contains(
         "overall: ATTENTION (missing fingerprint: ram_total_mb, thermal_status_start, charging)"
     ));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &missing)))
+    );
 
     let mut no_commit = powervr_value(&repo);
     make_uncertified(&mut no_commit);
@@ -382,7 +446,10 @@ fn desktop_tags_simulated_and_injected_labels() {
         proc.stdout
             .contains("baseline: none (desktop reports are correctness-only)")
     );
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &desktop)))
+    );
     assert!(
         proc.stdout
             .contains("overall: ATTENTION (desktop/software (correctness-only))")
@@ -434,8 +501,11 @@ fn desktop_tags_simulated_and_injected_labels() {
             .contains("labels: device, headless, injected=slow")
     );
     assert!(proc.stdout.contains("overall: ATTENTION (injected=slow)"));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&rows));
-    assert!(proc.stdout.contains("non-pass: none"));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(rows - known_passing_rows(&repo, &injected)))
+    );
+    assert_only_known_fixed(&proc.stdout, &repo, &injected);
 }
 
 #[test]
@@ -473,8 +543,11 @@ fn known_failures_and_legacy_reports_are_handled() {
     let proc = run_validate(&path, &[]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     assert!(proc.stdout.contains("legacy report (no metrics)"));
-    assert_eq!(counts(&proc.stdout).get("PASS"), Some(&legacy_rows));
-    assert!(proc.stdout.contains("non-pass: none"));
+    assert_eq!(
+        counts(&proc.stdout).get("PASS"),
+        Some(&(legacy_rows - known_passing_rows(&repo, &legacy)))
+    );
+    assert_only_known_fixed(&proc.stdout, &repo, &legacy);
 }
 
 #[test]
@@ -728,7 +801,10 @@ fn new_skip_matches_compare_and_exits_one() {
     assert_eq!(proc.code, 1, "{}", proc.stderr);
     let verdict_counts = counts(&proc.stdout);
     assert_eq!(verdict_counts.get("NEW-SKIP"), Some(&1));
-    assert_eq!(verdict_counts.get("PASS"), Some(&(row_count - 1)));
+    assert_eq!(
+        verdict_counts.get("PASS"),
+        Some(&(row_count - 1 - known_passing_rows(&repo, &value)))
+    );
     assert!(
         proc.stdout
             .contains("overall: ATTENTION (new failures: NEW-SKIP=1)")
@@ -1005,4 +1081,86 @@ fn invalid_scenarios_and_known_dirs_are_environment_errors() {
     assert_eq!(proc.code, 2);
     assert!(proc.stderr.contains("invalid --format"));
     assert!(scenarios_path(&repo_root()).is_file());
+}
+
+#[test]
+fn invalid_report_env_is_rejected_with_clear_errors() {
+    let repo = repo_root();
+    let temp = TempDir::new("validate-row-env");
+    let cases = [
+        (
+            json!("DM_VK_PSO_ASYNC=2"),
+            "results[0].env must be an object",
+        ),
+        (
+            json!({"FOO": "1"}),
+            "results[0].env key \"FOO\" must be a DM_* upper-case switch name",
+        ),
+        (
+            json!({"DM_lower": "1"}),
+            "results[0].env key \"DM_lower\" must be a DM_* upper-case switch name",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": 2}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": true}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": ""}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": "2 0"}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": "2\t0"}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": "é"}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+        (
+            json!({"DM_VK_PSO_ASYNC": "x".repeat(129)}),
+            "results[0].env \"DM_VK_PSO_ASYNC\" must be a non-empty printable ASCII string without whitespace",
+        ),
+    ];
+    for (index, (env, want)) in cases.iter().enumerate() {
+        let mut value = powervr_value(&repo);
+        make_uncertified(&mut value);
+        result_row_mut(&mut value, "hal.probe")["env"] = env.clone();
+        let path = write_value(&temp, &format!("env-{index}.json"), &value);
+        let proc = run_validate(&path, &[]);
+        assert_eq!(proc.code, 2, "{want}: {}", proc.stderr);
+        assert!(proc.stdout.contains("overall: INVALID"), "{}", proc.stdout);
+        assert!(proc.stdout.contains(want), "{}", proc.stdout);
+    }
+}
+
+#[test]
+fn env_mismatch_is_new_fail_under_a_known_row() {
+    let repo = repo_root();
+    let temp = TempDir::new("validate-env-mismatch-known");
+    let mut value = powervr_value(&repo);
+    make_uncertified(&mut value);
+    let row = result_row_mut(&mut value, "pipe.bake_once");
+    row.as_object_mut().expect("row").remove("env");
+    let path = write_value(&temp, "env-mismatch.json", &value);
+    let proc = run_validate(&path, &[]);
+    assert_eq!(proc.code, 1, "{}", proc.stdout);
+    assert!(
+        proc.stdout.contains("non-pass: NEW-FAIL pipe.bake_once"),
+        "{}",
+        proc.stdout
+    );
+    assert!(
+        !proc.stdout.contains("non-pass: KNOWN pipe.bake_once"),
+        "{}",
+        proc.stdout
+    );
+    assert!(proc.stdout.contains("env mismatch"), "{}", proc.stdout);
 }
