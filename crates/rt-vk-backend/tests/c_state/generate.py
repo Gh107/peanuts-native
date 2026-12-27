@@ -39,11 +39,12 @@ def program(new: bool) -> str:
     def read(path: str) -> str:
         return (ROOT / VKA / path).read_text(encoding='utf-8') if new else old(path)
     draw, header = read('vka_draw.c'), read('vka.h')
+    index_now, draw_index_now = (HERE / 'index.c').read_text(encoding='utf-8').split('// ---- a draw ----\n')
     if new:
         state = between(draw, '// What the state records do to it', '// ---------- Static buffers: zeros')
-        dynamic = between(draw, '// The dynamic state the command buffer holds', '// The index buffer the command buffer holds')
-        vertex = between(draw, '// The vertex input the last draw described', '// The guest indices of an indexed draw')
-        index = between(draw, '// The index buffer the command buffer holds', 'static void fbl_pass_begin(')
+        dynamic = between(draw, '// The dynamic state the command buffer holds', 'static PnVkbIndex IB;')
+        vertex = between(draw, '// The vertex input the last draw described', '// The dynamic state the command buffer holds')
+        index = index_now
         caps = between(draw, '    g_draw_caps = (', '    g_vattr_clear = ') + '    facts_begin();\n'
         key = between(draw, '    const vka_shader *fs = d->rast_discard ? NULL : sh[1];\n    DF.state', '    PT(4);')
         body = between(draw, '    // Vertex buffers, viewport, scissor, rasterizer, depth and stencil', "    if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the draw's state")
@@ -63,7 +64,7 @@ def program(new: bool) -> str:
         body = '    if (mesh) DY.topo = DY.pr = ~0u;\n' + body
     # the indexed draw's buffer; in BASE between the parts of the instanced runs, which are gone
     if new:
-        draw_index = between(draw, '        VkDeviceSize ibytes;   // PEANUTS', '        if (ind) { VkBuffer b, cb;')
+        draw_index = draw_index_now
     else:
         draw_index = between(draw, '        VkBuffer ib; VkDeviceSize io; VkIndexType it', '        } else if (ijoin) {') + '        } else {\n' \
             + between(draw, '            uint64_t run = vka_gpu_addr_run(di->ibuf, ind', '        if (ind) { VkBuffer b, cb;')

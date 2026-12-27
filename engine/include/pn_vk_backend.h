@@ -424,6 +424,36 @@ extern int g_vattr_clear;
 
 #define PN_VKB_WORK_COPIES 66
 
+/**
+ * The draw is recorded.
+ */
+#define PN_VKB_CALL_DRAWN 0
+
+/**
+ * There is nothing to draw, or no scratch memory for it: not counted as skipped.
+ */
+#define PN_VKB_CALL_NOTHING 1
+
+/**
+ * It cannot be drawn, which is logged.
+ */
+#define PN_VKB_CALL_SKIPPED 2
+
+/**
+ * The device lacks what it needs, which is logged.
+ */
+#define PN_VKB_CALL_NO_FEATURE 3
+
+/**
+ * Its indices are not in placed guest memory, which is logged.
+ */
+#define PN_VKB_CALL_NO_INDICES 4
+
+/**
+ * Its indirect arguments are not in placed guest memory, which is logged.
+ */
+#define PN_VKB_CALL_NO_ARGUMENTS 5
+
 #define PN_VKB_DYN_VIEWPORT 1
 
 #define PN_VKB_DYN_SCISSOR 2
@@ -2144,12 +2174,82 @@ typedef struct PnVkbWatchCopy {
 } PnVkbWatchCopy;
 
 /**
- * A variable to set where the environment has none of that name. A null `key` ends a list.
+ * A Vulkan function without its type (`PFN_vkVoidFunction`).
  */
-typedef struct PnVkbEnv {
-    const char *key;
-    const char *value;
-} PnVkbEnv;
+typedef void (*PnVkbFn)(void);
+
+/**
+ * Bytes the CPU can write in a buffer, until the submission being recorded is done (`vka_span`).
+ */
+typedef struct PnVkbScratch {
+    uint64_t buffer;
+    uint8_t *bytes;
+    uint64_t offset;
+} PnVkbScratch;
+
+/**
+ * What the replay does for a draw call. The Vulkan functions are places in the replay's own table (`vka.h` `vk`), read at
+ * each call: what is put around the driver's functions may change while a game runs.
+ */
+typedef struct PnVkbCallHost {
+    const PnVkbFn *bind_index;
+    /**
+     * Empty where the device lacks it ([`PN_VKB_DRAW_INDEX_RANGE`]).
+     */
+    const PnVkbFn *bind_index_range;
+    const PnVkbFn *draw;
+    const PnVkbFn *draw_indexed;
+    const PnVkbFn *draw_indirect;
+    const PnVkbFn *draw_indexed_indirect;
+    /**
+     * These two are empty where the device lacks them: no draw has a [`PnVkbCall::most`] then.
+     */
+    const PnVkbFn *draw_indirect_count;
+    const PnVkbFn *draw_indexed_indirect_count;
+    /**
+     * Where `len` bytes of guest memory are for the GPU: how many of them follow each other there, 0 = not placed.
+     */
+    uint64_t (*place)(uint64_t addr, uint64_t len, void **buf, uint64_t *at);
+    /**
+     * Guest memory as the CPU sees it, with the updates still to be made; 0 = not readable.
+     */
+    int (*read)(uint64_t addr, void *out, size_t len);
+    /**
+     * Scratch memory of the submission; 0 = none.
+     */
+    int (*scratch)(uint64_t len, uint64_t align, struct PnVkbScratch *out);
+    /**
+     * Notes a range the GPU reads (`PN_VKB_READ_*`).
+     */
+    void (*reads)(uint32_t kind, uint64_t addr, uint64_t len);
+    /**
+     * Around a draw that captures transform feedback.
+     */
+    void (*capture_begin)(void *cmd);
+    void (*capture_end)(void *cmd);
+} PnVkbCallHost;
+
+/**
+ * The index buffer the command buffer holds: bound again only when it changes (`DM_VK_VB_FILTER`), forgotten with the
+ * dynamic state (`vka_dyn_invalidate`).
+ */
+typedef struct PnVkbIndex {
+    int32_t valid;
+    /**
+     * `VkIndexType`.
+     */
+    int32_t ty;
+    void *buf;
+    uint64_t at;
+    /**
+     * `VK_WHOLE_SIZE` = not given: all of the buffer.
+     */
+    uint64_t size;
+    /**
+     * The bytes the last [`pn_vkb_index_draw`] gave the GPU from the draw's guest address.
+     */
+    uint64_t bytes;
+} PnVkbIndex;
 
 /**
  * `VkRect2D`.
@@ -2160,246 +2260,6 @@ typedef struct PnVkbRect {
     uint32_t width;
     uint32_t height;
 } PnVkbRect;
-
-/**
- * The dynamic state the command buffer holds: each draw sets only what changed (all of it is some 25 states a draw).
- *
- * It is valid from the first draw of a submission until something else binds a graphics pipeline with static state (the
- * masked stencil clear: `vka_dyn_invalidate`) or the submission ends. Every graphics pipeline of the draws has the same
- * dynamic states (`vka_pso.c`), so binding one keeps them, except a mesh pipeline, which has no topology or primitive
- * restart: they are forgotten after one.
- */
-typedef struct PnVkbDyn {
-    int32_t valid;
-    /**
-     * The bound `VkPipeline`: the replay's own.
-     */
-    void *pipe;
-    /**
-     * `VkViewport`.
-     */
-    float vp[6];
-    struct PnVkbRect sc;
-    uint32_t cull;
-    uint32_t ff;
-    uint32_t topo;
-    uint32_t dt;
-    uint32_t dw;
-    uint32_t dc;
-    uint32_t dbt;
-    uint32_t stt;
-    uint32_t dbe;
-    uint32_t rd;
-    uint32_t pr;
-    /**
-     * The front face's stencil operations (fail, pass, depth fail) and comparison, then the back face's.
-     */
-    uint32_t sop[8];
-    /**
-     * The bits of the state's word `sop` is from, [`FORGOTTEN_STENCIL`] = none.
-     */
-    uint64_t stencil;
-    /**
-     * Compare masks, write masks and references, the front face's first.
-     */
-    uint32_t smask[6];
-    /**
-     * The aspects announced as a feedback loop.
-     */
-    uint32_t fbl;
-    /**
-     * The depth bias: constant, clamp, slope.
-     */
-    float db[3];
-    float bc[4];
-    /**
-     * The pixel shaders that announced a feedback loop, each logged once.
-     */
-    uint64_t loops[16];
-    uint32_t nloops;
-} PnVkbDyn;
-
-/**
- * `VkVertexInputBindingDescription2EXT`.
- */
-typedef struct PnVkbBinding {
-    int32_t s_type;
-    const void *next;
-    uint32_t binding;
-    uint32_t stride;
-    int32_t rate;
-    uint32_t divisor;
-} PnVkbBinding;
-
-/**
- * `VkVertexInputAttributeDescription2EXT`.
- */
-typedef struct PnVkbAttribute {
-    int32_t s_type;
-    const void *next;
-    uint32_t location;
-    uint32_t binding;
-    uint32_t format;
-    uint32_t offset;
-} PnVkbAttribute;
-
-/**
- * Consecutive slots to bind in one call.
- */
-typedef struct PnVkbRun {
-    uint32_t first;
-    uint32_t count;
-} PnVkbRun;
-
-/**
- * A shader's record in the shader library (`dmsh_vk_entry`, `dmsh_abi_vk.h`), read in place.
- */
-typedef struct PnVkbEntry {
-    uint64_t key;
-    /**
-     * The type of each vertex input, two bits a location (`DMSH_VK_TYPE_*`).
-     */
-    uint64_t vin_types;
-    uint8_t stage;
-    uint8_t mod_count;
-    /**
-     * `DMSH_VK_F_*`.
-     */
-    uint16_t flags;
-    uint32_t module;
-    uint32_t bind;
-    uint16_t bind_count;
-    /**
-     * The type of each output of a pixel shader, two bits each.
-     */
-    uint16_t fout_types;
-    uint16_t local[3];
-    /**
-     * The targets a pixel shader writes, and those its UINT_MIXED module writes as unsigned integers.
-     */
-    uint8_t fout_mask;
-    uint8_t uint_mask;
-    uint32_t shared;
-    uint32_t c1_off;
-    uint32_t c1_len;
-    /**
-     * The vertex inputs read, a bit for each location.
-     */
-    uint32_t vin_mask;
-} PnVkbEntry;
-
-/**
- * The first part of the replay's `vka_shader` (`vka.h`), read in place. Its address says which shader it is.
- */
-typedef struct PnVkbShader {
-    uint64_t key;
-    const struct PnVkbEntry *entry;
-    const void *binds;
-    const void *lib;
-    /**
-     * The components of each output a pixel shader writes.
-     */
-    uint8_t fcomp[8];
-} PnVkbShader;
-
-/**
- * The state of the maps guest addresses are looked up in: an address keeps its place while both are the same
- * (`vka_gmem_gen_t`).
- */
-typedef struct PnVkbPlaces {
-    uint64_t segments;
-    uint64_t sparse;
-} PnVkbPlaces;
-
-/**
- * A part of a `VkBuffer`.
- */
-typedef struct PnVkbSpan {
-    void *buf;
-    uint64_t at;
-    uint64_t size;
-} PnVkbSpan;
-
-/**
- * The last whole lookup of a stream: at the same address and size, under the same maps, it is in the same place, and a
- * whole one asks for no placement or join, so it is not looked up again.
- */
-typedef struct PnVkbStreamPlace {
-    uint64_t addr;
-    struct PnVkbPlaces places;
-    /**
-     * Its size is the stream's.
-     */
-    struct PnVkbSpan span;
-} PnVkbStreamPlace;
-
-/**
- * The vertex input the last draw described, what the command buffer holds of it, and the vertex buffers to bind.
- *
- * One for the process: only the replay thread draws. Zeros are its start.
- */
-typedef struct PnVkbVertex {
-    /**
-     * The command buffer holds `held`, `held_bindings` and `held_attributes`; cleared by `vka_dyn_invalidate`.
-     */
-    int32_t valid;
-    /**
-     * A pipeline was bound since the vertex input was set: it is set again, in case the driver lost it.
-     */
-    int32_t stale;
-    /**
-     * How often the description was made and kept, the buffers compared and kept (the pace line).
-     */
-    uint64_t described;
-    uint64_t description_kept;
-    uint64_t bound;
-    uint64_t bound_kept;
-    /**
-     * The streams the draw reads, a bit each.
-     */
-    uint32_t used;
-    uint32_t nbindings;
-    uint32_t nattributes;
-    struct PnVkbBinding bindings[17];
-    struct PnVkbAttribute attributes[32];
-    /**
-     * What to bind now, a call for each run: its slots' buffers follow those of the run before it.
-     */
-    uint32_t nruns;
-    struct PnVkbRun runs[9];
-    void *bufs[17];
-    uint64_t offsets[17];
-    uint64_t sizes[17];
-    /**
-     * The slot of the inputs no attribute feeds, when there are any.
-     */
-    bool unfed;
-    uint32_t unfed_slot;
-    /**
-     * What the description was made from, and its part of the key.
-     */
-    const struct PnVkbShader *vertex;
-    uint64_t s_vfmt;
-    uint32_t retyped[2];
-    PnVkbKeyVertex key;
-    /**
-     * The buffers were bound for this description, `s_vbuf` and `places`.
-     */
-    bool settled;
-    uint64_t s_vbuf;
-    struct PnVkbPlaces places;
-    struct PnVkbStreamPlace streams[16];
-    struct PnVkbSpan held[32];
-    uint32_t held_nbindings;
-    uint32_t held_nattributes;
-    struct PnVkbBinding held_bindings[17];
-    struct PnVkbAttribute held_attributes[32];
-    /**
-     * The formats already logged, by number.
-     */
-    uint64_t converted_said[4];
-    uint64_t changed_said[4];
-} PnVkbVertex;
 
 /**
  * The open pass: the replay's own record of it from its area to its stencil format (`vka_draw.c` `R`), read in place.
@@ -2453,6 +2313,57 @@ typedef struct PnVkbVertexHost {
      */
     uint64_t (*place)(uint64_t addr, uint64_t size, void **buf, uint64_t *at);
 } PnVkbVertexHost;
+
+/**
+ * A shader's record in the shader library (`dmsh_vk_entry`, `dmsh_abi_vk.h`), read in place.
+ */
+typedef struct PnVkbEntry {
+    uint64_t key;
+    /**
+     * The type of each vertex input, two bits a location (`DMSH_VK_TYPE_*`).
+     */
+    uint64_t vin_types;
+    uint8_t stage;
+    uint8_t mod_count;
+    /**
+     * `DMSH_VK_F_*`.
+     */
+    uint16_t flags;
+    uint32_t module;
+    uint32_t bind;
+    uint16_t bind_count;
+    /**
+     * The type of each output of a pixel shader, two bits each.
+     */
+    uint16_t fout_types;
+    uint16_t local[3];
+    /**
+     * The targets a pixel shader writes, and those its UINT_MIXED module writes as unsigned integers.
+     */
+    uint8_t fout_mask;
+    uint8_t uint_mask;
+    uint32_t shared;
+    uint32_t c1_off;
+    uint32_t c1_len;
+    /**
+     * The vertex inputs read, a bit for each location.
+     */
+    uint32_t vin_mask;
+} PnVkbEntry;
+
+/**
+ * The first part of the replay's `vka_shader` (`vka.h`), read in place. Its address says which shader it is.
+ */
+typedef struct PnVkbShader {
+    uint64_t key;
+    const struct PnVkbEntry *entry;
+    const void *binds;
+    const void *lib;
+    /**
+     * The components of each output a pixel shader writes.
+     */
+    uint8_t fcomp[8];
+} PnVkbShader;
 
 /**
  * The rectangle a pass's draws have written, in the replay's record of the pass (`R.bc_full` and the box after it),
@@ -2548,6 +2459,15 @@ typedef struct PnVkbState {
 } PnVkbState;
 
 /**
+ * The state of the maps guest addresses are looked up in: an address keeps its place while both are the same
+ * (`vka_gmem_gen_t`).
+ */
+typedef struct PnVkbPlaces {
+    uint64_t segments;
+    uint64_t sparse;
+} PnVkbPlaces;
+
+/**
  * A draw, one for the process: the replay writes each field where it learns it, and nothing here is cleared or copied
  * between draws. The guest addresses and sizes of the vertex streams are in `state` (`vbuf`).
  */
@@ -2618,6 +2538,252 @@ typedef struct PnVkbFacts {
      */
     int64_t scissor[4];
 } PnVkbFacts;
+
+/**
+ * A draw's own numbers. The type of its indices and its state are in [`PnVkbFacts`].
+ */
+typedef struct PnVkbCall {
+    void *cmd;
+    /**
+     * The guest address of its indices.
+     */
+    uint64_t indices;
+    /**
+     * The guest address of its arguments, 0 = a direct draw.
+     */
+    uint64_t args;
+    /**
+     * The guest address of how many draws an indirect multi-draw is, which the GPU reads; with `most` and `stride`.
+     */
+    uint64_t draws;
+    /**
+     * The most draws it can be, 0 = no multi-draw.
+     */
+    uint32_t most;
+    /**
+     * The bytes from one draw's arguments to the next.
+     */
+    uint32_t stride;
+    /**
+     * Vertices, or indices.
+     */
+    uint32_t count;
+    /**
+     * The first vertex, without indices.
+     */
+    uint32_t first;
+    int32_t base_vertex;
+    uint32_t instances;
+    uint32_t base_instance;
+    /**
+     * Indices to make: 1 quads, 2 a line loop, 0 none (`PnDrawTopology`).
+     */
+    int32_t expand;
+    /**
+     * The device has 8-bit indices.
+     */
+    bool bytes;
+    /**
+     * The command buffer restarts primitives.
+     */
+    bool restarts;
+    /**
+     * A query proves what it draws (rule L6).
+     */
+    bool proof;
+    /**
+     * It captures transform feedback.
+     */
+    bool capture;
+} PnVkbCall;
+
+/**
+ * A variable to set where the environment has none of that name. A null `key` ends a list.
+ */
+typedef struct PnVkbEnv {
+    const char *key;
+    const char *value;
+} PnVkbEnv;
+
+/**
+ * The dynamic state the command buffer holds: each draw sets only what changed (all of it is some 25 states a draw).
+ *
+ * It is valid from the first draw of a submission until something else binds a graphics pipeline with static state (the
+ * masked stencil clear: `vka_dyn_invalidate`) or the submission ends. Every graphics pipeline of the draws has the same
+ * dynamic states (`vka_pso.c`), so binding one keeps them, except a mesh pipeline, which has no topology or primitive
+ * restart: they are forgotten after one.
+ */
+typedef struct PnVkbDyn {
+    int32_t valid;
+    /**
+     * The bound `VkPipeline`: the replay's own.
+     */
+    void *pipe;
+    /**
+     * `VkViewport`.
+     */
+    float vp[6];
+    struct PnVkbRect sc;
+    uint32_t cull;
+    uint32_t ff;
+    uint32_t topo;
+    uint32_t dt;
+    uint32_t dw;
+    uint32_t dc;
+    uint32_t dbt;
+    uint32_t stt;
+    uint32_t dbe;
+    uint32_t rd;
+    uint32_t pr;
+    /**
+     * The front face's stencil operations (fail, pass, depth fail) and comparison, then the back face's.
+     */
+    uint32_t sop[8];
+    /**
+     * The bits of the state's word `sop` is from, [`FORGOTTEN_STENCIL`] = none.
+     */
+    uint64_t stencil;
+    /**
+     * Compare masks, write masks and references, the front face's first.
+     */
+    uint32_t smask[6];
+    /**
+     * The aspects announced as a feedback loop.
+     */
+    uint32_t fbl;
+    /**
+     * The depth bias: constant, clamp, slope.
+     */
+    float db[3];
+    float bc[4];
+    /**
+     * The pixel shaders that announced a feedback loop, each logged once.
+     */
+    uint64_t loops[16];
+    uint32_t nloops;
+} PnVkbDyn;
+
+/**
+ * `VkVertexInputBindingDescription2EXT`.
+ */
+typedef struct PnVkbBinding {
+    int32_t s_type;
+    const void *next;
+    uint32_t binding;
+    uint32_t stride;
+    int32_t rate;
+    uint32_t divisor;
+} PnVkbBinding;
+
+/**
+ * `VkVertexInputAttributeDescription2EXT`.
+ */
+typedef struct PnVkbAttribute {
+    int32_t s_type;
+    const void *next;
+    uint32_t location;
+    uint32_t binding;
+    uint32_t format;
+    uint32_t offset;
+} PnVkbAttribute;
+
+/**
+ * Consecutive slots to bind in one call.
+ */
+typedef struct PnVkbRun {
+    uint32_t first;
+    uint32_t count;
+} PnVkbRun;
+
+/**
+ * A part of a `VkBuffer`.
+ */
+typedef struct PnVkbSpan {
+    void *buf;
+    uint64_t at;
+    uint64_t size;
+} PnVkbSpan;
+
+/**
+ * The last whole lookup of a stream: at the same address and size, under the same maps, it is in the same place, and a
+ * whole one asks for no placement or join, so it is not looked up again.
+ */
+typedef struct PnVkbStreamPlace {
+    uint64_t addr;
+    struct PnVkbPlaces places;
+    /**
+     * Its size is the stream's.
+     */
+    struct PnVkbSpan span;
+} PnVkbStreamPlace;
+
+/**
+ * The vertex input the last draw described, what the command buffer holds of it, and the vertex buffers to bind.
+ *
+ * One for the process: only the replay thread draws. Zeros are its start.
+ */
+typedef struct PnVkbVertex {
+    /**
+     * The command buffer holds `held`, `held_bindings` and `held_attributes`; cleared by `vka_dyn_invalidate`.
+     */
+    int32_t valid;
+    /**
+     * A pipeline was bound since the vertex input was set: it is set again, in case the driver lost it.
+     */
+    int32_t stale;
+    /**
+     * How often the description was made and kept, the buffers compared and kept (the pace line).
+     */
+    uint64_t described;
+    uint64_t description_kept;
+    uint64_t bound;
+    uint64_t bound_kept;
+    /**
+     * The streams the draw reads, a bit each.
+     */
+    uint32_t used;
+    uint32_t nbindings;
+    uint32_t nattributes;
+    struct PnVkbBinding bindings[17];
+    struct PnVkbAttribute attributes[32];
+    /**
+     * What to bind now, a call for each run: its slots' buffers follow those of the run before it.
+     */
+    uint32_t nruns;
+    struct PnVkbRun runs[9];
+    void *bufs[17];
+    uint64_t offsets[17];
+    uint64_t sizes[17];
+    /**
+     * The slot of the inputs no attribute feeds, when there are any.
+     */
+    bool unfed;
+    uint32_t unfed_slot;
+    /**
+     * What the description was made from, and its part of the key.
+     */
+    const struct PnVkbShader *vertex;
+    uint64_t s_vfmt;
+    uint32_t retyped[2];
+    PnVkbKeyVertex key;
+    /**
+     * The buffers were bound for this description, `s_vbuf` and `places`.
+     */
+    bool settled;
+    uint64_t s_vbuf;
+    struct PnVkbPlaces places;
+    struct PnVkbStreamPlace streams[16];
+    struct PnVkbSpan held[32];
+    uint32_t held_nbindings;
+    uint32_t held_nattributes;
+    struct PnVkbBinding held_bindings[17];
+    struct PnVkbAttribute held_attributes[32];
+    /**
+     * The formats already logged, by number.
+     */
+    uint64_t converted_said[4];
+    uint64_t changed_said[4];
+} PnVkbVertex;
 
 /**
  * The draws into a depth target since the last report (`DM_VK_PARTLOG`), in the order `pn_rg_format_zstats` prints them.
@@ -2714,11 +2880,6 @@ typedef struct PnVkbSpirv {
     const uint32_t *words;
     size_t bytes;
 } PnVkbSpirv;
-
-/**
- * A Vulkan function without its type (`PFN_vkVoidFunction`).
- */
-typedef void (*PnVkbFn)(void);
 
 /**
  * The Vulkan functions this part calls, from the replay's table once everything that wraps one for good is in it. What is
@@ -3036,15 +3197,6 @@ typedef struct PnVkbConditionLog {
     const void *draw;
     const void *dispatch;
 } PnVkbConditionLog;
-
-/**
- * Bytes the CPU can write in a buffer, until the submission being recorded is done (`vka_span`).
- */
-typedef struct PnVkbScratch {
-    uint64_t buffer;
-    uint8_t *bytes;
-    uint64_t offset;
-} PnVkbScratch;
 
 /**
  * What a copy needs of the replay beside [`PnVkbClearHost`].
@@ -3671,28 +3823,6 @@ typedef struct PnVkbFgDevice {
     float timestamp_ns;
     uint32_t timestamp_bits;
 } PnVkbFgDevice;
-
-/**
- * The index buffer the command buffer holds: bound again only when it changes (`DM_VK_VB_FILTER`), forgotten with the
- * dynamic state (`vka_dyn_invalidate`).
- */
-typedef struct PnVkbIndex {
-    int32_t valid;
-    /**
-     * `VkIndexType`.
-     */
-    int32_t ty;
-    void *buf;
-    uint64_t at;
-    /**
-     * `VK_WHOLE_SIZE` = not given: all of the buffer.
-     */
-    uint64_t size;
-    /**
-     * The bytes the last [`pn_vkb_index_draw`] gave the GPU from the draw's guest address.
-     */
-    uint64_t bytes;
-} PnVkbIndex;
 
 /**
  * `AHardwareBuffer_allocate`, `_release` and `_sendHandleToUnixSocket`.
@@ -6892,6 +7022,37 @@ void pn_vkb_work_ends(uint32_t what,
 void pn_vkb_work_log(uint64_t frame,
                      double frames,
                      double other);
+
+/**
+ * Records the draw call of a draw that is no mesh draw, `PN_VKB_CALL_*`. `held` is the index buffer the command buffer
+ * holds, `diagnostics` the `PN_VKB_DIAG_*` that are on.
+ *
+ * # Safety
+ *
+ * `host` holds functions that do what its fields say, for as long as the process runs. `held` is used by nothing else during
+ * the call; `f` are the draw's facts as `pn_vkb_dyn_draw` had them, and `c` its numbers, with a command buffer in a pass.
+ */
+uint32_t pn_vkb_draw_call(const struct PnVkbCallHost *host,
+                          struct PnVkbIndex *held,
+                          const struct PnVkbFacts *f,
+                          const struct PnVkbCall *c,
+                          uint32_t diagnostics);
+
+/**
+ * Records a mesh draw made through compute (`vka_memu_draw.inc`): its arguments at `at` of `args`, and with `arena` its
+ * 32-bit indices from that buffer's start (null = without indices). `flags` are `PN_VKB_DRAW_*`.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_draw_call`]; the buffers hold what the draw reads.
+ */
+void pn_vkb_draw_arena(const struct PnVkbCallHost *host,
+                       struct PnVkbIndex *held,
+                       void *cmd,
+                       uint32_t flags,
+                       void *arena,
+                       void *args,
+                       uint64_t at);
 
 /**
  * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
