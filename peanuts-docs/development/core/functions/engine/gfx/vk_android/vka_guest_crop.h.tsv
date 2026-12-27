@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	guest_buffer_crop			moved	crates/rt-vk-backend/src/present/guest_crop.rs::pn_vkb_guest_crop	crates/rt-vk-backend/src/present/guest_crop.rs::a_part_within_the_image	
+function	guest_set_buffer_crop			moved	crates/rt-vk-backend/src/present/guest_crop.rs::pn_vkb_guest_crop_set	crates/rt-vk-backend/src/present/guest_crop.rs::a_window_of_another_layout_is_not_asked	

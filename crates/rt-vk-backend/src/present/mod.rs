@@ -8,6 +8,7 @@
 /// cbindgen:ignore
 mod crop;
 mod fg_state;
+mod guest_crop;
 mod overlay;
 mod pane;
 mod passes;
@@ -27,6 +28,7 @@ pub use fg_state::{
     fg_live_toggle_needs_renew, pn_vkb_fg_live_toggle_needs_renew, pn_vkb_fg_phase_slot_complete,
     pn_vkb_fg_phase_slot_record, pn_vkb_fg_phase_slots_reset,
 };
+pub use guest_crop::{PnVkbGuestCrop, pn_vkb_guest_crop, pn_vkb_guest_crop_set};
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
 pub use scale::{clamp_present_scale, pn_vkb_present_scale_clamp};

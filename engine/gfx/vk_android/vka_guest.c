@@ -3,7 +3,7 @@
 #include "vka.h"
 #include "vk_android.h"
 #include "vka_guest_ext.h"
-#include "vka_guest_crop.h"
+#include "../../include/pn_vk_backend.h"
 #include "game_profile.h"
 #include <dlfcn.h>
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -180,7 +180,7 @@ typedef struct GSwap {
 static GSurf *surfaces; static GSwap *swaps;
 static pthread_mutex_t present_mu = PTHREAD_MUTEX_INITIALIZER;   // the surface / swapchain lists and every real swapchain call but the acquire
 static int crop_applied;  // reset on swapchain creation, even for a recycled native window
-static guest_crop_rect last_crop;
+static PnVkbGuestCrop last_crop;
 static struct { VkQueue q; uint32_t family; pthread_mutex_t mu; } queues[16] = {[0 ... 15] = {.mu = PTHREAD_MUTEX_INITIALIZER}}; static _Atomic unsigned nqueues;
 static pthread_mutex_t other_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // a queue not from vkGetDeviceQueue
 static pthread_mutex_t *queue_lock(VkQueue q) {
@@ -590,9 +590,9 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
     if (r == VK_SUCCESS) {
         // The Android swapchain scales the queued source rectangle to the window. Do not redraw or resize the guest image
         int xywh[4]; dm_vi_layer_crop(xywh);
-        guest_crop_rect rect = guest_buffer_crop(xywh, s->ci.imageExtent.width, s->ci.imageExtent.height);
+        PnVkbGuestCrop rect = pn_vkb_guest_crop(xywh, s->ci.imageExtent.width, s->ci.imageExtent.height);
         if (!crop_applied || memcmp(&rect, &last_crop, sizeof rect)) {
-            int err = guest_set_buffer_crop(win, &rect);
+            int err = pn_vkb_guest_crop_set(win, &rect);
             if (err) VRED("guest VI buffer crop rejected: %d", err);
             else { last_crop = rect; crop_applied = 1; VLOG("guest VI source [%d,%d..%d,%d] on %ux%u (empty = full)", rect.left, rect.top, rect.right, rect.bottom, s->ci.imageExtent.width, s->ci.imageExtent.height); }
         }
