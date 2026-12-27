@@ -357,7 +357,7 @@ impl Counter {
         post: impl FnOnce(PnVkbEffect),
     ) {
         add(&self.stats.resets, 1);
-        if !self.on(h, d) {
+        if self.state.load(Relaxed) == 0 || !self.on(h, d) {
             return;
         }
         self.close(d, cmd);
@@ -387,7 +387,7 @@ impl Counter {
         add(&self.stats.reports, 1);
         // Without a command buffer (a GPU hang: its effects run at once on the CPU) the constant 1, not an empty segment's
         // 0; the segment stays open for the next counted report
-        if !self.on(h, d) || cmd.is_null() {
+        if self.state.load(Relaxed) == 0 || !self.on(h, d) || cmd.is_null() {
             add(&self.stats.constant, 1);
             return false;
         }
@@ -631,6 +631,10 @@ pub extern "C" fn pn_vkb_oq_lost(n: u32, skipped: bool) {
 /// `ResetCounter(SAMPLES_PASSED)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_reset(cmd: *mut c_void) {
+    if EXEC.counter.state.load(Relaxed) == 0 {
+        add(&EXEC.counter.stats.resets, 1);
+        return;
+    }
     if let Some(h) = super::host() {
         EXEC.counter.reset(h, super::device(), cmd, post);
     }
@@ -639,6 +643,11 @@ pub extern "C" fn pn_vkb_oq_reset(cmd: *mut c_void) {
 /// `ReportCounter(SAMPLES_PASSED)` to `addr`. False: its record is the constant 1, for the caller to post.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_report(cmd: *mut c_void, addr: u64, kind: u32) -> bool {
+    if EXEC.counter.state.load(Relaxed) == 0 {
+        add(&EXEC.counter.stats.reports, 1);
+        add(&EXEC.counter.stats.constant, 1);
+        return false;
+    }
     super::host().is_some_and(|h| {
         EXEC.counter
             .report(h, super::device(), cmd, (addr, kind), post)
@@ -838,5 +847,60 @@ mod tests {
         c.missed(4, true);
         assert_eq!(c.stats.queries.load(Relaxed), 0);
         assert_eq!(c.stats.skipped.load(Relaxed), 0);
+
+        extern "C" fn stub_cfg() -> *const rt_config::PnEngineConfig {
+            std::ptr::null()
+        }
+        extern "C" fn stub_live() -> *mut rt_config::PnLiveControls {
+            std::ptr::null_mut()
+        }
+        unsafe extern "C" fn stub_log(_: *const c_char) {}
+        unsafe extern "C" fn stub_red_repeat() -> c_int {
+            0
+        }
+        extern "C" fn stub_u64() -> u64 {
+            0
+        }
+        extern "C" fn stub_bool() -> bool {
+            false
+        }
+        extern "C" fn stub_cint() -> c_int {
+            0
+        }
+        extern "C" fn stub_done(_: c_int) {}
+        extern "C" fn stub_span(_: u64, _: u64) {}
+        extern "C" fn stub_shadow_done(_: u64) {}
+        extern "C" fn stub_report_times(_: *mut u32) -> *const c_char {
+            std::ptr::null()
+        }
+        unsafe extern "C" fn stub_store(_: u64, _: *const c_void, _: usize) {}
+        unsafe extern "C" fn stub_event(_: *const PnVkbEffect) {}
+        let host = PnVkbExecHost {
+            cfg: stub_cfg,
+            live: stub_live,
+            log: stub_log,
+            red: stub_log,
+            red_repeat: stub_red_repeat,
+            now: stub_u64,
+            guest_now: stub_u64,
+            store: stub_store,
+            event: stub_event,
+            zero_counters: stub_bool,
+            report_times: stub_report_times,
+            floor_done: stub_done,
+            floor_span: stub_span,
+            sync_log: stub_bool,
+            shadow_on: stub_cint,
+            shadow_done: stub_shadow_done,
+        };
+        c.reset(&host, None, fake_cmd, |_| {
+            panic!("disabled counter must not post on reset")
+        });
+        assert!(!c.report(&host, None, fake_cmd, (0x1000, 1), |_| {
+            panic!("disabled counter must not post on report")
+        }));
+        assert_eq!(c.stats.resets.load(Relaxed), 1);
+        assert_eq!(c.stats.reports.load(Relaxed), 1);
+        assert_eq!(c.stats.constant.load(Relaxed), 1);
     }
 }

@@ -17,17 +17,20 @@ use crate::tail::{
     PN_VKB_EFFECT_DONE, PN_VKB_EFFECT_TAIL, PnVkbGuest, pn_vkb_tail_end, pn_vkb_tail_release,
 };
 use rt_scheduler::pn_sched_gpu_ticks_from_ns;
+use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The effect that lets the shadow pool copy back.
 const SHADOW: i32 = 7;
 
+thread_local! {
+    /// The effects of the submission being recorded. Only the replay thread posts, begins, and commits.
+    static RECORDED: RefCell<Vec<PnVkbEffect>> = const { RefCell::new(Vec::new()) };
+}
+
 #[derive(Debug)]
 pub(super) struct Completion {
-    /// The effects of the submission being recorded. The replay thread alone uses them.
-    recorded: Mutex<Vec<PnVkbEffect>>,
     /// The latest submission whose reports are written (`DM_VK_RC_LOG`).
     written: AtomicU64,
 }
@@ -35,18 +38,17 @@ pub(super) struct Completion {
 impl Completion {
     pub const fn new() -> Self {
         Self {
-            recorded: Mutex::new(Vec::new()),
             written: AtomicU64::new(0),
         }
     }
 
-    fn recorded(&self) -> MutexGuard<'_, Vec<PnVkbEffect>> {
-        self.recorded.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn begin(&self) {
+        RECORDED.with(|r| r.borrow_mut().clear());
     }
 
     /// Records an effect of the submission being recorded.
     pub fn post(&self, e: PnVkbEffect) {
-        self.recorded().push(e);
+        RECORDED.with(|r| r.borrow_mut().push(e));
         if crate::diag::on(PN_VKB_DIAG_ACCESS) {
             // SAFETY: a valid effect.
             unsafe { pn_vkb_overlap_effect(&e) }
@@ -59,10 +61,19 @@ impl Completion {
 
     /// The effects a commit hands over, and whether they are not just the submission's own; None: they had no room to wait.
     pub fn commit(&self, fence: u64, signal: u64) -> (Option<Vec<PnVkbEffect>>, bool) {
-        let mut recorded = self.recorded();
-        let next = Vec::with_capacity(recorded.capacity());
-        let own = std::mem::replace(&mut *recorded, next);
-        drop(recorded);
+        let own = RECORDED.with(|r| {
+            let mut recorded = r.borrow_mut();
+            let len = recorded.len();
+            if len == 0 {
+                return Vec::new();
+            }
+            // Copy into an exact-sized Vec so `recorded` retains its warm backing buffer
+            // and `into_boxed_slice()` in `pn_vkb_effects_ship` avoids a realloc.
+            let mut own = Vec::with_capacity(len);
+            own.extend_from_slice(&recorded);
+            recorded.clear();
+            own
+        });
         let count = own.len();
         let all = effects::carry(fence, signal, own);
         let others = all.as_ref().map_or(0, Vec::len) != count;
@@ -258,7 +269,7 @@ pub unsafe extern "C" fn pn_vkb_effect_post(e: *const PnVkbEffect) {
 /// A submission begins: what an earlier one recorded and never committed is dropped.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_effects_begin() {
-    EXEC.completion.recorded().clear();
+    EXEC.completion.begin();
 }
 
 /// The commit with `fence` takes the effects recorded for it. With a `signal`, they and those of earlier commits it covers
@@ -405,5 +416,43 @@ mod tests {
         let hi = report_back_ns(1_000, 52.083_333, 400);
         assert_eq!(report_back_ns(1_000, 52.083_333, 999), hi);
         assert!(hi > base);
+    }
+
+    #[test]
+    fn completion_reuses_recorded_buffer_and_ships_exact_slice() {
+        let c = Completion::new();
+        c.begin();
+        // Empty commit does not allocate.
+        let (empty, others) = c.commit(1, 1);
+        assert!(!others);
+        let empty = empty.expect("room");
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
+
+        let ev = |v| PnVkbEffect {
+            kind: 1,
+            v,
+            ..PnVkbEffect::default()
+        };
+        c.post(ev(99));
+        c.begin();
+        c.post(ev(1));
+        c.post(ev(2));
+        let (all, others) = c.commit(2, 2);
+        assert!(!others);
+        let all = all.expect("room");
+        assert_eq!(all.iter().map(|e| e.v).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(all.capacity(), all.len());
+
+        // Subsequent commit reuses the thread-local buffer capacity without losing elements.
+        let cap_before = RECORDED.with(|r| r.borrow().capacity());
+        assert!(cap_before >= 2);
+        c.post(ev(3));
+        let (all2, _) = c.commit(3, 3);
+        let all2 = all2.expect("room");
+        assert_eq!(all2.iter().map(|e| e.v).collect::<Vec<_>>(), [3]);
+        assert_eq!(all2.capacity(), all2.len());
+        let cap_after = RECORDED.with(|r| r.borrow().capacity());
+        assert_eq!(cap_after, cap_before);
     }
 }

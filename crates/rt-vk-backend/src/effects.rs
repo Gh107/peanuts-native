@@ -9,7 +9,41 @@
 
 use crate::diag::PnVkbEffect;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Fast inline FxHash for `u64` report addresses (no extra crate dependency).
+const FX_K: u64 = 0x517cc1b727220a95;
+
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 32;
+        h
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(FX_K);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(FX_K);
+    }
+}
+
+type ReportMap = HashMap<u64, PnVkbRcEntry, BuildHasherDefault<FxHasher>>;
 
 /// Commits that may wait for a signal; the queue scheduler keeps it to fewer (`vka_qsched.h` `QS_DEFER_MAX`).
 const COMMITS: usize = 64;
@@ -25,16 +59,20 @@ fn kept() -> MutexGuard<'static, Vec<Kept>> {
     KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn keep(kept: &mut Vec<Kept>, fence: u64, effects: &[PnVkbEffect]) -> bool {
+fn keep_owned(kept: &mut Vec<Kept>, fence: u64, effects: Vec<PnVkbEffect>) -> bool {
     if effects.is_empty() {
         return true;
     }
     let room = kept.len() < COMMITS;
     if room {
-        let effects = effects.to_vec();
         kept.push(Kept { fence, effects });
     }
     room
+}
+
+#[cfg(test)]
+fn keep(kept: &mut Vec<Kept>, fence: u64, effects: &[PnVkbEffect]) -> bool {
+    keep_owned(kept, fence, effects.to_vec())
 }
 
 fn due(kept: &[Kept], signal: u64) -> usize {
@@ -59,7 +97,7 @@ fn take(kept: &mut Vec<Kept>, signal: u64) -> Vec<PnVkbEffect> {
 pub(crate) fn carry(fence: u64, signal: u64, own: Vec<PnVkbEffect>) -> Option<Vec<PnVkbEffect>> {
     let mut kept = kept();
     if signal == 0 {
-        return keep(&mut kept, fence, &own).then(Vec::new);
+        return keep_owned(&mut kept, fence, own).then(Vec::new);
     }
     if due(&kept, signal) == 0 {
         return Some(own);
@@ -85,9 +123,9 @@ pub struct PnVkbRcEntry {
 /// Addresses kept at most: a condition on a report at one past them reads memory.
 const REPORTS: usize = 1 << 20;
 
-static REPORTED: Mutex<Option<HashMap<u64, PnVkbRcEntry>>> = Mutex::new(None);
+static REPORTED: Mutex<Option<ReportMap>> = Mutex::new(None);
 
-fn reported<T>(f: impl FnOnce(&mut HashMap<u64, PnVkbRcEntry>) -> T) -> T {
+fn reported<T>(f: impl FnOnce(&mut ReportMap) -> T) -> T {
     let mut map = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
     f(map.get_or_insert_default())
 }
@@ -105,23 +143,51 @@ pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
         })
 }
 
+/// Tear-free atomic slot for `(sub, fence)`. Single writer (`pn_vkb_rc_fence` on the replay thread).
+struct FenceSlot {
+    sub: AtomicU64,
+    fence: AtomicU64,
+}
+
+impl FenceSlot {
+    const fn new() -> Self {
+        Self {
+            sub: AtomicU64::new(0),
+            fence: AtomicU64::new(0),
+        }
+    }
+}
+
 /// The fences of the latest submissions by number, as (number, fence).
-static FENCES: Mutex<[(u64, u64); 64]> = Mutex::new([(0, 0); 64]);
+static FENCES: [FenceSlot; 64] = [const { FenceSlot::new() }; 64];
 
 /// Submission `sub` got its `fence`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_rc_fence(sub: u64, fence: u64) {
-    let mut fences = FENCES.lock().unwrap_or_else(PoisonError::into_inner);
-    fences[sub as usize % 64] = (sub, fence);
+    let slot = &FENCES[sub as usize % 64];
+    // Invalidate `sub` before updating `fence` so a concurrent reader cannot observe `(old_sub, new_fence)`.
+    // The subsequent `Release` store to `fence` orders the invalidation before readers seeing `new_fence`.
+    slot.sub.store(u64::MAX, Relaxed);
+    slot.fence.store(fence, Release);
+    slot.sub.store(sub, Release);
 }
 
 /// Whether submission `sub` has completed, with `done` the last fence that has: its reports are in memory. One that is 64 or
 /// more submissions old has, for the replay reuses its few slots only then.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_rc_done(sub: u64, done: u64) -> bool {
-    let fences = FENCES.lock().unwrap_or_else(PoisonError::into_inner);
-    let (number, fence) = fences[sub as usize % 64];
-    number != sub || fence <= done
+    let slot = &FENCES[sub as usize % 64];
+    loop {
+        let s1 = slot.sub.load(Acquire);
+        if s1 != sub {
+            return true;
+        }
+        let fence = slot.fence.load(Acquire);
+        let s2 = slot.sub.load(Acquire);
+        if s1 == s2 {
+            return fence <= done;
+        }
+    }
 }
 
 /// The last report to `addr`; false: none is known.
@@ -196,5 +262,51 @@ mod tests {
         pn_vkb_rc_fence(5 + 64, 200);
         assert!(pn_vkb_rc_done(5, 0), "long done");
         assert!(!pn_vkb_rc_done(69, 199));
+        assert!(pn_vkb_rc_done(69, 200));
+    }
+
+    #[test]
+    fn fx_hasher_mixes_aligned_addresses() {
+        let hash_one = |k: u64| {
+            let mut h = FxHasher::default();
+            h.write_u64(k);
+            h.finish()
+        };
+        let mut low_buckets = std::collections::HashSet::new();
+        for i in 0..64u64 {
+            low_buckets.insert(hash_one(0x1000_0000 + i * 16) & 63);
+        }
+        assert!(
+            low_buckets.len() >= 32,
+            "expected well-mixed low bits, got {}",
+            low_buckets.len()
+        );
+    }
+
+    #[test]
+    fn rc_fence_concurrent_reader_sees_no_torn_pairs() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_r = Arc::clone(&stop);
+        let reader = std::thread::spawn(move || {
+            let mut sub = 1000u64;
+            while !stop_r.load(Relaxed) {
+                // Every submission `s` written below has `fence = s * 10`.
+                // `done = s * 10 - 1` must return false when `s` is live, or true once overwritten.
+                let _ = pn_vkb_rc_done(sub, sub * 10 - 1);
+                assert!(pn_vkb_rc_done(sub, sub * 10));
+                sub += 1;
+                if sub > 1255 {
+                    sub = 1000;
+                }
+            }
+        });
+        for i in 0..4000u64 {
+            let sub = 1000 + i;
+            pn_vkb_rc_fence(sub, sub * 10);
+        }
+        stop.store(true, Relaxed);
+        reader.join().expect("reader thread");
     }
 }
