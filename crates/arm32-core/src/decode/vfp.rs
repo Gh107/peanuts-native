@@ -309,13 +309,11 @@ fn transfer_32(w: u32, t32: bool) -> Op {
             }
             0b111 => {
                 let sysreg = bits(w, 19, 16) as u8;
-                // Unallocated selectors are UNPREDICTABLE: VMRS 0b0010-0b0100 and VMSR 0b0010-0b0111 (the MVFRs
-                // are read-only). The rest name FPSID, FPSCR, MVFR2-0, FPEXC or an IMPLEMENTATION DEFINED
-                // register, kept for the EL0 access check at execution.
+                // Arm DDI 0597 VMRS/VMSR. EL0 access checks for allocated registers follow at execution.
                 let reserved = if to_core {
-                    matches!(sysreg, 2..=4)
+                    !matches!(sysreg, 0 | 1 | 5..=8)
                 } else {
-                    matches!(sysreg, 2..=7)
+                    !matches!(sysreg, 0 | 1 | 8)
                 };
                 if reserved {
                     return Op::Unpredictable;

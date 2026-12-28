@@ -681,11 +681,7 @@ fn misc(w: u32) -> Op {
     if !elem_ok {
         return Op::Undefined;
     }
-    // VTRN, VUZP and VZIP with one register for both operands are UNPREDICTABLE. A Cortex-A710 gives a different
-    // result from the pseudocode run in order (found on device by the slice 1 Gate).
-    if matches!(op, Trn | Uzp | Zip) && d == m {
-        return Op::Unpredictable;
-    }
+    // Equal operands of VSWP/VTRN/VUZP/VZIP leave an UNKNOWN value and still retire.
     Op::VMisc { op, elem, q, d, m }
 }
 

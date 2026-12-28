@@ -1368,13 +1368,11 @@ fn vfp_conditions_and_edge_cases() {
         },
     ); // vmrs sp, fpscr (ARMv8-A allows SP)
     vfp_both(0, 0xEEE1_FA10, Op::Unpredictable); // vmsr fpscr, pc
-    // Reserved selectors: VMRS 0b0010-0b0100 and VMSR 0b0010-0b0111 are not
-    // allocated (LLVM prints `<unknown>` for each), so they are UNPREDICTABLE, not an ordinary system register.
-    // The allocated ones (FPSID, FPSCR, MVFR2-0, FPEXC and the FPINST pair) keep their selector for the EL0 check.
+    // Arm DDI 0597, VMRS and VMSR register allocation.
     for sel in 0..16u32 {
         let vmrs = 0xEEF0_0A10 | (sel << 16);
         let vmsr = 0xEEE0_0A10 | (sel << 16);
-        if (2..=4).contains(&sel) {
+        if !matches!(sel, 0 | 1 | 5..=8) {
             vfp_both(0, vmrs, Op::Unpredictable);
         } else {
             vfp_both(
@@ -1386,7 +1384,7 @@ fn vfp_conditions_and_edge_cases() {
                 },
             );
         }
-        if (2..=7).contains(&sel) {
+        if !matches!(sel, 0 | 1 | 8) {
             vfp_both(0, vmsr, Op::Unpredictable);
         } else {
             vfp_both(
@@ -1439,20 +1437,25 @@ fn a32_decodes_a_spread_of_words_without_panicking() {
     }
 }
 
-/// Found on device by the slice 1 Gate (an AYN Thor: Cortex-A510 and Cortex-A710 run AArch32). VTRN, VUZP and VZIP
-/// with one register for both operands are UNPREDICTABLE; the A710 gave a different result from qemu-arm.
+/// Equal operands leave the destination UNKNOWN but the instruction still retires.
 #[test]
-fn neon_permutes_of_one_register_are_unpredictable() {
+fn neon_permutes_of_one_register_retire() {
     let none = ItState::NONE;
     for word in [
         0xF3FA_A16A, // vuzp.32 q13, q13
         0xF3B2_3183, // vzip.8 d3, d3
         0xF3B6_1081, // vtrn.16 d1, d1
     ] {
-        assert_eq!(a32(0x1000, word), Op::Unpredictable, "{word:#010x}");
+        assert!(
+            matches!(a32(0x1000, word), Op::VMisc { .. }),
+            "{word:#010x}"
+        );
     }
     // vuzp.32 q13, q13 in T32
-    assert_eq!(t32(0x1000, 0xFFFA, 0xA16A, none).0, Op::Unpredictable);
+    assert!(matches!(
+        t32(0x1000, 0xFFFA, 0xA16A, none).0,
+        Op::VMisc { .. }
+    ));
     for word in [
         0xF3BA_0142, // vuzp.32 q0, q1
         0xF3B6_1082, // vtrn.16 d1, d2
@@ -1471,7 +1474,7 @@ fn neon_permutes_of_one_register_are_unpredictable() {
 fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
     // after `it eq`
     let in_it = next_it_state(&decode_t32(0xBF08, 0, 0x0A, ItState::NONE), ItState::NONE);
-    let added: [(u16, u16); 8] = [
+    let added: [(u16, u16); 7] = [
         (0xFF01, 0x0F12), // vmaxnm.f32 d0, d1, d2
         (0xFF22, 0x0F54), // vminnm.f32 q0, q1, q2
         (0xFFBB, 0x70AE), // vcvta.u32.f32 d7, d30
@@ -1479,7 +1482,6 @@ fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
         (0xEFEA, 0x4E0A), // vmull.p64 q10, d10, d10
         (0xFFB0, 0x0302), // aese.8 q0, q1
         (0xEF02, 0x0C44), // sha1c.32 q0, q1, q2
-        (0xFFFA, 0xA16A), // vuzp.32 q13, q13 is UNPREDICTABLE anyway
     ];
     for (hw0, hw1) in added {
         assert_eq!(
@@ -1488,7 +1490,7 @@ fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
             "{hw0:#06x} {hw1:#06x}"
         );
     }
-    for (hw0, hw1) in &added[..7] {
+    for (hw0, hw1) in &added {
         assert_ne!(
             t32(0x0C, *hw0, *hw1, ItState::NONE).0,
             Op::Unpredictable,
@@ -1497,6 +1499,7 @@ fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
     }
     // ARMv7 forms stay conditional inside the block
     for (hw0, hw1) in [
+        (0xFFFA, 0xA16A), // vuzp.32 q13, q13
         (0xEF01, 0x0D02), // vadd.f32 d0, d1, d2
         (0xFFBB, 0x0701), // vcvt.s32.f32 d0, d1 (toward zero)
         (0xEFCA, 0x4E0B), // vmull.p8 q10, d10, d11
