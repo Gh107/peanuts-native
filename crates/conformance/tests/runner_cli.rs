@@ -495,24 +495,10 @@ fn desktop_report_with_pipe_row(
     report
 }
 
-fn pipe_env(repo: &std::path::Path) -> Value {
-    let scenario = common::load_scenarios_default(repo)
-        .get("pipe.bake_once")
-        .expect("pipe.bake_once")
-        .clone();
-    let map: serde_json::Map<_, _> = scenario
-        .env
-        .iter()
-        .map(|(key, value)| (key.clone(), json!(value)))
-        .collect();
-    Value::Object(map)
-}
-
 #[test]
 fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
     let repo = repo_root();
     let temp = TempDir::new("host-run-pipe");
-    let env = pipe_env(&repo);
     let known = temp.path().join("known");
     fs::create_dir_all(&known).expect("known dir");
     write_text(
@@ -521,12 +507,8 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
          pipe.bake_once\t1\tFAIL\t-\tsynthetic known entry\n",
     );
 
-    let failing = desktop_report_with_pipe_row(
-        &repo,
-        "FAIL",
-        Some(env.clone()),
-        json!({"bad_count": 1, "cold_miss": 1}),
-    );
+    let failing =
+        desktop_report_with_pipe_row(&repo, "FAIL", None, json!({"bad_count": 1, "cold_miss": 1}));
     let out = host_run(&failing, &temp, "fail.json", &known);
     assert!(
         out["lines"]
@@ -540,12 +522,8 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
     );
     assert_eq!(out["failed"], json!([]));
 
-    let passing = desktop_report_with_pipe_row(
-        &repo,
-        "PASS",
-        Some(env.clone()),
-        json!({"bad_count": 0, "cold_miss": 1}),
-    );
+    let passing =
+        desktop_report_with_pipe_row(&repo, "PASS", None, json!({"bad_count": 0, "cold_miss": 1}));
     let out = host_run(&passing, &temp, "pass.json", &known);
     assert!(
         out["lines"]
@@ -558,9 +536,13 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
         "{out}"
     );
 
-    let no_env =
-        desktop_report_with_pipe_row(&repo, "PASS", None, json!({"bad_count": 0, "cold_miss": 1}));
-    let out = host_run(&no_env, &temp, "no-env.json", &known);
+    let extra_env = desktop_report_with_pipe_row(
+        &repo,
+        "PASS",
+        Some(json!({"DM_VK_PSO_ASYNC": "2"})),
+        json!({"bad_count": 0, "cold_miss": 1}),
+    );
+    let out = host_run(&extra_env, &temp, "extra-env.json", &known);
     assert!(
         out["lines"]
             .as_array()
@@ -573,12 +555,8 @@ fn host_run_maps_known_fixed_and_env_mismatch_rows_from_the_desktop_fixture() {
     );
     assert_eq!(out["failed"], json!(["pipe.bake_once"]));
 
-    let budget_failed = desktop_report_with_pipe_row(
-        &repo,
-        "PASS",
-        Some(env),
-        json!({"bad_count": 0, "cold_miss": 0}),
-    );
+    let budget_failed =
+        desktop_report_with_pipe_row(&repo, "PASS", None, json!({"bad_count": 0, "cold_miss": 0}));
     let out = host_run(&budget_failed, &temp, "budget.json", &known);
     assert!(
         out["lines"]

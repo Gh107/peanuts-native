@@ -1148,7 +1148,7 @@ fn env_mismatch_is_new_fail_under_a_known_row() {
     let mut value = powervr_value(&repo);
     make_uncertified(&mut value);
     let row = result_row_mut(&mut value, "pipe.bake_once");
-    row.as_object_mut().expect("row").remove("env");
+    row["env"] = json!({"DM_VK_PSO_ASYNC": "2"});
     let path = write_value(&temp, "env-mismatch.json", &value);
     let proc = run_validate(&path, &[]);
     assert_eq!(proc.code, 1, "{}", proc.stdout);

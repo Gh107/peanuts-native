@@ -35,6 +35,14 @@ from lab_helpers import (  # noqa: E402
 SCENARIOS = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
 # The scenarios every checked-in report has: a `new = true` entry is judged only where a report or its baseline has it
 ESTABLISHED = [sid for sid, e in SCENARIO_TABLE.items() if not e.get("new")]
+SYNTHETIC_ENV = {"DM_VK_PSO_ASYNC": "2"}
+SYNTHETIC_ENV_SCENARIO = (
+    '[scenario."test.env"]\n'
+    'version = 1\n'
+    'source = "engine/gfx/vk_android/vka_conformance.c:run_mem_alias"\n'
+    'env = { DM_VK_PSO_ASYNC = "2" }\n'
+    'budgets = [ { metric = "pass1_ok", eq = 1 } ]\n'
+)
 
 
 def rp6() -> dict:
@@ -94,9 +102,19 @@ class DeviceRunRepeatTests(unittest.TestCase):
         shell_rc: int = 0,
         pull_ok: bool = True,
         device_model: str = "Retroid Pocket 6",
+        extra_scenarios: str = "",
     ):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
+            scenario_path = base / "scenarios.toml"
+            scenario_path.write_text(
+                (CONFORMANCE / "scenarios.toml").read_text(encoding="utf-8")
+                + (f"\n{extra_scenarios}\n" if extra_scenarios else ""),
+                encoding="utf-8",
+            )
+            scenario_table = tomllib.loads(
+                scenario_path.read_text(encoding="utf-8")
+            )["scenario"]
             log_dir = base / "logs"
             report_dir = base / "reports"
             baselines = base / "baselines"
@@ -108,7 +126,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
             events: list[list[str]] = []
             pull_index = {"value": 0}
             state_mode_now = {"value": state_mode}
-            runs_per_repeat = shell_runs_per_repeat(extra_args)
+            runs_per_repeat = shell_runs_per_repeat(extra_args, scenario_table)
 
             def fake_run_logged(cmd, log_path, **kwargs):
                 rendered = [str(part) for part in cmd]
@@ -162,6 +180,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
             stdout = io.StringIO()
             stderr = io.StringIO()
             with (
+                mock.patch.object(testlab, "DEFAULT_SCENARIOS", scenario_path),
                 mock.patch.object(testlab, "LOG_DIR", log_dir),
                 mock.patch.object(testlab, "REPORT_DIR", report_dir),
                 mock.patch.object(testlab, "DEFAULT_BASELINES_DIR", baselines),
@@ -247,26 +266,29 @@ class DeviceRunRepeatTests(unittest.TestCase):
         report = rp6()
         report["results"].append(
             {
-                "id": "pipe.bake_once",
+                "id": "test.env",
                 "version": 1,
                 "status": "PASS",
                 "path": "shadow",
                 "simulated": False,
                 "detail": "synthetic fixture",
-                "metrics": {"bad_count": 0, "cold_miss": 1},
+                "metrics": {"pass1_ok": 1},
             }
         )
         rc, _out, err, events, saved, _state, _sidecar = self._run_device(
-            [report], extra_args=("--repeat", "1")
+            [report],
+            extra_args=("--repeat", "1"),
+            extra_scenarios=SYNTHETIC_ENV_SCENARIO,
         )
         self.assertEqual(rc, 0, err)
         shell_runs = [
             cmd for cmd in events if any("--out" in part for part in cmd)
         ]
         self.assertEqual(
-            len(shell_runs), shell_runs_per_repeat(("--repeat", "1"))
+            len(shell_runs),
+            shell_runs_per_repeat(("--repeat", "1")) + 1,
         )
-        env = SCENARIO_TABLE["pipe.bake_once"]["env"]
+        env = SYNTHETIC_ENV
         self.assertTrue(env)
         assignments = [f"{key}={value}" for key, value in env.items()]
         env_runs = [
@@ -278,7 +300,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
         ]
         self.assertEqual(len(env_runs), 1)
         self.assertTrue(
-            any("pipe.bake_once" in part for part in env_runs[0]), env_runs[0]
+            any("test.env" in part for part in env_runs[0]), env_runs[0]
         )
         self.assertFalse(
             any(
@@ -290,7 +312,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
         )
         self.assertIsNotNone(saved)
         assert saved is not None
-        final = row(saved, "pipe.bake_once")
+        final = row(saved, "test.env")
         self.assertEqual(final["env"], env)
 
     def test_save_baseline_warns_when_spread_would_be_capped(self):

@@ -260,10 +260,6 @@
       "category": "synthetic fixture",
       "simulated": false,
       "detail": "synthetic validation fixture",
-      "env": {
-        "DM_VK_PCACHE": "0",
-        "DM_VK_PSO_ASYNC": "2"
-      },
       "metrics": {
         "bad_count": 0,
         "cold_miss": 1

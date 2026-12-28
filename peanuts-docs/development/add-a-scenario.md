@@ -71,6 +71,10 @@ An optional `env = { DM_* = "value" }` table sets `DM_*` switches for that scena
 `DM_[A-Z0-9_]+`, values non-empty printable ASCII without whitespace up to 128 bytes; the report row shows the
 applied env and `validate-report` and `compare` fail a row whose env differs from the registry.
 
+A scenario that can set its own state in-process should do so rather than use `env`: a process-wide switch read once
+at start-up cannot be scoped to one scenario in a shared run, and a row with `env` needs a separate process in testlab
+while the plain conformance run does not apply it.
+
 Adding a scenario also touches the conformance test fixtures and callers that hardcode the scenario list:
 
 - `ALL_IDS`, `metric_sets()` and the `c_limits_match_scenarios_toml` checks in

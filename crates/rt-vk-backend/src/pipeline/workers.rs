@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::Duration;
@@ -242,10 +242,33 @@ pub fn waiting_draws() -> i32 {
     WAITING.load(SeqCst)
 }
 
-/// The threads that make what draws wait for, started at the first question; 0: the frame path makes it.
-pub fn threads(host: &'static Host) -> usize {
-    static THREADS: OnceLock<usize> = OnceLock::new();
-    *THREADS.get_or_init(|| {
+/// The most `vk-psoasync` threads `force_async` may ask for.
+const MAX_ASYNC: usize = 4;
+
+/// The configured background thread count, fixed at the first question; 0: the frame path makes it.
+static CONFIGURED: OnceLock<usize> = OnceLock::new();
+/// Threads a live [`AsyncScope`] forces: the highest count any live scope asks for.
+static FORCED: AtomicUsize = AtomicUsize::new(0);
+/// Extra `vk-psoasync` threads started beside the configured ones.
+static EXTRA: Mutex<usize> = Mutex::new(0);
+
+/// Live `force_async` scopes: their ids and the thread counts they ask for.
+struct Scopes {
+    next: u64,
+    live: Vec<(u64, usize)>,
+}
+
+static SCOPES: Mutex<Scopes> = Mutex::new(Scopes {
+    next: 1,
+    live: Vec::new(),
+});
+
+fn scopes() -> MutexGuard<'static, Scopes> {
+    SCOPES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn configured(host: &'static Host) -> usize {
+    *CONFIGURED.get_or_init(|| {
         let most = host.cfg().map_or(0, |c| c.pso.pso_async).clamp(0, 4);
         let n = (0..most)
             .filter(|_| start(host, c"vk-psoasync", make_missing))
@@ -257,6 +280,72 @@ pub fn threads(host: &'static Host) -> usize {
         }
         n
     })
+}
+
+/// The threads that make what draws wait for, `max(configured, forced)` and at most 4; 0: the frame path makes it.
+///
+/// `FORCED` is stored under `SCOPES` and read here with `SeqCst`, and read again under `EXTRA`: a scope that dropped
+/// meanwhile is not started for, and two callers cannot start threads past the same target. Extra threads are never
+/// stopped; when `FORCED` returns to 0 they stay parked on `MISSING` and `threads` returns the configured count again.
+pub fn threads(host: &'static Host) -> usize {
+    let configured = configured(host);
+    let target = configured.max(FORCED.load(SeqCst).min(MAX_ASYNC));
+    if target <= configured {
+        return configured;
+    }
+    let mut extra = EXTRA.lock().unwrap_or_else(PoisonError::into_inner);
+    let target = configured.max(FORCED.load(SeqCst).min(MAX_ASYNC));
+    while configured + *extra < target {
+        if !start(host, c"vk-psoasync", make_missing) {
+            break;
+        }
+        *extra += 1;
+    }
+    target.min(configured + *extra)
+}
+
+/// Forces extra `vk-psoasync` threads (at most 4) for as long as it lives, and never lowers the configured count.
+///
+/// A scope that asks for fewer threads than another live scope does not lower it; dropping the last scope sets the
+/// forced count back to 0.
+pub struct AsyncScope {
+    id: u64,
+}
+
+fn ask(n: usize) -> AsyncScope {
+    let id = {
+        let mut live = scopes();
+        let id = live.next;
+        live.next += 1;
+        live.live.push((id, n.min(MAX_ASYNC)));
+        let most = live.live.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        FORCED.store(most, SeqCst);
+        id
+    };
+    AsyncScope { id }
+}
+
+/// Forces extra `vk-psoasync` threads (at most 4) for as long as the returned scope lives; starts them now when the host
+/// is already open, and never lowers the configured count.
+pub fn force_async(host: &'static Host, n: usize) -> AsyncScope {
+    let scope = ask(n);
+    _ = threads(host);
+    scope
+}
+
+/// Forces extra `vk-psoasync` threads (at most 4) before the pipeline host is open; [`threads`] starts them on demand
+/// once it is. The first pipeline lookup opens the host, so a scenario that runs first needs this until then.
+pub fn force_async_pending(n: usize) -> AsyncScope {
+    ask(n)
+}
+
+impl Drop for AsyncScope {
+    fn drop(&mut self) {
+        let mut live = scopes();
+        live.live.retain(|(id, _)| *id != self.id);
+        let most = live.live.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        FORCED.store(most, SeqCst);
+    }
 }
 
 fn queued(cost: u64, since: u64, job: Claim, what: What) -> Job<Wanted> {
@@ -625,9 +714,75 @@ pub unsafe extern "C" fn pn_vkb_async_line(out: *mut c_char, n: usize) {
 #[cfg(test)]
 mod tests {
     use super::super::gate;
+    use super::super::make::PnVkbPipelineHost;
     use super::*;
+    use rt_config::PnEngineConfig;
     use rt_pso::grown::Grown;
     use rt_pso::pipeline_table::{ComputeKey, State, entry};
+
+    static CFG: LazyLock<PnEngineConfig> = LazyLock::new(|| {
+        let mut cfg = PnEngineConfig::cool_baseline();
+        cfg.pso.pso_async = 0;
+        cfg
+    });
+
+    unsafe extern "C" fn test_cfg() -> *const PnEngineConfig {
+        &*CFG
+    }
+
+    /// A host with the configured switch at 0, so only `force_async` can turn asynchronous pipelines on.
+    fn test_host() -> &'static Host {
+        static HOST: OnceLock<&'static Host> = OnceLock::new();
+        HOST.get_or_init(|| {
+            let mut c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
+            c.cfg = Some(test_cfg);
+            Box::leak(Box::new(Host { c, make_part: None }))
+        })
+    }
+
+    #[test]
+    fn force_async_raises_the_async_threads_only_while_it_lives() {
+        let _guard = make::test_lock();
+        let host = test_host();
+        assert_eq!(threads(host), 0);
+        let pending = force_async_pending(2);
+        assert_eq!(threads(host), 2);
+        drop(pending);
+        assert_eq!(threads(host), 0);
+        let scope = force_async(host, 2);
+        assert_eq!(threads(host), 2);
+        drop(scope);
+        assert_eq!(threads(host), 0);
+        let scope = force_async(host, 9);
+        assert_eq!(threads(host), 4);
+        drop(scope);
+        assert_eq!(threads(host), 0);
+    }
+
+    #[test]
+    fn two_force_scopes_keep_the_highest_and_the_last_drop_restores_configured() {
+        let _guard = make::test_lock();
+        let host = test_host();
+        let high = force_async(host, 2);
+        let higher = force_async(host, 4);
+        assert_eq!(threads(host), 4);
+        drop(high);
+        assert_eq!(threads(host), 4);
+        drop(higher);
+        assert_eq!(threads(host), 0);
+
+        let high = force_async(host, 3);
+        let low = force_async(host, 1);
+        drop(low);
+        assert_eq!(threads(host), 3);
+        drop(high);
+        assert_eq!(threads(host), 0);
+
+        let one = force_async(host, 1);
+        assert_eq!(threads(host), 1);
+        drop(one);
+        assert_eq!(threads(host), 0);
+    }
 
     /// A thread that panics with a job in hand, in each of the places it can be: what it held is given back, those who wait
     /// go on, and the thread takes the next job.

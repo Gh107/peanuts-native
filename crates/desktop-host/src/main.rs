@@ -824,12 +824,12 @@ mod linux {
                 &path,
                 "schema = \"peanuts-testlab-scenarios/1\"\n\n\
                  [scenario.\"a.one\"]\nversion = 1\nsource = \"x:run_a\"\n\n\
-                 [scenario.\"pipe.bake_once\"]\nversion = 1\nsource = \"x:run_b\"\n\
+                 [scenario.\"test.env\"]\nversion = 1\nsource = \"x:run_b\"\n\
                  env = { DM_VK_PSO_ASYNC = \"2\" }\n",
             )
             .expect("write scenarios");
             let scenarios = conformance::load_scenarios(&path).expect("scenarios");
-            let jobs = expand_jobs(&tokens(&["a.one", "pipe"]), &scenarios);
+            let jobs = expand_jobs(&tokens(&["a.one", "test"]), &scenarios);
             assert_eq!(
                 jobs,
                 vec![
@@ -838,13 +838,13 @@ mod linux {
                         env: Vec::new(),
                     },
                     Job {
-                        filter: "pipe.bake_once".to_string(),
+                        filter: "test.env".to_string(),
                         env: vec![("DM_VK_PSO_ASYNC".to_string(), "2".to_string())],
                     },
                 ]
             );
             let mut report = json!({
-                "results": [row("a.one", "PASS"), row("pipe.bake_once", "PASS")],
+                "results": [row("a.one", "PASS"), row("test.env", "PASS")],
             });
             annotate_env(&mut report, &jobs[1]);
             assert!(report["results"][0].get("env").is_none());
@@ -854,29 +854,39 @@ mod linux {
 
         #[test]
         fn direct_mode_annotates_only_env_the_process_actually_has() {
-            let scenarios = conformance::load_scenarios(&conformance::default_scenarios_path())
-                .expect("scenarios");
-            let matching = direct_job("pipe.bake_once", &scenarios, |key| {
+            let dir = new_temp_dir("direct-env");
+            let path = dir.join("scenarios.toml");
+            fs::write(
+                &path,
+                "schema = \"peanuts-testlab-scenarios/1\"\n\n\
+                 [scenario.\"test.env\"]\nversion = 1\nsource = \"x:run_a\"\n\
+                 env = { DM_VK_PSO_ASYNC = \"2\" }\n\n\
+                 [scenario.\"test.plain\"]\nversion = 1\nsource = \"x:run_b\"\n",
+            )
+            .expect("write scenarios");
+            let scenarios = conformance::load_scenarios(&path).expect("scenarios");
+            let matching = direct_job("test.env", &scenarios, |key| {
                 (key == "DM_VK_PSO_ASYNC").then(|| "2".to_string())
             });
             assert_eq!(
                 matching.env,
                 vec![("DM_VK_PSO_ASYNC".to_string(), "2".to_string())]
             );
-            let mut report = json!({"results": [row("pipe.bake_once", "PASS")]});
+            let mut report = json!({"results": [row("test.env", "PASS")]});
             annotate_env(&mut report, &matching);
             assert_eq!(report["results"][0]["env"], json!({"DM_VK_PSO_ASYNC": "2"}));
 
-            let mismatched = direct_job("pipe.bake_once", &scenarios, |key| {
+            let mismatched = direct_job("test.env", &scenarios, |key| {
                 (key == "DM_VK_PSO_ASYNC").then(|| "1".to_string())
             });
             assert!(mismatched.env.is_empty());
-            let mut report = json!({"results": [row("pipe.bake_once", "PASS")]});
+            let mut report = json!({"results": [row("test.env", "PASS")]});
             annotate_env(&mut report, &mismatched);
             assert!(report["results"][0].get("env").is_none());
 
-            let plain = direct_job("hal.probe", &scenarios, |_| Some("1".to_string()));
+            let plain = direct_job("test.plain", &scenarios, |_| Some("1".to_string()));
             assert!(plain.env.is_empty());
+            let _ = fs::remove_dir_all(&dir);
         }
 
         #[test]

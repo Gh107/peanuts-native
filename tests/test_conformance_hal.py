@@ -93,7 +93,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
         env_scenarios = {
             sid: entry['env'] for sid, entry in registry.items() if entry.get('env')
         }
-        self.assertIn('pipe.bake_once', env_scenarios)
+        self.assertNotIn('pipe.bake_once', env_scenarios)
         judge = testlab.ensure_judge_binary()
 
         # The registry loader (scenario-list) exposes the validated per-scenario env.
@@ -106,7 +106,8 @@ class ConformanceHalWiringTests(unittest.TestCase):
         listed = json.loads(proc.stdout)
         self.assertEqual(listed['env'], env_scenarios)
 
-        # device.py builds the env only into the env scenario's own command.
+        # device.py builds the env only into the env scenario's own command (the synthetic
+        # env scenario is the fixture now that pipe.bake_once sets its own state).
         for sid, env in env_scenarios.items():
             command = testlab.device_run_shell_command(sid, extra_env=env)
             for key, value in env.items():
@@ -114,9 +115,15 @@ class ConformanceHalWiringTests(unittest.TestCase):
             plain = testlab.device_run_shell_command('hal.probe')
             for key in env:
                 self.assertNotIn(f'{key}=', plain)
-        self.assertEqual(
+        command = testlab.device_run_shell_command(
+            'test.env', extra_env={'DM_VK_PSO_ASYNC': '2'}
+        )
+        self.assertIn('DM_VK_PSO_ASYNC=2', command)
+        plain = testlab.device_run_shell_command('hal.probe')
+        self.assertNotIn('DM_VK_PSO_ASYNC=', plain)
+        self.assertNotIn(
+            'pipe.bake_once',
             [sid for sid, _ in testlab.env_scenarios_for_filter('pipe.')],
-            ['pipe.bake_once'],
         )
 
         # validate-report and compare enforce the report's env against the registry.
@@ -131,6 +138,17 @@ class ConformanceHalWiringTests(unittest.TestCase):
                 'env = { DM_VK_PSO_ASYNC = "2" }\n'
                 'budgets = [ { metric = "pass1_ok", eq = 1 } ]\n',
                 encoding='utf-8',
+            )
+            listed_temp = json.loads(
+                subprocess.run(
+                    [str(judge), 'scenario-list', '--scenarios', str(temp_scenarios)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+            )
+            self.assertEqual(
+                listed_temp['env'], {'test.env': {'DM_VK_PSO_ASYNC': '2'}}
             )
             known = base / 'known'
             known.mkdir()
@@ -209,12 +227,12 @@ class ConformanceHalWiringTests(unittest.TestCase):
         for key in ('FOO', 'DM_lower', 'DM_X-Y', 'DM_'):
             with self.subTest(key=key), self.assertRaises(testlab.InputError):
                 testlab.device_run_shell_command(
-                    'pipe.bake_once', extra_env={key: '1'}
+                    'test.env', extra_env={key: '1'}
                 )
         for value in ('', '2 0', '2\t0', 'é', 'x' * 129):
             with self.subTest(value=value), self.assertRaises(testlab.InputError):
                 testlab.device_run_shell_command(
-                    'pipe.bake_once', extra_env={'DM_VK_PSO_ASYNC': value}
+                    'test.env', extra_env={'DM_VK_PSO_ASYNC': value}
                 )
 
     def test_jni_and_selftest_decoupling(self):

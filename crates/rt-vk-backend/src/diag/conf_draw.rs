@@ -10,8 +10,8 @@
 //!   Samsung's drivers fuse the multiplies and adds of two programs differently, and texels are left out
 //!   (`DM_VK_PRECISE_POS`).
 //! - **`pipe.bake_once`:** a BC3 target drawn once through its RGBA32UI shadow and read in a later submission. A game keeps
-//!   what it drew; with asynchronous pipelines a missing pipeline must not skip that draw (its first lookup is cold,
-//!   `DM_VK_PSO_ASYNC`).
+//!   what it drew; with asynchronous pipelines a missing pipeline must not skip that draw (its first lookup is cold).
+//!   The check forces two background pipeline threads for its own duration (`workers::force_async`).
 
 use super::conf_submit::{List, PnVkbConfHost};
 use super::conformance::put_text;
@@ -477,6 +477,11 @@ impl Draws<'_> {
 
     /// One BC3 512x512 target drawn once through its 128x128 RGBA32UI shadow, then read in a later submission.
     fn bake(&self) -> Result<(bool, String), String> {
+        let forced = match make::host() {
+            Some(host) => workers::force_async(host, 2),
+            // (the first pipeline lookup opens the host: the scope waits for it)
+            None => workers::force_async_pending(2),
+        };
         let before = pipeline_counts();
         let (w, h) = (BAKE_W / 4, BAKE_H / 4);
         let mut view = [0u16; 8];
@@ -523,6 +528,7 @@ impl Draws<'_> {
         if workers::pn_vkb_missing() != 0 || prewarm::pn_vkb_ahead_running() {
             return Err("background pipeline compiles did not drain in 10 s".into());
         }
+        drop(forced);
         let bytes = BAKE_BLOCKS as usize * 16;
         // SAFETY: the read-back's room (`pn_vkb_conf_draws`); no list that writes it runs.
         unsafe { self.texels.write_bytes(0xa5, bytes) };
@@ -699,13 +705,37 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::make::PnVkbPipelineHost;
+    use rt_config::PnEngineConfig;
     use rt_ir::OP_END;
     use std::cell::Cell;
     use std::ptr::null;
-    use std::sync::Mutex;
+    use std::sync::{LazyLock, Once};
 
-    /// `COLD_MISS` is one global: bake tests that read it do not overlap with tests that write it.
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    // Whether the stub submit records a cold pipeline lookup.
+    thread_local!(static COLD_LOOKUP: Cell<bool> = const { Cell::new(false) });
+
+    static TEST_CFG: LazyLock<PnEngineConfig> = LazyLock::new(|| {
+        let mut cfg = rt_config::pn_engine_config_default();
+        cfg.pso.pso_async = 0;
+        cfg
+    });
+
+    unsafe extern "C" fn test_cfg() -> *const PnEngineConfig {
+        &*TEST_CFG
+    }
+
+    /// Opens a pipeline host with the configured asynchronous thread count at 0, so only the check's own scope can
+    /// turn asynchronous pipelines on.
+    fn open_test_pipeline_host() {
+        static OPEN: Once = Once::new();
+        OPEN.call_once(|| {
+            let mut c: PnVkbPipelineHost = unsafe { std::mem::zeroed() };
+            c.cfg = Some(test_cfg);
+            // SAFETY: the host copies `c`; `TEST_CFG` lives for the process.
+            unsafe { crate::pipeline::make::pn_vkb_pipelines_open(&c) };
+        });
+    }
 
     /// How the replay is wrong.
     #[derive(Clone, Copy, PartialEq)]
@@ -744,6 +774,9 @@ mod tests {
             match word as u32 {
                 OP_END => return 1,
                 OP_DRAW => {
+                    if COLD_LOOKUP.get() {
+                        make::STATS.lock().cache_misses += 1;
+                    }
                     if fault != Fault::Skipped {
                         draws += 1;
                         DRAWN.set(true);
@@ -883,25 +916,23 @@ mod tests {
 
     #[test]
     fn a_right_replay_passes_and_every_fault_is_told() {
-        let _guard = TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = make::test_lock();
         for which in [
             PN_CONF_DRAW_LAYERS,
             PN_CONF_DRAW_LONE,
             PN_CONF_DRAW_EQUAL,
             PN_CONF_DRAW_BAKE,
         ] {
-            let (status, bad, said) = run(which, Fault::None);
-            assert_eq!(bad, 0, "{which}: {said}");
             if which == PN_CONF_DRAW_BAKE {
-                // The unit host has no asynchronous workers, so the first lookup did not miss: the check runs
-                // right and says it proves nothing about the asynchronous path.
-                assert_eq!(status, 2, "{which}: {said}");
-                assert!(said.starts_with("cold_miss=0:"), "{which}: {said}");
-            } else {
-                assert_eq!(status, 0, "{which}: {said}");
+                open_test_pipeline_host();
+                COLD_LOOKUP.set(true);
             }
+            let (status, bad, said) = run(which, Fault::None);
+            COLD_LOOKUP.set(false);
+            assert_eq!(bad, 0, "{which}: {said}");
+            // The check forces asynchronous pipelines on for its own duration: the bake draw's first lookup is
+            // a cold miss while async is on, so the right replay passes instead of skipping.
+            assert_eq!(status, 0, "{which}: {said}");
             let (status, bad, said) = run(which, Fault::Hangs);
             assert_eq!((status, bad), (1, 1), "{which}: {said}");
         }
@@ -951,9 +982,7 @@ mod tests {
 
     #[test]
     fn bake_setup_failure_and_timeout_are_failures_with_detail() {
-        let _guard = TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = make::test_lock();
         let (status, bad, said) = run_with_made(PN_CONF_DRAW_BAKE, Fault::None, false);
         assert_eq!((status, bad), (1, 1));
         assert!(said.contains("no shader or no pool"), "{said}");

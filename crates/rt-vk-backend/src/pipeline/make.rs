@@ -126,6 +126,12 @@ pub fn host() -> Option<&'static Host> {
     HOST.get()
 }
 
+#[cfg(test)]
+pub(crate) fn test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn fixes_topology(cfg: Option<&PnEngineConfig>, defaults: Option<&PnBackendDefaults>) -> bool {
     match cfg.map_or(-1, |c| c.pso.gs_fixed_topology) {
         set @ 0.. => set != 0,

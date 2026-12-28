@@ -163,7 +163,6 @@ version = 1
 source = "engine/gfx/vk_android/vka_conformance.c:run_pipe_bake_once"
 # new: older reports and baselines do not have it (no row there); a baseline that has it makes it required
 new = true
-env = { DM_VK_PSO_ASYNC = "2", DM_VK_PCACHE = "0" }
 budgets = [
   { metric = "bad_count", eq = 0 },
   { metric = "cold_miss", eq = 1 },
