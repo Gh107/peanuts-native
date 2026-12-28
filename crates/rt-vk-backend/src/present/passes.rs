@@ -467,6 +467,20 @@ fn rotation_keeps_in_flight_formats_until_a_successful_wait() {
     assert!(turned.pending.is_empty());
 }
 
+#[test]
+fn rotation_reuses_the_requested_format_when_the_queue_recovers() {
+    let mut turned = Turned {
+        pipeline: 30,
+        pending: vec![(1, 10), (2, 20)],
+        ..Default::default()
+    };
+    let mut dropped = Vec::new();
+    let reuse = turned.change_format(3, 1, true, |p| dropped.push(p));
+    assert_eq!(reuse, Some(10));
+    assert_eq!(dropped, [30, 20]);
+    assert!(turned.pending.is_empty());
+}
+
 impl Turned {
     // Swapchain creation uses readiness to choose the surface transform. A failed wait
     // prevents destruction, but it must not change rotation or the swapchain extent.
@@ -478,21 +492,22 @@ impl Turned {
         mut destroy: impl FnMut(u64),
     ) -> Option<u64> {
         let pipeline = std::mem::take(&mut self.pipeline);
+        // A completed wait also makes the inactive handles safe to destroy.
+        // Take the one we need first so recovery never recompiles it.
+        let reuse = self
+            .pending
+            .iter()
+            .position(|&(f, _)| f == new)
+            .map(|i| self.pending.swap_remove(i).1);
         if idle {
             destroy(pipeline);
             for (_, handle) in self.pending.drain(..) {
                 destroy(handle);
             }
-            None
         } else {
-            let reuse = self
-                .pending
-                .iter()
-                .position(|&(f, _)| f == new)
-                .map(|i| self.pending.swap_remove(i).1);
             self.pending.push((old, pipeline));
-            reuse
         }
+        reuse
     }
 
     pub fn failed(&self) -> bool {
