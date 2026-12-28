@@ -378,6 +378,13 @@ fn straight_line_fallthrough(t: &Terminator) -> Option<Key> {
     }
 }
 
+/// Whether a `MOVW` under `low` and a later `MOVT` under `high`, with no flag write between them, can both execute:
+/// every pair except a predicate and its inverse.
+const fn can_both_pass(low: u8, high: u8) -> bool {
+    let al = Cond::Al as u8;
+    low >= al || high >= al || (low ^ 1) != high
+}
+
 /// The literal-pool words and `MOVW`/`MOVT` pairs of a block (spec §4.8), as value seeds. Returns surviving `MOVW`
 /// candidates at block exit so straight-line splits preserve pairs across boundaries.
 fn values(
@@ -414,7 +421,7 @@ fn values(
                 if let Some(cands) = low.get(&rd) {
                     let cur = insn.cond as u8;
                     for &(lo, low_cond) in cands {
-                        if low_cond == Cond::Al as u8 || low_cond == cur {
+                        if can_both_pass(low_cond, cur) {
                             out.push(((u32::from(imm16) << 16) | u32::from(lo), Reason::MovwMovt));
                         }
                     }
@@ -422,17 +429,29 @@ fn values(
             }
             _ => {}
         }
-        // what this instruction writes ends the registers' MOVW values; a MOVW starts one
+        // An unconditional write ends the register's MOVW values; a guarded one leaves them on the path where it
+        // is skipped. A flag write lets any later predicate pass, so candidates become unconditional. A MOVW
+        // starts a value.
         let end = b.starts.get(i + 1).copied().unwrap_or(b.block.body.len());
+        let mut flags_written = false;
         for stmt in &b.block.body[b.starts[i]..end] {
-            let insts: Vec<&Op> = match stmt {
-                Stmt::Inst(x) => vec![&x.op],
-                Stmt::Guarded { body, .. } => body.iter().map(|x| &x.op).collect(),
+            let (insts, guarded): (Vec<&Op>, bool) = match stmt {
+                Stmt::Inst(x) => (vec![&x.op], false),
+                Stmt::Guarded { body, .. } => (body.iter().map(|x| &x.op).collect(), true),
             };
             for op in insts {
-                if let Op::SetReg(r, _) = op {
-                    low.remove(r);
+                match op {
+                    Op::SetReg(r, _) if !guarded => {
+                        low.remove(r);
+                    }
+                    Op::SetNzcv { .. } => flags_written = true,
+                    _ => {}
                 }
+            }
+        }
+        if flags_written {
+            for cands in low.values_mut() {
+                *cands = cands.iter().map(|&(lo, _)| (lo, Cond::Al as u8)).collect();
             }
         }
         if let D::MovImm16 {

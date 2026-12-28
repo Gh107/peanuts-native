@@ -455,7 +455,8 @@ pub enum Op {
         value: Value,
     },
     /// (F) → i32: `FPToFixed` to a `bits`-wide (16 or 32) integer with `frac` fraction bits, saturating, then sign-
-    /// or zero-extended to 32 bits.
+    /// or zero-extended to 32 bits. Only the 32-bit integer form (`frac` 0) takes a `rounding` other than `Zero`;
+    /// `verify` refuses the rest, as no guest instruction needs them (`VCVT` to fixed point rounds toward zero).
     FToFixed {
         from: FpSize,
         signed: bool,
@@ -1195,10 +1196,16 @@ impl Op {
                 from,
                 bits,
                 frac,
+                rounding,
                 value,
                 ..
             } => {
                 fixed(bits, frac)?;
+                if (bits == 16 || frac > 0) && rounding != FpRounding::Zero {
+                    return Err(format!(
+                        "fixed point of {bits} bits, {frac} fraction bits rounds toward zero, not {rounding:?}"
+                    ));
+                }
                 want(value, fp_type(from))?;
                 vec![I32]
             }
@@ -2040,6 +2047,41 @@ mod tests {
             1,
         );
         verify(&inside).unwrap();
+    }
+
+    #[test]
+    fn verify_limits_fixed_point_rounding() {
+        // A 16-bit or scaled FToFixed rounds toward zero (VCVT to fixed point); only
+        // the 32-bit integer form (frac 0) takes another mode. `FPToFixed` with any other mode has no guest
+        // instruction, and the code generator does not implement one.
+        let to_fixed = |bits: u8, frac: u8, rounding: FpRounding| {
+            let x = inst(&[0], Op::Const32(0x3FE0_0000));
+            let f = inst(&[1], Op::Bitcast(Value(0)));
+            let r = inst(
+                &[2],
+                Op::FToFixed {
+                    from: FpSize::F32,
+                    signed: true,
+                    bits,
+                    frac,
+                    rounding,
+                    value: Value(1),
+                },
+            );
+            let b = block(
+                vec![Stmt::Inst(x), Stmt::Inst(f), Stmt::Inst(r)],
+                Terminator::Jump(4),
+                3,
+            );
+            verify(&b).is_ok()
+        };
+        assert!(to_fixed(32, 0, FpRounding::TiesEven));
+        assert!(to_fixed(32, 0, FpRounding::Fpscr));
+        assert!(to_fixed(16, 0, FpRounding::Zero));
+        assert!(to_fixed(32, 4, FpRounding::Zero));
+        assert!(!to_fixed(16, 0, FpRounding::TiesEven));
+        assert!(!to_fixed(32, 4, FpRounding::Fpscr));
+        assert!(!to_fixed(16, 8, FpRounding::MinusInf));
     }
 
     #[test]

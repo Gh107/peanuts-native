@@ -356,3 +356,41 @@ fn direct(t: &Terminator, out: &mut Vec<u32>) {
         _ => {}
     }
 }
+
+/// A `MOVW`/`MOVT` pair is a seed whenever both predicates can pass (spec §4.8). A
+/// conditional write between them leaves the `MOVW` value on the path where it is skipped; inverse predicates rule
+/// the pair out only while no flag write comes between. Words from clang; the target 0x1021 is the Thumb
+/// `svc #1` at 0x1020.
+#[test]
+fn movw_movt_pairs_with_mixed_predicates() {
+    const MOVWEQ: u32 = 0x0301_1021; // movweq r1, #0x1021
+    const MOVW: u32 = 0xE301_1021; // movw r1, #0x1021
+    const MOVT: u32 = 0xE340_1000; // movt r1, #0
+    const MOVTNE: u32 = 0x1340_1000; // movtne r1, #0
+    const MOVNE: u32 = 0x13A0_1000; // movne r1, #0
+    const CMP: u32 = 0xE350_0000; // cmp r0, #0
+    const BX_R0: u32 = 0xE12F_FF10; // bx r0
+    let seeded = |code: [u32; 4]| {
+        let mut w = code.to_vec();
+        w.extend([NOP, NOP, NOP, NOP, 0xBF00_DF01]);
+        let b = bytes(&w);
+        let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+        d.entries.get(&0x1021) == Some(&Reason::MovwMovt)
+    };
+    assert!(
+        seeded([NOP, MOVWEQ, MOVT, BX_R0]),
+        "conditional MOVW, unconditional MOVT"
+    );
+    assert!(
+        seeded([MOVW, MOVNE, MOVT, BX_R0]),
+        "a skipped conditional write"
+    );
+    assert!(
+        !seeded([NOP, MOVWEQ, MOVTNE, BX_R0]),
+        "inverse predicates, no flag write"
+    );
+    assert!(
+        seeded([MOVWEQ, CMP, MOVTNE, BX_R0]),
+        "inverse predicates across a flag write"
+    );
+}
