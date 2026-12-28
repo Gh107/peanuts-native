@@ -3418,6 +3418,16 @@ def ue_legacy_jobs(files, parts=64, mains=(), names=None):   # PEANUTS(upstream-
     return jobs, taken
 
 _PAKS = {}
+
+# Link-248, asterwake 39fcbbdb (GPL-3.0). A cached archive can own a
+# decompressed extent. Release it before another archive or mount.
+def close_paks():
+    while _PAKS:
+        _, item = _PAKS.popitem()
+        if isinstance(item, uepak.Pak): item.f.close()
+        else:
+            for f in item[0].files.values(): f.close()
+
 def ue_packages(items, out, shown=8, oodle_inline=False):   # PEANUTS: oodle_inline (ue_legacy_shaders: v6 paks)
     """Cooked packages [(label, read() → bytes)] of one job, each scanned on its own: one that does not read costs that package, not the rest of its job (a job is about 1/64 of a pak's bytes, up to
     thousands of files), and only the first few of a job get a line, as a host that is gone fails every package after it, each with its output.
@@ -3433,7 +3443,12 @@ def ue_packages(items, out, shown=8, oodle_inline=False):   # PEANUTS: oodle_inl
 def ue_legacy_shaders(path, rel, names, out, key=None):
     """Files of an Unreal pak with inline shaders (ue_legacy_jobs), each decoded block by block (Zlib and LZ4 in uepak.py; others with the game's own decoder, DRAGON QUEST XI S: LZ5) and scanned
     for the shader records the engine keeps inline; key: the AES key of a pak whose index and entries are encrypted (ue_legacy_jobs) → ue_packages's extra"""
-    pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path, key))
+    pk = _PAKS.get(path)
+    if pk is None:
+        pk = _PAKS[path] = uepak.Pak(path, key)
+        raw = getattr(pk.f, 'raw', None)
+        # A worker owns only part of the archive. Never expand one copy per worker.
+        pk.stage_on_rewind = LARGE_LOCK is None and isinstance(raw, nup._Zstd) and raw.stream is not None
     label = lambda name: re.sub(r"^(\.\./)+", "", posixpath.normpath(pk.mount + name))   # PEANUTS(upstream-candidate): posixpath: pak paths use '/' on every host
     return ue_packages(((f'/{rel}#{label(name)}', lambda name=name: pk.read(name, decode=oodle)) for name in names), out, oodle_inline=pk.version == 6)   # PEANUTS(upstream-candidate): UE 4.20's inline Oodle records only in v6 paks (BORDERLANDS 3)
 
@@ -4733,6 +4748,7 @@ def scan_file(args):
     A file of DIRECT (DM_SPLIT_DIRECT) is read at its recorded containers (direct_file), whole when that cannot be done"""
     # PEANUTS: on-device split support (see file header) — the DIRECT branch below
     try:
+        if _PAKS and (len(args) == 2 or args[0] not in _PAKS): close_paks()
         if DIRECT and len(args) == 2 and (t := DIRECT.get(args[1])) and (r := direct_file(args, *t)) is not None: return r   # PEANUTS
         return scan_file_in(args)
     except (Exception, SystemExit) as e:   # red() is a SystemExit
@@ -5047,7 +5063,7 @@ class InProcess:
     fork: android/ONDEVICE.md); submit computes at once, map lazily"""
     def __init__(self, initializer, initargs): initializer(*initargs)
     def __enter__(self): return self
-    def __exit__(self, *exc): pass
+    def __exit__(self, *exc): close_paks()
     def submit(self, fn, *a):
         f = cf.Future()
         try: f.set_result(fn(*a))
@@ -5524,6 +5540,7 @@ def main():
 
 def run_split():
     import ooz_split
+    close_paks()
     prof, mains = GAME.table('shader_map.tsv'), path_list(sys.argv[2])
     try:
         if not ooz_split.begin(prof, mains, os.environ.get('DM_SPLIT_RESUME')): return save(*split_once())
@@ -5538,7 +5555,7 @@ def run_split():
         ooz_split.off(why, prof, mains)
         save(*split_once())
     finally:
-        oodle_close(); ooz_split.end()
+        oodle_close(); ooz_split.end(); close_paks()
 
 def ooz_check(out, paths, mains):
     """None when the tables of a split whose Oodle streams the ooz worker decoded are the profile's (profile_differs: byte for byte, but for the keys

@@ -41,7 +41,7 @@
 #        uepak.py job <RomFS> <main NSO> <work dir> [<Mac host> <rewritten modules>]   the shader code archives of every pak, and an Oodle job of their Oodle-compressed shaders (LZ4 ones
 #                                                                       decoded at once); IoStore shader libraries (UE 5.6) decoded at once through the game's Oodle in the host (OodleHost)
 #        uepak.py finish <work dir> <out dir>                           after the host has run the job: the archives with every shader decoded
-import contextlib, ctypes, json, os, posixpath, re, struct, sys   # PEANUTS(upstream-candidate): posixpath for container paths on Windows
+import contextlib, ctypes, functools, json, os, posixpath, re, struct, sys   # PEANUTS(upstream-candidate): posixpath for container paths on Windows
 sys.path.insert(0, os.path.dirname(__file__))
 from romfs import mmap, os, open
 
@@ -349,9 +349,18 @@ class Keys:
         raise ValueError(f'{pak}: the index is encrypted and no key in main (a 32-byte window or two 16-byte literals its code stores together) decrypts it')
 
 class Pak:
+    stage_on_rewind = False
+
+    # Link-248, asterwake 39fcbbdb (GPL-3.0). Seeking to EOF per block
+    # drops buffered bytes and can restart the outer NUP decompressor.
+    @functools.cached_property
+    def length(self):
+        return self.f.seek(0, 2)
+
     def __init__(self, path, key=None):
         self.path, self.key = path, key; self.f = open(path, 'rb')
         enc, ioff, isz, self.methods, self.version = footer(self.f)
+        self.data_end = ioff
         if enc and not key: raise ValueError(f'{path}: the index is encrypted and no key was given')
         r = R(self.read_at(ioff, isz, enc), what=f'{path}: the index')
         self.deleted = set()   # PEANUTS(upstream-candidate): deletion records of a version 11 patch pak, kept apart from the entries (DELETED)
@@ -394,7 +403,22 @@ class Pak:
                 else: self.files[(dn + fn).lstrip('/')] = at
     def read_at(self, off, n, enc):
         if enc and not self.key: raise ValueError(f'{self.path}: {n:#x} encrypted bytes at {off:#x} and no key was given')
-        b = read_range(self.f, off, (n + 15) & ~15 if enc else n, self.path)
+        size = (n + 15) & ~15 if enc else n
+        if off < 0 or n < 0 or off + size > self.length:
+            raise ValueError(f'{self.path}: {size:#x} bytes at {off:#x} do not lie inside the file')
+        # Index to payload always rewinds. Only stage a streamed extent
+        # after a backwards payload read, keeping name/duplicate order.
+        if self.stage_on_rewind and off < self.f.tell() <= self.data_end:
+            import shutil, tempfile
+            self.stage_on_rewind = False
+            try:
+                if self.length <= shutil.disk_usage(os.environ.get('DM_TEMP') or tempfile.gettempdir()).free:
+                    self.f.fileno()
+            except OSError:
+                pass   # Optional scratch storage unavailable. Continue streaming.
+        self.f.seek(off)
+        b = self.f.read(size)
+        if len(b) != size: raise ValueError(f'{self.path}: short read at {off:#x}')
         return aes_decrypt(self.key, b)[:n] if enc else b
     def entry(self, path):
         if self.version in LEGACY: return self.files[path]
@@ -423,7 +447,7 @@ class Pak:
             at, n = e['off'] + head, e['size']
             if not step or n <= step: yield self.read_at(at, n, e['encrypted']); return
             stored = (n + 15) & ~15 if e['encrypted'] else n
-            if at < 0 or at + stored > self.f.seek(0, 2): raise ValueError(f'{self.path}: {stored:#x} bytes at {at:#x} do not lie inside the file')   # before a piece is written
+            if at < 0 or at + stored > self.length: raise ValueError(f'{self.path}: {stored:#x} bytes at {at:#x} do not lie inside the file')   # before a piece is written
             for o in range(0, n, step): yield self.read_at(at + o, min(step, n - o), e['encrypted'])
             return
         import zlib
