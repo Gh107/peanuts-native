@@ -107,16 +107,18 @@ enum ChainKind {
 struct ChainNode {
     kind: ChainKind,
     is_lod0: bool,
+    dim: u32,
     reads: u32,
     bad: bool,
     parents: Vec<u32>,
 }
 
 impl ChainNode {
-    fn new(kind: ChainKind, is_lod0: bool) -> Self {
+    fn new(kind: ChainKind, is_lod0: bool, dim: u32) -> Self {
         Self {
             kind,
             is_lod0,
+            dim,
             reads: 0,
             bad: false,
             parents: Vec::new(),
@@ -126,12 +128,12 @@ impl ChainNode {
 
 fn is_gather_bias_scale(bits: Option<u32>) -> bool {
     let Some(b) = bits else { return false };
-    // Finite positive power of two >= 4.0 (Ryujinx InsertCoordGatherBias: 1 << (precision + 1)).
+    // Finite positive power of two >= 32.0 (Ryujinx InsertCoordGatherBias: 1 << (precision + 1)).
     if b & 0x807f_ffff != 0 {
         return false;
     }
     let v = f32::from_bits(b);
-    v.is_finite() && v >= 4.0
+    v.is_finite() && v >= 32.0
 }
 
 fn is_metadata_op(op: u32) -> bool {
@@ -201,7 +203,7 @@ fn is_metadata_op(op: u32) -> bool {
 fn non_scaling_queries(w: &[u32], id: &[Id], queries: &[SizeQuery]) -> Vec<bool> {
     let mut nodes: HashMap<u32, ChainNode> = HashMap::new();
     for q in queries {
-        nodes.insert(q.res, ChainNode::new(ChainKind::Query, q.is_lod0));
+        nodes.insert(q.res, ChainNode::new(ChainKind::Query, q.is_lod0, q.dim));
     }
     let const_of = |x: u32| id.get(x as usize).and_then(|e| e.constant);
     let mark_bad = |nodes: &mut HashMap<u32, ChainNode>, x: u32| {
@@ -224,7 +226,7 @@ fn non_scaling_queries(w: &[u32], id: &[Id], queries: &[SizeQuery]) -> Vec<bool>
                 }
             })
             .or_insert_with(|| {
-                let mut c = ChainNode::new(kind, false);
+                let mut c = ChainNode::new(kind, false, 0);
                 c.parents.push(parent);
                 c
             });
@@ -235,20 +237,28 @@ fn non_scaling_queries(w: &[u32], id: &[Id], queries: &[SizeQuery]) -> Vec<bool>
             break;
         };
         let (op, n) = (head & 0xffff, ins.len());
-        if is_metadata_op(op) || op == OP_IMAGE_QUERY_SIZE_LOD || op == OP_IMAGE_QUERY_SIZE {
+        if is_metadata_op(op) {
+            continue;
+        }
+        if op == OP_IMAGE_QUERY_SIZE_LOD || op == OP_IMAGE_QUERY_SIZE {
+            if n >= 4 {
+                mark_bad(&mut nodes, a[2]);
+            }
+            if op == OP_IMAGE_QUERY_SIZE_LOD && n >= 5 {
+                mark_bad(&mut nodes, a[3]);
+            }
             continue;
         }
         match op {
             OP_COMPOSITE_EXTRACT if n >= 5 => {
-                let kind = nodes.get(&a[2]).map(|nd| (nd.kind, nd.is_lod0));
+                let kind = nodes.get(&a[2]).map(|nd| (nd.kind, nd.is_lod0, nd.dim));
                 match kind {
-                    Some((ChainKind::Query, is_lod0)) if a[3] >= 2 => {
-                        let _ = is_lod0;
+                    Some((ChainKind::Query, _, dim)) if a[3] >= 2 && dim != 0 && dim != 2 => {
                         if let Some(nd) = nodes.get_mut(&a[2]) {
                             nd.reads += 1;
                         }
                     }
-                    Some((ChainKind::Query, true)) if a[3] <= 1 => {
+                    Some((ChainKind::Query, true, _)) if a[3] <= 1 => {
                         link(&mut nodes, a[2], a[1], ChainKind::BiasExtract);
                     }
                     Some(_) => mark_bad(&mut nodes, a[2]),
@@ -326,7 +336,7 @@ fn non_scaling_queries(w: &[u32], id: &[Id], queries: &[SizeQuery]) -> Vec<bool>
                     }
                 }
             }
-            OP_IMAGE_GATHER | OP_IMAGE_DREF_GATHER if n >= 5 => {
+            OP_IMAGE_GATHER | OP_IMAGE_DREF_GATHER if n >= 6 => {
                 mark_bad(&mut nodes, a[2]);
                 if let Some(nd) = nodes.get_mut(&a[3]) {
                     if matches!(nd.kind, ChainKind::BiasAdd | ChainKind::BiasVec) {
@@ -343,6 +353,42 @@ fn non_scaling_queries(w: &[u32], id: &[Id], queries: &[SizeQuery]) -> Vec<bool>
                         mark_bad(&mut nodes, x);
                     }
                 }
+            }
+            OP_IMAGE_GATHER | OP_IMAGE_DREF_GATHER if n >= 4 => {
+                for &x in &a[2..] {
+                    mark_bad(&mut nodes, x);
+                }
+            }
+            OP_IMAGE_WRITE if n >= 4 => {
+                mark_bad(&mut nodes, a[0]);
+                mark_bad(&mut nodes, a[1]);
+                mark_bad(&mut nodes, a[2]);
+                // a[3] (when present) is the ImageOperands bitmask literal; trailing args are IDs.
+                if a.len() > 4 {
+                    for &x in &a[4..] {
+                        mark_bad(&mut nodes, x);
+                    }
+                }
+            }
+            OP_SWITCH if n >= 2 => {
+                mark_bad(&mut nodes, a[0]);
+            }
+            OP_COPY_MEMORY if n >= 3 => {
+                mark_bad(&mut nodes, a[0]);
+                mark_bad(&mut nodes, a[1]);
+            }
+            OP_COPY_MEMORY_SIZED if n >= 4 => {
+                mark_bad(&mut nodes, a[0]);
+                mark_bad(&mut nodes, a[1]);
+                mark_bad(&mut nodes, a[2]);
+            }
+            OP_ATOMIC_STORE if n >= 5 => {
+                for &x in &a[..4] {
+                    mark_bad(&mut nodes, x);
+                }
+            }
+            OP_EMIT_STREAM_VERTEX | OP_END_STREAM_PRIMITIVE if n >= 2 => {
+                mark_bad(&mut nodes, a[0]);
             }
             OP_STORE if n >= 3 => {
                 mark_bad(&mut nodes, a[0]);
@@ -916,7 +962,11 @@ mod tests {
         let mut m = module(0);
         op(&mut m, OP_LOAD, &[SAMPLED_2D, NEW, TEX]);
         op(&mut m, OP_IMAGE, &[IMG_2D, NEW + 1, NEW]);
-        op(&mut m, OP_IMAGE_QUERY_SIZE_LOD, &[INT, NEW + 2, NEW + 1, C0]);
+        op(
+            &mut m,
+            OP_IMAGE_QUERY_SIZE_LOD,
+            &[INT, NEW + 2, NEW + 1, C0],
+        );
         op(&mut m, OP_COMPOSITE_EXTRACT, &[INT, NEW + 3, NEW + 2, 2]);
         let mut f = PnPsoRsFetch::default();
         let bits = scan(&m, 130, Some(&mut f));
@@ -930,7 +980,11 @@ mod tests {
         op(&mut m, OP_CONSTANT, &[FLOAT, NEW, 0.5f32.to_bits()]);
         op(&mut m, OP_LOAD, &[SAMPLED_2D, NEW + 1, TEX]);
         op(&mut m, OP_IMAGE, &[IMG_2D, NEW + 2, NEW + 1]);
-        op(&mut m, OP_IMAGE_QUERY_SIZE_LOD, &[INT, NEW + 3, NEW + 2, C0]);
+        op(
+            &mut m,
+            OP_IMAGE_QUERY_SIZE_LOD,
+            &[INT, NEW + 3, NEW + 2, C0],
+        );
         op(&mut m, OP_COMPOSITE_EXTRACT, &[INT, NEW + 4, NEW + 3, 0]);
         op(&mut m, OP_CONVERT_S_TO_F, &[FLOAT, NEW + 5, NEW + 4]);
         op(&mut m, OP_F_DIV, &[FLOAT, NEW + 6, NEW, NEW + 5]);
@@ -953,5 +1007,49 @@ mod tests {
         assert_eq!(bits, PN_PSO_RS_PIXEL);
         assert_eq!((f.all, f.n), (0, 1));
         assert!(f.has(7));
+    }
+
+    #[test]
+    fn gather_bias_reused_in_image_write_or_switch_stays_conservative() {
+        let mut m = module(0);
+        emit_gather_bias(&mut m, TEX, NEW, OP_IMAGE_GATHER, C0);
+        // Reuse BiasVec (NEW + 11) as OpImageWrite coordinate (a[1]).
+        op(&mut m, OP_LOAD, &[IMG_3D, NEW + 20, TEX_3D]);
+        op(&mut m, OP_IMAGE_WRITE, &[NEW + 20, NEW + 11, NEW + 2]);
+        let mut f = PnPsoRsFetch::default();
+        let bits = scan(&m, 130, Some(&mut f));
+        assert_eq!(bits, PN_PSO_RS_PIXEL);
+        assert!(f.has(7));
+
+        let mut m = module(0);
+        emit_gather_bias(&mut m, TEX, NEW, OP_IMAGE_GATHER, C0);
+        // Reuse size query (NEW + 5) as OpSwitch selector (a[0]).
+        op(&mut m, OP_SWITCH, &[NEW + 5, NEW + 30, 0, NEW + 31]);
+        let mut f = PnPsoRsFetch::default();
+        let bits = scan(&m, 130, Some(&mut f));
+        assert_eq!(bits, PN_PSO_RS_PIXEL);
+        assert!(f.has(7));
+    }
+
+    #[test]
+    fn malformed_short_gather_does_not_panic() {
+        let mut m = module(0);
+        emit_gather_bias(&mut m, TEX, NEW, OP_IMAGE_GATHER, C0);
+        // Append a truncated 5-word OpImageGather (missing component operand a[4]).
+        op(&mut m, OP_IMAGE_GATHER, &[FLOAT, NEW + 30, NEW + 3, NEW + 11]);
+        let mut f = PnPsoRsFetch::default();
+        let bits = scan(&m, 130, Some(&mut f));
+        assert_eq!(bits, PN_PSO_RS_PIXEL);
+        assert!(f.has(7));
+    }
+
+    #[test]
+    fn depth_extract_of_3d_image_is_not_layer_count() {
+        let mut m = module(0);
+        op(&mut m, OP_LOAD, &[IMG_3D, NEW, TEX_3D]);
+        op(&mut m, OP_IMAGE_QUERY_SIZE_LOD, &[INT, NEW + 1, NEW, C0]);
+        op(&mut m, OP_COMPOSITE_EXTRACT, &[INT, NEW + 2, NEW + 1, 2]);
+        let bits = scan(&m, 130, None);
+        assert_eq!(bits, PN_PSO_RS_PIXEL);
     }
 }
