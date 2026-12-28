@@ -2045,6 +2045,17 @@ typedef struct PnAacCodec {
     bool (*get_int32)(void *format, const char *key, int32_t *value);
 } PnAacCodec;
 
+typedef struct PnMovieEvent {
+    void *decoder;
+    int32_t event;
+    uint64_t due;
+} PnMovieEvent;
+
+typedef struct PnMovieEvents {
+    struct PnMovieEvent entries[64];
+    size_t len;
+} PnMovieEvents;
+
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
  */
@@ -4674,6 +4685,23 @@ bool pn_hz_movie_h264_colour(const uint8_t *sps,
  */
 int32_t pn_hz_movie_colorspace(int32_t matrix,
                                int32_t full);
+
+/**
+ * Return 1 for a new event, 0 for an earlier or equal one already pending,
+ * and -1 for a full queue. Preserve distinct later notifications.
+ */
+int32_t pn_hz_movie_enqueue(struct PnMovieEvents *queue, struct PnMovieEvent item);
+
+/**
+ * Retire every pending notification for one decoder before destruction.
+ */
+void pn_hz_movie_cancel(struct PnMovieEvents *queue, void *decoder);
+
+/**
+ * Pop the first ready entry in insertion order. Otherwise return the earliest
+ * deadline, or zero when empty, with a null decoder.
+ */
+struct PnMovieEvent pn_hz_movie_next(struct PnMovieEvents *queue, uint64_t now);
 
 /**
  * The layout (`PN_HZ_YUV_*`) of a MediaCodec colour format: COLOR_FormatYUV420Planar 19 and PackedPlanar 20; SemiPlanar 21,

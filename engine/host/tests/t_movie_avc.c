@@ -158,7 +158,7 @@ static void drain(int nout) {
     // Hold every output so the actual Send entry point queues the first EOS without decoding it. The other three inputs were already held by the client.
     for (int i = 0; i < nout; i++) d.out[i].used = 1;
     for (int i = 0; i < MD_NIN; i++) assert(!h_movie_SendIn(self, inputs[i], 0, 0, 777 + i, 4));
-    assert(d.in_eos && d.npend == 1 && d.pend[0].pts == 777 && d.ninfree == MD_NIN - 1 && !g_ndfq);
+    assert(d.in_eos && d.npend == 1 && d.pend[0].pts == 777 && d.ninfree == MD_NIN - 1 && !g_dfq.len);
     assert(h_movie_AcqIn(self, &idx, &left) == MD_NO_INPUT);
     assert(h_movie_SendIn(self, inputs[0], 0, 0, 888, 4) == 0x100b);   // the first EOS is still queued, not a client-owned buffer
     assert(h_movie_SendIn(self, inputs[1], 0, 0, 888, 4) == 0x100b);   // an already returned late input is not returned twice
@@ -166,8 +166,8 @@ static void drain(int nout) {
     for (int i = 0; i < nout; i++) d.out[i].used = 0;
     md_pump(&d);
     // a video decoder's results are queued for the deferred thread, due at once, not signalled on the decoding thread (md_pump_ev: it is not a guest thread)
-    int queued_out = 0; for (int i = 0; i < g_ndfq; i++) if (g_dfq[i].d == &d && g_dfq[i].ev == 1) { assert(g_dfq[i].due == now_ns()); queued_out = 1; }
-    assert(queued_out); md_defer_drop(&d); assert(!g_ndfq);
+    int queued_out = 0; for (size_t i = 0; i < g_dfq.len; i++) if (g_dfq.entries[i].decoder == &d && g_dfq.entries[i].event == 1) { assert(g_dfq.entries[i].due == now_ns()); queued_out = 1; }
+    assert(queued_out); md_defer_drop(&d); assert(!g_dfq.len);
     for (;;) {   // the client returns each output it takes, so the next one is always ready
         assert(!h_movie_AcqOut(self, &idx, &pts, &flags, &left));
         if (++got < 4) assert(d.out[idx].pic && pts == 0 && !(flags & 4));
