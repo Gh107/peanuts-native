@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	child_find			moved	crates/rt-companion/src/nup.rs::child	crates/rt-companion/src/nup.rs::lookup_uses_sorted_byte_names_and_stays_inside_the_directory	
+function	find			moved	crates/rt-companion/src/nup.rs::find	crates/rt-companion/src/nup.rs::lookup_uses_sorted_byte_names_and_stays_inside_the_directory	
+function	handle_get			moved	crates/rt-companion/src/nup.rs::pn_nup_romfs_read	crates/rt-companion/src/nup.rs::lookup_uses_sorted_byte_names_and_stays_inside_the_directory	
+function	pn_nup_close			moved	crates/rt-companion/src/nup.rs::pn_nup_close	crates/rt-companion/src/nup.rs::lookup_uses_sorted_byte_names_and_stays_inside_the_directory	
+function	pn_nup_describe			moved	crates/rt-companion/src/nup.rs::pn_nup_describe	crates/rt-companion/src/nup.rs::lookup_uses_sorted_byte_names_and_stays_inside_the_directory	
