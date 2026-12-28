@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	count_tree			moved	crates/rt-horizon/src/nsp/mod.rs::index	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	crypt_ok			moved	crates/rt-horizon/src/nsp/mod.rs::check	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	fd_part			moved	crates/rt-horizon/src/nsp/mod.rs::descriptor	crates/rt-horizon/src/nsp/mod.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
+function	index_of			moved	crates/rt-horizon/src/nsp/mod.rs::index	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	keys_ready			moved	crates/rt-horizon/src/nsp/mod.rs::open	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	leaf			moved	crates/rt-horizon/src/nsp/mod.rs::leaf	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	main_build_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	name_ok			moved	crates/rt-horizon/src/nsp/mod.rs::index	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	nsp_destroy			moved	crates/rt-horizon/src/nsp/mod.rs::drop	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	nsp_shared_release			moved	crates/rt-horizon/src/nsp/mod.rs::release	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	open_nca			moved	crates/rt-horizon/src/nsp/mod.rs::open	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	pn_nsp_describe			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_describe	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	pn_nsp_is_spec			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_is_spec	crates/rt-horizon/src/nsp/mod.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
+function	pn_nsp_last_error			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_last_error	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	pn_nsp_open			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_open_with_keys	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	pn_nsp_read			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_read	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	pn_nsp_shared_count			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_shared_count	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
