@@ -33,3 +33,20 @@ cargo test --manifest-path crates/Cargo.toml -p arm32-core --locked
 ```
 
 `tests/decode_tests.rs` checks words an assembler produced, with the source line beside each.
+
+## Credits
+
+This engine is a new design (#3984), but it rests on three earlier pull requests for 32-bit games. No code is copied
+from them: the decoder tables are written from the ARM Architecture Reference Manual. What they found carries over as
+rules and test cases, each credited to its pull request where it is used.
+
+- **#3271 by @Kyss007:** ARMv7 NEON runs in the standard FPSCR mode while VFP follows the guest's, `VRECPS`/`VRSQRTS`
+  round the product before the subtraction, `VTBL`/`VTBX` with out-of-range indices, and the spinlock ordering that
+  turns exclusives into acquire/release.
+- **#3332 by @darth0n3:** the return-address ring and the rule that keeps it valid, binding translated code to its
+  inputs and translator by SHA-256, and Pikmin 3 Deluxe's SDK, movie, audio and graphics cases for the later slices.
+- **#3624 by @ssv0225:** exclusives as acquire/release with a `CLREX` at every exit, mapping host code back to guest
+  addresses for pausing and thread contexts, and Super Mario Galaxy's 421 MiB module set, which needs a computed guest
+  layout.
+- **@Filip722:** loader, graphics and Vulkan guest-window fixes that become regression cases for the later slices, and
+  the stability bar the engine must meet: New Super Mario Bros. U Deluxe at 60 fps for 31 minutes on the AYN Thor.
