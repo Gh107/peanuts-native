@@ -919,3 +919,253 @@ fn t32_multi_word_accesses_need_word_alignment() {
     assert_eq!(r.halt, HaltReason::Fault);
     assert_eq!((r.s.halt_info, r.s.r[15], r.s.r[2]), (DATA + 6, CODE, 0));
 }
+
+// ---- Advanced SIMD: immediates, VDUP, VEXT, VTBL, loads and stores (words from clang, `-mfpu=neon`) ----
+
+/// The little-endian value of `bytes`.
+fn le(bytes: &[u8]) -> u128 {
+    bytes.iter().rev().fold(0, |x, &b| (x << 8) | u128::from(b))
+}
+
+/// The D register whose byte `e` is `f(e)`.
+fn dbytes(f: impl Fn(u64) -> u64) -> u64 {
+    (0..8).fold(0, |x, e| x | ((f(e) & 0xFF) << (8 * e)))
+}
+
+/// Memory at `DATA` holding byte `i` at `DATA + i`, for 256 bytes.
+fn counting(m: &mut FlatMemory) {
+    let words: Vec<u32> = (0..64u32)
+        .map(|j| u32::from_le_bytes([0, 1, 2, 3].map(|k| (4 * j + k) as u8)))
+        .collect();
+    m.put_words(DATA, &words);
+}
+
+#[test]
+fn neon_immediates_dup_ext_and_tables() {
+    let r = a32(
+        &[
+            0xF281_0252, // vmov.i32 q0, #0x1200
+            0xF387_283F, // vmvn.i16 d2, #0xff
+            0xF285_3315, // vorr.i32 d3, #0x5500
+            0xF387_4B7F, // vbic.i16 q2, #0xff00
+            0xF382_6E3A, // vmov.i64 d6, #0xff00ff00ff00ff00
+            0xF3BA_8C41, // vdup.16 q4, d1[2]
+            0xEECA_1B10, // vdup.8 d10, r1
+            0xF2B2_B303, // vext.8 d11, d2, d3, #3
+            0xF2B4_C946, // vext.8 q6, q2, q3, #9
+            0xF3B0_E9A2, // vtbl.8 d14, {d16, d17}, d18
+            0xF3B0_F8E2, // vtbx.8 d15, {d16}, d18
+        ],
+        |s, _| {
+            s.r[1] = 0xABCD;
+            s.set_d(3, 0x0000_00AA_0000_0011);
+            s.set_q(2, 0x1234_1234_1234_1234_1234_1234_1234_1234);
+            s.set_d(7, 0x0F0E_0D0C_0B0A_0908);
+            s.set_d(16, 0x1716_1514_1312_1110);
+            s.set_d(17, 0x1F1E_1D1C_1B1A_1918);
+            s.set_d(18, le(&[0, 15, 16, 255, 8, 3, 17, 7]) as u64);
+            s.set_d(15, 0xEEEE_EEEE_EEEE_EEEE);
+        },
+    );
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!(s.q(0), 0x0000_1200_0000_1200_0000_1200_0000_1200);
+    assert_eq!(
+        (s.d(2), s.d(3)),
+        (0xFF00_FF00_FF00_FF00, 0x0000_55AA_0000_5511)
+    );
+    assert_eq!(s.q(2), 0x0034_0034_0034_0034_0034_0034_0034_0034);
+    assert_eq!(s.d(6), 0xFF00_FF00_FF00_FF00);
+    // d1 = 0x00001200_00001200: lane 2 of 16 bits is 0x1200
+    assert_eq!(s.q(4), 0x1200_1200_1200_1200_1200_1200_1200_1200);
+    assert_eq!(s.d(10), 0xCDCD_CDCD_CDCD_CDCD);
+    // bytes 3..7 of d2, then bytes 0..2 of d3
+    assert_eq!(s.d(11), le(&[0xFF, 0, 0xFF, 0, 0xFF, 0x11, 0x55, 0]) as u64);
+    // bytes 9..15 of q2 (34 00 ...), then bytes 0..8 of q3 = d6, then d7's byte 0
+    let q6 = le(&[
+        0, 0x34, 0, 0x34, 0, 0x34, 0, 0, 0xFF, 0, 0xFF, 0, 0xFF, 0, 0xFF, 8,
+    ]);
+    assert_eq!(s.q(6), q6);
+    // index 16, 17 and 255 are past a two-register table: 0
+    assert_eq!(s.d(14), le(&[0x10, 0x1F, 0, 0, 0x18, 0x13, 0, 0x17]) as u64);
+    // VTBX keeps d15's byte where the index is past a one-register table
+    assert_eq!(
+        s.d(15),
+        le(&[0x10, 0xEE, 0xEE, 0xEE, 0xEE, 0x13, 0xEE, 0x17]) as u64
+    );
+}
+
+#[test]
+fn neon_structure_loads() {
+    let r = a32(
+        &[
+            0xF420_0A0D, // vld1.8 {d0, d1}, [r0]!
+            0xF420_284F, // vld2.16 {d2, d3}, [r0]
+            0xF421_440F, // vld3.8 {d4, d5, d6}, [r1]
+            0xF4E1_088F, // vld1.32 {d16[1]}, [r1]
+            0xF4E1_158F, // vld2.16 {d17[2], d18[2]}, [r1]
+            0xF4E1_4F0F, // vld4.8 {d20[], d21[], d22[], d23[]}, [r1]
+            0xF4E1_8CAF, // vld1.32 {d24[], d25[]}, [r1]
+            0xF421_8182, // vld4.32 {d8, d10, d12, d14}, [r1], r2
+        ],
+        |s, m| {
+            counting(m);
+            s.r[0] = DATA;
+            s.r[1] = DATA + 0x40;
+            s.r[2] = 0x20;
+            s.set_d(16, 0xBBBB_BBBB_BBBB_BBBB);
+        },
+    );
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!(
+        (s.d(0), s.d(1), s.r[0]),
+        (0x0706_0504_0302_0100, 0x0F0E_0D0C_0B0A_0908, DATA + 16)
+    );
+    // the halfword k at DATA + 16 is (17 + 2k) << 8 | (16 + 2k); d2 takes the even ones, d3 the odd
+    let half = |k: u64| ((17 + 2 * k) << 8) | (16 + 2 * k);
+    let lanes = |f: &dyn Fn(u64) -> u64| (0..4).fold(0, |x, e| x | (f(e) << (16 * e)));
+    assert_eq!(
+        (s.d(2), s.d(3)),
+        (lanes(&|e| half(2 * e)), lanes(&|e| half(2 * e + 1)))
+    );
+    assert_eq!(
+        (s.d(4), s.d(5), s.d(6)),
+        (
+            dbytes(|e| 0x40 + 3 * e),
+            dbytes(|e| 0x41 + 3 * e),
+            dbytes(|e| 0x42 + 3 * e)
+        )
+    );
+    let w0 = 0x4342_4140u64;
+    assert_eq!(s.d(16), (w0 << 32) | 0xBBBB_BBBB);
+    assert_eq!((s.d(17), s.d(18)), (0x4140 << 32, 0x4342 << 32));
+    assert_eq!(
+        [20, 21, 22, 23].map(|d| s.d(d)),
+        [0x40, 0x41, 0x42, 0x43].map(|b| dbytes(|_| b))
+    );
+    assert_eq!((s.d(24), s.d(25)), ((w0 << 32) | w0, (w0 << 32) | w0));
+    // VLD4.32: word j (bytes 0x40 + 4j up) goes to lane j / 4 of d8, d10, d12 or d14 by j % 4
+    let word = |j: u64| (0..4).fold(0, |x, k| x | ((0x40 + 4 * j + k) << (8 * k)));
+    for k in 0..4 {
+        assert_eq!(
+            s.d(8 + 2 * k as usize),
+            word(k) | (word(4 + k) << 32),
+            "d{}",
+            8 + 2 * k
+        );
+    }
+    assert_eq!(s.r[1], DATA + 0x60);
+}
+
+#[test]
+fn neon_two_register_members_and_stores() {
+    // VLD2.8 with two registers per member: d0, d1 then d2, d3 (ARM `VLD2` multiple, regs = 2)
+    let r = a32(&[0xF420_030F], |s, m| {
+        counting(m);
+        s.r[0] = DATA;
+    });
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!(
+        [0, 1, 2, 3].map(|d| s.d(d)),
+        [
+            dbytes(|e| 2 * e),
+            dbytes(|e| 16 + 2 * e),
+            dbytes(|e| 2 * e + 1),
+            dbytes(|e| 17 + 2 * e)
+        ]
+    );
+    let r = a32(
+        &[
+            0xF403_06DF, // vst1.64 {d0, d1, d2}, [r3:64]
+            0xF404_444F, // vst3.16 {d4, d5, d6}, [r4]
+            0xF485_036D, // vst4.8 {d0[3], d1[3], d2[3], d3[3]}, [r5]!
+        ],
+        |s, _| {
+            s.r[3] = DATA;
+            s.r[4] = DATA + 0x40;
+            s.r[5] = DATA + 0x80;
+            for d in 0..4 {
+                s.set_d(d, dbytes(|e| 16 * d as u64 + e));
+            }
+            for (d, base) in [(4, 0), (5, 0x10), (6, 0x20)] {
+                s.set_d(d, (0..4).fold(0, |x, e| x | ((base + e) << (16 * e))));
+            }
+        },
+    );
+    svc(&r, 0);
+    let words = |at: u32, n: u32| (0..n).map(|i| r.m.word(at + 4 * i)).collect::<Vec<_>>();
+    assert_eq!(
+        words(DATA, 6),
+        [
+            0x0302_0100,
+            0x0706_0504,
+            0x1312_1110,
+            0x1716_1514,
+            0x2322_2120,
+            0x2726_2524
+        ]
+    );
+    // halfwords 0, 0x10, 0x20, 1, 0x11, 0x21, ...
+    let halves: Vec<u32> = [0, 0x10, 0x20, 1, 0x11, 0x21, 2, 0x12, 0x22, 3, 0x13, 0x23]
+        .chunks(2)
+        .map(|p| p[0] | (p[1] << 16))
+        .collect();
+    assert_eq!(words(DATA + 0x40, 6), halves);
+    assert_eq!(
+        (r.m.word(DATA + 0x80), r.s.r[5]),
+        (0x3323_1303, DATA + 0x84)
+    );
+}
+
+/// An alignment the encoding names faults before anything is loaded; without one, any address works.
+#[test]
+fn neon_alignment() {
+    let vld1 = 0xF420_0AEF; // vld1.64 {d0, d1}, [r0:128]
+    let r = a32(&[vld1], |s, m| {
+        counting(m);
+        s.r[0] = DATA + 8;
+        s.set_d(0, 0xAAAA);
+    });
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!(
+        (r.s.halt_info, r.s.r[15], r.s.d(0)),
+        (DATA + 8, CODE, 0xAAAA)
+    );
+    let r = a32(&[vld1], |s, m| {
+        counting(m);
+        s.r[0] = DATA + 16;
+    });
+    svc(&r, 0);
+    assert_eq!(r.s.d(0), dbytes(|e| 16 + e));
+    let r = a32(&[0xF420_0A0D], |s, m| {
+        counting(m);
+        s.r[0] = DATA + 3; // vld1.8 {d0, d1}, [r0]!: no alignment named
+    });
+    svc(&r, 0);
+    assert_eq!((r.s.d(0), r.s.r[0]), (dbytes(|e| 3 + e), DATA + 19));
+}
+
+/// T32: a structure load, an integer op on Q registers and `VDUP` from a core register.
+#[test]
+fn neon_t32_program() {
+    let hws: [u16; 7] = [
+        0xF920, 0x0A0D, // vld1.8 {d0, d1}, [r0]!
+        0xEF22, 0x0844, // vadd.i32 q0, q1, q2
+        0xEECA, 0x1B10, // vdup.8 d10, r1
+        0xDF00, // svc #0
+    ];
+    let bytes: Vec<u8> = hws.iter().flat_map(|h| h.to_le_bytes()).collect();
+    let r = t32(&bytes, |s, m| {
+        counting(m);
+        s.r[0] = DATA;
+        s.r[1] = 0x1_2345;
+        s.set_q(1, 0x0000_0004_0000_0003_0000_0002_FFFF_FFFF);
+        s.set_q(2, 0x0000_0010_0000_0020_0000_0030_0000_0002);
+    });
+    svc(&r, 0);
+    assert_eq!(r.s.r[0], DATA + 16);
+    assert_eq!(r.s.q(0), 0x0000_0014_0000_0023_0000_0032_0000_0001);
+    assert_eq!(r.s.d(10), 0x4545_4545_4545_4545);
+}

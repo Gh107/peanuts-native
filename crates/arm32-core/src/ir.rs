@@ -10,9 +10,11 @@
 //!   inside a guarded list is used only inside that list. Guest state crosses blocks only through the state ops.
 //! - [`verify`] checks all of that and every operand's type.
 //!
-//! This stage holds the integer, flag, saturating, multiply, memory, system and VFP ops. The NEON ops of §4.2 join
-//! with their lowering. FP values are `f32`/`f64` in S and D registers; every FP op names its size, rounds by the
-//! FPSCR unless it says otherwise, and raises the FPSCR's cumulative flags, so it counts as an effect.
+//! This stage holds the integer, flag, saturating, multiply, memory, system, VFP and Advanced SIMD ops. FP values are
+//! `f32`/`f64` in S and D registers; every FP op names its size, rounds by the FPSCR unless it says otherwise, and
+//! raises the FPSCR's cumulative flags, so it counts as an effect. Advanced SIMD values are whole D (`V64`) or Q
+//! (`V128`) registers; [`Op::Neon`] carries the decoded operation, and those that saturate (FPSCR.QC) or compute in
+//! floating point are effects.
 //!
 //! Two terminators beyond a plain branch (spec §4.2):
 //! - [`Terminator::If`], for a conditional instruction that ends the block other than a direct branch: `BL`, `BX`,
@@ -26,7 +28,9 @@
 
 use core::fmt;
 
-use crate::decode::{Barrier, FpRounding, FpSize, MemSize, ParKind, ParOp, QOp};
+use crate::decode::{
+    Barrier, FpRounding, FpSize, MemSize, ParKind, ParOp, QOp, VDiff, VElem, VKind, VOp,
+};
 use crate::isa::{Cond, ItState, Reg, ShiftKind};
 use crate::state::HaltReason;
 
@@ -478,9 +482,80 @@ pub enum Op {
     SetFpscr(Value),
     /// (nzcv): writes FPSCR\[31:28\] (`VCMP`).
     SetFpscrNzcv(Value),
-    /// (i32 addr): an alignment fault unless `addr` is a multiple of 4 (the word-aligned `MemA` of `VLDR`, `VSTR`,
-    /// `VLDM` and `VSTM`).
-    CheckAlign4(Value),
+    /// (i32 addr): an alignment fault unless `addr` is a multiple of `bytes` (a power of two): the word-aligned
+    /// `MemA` of `LDRD`, `LDM`, `VLDR`, `VLDM` and their stores, or the alignment a `VLDn`/`VSTn` names.
+    CheckAlign { bytes: u8, addr: Value },
+
+    // ---- Advanced SIMD (§4.6) ----
+    /// → V64 (D register `n`) or, with `q`, V128 (Q register `n / 2`, `n` even).
+    GetV { q: bool, n: u8 },
+    /// (V64 or V128): as [`Op::GetV`].
+    SetV { q: bool, n: u8, value: Value },
+    /// → V64 (the low 64 bits) or, with `q`, V128.
+    ConstV { q: bool, bits: u128 },
+    /// (V) → i32, the `size`-bit (8, 16, 32) lane `index` zero-extended, or i64 for size 64.
+    VGetLane { size: u8, index: u8, vec: Value },
+    /// (V, i32 or i64) → V: `vec` with lane `index` replaced by the low `size` bits of `value`.
+    VSetLane {
+        size: u8,
+        index: u8,
+        vec: Value,
+        value: Value,
+    },
+    /// (i32) → V64 or V128: the low `size` bits of `value` in every lane (`VDUP`).
+    VDup { q: bool, size: u8, value: Value },
+    /// (V, V, optional V) → V: an Advanced SIMD data-processing instruction on whole registers (spec §4.2), its
+    /// shape given by `form`. `a` and `b` are the decoder's `n` and `m` (for the two-register forms, `a` is `m`), and
+    /// `acc` is the destination's old value for the operations that read it.
+    Neon {
+        op: VOp,
+        elem: VElem,
+        form: VForm,
+        a: Value,
+        b: Option<Value>,
+        acc: Option<Value>,
+    },
+    /// (V n, V m) → V: `VEXT`, the bytes from `imm4` of `m:n`.
+    VExt {
+        q: bool,
+        imm4: u8,
+        n: Value,
+        m: Value,
+    },
+    /// (V64 × `len`, V64 index, optional V64 dst) → V64: `VTBL`, or `VTBX` with `dst`. An index of 8 × `len` or more
+    /// gives 0, or `dst`'s byte (spec §4.6). Unused `table` entries repeat the last.
+    VTbl {
+        len: u8,
+        table: [Value; 4],
+        index: Value,
+        dst: Option<Value>,
+    },
+}
+
+/// The register shape of an [`Op::Neon`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VForm {
+    /// Every operand and the result are D registers, or Q registers with `q`.
+    Same { q: bool },
+    /// The three-register forms of different lengths.
+    Diff(VDiff),
+}
+
+impl VForm {
+    /// The types of the result and of `a`, `b` and `acc`.
+    pub const fn types(self) -> [Type; 4] {
+        match self {
+            VForm::Same { q } => [vec_type(q); 4],
+            VForm::Diff(VDiff::Long) => [Type::V128, Type::V64, Type::V64, Type::V128],
+            VForm::Diff(VDiff::Wide) => [Type::V128, Type::V128, Type::V64, Type::V128],
+            VForm::Diff(VDiff::Narrow) => [Type::V64, Type::V128, Type::V128, Type::V64],
+        }
+    }
+}
+
+/// The vector type of a D register, or of a Q register with `q`.
+pub const fn vec_type(q: bool) -> Type {
+    if q { Type::V128 } else { Type::V64 }
 }
 
 /// The two-operand FP ops.
@@ -528,7 +603,9 @@ impl Op {
             | ReadCounter { .. }
             | GetS(_)
             | GetD(_)
-            | GetFpscr => vec![],
+            | GetFpscr
+            | GetV { .. }
+            | ConstV { .. } => vec![],
             SetReg(_, v)
             | SetQge(v)
             | SetQ(v)
@@ -568,7 +645,29 @@ impl Op {
             | HalfToF { value: v, .. }
             | SetFpscr(v)
             | SetFpscrNzcv(v)
-            | CheckAlign4(v) => vec![v],
+            | CheckAlign { addr: v, .. }
+            | SetV { value: v, .. }
+            | VGetLane { vec: v, .. }
+            | VDup { value: v, .. } => vec![v],
+            VSetLane { vec, value, .. } => vec![vec, value],
+            VExt { n, m, .. } => vec![n, m],
+            Neon { a, b, acc, .. } => {
+                let mut v = vec![a];
+                v.extend(b);
+                v.extend(acc);
+                v
+            }
+            VTbl {
+                len,
+                table,
+                index,
+                dst,
+            } => {
+                let mut v = table[..usize::from(len)].to_vec();
+                v.push(index);
+                v.extend(dst);
+                v
+            }
             Binary(_, a, b)
             | UMull(a, b)
             | SMull(a, b)
@@ -670,7 +769,8 @@ impl Op {
                 | SetD(..)
                 | SetFpscr(_)
                 | SetFpscrNzcv(_)
-                | CheckAlign4(_)
+                | CheckAlign { .. }
+                | SetV { .. }
                 // FP ops raise the cumulative flags
                 | FBin { .. }
                 | FUn { op: FUnOp::Sqrt, .. }
@@ -682,7 +782,10 @@ impl Op {
                 | FixedToF { .. }
                 | FToHalf { .. }
                 | HalfToF { .. }
-        )
+        ) || match self {
+            Neon { op, elem, .. } => neon_has_effect(*op, *elem),
+            _ => false,
+        }
     }
 
     /// Checks the operand types (`ty` gives a value's type) and gives the result types.
@@ -704,6 +807,28 @@ impl Op {
             }
         };
         let i32s = |vs: &[Value]| vs.iter().try_for_each(|&v| want(v, I32));
+        let vreg = |q: bool, n: u8| -> Result<(), String> {
+            if n > 31 || (q && n % 2 != 0) {
+                Err(format!("no register d{n} (q: {q})"))
+            } else {
+                Ok(())
+            }
+        };
+        let vector = |v: Value| -> Result<Type, String> {
+            match ty(v) {
+                Some(t @ (V64 | V128)) => Ok(t),
+                Some(got) => Err(format!("{v} is {got:?}, expected V64 or V128")),
+                None => Err(format!("{v} is not defined here")),
+            }
+        };
+        let lane = |t: Type, size: u8, index: u8| -> Result<(), String> {
+            let bits = if t == V128 { 128 } else { 64 };
+            if matches!(size, 8 | 16 | 32 | 64) && u32::from(index) * u32::from(size) < bits {
+                Ok(())
+            } else {
+                Err(format!("no {size}-bit lane {index} in {t:?}"))
+            }
+        };
         let narrow = |size: MemSize| -> Result<(), String> {
             if size == MemSize::B64 {
                 Err("a 64-bit access goes through LoadPair64 or StorePair64".into())
@@ -1079,9 +1204,101 @@ impl Op {
                 vec![fp_type(to)]
             }
             GetFpscr => vec![I32],
-            SetFpscr(v) | CheckAlign4(v) => {
+            SetFpscr(v) => {
                 want(v, I32)?;
                 vec![]
+            }
+            CheckAlign { bytes, addr } => {
+                if !bytes.is_power_of_two() || bytes > 32 {
+                    return Err(format!("alignment {bytes}"));
+                }
+                want(addr, I32)?;
+                vec![]
+            }
+            GetV { q, n } => {
+                vreg(q, n)?;
+                vec![vec_type(q)]
+            }
+            SetV { q, n, value } => {
+                vreg(q, n)?;
+                want(value, vec_type(q))?;
+                vec![]
+            }
+            ConstV { q, bits } => {
+                if !q && bits >> 64 != 0 {
+                    return Err("a V64 constant above 64 bits".into());
+                }
+                vec![vec_type(q)]
+            }
+            VGetLane { size, index, vec } => {
+                let t = vector(vec)?;
+                lane(t, size, index)?;
+                vec![if size == 64 { I64 } else { I32 }]
+            }
+            VSetLane {
+                size,
+                index,
+                vec,
+                value,
+            } => {
+                let t = vector(vec)?;
+                lane(t, size, index)?;
+                want(value, if size == 64 { I64 } else { I32 })?;
+                vec![t]
+            }
+            VDup { q, size, value } => {
+                if !matches!(size, 8 | 16 | 32) {
+                    return Err(format!("VDUP of {size}-bit lanes"));
+                }
+                want(value, I32)?;
+                vec![vec_type(q)]
+            }
+            Neon {
+                op,
+                elem,
+                form,
+                a,
+                b,
+                acc,
+            } => {
+                if !crate::neon::supported(op, elem, form) {
+                    return Err(format!("{op:?} on {elem:?} in {form:?} is not held yet"));
+                }
+                let [r, ta, tb, tacc] = form.types();
+                want(a, ta)?;
+                if let Some(b) = b {
+                    want(b, tb)?;
+                }
+                if let Some(acc) = acc {
+                    want(acc, tacc)?;
+                }
+                vec![r]
+            }
+            VExt { q, imm4, n, m } => {
+                if imm4 >= if q { 16 } else { 8 } {
+                    return Err(format!("VEXT #{imm4}"));
+                }
+                want(n, vec_type(q))?;
+                want(m, vec_type(q))?;
+                vec![vec_type(q)]
+            }
+            VTbl {
+                len,
+                table,
+                index,
+                dst,
+            } => {
+                if !(1..=4).contains(&len) {
+                    return Err(format!("a table of {len} registers"));
+                }
+                for &t in &table[..usize::from(len)] {
+                    want(t, V64)?;
+                }
+                want(index, V64)?;
+                if let Some(d) = dst {
+                    want(d, V64)?;
+                }
+                vec![V64]
             }
             SetFpscrNzcv(v) => {
                 want(v, Nzcv)?;
@@ -1089,6 +1306,42 @@ impl Op {
             }
         })
     }
+}
+
+/// Whether an Advanced SIMD operation is an effect: it saturates (and may set FPSCR.QC) or computes in floating point
+/// (and raises the cumulative flags).
+pub const fn neon_has_effect(op: VOp, elem: VElem) -> bool {
+    use VOp::*;
+    matches!(elem.kind, VKind::Float)
+        || matches!(
+            op,
+            Qadd | Qsub
+                | Qabs
+                | Qneg
+                | Qdmulh
+                | Qrdmulh
+                | Qshl
+                | Qrshl
+                | Qshlu
+                | Qshrn
+                | Qrshrn
+                | Qshrun
+                | Qrshrun
+                | Qdmlal
+                | Qdmlsl
+                | Qdmull
+                | Qmovn
+                | Qmovun
+                | FloatToInt { .. }
+                | IntToFloat { .. }
+                | FloatToFixed { .. }
+                | FixedToFloat { .. }
+                | F32ToF16
+                | F16ToF32
+                | Rint { .. }
+                | Recpe
+                | Rsqrte
+        )
 }
 
 fn fixed(bits: u8, frac: u8) -> Result<(), String> {

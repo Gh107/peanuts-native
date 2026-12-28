@@ -330,10 +330,11 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8)
-    let vdup = a32(0x0E80_1B10); // vdupeq.32 d0, r1
-    let Terminator::If { then, .. } = &vdup.term else {
-        panic!("{:?}", vdup.term)
+    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); float NEON is not
+    // lowered yet
+    let vadd = t32(0xEF01, 0x0D02, 0x2000, ItState(0x08)); // vaddeq.f32 d0, d1, d2, the last IT slot
+    let Terminator::If { then, .. } = &vadd.term else {
+        panic!("{:?}", vadd.term)
     };
     assert!(matches!(
         **then,

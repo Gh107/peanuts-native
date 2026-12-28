@@ -15,18 +15,22 @@
 //! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
 //!
 //! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
-//! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Advanced SIMD, CRC32 and
-//! crypto end the block with `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
+//! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Of Advanced SIMD it lowers
+//! what [`neon::supported`] holds (the integer and bitwise three-register forms), the modified immediates, `VDUP`,
+//! `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
+//! `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
 
 use crate::decode::{
     Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
-    MsrSrc, Op as D, Operand2, ParKind, VOp, a32::arm_expand_imm, t32::thumb_expand_imm,
-    vfp::vfp_expand_imm,
+    MsrSrc, Op as D, Operand2, ParKind, VElem, VImmOp, VKind, VMemShape, VOp, VPost,
+    a32::arm_expand_imm, t32::thumb_expand_imm, vfp::vfp_expand_imm,
 };
 use crate::ir::{
-    BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, UnOp, Value,
+    BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, UnOp, VForm,
+    Value,
 };
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
+use crate::neon;
 use crate::state::HaltReason;
 
 /// `halt_info` of a `Halt Fallback` (spec §6.5).
@@ -751,7 +755,10 @@ impl Lower<'_> {
                 }
                 let (address, wback) = self.address(&addr);
                 // two word accesses through MemA: the address must be word aligned (spec §4.5)
-                self.b.effect(Op::CheckAlign4(address));
+                self.b.effect(Op::CheckAlign {
+                    bytes: 4,
+                    addr: address,
+                });
                 if load {
                     let v = self.b.value(Op::LoadPair64(address));
                     let lo = self.b.value(Op::Lo32(v));
@@ -1121,7 +1128,112 @@ impl Lower<'_> {
             D::VThree { op, .. } | D::VMisc { op, .. } if is_crypto(op) => {
                 self.fallback(fallback::CRYPTO_CRC)
             }
-            // Advanced SIMD, until its lowering; and what the decoder does not handle
+            D::VThree {
+                op,
+                elem,
+                q,
+                d,
+                n,
+                m,
+            } => self.neon_three(op, elem, q, d, n, m),
+            D::VImm { op, q, d, imm, .. } => {
+                let wide = |x: u64| {
+                    if q {
+                        u128::from(x) | (u128::from(x) << 64)
+                    } else {
+                        u128::from(x)
+                    }
+                };
+                let r = match op {
+                    VImmOp::Mov => self.b.value(Op::ConstV { q, bits: wide(imm) }),
+                    VImmOp::Mvn => self.b.value(Op::ConstV {
+                        q,
+                        bits: wide(!imm),
+                    }),
+                    VImmOp::Orr | VImmOp::Bic => {
+                        let k = self.b.value(Op::ConstV { q, bits: wide(imm) });
+                        let old = self.vget(q, d);
+                        let op = if op == VImmOp::Orr {
+                            VOp::Orr
+                        } else {
+                            VOp::Bic
+                        };
+                        self.neon(op, BITWISE, q, old, Some(k), None)
+                    }
+                };
+                self.vset(q, d, r);
+                End::None
+            }
+            D::VDupLane {
+                q,
+                d,
+                m,
+                size,
+                index,
+            } => {
+                let src = self.vget(false, m);
+                let x = self.b.value(Op::VGetLane {
+                    size,
+                    index,
+                    vec: src,
+                });
+                let r = self.b.value(Op::VDup { q, size, value: x });
+                self.vset(q, d, r);
+                End::None
+            }
+            D::VDupCore { q, d, rt, size } => {
+                if rt.is_pc() {
+                    return End::Halt(HaltReason::Undefined, self.insn.raw);
+                }
+                let x = self.reg(rt);
+                let r = self.b.value(Op::VDup { q, size, value: x });
+                self.vset(q, d, r);
+                End::None
+            }
+            D::VExt { q, d, n, m, imm4 } => {
+                let (vn, vm) = (self.vget(q, n), self.vget(q, m));
+                let r = self.b.value(Op::VExt {
+                    q,
+                    imm4,
+                    n: vn,
+                    m: vm,
+                });
+                self.vset(q, d, r);
+                End::None
+            }
+            D::VTbl {
+                extend,
+                d,
+                n,
+                len,
+                m,
+            } => {
+                let regs: Vec<Value> = (0..len).map(|i| self.vget(false, n + i)).collect();
+                let last = regs[regs.len() - 1];
+                let table = [0, 1, 2, 3].map(|i| regs.get(i).copied().unwrap_or(last));
+                let index = self.vget(false, m);
+                let dst = extend.then(|| self.vget(false, d));
+                let r = self.b.value(Op::VTbl {
+                    len,
+                    table,
+                    index,
+                    dst,
+                });
+                self.vset(false, d, r);
+                End::None
+            }
+            D::VLdSt {
+                load,
+                n,
+                shape,
+                size,
+                d,
+                inc,
+                rn,
+                post,
+                align,
+            } => self.neon_mem(load, n, shape, size, d, inc, rn, post, align),
+            // the Advanced SIMD forms not lowered yet, and what the decoder does not handle
             _ => self.fallback(fallback::NO_LOWERING),
         }
     }
@@ -1456,7 +1568,10 @@ impl Lower<'_> {
             let o = self.c32(start);
             self.bin(BinOp::Add, base, o)
         };
-        self.b.effect(Op::CheckAlign4(first));
+        self.b.effect(Op::CheckAlign {
+            bytes: 4,
+            addr: first,
+        });
         let mut loaded = Vec::with_capacity(list.len());
         for (i, &r) in list.iter().enumerate() {
             let off = start.wrapping_add(4 * i as u32);
@@ -1520,6 +1635,261 @@ impl Lower<'_> {
 }
 
 // ---- VFP (spec §4.6) ----
+
+/// The element of the Advanced SIMD bitwise operations.
+const BITWISE: VElem = VElem {
+    kind: VKind::Int,
+    size: 64,
+};
+
+/// Advanced SIMD (spec §4.6).
+impl Lower<'_> {
+    fn vget(&mut self, q: bool, n: u8) -> Value {
+        self.b.value(Op::GetV { q, n })
+    }
+
+    fn vset(&mut self, q: bool, n: u8, v: Value) {
+        self.b.effect(Op::SetV { q, n, value: v });
+    }
+
+    fn neon(
+        &mut self,
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        a: Value,
+        b: Option<Value>,
+        acc: Option<Value>,
+    ) -> Value {
+        self.b.value(Op::Neon {
+            op,
+            elem,
+            form: VForm::Same { q },
+            a,
+            b,
+            acc,
+        })
+    }
+
+    /// The three-register same-length form: `d = op(n, m)`, reading `d` too where the operation accumulates.
+    fn neon_three(&mut self, op: VOp, elem: VElem, q: bool, d: u8, n: u8, m: u8) -> End {
+        if !neon::supported(op, elem, VForm::Same { q }) {
+            return self.fallback(fallback::NO_LOWERING);
+        }
+        let (a, b) = (self.vget(q, n), self.vget(q, m));
+        let acc = matches!(
+            op,
+            VOp::Aba | VOp::Mla | VOp::Mls | VOp::Bsl | VOp::Bit | VOp::Bif
+        )
+        .then(|| self.vget(q, d));
+        let r = self.neon(op, elem, q, a, Some(b), acc);
+        self.vset(q, d, r);
+        End::None
+    }
+
+    fn add_c(&mut self, base: Value, off: u32) -> Value {
+        if off == 0 {
+            return base;
+        }
+        let k = self.c32(off);
+        self.bin(BinOp::Add, base, k)
+    }
+
+    /// `VLDn`/`VSTn` (ARM `VLD1`–`VLD4`, `VST1`–`VST4`): every access, then the registers, then the base (spec
+    /// §3.6). The alignment the encoding names is checked first; without one the elements may be unaligned.
+    #[allow(clippy::too_many_arguments)]
+    fn neon_mem(
+        &mut self,
+        load: bool,
+        n: u8,
+        shape: VMemShape,
+        size: u8,
+        d: u8,
+        inc: u8,
+        rn: Reg,
+        post: VPost,
+        align: u8,
+    ) -> End {
+        if rn.is_pc() {
+            return End::Halt(HaltReason::Undefined, self.insn.raw);
+        }
+        let base = self.reg(rn);
+        let offset = match post {
+            VPost::Reg(rm) => Some(self.reg(rm)),
+            _ => None,
+        };
+        if align > 1 {
+            self.b.effect(Op::CheckAlign {
+                bytes: align,
+                addr: base,
+            });
+        }
+        let ebytes = u32::from(size / 8);
+        let msize = match size {
+            8 => MemSize::B8,
+            16 => MemSize::B16,
+            _ => MemSize::B32,
+        };
+        let reg = |k: u8, r: u8| d + k * inc + r;
+        let total = match shape {
+            VMemShape::Multi { regs } => 8 * u32::from(regs) * u32::from(n),
+            _ => u32::from(n) * ebytes,
+        };
+        // (register, value) pairs written after every access
+        let mut writes: Vec<(u8, Value)> = Vec::new();
+        match shape {
+            VMemShape::Multi { regs } if n == 1 => {
+                // one structure member: each register is 8 consecutive bytes, whatever the element size
+                for r in 0..regs {
+                    let addr = self.add_c(base, 8 * u32::from(r));
+                    if load {
+                        let x = self.b.value(Op::LoadPair64(addr));
+                        let zero = self.b.value(Op::ConstV { q: false, bits: 0 });
+                        let v = self.b.value(Op::VSetLane {
+                            size: 64,
+                            index: 0,
+                            vec: zero,
+                            value: x,
+                        });
+                        writes.push((d + r, v));
+                    } else {
+                        let v = self.vget(false, d + r);
+                        let x = self.b.value(Op::VGetLane {
+                            size: 64,
+                            index: 0,
+                            vec: v,
+                        });
+                        self.b.effect(Op::StorePair64 { addr, value: x });
+                    }
+                }
+            }
+            VMemShape::Multi { regs } => {
+                let elems = 8 / ebytes;
+                let mut vecs: Vec<Vec<Value>> = Vec::new();
+                for k in 0..n {
+                    let mut row = Vec::new();
+                    for r in 0..regs {
+                        row.push(if load {
+                            self.b.value(Op::ConstV { q: false, bits: 0 })
+                        } else {
+                            self.vget(false, reg(k, r))
+                        });
+                    }
+                    vecs.push(row);
+                }
+                for r in 0..regs {
+                    for e in 0..elems {
+                        for k in 0..n {
+                            let off =
+                                ebytes * ((u32::from(r) * elems + e) * u32::from(n) + u32::from(k));
+                            let addr = self.add_c(base, off);
+                            let (k, r) = (usize::from(k), usize::from(r));
+                            if load {
+                                let x = self.b.value(Op::Load {
+                                    size: msize,
+                                    signed: false,
+                                    addr,
+                                });
+                                vecs[k][r] = self.b.value(Op::VSetLane {
+                                    size,
+                                    index: e as u8,
+                                    vec: vecs[k][r],
+                                    value: x,
+                                });
+                            } else {
+                                let x = self.b.value(Op::VGetLane {
+                                    size,
+                                    index: e as u8,
+                                    vec: vecs[k][r],
+                                });
+                                self.b.effect(Op::Store {
+                                    size: msize,
+                                    addr,
+                                    value: x,
+                                });
+                            }
+                        }
+                    }
+                }
+                if load {
+                    for k in 0..n {
+                        for r in 0..regs {
+                            writes.push((reg(k, r), vecs[usize::from(k)][usize::from(r)]));
+                        }
+                    }
+                }
+            }
+            VMemShape::Lane { index } => {
+                let mut loaded = Vec::new();
+                for k in 0..n {
+                    let addr = self.add_c(base, u32::from(k) * ebytes);
+                    let v = self.vget(false, reg(k, 0));
+                    if load {
+                        let x = self.b.value(Op::Load {
+                            size: msize,
+                            signed: false,
+                            addr,
+                        });
+                        loaded.push((k, v, x));
+                    } else {
+                        let x = self.b.value(Op::VGetLane {
+                            size,
+                            index,
+                            vec: v,
+                        });
+                        self.b.effect(Op::Store {
+                            size: msize,
+                            addr,
+                            value: x,
+                        });
+                    }
+                }
+                for (k, v, x) in loaded {
+                    let r = self.b.value(Op::VSetLane {
+                        size,
+                        index,
+                        vec: v,
+                        value: x,
+                    });
+                    writes.push((reg(k, 0), r));
+                }
+            }
+            VMemShape::All { regs } => {
+                let mut loaded = Vec::new();
+                for k in 0..n {
+                    let addr = self.add_c(base, u32::from(k) * ebytes);
+                    loaded.push(self.b.value(Op::Load {
+                        size: msize,
+                        signed: false,
+                        addr,
+                    }));
+                }
+                for (k, x) in loaded.into_iter().enumerate() {
+                    let v = self.b.value(Op::VDup {
+                        q: false,
+                        size,
+                        value: x,
+                    });
+                    for r in 0..regs {
+                        writes.push((reg(k as u8, r), v));
+                    }
+                }
+            }
+        }
+        for (r, v) in writes {
+            self.vset(false, r, v);
+        }
+        let new_base = match (post, offset) {
+            (VPost::Size, _) => Some(self.add_c(base, total)),
+            (VPost::Reg(_), Some(o)) => Some(self.bin(BinOp::Add, base, o)),
+            _ => None,
+        };
+        if let Some(b) = new_base {
+            self.set(rn, b);
+        }
+        End::None
+    }
+}
 
 const fn other(size: FpSize) -> FpSize {
     match size {
@@ -1812,7 +2182,7 @@ impl Lower<'_> {
     /// One `VLDR`/`VSTR` access of S or D register `d` at `addr`; D registers move as one 64-bit access. The address
     /// must be word aligned (`MemA`).
     fn fp_access(&mut self, load: bool, size: FpSize, d: u8, addr: Value) {
-        self.b.effect(Op::CheckAlign4(addr));
+        self.b.effect(Op::CheckAlign { bytes: 4, addr });
         match (load, size) {
             (true, FpSize::F32) => {
                 let x = self.b.value(Op::Load {
@@ -1865,7 +2235,10 @@ impl Lower<'_> {
         } else {
             base
         };
-        self.b.effect(Op::CheckAlign4(start));
+        self.b.effect(Op::CheckAlign {
+            bytes: 4,
+            addr: start,
+        });
         let mut loaded = Vec::new();
         for k in 0..count {
             let off = step * u32::from(k);

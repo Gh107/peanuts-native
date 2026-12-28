@@ -19,6 +19,7 @@ use crate::ir::{
 };
 use crate::isa::{ItState, ShiftKind};
 use crate::lower::{Step, fallback, key, lower_insn};
+use crate::neon;
 use crate::state::{FPSCR_MASK, GuestState, HaltReason};
 
 /// A guest access that the memory refused.
@@ -172,7 +173,8 @@ pub enum Flow {
 
 /// Runs one block on `state` and `mem`.
 pub fn exec_block(state: &mut GuestState, mem: &mut dyn GuestMemory, block: &Block) -> Flow {
-    let mut vals = vec![0u64; block.values as usize];
+    // a V128 value needs all 128 bits; every other type sits in the low bits
+    let mut vals = vec![0u128; block.values as usize];
     for stmt in &block.body {
         let run = match stmt {
             Stmt::Inst(i) => exec(state, mem, &mut vals, i),
@@ -191,7 +193,7 @@ pub fn exec_block(state: &mut GuestState, mem: &mut dyn GuestMemory, block: &Blo
     term(state, &vals, &block.term)
 }
 
-fn term(state: &GuestState, vals: &[u64], t: &Terminator) -> Flow {
+fn term(state: &GuestState, vals: &[u128], t: &Terminator) -> Flow {
     let goto = |key: Key| Flow::Goto {
         key,
         it: ItState::NONE,
@@ -344,14 +346,15 @@ fn halt(
 fn exec(
     state: &mut GuestState,
     mem: &mut dyn GuestMemory,
-    vals: &mut [u64],
+    vals: &mut [u128],
     inst: &Inst,
 ) -> Result<(), MemFault> {
-    let v = |x: Value| vals[x.0 as usize];
+    let v = |x: Value| vals[x.0 as usize] as u64;
+    let vq = |x: Value| vals[x.0 as usize];
     let w = |x: Value| vals[x.0 as usize] as u32;
     let b = |x: Value| vals[x.0 as usize] != 0;
-    let one = |r: u64| (r, 0);
-    let (r0, r1): (u64, u64) = match inst.op {
+    let one = |r: u64| (u128::from(r), 0);
+    let (r0, r1): (u128, u128) = match inst.op {
         Op::Const32(c) => one(u64::from(c)),
         Op::Const64(c) => one(c),
         Op::ConstBit(c) => one(u64::from(c)),
@@ -450,7 +453,7 @@ fn exec(
         Op::Pair64(lo, hi) => one(u64::from(w(lo)) | (u64::from(w(hi)) << 32)),
         Op::AddWithCarry(x, y, c) => {
             let (r, nzcv) = add_with_carry(w(x), w(y), b(c));
-            (u64::from(r), u64::from(nzcv))
+            (u128::from(r), u128::from(nzcv))
         }
         Op::ShiftImm {
             kind,
@@ -459,7 +462,7 @@ fn exec(
             carry,
         } => {
             let (r, c) = shift_imm(kind, imm5, w(value), b(carry));
-            (u64::from(r), u64::from(c))
+            (u128::from(r), u128::from(c))
         }
         Op::ShiftReg {
             kind,
@@ -468,7 +471,7 @@ fn exec(
             carry,
         } => {
             let (r, c) = shift_c(kind, w(amount) & 0xFF, w(value), b(carry));
-            (u64::from(r), u64::from(c))
+            (u128::from(r), u128::from(c))
         }
         Op::ExpandImmA32 { imm12, carry } => {
             let x = arm_expand_imm(u32::from(imm12));
@@ -477,7 +480,7 @@ fn exec(
             } else {
                 x >> 31 != 0
             };
-            (u64::from(x), u64::from(c))
+            (u128::from(x), u128::from(c))
         }
         Op::ExpandImmT32 { imm12, carry } => {
             let x = thumb_expand_imm(u32::from(imm12));
@@ -486,15 +489,15 @@ fn exec(
             } else {
                 x >> 31 != 0
             };
-            (u64::from(x), u64::from(c))
+            (u128::from(x), u128::from(c))
         }
         Op::SSat { bits, value } => {
             let (r, s) = sat_s(i64::from(w(value) as i32), bits);
-            (u64::from(r as u32), u64::from(s))
+            (u128::from(r as u32), u128::from(s))
         }
         Op::USat { bits, value } => {
             let (r, s) = sat_u(i64::from(w(value) as i32), bits);
-            (u64::from(r as u32), u64::from(s))
+            (u128::from(r as u32), u128::from(s))
         }
         Op::SSat16 { bits, value } | Op::USat16 { bits, value } => {
             let signed = matches!(inst.op, Op::SSat16 { .. });
@@ -511,7 +514,7 @@ fn exec(
                 out |= u32::from(r as u16) << (16 * lane);
                 any |= s;
             }
-            (u64::from(out), u64::from(any))
+            (u128::from(out), u128::from(any))
         }
         Op::QArith { op, rm, rn } => {
             let (m, n) = (i64::from(w(rm) as i32), i64::from(w(rn) as i32));
@@ -524,11 +527,11 @@ fn exec(
                     (r, s1 | s2)
                 }
             };
-            (u64::from(r as u32), u64::from(s))
+            (u128::from(r as u32), u128::from(s))
         }
         Op::Par { op, kind, rn, rm } => {
             let (r, ge) = parallel(op, kind, w(rn), w(rm));
-            (u64::from(r), u64::from(ge))
+            (u128::from(r), u128::from(ge))
         }
         Op::Sel { rn, rm, ge } => {
             let (n, m, ge) = (w(rn), w(rm), w(ge));
@@ -555,10 +558,10 @@ fn exec(
         } => {
             let p = half(w(rn), n_top) * half(w(rm), m_top);
             match ra {
-                None => (u64::from(p as u32), 0),
+                None => (u128::from(p as u32), 0),
                 Some(a) => {
                     let r = p + i64::from(w(a) as i32);
-                    (u64::from(r as u32), u64::from(r != i64::from(r as i32)))
+                    (u128::from(r as u32), u128::from(r != i64::from(r as i32)))
                 }
             }
         }
@@ -570,7 +573,7 @@ fn exec(
             }
             let val = (r >> 16) as u32;
             let q = ra.is_some() && (r >> 16) != i64::from(val as i32);
-            (u64::from(val), u64::from(q))
+            (u128::from(val), u128::from(q))
         }
         Op::MulHalfLong {
             n_top,
@@ -587,7 +590,7 @@ fn exec(
             ra,
         } => {
             let s = dual(sub, swap, w(rn), w(rm)) + ra.map_or(0, |a| i64::from(w(a) as i32));
-            (u64::from(s as u32), u64::from(s != i64::from(s as i32)))
+            (u128::from(s as u32), u128::from(s != i64::from(s as i32)))
         }
         Op::MulDualLong {
             sub,
@@ -689,8 +692,73 @@ fn exec(
             state.fpscr = (state.fpscr & 0x0FFF_FFFF) | (w(x) & 0xF000_0000);
             (0, 0)
         }
-        Op::CheckAlign4(x) => {
-            aligned(w(x), 4)?;
+        Op::GetV { q, n } => {
+            let n = usize::from(n);
+            (
+                if q {
+                    state.q(n / 2)
+                } else {
+                    u128::from(state.d(n))
+                },
+                0,
+            )
+        }
+        Op::SetV { q, n, value } => {
+            let n = usize::from(n);
+            if q {
+                state.set_q(n / 2, vq(value));
+            } else {
+                state.set_d(n, v(value));
+            }
+            (0, 0)
+        }
+        Op::ConstV { bits, .. } => (bits, 0),
+        Op::VGetLane { size, index, vec } => {
+            one(neon::get(vq(vec), u32::from(size), u32::from(index)))
+        }
+        Op::VSetLane {
+            size,
+            index,
+            vec,
+            value,
+        } => (
+            neon::put(vq(vec), u32::from(size), u32::from(index), vq(value)),
+            0,
+        ),
+        Op::VDup { q, size, value } => {
+            let r = neon::dup(v(value), u32::from(size));
+            (if q { r } else { r & u128::from(u64::MAX) }, 0)
+        }
+        Op::Neon {
+            op,
+            elem,
+            form,
+            a,
+            b,
+            acc,
+        } => {
+            let mut qc = false;
+            let get = |x: Option<Value>| x.map_or(0, vq);
+            // `verify` refuses an operation `eval` does not hold
+            let r =
+                neon::eval(op, elem, form, vq(a), get(b), get(acc), &mut qc).unwrap_or_default();
+            if qc {
+                state.fpscr |= 1 << 27;
+            }
+            (r, 0)
+        }
+        Op::VExt { q, imm4, n, m } => (neon::ext_bytes(vq(n), vq(m), u32::from(imm4), q), 0),
+        Op::VTbl {
+            len,
+            table,
+            index,
+            dst,
+        } => {
+            let t: Vec<u64> = table[..usize::from(len)].iter().map(|&x| v(x)).collect();
+            one(neon::table_lookup(&t, v(index), dst.map(v)))
+        }
+        Op::CheckAlign { bytes, addr } => {
+            aligned(w(addr), u32::from(bytes))?;
             (0, 0)
         }
         Op::FUn {
