@@ -29,6 +29,8 @@ members = [
     "rt-host",
     "desktop-host",
     "nx-romfs",
+    "arm32-core",
+    "arm32-xlate",
 ]
 
 [workspace.package]

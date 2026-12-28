@@ -1,0 +1,12 @@
+[package]
+name = "arm32-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The AArch32 guest's decoder, state, IR, interpreter and artifact reader, shared by Prepare and the runtime"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
