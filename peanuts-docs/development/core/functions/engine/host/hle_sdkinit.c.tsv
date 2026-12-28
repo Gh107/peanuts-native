@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn2fs24InitializeForApplicationEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::fs_init_app	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(_ZN2nn2oe10InitializeEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::oe_initialize	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(_ZN2nn3aoc10InitializeEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::aoc_initialize	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(_ZN2nn3err26InitializeContextWriterApiEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::err_init_context	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(_ZN2nn4diag34InitializeApplicationAbortObserverEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::diag_abort_observer	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(_ZN2nn4pctl10InitializeEv)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::pctl_initialize	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	HLE_FORCE(nndiagStartup)			moved	crates/rt-horizon/src/host_os/sdkinit.rs::diag_startup	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	
+function	once			moved	crates/rt-horizon/src/host_os/sdkinit.rs::record	crates/rt-horizon/src/host_os/sdkinit.rs::initializers_return	

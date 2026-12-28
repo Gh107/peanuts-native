@@ -78,6 +78,7 @@ endif()
 set(PN_RT_PARTS CONFIG GPU_HAL FRAMEGEN COMPANION RENDERGRAPH MEMORY SCHEDULER PSO TEXTURE VK_BACKEND NVN HORIZON)
 # Links the Rust core into <tgt> and turns on its C bridges (PN_HAS_RT_*)
 function(pn_rt_link tgt)
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_sdkinit_force) # swforce table
   foreach(rt ${PN_RT_PARTS})
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
