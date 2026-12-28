@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! AOT entry discovery (spec §4.8): from the seeds, follow direct control flow to every block entry, and build each
+//! block so that it stops at every other entry.
+//!
+//! - **Seeds** come from the caller, which reads them from the modules: the entry point, `STT_FUNC` symbols,
+//!   relocated words, `.init_array`/`.fini_array` and HLE-bound symbols. A value seed's bit 0 selects T32; a value
+//!   outside every module's `.text` is not an entry.
+//! - **Traversal** adds the targets of direct branches and calls (with `BLX`'s mode switch), conditional
+//!   fallthroughs, call-return addresses (V11) and the instruction after an `SVC`, and the literal-pool words and
+//!   `MOVW`/`MOVT` pairs it reaches whose value falls in `.text`. There is no linear sweep.
+//! - **Blocks stop at entries.** A block that a later entry falls inside is built again, so every block ends at the
+//!   next known entry. Overlapping blocks stay allowed: an entry inside an IT block does not split it.
+//! - **HLE-bound keys** are entries with a stub instead of a translation (spec §6.6): they are not built or followed.
+//! - **Determinism** (spec §6.7): the work list and every table are ordered by key.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use arm32_core::block::{BlockError, BuiltBlock, DEFAULT_MAX_INSNS, build_block};
+use arm32_core::decode::{MemOffset, MemSize, Op as D};
+use arm32_core::interp::CodeSource;
+use arm32_core::ir::{Key, Op, Stmt, Terminator};
+use arm32_core::{Cond, DecodedInsn, HaltReason, ItState, Reg};
+
+/// One module's memory image, at guest address `base`.
+#[derive(Clone, Debug)]
+pub struct Image<'a> {
+    pub base: u32,
+    /// The decompressed image: text, ro and data at their image offsets.
+    pub bytes: &'a [u8],
+    /// Image offsets of `.text`.
+    pub text: Range<u32>,
+}
+
+/// Why a key is an entry. A key keeps the first reason found for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Reason {
+    /// The module entry point.
+    Entry,
+    /// An `STT_FUNC` symbol.
+    Symbol,
+    /// A relocated word.
+    Relocation,
+    /// An `.init_array` or `.fini_array` entry.
+    InitFini,
+    /// An HLE-bound symbol: a stub, not a translation.
+    Hle,
+    /// The target of a direct branch.
+    Branch,
+    /// The target of a direct call.
+    Call,
+    /// The return address of a call (V11).
+    Return,
+    /// The fallthrough of a conditional branch, or where a block continues (`SVC`, the length limit).
+    Fallthrough,
+    /// A literal-pool word a load reads.
+    Literal,
+    /// A `MOVW`/`MOVT` pair.
+    MovwMovt,
+}
+
+impl Reason {
+    /// Whether the key is a value read from data (bit 0 selects T32), rather than a decoded target.
+    const fn is_value(self) -> bool {
+        matches!(
+            self,
+            Reason::Symbol
+                | Reason::Relocation
+                | Reason::InitFini
+                | Reason::Literal
+                | Reason::MovwMovt
+        )
+    }
+}
+
+/// A seed: a key and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seed {
+    pub key: Key,
+    pub reason: Reason,
+}
+
+/// Something discovery could not use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Diagnostic {
+    /// A decoded target outside every `.text`, or not aligned for its instruction set.
+    BadTarget { from: Key, target: Key },
+    /// An entry whose first instruction cannot be read.
+    Unfetchable { key: Key },
+    /// A block the verifier refused: a lowering bug.
+    Invalid { key: Key, message: String },
+}
+
+/// Discovery's options.
+#[derive(Clone, Copy, Debug)]
+pub struct DiscoverOptions {
+    /// The block length limit (spec §4.8).
+    pub max_block_insns: u32,
+}
+
+impl Default for DiscoverOptions {
+    fn default() -> Self {
+        DiscoverOptions {
+            max_block_insns: DEFAULT_MAX_INSNS,
+        }
+    }
+}
+
+/// What discovery found.
+#[derive(Clone, Debug, Default)]
+pub struct Discovery {
+    /// Every entry and why, by key; HLE-bound keys included.
+    pub entries: BTreeMap<Key, Reason>,
+    /// The built block of every entry that is not HLE-bound, by key.
+    pub blocks: BTreeMap<Key, BuiltBlock>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Value seeds outside every `.text`, which are not entries (data pointers, mostly).
+    pub ignored_values: u64,
+}
+
+impl Discovery {
+    /// The `FALLBACK` list (spec §6.5): the key of every instruction a block hands to the fallback, and its reason
+    /// code, sorted by key.
+    pub fn fallbacks(&self) -> Vec<(Key, u32)> {
+        let mut out = BTreeMap::new();
+        for b in self.blocks.values() {
+            let mut t = &b.block.term;
+            if let Terminator::If { then, .. } = t {
+                t = then;
+            }
+            if let Terminator::Halt {
+                reason: HaltReason::Fallback,
+                info,
+                resume,
+                ..
+            } = *t
+            {
+                out.entry(resume).or_insert(info);
+            }
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// The modules' text as a [`CodeSource`]: only `.text` can be fetched.
+struct Text<'a>(&'a [Image<'a>]);
+
+impl Text<'_> {
+    /// The image and offset holding `addr`, if it is in a `.text`.
+    fn text_at(&self, addr: u32, len: u32) -> Option<(&Image<'_>, usize)> {
+        self.0.iter().find_map(|m| {
+            let off = addr.wrapping_sub(m.base);
+            (off >= m.text.start
+                && off.checked_add(len)? <= m.text.end
+                && off as usize + len as usize <= m.bytes.len())
+            .then_some((m, off as usize))
+        })
+    }
+
+    /// A word anywhere in an image (for literal pools).
+    fn word(&self, addr: u32) -> Option<u32> {
+        self.0.iter().find_map(|m| {
+            let off = addr.wrapping_sub(m.base) as usize;
+            let b = m.bytes.get(off..off.checked_add(4)?)?;
+            Some(u32::from_le_bytes(b.try_into().ok()?))
+        })
+    }
+
+    /// Whether `key` can start a block: in a `.text`, and 4-aligned for A32.
+    fn valid(&self, key: Key) -> bool {
+        let addr = key & !1;
+        (key & 1 == 1 || addr & 3 == 0) && self.text_at(addr, 2).is_some()
+    }
+}
+
+impl CodeSource for Text<'_> {
+    fn fetch16(&self, addr: u32) -> Option<u16> {
+        let (m, off) = self.text_at(addr, 2)?;
+        Some(u16::from_le_bytes([m.bytes[off], m.bytes[off + 1]]))
+    }
+}
+
+/// Runs discovery over `modules` from `seeds`.
+pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -> Discovery {
+    let text = Text(modules);
+    let mut d = Discovery::default();
+    let mut work: BTreeSet<Key> = BTreeSet::new();
+    // instruction key → the blocks that cover it after their first instruction
+    let mut covered: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
+
+    for s in seeds {
+        if text.valid(s.key) {
+            add_entry(&mut d, &mut work, &covered, s.key, s.reason);
+        } else if s.reason.is_value() {
+            d.ignored_values += 1;
+        } else {
+            d.diagnostics.push(Diagnostic::BadTarget {
+                from: s.key,
+                target: s.key,
+            });
+        }
+    }
+    // HLE keys are stubs even when another seed named them first
+    for s in seeds.iter().filter(|s| s.reason == Reason::Hle) {
+        if let Some(r) = d.entries.get_mut(&s.key) {
+            *r = Reason::Hle;
+        }
+        d.blocks.remove(&s.key);
+        work.remove(&s.key);
+    }
+
+    while let Some(key) = work.pop_first() {
+        if d.entries.get(&key) == Some(&Reason::Hle) {
+            continue;
+        }
+        let entries = &d.entries;
+        let built = match build_block(&text, key, ItState::NONE, opts.max_block_insns, &|k| {
+            entries.contains_key(&k)
+        }) {
+            Ok(b) => b,
+            Err(BlockError::Fetch { .. }) => {
+                d.diagnostics.push(Diagnostic::Unfetchable { key });
+                continue;
+            }
+            Err(BlockError::Verify(e)) => {
+                d.diagnostics.push(Diagnostic::Invalid {
+                    key,
+                    message: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if let Some(old) = d.blocks.remove(&key) {
+            for i in old.insns.iter().skip(1) {
+                if let Some(set) = covered.get_mut(&insn_key(i)) {
+                    set.remove(&key);
+                }
+            }
+        }
+        for i in built.insns.iter().skip(1) {
+            covered.entry(insn_key(i)).or_default().insert(key);
+        }
+
+        let mut found = Vec::new();
+        successors(&built.block.term, &mut found);
+        values(&text, &built, &mut found);
+        for (target, reason) in found {
+            if text.valid(target) {
+                add_entry(&mut d, &mut work, &covered, target, reason);
+            } else if reason.is_value() {
+                d.ignored_values += 1;
+            } else {
+                d.diagnostics
+                    .push(Diagnostic::BadTarget { from: key, target });
+            }
+        }
+        d.blocks.insert(key, built);
+    }
+    d.diagnostics.sort_by_key(|x| match x {
+        Diagnostic::BadTarget { from, target } => (*from, *target),
+        Diagnostic::Unfetchable { key } | Diagnostic::Invalid { key, .. } => (*key, 0),
+    });
+    d.diagnostics.dedup();
+    d
+}
+
+/// Records a new entry; blocks that run through it are built again, to stop there.
+fn add_entry(
+    d: &mut Discovery,
+    work: &mut BTreeSet<Key>,
+    covered: &BTreeMap<Key, BTreeSet<Key>>,
+    key: Key,
+    reason: Reason,
+) {
+    if d.entries.contains_key(&key) {
+        return;
+    }
+    d.entries.insert(key, reason);
+    if reason != Reason::Hle {
+        work.insert(key);
+    }
+    if let Some(owners) = covered.get(&key) {
+        work.extend(owners.iter().copied());
+    }
+}
+
+fn insn_key(i: &DecodedInsn) -> Key {
+    arm32_core::lower::key(i.addr, i.state)
+}
+
+/// The keys a terminator can continue at directly.
+fn successors(t: &Terminator, out: &mut Vec<(Key, Reason)>) {
+    match t {
+        Terminator::Jump(k) => out.push((*k, Reason::Branch)),
+        Terminator::CondJump {
+            taken, fallthrough, ..
+        }
+        | Terminator::TestJump {
+            taken, fallthrough, ..
+        } => {
+            out.push((*taken, Reason::Branch));
+            out.push((*fallthrough, Reason::Fallthrough));
+        }
+        Terminator::Call { target, ret } => {
+            out.push((*target, Reason::Call));
+            out.push((*ret, Reason::Return));
+        }
+        Terminator::CallIndirect { ret, .. } => out.push((*ret, Reason::Return)),
+        Terminator::IndirectJump { .. } => {}
+        // the runtime resumes after an SVC through the dispatcher; other halts resume at their own instruction, and
+        // a Poll inside an IT block resumes in the interpreter
+        Terminator::Halt {
+            reason: HaltReason::Svc,
+            resume,
+            resume_it,
+            ..
+        } if !resume_it.in_it() => out.push((*resume, Reason::Fallthrough)),
+        Terminator::Halt { .. } => {}
+        Terminator::If {
+            then, otherwise, ..
+        } => {
+            successors(then, out);
+            if let Terminator::Jump(k) = **otherwise {
+                out.push((k, Reason::Fallthrough));
+            }
+        }
+    }
+}
+
+/// The literal-pool words and `MOVW`/`MOVT` pairs of a block (spec §4.8), as value seeds.
+fn values(text: &Text<'_>, b: &BuiltBlock, out: &mut Vec<(Key, Reason)>) {
+    // the MOVW value each register holds, until something else writes it
+    let mut low: BTreeMap<Reg, u16> = BTreeMap::new();
+    for (i, insn) in b.insns.iter().enumerate() {
+        match insn.op {
+            D::Mem {
+                load: true,
+                size: MemSize::B32,
+                addr,
+                ..
+            } if addr.rn.is_pc() => {
+                if let MemOffset::Imm(imm) = addr.offset {
+                    let base = insn.literal_base();
+                    let at = if addr.add {
+                        base.wrapping_add(imm)
+                    } else {
+                        base.wrapping_sub(imm)
+                    };
+                    if let Some(w) = text.word(at) {
+                        out.push((w, Reason::Literal));
+                    }
+                }
+            }
+            D::MovImm16 {
+                rd,
+                imm16,
+                top: true,
+            } => {
+                if let Some(lo) = low.get(&rd) {
+                    out.push(((u32::from(imm16) << 16) | u32::from(*lo), Reason::MovwMovt));
+                }
+            }
+            _ => {}
+        }
+        // what this instruction writes ends the registers' MOVW values; a MOVW starts one
+        let end = b.starts.get(i + 1).copied().unwrap_or(b.block.body.len());
+        for stmt in &b.block.body[b.starts[i]..end] {
+            let insts: Vec<&Op> = match stmt {
+                Stmt::Inst(x) => vec![&x.op],
+                Stmt::Guarded { body, .. } => body.iter().map(|x| &x.op).collect(),
+            };
+            for op in insts {
+                if let Op::SetReg(r, _) = op {
+                    low.remove(r);
+                }
+            }
+        }
+        if let D::MovImm16 {
+            rd,
+            imm16,
+            top: false,
+        } = insn.op
+            && insn.cond == Cond::Al
+        {
+            low.insert(rd, imm16);
+        }
+    }
+}
