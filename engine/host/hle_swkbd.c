@@ -34,18 +34,14 @@ typedef int (*swkbd_input_fn)(const char *title, const char *sub, const char *gu
 typedef uint32_t (*swkbd_tc_fn)(void *dialog, uint64_t *dialog_len, void *text);
 typedef uint32_t (*swkbd_tc_ud_fn)(void *dialog, uint64_t *dialog_len, void *text, void *user);
 static uint32_t swkbd_text_check(void *out, const uint8_t *arg, char *msg, size_t msg_cap) {
-    const PnSwkbdLayout *l = &g_swkbd_layout;
-    void *cb = NULL, *cb_ud = NULL, *ud = NULL;
-    if (l->tc_flag < 0 || !arg[l->tc_flag]) return 0;
-    if (l->tc_cb_ud >= 0) { memcpy(&cb_ud, arg + l->tc_cb_ud, 8); memcpy(&ud, arg + l->tc_ud, 8); }
-    if (l->tc_cb >= 0) memcpy(&cb, arg + l->tc_cb, 8);
-    if (!cb && !cb_ud) return 0;
+    PnSwkbdCheck check = pn_hz_swkbd_check(arg, g_swkbd_layout);
+    if (!check.callback) return 0;
     static _Alignas(8) uint8_t dialog[PN_SWKBD_TEXT + 4];   // one keyboard at a time (the applet is modal)
     memset(dialog, 0, sizeof dialog); uint64_t dlen = 0;
     uint64_t cap; memcpy(&cap, (uint8_t *)out + 8, 8);
     uint64_t size = cap < PN_SWKBD_TEXT ? cap : PN_SWKBD_TEXT;   // the applet sends its whole text buffer (GetRequiredStringBufferSize, 0x7D4 bytes)
     memcpy((uint8_t *)out + 8, &size, 8);
-    uint32_t res = cb_ud ? ((swkbd_tc_ud_fn)cb_ud)(dialog, &dlen, out, ud) : ((swkbd_tc_fn)cb)(dialog, &dlen, out);   // guest code, on the thread that called ShowKeyboard (as on hardware)
+    uint32_t res = check.with_data ? ((swkbd_tc_ud_fn)check.callback)(dialog, &dlen, out, check.data) : ((swkbd_tc_fn)check.callback)(dialog, &dlen, out);   // guest code, on the thread that called ShowKeyboard (as on hardware)
     memcpy((uint8_t *)out + 8, &cap, 8);
     if (!res) LOG("swkbd: the game's text check accepted the text");
     pn_hz_swkbd_dialog(arg, dialog, msg, msg_cap);

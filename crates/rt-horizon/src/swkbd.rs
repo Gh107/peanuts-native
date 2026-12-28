@@ -379,6 +379,92 @@ pub unsafe extern "C" fn pn_hz_swkbd_dialog(
     }
 }
 
+/// The enabled text check selected by the SDK layout. A null callback skips the check.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnSwkbdCheck {
+    pub callback: *mut c_void,
+    pub data: *mut c_void,
+    pub with_data: bool,
+}
+
+/// Read the optional callback slots without assuming alignment. Prefer the
+/// user-data signature even when its data pointer is null.
+///
+/// # Safety
+/// Each nonnegative offset in the discovered layout must address the corresponding
+/// flag byte or pointer within the live ShowKeyboardArg.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_swkbd_check(arg: *const u8, layout: PnSwkbdLayout) -> PnSwkbdCheck {
+    let empty = PnSwkbdCheck {
+        callback: std::ptr::null_mut(),
+        data: std::ptr::null_mut(),
+        with_data: false,
+    };
+    // SAFETY: the flag and slots are readable at the supplied offsets.
+    unsafe {
+        if arg.is_null() || layout.tc_flag < 0 || *arg.add(layout.tc_flag as usize) == 0 {
+            return empty;
+        }
+        let slot = |offset: i32| -> *mut c_void {
+            if offset < 0 {
+                return std::ptr::null_mut();
+            }
+            arg.add(offset as usize)
+                .cast::<*mut c_void>()
+                .read_unaligned()
+        };
+        let callback = slot(layout.tc_cb_ud);
+        if !callback.is_null() && layout.tc_ud >= 0 {
+            PnSwkbdCheck {
+                callback,
+                data: slot(layout.tc_ud),
+                with_data: true,
+            }
+        } else {
+            PnSwkbdCheck {
+                callback: slot(layout.tc_cb),
+                ..empty
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::*;
+    #[test]
+    fn selection_follows_the_flag_and_signature() {
+        let mut arg = [0u8; 32];
+        let mut layout = PnSwkbdLayout {
+            work: 0,
+            tc_flag: 0,
+            tc_cb: 1,
+            tc_cb_ud: 9,
+            tc_ud: 17,
+        };
+        let read = |bytes: &[u8; 32], layout| {
+            // SAFETY: all present offsets fit the fixture.
+            unsafe { pn_hz_swkbd_check(bytes.as_ptr(), layout) }
+        };
+        arg[1..9].copy_from_slice(&13u64.to_ne_bytes());
+        assert!(read(&arg, layout).callback.is_null());
+        arg[0] = 1;
+        assert_eq!(read(&arg, layout).callback.addr(), 13);
+        assert!(!read(&arg, layout).with_data);
+        arg[9..17].copy_from_slice(&42u64.to_ne_bytes());
+        assert!(read(&arg, layout).with_data);
+        assert!(read(&arg, layout).data.is_null());
+        arg[17..25].copy_from_slice(&7u64.to_ne_bytes());
+        let check = read(&arg, layout);
+        assert_eq!((check.callback.addr(), check.data.addr()), (42, 7));
+        layout.tc_cb_ud = -1;
+        assert_eq!(read(&arg, layout).callback.addr(), 13);
+        layout.tc_flag = -1;
+        assert!(read(&arg, layout).callback.is_null());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
