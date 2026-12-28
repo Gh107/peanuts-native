@@ -58,3 +58,5 @@ shader_groups	/Shader/=shader /System/=system /Effect/=effect /Model/=model /Lay
 shader_note	Animal Crossing: New Horizons shaders
 
 # ---- Graphics ----
+
+online_play	rustendo:acnh@3.0.3 openpak@3.0.3

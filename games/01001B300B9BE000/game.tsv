@@ -53,3 +53,5 @@ depth_mode	zero
 # rows that prove wrong, and list the game in peanuts/aspect-tested.tsv once a device has shown the rest right (the note says what was seen).
 aspect_plan	2607a74f5df7754cc0357b5df7e49693	ratio_f32	m0xeb0b10	398ee33f
 # PEANUTS end
+
+online_play	openpak@2.7.7.92380
