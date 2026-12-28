@@ -25,6 +25,21 @@ public final class ReadinessJvmTest {
     }
 
     public static void main(String[] a) throws Exception {
+        int[] starts = {0};
+        boolean[] running = {false};
+        GameLaunchPolicy.startHost(() -> { starts[0]++; return 0; }, () -> running[0] = true);
+        java.util.List<String> notes = new java.util.ArrayList<>();
+        GameLaunchPolicy.optional("rumble", () -> { throw new IllegalStateException(); }, notes::add);
+        check(running[0] && starts[0] == 1 && notes.size() == 1 && notes.get(0).startsWith("[RED]"), "optional setup");
+        try {
+            GameLaunchPolicy.startHost(() -> -1, () -> { throw new AssertionError(); });
+            throw new AssertionError("rejected start");
+        } catch (java.io.IOException expected) {
+            check(expected.getMessage().contains("did not start"), "required start");
+        }
+        var probeEnv = GameLaunchPolicy.driverEnv(new String[]{"TU_DEBUG=a", "TU_DEBUG=b", "HOME=x"});
+        check(GameLaunchPolicy.driverWarning(probeEnv, new String[]{"TU_DEBUG=b", "HOME=y"}) == null, "paths");
+        check(GameLaunchPolicy.driverWarning(probeEnv, new String[]{"TU_DEBUG=a"}).startsWith("[RED]"), "driver change");
         try {
             run(a);
         } catch (AssertionError e) {

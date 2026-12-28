@@ -654,6 +654,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         try { return Nup.isNup(g) ? Nup.peek(g).gameMeta().languages : Nacp.languages(DumpLayout.controlDir(g)); }
         catch (IOException | RuntimeException e) { return 0; }
     }
+    private java.util.Map<String, String> probeDriverEnv;
     private int readinessEnv;   // the lines the readiness check ran with (readinessHold), for the log
 
     /** Where a user line with this key came from, for the [RED] line: the last of env.txt, the game's settings, env-<id>.txt that has it */
@@ -859,6 +860,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         genv.addAll(envLines(Prefs.gameEnv(this, id)));
         genv.addAll(quietEnv(new File(files, "env-" + id + ".txt")));
         String[] denv = Readiness.gameEnv(genv, PROTECTED);
+        probeDriverEnv = GameLaunchPolicy.driverEnv(denv);
         readinessEnv = denv.length;
         probedChoice = probedChoice(denv, id);
         overlay.setText(getIntent().getStringExtra("name") + ": checking this phone's GPU…");
@@ -1198,56 +1200,63 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             controls.setAspect(picAspect);
             controls.setPicture(runStretch = stretch, runPictureSize = picSize);
             String[] args = {"nxhost", packDir.getPath()};
-            int r = Native.start(args, env.toArray(new String[0]), log.getPath(), files.getPath());
-            if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
-            // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
-            // setup lines reach the game's log. Pads registered before get their vibrator now
-            if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } }
-            // Whether this game picks its own frame rate (the host's cap status: no rate it can hold), remembered for its Game settings, which then offer no cap.
-            // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
-            ui.postDelayed(this::noteOwnRate, 30000);
-            hostRunning = true;
-            ProgramRelay.ranWith = new android.content.Intent(getIntent());
-            ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
-                    dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
-            dev.peanuts.companion.Companion.hostUp(this);   // a TV or monitor that is there: the game goes there, or asks
-            prewarmTick();   // startup shader progress
-            if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
-            if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
-            if (badDriverLine != null) Native.note(badDriverLine);   // PEANUTS: a known bad driver build (KnownDrivers)
-            Native.note(GameLaunchPolicy.formatGameSourceNote(game, nupFd, Nup.isNup(game), dev.peanuts.build.NspDirect.isDirect(game), romfs, packDir));   // PEANUTS: direct NSP/XCI label
-            Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
-            if (cheatNote != null) Native.note(cheatNote);
-            // -PnxGenericHost=true loads libnxhost.so (one for every title), not libnxhost_<id>.so
-            Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "), host " + (BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + id + ".so") + "; " + name + " " + id + " version " + pack.version);
-            Native.note(dev.peanuts.build.PnkNative.logLine());   // the Rust library's version, or [RED] when the APK lacks it
-            Native.note("device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]
-                    + "; game " + game + "; pack " + packDir);
-            if (envProblem != null) Native.note("[RED] env.txt: " + envProblem);
-            if (aocLine != null) Native.note(aocLine);
-            for (String n : aocProblems) Native.note(n);
-            for (String n : versionNotes(game, pack, id)) Native.note(n);   // game versions, the pack's maker, each DLC's title ID and version (RunVersions)
-            String unsignedKit = dev.peanuts.build.Kits.runNote(this, id, packDir);   // a pack built with an unsigned build kit says so in the run log's start lines
-            if (unsignedKit != null) Native.note(unsignedKit);
-            for (String n : compat.notes) Native.note(n);   // a kit's fix table left out, and why
-            if (readinessEnv > 0) Native.note("[nxlaunch] readiness check: ran with the game's " + readinessEnv + " environment lines (all but the paths), set before the GPU driver's first device");
-            for (String n : unknownNotes) Native.note(n);
-            for (String n : quietNotes) Native.note(n);
-            { String t = dev.peanuts.smooth.DevView.startToast(this, unknownNotes); if (t != null) android.widget.Toast.makeText(this, t.replace("[RED] ", ""), android.widget.Toast.LENGTH_LONG).show(); }   // Developer view off: a switch nothing reads goes to the log only
-            if (!refused.isEmpty()) {
-                String msg = GameLaunchPolicy.formatRefusedEnvMessage(refused, testApp());
-                Native.note("[RED] env: " + msg);
-                if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // Developer view off: the log only
+            String[] launchEnv = env.toArray(new String[0]);
+            GameLaunchPolicy.startHost(() -> Native.start(args, launchEnv, log.getPath(), files.getPath()), () -> hostRunning = true);
+            GameLaunchPolicy.optional("rumble", () -> {
+                // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
+                // setup lines reach the game's log. Pads registered before get their vibrator now
+                if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } }
+            }, Native::note);
+            GameLaunchPolicy.optional("rate detection", () -> ui.postDelayed(this::noteOwnRate, 30000), Native::note);
+            GameLaunchPolicy.optional("program relay", () -> {
+                ProgramRelay.ranWith = new android.content.Intent(getIntent());
+                ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
+                        dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
+            }, Native::note);
+            GameLaunchPolicy.optional("companion display", () -> dev.peanuts.companion.Companion.hostUp(this), Native::note);
+            GameLaunchPolicy.optional("prewarm progress", this::prewarmTick, Native::note);
+            try {
+                String warning = GameLaunchPolicy.driverWarning(probeDriverEnv, launchEnv);
+                if (warning != null) Native.note(warning);
+                if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
+                if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
+                if (badDriverLine != null) Native.note(badDriverLine);   // PEANUTS: a known bad driver build (KnownDrivers)
+                Native.note(GameLaunchPolicy.formatGameSourceNote(game, nupFd, Nup.isNup(game), dev.peanuts.build.NspDirect.isDirect(game), romfs, packDir));   // PEANUTS: direct NSP/XCI label
+                Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
+                if (cheatNote != null) Native.note(cheatNote);
+                // -PnxGenericHost=true loads libnxhost.so (one for every title), not libnxhost_<id>.so
+                Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "), host " + (BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + id + ".so") + "; " + name + " " + id + " version " + pack.version);
+                Native.note(dev.peanuts.build.PnkNative.logLine());   // the Rust library's version, or [RED] when the APK lacks it
+                Native.note("device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]
+                        + "; game " + game + "; pack " + packDir);
+                if (envProblem != null) Native.note("[RED] env.txt: " + envProblem);
+                if (aocLine != null) Native.note(aocLine);
+                for (String n : aocProblems) Native.note(n);
+                for (String n : versionNotes(game, pack, id)) Native.note(n);   // game versions, the pack's maker, each DLC's title ID and version (RunVersions)
+                String unsignedKit = dev.peanuts.build.Kits.runNote(this, id, packDir);   // a pack built with an unsigned build kit says so in the run log's start lines
+                if (unsignedKit != null) Native.note(unsignedKit);
+                for (String n : compat.notes) Native.note(n);   // a kit's fix table left out, and why
+                if (readinessEnv > 0) Native.note("[nxlaunch] readiness check: ran with the game's " + readinessEnv + " environment lines (all but the paths), set before the GPU driver's first device");
+                for (String n : unknownNotes) Native.note(n);
+                for (String n : quietNotes) Native.note(n);
+                { String t = dev.peanuts.smooth.DevView.startToast(this, unknownNotes); if (t != null) android.widget.Toast.makeText(this, t.replace("[RED] ", ""), android.widget.Toast.LENGTH_LONG).show(); }   // Developer view off: a switch nothing reads goes to the log only
+                if (!refused.isEmpty()) {
+                    String msg = GameLaunchPolicy.formatRefusedEnvMessage(refused, testApp());
+                    Native.note("[RED] env: " + msg);
+                    if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // Developer view off: the log only
+                }
+                if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
+                Native.note("frame generation: " + (Lsfg.on(this, id) ? "on, " + Lsfg.backendOf(this, id) : "off") + "; " + Lsfg.note);
+                Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
+                Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
+                if (resNote != null) Native.note(resNote);
+                if (shapeNote != null) Native.note(shapeNote);
+                if (langNote != null) Native.note(langNote);   // #639
+                for (String n : advNotes) Native.note(n);
+                if (sceneNote != null) Native.note(sceneNote);
+            } catch (RuntimeException e) {
+                android.util.Log.w("nxlaunch", "[RED] launch notes failed", e);
             }
-            if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
-            Native.note("frame generation: " + (Lsfg.on(this, id) ? "on, " + Lsfg.backendOf(this, id) : "off") + "; " + Lsfg.note);
-            Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
-            Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
-            if (resNote != null) Native.note(resNote);
-            if (shapeNote != null) Native.note(shapeNote);
-            if (langNote != null) Native.note(langNote);   // #639
-            for (String n : advNotes) Native.note(n);
-            if (sceneNote != null) Native.note(sceneNote);
             input = Native.hasInput();
             started = true;
             hostSetup();
