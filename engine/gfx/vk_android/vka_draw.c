@@ -232,7 +232,8 @@ static uint32_t g_draw_caps;   // the PN_VKB_DRAW_* that are the device's or the
 uint32_t g_diag;   // the diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin; 0 = none: nothing is called for a draw, a descriptor or a pass
 static void ovl_read(uint32_t cls, uint64_t addr, uint64_t size) { if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_read(cls, addr, size); }   // DM_NVN_OVERLAP_STATS, DM_NVN_TAIL_RELEASE
 static void ub_trk_add(uint32_t cls, uint64_t addr, uint64_t size) {   // cls: PN_VKB_READ_*
-    pn_rg_ubtrk_add(&g_ub_trk, addr, size);
+    if (!g_ub_trk.overflow && g_ub_trk.mode > 0)
+        pn_rg_ubtrk_add(&g_ub_trk, addr, size);
     if (vka_tf_q.ended && vka_tf_q.mode >= 2) pn_vkb_tf_check(&vka_tf_q, addr, size);
     ovl_read(cls, addr, size);
 }
@@ -1913,7 +1914,9 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
         uint32_t k = g_w.n;
         VkWriteDescriptorSet *w = &g_w.w[k]; VkDescriptorBufferInfo *bi = &g_w.bi[k]; VkDescriptorImageInfo *ii = &g_w.ii[k];
         g_w.dim[k] = r[i].dim;
-        uint8_t desc = pn_pso_tbuf_atomic_desc(r[i].desc, r[i].binding, sh->tbuf_stage ? sh->tbuf_stage : sh->e->stage, sh->tbuf_ssbo_mask);
+        uint8_t desc = r[i].desc;
+        if (sh->tbuf_ssbo_mask && desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)
+            desc = pn_pso_tbuf_atomic_desc(desc, r[i].binding, sh->tbuf_stage ? sh->tbuf_stage : sh->e->stage, sh->tbuf_ssbo_mask);
         *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = r[i].binding, .dstArrayElement = r[i].elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)desc};
         int ok = 1;
         switch (desc) {

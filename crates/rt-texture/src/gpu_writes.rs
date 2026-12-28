@@ -24,7 +24,7 @@ pub const GW_WIDE_BYTES: u64 = 4u64 << 20;
 
 const GWIX_SHIFT: u32 = 12;
 const GWIX_MAX_CELLS: u64 = 64;
-const GW_COALESCE_WINDOW: usize = 16;
+const GW_COALESCE_WINDOW: usize = 64;
 const SPAN_FREE: u64 = u64::MAX;
 
 /// Kind of GPU write into guest memory.
@@ -754,6 +754,13 @@ impl PnTexGw {
                     && inner.entries[i].lo == dst
                     && inner.entries[i].hi == end
                 {
+                    if i == cur_len - 1 && (value == 0 || inner.entries[i].value != 0) {
+                        inner.entries[i].seq = inner.next_seq;
+                        inner.next_seq = inner.next_seq.saturating_add(1);
+                        self.seq.store(inner.next_seq, Ordering::Release);
+                        inner.entries[i].value |= value;
+                        return;
+                    }
                     inner.unindex_from(i);
                     let mut w = inner.entries.remove(i);
                     w.seq = inner.next_seq;
@@ -786,6 +793,13 @@ impl PnTexGw {
                             && e.hi == end
                             && e.data.len() == bytes.len()
                         {
+                            if i == cur_len - 1 {
+                                inner.entries[i].data.copy_from_slice(bytes);
+                                inner.entries[i].seq = inner.next_seq;
+                                inner.next_seq = inner.next_seq.saturating_add(1);
+                                self.seq.store(inner.next_seq, Ordering::Release);
+                                return;
+                            }
                             inner.entries[i].data.copy_from_slice(bytes);
                             inner.unindex_from(i);
                             let mut w = inner.entries.remove(i);
@@ -1352,5 +1366,83 @@ mod tests {
         // A lookup of one byte is not simply every span
         ix.query(spans[0].0, spans[0].0 + 1, spans.len(), &mut bits);
         assert!(bits.iter().map(|w| w.count_ones()).sum::<u32>() < 10);
+    }
+
+    #[test]
+    fn opaque_coalesce_covers_35_rotating_ranges() {
+        let gw = PnTexGw::new();
+        for _ in 0..4 {
+            for r in 0..35u64 {
+                unsafe {
+                    gw.add_locked(GwKind::Opaque, 0x1000_0000 + r * 0x1000, 0x100, 0, 1, None);
+                }
+            }
+        }
+        assert_eq!(unsafe { gw.len_locked() }, 35);
+        for r in 0..35u64 {
+            assert!(unsafe { gw.tbuf_pending_locked(0x1000_0000 + r * 0x1000, 0x100) });
+        }
+    }
+
+    #[test]
+    fn opaque_tail_inplace_coalesce_preserves_index_and_tbuf_transition() {
+        let gw = PnTexGw::new();
+        let addr = 0x2000_0000u64;
+        unsafe {
+            gw.add_locked(GwKind::Opaque, addr, 0x200, 0, 0, None);
+        }
+        let s1 = gw.seq();
+        unsafe {
+            gw.add_locked(GwKind::Opaque, addr, 0x200, 0, 0, None);
+        }
+        assert_eq!(unsafe { gw.len_locked() }, 1);
+        assert!(gw.seq() > s1);
+        assert!(!unsafe { gw.tbuf_pending_locked(addr, 0x200) });
+
+        let s2 = gw.seq();
+        unsafe {
+            gw.add_locked(GwKind::Opaque, addr, 0x200, 0, 1, None);
+        }
+        assert_eq!(unsafe { gw.len_locked() }, 1);
+        assert!(gw.seq() > s2);
+        assert!(unsafe { gw.tbuf_pending_locked(addr, 0x200) });
+
+        let s3 = gw.seq();
+        unsafe {
+            gw.add_locked(GwKind::Opaque, addr, 0x200, 0, 0, None);
+        }
+        assert_eq!(unsafe { gw.len_locked() }, 1);
+        assert!(gw.seq() > s3);
+        assert!(unsafe { gw.tbuf_pending_locked(addr, 0x200) });
+    }
+
+    #[test]
+    fn update_tail_inplace_coalesce_updates_bytes_and_seq() {
+        let gw = PnTexGw::new();
+        let addr = 0x3000_0000u64;
+        let first = [1u8, 2, 3, 4];
+        let second = [9u8, 8, 7, 6];
+        unsafe {
+            gw.add_locked(GwKind::Update, addr, 4, 0, 0, Some(&first));
+        }
+        let s1 = gw.seq();
+        unsafe {
+            gw.add_locked(GwKind::Update, addr, 4, 0, 0, Some(&second));
+        }
+        assert_eq!(unsafe { gw.len_locked() }, 1);
+        assert!(gw.seq() > s1);
+        let (buf, _) = unsafe {
+            gw.content_locked(
+                addr,
+                4,
+                0,
+                |_, _, out| {
+                    out.fill(0);
+                    true
+                },
+                |_, _, _| false,
+            )
+        };
+        assert_eq!(buf.as_deref(), Some(&second[..]));
     }
 }
