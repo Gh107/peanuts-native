@@ -903,6 +903,17 @@ fn most(host: &Host, now: &PnVkbAheadNow) -> u32 {
     prewarm_cap_for_ram(most, now.most_set, now.total_mb)
 }
 
+fn start_workers(threads: u32, guarded: bool, mut start_one: impl FnMut() -> bool) -> u32 {
+    if guarded {
+        guard::pn_guard_enter(PN_GUARD_PREWARM);
+    }
+    let started = (0..threads).filter(|_| start_one()).count() as u32;
+    if guarded && started == 0 {
+        guard::cancel_phase(PN_GUARD_PREWARM);
+    }
+    started
+}
+
 /// Starts the threads. `cold`: there is no pipeline cache yet, and there will be one.
 fn begin(host: &'static Host, cold: bool) {
     let now = host.c.ahead.now();
@@ -985,14 +996,15 @@ fn begin(host: &'static Host, cold: bool) {
     }
     pn_vkb_long_load();
     let mut up = run.threads.lock().unwrap_or_else(PoisonError::into_inner);
-    for _ in 0..threads {
+    *up += start_workers(threads, !now.set, || {
         add(&RUNNING);
         if start(host, c"vk-prewarm", make_list) {
-            *up += 1;
+            true
         } else {
             drop(Running);
+            false
         }
-    }
+    });
     if wait != Wait::Nothing && *up > 0 {
         let total = if wait == Wait::Used {
             used
@@ -1003,9 +1015,6 @@ fn begin(host: &'static Host, cold: bool) {
         log(&format!(
             "startup prewarm: preparing {total} pipeline keys before guest entry"
         ));
-    }
-    if *up > 0 && !now.set {
-        guard::pn_guard_enter(PN_GUARD_PREWARM);
     }
     log(&format!(
         "prewarm: {} pipeline keys made ahead on {} background threads (DM_VK_PREWARM=0 off)",
@@ -1164,6 +1173,39 @@ pub unsafe extern "C" fn pn_vkb_ahead_watch(out: *mut c_int) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guard_covers_the_first_start_and_cancels_if_none_start() {
+        let dir = std::env::temp_dir().join(format!("guard-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+        let file = dir.join(guard::file_name(1, 2, 3, None));
+        // SAFETY: the directory is terminated and the optional strings are null.
+        unsafe {
+            guard::pn_guard_open(
+                path.as_ptr(),
+                std::ptr::null(),
+                1,
+                2,
+                3,
+                std::ptr::null(),
+                true,
+            )
+        };
+        let before = std::fs::read(&file).unwrap();
+        let mut calls = 0;
+        assert_eq!(
+            start_workers(2, true, || {
+                calls += 1;
+                assert!(std::fs::read_to_string(&file).unwrap().contains("open 0"));
+                false
+            }),
+            0
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn run() -> Run {
         Run {
