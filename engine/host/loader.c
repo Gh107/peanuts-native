@@ -126,13 +126,14 @@ int dm_sdk_major(void) {
     if (major >= 0) return major;
     major = 0;
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;   // read-only data, data and bss
-        for (const char *p = b; (p = memmem(p, (size_t)(e - p), "_nnSdk-", 7)); p += 7) {
-            if (p - b < 11 || strncasecmp(p - 11, "NintendoSDK", 11)) continue;
-            const char *v = p + 7;
-            while (v < e && ((*v >= 'A' && *v <= 'Z') || (*v >= 'a' && *v <= 'z'))) v++;   // a variant name ("Generic") and its '_'
-            if (v > p + 7 && v < e && *v == '_') v++;
-            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); LOG("sdk: NintendoSDK nnSdk-%.20s (major %d)", p + 7, major); break; }
+        if (g_mod[i].key_page_off <= g_mod[i].ro_off) continue;
+        const uint8_t *b = (const uint8_t *)g_mod[i].base + g_mod[i].ro_off;
+        size_t len = g_mod[i].key_page_off - g_mod[i].ro_off;
+        PnSdkVersion v = pn_hz_sdk_version(b, len);
+        if (v.major) {
+            major = v.major;
+            size_t left = len - v.start;
+            LOG("sdk: NintendoSDK nnSdk-%.*s (major %d)", (int)(left < 20 ? left : 20), (const char *)b + v.start, major);
         }
     }
     if (!major) LOG("[RED] sdk: no SDK version string in the sdk module; SDK-dependent behaviour takes the newer SDKs' side");
@@ -146,8 +147,9 @@ int dm_sdk_ounce(void) {
     if (ounce >= 0) return ounce;
     ounce = 0;
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;
-        if (memmem(b, (size_t)(e - b), "spec: Ounce", 11)) ounce = 1;
+        if (g_mod[i].key_page_off <= g_mod[i].ro_off) continue;
+        const uint8_t *b = (const uint8_t *)g_mod[i].base + g_mod[i].ro_off;
+        if (pn_hz_sdk_ounce(b, g_mod[i].key_page_off - g_mod[i].ro_off)) ounce = 1;
     }
     if (ounce) LOG("sdk: built for the Switch 2 (spec: Ounce)");
     return ounce;
