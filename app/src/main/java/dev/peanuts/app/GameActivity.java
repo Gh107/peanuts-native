@@ -654,7 +654,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         try { return Nup.isNup(g) ? Nup.peek(g).gameMeta().languages : Nacp.languages(DumpLayout.controlDir(g)); }
         catch (IOException | RuntimeException e) { return 0; }
     }
-    private java.util.Map<String, String> probeDriverEnv;
     private int readinessEnv;   // the lines the readiness check ran with (readinessHold), for the log
 
     /** Where a user line with this key came from, for the [RED] line: the last of env.txt, the game's settings, env-<id>.txt that has it */
@@ -860,7 +859,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         genv.addAll(envLines(Prefs.gameEnv(this, id)));
         genv.addAll(quietEnv(new File(files, "env-" + id + ".txt")));
         String[] denv = Readiness.gameEnv(genv, PROTECTED);
-        probeDriverEnv = GameLaunchPolicy.driverEnv(denv);
         readinessEnv = denv.length;
         probedChoice = probedChoice(denv, id);
         overlay.setText(getIntent().getStringExtra("name") + ": checking this phone's GPU…");
@@ -1201,31 +1199,23 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             controls.setPicture(runStretch = stretch, runPictureSize = picSize);
             String[] args = {"nxhost", packDir.getPath()};
             String[] launchEnv = env.toArray(new String[0]);
-            GameLaunchPolicy.startHost(() -> Native.start(args, launchEnv, log.getPath(), files.getPath()), () -> hostRunning = true);
-            GameLaunchPolicy.optional("rumble", () -> {
-                // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
-                // setup lines reach the game's log. Pads registered before get their vibrator now
-                if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } }
-            }, Native::note);
+            GameLaunchPolicy.startHost(() -> Native.start(args, launchEnv, log.getPath(), files.getPath()), () -> {});
+            hostRunning = true;
+            ProgramRelay.ranWith = new android.content.Intent(getIntent());
+            ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
+                    dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
+            GameLaunchPolicy.optional("rumble", () -> { if (Prefs.rumble(this, id)) { rumble = new Rumble(this); rumble.own(d -> usbPads == null ? null : usbPads.motor(d)); if (!rumble.start()) rumble = null; else { processRumble = rumble; for (int p : pads) rumble.route(p); } } }, Native::note);   // Rumble: after Native.start, when DM_RUMBLE / DM_RUMBLE_GAIN are read and setup lines reach the game's log; earlier pads get their vibrator now
             GameLaunchPolicy.optional("rate detection", () -> ui.postDelayed(this::noteOwnRate, 30000), Native::note);
-            GameLaunchPolicy.optional("program relay", () -> {
-                ProgramRelay.ranWith = new android.content.Intent(getIntent());
-                ProgramRelay.ranWith.putExtra(dev.peanuts.users.WhoPlays.EXTRA,
-                        dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));   // by name: another user may be the default by then
-            }, Native::note);
             GameLaunchPolicy.optional("companion display", () -> dev.peanuts.companion.Companion.hostUp(this), Native::note);
             GameLaunchPolicy.optional("prewarm progress", this::prewarmTick, Native::note);
             try {
-                String warning = GameLaunchPolicy.driverWarning(probeDriverEnv, launchEnv);
-                if (warning != null) Native.note(warning);
                 if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
                 if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
                 if (badDriverLine != null) Native.note(badDriverLine);   // PEANUTS: a known bad driver build (KnownDrivers)
                 Native.note(GameLaunchPolicy.formatGameSourceNote(game, nupFd, Nup.isNup(game), dev.peanuts.build.NspDirect.isDirect(game), romfs, packDir));   // PEANUTS: direct NSP/XCI label
                 Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
                 if (cheatNote != null) Native.note(cheatNote);
-                // -PnxGenericHost=true loads libnxhost.so (one for every title), not libnxhost_<id>.so
-                Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "), host " + (BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + id + ".so") + "; " + name + " " + id + " version " + pack.version);
+                Native.note("nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "), host " + (BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + id + ".so") + "; " + name + " " + id + " version " + pack.version);   // -PnxGenericHost=true loads libnxhost.so (one for every title), not libnxhost_<id>.so
                 Native.note(dev.peanuts.build.PnkNative.logLine());   // the Rust library's version, or [RED] when the APK lacks it
                 Native.note("device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]
                         + "; game " + game + "; pack " + packDir);
