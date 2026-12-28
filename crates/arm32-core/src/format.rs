@@ -20,7 +20,7 @@ pub const HEADER_SIZE: u32 = 0x80;
 /// Runtime/translator ABI version (spec §2, §3, §5).
 pub const XLATE_ABI: u32 = 1;
 /// Translator output revision; bump on any change to emitted code or layout.
-pub const XLATE_REVISION: u32 = 1;
+pub const XLATE_REVISION: u32 = 2;
 /// Alignment of the `CODE` section in bytes (16 KiB-page safe).
 pub const CODE_ALIGN: u32 = 0x4000;
 /// Required alignment of non-`CODE` sections in bytes.

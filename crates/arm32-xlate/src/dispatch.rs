@@ -78,7 +78,9 @@ pub fn emit_call_push_ring(e: &mut Emitter, ret_key: u32, ret_label: Label, poll
 
 /// Emits the return-address ring check and branch for target key in `w16` (zero-extended in `x16`, spec §5.2).
 /// Falls through to `br x27` (dispatcher) on a miss. Preserves `NZCV`.
-pub fn emit_return_ring(e: &mut Emitter) {
+pub fn emit_return_ring(e: &mut Emitter, poll_stub: Label) {
+    // A full ring can hit forever after wrap. Poll before consuming the prediction.
+    emit_poll_check(e, poll_stub);
     let miss = e.new_label();
     e.ldr_uxtw(true, X17, X22, W23);
     e.eor_shifted(true, X17, X17, X16, Shift::Lsl, 0);

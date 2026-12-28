@@ -212,6 +212,70 @@ fn co12_and_co14_artifact_round_trip_and_determinism() {
 }
 
 #[test]
+fn revmap_tracks_the_instruction_that_emits_the_load() {
+    use arm32_xlate::emit_a64::{Emitter, W15, W16, X28};
+    use arm32_xlate::opt::optimize_built;
+
+    let mut load = Emitter::new();
+    load.ldr_uxtw(false, W16, X28, W15);
+    for (code, start, expected, it, optimize) in [
+        // IT EQ, LDREQ r0,[r1], SVC
+        (
+            halfwords(&[0xBF08, 0x6808, 0xDF00]),
+            BASE | 1,
+            BASE + 3,
+            0x08,
+            false,
+        ),
+        // Two NOPs, LDR r0,[r1], SVC
+        (
+            words(&[0xE320_F000, 0xE320_F000, 0xE591_0000, 0xEF00_0000]),
+            BASE,
+            BASE + 8,
+            0,
+            false,
+        ),
+        // The second CMP kills the first. Its start must survive optimization.
+        (
+            words(&[0xE350_0000, 0xE350_0001, 0xE591_0000, 0xEF00_0000]),
+            BASE,
+            BASE + 8,
+            0,
+            true,
+        ),
+    ] {
+        let mut d = discover(
+            &[image(BASE, &code)],
+            &[entry(start)],
+            &DiscoverOptions::default(),
+        );
+        if optimize {
+            let built = d.blocks.get_mut(&start).unwrap();
+            optimize_built(built);
+            assert_eq!(built.starts[..2], [0, 0]);
+        }
+        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        if optimize {
+            assert_eq!(compiled.revmap[1].key, BASE + 4);
+        }
+        let index = a64_words(&compiled.code)
+            .iter()
+            .position(|w| *w == load.words()[0])
+            .unwrap();
+        let record = compiled
+            .revmap
+            .iter()
+            .rev()
+            .find(|r| r.code_off <= index as u32 * 4)
+            .unwrap();
+        assert_eq!(
+            (record.key, record.it_state, record.kind),
+            (expected, it, RevmapKind::Insn as u8)
+        );
+    }
+}
+
+#[test]
 fn co14_golden_artifact_hash_pinned() {
     // carry-over: #3332 pack_arm32.py (CO-14: golden artifact hash forces XLATE_REVISION bump on codegen changes)
     let a32 = words(&[
@@ -280,9 +344,9 @@ fn co14_golden_artifact_hash_pinned() {
     let got = sha256(&art);
     // Pinned SHA-256 of the deterministic v1 artifact (bump XLATE_REVISION when intentionally changing codegen).
     const GOLDEN: [u8; 32] = [
-        0xA8, 0x09, 0x07, 0x12, 0x85, 0x2B, 0xE5, 0xF1, 0x47, 0xAD, 0x0D, 0xAD, 0xBC, 0x05, 0x37,
-        0x98, 0xB5, 0xA9, 0xA2, 0xD0, 0xAC, 0x16, 0x87, 0xBE, 0x77, 0x5A, 0xD1, 0xD4, 0xDF, 0x01,
-        0xDE, 0x07,
+        0x5C, 0x34, 0x37, 0x26, 0x04, 0x0C, 0xFA, 0x71, 0xF5, 0x1F, 0x6E, 0x9E, 0xC2, 0xB4, 0x55,
+        0x94, 0x42, 0xCE, 0xC3, 0x5A, 0xE1, 0x8F, 0x54, 0x2A, 0x0A, 0x0B, 0x2B, 0xC3, 0xEB, 0xBF,
+        0xA1, 0xCE,
     ];
     assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
 }
@@ -472,6 +536,8 @@ mod hw {
                 sent = in(reg) x24_before,
                 options(nostack),
             );
+            // SAFETY: the table, executable buffer, ring and guest window are live, and
+            // the synthetic programs access only the mapped range or trap on alignment.
             reason_jit = enter(&mut s_jit);
             asm!(
                 "mov {after}, x24",
@@ -650,6 +716,58 @@ mod hw {
     }
 
     #[test]
+    fn co09_pending_stop_before_return_hit_preserves_ring() {
+        use arm32_core::format::EntryRecord;
+        use arm32_core::state::OFF_HALT_REQ;
+        use arm32_xlate::emit_a64::{Emitter, W17, X17, X19, X22};
+
+        // Model the full ring left by 64 calls at the same site. Bound the loop
+        // with SUBS and BXNE so a missing poll reaches SVC after 65 iterations.
+        let code = words(&[0xE250_0001, 0x112F_FF1E, 0xEF00_0000]);
+        let d = discover(
+            &[image(BASE, &code)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        let mut compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let target = compiled
+            .entries
+            .iter()
+            .find(|e| e.key == BASE)
+            .unwrap()
+            .code_off;
+        // Enter through a test stub that requests a stop *after* the dispatch poll.
+        // Jump directly to the first cached host target without a second dispatch.
+        let start = BASE + 0x100;
+        compiled.entries.push(EntryRecord {
+            key: start,
+            code_off: compiled.code.len() as u32,
+        });
+        let mut stub = Emitter::new();
+        stub.mov_imm32(W17, 1);
+        stub.str(false, W17, X19, OFF_HALT_REQ as u32);
+        stub.ldr(true, X17, X22, 0x200);
+        stub.br(X17);
+        compiled.code.extend(stub.finish().unwrap());
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+        ring.slots[..64].fill(u64::from(BASE));
+        ring.slots[64..].fill(exec.ptr as u64 + u64::from(target));
+        let mut s = GuestState::new();
+        s.r[0] = 65;
+        s.r[14] = BASE;
+        s.r[15] = start;
+        s.hash_table = table.as_ptr() as u64;
+        s.hash_shift = shift;
+        s.ring = ring.slots.as_mut_ptr() as u64;
+        // SAFETY: all targets are in exec, the table and ring remain live, no guest data access.
+        assert_eq!(unsafe { enter(&mut s) }, HaltReason::Poll);
+        assert_eq!((s.r[0], s.r[15], s.thumb), (64, BASE, 0));
+        assert_eq!((s.ring_index, s.halt_info, s.nzcv), (0, 0, 0x2000_0000));
+    }
+
+    #[test]
     fn a32_loop_and_poll_work() {
         let code = words(&[
             0xE3A0_0000, // mov r0, #0
@@ -686,7 +804,8 @@ mod hw {
         s.hash_table = table.as_ptr() as u64;
         s.ring = ring.slots.as_mut_ptr() as u64;
         s.hash_shift = shift;
-        assert_eq!(enter(&mut s), HaltReason::Poll);
+        // SAFETY: the live table and ring reference this executable ALU-only loop.
+        assert_eq!(unsafe { enter(&mut s) }, HaltReason::Poll);
         assert_eq!(s.r[15], BASE);
         assert_eq!(s.halt_info, 0);
     }
@@ -718,7 +837,8 @@ mod hw {
         let t0: u64;
         let t1: u64;
         unsafe { asm!("mrs {t}, cntvct_el0", t = out(reg) t0, options(nostack)) };
-        assert_eq!(enter(&mut s), HaltReason::Svc);
+        // SAFETY: the live table targets the counter test, which accesses no guest memory.
+        assert_eq!(unsafe { enter(&mut s) }, HaltReason::Svc);
         unsafe { asm!("mrs {t}, cntvct_el0", t = out(reg) t1, options(nostack)) };
         let got = u64::from(s.r[0]) | (u64::from(s.r[1]) << 32);
         assert!(got >= t0.wrapping_sub(100) && got <= t1.wrapping_sub(100));
@@ -767,7 +887,8 @@ mod hw {
         s.hash_table = table.as_ptr() as u64;
         s.ring = ring.slots.as_mut_ptr() as u64;
         s.hash_shift = shift;
-        assert_eq!(enter(&mut s), HaltReason::Hle);
+        // SAFETY: the live table dispatches directly to the executable HLE exit stub.
+        assert_eq!(unsafe { enter(&mut s) }, HaltReason::Hle);
         assert_eq!(s.halt_info, 77);
         assert_eq!(s.r[15], 0x5000);
         assert_eq!(s.r[14], 0x1234);
@@ -1245,6 +1366,7 @@ mod hw {
     #[test]
     fn a32_unaligned_ldm_faults() {
         let code = words(&[
+            0xE320_F000, // nop (shares a statement start with the faulting LDM)
             0xE890_000E, // ldm r0, {r1, r2, r3}
             0xEF00_0029, // svc #0x29
         ]);
@@ -1262,7 +1384,7 @@ mod hw {
         );
         assert_eq!(s.halt_reason, HaltReason::Fault as u32);
         assert_eq!(s.halt_info, 0x8002);
-        assert_eq!(s.r[15], BASE);
+        assert_eq!(s.r[15], BASE + 4);
         assert_eq!(s.r[1], 0x1111_1111);
     }
 
@@ -1624,7 +1746,8 @@ mod hw {
         s.ring = ring.slots.as_mut_ptr() as u64;
         s.hash_shift = shift;
 
-        let reason = enter(&mut s);
+        // SAFETY: the live table and ring use this code buffer and both loads are mapped.
+        let reason = unsafe { enter(&mut s) };
         unsafe {
             let _ = munmap(win as *mut c_void, win_len);
         }

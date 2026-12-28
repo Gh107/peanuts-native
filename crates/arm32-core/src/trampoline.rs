@@ -11,8 +11,22 @@ use crate::state::{GuestState, HaltReason};
 /// Entry into translated AArch32 code from Rust. Requires `ctx.it_state == 0` (spec §3.2).
 ///
 /// If `ctx.dispatcher` or `ctx.exit_stub` is 0, fills them with [`dispatcher_addr`] and [`exit_stub_addr`].
+///
+/// # Safety
+///
+/// Keep all reachable runtime resources live for the entire call. The hash table must match
+/// `hash_shift` and include the overflow slots (§5.1). Any reachable ring must be writable,
+/// private to this thread and initialized with a valid byte index (§5.2). All reachable host
+/// targets, including nonzero stub overrides, must be trusted executable code obeying §3.
+/// The guest window and fault handling must cover all guest accesses. Respect Rust aliasing
+/// and synchronization rules for the context and all mapped memory throughout execution.
+///
+/// ```compile_fail,E0133
+/// use arm32_core::{GuestState, trampoline::enter};
+/// enter(&mut GuestState::new());
+/// ```
 #[cfg(target_arch = "aarch64")]
-pub fn enter(ctx: &mut GuestState) -> HaltReason {
+pub unsafe fn enter(ctx: &mut GuestState) -> HaltReason {
     assert_eq!(
         ctx.it_state, 0,
         "cannot enter translated code inside an IT block (spec §3.2)"
@@ -23,7 +37,7 @@ pub fn enter(ctx: &mut GuestState) -> HaltReason {
     if ctx.exit_stub == 0 {
         ctx.exit_stub = exit_stub_addr();
     }
-    // SAFETY: `ctx` is a valid, 64-byte-aligned `GuestState` with initialized runtime pointers.
+    // SAFETY: the reference supplies valid aligned storage, the caller guarantees runtime resources.
     let raw = unsafe { pn_arm32_trampoline_enter(ctx as *mut GuestState) };
     HaltReason::from_u32(raw).expect("trampoline returned invalid HaltReason")
 }
@@ -288,7 +302,8 @@ mod tests {
             ctx.nzcv = 0x9000_0000;
             ctx.hash_table = table.as_ptr() as u64;
             ctx.hash_shift = shift;
-            let reason = enter(&mut ctx);
+            // SAFETY: the live empty table guarantees a miss before any guest code runs.
+            let reason = unsafe { enter(&mut ctx) };
             assert_eq!(reason, HaltReason::IndirectMiss);
             assert_eq!(ctx.halt_reason, HaltReason::IndirectMiss as u32);
             assert_eq!(ctx.halt_info, addr | u32::from(thumb));
@@ -308,7 +323,8 @@ mod tests {
         ctx.halt_req = 1;
         ctx.hash_table = table.as_ptr() as u64;
         ctx.hash_shift = shift;
-        let reason = enter(&mut ctx);
+        // SAFETY: the dispatcher polls before accessing the live empty table.
+        let reason = unsafe { enter(&mut ctx) };
         assert_eq!(reason, HaltReason::Poll);
         assert_eq!(ctx.halt_info, 0);
         assert_eq!(ctx.r[15], 0x4008);
@@ -337,7 +353,8 @@ mod tests {
         ctx.fpscr = 0x0740_0001;
         ctx.hash_table = table.as_ptr() as u64;
         ctx.hash_shift = shift;
-        let reason = enter(&mut ctx);
+        // SAFETY: the only target is the ABI test stub, which uses no ring or guest memory.
+        let reason = unsafe { enter(&mut ctx) };
         assert_eq!(reason, HaltReason::Svc);
         assert_eq!(ctx.r[0], 11);
         assert_eq!(ctx.r[1], 22);

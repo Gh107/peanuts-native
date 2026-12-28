@@ -302,12 +302,13 @@ pub fn translate_blocks(
         }
         let mut insn_at: Vec<Option<usize>> = vec![None; built.block.body.len()];
         for (ii, &st) in built.starts.iter().enumerate() {
-            if st < insn_at.len() && insn_at[st].is_none() {
+            // IT, hints and optimized-away instructions share the next owner's start.
+            // The last instruction at this index is the one that emits the statement.
+            if st < insn_at.len() {
                 insn_at[st] = Some(ii);
             }
         }
 
-        let mut last_revmap_off: Option<u32> = None;
         for (si, stmt) in built.block.body.iter().enumerate() {
             if let Some(ii) = insn_at[si] {
                 let insn = &built.insns[ii];
@@ -316,10 +317,7 @@ pub fn translate_blocks(
                 cx.cur_key = ik;
                 cx.cur_it = iit;
                 let off = cx.e.offset_bytes() as u32;
-                if last_revmap_off != Some(off) {
-                    push_revmap(&mut revmap, off, ik, iit, RevmapKind::Insn);
-                    last_revmap_off = Some(off);
-                }
+                push_revmap(&mut revmap, off, ik, iit, RevmapKind::Insn);
             }
             match stmt {
                 Stmt::Inst(inst) => {
@@ -345,7 +343,7 @@ pub fn translate_blocks(
             cx.cur_key = ik;
             cx.cur_it = lit;
             let off = cx.e.offset_bytes() as u32;
-            if last_revmap_off != Some(off) {
+            if built.starts.last() == Some(&built.block.body.len()) {
                 push_revmap(&mut revmap, off, ik, lit, RevmapKind::Insn);
             }
         }
@@ -2110,7 +2108,11 @@ impl BlockCx<'_> {
                 self.load_u32(W16, key);
                 self.alloc.free_term_dead(key, self.block.body.len());
                 match kind {
-                    JumpKind::Return => dispatch::emit_return_ring(self.e),
+                    JumpKind::Return => {
+                        let poll = self.e.new_label();
+                        dispatch::emit_return_ring(self.e, poll);
+                        self.stubs.push(BlockStub::PollHaltW16 { label: poll });
+                    }
                     JumpKind::Other => dispatch::emit_indirect_dispatch(self.e),
                 }
             }
