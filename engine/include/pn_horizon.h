@@ -4738,6 +4738,24 @@ struct PnSdkVersion pn_hz_sdk_version(const uint8_t *text, size_t len);
  */
 bool pn_hz_sdk_ounce(const uint8_t *text, size_t len);
 
+ * nn::hid::GetSixAxisSensorHandles: how many were written of the handles for a style set on an npad, which is shown to the
+ * game in `shown`. Of several styles the one shown counts.
+ *
+ * # Safety
+ *
+ * `out` must be null or valid for writes of `n` handles.
+ */
+int32_t pn_hz_six_axis_handles(uint32_t *out,
+                               int32_t n,
+                               uint32_t npad,
+                               uint32_t styles,
+                               uint32_t shown);
+
+/**
+ * The NpadStyleTag bits a handle is for, 0 for none.
+ */
+uint32_t pn_hz_six_axis_styles(uint32_t handle);
+
 /**
  * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1
  * in such a game, in handheld mode too.
