@@ -10,7 +10,8 @@
 //!   forms and `ADR` (the rule `decode::t32` documents).
 //! - **PC writes** end the block: interworking for loads, `BX` and A32 ALU writes; T32 ALU writes stay in T32.
 //! - **Faults** (spec §3.6): a single access comes before any register write, and a multiple load writes its registers
-//!   and then its base after every access.
+//!   and then its base after every access. The `MemA` forms (`LDRD`/`STRD`, `LDM`/`STM`, VFP loads and stores)
+//!   check word alignment first (spec §4.5).
 //! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
 //!
 //! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
@@ -749,6 +750,8 @@ impl Lower<'_> {
                     return End::Halt(HaltReason::Undefined, self.insn.raw);
                 }
                 let (address, wback) = self.address(&addr);
+                // two word accesses through MemA: the address must be word aligned (spec §4.5)
+                self.b.effect(Op::CheckAlign4(address));
                 if load {
                     let v = self.b.value(Op::LoadPair64(address));
                     let lo = self.b.value(Op::Lo32(v));
@@ -1446,6 +1449,14 @@ impl Lower<'_> {
             .filter(|i| regs & (1 << i) != 0)
             .map(Reg::from_bits)
             .collect();
+        // every access is a word through MemA: the lowest address must be word aligned (spec §4.5)
+        let first = if start == 0 {
+            base
+        } else {
+            let o = self.c32(start);
+            self.bin(BinOp::Add, base, o)
+        };
+        self.b.effect(Op::CheckAlign4(first));
         let mut loaded = Vec::with_capacity(list.len());
         for (i, &r) in list.iter().enumerate() {
             let off = start.wrapping_add(4 * i as u32);

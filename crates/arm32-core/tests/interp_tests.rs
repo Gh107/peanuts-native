@@ -855,3 +855,67 @@ fn vfp_t32_program() {
     assert_eq!((r.s.s(0), r.s.s(1)), (0x3F80_0000, 0x3F80_0000));
     assert_eq!((r.s.d(8), r.s.r[13]), (0xDEAD_BEEF_0BAD_F00D, STACK));
 }
+
+// ---- word alignment of the MemA forms (spec §4.5; words from clang) ----
+
+/// `LDRD`/`STRD`, `LDM`/`STM` and multi-register `PUSH`/`POP` need a word-aligned address, 8-byte alignment is not
+/// needed, and a fault leaves the registers and memory as they were. A single-register `PUSH` is `STR` (`MemU`) and
+/// may be unaligned.
+#[test]
+fn multi_word_accesses_need_word_alignment() {
+    let fault = |words: &[u32], base: u32, at: u32| {
+        let r = a32(words, |s, m| {
+            s.r[0] = base;
+            s.r[13] = base;
+            s.r[2] = 0x2222_2222;
+            m.put_words(DATA, &[1, 2, 3, 4]);
+        });
+        assert_eq!(r.halt, HaltReason::Fault, "{words:x?} at {base:#x}");
+        assert_eq!((r.s.halt_info, r.s.r[15]), (at, CODE));
+        assert_eq!((r.s.r[0], r.s.r[2], r.s.r[13]), (base, 0x2222_2222, base));
+        assert_eq!(
+            (0..4).map(|i| r.m.word(DATA + 4 * i)).collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+    };
+    fault(&[0xE1C0_20D0], DATA + 2, DATA + 2); // ldrd r2, r3, [r0]
+    fault(&[0xE1C0_20F4], DATA + 1, DATA + 5); // strd r2, r3, [r0, #4]
+    fault(&[0xE890_0006], DATA + 2, DATA + 2); // ldm r0, {r1, r2}
+    fault(&[0xE990_0006], DATA + 3, DATA + 7); // ldmib r0, {r1, r2}
+    fault(&[0xE920_0006], DATA + 9, DATA + 1); // stmdb r0!, {r1, r2}
+    fault(&[0xE92D_4010], DATA + 10, DATA + 2); // push {r4, lr}
+    fault(&[0xE8BD_4010], DATA + 2, DATA + 2); // pop {r4, lr}
+
+    // word aligned but not 8-byte aligned: fine
+    let r = a32(&[0xE1C0_20D0, 0xE990_0006], |s, m| {
+        s.r[0] = DATA + 4;
+        m.put_words(DATA, &[1, 2, 3, 4]);
+    });
+    svc(&r, 0);
+    assert_eq!((r.s.r[1], r.s.r[2], r.s.r[3]), (3, 4, 3));
+    // push {r4} is str r4, [sp, #-4]!: unaligned is allowed
+    let r = a32(&[0xE52D_4004], |s, _| {
+        s.r[13] = DATA + 7;
+        s.r[4] = 0xAABB_CCDD;
+    });
+    svc(&r, 0);
+    assert_eq!(r.s.r[13], DATA + 3);
+}
+
+#[test]
+fn t32_multi_word_accesses_need_word_alignment() {
+    let prog: &[u16] = &[0xE9D0, 0x2301, 0xE890, 0x0006, 0xDF00]; // ldrd r2, r3, [r0, #4]; ldm.w r0, {r1, r2}; svc #0
+    let go = |base: u32| {
+        t32(&[], |s, m| {
+            m.put_halfwords(CODE, prog);
+            m.put_words(DATA, &[1, 2, 3, 4]);
+            s.r[0] = base;
+        })
+    };
+    let r = go(DATA);
+    svc(&r, 0);
+    assert_eq!((r.s.r[1], r.s.r[2], r.s.r[3]), (1, 2, 3));
+    let r = go(DATA + 2);
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!((r.s.halt_info, r.s.r[15], r.s.r[2]), (DATA + 6, CODE, 0));
+}

@@ -14,7 +14,7 @@
 //! with their lowering. FP values are `f32`/`f64` in S and D registers; every FP op names its size, rounds by the
 //! FPSCR unless it says otherwise, and raises the FPSCR's cumulative flags, so it counts as an effect.
 //!
-//! Two additions to §4.2's terminators:
+//! Two terminators beyond a plain branch (spec §4.2):
 //! - [`Terminator::If`], for a conditional instruction that ends the block other than a direct branch: `BL`, `BX`,
 //!   `BLX`, a load or ALU write to the PC, `SVC`, a fallback. Its `then` may use the values of a guarded list just
 //!   before it under the same condition, which hold the instruction's own work. `CondJump` stays the form of a
