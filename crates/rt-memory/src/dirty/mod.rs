@@ -428,6 +428,15 @@ pub(crate) fn since(at: usize, len: usize, stamp: u64) -> bool {
 /// The first of the pages `first..=last` with a generation after `stamp`, or the last one.
 fn written(range: &Range, first: usize, last: usize, stamp: u64, back: bool) -> Option<usize> {
     let pages = range.pages();
+    // For a single page its stamp answers the question directly. Avoid the live
+    // setting callback and both summary loads for small texture bands.
+    if first == last {
+        return pages
+            .written
+            .get(first)
+            .filter(|w| w.load(SeqCst) > stamp)
+            .map(|_| first);
+    }
     if SKIP_CHUNKS.get().is_none_or(|skip| skip() == 0) {
         return newer(pages.written, first, last, stamp, back);
     }
@@ -704,7 +713,11 @@ pub unsafe extern "C" fn pn_mem_dirty_bounds_since(
     let Some(first) = written(range, first, last, stamp, false) else {
         return 0;
     };
-    let last = written(range, first, last, stamp, true).unwrap_or(first);
+    let last = if first == last {
+        first
+    } else {
+        written(range, first + 1, last, stamp, true).unwrap_or(first)
+    };
     *lo = range.address(first).saturating_sub(at);
     *hi = (range.address(last + 1) - at).min(len);
     1
