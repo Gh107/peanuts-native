@@ -49,3 +49,5 @@ sys_resource	0x1400000
 # The two shader libraries of the IoStore container Dungeons-Switch.utoc / .ucas (uepak.py; the PC build decodes them with unoodle, DM_OODLE_OOZ): the engine's global shaders and the game's material shaders
 shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
 shader_note	Minecraft Dungeons II shaders
+
+online_play	openpak@1.1.3.0

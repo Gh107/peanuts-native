@@ -44,3 +44,5 @@ pad_layout	full
 # ---- Shader split (shader_split.py; MonoGame effects) ----
 shader_groups	/Content/=content
 shader_note	Stardew Valley shaders
+
+online_play	openpak@1.6.15.13

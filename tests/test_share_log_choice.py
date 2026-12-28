@@ -153,6 +153,18 @@ class Wiring(unittest.TestCase):
         self.assertIn('log("prepare: the job failed at " + step + ": "', read(APP / 'main/java/dev/peanuts/build/Prepare.java'))
         self.assertIn('"progress " + step + " " + percent + " %: " + detail + " ("', read(APP / 'main/java/dev/peanuts/build/BuildService.java'))
 
+    def test_save_to_folder_writes_and_syncs(self):
+        save = body(self.ui, 'static void saveTo(Activity a, File zip) {')
+        self.assertIn('a.startActivityForResult(i, REQ_SAVE);', save)
+        self.assertNotIn('onThisDisplay', save)
+        disp = body(self.ui, 'private static android.os.Bundle onThisDisplay(Activity a) {')
+        self.assertIn('Display.DEFAULT_DISPLAY', disp)
+        self.assertIn('"wt"', self.ui)
+        self.assertIn('out.flush();', self.ui)
+        self.assertIn('.sync();', self.ui)
+        self.assertIn('written != expected', self.ui)
+        self.assertIn('DocumentsContract.deleteDocument', self.ui)
+
 
 if __name__ == '__main__':
     unittest.main()
