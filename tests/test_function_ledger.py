@@ -114,6 +114,15 @@ class Rows(unittest.TestCase):
         self.assertEqual(fl.row_problems("a.c", self.row(fate="gone", why="replaced by rt-pso"), set()), [])
         self.assertEqual(len(fl.row_problems("a.c", self.row(fate="gone", why="cleanup"), set())), 1)
 
+    def test_native_tests_require_a_real_entry_point(self):
+        for path in ("engine/host/tests/t_save_sync.c", "engine/peanuts/rt/test/nup_test.cpp",
+                     "engine/peanuts/import/tests/nsp_test.c"):
+            with self.subTest(path=path):
+                self.assertIsNone(fl.target_ok(path + "::main", "test"))
+                self.assertIsNotNone(fl.target_ok(path + "::helper", "test"))
+                self.assertIsNotNone(fl.target_ok(path + "::main", "fn"))
+        self.assertIsNotNone(fl.target_ok("engine/host/main.c::main", "test"))
+
     def test_moved_needs_a_rust_function_and_a_test_that_exist(self):
         bad = self.row(fate="moved", where="scripts/check_function_ledger.py::main", test="tests/test_function_ledger.py::Rows.test_x")
         self.assertEqual(len(fl.row_problems("a.c", bad, set())), 2)   # where is no Rust under crates/, the test does not exist

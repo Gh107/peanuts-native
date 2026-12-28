@@ -218,8 +218,13 @@ def without_comments(src: str) -> str:   # many rows name the same few files
     return parse(src)[1]
 
 
+@functools.cache
+def native_main(text: str) -> bool:
+    return any(fn == "main" for fn, _, _ in functions(flat(without_comments(text)), text))
+
+
 def target_ok(ref: str, kind: str) -> str | None:
-    """None if `path::name` names a Rust fn under crates/ (kind fn), or a test: a #[test] Rust fn or a Python test method"""
+    """None if `path::name` names a Rust fn under crates/ (kind fn), or a test: a Rust test, Python method or native test executable"""
     if "::" not in ref:
         return f"{ref!r} is not <path>::<name>"
     path, name = ref.rsplit("::", 1)
@@ -228,8 +233,15 @@ def target_ok(ref: str, kind: str) -> str | None:
         return f"{path} does not exist"
     if kind == "fn" and not (path.startswith("crates/") and p.suffix == ".rs"):
         return f"{path}: the behaviour goes to Rust under crates/"
+    if kind == "test" and p.suffix in (".c", ".cpp"):
+        if (name != "main" or not p.resolve().is_relative_to(ROOT)
+                or not {"test", "tests"}.intersection(p.resolve().relative_to(ROOT).parts)
+                or not (p.stem.startswith("t_") or p.stem.endswith("_test"))):
+            return f"{ref}: expected the main function of a native test"
+        text = p.read_text(encoding="utf-8", errors="replace")
+        return None if native_main(text) else f"{path} has no main"
     if kind == "test" and p.suffix not in (".rs", ".py"):
-        return f"{path}: a test is Rust or Python"
+        return f"{path}: expected a Rust, Python or native test"
     src = p.read_text(encoding="utf-8", errors="replace")
     leaf = name.split(".")[-1]
     if p.suffix == ".rs":
