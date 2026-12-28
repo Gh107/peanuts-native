@@ -53,6 +53,13 @@ pub const PN_VKB_INST_DIVISOR_GT1: u32 = 1 << 7;
 /// GPU conditional rendering is active.
 pub const PN_VKB_INST_COND_ACTIVE: u32 = 1 << 8;
 
+/// Private internal block flag: a non-null geometry shader is bound (never part of the C ABI).
+const INST_GEOM_SHADER: u32 = 1 << 9;
+/// Private internal block flag: a bound shader references `DMSH_VK_KIND_GMEM_LOG` (never part of the C ABI).
+const INST_GMEM_LOG: u32 = 1 << 10;
+/// `VKA_BAD_MISSING` (`vka.h`: `1u << VKA_NSTAGE`, where `VKA_NSTAGE == 8`).
+const VKA_BAD_MISSING: u32 = 1 << 8;
+
 /// Any flag that blocks instancing coalescing.
 const BLOCK_MASK: u32 = PN_VKB_INST_SHADER_RW
     | PN_VKB_INST_DRAW_ID
@@ -60,7 +67,9 @@ const BLOCK_MASK: u32 = PN_VKB_INST_SHADER_RW
     | PN_VKB_INST_TF_ON
     | PN_VKB_INST_MESH
     | PN_VKB_INST_DIVISOR_GT1
-    | PN_VKB_INST_COND_ACTIVE;
+    | PN_VKB_INST_COND_ACTIVE
+    | INST_GEOM_SHADER
+    | INST_GMEM_LOG;
 
 /// `NVN_PRIM_MESH` (`nvn_obj.h`).
 const NVN_PRIM_MESH: i32 = 0x100;
@@ -100,10 +109,12 @@ enum RejectReason {
     FirstOrCountMismatch = 11,
     IndexMismatch = 12,
     MaxBatch = 13,
+    GeomShader = 14,
+    GmemLog = 15,
 }
 
 impl RejectReason {
-    const COUNT: usize = 14;
+    const COUNT: usize = 16;
     const ALL: [Self; Self::COUNT] = [
         Self::NextOpMismatch,
         Self::NonDirectOrMesh,
@@ -119,6 +130,8 @@ impl RejectReason {
         Self::FirstOrCountMismatch,
         Self::IndexMismatch,
         Self::MaxBatch,
+        Self::GeomShader,
+        Self::GmemLog,
     ];
 
     const fn label(self) -> &'static str {
@@ -137,6 +150,8 @@ impl RejectReason {
             Self::FirstOrCountMismatch => "first_or_count_mismatch",
             Self::IndexMismatch => "index_mismatch",
             Self::MaxBatch => "max_batch",
+            Self::GeomShader => "geom_shader",
+            Self::GmemLog => "gmem_log",
         }
     }
 }
@@ -485,6 +500,12 @@ fn flags_reject_reason(flags: u32) -> Option<RejectReason> {
     }
     if (flags & PN_VKB_INST_DIVISOR_GT1) != 0 {
         return Some(RejectReason::DivisorGt1);
+    }
+    if (flags & INST_GEOM_SHADER) != 0 {
+        return Some(RejectReason::GeomShader);
+    }
+    if (flags & INST_GMEM_LOG) != 0 {
+        return Some(RejectReason::GmemLog);
     }
     if (flags & PN_VKB_INST_SHADER_RW) != 0 {
         return Some(RejectReason::ShaderRw);
@@ -952,24 +973,30 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
     }
     let mut known = true;
     let mut divisor_checked = !any_divisor_gt1;
+    // `nn::gfx` binds graphics programs with `0x1f` (`ALL_GRAPHICS_BITS`), so all 5 stage slots
+    // commonly hold the same serial. Cache the last resolved program to lock `PROGRAMS` once.
+    let mut last_prog: Option<(u64, PnVkbProgramShaders)> = None;
     for (st, &serial) in prog_serials.iter().enumerate() {
         if serial == 0 || (st == 1 && state.rast_discard != 0) {
             continue;
         }
-        // Conservatively refuse geometry shader draws (primitive emission / claim buffer / writes).
-        if st == 2 {
-            flags |= PN_VKB_INST_SHADER_RW;
-            break;
-        }
-        let mut ps = MaybeUninit::<PnVkbProgramShaders>::uninit();
-        // SAFETY: ps is writable.
-        if !unsafe { pn_vkb_program_find(serial, ps.as_mut_ptr()) } {
-            known = false;
-            break;
-        }
-        // SAFETY: pn_vkb_program_find returned true so ps is initialized.
-        let ps = unsafe { ps.assume_init() };
-        if ps.bad != 0 {
+        let ps = match last_prog {
+            Some((cached_serial, cached_ps)) if cached_serial == serial => cached_ps,
+            _ => {
+                let mut found = MaybeUninit::<PnVkbProgramShaders>::uninit();
+                // SAFETY: `found` is writable.
+                if !unsafe { pn_vkb_program_find(serial, found.as_mut_ptr()) } {
+                    known = false;
+                    break;
+                }
+                // SAFETY: `pn_vkb_program_find` returned true so `found` is initialized.
+                let found = unsafe { found.assume_init() };
+                last_prog = Some((serial, found));
+                found
+            }
+        };
+        // Match `vka_draw.c::resolve()`: reject when this stage or VKA_BAD_MISSING is flagged.
+        if (ps.bad & ((1u32 << st) | VKA_BAD_MISSING)) != 0 {
             known = false;
             break;
         }
@@ -984,6 +1011,11 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
                 break;
             }
             continue;
+        }
+        // Only refuse geometry shaders when the program actually has a non-null GS module.
+        if st == 2 {
+            flags |= INST_GEOM_SHADER;
+            break;
         }
         // SAFETY: resolved shaders live for the life of the process.
         let sh = unsafe { &*sh_ptr };
@@ -1024,14 +1056,16 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
                 known = false;
                 break;
             }
-            if (b.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0
-                || b.kind == DMSH_VK_KIND_GMEM_LOG
-            {
+            if b.kind == DMSH_VK_KIND_GMEM_LOG {
+                flags |= INST_GMEM_LOG;
+                break;
+            }
+            if (b.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
                 flags |= PN_VKB_INST_SHADER_RW;
                 break;
             }
         }
-        if !known || (flags & PN_VKB_INST_SHADER_RW) != 0 {
+        if !known || (flags & (PN_VKB_INST_SHADER_RW | INST_GEOM_SHADER | INST_GMEM_LOG)) != 0 {
             break;
         }
     }
@@ -1975,5 +2009,166 @@ mod tests {
         assert_ne!(flags & PN_VKB_INST_TF_ON, 0);
         assert_ne!(flags & PN_VKB_INST_DIVISOR_GT1, 0);
         assert_eq!(flags & PN_VKB_INST_STATE_KNOWN, 0);
+    }
+
+    fn make_test_shader(
+        key: u64,
+        stage: u8,
+        binds: Vec<rt_pso::module::library::Bind>,
+    ) -> *mut crate::pipeline::shaders::PnVkbReplayShader {
+        let entry = Box::leak(Box::new(crate::facts::PnVkbEntry {
+            key,
+            stage,
+            bind_count: u16::try_from(binds.len()).expect("bind_count fits u16"),
+            ..Default::default()
+        }));
+        let binds_ptr = if binds.is_empty() {
+            std::ptr::null()
+        } else {
+            Box::leak(binds.into_boxed_slice()).as_ptr().cast()
+        };
+        let mut sh: crate::pipeline::shaders::PnVkbReplayShader =
+            unsafe { MaybeUninit::zeroed().assume_init() };
+        sh.drawn.shader.key = key;
+        sh.drawn.shader.entry = entry;
+        sh.drawn.shader.binds = binds_ptr;
+        Box::into_raw(Box::new(sh))
+    }
+
+    fn make_test_bind(kind: u8, flags: u8) -> rt_pso::module::library::Bind {
+        let mut b: rt_pso::module::library::Bind = unsafe { MaybeUninit::zeroed().assume_init() };
+        b.kind = kind;
+        b.flags = flags;
+        b
+    }
+
+    #[test]
+    fn nn_gfx_all_graphics_bits_without_gs_coalesces() {
+        let vs_key = 0xdead_cafe_4200_0001u64;
+        let fs_key = 0xdead_cafe_4200_0002u64;
+        let serial = 0x4200_0000_0000_0001u64;
+        let clean = spv_module(&[]);
+        note_shader_spv(vs_key, &clean, &[]);
+        note_shader_spv(fs_key, &clean, &[]);
+        let vs = make_test_shader(vs_key, 0, Vec::new());
+        let fs = make_test_shader(fs_key, 4, Vec::new());
+        let mut ps = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: 0,
+        };
+        ps.shaders[0] = vs;
+        ps.shaders[1] = fs;
+        // SAFETY: `ps` references leaked shaders valid for the process lifetime.
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(serial, &ps) };
+
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let serials = [serial; 5];
+        let flags = derive_state_flags(&st, &serials, 0);
+        assert_ne!(flags & PN_VKB_INST_STATE_KNOWN, 0);
+        assert_eq!(flags & BLOCK_MASK, 0);
+        assert_eq!(flags_reject_reason(flags), None);
+
+        let mut buf = Vec::new();
+        push_rec(&mut buf, OP_DRAW, &base_draw(0, 1));
+        push_rec(&mut buf, OP_DRAW, &base_draw(1, 1));
+        push_end(&mut buf);
+        let mut out = base_draw(0, 0);
+        let mut adv = 0usize;
+        // SAFETY: `buf` contains two valid OP_DRAW records plus OP_END.
+        let merged = unsafe {
+            pn_vkb_instance_coalesce(
+                buf.as_ptr(),
+                &st,
+                serials.as_ptr(),
+                0,
+                (&raw mut out).cast(),
+                &mut adv,
+            )
+        };
+        assert_eq!(merged, 2);
+        assert_eq!(out.instances, 2);
+        assert!(adv > 0);
+    }
+
+    #[test]
+    fn real_geometry_shader_rejects_as_geom_shader() {
+        let vs_key = 0xdead_cafe_4200_0011u64;
+        let fs_key = 0xdead_cafe_4200_0012u64;
+        let gs_key = 0xdead_cafe_4200_0013u64;
+        let serial = 0x4200_0000_0000_0002u64;
+        let clean = spv_module(&[]);
+        note_shader_spv(vs_key, &clean, &[]);
+        note_shader_spv(fs_key, &clean, &[]);
+        note_shader_spv(gs_key, &clean, &[]);
+        let mut ps = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: 0,
+        };
+        ps.shaders[0] = make_test_shader(vs_key, 0, Vec::new());
+        ps.shaders[1] = make_test_shader(fs_key, 4, Vec::new());
+        ps.shaders[2] = make_test_shader(gs_key, 3, Vec::new());
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(serial, &ps) };
+
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let flags = derive_state_flags(&st, &[serial; 5], 0);
+        assert_ne!(flags & INST_GEOM_SHADER, 0);
+        assert_eq!(flags_reject_reason(flags), Some(RejectReason::GeomShader));
+    }
+
+    #[test]
+    fn gmem_log_binding_rejects_as_gmem_log() {
+        let vs_key = 0xdead_cafe_4200_0021u64;
+        let fs_key = 0xdead_cafe_4200_0022u64;
+        let serial = 0x4200_0000_0000_0003u64;
+        let clean = spv_module(&[]);
+        note_shader_spv(vs_key, &clean, &[]);
+        note_shader_spv(fs_key, &clean, &[]);
+        let mut ps = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: 0,
+        };
+        ps.shaders[0] = make_test_shader(vs_key, 0, Vec::new());
+        ps.shaders[1] = make_test_shader(
+            fs_key,
+            4,
+            vec![make_test_bind(DMSH_VK_KIND_GMEM_LOG, DMSH_VK_BF_RW)],
+        );
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(serial, &ps) };
+
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let flags = derive_state_flags(&st, &[serial; 5], 0);
+        assert_ne!(flags & INST_GMEM_LOG, 0);
+        assert_eq!(flags & PN_VKB_INST_SHADER_RW, 0);
+        assert_eq!(flags_reject_reason(flags), Some(RejectReason::GmemLog));
+    }
+
+    #[test]
+    fn bad_flag_on_active_stage_fails_closed() {
+        let vs_key = 0xdead_cafe_4200_0031u64;
+        let serial_stage = 0x4200_0000_0000_0004u64;
+        let serial_missing = 0x4200_0000_0000_0005u64;
+        let clean = spv_module(&[]);
+        note_shader_spv(vs_key, &clean, &[]);
+        let vs = make_test_shader(vs_key, 0, Vec::new());
+
+        let mut ps_stage = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: 1u32 << 0,
+        };
+        ps_stage.shaders[0] = vs;
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(serial_stage, &ps_stage) };
+
+        let mut ps_missing = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: VKA_BAD_MISSING,
+        };
+        ps_missing.shaders[0] = vs;
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(serial_missing, &ps_missing) };
+
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let f1 = derive_state_flags(&st, &[serial_stage; 5], 0);
+        assert_eq!(f1 & PN_VKB_INST_STATE_KNOWN, 0);
+        let f2 = derive_state_flags(&st, &[serial_missing; 5], 0);
+        assert_eq!(f2 & PN_VKB_INST_STATE_KNOWN, 0);
     }
 }
