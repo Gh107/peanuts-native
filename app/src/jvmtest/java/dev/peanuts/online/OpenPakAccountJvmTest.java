@@ -204,9 +204,9 @@ public final class OpenPakAccountJvmTest {
             } else if ("/api/v1/network/profile".equals(path)) {
                 String hash = caHashGood.get() == 1 ? caSha : "0000000000000000000000000000000000000000000000000000000000000000";
                 sendJson(ex, 200, "{\"version\":1,\"platform\":\"switch\",\"server\":{\"address\":\"198.51.100.20\"},"
-                        + "\"overrides\":{\"nncs2-lp1.n.n.srv.nintendo.net\":\"198.51.100.21\"},"
                         + "\"ca\":{\"url\":\"" + base + "/api/v1/network/ca.pem\",\"sha256\":\"" + hash + "\"},"
-                        + "\"redirect\":{\"suffixes\":[\".nintendo.net\",\".evil.example\"],\"exact\":[\"api.nintendo.com\",\"bad.example\"]}}");
+                        + "\"redirect\":{\"suffixes\":[\".nintendo.net\",\".evil.example\"],\"exact\":[\"api.nintendo.com\",\"bad.example\"],"
+                        + "\"overrides\":{\"nncs2-lp1.n.n.srv.nintendo.net\":\"198.51.100.21\"}}}");
             } else if ("/api/v1/network/ca.pem".equals(path)) {
                 send(ex, 200, "application/x-pem-file", FAKE_CA.getBytes(StandardCharsets.UTF_8));
             } else {

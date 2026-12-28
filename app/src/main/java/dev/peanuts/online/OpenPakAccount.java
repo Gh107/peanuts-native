@@ -558,13 +558,14 @@ final class OpenPakAccount {
         Map<String, Object> serverObj = NextendoJson.obj(pr.json, "server");
         String serverHost = serverObj == null ? null : NextendoJson.str(serverObj, "address", 128);
         if (!RustendoAccount.validHostOrIp(serverHost)) return null;
-        Map<String, Object> overrides = NextendoJson.obj(pr.json, "overrides");
+        Map<String, Object> redirect = NextendoJson.obj(pr.json, "redirect");
+        Map<String, Object> overrides = redirect == null ? null : NextendoJson.obj(redirect, "overrides");
+        if (overrides == null) overrides = NextendoJson.obj(pr.json, "overrides");
         String natHost = overrides == null ? null : NextendoJson.str(overrides, NAT_HOST_KEY, 128);
         if (natHost != null && !RustendoAccount.validHostOrIp(natHost)) natHost = null;
 
         List<String> suffixes = new ArrayList<>();
         List<String> exact = new ArrayList<>();
-        Map<String, Object> redirect = NextendoJson.obj(pr.json, "redirect");
         if (redirect != null) {
             filterList(redirect.get("suffixes"), ceiling.switchFamilies, suffixes);
             filterList(redirect.get("exact"), ceiling.switchFamilies, exact);

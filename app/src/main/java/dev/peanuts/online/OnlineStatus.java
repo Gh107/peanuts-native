@@ -110,6 +110,16 @@ public final class OnlineStatus {
     public static OnlineStatus decideForProvider(String providerId, boolean app, boolean signedIn, String onlinePlay,
             boolean requiresCatalog, boolean catalogRead, Game catalogGame, String installed, long tokenMsLeft, Reason refused,
             String latestProfileVersion) {
+        return decideForProvider(providerId, app, signedIn, onlinePlay, requiresCatalog, catalogRead, catalogGame, installed,
+                tokenMsLeft, MIN_TOKEN_MS, refused, latestProfileVersion);
+    }
+
+    /**
+     * Provider-aware decision with an explicit minimum remaining game-token lifetime ({@code minTokenMs}).
+     */
+    public static OnlineStatus decideForProvider(String providerId, boolean app, boolean signedIn, String onlinePlay,
+            boolean requiresCatalog, boolean catalogRead, Game catalogGame, String installed, long tokenMsLeft,
+            long minTokenMs, Reason refused, String latestProfileVersion) {
         OnlinePlayRow row = OnlinePlayRow.parse(onlinePlay);
         boolean offered = row.supports(providerId);
         boolean tested = offered && row.tested;
@@ -125,7 +135,7 @@ public final class OnlineStatus {
         else if (installed == null || installed.trim().isEmpty()) r = Reason.BUILD_UNKNOWN;
         else if (effectiveGame != null && !accepts(effectiveGame, installed)) r = Reason.NEEDS_UPDATE;
         else if (refused != null && refused.refusal()) r = refused;
-        else if (tokenMsLeft < MIN_TOKEN_MS) r = Reason.NO_GAME_TOKEN;
+        else if (tokenMsLeft < minTokenMs) r = Reason.NO_GAME_TOKEN;
         else r = Reason.AVAILABLE;
         return new OnlineStatus(r, offered, tested, version);
     }

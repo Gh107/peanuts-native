@@ -249,22 +249,49 @@ pub unsafe extern "C" fn pn_rt_online_host_matches_redirect(
     .unwrap_or(false)
 }
 
+/// Explicit per-provider policy separation for online host token formatting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnlineProviderKind {
+    Rustendo,
+    OpenPak,
+    Nextendo,
+}
+
+impl OnlineProviderKind {
+    pub(crate) fn from_id(provider: &str) -> Self {
+        let p = provider.trim();
+        if p.eq_ignore_ascii_case("openpak") {
+            Self::OpenPak
+        } else if p.eq_ignore_ascii_case("rustendo") {
+            Self::Rustendo
+        } else {
+            Self::Nextendo
+        }
+    }
+
+    pub(crate) fn token_kid(self) -> &'static CStr {
+        match self {
+            Self::OpenPak => c"openpak-baas-key-1",
+            Self::Rustendo | Self::Nextendo => c"nextendo-baas-key-1",
+        }
+    }
+
+    pub(crate) fn token_claim(self) -> &'static CStr {
+        match self {
+            Self::OpenPak => c"openpak",
+            Self::Rustendo | Self::Nextendo => c"nnex",
+        }
+    }
+}
+
 /// Returns the BAAS JWT `kid` header value for the given online provider ID.
 pub fn token_kid_for_provider(provider: &str) -> &'static CStr {
-    if provider.trim().eq_ignore_ascii_case("openpak") {
-        c"openpak-baas-key-1"
-    } else {
-        c"nextendo-baas-key-1"
-    }
+    OnlineProviderKind::from_id(provider).token_kid()
 }
 
 /// Returns the BAAS JWT custom token claim name for the given online provider ID.
 pub fn token_claim_for_provider(provider: &str) -> &'static CStr {
-    if provider.trim().eq_ignore_ascii_case("openpak") {
-        c"openpak"
-    } else {
-        c"nnex"
-    }
+    OnlineProviderKind::from_id(provider).token_claim()
 }
 
 /// C ABI wrapper for [`token_kid_for_provider`].
@@ -399,6 +426,11 @@ mod tests {
                 assert_eq!(got_kid, want_kid);
                 assert_eq!(got_claim, want_claim);
             };
+            assert_eq!(OnlineProviderKind::from_id("openpak"), OnlineProviderKind::OpenPak);
+            assert_eq!(OnlineProviderKind::from_id(" OpenPak "), OnlineProviderKind::OpenPak);
+            assert_eq!(OnlineProviderKind::from_id("rustendo"), OnlineProviderKind::Rustendo);
+            assert_eq!(OnlineProviderKind::from_id("nextendo"), OnlineProviderKind::Nextendo);
+            assert_eq!(OnlineProviderKind::from_id(""), OnlineProviderKind::Nextendo);
             check(c"openpak".as_ptr(), "openpak-baas-key-1", "openpak");
             check(c"OpenPak".as_ptr(), "openpak-baas-key-1", "openpak");
             check(c"rustendo".as_ptr(), "nextendo-baas-key-1", "nnex");

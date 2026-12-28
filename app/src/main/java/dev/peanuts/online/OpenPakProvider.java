@@ -35,7 +35,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     private static final String TAG = "peanuts-online";
     private static final String CA_FILE = "ca.pem";
     private static final String NET_CFG_FILE = "netcfg.json";
-    private static final int NET_CFG_SCHEMA = 2;
+    private static final int NET_CFG_SCHEMA = 3;
     private static final String CEILING_PREF = "openpak_ceiling_version";
     private static final long NET_CFG_TTL_MS = 6 * 3600_000L;
 
