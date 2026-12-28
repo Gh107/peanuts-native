@@ -35,8 +35,7 @@ static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
 }
 // Shake (DM_BTN_SHAKE on any player 1 path): whole side-to-side cycles on the guest clock, so the controller always comes back to rest. A press starts a shake (or continues one still
 // finishing), holding keeps shaking, and a release lets the current cycle finish: a tap of one frame is still one whole shake
-#define SHAKE_HZ 6.0
-static const uint64_t SHAKE_CYCLE_NS = (uint64_t)(1e9 / SHAKE_HZ);
+static const uint64_t SHAKE_CYCLE_NS = (uint64_t)(1e9 / PN_SIX_AXIS_SHAKE_HZ);
 static _Atomic uint64_t g_shake_t0, g_shake_end;   // the current shake's start and end; end = UINT64_MAX while held
 static _Atomic int g_shake_on;
 static void shake_note(void) {
@@ -683,16 +682,12 @@ HLE_FORCE_BIG("_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultI
     DM_APPLET("controller support");
     return ctrl_support(info, arg);
 }
-// Six-axis sensor (accelerometer + gyroscope) of the connected controller. SixAxisSensorState (0x60): acceleration in G, angular velocity in revolutions / s, angle in revolutions,
-// direction = the controller's three axes. At rest it lies flat: gravity (0, 0, -1), no rotation, the identity direction. While shaking (DM_BTN_SHAKE: the iPhone shaken, DmGamepad.m;
-// Space on the Mac; DM_KEYS Shake) it moves side to side, x acceleration ±SHAKE_G with a yaw of ±SHAKE_REV, in whole cycles that end where they began. Samples are 5 ms apart on the
+// Six-axis sensor (accelerometer + gyroscope) of the connected controller; what a state holds is Rust's (pn_hz_six_axis_state, crates/rt-horizon/src/motion_sample.rs). At rest the controller
+// lies flat. While shaking (DM_BTN_SHAKE: the iPhone shaken, DmGamepad.m; Space on the Mac; DM_KEYS Shake) it moves side to side. Samples are 5 ms apart on the
 // guest clock, as the sensor's 200 Hz, and numbered by time, so a history read returns the samples at those times. Super Mario Odyssey reads all 16 entries of GetSixAxisSensorStates
 // whatever count comes back (main+0x93fd84), takes the newest entry's acceleration for its swing detection (main+0x626244) and its angular velocity, angle and direction (main+0x5d72d4)
-typedef struct { int64_t delta_ns, sampling; float acc[3], gyro[3], angle[3], dir[9]; uint32_t attributes, _pad; } SixAxisState;
-_Static_assert(sizeof(SixAxisState) == 0x60, "SixAxisState");
-enum { SIX_PERIOD_NS = 5000000 };
-#define SHAKE_G 3.0
-#define SHAKE_REV 1.5
+typedef PnSixAxisState SixAxisState;
+enum { SIX_PERIOD_NS = PN_SIX_AXIS_PERIOD_NS };
 static int shaking(uint64_t t) { return t >= atomic_load(&g_shake_t0) && t < atomic_load(&g_shake_end); }
 // Live motion (dm_motion_set: a controller's gyro and accelerometer, front_mac.m / DmGamepad.m through motion_apple.h; dm_motion_set_switch: the iPhone's own, already in the
 // Switch frame, DmGamepad.m): while a player's samples keep arriving (within
@@ -810,27 +805,11 @@ static int motion_live_hist(int p, PnMotion *out, int n) {
     live_motion *m = n > 0 ? motion_source(p, &now) : NULL;
     return m ? motion_hist(m, out, n) : 0;
 }
-static void six_sample_live(SixAxisState *s, int64_t samp, const PnMotion *ms, int shakes) {
-    memset(s, 0, sizeof *s);
+// One state, of a live motion or (ms NULL) of the controller lying flat
+static void six_sample(SixAxisState *s, int64_t samp, const PnMotion *ms, int shakes) {
     uint64_t t = (uint64_t)samp * SIX_PERIOD_NS;
-    s->delta_ns = SIX_PERIOD_NS; s->sampling = samp; s->attributes = 1;
-    pn_hz_motion_fill(ms, s->acc, s->gyro, s->angle, s->dir);
-    if (shakes && shaking(t)) s->acc[0] += (float)(SHAKE_G * sin(2 * M_PI * SHAKE_HZ * (double)(t - atomic_load(&g_shake_t0)) / 1e9));
-}
-static void six_sample(SixAxisState *s, int64_t samp, int shakes) {
-    memset(s, 0, sizeof *s);
-    uint64_t t = (uint64_t)samp * SIX_PERIOD_NS;
-    s->delta_ns = SIX_PERIOD_NS; s->sampling = samp; s->attributes = 1;   // IsConnected
-    s->acc[2] = -1;
-    double yaw = 0;
-    if (shakes && shaking(t)) {
-        double ph = 2 * M_PI * SHAKE_HZ * (double)(t - atomic_load(&g_shake_t0)) / 1e9;
-        s->acc[0] = (float)(SHAKE_G * sin(ph));
-        s->gyro[2] = (float)(SHAKE_REV * sin(ph));
-        yaw = SHAKE_REV / (2 * M_PI * SHAKE_HZ) * (1 - cos(ph)); s->angle[2] = (float)yaw;
-    }
-    float c = (float)cos(2 * M_PI * yaw), sn = (float)sin(2 * M_PI * yaw);
-    s->dir[0] = c; s->dir[1] = sn; s->dir[3] = -sn; s->dir[4] = c; s->dir[8] = 1;
+    int64_t shake = shakes && shaking(t) ? (int64_t)(t - atomic_load(&g_shake_t0)) : -1;
+    pn_hz_six_axis_state(s, samp, ms, shake);
 }
 // SixAxisSensorHandle: byte 0 the style's bit number, byte 1 the npad id, byte 2 the device (left / right Joy-Con of a pair). The styles made of two Joy-Cons (handheld, dual) have
 // two sensors, the others one. A handle reads as connected while its controller is connected in that style; otherwise its entries are zero (not connected) and the count 0.
@@ -845,10 +824,10 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     PnMotion ms;
     if (motion_live(pl, &ms)) {
         enum { HN = 40 }; PnMotion hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;   // each entry is the sample of its time (motion_live_hist), not the newest
-        for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
+        for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
         return n;
     }
-    for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, shakes);
+    for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, NULL, shakes);
     return n;
 }
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", "six-axis sensor handles: two for handheld / dual Joy-Cons, one otherwise",

@@ -108,6 +108,7 @@ pub mod mii;
 #[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
 mod mods;
 pub mod motion;
+pub mod motion_sample;
 pub mod movie_aac;
 pub mod movie_av1;
 /// cbindgen:ignore
