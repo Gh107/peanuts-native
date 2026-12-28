@@ -1207,7 +1207,10 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
                 im->serial = t->serial;
                 pn_vkb_vpool_spill_invalidate_serial(t->serial);
             }
-            if (t->pool && (im->pool != t->pool || revived)) { uint64_t fin = nvn_pool_fin(), g = nvn_pool_live(t->pool, NULL, NULL); if (g) { im->pool = t->pool; im->pfin = fin; im->pgen = g; } } }
+            if (t->pool && (im->pool != t->pool || revived)) { uint64_t fin = nvn_pool_fin(), g = nvn_pool_live(t->pool, NULL, NULL); if (g) {
+                if (im->pool != t->pool) g_tc.live_gen++;   // invalidate the replay's pool index on storage handoff
+                im->pool = t->pool; im->pfin = fin; im->pgen = g;
+            } } }
         if (!im) im = level_child(t, &f);   // (a texture over mip levels of a live image: that image)
         if (im && !im->par) big_share(im, t);   // (another texture object of the same storage and shape: DM_VK_BIGIMG_MB diagnostic)
         uint32_t vmin = 0, base = sparse_sampled(t, &f) ? sparse_base(t->pool, t->mem, &t->d, &t->L, &vmin) : 0;

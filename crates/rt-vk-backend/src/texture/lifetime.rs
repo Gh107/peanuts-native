@@ -9,6 +9,7 @@
 //!
 //! The caller of everything here holds the cache's lock.
 
+use super::image_index::ImageIndex;
 use super::pool::{image_lost, slots_go_on, slots_ready, slots_wait};
 use super::registry::pn_vkb_reg_again;
 use super::upload::tracked;
@@ -28,6 +29,21 @@ use std::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
+
+// g_tmu serializes the cache. Never hold this guard across an eviction or callback.
+static INDEX: std::sync::LazyLock<std::sync::Mutex<ImageIndex>> =
+    std::sync::LazyLock::new(Default::default);
+
+unsafe fn indexed(c: &PnTexCache) -> std::sync::MutexGuard<'static, ImageIndex> {
+    let mut index = INDEX.lock().unwrap();
+    let live = c.live();
+    index.sync(c.live_gen, live.len(), |i| {
+        // SAFETY: the cache lock keeps each live image valid.
+        let im = unsafe { &*live[i] };
+        (im.pool.addr(), rt_texture::texlimit::upload_storage(im))
+    });
+    index
+}
 
 /// Monotonic epoch bumped whenever any texture image is created, replaced, dropped, evicted, or has its views changed.
 static IMAGE_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -259,7 +275,22 @@ impl Tex {
             }
             // SAFETY: its last reference went.
             unsafe {
+                let slot = image.lk.live_ix;
                 (*c).forget(im);
+                if slot > 0 && image.lk.live_ix == 0 {
+                    let live = (*c).live();
+                    let i = (slot - 1) as usize;
+                    INDEX
+                        .lock()
+                        .unwrap()
+                        .removed((*c).live_gen, live.len(), i, || {
+                            let moved = &*live[i];
+                            (
+                                moved.pool.addr(),
+                                rt_texture::texlimit::upload_storage(moved),
+                            )
+                        });
+                }
                 self.slots_lose(im);
             }
             // SAFETY: the cache, here and below.
@@ -479,7 +510,8 @@ pub unsafe extern "C" fn pn_vkb_tex_reuse_storage(im: *const PnTexImg) {
     // SAFETY: the lock protects the list. Removing an image swaps in the last entry,
     // already visited. No slice or image reference survives give_up.
     unsafe {
-        for i in (0..(*c).live().len()).rev() {
+        let candidates = indexed(&*c).overlaps(&storage);
+        for i in candidates {
             let old = (*c).live()[i];
             if !overwritten_upload(&*old, &storage, frame) {
                 continue;
@@ -534,7 +566,12 @@ pub unsafe extern "C" fn pn_vkb_tex_drop_pool(pool: *const c_void) {
         let c = cache();
         super::vpool_spill::invalidate_pool(pool.addr() as u64);
         let (mut i, mut n, mut bytes) = (0, 0, 0);
-        while let Some(&im) = (*c).live().get(i) {
+        loop {
+            let Some(slot) = indexed(&*c).next(pool.addr(), i) else {
+                break;
+            };
+            i = slot;
+            let im = (*c).live()[i];
             if (*im).pool != pool || (*im).holds != 0 || (*im).nkids != 0 {
                 i += 1;
                 continue;
