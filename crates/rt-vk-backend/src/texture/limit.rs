@@ -62,6 +62,21 @@ fn checks_registered(gone: bool, newer_fast: bool, pressed: bool, urgent: bool) 
 
 /// Maximum total bytes of pool-named baked lightmaps protected simultaneously under mild/moderate pressure.
 const LIGHTMAP_PROTECT_TOTAL_MAX: u64 = 128 * 1024 * 1024;
+/// The same while memory is critical, one image and all together: small ones stay. They are made whenever their pool slot is
+/// written (`DM_VK_LIGHT_ATLAS_PREFETCH`), so evicting them only had them made again a few frames later, for as long as the game
+/// ran (Mario Kart 8 Deluxe on a phone with 8 GB: 241 images of 2.8 MiB in all, 10 ms a frame).
+const LIGHTMAP_CRITICAL_MAX_BYTES: u64 = 256 * 1024;
+const LIGHTMAP_CRITICAL_TOTAL_MAX: u64 = 16 * 1024 * 1024;
+
+/// The most bytes of one protected baked lightmap, and of all of them, at a trim level.
+fn lightmap_caps(trim_level: u32) -> (u64, u64) {
+    if trim_level < PN_TEX_TRIM_CRITICAL {
+        (LIGHTMAP_PROTECT_MAX_BYTES, LIGHTMAP_PROTECT_TOTAL_MAX)
+    } else {
+        (LIGHTMAP_CRITICAL_MAX_BYTES, LIGHTMAP_CRITICAL_TOTAL_MAX)
+    }
+}
+
 /// Maximum frames between background `mark_registered` refreshes when `DM_VK_EAGER_TEX=0`.
 const LIGHTMAP_MARK_INTERVAL_FRAMES: u64 = 60;
 static LAST_LM_MARK_FRAME: AtomicU64 = AtomicU64::new(0);
@@ -79,12 +94,11 @@ fn protects_pool_lightmap(
     desc: &rt_ir::objects::PnNvnTexDesc,
 ) -> bool {
     !urgent
-        && trim_level < PN_TEX_TRIM_CRITICAL
         && !gpu_owned
         && !is_child
         && pool_frame != 0
         && frame.saturating_sub(pool_frame) <= LIGHTMAP_MARK_INTERVAL_FRAMES
-        && bytes <= LIGHTMAP_PROTECT_MAX_BYTES
+        && bytes <= lightmap_caps(trim_level).0
         && is_baked_lightmap_desc(false, has_mem, desc)
 }
 
@@ -1708,7 +1722,7 @@ impl Tex {
         let eager = self.live().is_some_and(|l| {
             l.debug_flags.load(Relaxed) & DEBUG_EAGER != 0 && l.eager_tex.load(Relaxed)
         });
-        let protect_lightmaps = !urgent && state.trim.level < PN_TEX_TRIM_CRITICAL;
+        let protect_lightmaps = !urgent;
         let last_lm = LAST_LM_MARK_FRAME.load(Relaxed);
         let refresh_lm = protect_lightmaps
             && (last_lm == 0
@@ -1745,7 +1759,7 @@ impl Tex {
                 !im.mem.is_null(),
                 &im.d,
             ) && protected_bytes.saturating_add(im.bytes)
-                <= LIGHTMAP_PROTECT_TOTAL_MAX;
+                <= lightmap_caps(state.trim.level).1;
             if lightmap_keep {
                 protected_bytes = protected_bytes.saturating_add(im.bytes);
             }
@@ -2907,7 +2921,7 @@ mod tests {
     }
 
     #[test]
-    fn protects_pool_lightmap_under_mild_and_tight_pressure_only() {
+    fn protects_pool_lightmap_by_trim_level() {
         let bc5 = rt_ir::objects::PnNvnTexDesc {
             target: 0x1,  // 2D
             format: 0x4B, // RGTC2_UNORM
@@ -2953,7 +2967,20 @@ mod tests {
             true,
             &bc6h_arr
         ));
-        // Evictable under critical trim, urgent pressure, oversize, gpu-owned, child, stale frame, or non-lightmap.
+        // Under critical trim a small one stays, up to its cap; an urgent prune takes it.
+        for (urgent, bytes, kept) in [
+            (false, 12 << 10, true),
+            (false, LIGHTMAP_CRITICAL_MAX_BYTES, true),
+            (false, LIGHTMAP_CRITICAL_MAX_BYTES + 1, false),
+            (true, 12 << 10, false),
+        ] {
+            let trim = PN_TEX_TRIM_CRITICAL;
+            let keep =
+                protects_pool_lightmap(urgent, trim, 100, 100, false, false, bytes, true, &bc5);
+            assert_eq!(keep, kept, "{urgent} {bytes}");
+        }
+        assert!(lightmap_caps(PN_TEX_TRIM_CRITICAL).1 < lightmap_caps(PN_TEX_TRIM_TIGHT).1);
+        // Large ones evictable under critical trim, and any under urgent pressure, oversize, gpu-owned, child, stale frame, or non-lightmap.
         assert!(!protects_pool_lightmap(
             false,
             PN_TEX_TRIM_CRITICAL,
