@@ -43,7 +43,21 @@ pub fn emit_halt(
     e.mov_imm32(W16, pc);
     e.mov_imm32(W17, exit_word);
     e.mov_imm32(W25, info);
-    e.b(exit_common);
+    emit_branch_exit(e, exit_common);
+}
+
+/// Branches to `exit_common` (offset 0). Past B's ±128 MiB it repeats `exit_common`'s two instructions instead,
+/// which use only `x26`, scratch at every exit.
+pub fn emit_branch_exit(e: &mut Emitter, exit_common: Label) {
+    let far = e
+        .label_offset(exit_common)
+        .is_some_and(|off| e.offset_bytes() - off >= 1 << 27);
+    if far {
+        e.ldr(true, X26, X19, OFF_EXIT_STUB);
+        e.br(X26);
+    } else {
+        e.b(exit_common);
+    }
 }
 
 /// Halts with `Poll` (info = 0), resuming at the key held in `w16` (with bit 0 = thumb).
@@ -54,7 +68,7 @@ pub fn emit_poll_halt_key_in_w16(e: &mut Emitter, exit_common: Label) {
     e.bfm(false, W17, W16, 24, 0);
     // and w16, w16, #~1
     e.and_imm(false, W16, W16, 0xFFFF_FFFE).expect("valid mask");
-    e.b(exit_common);
+    emit_branch_exit(e, exit_common);
 }
 
 /// Emits a flag-free poll point check (`ldr w17, [x19, #0x1B0]; cbnz w17, poll_stub`, spec §3.5).

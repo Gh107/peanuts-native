@@ -1434,3 +1434,150 @@ fn unbound_label_and_out_of_range_error() {
         Err(EmitError::OutOfRange { kind: "ADRP", .. })
     ));
 }
+
+/// Decodes the branch or address form at word `i` (B, B.cond, CBZ/CBNZ, ADR, or ADRP followed by ADD) and returns
+/// the byte offset it reaches, assuming the buffer starts on a 4 KiB boundary.
+fn reach(w: &[u32], i: usize) -> usize {
+    let sx = |v: u32, bits: u32| ((v << (32 - bits)) as i32 >> (32 - bits)) as i64;
+    let here = (i * 4) as i64;
+    let x = w[i];
+    let to = if x & 0xFC00_0000 == 0x1400_0000 {
+        here + sx(x & 0x03FF_FFFF, 26) * 4
+    } else if x & 0xFF00_0010 == 0x5400_0000 || x & 0x7E00_0000 == 0x3400_0000 {
+        here + sx((x >> 5) & 0x7_FFFF, 19) * 4
+    } else if x & 0x9F00_0000 == 0x1000_0000 {
+        here + sx(((x >> 5) & 0x7_FFFF) << 2 | (x >> 29) & 3, 21)
+    } else if x & 0x9F00_0000 == 0x9000_0000 {
+        let page = sx(((x >> 5) & 0x7_FFFF) << 2 | (x >> 29) & 3, 21) << 12;
+        let add = w[i + 1];
+        assert_eq!(add & 0xFFC0_0000, 0x9100_0000, "ADD after ADRP");
+        (here & !0xFFF) + page + i64::from((add >> 10) & 0xFFF)
+    } else {
+        panic!("word {i} is {x:#010x}, not a branch or address form");
+    };
+    to as usize
+}
+
+/// Follows unconditional `B` veneers from byte offset `at` to the first word that is not one.
+fn through_veneers(w: &[u32], mut at: usize) -> usize {
+    while w[at / 4] & 0xFC00_0000 == 0x1400_0000 {
+        at = reach(w, at / 4);
+    }
+    at
+}
+
+fn words_of(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+const MARK: u32 = 0xD280_2460; // movz x0, #0x123: the target's first word
+
+/// Forward B.cond, CBZ, CBNZ and ADR past ±1 MiB reach their target through island
+/// veneers; backward ones past ±1 MiB become an inverted skip and a B, or ADRP and ADD. The code between islands
+/// falls through each island.
+#[test]
+fn branches_relax_past_one_mebibyte() {
+    let mut e = Emitter::new();
+    let fwd = e.new_label();
+    let back = e.new_label();
+    e.bind(back);
+    e.emit(MARK);
+    let sites = [
+        e.word_len(),
+        e.word_len() + 1,
+        e.word_len() + 2,
+        e.word_len() + 3,
+    ];
+    e.b_cond(Cond::Ne, fwd);
+    e.cbz(false, W15, fwd);
+    e.cbnz(true, X15, fwd);
+    e.adr(X25, fwd);
+    let mut islands = 0;
+    // 1.5 MiB of NOPs, with an island point every 64 KiB.
+    for chunk in 0..24 {
+        for _ in 0..(64 * 1024 / 4) {
+            e.nop();
+        }
+        if !e.island(64 * 1024).is_empty() {
+            islands += 1;
+        }
+        let _ = chunk;
+    }
+    assert!(islands >= 1, "no island was placed");
+    let back_sites = e.word_len();
+    e.b_cond(Cond::Eq, back);
+    e.cbz(false, W15, back);
+    e.cbnz(false, W15, back);
+    e.adr(X25, back);
+    let fwd_at = e.offset_bytes();
+    e.bind(fwd);
+    e.emit(MARK);
+    let w = words_of(&e.finish().unwrap());
+
+    for &i in &sites {
+        assert_eq!(through_veneers(&w, reach(&w, i)), fwd_at, "site {i}");
+    }
+    // Each island starts with a B over itself, so straight-line code runs past it.
+    let mut i = sites[3] + 1;
+    while i < back_sites {
+        if w[i] == 0xD503_201F {
+            i += 1;
+            continue;
+        }
+        let over = reach(&w, i) / 4;
+        assert!(
+            over > i
+                && w[i + 1..over]
+                    .iter()
+                    .all(|&x| x & 0xFC00_0000 == 0x1400_0000)
+        );
+        i = over;
+    }
+    // Backward: B.ne +8; B back / CBNZ +8; B back / CBZ +8; B back / ADRP; ADD.
+    let j = back_sites;
+    assert_eq!(w[j], 0x5400_0041, "b.ne +8");
+    assert_eq!(reach(&w, j + 1), 0);
+    assert_eq!(w[j + 2], 0x3500_004F, "cbnz w15, +8");
+    assert_eq!(reach(&w, j + 3), 0);
+    assert_eq!(w[j + 4], 0x3400_004F, "cbz w15, +8");
+    assert_eq!(reach(&w, j + 5), 0);
+    assert_eq!(reach(&w, j + 6), 0, "adrp/add back");
+    assert_eq!(w[j + 6] & 0x1F, 25);
+    assert_eq!(w[j + 8], MARK);
+}
+
+/// Forward B past ±128 MiB chains through two or more veneers; nothing at risk means no island at all.
+#[test]
+fn unconditional_branches_chain_past_128_mebibytes() {
+    let mut e = Emitter::new();
+    assert!(e.island(1 << 20).is_empty());
+    let fwd = e.new_label();
+    e.b(fwd);
+    let mut veneers = 0;
+    for _ in 0..(132 * 1024 * 1024 / (256 * 1024)) {
+        for _ in 0..(256 * 1024 / 4) {
+            e.nop();
+        }
+        veneers += e.island(256 * 1024).len();
+    }
+    let fwd_at = e.offset_bytes();
+    e.bind(fwd);
+    e.emit(MARK);
+    let w = words_of(&e.finish().unwrap());
+    assert_eq!(through_veneers(&w, reach(&w, 0)), fwd_at);
+    assert!(veneers >= 1);
+    assert_eq!(e_hops(&w), veneers + 1);
+}
+
+/// Counts the B hops from word 0 to the first non-B word.
+fn e_hops(w: &[u32]) -> usize {
+    let (mut at, mut hops) = (0usize, 0usize);
+    while w[at / 4] & 0xFC00_0000 == 0x1400_0000 {
+        at = reach(w, at / 4);
+        hops += 1;
+    }
+    hops
+}

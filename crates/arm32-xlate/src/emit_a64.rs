@@ -236,7 +236,7 @@ impl Arr {
 }
 
 /// A branch/adr target label managed by [`Emitter`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Label(usize);
 
 #[derive(Clone, Copy, Debug)]
@@ -245,6 +245,30 @@ enum FixupKind {
     B19,
     Tbz14,
     Adr21,
+}
+
+/// Reach of each branch form, in bytes: a target at `here + d` is reachable when `-REACH <= d < REACH`.
+const REACH_B26: i64 = 1 << 27;
+const REACH_B19: i64 = 1 << 20;
+const REACH_ADR: i64 = 1 << 20;
+
+impl FixupKind {
+    const fn reach(self) -> i64 {
+        match self {
+            FixupKind::B26 => REACH_B26,
+            FixupKind::B19 => REACH_B19,
+            FixupKind::Tbz14 => 1 << 15,
+            FixupKind::Adr21 => REACH_ADR,
+        }
+    }
+}
+
+/// A veneer placed by [`Emitter::island`]: a `B` to `target`, at byte offset `offset`, that one or more
+/// out-of-reach forward branches or `ADR`s now aim at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Veneer {
+    pub offset: usize,
+    pub target: Label,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -352,6 +376,8 @@ pub struct Emitter {
     words: Vec<u32>,
     labels: Vec<Option<usize>>,
     fixups: Vec<Fixup>,
+    /// Indices into `fixups` whose label was unbound when the last island looked (or when emitted since).
+    pending: Vec<usize>,
 }
 
 impl Emitter {
@@ -387,6 +413,74 @@ impl Emitter {
         let id = self.labels.len();
         self.labels.push(None);
         Label(id)
+    }
+
+    fn push_fixup(&mut self, fx: Fixup) {
+        if self.labels[fx.label.0].is_none() {
+            self.pending.push(self.fixups.len());
+        }
+        self.fixups.push(fx);
+    }
+
+    /// The byte offset `label` is bound to, if it is bound yet.
+    pub fn label_offset(&self, label: Label) -> Option<usize> {
+        self.labels[label.0].map(|w| w * 4)
+    }
+
+    /// The byte distance from the current offset back to a bound `label` (`None` while unbound).
+    fn back_distance(&self, label: Label) -> Option<i64> {
+        self.labels[label.0].map(|w| (w as i64 - self.words.len() as i64) * 4)
+    }
+
+    /// Places veneers for forward fixups that could fall out of reach before the next island (spec §6.3). Call it
+    /// only where at most `reserve_bytes` are emitted before the next call or [`Emitter::finish`]. Emits nothing
+    /// when no fixup is at risk; otherwise a `B` over the island, then one veneer `B label` per label at risk, each
+    /// itself a forward fixup that a later island may relay again (so B's ±128 MiB chains). A veneer needs no
+    /// register: `B.cond`, `CBZ`/`CBNZ` and `B` reach it and branch on, and an `ADR` takes its address, which
+    /// branches on to the label when used as a return address. Returns the veneers placed.
+    pub fn island(&mut self, reserve_bytes: usize) -> Vec<Veneer> {
+        let here = self.words.len() as i64;
+        let reserve = reserve_bytes as i64;
+        let (fixups, labels) = (&self.fixups, &self.labels);
+        self.pending
+            .retain(|&i| labels[fixups[i].label.0].is_none());
+        let mut targets: Vec<Label> = Vec::new();
+        let mut at_risk: Vec<usize> = Vec::new();
+        // Worst case: the island holds one veneer per pending fixup, plus the branch over it.
+        let island_max = 4 * (self.pending.len() as i64 + 1);
+        for &i in &self.pending {
+            let fx = &self.fixups[i];
+            let worst = (here - fx.word_idx as i64) * 4 + island_max + reserve;
+            if worst >= fx.kind.reach() {
+                at_risk.push(i);
+                if !targets.contains(&fx.label) {
+                    targets.push(fx.label);
+                }
+            }
+        }
+        if at_risk.is_empty() {
+            return Vec::new();
+        }
+        let over = self.new_label();
+        self.b(over);
+        let mut veneers = Vec::with_capacity(targets.len());
+        let mut relay = Vec::with_capacity(targets.len());
+        for &target in &targets {
+            let l = self.new_label();
+            self.bind(l);
+            veneers.push(Veneer {
+                offset: self.offset_bytes(),
+                target,
+            });
+            relay.push((target, l));
+            self.b(target);
+        }
+        for i in at_risk {
+            let fx = &mut self.fixups[i];
+            fx.label = relay.iter().find(|(t, _)| *t == fx.label).expect("relay").1;
+        }
+        self.bind(over);
+        veneers
     }
 
     /// Binds `label` to the current offset.
@@ -983,7 +1077,7 @@ impl Emitter {
     pub fn b(&mut self, target: Label) {
         let word_idx = self.words.len();
         self.emit(0x1400_0000);
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::B26,
@@ -993,37 +1087,57 @@ impl Emitter {
     pub fn bl(&mut self, target: Label) {
         let word_idx = self.words.len();
         self.emit(0x9400_0000);
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::B26,
         });
     }
 
+    /// `B.cond`. A bound target beyond ±1 MiB becomes `B.!cond +8; B target`.
     pub fn b_cond(&mut self, cond: Cond, target: Label) {
+        if self.back_distance(target).is_some_and(|d| d < -REACH_B19) {
+            if cond != Cond::Al {
+                self.emit(0x5400_0040 | (cond.invert() as u32));
+            }
+            self.b(target);
+            return;
+        }
         let word_idx = self.words.len();
         self.emit(0x5400_0000 | (cond as u32));
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::B19,
         });
     }
 
+    /// `CBZ`. A bound target beyond ±1 MiB becomes `CBNZ +8; B target`.
     pub fn cbz(&mut self, sf: bool, rt: Reg, target: Label) {
+        if self.back_distance(target).is_some_and(|d| d < -REACH_B19) {
+            self.emit(sf_bit(sf) | 0x3500_0040 | rt.idx());
+            self.b(target);
+            return;
+        }
         let word_idx = self.words.len();
         self.emit(sf_bit(sf) | 0x3400_0000 | rt.idx());
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::B19,
         });
     }
 
+    /// `CBNZ`. A bound target beyond ±1 MiB becomes `CBZ +8; B target`.
     pub fn cbnz(&mut self, sf: bool, rt: Reg, target: Label) {
+        if self.back_distance(target).is_some_and(|d| d < -REACH_B19) {
+            self.emit(sf_bit(sf) | 0x3400_0040 | rt.idx());
+            self.b(target);
+            return;
+        }
         let word_idx = self.words.len();
         self.emit(sf_bit(sf) | 0x3500_0000 | rt.idx());
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::B19,
@@ -1036,7 +1150,7 @@ impl Emitter {
         let b5 = (bit >> 5) & 1;
         let b40 = bit & 31;
         self.emit((b5 << 31) | 0x3600_0000 | (b40 << 19) | rt.idx());
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::Tbz14,
@@ -1049,7 +1163,7 @@ impl Emitter {
         let b5 = (bit >> 5) & 1;
         let b40 = bit & 31;
         self.emit((b5 << 31) | 0x3700_0000 | (b40 << 19) | rt.idx());
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::Tbz14,
@@ -1068,10 +1182,21 @@ impl Emitter {
         self.emit(0xD65F_0000 | (rn.idx() << 5));
     }
 
+    /// `ADR xRd, target`. A bound target beyond ±1 MiB becomes `ADRP xRd; ADD xRd, xRd, #lo12`, which assumes
+    /// the buffer starts on a 4 KiB boundary (CODE is mapped at a page boundary, spec §6.1).
     pub fn adr(&mut self, rd: Reg, target: Label) {
+        if let Some(d) = self.back_distance(target).filter(|&d| d < -REACH_ADR) {
+            let here = self.offset_bytes() as i64;
+            let to = here + d;
+            let page_delta = ((to >> 12) - (here >> 12)) as i32;
+            self.adrp_delta(rd, page_delta)
+                .expect("a backward target inside one buffer is within ±4 GiB");
+            self.add_imm(true, rd, rd, (to & 0xFFF) as u32);
+            return;
+        }
         let word_idx = self.words.len();
         self.emit(0x1000_0000 | rd.idx());
-        self.fixups.push(Fixup {
+        self.push_fixup(Fixup {
             word_idx,
             label: target,
             kind: FixupKind::Adr21,

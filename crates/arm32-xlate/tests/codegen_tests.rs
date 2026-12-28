@@ -10,10 +10,15 @@
 use arm32_core::format::{
     ArtifactView, FLAG_HAS_T32, LayoutRecord, ModuleRecord, RegionKind, RevmapKind, sha256,
 };
-use arm32_core::ir::Terminator;
+use std::collections::BTreeMap;
+
+use arm32_core::ItState;
+use arm32_core::block::BuiltBlock;
+use arm32_core::ir::{Block, FlagMask, Inst, Op, Stmt, Terminator, Value, verify};
 use arm32_xlate::artifact::{ArtifactInput, write_artifact};
-use arm32_xlate::codegen::translate_blocks;
+use arm32_xlate::codegen::{CodegenError, translate_blocks};
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
+use arm32_xlate::opt::optimize_built;
 
 const BASE: u32 = 0x1000;
 
@@ -275,6 +280,169 @@ fn revmap_tracks_the_instruction_that_emits_the_load() {
     }
 }
 
+/// Results nobody reads release their slot right away, so 45 `ADC r0, r1, r2`
+/// (`E0A10002`, each with an unread NZCV result) translate, optimized or not.
+#[test]
+fn unused_results_do_not_exhaust_slots() {
+    let mut ws = vec![0xE0A1_0002u32; 45];
+    ws.push(0xEF00_0000); // svc #0
+    let b = words(&ws);
+    let d = discover(
+        &[image(BASE, &b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    translate_blocks(&d.blocks, &[]).expect("unoptimized");
+    let mut blocks = d.blocks.clone();
+    for built in blocks.values_mut() {
+        optimize_built(built);
+    }
+    translate_blocks(&blocks, &[]).expect("optimized");
+}
+
+/// A verified partial flag mask whose bits are not one run (N and C) translates.
+#[test]
+fn split_flag_masks_translate() {
+    for mask in 1..15u8 {
+        let block = Block {
+            key: BASE,
+            entry_it: ItState::NONE,
+            body: vec![
+                Stmt::Inst(Inst {
+                    results: vec![Value(0)],
+                    op: Op::GetNzcv,
+                }),
+                Stmt::Inst(Inst {
+                    results: vec![],
+                    op: Op::SetNzcv {
+                        mask: FlagMask(mask),
+                        value: Value(0),
+                    },
+                }),
+            ],
+            term: Terminator::Jump(BASE + 4),
+            values: 1,
+        };
+        verify(&block).expect("verified");
+        let mut blocks = BTreeMap::new();
+        blocks.insert(
+            BASE,
+            BuiltBlock {
+                block,
+                insns: vec![],
+                starts: vec![],
+            },
+        );
+        translate_blocks(&blocks, &[]).unwrap_or_else(|e| panic!("mask {mask:#06b}: {e}"));
+    }
+}
+
+/// A binding takes precedence over a block at its key (spec §6.6), repeated identical
+/// bindings collapse to one, and conflicting or invalid bindings are refused.
+#[test]
+fn hle_bindings_take_precedence_and_are_normalized() {
+    let b = words(&[0xEF00_0000]); // svc #0
+    let d = discover(
+        &[image(BASE, &b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    assert!(d.blocks.contains_key(&BASE));
+    let bound = translate_blocks(&d.blocks, &[(BASE, 77)]).unwrap();
+    let stub_only = translate_blocks(&BTreeMap::new(), &[(BASE, 77)]).unwrap();
+    assert_eq!(
+        bound.code, stub_only.code,
+        "the block must not run instead of the stub"
+    );
+    assert_eq!(bound.entries, stub_only.entries);
+    assert_eq!(bound.entries.iter().filter(|e| e.key == BASE).count(), 1);
+
+    let twice = translate_blocks(&BTreeMap::new(), &[(BASE, 77), (BASE, 77)]).unwrap();
+    assert_eq!(twice.code, stub_only.code);
+    assert_eq!(
+        translate_blocks(&BTreeMap::new(), &[(BASE, 77), (BASE, 78)]).map(|_| ()),
+        Err(CodegenError::HleConflict { key: BASE })
+    );
+    assert_eq!(
+        translate_blocks(&BTreeMap::new(), &[(BASE + 2, 77)]).map(|_| ()),
+        Err(CodegenError::BadKey { key: BASE + 2 })
+    );
+}
+
+/// `BNE 0x41004` at 0x1000 over 65,536 seeded `SVC #0` blocks, then `SVC #0` at
+/// 0x41004 (each block is at least 16 host bytes, so the B.cond spans more than 1 MiB). Returns the program and
+/// its seeds.
+fn far_branch_program() -> (Vec<u8>, Vec<Seed>) {
+    let mut ws = vec![0x1A00_FFFFu32]; // bne 0x41004 (clang)
+    ws.extend(std::iter::repeat_n(0xEF00_0000u32, 0x10001)); // svc #0
+    let seeds = (0..ws.len() as u32).map(|i| entry(BASE + 4 * i)).collect();
+    (words(&ws), seeds)
+}
+
+#[test]
+fn far_conditional_branch_translates_and_validates() {
+    let (b, seeds) = far_branch_program();
+    let d = discover(&[image(BASE, &b)], &seeds, &DiscoverOptions::default());
+    assert_eq!(d.blocks.len(), 0x10002);
+    let compiled = translate_blocks(&d.blocks, &[]).expect("relaxed");
+    assert!(compiled.code.len() > 1 << 20);
+    let off = |key: u32| {
+        compiled
+            .entries
+            .iter()
+            .find(|e| e.key == key)
+            .unwrap()
+            .code_off as usize
+    };
+    // The block's first B.cond, followed through its veneers, reaches the block at 0x41004.
+    let w = a64_words(&compiled.code);
+    let mut i = off(BASE) / 4;
+    while w[i] & 0xFF00_0010 != 0x5400_0000 {
+        i += 1;
+    }
+    let sx = |v: u32, bits: u32| ((v << (32 - bits)) as i32 >> (32 - bits)) as i64;
+    let mut at = (i as i64 * 4 + sx((w[i] >> 5) & 0x7_FFFF, 19) * 4) as usize;
+    let mut hops = 0;
+    while w[at / 4] & 0xFC00_0000 == 0x1400_0000 && at != off(0x41004) {
+        at = (at as i64 + sx(w[at / 4] & 0x03FF_FFFF, 26) * 4) as usize;
+        hops += 1;
+    }
+    assert_eq!(at, off(0x41004));
+    assert!(hops >= 1, "expected a veneer");
+    // The artifact reader accepts the result, veneer REVMAP records included.
+    let mods = [ModuleRecord {
+        file_sha256: sha256(&b),
+        guest_base: BASE,
+        image_size: 0x0005_0000,
+        text_off: 0,
+        text_size: b.len() as u32,
+        flags: 0,
+        name_off: 0,
+    }];
+    let art = write_artifact(&ArtifactInput {
+        modules: &mods,
+        layouts: &[],
+        code: &compiled.code,
+        entries: &compiled.entries,
+        revmap: &compiled.revmap,
+        fallbacks: &[],
+        hles: &[],
+        strings: b"",
+        options_digest: sha256(b"opts"),
+        flags: 0,
+    });
+    let view = ArtifactView::parse(&art).expect("valid artifact");
+    assert!(
+        compiled
+            .revmap
+            .iter()
+            .any(|r| r.kind == RevmapKind::Stub as u8
+                && r.key == 0x41004
+                && r.code_off as usize != off(0x41004))
+    );
+    let _ = view;
+}
+
 #[test]
 fn co14_golden_artifact_hash_pinned() {
     // carry-over: #3332 pack_arm32.py (CO-14: golden artifact hash forces XLATE_REVISION bump on codegen changes)
@@ -344,9 +512,9 @@ fn co14_golden_artifact_hash_pinned() {
     let got = sha256(&art);
     // Pinned SHA-256 of the deterministic v1 artifact (bump XLATE_REVISION when intentionally changing codegen).
     const GOLDEN: [u8; 32] = [
-        0x5C, 0x34, 0x37, 0x26, 0x04, 0x0C, 0xFA, 0x71, 0xF5, 0x1F, 0x6E, 0x9E, 0xC2, 0xB4, 0x55,
-        0x94, 0x42, 0xCE, 0xC3, 0x5A, 0xE1, 0x8F, 0x54, 0x2A, 0x0A, 0x0B, 0x2B, 0xC3, 0xEB, 0xBF,
-        0xA1, 0xCE,
+        0x82, 0xDF, 0x1D, 0xA4, 0xD4, 0x1E, 0xA2, 0x4B, 0xC1, 0x9E, 0x86, 0x97, 0xA7, 0x69, 0x9D,
+        0xCC, 0xA4, 0xAE, 0x71, 0xC1, 0x3B, 0x6F, 0xBA, 0x88, 0xA0, 0x91, 0x0E, 0xD2, 0x1A, 0xA7,
+        0x1A, 0x66,
     ];
     assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
 }
@@ -360,6 +528,8 @@ mod hw {
     use arm32_core::{GuestState, HaltReason};
     use core::arch::asm;
     use core::ffi::c_void;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     const PROT_NONE: i32 = 0;
     const PROT_READ: i32 = 1;
@@ -461,6 +631,132 @@ mod hw {
         }
     }
 
+    /// The x24 value CODE must leave alone (CO-13), and what the probes saw.
+    const X24_SENTINEL: u64 = 0xDEAD_BEEF_CAFE_BABE;
+    static X24_SENT: AtomicU64 = AtomicU64::new(X24_SENTINEL);
+    /// x24 at the last dispatch or exit.
+    static X24_LAST: AtomicU64 = AtomicU64::new(0);
+    /// Nonzero (sentinel XOR x24) once a dispatch saw x24 changed.
+    static X24_BAD: AtomicU64 = AtomicU64::new(0);
+    /// The probes use one set of statics, so probed runs take turns.
+    static PROBE_LOCK: Mutex<()> = Mutex::new(());
+
+    // `pn_test_x24_enter(ctx)` is an AAPCS64 function: it saves the caller's x24 itself, sets the sentinel and
+    // calls the shared trampoline, so no Rust inline assembly block changes x24 behind the compiler. The exit and
+    // dispatch probes, installed through `ctx.exit_stub` and `ctx.dispatcher` (spec §3.4, §5.3), record x24 inside
+    // CODE before the trampoline restores the caller's registers. They touch only registers that are scratch at
+    // those points (x15 at exit, x17 and x26 in the dispatcher) and no flags.
+    core::arch::global_asm!(
+        ".globl pn_test_x24_enter",
+        ".p2align 4",
+        "pn_test_x24_enter:",
+        "stp  x24, x30, [sp, #-16]!",
+        "adrp x9, {sent}",
+        "ldr  x24, [x9, :lo12:{sent}]",
+        "bl   pn_arm32_trampoline_enter",
+        "ldp  x24, x30, [sp], #16",
+        "ret",
+        ".p2align 4",
+        "pn_test_x24_exit:",
+        "adrp x15, {last}",
+        "str  x24, [x15, :lo12:{last}]",
+        "b    pn_arm32_trampoline_exit",
+        ".p2align 4",
+        "pn_test_x24_dispatch:",
+        "adrp x17, {last}",
+        "str  x24, [x17, :lo12:{last}]",
+        "adrp x17, {sent}",
+        "ldr  x26, [x17, :lo12:{sent}]",
+        "eor  x26, x26, x24",
+        "cbz  x26, 1f",
+        "adrp x17, {bad}",
+        "str  x26, [x17, :lo12:{bad}]",
+        "1:",
+        "b    pn_arm32_trampoline_dispatch",
+        sent = sym X24_SENT,
+        last = sym X24_LAST,
+        bad = sym X24_BAD,
+    );
+
+    unsafe extern "C" {
+        fn pn_test_x24_enter(ctx: *mut GuestState) -> u32;
+        fn pn_test_x24_exit();
+        fn pn_test_x24_dispatch();
+    }
+
+    struct Probe {
+        reason: HaltReason,
+        last_x24: u64,
+        bad: u64,
+    }
+
+    /// Enters translated code like [`enter`], with the x24 probes installed.
+    ///
+    /// # Safety
+    ///
+    /// As for [`enter`].
+    unsafe fn enter_probed(ctx: &mut GuestState) -> Probe {
+        let _turn = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(ctx.it_state, 0);
+        X24_LAST.store(0, Ordering::SeqCst);
+        X24_BAD.store(0, Ordering::SeqCst);
+        ctx.exit_stub = pn_test_x24_exit as *const () as usize as u64;
+        ctx.dispatcher = pn_test_x24_dispatch as *const () as usize as u64;
+        // SAFETY: the caller's guarantees for `enter`; the probes obey §3 at their entry points.
+        let raw = unsafe { pn_test_x24_enter(ctx as *mut GuestState) };
+        Probe {
+            reason: HaltReason::from_u32(raw).expect("halt reason"),
+            last_x24: X24_LAST.load(Ordering::SeqCst),
+            bad: X24_BAD.load(Ordering::SeqCst),
+        }
+    }
+
+    /// The probe sees a CODE block that zeroes x24 right before exit, and one that
+    /// zeroes it and puts the sentinel back between an indirect branch and the exit.
+    #[test]
+    fn co13_x24_probe_catches_clobbers() {
+        use arm32_xlate::dispatch::{emit_exit_common, emit_halt};
+        use arm32_xlate::emit_a64::{Emitter, W16, X24, X27};
+        for transient in [false, true] {
+            let mut e = Emitter::new();
+            let exit = emit_exit_common(&mut e);
+            let first = e.offset_bytes() as u32;
+            e.movz(true, X24, 0, 0);
+            let mut entries = vec![arm32_core::format::EntryRecord {
+                key: BASE,
+                code_off: first,
+            }];
+            if transient {
+                e.mov_imm32(W16, BASE + 8);
+                e.br(X27);
+                entries.push(arm32_core::format::EntryRecord {
+                    key: BASE + 8,
+                    code_off: e.offset_bytes() as u32,
+                });
+                e.mov_imm64(X24, X24_SENTINEL);
+            }
+            emit_halt(&mut e, exit, HaltReason::Svc, 0, BASE + 12, ItState::NONE);
+            let code = e.finish().unwrap();
+            let exec = ExecBuf::new(&code);
+            let (table, shift) = build_hash_table(&entries, exec.ptr as u64).expect("hash table");
+            let mut ring = RingBuf::new();
+            let mut ctx = GuestState::new();
+            ctx.r[15] = BASE;
+            ctx.hash_table = table.as_ptr() as u64;
+            ctx.hash_shift = shift;
+            ctx.ring = ring.slots.as_mut_ptr() as u64;
+            // SAFETY: the code, table and ring are live; the blocks touch no guest memory.
+            let probe = unsafe { enter_probed(&mut ctx) };
+            assert_eq!(probe.reason, HaltReason::Svc);
+            if transient {
+                assert_eq!(probe.last_x24, X24_SENTINEL, "restored before exit");
+                assert_eq!(probe.bad, X24_SENTINEL, "seen at the dispatch");
+            } else {
+                assert_eq!(probe.last_x24, 0, "seen at exit");
+            }
+        }
+    }
+
     fn compare_with_interp(
         code_bytes: &[u8],
         start_key: u32,
@@ -493,7 +789,8 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, hles).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
 
         // Guest window: 0x0000..0x10000 mapped RW (code is read from host by interp; data lives at 0x8000).
@@ -523,31 +820,16 @@ mod hw {
         s_jit.ring = ring.slots.as_mut_ptr() as u64;
         s_jit.hash_shift = shift;
 
-        // Check x24 sentinel preserved across translated execution (CO-13).
-        let x24_before: u64 = 0xDEAD_BEEF_CAFE_BABEu64;
-        let x24_after: u64;
-        let reason_jit: HaltReason;
-        unsafe {
-            let mut old_x24: u64;
-            asm!(
-                "mov {old}, x24",
-                "mov x24, {sent}",
-                old = out(reg) old_x24,
-                sent = in(reg) x24_before,
-                options(nostack),
-            );
-            // SAFETY: the table, executable buffer, ring and guest window are live, and
-            // the synthetic programs access only the mapped range or trap on alignment.
-            reason_jit = enter(&mut s_jit);
-            asm!(
-                "mov {after}, x24",
-                "mov x24, {old}",
-                after = out(reg) x24_after,
-                old = in(reg) old_x24,
-                options(nostack),
-            );
-        }
-        assert_eq!(x24_after, x24_before, "x24 clobbered (CO-13)");
+        // CO-13: x24 holds a sentinel throughout translated execution, checked live inside CODE.
+        // SAFETY: the table, executable buffer, ring and guest window are live, and
+        // the synthetic programs access only the mapped range or trap on alignment.
+        let probe = unsafe { enter_probed(&mut s_jit) };
+        let reason_jit = probe.reason;
+        assert_eq!(
+            probe.last_x24, X24_SENTINEL,
+            "x24 clobbered at exit (CO-13)"
+        );
+        assert_eq!(probe.bad, 0, "x24 clobbered before a dispatch (CO-13)");
 
         let mut jit_data = vec![0u8; data_init.len()];
         unsafe {
@@ -583,6 +865,105 @@ mod hw {
         }
         assert_eq!(jit_data, int_data, "memory mismatch");
         (s_jit, jit_data)
+    }
+
+    /// The relaxed B.cond goes to 0x41004 when Z is clear and falls through to
+    /// 0x1004 when Z is set.
+    #[test]
+    fn far_conditional_branch_matches_interp() {
+        let (b, seeds) = far_branch_program();
+        for nzcv in [0u32, 0x4000_0000] {
+            let (s, _) =
+                compare_with_interp_seeded(&b, BASE, &seeds, |st| st.nzcv = nzcv, &[], &[]);
+            assert_eq!(s.r[15], if nzcv == 0 { 0x41008 } else { 0x1008 });
+        }
+    }
+
+    /// `SetNzcv` with mask N|C (0b1010) writes N and C from the value and keeps Z
+    /// and V, for every starting NZCV.
+    #[test]
+    fn split_flag_mask_runs() {
+        for start in 0..16u32 {
+            let block = Block {
+                key: BASE,
+                entry_it: ItState::NONE,
+                body: vec![
+                    // value: N = C = bit 0 of `start`, Z = V = 1 (the mask must ignore them)
+                    Stmt::Inst(Inst {
+                        results: vec![Value(0)],
+                        op: Op::ConstBit(start & 1 == 1),
+                    }),
+                    Stmt::Inst(Inst {
+                        results: vec![Value(1)],
+                        op: Op::ConstBit(true),
+                    }),
+                    Stmt::Inst(Inst {
+                        results: vec![Value(2)],
+                        op: Op::MakeNzcv(Value(0), Value(1), Value(0), Value(1)),
+                    }),
+                    Stmt::Inst(Inst {
+                        results: vec![],
+                        op: Op::SetNzcv {
+                            mask: FlagMask(0b1010),
+                            value: Value(2),
+                        },
+                    }),
+                ],
+                term: Terminator::Halt {
+                    reason: HaltReason::Svc,
+                    info: 0,
+                    resume: BASE + 4,
+                    resume_it: ItState::NONE,
+                },
+                values: 3,
+            };
+            verify(&block).unwrap();
+            let mut blocks = BTreeMap::new();
+            blocks.insert(
+                BASE,
+                BuiltBlock {
+                    block,
+                    insns: vec![],
+                    starts: vec![],
+                },
+            );
+            let compiled = translate_blocks(&blocks, &[]).unwrap();
+            let exec = ExecBuf::new(&compiled.code);
+            let (table, shift) =
+                build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+            let mut ctx = GuestState::new();
+            ctx.r[15] = BASE;
+            ctx.nzcv = start << 28;
+            ctx.hash_table = table.as_ptr() as u64;
+            ctx.hash_shift = shift;
+            // SAFETY: the code and table are live; the block touches no guest memory or ring.
+            let probe = unsafe { enter_probed(&mut ctx) };
+            assert_eq!(probe.reason, HaltReason::Svc);
+            let nc = if start & 1 == 1 { 0xA000_0000 } else { 0 };
+            assert_eq!(
+                ctx.nzcv,
+                nc | ((start << 28) & 0x5000_0000),
+                "start {start:#06b}"
+            );
+        }
+    }
+
+    /// 45 `ADC r0, r1, r2` with unread NZCV results.
+    #[test]
+    fn many_unread_results_match_interp() {
+        let mut ws = vec![0xE0A1_0002u32; 45];
+        ws.push(0xEF00_0000);
+        compare_with_interp(
+            &words(&ws),
+            BASE,
+            |st| {
+                st.r[1] = 3;
+                st.r[2] = 5;
+                st.nzcv = 0x2000_0000;
+            },
+            &[],
+            &[],
+        );
     }
 
     #[test]
@@ -750,7 +1131,8 @@ mod hw {
         stub.br(X17);
         compiled.code.extend(stub.finish().unwrap());
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         ring.slots[..64].fill(u64::from(BASE));
         ring.slots[64..].fill(exec.ptr as u64 + u64::from(target));
@@ -795,7 +1177,8 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = BASE;
@@ -824,7 +1207,8 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = BASE;
@@ -879,7 +1263,8 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[(0x5000, 77)]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = 0x5000;
@@ -1716,7 +2101,8 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+        let (table, shift) =
+            build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
 
         // Map guest window with the page at 0x8000 set strictly PROT_READ.

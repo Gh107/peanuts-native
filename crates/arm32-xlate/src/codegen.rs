@@ -35,7 +35,7 @@ use arm32_core::{Cond, HaltReason, ItState, ShiftKind};
 use crate::dispatch;
 use crate::emit_a64::{
     Cond as A64Cond, EmitError, Emitter, Label, Reg, Shift, SysReg, VReg, W15, W16, W17, W21, W25,
-    W30, WZR, X15, X16, X17, X19, X25, X26, X27, X28, XZR,
+    W30, WZR, X15, X16, X17, X19, X25, X26, X27, X28, XZR, encode_logical_imm,
 };
 
 /// Offset of `GuestState::nzcv` (`0x040`).
@@ -51,6 +51,12 @@ const OFF_TPIDRURO: u32 = 0x054;
 const OFF_CNT_SCALE: u32 = 0x1B8;
 /// Offset of `GuestState::cnt_offset` (`0x1C0`).
 const OFF_CNT_OFFSET: u32 = 0x1C0;
+
+/// The most bytes emitted between two island points (one block with its stubs, or one HLE stub). Blocks hold at
+/// most `max_block_insns` instructions, far below this.
+const ISLAND_RESERVE: usize = 256 * 1024;
+/// B's reach in bytes, either way.
+const B_REACH_BYTES: usize = 1 << 27;
 
 /// First and count of scratch vector registers used as SSA value slots (`v16..=v26`).
 const SLOT_V_BASE: u8 = 16;
@@ -85,9 +91,22 @@ pub struct CompiledCode {
 /// Errors returned by [`translate_blocks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodegenError {
-    OutOfSlots { key: Key },
-    UnsupportedOp { key: Key, op: String },
+    OutOfSlots {
+        key: Key,
+    },
+    UnsupportedOp {
+        key: Key,
+        op: String,
+    },
     Emit(EmitError),
+    /// Two HLE bindings name the same key with different IDs.
+    HleConflict {
+        key: Key,
+    },
+    /// A block or HLE binding key that is not a valid entry key (spec §5.1).
+    BadKey {
+        key: Key,
+    },
 }
 
 impl fmt::Display for CodegenError {
@@ -100,6 +119,10 @@ impl fmt::Display for CodegenError {
                 write!(f, "block {key:#010x}: unsupported IR op {op}")
             }
             CodegenError::Emit(e) => write!(f, "emit error: {e}"),
+            CodegenError::HleConflict { key } => {
+                write!(f, "key {key:#010x}: conflicting HLE bindings")
+            }
+            CodegenError::BadKey { key } => write!(f, "invalid entry key {key:#010x}"),
         }
     }
 }
@@ -138,31 +161,32 @@ impl Slot {
 pub(crate) struct SlotAlloc {
     used: u64,
     slots: Vec<Option<Slot>>,
-    last_use: Vec<(usize, usize)>,
+    /// The position of each value's last read, `None` for a value nobody reads (released once defined).
+    last_use: Vec<Option<(usize, usize)>>,
 }
 
 impl SlotAlloc {
     fn new(block: &Block) -> SlotAlloc {
         let n = block.values as usize;
-        let mut last_use = vec![(0usize, 0usize); n];
+        let mut last_use = vec![None; n];
         for (si, stmt) in block.body.iter().enumerate() {
             match stmt {
                 Stmt::Inst(inst) => {
                     for v in inst.op.operands() {
-                        last_use[v.0 as usize] = (si, 0);
+                        last_use[v.0 as usize] = Some((si, 0));
                     }
                 }
                 Stmt::Guarded { body, .. } => {
                     for (ii, inst) in body.iter().enumerate() {
                         for v in inst.op.operands() {
-                            last_use[v.0 as usize] = (si, ii);
+                            last_use[v.0 as usize] = Some((si, ii));
                         }
                     }
                 }
             }
         }
         for v in block.term.operands() {
-            last_use[v.0 as usize] = (block.body.len(), 0);
+            last_use[v.0 as usize] = Some((block.body.len(), 0));
         }
         SlotAlloc {
             used: 0,
@@ -207,7 +231,18 @@ impl SlotAlloc {
 
     fn free_dead(&mut self, ops: &[Value], pos: (usize, usize)) {
         for &v in ops {
-            if self.last_use[v.0 as usize] == pos {
+            if self.last_use[v.0 as usize] == Some(pos) {
+                if let Some(s) = self.slots[v.0 as usize] {
+                    self.used &= !s.mask();
+                }
+            }
+        }
+    }
+
+    /// Releases the slots of results that nothing reads, right after their defining op is emitted.
+    fn free_unread(&mut self, results: &[Value]) {
+        for &v in results {
+            if self.last_use[v.0 as usize].is_none() {
                 if let Some(s) = self.slots[v.0 as usize] {
                     self.used &= !s.mask();
                 }
@@ -216,7 +251,7 @@ impl SlotAlloc {
     }
 
     fn free_term_dead(&mut self, val: Value, body_len: usize) {
-        if self.last_use[val.0 as usize] == (body_len, 0) {
+        if self.last_use[val.0 as usize] == Some((body_len, 0)) {
             if let Some(s) = self.slots[val.0 as usize] {
                 self.used &= !s.mask();
             }
@@ -263,13 +298,46 @@ pub fn translate_blocks(
     for &key in blocks.keys() {
         block_labels.insert(key, e.new_label());
     }
+    // One binding per key: identical repeats collapse, conflicting IDs are refused. A binding takes precedence over
+    // a block at its key, which gets the exit stub instead of a translation (spec §6.6).
     let mut hle_sorted: Vec<(Key, u32)> = hles.to_vec();
-    hle_sorted.sort_by_key(|&(k, _)| k);
+    hle_sorted.sort_unstable();
+    hle_sorted.dedup();
+    if let Some(w) = hle_sorted.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Err(CodegenError::HleConflict { key: w[0].0 });
+    }
+    if let Some(&key) = blocks
+        .keys()
+        .chain(hle_sorted.iter().map(|(k, _)| k))
+        .find(|&&k| k & 3 == 2)
+    {
+        return Err(CodegenError::BadKey { key });
+    }
     for &(key, _) in &hle_sorted {
         block_labels.entry(key).or_insert_with(|| e.new_label());
     }
+    let hle_bound = |key: Key| hle_sorted.binary_search_by_key(&key, |&(k, _)| k).is_ok();
+    let label_keys: BTreeMap<Label, Key> = block_labels.iter().map(|(&k, &l)| (l, k)).collect();
+    // Veneers for forward branches about to fall out of reach (spec §6.3), placed between blocks. Each gets a
+    // REVMAP stub record naming the key it resumes.
+    let place_island = |e: &mut Emitter, revmap: &mut Vec<RevmapRecord>, near: Key| {
+        for v in e.island(ISLAND_RESERVE) {
+            let key = label_keys.get(&v.target).copied().unwrap_or(near);
+            push_revmap(
+                revmap,
+                v.offset as u32,
+                key,
+                ItState::NONE,
+                RevmapKind::Stub,
+            );
+        }
+    };
 
     for (&key, built) in blocks {
+        if hle_bound(key) {
+            continue;
+        }
+        place_island(&mut e, &mut revmap, key);
         let label = block_labels[&key];
         e.bind(label);
         let entry_off = e.offset_bytes() as u32;
@@ -403,7 +471,7 @@ pub fn translate_blocks(
                         | (u32::from(resume_it.0) << 16);
                     cx.e.mov_imm32(W16, resume_key & !1);
                     cx.e.mov_imm32(W17, exit_word);
-                    cx.e.b(exit_common);
+                    dispatch::emit_branch_exit(cx.e, exit_common);
                 }
             }
         }
@@ -411,9 +479,7 @@ pub fn translate_blocks(
 
     // Emit HLE exit stubs (spec §6.6).
     for &(key, id) in &hle_sorted {
-        if blocks.contains_key(&key) {
-            continue;
-        }
+        place_island(&mut e, &mut revmap, key);
         let label = block_labels[&key];
         e.bind(label);
         let off = e.offset_bytes() as u32;
@@ -565,7 +631,12 @@ impl BlockCx<'_> {
     }
 
     fn emit_direct_jump(&mut self, target: Key) {
-        if let Some(&l) = self.labels.get(&target) {
+        // A block bound more than B's ±128 MiB back is reached through the dispatcher, which needs only w16.
+        let far = |e: &Emitter, l: Label| {
+            e.label_offset(l)
+                .is_some_and(|off| e.offset_bytes() - off >= B_REACH_BYTES)
+        };
+        if let Some(&l) = self.labels.get(&target).filter(|&&l| !far(self.e, l)) {
             self.e.b(l);
         } else {
             self.e.mov_imm32(W16, target);
@@ -618,6 +689,7 @@ impl BlockCx<'_> {
         let ops = inst.op.operands();
         self.emit_op(&inst.op, &out_slots)?;
         self.alloc.free_dead(&ops, pos);
+        self.alloc.free_unread(&inst.results);
         Ok(())
     }
 
@@ -666,12 +738,21 @@ impl BlockCx<'_> {
                     self.e.and_imm(false, W15, W15, 0xF000_0000).expect("mask");
                     self.e.msr(SysReg::Nzcv, X15);
                 } else {
-                    let m = u64::from(mask.nzcv_bits());
+                    let m = mask.nzcv_bits();
                     self.e.mrs(X16, SysReg::Nzcv);
-                    self.e
-                        .and_imm(false, W16, W16, (!mask.nzcv_bits()) as u64)
-                        .expect("mask");
-                    self.e.and_imm(false, W15, W15, m).expect("mask");
+                    if encode_logical_imm(u64::from(m), false).is_some()
+                        && encode_logical_imm(u64::from(!m), false).is_some()
+                    {
+                        self.e
+                            .and_imm(false, W16, W16, u64::from(!m))
+                            .expect("mask");
+                        self.e.and_imm(false, W15, W15, u64::from(m)).expect("mask");
+                    } else {
+                        // Separated runs (N and C, say) are no logical immediate: use the mask in a register.
+                        self.e.mov_imm32(W17, m);
+                        self.e.bic_shifted(false, W16, W16, W17, Shift::Lsl, 0);
+                        self.e.and_shifted(false, W15, W15, W17, Shift::Lsl, 0);
+                    }
                     self.e.orr_shifted(false, W16, W16, W15, Shift::Lsl, 0);
                     self.e.msr(SysReg::Nzcv, X16);
                 }

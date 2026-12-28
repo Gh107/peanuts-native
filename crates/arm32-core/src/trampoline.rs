@@ -178,10 +178,10 @@ macro_rules! def_trampoline {
             "bic  w25, w25, w17",
             "orr  w25, w25, w16",
             "str  w25, [x19, #0x048]",
-            // Clear exclusive monitor on every exit (spec §3.4 step 6, CO-01).
-            "clrex",
             concat!($pfx, "pn_arm32_trampoline_restore:"),
-            // Fault handler enters here after copying guest state into ctx (spec §3.6).
+            // Fault handler enters here after copying guest state into ctx (spec §3.6). Both paths clear the
+            // exclusive monitor (spec §3.4 step 6, CO-01).
+            "clrex",
             "ldr  w0,  [x19, #0x068]",
             "ldr  x16, [x19, #0x1D0]",
             "msr  fpcr, x16",
