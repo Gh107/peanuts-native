@@ -8,8 +8,8 @@
 #include <string.h>
 
 #define OLD_DISC_ADDRS 4
-enum { OLD_COOP_ADDR_PUBLIC, OLD_COOP_ADDR_LOOPBACK, OLD_COOP_ADDR_PRIVATE, OLD_COOP_ADDR_LINKLOCAL, OLD_COOP_ADDR_INVALID };
-enum { OLD_COOP_SCOPE_LAN = 1 };
+enum { OLD_CDISC_ADDR_PUBLIC, OLD_CDISC_ADDR_LOOPBACK, OLD_CDISC_ADDR_PRIVATE, OLD_CDISC_ADDR_LINKLOCAL, OLD_CDISC_ADDR_INVALID };
+enum { OLD_CDISC_SCOPE_LAN = 1 };
 
 typedef struct { uint32_t ip, mask; int is_public; } old_caddr;
 typedef struct {
@@ -22,16 +22,16 @@ typedef struct {
     int has_txt;
 } old_cdisc_txt;
 
-static int old_coop_addr4_class(uint32_t ip) {
-    if (ip == 0 || ip == 0xFFFFFFFFu || (ip >> 28) == 0xE || (ip >> 24) == 0) return OLD_COOP_ADDR_INVALID;
-    if ((ip >> 24) == 127) return OLD_COOP_ADDR_LOOPBACK;
-    if ((ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8) return OLD_COOP_ADDR_PRIVATE;
-    if ((ip >> 16) == 0xA9FE) return OLD_COOP_ADDR_LINKLOCAL;
-    return OLD_COOP_ADDR_PUBLIC;
+static int old_cdisc_addr4_class(uint32_t ip) {
+    if (ip == 0 || ip == 0xFFFFFFFFu || (ip >> 28) == 0xE || (ip >> 24) == 0) return OLD_CDISC_ADDR_INVALID;
+    if ((ip >> 24) == 127) return OLD_CDISC_ADDR_LOOPBACK;
+    if ((ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8) return OLD_CDISC_ADDR_PRIVATE;
+    if ((ip >> 16) == 0xA9FE) return OLD_CDISC_ADDR_LINKLOCAL;
+    return OLD_CDISC_ADDR_PUBLIC;
 }
-static int old_coop_addr_allowed(int scope, int cls) {
-    if (cls == OLD_COOP_ADDR_LOOPBACK) return 1;
-    return scope == OLD_COOP_SCOPE_LAN && (cls == OLD_COOP_ADDR_PRIVATE || cls == OLD_COOP_ADDR_LINKLOCAL);
+static int old_cdisc_addr_allowed(int scope, int cls) {
+    if (cls == OLD_CDISC_ADDR_LOOPBACK) return 1;
+    return scope == OLD_CDISC_SCOPE_LAN && (cls == OLD_CDISC_ADDR_PRIVATE || cls == OLD_CDISC_ADDR_LINKLOCAL);
 }
 
 static int old_hexval(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; }
@@ -161,11 +161,11 @@ static size_t old_cdisc_txt_make(uint8_t *out, size_t cap, int proto, const char
 static int old_cdisc_host_addrs(const old_caddr *mine, int n, uint32_t route, uint32_t *out, int max) {
     int rank[64], idx[64], k = 0;
     for (int i = 0; i < n && k < 64; i++) {
-        int cls = old_coop_addr4_class(mine[i].ip), dup = 0;
-        if (cls != OLD_COOP_ADDR_PRIVATE && cls != OLD_COOP_ADDR_LINKLOCAL) continue;
+        int cls = old_cdisc_addr4_class(mine[i].ip), dup = 0;
+        if (cls != OLD_CDISC_ADDR_PRIVATE && cls != OLD_CDISC_ADDR_LINKLOCAL) continue;
         for (int j = 0; j < k; j++) dup |= mine[idx[j]].ip == mine[i].ip;
         if (dup) continue;
-        rank[k] = (mine[i].is_public ? 4 : 0) + (cls == OLD_COOP_ADDR_LINKLOCAL ? 2 : 0) + (mine[i].ip != route);
+        rank[k] = (mine[i].is_public ? 4 : 0) + (cls == OLD_CDISC_ADDR_LINKLOCAL ? 2 : 0) + (mine[i].ip != route);
         idx[k++] = i;
     }
     for (int i = 1; i < k; i++)
@@ -188,7 +188,7 @@ static int old_cdisc_cand_addrs(uint32_t ip, const old_cdisc_txt *txt, const old
     for (int i = 0; i < (txt ? 2 + nx : 1) && nc < limit; i++) {
         int dup = 0;
         for (int j = 0; j < nc; j++) dup |= cand[j] == all[i];
-        if (!dup && all[i] && old_coop_addr_allowed(OLD_COOP_SCOPE_LAN, old_coop_addr4_class(all[i]))) cand[nc++] = all[i];
+        if (!dup && all[i] && old_cdisc_addr_allowed(OLD_CDISC_SCOPE_LAN, old_cdisc_addr4_class(all[i]))) cand[nc++] = all[i];
     }
     if (nc > 1) {
         int k = old_cdisc_pick(cand, nc, mine, nm > 0 ? nm : 0);
