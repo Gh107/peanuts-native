@@ -394,8 +394,8 @@ impl Prewarm {
             self.new.fetch_add(1, Relaxed);
         }
         drop(l);
-        self.observe(r.hash(key), Some(ns), true);
         if learning() {
+            self.observe(r.hash(key), Some(ns), true);
             self.use_one(r.hash(key), true);
         }
     }
@@ -768,11 +768,7 @@ pub fn record(i: u32) -> Option<Listed> {
         kind: r.kind,
         usable,
         shaders: r.shaders,
-        hash: if usable && (learning() || STATE.picks()) {
-            r.hash(key)
-        } else {
-            0
-        },
+        hash: if usable && learning() { r.hash(key) } else { 0 },
         key,
     })
 }
@@ -806,7 +802,7 @@ pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout
 
 /// A pipeline was made ahead from the record of `hash` in `ns`. The game has not asked for it yet ([`used`]).
 pub fn built(hash: u64, ns: u64) {
-    if hash != 0 {
+    if hash != 0 && learning() {
         STATE.observe(hash, Some(ns), false);
     }
 }
@@ -816,8 +812,8 @@ pub fn used(hash: u64) {
     if hash == 0 {
         return;
     }
-    STATE.observe(hash, None, true);
     if learning() {
+        STATE.observe(hash, None, true);
         STATE.use_one(hash, false);
     }
 }

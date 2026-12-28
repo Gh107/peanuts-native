@@ -586,7 +586,7 @@ DM_VK_PREWARM_FILE	path	`=<file>` (Android, restart) the prewarm list's path; de
 DM_VK_PREWARM_KEEP	switch	`=<n>` (Android, live: the next write, 16384; `0` no limit) the prewarm list keeps at most the newest n records when written; the oldest loaded keys (ones no recent run needed) go first
 DM_VK_PREWARM_MAX	switch	`=<n>` (Android, restart, 8192) the prewarm threads make at most n pipelines of the list
 DM_VK_PREWARM_MEM_MB	switch	`=<MiB>` (Android, restart, 2048; `0` never) below this much MemAvailable only one worker prewarms saved pipelines. Below half, all stop for this run and the game can still build pipelines as needed. On a driver that only warms learned keys, all stop below the full threshold.
-DM_VK_PREWARM_PICK	switch	`=0` (Android, restart, default 1) disable prewarm selection by build time and session count
+DM_VK_PREWARM_PICK	switch	`=1` (Android, restart, default 0) enable prewarm selection by build time and session count
 DM_VK_PREWARM_SEED	switch	`0` (Android, restart, 1) leaves the profile's seed list (`games/<id>/vk_prewarm.bin`, compiled into the host) out of the prewarm list: a first start then makes ahead only what earlier runs on this device made
 DM_VK_PREWARM_WAIT_S	switch	`=<s>` (Android, restart, 60; `0` not at all) the longest a start with Smoother next start waits for the whole prewarm list while no run has written down what it used, as after an update that turned it on (`crates/rt-vk-backend/src/pipeline/prewarm.rs` `Wait`)
 DM_VK_PREWARM_WHY	diagnostic	`=<n>` (Android, 64; `0` none): for the first n pipelines the frame path makes, a log line saying why the prewarm list did not have them (no record with their shaders, or the fields in which the nearest record differs)

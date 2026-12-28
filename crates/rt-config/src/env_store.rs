@@ -469,7 +469,7 @@ pub fn prewarm_policy() -> (bool, u32, u32) {
     let enabled = get_var("DM_VK_PREWARM_PICK")
         .as_deref()
         .and_then(parse_c_bool)
-        .unwrap_or(true);
+        .unwrap_or(false);
     let number = |key| get_var(key).as_deref().and_then(parse_c_i32);
     let percent = number("DM_VK_RAM_SAVER_PREWARM_PCT")
         .filter(|&v| v >= 0)

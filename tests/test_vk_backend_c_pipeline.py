@@ -16,8 +16,9 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 class CPipeline(unittest.TestCase):
     def test_todays_c_makes_the_old_sums(self):
         generate = ROOT / 'crates/rt-vk-backend/tests/c_pipeline/generate.py'
-        # The historical trace predates cost ordering. priority.rs tests the new order.
-        env = dict(os.environ, DM_VK_PREWARM_PICK='0')
+        # Exercise the default even when the developer opted in locally.
+        env = os.environ.copy()
+        env.pop('DM_VK_PREWARM_PICK', None)
         r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])

@@ -2466,5 +2466,5 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 
 - **Symptom:** A pipeline that takes a long time to build can fall outside the startup limit even when the game uses it regularly.
 - **Cause:** List order alone does not account for build time or the number of sessions that used each pipeline.
-- **Fix:** Keep a driver-specific `.cost` file beside the list. Rank candidates by peak build time and session count, reserving every fourth choice for ordinary list order. Unknown records remain eligible. Set `DM_VK_PREWARM_PICK=0` to restore the previous planner. The default thresholds are 12 percent of the highest session count and 50 ms for a previously requested build.
+- **Fix:** Keep a driver-specific `.cost` file beside the list. Rank candidates by peak build time and session count, reserving every fourth choice for ordinary list order. Unknown records remain eligible. Set `DM_VK_PREWARM_PICK=1` to enable selection. Cost recording requires shader learning. The default thresholds are 12 percent of the highest session count and 50 ms for a previously requested build.
 - **Found on:** Host test `prewarm::selection_tests::a_one_record_budget_follows_cost_only_when_enabled` in `rt-pso`. Device impact has not been measured.
