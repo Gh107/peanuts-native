@@ -8,7 +8,6 @@ enum { NFG = 2, LSFG_MAX_GENERATIONS = 2 };
 static int waits, idle, drops, views, releases;
 static uint64_t now;
 static uint64_t now_ns(void) { return now; }
-static int vka_hung(void) { return 0; }
 static int vka_queue_idle(void) { waits++; return idle; }
 static void vka_tex_drop(void *p) { assert(p); drops++; }
 static void release(void) { releases++; }

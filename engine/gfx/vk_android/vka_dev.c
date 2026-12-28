@@ -978,21 +978,17 @@ int vka_queue_idle(void) {
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
     gate_cw_leave(cs);
     vka_worker_cpu_wait_end(cw);
-    if (r) {
-        if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("queue idle: timeline");
+    if (r)
         VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r);
-        return 0;
-    }
-    for (uint64_t t0 = now_ns();;) {
+    for (uint64_t t0 = now_ns(); r == VK_SUCCESS;) {
         pthread_mutex_lock(&V.qmu);
-        int closed = vka_hung() || vka_gate_pending();   // (after a hang a gate counts as open though nothing opened it)
+        int closed = vka_hung() || vka_gate_pending();
         if (!closed)
             r = vk.vkQueueWaitIdle(V.q);
         pthread_mutex_unlock(&V.qmu);
         if (!closed) {
-            if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkQueueWaitIdle");
             if (r) VRED("vkQueueWaitIdle returned %d", r);
-            return r == VK_SUCCESS;
+            break;
         }
         if (vka_hung() || now_ns() - t0 > vka_hang_ns()) {
             VRED("queue idle: a GPU wait for the CPU did not end in %.1f s: not waited for", (now_ns() - t0) / 1e9);
@@ -1005,6 +1001,8 @@ int vka_queue_idle(void) {
         gate_cw_leave(cs);
         vka_worker_cpu_wait_end(cw);
     }
+    if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("queue idle");
+    return r == VK_SUCCESS;
 }
 uint64_t vka_fence_queued(void) { return __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
 
