@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Interpreter tests: small programs run through decode, lowering and `interp::run`, checked against values worked out
+// from the ARM pseudocode. The words were made by clang (-march=armv8-a) and checked with llvm-objdump; the two
+// branches the assembler left to a relocation (`blx` in `interworking_call`, `bl` in `call_and_return`) are resolved
+// by hand and say so. The corner cases: 0 - 0, 0x8000_0000 - 1, INT_MIN / -1 and
+// shifts by 0, 31, 32 and 33.
+
+use arm32_core::interp::{FlatMemory, run};
+use arm32_core::{GuestState, HaltReason};
+
+const CODE: u32 = 0x1000;
+const DATA: u32 = 0x3000;
+const STACK: u32 = 0x1_0000;
+const SVC0: u32 = 0xEF00_0000;
+
+const N: u32 = 1 << 31;
+const Z: u32 = 1 << 30;
+const C: u32 = 1 << 29;
+const V: u32 = 1 << 28;
+const Q: u32 = 1 << 27;
+
+struct Run {
+    s: GuestState,
+    m: FlatMemory,
+    halt: HaltReason,
+}
+
+fn machine() -> (GuestState, FlatMemory) {
+    let mut s = GuestState::new();
+    s.r[13] = STACK;
+    s.r[15] = CODE;
+    (s, FlatMemory::new(CODE, (STACK - CODE) as usize))
+}
+
+fn go(mut s: GuestState, mut m: FlatMemory) -> Run {
+    let code = m.clone();
+    let halt = run(&mut s, &mut m, &code, 1000);
+    Run { s, m, halt }
+}
+
+/// A32 `words` at `CODE`, then `svc #0`.
+fn a32(words: &[u32], setup: impl FnOnce(&mut GuestState, &mut FlatMemory)) -> Run {
+    let (mut s, mut m) = machine();
+    let mut prog = words.to_vec();
+    prog.push(SVC0);
+    m.put_words(CODE, &prog);
+    setup(&mut s, &mut m);
+    go(s, m)
+}
+
+/// T32 bytes at `CODE`.
+fn t32(bytes: &[u8], setup: impl FnOnce(&mut GuestState, &mut FlatMemory)) -> Run {
+    let (mut s, mut m) = machine();
+    s.thumb = 1;
+    m.write_bytes(CODE, bytes);
+    setup(&mut s, &mut m);
+    go(s, m)
+}
+
+trait WriteBytes {
+    fn write_bytes(&mut self, addr: u32, bytes: &[u8]);
+}
+
+impl WriteBytes for FlatMemory {
+    fn write_bytes(&mut self, addr: u32, bytes: &[u8]) {
+        let i = (addr - self.base) as usize;
+        self.bytes[i..i + bytes.len()].copy_from_slice(bytes);
+    }
+}
+
+fn svc(r: &Run, imm: u32) {
+    assert_eq!(
+        r.halt,
+        HaltReason::Svc,
+        "halted with {:?} at {:#x}",
+        r.halt,
+        r.s.r[15]
+    );
+    assert_eq!(r.s.halt_info, imm);
+}
+
+/// One A32 instruction from `r1`, `r2` (and `r3`) with flags `nzcv`; gives `r0` and the flags.
+fn alu(word: u32, regs: [u32; 3], nzcv: u32) -> (u32, u32) {
+    let r = a32(&[word], |s, _| {
+        s.r[1] = regs[0];
+        s.r[2] = regs[1];
+        s.r[3] = regs[2];
+        s.nzcv = nzcv;
+    });
+    svc(&r, 0);
+    (r.s.r[0], r.s.nzcv)
+}
+
+#[test]
+fn subtraction_corners() {
+    // subs r0, r1, r2: 0 - 0 sets Z and C (no borrow)
+    assert_eq!(alu(0xE051_0002, [0, 0, 0], 0), (0, Z | C));
+    // subs r0, r1, #1: 0x8000_0000 - 1 overflows
+    assert_eq!(alu(0xE251_0001, [N, 0, 0], 0), (0x7FFF_FFFF, C | V));
+    assert_eq!(alu(0xE051_0002, [1, 2, 0], 0), (0xFFFF_FFFF, N));
+}
+
+#[test]
+fn division_corners() {
+    // sdiv r0, r1, r2: INT_MIN / -1 = INT_MIN; and division by 0 gives 0
+    assert_eq!(alu(0xE710_F211, [N, u32::MAX, 0], 0).0, N);
+    assert_eq!(alu(0xE710_F211, [7, 0, 0], 0).0, 0);
+    assert_eq!(
+        alu(0xE710_F211, [(-7i32) as u32, 2, 0], 0).0,
+        (-3i32) as u32
+    );
+    // udiv r0, r1, r2
+    assert_eq!(alu(0xE730_F211, [7, 0, 0], 0).0, 0);
+    assert_eq!(alu(0xE730_F211, [u32::MAX, 2, 0], 0).0, 0x7FFF_FFFF);
+}
+
+/// Register shifts by 0, 31, 32 and 33 (spec §4.4), from flags C and V set: V never changes.
+#[test]
+fn register_shift_corners() {
+    let x = 0x8000_0001;
+    let lsls = 0xE1B0_0211;
+    let lsrs = 0xE1B0_0231;
+    let asrs = 0xE1B0_0251;
+    let rors = 0xE1B0_0271;
+    let cv = C | V;
+    assert_eq!(alu(lsls, [x, 0, 0], cv), (x, N | C | V));
+    assert_eq!(alu(lsls, [x, 0, 0], V), (x, N | V));
+    assert_eq!(alu(lsls, [x, 31, 0], cv), (N, N | V));
+    assert_eq!(alu(lsls, [x, 32, 0], cv), (0, Z | C | V));
+    assert_eq!(alu(lsls, [x, 33, 0], cv), (0, Z | V));
+    // only the bottom byte of the amount counts
+    assert_eq!(alu(lsls, [x, 0x100, 0], cv), (x, N | C | V));
+    assert_eq!(alu(lsrs, [x, 31, 0], 0), (1, 0));
+    assert_eq!(alu(lsrs, [x, 32, 0], cv), (0, Z | C | V));
+    assert_eq!(alu(lsrs, [x, 33, 0], cv), (0, Z | V));
+    assert_eq!(alu(asrs, [x, 31, 0], 0), (u32::MAX, N));
+    assert_eq!(alu(asrs, [x, 32, 0], 0), (u32::MAX, N | C));
+    assert_eq!(alu(asrs, [x, 33, 0], 0), (u32::MAX, N | C));
+    assert_eq!(alu(asrs, [1, 33, 0], cv), (0, Z | V));
+    assert_eq!(alu(rors, [x, 0, 0], 0), (x, N));
+    assert_eq!(alu(rors, [x, 31, 0], 0), (3, 0));
+    assert_eq!(alu(rors, [x, 32, 0], 0), (x, N | C));
+    assert_eq!(alu(rors, [x, 33, 0], 0), (0xC000_0000, N | C));
+}
+
+#[test]
+fn immediate_shift_corners() {
+    let x = 0x8000_0001;
+    assert_eq!(alu(0xE1B0_0021, [x, 0, 0], V), (0, Z | C | V)); // lsrs #32
+    assert_eq!(alu(0xE1B0_0041, [x, 0, 0], V), (u32::MAX, N | C | V)); // asrs #32
+    assert_eq!(alu(0xE1B0_0061, [x, 0, 0], C), (0xC000_0000, N | C)); // rrxs, C in
+    assert_eq!(alu(0xE1B0_0061, [2, 0, 0], 0), (1, 0)); // rrxs, C out = bit 0
+}
+
+/// ADCS, SBCS, RSBS and RSCS, C = NOT borrow (spec §4.2).
+#[test]
+fn carry_chains() {
+    assert_eq!(alu(0xE0B1_0002, [u32::MAX, 0, 0], C), (0, Z | C)); // adcs
+    assert_eq!(alu(0xE0B1_0002, [0x7FFF_FFFF, 0, 0], C), (N, N | V));
+    assert_eq!(alu(0xE0D1_0002, [0, 0, 0], 0), (u32::MAX, N)); // sbcs: 0 - 0 - 1
+    assert_eq!(alu(0xE0D1_0002, [5, 3, 0], C), (2, C));
+    assert_eq!(alu(0xE071_0002, [1, 0, 0], 0), (u32::MAX, N)); // rsbs r0, r1, r2 = r2 - r1
+    assert_eq!(alu(0xE0F1_0002, [0, 5, 0], 0), (4, C)); // rscs: 5 - 0 - 1
+    assert_eq!(alu(0xE0F1_0002, [0, 5, 0], C), (5, C));
+}
+
+/// MULS sets N and Z only (spec §4.4).
+#[test]
+fn muls_keeps_c_and_v() {
+    assert_eq!(alu(0xE010_0291, [0, 9, 0], C | V), (0, Z | C | V));
+    assert_eq!(alu(0xE010_0291, [N, 1, 0], 0), (N, N));
+}
+
+#[test]
+fn bit_operations() {
+    assert_eq!(alu(0xE16F_0F11, [0x0001_0000, 0, 0], 0).0, 15); // clz
+    assert_eq!(alu(0xE16F_0F11, [0, 0, 0], 0).0, 32);
+    assert_eq!(alu(0xE6FF_0F31, [1, 0, 0], 0).0, N); // rbit
+    assert_eq!(alu(0xE6BF_0FB1, [0x1122_3344, 0, 0], 0).0, 0x2211_4433); // rev16
+    assert_eq!(alu(0xE7A7_0251, [0x0000_0F80, 0, 0], 0).0, 0xFFFF_FFF8); // sbfx r0, r1, #4, #8
+    let bfi = a32(&[0xE7CB_0211], |s, _| {
+        s.r[0] = u32::MAX;
+        s.r[1] = 0xAB;
+    }); // bfi r0, r1, #4, #8
+    assert_eq!(bfi.s.r[0], 0xFFFF_FABF);
+    assert_eq!(
+        alu(0xE681_0852, [0x1111_2222, 0x3333_4444, 0], 0).0,
+        0x1111_3333
+    ); // pkhtb ... asr #16
+    // sxtab16 r0, r1, r2, ror #8: each halfword on its own
+    assert_eq!(
+        alu(0xE681_0472, [0x0001_0002, 0x80FF_7F01, 0], 0).0,
+        0xFF81_0081
+    );
+}
+
+#[test]
+fn multiplies() {
+    let umull = a32(&[0xE081_0392], |s, _| {
+        s.r[2] = u32::MAX;
+        s.r[3] = 2;
+    });
+    assert_eq!((umull.s.r[0], umull.s.r[1]), (0xFFFF_FFFE, 1));
+    let smlal = a32(&[0xE0E1_0392], |s, _| {
+        s.r[0] = 1;
+        s.r[2] = u32::MAX;
+        s.r[3] = 1;
+    });
+    assert_eq!((smlal.s.r[0], smlal.s.r[1]), (0, 0));
+    // smmulr: 3 × INT_MIN = -0x1_8000_0000, rounded high word -1
+    assert_eq!(alu(0xE750_F231, [3, N, 0], 0).0, u32::MAX);
+    // smladx: swap r2's halves, 3*4 + 2*5 + 10
+    assert_eq!(alu(0xE700_3231, [0x0002_0003, 0x0004_0005, 10], 0).0, 32);
+    // smulwt: (65536 * 3) >> 16
+    assert_eq!(alu(0xE120_02E1, [0x0001_0000, 0x0003_0000, 0], 0).0, 3);
+    // usada8: 3 + 1 + 1 + 3 + 100
+    assert_eq!(alu(0xE780_3211, [0x0102_0304, 0x0403_0201, 100], 0).0, 108);
+}
+
+#[test]
+fn saturation_sets_q() {
+    let q = |word, regs: [u32; 3]| {
+        let r = a32(&[word], |s, _| {
+            s.r[1] = regs[0];
+            s.r[2] = regs[1];
+            s.r[3] = regs[2];
+        });
+        (r.s.r[0], r.s.qge & Q != 0)
+    };
+    assert_eq!(q(0xE6A7_0011, [300, 0, 0]), (127, true)); // ssat r0, #8, r1
+    assert_eq!(
+        q(0xE6A7_0011, [(-5i32) as u32, 0, 0]),
+        ((-5i32) as u32, false)
+    );
+    assert_eq!(q(0xE102_0051, [0x7FFF_FFFF, 1, 0]), (0x7FFF_FFFF, true)); // qadd
+    assert_eq!(q(0xE102_0051, [1, 2, 0]), (3, false));
+    assert_eq!(q(0xE162_0051, [0, 0x4000_0000, 0]), (0x8000_0001, true)); // qdsub
+    assert_eq!(q(0xE6E4_0F31, [0xFFFF_0020, 0, 0]), (0x0000_000F, true)); // usat16 r0, #4, r1
+    // smlabb overflow: 2^30 + 0x7FFF_FFFF
+    assert_eq!(
+        q(0xE100_3281, [0x8000, 0x8000, 0x7FFF_FFFF]),
+        (0xBFFF_FFFF, true)
+    );
+    // Q is sticky
+    let r = a32(&[0xE102_0051], |s, _| s.qge = Q);
+    assert_ne!(r.s.qge & Q, 0);
+}
+
+#[test]
+fn parallel_and_sel() {
+    // uadd8 then sel r3, r4, r5
+    let r = a32(&[0xE651_0F92, 0xE684_3FB5], |s, _| {
+        s.r[1] = 0x80FF_0001;
+        s.r[2] = 0x8001_0001;
+        s.r[4] = 0xAAAA_AAAA;
+        s.r[5] = 0x5555_5555;
+        s.qge = Q;
+    });
+    assert_eq!(r.s.r[0], 0x0000_0002);
+    assert_eq!(r.s.qge, Q | 0x000C_0000);
+    assert_eq!(r.s.r[3], 0xAAAA_5555);
+    assert_eq!(
+        alu(0xE631_0F12, [0x7FFF_8000, 0x0001_8000, 0], 0).0,
+        0x4000_8000
+    ); // shadd16
+    assert_eq!(
+        alu(0xE661_0FF2, [0x10FF_0005, 0x2001_0003, 0], 0).0,
+        0x00FE_0002
+    ); // uqsub8
+}
+
+#[test]
+fn loads_and_stores() {
+    // ldrsh r0, [r1, #-2]
+    let r = a32(&[0xE151_00F2], |s, m| {
+        s.r[1] = DATA + 2;
+        m.put_halfwords(DATA, &[0x8001]);
+    });
+    assert_eq!(r.s.r[0], 0xFFFF_8001);
+    // strb r1, [r0, r2, lsl #2]
+    let r = a32(&[0xE7C0_1102], |s, _| {
+        s.r[0] = DATA;
+        s.r[1] = 0x1234_56AB;
+        s.r[2] = 1;
+    });
+    assert_eq!(r.m.word(DATA + 4), 0xAB);
+    // stmdb r0!, {r1, r2} then ldmib r0, {r3, r4}
+    let r = a32(&[0xE920_0006, 0xE990_0018], |s, m| {
+        s.r[0] = DATA + 0x10;
+        s.r[1] = 11;
+        s.r[2] = 22;
+        m.put_words(DATA + 0x10, &[33]);
+    });
+    assert_eq!((r.m.word(DATA + 8), r.m.word(DATA + 0xC)), (11, 22));
+    assert_eq!(r.s.r[0], DATA + 8);
+    assert_eq!((r.s.r[3], r.s.r[4]), (22, 33));
+    // ldrd r2, r3, [r0, #8]! then strd r2, r3, [r0], #-8
+    let r = a32(&[0xE1E0_20D8, 0xE040_20F8], |s, m| {
+        s.r[0] = DATA;
+        m.put_words(DATA + 8, &[0xAAAA, 0xBBBB]);
+    });
+    assert_eq!((r.s.r[2], r.s.r[3]), (0xAAAA, 0xBBBB));
+    assert_eq!(r.s.r[0], DATA);
+}
+
+#[test]
+fn exclusives() {
+    // ldrex r1, [r0]; strex r2, r3, [r0]; strex r4, r3, [r0]
+    let r = a32(&[0xE190_1F9F, 0xE180_2F93, 0xE180_4F93], |s, m| {
+        s.r[0] = DATA;
+        s.r[3] = 99;
+        m.put_words(DATA, &[7]);
+    });
+    assert_eq!(r.s.r[1], 7);
+    assert_eq!(r.s.r[2], 0, "the first store succeeds");
+    assert_eq!(r.s.r[4], 1, "the monitor is closed after it");
+    assert_eq!(r.m.word(DATA), 99);
+    // a store with no load before it fails and writes nothing
+    let r = a32(&[0xE180_2F93], |s, m| {
+        s.r[0] = DATA;
+        s.r[3] = 99;
+        m.put_words(DATA, &[7]);
+    });
+    assert_eq!((r.s.r[2], r.m.word(DATA)), (1, 7));
+    // exclusives keep their alignment faults
+    let r = a32(&[0xE190_1F9F], |s, _| s.r[0] = DATA + 2);
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!((r.s.halt_info, r.s.r[15]), (DATA + 2, CODE));
+}
+
+#[test]
+fn faults_leave_the_state_before_the_instruction() {
+    // ldr r0, [r1] from outside memory
+    let r = a32(&[0xE591_0000], |s, _| {
+        s.r[0] = 5;
+        s.r[1] = 0x9000_0000;
+    });
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!((r.s.halt_info, r.s.r[15], r.s.r[0]), (0x9000_0000, CODE, 5));
+}
+
+#[test]
+fn svc_and_system_registers() {
+    let r = a32(&[0xEF00_0042], |_, _| {});
+    svc(&r, 0x42);
+    assert_eq!((r.s.r[15], r.s.thumb), (CODE + 4, 0));
+    // mrc TPIDRURO; mcr TPIDRURW from r1; mrc TPIDRURW into r2
+    let r = a32(&[0xEE1D_0F70, 0xEE0D_1F50, 0xEE1D_2F50], |s, _| {
+        s.tpidruro = 0xABCD;
+        s.r[1] = 0x1234;
+    });
+    assert_eq!((r.s.r[0], r.s.tpidrurw, r.s.r[2]), (0xABCD, 0x1234, 0x1234));
+    // mrrc p15, 1, r0, r1, c14: (1000 × 2.0) - 100
+    let r = a32(&[0xEC51_0F1E], |s, m| {
+        m.ticks = 1000;
+        s.cnt_scale = 2 << 32;
+        s.cnt_offset = 100;
+    });
+    assert_eq!((r.s.r[0], r.s.r[1]), (1900, 0));
+}
+
+#[test]
+fn conditional_execution() {
+    // addeq r0, r0, #1
+    let eq = a32(&[0x0280_0001], |s, _| s.nzcv = Z);
+    let ne = a32(&[0x0280_0001], |_, _| {});
+    assert_eq!((eq.s.r[0], ne.s.r[0]), (1, 0));
+}
+
+#[test]
+fn loop_until_done() {
+    let r = a32(
+        &[
+            0xE3A0_0000,
+            0xE280_0001,
+            0xE350_000A,
+            0x1AFF_FFFC,
+            0xEF00_0002,
+        ],
+        |_, _| {},
+    );
+    svc(&r, 2);
+    assert_eq!(r.s.r[0], 10);
+}
+
+#[test]
+fn budget_ends_in_poll() {
+    let (mut s, mut m) = machine();
+    m.put_words(CODE, &[0xEAFF_FFFE]); // b .
+    let code = m.clone();
+    assert_eq!(run(&mut s, &mut m, &code, 5), HaltReason::Poll);
+    assert_eq!((s.r[15], s.halt_reason), (CODE, HaltReason::Poll as u32));
+}
+
+/// push {r4, lr}; mov r4, #3; bl g; add r0, r0, r4; pop {r4, pc}; g: mov r0, #39; bx lr. The `bl` is resolved by
+/// hand (`EB000001`: +0x14 from 8).
+#[test]
+fn call_and_return() {
+    let (mut s, mut m) = machine();
+    m.put_words(
+        CODE,
+        &[
+            0xE92D_4010,
+            0xE3A0_4003,
+            0xEB00_0001,
+            0xE080_0004,
+            0xE8BD_8010,
+            0xE3A0_0027,
+            0xE12F_FF1E,
+        ],
+    );
+    m.put_words(CODE + 0x100, &[0xEF00_0005]);
+    s.r[4] = 0x77;
+    s.r[14] = CODE + 0x100;
+    let r = go(s, m);
+    svc(&r, 5);
+    assert_eq!((r.s.r[0], r.s.r[4], r.s.r[13]), (42, 0x77, STACK));
+}
+
+/// blx f (to T32, resolved by hand: `FA000000`); svc #1; f: movs r0, #7; bx lr.
+#[test]
+fn interworking_call() {
+    let (mut s, mut m) = machine();
+    m.put_words(CODE, &[0xFA00_0000, 0xEF00_0001]);
+    m.put_halfwords(CODE + 8, &[0x2007, 0x4770]);
+    s.r[0] = 1;
+    let r = go(s, m);
+    svc(&r, 1);
+    assert_eq!((r.s.r[0], r.s.thumb, r.s.r[15]), (7, 0, CODE + 8));
+}
+
+/// ldr pc, [r0] loads a T32 address: bit 0 switches the instruction set (spec §4.3).
+#[test]
+fn pc_load_interworks() {
+    let (mut s, mut m) = machine();
+    m.put_words(CODE, &[0xE590_F000]);
+    m.put_halfwords(0x2000, &[0xDF09]); // svc #9
+    m.put_words(DATA, &[0x2001]);
+    s.r[0] = DATA;
+    let r = go(s, m);
+    svc(&r, 9);
+    assert_eq!((r.s.thumb, r.s.r[15]), (1, 0x2002));
+}
+
+/// cmp r0, #0; ite eq; moveq r1, #1; movne r1, #2; svc #0
+#[test]
+fn t32_it_block() {
+    let prog = [0x00, 0x28, 0x0C, 0xBF, 0x01, 0x21, 0x02, 0x21, 0x00, 0xDF];
+    let zero = t32(&prog, |_, _| {});
+    svc(&zero, 0);
+    assert_eq!((zero.s.r[1], zero.s.it_state), (1, 0));
+    let five = t32(&prog, |s, _| s.r[0] = 5);
+    assert_eq!(five.s.r[1], 2);
+}
+
+/// itt ne; addne r1, #1; svcne #3; movs r2, #9; svc #0
+#[test]
+fn t32_svc_in_it_block() {
+    let prog = [0x1C, 0xBF, 0x01, 0x31, 0x03, 0xDF, 0x09, 0x22, 0x00, 0xDF];
+    let taken = t32(&prog, |_, _| {});
+    svc(&taken, 3);
+    assert_eq!(
+        (taken.s.r[1], taken.s.r[15], taken.s.it_state),
+        (1, CODE + 6, 0)
+    );
+    let skipped = t32(&prog, |s, _| s.nzcv = Z);
+    svc(&skipped, 0);
+    assert_eq!((skipped.s.r[1], skipped.s.r[2]), (0, 9));
+    // ittt ne; svcne #3; addne r1, #1; movne r2, #9; svc #0: the halt resumes inside the IT block
+    let mid = [0x1E, 0xBF, 0x03, 0xDF, 0x01, 0x31, 0x09, 0x22, 0x00, 0xDF];
+    let first = t32(&mid, |_, _| {});
+    svc(&first, 3);
+    assert_eq!(first.s.r[15], CODE + 4);
+    assert_ne!(first.s.it_state, 0);
+    let second = go(first.s, first.m);
+    svc(&second, 0);
+    assert_eq!((second.s.r[1], second.s.r[2]), (1, 9));
+}
+
+/// cbz r0, 1f; movs r1, #5; 1: svc #0
+#[test]
+fn t32_cbz() {
+    let prog = [0x00, 0xB1, 0x05, 0x21, 0x00, 0xDF];
+    assert_eq!(t32(&prog, |_, _| {}).s.r[1], 0);
+    assert_eq!(t32(&prog, |s, _| s.r[0] = 1).s.r[1], 5);
+}
+
+/// adr r0, lit; ldr r1, lit; svc #0; nop; lit: .word 0x12345678
+#[test]
+fn t32_literals() {
+    let prog = [
+        0x01, 0xA0, 0x01, 0x49, 0x00, 0xDF, 0x00, 0xBF, 0x78, 0x56, 0x34, 0x12,
+    ];
+    let r = t32(&prog, |_, _| {});
+    assert_eq!((r.s.r[0], r.s.r[1]), (CODE + 8, 0x1234_5678));
+}
+
+/// tbb [pc, r0] with the table 1, 3: case 0 sets r1 = 10, case 1 sets r1 = 11.
+#[test]
+fn t32_table_branch() {
+    let prog = [
+        0xDF, 0xE8, 0x00, 0xF0, 0x01, 0x03, 0x0A, 0x21, 0x00, 0xDF, 0x0B, 0x21, 0x00, 0xDF,
+    ];
+    assert_eq!(t32(&prog, |_, _| {}).s.r[1], 10);
+    assert_eq!(t32(&prog, |s, _| s.r[0] = 1).s.r[1], 11);
+}
+
+/// Decoding, lowering and running every pseudo-random word never panics, and every stop is a halt the spec names.
+#[test]
+fn random_programs_halt_cleanly() {
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x as u32
+    };
+    for i in 0..2_000 {
+        let (mut s, mut m) = machine();
+        let words: Vec<u32> = (0..64).map(|_| next()).collect();
+        m.put_words(CODE, &words);
+        for reg in &mut s.r[..13] {
+            *reg = DATA + 4 * (next() % 64);
+        }
+        s.thumb = (i % 2) as u8;
+        let code = m.clone();
+        let halt = run(&mut s, &mut m, &code, 200);
+        assert_ne!(halt, HaltReason::None);
+        assert_eq!(s.halt_reason, halt as u32);
+    }
+}
