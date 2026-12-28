@@ -479,6 +479,12 @@ pub fn prewarm_policy() -> (bool, u32, u32) {
     (enabled, percent as u32, ms as u32)
 }
 
+/// Restart-only size override for the blocks shared by Vulkan images.
+pub fn imgmem_block_mb() -> i32 {
+    static MB: OnceLock<i32> = OnceLock::new();
+    *MB.get_or_init(|| get_var("DM_VK_IMGMEM_BLOCK_MB").map_or(0, |v| atoi(&v).max(0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

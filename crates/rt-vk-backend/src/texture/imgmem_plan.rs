@@ -315,6 +315,11 @@ pub unsafe extern "C" fn pn_imgmem_pick_block(
 /// Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram` and RAM class).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_imgmem_block_bytes(requested_mb: i32, low_ram: bool) -> u64 {
+    let requested_mb = if requested_mb == 0 {
+        rt_config::env_store::imgmem_block_mb()
+    } else {
+        requested_mb
+    };
     let total_ram_mb = if requested_mb <= 0 && !low_ram {
         rt_memory::stats::pn_mem_total_mb_cached().min(u64::from(u32::MAX)) as u32
     } else {
