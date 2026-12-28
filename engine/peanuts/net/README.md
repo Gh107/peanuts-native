@@ -144,7 +144,7 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
   (`DeclareOpenOnlinePlaySession` until `DeclareCloseOnlinePlaySession`, `pn_friends.c`).
 - `Bridge.onlinePlayers`: the in-game names of the players the game registered (`AddPlayHistory`), one a line, at most the last 12,
   until the game closes its session. They come from other players: kept as printable text of the Basic Multilingual Plane only (no
-  controls, line breaks, zero-width or direction marks, no 4-byte forms), without repeats or the player's own name, and never logged.
+  controls, line breaks, zero-width or direction marks, no 4-byte forms), without repeats, and never logged.
 
 ## Status
 

@@ -55,6 +55,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe())', c, "the host's names cleaned before they are shown")
         self.assertIn('NextendoText.onlineNow(dev.peanuts.Bridge.onlineStateSafe())', c, "the Online part alone already in the game's online menus (a connection open)")
 
+    def test_online_players_do_not_filter_by_name(self):
+        fr = (ROOT / 'engine/peanuts/net/pn_friends.c').read_text(encoding='utf-8')
+        self.assertNotIn("the same name as the player's own", fr)
+        self.assertNotIn('strcmp(n, m)', fr)
+
 
 if __name__ == '__main__':
     unittest.main()
