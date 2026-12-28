@@ -104,6 +104,17 @@ final class KitVersions {
         boolean file = kit != null && kit.tierLevel >= 2;
         java.util.Map<String, KitNotes.Version> own = new java.util.HashMap<>();
         for (KitNotes.Version v : Kits.history(c, i.titleId)) own.put(v.version, v);
+        if (i.source != null) {
+            Entry e = new Entry();
+            e.version = i.source.version;
+            e.state = "New";
+            e.ink = R.color.pn_accent;
+            e.primary = true;
+            e.text = "From " + i.source.source + ", not signed.";
+            e.action = (i.have == null ? "Get " : "Update to ") + i.source.version;
+            e.run = () -> KitFile.fetch(a, i.source, () -> load(false));
+            out.add(e);
+        }
         if (file) {
             Entry e = new Entry();
             e.version = kit.version;

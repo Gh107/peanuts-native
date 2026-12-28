@@ -181,7 +181,7 @@ final class KitRow extends LinearLayout {
         return s == dev.peanuts.build.KitStage.BROKEN ? R.color.pn_danger : s == dev.peanuts.build.KitStage.VERIFIED ? R.color.pn_leaf : s != null && s.asks() ? R.color.pn_accent : R.color.pn_text_2;
     }
 
-    private static boolean needsNet(KitShelf.Item i) { return !i.here && (i.state == KitShelf.State.UPDATE || i.state == KitShelf.State.SIGNED || i.state == KitShelf.State.GET); }
+    private static boolean needsNet(KitShelf.Item i) { return !i.here && (i.state == KitShelf.State.UPDATE || i.state == KitShelf.State.SIGNED || i.state == KitShelf.State.SOURCE || i.state == KitShelf.State.GET); }
 
     private void button(KitShelf.Item i) {
         String word = null;
@@ -192,6 +192,7 @@ final class KitRow extends LinearLayout {
             case UPDATE: word = "Update"; r = () -> start(a, i, null); break;
             case GET: word = i.companion ? "Install" : i.here ? "Use" : "Get"; r = () -> KitAsk.get(a, i, i.says, i.next, () -> start(a, i, null)); break;
             case SIGNED: word = "Switch"; r = () -> KitAsk.signed(a, i, again); break;
+            case SOURCE: word = i.have == null ? "Get" : "Update"; r = () -> KitFile.fetch(a, i.source, again); break;
             case BUILD: if (a instanceof KitsPage) { word = "Build"; r = () -> ((KitsPage) a).build(i.titleId); } break;
             case APP: word = "Update app"; r = () -> UpdatePage.open(a); break;
             default: break;

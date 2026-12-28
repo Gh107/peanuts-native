@@ -36,6 +36,18 @@ or newer app says so before the yes. What the player is asked depends on the kit
 - an older `.zip`: the signed kit first, else `OldKit` makes a `.pnk` of it on the device (`crates/android-pack-jni/src/oldkit.rs`), which is
   then a kit from a file like any other.
 
+A kit can also come from a repository the player added (`KitSources`, the link button on the same page). A source is a public GitHub repository
+with a `SHA256SUMS` file at its root, as `sha256sum` writes it, that names its kits `<title ID>-<version>.pnk` in any folder:
+
+```
+<sha256>  kits/<title ID>-0.1.0.pnk
+```
+
+The file is read when the source is added and by **Check now**, from the repository's default branch, and kept. A source is no authority: its kit
+is checked against the listed digest, then goes the same way as a picked file, with the same questions. It is offered only for a game that has neither
+a signed kit nor tables in the app, or when its version is above the one of the file kit in use. Nothing takes it by itself.
+A changed kit needs a higher version, or players who have the old one are not offered it.
+
 Every way ends in `KitWork.put`. The kit is unpacked into a new folder, recorded there (`.installed.json`) and only then takes the place of
 the one before (`PnkStore.install`), in `files/peanuts/pnk/<title ID>/`. The kit it replaced stays beside it as `<title ID>.prev`, and the
 game's versions have **Go back to** it (`PnkStore.goBack`). The bin on the page removes both.

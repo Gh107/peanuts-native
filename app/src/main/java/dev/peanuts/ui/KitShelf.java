@@ -25,6 +25,7 @@ final class KitShelf {
     enum State {
         UPDATE,      // a newer one is there
         SIGNED,      // the player's kit is from a file, and the signed one is there now (a companion: the catalog has it now)
+        SOURCE,      // a repository the player added has a kit (KitSources), and there is no signed one: the first, or a newer one than the player's file
         BUILD,       // the kit changed since the game was built
         RUNNING,     // a newer companion is there, but the game runs
         WAITS,       // the newest needs a newer app, the one here stays in use
@@ -50,6 +51,7 @@ final class KitShelf {
         boolean here;           // the one offered is downloaded already
         dev.peanuts.build.KitRun.Says says;   // how far the kit in use, or else the one offered, was tried with the player's game version, seen from this phone; null when nothing says it
         PnkFeedClient.FeedEntry entry;      // a kit's
+        dev.peanuts.build.KitSources.Kit source;   // the one State.SOURCE offers
         CompanionPort.Item catalog;         // a companion's newest release
         File root;                          // where the game's companion goes, null without a built game
         String pack;                        // the installed companion's package
@@ -59,9 +61,9 @@ final class KitShelf {
         String key() { return (companion ? "c:" : "k:") + titleId; }
         /** Something here can be removed: an installed kit or companion, not the tables the app brings itself */
         boolean removable() { return companion ? have != null : have != null && (entry == null || entry.installed); }
-        boolean updates() { return state == State.UPDATE || state == State.SIGNED || state == State.RUNNING; }
+        boolean updates() { return state == State.UPDATE || state == State.SIGNED || state == State.RUNNING || state == State.SOURCE && have != null; }
         boolean waits() { return state == State.WAITS || state == State.APP; }
-        boolean file() { return state == State.FILE || state == State.KEPT || state == State.SIGNED; }
+        boolean file() { return state == State.FILE || state == State.KEPT || state == State.SIGNED || state == State.SOURCE && have != null; }
     }
 
     /** The player's games as Home shows them: the scan's, and what only upstream's list knows, a game the scan did not see or the build it did not find. Reads files */
@@ -115,6 +117,11 @@ final class KitShelf {
         return State.DONE;
     }
 
+    /** Whether a source's kit is offered: to a game without any kit that the app has no tables of its own for, or over an older file. Never over a signed one */
+    static boolean offers(State now, String have, String version, boolean own) {
+        return now == State.NONE ? !own : now == State.FILE && have != null && PnkStore.compareVersions(version, have) > 0;
+    }
+
     /** The item of a game's kit as the last feed has it. Reads files: off the main thread */
     static Item kitOf(Context c, PnkFeedClient.FeedEntry e, String titleId, String name, LibraryScanner.Title t) {
         Item i = new Item(false, titleId, name, t != null);
@@ -122,6 +129,12 @@ final class KitShelf {
         i.entry = e;
         i.have = k != null ? k.version : e != null ? e.installedVersion : null;
         i.state = kit(e, i.have, k != null && k.tierLevel >= 2, t != null && t.status == LibraryScanner.Status.READY && t.packDir != null && PnkStore.changedSince(c, titleId, t.packDir));
+        dev.peanuts.build.KitSources.Kit s = dev.peanuts.build.KitSources.find(c, titleId);
+        if (e == null && s != null && offers(i.state, i.have, s.version, Upstream.profiles().containsKey(titleId))) {
+            i.state = State.SOURCE;
+            i.source = s;
+            i.next = s.version;
+        }
         if (e == null) return i;
         PnkFeedClient.KitVersion v = i.waits() ? e.waiting() : e.newest();
         if (v != null) { i.next = v.version; i.size = v.sizeBytes; i.app = v.minAppVersion; i.here = PnkFeedClient.isAhead(c, titleId, v); }
@@ -236,6 +249,7 @@ final class KitShelf {
         switch (i.state) {
             case UPDATE: return i.next + " is ready" + size;
             case SIGNED: return i.companion ? "From a file. The catalog has it now" : "From a file. The signed kit is here now";
+            case SOURCE: return (i.have == null ? "In " : i.next + " is in ") + i.source.source + ", not signed";
             case BUILD: return "Build again to use it";
             case RUNNING: return i.next + " is ready. Close the game first";
             case WAITS: return i.next + (i.app == null ? " waits for the next app" : " waits for app " + i.app);
@@ -255,7 +269,7 @@ final class KitShelf {
     static int ink(Item i) {
         if (i.state == null) return dev.peanuts.app.R.color.pn_text_2;
         switch (i.state) {
-            case UPDATE: case SIGNED: case BUILD: case RUNNING: case APP: return dev.peanuts.app.R.color.pn_accent;
+            case UPDATE: case SIGNED: case SOURCE: case BUILD: case RUNNING: case APP: return dev.peanuts.app.R.color.pn_accent;
             case DONE: return dev.peanuts.app.R.color.pn_leaf;
             default: return dev.peanuts.app.R.color.pn_text_2;
         }

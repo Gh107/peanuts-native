@@ -38,6 +38,7 @@ public final class FrontendMediaJvmTest {
         File cocoon = new File(root, "Cocoon");
         File cs = new File(cocoon, "downloaded_media/switch");
         put(cs, "icon/Mario Kart 8 Deluxe [0100152000022800][v1507328] (4.52 GB).png");   // the update's file: the same game
+        put(cs, "icon/Second [0400ABCDEF012800][v65536].png");   // a Switch 2 game's update
         put(cs, "hero/Mario Kart 8 Deluxe [0100152000022000][v0] (6.77 GB).png");
         put(cs, "icon/Pokemon Brilliant Diamond [0100000011D90000][v0].png");
         put(cs, "screenshot_title/Pokemon Brilliant Diamond [0100000011D90000][v0].jpg");
@@ -51,6 +52,7 @@ public final class FrontendMediaJvmTest {
         same(null, FrontendMedia.systemDir(root), "a folder with no frontend's pictures");
         same("Cocoon", FrontendMedia.layout(cs), "Cocoon's layout");
         same("icon/Mario Kart 8 Deluxe [0100152000022800][v1507328] (4.52 GB).png", found(cs, FrontendMedia.COVER, MK, "Mario Kart 8 Deluxe"), "a cover named with the update's ID");
+        same("icon/Second [0400ABCDEF012800][v65536].png", found(cs, FrontendMedia.COVER, "0400ABCDEF012000", "Other name"), "a Switch 2 game's cover by its ID");
         same("hero/Mario Kart 8 Deluxe [0100152000022000][v0] (6.77 GB).png", found(cs, FrontendMedia.BANNER, MK, "Mario Kart 8 Deluxe"), "Cocoon's hero is the banner");
         same("screenshot_title/Pokemon Brilliant Diamond [0100000011D90000][v0].jpg", found(cs, FrontendMedia.BANNER, BDSP, "Pokémon Brilliant Diamond"), "no hero: the title screen");
         same("icon/pinned_dev_nxnative_android_peanuts_game-0100F43008C44000.jpg", found(cs, FrontendMedia.COVER, ZA, "Pokémon Legends: Z-A"), "a pinned shortcut by its ID");

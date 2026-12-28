@@ -535,6 +535,14 @@ public final class PnkFeedClient {
         return fetchTo(PnkStore.stagingDir(c), titleId, v.downloadUrl, v.sha256, progress, PnkFeedClient::fetchHttpsToFile);
     }
 
+    /** A kit a source of the player's lists (KitSources), as fetchKitToStage: its digest is the list's */
+    static File fetchListed(Context c, String titleId, String url, String sha256, Progress progress) throws IOException {
+        return fetchTo(PnkStore.stagingDir(c), titleId, url, sha256, progress, PnkFeedClient::fetchHttpsToFile);
+    }
+
+    /** A small file over HTTPS, null when the server has none of that name */
+    static byte[] fetchFile(String url, long maxBytes) throws IOException { return fetchOptional(url, maxBytes, (done, total) -> {}); }
+
     /** Downloads a version and keeps its file: it is taken later without the network, one that waits for a newer app once the app is updated */
     public static void fetchAhead(Context c, String titleId, KitVersion v, Progress progress) throws IOException {
         if (!isKit(aheadFile(c, titleId, v.sha256), v.sha256))

@@ -172,6 +172,11 @@ public final class KitsPage extends Activity {
         if (wide) end.addView(count);
         bin = icon("trash", "Remove", v -> remove(!removing));
         end.addView(bin);
+        if (!companions) {
+            ImageView sources = icon("link", "Kit sources", v -> KitSourcesUi.open(this, this::load));
+            ((LinearLayout.LayoutParams) sources.getLayoutParams()).setMarginStart(PUi.dp(this, 8));
+            end.addView(sources);
+        }
         ImageView glass = icon("search", "Search", v -> search(!searching));
         ((LinearLayout.LayoutParams) glass.getLayoutParams()).setMarginStart(PUi.dp(this, 8));
         end.addView(glass);
@@ -311,7 +316,7 @@ public final class KitsPage extends Activity {
         Context c = getApplicationContext();
         new Thread(() -> {
             boolean ok;
-            String why = null;
+            String why = null, sources = companions ? null : dev.peanuts.build.KitSources.refresh(c);
             if (companions) ok = KitShelf.catalog(true) != null;
             else {
                 PnkFeedClient.FeedSnapshot s = PnkFeedClient.syncFeedManual(c, null);
@@ -325,8 +330,9 @@ public final class KitsPage extends Activity {
                 if (isDestroyed()) return;
                 checking = false;
                 offline = !net;
-                refused = ok || offline ? null : companions ? CATALOG : "The list of kits was not used. " + (reason == null ? "" : reason);
+                refused = offline ? null : ok ? sources : companions ? CATALOG : "The list of kits was not used. " + (reason == null ? "" : reason);
                 if (reason != null) android.util.Log.w("peanuts", "kits: not checked: " + reason);
+                if (sources != null) android.util.Log.w("peanuts", "kit sources: " + sources);
                 if (ok && !companions) KitsUi.kitChanged();
                 work();
                 load();

@@ -1235,15 +1235,15 @@ public final class PnkStore {
         boolean trusted = "verified".equals(kit.signatureState) && kit.tierLevel <= 1;
         String scenes = formatScenes(rows, trusted);
         if (scenes != null) row[21] = scenes;
+        // Scale rows select DM_GRAPHICS_SCALE and DM_OPMODE. Only a verified kit may request a window patch.
+        if (!rows.containsKey("window_fn")) {
+            String scale = formatGraphicsScale(rows.get("graphics_scale"));
+            if (scale != null) row[9] = scale;
+        }
         if (trusted) {
             String guestVk = formatGuestVulkan(rows.get("guest_spirv"), rows.get("guest_vulkan"));
             if (guestVk != null) row[3] = guestVk;
-            if (rows.containsKey("window_fn")) {
-                row[9] = "window";
-            } else {
-                String scale = formatGraphicsScale(rows.get("graphics_scale"));
-                if (scale != null) row[9] = scale;
-            }
+            if (rows.containsKey("window_fn")) row[9] = "window";
             if (rows.containsKey("fps_decouple")) row[13] = "1";
             if (rows.containsKey("drs_ctl")) row[14] = "1";
             String skipLayers = formatSkipLayers(rows.get("skip_layers"));
@@ -2662,6 +2662,9 @@ public final class PnkStore {
             "DM_RES_SCALE",
             "DM_FPS_LIMIT",
             "DM_VK_POOL_BLOCKS",
+            "DM_VK_EVENT_WAIT",
+            "DM_VK_NDSR_INPUT",
+            "DM_VK_PLACE_PART_MB",
             "DM_VK_PRESENT_SGSR")));
 
     // Mirrors dev.peanuts.app.RamSaver.ENV_LINES without importing app-package classes.
