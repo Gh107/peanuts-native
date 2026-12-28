@@ -65,6 +65,29 @@ struct Page {
     generation: u64,
 }
 
+// Adapted from seedds, nxnative 65ef5cb16 (MIT). Index contiguous mappings at
+// leaf granularity. A partial remap expands only its leaf, retaining the old
+// per-page generations (including unmaps) for the upload invalidation test.
+#[derive(Clone)]
+enum Leaf {
+    Uniform(Page),
+    Split(Box<[Page; LEAF_PAGES]>),
+}
+
+const EMPTY: Page = Page {
+    at: 0,
+    generation: 0,
+};
+
+impl Page {
+    fn advanced(self, bytes: u64) -> Self {
+        Self {
+            at: if self.at == 0 { 0 } else { self.at + bytes },
+            ..self
+        }
+    }
+}
+
 /// A virtual pool with a range of its own.
 struct Pool {
     /// The game's pool object: compared, never read.
@@ -73,8 +96,8 @@ struct Pool {
     base: u64,
     len: u64,
     size: u64,
-    /// The page table, by [`LEAF`]; `None`: never mapped.
-    leaves: Vec<Option<Box<[Page; LEAF_PAGES]>>>,
+    /// The page table, by [`LEAF`].
+    leaves: Vec<Leaf>,
 }
 
 /// Sorted by base.
@@ -97,15 +120,32 @@ fn host_page() -> u64 {
 }
 
 impl Pool {
-    fn page(&self, offset: u64) -> Option<&Page> {
-        let leaf = self.leaves[(offset / LEAF) as usize].as_deref()?;
-        Some(&leaf[(offset / PAGE) as usize % LEAF_PAGES])
+    /// Address and generation at offset, and bytes until either may change.
+    /// The caller clips to the pool or its reservation as appropriate.
+    #[inline]
+    fn span(&self, offset: u64) -> (Page, u64) {
+        let within = offset % LEAF;
+        match &self.leaves[(offset / LEAF) as usize] {
+            Leaf::Uniform(page) => (page.advanced(within), LEAF - within),
+            Leaf::Split(pages) => (
+                pages[(within / PAGE) as usize].advanced(within % PAGE),
+                PAGE - within % PAGE,
+            ),
+        }
     }
 
-    /// The memory behind a page, `None` for one that is not mapped or lies past the pool.
-    fn mapped(&self, offset: u64) -> Option<u64> {
-        let page = (offset < self.size).then(|| self.page(offset))??;
-        (page.at != 0).then_some(page.at)
+    fn all_mapped(&self, mut offset: u64, end: u64) -> bool {
+        if offset < end && end.div_ceil(PAGE) > self.size.div_ceil(PAGE) {
+            return false;
+        }
+        while offset < end {
+            let (page, len) = self.span(offset);
+            if page.at == 0 {
+                return false;
+            }
+            offset += len;
+        }
+        true
     }
 
     /// The part of the pool that has an address in its range.
@@ -116,20 +156,44 @@ impl Pool {
     /// Maps `size` bytes from `offset` to `physical` on; 0 unmaps them.
     fn set(&mut self, offset: u64, size: u64, physical: u64) {
         let generation = GENERATION.fetch_add(1, SeqCst) + 1;
-        for o in (0..size).step_by(PAGE as usize) {
-            let leaf = &mut self.leaves[((offset + o) / LEAF) as usize];
-            if leaf.is_none() && physical == 0 {
-                continue; // never mapped
-            }
-            let none = Page {
-                at: 0,
-                generation: 0,
-            };
-            leaf.get_or_insert_with(|| Box::new([none; LEAF_PAGES]))
-                [((offset + o) / PAGE) as usize % LEAF_PAGES] = Page {
-                at: if physical == 0 { 0 } else { physical + o },
+        let mut done = 0;
+        while done < size {
+            let start = offset + done;
+            let leaf = &mut self.leaves[(start / LEAF) as usize];
+            let within = start % LEAF;
+            let len = (LEAF - within).min(size - done);
+            let first = Page {
+                at: physical,
                 generation,
+            }
+            .advanced(done);
+            done += len;
+            if physical == 0 && matches!(leaf, Leaf::Uniform(Page { generation: 0, .. })) {
+                continue; // Never mapped. No stale uploads to invalidate.
+            }
+            if len == LEAF {
+                *leaf = Leaf::Uniform(first);
+                continue;
+            }
+            let pages = match leaf {
+                Leaf::Split(pages) => pages,
+                Leaf::Uniform(old) => {
+                    let pages = if old.at == 0 {
+                        Box::new([*old; LEAF_PAGES])
+                    } else {
+                        Box::new(std::array::from_fn(|i| old.advanced(i as u64 * PAGE)))
+                    };
+                    *leaf = Leaf::Split(pages);
+                    let Leaf::Split(pages) = leaf else {
+                        unreachable!()
+                    };
+                    pages
+                }
             };
+            let i = (within / PAGE) as usize;
+            for (j, slot) in pages[i..i + (len / PAGE) as usize].iter_mut().enumerate() {
+                *slot = first.advanced(j as u64 * PAGE);
+            }
         }
     }
 
@@ -219,11 +283,9 @@ impl Pool {
         let mut offset = start - start % PAGE;
         let mut open: Option<(u64, u64)> = None;
         while offset < end {
-            let Some(page) = self.page(offset) else {
-                offset += LEAF - offset % LEAF;
-                continue;
-            };
-            offset += PAGE;
+            let (page, span) = self.span(offset);
+            let len = span.min((end - offset).next_multiple_of(PAGE));
+            offset += len;
             if page.generation > generation {
                 return true;
             }
@@ -231,9 +293,9 @@ impl Pool {
                 continue;
             }
             match &mut open {
-                Some((_, hi)) if *hi == page.at => *hi += PAGE,
+                Some((_, hi)) if *hi == page.at => *hi += len,
                 _ => {
-                    if let Some((lo, hi)) = open.replace((page.at, page.at + PAGE))
+                    if let Some((lo, hi)) = open.replace((page.at, page.at + len))
                         && run(lo, hi - lo)
                     {
                         return true;
@@ -248,42 +310,64 @@ impl Pool {
     fn run(&self, a: u64, n: u64) -> (u64, u64) {
         let offset = a - self.base;
         let n = n.min(self.addressed().saturating_sub(offset));
-        let (mut run, mut physical) = (0, 0);
+        if n == 0 {
+            return (0, 0);
+        }
+        let (first, span) = self.span(offset);
+        let physical = first.at;
+        if physical == 0 {
+            return (0, 0);
+        }
+        let mut run = span.min(n);
+        // After the first partial page, compare a slice of page addresses
+        // at a time. Consecutive requests can have different generations.
         while run < n {
-            let within = (offset + run) % PAGE;
-            let Some(at) = self.mapped(offset + run).map(|at| at + within) else {
-                break;
-            };
-            if run == 0 {
-                physical = at;
-            } else if at != physical + run {
-                break;
+            let at = offset + run;
+            let within = at % LEAF;
+            let len = (LEAF - within).min(n - run);
+            let expected = physical + run;
+            match &self.leaves[(at / LEAF) as usize] {
+                Leaf::Uniform(page) => {
+                    if page.at == 0 || page.at + within != expected {
+                        break;
+                    }
+                }
+                Leaf::Split(pages) => {
+                    let start = (within / PAGE) as usize;
+                    let end = start + len.div_ceil(PAGE) as usize;
+                    for (i, page) in pages[start..end].iter().enumerate() {
+                        let bytes = i as u64 * PAGE;
+                        if page.at != expected + bytes {
+                            return (run + bytes, physical);
+                        }
+                    }
+                }
             }
-            run += (PAGE - within).min(n - run);
+            run += len;
         }
         (run, physical)
     }
 
     /// Every run of the pool that has an address: from, to, and the physical memory. `out` gives `false` when it wants no more.
     fn runs(&self, mut out: impl FnMut(u64, u64, u64) -> bool) -> bool {
-        let pages = self.addressed() / PAGE;
+        let end = self.addressed() / PAGE * PAGE;
         let mut open: Option<(u64, u64, u64)> = None;
-        for (l, leaf) in self.leaves.iter().enumerate() {
-            let first = (l * LEAF_PAGES) as u64;
-            let leaf = leaf.as_deref().map_or(&[][..], |leaf| leaf);
-            for (page, at) in (first..pages).zip(leaf) {
-                let from = self.base + page * PAGE;
-                match &mut open {
-                    Some((lo, hi, physical)) if *hi == from && *physical + (*hi - *lo) == at.at => {
-                        *hi += PAGE;
-                    }
-                    _ => {
-                        let next = (at.at != 0).then_some((from, from + PAGE, at.at));
-                        if let Some((lo, hi, physical)) = std::mem::replace(&mut open, next)
-                            && !out(lo, hi, physical)
-                        {
-                            return false;
-                        }
+        let mut offset = 0;
+        while offset < end {
+            let (page, span) = self.span(offset);
+            let from = self.base + offset;
+            offset += span.min(end - offset);
+            let to = self.base + offset;
+            match &mut open {
+                Some((lo, hi, physical)) if *hi == from && *physical + (*hi - *lo) == page.at => {
+                    *hi = to;
+                }
+                _ => {
+                    let next = (page.at != 0).then_some((from, to, page.at));
+                    if let Some((lo, hi, physical)) = std::mem::replace(&mut open, next)
+                        && !out(lo, hi, physical)
+                    {
+                        return false;
                     }
                 }
             }
@@ -301,13 +385,24 @@ impl Pools {
             .checked_sub(1)
             .map(|i| &self.0[i])
             .filter(|p| a - p.base < p.addressed());
-        if hit.is_some_and(|p| p.object == object) {
+        // pn_mem_vp_run has only an address. A null object can never
+        // own a reservation, so even a miss is final after the search.
+        if object == 0 || hit.is_some_and(|p| p.object == object) {
             return hit;
         }
         self.0
             .iter()
             .find(|p| p.object == object && a >= p.base && a - p.base < p.size)
             .or(hit)
+    }
+
+    // Search by the end of each disjoint reservation (nxnative 65ef5cb16).
+    // Include the host-page padding, never an oversized pool's unreserved tail.
+    fn touches(&self, a: u64, n: u64) -> bool {
+        let first = self.0.partition_point(|p| p.base + p.len <= a);
+        self.0
+            .get(first)
+            .is_some_and(|p| a.wrapping_add(n) > p.base)
     }
 
     fn insert(&mut self, pool: Pool) {
@@ -382,7 +477,7 @@ pub unsafe extern "C" fn pn_mem_vp_reserve(o: *mut PnNvnMemoryPool, app_pool: u6
             base: base.expose_provenance() as u64,
             len,
             size: pool.size,
-            leaves: vec![None; pool.size.div_ceil(LEAF) as usize],
+            leaves: vec![Leaf::Uniform(EMPTY); pool.size.div_ceil(LEAF) as usize],
         });
         pool.vp = base;
         pool.vmode = if pool.size > app_pool {
@@ -557,8 +652,7 @@ pub extern "C" fn pn_mem_vp_generation() -> u64 {
 /// Whether `[a, a + n)` touches a virtual pool's own range, which is inaccessible whatever the table maps.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_touches(a: u64, n: u64) -> bool {
-    let touches = |p: &Pool| a.wrapping_add(n) > p.base && a < p.base + p.len;
-    pools().0.iter().any(touches)
+    pools().touches(a, n)
 }
 
 /// The bytes from `a` on, at most `n`, whose memory is one physical run, and where that starts; 0 for an address that is in no
@@ -624,10 +718,16 @@ pub unsafe extern "C" fn pn_mem_vp_copy(
     let (mut done, mut missing) = (0, 0);
     while done < n {
         let at = a + done;
-        let len = pool
-            .map_or(n, |p| PAGE - (at - p.base) % PAGE)
-            .min(n - done);
-        let from = pool.and_then(|p| Some(p.mapped(at - p.base)? + (at - p.base) % PAGE));
+        let (page, span) = pool.map_or((EMPTY, n), |p| {
+            let offset = at - p.base;
+            if offset >= p.size {
+                return (EMPTY, n);
+            }
+            let (page, len) = p.span(offset);
+            (page, len.min(p.size - offset))
+        });
+        let len = span.min(n - done);
+        let from = (page.at != 0).then_some(page.at);
         // SAFETY: the caller's contract, and a mapped page is the game's memory until it is unmapped, which waits for the lock.
         unsafe {
             let to = to.add(done as usize);
@@ -682,9 +782,7 @@ pub extern "C" fn pn_mem_vp_protect(object: *const PnNvnMemoryPool, a: u64, n: u
 pub extern "C" fn pn_mem_vp_mapped(object: *const PnNvnMemoryPool, a: u64, n: u64) -> bool {
     pools().at(object.addr(), a).is_some_and(|p| {
         let start = a - p.base;
-        (start - start % PAGE..start + n)
-            .step_by(PAGE as usize)
-            .all(|o| p.mapped(o).is_some())
+        p.all_mapped(start - start % PAGE, start + n)
     })
 }
 
@@ -707,7 +805,7 @@ mod tests {
             base,
             len,
             size,
-            leaves: vec![None; size.div_ceil(LEAF) as usize],
+            leaves: vec![Leaf::Uniform(EMPTY); size.div_ceil(LEAF) as usize],
         };
         for &(offset, physical, pages) in maps {
             pool.set(offset, pages * PAGE, physical);
@@ -722,6 +820,98 @@ mod tests {
             made.len() < most
         });
         made
+    }
+
+    #[test]
+    fn address_only_search_uses_reservations_and_keeps_object_fallback() {
+        let first = pool(PAGE, PAGE, 8 * PAGE, &[]);
+        let mut next = pool(4 * PAGE, 2 * PAGE, PAGE, &[]);
+        next.object = 2;
+        let pools = Pools(vec![first, next]);
+        for a in (0..9 * PAGE).step_by(127) {
+            for n in [0, 1, PAGE, PAGE * 3, u64::MAX] {
+                let expected = pools
+                    .0
+                    .iter()
+                    .any(|p| a.wrapping_add(n) > p.base && a < p.base + p.len);
+                assert_eq!(pools.touches(a, n), expected);
+            }
+        }
+        assert!(!pools.touches(2 * PAGE, 2 * PAGE));
+        assert!(pools.touches(5 * PAGE, 1));
+        assert!(pools.at(0, 5 * PAGE).is_none());
+        assert!(pools.at(0, 3 * PAGE).is_none());
+        assert_eq!(pools.at(0, 4 * PAGE).unwrap().object, 2);
+        assert_eq!(pools.at(1, 4 * PAGE).unwrap().object, 1);
+        assert_eq!(pools.at(99, 4 * PAGE).unwrap().object, 2);
+    }
+
+    #[test]
+    fn uniform_leaves_split_and_rejoin_without_losing_upload_history() {
+        let mut p = pool(
+            0x1000,
+            3 * LEAF,
+            3 * LEAF,
+            &[(0, 0x800000, 3 * LEAF_PAGES as u64)],
+        );
+        assert!(p.leaves.iter().all(|l| matches!(l, Leaf::Uniform(_))));
+        let old = p.span(0).0.generation;
+        assert_eq!(p.run(p.base + 13, 3 * LEAF), (3 * LEAF - 13, 0x80000d));
+        p.set(LEAF - PAGE, PAGE * 2, 0);
+        assert_eq!(p.run(p.base + 1, LEAF), (LEAF - PAGE - 1, 0x800001));
+        assert!(!p.all_mapped(0, LEAF));
+        assert!(p.walk(p.base + LEAF, 1, old, |_, _| false));
+        assert!(!p.walk(p.base, LEAF - PAGE, old, |_, _| false));
+        assert_eq!(p.span(LEAF + PAGE + 7).0.at, 0x800007 + LEAF + PAGE);
+        p.set(0, 2 * LEAF, 0x800000);
+        assert!(p.leaves.iter().all(|l| matches!(l, Leaf::Uniform(_))));
+        assert_eq!(runs(&p, 3), [(0, 3 * LEAF, 0x800000)]);
+        p.set(LEAF, LEAF, 0);
+        assert!(p.walk(p.base + LEAF + 1, 1, old, |_, _| false));
+        assert!(!p.walk(p.base + LEAF, LEAF, u64::MAX, |_, _| true));
+    }
+
+    #[test]
+    fn sparse_spans_match_page_table_after_overlaps() {
+        let mut p = pool(0x1000, 4 * LEAF, 4 * LEAF, &[]);
+        let mut pages = [0; 4 * LEAF_PAGES];
+        let mut seed = 17u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize
+        };
+        for i in 0..128 {
+            let start = next() % pages.len();
+            let count = (1 + next() % 1200).min(pages.len() - start);
+            let base = if i % 3 == 0 {
+                0
+            } else {
+                0x900000 + PAGE * (next() % 100) as u64
+            };
+            p.set(start as u64 * PAGE, count as u64 * PAGE, base);
+            for (j, page) in pages[start..start + count].iter_mut().enumerate() {
+                *page = if base == 0 { 0 } else { base + PAGE * j as u64 };
+            }
+            let mut actual = vec![0; pages.len()];
+            for (lo, hi, phys) in runs(&p, pages.len()) {
+                for off in (lo..hi).step_by(PAGE as usize) {
+                    actual[(off / PAGE) as usize] = phys + off - lo;
+                }
+            }
+            assert_eq!(actual, pages);
+            let at = next() % pages.len();
+            let addr = p.base + at as u64 * PAGE + 17;
+            let expected = if pages[at] == 0 {
+                (0, 0)
+            } else {
+                let mut last = at;
+                while last + 1 < pages.len() && pages[last + 1] == pages[last] + PAGE {
+                    last += 1;
+                }
+                ((last + 1 - at) as u64 * PAGE - 17, pages[at] + 17)
+            };
+            assert_eq!(p.run(addr, 4 * LEAF), expected);
+        }
     }
 
     #[test]
@@ -765,6 +955,41 @@ mod tests {
             vp: ptr::null_mut(),
             vmode: 0,
         }
+    }
+
+    #[test]
+    fn copy_clips_large_mappings_and_zero_fills_only_holes() {
+        let mut backing = vec![0x5a; LEAF as usize];
+        backing[LEAF as usize - 1] = 0x37;
+        let mut physical = object(LEAF);
+        physical.mem = backing.as_mut_ptr();
+        let mut o = object(2 * LEAF);
+        let request = PnNvnMappingRequest {
+            phys: &physical,
+            poff: 0,
+            voff: 0,
+            size: LEAF,
+            storage_class: 0,
+            reserved: 0,
+        };
+        let mut result = [0xcc; 16];
+        // SAFETY: the pool, request and backing remain live through release.
+        // Both copies fit between the two sentinel bytes.
+        unsafe {
+            pn_mem_vp_reserve(&mut o, u64::MAX);
+            assert_eq!(pn_mem_vp_map(&mut o, &request, 1), PnMemVpMapped::Mapped);
+            let base = o.mem.addr() as u64;
+            let to = result.as_mut_ptr().add(1);
+            assert_eq!(pn_mem_vp_copy(&o, to, base + 11, 14), 0);
+            assert_eq!(result[1..15], [0x5a; 14]);
+            assert_eq!(pn_mem_vp_copy(&o, to, base + LEAF - 6, 14), 8);
+            pn_mem_vp_release(&mut o);
+        }
+        assert_eq!(result[0], 0xcc);
+        assert_eq!(result[1..6], [0x5a; 5]);
+        assert_eq!(result[6], 0x37);
+        assert_eq!(result[7..15], [0; 8]);
+        assert_eq!(result[15], 0xcc);
     }
 
     /// `write` from memory the process cannot read fails.

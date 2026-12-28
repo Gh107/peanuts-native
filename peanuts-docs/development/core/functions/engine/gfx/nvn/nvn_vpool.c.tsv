@@ -9,6 +9,6 @@ function	vpool_map			moved	crates/rt-memory/src/virtual_pools.rs::map	tests/test
 function	vpool_of			moved	crates/rt-memory/src/virtual_pools.rs::index	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
 function	vpool_release			moved	crates/rt-memory/src/virtual_pools.rs::pn_mem_vp_release	crates/rt-memory/src/virtual_pools.rs::a_pools_own_range_is_what_the_kernel_cannot_read	
 function	vpool_reserve			moved	crates/rt-memory/src/virtual_pools.rs::pn_mem_vp_reserve	crates/rt-memory/src/virtual_pools.rs::a_pools_own_range_is_what_the_kernel_cannot_read	
-function	vpt_get			moved	crates/rt-memory/src/virtual_pools.rs::page	crates/rt-memory/src/virtual_pools.rs::runs_join_over_leaves_and_end_at_holes_gaps_and_the_range	
+function	vpt_get			moved	crates/rt-memory/src/virtual_pools.rs::span	crates/rt-memory/src/virtual_pools.rs::runs_join_over_leaves_and_end_at_holes_gaps_and_the_range	
 function	vpt_set			moved	crates/rt-memory/src/virtual_pools.rs::set	crates/rt-memory/src/virtual_pools.rs::runs_join_over_leaves_and_end_at_holes_gaps_and_the_range	
 function	vpt_walk			moved	crates/rt-memory/src/virtual_pools.rs::walk	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
