@@ -5245,6 +5245,16 @@ bool pn_hz_save_failed(int err);
 uint32_t pn_hz_single_joy_style(uint32_t supported);
 
 /**
+ * `nn::ssl::Initialize` / `nnsslInitialize`: the Result. Each call counts, also one that says it was initialized already.
+ */
+uint32_t pn_hz_ssl_initialize(void);
+
+/**
+ * `nn::ssl::Finalize` / `nnsslFinalize`: the Result; takes one reference, if any.
+ */
+uint32_t pn_hz_ssl_finalize(void);
+
+/**
  * Reads the layout off the code of the SDK's SetInitialText, SetTextCheckCallback and SetTextCheckCallback with user data, each
  * null when the SDK has none. Without them: the first SDK's work buffer, and no text check.
  *

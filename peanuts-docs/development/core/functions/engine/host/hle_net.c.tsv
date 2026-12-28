@@ -12,3 +12,5 @@ function	HLE_FORCE(_ZN2nn6socket4ReadEiPvm)		8884761603	gone			replaced by HLE_F
 function	HLE_FORCE(_ZN2nn6socket4RecvEiPvmNS0_7MsgFlagE)		8884761603	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket4RecvEiPvmNS0_7MsgFlagE): the same hook on the big host stack
 function	HLE_FORCE(_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj)		8884761603	gone			replaced by HLE_FORCE_BIG(_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj): the same hook on the big host stack
 function	HLE_FORCE(nnsocketRecv)		8884761603	gone			replaced by HLE_FORCE_BIG(nnsocketRecv): the same hook on the big host stack
+function	ssl_fini			moved	crates/rt-horizon/src/ssl_refs.rs::finalize	crates/rt-horizon/src/ssl_refs.rs::each_initialize_is_one_finalize
+function	ssl_init			moved	crates/rt-horizon/src/ssl_refs.rs::initialize	crates/rt-horizon/src/ssl_refs.rs::each_initialize_is_one_finalize
