@@ -43,7 +43,10 @@ ENDS = {f'if {HELD}': f'if ({HELD} && atomic_load(&g_pp_next) < g_pp_total)', 'i
         'void vka_pso_save(int force) {': 'static int slow_waits;\nvoid vka_pso_save(int force) {',
         'if (s < 1) s = 1;\n        if (force != 2 && made': 'if (s < 1) s = 1;\n        slow_waits |= force == 2; if (slow_waits && s > 3) s = 3;\n        if (!slow_waits && made',
         '    g_save_ns = t;\n    if (force == 1)': '    g_save_ns = t; slow_waits = 0;\n    if (force == 1)',
-        'if (g_sv_up) { pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;': 'if (g_sv_up) { slow_waits = 0; pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;'}
+        'if (g_sv_up) { pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;': 'if (g_sv_up) { slow_waits = 0; pthread_mutex_lock(&g_sv_mu); g_sv_want = 1;',
+        # the line of the asynchronous statistics has a count of the draws made on the frame path for a copied-back target since (crates/rt-vk-backend/src/pipeline/workers.rs):
+        # this harness never asks for that reason, so the old C's line has its 0
+        "within the frame's budget (%.0f ms of frame time": "within the frame's budget + 0 copied-back targets (%.0f ms of frame time"}
 STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))', re.M)
 
 
