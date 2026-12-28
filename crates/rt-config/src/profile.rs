@@ -231,6 +231,26 @@ mod tests {
     }
 
     #[test]
+    fn loading_rejects_a_short_file_and_overrides_use_the_runtime_snapshot() {
+        let key = c"DM_AVC_LOW_LATENCY".as_ptr();
+        let mut msg = [0; 256];
+        // This is the only test that uses the startup profile. The seed has separate storage.
+        unsafe {
+            assert!(!profile_rt_load(c"Cargo.toml".as_ptr()).is_null());
+            crate::pn_rt_env_set_override(key, c"1".as_ptr());
+            profile_rt_env_overrides(msg.as_mut_ptr(), msg.len());
+            let enabled = g_profile.avc_low_latency;
+            crate::pn_rt_env_set_override(key, ptr::null());
+            assert_eq!(enabled, 1);
+            assert!(
+                CStr::from_ptr(msg.as_ptr())
+                    .to_bytes()
+                    .starts_with(b"DM_AVC_LOW_LATENCY=1")
+            );
+        }
+    }
+
+    #[test]
     fn reads_only_the_requested_prefix() {
         assert_eq!(read(c"Cargo.toml", 4).unwrap(), b"[pac");
         #[cfg(unix)]
