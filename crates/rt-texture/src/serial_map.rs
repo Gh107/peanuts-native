@@ -187,7 +187,23 @@ impl PnTexMap {
 
     fn del_im(&mut self, im: *mut PnTexImg) -> i32 {
         // SAFETY: the caller's image starts with its link.
-        let want = unsafe { (*link(im)).map_n } as i32;
+        self.del_known(im, 0, unsafe { (*link(im)).map_n })
+    }
+
+    // BananaNative c3c6da31: the original may have been finalized and its
+    // serial reused while an alias survived. Check both the count and owner.
+    pub(crate) fn del_known(&mut self, im: *mut PnTexImg, serial: u64, count: u32) -> i32 {
+        if count == 1
+            && serial != 0
+            && serial != TOMB
+            && let Some(e) = self.find(serial)
+            && e.im == im
+        {
+            e.bury();
+            self.deleted(1);
+            return 1;
+        }
+        let want = count as i32;
         let mut n = 0;
         for e in self.entries() {
             if n >= want {
@@ -353,6 +369,22 @@ mod tests {
         assert_eq!(image(&mut m, k[1]), None);
         m.put(k[2], ims[4]);
         assert_eq!(m.tomb, 2, "a new serial takes the first tombstone");
+        check_counts(&mut m);
+    }
+
+    #[test]
+    fn original_serial_is_only_a_hint() {
+        let (ims, mut m) = (images(3), EMPTY);
+        m.put(1, ims[0]);
+        assert_eq!(m.del_known(ims[0], 1, map_n(ims[0])), 1);
+        m.put(2, ims[0]);
+        m.put(1, ims[1]);
+        assert_eq!(m.del_known(ims[0], 1, map_n(ims[0])), 1);
+        assert_eq!(image(&mut m, 1), Some(ims[1]));
+        assert_eq!(image(&mut m, 2), None);
+        m.put(3, ims[1]);
+        assert_eq!(m.del_known(ims[1], 1, map_n(ims[1])), 2);
+        assert_eq!(m.live, 0);
         check_counts(&mut m);
     }
 

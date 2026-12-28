@@ -12,7 +12,7 @@ use crate::live_images::{PnTexLive, pn_tex_live_del};
 use crate::pn_tex_hot_remove;
 use crate::region_writes::PnTexRwQueue;
 use crate::relist::{PnTexRelist, pn_tex_relist_forget};
-use crate::serial_map::{PnTexMap, PnTexMapEpochs, pn_tex_map_del_im};
+use crate::serial_map::{PnTexMap, PnTexMapEpochs};
 use crate::texfollow::{PN_TF_N, PnTexGwr, pn_tex_gwr_drop};
 use crate::texlimit::PnTexBudget;
 use crate::texown::PnTexOwnMap;
@@ -123,7 +123,7 @@ impl PnTexCache {
         }
         // SAFETY: the cache's own tables.
         unsafe {
-            if pn_tex_map_del_im(&mut self.images, im) != 0 {
+            if self.images.del_known(im, image.serial, image.lk.map_n) != 0 {
                 self.views_change();
             }
             pn_tex_relist_forget(&mut self.relist, im.cast());
