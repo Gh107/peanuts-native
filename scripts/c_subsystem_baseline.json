@@ -75,7 +75,10 @@
     },
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
-    "engine/gfx/tests/t_nvn.c": 1063,
+    "engine/gfx/tests/t_nvn.c": {
+      "ceiling": 1125,
+      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
+    },
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
     "engine/gfx/tests/t_thermal.c": 100,
     "engine/gfx/tex/nvn_deswizzle.h": 12,
