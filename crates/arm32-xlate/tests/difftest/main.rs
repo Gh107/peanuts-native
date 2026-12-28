@@ -98,12 +98,25 @@ fn qemu_oracle_times_out_on_infinite_loop() {
     assert!(err.contains("timed out"), "unexpected error: {err}");
 }
 
+/// A fresh directory this test owns: `create_dir` fails on any existing path, so a collision moves to the next
+/// serial and nothing that was already there is touched.
+fn owned_temp_dir(stem: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir();
+    for serial in 0u32.. {
+        let dir = base.join(format!("{stem}-{}-{serial}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create {}: {e}", dir.display()),
+        }
+    }
+    unreachable!("u32 serials exhausted")
+}
+
 /// `write_unique_elf` preserves pre-existing files instead of overwriting them.
 #[test]
 fn keep_files_are_never_overwritten() {
-    let dir = std::env::temp_dir().join(format!("arm32-unique-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = owned_temp_dir("arm32-unique-test");
     let p1 = qemu_runner::write_unique_elf_from(&dir, 4242, 0, b"first").unwrap();
     // Simulate a collision at serial 0 under another PID by pre-creating the target path.
     let colliding = dir.join("arm32-difftest-9999-0.elf");
@@ -114,4 +127,18 @@ fn keep_files_are_never_overwritten() {
     assert_eq!(std::fs::read(&p1).unwrap(), b"first");
     assert_eq!(std::fs::read(&p2).unwrap(), b"second");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A directory already at the first candidate name, with a file in it, survives.
+#[test]
+fn owned_temp_dir_leaves_existing_paths_alone() {
+    let first = std::env::temp_dir().join(format!("arm32-owned-test-{}-0", std::process::id()));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::write(first.join("old"), b"keep").unwrap();
+    let dir = owned_temp_dir("arm32-owned-test");
+    assert_ne!(dir, first);
+    assert_eq!(std::fs::read(first.join("old")).unwrap(), b"keep");
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::remove_file(first.join("old")).unwrap();
+    std::fs::remove_dir(&first).unwrap();
 }
