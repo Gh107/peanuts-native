@@ -298,17 +298,29 @@ pub unsafe extern "C" fn pn_guard_open(
     on: bool,
 ) -> bool {
     // SAFETY: the caller's contract.
-    let Some(path) = (unsafe { path_of(temp, home, vendor, device, driver, tag) }).filter(|_| on) else {
+    let Some(path) = (unsafe { path_of(temp, home, vendor, device, driver, tag) }).filter(|_| on)
+    else {
         return false;
     };
+    let Ok(mut previous) = GUARD.lock() else {
+        return false;
+    };
+    *previous = None;
+    drop(previous);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "[dm] [RED] guard: {} not read ({e}): started without its history",
                 path.display()
             );
+            if e.kind() != std::io::ErrorKind::InvalidData
+                || std::fs::rename(&path, path.with_extension("bad")).is_err()
+            {
+                return false;
+            }
             String::new()
         }
     };
