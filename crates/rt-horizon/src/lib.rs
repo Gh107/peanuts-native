@@ -90,6 +90,11 @@ pub mod fps_rows;
 pub mod fs_paths;
 pub mod haptics;
 pub mod hipc;
+#[cfg(unix)]
+pub mod hle_count;
+/// cbindgen:ignore
+#[cfg(not(unix))]
+#[path = "hle_count_stub.rs"]
 pub mod hle_count;
 pub mod hook_guard;
 pub mod inline_keyboard;

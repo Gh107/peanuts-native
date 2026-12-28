@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """DM_HLECOUNT's counting stubs and files of rt-horizon against the C they were ported from (crates/rt-horizon/tests/old_c)."""
 
+import sys
 import unittest
 
 if __package__:
@@ -9,6 +10,7 @@ else:
     from native_tools import ROOT, host_hal_lib, run_native
 
 
+@unittest.skipIf(sys.platform == "win32", "The old C counter uses Unix memory mappings")
 class TestHleCountOldC(unittest.TestCase):
     def compare(self, *flags: str) -> None:
         # by its full path: run_native looks in tests/native
