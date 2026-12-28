@@ -6,6 +6,14 @@ use bundle::FOLDERS;
 use std::sync::Arc;
 use std::thread;
 
+/// One line in one write. A log that cannot be written (full storage) is no reason to stop, as `eprintln!` would.
+macro_rules! log {
+    ($($arg:tt)*) => {{
+        let line = format!("{}\n", format_args!($($arg)*));
+        let _ = io::stderr().write_all(line.as_bytes());
+    }};
+}
+
 const FILE: &str = "save.dmsync";
 const QUIET: Duration = Duration::from_secs(3);
 const FETCH: Duration = Duration::from_secs(10);
@@ -61,7 +69,7 @@ fn write_base(save: &Path, hash: &[u8]) -> io::Result<()> {
 
 fn record(save: &Path, hash: &[u8]) {
     if let Err(e) = write_base(save, hash) {
-        eprintln!(
+        log!(
             "[RED] save sync: cannot update metadata for {}: {e}",
             save.display()
         );
@@ -155,7 +163,7 @@ impl Session {
             return None;
         }
         if folder == Path::new("icloud") {
-            eprintln!("[dm] save sync: set DM_SAVE_SYNC to a folder path on this device");
+            log!("[dm] save sync: set DM_SAVE_SYNC to a folder path on this device");
             return None;
         }
         let save = unsafe { path(save) };
@@ -211,7 +219,7 @@ impl Session {
         old.sort();
         for p in old.iter().take(old.len().saturating_sub(9)) {
             if let Err(e) = remove(p) {
-                eprintln!("[RED] save sync: cannot remove {}: {e}", p.display());
+                log!("[RED] save sync: cannot remove {}: {e}", p.display());
             }
         }
         Ok(made)
@@ -308,7 +316,7 @@ impl Session {
             }
         }
         record(&self.save, remote.hash());
-        eprintln!(
+        log!(
             "[dm] save sync: brought in {} files from {}",
             remote.files,
             self.cloud.display()
@@ -325,7 +333,7 @@ impl Session {
         let _ = remove(&tmp);
         let _ = fs::remove_dir(root);
         if let Err(e) = result {
-            eprintln!(
+            log!(
                 "[RED] save sync: cannot send to {}: {e}",
                 self.cloud.display()
             );
@@ -339,11 +347,7 @@ impl Session {
         for (ext, _) in FOLDERS {
             let from = suffix(&self.save, ext);
             if has_entries(&from)? {
-                check(pair(
-                    self.ops.committed.unwrap_or(self.ops.clone_tree),
-                    &from,
-                    &suffix(&snap, ext),
-                )?)?;
+                check(pair(self.ops.committed, &from, &suffix(&snap, ext))?)?;
             }
         }
         let packed = tmp.join(FILE);
@@ -361,15 +365,15 @@ impl Session {
                 Ok(remote) if remote.files > 0 && remote.hash() != last => {
                     let kept = self.backup("cloud")?;
                     read(&self.ops, &other.0, Some(&kept))?;
-                    eprintln!("[dm] save sync: cloud copy kept in {}", kept.display());
+                    log!("[dm] save sync: cloud copy kept in {}", kept.display());
                 }
-                Err(e) => eprintln!("[RED] save sync: replacing damaged cloud save: {e}"),
+                Err(e) => log!("[RED] save sync: replacing damaged cloud save: {e}"),
                 _ => {}
             }
         }
         self.store(&packed)?;
         record(&self.save, mine.hash());
-        eprintln!(
+        log!(
             "[dm] save sync: sent {} files to {}",
             mine.files,
             self.cloud.display()
@@ -385,7 +389,7 @@ impl Session {
         let other = match read(&self.ops, &file.0, None) {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("[RED] save sync: damaged cloud save: {e}");
+                log!("[RED] save sync: damaged cloud save: {e}");
                 return Ok(mine.files > 0);
             }
         };
@@ -463,13 +467,13 @@ unsafe extern "C" fn ss_mount_host(
         let session = unsafe { Session::new(save, title, folder, ops) }?;
         let tmp = suffix(&session.save, ".sync-tmp");
         if let Err(e) = remove(&tmp).and_then(|_| fs::create_dir_all(&tmp)) {
-            eprintln!("[RED] save sync: cannot prepare {}: {e}", tmp.display());
+            log!("[RED] save sync: cannot prepare {}: {e}", tmp.display());
             return None;
         }
         let mine = match pack(&session.ops, &session.save, &[], None) {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("[RED] save sync: cannot read local save: {e}");
+                log!("[RED] save sync: cannot read local save: {e}");
                 let _ = remove(&tmp);
                 return None;
             }
@@ -480,7 +484,7 @@ unsafe extern "C" fn ss_mount_host(
         match result {
             Ok(want) => state.want = want,
             Err(e) => {
-                eprintln!("[RED] save sync: using local save: {e}");
+                log!("[RED] save sync: using local save: {e}");
                 state.failed = true;
             }
         }
@@ -490,7 +494,7 @@ unsafe extern "C" fn ss_mount_host(
         });
         let worker = sender.clone();
         if let Err(e) = thread::Builder::new().spawn(move || worker.run(session)) {
-            eprintln!("[RED] save sync: cannot start sender: {e}");
+            log!("[RED] save sync: cannot start sender: {e}");
             return None;
         }
         Some(sender)

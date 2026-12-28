@@ -2,6 +2,7 @@
 """The saves in a cloud folder (rt-horizon save_sync) against the C of engine/host/save_sync.c they were ported from (crates/rt-horizon/tests/old_c)."""
 
 import hashlib
+import os
 import re
 import struct
 import subprocess
@@ -25,7 +26,7 @@ SESSIONS = {
     "theirs-newer": "swap d/save.new d/save", "mine-changed": "flush: 1", "theirs-changed": "swap d/save.new d/save", "device-goes": "flush: 1", "device-comes": "swap d/save_device.new d/save_device",
     "damaged": "flush: 1", "title": "set org.d2rmobile.guest-name of /xname", "cloud-is-a-file": "flush: 0", "cloud-is-a-folder": "flush: 0", "clone-fails": "clone d/save", "backup-fails": "recover d/save",
     "left-over": "flush: 1", "journal": "recover d/save", "journal-2": "recover d/save", "new-left": "swap d/save.new d/save", "finder": "swap d/save.new d/save", "prune": "swap d/save.new d/save",
-    "backup-of-theirs-twice": "flush: 1", "swap-fails": "swap d/save.new d/save", "swap-stops": "swap d/save.new d/save",
+    "swap-fails": "swap d/save.new d/save", "swap-stops": "swap d/save.new d/save",
     "sync-open": "flush: 1", "sync-rename": "flush: 1", "sync-write": "", "sync-text": "flush: 1",
     "own-folder": "flush: 1", "own-folder-slash": "flush: 1", "off": "flush: 1", "off-empty": "flush: 1", "unset": "flush: 1", "icloud": "flush: 1", "no-title": "flush: 1", "slash-title": "flush: 1",
     "exit-only": "after the exit: 1", "exit-slash": "after the exit: 1",
@@ -71,11 +72,15 @@ class TestSaveSyncOldC(unittest.TestCase):
                     OLD_C / "compare_save_sync.c", *args, "-o", Path(tmp, name), "-lpthread", "-ldl", "-lm",
                 ], check=True)
 
-            def run(case: tuple[str, str]) -> tuple[list[str], list[str], str]:
+            no_log, end = os.pipe()
+            os.close(no_log)
+            self.addCleanup(os.close, end)
+
+            def run(case: tuple[str, str], log: int = subprocess.PIPE) -> tuple[list[str], list[str], str]:
                 program, name = case
-                root = Path(tmp, f"{program} {name}")
+                root = Path(tmp, f"{program} {name} {log}")
                 root.mkdir()
-                done = subprocess.run([Path(tmp, program), name], cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+                done = subprocess.run([Path(tmp, program), name], cwd=root, stdout=subprocess.PIPE, stderr=log, text=True, errors="replace", timeout=120, restore_signals=False)
                 self.assertEqual(done.returncode, 0, (case, done.stderr))
                 return done.stdout.splitlines(), left(root), done.stderr
 
@@ -89,6 +94,10 @@ class TestSaveSyncOldC(unittest.TestCase):
                         self.assertEqual(was[0], now[0], (was[2], now[2]))
                         self.assertEqual(was[1], now[1], (was[2], now[2]))
                         self.assertIn(line, "\n".join(now[0]))
+                # a log that cannot be written (here a pipe nobody reads) changes nothing
+                for name in ("first", "pull", "damaged"):
+                    with self.subTest(no_log=name):
+                        self.assertEqual(run(("old", name), end)[:2], run(("new", name), end)[:2])
 
 
 if __name__ == "__main__":

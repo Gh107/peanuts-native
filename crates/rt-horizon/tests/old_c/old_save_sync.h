@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// engine/host/save_sync.h and save_sync.c as they were before crates/rt-horizon/src/save_sync.rs, for compare_save_sync.c only, which has the weak functions' strong forms
+// engine/host/save_sync.h and save_sync.c as they were before crates/rt-horizon/src/save_sync.rs, for compare_save_sync.c only, which has dm_fs_clone_committed (its weak form is left out) and, with HOOKS, the front end's two
 #include <stdint.h>
 #define SS_HASH 32   // hex digits of a save's hash: the first 16 bytes of a SHA-256
 

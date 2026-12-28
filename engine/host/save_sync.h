@@ -10,7 +10,7 @@ ss_way ss_decide(const char *local, const char *base, const char *remote, int64_
 void save_sync_committed(void);
 int save_sync_flush(int timeout_ms);
 
-// Optional front-end file coordination. Without these the sender uses ordinary atomic file replacement.
+// Optional front-end file coordination: fetch 1 = copied, 0 = there is none, -1 = failed; store 1 = done. Without these the sender uses ordinary atomic file replacement.
 int front_save_sync_fetch(const char *cloud, const char *local) __attribute__((weak));
 int front_save_sync_store(const char *local, const char *cloud) __attribute__((weak));
 int dm_fs_clone_committed(const char *dir, const char *to);

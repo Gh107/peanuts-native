@@ -2,7 +2,7 @@ kind	name	function	commit	fate	where	test	why
 function	backup_dir			moved	crates/rt-horizon/src/save_sync/sync.rs::backup	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
 function	by_name			moved	crates/rt-horizon/src/save_sync/bundle.rs::children	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
 function	cloud_file			moved	crates/rt-horizon/src/save_sync/sync.rs::new	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
-function	copy_fd			moved	crates/rt-horizon/src/save_sync/bundle.rs::contents	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
+function	copy_fd			moved	crates/rt-horizon/src/save_sync/sync.rs::store_file	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
 function	deadline			moved	crates/rt-horizon/src/save_sync/sync.rs::save_sync_flush	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
 function	device_name			moved	crates/rt-horizon/src/save_sync/bundle.rs::pack	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	
 function	fetch_thread			moved	crates/rt-horizon/src/save_sync/sync.rs::fetch	tests/test_save_sync_old_c.py::TestSaveSyncOldC.test_same_files_and_answers_as_the_old_c	

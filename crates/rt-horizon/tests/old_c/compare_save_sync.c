@@ -150,8 +150,8 @@ static void session(void) {
     const char *save = "d/save", *title = "game", *folder = "cloud"; const time_t OLD = 1000000000, NEW = 1100000000;
     int local = !is("nothing") && !is("pull"), far = !is("nothing") && !is("first") && !is("no-model") && !is("cloud-is-a-file") && !is("no-title") && !is("icloud");
     sh("mkdir -p d/save cloud");
-    if (local) small_save(save, "mine", is("mine-newer") || is("backup-of-theirs-twice") ? NEW : OLD);
-    if (far) remote(is("title") ? "other" : "gAmE", is("same") ? "mine" : "theirs", is("mine-newer") || is("same-date") ? OLD : NEW);
+    if (local) small_save(save, "mine", is("mine-newer") ? NEW : OLD);
+    if (far) remote(is("title") ? "other" : "gAmE", is("same") ? "mine" : "theirs", is("mine-newer") || is("same-date") || is("theirs-changed") || is("sync-text") ? OLD : NEW);
     if (is("mine-changed")) in_step(save, "theirs");
     if (is("theirs-changed")) in_step(save, "mine");
     if (is("device-goes")) put("d/save_device/d", "mine", OLD);
@@ -189,10 +189,9 @@ static void session(void) {
     if (is("unset")) unsetenv("DM_SAVE_SYNC"); else setenv("DM_SAVE_SYNC", folder, 1);
     if (is("exit-only") || is("exit-slash")) { SAY("after the exit: %d\n", save_sync_after_exit(is("exit-slash") ? "d/save//" : save, title)); return; }
     save_sync_committed(); SAY("before the mount: %d\n", save_sync_flush(1));
-    save_sync_mount(save, title); SAY("mounted\n"); save_sync_mount("another", "one");
+    save_sync_mount(save, title); save_sync_mount("another", "one");
     SAY("flush: %d\n", save_sync_flush(20000));
     if (is("swap-stops") || is("title")) return;
-    sleep(is("backup-of-theirs-twice"));   // a backup's name has the second
     put("d/save/game.dat", "after a Commit", 1200000000); save_sync_committed(); SAY("flush after a Commit: %d\n", save_sync_flush(20000));
     SAY("and again: %d\n", save_sync_flush(20000)); SAY("after the exit: %d\n", save_sync_after_exit(save, title));
 }

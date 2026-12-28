@@ -178,6 +178,7 @@ if(PEANUTS_RT_TEST)
     add_custom_command(OUTPUT ${PNRT_NUP_HOST_LIB}
       COMMAND ${PNRT_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${PNRT_NUP_HOST_RS} -o ${PNRT_NUP_HOST_LIB}
       DEPENDS ${PNRT_NUP_HOST_RS} ${PNRT_DIR}/../../../crates/rt-horizon/src/fs_paths.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nsp_toc.rs
+              ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync/bundle.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync/sync.rs
               ${PNRT_DIR}/../../../crates/rt-scheduler/src/thread_name.rs ${PNRT_DIR}/../../../crates/rt-companion/src/nup.rs VERBATIM)
     add_custom_target(pnrt_nup_host DEPENDS ${PNRT_NUP_HOST_LIB})
     add_dependencies(nup_test pnrt_nup_host)

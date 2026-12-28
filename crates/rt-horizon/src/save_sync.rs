@@ -32,7 +32,7 @@ struct Platform {
     update: unsafe extern "C" fn(*mut Sha, *const u8, usize),
     finish: unsafe extern "C" fn(*mut u8, *mut Sha),
     clone_tree: Pair,
-    committed: Option<Pair>,
+    committed: Pair,
     recover: unsafe extern "C" fn(*const c_char),
     swap: Pair,
     fetch: Option<Pair>,
