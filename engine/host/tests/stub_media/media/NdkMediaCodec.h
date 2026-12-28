@@ -1,4 +1,4 @@
-// Stand-in for the NDK's NdkMediaCodec.h on Linux (t_android_mavc.c implements the calls): only what movie_avc_android.c uses
+// Stand-in for the NDK's NdkMediaCodec.h on Linux (t_android_mavc.c implements the calls): only what rt-horizon movie_avc uses
 #pragma once
 #include <sys/types.h>
 #include "NdkMediaFormat.h"

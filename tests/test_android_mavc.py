@@ -17,3 +17,7 @@ class AndroidAvc(unittest.TestCase):
         env.pop("DM_AVC_REORDER_AUTO", None)
         with tempfile.TemporaryDirectory() as build:
             subprocess.run(["make", "-C", host_tests, f"B={build}", "android-mavc"], env=env, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -496,7 +496,7 @@ $(B)/libmavc_host.a: mavc_host.rs $(wildcard $(MAVC_RS)/movie_avc/*.rs) $(MAVC_R
 	$(RUSTC) --edition 2024 --crate-type staticlib -C panic=abort -O $< -o $@
 MAVC_DEPS = t_android_mavc.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_rt_env.h $(B)/libmavc_host.a stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h
 $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Istub_media -D_GNU_SOURCE -I.. -DPN_ANDROID_AVC -o $@ t_android_mavc.c $(B)/libmavc_host.a -lpthread -ldl -lm
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Istub_media -D_GNU_SOURCE -I.. -DPN_ANDROID_AVC -DDM_GAME_AVC_LOW_LATENCY=1 -o $@ t_android_mavc.c $(B)/libmavc_host.a -lpthread -ldl -lm
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)

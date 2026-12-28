@@ -29,3 +29,4 @@ function	ps_only			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_param_sets
 function	reorder_auto			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_create	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	send_au			moved	crates/rt-horizon/src/movie_avc/mod.rs::send	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	start_measure			moved	crates/rt-horizon/src/movie_avc/mod.rs::start	tests/test_android_mavc.py::test_mediacodec_reordering	
+branch	#ifndef DM_GAME_AVC_LOW_LATENCY			gone			replaced by the profile's value alone (games/game.py and game_profile_generic.h always define it); the test's Makefile rule gives its own

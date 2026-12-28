@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c.
-//! One owner calls the decoder serially. MediaCodec outputs presentation
-//! order, so the queue contains only pictures already ready for the guest.
+//! One owner calls the decoder serially; only `mavc_colour` may run beside it.
+//! MediaCodec outputs presentation order, so the queue contains only pictures
+//! already ready for the guest.
 mod ndk;
 use crate::movie_colour::pn_hz_movie_h264_colour;
 use crate::movie_picture::*;
@@ -10,7 +11,9 @@ use ndk::*;
 use std::{
     collections::VecDeque,
     ffi::{CStr, c_char},
+    io::Write,
     ptr::{self, null_mut},
+    sync::atomic::{AtomicI32, Ordering::Relaxed},
 };
 
 const QUEUE: usize = 16;
@@ -97,6 +100,7 @@ struct Decoder {
     low_latency: bool,
     auto: bool,
     sets: Sets,
+    colour: AtomicI32, // matrix | full << 2 of the last SPS, -1 before one: read off the decoder's thread
     dirty: bool,
     meter: Meter,
     mode: Reorder,
@@ -123,8 +127,8 @@ struct Decoder {
     why: String,
 }
 fn log(msg: std::fmt::Arguments<'_>) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr().lock(), "[dm] {msg}");
+    // One write, so that C's lines do not land in the middle of it.
+    let _ = std::io::stderr().write_all(format!("[dm] {msg}\n").as_bytes());
 }
 macro_rules! warn_once {
     ($flag:expr, $($arg:tt)*) => {
@@ -168,6 +172,7 @@ unsafe extern "C" fn mavc_create(
         low_latency: low != 0,
         auto: auto.is_null() || unsafe { *auto } != 48,
         sets: Sets::default(),
+        colour: AtomicI32::new(-1),
         dirty: false,
         meter: unsafe { std::mem::zeroed() },
         mode: Reorder::Original,
@@ -252,7 +257,12 @@ impl Decoder {
         dst.extend_from_slice(nal);
         self.dirty = true;
         if sps {
-            self.failed = false
+            self.failed = false;
+            let (mut matrix, mut full) = (0, 0);
+            let read =
+                unsafe { pn_hz_movie_h264_colour(nal.as_ptr(), nal.len(), &mut matrix, &mut full) };
+            self.colour
+                .store(if read { matrix | full << 2 } else { -1 }, Relaxed)
         }
     }
     fn reset_io(&mut self) {
@@ -355,8 +365,8 @@ impl Decoder {
                 c"max-input-size".as_ptr(),
                 (w.saturating_mul(h).saturating_mul(3) / 2).max(1 << 20),
             );
-            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr(), 4 + n);
-            AMediaFormat_setBuffer(f, c"csd-1".as_ptr(), csd1.as_ptr(), csd1.len());
+            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr().cast(), 4 + n);
+            AMediaFormat_setBuffer(f, c"csd-1".as_ptr(), csd1.as_ptr().cast(), csd1.len());
             if self.in_order {
                 AMediaFormat_setInt32(f, c"low-latency".as_ptr(), 1)
             }
@@ -840,16 +850,24 @@ extern "C" fn mavc_set_rgba(a: Option<&mut Decoder>) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_colour(a: Option<&Decoder>, matrix: *mut i32, full: *mut i32) -> i32 {
-    let Some(a) = a else { return 0 };
-    let s = &a.sets.sps;
-    i32::from(
-        !s.is_empty() && unsafe { pn_hz_movie_h264_colour(s.as_ptr(), s.len(), matrix, full) },
-    )
+unsafe extern "C" fn mavc_colour(a: *const Decoder, matrix: *mut i32, full: *mut i32) -> i32 {
+    if a.is_null() {
+        return 0;
+    }
+    // Only this field: the decoder's thread can be inside `mavc_decode`.
+    let colour = unsafe { &*ptr::addr_of!((*a).colour) }.load(Relaxed);
+    if colour < 0 {
+        return 0;
+    }
+    unsafe {
+        *matrix = colour & 3;
+        *full = colour >> 2;
+    }
+    1
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_param_sets(a: &mut Decoder, p: *const u8, n: usize) {
-    if n > 0 {
+    if n > 0 && !p.is_null() {
         nals(unsafe { std::slice::from_raw_parts(p, n) }, |nal| {
             if matches!(nal[0] & 31, 7 | 8) {
                 a.keep(nal)
@@ -859,6 +877,9 @@ unsafe extern "C" fn mavc_param_sets(a: &mut Decoder, p: *const u8, n: usize) {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_avcc(a: &mut Decoder, p: *const u8, n: usize) {
+    if n > 0 && p.is_null() {
+        return;
+    }
     let p = if n == 0 {
         &[]
     } else {
@@ -899,6 +920,9 @@ unsafe extern "C" fn mavc_avcc(a: &mut Decoder, p: *const u8, n: usize) {
 unsafe extern "C" fn mavc_decode(a: &mut Decoder, p: *const u8, n: i32, pts: i64) -> i32 {
     if n <= 0 {
         return 0;
+    }
+    if p.is_null() {
+        return -1;
     }
     if a.decode(unsafe { std::slice::from_raw_parts(p, n as usize) }, pts) {
         0

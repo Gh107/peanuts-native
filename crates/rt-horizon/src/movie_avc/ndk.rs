@@ -21,7 +21,7 @@ unsafe extern "C" {
     pub fn AMediaFormat_delete(f: Format) -> i32;
     pub fn AMediaFormat_setString(f: Format, k: *const c_char, v: *const c_char);
     pub fn AMediaFormat_setInt32(f: Format, k: *const c_char, v: i32);
-    pub fn AMediaFormat_setBuffer(f: Format, k: *const c_char, p: *const u8, n: usize);
+    pub fn AMediaFormat_setBuffer(f: Format, k: *const c_char, p: *const c_void, n: usize);
     pub fn AMediaFormat_getInt32(f: Format, k: *const c_char, v: *mut i32) -> bool;
     pub fn AMediaFormat_getRect(
         f: Format,
@@ -34,7 +34,7 @@ unsafe extern "C" {
     pub fn AMediaCodec_createDecoderByType(mime: *const c_char) -> Codec;
     pub fn AMediaCodec_configure(
         c: Codec,
-        f: Format,
+        f: *const c_void,
         surface: *mut c_void,
         crypto: *mut c_void,
         flags: u32,

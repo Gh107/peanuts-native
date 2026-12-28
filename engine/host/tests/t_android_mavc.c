@@ -7,9 +7,9 @@
 #include "../hle_movie_avc.h"
 _Static_assert(sizeof(avc_rmeter) == 880 && offsetof(avc_rmeter, s.refs) == 32 && offsetof(avc_rmeter, dpb) == 72 && offsetof(avc_rmeter, depth_poc) == 860 && offsetof(avc_rmeter, pictures) == 868, "Rust Meter layout");
 int mavc_test_state(const mavc *, const uint8_t *, size_t);
+int mavc_test_calls(mavc *, const uint8_t *, size_t);   // mavc_host.rs
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-
 // ---- the stand-in MediaCodec ----
 struct AMediaFormat { int32_t w, h, low_latency; uint8_t csd0[700]; size_t ncsd0; };
 AMediaFormat *AMediaFormat_new(void) { return calloc(1, sizeof(AMediaFormat)); }
@@ -58,7 +58,6 @@ ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *i
 uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c, size_t i, size_t *size) { (void)i; *size = (size_t)c->f.w * c->f.h * 3 / 2; return c->out; }
 media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t i, bool r) { (void)c; (void)i; (void)r; return 0; }
 AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c) { AMediaFormat *f = AMediaFormat_new(); f->w = c->f.w; f->h = c->f.h; return f; }
-
 // ---- streams from a bit writer of the test's own ----
 typedef struct { uint8_t b[256]; size_t bit; } tw;
 static void tw_u(tw *w, unsigned v, unsigned n) { while (n--) { if ((v >> n) & 1) w->b[w->bit / 8] |= (uint8_t)(0x80 >> (w->bit % 8)); w->bit++; } }
@@ -123,6 +122,7 @@ static int stream(int (*gop)(fr *, int), int gops) { int n = 0; frames[n++] = (f
 static void t_measured(void) {
     const sps_t mp = {77, 42, 0, 4, 100, 57, 0};   // Metroid Prime Remastered's menu movie: 1600x900 Main, level 4.2, POC type 0, no VUI: the level's DPB is 6
     uint8_t sps[64]; size_t ns = mk_sps(&mp, sps);
+    reset(); CHECK(mavc_test_calls(a, sps, ns) == 0, "null inputs, avcC records and the colour (mavc_host.rs)");
     reset(); int n = stream(gop_pbbb, 10);
     play(&mp, frames, 5, 1, 0);
     CHECK(mc.made == 0 && nout == 0, "the first 5 pictures are held: decoders %d, pictures %d", mc.made, nout);

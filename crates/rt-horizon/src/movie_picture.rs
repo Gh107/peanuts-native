@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/android/av_android.h.
-//! How a picture lies in a MediaCodec output buffer, and its crop as tight NV12 (`hle_movie_av1.c`, `movie_avc_android.c`).
+//! How a picture lies in a MediaCodec output buffer, and its crop as tight NV12 (`hle_movie_av1.c`, `movie_avc`).
 //! The decoders, their queues and the conversion to RGBA stay in C.
 //!
 //! A buffer's size, stride, slice height and crop are whatever the phone's decoder says: nothing here reads past the bytes it
