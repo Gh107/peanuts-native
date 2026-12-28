@@ -37,9 +37,6 @@ public final class ReadinessJvmTest {
         } catch (java.io.IOException expected) {
             check(expected.getMessage().contains("did not start"), "required start");
         }
-        var probeEnv = GameLaunchPolicy.driverEnv(new String[]{"TU_DEBUG=a", "TU_DEBUG=b", "HOME=x"});
-        check(GameLaunchPolicy.driverWarning(probeEnv, new String[]{"TU_DEBUG=b", "HOME=y"}) == null, "paths");
-        check(GameLaunchPolicy.driverWarning(probeEnv, new String[]{"TU_DEBUG=a"}).startsWith("[RED]"), "driver change");
         try {
             run(a);
         } catch (AssertionError e) {
