@@ -122,6 +122,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('public static int[] margins(android.view.View view, int h, int l, int t, int r)', h)
         for k in ('icon(d, IconSpan.TEMP, lv)', 'icon(d, IconSpan.BATTERY, lv)', 'icon(d, IconSpan.RAM, lv)', 'GREY = dev.peanuts.ingame.Look.QUIET, ICON = dev.peanuts.ingame.Look.TEXT'):   # the pill in the in-game menu's look (#1201)
             self.assertIn(k, h)
+        hud = (OV / 'Hud.java').read_text()
+        self.assertIn('p.getBoolean("overlay_latency", false)', hud)
+        self.assertIn('&& item(c, "latency");', hud)
         span = (OV / 'HistogramSpan.java').read_text()
         self.assertIn('{0xFF4CAF50, 0xFFFFC107, 0xFFF44336}', span)
         self.assertIn('PLAIN = 0xFFBDBDBD', span)                       # light grey bars for the pill and the table
