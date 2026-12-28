@@ -71,12 +71,12 @@ static int rs_can_locked(vka_img *im) {
     if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base) no = 1;   // not GPU content alone
     else if (im->gl_ahb) no = 1;   // a GL texture's image (img_create_gl): its memory is GL's AHardwareBuffer, which GL keeps drawing into; a scaled image made again by img_create would hold one copy of it and never see GL's later frames (NARUTO X BORUTO's menus and text gone at any scale but 1x, #1596 #3364)
     else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) no = 1;   // #734
-    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
+    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
     else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) no = 1;                      // a power-of-two square
     else if (pn_tex_rs_dim((uint32_t)d->width, vka_rs_q) > lim || pn_tex_rs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
     else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) no = 1;                                           // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // #734
     else if (pn_tex_rs_denied(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags)) no = 1;
-    if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) no = 1;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
+    if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !(d->flags & NVN_TEXTURE_FLAGS_IMAGE)) no = 1;   // (upgraded to storage without the IMAGE flag: stays at 1x)
     if (no) { im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
     return 1;
 }
@@ -105,7 +105,7 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     int locked = 0;
     if (im->holds > self) { if (pthread_mutex_trylock(&vka_rs_mu)) { vka_rs_st.busy++; return -1; } locked = 1; }
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L;
-    if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (down only: made with storage use, or upgraded to it)
+    if (up) t.d.flags &= ~NVN_TEXTURE_FLAGS_IMAGE;   // (scaled images drop eager storage use; downscale keeps im->d.flags so IMAGE restores storage)
     g_rswant = up; vka_img *n = img_create(&t, &im->f, 0); g_rswant = 0;
     if (!n) { if (locked) pthread_mutex_unlock(&vka_rs_mu);
               static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("res scale: texture serial %llu %ux%u format %#x: no image at %s could be made: it stays as it is", (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, up ? "the scaled size" : "1x");

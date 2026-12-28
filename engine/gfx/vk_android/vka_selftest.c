@@ -161,9 +161,9 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     // The window texture, at the pool's start
     tex_t t; memset(&t, 0, sizeof t);
     t.magic = MAGIC('T', 'E', 'X', 0); t.d.target = NVN_TEXTURE_TARGET_2D; t.d.format = NVN_FORMAT_RGBA8; t.d.flags = NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_COMPRESSIBLE;
-    // The checker and scissor checks read exact guest texels. IMAGE targets keep their native dimensions.
+    // The checker and scissor checks read exact guest texels. VIDEO_DECODE targets keep their native dimensions.
     // draw_texture_regressions uses a separate scalable target for the first-write check.
-    if (vka_rs_on()) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
+    if (vka_rs_on()) t.d.flags |= NVN_TEXTURE_FLAGS_VIDEO_DECODE;
     t.d.width = 1280; t.d.height = 720; t.d.depth = 1; t.d.levels = 1;
     nvn_tex_layout(&t.d, 0, &t.L); t.mem = base; t.serial = nvn_new_serial(); gpb_tex_init(&t);
     uint8_t *rb = base + (32u << 20); volatile uint32_t *ev = (volatile uint32_t *)(base + (48u << 20));

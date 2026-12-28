@@ -215,7 +215,10 @@
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 319,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
-    "engine/gfx/vk_android/vka_tex.c": 3193,
+    "engine/gfx/vk_android/vka_tex.c": {
+      "ceiling": 3195,
+      "exception": "Lazy resolution-scale opt-out on first storage image binding (mark rs_no=1 and avoid double remake after RS_WHY_STORAGE downscale, +2)"
+    },
     "engine/gfx/vk_android/vka_tf.c": 311,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_worker.c": 468,
