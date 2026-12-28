@@ -61,7 +61,7 @@ public final class PnkPerfPresetsJvmTest {
                 + "DM_FPS_LIMIT = \"60\"\n"
                 + "DM_MEM_FILEBACK = \"0\"\n"
                 + "DM_VK_TS_GAIN = \"53\"\n"
-                + "DM_VK_POOL_BLOCKS = \"0\"\n"
+                + "DM_VK_RAWLOAD = \"0\"\n"
                 + "DM_RES_SCALE = \"0.75\"\n"
                 + "DM_SAVE = \"/evil\"\n"
                 + "[[driver_rules]]\n"
@@ -76,7 +76,7 @@ public final class PnkPerfPresetsJvmTest {
                 + "]\n"
                 + "[[driver_rules]]\n"
                 + "when = { driver_id = 18 }\n"
-                + "actions = [{ kind = \"option\", name = \"DM_VK_POOL_BLOCKS\", value = \"on\" }]\n"
+                + "actions = [{ kind = \"option\", name = \"DM_VK_RAWLOAD\", value = \"on\" }]\n"
                 + "[[driver_rules]]\n"
                 + "when = { any = true, driver_id = 18 }\n"
                 + "actions = [{ kind = \"setting\", key = \"fps_cap\", value = \"20\" }]\n";
@@ -92,7 +92,7 @@ public final class PnkPerfPresetsJvmTest {
         check(lines.contains("DM_MEM_FILEBACK=1"), "policy ram_saver must beat stale DM_MEM_FILEBACK=0: " + lines);
         check(!lines.contains("DM_MEM_FILEBACK=0"), "stale DM_MEM_FILEBACK=0 must not be emitted: " + lines);
         check(lines.contains("DM_VK_TS_GAIN=53"), "allowlisted DM_VK_TS_GAIN emitted: " + lines);
-        check(lines.contains("DM_VK_POOL_BLOCKS=0"), "conditional driver_id=18 rule must not override legacy_env: " + lines);
+        check(lines.contains("DM_VK_RAWLOAD=0"), "conditional driver_id=18 rule must not override legacy_env: " + lines);
         check(lines.contains("DM_RES_SCALE=0.75"), "allowlisted DM_RES_SCALE emitted: " + lines);
         for (String l : lines) {
             check(!l.startsWith("DM_SAVE="), "DM_SAVE must never be emitted: " + l);
@@ -283,6 +283,8 @@ public final class PnkPerfPresetsJvmTest {
                 "title_id\t0x" + id + "\n"
                 + "name\tUnsigned Adventure\n"
                 + "status\tplayable\n"
+                + "graphics_scale\t1920x1080\t0\thandheld\n"
+                + "graphics_scale\t1280x720\t2\thandheld\n"
                 + "scene_scale_palette\tPack/Bootup.pack.zs\tSceneParam\t0.75,0.5\n"
                 + "scene_output\t1280x720\t1280x720\tmeasured\n"
                 + "res_preset\tperformance\t1280x720\tfixed:540\tPerformance\n"
@@ -295,6 +297,8 @@ public final class PnkPerfPresetsJvmTest {
         Profile p = Profile.parse(table).get(0);
         check(ResPresets.presets(p).size() == 1 && "performance".equals(ResPresets.presets(p).get(0).id),
                 "unsigned kit keeps safe res_preset: " + p.presets);
+        check(p.resolutionEnv("1280x720").equals(java.util.List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")),
+                "unsigned kit keeps graphics_scale: " + p.resolutionEnv("1280x720"));
         List<SceneRes.Preset> scenes = SceneRes.presets(p);
         check(scenes.size() == 1 && !scenes.get(0).arg() && "540p".equals(scenes.get(0).name),
                 "unsigned kit must drop scene_arg while keeping safe scene_scale: " + scenes);

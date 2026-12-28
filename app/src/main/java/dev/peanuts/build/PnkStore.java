@@ -1233,15 +1233,15 @@ public final class PnkStore {
         boolean trusted = "verified".equals(kit.signatureState) && kit.tierLevel <= 1;
         String scenes = formatScenes(rows, trusted);
         if (scenes != null) row[21] = scenes;
+        // graphics_scale only picks the launch values DM_GRAPHICS_SCALE and DM_OPMODE, so an unsigned kit keeps it; window_fn names code to patch
+        if (!rows.containsKey("window_fn")) {
+            String scale = formatGraphicsScale(rows.get("graphics_scale"));
+            if (scale != null) row[9] = scale;
+        }
         if (trusted) {
             String guestVk = formatGuestVulkan(rows.get("guest_spirv"), rows.get("guest_vulkan"));
             if (guestVk != null) row[3] = guestVk;
-            if (rows.containsKey("window_fn")) {
-                row[9] = "window";
-            } else {
-                String scale = formatGraphicsScale(rows.get("graphics_scale"));
-                if (scale != null) row[9] = scale;
-            }
+            if (rows.containsKey("window_fn")) row[9] = "window";
             if (rows.containsKey("fps_decouple")) row[13] = "1";
             if (rows.containsKey("drs_ctl")) row[14] = "1";
             String skipLayers = formatSkipLayers(rows.get("skip_layers"));
