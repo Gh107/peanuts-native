@@ -412,6 +412,59 @@ pub unsafe extern "C" fn pn_hz_movie_ogg_page(
     len
 }
 
+/// Convert planar Vorbis samples to interleaved signed PCM. Rust float casts
+/// truncate and saturate. A non-number becomes silence.
+///
+/// # Safety
+/// For nonempty input, planes holds channels pointers, each to frames samples.
+/// The disjoint output holds frames times channels writable samples.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_movie_vorbis_pcm(
+    out: *mut i16,
+    planes: *const *const f32,
+    frames: usize,
+    channels: usize,
+) {
+    if frames == 0 || channels == 0 {
+        return;
+    }
+    // SAFETY: the caller supplies full input planes and an output of the same size.
+    unsafe {
+        let input = std::slice::from_raw_parts(planes, channels);
+        for i in 0..frames {
+            for (channel, &src) in input.iter().enumerate() {
+                // The decoder's newly allocated output may still be uninitialized.
+                out.add(i * channels + channel)
+                    .write((*src.add(i) * 32767.0) as i16);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod vorbis_tests {
+    use super::*;
+    #[test]
+    fn pcm_is_interleaved_clipped_and_truncated() {
+        let left = [0.5f32, -0.5, -1.0, 2.0];
+        let right = [1.0f32, 0.0, -2.0, f32::NAN];
+        let planes = [left.as_ptr(), right.as_ptr()];
+        let mut out = [77i16; 9];
+        // SAFETY: two four-sample planes and space for eight values.
+        unsafe { pn_hz_movie_vorbis_pcm(out.as_mut_ptr(), planes.as_ptr(), 4, 2) };
+        assert_eq!(out, [16383, 32767, -16383, 0, -32767, -32768, 32767, 0, 77]);
+    }
+
+    #[test]
+    fn no_samples_need_no_buffers() {
+        // SAFETY: zero frames or zero channels make the output empty.
+        unsafe {
+            pn_hz_movie_vorbis_pcm(std::ptr::null_mut(), std::ptr::null(), 0, 2);
+            pn_hz_movie_vorbis_pcm(std::ptr::null_mut(), std::ptr::null(), 1, 0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

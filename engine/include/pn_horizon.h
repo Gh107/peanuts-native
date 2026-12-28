@@ -4766,6 +4766,19 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             bool first);
 
 /**
+ * Convert planar Vorbis samples to interleaved signed PCM. Rust float casts
+ * truncate and saturate. A non-number becomes silence.
+ *
+ * # Safety
+ * For nonempty input, planes holds channels pointers, each to frames samples.
+ * The disjoint output holds frames times channels writable samples.
+ */
+void pn_hz_movie_vorbis_pcm(int16_t *out,
+                            const float *const *planes,
+                            size_t frames,
+                            size_t channels);
+
+/**
  * Makes the TOC of `file` in memory from `alloc`, which the caller frees. False if the file is not such an NSP or cannot be read, with
  * the reason in `why` (cut off to fit `why_size` bytes with its 0).
  *
