@@ -1425,6 +1425,26 @@ typedef struct PnFdSets {
 } PnFdSets;
 
 /**
+ * Negative mode means no store. For a held count, write the count before
+ * changing mode, even if the mode itself has not changed.
+ */
+typedef struct PnFpsStepPlan {
+    int32_t mode;
+    int32_t count;
+    bool restore;
+} PnFpsStepPlan;
+
+/**
+ * Per-row ownership of the framework mode. A scene may replace the host's
+ * override. Remember that replacement as the next mode to restore.
+ */
+typedef struct PnFpsSteps {
+    int32_t game;
+    int32_t mine;
+    bool ours;
+} PnFpsSteps;
+
+/**
  * A memory row.
  */
 typedef struct PnFpwRow {
@@ -3226,6 +3246,15 @@ bool pn_hz_fps_lock_value(PnFpsKind kind,
                           int fps,
                           uint64_t now,
                           uint64_t *value);
+
+/**
+ * Decide which writes the host must perform for an effective 20/30/60 Hz cap
+ * (zero for uncapped). The caller owns the row and applies the plan immediately.
+ */
+struct PnFpsStepPlan pn_hz_fps_steps(struct PnFpsSteps *state,
+                                     int32_t current,
+                                     int32_t cap,
+                                     bool hold);
 
 /**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
