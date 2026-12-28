@@ -913,10 +913,10 @@ pub extern "C" fn pn_hal_adpf_frame_decide(
         s_start_ns,
         s_total_ns,
     );
-    if dec.update_target
-        && let Ok(mut s) = ADPF.lock()
-    {
-        dec.update_target = s.set_target(dec.target_ns);
+    if dec.update_target {
+        if let Ok(mut s) = ADPF.lock() {
+            dec.update_target = s.set_target(dec.target_ns);
+        }
     }
     dec
 }

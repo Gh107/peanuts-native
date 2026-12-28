@@ -216,11 +216,11 @@ void vka_perf_frame(double period_s) {
         if (wd) {
             bool is_span = dec.report_kind == PnAdpfReportKind_SpanReport2;
             H.wd_start(wd, is_span ? s_start : w0); H.wd_total(wd, is_span ? s_total : w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-            int r = H.report2(g_s, wd); static int nl;
+            int r = g_s ? H.report2(g_s, wd) : 0; static int nl;
             if (r && nl++ < 3) VRED("ADPF report %s: %d", is_span ? "of the frame's span" : "with GPU time", r);
             else if (!r && !nl++) VLOG("ADPF: frames report their %s (%.2f ms, GPU %.2f ms) against %.2f ms", is_span ? "span" : "GPU time", (is_span ? s_total : w - w0) / 1e6, gpu / 1e6, dec.target_ns / 1e6);
         }
-    } else if (dec.report_kind == PnAdpfReportKind_LegacyReport) H.report(g_s, dec.report_ns);
+    } else if (dec.report_kind == PnAdpfReportKind_LegacyReport && g_s) H.report(g_s, dec.report_ns);
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (crates/rt-scheduler/src/pace.rs) ----------
