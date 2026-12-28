@@ -214,15 +214,23 @@ fn side_by_side(
     true
 }
 
-/// Whether nothing was written after `stamp` to a span over several pools. A pool that comes or goes during the look: no.
+/// A walk across several pools needs one consistent version of the index.
 fn clean_side_by_side(at: usize, len: usize, stamp: u64) -> bool {
-    // Keep the set of pools stable for the entire walk. Unrelated registrations
-    // must not make a clean span appear written.
-    let _held = LOCK.lock();
-    side_by_side(at, len, |range, from, to| {
-        let (first, last) = (range.page_of(from), range.page_of(to - 1));
-        stamp >= range.born.load(Relaxed) && written(range, first, last, stamp, false).is_none()
-    })
+    loop {
+        let version = index::changes();
+        if version & 1 != 0 {
+            std::hint::spin_loop();
+            continue;
+        }
+        let clean = side_by_side(at, len, |range, from, to| {
+            let (first, last) = (range.page_of(from), range.page_of(to - 1));
+            stamp >= range.born.load(Relaxed) && written(range, first, last, stamp, false).is_none()
+        });
+        std::sync::atomic::fence(Acquire);
+        if version == index::changes() {
+            return clean;
+        }
+    }
 }
 
 /// A range's unused slot.
