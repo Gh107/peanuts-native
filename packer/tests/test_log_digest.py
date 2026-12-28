@@ -216,7 +216,7 @@ class Verdicts(Base):
                 self.assertEqual('RAM saver' in d['error']['do'], not on)   # not advised when it is on already
                 self.assertEqual(' ramsaver=on bg=0' in d['error']['fact'], on)
         self.assertEqual(L.match_error(L.load_errors(), L.end_fact('out_of_memory', None, L.R_LOW_MEMORY, 0, True, True))['id'], 'oom-background')   # its own advice stays
-        # the lines are the launcher's (via RamSaver.appendEnv on core-v2)
+        # the lines are the launcher's (via RamSaver.appendEnv)
         java = (REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
         self.assertRegex(java, r'if \(Prefs\.ramSaver\(this, id\)\) RamSaver\.appendEnv\(env\);')
         saver = (REPO / 'app/src/main/java/dev/peanuts/app/RamSaver.java').read_text()

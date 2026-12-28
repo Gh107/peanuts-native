@@ -300,7 +300,7 @@ final class Upstream {
 
     /** The packer's Pause (PackService.ACTION_PAUSE, EXTRA_FROM), as its notification's: it stops the job it runs and keeps it; from a cancelled build with mods */
     static Intent packPause(Context c) throws ClassNotFoundException {
-        return new Intent(c, k("PackService")).setAction("dev.nxnative.android.pack.PAUSE").putExtra("from", "launcher");
+        return new Intent(c, dev.peanuts.app.PackService.class).setAction("dev.nxnative.android.pack.PAUSE").putExtra("from", "launcher");
     }
 
     // ---- The game list (Ondevice.Panel.addGame, once a job is done) ----
