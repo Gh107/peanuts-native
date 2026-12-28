@@ -46,6 +46,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('PN_ONLINE_ID_TOKEN', account)
         self.assertIn('nxhost_online_id_token', account)
         self.assertIn('id_token_ok', account)
+        self.assertIn('PN_ONLINE_PROVIDER', account)
+        self.assertIn('pn_rt_online_token_kid', account)
+        self.assertIn('pn_rt_online_token_claim', account)
 
 
 class TokenOk(unittest.TestCase):

@@ -67,6 +67,7 @@ public final class OnlineArea {
         Read(String installed, int mods) { this.installed = installed; this.mods = mods; }
     }
     private static final Map<String, Read> read = new HashMap<>();
+    private static final Set<String> preparing = new HashSet<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
     private static void readFiles(Context c, String titleId, Runnable done) {
@@ -173,6 +174,15 @@ public final class OnlineArea {
             card.addView(ver.view);
         }
         PUi.add(body, card, 12);
+        if (provider.signedIn(a, uid)) {
+            String prepKey = provider.id() + ":" + uid + ":" + titleId;
+            if (preparing.add(prepKey)) {
+                provider.prepare(a, uid, titleId, next -> {
+                    preparing.remove(prepKey);
+                    if (next.reason != s.reason && again != null && !a.isFinishing() && !a.isDestroyed()) again.run();
+                });
+            }
+        }
         friendsNow(a, provider, body, uid, titleId, again);
     }
 

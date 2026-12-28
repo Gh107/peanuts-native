@@ -30,7 +30,8 @@ pub use live::{
 pub use online::{
     decode_pin_sha256, host_matches_redirect_lists, online_has_account, pn_rt_online_decode_pin,
     pn_rt_online_env, pn_rt_online_has_account, pn_rt_online_host_matches_redirect,
-    pn_rt_online_valid_id_token,
+    pn_rt_online_token_claim, pn_rt_online_token_kid, pn_rt_online_valid_id_token,
+    token_claim_for_provider, token_kid_for_provider,
 };
 pub use parse::{
     pn_engine_config_from_env, pn_rt_config_fadd_reduce_env, pn_rt_config_fd_alias_env,

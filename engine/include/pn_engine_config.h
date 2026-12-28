@@ -3164,6 +3164,24 @@ bool pn_rt_online_host_matches_redirect(const char *host,
                                         const char *exact_csv);
 
 /**
+ * C ABI wrapper for [`token_kid_for_provider`].
+ *
+ * # Safety
+ *
+ * `provider` must be null or a valid NUL-terminated UTF-8 C string.
+ */
+const char *pn_rt_online_token_kid(const char *provider);
+
+/**
+ * C ABI wrapper for [`token_claim_for_provider`].
+ *
+ * # Safety
+ *
+ * `provider` must be null or a valid NUL-terminated UTF-8 C string.
+ */
+const char *pn_rt_online_token_claim(const char *provider);
+
+/**
  * Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.
  */
 struct PnEngineConfig pn_engine_config_from_env(uint32_t baseline, uint64_t holds_mask);

@@ -248,8 +248,13 @@ public final class RustendoAccountJvmTest {
             } else if ("/api/game/id-token".equals(path)) {
                 send(ex, 200, "{\"id_token\":\"" + FAKE_JWT + "\",\"expires_in\":10800}");
             } else if ("/api/online-status".equals(path)) {
-                if (allowOnline.get() == 1) send(ex, 200, "{\"allow\":true}");
-                else send(ex, 200, "{\"allow\":false,\"reason\":\"suspended\"}");
+                if (!("Bearer " + FAKE_JWT).equals(auth)) {
+                    send(ex, 401, "{\"error\":\"invalid_token\"}");
+                } else if (allowOnline.get() == 1) {
+                    send(ex, 200, "{\"allow\":true}");
+                } else {
+                    send(ex, 200, "{\"allow\":false,\"reason\":\"suspended\"}");
+                }
             } else if ("/api/presence".equals(path)) {
                 Map<String, Object> j = NextendoJson.object(body);
                 presenceStatus.set((int) NextendoJson.num(j, "status", -1));
@@ -362,6 +367,10 @@ public final class RustendoAccountJvmTest {
             check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "username saved");
             check("DE".equals(NextendoJson.str(acct.read(uid), RustendoAccount.COUNTRY, 2)), "country normalized");
             check(acct.gameToken(uid).ok(), "game token");
+            // Calling checkOnline before fetchIdToken must not drop the game token or rotate refresh tokens
+            check(acct.checkOnline(uid).outcome == NextendoAccount.Outcome.UNAVAILABLE, "online-status skipped without id_token");
+            check(RustendoAccount.game(acct.read(uid)) != null, "game token kept without id_token");
+            check(refreshCount.get() == 0, "no refresh rotation without id_token");
             check(acct.fetchIdToken(uid).ok(), "id token");
             check(FAKE_JWT.equals(RustendoAccount.idToken(acct.read(uid), clock.get())), "id token stored");
 

@@ -249,6 +249,60 @@ pub unsafe extern "C" fn pn_rt_online_host_matches_redirect(
     .unwrap_or(false)
 }
 
+/// Returns the BAAS JWT `kid` header value for the given online provider ID.
+pub fn token_kid_for_provider(provider: &str) -> &'static CStr {
+    if provider.trim().eq_ignore_ascii_case("openpak") {
+        c"openpak-baas-key-1"
+    } else {
+        c"nextendo-baas-key-1"
+    }
+}
+
+/// Returns the BAAS JWT custom token claim name for the given online provider ID.
+pub fn token_claim_for_provider(provider: &str) -> &'static CStr {
+    if provider.trim().eq_ignore_ascii_case("openpak") {
+        c"openpak"
+    } else {
+        c"nnex"
+    }
+}
+
+/// C ABI wrapper for [`token_kid_for_provider`].
+///
+/// # Safety
+///
+/// `provider` must be null or a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_online_token_kid(provider: *const c_char) -> *const c_char {
+    catch_unwind(|| {
+        let s = if provider.is_null() {
+            ""
+        } else {
+            (unsafe { CStr::from_ptr(provider) }).to_str().unwrap_or("")
+        };
+        token_kid_for_provider(s).as_ptr()
+    })
+    .unwrap_or(c"nextendo-baas-key-1".as_ptr())
+}
+
+/// C ABI wrapper for [`token_claim_for_provider`].
+///
+/// # Safety
+///
+/// `provider` must be null or a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_online_token_claim(provider: *const c_char) -> *const c_char {
+    catch_unwind(|| {
+        let s = if provider.is_null() {
+            ""
+        } else {
+            (unsafe { CStr::from_ptr(provider) }).to_str().unwrap_or("")
+        };
+        token_claim_for_provider(s).as_ptr()
+    })
+    .unwrap_or(c"nnex".as_ptr())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +388,23 @@ mod tests {
         assert!(host_matches_redirect_lists("api.minecraftservices.com", sfx, exact));
         assert!(!host_matches_redirect_lists("sub.api.minecraftservices.com", sfx, exact));
         assert!(!host_matches_redirect_lists("anything.example", "", ""));
+    }
+
+    #[test]
+    fn maps_provider_token_kid_and_claim() {
+        unsafe {
+            let check = |prov: *const c_char, want_kid: &str, want_claim: &str| {
+                let got_kid = CStr::from_ptr(pn_rt_online_token_kid(prov)).to_str().unwrap();
+                let got_claim = CStr::from_ptr(pn_rt_online_token_claim(prov)).to_str().unwrap();
+                assert_eq!(got_kid, want_kid);
+                assert_eq!(got_claim, want_claim);
+            };
+            check(c"openpak".as_ptr(), "openpak-baas-key-1", "openpak");
+            check(c"OpenPak".as_ptr(), "openpak-baas-key-1", "openpak");
+            check(c"rustendo".as_ptr(), "nextendo-baas-key-1", "nnex");
+            check(c"nextendo".as_ptr(), "nextendo-baas-key-1", "nnex");
+            check(c"".as_ptr(), "nextendo-baas-key-1", "nnex");
+            check(ptr::null(), "nextendo-baas-key-1", "nnex");
+        }
     }
 }

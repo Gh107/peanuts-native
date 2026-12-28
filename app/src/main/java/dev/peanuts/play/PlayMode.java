@@ -46,24 +46,28 @@ public final class PlayMode {
     /** MainActivity.launch, before every start: Local's player ID, and fresh game tokens in the background (each renews only below 12 hours left) */
     public static void launching(Activity a, String titleId) {
         LocalStart.launching(a);
-        renew(a);
+        renew(a, titleId);
     }
 
     /**
      * MainActivity.onResume: each signed-in user's tokens renewed in the background for every enabled provider, so a Play right after reads fresh ones.
      */
     public static void renew(Context c) {
+        renew(c, ANY_TITLE);
+    }
+
+    private static void renew(Context c, String titleId) {
         List<OnlineProvider> enabled = OnlineProviders.enabled();
         if (enabled.isEmpty()) return;
         List<UsersPort.User> users = UsersPort.list(c);
         for (OnlineProvider p : enabled) {
             List<String> uids = new ArrayList<>();
             for (UsersPort.User u : users) if (p.signedIn(c, u.uid)) uids.add(u.uid);
-            renew(c, p, uids, 0);
+            renew(c, p, uids, 0, titleId);
         }
     }
-    private static void renew(Context c, OnlineProvider p, List<String> uids, int i) {
-        if (i < uids.size()) p.prepare(c, uids.get(i), ANY_TITLE, s -> renew(c, p, uids, i + 1));
+    private static void renew(Context c, OnlineProvider p, List<String> uids, int i, String titleId) {
+        if (i < uids.size()) p.prepare(c, uids.get(i), titleId, s -> renew(c, p, uids, i + 1, titleId));
     }
 
     // ---- The game's process: GameActivity.start's hooks ----

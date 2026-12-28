@@ -521,7 +521,6 @@ final class RustendoAccount {
                 });
             }
         } catch (IOException e) { return of(NextendoAccount.Outcome.REFUSED); }
-        checkOnline(uid);
         return a;
     }
 
@@ -546,13 +545,11 @@ final class RustendoAccount {
     }
 
     NextendoAccount.Answer checkOnline(String uid) {
-        Map<String, Object> g = game(read(uid));
-        String tok = g == null ? null : NextendoJson.str(g, NEX_TOKEN, 2048);
-        NextendoAccount.Answer a = tok != null
-                ? once("GET", ONLINE_STATUS_PATH, tok, null, null)
-                : authed(uid, "GET", ONLINE_STATUS_PATH, null, null);
-        if (a.code() == 401 && tok != null) {
-            dropGame(uid);
+        String idTok = idToken(read(uid), api.now());
+        if (idTok == null) return of(NextendoAccount.Outcome.UNAVAILABLE);
+        NextendoAccount.Answer a = once("GET", ONLINE_STATUS_PATH, idTok, null, null);
+        if (a.code() == 401) {
+            dropIdToken(uid);
             return a;
         }
         if (!a.ok() || a.reply.json == null) return a;
@@ -570,6 +567,15 @@ final class RustendoAccount {
 
     void dropGame(String uid) {
         try { update(uid, false, rec -> rec.remove(GAME)); } catch (IOException e) { /* ignore */ }
+    }
+
+    void dropIdToken(String uid) {
+        try {
+            update(uid, false, rec -> {
+                rec.remove(ID_TOKEN);
+                rec.remove(ID_UNTIL);
+            });
+        } catch (IOException e) { /* ignore */ }
     }
 
     // ---- Country & presence ----

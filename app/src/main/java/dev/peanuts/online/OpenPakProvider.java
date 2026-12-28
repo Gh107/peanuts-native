@@ -35,6 +35,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     private static final String TAG = "peanuts-online";
     private static final String CA_FILE = "ca.pem";
     private static final String NET_CFG_FILE = "netcfg.json";
+    private static final int NET_CFG_SCHEMA = 2;
     private static final String CEILING_PREF = "openpak_ceiling_version";
     private static final long NET_CFG_TTL_MS = 6 * 3600_000L;
 
@@ -177,16 +178,28 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {
         Context app = c.getApplicationContext();
         long now = System.currentTimeMillis();
+        if (!enabled() || !Nextendo.launcherProcess(app) || !signedIn(app, uid)) {
+            OnlineStatus st = status(app, uid, titleId);
+            UI.post(() -> done.accept(st));
+            return;
+        }
         boolean netDue = netConfigDue(app, now);
-        if (!signedIn(app, uid) || !offered(titleId)) { done.accept(status(app, uid, titleId)); return; }
-        if (!netDue && OpenPakAccount.nexToken(OnlineStore.read(app, ID, uid)) != null) {
-            done.accept(status(app, uid, titleId));
+        boolean needId = OpenPakAccount.nexToken(OnlineStore.read(app, ID, uid)) == null;
+        if ((!netDue && !needId) || !BUSY.compareAndSet(false, true)) {
+            OnlineStatus st = status(app, uid, titleId);
+            UI.post(() -> done.accept(st));
             return;
         }
         new Thread(() -> {
-            OpenPakAccount a = core(app);
-            if (OpenPakAccount.nexToken(a.read(uid)) == null) a.fetchSwitchIdentity(uid);
-            if (netDue) refreshNetProfile(app, a);
+            try {
+                OpenPakAccount a = core(app);
+                if (needId) a.fetchSwitchIdentity(uid);
+                if (netDue) refreshNetProfile(app, a);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "openpak prepare: " + e.getClass().getSimpleName());
+            } finally {
+                BUSY.set(false);
+            }
             OnlineStatus st = status(app, uid, titleId);
             UI.post(() -> done.accept(st));
         }, "openpak-prepare").start();
@@ -212,7 +225,10 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     private static boolean netConfigDue(Context app, long now) {
         File f = OnlineStore.plain(app, ID, NET_CFG_FILE);
         if (f == null || !f.isFile()) return true;
-        return now - f.lastModified() > NET_CFG_TTL_MS;
+        if (now - f.lastModified() > NET_CFG_TTL_MS) return true;
+        String raw = OnlineStore.readPlain(f, 32_768);
+        Map<String, Object> j = raw == null ? null : NextendoJson.object(raw);
+        return j == null || NextendoJson.num(j, "schema", 0) < NET_CFG_SCHEMA;
     }
 
     private static void refreshNetProfile(Context app, OpenPakAccount acct) {
@@ -220,6 +236,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
         OpenPakAccount.NetProfile np = acct.fetchNetProfile(minVer);
         if (np == null) return;
         Map<String, Object> saved = new LinkedHashMap<>();
+        saved.put("schema", NET_CFG_SCHEMA);
         saved.put("server_host", np.serverHost);
         if (np.natHost != null) saved.put("nat_host", np.natHost);
         saved.put("ceiling_version", np.ceilingVersion);

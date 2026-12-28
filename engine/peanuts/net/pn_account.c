@@ -16,10 +16,6 @@
 
 #define WHY "online (engine/peanuts/net)"
 #define UP(type, name) ((type)pn_upstream(name))
-static const char *online_env(const char *k, const char *legacy) {
-    const char *v = pn_env_get(k);
-    return (v && *v) ? v : (legacy ? pn_env_get(legacy) : NULL);
-}
 static void code_of(Result r, unsigned *a, unsigned *b) { *a = 2000 + (r & 0x1ff); *b = (r >> 9) & 0x1fff; }
 
 // ---------- error applet ----------
@@ -60,7 +56,7 @@ static int id_token_ok(const char *t) {
 }
 static int g_renewed, g_id_renewed;
 static void id_init(void) {
-    const char *p = online_env("PN_ONLINE_PID", "PN_NEXTENDO_PID"), *t = online_env("PN_ONLINE_TOKEN", "PN_NEXTENDO_TOKEN"), *it = pn_env_get("PN_ONLINE_ID_TOKEN");
+    const char *p = pn_rt_online_env("PN_ONLINE_PID", "PN_NEXTENDO_PID"), *t = pn_rt_online_env("PN_ONLINE_TOKEN", "PN_NEXTENDO_TOKEN"), *it = pn_env_get("PN_ONLINE_ID_TOKEN");
     if (p && *p) g_pid = strtoull(p, NULL, 10);
     pthread_mutex_lock(&g_nex_mu);
     if (!g_renewed && token_ok(t)) snprintf(g_nex, sizeof g_nex, "%s", t);
@@ -131,11 +127,14 @@ static int make_token(char *out, size_t cap) {
     static _Atomic int tv_logged;
     if (!atomic_exchange(&tv_logged, 1)) LOG("online: account: id_token's installed version (tv) %s", tv ? tv : "[RED] not known for this build: left out");
     char head[256], *body = malloc(4096); if (!body) return -1;
-    snprintf(head, sizeof head, "{\"alg\":\"RS256\",\"kid\":\"nextendo-baas-key-1\",\"typ\":\"id_token\",\"jku\":\"%s\"}", jku);
+    const char *prov = pn_env_get("PN_ONLINE_PROVIDER");
+    const char *kid = pn_rt_online_token_kid(prov);
+    const char *claim = pn_rt_online_token_claim(prov);
+    snprintf(head, sizeof head, "{\"alg\":\"RS256\",\"kid\":\"%s\",\"typ\":\"id_token\",\"jku\":\"%s\"}", kid, jku);
     snprintf(body, 4096, "{\"sub\":\"%s\",\"aud\":\"ed9e2f05d286f7b8\",\"iss\":\"%s\",\"typ\":\"id_token\",\"iat\":%lld,\"exp\":%lld,\"jku\":\"%s\",\"jti\":\"%s\","
              "\"di\":\"%s\",\"sn\":\"XAW10000000000\",\"bs:did\":\"%s\",\"hm\":true,"
-             "\"nintendo\":{\"dt\":\"NX Prod 1\",\"pc\":\"HAC\",\"di\":\"%s\",\"sn\":\"XAW10000000000\",\"ist\":false},%s%s%s\"nnex\":\"%s\"}",
-             sub, iss, now, now + 3 * 60 * 60, jku, jti, di, bsdid, di, tv ? "\"tv\":\"" : "", tv ? tv : "", tv ? "\"," : "", nex);
+             "\"nintendo\":{\"dt\":\"NX Prod 1\",\"pc\":\"HAC\",\"di\":\"%s\",\"sn\":\"XAW10000000000\",\"ist\":false},%s%s%s\"%s\":\"%s\"}",
+             sub, iss, now, now + 3 * 60 * 60, jku, jti, di, bsdid, di, tv ? "\"tv\":\"" : "", tv ? tv : "", tv ? "\"," : "", claim, nex);
     size_t k = b64url((const unsigned char *)head, strlen(head), out, cap);
     if (!k || k + 2 >= cap) { free(body); return -1; }
     out[k++] = '.';
@@ -175,7 +174,7 @@ PN_FORCE_BIG("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_1
     return RES_OK;
 }
 PN_FORCE_BIG("_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNintendoAccountInfoERKNS0_10UserHandleEPvm", WHY ": the account's country", Result, pn_acc_NaInfo, void *info, const void *u, void *buf, uint64_t n) {
-    const char *cc = online_env("PN_ONLINE_COUNTRY", "PN_NEXTENDO_COUNTRY");
+    const char *cc = pn_rt_online_env("PN_ONLINE_COUNTRY", "PN_NEXTENDO_COUNTRY");
     int ok = cc && strlen(cc) == 2 && cc[0] >= 'A' && cc[0] <= 'Z' && cc[1] >= 'A' && cc[1] <= 'Z';
     static _Atomic int once;
     if (ok && info) {
