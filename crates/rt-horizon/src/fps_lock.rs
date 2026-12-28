@@ -135,6 +135,96 @@ pub extern "C" fn pn_hz_fps_lock_value(
     }
 }
 
+/// Per-row ownership of the framework mode. A scene may replace the host's
+/// override. Remember that replacement as the next mode to restore.
+#[derive(Default)]
+#[repr(C)]
+pub struct PnFpsSteps {
+    pub game: i32,
+    pub mine: i32,
+    pub ours: bool,
+}
+
+/// Negative mode means no store. For a held count, write the count before
+/// changing mode, even if the mode itself has not changed.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+pub struct PnFpsStepPlan {
+    pub mode: i32,
+    pub count: i32,
+    pub restore: bool,
+}
+
+/// Decide which writes the host must perform for an effective 20/30/60 Hz cap
+/// (zero for uncapped). The caller owns the row and applies the plan immediately.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_fps_steps(
+    state: &mut PnFpsSteps,
+    current: i32,
+    cap: i32,
+    hold: bool,
+) -> PnFpsStepPlan {
+    const KEEP_COUNT: i32 = 3;
+    if !state.ours || current != state.mine {
+        state.ours = false;
+        state.game = current;
+    }
+    let mut plan = PnFpsStepPlan {
+        mode: -1,
+        count: 0,
+        restore: false,
+    };
+    let wanted = match cap {
+        20 => {
+            plan.count = 3;
+            KEEP_COUNT
+        }
+        30 => 2,
+        _ if hold && state.game == 0 => 1,
+        _ => {
+            if state.ours {
+                plan.mode = state.game;
+                plan.restore = true;
+                state.ours = false;
+            }
+            return plan;
+        }
+    };
+    if current != wanted {
+        state.ours = true;
+        state.mine = wanted;
+        plan.mode = wanted;
+    }
+    plan
+}
+
+#[cfg(test)]
+mod steps_tests {
+    use super::*;
+    #[test]
+    fn keep_the_count_and_restore_the_original_mode() {
+        let mut s = PnFpsSteps::default();
+        let plan = pn_hz_fps_steps(&mut s, 0, 20, false);
+        assert_eq!((plan.mode, plan.count), (3, 3));
+        let plan = pn_hz_fps_steps(&mut s, 3, 20, false);
+        assert_eq!((plan.mode, plan.count), (-1, 3));
+        assert_eq!(pn_hz_fps_steps(&mut s, 3, 30, false).mode, 2);
+        assert_eq!(pn_hz_fps_steps(&mut s, 2, 60, true).mode, 1);
+        let plan = pn_hz_fps_steps(&mut s, 1, 0, false);
+        assert_eq!((plan.restore, plan.mode), (true, 0));
+        assert_eq!(pn_hz_fps_steps(&mut s, 0, 0, false).mode, -1);
+    }
+    #[test]
+    fn a_scene_change_supersedes_a_host_override() {
+        let mut s = PnFpsSteps::default();
+        assert_eq!(pn_hz_fps_steps(&mut s, 0, 60, true).mode, 1);
+        assert_eq!(pn_hz_fps_steps(&mut s, 2, 60, true).mode, -1);
+        assert!(!s.ours);
+        assert_eq!(pn_hz_fps_steps(&mut s, 2, 20, false).mode, 3);
+        assert_eq!(pn_hz_fps_steps(&mut s, 3, 60, false).mode, 2);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
