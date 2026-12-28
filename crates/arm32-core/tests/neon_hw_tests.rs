@@ -43,6 +43,44 @@ macro_rules! host {
     }};
 }
 
+/// As [`host!`], under the AArch32 standard FPSCR mode: FPCR = DN | FZ, round to nearest. Restores FPCR.
+macro_rules! host_fp {
+    ($($insn:literal),+) => {{
+        fn f(regs: [u128; 3]) -> (u128, u64) {
+            let mut buf = regs;
+            let fpsr: u64;
+            // SAFETY: as in `host!`; FPCR is saved in a register and restored
+            unsafe {
+                asm!(
+                    "mrs {old}, fpcr",
+                    "mov {t}, #0x03000000",
+                    "msr fpcr, {t}",
+                    "msr fpsr, xzr",
+                    "ldr q0, [{p}]",
+                    "ldr q1, [{p}, #16]",
+                    "ldr q2, [{p}, #32]",
+                    $($insn,)+
+                    "str q0, [{p}]",
+                    "mrs {f}, fpsr",
+                    "msr fpcr, {old}",
+                    p = in(reg) buf.as_mut_ptr(),
+                    f = out(reg) fpsr,
+                    old = out(reg) _,
+                    t = out(reg) _,
+                    out("v0") _,
+                    out("v1") _,
+                    out("v2") _,
+                    out("v3") _,
+                    out("v4") _,
+                    options(nostack),
+                );
+            }
+            (buf[0], fpsr)
+        }
+        f as fn([u128; 3]) -> (u128, u64)
+    }};
+}
+
 /// The guest word (`d`, `n`, `m` = d0, d2, d4, or q0, q1, q2 with Q), whether it is a Q form, and its host
 /// counterpart (`v0`, `v1`, `v2` = the guest's q0, q1, q2).
 type Case = (u32, bool, fn([u128; 3]) -> (u128, u64));
@@ -343,7 +381,63 @@ const CASES: &[Case] = &[
 
 struct Rng(u64);
 
+/// Interesting f32 patterns: zeros, ones, infinities, quiet and signalling NaNs, denormals, the normal limits,
+/// halves and the edges of the integer conversions.
+const F32_EDGES: [u32; 26] = [
+    0x0000_0000,
+    0x8000_0000,
+    0x3F80_0000,
+    0xBF80_0000,
+    0x7F80_0000,
+    0xFF80_0000,
+    0x7FC0_0000,
+    0xFFC1_2345,
+    0x7F80_0001,
+    0xFFA0_0000,
+    0x0000_0001,
+    0x807F_FFFF,
+    0x0080_0000,
+    0x8080_0000,
+    0x7F7F_FFFF,
+    0xFF7F_FFFF,
+    0x3F00_0000,
+    0x3FC0_0000,
+    0x4020_0000,
+    0xC020_0000,
+    0x4F00_0000,
+    0xCF00_0000,
+    0x4EFF_FFFF,
+    0x4F80_0000,
+    0x4040_0000,
+    0x7E80_0000,
+];
+
 impl Rng {
+    /// Four f32 lanes, mostly the edges, small values and values near integers; no infinities with `finite`.
+    fn floats(&mut self, finite: bool) -> u128 {
+        let mut r = 0u128;
+        for i in 0..4 {
+            let x = self.next();
+            let mut lane = match x % 6 {
+                0 | 1 => F32_EDGES[((x >> 8) % F32_EDGES.len() as u64) as usize],
+                // a normal value of moderate size, with a random sign and fraction
+                2 => (((x >> 8) as u32) & 0x807F_FFFF) | ((112 + ((x >> 40) % 40) as u32) << 23),
+                // an integer, a half or a quarter
+                3 => ((((x >> 8) % 4001) as f32 - 2000.0)
+                    / [1.0, 2.0, 4.0][((x >> 30) % 3) as usize])
+                    .to_bits(),
+                // a random integer bit pattern, for the integer-to-float forms
+                4 => (x >> 16) as u32,
+                _ => (x >> 24) as u32,
+            };
+            if finite && lane & 0x7F80_0000 == 0x7F80_0000 && lane & 0x7F_FFFF == 0 {
+                lane ^= 0x0080_0000;
+            }
+            r |= u128::from(lane) << (32 * i);
+        }
+        r
+    }
+
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -379,6 +473,568 @@ impl Rng {
         r
     }
 }
+
+/// The float cases: the guest word (the three-register forms as above; the two-register forms read d4 or q2), Q,
+/// whether the inputs must avoid infinities, and the host counterpart. `VRECPS`/`VRSQRTS` round the product first
+/// (spec §4.6), so their host sequences are `fmul` then the subtraction; AArch32 makes infinity × 0 a zero product,
+/// which no host sequence gives, so those inputs carry no infinities here (`vrecps_and_vrsqrts_special_cases` covers
+/// them). `VMLA`/`VMLS.F32` also round the product first.
+type FloatCase = (u32, bool, bool, fn([u128; 3]) -> (u128, u64));
+
+const FLOAT_CASES: &[FloatCase] = &[
+    // vadd.f32 d0, d2, d4
+    (
+        0xF202_0D04,
+        false,
+        false,
+        host_fp!("fadd v0.2s, v1.2s, v2.2s"),
+    ),
+    // vadd.f32 q0, q1, q2
+    (
+        0xF202_0D44,
+        true,
+        false,
+        host_fp!("fadd v0.4s, v1.4s, v2.4s"),
+    ),
+    // vsub.f32 d0, d2, d4
+    (
+        0xF222_0D04,
+        false,
+        false,
+        host_fp!("fsub v0.2s, v1.2s, v2.2s"),
+    ),
+    // vsub.f32 q0, q1, q2
+    (
+        0xF222_0D44,
+        true,
+        false,
+        host_fp!("fsub v0.4s, v1.4s, v2.4s"),
+    ),
+    // vabd.f32 d0, d2, d4
+    (
+        0xF322_0D04,
+        false,
+        false,
+        host_fp!("fabd v0.2s, v1.2s, v2.2s"),
+    ),
+    // vabd.f32 q0, q1, q2
+    (
+        0xF322_0D44,
+        true,
+        false,
+        host_fp!("fabd v0.4s, v1.4s, v2.4s"),
+    ),
+    // vmul.f32 d0, d2, d4
+    (
+        0xF302_0D14,
+        false,
+        false,
+        host_fp!("fmul v0.2s, v1.2s, v2.2s"),
+    ),
+    // vmul.f32 q0, q1, q2
+    (
+        0xF302_0D54,
+        true,
+        false,
+        host_fp!("fmul v0.4s, v1.4s, v2.4s"),
+    ),
+    // vmla.f32 d0, d2, d4
+    (
+        0xF202_0D14,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.2s", "fadd v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmla.f32 q0, q1, q2
+    (
+        0xF202_0D54,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.4s", "fadd v0.4s, v0.4s, v3.4s"),
+    ),
+    // vmls.f32 d0, d2, d4
+    (
+        0xF222_0D14,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.2s", "fsub v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmls.f32 q0, q1, q2
+    (
+        0xF222_0D54,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.4s", "fsub v0.4s, v0.4s, v3.4s"),
+    ),
+    // vfma.f32 d0, d2, d4
+    (
+        0xF202_0C14,
+        false,
+        false,
+        host_fp!("fmla v0.2s, v1.2s, v2.2s"),
+    ),
+    // vfma.f32 q0, q1, q2
+    (
+        0xF202_0C54,
+        true,
+        false,
+        host_fp!("fmla v0.4s, v1.4s, v2.4s"),
+    ),
+    // vfms.f32 d0, d2, d4
+    (
+        0xF222_0C14,
+        false,
+        false,
+        host_fp!("fmls v0.2s, v1.2s, v2.2s"),
+    ),
+    // vfms.f32 q0, q1, q2
+    (
+        0xF222_0C54,
+        true,
+        false,
+        host_fp!("fmls v0.4s, v1.4s, v2.4s"),
+    ),
+    // vmax.f32 d0, d2, d4
+    (
+        0xF202_0F04,
+        false,
+        false,
+        host_fp!("fmax v0.2s, v1.2s, v2.2s"),
+    ),
+    // vmax.f32 q0, q1, q2
+    (
+        0xF202_0F44,
+        true,
+        false,
+        host_fp!("fmax v0.4s, v1.4s, v2.4s"),
+    ),
+    // vmin.f32 d0, d2, d4
+    (
+        0xF222_0F04,
+        false,
+        false,
+        host_fp!("fmin v0.2s, v1.2s, v2.2s"),
+    ),
+    // vmin.f32 q0, q1, q2
+    (
+        0xF222_0F44,
+        true,
+        false,
+        host_fp!("fmin v0.4s, v1.4s, v2.4s"),
+    ),
+    // vmaxnm.f32 d0, d2, d4
+    (
+        0xF302_0F14,
+        false,
+        false,
+        host_fp!("fmaxnm v0.2s, v1.2s, v2.2s"),
+    ),
+    // vmaxnm.f32 q0, q1, q2
+    (
+        0xF302_0F54,
+        true,
+        false,
+        host_fp!("fmaxnm v0.4s, v1.4s, v2.4s"),
+    ),
+    // vminnm.f32 d0, d2, d4
+    (
+        0xF322_0F14,
+        false,
+        false,
+        host_fp!("fminnm v0.2s, v1.2s, v2.2s"),
+    ),
+    // vminnm.f32 q0, q1, q2
+    (
+        0xF322_0F54,
+        true,
+        false,
+        host_fp!("fminnm v0.4s, v1.4s, v2.4s"),
+    ),
+    // vceq.f32 d0, d2, d4
+    (
+        0xF202_0E04,
+        false,
+        false,
+        host_fp!("fcmeq v0.2s, v1.2s, v2.2s"),
+    ),
+    // vceq.f32 q0, q1, q2
+    (
+        0xF202_0E44,
+        true,
+        false,
+        host_fp!("fcmeq v0.4s, v1.4s, v2.4s"),
+    ),
+    // vcge.f32 d0, d2, d4
+    (
+        0xF302_0E04,
+        false,
+        false,
+        host_fp!("fcmge v0.2s, v1.2s, v2.2s"),
+    ),
+    // vcge.f32 q0, q1, q2
+    (
+        0xF302_0E44,
+        true,
+        false,
+        host_fp!("fcmge v0.4s, v1.4s, v2.4s"),
+    ),
+    // vcgt.f32 d0, d2, d4
+    (
+        0xF322_0E04,
+        false,
+        false,
+        host_fp!("fcmgt v0.2s, v1.2s, v2.2s"),
+    ),
+    // vcgt.f32 q0, q1, q2
+    (
+        0xF322_0E44,
+        true,
+        false,
+        host_fp!("fcmgt v0.4s, v1.4s, v2.4s"),
+    ),
+    // vacge.f32 d0, d2, d4
+    (
+        0xF302_0E14,
+        false,
+        false,
+        host_fp!("facge v0.2s, v1.2s, v2.2s"),
+    ),
+    // vacge.f32 q0, q1, q2
+    (
+        0xF302_0E54,
+        true,
+        false,
+        host_fp!("facge v0.4s, v1.4s, v2.4s"),
+    ),
+    // vacgt.f32 d0, d2, d4
+    (
+        0xF322_0E14,
+        false,
+        false,
+        host_fp!("facgt v0.2s, v1.2s, v2.2s"),
+    ),
+    // vacgt.f32 q0, q1, q2
+    (
+        0xF322_0E54,
+        true,
+        false,
+        host_fp!("facgt v0.4s, v1.4s, v2.4s"),
+    ),
+    // vrecps.f32 d0, d2, d4
+    (
+        0xF202_0F14,
+        false,
+        true,
+        host_fp!(
+            "fmul v3.2s, v1.2s, v2.2s",
+            "fmov v4.2s, #2.0",
+            "fsub v0.2s, v4.2s, v3.2s"
+        ),
+    ),
+    // vrecps.f32 q0, q1, q2
+    (
+        0xF202_0F54,
+        true,
+        true,
+        host_fp!(
+            "fmul v3.4s, v1.4s, v2.4s",
+            "fmov v4.4s, #2.0",
+            "fsub v0.4s, v4.4s, v3.4s"
+        ),
+    ),
+    // vrsqrts.f32 d0, d2, d4
+    (
+        0xF222_0F14,
+        false,
+        true,
+        host_fp!(
+            "fmul v3.2s, v1.2s, v2.2s",
+            "fmov v4.2s, #3.0",
+            "fsub v3.2s, v4.2s, v3.2s",
+            "fmov v4.2s, #0.5",
+            "fmul v0.2s, v3.2s, v4.2s"
+        ),
+    ),
+    // vrsqrts.f32 q0, q1, q2
+    (
+        0xF222_0F54,
+        true,
+        true,
+        host_fp!(
+            "fmul v3.4s, v1.4s, v2.4s",
+            "fmov v4.4s, #3.0",
+            "fsub v3.4s, v4.4s, v3.4s",
+            "fmov v4.4s, #0.5",
+            "fmul v0.4s, v3.4s, v4.4s"
+        ),
+    ),
+    // vpadd.f32 d0, d2, d4
+    (
+        0xF302_0D04,
+        false,
+        false,
+        host_fp!("faddp v0.2s, v1.2s, v2.2s"),
+    ),
+    // vpmax.f32 d0, d2, d4
+    (
+        0xF302_0F04,
+        false,
+        false,
+        host_fp!("fmaxp v0.2s, v1.2s, v2.2s"),
+    ),
+    // vpmin.f32 d0, d2, d4
+    (
+        0xF322_0F04,
+        false,
+        false,
+        host_fp!("fminp v0.2s, v1.2s, v2.2s"),
+    ),
+    // vabs.f32 d0, d4
+    (0xF3B9_0704, false, false, host_fp!("fabs v0.2s, v2.2s")),
+    // vabs.f32 q0, q2
+    (0xF3B9_0744, true, false, host_fp!("fabs v0.4s, v2.4s")),
+    // vneg.f32 d0, d4
+    (0xF3B9_0784, false, false, host_fp!("fneg v0.2s, v2.2s")),
+    // vneg.f32 q0, q2
+    (0xF3B9_07C4, true, false, host_fp!("fneg v0.4s, v2.4s")),
+    // vceq.f32 d0, d4, #0
+    (
+        0xF3B9_0504,
+        false,
+        false,
+        host_fp!("fcmeq v0.2s, v2.2s, #0.0"),
+    ),
+    // vceq.f32 q0, q2, #0
+    (
+        0xF3B9_0544,
+        true,
+        false,
+        host_fp!("fcmeq v0.4s, v2.4s, #0.0"),
+    ),
+    // vcge.f32 d0, d4, #0
+    (
+        0xF3B9_0484,
+        false,
+        false,
+        host_fp!("fcmge v0.2s, v2.2s, #0.0"),
+    ),
+    // vcge.f32 q0, q2, #0
+    (
+        0xF3B9_04C4,
+        true,
+        false,
+        host_fp!("fcmge v0.4s, v2.4s, #0.0"),
+    ),
+    // vcgt.f32 d0, d4, #0
+    (
+        0xF3B9_0404,
+        false,
+        false,
+        host_fp!("fcmgt v0.2s, v2.2s, #0.0"),
+    ),
+    // vcgt.f32 q0, q2, #0
+    (
+        0xF3B9_0444,
+        true,
+        false,
+        host_fp!("fcmgt v0.4s, v2.4s, #0.0"),
+    ),
+    // vcle.f32 d0, d4, #0
+    (
+        0xF3B9_0584,
+        false,
+        false,
+        host_fp!("fcmle v0.2s, v2.2s, #0.0"),
+    ),
+    // vcle.f32 q0, q2, #0
+    (
+        0xF3B9_05C4,
+        true,
+        false,
+        host_fp!("fcmle v0.4s, v2.4s, #0.0"),
+    ),
+    // vclt.f32 d0, d4, #0
+    (
+        0xF3B9_0604,
+        false,
+        false,
+        host_fp!("fcmlt v0.2s, v2.2s, #0.0"),
+    ),
+    // vclt.f32 q0, q2, #0
+    (
+        0xF3B9_0644,
+        true,
+        false,
+        host_fp!("fcmlt v0.4s, v2.4s, #0.0"),
+    ),
+    // vrecpe.f32 d0, d4
+    (0xF3BB_0504, false, false, host_fp!("frecpe v0.2s, v2.2s")),
+    // vrecpe.f32 q0, q2
+    (0xF3BB_0544, true, false, host_fp!("frecpe v0.4s, v2.4s")),
+    // vrecpe.u32 d0, d4
+    (0xF3BB_0404, false, false, host_fp!("urecpe v0.2s, v2.2s")),
+    // vrecpe.u32 q0, q2
+    (0xF3BB_0444, true, false, host_fp!("urecpe v0.4s, v2.4s")),
+    // vrsqrte.f32 d0, d4
+    (0xF3BB_0584, false, false, host_fp!("frsqrte v0.2s, v2.2s")),
+    // vrsqrte.f32 q0, q2
+    (0xF3BB_05C4, true, false, host_fp!("frsqrte v0.4s, v2.4s")),
+    // vrsqrte.u32 d0, d4
+    (0xF3BB_0484, false, false, host_fp!("ursqrte v0.2s, v2.2s")),
+    // vrsqrte.u32 q0, q2
+    (0xF3BB_04C4, true, false, host_fp!("ursqrte v0.4s, v2.4s")),
+    // vcvt.s32.f32 d0, d4
+    (0xF3BB_0704, false, false, host_fp!("fcvtzs v0.2s, v2.2s")),
+    // vcvt.s32.f32 q0, q2
+    (0xF3BB_0744, true, false, host_fp!("fcvtzs v0.4s, v2.4s")),
+    // vcvt.u32.f32 d0, d4
+    (0xF3BB_0784, false, false, host_fp!("fcvtzu v0.2s, v2.2s")),
+    // vcvt.u32.f32 q0, q2
+    (0xF3BB_07C4, true, false, host_fp!("fcvtzu v0.4s, v2.4s")),
+    // vcvt.f32.s32 d0, d4
+    (0xF3BB_0604, false, false, host_fp!("scvtf v0.2s, v2.2s")),
+    // vcvt.f32.s32 q0, q2
+    (0xF3BB_0644, true, false, host_fp!("scvtf v0.4s, v2.4s")),
+    // vcvt.f32.u32 d0, d4
+    (0xF3BB_0684, false, false, host_fp!("ucvtf v0.2s, v2.2s")),
+    // vcvt.f32.u32 q0, q2
+    (0xF3BB_06C4, true, false, host_fp!("ucvtf v0.4s, v2.4s")),
+    // vcvta.s32.f32 d0, d4
+    (0xF3BB_0004, false, false, host_fp!("fcvtas v0.2s, v2.2s")),
+    // vcvta.s32.f32 q0, q2
+    (0xF3BB_0044, true, false, host_fp!("fcvtas v0.4s, v2.4s")),
+    // vcvta.u32.f32 d0, d4
+    (0xF3BB_0084, false, false, host_fp!("fcvtau v0.2s, v2.2s")),
+    // vcvta.u32.f32 q0, q2
+    (0xF3BB_00C4, true, false, host_fp!("fcvtau v0.4s, v2.4s")),
+    // vcvtn.s32.f32 d0, d4
+    (0xF3BB_0104, false, false, host_fp!("fcvtns v0.2s, v2.2s")),
+    // vcvtn.s32.f32 q0, q2
+    (0xF3BB_0144, true, false, host_fp!("fcvtns v0.4s, v2.4s")),
+    // vcvtn.u32.f32 d0, d4
+    (0xF3BB_0184, false, false, host_fp!("fcvtnu v0.2s, v2.2s")),
+    // vcvtn.u32.f32 q0, q2
+    (0xF3BB_01C4, true, false, host_fp!("fcvtnu v0.4s, v2.4s")),
+    // vcvtp.s32.f32 d0, d4
+    (0xF3BB_0204, false, false, host_fp!("fcvtps v0.2s, v2.2s")),
+    // vcvtp.s32.f32 q0, q2
+    (0xF3BB_0244, true, false, host_fp!("fcvtps v0.4s, v2.4s")),
+    // vcvtp.u32.f32 d0, d4
+    (0xF3BB_0284, false, false, host_fp!("fcvtpu v0.2s, v2.2s")),
+    // vcvtp.u32.f32 q0, q2
+    (0xF3BB_02C4, true, false, host_fp!("fcvtpu v0.4s, v2.4s")),
+    // vcvtm.s32.f32 d0, d4
+    (0xF3BB_0304, false, false, host_fp!("fcvtms v0.2s, v2.2s")),
+    // vcvtm.s32.f32 q0, q2
+    (0xF3BB_0344, true, false, host_fp!("fcvtms v0.4s, v2.4s")),
+    // vcvtm.u32.f32 d0, d4
+    (0xF3BB_0384, false, false, host_fp!("fcvtmu v0.2s, v2.2s")),
+    // vcvtm.u32.f32 q0, q2
+    (0xF3BB_03C4, true, false, host_fp!("fcvtmu v0.4s, v2.4s")),
+    // vrintn.f32 d0, d4
+    (0xF3BA_0404, false, false, host_fp!("frintn v0.2s, v2.2s")),
+    // vrintn.f32 q0, q2
+    (0xF3BA_0444, true, false, host_fp!("frintn v0.4s, v2.4s")),
+    // vrintx.f32 d0, d4
+    (0xF3BA_0484, false, false, host_fp!("frintx v0.2s, v2.2s")),
+    // vrintx.f32 q0, q2
+    (0xF3BA_04C4, true, false, host_fp!("frintx v0.4s, v2.4s")),
+    // vrinta.f32 d0, d4
+    (0xF3BA_0504, false, false, host_fp!("frinta v0.2s, v2.2s")),
+    // vrinta.f32 q0, q2
+    (0xF3BA_0544, true, false, host_fp!("frinta v0.4s, v2.4s")),
+    // vrintz.f32 d0, d4
+    (0xF3BA_0584, false, false, host_fp!("frintz v0.2s, v2.2s")),
+    // vrintz.f32 q0, q2
+    (0xF3BA_05C4, true, false, host_fp!("frintz v0.4s, v2.4s")),
+    // vrintm.f32 d0, d4
+    (0xF3BA_0684, false, false, host_fp!("frintm v0.2s, v2.2s")),
+    // vrintm.f32 q0, q2
+    (0xF3BA_06C4, true, false, host_fp!("frintm v0.4s, v2.4s")),
+    // vrintp.f32 d0, d4
+    (0xF3BA_0784, false, false, host_fp!("frintp v0.2s, v2.2s")),
+    // vrintp.f32 q0, q2
+    (0xF3BA_07C4, true, false, host_fp!("frintp v0.4s, v2.4s")),
+    // vcvt.s32.f32 d0, d4, #1
+    (
+        0xF2BF_0F14,
+        false,
+        false,
+        host_fp!("fcvtzs v0.2s, v2.2s, #1"),
+    ),
+    // vcvt.s32.f32 q0, q2, #1
+    (
+        0xF2BF_0F54,
+        true,
+        false,
+        host_fp!("fcvtzs v0.4s, v2.4s, #1"),
+    ),
+    // vcvt.u32.f32 d0, d4, #16
+    (
+        0xF3B0_0F14,
+        false,
+        false,
+        host_fp!("fcvtzu v0.2s, v2.2s, #16"),
+    ),
+    // vcvt.u32.f32 q0, q2, #16
+    (
+        0xF3B0_0F54,
+        true,
+        false,
+        host_fp!("fcvtzu v0.4s, v2.4s, #16"),
+    ),
+    // vcvt.s32.f32 d0, d4, #32
+    (
+        0xF2A0_0F14,
+        false,
+        false,
+        host_fp!("fcvtzs v0.2s, v2.2s, #32"),
+    ),
+    // vcvt.s32.f32 q0, q2, #32
+    (
+        0xF2A0_0F54,
+        true,
+        false,
+        host_fp!("fcvtzs v0.4s, v2.4s, #32"),
+    ),
+    // vcvt.f32.s32 d0, d4, #1
+    (
+        0xF2BF_0E14,
+        false,
+        false,
+        host_fp!("scvtf v0.2s, v2.2s, #1"),
+    ),
+    // vcvt.f32.s32 q0, q2, #1
+    (0xF2BF_0E54, true, false, host_fp!("scvtf v0.4s, v2.4s, #1")),
+    // vcvt.f32.u32 d0, d4, #31
+    (
+        0xF3A1_0E14,
+        false,
+        false,
+        host_fp!("ucvtf v0.2s, v2.2s, #31"),
+    ),
+    // vcvt.f32.u32 q0, q2, #31
+    (
+        0xF3A1_0E54,
+        true,
+        false,
+        host_fp!("ucvtf v0.4s, v2.4s, #31"),
+    ),
+    // vcvt.f32.s32 d0, d4, #32
+    (
+        0xF2A0_0E14,
+        false,
+        false,
+        host_fp!("scvtf v0.2s, v2.2s, #32"),
+    ),
+    // vcvt.f32.s32 q0, q2, #32
+    (
+        0xF2A0_0E54,
+        true,
+        false,
+        host_fp!("scvtf v0.4s, v2.4s, #32"),
+    ),
+];
 
 const N: usize = 4_000;
 
@@ -422,6 +1078,46 @@ fn three_same_integer_and_bitwise_match_the_host() {
             if !q {
                 assert_eq!(s.q(0) >> 64, regs[0] >> 64, "the other half of {ctx}");
             }
+        }
+    }
+}
+
+#[test]
+fn float_forms_match_the_host_in_standard_mode() {
+    let mut rng = Rng(0xF10A_7000_5EED_0001);
+    for &(word, q, finite, host) in FLOAT_CASES {
+        let mut m = FlatMemory::new(0x1000, 4);
+        m.put_words(0x1000, &[word]);
+        let built = build_block(&m, 0x1000, ItState::NONE, 1, &|_| false).unwrap();
+        for _ in 0..N {
+            let regs = [rng.floats(finite), rng.floats(finite), rng.floats(finite)];
+            let mut s = GuestState::new();
+            s.r[15] = 0x1000;
+            // the guest's own FPSCR mode must not matter: random RMode, FZ and DN
+            s.fpscr = (rng.next() as u32) & 0x03C0_0000;
+            let mode = s.fpscr;
+            for (i, &x) in regs.iter().enumerate() {
+                s.set_q(i, x);
+            }
+            let flow = exec_block(&mut s, &mut m, &built.block);
+            assert!(
+                matches!(flow, Flow::Goto { key: 0x1004, .. }),
+                "{word:#010x}: {flow:?}\n{}",
+                built.block
+            );
+            let (want, fpsr) = host(regs);
+            let (got, want) = if q {
+                (s.q(0), want)
+            } else {
+                (u128::from(s.d(0)), want & u128::from(u64::MAX))
+            };
+            let ctx = format!(
+                "{word:#010x} on {:#034x} {:#034x} {:#034x}",
+                regs[0], regs[1], regs[2]
+            );
+            assert_eq!(got, want, "{ctx}");
+            assert_eq!(s.fpscr & 0x9F, (fpsr & 0x9F) as u32, "flags of {ctx}");
+            assert_eq!(s.fpscr & !0x9F, mode, "FPSCR of {ctx}");
         }
     }
 }

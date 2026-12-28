@@ -6,22 +6,73 @@
 //! is compared against.
 //!
 //! Lanes are little-endian: lane `i` of `size` bits is bits `i × size` up. A saturating operation that saturates sets
-//! `qc` (FPSCR.QC, spec §4.6).
+//! FPSCR.QC. Floating point runs in the ARM standard FPSCR mode (default NaN, flush to zero, round to nearest; AHP
+//! kept) and raises the FPSCR's cumulative flags (spec §4.6).
 //!
-//! This stage holds the integer and bitwise operations of the three-register same-length form. [`supported`] says
-//! which operations and shapes [`eval`] holds; lowering sends the rest to the fallback.
+//! This stage holds the integer and bitwise operations of the three-register same-length form, the float ones, the
+//! float two-register forms (`VABS`, `VNEG`, compares with zero, the estimates, `VCVT` between f32 and integers,
+//! `VRINT*`) and the fixed-point `VCVT`. [`supported`] says which operations and shapes [`eval`] holds; lowering
+//! sends the rest to the fallback.
 
-use crate::decode::{VElem, VKind, VOp};
+use crate::decode::{FpRounding, VElem, VKind, VOp};
+use crate::fp::{self, Format, Fp, Rounding};
 use crate::ir::VForm;
+
+/// FPSCR.QC.
+const QC: u32 = 1 << 27;
+
+/// The ARM `StandardFPSCRValue` for Advanced SIMD: DN, FZ and round to nearest, with FPSCR.AHP kept.
+pub const fn standard_fpscr(fpscr: u32) -> u32 {
+    (fpscr & (1 << 26)) | (1 << 25) | (1 << 24)
+}
 
 /// Whether [`eval`] holds `op` on `elem` in `form`.
 pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
     use VOp::*;
+    if let VForm::Imm { .. } = form {
+        return matches!(op, FloatToFixed { .. } | FixedToFloat { .. })
+            && elem.kind == VKind::Float;
+    }
     let VForm::Same { q } = form else {
         return false;
     };
-    if elem.kind == VKind::Float {
-        return false;
+    if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
+        return elem.size == 32
+            && match op {
+                Pmax | Pmin | Padd => !q,
+                Add
+                | Sub
+                | Abd
+                | Mul
+                | Mla
+                | Mls
+                | Fma
+                | Fms
+                | Max
+                | Min
+                | MaxNm
+                | MinNm
+                | Ceq
+                | Cge
+                | Cgt
+                | Acge
+                | Acgt
+                | Recps
+                | Rsqrts
+                | Abs
+                | Neg
+                | CeqZ
+                | CgeZ
+                | CgtZ
+                | CleZ
+                | CltZ
+                | Recpe
+                | Rsqrte
+                | FloatToInt { .. }
+                | IntToFloat { .. }
+                | Rint { .. } => true,
+                _ => false,
+            };
     }
     match op {
         Pmax | Pmin | Padd => !q,
@@ -32,8 +83,9 @@ pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
     }
 }
 
-/// The result of `op` on `elem` in `form`, from `a` (the decoder's `n`), `b` (`m`) and `acc` (the destination's old
-/// value), or `None` where [`supported`] is false. A V64 operand or result is the low 64 bits.
+/// The result of `op` on `elem` in `form`, from `a` (the decoder's `n`, or `m` in a two-register form), `b` (`m`) and
+/// `acc` (the destination's old value), or `None` where [`supported`] is false. A V64 operand or result is the low
+/// 64 bits. `fpscr` gives AHP and takes QC and the cumulative flags.
 pub fn eval(
     op: VOp,
     elem: VElem,
@@ -41,15 +93,41 @@ pub fn eval(
     a: u128,
     b: u128,
     acc: u128,
-    qc: &mut bool,
+    fpscr: &mut u32,
 ) -> Option<u128> {
     use VOp::*;
     if !supported(op, elem, form) {
         return None;
     }
-    let VForm::Same { q } = form else {
-        return None;
+    let (q, amount) = match form {
+        VForm::Same { q } => (q, 0),
+        VForm::Imm { q, amount } => (q, amount),
+        VForm::Diff(_) => return None,
     };
+    if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
+        let mut fp = Fp::new(standard_fpscr(*fpscr));
+        let r = float(&mut fp, op, elem, q, u32::from(amount), a, b, acc);
+        *fpscr |= fp.flags;
+        return r;
+    }
+    let mut qc = false;
+    let r = integer(op, elem, q, a, b, acc, &mut qc);
+    if qc {
+        *fpscr |= QC;
+    }
+    r
+}
+
+fn integer(
+    op: VOp,
+    elem: VElem,
+    q: bool,
+    a: u128,
+    b: u128,
+    acc: u128,
+    qc: &mut bool,
+) -> Option<u128> {
+    use VOp::*;
     let width = if q { 128 } else { 64 };
     let mask = if q { u128::MAX } else { u128::from(u64::MAX) };
     let (a, b, acc) = (a & mask, b & mask, acc & mask);
@@ -126,6 +204,117 @@ pub fn eval(
             _ => return None,
         };
         r = put(r, size, i, v as u128);
+    }
+    Some(r)
+}
+
+/// The f32 lanes: three-register, two-register and fixed-point forms.
+#[allow(clippy::too_many_arguments)]
+fn float(
+    fp: &mut Fp,
+    op: VOp,
+    elem: VElem,
+    q: bool,
+    frac: u32,
+    a: u128,
+    b: u128,
+    acc: u128,
+) -> Option<u128> {
+    use VOp::*;
+    const F: Format = Format::F32;
+    const SIGN: u64 = 1 << 31;
+    let n = if q { 4 } else { 2 };
+    let lane = |x: u128, i: u32| get(x, 32, i);
+    let mask = |t: bool| if t { 0xFFFF_FFFF } else { 0 };
+    let rounding = |fp: &Fp, r: FpRounding| match r {
+        FpRounding::Fpscr => fp.mode(),
+        FpRounding::Zero => Rounding::Zero,
+        FpRounding::TiesAway => Rounding::TiesAway,
+        FpRounding::TiesEven => Rounding::TiesEven,
+        FpRounding::PlusInf => Rounding::PlusInf,
+        FpRounding::MinusInf => Rounding::MinusInf,
+    };
+    // FPCompare's NZCV: equal 0110, less 1000, greater 0010, unordered 0011
+    let eq = |c: u32| c >> 28 == 0b0110;
+    let ge = |c: u32| matches!(c >> 28, 0b0110 | 0b0010);
+    let gt = |c: u32| c >> 28 == 0b0010;
+    if matches!(op, Pmax | Pmin | Padd) {
+        // the pair of `a`, then the pair of `b`
+        let mut r = 0;
+        for (i, src) in [a, b].into_iter().enumerate() {
+            let (x, y) = (lane(src, 0), lane(src, 1));
+            let v = match op {
+                Padd => fp.add(F, x, y, false),
+                _ => fp.max_min(F, x, y, op == Pmax),
+            };
+            r = put(r, 32, i as u32, u128::from(v));
+        }
+        return Some(r);
+    }
+    let mut r = 0;
+    for i in 0..n {
+        let (x, y, d) = (lane(a, i), lane(b, i), lane(acc, i));
+        let v: u64 = match op {
+            Add => fp.add(F, x, y, false),
+            Sub => fp.add(F, x, y, true),
+            Abd => fp.add(F, x, y, true) & !SIGN,
+            Mul => fp.mul(F, x, y),
+            // VMLA/VMLS.F32 round the product, then add (spec §4.6)
+            Mla => {
+                let p = fp.mul(F, x, y);
+                fp.add(F, d, p, false)
+            }
+            Mls => {
+                let p = fp.mul(F, x, y);
+                fp.add(F, d, p, true)
+            }
+            Fma => fp.mul_add(F, d, x, y),
+            Fms => fp.mul_add(F, d, x ^ SIGN, y),
+            Max => fp.max_min(F, x, y, true),
+            Min => fp.max_min(F, x, y, false),
+            MaxNm => fp.max_min_num(F, x, y, true),
+            MinNm => fp.max_min_num(F, x, y, false),
+            // VCEQ is quiet; VCGE, VCGT and the absolute forms signal on any NaN
+            Ceq => mask(eq(fp.compare(F, x, y, false))),
+            Cge => mask(ge(fp.compare(F, x, y, true))),
+            Cgt => mask(gt(fp.compare(F, x, y, true))),
+            Acge => mask(ge(fp.compare(F, x & !SIGN, y & !SIGN, true))),
+            Acgt => mask(gt(fp.compare(F, x & !SIGN, y & !SIGN, true))),
+            Recps => fp.recip_step(F, x, y, false),
+            Rsqrts => fp.recip_step(F, x, y, true),
+            // the two-register forms: the operand is `a`
+            Abs => x & !SIGN,
+            Neg => x ^ SIGN,
+            CeqZ => mask(eq(fp.compare(F, x, 0, false))),
+            CgeZ => mask(ge(fp.compare(F, x, 0, true))),
+            CgtZ => mask(gt(fp.compare(F, x, 0, true))),
+            CleZ => mask(ge(fp.compare(F, 0, x, true))),
+            CltZ => mask(gt(fp.compare(F, 0, x, true))),
+            Recpe if elem.kind == VKind::Float => fp.recip_estimate_f32(x),
+            Recpe => u64::from(fp::unsigned_recip_estimate(x as u32)),
+            Rsqrte if elem.kind == VKind::Float => fp.rsqrt_estimate_f32(x),
+            Rsqrte => u64::from(fp::unsigned_rsqrt_estimate(x as u32)),
+            FloatToInt {
+                signed,
+                rounding: r,
+            } => {
+                let mode = rounding(fp, r);
+                u64::from(fp.to_fixed(F, x, signed, 32, 0, mode))
+            }
+            IntToFloat { signed } => fp.from_fixed(F, x as u32, signed, 32, 0, Rounding::TiesEven),
+            Rint { rounding: r, exact } => {
+                let mode = rounding(fp, r);
+                fp.round_int(F, x, mode, exact)
+            }
+            FloatToFixed { signed } => {
+                u64::from(fp.to_fixed(F, x, signed, 32, frac, Rounding::Zero))
+            }
+            FixedToFloat { signed } => {
+                fp.from_fixed(F, x as u32, signed, 32, frac, Rounding::TiesEven)
+            }
+            _ => return None,
+        };
+        r = put(r, 32, i, u128::from(v));
     }
     Some(r)
 }

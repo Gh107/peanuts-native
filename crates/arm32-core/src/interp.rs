@@ -737,15 +737,10 @@ fn exec(
             b,
             acc,
         } => {
-            let mut qc = false;
             let get = |x: Option<Value>| x.map_or(0, vq);
             // `verify` refuses an operation `eval` does not hold
-            let r =
-                neon::eval(op, elem, form, vq(a), get(b), get(acc), &mut qc).unwrap_or_default();
-            if qc {
-                state.fpscr |= 1 << 27;
-            }
-            (r, 0)
+            let r = neon::eval(op, elem, form, vq(a), get(b), get(acc), &mut state.fpscr);
+            (r.unwrap_or_default(), 0)
         }
         Op::VExt { q, imm4, n, m } => (neon::ext_bytes(vq(n), vq(m), u32::from(imm4), q), 0),
         Op::VTbl {

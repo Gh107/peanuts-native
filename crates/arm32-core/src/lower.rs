@@ -16,8 +16,8 @@
 //!
 //! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
 //! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Of Advanced SIMD it lowers
-//! what [`neon::supported`] holds (the integer and bitwise three-register forms), the modified immediates, `VDUP`,
-//! `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
+//! what [`neon::supported`] holds (the integer, bitwise and f32 three-register forms, the f32 two-register forms and
+//! the fixed-point `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
 //! `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
 
 use crate::decode::{
@@ -1136,6 +1136,15 @@ impl Lower<'_> {
                 n,
                 m,
             } => self.neon_three(op, elem, q, d, n, m),
+            D::VMisc { op, elem, q, d, m } => self.neon_unary(op, elem, VForm::Same { q }, d, m),
+            D::VShift {
+                op,
+                elem,
+                q,
+                d,
+                m,
+                shift,
+            } => self.neon_unary(op, elem, VForm::Imm { q, amount: shift }, d, m),
             D::VImm { op, q, d, imm, .. } => {
                 let wide = |x: u64| {
                     if q {
@@ -1158,7 +1167,7 @@ impl Lower<'_> {
                         } else {
                             VOp::Bic
                         };
-                        self.neon(op, BITWISE, q, old, Some(k), None)
+                        self.neon(op, BITWISE, VForm::Same { q }, old, Some(k), None)
                     }
                 };
                 self.vset(q, d, r);
@@ -1656,7 +1665,7 @@ impl Lower<'_> {
         &mut self,
         op: VOp,
         elem: VElem,
-        q: bool,
+        form: VForm,
         a: Value,
         b: Option<Value>,
         acc: Option<Value>,
@@ -1664,11 +1673,23 @@ impl Lower<'_> {
         self.b.value(Op::Neon {
             op,
             elem,
-            form: VForm::Same { q },
+            form,
             a,
             b,
             acc,
         })
+    }
+
+    /// A one-operand form of the same length: `d = op(m)`, with `form` giving any immediate.
+    fn neon_unary(&mut self, op: VOp, elem: VElem, form: VForm, d: u8, m: u8) -> End {
+        let q = matches!(form, VForm::Same { q: true } | VForm::Imm { q: true, .. });
+        if !neon::supported(op, elem, form) {
+            return self.fallback(fallback::NO_LOWERING);
+        }
+        let a = self.vget(q, m);
+        let r = self.neon(op, elem, form, a, None, None);
+        self.vset(q, d, r);
+        End::None
     }
 
     /// The three-register same-length form: `d = op(n, m)`, reading `d` too where the operation accumulates.
@@ -1679,10 +1700,10 @@ impl Lower<'_> {
         let (a, b) = (self.vget(q, n), self.vget(q, m));
         let acc = matches!(
             op,
-            VOp::Aba | VOp::Mla | VOp::Mls | VOp::Bsl | VOp::Bit | VOp::Bif
+            VOp::Aba | VOp::Mla | VOp::Mls | VOp::Bsl | VOp::Bit | VOp::Bif | VOp::Fma | VOp::Fms
         )
         .then(|| self.vget(q, d));
-        let r = self.neon(op, elem, q, a, Some(b), acc);
+        let r = self.neon(op, elem, VForm::Same { q }, a, Some(b), acc);
         self.vset(q, d, r);
         End::None
     }

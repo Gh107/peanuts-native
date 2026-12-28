@@ -539,13 +539,16 @@ pub enum VForm {
     Same { q: bool },
     /// The three-register forms of different lengths.
     Diff(VDiff),
+    /// One operand and the result of the same length, with an immediate: the fraction bits of a fixed-point
+    /// `VCVT`, or a shift amount.
+    Imm { q: bool, amount: u8 },
 }
 
 impl VForm {
     /// The types of the result and of `a`, `b` and `acc`.
     pub const fn types(self) -> [Type; 4] {
         match self {
-            VForm::Same { q } => [vec_type(q); 4],
+            VForm::Same { q } | VForm::Imm { q, .. } => [vec_type(q); 4],
             VForm::Diff(VDiff::Long) => [Type::V128, Type::V64, Type::V64, Type::V128],
             VForm::Diff(VDiff::Wide) => [Type::V128, Type::V128, Type::V64, Type::V128],
             VForm::Diff(VDiff::Narrow) => [Type::V64, Type::V128, Type::V128, Type::V64],

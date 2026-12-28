@@ -330,9 +330,9 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); float NEON is not
+    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); the long forms are not
     // lowered yet
-    let vadd = t32(0xEF01, 0x0D02, 0x2000, ItState(0x08)); // vaddeq.f32 d0, d1, d2, the last IT slot
+    let vadd = t32(0xEF81, 0x0002, 0x2000, ItState(0x08)); // vaddleq.s8 q0, d1, d2, the last IT slot
     let Terminator::If { then, .. } = &vadd.term else {
         panic!("{:?}", vadd.term)
     };

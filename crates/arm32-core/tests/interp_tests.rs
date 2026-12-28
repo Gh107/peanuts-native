@@ -1169,3 +1169,38 @@ fn neon_t32_program() {
     assert_eq!(r.s.q(0), 0x0000_0014_0000_0023_0000_0032_0000_0001);
     assert_eq!(r.s.d(10), 0x4545_4545_4545_4545);
 }
+
+/// `VRECPS` (`2 - n × m`) and `VRSQRTS` (`(3 - n × m) / 2`) take infinity × 0 as a zero product, with a flushed
+/// denormal counting as zero, where a fused or host sequence would give a NaN (AArch32 `FPRecipStep`,
+/// `FPRSqrtStep`; spec §4.6). Lanes are (n, m) pairs in d2 and d4.
+#[test]
+fn vrecps_and_vrsqrts_special_cases() {
+    let run = |word: u32, n: [u32; 2], m: [u32; 2]| {
+        let pair = |l: [u32; 2]| u64::from(l[0]) | (u64::from(l[1]) << 32);
+        let r = a32(&[word], |s, _| {
+            s.set_d(2, pair(n));
+            s.set_d(4, pair(m));
+        });
+        svc(&r, 0);
+        ([r.s.d(0) as u32, (r.s.d(0) >> 32) as u32], r.s.fpscr & 0x9F)
+    };
+    let (inf, ninf, one, two, half3) = (
+        0x7F80_0000,
+        0xFF80_0000,
+        0x3F80_0000,
+        0x4000_0000,
+        0x3FC0_0000,
+    );
+    let vrecps = 0xF202_0F14; // vrecps.f32 d0, d2, d4
+    assert_eq!(
+        run(vrecps, [inf, 0x0000_0001], [0, inf]),
+        ([two, two], 0x80)
+    ); // the denormal raises IDC only
+    assert_eq!(
+        run(vrecps, [two, inf], [half3, 0x8000_0000]),
+        ([0xBF80_0000, two], 0)
+    );
+    let vrsqrts = 0xF222_0F14; // vrsqrts.f32 d0, d2, d4
+    assert_eq!(run(vrsqrts, [inf, one], [0, one]), ([half3, one], 0));
+    assert_eq!(run(vrsqrts, [two, ninf], [half3, two]), ([0, inf], 0));
+}

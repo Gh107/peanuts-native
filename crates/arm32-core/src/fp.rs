@@ -515,6 +515,19 @@ impl Fp {
         if let Some(r) = self.process_nans(fmt, &[(ua, a), (ub, b)]) {
             return r;
         }
+        self.pick_max_min(fmt, ua, ub, max)
+    }
+
+    /// `FPMax` (`max`) or `FPMin`: a NaN operand gives a NaN.
+    pub fn max_min(&mut self, fmt: Format, a: u64, b: u64, max: bool) -> u64 {
+        let (ua, ub) = (self.unpack(fmt, a), self.unpack(fmt, b));
+        if let Some(r) = self.process_nans(fmt, &[(ua, a), (ub, b)]) {
+            return r;
+        }
+        self.pick_max_min(fmt, ua, ub, max)
+    }
+
+    fn pick_max_min(&mut self, fmt: Format, ua: Unpacked, ub: Unpacked, max: bool) -> u64 {
         let first = match compare(&ua, &ub) {
             Ordering::Greater => max,
             Ordering::Less => !max,
@@ -538,6 +551,138 @@ impl Fp {
             }
             _ => self.round(fmt, pick.exact(), self.mode()),
         }
+    }
+
+    /// `FPRecipStep` (`VRECPS`: `2 - a × b`) or, with `sqrt`, `FPRSqrtStep` (`VRSQRTS`: `(3 - a × b) / 2`), the
+    /// AArch32 forms: the product is rounded first, and infinity times zero is a zero product (spec §4.6).
+    pub fn recip_step(&mut self, fmt: Format, a: u64, b: u64, sqrt: bool) -> u64 {
+        let (ua, ub) = (self.unpack(fmt, a), self.unpack(fmt, b));
+        if let Some(r) = self.process_nans(fmt, &[(ua, a), (ub, b)]) {
+            return r;
+        }
+        let inf_zero =
+            (ua.is(Class::Inf) && ub.is(Class::Zero)) || (ua.is(Class::Zero) && ub.is(Class::Inf));
+        let product = if inf_zero {
+            fmt.zero(false)
+        } else {
+            self.mul(fmt, a, b)
+        };
+        let f = fmt.frac_bits();
+        let bias = fmt.bias() as u64;
+        if !sqrt {
+            let two = (bias + 1) << f;
+            return self.add(fmt, two, product, true);
+        }
+        // FPHalvedSub(3, product): (3 - product) / 2, rounded once
+        let up = self.unpack(fmt, product);
+        match up.class {
+            Class::Inf => fmt.inf(!up.sign),
+            Class::Zero => (bias << f) | (1 << (f - 1)),
+            _ => {
+                let three = Exact {
+                    sign: false,
+                    m: 3,
+                    e: 0,
+                    sticky: false,
+                };
+                let neg = Exact {
+                    sign: !up.sign,
+                    ..up.exact()
+                };
+                let half = add_exact(three, neg).map(|x| Exact { e: x.e - 1, ..x });
+                self.round_sum(fmt, half)
+            }
+        }
+    }
+
+    /// `FPRecipEstimate` of an f32 (`VRECPE.F32`), the ARMv8.0 table estimate.
+    pub fn recip_estimate_f32(&mut self, a: u64) -> u64 {
+        let fmt = Format::F32;
+        let u = self.unpack(fmt, a);
+        match u.class {
+            Class::QNaN | Class::SNaN => return self.process_nan(fmt, &u, a),
+            Class::Inf => return fmt.zero(u.sign),
+            Class::Zero => {
+                self.flags |= DZC;
+                return fmt.inf(u.sign);
+            }
+            Class::Finite => {}
+        }
+        let msb_exp = u.e + (63 - u.m.leading_zeros() as i32);
+        if msb_exp < -128 {
+            let to_inf = match self.mode() {
+                Rounding::TiesEven | Rounding::TiesAway => true,
+                Rounding::PlusInf => !u.sign,
+                Rounding::MinusInf => u.sign,
+                Rounding::Zero => false,
+            };
+            self.flags |= OFC | IXC;
+            return if to_inf {
+                fmt.inf(u.sign)
+            } else {
+                fmt.max_normal(u.sign)
+            };
+        }
+        if self.fz() && msb_exp >= 126 {
+            self.flags |= UFC;
+            return fmt.zero(u.sign);
+        }
+        let mask52 = (1u64 << 52) - 1;
+        let mut exp = ((a >> 23) & 0xFF) as i32;
+        let mut fraction = (a & 0x7F_FFFF) << 29;
+        if exp == 0 {
+            if fraction >> 51 == 0 {
+                exp = -1;
+                fraction = (fraction << 2) & mask52;
+            } else {
+                fraction = (fraction << 1) & mask52;
+            }
+        }
+        let scaled = 0x100 | (fraction >> 44) as u32;
+        let mut result_exp = 253 - exp;
+        let estimate = u64::from(recip_estimate(scaled));
+        let mut fraction = (estimate & 0xFF) << 44;
+        if result_exp == 0 {
+            fraction = (1 << 51) | (fraction >> 1);
+        } else if result_exp == -1 {
+            fraction = (1 << 50) | (fraction >> 2);
+            result_exp = 0;
+        }
+        fmt.zero(u.sign) | ((result_exp as u64 & 0xFF) << 23) | (fraction >> 29)
+    }
+
+    /// `FPRSqrtEstimate` of an f32 (`VRSQRTE.F32`), the ARMv8.0 table estimate.
+    pub fn rsqrt_estimate_f32(&mut self, a: u64) -> u64 {
+        let fmt = Format::F32;
+        let u = self.unpack(fmt, a);
+        match u.class {
+            Class::QNaN | Class::SNaN => return self.process_nan(fmt, &u, a),
+            Class::Zero => {
+                self.flags |= DZC;
+                return fmt.inf(u.sign);
+            }
+            _ if u.sign => return self.invalid(fmt),
+            Class::Inf => return fmt.zero(false),
+            Class::Finite => {}
+        }
+        let mask52 = (1u64 << 52) - 1;
+        let mut exp = ((a >> 23) & 0xFF) as i32;
+        let mut fraction = (a & 0x7F_FFFF) << 29;
+        if exp == 0 {
+            while fraction >> 51 == 0 {
+                fraction = (fraction << 1) & mask52;
+                exp -= 1;
+            }
+            fraction = (fraction << 1) & mask52;
+        }
+        let scaled = if exp & 1 == 0 {
+            0x100 | (fraction >> 44) as u32
+        } else {
+            0x80 | (fraction >> 45) as u32
+        };
+        let result_exp = (380 - exp).div_euclid(2);
+        let estimate = u64::from(recip_sqrt_estimate(scaled));
+        ((result_exp as u64 & 0xFF) << 23) | ((estimate & 0xFF) << 15)
     }
 
     /// `FPCompare`: the NZCV flags in bits 31:28. `signalling` (`VCMPE`) raises Invalid for any NaN.
@@ -700,6 +845,45 @@ impl Fp {
             sticky: false,
         };
         self.round(fmt, x, rounding)
+    }
+}
+
+/// `RecipEstimate`: for `a` in 256..512 (a fraction 0.5 ≤ a / 512 < 1), the 9-bit estimate of its reciprocal.
+pub const fn recip_estimate(a: u32) -> u32 {
+    let a = a * 2 + 1;
+    let b = (1 << 19) / a;
+    b.div_ceil(2)
+}
+
+/// `RecipSqrtEstimate`: for `a` in 128..512, the 9-bit estimate of its reciprocal square root.
+pub const fn recip_sqrt_estimate(a: u32) -> u32 {
+    let a = if a < 256 {
+        a * 2 + 1
+    } else {
+        ((a >> 1) << 1) * 2 + 2
+    };
+    let mut b: u64 = 512;
+    while (a as u64) * (b + 1) * (b + 1) < (1 << 28) {
+        b += 1;
+    }
+    b.div_ceil(2) as u32
+}
+
+/// `UnsignedRecipEstimate` (`VRECPE.U32`).
+pub const fn unsigned_recip_estimate(x: u32) -> u32 {
+    if x >> 31 == 0 {
+        u32::MAX
+    } else {
+        (recip_estimate(x >> 23) & 0x1FF) << 23
+    }
+}
+
+/// `UnsignedRSqrtEstimate` (`VRSQRTE.U32`).
+pub const fn unsigned_rsqrt_estimate(x: u32) -> u32 {
+    if x >> 30 == 0 {
+        u32::MAX
+    } else {
+        (recip_sqrt_estimate(x >> 23) & 0x1FF) << 23
     }
 }
 
