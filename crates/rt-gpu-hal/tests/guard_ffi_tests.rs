@@ -88,5 +88,16 @@ fn deaths_holds_and_clean_runs_through_the_c_abi() {
         "no mark after the leave"
     );
     assert!(std::fs::read_to_string(&file).unwrap().contains("clean=1"));
+    std::fs::write(&file, [255]).unwrap();
+    open(&dir);
+    assert_eq!(std::fs::read(file.with_extension("bad")).unwrap(), [255]);
+    assert!(file.exists());
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    open(&dir);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, "preserve").unwrap();
+    pn_guard_enter(PW);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "preserve");
     let _ = std::fs::remove_dir_all(&d);
 }
