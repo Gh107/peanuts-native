@@ -15,6 +15,7 @@
 
 pub mod a32;
 pub mod t32;
+pub mod vfp;
 
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 
@@ -56,7 +57,8 @@ impl DecodedInsn {
         }
     }
 
-    /// `Align(PC, 4)`: the base of a literal load and of `ADR`. In A32 it equals [`Self::pc_read`].
+    /// `Align(PC, 4)`: the base of a literal load (`LDR`, `LDRD`, `VLDR`) and of `ADR`. In A32 it equals
+    /// [`Self::pc_read`].
     pub const fn literal_base(&self) -> u32 {
         self.pc_read() & !3
     }
@@ -224,6 +226,69 @@ pub enum MsrSrc {
     Reg(Reg),
     /// An A32 modified immediate, already expanded (its carry is unused).
     Imm(u32),
+}
+
+/// The precision of a VFP operation. A VFP register number counts S registers for `F32` and D registers for `F64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FpSize {
+    F32,
+    F64,
+}
+
+/// The two- and three-operand VFP operations, by mnemonic. `VMLA`, `VMLS`, `VNMLA` and `VNMLS` round twice; the `VF*`
+/// forms are fused (spec §4.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FpOp3 {
+    /// `d = d + n * m`
+    Mla,
+    /// `d = d - n * m`
+    Mls,
+    /// `d = -d - n * m`
+    Nmla,
+    /// `d = -d + n * m`
+    Nmls,
+    Mul,
+    /// `d = -(n * m)`
+    Nmul,
+    Add,
+    Sub,
+    Div,
+    /// `d = d + n * m`, fused
+    Fma,
+    /// `d = d - n * m`, fused
+    Fms,
+    /// `d = -d - n * m`, fused
+    Fnma,
+    /// `d = -d + n * m`, fused
+    Fnms,
+    MaxNm,
+    MinNm,
+}
+
+/// The one-operand VFP operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FpOp2 {
+    Mov,
+    Abs,
+    Neg,
+    Sqrt,
+}
+
+/// How a VFP conversion or `VRINT` rounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FpRounding {
+    /// FPSCR.RMode (`VCVTR`, `VRINTR`, `VRINTX`)
+    Fpscr,
+    /// Toward zero (`VCVT` to integer, `VRINTZ`)
+    Zero,
+    /// To nearest, ties away from zero (`*A`)
+    TiesAway,
+    /// To nearest, ties to even (`*N`)
+    TiesEven,
+    /// Toward +infinity (`*P`)
+    PlusInf,
+    /// Toward -infinity (`*M`)
+    MinusInf,
 }
 
 /// What the instruction does.
@@ -422,6 +487,136 @@ pub enum Op {
         crm: u8,
         rt: Reg,
         rt2: Reg,
+    },
+    /// The two- and three-operand VFP arithmetic, `VMAXNM` and `VMINNM`.
+    FpArith {
+        op: FpOp3,
+        size: FpSize,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    /// `VMOV` (register), `VABS`, `VNEG`, `VSQRT`.
+    FpUnary {
+        op: FpOp2,
+        size: FpSize,
+        d: u8,
+        m: u8,
+    },
+    /// `VMOV` (immediate). `imm8` is the encoded value; [`vfp::vfp_expand_imm`] gives the constant.
+    FpMovImm {
+        size: FpSize,
+        d: u8,
+        imm8: u8,
+    },
+    /// `VCMP` and `VCMPE` (`signalling`); `m` = `None` compares with +0.0. Writes FPSCR.NZCV, never APSR (spec §4.6).
+    FpCmp {
+        size: FpSize,
+        d: u8,
+        m: Option<u8>,
+        signalling: bool,
+    },
+    /// `VSEL<cond>`: `d = cond ? n : m`, with `cond` one of EQ, VS, GE, GT.
+    FpSel {
+        cond: Cond,
+        size: FpSize,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    /// `VRINT{R,Z,X,A,N,P,M}`; `exact` (only `VRINTX`) raises Inexact.
+    FpRound {
+        size: FpSize,
+        d: u8,
+        m: u8,
+        rounding: FpRounding,
+        exact: bool,
+    },
+    /// `VCVT` between F32 and F64: `d` counts `to`, `m` the other size.
+    FpCvt {
+        to: FpSize,
+        d: u8,
+        m: u8,
+    },
+    /// `VCVT{,R,A,N,P,M}` from `from` to a 32-bit integer in S register `d`.
+    FpToInt {
+        from: FpSize,
+        signed: bool,
+        rounding: FpRounding,
+        d: u8,
+        m: u8,
+    },
+    /// `VCVT` from the 32-bit integer in S register `m` to `to`.
+    IntToFp {
+        to: FpSize,
+        signed: bool,
+        d: u8,
+        m: u8,
+    },
+    /// `VCVT` between floating point and fixed point in place, in register `d`. The fixed-point value is `bits` (16
+    /// or 32) wide with `frac` fraction bits; float to fixed rounds toward zero, fixed to float by FPSCR.
+    FpFixed {
+        size: FpSize,
+        to_fixed: bool,
+        signed: bool,
+        bits: u8,
+        frac: u8,
+        d: u8,
+    },
+    /// `VCVTB` and `VCVTT` (`top`) between half precision, in the bottom or top half of an S register, and `other`.
+    /// `to_half`: `d` is that S register and `m` counts `other`; otherwise the reverse.
+    FpHalf {
+        to_half: bool,
+        top: bool,
+        other: FpSize,
+        d: u8,
+        m: u8,
+    },
+    /// `VMOV` between a core register and S register `sn` (`to_core` = `VMOV Rt, Sn`).
+    FpMovCore {
+        to_core: bool,
+        rt: Reg,
+        sn: u8,
+    },
+    /// `VMOV` between two core registers and D register `m` (`double`), or S registers `m` and `m + 1`.
+    FpMovCore2 {
+        to_core: bool,
+        rt: Reg,
+        rt2: Reg,
+        m: u8,
+        double: bool,
+    },
+    /// `VMOV.32` between a core register and lane `lane` of D register `dn`.
+    FpMovLane {
+        to_core: bool,
+        rt: Reg,
+        dn: u8,
+        lane: u8,
+    },
+    /// `VMRS Rt, FPSCR`; `rt` = `None` is `VMRS APSR_nzcv, FPSCR`.
+    Vmrs {
+        rt: Option<Reg>,
+    },
+    /// `VMSR FPSCR, Rt` (spec §4.6: the value is masked by `FPSCR_MASK`).
+    Vmsr {
+        rt: Reg,
+    },
+    /// `VLDR` and `VSTR`: an immediate offset, never writeback. `rn` = PC reads [`DecodedInsn::literal_base`].
+    FpMem {
+        load: bool,
+        size: FpSize,
+        d: u8,
+        addr: Addressing,
+    },
+    /// `VLDM`, `VSTM`, `VPUSH`, `VPOP`: `count` consecutive registers from `d`. `mode` is `Ia` or `Db`.
+    FpMemMulti {
+        load: bool,
+        size: FpSize,
+        d: u8,
+        count: u8,
+        rn: Reg,
+        mode: BlockMode,
+        wback: bool,
     },
     Svc {
         imm: u32,

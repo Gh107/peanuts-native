@@ -26,8 +26,12 @@ Handled so far:
 - **T32:** the same integer set in its 16- and 32-bit forms, with the 16-bit rule that flags are set only outside an `IT`
   block; `IT` and the ITSTATE rules; every branch (`B`, `BL`, `BLX`, `BX`, `CBZ`/`CBNZ`, `TBB`/`TBH`); `PUSH`/`POP`;
   and CP15 transfers, whose T32 words are the A32 words with condition AL and share the A32 decoder.
+- **VFP, in both** (`decode/vfp.rs`, one decoder for both sets, since a T32 VFP word is the A32 word with condition AL
+  or 1111): the arithmetic, the fused multiply-adds, `VMOV` (immediate and register), `VABS`, `VNEG`, `VSQRT`, `VCMP`/
+  `VCMPE`, every `VCVT` (between sizes, to and from integers and fixed point, half precision), `VRINT*`, `VSEL`,
+  `VMAXNM`/`VMINNM`, the core-register moves, `VMRS`/`VMSR` FPSCR, `VLDR`/`VSTR` and `VLDM`/`VSTM`/`VPUSH`/`VPOP`.
 
-Not yet, in both: VFP and Advanced SIMD, the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
+Not yet, in both: Advanced SIMD, the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
 unprivileged loads and stores, and the system-level forms (`SRS`, `RFE`, `CPS`, banked registers).
 
 ## Tests

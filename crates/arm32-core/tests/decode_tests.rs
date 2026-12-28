@@ -5,9 +5,10 @@
 
 use arm32_core::decode::a32::arm_expand_imm;
 use arm32_core::decode::t32::is_32bit;
+use arm32_core::decode::vfp::vfp_expand_imm;
 use arm32_core::decode::{
-    Addressing, Barrier, BlockMode, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc, Op, Operand2,
-    next_it_state,
+    Addressing, Barrier, BlockMode, DpOp, FpOp2, FpOp3, FpRounding, FpSize, Hint, MemOffset,
+    MemSize, MsrMask, MsrSrc, Op, Operand2, next_it_state,
 };
 use arm32_core::{Cond, ExecState, ItState, Reg, ShiftKind, decode_a32, decode_t32};
 
@@ -465,13 +466,13 @@ fn a32_system() {
 
 #[test]
 fn a32_unpredictable_undefined_and_unknown() {
-    // These words are the assembled ones above with one field changed by hand, except `vadd.f32`, which is assembled.
+    // These words are the assembled ones above with one field changed by hand, except `vadd.i32`, which is assembled.
     assert_eq!(a32(0, 0xE5B1_1004), Op::Unpredictable); // ldr r1, [r1, #4]! : writeback to Rt
     assert_eq!(a32(0, 0xE1C2_10D8), Op::Unpredictable); // ldrd r1, r2, [r2, #8] : odd Rt
     assert_eq!(a32(0, 0xE8BD_0000), Op::Unpredictable); // pop {} : empty list
     assert_eq!(a32(0, 0xE8B0_0003), Op::Unpredictable); // ldm r0!, {r0, r1} : writeback with Rn listed
     assert_eq!(a32(0, 0xE091_F002), Op::Unpredictable); // adds pc, r1, r2 : exception return at PL0
-    assert_eq!(a32(0, 0xEE30_0A81), Op::Unknown); // vadd.f32 s0, s1, s2 : VFP not handled yet
+    assert_eq!(a32(0, 0xF221_0802), Op::Unknown); // vadd.i32 d0, d1, d2 : Advanced SIMD not handled yet
     assert_eq!(a32(0, 0xEE1D_0770), Op::Undefined); // mrc p7, 0, r0, c13, c0, 3 : no such coprocessor
 }
 
@@ -570,7 +571,7 @@ fn t32_system() {
     assert_eq!(t32(0x134, 0xF382, 0x8400, none).0, msr(false, true, 2)); // msr apsr_g, r2
     // A coprocessor instruction is the A32 word with condition AL
     assert_eq!(t32(0x138, 0xEE1D, 0x0F70, none).0, a32(0, 0xEE1D_0F70)); // mrc p15, 0, r0, c13, c0, 3
-    assert_eq!(t32(0x13C, 0xEE30, 0x0A81, none).0, Op::Unknown); // vadd.f32 s0, s1, s2
+    assert_eq!(t32(0x13C, 0xEF21, 0x0802, none).0, Op::Unknown); // vadd.i32 d0, d1, d2 (Advanced SIMD)
 }
 
 #[test]
@@ -1046,6 +1047,268 @@ fn t32_decodes_every_first_halfword_without_panicking() {
                 }
             } else {
                 assert_eq!(decode_t32(hw0, 0, 0x1000, it).width(), 2);
+            }
+        }
+    }
+}
+
+// VFP. The A32 and T32 builds of the same source give the same words (the T32 word is `hw0 << 16 | hw1`), except where
+// a row says otherwise, so `vfp_both` checks each word in both sets.
+fn vfp_both(addr: u32, word: u32, want: Op) {
+    assert_eq!(a32(addr, word), want, "A32 {word:#010X}");
+    let t = t32(addr, (word >> 16) as u16, word as u16, ItState::NONE).0;
+    assert_eq!(t, want, "T32 {word:#010X}");
+}
+
+fn fa(op: FpOp3, size: FpSize, d: u8, n: u8, m: u8) -> Op {
+    Op::FpArith { op, size, d, n, m }
+}
+
+#[test]
+fn vfp_arithmetic() {
+    use FpOp3::*;
+    use FpSize::*;
+    vfp_both(0x000, 0xEE00_0A81, fa(Mla, F32, 0, 1, 2)); // vmla.f32 s0, s1, s2
+    vfp_both(0x004, 0xEE01_0B42, fa(Mls, F64, 0, 1, 2)); // vmls.f64 d0, d1, d2
+    vfp_both(0x008, 0xEE52_1A22, fa(Nmls, F32, 3, 4, 5)); // vnmls.f32 s3, s4, s5
+    vfp_both(0x00C, 0xEE51_0BEF, fa(Nmla, F64, 16, 17, 31)); // vnmla.f64 d16, d17, d31
+    vfp_both(0x010, 0xEE23_3A84, fa(Mul, F32, 6, 7, 8)); // vmul.f32 s6, s7, s8
+    vfp_both(0x014, 0xEE24_3B45, fa(Nmul, F64, 3, 4, 5)); // vnmul.f64 d3, d4, d5
+    vfp_both(0x018, 0xEE7F_FA2E, fa(Add, F32, 31, 30, 29)); // vadd.f32 s31, s30, s29
+    vfp_both(0x01C, 0xEE37_6B48, fa(Sub, F64, 6, 7, 8)); // vsub.f64 d6, d7, d8
+    vfp_both(0x020, 0xEEC5_4A25, fa(Div, F32, 9, 10, 11)); // vdiv.f32 s9, s10, s11
+    vfp_both(0x024, 0xEE90_0A81, fa(Fnms, F32, 0, 1, 2)); // vfnms.f32 s0, s1, s2
+    vfp_both(0x028, 0xEE91_0B42, fa(Fnma, F64, 0, 1, 2)); // vfnma.f64 d0, d1, d2
+    vfp_both(0x02C, 0xEEE2_1A22, fa(Fma, F32, 3, 4, 5)); // vfma.f32 s3, s4, s5
+    vfp_both(0x030, 0xEEA4_3B45, fa(Fms, F64, 3, 4, 5)); // vfms.f64 d3, d4, d5
+    vfp_both(0x100, 0xFE80_0A81, fa(MaxNm, F32, 0, 1, 2)); // vmaxnm.f32 s0, s1, s2
+    vfp_both(0x104, 0xFE81_0B42, fa(MinNm, F64, 0, 1, 2)); // vminnm.f64 d0, d1, d2
+    let imm = |size, d, imm8| Op::FpMovImm { size, d, imm8 };
+    vfp_both(0x034, 0xEEB7_0A00, imm(F32, 0, 0x70)); // vmov.f32 s0, #1.0
+    vfp_both(0x038, 0xEEBE_1B00, imm(F64, 1, 0xE0)); // vmov.f64 d1, #-0.5
+    assert_eq!(vfp_expand_imm(0x70, F32), u64::from(1.0f32.to_bits()));
+    assert_eq!(vfp_expand_imm(0xE0, F64), (-0.5f64).to_bits());
+    let un = |op, size, d, m| Op::FpUnary { op, size, d, m };
+    vfp_both(0x03C, 0xEEF0_0A41, un(FpOp2::Mov, F32, 1, 2)); // vmov.f32 s1, s2
+    vfp_both(0x040, 0xEEB0_2BC3, un(FpOp2::Abs, F64, 2, 3)); // vabs.f64 d2, d3
+    vfp_both(0x044, 0xEEB1_2A62, un(FpOp2::Neg, F32, 4, 5)); // vneg.f32 s4, s5
+    vfp_both(0x048, 0xEEB1_4BC5, un(FpOp2::Sqrt, F64, 4, 5)); // vsqrt.f64 d4, d5
+    let cmp = |size, d, m, signalling| Op::FpCmp {
+        size,
+        d,
+        m,
+        signalling,
+    };
+    vfp_both(0x058, 0xEEB4_0A60, cmp(F32, 0, Some(1), false)); // vcmp.f32 s0, s1
+    vfp_both(0x05C, 0xEEB4_0BC1, cmp(F64, 0, Some(1), true)); // vcmpe.f64 d0, d1
+    vfp_both(0x060, 0xEEB5_1A40, cmp(F32, 2, None, false)); // vcmp.f32 s2, #0
+    vfp_both(0x064, 0xEEB5_3BC0, cmp(F64, 3, None, true)); // vcmpe.f64 d3, #0
+    let sel = |cond, size, d, n, m| Op::FpSel {
+        cond,
+        size,
+        d,
+        n,
+        m,
+    };
+    vfp_both(0x0F0, 0xFE00_0A81, sel(Cond::Eq, F32, 0, 1, 2)); // vseleq.f32 s0, s1, s2
+    vfp_both(0x0F4, 0xFE31_0B02, sel(Cond::Gt, F64, 0, 1, 2)); // vselgt.f64 d0, d1, d2
+    vfp_both(0x0F8, 0xFE52_1A22, sel(Cond::Vs, F32, 3, 4, 5)); // vselvs.f32 s3, s4, s5
+    vfp_both(0x0FC, 0xFE24_3B05, sel(Cond::Ge, F64, 3, 4, 5)); // vselge.f64 d3, d4, d5
+}
+
+#[test]
+fn vfp_rounding_and_conversions() {
+    use FpRounding::*;
+    use FpSize::*;
+    let rint = |size, d, m, rounding, exact| Op::FpRound {
+        size,
+        d,
+        m,
+        rounding,
+        exact,
+    };
+    vfp_both(0x068, 0xEEB6_0A60, rint(F32, 0, 1, Fpscr, false)); // vrintr.f32 s0, s1
+    vfp_both(0x06C, 0xEEB6_0BC1, rint(F64, 0, 1, Zero, false)); // vrintz.f64 d0, d1
+    vfp_both(0x070, 0xEEB7_1A61, rint(F32, 2, 3, Fpscr, true)); // vrintx.f32 s2, s3
+    vfp_both(0x108, 0xFEB8_0A60, rint(F32, 0, 1, TiesAway, false)); // vrinta.f32 s0, s1
+    vfp_both(0x10C, 0xFEB9_0B41, rint(F64, 0, 1, TiesEven, false)); // vrintn.f64 d0, d1
+    vfp_both(0x110, 0xFEBA_1A61, rint(F32, 2, 3, PlusInf, false)); // vrintp.f32 s2, s3
+    vfp_both(0x114, 0xFEBB_2B43, rint(F64, 2, 3, MinusInf, false)); // vrintm.f64 d2, d3
+    let half = |to_half, top, other, d, m| Op::FpHalf {
+        to_half,
+        top,
+        other,
+        d,
+        m,
+    };
+    vfp_both(0x04C, 0xEEB2_0A60, half(false, false, F32, 0, 1)); // vcvtb.f32.f16 s0, s1
+    vfp_both(0x050, 0xEEB3_1AE1, half(true, true, F32, 2, 3)); // vcvtt.f16.f32 s2, s3
+    vfp_both(0x054, 0xEEB2_0B60, half(false, false, F64, 0, 1)); // vcvtb.f64.f16 d0, s1
+    vfp_both(
+        0x074,
+        0xEEB7_2AC2,
+        Op::FpCvt {
+            to: F64,
+            d: 2,
+            m: 4,
+        },
+    ); // vcvt.f64.f32 d2, s4
+    vfp_both(
+        0x078,
+        0xEEF7_2BC6,
+        Op::FpCvt {
+            to: F32,
+            d: 5,
+            m: 6,
+        },
+    ); // vcvt.f32.f64 s5, d6
+    let from_int = |to, signed, d, m| Op::IntToFp { to, signed, d, m };
+    vfp_both(0x07C, 0xEEB8_0AE0, from_int(F32, true, 0, 1)); // vcvt.f32.s32 s0, s1
+    vfp_both(0x080, 0xEEB8_1B41, from_int(F64, false, 1, 2)); // vcvt.f64.u32 d1, s2
+    let to_int = |from, signed, rounding, d, m| Op::FpToInt {
+        from,
+        signed,
+        rounding,
+        d,
+        m,
+    };
+    vfp_both(0x084, 0xEEFD_1AC2, to_int(F32, true, Zero, 3, 4)); // vcvt.s32.f32 s3, s4
+    vfp_both(0x088, 0xEEFC_2B46, to_int(F64, false, Fpscr, 5, 6)); // vcvtr.u32.f64 s5, d6
+    vfp_both(0x118, 0xFEBC_0AE0, to_int(F32, true, TiesAway, 0, 1)); // vcvta.s32.f32 s0, s1
+    vfp_both(0x11C, 0xFEBD_1B43, to_int(F64, false, TiesEven, 2, 3)); // vcvtn.u32.f64 s2, d3
+    vfp_both(0x120, 0xFEBE_2BC5, to_int(F64, true, PlusInf, 4, 5)); // vcvtp.s32.f64 s4, d5
+    vfp_both(0x124, 0xFEBF_3A63, to_int(F32, false, MinusInf, 6, 7)); // vcvtm.u32.f32 s6, s7
+    let fixed = |size, to_fixed, signed, bits, frac, d| Op::FpFixed {
+        size,
+        to_fixed,
+        signed,
+        bits,
+        frac,
+        d,
+    };
+    vfp_both(0x08C, 0xEEBA_0A46, fixed(F32, false, true, 16, 4, 0)); // vcvt.f32.s16 s0, s0, #4
+    vfp_both(0x090, 0xEEBF_1BC6, fixed(F64, true, false, 32, 20, 1)); // vcvt.u32.f64 d1, d1, #20
+    vfp_both(0x094, 0xEEBA_2BEF, fixed(F64, false, true, 32, 1, 2)); // vcvt.f64.s32 d2, d2, #1
+}
+
+#[test]
+fn vfp_transfers() {
+    let core = |to_core, rt, sn| Op::FpMovCore {
+        to_core,
+        rt: r(rt),
+        sn,
+    };
+    vfp_both(0x098, 0xEE00_1A10, core(false, 1, 0)); // vmov s0, r1
+    vfp_both(0x09C, 0xEE11_2A90, core(true, 2, 3)); // vmov r2, s3
+    let lane = |to_core, rt, dn, lane| Op::FpMovLane {
+        to_core,
+        rt: r(rt),
+        dn,
+        lane,
+    };
+    vfp_both(0x0A0, 0xEE20_4B10, lane(false, 4, 0, 1)); // vmov.32 d0[1], r4
+    vfp_both(0x0A4, 0xEE11_5B90, lane(true, 5, 17, 0)); // vmov.32 r5, d17[0]
+    let pair = |to_core, rt, rt2, m, double| Op::FpMovCore2 {
+        to_core,
+        rt: r(rt),
+        rt2: r(rt2),
+        m,
+        double,
+    };
+    vfp_both(0x0A8, 0xEC51_0B12, pair(true, 0, 1, 2, true)); // vmov r0, r1, d2
+    vfp_both(0x0AC, 0xEC43_2B13, pair(false, 2, 3, 3, true)); // vmov d3, r2, r3
+    vfp_both(0x0B0, 0xEC47_6A12, pair(false, 6, 7, 4, false)); // vmov s4, s5, r6, r7
+    vfp_both(0x0B4, 0xEC59_8A1F, pair(true, 8, 9, 30, false)); // vmov r8, r9, s30, s31
+    vfp_both(0x0B8, 0xEEF1_0A10, Op::Vmrs { rt: Some(r(0)) }); // vmrs r0, fpscr
+    vfp_both(0x0BC, 0xEEF1_FA10, Op::Vmrs { rt: None }); // vmrs APSR_nzcv, fpscr
+    vfp_both(0x0C0, 0xEEE1_1A10, Op::Vmsr { rt: r(1) }); // vmsr fpscr, r1
+    // Advanced SIMD words in the same space
+    vfp_both(0x134, 0xEE40_1B30, Op::Unknown); // vmov.8 d0[1], r1
+    vfp_both(0x138, 0xEE80_1B10, Op::Unknown); // vdup.32 d0, r1
+}
+
+#[test]
+fn vfp_loads_and_stores() {
+    use FpSize::*;
+    let fm = |load, size, d, rn, off, add| Op::FpMem {
+        load,
+        size,
+        d,
+        addr: at(rn, MemOffset::Imm(off), add, true, false),
+    };
+    vfp_both(0x0C4, 0xED91_0A01, fm(true, F32, 0, 1, 4, true)); // vldr s0, [r1, #4]
+    vfp_both(0x0C8, 0xED12_1BFF, fm(true, F64, 1, 2, 1020, false)); // vldr d1, [r2, #-1020]
+    vfp_both(0x0CC, 0xED8D_1A00, fm(false, F32, 2, 13, 0, true)); // vstr s2, [sp]
+    vfp_both(0x0D0, 0xEDC3_0B02, fm(false, F64, 16, 3, 8, true)); // vstr d16, [r3, #8]
+    vfp_both(0x0D4, 0xED9F_4B04, fm(true, F64, 4, 15, 16, true)); // vldr d4, [pc, #16]
+    let multi = |load, size, d, count, rn, mode, wback| Op::FpMemMulti {
+        load,
+        size,
+        d,
+        count,
+        rn: r(rn),
+        mode,
+        wback,
+    };
+    use BlockMode::*;
+    vfp_both(0x0D8, 0xEC90_0A04, multi(true, F32, 0, 4, 0, Ia, false)); // vldmia r0, {s0-s3}
+    vfp_both(0x0DC, 0xECB1_0B20, multi(true, F64, 0, 16, 1, Ia, true)); // vldmia r1!, {d0-d15}
+    vfp_both(0x0E0, 0xED62_0B04, multi(false, F64, 16, 2, 2, Db, true)); // vstmdb r2!, {d16-d17}
+    vfp_both(0x0E4, 0xED2D_8B10, multi(false, F64, 8, 8, 13, Db, true)); // vpush {d8-d15}
+    vfp_both(0x0E8, 0xECBD_8A10, multi(true, F32, 16, 16, 13, Ia, true)); // vpop {s16-s31}
+    vfp_both(0x0EC, 0xECC4_2A01, multi(false, F32, 5, 1, 4, Ia, false)); // vstmia r4, {s5}
+    vfp_both(0x12C, 0xEC90_0B04, multi(true, F64, 0, 2, 0, Ia, false)); // vldmia r0, {d0, d1}
+}
+
+#[test]
+fn vfp_conditions_and_edge_cases() {
+    use FpSize::*;
+    // A32 `vaddne.f32 s0, s1, s2` is 0x1E300A81; T32 is `it ne` then 0xEE30 0x0A81. Both take NE.
+    let add = fa(FpOp3::Add, F32, 0, 1, 2);
+    assert_eq!(decode_a32(0x1E30_0A81, 0x128).cond, Cond::Ne);
+    assert_eq!(a32(0x128, 0x1E30_0A81), add);
+    assert_eq!(
+        t32(0x12A, 0xEE30, 0x0A81, ItState(0x18)),
+        (add, Cond::Ne, 4)
+    );
+    // edited rows, each from an assembled word above
+    vfp_both(0, 0xEEF8_0A10, Op::Undefined); // vmrs r0, fpexc: not accessible at PL0
+    vfp_both(0, 0xEEE1_FA10, Op::Unpredictable); // vmsr fpscr, pc
+    vfp_both(0, 0xEC50_0B12, Op::Unpredictable); // vmov r0, r0, d2: the same register twice
+    vfp_both(0, 0xEC90_0B22, Op::Unpredictable); // vldmia r0, {d0-d16}: 17 registers
+    vfp_both(0, 0xEC90_0B05, Op::Unknown); // fldmiax r0, {d0, d1}: an odd word count
+    vfp_both(0, 0xEE80_0AC1, Op::Undefined); // vdiv with bit 6 set: unallocated
+    vfp_both(0, 0xEEBA_0A6F, Op::Unpredictable); // vcvt.f32.s16 with 31 fraction bits
+    // T32 alone rejects SP as a core register and PC as a VSTR base
+    let sp_move = Op::FpMovCore {
+        to_core: false,
+        rt: Reg::SP,
+        sn: 0,
+    };
+    assert_eq!(a32(0, 0xEE00_DA10), sp_move); // vmov s0, sp
+    assert_eq!(t32(0, 0xEE00, 0xDA10, ItState::NONE).0, Op::Unpredictable);
+    let pc_store = Op::FpMem {
+        load: false,
+        size: F32,
+        d: 0,
+        addr: at(15, MemOffset::Imm(0), true, true, false),
+    };
+    assert_eq!(a32(0, 0xED8F_0A00), pc_store); // vstr s0, [pc]
+    assert_eq!(t32(0, 0xED8F, 0x0A00, ItState::NONE).0, Op::Unpredictable);
+    // the ARMv8 forms with condition 1111 are UNPREDICTABLE inside an IT block
+    assert_eq!(t32(0, 0xFE00, 0x0A81, ItState(0x08)).0, Op::Unpredictable); // vseleq.f32 s0, s1, s2
+}
+
+#[test]
+fn a32_decodes_a_spread_of_words_without_panicking() {
+    // every value of bits 31:20 and of bits 11:4 (the coprocessor number and the opcode bits), against a spread of
+    // register fields
+    for top in 0..0x1000u32 {
+        for mid in 0..0x100u32 {
+            // (bits 19:12, bits 3:0)
+            for (regs, rm) in [(0x00u32, 0x0u32), (0xFF, 0xF), (0x5A, 0x5), (0xA5, 0xA)] {
+                let word = (top << 20) | (regs << 12) | (mid << 4) | rm;
+                assert_eq!(decode_a32(word, 0x1000).raw, word);
             }
         }
     }

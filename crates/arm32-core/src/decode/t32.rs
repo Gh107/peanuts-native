@@ -6,15 +6,16 @@
 //! saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the unprivileged loads and stores, `SRS`/`RFE` and
 //! `CPS`.
 //!
-//! Two T32 forms read the PC word-aligned ([`DecodedInsn::literal_base`]): a [`Op::Mem`] or [`Op::MemDual`] with
-//! `rn` = PC (the literal loads), and a [`Op::DataProc`] with `rn` = PC and an [`Operand2::Imm`] (`ADR`).
+//! Two T32 forms read the PC word-aligned ([`DecodedInsn::literal_base`]): a [`Op::Mem`], [`Op::MemDual`] or
+//! [`Op::FpMem`] with `rn` = PC (the literal loads), and a [`Op::DataProc`] with `rn` = PC and an [`Operand2::Imm`]
+//! (`ADR`).
 //!
 //! IT rules (spec §4.3): an instruction inside an IT block takes its condition from ITSTATE; `IT`, `CBZ`/`CBNZ` and the
 //! conditional `B` are UNPREDICTABLE inside one, and a branch there must be its last instruction.
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2, a32,
+    Op, Operand2, a32, vfp,
 };
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 
@@ -521,10 +522,16 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
         0b11 if op2 & 0b111_0000 == 0b010_0000 => data_processing_register(hw0, hw1),
         0b11 if op2 & 0b111_1000 == 0b011_0000 => multiply_32(hw0, hw1),
         0b11 if op2 & 0b111_1000 == 0b011_1000 => long_multiply_divide(hw0, hw1),
-        // MRC, MCR, MRRC, MCRR and VFP: the A32 word with condition AL. hw0 = 0b1110_1111… is UNDEFINED in T32 (it is
-        // SVC in A32), and hw0 = 0b1111… holds Advanced SIMD and the `*2` coprocessor forms.
-        _ if bits(hw0, 15, 12) == 0b1110 && bits(hw0, 11, 8) != 0b1111 => {
-            a32::coprocessor((hw0 << 16) | hw1)
+        // MRC, MCR, MRRC, MCRR and VFP: the A32 word with condition AL. hw0 = 0b1110_1111… is Advanced SIMD in T32 (it
+        // is SVC in A32).
+        _ if matches!(bits(hw0, 15, 8), 0xEC..=0xEE) => a32::coprocessor((hw0 << 16) | hw1, true),
+        // The ARMv8 VFP forms with condition 1111; they are UNPREDICTABLE inside an IT block
+        _ if bits(hw0, 15, 8) == 0b1111_1110 && bits(hw1, 11, 9) == 0b101 && !bit(hw1, 4) => {
+            if it.in_it() {
+                Op::Unpredictable
+            } else {
+                vfp::decode_unconditional((hw0 << 16) | hw1)
+            }
         }
         _ => Op::Unknown,
     };

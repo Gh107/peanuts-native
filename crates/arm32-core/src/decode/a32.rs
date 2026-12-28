@@ -2,12 +2,12 @@
 // Copyright (C) 2026 davdxpx
 
 //! The A32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A5, with the
-//! ARMv8-A AArch32 load-acquire and store-release forms). Instruction families not yet handled decode as
-//! [`Op::Unknown`].
+//! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`], which T32 shares. Instruction
+//! families not yet handled decode as [`Op::Unknown`].
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2,
+    Op, Operand2, vfp,
 };
 use crate::isa::{Cond, ExecState, Reg, ShiftKind};
 
@@ -621,15 +621,15 @@ fn coprocessor_and_svc(w: u32) -> Op {
             imm: w & 0x00FF_FFFF,
         };
     }
-    coprocessor(w)
+    coprocessor(w, false)
 }
 
-/// The coprocessor space (bits 27:25 = 110 or bits 27:24 = 1110). T32 uses it too: there, `hw0 << 16 | hw1` of an
-/// instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL.
-pub(super) fn coprocessor(w: u32) -> Op {
+/// The coprocessor space (bits 27:25 = 110 or bits 27:24 = 1110). T32 uses it too (`t32`): there, `hw0 << 16 | hw1`
+/// of an instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL.
+pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
     let coproc = bits(w, 11, 8);
     match coproc {
-        10 | 11 => return Op::Unknown, // VFP and Advanced SIMD
+        10 | 11 => return vfp::decode(w, t32),
         14 | 15 => {}
         _ => return Op::Undefined,
     }
@@ -705,6 +705,9 @@ fn unconditional(w: u32, addr: u32) -> Op {
     }
     if w & 0xFFFF_FDFF == 0xF101_0000 {
         return Op::Undefined; // SETEND ends the block with Halt Undefined (spec §4.3)
+    }
+    if bits(w, 27, 24) == 0b1110 && bits(w, 11, 9) == 0b101 && !bit(w, 4) {
+        return vfp::decode_unconditional(w); // VSEL, VMAXNM, VMINNM, VRINT{A,N,P,M}, VCVT{A,N,P,M}
     }
     Op::Unknown // Advanced SIMD, CPS, SRS, RFE
 }
