@@ -1707,4 +1707,124 @@ impl Emitter {
                 | vd.idx(),
         );
     }
+
+    /// Generic scalar (64-bit D) three-same instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scalar_three_same(
+        &mut self,
+        u: bool,
+        size: u32,
+        opcode: u32,
+        vd: VReg,
+        vn: VReg,
+        vm: VReg,
+    ) {
+        self.emit(
+            0x5E20_0400
+                | (u32::from(u) << 29)
+                | ((size & 3) << 22)
+                | (vm.idx() << 16)
+                | ((opcode & 0x1F) << 11)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    /// Generic two-register miscellaneous vector instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vec_two_misc(&mut self, q: bool, u: bool, size: u32, opcode: u32, vd: VReg, vn: VReg) {
+        self.emit(
+            (u32::from(q) << 30)
+                | (u32::from(u) << 29)
+                | 0x0E20_0800
+                | ((size & 3) << 22)
+                | ((opcode & 0x1F) << 12)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    /// Generic three-different (long/wide/narrow) vector instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vec_three_diff(
+        &mut self,
+        q: bool,
+        u: bool,
+        size: u32,
+        opcode: u32,
+        vd: VReg,
+        vn: VReg,
+        vm: VReg,
+    ) {
+        self.emit(
+            (u32::from(q) << 30)
+                | (u32::from(u) << 29)
+                | 0x0E20_0000
+                | ((size & 3) << 22)
+                | (vm.idx() << 16)
+                | ((opcode & 0xF) << 12)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    /// Generic vector shift-by-immediate instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vec_shift_imm(
+        &mut self,
+        q: bool,
+        u: bool,
+        immh: u32,
+        immb: u32,
+        opcode: u32,
+        vd: VReg,
+        vn: VReg,
+    ) {
+        self.emit(
+            (u32::from(q) << 30)
+                | (u32::from(u) << 29)
+                | 0x0F00_0400
+                | ((immh & 0xF) << 19)
+                | ((immb & 7) << 16)
+                | ((opcode & 0x1F) << 11)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    /// Generic scalar (64-bit D) shift-by-immediate instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scalar_shift_imm(
+        &mut self,
+        u: bool,
+        immh: u32,
+        immb: u32,
+        opcode: u32,
+        vd: VReg,
+        vn: VReg,
+    ) {
+        self.emit(
+            0x5F00_0400
+                | (u32::from(u) << 29)
+                | ((immh & 0xF) << 19)
+                | ((immb & 7) << 16)
+                | ((opcode & 0x1F) << 11)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    /// Generic vector permute (`UZP1/2`, `TRN1/2`, `ZIP1/2`) instruction encoding.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vec_permute(&mut self, q: bool, size: u32, opcode: u32, vd: VReg, vn: VReg, vm: VReg) {
+        self.emit(
+            (u32::from(q) << 30)
+                | 0x0E00_0800
+                | ((size & 3) << 22)
+                | (vm.idx() << 16)
+                | ((opcode & 7) << 12)
+                | (vn.idx() << 5)
+                | vd.idx(),
+        );
+    }
 }

@@ -10,6 +10,7 @@
 
 pub mod artifact;
 pub mod codegen;
+mod codegen_neon;
 pub mod discover;
 pub mod dispatch;
 pub mod emit_a64;

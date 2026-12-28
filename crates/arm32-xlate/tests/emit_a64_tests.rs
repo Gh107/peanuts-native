@@ -1233,6 +1233,150 @@ fn encodings_match_llvm() {
             e.ins_gp(2, VReg(0), 0, W1);
             e.words()[0]
         }),
+        // cmhs v0.8b, v1.8b, v2.8b
+        (0x2E22_3C20, {
+            let mut e = Emitter::new();
+            e.vec_three_same(false, true, 0, 0x07, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fadd v0.4s, v1.4s, v2.4s
+        (0x4E22_D420, {
+            let mut e = Emitter::new();
+            e.vec_three_same(true, false, 0, 0x1A, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fmla v0.4s, v1.4s, v2.4s
+        (0x4E22_CC20, {
+            let mut e = Emitter::new();
+            e.vec_three_same(true, false, 0, 0x19, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // add d0, d1, d2
+        (0x5EE2_8420, {
+            let mut e = Emitter::new();
+            e.scalar_three_same(false, 3, 0x10, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // sqshl d0, d1, d2
+        (0x5EE2_4C20, {
+            let mut e = Emitter::new();
+            e.scalar_three_same(false, 3, 0x09, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // rev64 v0.8b, v1.8b
+        (0x0E20_0820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, false, 0, 0x00, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sadalp v0.4h, v1.8b
+        (0x0E20_6820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, false, 0, 0x06, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sqxtun v0.8b, v1.8h
+        (0x2E21_2820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, true, 0, 0x12, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // shll v0.8h, v1.8b, #8
+        (0x2E21_3820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, true, 0, 0x13, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvtn v0.4h, v1.4s
+        (0x0E21_6820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, false, 0, 0x16, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvtl v0.4s, v1.4h
+        (0x0E21_7820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(false, false, 0, 0x17, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintn v0.4s, v1.4s
+        (0x4E21_8820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(true, false, 0, 0x18, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvtzs v0.4s, v1.4s
+        (0x4EA1_B820, {
+            let mut e = Emitter::new();
+            e.vec_two_misc(true, false, 2, 0x1B, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sqdmlal v0.4s, v1.4h, v2.4h
+        (0x0E62_9020, {
+            let mut e = Emitter::new();
+            e.vec_three_diff(false, false, 1, 0x9, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // pmull v0.8h, v1.8b, v2.8b
+        (0x0E22_E020, {
+            let mut e = Emitter::new();
+            e.vec_three_diff(false, false, 0, 0xE, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // sshr v0.8b, v1.8b, #1
+        (0x0F0F_0420, {
+            let mut e = Emitter::new();
+            e.vec_shift_imm(false, false, 1, 7, 0x00, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sqrshrun v0.8b, v1.8h, #1
+        (0x2F0F_8C20, {
+            let mut e = Emitter::new();
+            e.vec_shift_imm(false, true, 1, 7, 0x11, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sshll v0.8h, v1.8b, #1
+        (0x0F09_A420, {
+            let mut e = Emitter::new();
+            e.vec_shift_imm(false, false, 1, 1, 0x14, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvtzs v0.4s, v1.4s, #1
+        (0x4F3F_FC20, {
+            let mut e = Emitter::new();
+            e.vec_shift_imm(true, false, 7, 7, 0x1F, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sshr d0, d1, #1
+        (0x5F7F_0420, {
+            let mut e = Emitter::new();
+            e.scalar_shift_imm(false, 15, 7, 0x00, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // sli d0, d1, #1
+        (0x7F41_5420, {
+            let mut e = Emitter::new();
+            e.scalar_shift_imm(true, 8, 1, 0x0A, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // uzp1 v0.8b, v1.8b, v2.8b
+        (0x0E02_1820, {
+            let mut e = Emitter::new();
+            e.vec_permute(false, 0, 1, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // trn2 v0.8b, v1.8b, v2.8b
+        (0x0E02_6820, {
+            let mut e = Emitter::new();
+            e.vec_permute(false, 0, 6, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // zip1 v0.8b, v1.8b, v2.8b
+        (0x0E02_3820, {
+            let mut e = Emitter::new();
+            e.vec_permute(false, 0, 3, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
     ];
     for (i, &(want, got)) in cases.iter().enumerate() {
         assert_eq!(got, want, "case {i}: got {got:#010x}, want {want:#010x}");

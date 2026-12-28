@@ -211,6 +211,82 @@ fn co12_and_co14_artifact_round_trip_and_determinism() {
     assert_eq!(view.lookup_revmap(e_t32).unwrap().key, 0x1001);
 }
 
+#[test]
+fn co14_golden_artifact_hash_pinned() {
+    // carry-over: #3332 pack_arm32.py (CO-14: golden artifact hash forces XLATE_REVISION bump on codegen changes)
+    let a32 = words(&[
+        0xE091_0002, // adds r0, r1, r2
+        0xEE30_2A20, // vadd.f32 s4, s0, s1
+        0xF202_0844, // vadd.i8 q0, q1, q2
+        0xF204_2D46, // vadd.f32 q1, q2, q3
+        0xEF00_0001, // svc #1
+    ]);
+    let t32 = halfwords(&[0x2005, 0x1DC0, 0x280C, 0xBF08, 0x2163, 0xDF17]);
+    let d = discover(
+        &[image(0x2000, &a32), image(0x1000, &t32)],
+        &[entry(0x2000), entry(0x1001)],
+        &DiscoverOptions::default(),
+    );
+    let compiled = translate_blocks(&d.blocks, &[(0x3000, 99)]).unwrap();
+    let mods = [
+        ModuleRecord {
+            file_sha256: sha256(&a32),
+            guest_base: 0x2000,
+            image_size: 0x10000,
+            text_off: 0,
+            text_size: a32.len() as u32,
+            flags: 0,
+            name_off: 0,
+        },
+        ModuleRecord {
+            file_sha256: sha256(&t32),
+            guest_base: 0x1000,
+            image_size: 0x10000,
+            text_off: 0,
+            text_size: t32.len() as u32,
+            flags: 1,
+            name_off: 4,
+        },
+    ];
+    let layouts = [
+        LayoutRecord {
+            kind: RegionKind::Guard as u32,
+            base: 0,
+            size: 0x0001_0000,
+            perms: 0,
+        },
+        LayoutRecord {
+            kind: RegionKind::Guard as u32,
+            base: 0xFE00_0000,
+            size: 0x0200_0000,
+            perms: 0,
+        },
+    ];
+    let input = ArtifactInput {
+        modules: &mods,
+        layouts: &layouts,
+        code: &compiled.code,
+        entries: &compiled.entries,
+        revmap: &compiled.revmap,
+        fallbacks: &[],
+        hles: &[],
+        strings: b"a32\0t32\0",
+        options_digest: sha256(b"golden-v1"),
+        flags: FLAG_HAS_T32,
+    };
+    let art = write_artifact(&input);
+    let view = ArtifactView::parse(&art).unwrap();
+    view.verify_modules(&[sha256(&a32), sha256(&t32)]).unwrap();
+    let got = sha256(&art);
+    // Pinned SHA-256 of the deterministic v1 artifact (bump XLATE_REVISION when intentionally changing codegen).
+    const GOLDEN: [u8; 32] = [
+        0xA8, 0x09, 0x07, 0x12, 0x85, 0x2B, 0xE5, 0xF1, 0x47, 0xAD, 0x0D, 0xAD, 0xBC, 0x05, 0x37,
+        0x98, 0xB5, 0xA9, 0xA2, 0xD0, 0xAC, 0x16, 0x87, 0xBE, 0x77, 0x5A, 0xD1, 0xD4, 0xDF, 0x01,
+        0xDE, 0x07,
+    ];
+    assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
+}
+
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 mod hw {
     use super::*;
@@ -1211,5 +1287,350 @@ mod hw {
         );
         assert_eq!(s.r[0], 42);
         assert_eq!(s.halt_info, 0x2B);
+    }
+
+    #[test]
+    fn a32_neon_three_same_int_and_bitwise_match_interp() {
+        let code = words(&[
+            0xF202_0844, // vadd.i8 q0, q1, q2
+            0xF332_0804, // vsub.i64 d0, d2, d4
+            0xF232_1014, // vqadd.s64 d1, d2, d4
+            0xF334_2216, // vqsub.u64 d2, d4, d6
+            0xF204_6442, // vshl.s8 q3, q1, q2
+            0xF314_3502, // vrshl.u16 d3, d2, d4
+            0xF236_4412, // vqshl.s64 d4, d2, d6
+            0xF334_5512, // vqrshl.u64 d5, d2, d4
+            0xF302_8754, // vaba.u8 q4, q1, q2
+            0xF212_A944, // vmla.i16 q5, q1, q2
+            0xF322_C944, // vmls.i32 q6, q1, q2
+            0xF302_6914, // vmul.p8 d6, d2, d4
+            0xF212_7B14, // vpadd.i16 d7, d2, d4
+            0xF222_8A04, // vpmax.s32 d8, d2, d4
+            0xF302_9A14, // vpmin.u8 d9, d2, d4
+            0xF212_EB44, // vqdmulh.s16 q7, q1, q2
+            0xF362_0B44, // vqrdmulh.s32 q8, q1, q2
+            0xF242_2154, // vand q9, q1, q2
+            0xF252_4154, // vbic q10, q1, q2
+            0xF262_6154, // vorr q11, q1, q2
+            0xF272_8154, // vorn q12, q1, q2
+            0xF342_A154, // veor q13, q1, q2
+            0xF312_0154, // vbsl q0, q1, q2
+            0xF324_2156, // vbit q1, q2, q3
+            0xF336_4158, // vbif q2, q3, q4
+            0xEF00_0030, // svc #0x30
+        ]);
+        for (q1, q2, q3) in [
+            (
+                0x8000_8000_00FF_01FE_7FFF_8001_1234_5678u128,
+                0x8000_8000_0102_0304_7FFF_0002_FEDC_BA98u128,
+                0x0000_0000_FFFF_0000_0F0F_F0F0_5555_AAAAu128,
+            ),
+            (
+                0x7FFF_FFFF_FFFF_FFFF_8000_0000_0000_0000u128,
+                0x0000_0000_0000_0001_FFFF_FFFF_FFFF_FFFEu128,
+                0xAAAA_5555_3333_CCCC_1111_EEEE_2222_DDDDu128,
+            ),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.set_q(1, q1);
+                    s.set_q(2, q2);
+                    s.set_q(3, q3);
+                    s.set_q(4, 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10);
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_neon_float_and_fp_mode_switch_match_interp() {
+        // carry-over: CO-03 (VRECPS/VRSQRTS Inf*0/denorm & rounded product), V16 (FP mode switching in same block)
+        let code = words(&[
+            0xEE30_2A20, // vadd.f32 s4, s0, s1 (VFP mode!)
+            0xF204_2D46, // vadd.f32 q1, q2, q3 (switches to NEON-std)
+            0xF224_8D46, // vsub.f32 q4, q2, q3
+            0xF324_AD46, // vabd.f32 q5, q2, q3
+            0xF304_CD56, // vmul.f32 q6, q2, q3
+            0xF204_ED56, // vmla.f32 q7, q2, q3
+            0xF264_0D56, // vmls.f32 q8, q2, q3
+            0xF244_2C56, // vfma.f32 q9, q2, q3
+            0xF264_4C56, // vfms.f32 q10, q2, q3
+            0xF344_6F56, // vmaxnm.f32 q11, q2, q3
+            0xF364_8F56, // vminnm.f32 q12, q2, q3
+            0xF244_AF56, // vrecps.f32 q13, q2, q3
+            0xF264_CF56, // vrsqrts.f32 q14, q2, q3
+            0xF3BB_1504, // vrecpe.f32 d1, d4
+            0xF3BB_2584, // vrsqrte.f32 d2, d4
+            0xF3BB_3404, // vrecpe.u32 d3, d4
+            0xF3BB_4484, // vrsqrte.u32 d4, d4
+            0xF364_EE46, // vcgt.f32 q15, q2, q3
+            0xF304_5E16, // vacge.f32 d5, d4, d6
+            0xF3BB_6704, // vcvt.s32.f32 d6, d4
+            0xF3BB_7684, // vcvt.f32.u32 d7, d4
+            0xF3BA_8404, // vrintn.f32 d8, d4
+            0xF3BA_9484, // vrintx.f32 d9, d4
+            0xE350_0000, // cmp r0, #0
+            0x1E70_2A20, // vaddne.f32 s5, s0, s1 (guarded VFP op)
+            0xF302_AD14, // vmul.f32 d10, d2, d4 (NEON again)
+            0xEE30_3A20, // vadd.f32 s6, s0, s1 (back to VFP before exit)
+            0xEF00_0031, // svc #0x31
+        ]);
+        for r0 in [0u32, 1u32] {
+            for (q2_lanes, q3_lanes) in [
+                (
+                    [1.5f32, -2.25, 0.0, f32::INFINITY],
+                    [2.0f32, 0.5, f32::INFINITY, 0.0],
+                ),
+                (
+                    // Inf * denormal and SNaN lanes (CO-03)
+                    [
+                        f32::INFINITY,
+                        f32::from_bits(0x0000_0001),
+                        f32::from_bits(0x7F80_0123),
+                        1.0 + f32::EPSILON * 4.0,
+                    ],
+                    [
+                        f32::from_bits(0x8000_0001),
+                        f32::NEG_INFINITY,
+                        2.0,
+                        1.0 + f32::EPSILON * 4.0,
+                    ],
+                ),
+            ] {
+                let pack = |ls: [f32; 4]| {
+                    ls.iter()
+                        .enumerate()
+                        .fold(0u128, |a, (i, v)| a | (u128::from(v.to_bits()) << (32 * i)))
+                };
+                compare_with_interp(
+                    &code,
+                    BASE,
+                    |s| {
+                        s.r[0] = r0;
+                        // Non-default VFP mode: RMode=PlusInf (1 << 22), DN=0, FZ=0.
+                        s.fpscr = 1 << 22;
+                        s.set_s(0, 1.0f32.to_bits());
+                        s.set_s(1, f32::from_bits(0x0000_0001).to_bits());
+                        s.set_q(2, pack(q2_lanes));
+                        s.set_q(3, pack(q3_lanes));
+                        for r in 7..=10 {
+                            s.set_q(r, pack([-1.0, 2.0, 3.0, -4.0]));
+                        }
+                    },
+                    &[],
+                    &[],
+                );
+            }
+        }
+        // Dedicated CO-03 test: VRECPS/VRSQRTS on Inf * 0 and Inf * denorm with zero initial FPSCR.
+        let recip_code = words(&[0xF244_AF56, 0xF264_CF56, 0xEF00_0031]);
+        let (s, _) = compare_with_interp(
+            &recip_code,
+            BASE,
+            |s| {
+                let a: [u32; 4] = [
+                    0x7F80_0000, // +Inf
+                    0x0000_0000, // +0
+                    0x7F80_0000, // +Inf
+                    0x8000_0001, // -denorm
+                ];
+                let b: [u32; 4] = [
+                    0x0000_0000, // +0
+                    0xFF80_0000, // -Inf
+                    0x0000_0001, // +denorm
+                    0xFF80_0000, // -Inf
+                ];
+                let pack_u = |xs: [u32; 4]| {
+                    xs.iter()
+                        .enumerate()
+                        .fold(0u128, |acc, (i, &v)| acc | (u128::from(v) << (32 * i)))
+                };
+                s.set_q(2, pack_u(a));
+                s.set_q(3, pack_u(b));
+            },
+            &[],
+            &[],
+        );
+        assert_eq!(s.fpscr & 1, 0, "Inf * 0/denorm must NOT raise IOC");
+        assert_ne!(s.fpscr & 0x80, 0, "denormal flush must raise IDC");
+    }
+
+    #[test]
+    fn a32_neon_shifts_imm_and_diff_match_interp() {
+        let code = words(&[
+            0xF28D_0052, // vshr.s8 q0, q1, #3
+            0xF39B_4152, // vsra.u16 q2, q1, #5
+            0xF2B9_0212, // vrshr.s32 d0, d2, #7
+            0xF3B7_1392, // vrsra.u64 d1, d2, #9
+            0xF39C_6452, // vsri.16 q3, q1, #4
+            0xF3A5_2514, // vsli.32 d2, d4, #5
+            0xF283_3594, // vshl.i64 d3, d4, #3
+            0xF282_4794, // vqshl.s64 d4, d4, #2
+            0xF3A1_8652, // vqshlu.s32 q4, q1, #1
+            0xF28D_5812, // vshrn.i16 d5, q1, #3
+            0xF29B_6852, // vrshrn.i32 d6, q1, #5
+            0xF29C_7912, // vqshrn.s32 d7, q1, #4
+            0xF38E_8952, // vqrshrn.u16 d8, q1, #2
+            0xF39A_9812, // vqshrun.s32 d9, q1, #6
+            0xF38D_A852, // vqrshrun.s16 d10, q1, #3
+            0xF288_AA12, // vmovl.s8 q5, d2
+            0xF390_CA14, // vmovl.u16 q6, d4
+            0xF28B_EA12, // vshll.s8 q7, d2, #3
+            0xF3F2_0302, // vshll.i8 q8, d2, #8
+            0xF2C2_2004, // vaddl.s8 q9, d2, d4
+            0xF3D2_4204, // vsubl.u16 q10, d2, d4
+            0xF2D2_6104, // vaddw.s16 q11, q1, d4
+            0xF3C2_8304, // vsubw.u8 q12, q1, d4
+            0xF282_B404, // vaddhn.i16 d11, q1, q2
+            0xF392_C404, // vraddhn.i32 d12, q1, q2
+            0xF292_D604, // vsubhn.i32 d13, q1, q2
+            0xF382_E604, // vrsubhn.i16 d14, q1, q2
+            0xF2C2_A704, // vabdl.s8 q13, d2, d4
+            0xF3D2_C504, // vabal.u16 q14, d2, d4
+            0xF2D2_EC04, // vmull.s16 q15, d2, d4
+            0xF282_0E04, // vmull.p8 q0, d2, d4
+            0xF292_2804, // vmlal.s16 q1, d2, d4
+            0xF382_4A04, // vmlsl.u8 q2, d2, d4
+            0xF292_6D04, // vqdmull.s16 q3, d2, d4
+            0xF292_8904, // vqdmlal.s16 q4, d2, d4 (two-stage saturation)
+            0xF2A2_AB04, // vqdmlsl.s32 q5, d2, d4 (two-stage saturation)
+            0xF2BC_CF52, // vcvt.s32.f32 q6, q1, #4
+            0xF3B8_EE52, // vcvt.f32.u32 q7, q1, #8
+            0xEF00_0032, // svc #0x32
+        ]);
+        compare_with_interp(
+            &code,
+            BASE,
+            |s| {
+                s.set_q(1, 0x8000_0000_8000_8000_7FFF_FFFF_FEDC_BA98);
+                s.set_q(2, 0x8000_0000_8000_8000_8000_8000_1234_5678);
+                s.set_q(3, 0x1122_3344_5566_7788_99AA_BBCC_DDEE_FF00);
+                s.set_q(4, 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF);
+                s.set_q(5, 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF);
+            },
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn a32_neon_misc_perm_f16_ext_tbl_match_interp() {
+        // carry-over: CO-04 (VTBL/VTBX out-of-range indices for lengths 1..=4)
+        let code = words(&[
+            0xF3B0_0042, // vrev64.8 q0, q1
+            0xF3B4_0082, // vrev32.16 d0, d2
+            0xF3B0_4142, // vrev16.8 q2, q1
+            0xF3B4_6442, // vcls.s16 q3, q1
+            0xF3B8_84C2, // vclz.i32 q4, q1
+            0xF3B0_1502, // vcnt.8 d1, d2
+            0xF3B0_A5C2, // vmvn q5, q1
+            0xF3B0_C242, // vpaddl.s8 q6, q1
+            0xF3B4_E6C2, // vpadal.u16 q7, q1
+            0xF3F5_0342, // vabs.s16 q8, q1
+            0xF3F9_23C2, // vneg.s32 q9, q1
+            0xF3F0_4742, // vqabs.s8 q10, q1
+            0xF3F4_67C2, // vqneg.s16 q11, q1
+            0xF3F5_8042, // vcgt.s16 q12, q1, #0
+            0xF3F1_A1C2, // vcle.s8 q13, q1, #0
+            0xF3B2_2202, // vmovn.i16 d2, q1
+            0xF3B6_3282, // vqmovn.s32 d3, q1
+            0xF3B2_4242, // vqmovun.s16 d4, q1
+            0xF3B2_00C2, // vtrn.8 q0, q1
+            0xF3B6_5106, // vuzp.16 d5, d6
+            0xF3BA_41C6, // vzip.32 q2, q3
+            0xF3B2_7008, // vswp d7, d8
+            0xF3B6_9602, // vcvt.f16.f32 d9, q1
+            0xF3F6_C702, // vcvt.f32.f16 q14, d2
+            0xF2F2_E544, // vext.8 q15, q1, q2, #5
+            0xEEA0_0B30, // vdup.16 q0, r0
+            0xEED2_1B70, // vmov.u8 r1, d2[3]
+            0xEE22_2B30, // vmov.16 d2[2], r2
+            0xF3B2_A800, // vtbl.8 d10, {d2}, d0
+            0xF3B2_B900, // vtbl.8 d11, {d2, d3}, d0
+            0xF3B2_CA00, // vtbl.8 d12, {d2, d3, d4}, d0
+            0xF3B2_DB00, // vtbl.8 d13, {d2, d3, d4, d5}, d0
+            0xF3B2_E840, // vtbx.8 d14, {d2}, d0
+            0xF3B2_FA40, // vtbx.8 d15, {d2, d3, d4}, d0
+            0xEF00_0033, // svc #0x33
+        ]);
+        for ahp in [0u32, 1u32 << 26] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.fpscr = ahp;
+                    s.r[0] = 0x1234;
+                    s.r[2] = 0xABCD;
+                    s.set_q(1, 0x8000_7F80_0001_0000_7C00_FC00_7FFF_8080);
+                    s.set_q(2, 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10);
+                    s.set_q(3, 0xF1E2_D3C4_B5A6_9788_7766_5544_3322_1100);
+                    // Indices covering len 1 (0,7,8), len 2 (15,16), len 3 (23,24), len 4 (31, 255).
+                    s.set_d(0, 0xFF1F_1817_100F_0800);
+                    s.set_d(14, 0xAAAA_BBBB_CCCC_DDDD);
+                    s.set_d(15, 0x1111_2222_3333_4444);
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_neon_vld1_single_lane_readonly_co02() {
+        // carry-over: #3624 arm32_xlate.c:984-987 (CO-02: single-lane VLD1 must NOT write memory)
+        let code = words(&[
+            0xF4A0_088F, // vld1.32 {d0[1]}, [r0]
+            0xF4A0_1C8F, // vld1.32 {d1[]}, [r0]
+            0xEF00_0034, // svc #0x34
+        ]);
+        let d = discover(
+            &[image(BASE, &code)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+
+        // Map guest window with the page at 0x8000 set strictly PROT_READ.
+        let win_len = 0x10000usize;
+        let win = unsafe {
+            let p = mmap(
+                core::ptr::null_mut(),
+                win_len,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1,
+                0,
+            );
+            assert_ne!(p, MAP_FAILED, "mmap guest window failed");
+            let ro = p.cast::<u8>().add(0x8000);
+            core::ptr::copy_nonoverlapping(0xDEAD_BEEFu32.to_le_bytes().as_ptr(), ro, 4);
+            assert_eq!(mprotect(ro as *mut c_void, 4096, PROT_READ), 0);
+            p as *mut u8
+        };
+
+        let mut s = GuestState::new();
+        s.r[15] = BASE;
+        s.r[0] = 0x8000;
+        s.set_d(0, 0x1122_3344_5566_7788);
+        s.guest_base = win as u64;
+        s.hash_table = table.as_ptr() as u64;
+        s.ring = ring.slots.as_mut_ptr() as u64;
+        s.hash_shift = shift;
+
+        let reason = enter(&mut s);
+        unsafe {
+            let _ = munmap(win as *mut c_void, win_len);
+        }
+        assert_eq!(reason, HaltReason::Svc);
+        assert_eq!(s.halt_info, 0x34);
+        assert_eq!(s.d(0), 0xDEAD_BEEF_5566_7788);
+        assert_eq!(s.d(1), 0xDEAD_BEEF_DEAD_BEEF);
     }
 }

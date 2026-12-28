@@ -4,9 +4,9 @@
 //! IR → AArch64 code generation (spec §3, §4, §5, §6.3).
 //!
 //! This stage translates the integer, flag, shifter, multiply, DSP, memory (plain, pair, acquire/release, exclusive,
-//! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`), VFP (with per-block FP mode tracking) and
-//! control-flow ops, plus HLE stubs and `REVMAP` emission. NEON ops return [`CodegenError::UnsupportedOp`] for
-//! now; `Op::Crc32` stays interpreter-only in v1.
+//! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`), VFP (with per-block FP mode tracking), all
+//! non-crypto Advanced SIMD (NEON) ops (in `codegen_neon`) and control-flow ops, plus HLE stubs and
+//! `REVMAP` emission. `Op::Crc32` and the crypto NEON ops stay interpreter-only / fallback in v1.
 //!
 //! Invariants:
 //! - `x18`, `x24` and `sp` are never modified.
@@ -57,15 +57,16 @@ const SLOT_V_BASE: u8 = 16;
 const SLOT_V_COUNT: u8 = 11;
 const SLOT_LANES: usize = (SLOT_V_COUNT as usize) * 4;
 
-/// Dedicated per-op scratch vector registers (`v29..=v31`; `v27..=v28` reserved for `VTBL`).
-const V29: VReg = VReg(29);
-const V30: VReg = VReg(30);
-const V31: VReg = VReg(31);
+/// Dedicated per-op scratch vector registers (`v27..=v31`, also used by `VTBL`/`VTBX` and `VRECPS`/`VRSQRTS`).
+pub(crate) const V27: VReg = VReg(27);
+pub(crate) const V28: VReg = VReg(28);
+pub(crate) const V29: VReg = VReg(29);
+pub(crate) const V30: VReg = VReg(30);
+pub(crate) const V31: VReg = VReg(31);
 
 /// Tracked host `FPCR` mode within a block (spec §4.6, V16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-enum FpMode {
+pub(crate) enum FpMode {
     Vfp,
     NeonStd,
 }
@@ -112,14 +113,14 @@ impl From<EmitError> for CodegenError {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Slot {
-    v: u8,     // offset from SLOT_V_BASE (0..14)
-    lane: u32, // 32-bit lane index (0..4)
-    lanes: u8, // 1, 2 or 4
+pub(crate) struct Slot {
+    pub(crate) v: u8,     // offset from SLOT_V_BASE (0..11)
+    pub(crate) lane: u32, // 32-bit lane index (0..4)
+    pub(crate) lanes: u8, // 1, 2 or 4
 }
 
 impl Slot {
-    fn vreg(self) -> VReg {
+    pub(crate) fn vreg(self) -> VReg {
         VReg(SLOT_V_BASE + self.v)
     }
 
@@ -134,7 +135,7 @@ impl Slot {
     }
 }
 
-struct SlotAlloc {
+pub(crate) struct SlotAlloc {
     used: u64,
     slots: Vec<Option<Slot>>,
     last_use: Vec<(usize, usize)>,
@@ -200,7 +201,7 @@ impl SlotAlloc {
         Err(CodegenError::OutOfSlots { key })
     }
 
-    fn get(&self, val: Value) -> Slot {
+    pub(crate) fn get(&self, val: Value) -> Slot {
         self.slots[val.0 as usize].expect("SSA value used before def")
     }
 
@@ -459,11 +460,11 @@ fn push_revmap(
     });
 }
 
-struct BlockCx<'a> {
-    e: &'a mut Emitter,
-    key: Key,
+pub(crate) struct BlockCx<'a> {
+    pub(crate) e: &'a mut Emitter,
+    pub(crate) key: Key,
     block: &'a Block,
-    alloc: SlotAlloc,
+    pub(crate) alloc: SlotAlloc,
     types: Vec<Option<Type>>,
     labels: &'a BTreeMap<Key, Label>,
     exit_common: Label,
@@ -475,7 +476,7 @@ struct BlockCx<'a> {
 }
 
 impl BlockCx<'_> {
-    fn ensure_fp_mode(&mut self, mode: FpMode) {
+    pub(crate) fn ensure_fp_mode(&mut self, mode: FpMode) {
         if self.fp_mode == mode {
             return;
         }
@@ -520,31 +521,49 @@ impl BlockCx<'_> {
             self.store_u32(s, W15);
         }
     }
-    fn load_u32(&mut self, rd: Reg, v: Value) {
+    pub(crate) fn load_u32(&mut self, rd: Reg, v: Value) {
         let s = self.alloc.get(v);
         self.e.umov(4, rd, s.vreg(), s.lane);
     }
 
-    fn store_u32(&mut self, s: Slot, rn: Reg) {
+    pub(crate) fn store_u32(&mut self, s: Slot, rn: Reg) {
         self.e.ins_gp(4, s.vreg(), s.lane, rn);
     }
 
-    fn load_u64(&mut self, rd: Reg, v: Value) {
+    pub(crate) fn load_u64(&mut self, rd: Reg, v: Value) {
         let s = self.alloc.get(v);
         self.e.umov(8, rd, s.vreg(), s.lane / 2);
     }
 
-    fn store_u64(&mut self, s: Slot, rn: Reg) {
+    pub(crate) fn store_u64(&mut self, s: Slot, rn: Reg) {
         self.e.ins_gp(8, s.vreg(), s.lane / 2, rn);
     }
 
-    fn load_v128(&mut self, vd: VReg, v: Value) {
+    pub(crate) fn load_v128(&mut self, vd: VReg, v: Value) {
         let s = self.alloc.get(v);
         self.e.orr_v(true, vd, s.vreg(), s.vreg());
     }
 
-    fn store_v128(&mut self, s: Slot, vn: VReg) {
+    pub(crate) fn store_v128(&mut self, s: Slot, vn: VReg) {
         self.e.orr_v(true, s.vreg(), vn, vn);
+    }
+
+    pub(crate) fn load_vec(&mut self, q: bool, vd: VReg, v: Value) {
+        if q {
+            self.load_v128(vd, v);
+        } else {
+            self.load_u64(X15, v);
+            self.e.fmov_to_v(true, vd, X15);
+        }
+    }
+
+    pub(crate) fn store_vec(&mut self, q: bool, s: Slot, vn: VReg) {
+        if q {
+            self.store_v128(s, vn);
+        } else {
+            self.e.fmov_from_v(true, X15, vn);
+            self.store_u64(s, X15);
+        }
     }
 
     fn emit_direct_jump(&mut self, target: Key) {
@@ -1510,6 +1529,33 @@ impl BlockCx<'_> {
                 self.e.orr_shifted(false, W16, W16, W15, Shift::Lsl, 0);
                 self.e.str(false, W16, X19, OFF_FPSCR);
             }
+            // ---- Advanced SIMD (NEON) ----
+            Op::GetV { q, n } => self.emit_get_v(q, n, out[0]),
+            Op::SetV { q, n, value } => self.emit_set_v(q, n, value),
+            Op::ConstV { q, bits } => self.emit_const_v(q, bits, out[0]),
+            Op::VGetLane { size, index, vec } => self.emit_v_get_lane(size, index, vec, out[0]),
+            Op::VSetLane {
+                size,
+                index,
+                vec,
+                value,
+            } => self.emit_v_set_lane(size, index, vec, value, out[0]),
+            Op::VDup { q, size, value } => self.emit_v_dup(q, size, value, out[0]),
+            Op::VExt { q, imm4, n, m } => self.emit_v_ext(q, imm4, n, m, out[0]),
+            Op::VTbl {
+                len,
+                table,
+                index,
+                dst,
+            } => self.emit_v_tbl(len, table, index, dst, out[0]),
+            Op::Neon {
+                op: vop,
+                elem,
+                form,
+                a,
+                b,
+                acc,
+            } => self.emit_neon(vop, elem, form, a, b, acc, out[0])?,
             other => {
                 return Err(CodegenError::UnsupportedOp {
                     key: self.key,
