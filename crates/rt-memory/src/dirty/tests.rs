@@ -777,14 +777,27 @@ fn a_look_misses_no_pool_while_others_of_its_size_come_and_go() {
     }
 }
 
+struct TestPool<'a>(&'a Memory, usize, usize);
+
+impl<'a> TestPool<'a> {
+    fn new(memory: &'a Memory, first: usize, pages: usize) -> Self {
+        pn_mem_dirty_add(memory.page(first), pages * page());
+        Self(memory, first, pages)
+    }
+}
+
+impl Drop for TestPool<'_> {
+    fn drop(&mut self) {
+        pn_mem_dirty_remove(self.0.page(self.1), self.2 * page());
+    }
+}
+
 #[test]
 fn a_span_over_adjacent_pools_is_tracked_as_one() {
     let m = Memory::new(8);
-    let pool = |first: usize, pages: usize| pn_mem_dirty_add(m.page(first), pages * page());
-    let end = |first: usize, pages: usize| pn_mem_dirty_remove(m.page(first), pages * page());
-    pool(0, 3);
-    pool(3, 2);
-    pool(5, 3);
+    let _first = TestPool::new(&m, 0, 3);
+    let middle = TestPool::new(&m, 3, 2);
+    let _last = TestPool::new(&m, 5, 3);
     assert!(pn_mem_dirty_span(m.page(1), 6 * page()).is_null());
     let stamp = m.protect(1, 6);
     assert!(!m.since(1, 6, stamp), "clean over three pools");
@@ -801,24 +814,19 @@ fn a_span_over_adjacent_pools_is_tracked_as_one() {
     m.write(7);
     assert!(!m.since(1, 6, stamp));
     // Another pool over a part of the memory: older stamps count as written.
-    end(3, 2);
+    drop(middle);
     assert!(m.since(1, 6, stamp), "a hole");
-    pool(3, 2);
+    let _replacement = TestPool::new(&m, 3, 2);
     assert!(m.since(1, 6, stamp), "registered after the stamp");
     assert!(pn_mem_dirty_since(m.page(1), usize::MAX, stamp) != 0);
-    end(0, 3);
-    end(3, 2);
-    end(5, 3);
 }
 
 #[test]
 fn a_hole_of_one_page_leaves_a_span_written() {
     let m = Memory::new(5);
-    pn_mem_dirty_add(m.page(0), 2 * page());
-    pn_mem_dirty_add(m.page(3), 2 * page());
+    let _first = TestPool::new(&m, 0, 2);
+    let _last = TestPool::new(&m, 3, 2);
     let stamp = m.protect(0, 5);
     assert!(m.since(0, 5, stamp));
     assert!(m.writable(0), "nothing was protected in vain");
-    pn_mem_dirty_remove(m.page(0), 2 * page());
-    pn_mem_dirty_remove(m.page(3), 2 * page());
 }

@@ -45,6 +45,11 @@ static CLASSES: [Index; 4] = [const {
 /// Odd while the index changes; another number after each change.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
 
+/// Version for a reader spanning several calls to `over`. Odd during publication.
+pub(super) fn changes() -> usize {
+    CHANGES.load(Acquire)
+}
+
 fn class_of(range: &Range) -> &'static Index {
     let size = range.end() - range.base();
     &CLASSES[[1 << 17, 1 << 22, 1 << 27].partition_point(|&most| most < size)]
