@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! Tests for `arm32_xlate::{dispatch, codegen, artifact}`.
+//!
+//! Cross-platform tests check CO-01 (acquire/release exclusives), CO-10 (call return entries), CO-12 (`REVMAP`
+//! lookup) and CO-14 (artifact round-trip and determinism). Linux `aarch64` tests execute emitted AArch64 code
+//! directly through `arm32_core::trampoline::enter` and compare against `arm32_core::interp::run`.
+
+use arm32_core::format::{
+    ArtifactView, FLAG_HAS_T32, LayoutRecord, ModuleRecord, RegionKind, RevmapKind, sha256,
+};
+use arm32_core::ir::Terminator;
+use arm32_xlate::artifact::{ArtifactInput, write_artifact};
+use arm32_xlate::codegen::translate_blocks;
+use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
+
+const BASE: u32 = 0x1000;
+
+fn words(ws: &[u32]) -> Vec<u8> {
+    ws.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+fn halfwords(hs: &[u16]) -> Vec<u8> {
+    hs.iter().flat_map(|h| h.to_le_bytes()).collect()
+}
+
+fn image(base: u32, b: &[u8]) -> Image<'_> {
+    Image {
+        base,
+        bytes: b,
+        text: 0..b.len() as u32,
+    }
+}
+
+fn entry(key: u32) -> Seed {
+    Seed {
+        key,
+        reason: Reason::Entry,
+    }
+}
+
+fn a64_words(code: &[u8]) -> Vec<u32> {
+    code.chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+// A32 `ldrexb/strexb/ldrexh/strexh/ldrex/strex/ldrexd/strexd/clrex/svc` (assembled via clang).
+const A32_EXCL_ALL: &[u32] = &[
+    0xE1D0_1F9F, // ldrexb r1, [r0]
+    0xE1C0_2F91, // strexb r2, r1, [r0]
+    0xE1F0_3F9F, // ldrexh r3, [r0]
+    0xE1E0_4F93, // strexh r4, r3, [r0]
+    0xE190_5F9F, // ldrex  r5, [r0]
+    0xE180_6F95, // strex  r6, r5, [r0]
+    0xE1B0_8F9F, // ldrexd r8, r9, [r0]
+    0xE1A0_7F98, // strexd r7, r8, r9, [r0]
+    0xF57F_F01F, // clrex
+    0xEF00_0013, // svc #0x13
+];
+
+// A32 recursion program (CO-09): entry at +0x00, rec at +0x08.
+const A32_RECURSE: &[u32] = &[
+    0xEB00_0000, // bl +8 (rec)
+    0xEF00_0014, // svc #0x14
+    0xE350_0000, // cmp r0, #0
+    0x012F_FF1E, // bxeq lr
+    0xE52D_E004, // str lr, [sp, #-4]!
+    0xE240_0001, // sub r0, r0, #1
+    0xE281_1001, // add r1, r1, #1
+    0xEBFF_FFF9, // bl rec (0x08)
+    0xE49D_F004, // ldr pc, [sp], #4
+];
+
+#[test]
+fn co01_exclusives_emit_acquire_release() {
+    // carry-over: #3271 test_a32_translate_mem.py:135-144, #3624 arm32_xlate.c:1952-1956 (CO-01)
+    let b = words(A32_EXCL_ALL);
+    let d = discover(
+        &[image(BASE, &b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+    let ws = a64_words(&compiled.code);
+
+    // Must contain acquire/release exclusive encodings (LDAXR*/STLXR*/LDAXP/STLXP) and CLREX.
+    let has_mask = |mask: u32, pat: u32| ws.iter().any(|&w| w & mask == pat);
+    assert!(has_mask(0xFFFF_FC00, 0x085F_FC00), "missing ldaxrb");
+    assert!(has_mask(0xFFE0_FC00, 0x0800_FC00), "missing stlxrb");
+    assert!(has_mask(0xFFFF_FC00, 0x485F_FC00), "missing ldaxrh");
+    assert!(has_mask(0xFFE0_FC00, 0x4800_FC00), "missing stlxrh");
+    assert!(has_mask(0xFFFF_FC00, 0x885F_FC00), "missing ldaxr");
+    assert!(has_mask(0xFFE0_FC00, 0x8800_FC00), "missing stlxr");
+    assert!(has_mask(0xFFFF_8000, 0x887F_8000), "missing ldaxp");
+    assert!(has_mask(0xFFE0_8000, 0x8820_8000), "missing stlxp");
+    assert!(ws.contains(&0xD503_3F5F), "missing clrex");
+    // Must NEVER emit non-acquire/release LDXR/STXR (o0 bit 15 = 0).
+    assert!(
+        !ws.iter()
+            .any(|&w| (w & 0x3F20_FC00) == 0x0800_7C00 && (w & 0x0000_8000) == 0),
+        "found non-acquire/release exclusive"
+    );
+}
+
+#[test]
+fn co10_calls_have_return_entries() {
+    // carry-over: #3332 prepare_encoder.py:8-78 (CO-10)
+    let b = words(A32_RECURSE);
+    let d = discover(
+        &[image(BASE, &b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+    for built in d.blocks.values() {
+        let mut t = &built.block.term;
+        if let Terminator::If { then, .. } = t {
+            t = then;
+        }
+        match *t {
+            Terminator::Call { ret, .. } | Terminator::CallIndirect { ret, .. } => {
+                assert!(
+                    compiled.entries.iter().any(|e| e.key == ret),
+                    "missing ENTRIES record for call return {ret:#010x}"
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn co12_and_co14_artifact_round_trip_and_determinism() {
+    // carry-over: #3624 dm.h:138-181 (CO-12), #3332 pack_arm32.py (CO-14)
+    let a32 = words(&[0xE3A0_0001, 0xEF00_0001]); // mov r0, #1; svc #1
+    let t32 = halfwords(&[0x2005, 0x1DC0, 0x280C, 0xBF08, 0x2163, 0xDF17]);
+    let d = discover(
+        &[image(0x2000, &a32), image(0x1000, &t32)],
+        &[entry(0x2000), entry(0x1001)],
+        &DiscoverOptions::default(),
+    );
+    let compiled = translate_blocks(&d.blocks, &[(0x3000, 99)]).unwrap();
+    let mods = [
+        ModuleRecord {
+            file_sha256: sha256(&a32),
+            guest_base: 0x2000,
+            image_size: 0x10000,
+            text_off: 0,
+            text_size: a32.len() as u32,
+            flags: 0,
+            name_off: 0,
+        },
+        ModuleRecord {
+            file_sha256: sha256(&t32),
+            guest_base: 0x1000,
+            image_size: 0x10000,
+            text_off: 0,
+            text_size: t32.len() as u32,
+            flags: 1,
+            name_off: 4,
+        },
+    ];
+    let layouts = [
+        LayoutRecord {
+            kind: RegionKind::Guard as u32,
+            base: 0,
+            size: 0x0001_0000,
+            perms: 0,
+        },
+        LayoutRecord {
+            kind: RegionKind::Guard as u32,
+            base: 0xFE00_0000,
+            size: 0x0200_0000,
+            perms: 0,
+        },
+    ];
+    let input = ArtifactInput {
+        modules: &mods,
+        layouts: &layouts,
+        code: &compiled.code,
+        entries: &compiled.entries,
+        revmap: &compiled.revmap,
+        fallbacks: &[],
+        hles: &[],
+        strings: b"a32\0t32\0",
+        options_digest: sha256(b"opts"),
+        flags: FLAG_HAS_T32,
+    };
+    let art1 = write_artifact(&input);
+    let art2 = write_artifact(&input);
+    assert_eq!(art1, art2, "artifact output must be deterministic");
+
+    let view = ArtifactView::parse(&art1).unwrap();
+    view.verify_modules(&[sha256(&a32), sha256(&t32)]).unwrap();
+    assert_eq!(view.lookup_revmap(0).unwrap().kind, RevmapKind::Stub as u8);
+    let e_a32 = compiled
+        .entries
+        .iter()
+        .find(|e| e.key == 0x2000)
+        .unwrap()
+        .code_off;
+    let e_t32 = compiled
+        .entries
+        .iter()
+        .find(|e| e.key == 0x1001)
+        .unwrap()
+        .code_off;
+    assert_eq!(view.lookup_revmap(e_a32).unwrap().key, 0x2000);
+    assert_eq!(view.lookup_revmap(e_t32).unwrap().key, 0x1001);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+mod hw {
+    use super::*;
+    use arm32_core::format::build_hash_table;
+    use arm32_core::interp::{FlatMemory, GuestMemory, run};
+    use arm32_core::trampoline::enter;
+    use arm32_core::{GuestState, HaltReason};
+    use core::arch::asm;
+    use core::ffi::c_void;
+
+    const PROT_NONE: i32 = 0;
+    const PROT_READ: i32 = 1;
+    const PROT_WRITE: i32 = 2;
+    const PROT_EXEC: i32 = 4;
+    const MAP_PRIVATE: i32 = 0x02;
+    const MAP_ANONYMOUS: i32 = 0x20;
+    const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+    unsafe extern "C" {
+        fn mmap(
+            addr: *mut c_void,
+            length: usize,
+            prot: i32,
+            flags: i32,
+            fd: i32,
+            offset: i64,
+        ) -> *mut c_void;
+        fn munmap(addr: *mut c_void, length: usize) -> i32;
+        fn mprotect(addr: *mut c_void, length: usize, prot: i32) -> i32;
+    }
+
+    struct ExecBuf {
+        ptr: *mut u8,
+        len: usize,
+    }
+
+    impl ExecBuf {
+        fn new(code: &[u8]) -> ExecBuf {
+            let page = 4096usize;
+            let len = (code.len().max(1) + page - 1) & !(page - 1);
+            // SAFETY: anonymous private RW mapping, flushed and changed to RX before execution.
+            unsafe {
+                let p = mmap(
+                    core::ptr::null_mut(),
+                    len,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                assert_ne!(p, MAP_FAILED, "mmap code failed");
+                core::ptr::copy_nonoverlapping(code.as_ptr(), p as *mut u8, code.len());
+                flush_icache(p as usize, len);
+                assert_eq!(mprotect(p, len, PROT_READ | PROT_EXEC), 0);
+                ExecBuf {
+                    ptr: p as *mut u8,
+                    len,
+                }
+            }
+        }
+    }
+
+    impl Drop for ExecBuf {
+        fn drop(&mut self) {
+            // SAFETY: allocated by `mmap` in `ExecBuf::new`.
+            unsafe {
+                let _ = munmap(self.ptr as *mut c_void, self.len);
+            }
+        }
+    }
+
+    unsafe fn flush_icache(start: usize, len: usize) {
+        let mut p = start & !63usize;
+        let end = start + len;
+        while p < end {
+            // SAFETY: valid mapped range.
+            unsafe {
+                asm!("dc cvau, {p}", p = in(reg) p, options(nostack));
+            }
+            p += 64;
+        }
+        unsafe {
+            asm!("dsb ish", options(nostack));
+        }
+        p = start & !63usize;
+        while p < end {
+            unsafe {
+                asm!("ic ivau, {p}", p = in(reg) p, options(nostack));
+            }
+            p += 64;
+        }
+        unsafe {
+            asm!("dsb ish", "isb", options(nostack));
+        }
+    }
+
+    struct RingBuf {
+        slots: Box<[u64; 128]>, // 64 guest + 64 host
+    }
+
+    impl RingBuf {
+        fn new() -> RingBuf {
+            let mut slots = Box::new([0u64; 128]);
+            for s in &mut slots[..64] {
+                *s = u64::MAX;
+            }
+            RingBuf { slots }
+        }
+    }
+
+    fn compare_with_interp(
+        code_bytes: &[u8],
+        start_key: u32,
+        init: impl Fn(&mut GuestState),
+        data_init: &[u8],
+        hles: &[(u32, u32)],
+    ) -> (GuestState, Vec<u8>) {
+        let d = discover(
+            &[image(BASE, code_bytes)],
+            &[entry(start_key)],
+            &DiscoverOptions::default(),
+        );
+        let compiled = translate_blocks(&d.blocks, hles).unwrap();
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+
+        // Guest window: 0x0000..0x10000 mapped RW (code is read from host by interp; data lives at 0x8000).
+        let win_len = 0x10000usize;
+        let win = unsafe {
+            let p = mmap(
+                core::ptr::null_mut(),
+                win_len,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1,
+                0,
+            );
+            assert_ne!(p, MAP_FAILED, "mmap guest window failed");
+            p as *mut u8
+        };
+        unsafe {
+            core::ptr::copy_nonoverlapping(data_init.as_ptr(), win.add(0x8000), data_init.len());
+        }
+
+        let mut s_jit = GuestState::new();
+        s_jit.r[15] = start_key & !1;
+        s_jit.thumb = (start_key & 1) as u8;
+        init(&mut s_jit);
+        s_jit.guest_base = win as u64;
+        s_jit.hash_table = table.as_ptr() as u64;
+        s_jit.ring = ring.slots.as_mut_ptr() as u64;
+        s_jit.hash_shift = shift;
+
+        // Check x24 sentinel preserved across translated execution (CO-13).
+        let x24_before: u64 = 0xDEAD_BEEF_CAFE_BABEu64;
+        let x24_after: u64;
+        let reason_jit: HaltReason;
+        unsafe {
+            let mut old_x24: u64;
+            asm!(
+                "mov {old}, x24",
+                "mov x24, {sent}",
+                old = out(reg) old_x24,
+                sent = in(reg) x24_before,
+                options(nostack),
+            );
+            reason_jit = enter(&mut s_jit);
+            asm!(
+                "mov {after}, x24",
+                "mov x24, {old}",
+                after = out(reg) x24_after,
+                old = in(reg) old_x24,
+                options(nostack),
+            );
+        }
+        assert_eq!(x24_after, x24_before, "x24 clobbered (CO-13)");
+
+        let mut jit_data = vec![0u8; data_init.len()];
+        unsafe {
+            core::ptr::copy_nonoverlapping(win.add(0x8000), jit_data.as_mut_ptr(), data_init.len());
+            let _ = munmap(win as *mut c_void, win_len);
+            let _ = PROT_NONE;
+        }
+
+        // Run reference interpreter.
+        let mut code_src = FlatMemory::new(BASE, code_bytes.len().max(4));
+        code_src.write(BASE, code_bytes).unwrap();
+        let mut mem = FlatMemory::new(0x8000, data_init.len().max(4));
+        if !data_init.is_empty() {
+            mem.write(0x8000, data_init).unwrap();
+        }
+        let mut s_int = GuestState::new();
+        s_int.r[15] = start_key & !1;
+        s_int.thumb = (start_key & 1) as u8;
+        init(&mut s_int);
+        let reason_int = run(&mut s_int, &mut mem, &code_src, 100_000);
+
+        assert_eq!(reason_jit, reason_int, "halt_reason mismatch");
+        assert_eq!(s_jit.halt_info, s_int.halt_info, "halt_info mismatch");
+        assert_eq!(s_jit.r, s_int.r, "GPR mismatch");
+        assert_eq!(s_jit.nzcv, s_int.nzcv, "NZCV mismatch");
+        assert_eq!(s_jit.qge, s_int.qge, "QGE mismatch");
+        assert_eq!(s_jit.thumb, s_int.thumb, "thumb mismatch");
+        let mut int_data = vec![0u8; data_init.len()];
+        if !data_init.is_empty() {
+            mem.read(0x8000, &mut int_data).unwrap();
+        }
+        assert_eq!(jit_data, int_data, "memory mismatch");
+        (s_jit, jit_data)
+    }
+
+    #[test]
+    fn a32_alu_matches_interp() {
+        let code = words(&[
+            0xE091_0002, // adds r0, r1, r2
+            0xE0B4_3005, // adcs r3, r4, r5
+            0xE051_6002, // subs r6, r1, r2
+            0xE0D4_7005, // sbcs r7, r4, r5
+            0xE271_8000, // rsbs r8, r1, #0
+            0xE739_F211, // udiv r9, r1, r2
+            0xE71A_F211, // sdiv r10, r1, r2
+            0xE08C_B291, // umull r11, r12, r1, r2
+            0xE16F_0F10, // clz r0, r0
+            0xE6FF_1F31, // rbit r1, r1
+            0xE6BF_2F32, // rev r2, r2
+            0xE6BF_3FB3, // rev16 r3, r3
+            0xE6FF_4FB4, // revsh r4, r4
+            0xE7E7_5256, // ubfx r5, r6, #4, #8
+            0xE7A7_6257, // sbfx r6, r7, #4, #8
+            0xE7CB_7418, // bfi r7, r8, #8, #4
+            0xEF00_0010, // svc #0x10
+        ]);
+        for (r1, r2, r4, r5, nzcv) in [
+            (0x8000_0000u32, 0xFFFF_FFFF, 10, 20, 0x2000_0000),
+            (0x1234_5678, 0, 0xFFFF_FFFF, 1, 0x0000_0000),
+            (0x8000_0000, 1, 0x8000_0000, 0x8000_0000, 0xF000_0000),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.r[1] = r1;
+                    s.r[2] = r2;
+                    s.r[4] = r4;
+                    s.r[5] = r5;
+                    s.nzcv = nzcv;
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_shifts_match_interp() {
+        let code = words(&[
+            0xE1B0_0001, // movs r0, r1
+            0xE1B0_2F81, // lsls r2, r1, #31
+            0xE1B0_3021, // lsrs r3, r1, #32
+            0xE1B0_4041, // asrs r4, r1, #32
+            0xE1B0_5061, // rrxs r5, r1
+            0xE1B0_63E1, // rors r6, r1, #7
+            0xE1B0_7811, // lsls r7, r1, r8
+            0xE1B0_9831, // lsrs r9, r1, r8
+            0xE1B0_A851, // asrs r10, r1, r8
+            0xE1B0_B871, // rors r11, r1, r8
+            0xEF00_0011, // svc #0x11
+        ]);
+        for (r1, r8, nzcv) in [
+            (0x8000_0005u32, 0u32, 0x2000_0000u32),
+            (0x8000_0005, 15, 0x0000_0000),
+            (0x8000_0005, 32, 0x2000_0000),
+            (0x8000_0005, 37, 0x0000_0000),
+            (0x0000_0001, 64, 0x2000_0000),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.r[1] = r1;
+                    s.r[8] = r8;
+                    s.nzcv = nzcv;
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_memory_and_exclusives_match_interp() {
+        let code = words(&[
+            0xE580_1000, // str r1, [r0]
+            0xE590_2000, // ldr r2, [r0]
+            0xE5C0_1004, // strb r1, [r0, #4]
+            0xE5D0_3004, // ldrb r3, [r0, #4]
+            0xE1D0_40D4, // ldrsb r4, [r0, #4]
+            0xE1C0_10B6, // strh r1, [r0, #6]
+            0xE1D0_50B6, // ldrh r5, [r0, #6]
+            0xE1D0_60F6, // ldrsh r6, [r0, #6]
+            0xE190_7F9F, // ldrex r7, [r0]
+            0xE180_8F91, // strex r8, r1, [r0]
+            0xE190_9F9F, // ldrex r9, [r0]
+            0xF57F_F01F, // clrex
+            0xE180_AF92, // strex r10, r2, [r0]
+            0xF57F_F05B, // dmb ish
+            0xEF00_0012, // svc #0x12
+        ]);
+        let (s, _) = compare_with_interp(
+            &code,
+            BASE,
+            |s| {
+                s.r[0] = 0x8000;
+                s.r[1] = 0xDEAD_BEEF;
+            },
+            &[0u8; 64],
+            &[],
+        );
+        assert_eq!(s.r[8], 0); // first strex succeeds
+        assert_eq!(s.r[10], 1); // strex after clrex fails
+    }
+
+    #[test]
+    fn co09_return_ring_recursion_65_deep() {
+        // carry-over: #3332 prepare_encoder.py:8-78, tests/translation.c:76 (CO-09)
+        let code = words(A32_RECURSE);
+        let (s, _) = compare_with_interp(
+            &code,
+            BASE,
+            |s| {
+                s.r[0] = 65;
+                s.r[1] = 0;
+                s.r[13] = 0x8800; // stack inside guest window
+            },
+            &[0u8; 0x1000],
+            &[],
+        );
+        assert_eq!(s.r[0], 0);
+        assert_eq!(s.r[1], 65);
+    }
+
+    #[test]
+    fn a32_loop_and_poll_work() {
+        let code = words(&[
+            0xE3A0_0000, // mov r0, #0
+            0xE280_0001, // loop: add r0, r0, #1
+            0xE251_1001, // subs r1, r1, #1
+            0x1AFF_FFFC, // bne loop
+            0xEF00_0016, // svc #0x16
+        ]);
+        let (s, _) = compare_with_interp(
+            &code,
+            BASE,
+            |s| {
+                s.r[1] = 50;
+            },
+            &[],
+            &[],
+        );
+        assert_eq!(s.r[0], 50);
+
+        // Verify poll halt when halt_req is set before entering the loop.
+        let d = discover(
+            &[image(BASE, &code)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+        let mut s = GuestState::new();
+        s.r[15] = BASE;
+        s.r[1] = 10;
+        s.halt_req = 1;
+        s.hash_table = table.as_ptr() as u64;
+        s.ring = ring.slots.as_mut_ptr() as u64;
+        s.hash_shift = shift;
+        assert_eq!(enter(&mut s), HaltReason::Poll);
+        assert_eq!(s.r[15], BASE);
+        assert_eq!(s.halt_info, 0);
+    }
+
+    #[test]
+    fn co11_cntvct_matches_runtime_formula() {
+        // carry-over: #3624 arm32_xlate.c:1615-1624, hle_arm32.c:174 (CO-11)
+        let code = words(&[
+            0xEC51_0F1E, // mrrc p15, #1, r0, r1, c14
+            0xEF00_0015, // svc #0x15
+        ]);
+        let d = discover(
+            &[image(BASE, &code)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+        let mut s = GuestState::new();
+        s.r[15] = BASE;
+        s.cnt_scale = 1u64 << 32; // 1:1
+        s.cnt_offset = 100;
+        s.hash_table = table.as_ptr() as u64;
+        s.ring = ring.slots.as_mut_ptr() as u64;
+        s.hash_shift = shift;
+
+        let t0: u64;
+        let t1: u64;
+        unsafe { asm!("mrs {t}, cntvct_el0", t = out(reg) t0, options(nostack)) };
+        assert_eq!(enter(&mut s), HaltReason::Svc);
+        unsafe { asm!("mrs {t}, cntvct_el0", t = out(reg) t1, options(nostack)) };
+        let got = u64::from(s.r[0]) | (u64::from(s.r[1]) << 32);
+        assert!(got >= t0.wrapping_sub(100) && got <= t1.wrapping_sub(100));
+    }
+
+    #[test]
+    fn t32_it_and_cbz_match_interp() {
+        let code = halfwords(&[
+            0x2005, // movs r0, #5
+            0x1DC0, // adds r0, r0, #7
+            0x280C, // cmp r0, #12
+            0xBF08, // it eq
+            0x2163, // moveq r1, #99
+            0xB102, // cbz r2, skip
+            0x2301, // movs r3, #1
+            0xDF17, // skip: svc #0x17
+        ]);
+        for r2 in [0u32, 1u32] {
+            compare_with_interp(
+                &code,
+                BASE | 1,
+                |s| {
+                    s.r[2] = r2;
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn hle_stub_exits_with_id() {
+        let code = words(&[0xEF00_0000]);
+        let d = discover(
+            &[image(BASE, &code)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        let compiled = translate_blocks(&d.blocks, &[(0x5000, 77)]).unwrap();
+        let exec = ExecBuf::new(&compiled.code);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let mut ring = RingBuf::new();
+        let mut s = GuestState::new();
+        s.r[15] = 0x5000;
+        s.r[14] = 0x1234;
+        s.hash_table = table.as_ptr() as u64;
+        s.ring = ring.slots.as_mut_ptr() as u64;
+        s.hash_shift = shift;
+        assert_eq!(enter(&mut s), HaltReason::Hle);
+        assert_eq!(s.halt_info, 77);
+        assert_eq!(s.r[15], 0x5000);
+        assert_eq!(s.r[14], 0x1234);
+    }
+}
