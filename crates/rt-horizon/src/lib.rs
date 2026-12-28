@@ -109,6 +109,7 @@ pub mod mii;
 mod mods;
 pub mod motion;
 pub mod movie_aac;
+pub mod movie_av1;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod movie_avc;
