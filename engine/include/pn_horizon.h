@@ -345,6 +345,16 @@
 #define PN_MII_SHAPE_FILE 85515
 
 /**
+ * The time between two samples: the sensor's 200 Hz.
+ */
+#define PN_SIX_AXIS_PERIOD_NS 5000000
+
+/**
+ * How often a shaken controller goes from side to side in a second.
+ */
+#define PN_SIX_AXIS_SHAKE_HZ 6.0
+
+/**
  * The layouts of a ByteBuffer output picture: none the host can read, planar, and semi-planar with U or V first.
  */
 #define PN_HZ_YUV_NONE 0
@@ -2002,6 +2012,21 @@ typedef struct PnMotion {
      */
     bool primed;
 } PnMotion;
+
+/**
+ * nn::hid::SixAxisSensorState: acceleration in G, angular velocity in revolutions/s, angle in revolutions, and the
+ * controller's three axes in the world.
+ */
+typedef struct PnSixAxisState {
+    int64_t delta_ns;
+    int64_t sampling;
+    float acc[3];
+    float gyro[3];
+    float angle[3];
+    float dir[9];
+    uint32_t attributes;
+    uint32_t _pad;
+} PnSixAxisState;
 
 /**
  * `AMediaCodecBufferInfo`.
@@ -4615,6 +4640,20 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *gyro,
                        float *angle,
                        float *direction);
+
+/**
+ * The state of a connected sensor at a 5 ms tick. Without a live motion the controller lies flat: gravity (0, 0, -1), no
+ * rotation. `shake_ns` is the time since a shake began, below 0 for none: it moves from side to side, in cycles that end
+ * where they began.
+ *
+ * # Safety
+ *
+ * `out` must be valid for a write, and `motion` null or valid.
+ */
+void pn_hz_six_axis_state(struct PnSixAxisState *out,
+                          int64_t tick,
+                          const struct PnMotion *motion,
+                          int64_t shake_ns);
 
 /**
  * A decoder for an AAC track; NULL, with the reason in the log, when the phone has none or it refuses the configuration.

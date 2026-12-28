@@ -114,6 +114,7 @@ pub mod language;
 pub mod local_room;
 pub mod mii;
 pub mod motion;
+pub mod motion_sample;
 pub mod movie_aac;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
