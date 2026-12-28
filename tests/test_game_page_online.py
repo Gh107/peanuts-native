@@ -88,6 +88,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('Sheet.Body', picker)
         self.assertIn('PUi.sheet(', picker)
         self.assertIn('p.iconName()', picker)
+        self.assertIn('OnlineProviders.testedChip(titleId)', a)
+        self.assertIn('if (!provider.tested(titleId))', a)
+        self.assertIn('OnlineReport.open(a, provider, titleId, name)', a)
         self.assertNotIn('.setItems(', picker)
         self.assertFalse('.setMessage(' in picker and '.setItems(' in picker)
 

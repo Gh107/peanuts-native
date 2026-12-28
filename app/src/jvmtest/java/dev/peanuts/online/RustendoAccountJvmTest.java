@@ -202,6 +202,17 @@ public final class RustendoAccountJvmTest {
         all.add(OnlineText.showOnProvider(p));
         all.add(OnlineText.profileFlagDone(p, "Germany"));
         all.add(OnlineText.chooseService("Animal Crossing"));
+        all.add(OnlineText.reportOnlineLine(p));
+        all.add(OnlineText.reportHint(p));
+        check("Not tested yet".equals(OnlineText.testedChip(0, 0)), "0/0 chip");
+        check("Not tested yet".equals(OnlineText.testedChip(0, 2)), "0/2 chip");
+        check("Partly tested".equals(OnlineText.testedChip(1, 2)), "1/2 chip");
+        check("Tested".equals(OnlineText.testedChip(2, 2)), "2/2 chip");
+        String rep = OnlineReportFormat.block("Mario Kart\n8", "0100152000022000", "openpak", "OpenPak", "4.0.1", "0.3.0", "", "worked", "2026-12-28");
+        check(rep.contains("[online_test_report]"), "report header");
+        check(rep.contains("provider = \"openpak\"") && rep.contains("status = \"worked\""), "report fields");
+        check(!rep.contains("device ="), "empty optional device omitted");
+        check(!rep.contains("Mario Kart\n8"), "control char sanitized");
         for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) {
             String ref = OnlineText.refused(p, h, r);
             if (ref != null) all.add(ref);

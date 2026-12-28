@@ -50,6 +50,14 @@ public final class OnlineProviders {
         return out;
     }
 
+    /** Compact chip label across all enabled providers for a title: Tested, Partly tested, or Not tested yet. */
+    public static String testedChip(String titleId) {
+        List<OnlineProvider> avail = forTitle(titleId);
+        int tested = 0;
+        for (OnlineProvider p : avail) if (p.tested(titleId)) tested++;
+        return OnlineText.testedChip(tested, avail.size());
+    }
+
     public static OnlineProvider selectedForTitle(Context c, String titleId) {
         List<OnlineProvider> avail = forTitle(titleId);
         if (avail.isEmpty()) return null;

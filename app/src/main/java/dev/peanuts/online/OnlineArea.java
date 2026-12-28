@@ -117,7 +117,7 @@ public final class OnlineArea {
 
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(PUi.chip(a, provider.tested(titleId) ? OnlineText.TESTED : OnlineText.NOT_TESTED), PUi.wrap());
+        top.addView(PUi.chip(a, OnlineProviders.testedChip(titleId)), PUi.wrap());
         TextView intro = PUi.small(a, OnlineText.intro(name, pName));
         intro.setPadding(PUi.dp(a, 10), 0, 0, 0);
         top.addView(intro, PUi.weight());
@@ -172,6 +172,12 @@ public final class OnlineArea {
             UserFace.rowIcon(a, ver.view, r != null && s.requiredVersion.equals(r.installed) ? "check" : "update");
             ver.view.setFocusable(true);
             card.addView(ver.view);
+        }
+        if (!provider.tested(titleId)) {
+            PUi.Setting rep = new PUi.Setting(a, "", OnlineText.REPORT_ONLINE, Feel.row(v -> OnlineReport.open(a, provider, titleId, name)))
+                    .value(OnlineText.reportOnlineLine(pName)).chevron(a);
+            UserFace.rowIcon(a, rep.view, "share");
+            card.addView(rep.view);
         }
         PUi.add(body, card, 12);
         if (provider.signedIn(a, uid)) {

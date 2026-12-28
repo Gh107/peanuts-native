@@ -34,7 +34,12 @@ public final class OnlineText {
     public static final String CANCEL = "Cancel", CANCEL_SPOKEN = "Cancel the sign-in";
     public static final String LATER = "Later", NOT_NOW = "Not now", CONTINUE = "Continue", SAVE = "Save";
     public static final String TRY_AGAIN = "Try again", BACK = "Back", CHANGE = "Change";
-    public static final String TESTED = "Tested", NOT_TESTED = "Not tested yet";
+    public static final String TESTED = "Tested", PARTLY_TESTED = "Partly tested", NOT_TESTED = "Not tested yet";
+    public static final String REPORT_ONLINE = "Report online test";
+    public static final String REPORT_ASK = "How did online play go?";
+    public static final String REPORT_TITLE = "Your online test report";
+    public static final String REPORT_OPEN = "Open the form", REPORT_COPY = "Copy", REPORT_COPIED = "Copied", REPORT_CLOSE = "Close";
+    public static final String REPORT_NO_BROWSER = "No browser here. The report is copied.";
     public static final String READY_STATE = "Ready for online play", FLAG_NONE_SHORT = "None yet";
     public static final String ACCOUNT = "Account", USERNAME = "Username", FRIEND_CODE = "Friend code";
     public static final String SERVER = "Server", DEFAULT_SERVER = "Default server";
@@ -264,6 +269,13 @@ public final class OnlineText {
         boolean named = account != null && !account.isEmpty();
         return new NextendoText.Say(named ? "Plays online as " + account : "Plays online", "Ready to play online" + (named ? " as " + account : "") + ".", NextendoText.Way.NONE, null);
     }
+
+    public static String testedChip(int testedCount, int totalCount) {
+        if (totalCount > 0 && testedCount >= totalCount) return TESTED;
+        return testedCount > 0 ? PARTLY_TESTED : NOT_TESTED;
+    }
+    public static String reportOnlineLine(String provider) { return "Tell us if online play worked on " + provider + "."; }
+    public static String reportHint(String provider) { return "Attach your newest game run log on GitHub so online play can be marked tested for " + provider + "."; }
 
     public static List<String> samplePlayers(String lines) { return NextendoText.players(lines); }
 }

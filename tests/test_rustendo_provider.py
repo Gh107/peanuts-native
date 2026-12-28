@@ -27,6 +27,7 @@ class RustendoProviderJvm(unittest.TestCase):
             ONLINE / 'NextendoSession.java',
             ONLINE / 'NextendoText.java',
             ONLINE / 'OnlineText.java',
+            ONLINE / 'OnlineReportFormat.java',
             ONLINE / 'RustendoAccount.java',
             TEST_DIR / 'NextendoTextJvmTest.java',
             TEST_DIR / 'RustendoAccountJvmTest.java',
