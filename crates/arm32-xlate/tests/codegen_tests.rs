@@ -519,7 +519,11 @@ fn co14_golden_artifact_hash_pinned() {
     assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
 }
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+// Linux and Android on AArch64: the translated code runs on the CPU.
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 mod hw {
     use super::*;
     use arm32_core::format::build_hash_table;
