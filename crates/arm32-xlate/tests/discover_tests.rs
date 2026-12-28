@@ -238,7 +238,7 @@ fn targets_and_values_outside_text() {
 
 #[test]
 fn fallbacks_are_listed() {
-    let b = bytes(&[NOP, 0xF291_0842, SVC0]); // vmul.i16 d0, d1, d2[0] (a by-scalar form, not lowered yet)
+    let b = bytes(&[NOP, 0xEC90_0B05, SVC0]); // fldmiax r0, {d0, d1} (Op::Unknown, not lowered)
     let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
     assert_eq!(d.fallbacks(), [(0x1004, 1)]);
 }

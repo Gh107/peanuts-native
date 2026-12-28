@@ -2286,3 +2286,1046 @@ fn long_wide_narrow_matches_the_host() {
     ];
     check_cases(DIFF_CASES, 0xD1FF_7000_2BBB_0002, &extras);
 }
+
+macro_rules! host_multi {
+    ($($insn:literal),+) => {{
+        fn f(regs: [u128; 3]) -> (u128, u64) {
+            let mut buf = regs;
+            let fpsr: u64;
+            // SAFETY: reads/writes only `buf` and named registers; FPSR holds only status bits
+            unsafe {
+                asm!(
+                    "msr fpsr, xzr",
+                    "ldr q0, [{p}]",
+                    "ldr q1, [{p}, #16]",
+                    "ldr q2, [{p}, #32]",
+                    $($insn,)+
+                    "str q0, [{p}]",
+                    "mrs {f}, fpsr",
+                    p = in(reg) buf.as_mut_ptr(),
+                    f = out(reg) fpsr,
+                    out("v0") _,
+                    out("v1") _,
+                    out("v2") _,
+                    options(nostack),
+                );
+            }
+            (buf[0], fpsr)
+        }
+        f as fn([u128; 3]) -> (u128, u64)
+    }};
+}
+
+type PairCase = (u32, bool, fn([u128; 3]) -> (u128, u128));
+
+macro_rules! host_pair {
+    ($($insn:literal),+) => {{
+        fn f(regs: [u128; 3]) -> (u128, u128) {
+            let mut buf = regs;
+            // SAFETY: reads/writes only `buf` and named vector registers
+            unsafe {
+                asm!(
+                    "ldr q0, [{p}]",
+                    "ldr q1, [{p}, #16]",
+                    "ldr q2, [{p}, #32]",
+                    $($insn,)+
+                    "str q0, [{p}]",
+                    "str q2, [{p}, #32]",
+                    p = in(reg) buf.as_mut_ptr(),
+                    out("v0") _,
+                    out("v1") _,
+                    out("v2") _,
+                    out("v3") _,
+                    options(nostack),
+                );
+            }
+            (buf[0], buf[2])
+        }
+        f as fn([u128; 3]) -> (u128, u128)
+    }};
+}
+
+type F16Case = (u32, bool, fn([u128; 3], u64) -> (u128, u64));
+
+macro_rules! host_f16 {
+    ($($insn:literal),+) => {{
+        fn f(regs: [u128; 3], fpcr: u64) -> (u128, u64) {
+            let mut buf = regs;
+            let fpsr: u64;
+            // SAFETY: saves and restores FPCR; reads/writes only `buf` and named registers
+            unsafe {
+                asm!(
+                    "mrs {old}, fpcr",
+                    "msr fpcr, {fpcr}",
+                    "msr fpsr, xzr",
+                    "ldr q0, [{p}]",
+                    "ldr q1, [{p}, #16]",
+                    "ldr q2, [{p}, #32]",
+                    $($insn,)+
+                    "str q0, [{p}]",
+                    "mrs {f}, fpsr",
+                    "msr fpcr, {old}",
+                    p = in(reg) buf.as_mut_ptr(),
+                    fpcr = in(reg) fpcr,
+                    f = out(reg) fpsr,
+                    old = out(reg) _,
+                    out("v0") _,
+                    out("v1") _,
+                    out("v2") _,
+                    options(nostack),
+                );
+            }
+            (buf[0], fpsr)
+        }
+        f as fn([u128; 3], u64) -> (u128, u64)
+    }};
+}
+
+const SCALAR_INT_CASES: &[Case] = &[
+    // vmul.i16 d0, d2, d4[0]
+    (0xF292_0844, false, host!("mul v0.4h, v1.4h, v2.h[0]")),
+    // vmul.i16 d0, d2, d4[1]
+    (0xF292_084C, false, host!("mul v0.4h, v1.4h, v2.h[1]")),
+    // vmul.i16 d0, d2, d4[2]
+    (0xF292_0864, false, host!("mul v0.4h, v1.4h, v2.h[2]")),
+    // vmul.i16 d0, d2, d4[3]
+    (0xF292_086C, false, host!("mul v0.4h, v1.4h, v2.h[3]")),
+    // vmul.i16 q0, q1, d4[0]
+    (0xF392_0844, true, host!("mul v0.8h, v1.8h, v2.h[0]")),
+    // vmul.i16 q0, q1, d4[1]
+    (0xF392_084C, true, host!("mul v0.8h, v1.8h, v2.h[1]")),
+    // vmul.i16 q0, q1, d4[2]
+    (0xF392_0864, true, host!("mul v0.8h, v1.8h, v2.h[2]")),
+    // vmul.i16 q0, q1, d4[3]
+    (0xF392_086C, true, host!("mul v0.8h, v1.8h, v2.h[3]")),
+    // vmul.i32 d0, d2, d4[0]
+    (0xF2A2_0844, false, host!("mul v0.2s, v1.2s, v2.s[0]")),
+    // vmul.i32 d0, d2, d4[1]
+    (0xF2A2_0864, false, host!("mul v0.2s, v1.2s, v2.s[1]")),
+    // vmul.i32 q0, q1, d4[0]
+    (0xF3A2_0844, true, host!("mul v0.4s, v1.4s, v2.s[0]")),
+    // vmul.i32 q0, q1, d4[1]
+    (0xF3A2_0864, true, host!("mul v0.4s, v1.4s, v2.s[1]")),
+    // vmla.i16 d0, d2, d4[0]
+    (0xF292_0044, false, host!("mla v0.4h, v1.4h, v2.h[0]")),
+    // vmla.i16 d0, d2, d4[1]
+    (0xF292_004C, false, host!("mla v0.4h, v1.4h, v2.h[1]")),
+    // vmla.i16 d0, d2, d4[2]
+    (0xF292_0064, false, host!("mla v0.4h, v1.4h, v2.h[2]")),
+    // vmla.i16 d0, d2, d4[3]
+    (0xF292_006C, false, host!("mla v0.4h, v1.4h, v2.h[3]")),
+    // vmla.i16 q0, q1, d4[0]
+    (0xF392_0044, true, host!("mla v0.8h, v1.8h, v2.h[0]")),
+    // vmla.i16 q0, q1, d4[1]
+    (0xF392_004C, true, host!("mla v0.8h, v1.8h, v2.h[1]")),
+    // vmla.i16 q0, q1, d4[2]
+    (0xF392_0064, true, host!("mla v0.8h, v1.8h, v2.h[2]")),
+    // vmla.i16 q0, q1, d4[3]
+    (0xF392_006C, true, host!("mla v0.8h, v1.8h, v2.h[3]")),
+    // vmla.i32 d0, d2, d4[0]
+    (0xF2A2_0044, false, host!("mla v0.2s, v1.2s, v2.s[0]")),
+    // vmla.i32 d0, d2, d4[1]
+    (0xF2A2_0064, false, host!("mla v0.2s, v1.2s, v2.s[1]")),
+    // vmla.i32 q0, q1, d4[0]
+    (0xF3A2_0044, true, host!("mla v0.4s, v1.4s, v2.s[0]")),
+    // vmla.i32 q0, q1, d4[1]
+    (0xF3A2_0064, true, host!("mla v0.4s, v1.4s, v2.s[1]")),
+    // vmls.i16 d0, d2, d4[0]
+    (0xF292_0444, false, host!("mls v0.4h, v1.4h, v2.h[0]")),
+    // vmls.i16 d0, d2, d4[1]
+    (0xF292_044C, false, host!("mls v0.4h, v1.4h, v2.h[1]")),
+    // vmls.i16 d0, d2, d4[2]
+    (0xF292_0464, false, host!("mls v0.4h, v1.4h, v2.h[2]")),
+    // vmls.i16 d0, d2, d4[3]
+    (0xF292_046C, false, host!("mls v0.4h, v1.4h, v2.h[3]")),
+    // vmls.i16 q0, q1, d4[0]
+    (0xF392_0444, true, host!("mls v0.8h, v1.8h, v2.h[0]")),
+    // vmls.i16 q0, q1, d4[1]
+    (0xF392_044C, true, host!("mls v0.8h, v1.8h, v2.h[1]")),
+    // vmls.i16 q0, q1, d4[2]
+    (0xF392_0464, true, host!("mls v0.8h, v1.8h, v2.h[2]")),
+    // vmls.i16 q0, q1, d4[3]
+    (0xF392_046C, true, host!("mls v0.8h, v1.8h, v2.h[3]")),
+    // vmls.i32 d0, d2, d4[0]
+    (0xF2A2_0444, false, host!("mls v0.2s, v1.2s, v2.s[0]")),
+    // vmls.i32 d0, d2, d4[1]
+    (0xF2A2_0464, false, host!("mls v0.2s, v1.2s, v2.s[1]")),
+    // vmls.i32 q0, q1, d4[0]
+    (0xF3A2_0444, true, host!("mls v0.4s, v1.4s, v2.s[0]")),
+    // vmls.i32 q0, q1, d4[1]
+    (0xF3A2_0464, true, host!("mls v0.4s, v1.4s, v2.s[1]")),
+    // vqdmulh.s16 d0, d2, d4[0]
+    (0xF292_0C44, false, host!("sqdmulh v0.4h, v1.4h, v2.h[0]")),
+    // vqdmulh.s16 d0, d2, d4[1]
+    (0xF292_0C4C, false, host!("sqdmulh v0.4h, v1.4h, v2.h[1]")),
+    // vqdmulh.s16 d0, d2, d4[2]
+    (0xF292_0C64, false, host!("sqdmulh v0.4h, v1.4h, v2.h[2]")),
+    // vqdmulh.s16 d0, d2, d4[3]
+    (0xF292_0C6C, false, host!("sqdmulh v0.4h, v1.4h, v2.h[3]")),
+    // vqdmulh.s16 q0, q1, d4[0]
+    (0xF392_0C44, true, host!("sqdmulh v0.8h, v1.8h, v2.h[0]")),
+    // vqdmulh.s16 q0, q1, d4[1]
+    (0xF392_0C4C, true, host!("sqdmulh v0.8h, v1.8h, v2.h[1]")),
+    // vqdmulh.s16 q0, q1, d4[2]
+    (0xF392_0C64, true, host!("sqdmulh v0.8h, v1.8h, v2.h[2]")),
+    // vqdmulh.s16 q0, q1, d4[3]
+    (0xF392_0C6C, true, host!("sqdmulh v0.8h, v1.8h, v2.h[3]")),
+    // vqdmulh.s32 d0, d2, d4[0]
+    (0xF2A2_0C44, false, host!("sqdmulh v0.2s, v1.2s, v2.s[0]")),
+    // vqdmulh.s32 d0, d2, d4[1]
+    (0xF2A2_0C64, false, host!("sqdmulh v0.2s, v1.2s, v2.s[1]")),
+    // vqdmulh.s32 q0, q1, d4[0]
+    (0xF3A2_0C44, true, host!("sqdmulh v0.4s, v1.4s, v2.s[0]")),
+    // vqdmulh.s32 q0, q1, d4[1]
+    (0xF3A2_0C64, true, host!("sqdmulh v0.4s, v1.4s, v2.s[1]")),
+    // vqrdmulh.s16 d0, d2, d4[0]
+    (0xF292_0D44, false, host!("sqrdmulh v0.4h, v1.4h, v2.h[0]")),
+    // vqrdmulh.s16 d0, d2, d4[1]
+    (0xF292_0D4C, false, host!("sqrdmulh v0.4h, v1.4h, v2.h[1]")),
+    // vqrdmulh.s16 d0, d2, d4[2]
+    (0xF292_0D64, false, host!("sqrdmulh v0.4h, v1.4h, v2.h[2]")),
+    // vqrdmulh.s16 d0, d2, d4[3]
+    (0xF292_0D6C, false, host!("sqrdmulh v0.4h, v1.4h, v2.h[3]")),
+    // vqrdmulh.s16 q0, q1, d4[0]
+    (0xF392_0D44, true, host!("sqrdmulh v0.8h, v1.8h, v2.h[0]")),
+    // vqrdmulh.s16 q0, q1, d4[1]
+    (0xF392_0D4C, true, host!("sqrdmulh v0.8h, v1.8h, v2.h[1]")),
+    // vqrdmulh.s16 q0, q1, d4[2]
+    (0xF392_0D64, true, host!("sqrdmulh v0.8h, v1.8h, v2.h[2]")),
+    // vqrdmulh.s16 q0, q1, d4[3]
+    (0xF392_0D6C, true, host!("sqrdmulh v0.8h, v1.8h, v2.h[3]")),
+    // vqrdmulh.s32 d0, d2, d4[0]
+    (0xF2A2_0D44, false, host!("sqrdmulh v0.2s, v1.2s, v2.s[0]")),
+    // vqrdmulh.s32 d0, d2, d4[1]
+    (0xF2A2_0D64, false, host!("sqrdmulh v0.2s, v1.2s, v2.s[1]")),
+    // vqrdmulh.s32 q0, q1, d4[0]
+    (0xF3A2_0D44, true, host!("sqrdmulh v0.4s, v1.4s, v2.s[0]")),
+    // vqrdmulh.s32 q0, q1, d4[1]
+    (0xF3A2_0D64, true, host!("sqrdmulh v0.4s, v1.4s, v2.s[1]")),
+    // vmull.s16 q0, d2, d4[0]
+    (0xF292_0A44, true, host!("smull v0.4s, v1.4h, v2.h[0]")),
+    // vmull.s16 q0, d2, d4[1]
+    (0xF292_0A4C, true, host!("smull v0.4s, v1.4h, v2.h[1]")),
+    // vmull.s16 q0, d2, d4[2]
+    (0xF292_0A64, true, host!("smull v0.4s, v1.4h, v2.h[2]")),
+    // vmull.s16 q0, d2, d4[3]
+    (0xF292_0A6C, true, host!("smull v0.4s, v1.4h, v2.h[3]")),
+    // vmull.s32 q0, d2, d4[0]
+    (0xF2A2_0A44, true, host!("smull v0.2d, v1.2s, v2.s[0]")),
+    // vmull.s32 q0, d2, d4[1]
+    (0xF2A2_0A64, true, host!("smull v0.2d, v1.2s, v2.s[1]")),
+    // vmull.u16 q0, d2, d4[0]
+    (0xF392_0A44, true, host!("umull v0.4s, v1.4h, v2.h[0]")),
+    // vmull.u16 q0, d2, d4[1]
+    (0xF392_0A4C, true, host!("umull v0.4s, v1.4h, v2.h[1]")),
+    // vmull.u16 q0, d2, d4[2]
+    (0xF392_0A64, true, host!("umull v0.4s, v1.4h, v2.h[2]")),
+    // vmull.u16 q0, d2, d4[3]
+    (0xF392_0A6C, true, host!("umull v0.4s, v1.4h, v2.h[3]")),
+    // vmull.u32 q0, d2, d4[0]
+    (0xF3A2_0A44, true, host!("umull v0.2d, v1.2s, v2.s[0]")),
+    // vmull.u32 q0, d2, d4[1]
+    (0xF3A2_0A64, true, host!("umull v0.2d, v1.2s, v2.s[1]")),
+    // vmlal.s16 q0, d2, d4[0]
+    (0xF292_0244, true, host!("smlal v0.4s, v1.4h, v2.h[0]")),
+    // vmlal.s16 q0, d2, d4[1]
+    (0xF292_024C, true, host!("smlal v0.4s, v1.4h, v2.h[1]")),
+    // vmlal.s16 q0, d2, d4[2]
+    (0xF292_0264, true, host!("smlal v0.4s, v1.4h, v2.h[2]")),
+    // vmlal.s16 q0, d2, d4[3]
+    (0xF292_026C, true, host!("smlal v0.4s, v1.4h, v2.h[3]")),
+    // vmlal.s32 q0, d2, d4[0]
+    (0xF2A2_0244, true, host!("smlal v0.2d, v1.2s, v2.s[0]")),
+    // vmlal.s32 q0, d2, d4[1]
+    (0xF2A2_0264, true, host!("smlal v0.2d, v1.2s, v2.s[1]")),
+    // vmlal.u16 q0, d2, d4[0]
+    (0xF392_0244, true, host!("umlal v0.4s, v1.4h, v2.h[0]")),
+    // vmlal.u16 q0, d2, d4[1]
+    (0xF392_024C, true, host!("umlal v0.4s, v1.4h, v2.h[1]")),
+    // vmlal.u16 q0, d2, d4[2]
+    (0xF392_0264, true, host!("umlal v0.4s, v1.4h, v2.h[2]")),
+    // vmlal.u16 q0, d2, d4[3]
+    (0xF392_026C, true, host!("umlal v0.4s, v1.4h, v2.h[3]")),
+    // vmlal.u32 q0, d2, d4[0]
+    (0xF3A2_0244, true, host!("umlal v0.2d, v1.2s, v2.s[0]")),
+    // vmlal.u32 q0, d2, d4[1]
+    (0xF3A2_0264, true, host!("umlal v0.2d, v1.2s, v2.s[1]")),
+    // vmlsl.s16 q0, d2, d4[0]
+    (0xF292_0644, true, host!("smlsl v0.4s, v1.4h, v2.h[0]")),
+    // vmlsl.s16 q0, d2, d4[1]
+    (0xF292_064C, true, host!("smlsl v0.4s, v1.4h, v2.h[1]")),
+    // vmlsl.s16 q0, d2, d4[2]
+    (0xF292_0664, true, host!("smlsl v0.4s, v1.4h, v2.h[2]")),
+    // vmlsl.s16 q0, d2, d4[3]
+    (0xF292_066C, true, host!("smlsl v0.4s, v1.4h, v2.h[3]")),
+    // vmlsl.s32 q0, d2, d4[0]
+    (0xF2A2_0644, true, host!("smlsl v0.2d, v1.2s, v2.s[0]")),
+    // vmlsl.s32 q0, d2, d4[1]
+    (0xF2A2_0664, true, host!("smlsl v0.2d, v1.2s, v2.s[1]")),
+    // vmlsl.u16 q0, d2, d4[0]
+    (0xF392_0644, true, host!("umlsl v0.4s, v1.4h, v2.h[0]")),
+    // vmlsl.u16 q0, d2, d4[1]
+    (0xF392_064C, true, host!("umlsl v0.4s, v1.4h, v2.h[1]")),
+    // vmlsl.u16 q0, d2, d4[2]
+    (0xF392_0664, true, host!("umlsl v0.4s, v1.4h, v2.h[2]")),
+    // vmlsl.u16 q0, d2, d4[3]
+    (0xF392_066C, true, host!("umlsl v0.4s, v1.4h, v2.h[3]")),
+    // vmlsl.u32 q0, d2, d4[0]
+    (0xF3A2_0644, true, host!("umlsl v0.2d, v1.2s, v2.s[0]")),
+    // vmlsl.u32 q0, d2, d4[1]
+    (0xF3A2_0664, true, host!("umlsl v0.2d, v1.2s, v2.s[1]")),
+    // vqdmull.s16 q0, d2, d4[0]
+    (0xF292_0B44, true, host!("sqdmull v0.4s, v1.4h, v2.h[0]")),
+    // vqdmull.s16 q0, d2, d4[1]
+    (0xF292_0B4C, true, host!("sqdmull v0.4s, v1.4h, v2.h[1]")),
+    // vqdmull.s16 q0, d2, d4[2]
+    (0xF292_0B64, true, host!("sqdmull v0.4s, v1.4h, v2.h[2]")),
+    // vqdmull.s16 q0, d2, d4[3]
+    (0xF292_0B6C, true, host!("sqdmull v0.4s, v1.4h, v2.h[3]")),
+    // vqdmull.s32 q0, d2, d4[0]
+    (0xF2A2_0B44, true, host!("sqdmull v0.2d, v1.2s, v2.s[0]")),
+    // vqdmull.s32 q0, d2, d4[1]
+    (0xF2A2_0B64, true, host!("sqdmull v0.2d, v1.2s, v2.s[1]")),
+    // vqdmlal.s16 q0, d2, d4[0]
+    (0xF292_0344, true, host!("sqdmlal v0.4s, v1.4h, v2.h[0]")),
+    // vqdmlal.s16 q0, d2, d4[1]
+    (0xF292_034C, true, host!("sqdmlal v0.4s, v1.4h, v2.h[1]")),
+    // vqdmlal.s16 q0, d2, d4[2]
+    (0xF292_0364, true, host!("sqdmlal v0.4s, v1.4h, v2.h[2]")),
+    // vqdmlal.s16 q0, d2, d4[3]
+    (0xF292_036C, true, host!("sqdmlal v0.4s, v1.4h, v2.h[3]")),
+    // vqdmlal.s32 q0, d2, d4[0]
+    (0xF2A2_0344, true, host!("sqdmlal v0.2d, v1.2s, v2.s[0]")),
+    // vqdmlal.s32 q0, d2, d4[1]
+    (0xF2A2_0364, true, host!("sqdmlal v0.2d, v1.2s, v2.s[1]")),
+    // vqdmlsl.s16 q0, d2, d4[0]
+    (0xF292_0744, true, host!("sqdmlsl v0.4s, v1.4h, v2.h[0]")),
+    // vqdmlsl.s16 q0, d2, d4[1]
+    (0xF292_074C, true, host!("sqdmlsl v0.4s, v1.4h, v2.h[1]")),
+    // vqdmlsl.s16 q0, d2, d4[2]
+    (0xF292_0764, true, host!("sqdmlsl v0.4s, v1.4h, v2.h[2]")),
+    // vqdmlsl.s16 q0, d2, d4[3]
+    (0xF292_076C, true, host!("sqdmlsl v0.4s, v1.4h, v2.h[3]")),
+    // vqdmlsl.s32 q0, d2, d4[0]
+    (0xF2A2_0744, true, host!("sqdmlsl v0.2d, v1.2s, v2.s[0]")),
+    // vqdmlsl.s32 q0, d2, d4[1]
+    (0xF2A2_0764, true, host!("sqdmlsl v0.2d, v1.2s, v2.s[1]")),
+];
+
+const SCALAR_FLOAT_CASES: &[FloatCase] = &[
+    // vmul.f32 d0, d2, d4[0]
+    (
+        0xF2A2_0944,
+        false,
+        false,
+        host_fp!("fmul v0.2s, v1.2s, v2.s[0]"),
+    ),
+    // vmla.f32 d0, d2, d4[0]
+    (
+        0xF2A2_0144,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.s[0]", "fadd v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmls.f32 d0, d2, d4[0]
+    (
+        0xF2A2_0544,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.s[0]", "fsub v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmul.f32 d0, d2, d4[1]
+    (
+        0xF2A2_0964,
+        false,
+        false,
+        host_fp!("fmul v0.2s, v1.2s, v2.s[1]"),
+    ),
+    // vmla.f32 d0, d2, d4[1]
+    (
+        0xF2A2_0164,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.s[1]", "fadd v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmls.f32 d0, d2, d4[1]
+    (
+        0xF2A2_0564,
+        false,
+        false,
+        host_fp!("fmul v3.2s, v1.2s, v2.s[1]", "fsub v0.2s, v0.2s, v3.2s"),
+    ),
+    // vmul.f32 q0, q1, d4[0]
+    (
+        0xF3A2_0944,
+        true,
+        false,
+        host_fp!("fmul v0.4s, v1.4s, v2.s[0]"),
+    ),
+    // vmla.f32 q0, q1, d4[0]
+    (
+        0xF3A2_0144,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.s[0]", "fadd v0.4s, v0.4s, v3.4s"),
+    ),
+    // vmls.f32 q0, q1, d4[0]
+    (
+        0xF3A2_0544,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.s[0]", "fsub v0.4s, v0.4s, v3.4s"),
+    ),
+    // vmul.f32 q0, q1, d4[1]
+    (
+        0xF3A2_0964,
+        true,
+        false,
+        host_fp!("fmul v0.4s, v1.4s, v2.s[1]"),
+    ),
+    // vmla.f32 q0, q1, d4[1]
+    (
+        0xF3A2_0164,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.s[1]", "fadd v0.4s, v0.4s, v3.4s"),
+    ),
+    // vmls.f32 q0, q1, d4[1]
+    (
+        0xF3A2_0564,
+        true,
+        false,
+        host_fp!("fmul v3.4s, v1.4s, v2.s[1]", "fsub v0.4s, v0.4s, v3.4s"),
+    ),
+];
+
+const MISC_INT_CASES: &[Case] = &[
+    // vrev64.8 d0, d4
+    (0xF3B0_0004, false, host_multi!("rev64 v0.8b, v2.8b")),
+    // vrev64.8 q0, q2
+    (0xF3B0_0044, true, host_multi!("rev64 v0.16b, v2.16b")),
+    // vrev64.16 d0, d4
+    (0xF3B4_0004, false, host_multi!("rev64 v0.4h, v2.4h")),
+    // vrev64.16 q0, q2
+    (0xF3B4_0044, true, host_multi!("rev64 v0.8h, v2.8h")),
+    // vrev64.32 d0, d4
+    (0xF3B8_0004, false, host_multi!("rev64 v0.2s, v2.2s")),
+    // vrev64.32 q0, q2
+    (0xF3B8_0044, true, host_multi!("rev64 v0.4s, v2.4s")),
+    // vrev32.8 d0, d4
+    (0xF3B0_0084, false, host_multi!("rev32 v0.8b, v2.8b")),
+    // vrev32.8 q0, q2
+    (0xF3B0_00C4, true, host_multi!("rev32 v0.16b, v2.16b")),
+    // vrev32.16 d0, d4
+    (0xF3B4_0084, false, host_multi!("rev32 v0.4h, v2.4h")),
+    // vrev32.16 q0, q2
+    (0xF3B4_00C4, true, host_multi!("rev32 v0.8h, v2.8h")),
+    // vrev16.8 d0, d4
+    (0xF3B0_0104, false, host_multi!("rev16 v0.8b, v2.8b")),
+    // vrev16.8 q0, q2
+    (0xF3B0_0144, true, host_multi!("rev16 v0.16b, v2.16b")),
+    // vcls.s8 d0, d4
+    (0xF3B0_0404, false, host_multi!("cls v0.8b, v2.8b")),
+    // vcls.s8 q0, q2
+    (0xF3B0_0444, true, host_multi!("cls v0.16b, v2.16b")),
+    // vcls.s16 d0, d4
+    (0xF3B4_0404, false, host_multi!("cls v0.4h, v2.4h")),
+    // vcls.s16 q0, q2
+    (0xF3B4_0444, true, host_multi!("cls v0.8h, v2.8h")),
+    // vcls.s32 d0, d4
+    (0xF3B8_0404, false, host_multi!("cls v0.2s, v2.2s")),
+    // vcls.s32 q0, q2
+    (0xF3B8_0444, true, host_multi!("cls v0.4s, v2.4s")),
+    // vclz.i8 d0, d4
+    (0xF3B0_0484, false, host_multi!("clz v0.8b, v2.8b")),
+    // vclz.i8 q0, q2
+    (0xF3B0_04C4, true, host_multi!("clz v0.16b, v2.16b")),
+    // vclz.i16 d0, d4
+    (0xF3B4_0484, false, host_multi!("clz v0.4h, v2.4h")),
+    // vclz.i16 q0, q2
+    (0xF3B4_04C4, true, host_multi!("clz v0.8h, v2.8h")),
+    // vclz.i32 d0, d4
+    (0xF3B8_0484, false, host_multi!("clz v0.2s, v2.2s")),
+    // vclz.i32 q0, q2
+    (0xF3B8_04C4, true, host_multi!("clz v0.4s, v2.4s")),
+    // vcnt.8 d0, d4
+    (0xF3B0_0504, false, host_multi!("cnt v0.8b, v2.8b")),
+    // vcnt.8 q0, q2
+    (0xF3B0_0544, true, host_multi!("cnt v0.16b, v2.16b")),
+    // vpaddl.s8 d0, d4
+    (0xF3B0_0204, false, host_multi!("saddlp v0.4h, v2.8b")),
+    // vpaddl.s8 q0, q2
+    (0xF3B0_0244, true, host_multi!("saddlp v0.8h, v2.16b")),
+    // vpaddl.s16 d0, d4
+    (0xF3B4_0204, false, host_multi!("saddlp v0.2s, v2.4h")),
+    // vpaddl.s16 q0, q2
+    (0xF3B4_0244, true, host_multi!("saddlp v0.4s, v2.8h")),
+    // vpaddl.s32 d0, d4
+    (0xF3B8_0204, false, host_multi!("saddlp v0.1d, v2.2s")),
+    // vpaddl.s32 q0, q2
+    (0xF3B8_0244, true, host_multi!("saddlp v0.2d, v2.4s")),
+    // vpaddl.u8 d0, d4
+    (0xF3B0_0284, false, host_multi!("uaddlp v0.4h, v2.8b")),
+    // vpaddl.u8 q0, q2
+    (0xF3B0_02C4, true, host_multi!("uaddlp v0.8h, v2.16b")),
+    // vpaddl.u16 d0, d4
+    (0xF3B4_0284, false, host_multi!("uaddlp v0.2s, v2.4h")),
+    // vpaddl.u16 q0, q2
+    (0xF3B4_02C4, true, host_multi!("uaddlp v0.4s, v2.8h")),
+    // vpaddl.u32 d0, d4
+    (0xF3B8_0284, false, host_multi!("uaddlp v0.1d, v2.2s")),
+    // vpaddl.u32 q0, q2
+    (0xF3B8_02C4, true, host_multi!("uaddlp v0.2d, v2.4s")),
+    // vpadal.s8 d0, d4
+    (0xF3B0_0604, false, host_multi!("sadalp v0.4h, v2.8b")),
+    // vpadal.s8 q0, q2
+    (0xF3B0_0644, true, host_multi!("sadalp v0.8h, v2.16b")),
+    // vpadal.s16 d0, d4
+    (0xF3B4_0604, false, host_multi!("sadalp v0.2s, v2.4h")),
+    // vpadal.s16 q0, q2
+    (0xF3B4_0644, true, host_multi!("sadalp v0.4s, v2.8h")),
+    // vpadal.s32 d0, d4
+    (0xF3B8_0604, false, host_multi!("sadalp v0.1d, v2.2s")),
+    // vpadal.s32 q0, q2
+    (0xF3B8_0644, true, host_multi!("sadalp v0.2d, v2.4s")),
+    // vpadal.u8 d0, d4
+    (0xF3B0_0684, false, host_multi!("uadalp v0.4h, v2.8b")),
+    // vpadal.u8 q0, q2
+    (0xF3B0_06C4, true, host_multi!("uadalp v0.8h, v2.16b")),
+    // vpadal.u16 d0, d4
+    (0xF3B4_0684, false, host_multi!("uadalp v0.2s, v2.4h")),
+    // vpadal.u16 q0, q2
+    (0xF3B4_06C4, true, host_multi!("uadalp v0.4s, v2.8h")),
+    // vpadal.u32 d0, d4
+    (0xF3B8_0684, false, host_multi!("uadalp v0.1d, v2.2s")),
+    // vpadal.u32 q0, q2
+    (0xF3B8_06C4, true, host_multi!("uadalp v0.2d, v2.4s")),
+    // vabs.s8 d0, d4
+    (0xF3B1_0304, false, host_multi!("abs v0.8b, v2.8b")),
+    // vabs.s8 q0, q2
+    (0xF3B1_0344, true, host_multi!("abs v0.16b, v2.16b")),
+    // vabs.s16 d0, d4
+    (0xF3B5_0304, false, host_multi!("abs v0.4h, v2.4h")),
+    // vabs.s16 q0, q2
+    (0xF3B5_0344, true, host_multi!("abs v0.8h, v2.8h")),
+    // vabs.s32 d0, d4
+    (0xF3B9_0304, false, host_multi!("abs v0.2s, v2.2s")),
+    // vabs.s32 q0, q2
+    (0xF3B9_0344, true, host_multi!("abs v0.4s, v2.4s")),
+    // vneg.s8 d0, d4
+    (0xF3B1_0384, false, host_multi!("neg v0.8b, v2.8b")),
+    // vneg.s8 q0, q2
+    (0xF3B1_03C4, true, host_multi!("neg v0.16b, v2.16b")),
+    // vneg.s16 d0, d4
+    (0xF3B5_0384, false, host_multi!("neg v0.4h, v2.4h")),
+    // vneg.s16 q0, q2
+    (0xF3B5_03C4, true, host_multi!("neg v0.8h, v2.8h")),
+    // vneg.s32 d0, d4
+    (0xF3B9_0384, false, host_multi!("neg v0.2s, v2.2s")),
+    // vneg.s32 q0, q2
+    (0xF3B9_03C4, true, host_multi!("neg v0.4s, v2.4s")),
+    // vqabs.s8 d0, d4
+    (0xF3B0_0704, false, host_multi!("sqabs v0.8b, v2.8b")),
+    // vqabs.s8 q0, q2
+    (0xF3B0_0744, true, host_multi!("sqabs v0.16b, v2.16b")),
+    // vqabs.s16 d0, d4
+    (0xF3B4_0704, false, host_multi!("sqabs v0.4h, v2.4h")),
+    // vqabs.s16 q0, q2
+    (0xF3B4_0744, true, host_multi!("sqabs v0.8h, v2.8h")),
+    // vqabs.s32 d0, d4
+    (0xF3B8_0704, false, host_multi!("sqabs v0.2s, v2.2s")),
+    // vqabs.s32 q0, q2
+    (0xF3B8_0744, true, host_multi!("sqabs v0.4s, v2.4s")),
+    // vqneg.s8 d0, d4
+    (0xF3B0_0784, false, host_multi!("sqneg v0.8b, v2.8b")),
+    // vqneg.s8 q0, q2
+    (0xF3B0_07C4, true, host_multi!("sqneg v0.16b, v2.16b")),
+    // vqneg.s16 d0, d4
+    (0xF3B4_0784, false, host_multi!("sqneg v0.4h, v2.4h")),
+    // vqneg.s16 q0, q2
+    (0xF3B4_07C4, true, host_multi!("sqneg v0.8h, v2.8h")),
+    // vqneg.s32 d0, d4
+    (0xF3B8_0784, false, host_multi!("sqneg v0.2s, v2.2s")),
+    // vqneg.s32 q0, q2
+    (0xF3B8_07C4, true, host_multi!("sqneg v0.4s, v2.4s")),
+    // vcgt.s8 d0, d4, #0
+    (0xF3B1_0004, false, host_multi!("cmgt v0.8b, v2.8b, #0")),
+    // vcgt.s8 q0, q2, #0
+    (0xF3B1_0044, true, host_multi!("cmgt v0.16b, v2.16b, #0")),
+    // vcgt.s16 d0, d4, #0
+    (0xF3B5_0004, false, host_multi!("cmgt v0.4h, v2.4h, #0")),
+    // vcgt.s16 q0, q2, #0
+    (0xF3B5_0044, true, host_multi!("cmgt v0.8h, v2.8h, #0")),
+    // vcgt.s32 d0, d4, #0
+    (0xF3B9_0004, false, host_multi!("cmgt v0.2s, v2.2s, #0")),
+    // vcgt.s32 q0, q2, #0
+    (0xF3B9_0044, true, host_multi!("cmgt v0.4s, v2.4s, #0")),
+    // vcge.s8 d0, d4, #0
+    (0xF3B1_0084, false, host_multi!("cmge v0.8b, v2.8b, #0")),
+    // vcge.s8 q0, q2, #0
+    (0xF3B1_00C4, true, host_multi!("cmge v0.16b, v2.16b, #0")),
+    // vcge.s16 d0, d4, #0
+    (0xF3B5_0084, false, host_multi!("cmge v0.4h, v2.4h, #0")),
+    // vcge.s16 q0, q2, #0
+    (0xF3B5_00C4, true, host_multi!("cmge v0.8h, v2.8h, #0")),
+    // vcge.s32 d0, d4, #0
+    (0xF3B9_0084, false, host_multi!("cmge v0.2s, v2.2s, #0")),
+    // vcge.s32 q0, q2, #0
+    (0xF3B9_00C4, true, host_multi!("cmge v0.4s, v2.4s, #0")),
+    // vceq.i8 d0, d4, #0
+    (0xF3B1_0104, false, host_multi!("cmeq v0.8b, v2.8b, #0")),
+    // vceq.i8 q0, q2, #0
+    (0xF3B1_0144, true, host_multi!("cmeq v0.16b, v2.16b, #0")),
+    // vceq.i16 d0, d4, #0
+    (0xF3B5_0104, false, host_multi!("cmeq v0.4h, v2.4h, #0")),
+    // vceq.i16 q0, q2, #0
+    (0xF3B5_0144, true, host_multi!("cmeq v0.8h, v2.8h, #0")),
+    // vceq.i32 d0, d4, #0
+    (0xF3B9_0104, false, host_multi!("cmeq v0.2s, v2.2s, #0")),
+    // vceq.i32 q0, q2, #0
+    (0xF3B9_0144, true, host_multi!("cmeq v0.4s, v2.4s, #0")),
+    // vcle.s8 d0, d4, #0
+    (0xF3B1_0184, false, host_multi!("cmle v0.8b, v2.8b, #0")),
+    // vcle.s8 q0, q2, #0
+    (0xF3B1_01C4, true, host_multi!("cmle v0.16b, v2.16b, #0")),
+    // vcle.s16 d0, d4, #0
+    (0xF3B5_0184, false, host_multi!("cmle v0.4h, v2.4h, #0")),
+    // vcle.s16 q0, q2, #0
+    (0xF3B5_01C4, true, host_multi!("cmle v0.8h, v2.8h, #0")),
+    // vcle.s32 d0, d4, #0
+    (0xF3B9_0184, false, host_multi!("cmle v0.2s, v2.2s, #0")),
+    // vcle.s32 q0, q2, #0
+    (0xF3B9_01C4, true, host_multi!("cmle v0.4s, v2.4s, #0")),
+    // vclt.s8 d0, d4, #0
+    (0xF3B1_0204, false, host_multi!("cmlt v0.8b, v2.8b, #0")),
+    // vclt.s8 q0, q2, #0
+    (0xF3B1_0244, true, host_multi!("cmlt v0.16b, v2.16b, #0")),
+    // vclt.s16 d0, d4, #0
+    (0xF3B5_0204, false, host_multi!("cmlt v0.4h, v2.4h, #0")),
+    // vclt.s16 q0, q2, #0
+    (0xF3B5_0244, true, host_multi!("cmlt v0.8h, v2.8h, #0")),
+    // vclt.s32 d0, d4, #0
+    (0xF3B9_0204, false, host_multi!("cmlt v0.2s, v2.2s, #0")),
+    // vclt.s32 q0, q2, #0
+    (0xF3B9_0244, true, host_multi!("cmlt v0.4s, v2.4s, #0")),
+    // vmvn d0, d4
+    (0xF3B0_0584, false, host_multi!("not v0.8b, v2.8b")),
+    // vmvn q0, q2
+    (0xF3B0_05C4, true, host_multi!("not v0.16b, v2.16b")),
+    // vmovn.i16 d0, q2
+    (0xF3B2_0204, false, host_multi!("xtn v0.8b, v2.8h")),
+    // vmovn.i32 d0, q2
+    (0xF3B6_0204, false, host_multi!("xtn v0.4h, v2.4s")),
+    // vmovn.i64 d0, q2
+    (0xF3BA_0204, false, host_multi!("xtn v0.2s, v2.2d")),
+    // vqmovn.s16 d0, q2
+    (0xF3B2_0284, false, host_multi!("sqxtn v0.8b, v2.8h")),
+    // vqmovn.s32 d0, q2
+    (0xF3B6_0284, false, host_multi!("sqxtn v0.4h, v2.4s")),
+    // vqmovn.s64 d0, q2
+    (0xF3BA_0284, false, host_multi!("sqxtn v0.2s, v2.2d")),
+    // vqmovn.u16 d0, q2
+    (0xF3B2_02C4, false, host_multi!("uqxtn v0.8b, v2.8h")),
+    // vqmovn.u32 d0, q2
+    (0xF3B6_02C4, false, host_multi!("uqxtn v0.4h, v2.4s")),
+    // vqmovn.u64 d0, q2
+    (0xF3BA_02C4, false, host_multi!("uqxtn v0.2s, v2.2d")),
+    // vqmovun.s16 d0, q2
+    (0xF3B2_0244, false, host_multi!("sqxtun v0.8b, v2.8h")),
+    // vqmovun.s32 d0, q2
+    (0xF3B6_0244, false, host_multi!("sqxtun v0.4h, v2.4s")),
+    // vqmovun.s64 d0, q2
+    (0xF3BA_0244, false, host_multi!("sqxtun v0.2s, v2.2d")),
+];
+
+const PAIR_CASES: &[PairCase] = &[
+    // vswp d0, d4
+    (
+        0xF3B2_0004,
+        false,
+        host_pair!("mov v3.8b, v0.8b", "mov v0.8b, v2.8b", "mov v2.8b, v3.8b"),
+    ),
+    // vswp q0, q2
+    (
+        0xF3B2_0044,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "mov v0.16b, v2.16b",
+            "mov v2.16b, v3.16b"
+        ),
+    ),
+    // vtrn.8 d0, d4
+    (
+        0xF3B2_0084,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.8b, v3.8b, v2.8b",
+            "trn2 v2.8b, v3.8b, v2.8b"
+        ),
+    ),
+    // vtrn.8 q0, q2
+    (
+        0xF3B2_00C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.16b, v3.16b, v2.16b",
+            "trn2 v2.16b, v3.16b, v2.16b"
+        ),
+    ),
+    // vtrn.16 d0, d4
+    (
+        0xF3B6_0084,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.4h, v3.4h, v2.4h",
+            "trn2 v2.4h, v3.4h, v2.4h"
+        ),
+    ),
+    // vtrn.16 q0, q2
+    (
+        0xF3B6_00C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.8h, v3.8h, v2.8h",
+            "trn2 v2.8h, v3.8h, v2.8h"
+        ),
+    ),
+    // vtrn.32 d0, d4
+    (
+        0xF3BA_0084,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.2s, v3.2s, v2.2s",
+            "trn2 v2.2s, v3.2s, v2.2s"
+        ),
+    ),
+    // vtrn.32 q0, q2
+    (
+        0xF3BA_00C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "trn1 v0.4s, v3.4s, v2.4s",
+            "trn2 v2.4s, v3.4s, v2.4s"
+        ),
+    ),
+    // vuzp.8 d0, d4
+    (
+        0xF3B2_0104,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "uzp1 v0.8b, v3.8b, v2.8b",
+            "uzp2 v2.8b, v3.8b, v2.8b"
+        ),
+    ),
+    // vuzp.8 q0, q2
+    (
+        0xF3B2_0144,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "uzp1 v0.16b, v3.16b, v2.16b",
+            "uzp2 v2.16b, v3.16b, v2.16b"
+        ),
+    ),
+    // vuzp.16 d0, d4
+    (
+        0xF3B6_0104,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "uzp1 v0.4h, v3.4h, v2.4h",
+            "uzp2 v2.4h, v3.4h, v2.4h"
+        ),
+    ),
+    // vuzp.16 q0, q2
+    (
+        0xF3B6_0144,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "uzp1 v0.8h, v3.8h, v2.8h",
+            "uzp2 v2.8h, v3.8h, v2.8h"
+        ),
+    ),
+    // vuzp.32 q0, q2
+    (
+        0xF3BA_0144,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "uzp1 v0.4s, v3.4s, v2.4s",
+            "uzp2 v2.4s, v3.4s, v2.4s"
+        ),
+    ),
+    // vzip.8 d0, d4
+    (
+        0xF3B2_0184,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "zip1 v0.8b, v3.8b, v2.8b",
+            "zip2 v2.8b, v3.8b, v2.8b"
+        ),
+    ),
+    // vzip.8 q0, q2
+    (
+        0xF3B2_01C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "zip1 v0.16b, v3.16b, v2.16b",
+            "zip2 v2.16b, v3.16b, v2.16b"
+        ),
+    ),
+    // vzip.16 d0, d4
+    (
+        0xF3B6_0184,
+        false,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "zip1 v0.4h, v3.4h, v2.4h",
+            "zip2 v2.4h, v3.4h, v2.4h"
+        ),
+    ),
+    // vzip.16 q0, q2
+    (
+        0xF3B6_01C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "zip1 v0.8h, v3.8h, v2.8h",
+            "zip2 v2.8h, v3.8h, v2.8h"
+        ),
+    ),
+    // vzip.32 q0, q2
+    (
+        0xF3BA_01C4,
+        true,
+        host_pair!(
+            "mov v3.16b, v0.16b",
+            "zip1 v0.4s, v3.4s, v2.4s",
+            "zip2 v2.4s, v3.4s, v2.4s"
+        ),
+    ),
+];
+
+const F16_CASES: &[F16Case] = &[
+    // vcvt.f16.f32 d0, q2
+    (0xF3B6_0604, false, host_f16!("fcvtn v0.4h, v2.4s")),
+    // vcvt.f32.f16 q0, d4
+    (0xF3B6_0704, true, host_f16!("fcvtl v0.4s, v2.4h")),
+];
+
+#[test]
+fn scalar_integer_matches_the_host() {
+    let min16_4 = 0x8000_8000_8000_8000u128;
+    let min32_2 = 0x8000_0000_8000_0000u128;
+    let neg1_32 = u128::from(u32::MAX) | (u128::from(u32::MAX) << 32);
+    let neg1_64 = u128::from(u64::MAX);
+    let extras: [[u128; 3]; 4] = [
+        // Two-stage saturation checks for VQDMLAL/VQDMLSL by scalar
+        [neg1_32 | (neg1_32 << 64), min16_4, min16_4],
+        [0, min16_4, min16_4],
+        [neg1_64 | (neg1_64 << 64), min32_2, min32_2],
+        [0, min32_2, min32_2],
+    ];
+    check_cases(SCALAR_INT_CASES, 0x5CA1_A400_1111_0001, &extras);
+}
+
+#[test]
+fn scalar_float_matches_the_host() {
+    let mut rng = Rng(0x5CA1_AF10_2222_0002);
+    for &(word, q, finite, host) in SCALAR_FLOAT_CASES {
+        let mut m = FlatMemory::new(0x1000, 4);
+        m.put_words(0x1000, &[word]);
+        let built = build_block(&m, 0x1000, ItState::NONE, 1, &|_| false).unwrap();
+        for _ in 0..N {
+            let regs = [rng.floats(finite), rng.floats(finite), rng.floats(finite)];
+            let mut s = GuestState::new();
+            s.r[15] = 0x1000;
+            s.fpscr = (rng.next() as u32) & 0x03C0_0000;
+            let mode = s.fpscr;
+            for (i, &x) in regs.iter().enumerate() {
+                s.set_q(i, x);
+            }
+            let flow = exec_block(&mut s, &mut m, &built.block);
+            assert!(
+                matches!(flow, Flow::Goto { key: 0x1004, .. }),
+                "{word:#010x}: {flow:?}\n{}",
+                built.block
+            );
+            let (want, fpsr) = host(regs);
+            let (got, want) = if q {
+                (s.q(0), want)
+            } else {
+                (u128::from(s.d(0)), want & u128::from(u64::MAX))
+            };
+            let ctx = format!(
+                "{word:#010x} on {:#034x} {:#034x} {:#034x}",
+                regs[0], regs[1], regs[2]
+            );
+            assert_eq!(got, want, "{ctx}");
+            assert_eq!(s.fpscr & 0x9F, (fpsr & 0x9F) as u32, "flags of {ctx}");
+            assert_eq!(s.fpscr & !0x9F, mode, "FPSCR of {ctx}");
+        }
+    }
+}
+
+#[test]
+fn misc_integer_matches_the_host() {
+    let min8 = 0x8080_8080_8080_8080u128;
+    let min16 = 0x8000_8000_8000_8000u128;
+    let min32 = 0x8000_0000_8000_0000u128;
+    let min64 = 0x8000_0000_0000_0000u128;
+    let all1 = u128::MAX;
+    let extras: [[u128; 3]; 6] = [
+        [0, 0, 0],
+        [all1, 0, all1],
+        [0, 0, min8 | (min8 << 64)],
+        [0, 0, min16 | (min16 << 64)],
+        [0, 0, min32 | (min32 << 64)],
+        [0, 0, min64 | (min64 << 64)],
+    ];
+    check_cases(MISC_INT_CASES, 0x0015_C100_3333_0003, &extras);
+}
+
+#[test]
+fn pair_permutes_match_the_host() {
+    let mut rng = Rng(0x9A12_0000_4444_0004);
+    for &(word, q, host) in PAIR_CASES {
+        let mut m = FlatMemory::new(0x1000, 4);
+        m.put_words(0x1000, &[word]);
+        let built = build_block(&m, 0x1000, ItState::NONE, 1, &|_| false).unwrap();
+        for _ in 0..N {
+            let regs = [rng.vector(), rng.vector(), rng.vector()];
+            let mut s = GuestState::new();
+            s.r[15] = 0x1000;
+            for (i, &x) in regs.iter().enumerate() {
+                s.set_q(i, x);
+            }
+            let flow = exec_block(&mut s, &mut m, &built.block);
+            assert!(
+                matches!(flow, Flow::Goto { key: 0x1004, .. }),
+                "{word:#010x}: {flow:?}\n{}",
+                built.block
+            );
+            let (want_d, want_m) = host(regs);
+            let (got_d, got_m, wd, wm) = if q {
+                (s.q(0), s.q(2), want_d, want_m)
+            } else {
+                (
+                    u128::from(s.d(0)),
+                    u128::from(s.d(4)),
+                    want_d & u128::from(u64::MAX),
+                    want_m & u128::from(u64::MAX),
+                )
+            };
+            let ctx = format!(
+                "{word:#010x} on {:#034x} {:#034x} {:#034x}",
+                regs[0], regs[1], regs[2]
+            );
+            assert_eq!(got_d, wd, "d of {ctx}");
+            assert_eq!(got_m, wm, "m of {ctx}");
+            assert_eq!(s.q(1), regs[1], "q1 preserved in {ctx}");
+            if !q {
+                assert_eq!(s.q(0) >> 64, regs[0] >> 64, "d high half of {ctx}");
+                assert_eq!(s.q(2) >> 64, regs[2] >> 64, "m high half of {ctx}");
+            }
+        }
+    }
+}
+
+#[test]
+fn f16_conversions_match_the_host() {
+    const F16_EDGES: [u16; 16] = [
+        0x0000, 0x8000, 0x0001, 0x8001, 0x03FF, 0x0400, 0x3C00, 0xBC00, 0x7BFF, 0xFBFF, 0x7C00,
+        0xFC00, 0x7C01, 0x7E00, 0xFE00, 0xFFFF,
+    ];
+    let mut rng = Rng(0xF160_C000_5555_0005);
+    for &(word, out_q, host) in F16_CASES {
+        let mut m = FlatMemory::new(0x1000, 4);
+        m.put_words(0x1000, &[word]);
+        let built = build_block(&m, 0x1000, ItState::NONE, 1, &|_| false).unwrap();
+        for ahp in [false, true] {
+            let fpcr_std = if ahp { 0x0700_0000u64 } else { 0x0300_0000u64 };
+            for _ in 0..N {
+                let src = if out_q {
+                    // f16 -> f32: 4 half-precision lanes in low 64 bits
+                    let mut v = 0u128;
+                    for i in 0..4 {
+                        let lane = match rng.next() % 4 {
+                            0 => F16_EDGES[(rng.next() as usize) % F16_EDGES.len()],
+                            _ => rng.next() as u16,
+                        };
+                        v |= u128::from(lane) << (16 * i);
+                    }
+                    v
+                } else {
+                    rng.floats(false)
+                };
+                let regs = [rng.vector(), rng.vector(), src];
+                let mut s = GuestState::new();
+                s.r[15] = 0x1000;
+                // Random RMode/FZ/DN must be ignored by standard mode; AHP must be preserved.
+                s.fpscr = ((rng.next() as u32) & 0x03C0_0000) | if ahp { 1 << 26 } else { 0 };
+                let mode = s.fpscr;
+                for (i, &x) in regs.iter().enumerate() {
+                    s.set_q(i, x);
+                }
+                let flow = exec_block(&mut s, &mut m, &built.block);
+                assert!(
+                    matches!(flow, Flow::Goto { key: 0x1004, .. }),
+                    "{word:#010x}: {flow:?}\n{}",
+                    built.block
+                );
+                let (want, fpsr) = host(regs, fpcr_std);
+                let (got, want) = if out_q {
+                    (s.q(0), want)
+                } else {
+                    (u128::from(s.d(0)), want & u128::from(u64::MAX))
+                };
+                let ctx = format!("{word:#010x} ahp={ahp} on {src:#034x}");
+                assert_eq!(got, want, "{ctx}");
+                assert_eq!(s.fpscr & 0x9F, (fpsr & 0x9F) as u32, "flags of {ctx}");
+                assert_eq!(s.fpscr & !0x9F, mode, "FPSCR of {ctx}");
+                if !out_q {
+                    assert_eq!(s.q(0) >> 64, regs[0] >> 64, "high half of {ctx}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_and_swp_aliasing() {
+    // vmul.i16 q0, q0, d0[1] (d == n == m)
+    // Encoding verified via clang/llvm-objdump:
+    //   vmul.i16 q0, q0, d0[1] = 0xF390_0848
+    //   vswp d0, d0            = 0xF3B2_0000
+    let mut m = FlatMemory::new(0x1000, 8);
+    m.put_words(0x1000, &[0xF390_0848, 0xF3B2_0000]);
+    let built = build_block(&m, 0x1000, ItState::NONE, 2, &|_| false).unwrap();
+    let lanes = [3u16, 5, 7, 11, 13, 17, 19, 23];
+    let mut q0 = 0u128;
+    for (i, &v) in lanes.iter().enumerate() {
+        q0 |= u128::from(v) << (16 * i);
+    }
+    let mut want = 0u128;
+    for (i, &v) in lanes.iter().enumerate() {
+        want |= u128::from(v.wrapping_mul(5)) << (16 * i);
+    }
+    let mut s = GuestState::new();
+    s.r[15] = 0x1000;
+    s.set_q(0, q0);
+    let flow = exec_block(&mut s, &mut m, &built.block);
+    assert!(matches!(flow, Flow::Goto { key: 0x1008, .. }), "{flow:?}");
+    assert_eq!(s.q(0), want);
+}

@@ -546,18 +546,27 @@ pub enum VForm {
     ImmNarrow { amount: u8 },
     /// Lengthening shift (or `VMOVL`) by immediate: `V64` input to `V128` result.
     ImmLong { amount: u8 },
+    /// Narrowing one-operand form: `V128` input to `V64` result (`VMOVN`, `VQMOVN`, `VQMOVUN`, `VCVT.F16.F32`).
+    Narrow,
+    /// Lengthening one-operand form: `V64` input to `V128` result (`VCVT.F32.F16`).
+    Long,
+    /// Two-register permute half (`VTRN`, `VUZP`, `VZIP`): `a` is the old `d`, `b` is the old `m`; `!high` computes
+    /// the new `d`, `high` the new `m`.
+    Pair { q: bool, high: bool },
 }
 
 impl VForm {
     /// The types of the result and of `a`, `b` and `acc`.
     pub const fn types(self) -> [Type; 4] {
         match self {
-            VForm::Same { q } | VForm::Imm { q, .. } => [vec_type(q); 4],
+            VForm::Same { q } | VForm::Imm { q, .. } | VForm::Pair { q, .. } => [vec_type(q); 4],
             VForm::Diff(VDiff::Long) => [Type::V128, Type::V64, Type::V64, Type::V128],
             VForm::Diff(VDiff::Wide) => [Type::V128, Type::V128, Type::V64, Type::V128],
             VForm::Diff(VDiff::Narrow) => [Type::V64, Type::V128, Type::V128, Type::V64],
-            VForm::ImmNarrow { .. } => [Type::V64, Type::V128, Type::V64, Type::V64],
-            VForm::ImmLong { .. } => [Type::V128, Type::V64, Type::V64, Type::V128],
+            VForm::ImmNarrow { .. } | VForm::Narrow => {
+                [Type::V64, Type::V128, Type::V64, Type::V64]
+            }
+            VForm::ImmLong { .. } | VForm::Long => [Type::V128, Type::V64, Type::V64, Type::V128],
         }
     }
 }
@@ -2429,6 +2438,145 @@ mod tests {
             }
             .signature(&mixed)
             .is_err()
+        );
+    }
+
+    #[test]
+    fn neon_ir_checks_misc_and_f16_forms() {
+        use crate::decode::{VElem, VKind, VOp};
+        let mixed = |v: Value| match v.0 {
+            0 => Some(Type::V64),
+            1 => Some(Type::V128),
+            _ => None,
+        };
+
+        // VForm::Narrow: V128 -> V64, no b or acc
+        for (op, elem) in [
+            (
+                VOp::Movn,
+                VElem {
+                    kind: VKind::Int,
+                    size: 16,
+                },
+            ),
+            (
+                VOp::Qmovn,
+                VElem {
+                    kind: VKind::Signed,
+                    size: 32,
+                },
+            ),
+            (
+                VOp::Qmovun,
+                VElem {
+                    kind: VKind::Signed,
+                    size: 64,
+                },
+            ),
+            (
+                VOp::F32ToF16,
+                VElem {
+                    kind: VKind::Float,
+                    size: 16,
+                },
+            ),
+        ] {
+            let narrow = |a, b| Op::Neon {
+                op,
+                elem,
+                form: VForm::Narrow,
+                a,
+                b,
+                acc: None,
+            };
+            assert_eq!(
+                narrow(Value(1), None).signature(&mixed).unwrap(),
+                vec![Type::V64]
+            );
+            assert!(narrow(Value(0), None).signature(&mixed).is_err());
+            assert!(narrow(Value(1), Some(Value(0))).signature(&mixed).is_err());
+        }
+
+        // VForm::Long: V64 -> V128
+        let f16_to_f32 = |a| Op::Neon {
+            op: VOp::F16ToF32,
+            elem: VElem {
+                kind: VKind::Float,
+                size: 16,
+            },
+            form: VForm::Long,
+            a,
+            b: None,
+            acc: None,
+        };
+        assert_eq!(
+            f16_to_f32(Value(0)).signature(&mixed).unwrap(),
+            vec![Type::V128]
+        );
+        assert!(f16_to_f32(Value(1)).signature(&mixed).is_err());
+
+        // VForm::Pair: requires b, rejects acc, rejects D-form Uzp/Zip on 32-bit lanes
+        for op in [VOp::Trn, VOp::Uzp, VOp::Zip] {
+            let pair = |q, size, b, acc| Op::Neon {
+                op,
+                elem: VElem {
+                    kind: VKind::Int,
+                    size,
+                },
+                form: VForm::Pair { q, high: false },
+                a: if q { Value(1) } else { Value(0) },
+                b,
+                acc,
+            };
+            assert_eq!(
+                pair(true, 32, Some(Value(1)), None)
+                    .signature(&mixed)
+                    .unwrap(),
+                vec![Type::V128]
+            );
+            assert!(pair(true, 32, None, None).signature(&mixed).is_err());
+            assert!(
+                pair(true, 32, Some(Value(1)), Some(Value(1)))
+                    .signature(&mixed)
+                    .is_err()
+            );
+            if matches!(op, VOp::Uzp | VOp::Zip) {
+                assert!(
+                    pair(false, 32, Some(Value(0)), None)
+                        .signature(&mixed)
+                        .is_err()
+                );
+            } else {
+                assert_eq!(
+                    pair(false, 32, Some(Value(0)), None)
+                        .signature(&mixed)
+                        .unwrap(),
+                    vec![Type::V64]
+                );
+            }
+        }
+
+        // Padal requires b=None and acc=Some(...)
+        let padal = |b, acc| Op::Neon {
+            op: VOp::Padal,
+            elem: VElem {
+                kind: VKind::Signed,
+                size: 16,
+            },
+            form: VForm::Same { q: false },
+            a: Value(0),
+            b,
+            acc,
+        };
+        assert_eq!(
+            padal(None, Some(Value(0))).signature(&mixed).unwrap(),
+            vec![Type::V64]
+        );
+        assert!(padal(None, None).signature(&mixed).is_err());
+        assert!(
+            padal(Some(Value(0)), Some(Value(0)))
+                .signature(&mixed)
+                .is_err()
         );
     }
 }

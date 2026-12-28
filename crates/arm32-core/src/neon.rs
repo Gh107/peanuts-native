@@ -9,11 +9,12 @@
 //! FPSCR.QC. Floating point runs in the ARM standard FPSCR mode (default NaN, flush to zero, round to nearest; AHP
 //! kept) and raises the FPSCR's cumulative flags (spec §4.6).
 //!
-//! This stage holds the integer and bitwise operations of the three-register same-length form, the float ones, the
-//! float two-register forms (`VABS`, `VNEG`, compares with zero, the estimates, `VCVT` between f32 and integers,
-//! `VRINT*`), the fixed-point `VCVT`, the immediate shifts (same-length, narrowing and lengthening, plus `VMOVL` and
-//! max-shift `VSHLL`), and the three-register different-length forms (long, wide and narrow, except `VMULL.P64`).
-//! [`supported`] says which operations and shapes [`eval`] holds; lowering sends the rest to the fallback.
+//! This module holds the non-crypto Advanced SIMD forms: three-register same-length (integer, bitwise and f32),
+//! three-register different-length (long, wide and narrow, except `VMULL.P64`), by-scalar (via duplicated operand in
+//! `lower.rs`), immediate shifts (same-length, narrowing and lengthening, plus `VMOVL` and max-shift `VSHLL`),
+//! two-register misc (integer and f32), narrowing moves, pair permutes (`VTRN`, `VUZP`, `VZIP`), fixed-point `VCVT`,
+//! and `VCVT` between f32 and f16. [`supported`] says which operations and shapes [`eval`] holds; lowering sends the
+//! crypto forms and `VMULL.P64` to the fallback.
 
 use crate::decode::{FpRounding, VDiff, VElem, VKind, VOp};
 use crate::fp::{self, Format, Fp, Rounding};
@@ -45,12 +46,26 @@ pub const fn operand_shape(op: VOp, form: VForm) -> (bool, bool) {
                     | FloatToInt { .. }
                     | IntToFloat { .. }
                     | Rint { .. }
+                    | Rev64
+                    | Rev32
+                    | Rev16
+                    | Cls
+                    | Clz
+                    | Cnt
+                    | Mvn
+                    | Paddl
+                    | Padal
+                    | Qabs
+                    | Qneg
             );
-            let acc = matches!(op, Aba | Mla | Mls | Bsl | Bit | Bif | Fma | Fms);
+            let acc = matches!(op, Aba | Mla | Mls | Bsl | Bit | Bif | Fma | Fms | Padal);
             (!unary, acc)
         }
         VForm::Imm { .. } => (false, matches!(op, Sra | Rsra | Sri | Sli)),
-        VForm::ImmNarrow { .. } | VForm::ImmLong { .. } => (false, false),
+        VForm::ImmNarrow { .. } | VForm::ImmLong { .. } | VForm::Narrow | VForm::Long => {
+            (false, false)
+        }
+        VForm::Pair { .. } => (true, false),
         VForm::Diff(_) => (true, matches!(op, Abal | Mlal | Mlsl | Qdmlal | Qdmlsl)),
     }
 }
@@ -118,8 +133,21 @@ pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
         VForm::Diff(VDiff::Narrow) => {
             matches!(op, Addhn | Raddhn | Subhn | Rsubhn) && elem.kind == VKind::Int && int_16_64
         }
+        VForm::Narrow => match op {
+            Movn => elem.kind == VKind::Int && int_16_64,
+            Qmovn => signed_or_unsigned && int_16_64,
+            Qmovun => elem.kind == VKind::Signed && int_16_64,
+            F32ToF16 => elem.kind == VKind::Float && elem.size == 16,
+            _ => false,
+        },
+        VForm::Long => matches!(op, F16ToF32) && elem.kind == VKind::Float && elem.size == 16,
+        VForm::Pair { q, .. } => match op {
+            Trn => elem.kind == VKind::Int && int_8_32,
+            Uzp | Zip => elem.kind == VKind::Int && int_8_32 && (q || elem.size != 32),
+            _ => false,
+        },
         VForm::Same { q } => {
-            if matches!(op, And | Bic | Orr | Orn | Eor | Bsl | Bit | Bif) {
+            if matches!(op, And | Bic | Orr | Orn | Eor | Bsl | Bit | Bif | Mvn) {
                 return elem.kind != VKind::Float && int_8_64;
             }
             if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
@@ -176,6 +204,13 @@ pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
                 Hadd | Rhadd | Hsub | Abd | Aba | Max | Min | Mla | Mls | Ceq | Cge | Cgt | Tst => {
                     elem.kind != VKind::Poly && int_8_32
                 }
+                Rev64 | Clz | CeqZ => elem.kind == VKind::Int && int_8_32,
+                Rev32 => elem.kind == VKind::Int && matches!(elem.size, 8 | 16),
+                Rev16 | Cnt => elem.kind == VKind::Int && elem.size == 8,
+                Paddl | Padal => signed_or_unsigned && int_8_32,
+                Cls | Abs | Neg | Qabs | Qneg | CgtZ | CgeZ | CleZ | CltZ => {
+                    elem.kind == VKind::Signed && int_8_32
+                }
                 _ => false,
             }
         }
@@ -220,6 +255,30 @@ pub fn eval(
         }
         VForm::ImmNarrow { amount } => shift_narrow(op, elem, u32::from(amount), a, &mut qc),
         VForm::ImmLong { amount } => shift_long(op, elem, u32::from(amount), a),
+        VForm::Narrow => {
+            if op == F32ToF16 {
+                let mut fp = Fp::new(standard_fpscr(*fpscr));
+                let mut r = 0;
+                for i in 0..4 {
+                    let v = fp.convert(Format::F32, Format::F16, get(a, 32, i));
+                    r = put(r, 16, i, u128::from(v));
+                }
+                *fpscr |= fp.flags;
+                return Some(r);
+            }
+            narrow_move(op, elem, a, &mut qc)
+        }
+        VForm::Long => {
+            let mut fp = Fp::new(standard_fpscr(*fpscr));
+            let mut r = 0;
+            for i in 0..4 {
+                let v = fp.convert(Format::F16, Format::F32, get(a, 16, i));
+                r = put(r, 32, i, u128::from(v));
+            }
+            *fpscr |= fp.flags;
+            return Some(r);
+        }
+        VForm::Pair { q, high } => pair_permute(op, elem, q, high, a, b),
         VForm::Diff(shape) => diff(op, elem, shape, a, b, acc, &mut qc),
     };
     if qc {
@@ -251,6 +310,7 @@ fn integer(
         Bsl => Some((acc & a) | (!acc & b)),
         Bit => Some((a & b) | (acc & !b)),
         Bif => Some((acc & b) | (a & !b)),
+        Mvn => Some(!a),
         _ => None,
     };
     if let Some(r) = whole {
@@ -260,6 +320,36 @@ fn integer(
     let n = width / size;
     let signed = elem.kind == VKind::Signed;
     let lane = |x: u128, i: u32| ext(get(x, size, i), size, signed);
+    if matches!(op, Rev64 | Rev32 | Rev16) {
+        let chunk = match op {
+            Rev64 => 64,
+            Rev32 => 32,
+            _ => 16,
+        };
+        let per = chunk / size;
+        let mut r = 0;
+        for i in 0..n {
+            let base = (i / per) * per;
+            let j = base + (per - 1 - (i % per));
+            r = put(r, size, i, u128::from(get(a, size, j)));
+        }
+        return Some(r);
+    }
+    if matches!(op, Paddl | Padal) {
+        let out_size = 2 * size;
+        let n_out = width / out_size;
+        let mut r = 0;
+        for i in 0..n_out {
+            let sum = lane(a, 2 * i) + lane(a, 2 * i + 1);
+            let v = if op == Padal {
+                ext(get(acc, out_size, i), out_size, signed).wrapping_add(sum)
+            } else {
+                sum
+            };
+            r = put(r, out_size, i, v as u128);
+        }
+        return Some(r);
+    }
     if matches!(op, Pmax | Pmin | Padd) {
         // pairs of `a`, then pairs of `b`
         let mut r = 0;
@@ -304,6 +394,24 @@ fn integer(
             Cge => -i128::from(x >= y),
             Cgt => -i128::from(x > y),
             Tst => -i128::from(get(a, size, i) & get(b, size, i) != 0),
+            Cls => {
+                let mut u = get(a, size, i);
+                if (u >> (size - 1)) & 1 != 0 {
+                    u = (!u) & ((1u64 << size) - 1);
+                }
+                i128::from((u << (64 - size)).leading_zeros().min(size) - 1)
+            }
+            Clz => i128::from((get(a, size, i) << (64 - size)).leading_zeros().min(size)),
+            Cnt => i128::from(get(a, 8, i).count_ones()),
+            Abs => x.abs(),
+            Neg => -x,
+            Qabs => sat(x.abs(), size, true, qc),
+            Qneg => sat(-x, size, true, qc),
+            CgtZ => -i128::from(x > 0),
+            CgeZ => -i128::from(x >= 0),
+            CeqZ => -i128::from(get(a, size, i) == 0),
+            CleZ => -i128::from(x <= 0),
+            CltZ => -i128::from(x < 0),
             // `VSHL Dd, Dm, Dn`: the value is `m` (`b`), the signed shift amount the low byte of `n` (`a`)
             Shl | Rshl | Qshl | Qrshl => {
                 let shift = i32::from(get(a, size, i) as u8 as i8);
@@ -524,6 +632,68 @@ fn shift_by(
             r
         }
     }
+}
+
+/// Narrowing moves (`VMOVN`, `VQMOVN`, `VQMOVUN`): `V128 -> V64`.
+fn narrow_move(op: VOp, elem: VElem, a: u128, qc: &mut bool) -> Option<u128> {
+    use VOp::*;
+    let in_size = u32::from(elem.size);
+    let out_size = in_size / 2;
+    let n = 128 / in_size;
+    let signed = elem.kind == VKind::Signed;
+    let mut r = 0;
+    for i in 0..n {
+        let src = get(a, in_size, i);
+        let v: u128 = match op {
+            Movn => u128::from(src),
+            Qmovn => sat(ext(src, in_size, signed), out_size, signed, qc) as u128,
+            Qmovun => sat(ext(src, in_size, true), out_size, false, qc) as u128,
+            _ => return None,
+        };
+        r = put(r, out_size, i, v);
+    }
+    Some(r)
+}
+
+/// One half of a two-register permute (`VTRN`, `VUZP`, `VZIP`). `a` is the old `d`, `b` is the old `m`; `!high`
+/// produces the new `d` (`trn1`/`uzp1`/`zip1`), `high` produces the new `m` (`trn2`/`uzp2`/`zip2`).
+fn pair_permute(op: VOp, elem: VElem, q: bool, high: bool, a: u128, b: u128) -> Option<u128> {
+    use VOp::*;
+    let width = if q { 128 } else { 64 };
+    let size = u32::from(elem.size);
+    let n = width / size;
+    let half = n / 2;
+    let mut r = 0;
+    match op {
+        Trn => {
+            let off = u32::from(high);
+            for p in 0..half {
+                r = put(r, size, 2 * p, u128::from(get(a, size, 2 * p + off)));
+                r = put(r, size, 2 * p + 1, u128::from(get(b, size, 2 * p + off)));
+            }
+        }
+        Uzp => {
+            let off = u32::from(high);
+            for i in 0..n {
+                let idx = 2 * i + off;
+                let v = if idx < n {
+                    get(a, size, idx)
+                } else {
+                    get(b, size, idx - n)
+                };
+                r = put(r, size, i, u128::from(v));
+            }
+        }
+        Zip => {
+            let base = if high { half } else { 0 };
+            for p in 0..half {
+                r = put(r, size, 2 * p, u128::from(get(a, size, base + p)));
+                r = put(r, size, 2 * p + 1, u128::from(get(b, size, base + p)));
+            }
+        }
+        _ => return None,
+    }
+    Some(r)
 }
 
 /// Same-length integer shifts by immediate (`VSHR`, `VSRA`, `VRSHR`, `VRSRA`, `VSRI`, `VSLI`, `VSHL`, `VQSHL`,

@@ -14,12 +14,12 @@
 //!   check word alignment first (spec §4.5).
 //! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
 //!
-//! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
-//! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Of Advanced SIMD it lowers
-//! what [`neon::supported`] holds (the integer, bitwise and f32 three-register forms, the f32 two-register forms, the
-//! fixed-point `VCVT`, immediate shifts including `VMOVL` and max-shift `VSHLL`, and the long/wide/narrow forms except
-//! `VMULL.P64`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
-//! `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
+//! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter, VFP (spec §4.6:
+//! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR), and all non-crypto Advanced
+//! SIMD forms: what [`neon::supported`] holds (three-register same-length and different-length forms except
+//! `VMULL.P64`, by-scalar, immediate shifts, two-register misc, narrowing moves, pair permutes, fixed-point `VCVT`,
+//! and f32↔f16 `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. Crypto,
+//! `VMULL.P64`, CRC32 and `Op::Unknown` end the block with `Halt Fallback` (spec §6.5 reasons 1 and 3).
 
 use crate::decode::{
     Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
@@ -1153,6 +1153,16 @@ impl Lower<'_> {
                 n,
                 m,
             } => self.neon_diff(op, elem, shape, d, n, m),
+            D::VScalar {
+                op,
+                elem,
+                q,
+                long,
+                d,
+                n,
+                m,
+                index,
+            } => self.neon_scalar(op, elem, q, long, d, n, m, index),
             D::VThree {
                 op,
                 elem,
@@ -1161,13 +1171,7 @@ impl Lower<'_> {
                 n,
                 m,
             } => self.neon_three(op, elem, q, d, n, m),
-            D::VMisc { op, elem, q, d, m } => {
-                if op == VOp::Shll {
-                    self.neon_shift(op, elem, q, d, m, elem.size)
-                } else {
-                    self.neon_unary(op, elem, VForm::Same { q }, d, m)
-                }
-            }
+            D::VMisc { op, elem, q, d, m } => self.neon_misc(op, elem, q, d, m),
             D::VShift {
                 op,
                 elem,
@@ -1711,15 +1715,106 @@ impl Lower<'_> {
         })
     }
 
-    /// A one-operand form of the same length: `d = op(m)`, with `form` giving any immediate.
-    fn neon_unary(&mut self, op: VOp, elem: VElem, form: VForm, d: u8, m: u8) -> End {
-        let q = matches!(form, VForm::Same { q: true } | VForm::Imm { q: true, .. });
+    /// Two-register miscellaneous forms, narrowing moves, `VCVT` between f32 and f16, `VSWP`, pair permutes
+    /// (`VTRN`, `VUZP`, `VZIP`), and max-shift `VSHLL`.
+    fn neon_misc(&mut self, op: VOp, elem: VElem, q: bool, d: u8, m: u8) -> End {
+        match op {
+            VOp::Shll => self.neon_shift(op, elem, q, d, m, elem.size),
+            VOp::Swp => {
+                let vd = self.vget(q, d);
+                let vm = self.vget(q, m);
+                self.vset(q, d, vm);
+                self.vset(q, m, vd);
+                End::None
+            }
+            VOp::Trn | VOp::Uzp | VOp::Zip => {
+                let lo_form = VForm::Pair { q, high: false };
+                let hi_form = VForm::Pair { q, high: true };
+                if !neon::supported(op, elem, lo_form) {
+                    return self.fallback(fallback::NO_LOWERING);
+                }
+                let vd = self.vget(q, d);
+                let vm = self.vget(q, m);
+                let r_d = self.neon(op, elem, lo_form, vd, Some(vm), None);
+                let r_m = self.neon(op, elem, hi_form, vd, Some(vm), None);
+                self.vset(q, d, r_d);
+                self.vset(q, m, r_m);
+                End::None
+            }
+            VOp::Movn | VOp::Qmovn | VOp::Qmovun | VOp::F32ToF16 => {
+                let form = VForm::Narrow;
+                if !neon::supported(op, elem, form) {
+                    return self.fallback(fallback::NO_LOWERING);
+                }
+                let a = self.vget(true, m);
+                let r = self.neon(op, elem, form, a, None, None);
+                self.vset(false, d, r);
+                End::None
+            }
+            VOp::F16ToF32 => {
+                let form = VForm::Long;
+                if !neon::supported(op, elem, form) {
+                    return self.fallback(fallback::NO_LOWERING);
+                }
+                let a = self.vget(false, m);
+                let r = self.neon(op, elem, form, a, None, None);
+                self.vset(true, d, r);
+                End::None
+            }
+            _ => {
+                let form = VForm::Same { q };
+                if !neon::supported(op, elem, form) {
+                    return self.fallback(fallback::NO_LOWERING);
+                }
+                let (_, needs_acc) = neon::operand_shape(op, form);
+                let a = self.vget(q, m);
+                let acc = needs_acc.then(|| self.vget(q, d));
+                let r = self.neon(op, elem, form, a, None, acc);
+                self.vset(q, d, r);
+                End::None
+            }
+        }
+    }
+
+    /// By-scalar forms (`Qd/Dd = op(Qn/Dn, Dm[index])` and long `Qd = op(Dn, Dm[index])`): duplicates the scalar
+    /// lane into a temporary vector of operand `b`'s width and delegates to [`Op::Neon`].
+    #[allow(clippy::too_many_arguments)]
+    fn neon_scalar(
+        &mut self,
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        long: bool,
+        d: u8,
+        n: u8,
+        m: u8,
+        index: u8,
+    ) -> End {
+        let form = if long {
+            VForm::Diff(VDiff::Long)
+        } else {
+            VForm::Same { q }
+        };
         if !neon::supported(op, elem, form) {
             return self.fallback(fallback::NO_LOWERING);
         }
-        let a = self.vget(q, m);
-        let r = self.neon(op, elem, form, a, None, None);
-        self.vset(q, d, r);
+        let [r_t, a_t, b_t, acc_t] = form.types();
+        let (_, needs_acc) = neon::operand_shape(op, form);
+        let a = self.vget(a_t == Type::V128, n);
+        let sm = self.vget(false, m);
+        let lane = self.b.value(Op::VGetLane {
+            size: elem.size,
+            index,
+            vec: sm,
+        });
+        let b = self.b.value(Op::VDup {
+            q: b_t == Type::V128,
+            size: elem.size,
+            value: lane,
+        });
+        let acc = needs_acc.then(|| self.vget(acc_t == Type::V128, d));
+        let r = self.neon(op, elem, form, a, Some(b), acc);
+        self.vset(r_t == Type::V128, d, r);
         End::None
     }
 

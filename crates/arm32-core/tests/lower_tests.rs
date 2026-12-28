@@ -330,11 +330,11 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); the by-scalar forms are not
-    // lowered yet
-    let vmul = t32(0xEF91, 0x0842, 0x2000, ItState(0x08)); // vmuleq.i16 d0, d1, d2[0], the last IT slot
-    let Terminator::If { then, .. } = &vmul.term else {
-        panic!("{:?}", vmul.term)
+    // a conditional Op::Unknown falls back only when its condition holds (spec §4.8); all non-crypto Advanced SIMD
+    // forms are lowered now
+    let unk = t32(0xEC90, 0x0B05, 0x2000, ItState(0x08)); // fldmiax r0, {d0, d1} (eq), the last IT slot
+    let Terminator::If { then, .. } = &unk.term else {
+        panic!("{:?}", unk.term)
     };
     assert!(matches!(
         **then,
