@@ -752,12 +752,62 @@ enum LookupOutcome {
     InPassBypass,
 }
 
+const SHADER_BYPASS_SLOTS: usize = 64;
+const SHADER_BYPASS_MIN_MISSES: u32 = 32;
+
+/// Fixed-size direct-mapped hit/miss tracker that skips high-churn shaders (<20% hit rate).
+#[derive(Clone, Copy, Debug, Default)]
+struct ShaderStat {
+    key: u64,
+    hits: u32,
+    misses: u32,
+}
+
+impl ShaderStat {
+    const fn empty() -> Self {
+        Self {
+            key: 0,
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    #[inline]
+    fn bypassed(&self, key: u64) -> bool {
+        self.key == key
+            && self.misses >= SHADER_BYPASS_MIN_MISSES
+            && self.hits.saturating_mul(4) < self.misses
+    }
+
+    #[inline]
+    fn note(&mut self, key: u64, hit: bool) {
+        if self.key != key {
+            self.key = key;
+            self.hits = 0;
+            self.misses = 0;
+        }
+        if hit {
+            self.hits = self.hits.saturating_add(1);
+        } else {
+            self.misses = self.misses.saturating_add(1);
+        }
+    }
+}
+
+#[inline]
+fn shader_stat_slot(shader_key: u64) -> usize {
+    let h = shader_key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((h >> 32) as usize) & (SHADER_BYPASS_SLOTS - 1)
+}
+
 /// Per-stage descriptor reuse cache paired with last-pushed descriptor state.
 pub struct BindReuseCache {
     /// Lazily allocated flat `[stage][bucket][way]` table (`PN_VKB_REUSE_TOTAL_SLOTS` entries) so
     /// `const fn new()` stays tiny in `.bss` and never puts the full table on the stack.
     slots: Vec<StageSlot>,
     push: [PushState; 2],
+    /// Direct-mapped per-`shader_key` hit/miss tracker for adaptive bypass on low-hit-rate shaders.
+    shader_stats: [ShaderStat; SHADER_BYPASS_SLOTS],
     /// Open render pass's attachment `vka_img*` pointers (from `rp_begin` / cleared in `rp_end`).
     fb_imgs: [u64; PN_VKB_REUSE_MAX_FB],
     fb_count: usize,
@@ -800,6 +850,7 @@ impl BindReuseCache {
         Self {
             slots: Vec::new(),
             push: [EMPTY_PUSH; 2],
+            shader_stats: [ShaderStat::empty(); SHADER_BYPASS_SLOTS],
             fb_imgs: [0; PN_VKB_REUSE_MAX_FB],
             fb_count: 0,
             scratch_imgs: Vec::new(),
@@ -894,6 +945,7 @@ impl BindReuseCache {
         self.stage_buf_count = [0; PN_VKB_REUSE_STAGES];
         self.stage_has_buf = 0;
         self.fb_count = 0;
+        self.shader_stats = [ShaderStat::empty(); SHADER_BYPASS_SLOTS];
         self.invalidate_push(-1);
     }
 
@@ -1034,8 +1086,14 @@ impl BindReuseCache {
             self.stats.bypass += 1;
             return LookupOutcome::Miss;
         }
+        let stat_idx = shader_stat_slot(key.shader_key);
+        if self.shader_stats[stat_idx].bypassed(key.shader_key) {
+            self.stats.bypass += 1;
+            return LookupOutcome::Miss;
+        }
         let cur = self.epoch;
         if cur == 0 || self.slots.is_empty() {
+            self.shader_stats[stat_idx].note(key.shader_key, false);
             self.stats.misses += 1;
             return LookupOutcome::Miss;
         }
@@ -1053,16 +1111,19 @@ impl BindReuseCache {
                 }
                 let n = slot.entries.len();
                 if n > out_cap {
+                    self.shader_stats[stat_idx].note(key.shader_key, false);
                     self.stats.misses += 1;
                     return LookupOutcome::Miss;
                 }
                 on_hit(&slot.entries);
                 self.tick = self.tick.wrapping_add(1);
                 slot.last_use = self.tick;
+                self.shader_stats[stat_idx].note(key.shader_key, true);
                 self.stats.hits += 1;
                 return LookupOutcome::Hit(n, slot.entry_gen);
             }
         }
+        self.shader_stats[stat_idx].note(key.shader_key, false);
         self.stats.misses += 1;
         LookupOutcome::Miss
     }
@@ -1144,6 +1205,9 @@ impl BindReuseCache {
         fill_imgs: impl FnOnce(&mut Vec<u64>),
     ) -> u64 {
         if stage >= PN_VKB_REUSE_STAGES {
+            return 0;
+        }
+        if self.shader_stats[shader_stat_slot(key.shader_key)].bypassed(key.shader_key) {
             return 0;
         }
         fill_imgs(&mut self.scratch_imgs);
@@ -3674,5 +3738,48 @@ mod tests {
         assert!(c.lookup(true, 0, &k_a, &r_a, &mut out).is_none());
         assert!(c.lookup(true, 0, &k_b, &r_b, &mut out).is_some());
         assert_eq!(c.page_buckets[bucket].slots.len(), 1);
+    }
+
+    #[test]
+    fn adaptive_shader_bypass_triggers_below_20pct_and_resets() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+        let k_low = sample_key(0x9001);
+        let k_good = sample_key(0x9002);
+        let r = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x20000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let e = [sample_entries(1)[0]];
+
+        // 32 consecutive misses trigger bypass on k_low.
+        for _ in 0..SHADER_BYPASS_MIN_MISSES {
+            assert!(c.lookup(true, 0, &k_low, &r, &mut out).is_none());
+        }
+        // Storing while bypassed is skipped (returns 0), and lookups count as bypass.
+        assert_eq!(c.store(0, &k_low, &r, &e), 0);
+        let bypass_before = c.stats.bypass;
+        assert!(c.lookup(true, 0, &k_low, &r, &mut out).is_none());
+        assert_eq!(c.stats.bypass, bypass_before + 1);
+
+        // k_good with 25% hit rate (10 hits / 32 misses -> 10*4 >= 32) stays active.
+        assert!(c.store(0, &k_good, &r, &e) > 0);
+        for _ in 0..10 {
+            assert!(c.lookup(true, 0, &k_good, &r, &mut out).is_some());
+        }
+        let mut miss_k = k_good;
+        for i in 0..SHADER_BYPASS_MIN_MISSES {
+            miss_k.s_push = 100 + u64::from(i);
+            assert!(c.lookup(true, 0, &miss_k, &r, &mut out).is_none());
+        }
+        assert!(c.lookup(true, 0, &k_good, &r, &mut out).is_some());
+
+        // Reset clears bypass state.
+        c.reset();
+        assert!(c.store(0, &k_low, &r, &e) > 0);
     }
 }

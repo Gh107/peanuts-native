@@ -46,10 +46,28 @@ impl Completion {
         RECORDED.with(|r| r.borrow_mut().clear());
     }
 
-    /// Records an effect of the submission being recorded.
+    /// Records an effect of the submission being recorded. Coalesces duplicate uncounted constant
+    /// counter reports (`kind == 2 && v == 0 && !is_timestamp()`) for the same `(addr, r#type)`
+    /// within the same unbroken run of constant reports (never across events, timestamps, or
+    /// counted queries).
     pub fn post(&self, e: PnVkbEffect) {
-        RECORDED.with(|r| r.borrow_mut().push(e));
-        if crate::diag::on(PN_VKB_DIAG_ACCESS) {
+        let is_const_report = e.kind == 2 && e.v == 0 && !e.is_timestamp();
+        let dup = RECORDED.with(|r| {
+            let mut rec = r.borrow_mut();
+            if is_const_report {
+                for prev in rec.iter().rev().take(64) {
+                    if prev.kind != 2 || prev.v != 0 || prev.is_timestamp() {
+                        break;
+                    }
+                    if prev.addr == e.addr && prev.r#type == e.r#type {
+                        return true;
+                    }
+                }
+            }
+            rec.push(e);
+            false
+        });
+        if !dup && crate::diag::on(PN_VKB_DIAG_ACCESS) {
             // SAFETY: a valid effect.
             unsafe { pn_vkb_overlap_effect(&e) }
         }
@@ -454,5 +472,40 @@ mod tests {
         assert_eq!(all2.capacity(), all2.len());
         let cap_after = RECORDED.with(|r| r.borrow().capacity());
         assert_eq!(cap_after, cap_before);
+    }
+
+    #[test]
+    fn post_coalesces_duplicate_constant_reports_within_same_segment() {
+        let c = Completion::new();
+        c.begin();
+        let rep = |addr, r#type| PnVkbEffect {
+            kind: 2,
+            addr,
+            r#type,
+            ..PnVkbEffect::default()
+        };
+        let ev = PnVkbEffect {
+            kind: 1,
+            v: 7,
+            ..PnVkbEffect::default()
+        };
+        c.post(rep(0x1000, 1));
+        c.post(rep(0x1000, 1)); // duplicate
+        c.post(rep(0x2000, 1)); // different addr
+        c.post(rep(0x1000, 1)); // duplicate within same constant run
+        c.post(rep(0x1000, 2)); // different type
+        c.post(ev); // breaks run
+        c.post(rep(0x1000, 1)); // must be kept after event
+        let (all, _) = c.commit(10, 10);
+        let all = all.expect("room");
+        assert_eq!(all.len(), 5);
+        assert_eq!(all[0].addr, 0x1000);
+        assert_eq!(all[0].r#type, 1);
+        assert_eq!(all[1].addr, 0x2000);
+        assert_eq!(all[2].addr, 0x1000);
+        assert_eq!(all[2].r#type, 2);
+        assert_eq!(all[3].kind, 1);
+        assert_eq!(all[4].addr, 0x1000);
+        assert_eq!(all[4].r#type, 1);
     }
 }

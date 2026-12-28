@@ -1126,6 +1126,28 @@ pub unsafe extern "C" fn pn_vkb_instance_coalesce(
         record_reject(RejectReason::BadDrawFields);
         return 1;
     }
+    // Check cheap draw-record compatibility before acquiring program/shader locks in
+    // `derive_state_flags`: rejects mismatches without lock contention.
+    let pre_flags = PN_VKB_INST_ENABLED | PN_VKB_INST_STATE_KNOWN | extra_flags;
+    let next_ptr = record.wrapping_add(first.size as usize);
+    let pre_check = match first.op {
+        // SAFETY: both records were validated against `MIN_DRAW_REC`.
+        OP_DRAW => unsafe {
+            let cur_d = read_draw(record, first.size);
+            let next_d = read_draw(next_ptr, next.size);
+            check_merge_draw(&cur_d, &next_d, pre_flags)
+        },
+        // SAFETY: both records were validated against `MIN_DRAW_IDX_REC`.
+        _ => unsafe {
+            let cur_d = read_draw_idx(record, first.size);
+            let next_d = read_draw_idx(next_ptr, next.size);
+            check_merge_draw_idx(&cur_d, &next_d, pre_flags)
+        },
+    };
+    if let Err(reason) = pre_check {
+        record_reject(reason);
+        return 1;
+    }
     // SAFETY: state and prog_serials are non-null and readable per contract.
     let (st, serials) = unsafe { (&*state, &*prog_serials.cast::<[u64; 5]>()) };
     let flags = derive_state_flags(st, serials, extra_flags);
@@ -2170,5 +2192,59 @@ mod tests {
         assert_eq!(f1 & PN_VKB_INST_STATE_KNOWN, 0);
         let f2 = derive_state_flags(&st, &[serial_missing; 5], 0);
         assert_eq!(f2 & PN_VKB_INST_STATE_KNOWN, 0);
+    }
+
+    #[test]
+    fn coalesce_rejects_mismatched_draws_before_program_lookup() {
+        let mut buf = Vec::new();
+        let d0: PDrawIdx = unsafe { MaybeUninit::zeroed().assume_init() };
+        let d0 = PDrawIdx {
+            prim: 4,
+            itype: 1,
+            count: 60,
+            ibuf: 0x1000,
+            base_vertex: 0,
+            instances: 1,
+            base_instance: 0,
+            ..d0
+        };
+        let d1 = PDrawIdx {
+            count: 90,
+            base_instance: 1,
+            ..d0
+        };
+        let end = OpHdr { op: OP_END, size: 8 };
+        push_rec(&mut buf, OP_DRAW_IDX, &d0);
+        push_rec(&mut buf, OP_DRAW_IDX, &d1);
+        // SAFETY: plain integer header.
+        unsafe {
+            buf.extend_from_slice(std::slice::from_raw_parts(
+                (&end as *const OpHdr).cast::<u8>(),
+                size_of::<OpHdr>(),
+            ));
+        }
+        // State is zeroed and program serials are all 0 (would otherwise return StateUnknown).
+        // Because the cheap field check runs first, this must reject with FirstOrCountMismatch.
+        let before = REJECT_REASONS[RejectReason::FirstOrCountMismatch as usize].load(Relaxed);
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let serials = [0u64; 5];
+        let mut out: PDrawIdx = unsafe { MaybeUninit::zeroed().assume_init() };
+        let mut adv = 99usize;
+        let merged = unsafe {
+            pn_vkb_instance_coalesce(
+                buf.as_ptr(),
+                &st,
+                serials.as_ptr(),
+                0,
+                (&mut out as *mut PDrawIdx).cast::<c_void>(),
+                &mut adv,
+            )
+        };
+        assert_eq!(merged, 1);
+        assert_eq!(adv, 0);
+        assert_eq!(
+            REJECT_REASONS[RejectReason::FirstOrCountMismatch as usize].load(Relaxed),
+            before + 1
+        );
     }
 }
