@@ -1,11 +1,6 @@
-// Frame generation in the present (Lossless Scaling's LSFG, ported from Eden in engine/gfx/vk_android/lsfg, GPL-3.0-or-later): the present thread hands each game frame here
-// before it presents it (vka_fg_frame, one call in vka_present.c present_main). The frame's picture (the window texture's crop) is copied into the chain's input, the shared
-// passes run, and the generated frames between the previous game frame and this one are written to images of their own, which the present shows before the game frame,
-// each held for an equal share of the game's measured frame interval (display timing). The work is one command buffer per game frame on the replay's queue: it waits for the
-// frame's own timeline value as the present does, and the presents after it read the outputs in queue order behind a full barrier. Off by default; the user's own
-// Lossless.dll (the launcher finds it and passes DM_LSFG_DLL) is read once. Without NX_LSFG (a build without the GPL folder) every call reports "not in this build".
-// Settings: DM_LSFG=1, DM_LSFG_MULT=2..4, DM_LSFG_TARGET=0|fps, DM_LSFG_FLOW=0 (auto: the optical flow at the game's own resolution) or 25..100 (%), changed while running by
-// nxhost_framegen_set (the launcher's in-game settings). What makes the generated frames is a backend (vka_fg_backend.h, picked once by DM_FG_BACKEND); the rest is shared
+// LSFG (Eden, GPL-3.0-or-later) and the other vka_fg_backend.h generators run on the present thread.
+// One submission waits for the game frame and writes the intermediate images. Later presents read them
+// in queue order, so a backend switch or resize must drain that queue before releasing any of them.
 #include "vka.h"
 #include "../../include/pn_rt_env.h"
 #include "vk_android.h"
@@ -78,16 +73,6 @@ int nxhost_framegen_status(char *buf, int n) {
 }
 
 #ifndef NX_LSFG
-int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
-                 double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period, uint64_t *wait_ns) {
-    (void)serial; (void)crop; (void)period; (void)fence; (void)format; (void)acq_s; (void)game_wait_s; (void)gen;
-    settings_init();
-    *hold = 0;
-    *out_period = 0;
-    *wait_ns = 0;
-    if (atomic_load(&g_on) > 0) { atomic_store(&g_state, -1); reason("%s", "not in this build (built without NX_LSFG)"); vka_fps_fg(-1, 1); }
-    return 0;
-}
 const char *nxhost_framegen_backend(void) { return ""; }
 void nxhost_framegen_backend_set(const char *name) { (void)name; }
 #else
@@ -238,13 +223,12 @@ static int load(void) {
     return 0;
 }
 
-// A refused submit can leave even a built chain unusable. Keep its owner and
-// all references until idle, without spending the hang timeout every frame.
-static uint64_t retry_teardown;
+static uint64_t retry_teardown;   // Keep the old chain until idle, even after a refused submit.
 static int teardown(void) {
     if (!F.built && !F.out[0]) return 1;
-    if (!vka_hung() && now_ns() < retry_teardown) return 0;
-    if (!vka_queue_idle() && !vka_hung()) {
+    if (now_ns() < retry_teardown) return 0;
+    int idle = vka_queue_idle();
+    if (!idle) {
         retry_teardown = now_ns() + 1000000000ull;
         return 0;
     }
@@ -263,7 +247,7 @@ static int teardown(void) {
 }
 
 // An output as a vka_img, so the present shows it as it shows the window texture (blit or the rotated copy) and keeps it alive while it reads it
-static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) {
+vka_img *vka_fg_image_new(VkExtent2D e, int i, VkImageView *view) {
     vka_img *im = calloc(1, sizeof *im);
     if (!im) return NULL;
     im->serial = 0xF6000000ull + (uint64_t)i; im->refs = 1; im->inited = 1; im->gpu_owned = 1;
@@ -284,11 +268,7 @@ static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) {
     if (r) { VRED("frame generation: output image %ux%u: %d", e.width, e.height, r); vka_tex_drop(im); return NULL; }
     return im;
 }
-vka_img *vka_fg_image_new(VkExtent2D e, int i, VkImageView *view) { return out_new(e, i, view); }   // for a backend's own images (vka_fg_backend.h)
 
-// The window texture's own format when it shares an image of another format (vka_tex.c same_shape; vka_present.c present_fmt presents it through a view in that format),
-// else VK_FORMAT_UNDEFINED. Fire Emblem Fortune's Weave's RGBA8 window textures can lie over its A2B10G10R10 target's image when that image is still alive at their first
-// use: a blit reads the image's format, the chain got the RGBA8 bits as 10:10:10:2, and every generated frame was blue/violet noise while the game's own frames were clean.
 static VkFormat own_fmt(const vka_img *im, int format) {
     VkFormat own = (VkFormat)pn_tex_raw_unorm_twin(im->f.vk); vka_fmt wf;
     if (!format || !vka_fmt_of(format, &wf)) return VK_FORMAT_UNDEFINED;
@@ -298,16 +278,16 @@ static VkFormat own_fmt(const vka_img *im, int format) {
 }
 
 static int rebuild_now(VkExtent2D e, int flow) {
-    if (!teardown()) return 0;
-    for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; }
+    int idle = teardown();
+    if (!idle) return 0;
+    for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) if (!(F.out[i] = vka_fg_image_new(e, i, &F.out_view[i]))) { teardown(); return 0; }
     if (!F.be->build(e, flow, F.out, F.out_view)) { teardown(); return 0; }
     F.built = 1;
     F.ext = e;
     F.flow = flow;
     return 1;
 }
-// On the present thread, which the game's thread waits for: the gates' time stands still meanwhile (vka_gate_host_stall), or a GPU wait for the game's next signal
-// ran out during the chain's 327 ms and banned its event for the rest of the run
+// Pause gate timeouts while the game thread waits for the present thread to rebuild the chain.
 static int rebuild(VkExtent2D e, int flow) { vka_gate_host_stall(1); int ok = rebuild_now(e, flow); vka_gate_host_stall(0); return ok; }
 
 // DM_LSFG_DUMP=<n> (live; set it again to another value to dump again): the next n game frames that generate write their chain's images and their generated frames as
@@ -372,12 +352,18 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
 }
 
 static int fence_step(void *f) { return (int)vk.vkWaitForFences(V.dev, 1, (VkFence *)f, VK_TRUE, 100000000ull); }
+#endif
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period, uint64_t *wait_ns) {
     settings_init();
     *hold = 0;
     *out_period = 0;
     *wait_ns = 0;
+#ifndef NX_LSFG
+    (void)serial; (void)crop; (void)period; (void)fence; (void)format; (void)acq_s; (void)game_wait_s; (void)gen;
+    if (atomic_load(&g_on) > 0) { atomic_store(&g_state, -1); reason("%s", "not in this build (built without NX_LSFG)"); vka_fps_fg(-1, 1); }
+    return 0;
+#else
     if (vka_hung()) return 0;
     int raw_flow = atomic_load(&g_flow);
     int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_live_lsfg_flow_pct();
@@ -438,7 +424,6 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         vka_tex_drop(im); F.pacer.warm_streak = 0; atomic_store(&g_state, 2); vka_fps_fg(2, 1); return 0;
     }
     // A window texture over an image of another format: copied bit for bit (both 32-bit formats, one sample) into the RGBA8 input (lsfg_chain.c LSFG_FORMAT), so the chain reads it in its own format.
-    // Any other format has no such copy into the input: no frame generated
     VkFormat wv = own_fmt(im, format);
     if (wv && (wv != VK_FORMAT_R8G8B8A8_UNORM || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) || !(im->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))) {
         VRED_ONCE("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu) and cannot be copied into the chain in its own format: not generating",
@@ -449,7 +434,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
     if (!F.built || F.ext.width != e.width || F.ext.height != e.height || (F.be->uses_flow && F.flow != flow)) {
-        if (!rebuild(e, flow)) { vka_tex_drop(im); if (retry_teardown) return 0; unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
+        int rebuilt = rebuild(e, flow);
+        if (retry_teardown) { vka_tex_drop(im); return 0; }
+        if (!rebuilt) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
     F.pacer.min_base = (float)FG_LIVE_U32(lsfg_min_fps, 30u);   // its floor (live)
@@ -547,5 +534,5 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     was_capped = st2 == 2 && capped;
     vka_fps_fg(st2, (int)ng + 1);
     return (int)ng;
-}
 #endif
+}
