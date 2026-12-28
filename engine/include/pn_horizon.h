@@ -2083,6 +2083,19 @@ typedef struct PnNspToc {
 } PnNspToc;
 
 /**
+ * The two graphics scale queries must agree with the scale used for notifications.
+ */
+typedef struct PnOeGraphics {
+    int32_t scale;
+    uint32_t parameters;
+} PnOeGraphics;
+
+typedef struct PnOeResolution {
+    int32_t width;
+    int32_t height;
+} PnOeResolution;
+
+/**
  * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
  */
 typedef struct PnOeQueue {
@@ -4777,6 +4790,13 @@ bool pn_hz_nsp_toc(const struct PnNspFile *file,
                    struct PnNspToc *toc,
                    char *why,
                    size_t why_size);
+
+struct PnOeGraphics pn_hz_oe_graphics(int32_t setting, int32_t mode);
+
+/**
+ * Default display resolution follows operation mode even with an explicit graphics scale.
+ */
+struct PnOeResolution pn_hz_oe_resolution(int32_t mode);
 
 /**
  * Pushes `msg` into `q`, coalescing 15/30/31/300 at their first queued position.
