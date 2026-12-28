@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_net.c.
+// Select timeout rounding follows seedds and Santiago Pineda, nxnative ac3bd9e03d (MIT).
 //! The eventfds a game makes through `nn::socket` (`hle_net.c`): Linux's eventfd, a 64-bit counter that a write adds to and a
 //! read takes, which Horizon's bsd service has with no network. And what Poll and Select say about them.
 //!
@@ -256,6 +257,26 @@ pub extern "C" fn pn_hz_poll_left(ms: i32, ns: u64, changed: bool) -> i64 {
     }
 }
 
+/// Select's timeout in Poll's milliseconds. Round a partial millisecond up so a short
+/// wait cannot turn into a busy poll, and cap before narrowing to a signed int.
+///
+/// # Safety
+///
+/// `tv` is null for an indefinite wait or points to two i64s (seconds, microseconds).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_select_timeout(tv: *const i64) -> i32 {
+    if tv.is_null() {
+        return -1;
+    }
+    // SAFETY: the guest timeval has both fields and need not be aligned.
+    let [sec, us] = unsafe { tv.cast::<[i64; 2]>().read_unaligned() };
+    let micros = i128::from(sec) * 1_000_000 + i128::from(us);
+    if micros < 0 {
+        return -1;
+    }
+    ((micros + 999) / 1000).min(i128::from(i32::MAX)) as i32
+}
+
 /// The three fd_sets of a Select, NULL for one that is not given: 1024 bits, of which only the words that hold descriptors below
 /// Select's count are touched.
 #[repr(C)]
@@ -409,6 +430,30 @@ mod tests {
             (-1, 0),
             "endless"
         );
+    }
+
+    #[test]
+    fn select_rounds_up_without_wrapping_long_waits() {
+        // SAFETY: a null timeval denotes an indefinite wait.
+        assert_eq!(unsafe { pn_hz_select_timeout(ptr::null()) }, -1);
+        for (tv, expected) in [
+            ([0, 0], 0),
+            ([0, 1], 1),
+            ([0, 999], 1),
+            ([0, 1000], 1),
+            ([0, 1001], 2),
+            ([3, 999_999], 4000),
+            ([2_147_483, 646_000], i32::MAX - 1),
+            ([2_147_483, 647_001], i32::MAX),
+            ([i64::MAX, i64::MAX], i32::MAX),
+        ] {
+            // SAFETY: tv has two i64s.
+            assert_eq!(
+                unsafe { pn_hz_select_timeout(tv.as_ptr()) },
+                expected,
+                "{tv:?}"
+            );
+        }
     }
 
     #[test]

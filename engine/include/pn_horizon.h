@@ -3168,6 +3168,16 @@ int64_t pn_hz_poll_left(int32_t ms,
                         bool changed);
 
 /**
+ * Select's timeout in Poll's milliseconds. Round a partial millisecond up so a short
+ * wait cannot turn into a busy poll, and cap before narrowing to a signed int.
+ *
+ * # Safety
+ *
+ * `tv` is null for an indefinite wait or points to two i64s (seconds, microseconds).
+ */
+int32_t pn_hz_select_timeout(const int64_t *tv);
+
+/**
  * What Select waits for, as a list for Poll: how many, 0 when no descriptor is in any set, -1 when one is no eventfd, no local UDP socket and not
  * `known`, or `room` is too small.
  *
