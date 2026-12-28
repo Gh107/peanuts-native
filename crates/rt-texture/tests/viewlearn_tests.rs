@@ -153,7 +153,7 @@ fn a_table_writes_its_file() {
     let text = format!("{RGBA8} {R32U} 16 16\n{RGBA8} {RGBA16F} 16 16\n");
     std::fs::write(&file, text).unwrap();
     let mut t = ViewLearn::new(0);
-    assert_eq!(t.open(Some(file.clone())), (1, 1, true));
+    assert_eq!(t.open(Some(file.clone())).unwrap(), (1, 1, true));
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         format!("{RGBA8} {R32U} 16 16\n"),
@@ -166,8 +166,27 @@ fn a_table_writes_its_file() {
         text.contains(&format!("{RGBA8} {R32F} 16 16\n")) && text.lines().count() == 2,
         "{text}"
     );
+    std::fs::write(&file, [255]).unwrap();
+    assert!(t.open(Some(file.clone())).is_err());
+    assert_eq!(std::fs::read(file.with_extension("bad")).unwrap(), [255]);
+    assert!(t.save() && file.exists());
+    assert!(t.open(Some(dir.clone())).is_err());
+    assert!(t.path.is_none());
+    assert!(!t.save());
     std::fs::remove_dir_all(&dir).unwrap();
     // a line dropped and nowhere to write: the pairs are still there
-    assert_eq!(ViewLearn::new(0).open(Some(file)), (0, 0, true));
-    assert_eq!(ViewLearn::new(0).open(None), (0, 0, true));
+    assert_eq!(ViewLearn::new(0).open(Some(file)).unwrap(), (0, 0, true));
+    assert_eq!(ViewLearn::new(0).open(None).unwrap(), (0, 0, true));
+}
+
+#[test]
+fn first_pair_and_eviction() {
+    for mut t in [ViewLearn::default(), ViewLearn::new(0), ViewLearn::new(1)] {
+        t.learn(RGBA8, R32U, 16, 16, false);
+        assert_eq!(t.pairs.len(), 1);
+    }
+    let mut t = ViewLearn::new(1);
+    t.learn(RGBA8, R32U, 16, 16, false);
+    t.learn(RGBA8, R32F, 32, 32, false);
+    assert_eq!(t.text(), format!("{RGBA8} {R32F} 32 32\n"));
 }

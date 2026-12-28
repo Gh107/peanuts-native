@@ -41,7 +41,16 @@ impl Tex {
         };
         let mut pairs = ViewLearn::new(0);
         let file = (!path.is_empty()).then(|| PathBuf::from(&path));
-        let (n, dropped, saved) = pairs.open(file);
+        let (n, dropped, saved) = pairs.open(file).unwrap_or_else(|e| {
+            // A directory contains no history. Report the unavailable destination
+            // through the existing per-pair write diagnostic when a save is needed.
+            if e.kind() != std::io::ErrorKind::IsADirectory {
+                self.red(&AtomicI32::new(0), 1, || {
+                    format!("learned view formats: cannot read {path}: {e}")
+                });
+            }
+            (0, 0, true)
+        });
         if !saved {
             self.red(&AtomicI32::new(0), 1, || {
                 format!(
