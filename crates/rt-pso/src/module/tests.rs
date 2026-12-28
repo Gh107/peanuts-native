@@ -48,6 +48,7 @@ fn host() -> Host {
         subgroup_req_stages: 0,
         shared_memory: 32768,
         subgroup_quad: true,
+        subgroup_ballot: true,
         geometry: true,
         tessellation: true,
         task: false,
@@ -673,12 +674,23 @@ fn count_spv_op(w: &[u32], opcode: u32) -> usize {
 
 #[test]
 fn half_bcast_checks_effective_subgroup_size_and_library_lanes() {
-    let lib = image(MS, F_SUBGROUP, Vec::new(), half_shuffle_compute_form(), &[BASE]);
+    let lib = image(
+        MS,
+        F_SUBGROUP,
+        Vec::new(),
+        half_shuffle_compute_form(),
+        &[BASE],
+    );
     let recipe = PnModuleRecipe {
         kind: PN_MODULE_COMPUTE_FORM,
         ..Default::default()
     };
-    let run = |m: &Maker| m.words(&lib.shader(), &recipe, None, None).words.unwrap().unwrap();
+    let run = |m: &Maker| {
+        m.words(&lib.shader(), &recipe, None, None)
+            .words
+            .unwrap()
+            .unwrap()
+    };
 
     // 1. Adreno 840 Turnip style: reports 128 (64-128), CS pinned to 64, 64-lane library -> RUNS.
     let mut h = host();
@@ -716,6 +728,16 @@ fn half_bcast_checks_effective_subgroup_size_and_library_lanes() {
     let out = run(&m);
     assert_eq!(count_spv_op(&out, 337), 2);
     assert_eq!(count_spv_op(&out, 345), 0);
+
+    // 3b. The same without ballot operations, which broadcasts need -> SKIPPED.
+    let mut h = host();
+    h.defaults.half_bcast = true;
+    h.c.subgroup_ballot = false;
+    let m = Maker::new(h);
+    m.library(64);
+    let out = run(&m);
+    assert_eq!(count_spv_op(&out, 337), 0);
+    assert_eq!(count_spv_op(&out, 345), 1);
 
     // 4. 32-lane library even when CS pin is forced to 64 -> SKIPPED.
     let mut h = host();

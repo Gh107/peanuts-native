@@ -30,6 +30,8 @@ pub struct PnModuleHost {
     pub shared_memory: u32,
     /// Quad operations in subgroups.
     pub subgroup_quad: bool,
+    /// Ballot operations (broadcasts) in subgroups.
+    pub subgroup_ballot: bool,
     pub geometry: bool,
     pub tessellation: bool,
     /// Task and mesh shaders, and whether mesh draws go through compute instead.
