@@ -8,7 +8,7 @@ struct Order {
     x: [usize; 4],
     y: [usize; 8],
 }
-fn gob_order(switch2: bool) -> Order {
+const fn gob_order(switch2: bool) -> Order {
     if switch2 {
         Order {
             x: [0, 64, 256, 320],
@@ -38,6 +38,45 @@ pub struct PnTiledLevel {
     pub is_switch2: u32,
     /// Levels of fewer bytes are copied a row at a time.
     pub band_min: u32,
+}
+
+// Keep the full-band loop separate so the general walker does not spill SIMD registers.
+#[inline(never)]
+unsafe fn decode_nvn2_band(
+    tiled: *const u8,
+    linear: *mut u8,
+    pitch: usize,
+    block: usize,
+    columns: usize,
+) {
+    // SAFETY: the caller supplies complete 64-byte columns and all eight rows.
+    // Unaligned loads and stores of MaybeUninit permit uninitialized texture padding.
+    unsafe {
+        const ORDER: Order = gob_order(true);
+        for col in 0..columns {
+            let gob = tiled.wrapping_add(col * block);
+            for (k, dy) in ORDER.y.into_iter().enumerate() {
+                let src = gob.wrapping_add(dy);
+                let dst = linear.wrapping_add(k * pitch + col * 64);
+                #[cfg(target_arch = "aarch64")]
+                type Lane = core::mem::MaybeUninit<core::arch::aarch64::uint8x16_t>;
+                #[cfg(not(target_arch = "aarch64"))]
+                type Lane = core::mem::MaybeUninit<u128>;
+                let load = |dx| src.wrapping_add(dx).cast::<Lane>().read_unaligned();
+                let (a, b, c, d) = (
+                    load(ORDER.x[0]),
+                    load(ORDER.x[1]),
+                    load(ORDER.x[2]),
+                    load(ORDER.x[3]),
+                );
+                let dst = dst.cast::<Lane>();
+                dst.write_unaligned(a);
+                dst.add(1).write_unaligned(b);
+                dst.add(2).write_unaligned(c);
+                dst.add(3).write_unaligned(d);
+            }
+        }
+    }
 }
 
 impl PnTiledLevel {
@@ -156,7 +195,26 @@ pub unsafe extern "C" fn pn_tex_move_tiled(
                 let hi = (last - y).min(8) as usize;
                 let base = slice + l.band(y) as usize;
                 let row = start + y as usize * pitch;
-                for col in 0..width.div_ceil(64) {
+                // BananaNative 03b0c6ac: full NVN2 GOBs have fixed 16-byte lanes.
+                // Load a row before storing it so adjacent stores can pair on ARM64.
+                let mut col_start = 0;
+                if cfg!(any(target_arch = "aarch64", test))
+                    && decode
+                    && l.is_switch2 != 0
+                    && lo == 0
+                    && hi == 8
+                    && width >= 64
+                {
+                    col_start = width / 64;
+                    decode_nvn2_band(
+                        tiled.wrapping_add(base),
+                        linear.wrapping_add(row),
+                        pitch,
+                        block,
+                        col_start,
+                    );
+                }
+                for col in col_start..width.div_ceil(64) {
                     let gob = base + col * block;
                     let dst = row + col * 64;
                     let bytes = (width - col * 64).min(64);
