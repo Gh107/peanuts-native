@@ -184,6 +184,11 @@ int main(void) {
     // Graphics scale: without DM_GRAPHICS_SCALE it follows the operation mode (0 handheld, 1 docked) and the scaling parameters agree (10 / 20); with it, that scale in every mode
     {
         unsetenv("DM_GRAPHICS_SCALE"); reset(); g_gfx_scale = -1;
+        int width = 0, height = 0;
+        g_opmode = 1; h_oe_DefRes(&width, &height);
+        CHECK(width == 1920 && height == 1080, "docked display size");
+        g_opmode = 0; h_oe_DefRes(NULL, &height); h_oe_DefRes(&width, NULL);
+        CHECK(width == 1280 && height == 720, "handheld display with one output at a time");
         g_opmode = 1; int d = h_oe_GfxScale(); unsigned dp = h_oe_GfxScaleParams();
         g_opmode = 0; int h = h_oe_GfxScale(); unsigned hp = h_oe_GfxScaleParams();
         CHECK(d == 1 && dp == 20 && h == 0 && hp == 10, "graphics scale follows the operation mode: docked 1 / 20, handheld 0 / 10");

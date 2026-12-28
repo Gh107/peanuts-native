@@ -218,6 +218,35 @@ fn gfx_scale_of(setting: i32, mode: i32) -> i32 {
     }
 }
 
+/// The two graphics scale queries must agree with the scale used for notifications.
+#[repr(C)]
+pub struct PnOeGraphics {
+    pub scale: i32,
+    pub parameters: u32,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_oe_graphics(setting: i32, mode: i32) -> PnOeGraphics {
+    let scale = gfx_scale_of(setting, mode);
+    PnOeGraphics {
+        scale,
+        parameters: 10u32.wrapping_mul((scale + 1) as u32),
+    }
+}
+
+#[repr(C)]
+pub struct PnOeResolution {
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Default display resolution follows operation mode even with an explicit graphics scale.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_oe_resolution(mode: i32) -> PnOeResolution {
+    let (width, height) = if mode == 1 { (1920, 1080) } else { (1280, 720) };
+    PnOeResolution { width, height }
+}
+
 pub fn state_transition(
     cur_opmode: i32,
     cur_scale_setting: i32,
@@ -518,6 +547,21 @@ mod tests {
         assert!(focus_step(0, 1, 1, 2, 1).notify);
         assert!(!focus_step(0, 1, 1, 3, 1).notify);
         assert!(focus_step(0, 1, 1, -1, -1).underflow);
+    }
+
+    #[test]
+    fn display_queries_agree_with_mode_and_notifications() {
+        for (mode, size) in [(0, (1280, 720)), (1, (1920, 1080))] {
+            let res = pn_hz_oe_resolution(mode);
+            assert_eq!((res.width, res.height), size);
+            for (setting, expected) in [(0, 0), (1, 1), (2, 2), (PN_OE_GFX_SCALE_FOLLOW, mode)] {
+                let answer = pn_hz_oe_graphics(setting, mode);
+                assert_eq!(answer.scale, expected);
+                assert_eq!(answer.parameters, 10 * (expected as u32 + 1));
+                let change = state_transition(1 - mode, setting, mode, PN_OE_GFX_SCALE_KEEP);
+                assert_eq!(answer.scale, change.new_gfx_scale);
+            }
+        }
     }
 
     #[test]
