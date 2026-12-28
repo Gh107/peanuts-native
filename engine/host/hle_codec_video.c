@@ -118,9 +118,6 @@ static void spt_fire(cv_dec *d, uint32_t i) {   // buffer i of d filled: signal 
 static void spt_unarm(void *e) { pthread_mutex_lock(&g_spt_mu); for (int k = 0; k < 64; k++) if (g_spt[k] == e) g_spt[k] = NULL; pthread_mutex_unlock(&g_spt_mu); SPT(e)->armed = 0; }
 
 // A native image: one picture's RGBA in the pool's memory, tight rows when 4 w is on the 64-byte stride NVN's linear textures take, and each picture on a 16 KB page, as a Metal buffer over it needs
-#define CV_NATIVE_ALIGN 0x4000ull
-static uint32_t native_stride(uint32_t w) { return (w * 4 + 63) & ~63u; }
-static uint64_t native_size(uint32_t w, uint32_t h) { return ((uint64_t)native_stride(w) * h + CV_NATIVE_ALIGN - 1) & ~(CV_NATIVE_ALIGN - 1); }
 // Frame-parallel dav1d (DM_AV1_DAV1D=fp, mav1_async): its pictures are converted to RGBA on the decode thread (into user_priv), so the buffer release, which Fire Emblem
 // Fortune's Weave makes on its main thread, only copies them into the pool (Pad 3, 2560x1440: md_rgba 7-13 ms against a 2 ms copy).
 // Costs 4 w h bytes per picture waiting for a buffer (14.7 MB at 2560x1440)
@@ -133,9 +130,11 @@ __attribute__((weak)) void pn_mem_dirty_unhold(void);
 #define CV_HOLD_PAGES(a, n) do { if (&pn_mem_dirty_hold) pn_mem_dirty_hold((a), (n)); } while (0)
 #define CV_UNHOLD_PAGES() do { if (&pn_mem_dirty_unhold) pn_mem_dirty_unhold(); } while (0)
 static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int hold) {
-    if (!p->mem || (i + 1) * native_size(p->w, p->h) > p->size) return;
-    uint8_t *dst = p->mem + i * native_size(p->w, p->h);
-    uint32_t stride = native_stride(p->w);
+    if (!p->mem) return;
+    PnVideoLayout layout = pn_hz_video_layout(p->w, p->h);
+    if (!pn_hz_video_fits(layout.bytes, i, p->size)) return;
+    uint8_t *dst = p->mem + i * layout.bytes;
+    uint32_t stride = layout.stride;
     if (hold) CV_HOLD_PAGES(dst, (size_t)stride * p->h);
     if (im->user_priv && im->d_w == p->w && im->d_h == p->h) {   // converted already (on the decode thread)
         if (stride == (uint32_t)p->w * 4) memcpy(dst, im->user_priv, (size_t)p->w * p->h * 4);
@@ -223,7 +222,8 @@ HLE_FORCE("_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFor
 }
 HLE_FORCE("_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePreferenceEj", "pool memory: room for RGBA pictures (a native image's texture is made over it; otherwise the host keeps its own copies)",
           Result, h_cv_poolsize, uint64_t *size, uint64_t *align, const cv_pref *p, uint32_t n) {
-    *size = native_size(p->w, p->h) * (n ? n : 1); *align = CV_NATIVE_ALIGN;
+    *size = pn_hz_video_layout(p->w, p->h).bytes * (n ? n : 1);
+    *align = PN_VIDEO_ALIGNMENT;
     return 0;
 }
 static cv_pool *g_cv_pools[256];   // what a native image handle names (g_cv_mu): (slot + 1) << 8 | picture
@@ -276,8 +276,12 @@ int dm_native_image(uint32_t handle, uint8_t **mem, uint64_t *size, uint32_t *w,
     uint32_t slot = handle >> 8, i = handle & 0xff; int ok = 0;
     pthread_mutex_lock(&g_cv_mu);
     cv_pool *p = slot && slot <= 256 ? g_cv_pools[slot - 1] : NULL;
-    if (p && p->mem && i < p->count && (i + 1) * native_size(p->w, p->h) <= p->size) {
-        *mem = p->mem + i * native_size(p->w, p->h); *size = native_size(p->w, p->h); *w = p->w; *h = p->h; *stride = native_stride(p->w); ok = 1;
+    if (p && p->mem && i < p->count) {
+        PnVideoLayout layout = pn_hz_video_layout(p->w, p->h);
+        if (pn_hz_video_fits(layout.bytes, i, p->size)) {
+            *mem = p->mem + i * layout.bytes; *size = layout.bytes;
+            *w = p->w; *h = p->h; *stride = layout.stride; ok = 1;
+        }
     }
     pthread_mutex_unlock(&g_cv_mu);
     return ok;
@@ -289,7 +293,7 @@ int dm_codec_is_video_mem(const void *mem, uint64_t size, uint32_t *stride) {
     for (int i = 0; i < 64; i++) {
         cv_pool *p = g_active_pools[i];
         if (p && p->mem && (const uint8_t *)mem >= p->mem && (const uint8_t *)mem < p->mem + p->size) {
-            if (stride) *stride = native_stride(p->w);
+            if (stride) *stride = pn_hz_video_layout(p->w, p->h).stride;
             pthread_mutex_unlock(&g_active_pools_mu);
             return 1;
         }
