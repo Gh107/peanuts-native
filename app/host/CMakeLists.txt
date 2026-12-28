@@ -56,7 +56,7 @@ endforeach()
 # The host: every C file of engine/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: engine/host/plat/movie_avc_android.c stands in
-list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c ${HOST}/plat/front_android.c)
+list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c)
 # Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by engine/host/hle_coop.c and inert unless DM_COOP is set. The module is a pinned
 # third-party source the tree vendors separately (third_party/pokopia-coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). Where it is absent
 # the host builds as before: NX_COOP_VENDOR=0, dm_coop_node() is NULL and every hook keeps its offline answer
@@ -82,7 +82,9 @@ function(pn_rt_link tgt)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
-  foreach(sym Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
+  # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
+  foreach(sym nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+      Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn peanuts_ovl_block peanuts_ovl_corner)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})

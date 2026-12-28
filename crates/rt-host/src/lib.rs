@@ -8,6 +8,9 @@
 //! it met first. The C side reaches every crate through its own header in `engine/include` (`#[no_mangle]` functions, which a
 //! static library exports from all the crates it holds); `PN_HAS_RT_<NAME>` turns each C bridge on. A new runtime crate joins here.
 
+#[cfg(any(target_os = "android", test))]
+mod front_android;
+
 pub use rt_companion;
 pub use rt_config;
 pub use rt_framegen;

@@ -4,3 +4,9 @@ function	front_progress		ba5eb6f58a	gone			dead: removed as unused platform/stub
 function	front_screen_match		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
 function	front_screen_max_fps		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
 function	front_screen_variable_refresh		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
+function	front_controller_support			moved	crates/rt-host/src/front_android.rs::front_controller_support	crates/rt-host/src/front_android_tests.rs::applet_results_and_player_count	
+function	front_run			moved	crates/rt-host/src/front_android.rs::front_run	crates/rt-host/src/front_android_tests.rs::launch_order_and_exit_code	
+function	front_text_input			moved	crates/rt-host/src/front_android.rs::front_text_input	crates/rt-host/src/front_android_tests.rs::keyboard_forwards_strings_and_clamps_minimum	
+function	front_user_select			moved	crates/rt-host/src/front_android.rs::front_user_select	crates/rt-host/src/front_android_tests.rs::applet_results_and_player_count	
+function	nxhost_env_get			moved	crates/rt-host/src/front_android.rs::nxhost_env_get	crates/rt-host/src/front_android_tests.rs::environment_uses_the_host_snapshot	
+function	nxhost_main			moved	crates/rt-host/src/front_android.rs::nxhost_main	crates/rt-host/src/front_android_tests.rs::launch_order_and_exit_code	

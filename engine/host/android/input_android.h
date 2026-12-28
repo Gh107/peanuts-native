@@ -77,13 +77,13 @@ NXHOST_API void nxhost_rumble_route(int player, bool available);
 // Without a callback the applet takes its no-window path (cancel). While fn runs the pads and touches the game saw are let go and no input reaches it
 typedef int (*nxhost_text_input_fn)(void *ctx, const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int out_cap);
 NXHOST_API void nxhost_text_input_callback(nxhost_text_input_fn fn, void *ctx);
-// Host-internal (front_android.c): asks the callback (-1 without one), with the input held around it
+// Host-internal (front_android.rs): asks the callback (-1 without one), with the input held around it
 int android_text_input(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, int min_chars, char *out, int out_cap);
 // The user selector (nn::account::ShowUserSelector): fn shows the launcher's picker over the game with the n users' names (UTF-8), offered[i] = whether user i may be
 // picked, def = the preselected user, and returns the picked index or -1 for a cancel. Without a callback the host takes the preselected user. The input is held as for text
 typedef int (*nxhost_user_select_fn)(void *ctx, const char *const *names, const int *offered, int n, int def);
 NXHOST_API void nxhost_user_select_callback(nxhost_user_select_fn fn, void *ctx);
-int android_user_select(const char *const *names, const int *offered, int n, int def);   // host-internal (front_android.c): -2 without a callback
+int android_user_select(const char *const *names, const int *offered, int n, int def);   // host-internal (front_android.rs): -2 without a callback
 // The controller applet's join screen (nn::hid::ShowControllerSupport, pad_join.rs). The host calls fn(ctx, 1) from the guest thread when the screen opens and fn(ctx, 0) when
 // it ends (a short call each: the launcher shows or hides its screen on its own thread). While it is open, the pad keys the launcher sends go to the screen, not the game:
 // L and R held together join a controller, A on a joined one ends it once enough have joined, B cancels; sticks and touches are held. With no controller on player 1 and
@@ -98,7 +98,7 @@ NXHOST_API void nxhost_ctrl_callback(nxhost_ctrl_fn fn, void *ctx);
 NXHOST_API int nxhost_ctrl_state(char *buf, int n);
 enum { NXHOST_CTRL_CANCEL = 0, NXHOST_CTRL_OK = 1, NXHOST_CTRL_JOIN_TOUCH = 2 };
 NXHOST_API void nxhost_ctrl_button(int what);
-int android_controller_support(const void *arg, int *count);   // host-internal (front_android.c): -2 without a callback
+int android_controller_support(const void *arg, int *count);   // host-internal (front_android.rs): -2 without a callback
 // ---- oe::ExecuteProgram: another program of the application ----
 // Optional. Called on a plain host thread after the host stopped audio and graphics: index is the program index (0 to 15), param/size the launch parameter's
 // bytes (NULL and 0 when none). Nonzero: the launcher took the switch and the host exits the process (_exit(0)); the next program reads the parameter from
