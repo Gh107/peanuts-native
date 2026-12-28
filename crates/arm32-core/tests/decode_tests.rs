@@ -374,6 +374,7 @@ fn a32_exclusives_and_acquire_release() {
         rt: r(rt),
         rt2: rt2.map(r),
         rn: r(rn),
+        offset: 0,
         acquire,
     };
     let strex = |size, rd, rt, rn, release| Op::StoreExcl {
@@ -382,6 +383,7 @@ fn a32_exclusives_and_acquire_release() {
         rt: r(rt),
         rt2: None,
         rn: r(rn),
+        offset: 0,
         release,
     };
     assert_eq!(a32(0xB8, 0xE191_0F9F), ldrex(B32, 0, None, 1, false)); // ldrex r0, [r1]
@@ -926,6 +928,7 @@ fn t32_exclusives_and_table_branches() {
         rt: r(rt),
         rt2: rt2.map(r),
         rn: r(rn),
+        offset: 0,
         acquire,
     };
     let strex = |size, rd, rt, rt2: Option<u32>, rn, release| Op::StoreExcl {
@@ -934,6 +937,7 @@ fn t32_exclusives_and_table_branches() {
         rt: r(rt),
         rt2: rt2.map(r),
         rn: r(rn),
+        offset: 0,
         release,
     };
     assert_eq!(t32w(0xC8, 0xE851, 0x0F00), ldrex(B32, 0, None, 1, false)); // ldrex r0, [r1]
@@ -958,7 +962,17 @@ fn t32_exclusives_and_table_branches() {
     assert_eq!(t32w(0xE0, 0xE8D0, 0xF001), tb(0, 1, false)); // tbb [r0, r1]
     assert_eq!(t32w(0xE4, 0xE8DF, 0xF012), tb(15, 2, true)); // tbh [pc, r2, lsl #1]
     // edited rows
-    assert_eq!(t32w(0xC8, 0xE851, 0x0F01), Op::Unknown); // ldrex r0, [r1, #4] (offsets not yet handled)
+    assert_eq!(
+        t32w(0xC8, 0xE851, 0x0F01),
+        Op::LoadExcl {
+            size: B32,
+            rt: r(0),
+            rt2: None,
+            rn: r(1),
+            offset: 4,
+            acquire: false,
+        }
+    ); // ldrex r0, [r1, #4]
     assert_eq!(t32w(0xC8, 0xE85F, 0x0F00), Op::Unpredictable); // ldrex r0, [pc]
 }
 

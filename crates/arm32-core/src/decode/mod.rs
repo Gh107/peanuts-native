@@ -208,7 +208,7 @@ pub enum Hint {
     Sev,
     /// `PLD`, `PLDW`, `PLI`.
     Preload,
-    /// Any other hint encoding, which executes as a NOP.
+    /// Any other hint encoding, which executes as a NOP; also `CPS`, which changes nothing at PL0.
     Other,
 }
 
@@ -219,6 +219,44 @@ pub struct MsrMask {
     pub nzcvq: bool,
     /// GE\[3:0\].
     pub g: bool,
+}
+
+/// The saturating additions and subtractions; `D` doubles `rn`, with saturation, first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QOp {
+    Add,
+    Sub,
+    DAdd,
+    DSub,
+}
+
+/// The element operation of a parallel addition or subtraction. `Asx` adds the high halves and subtracts the low
+/// halves after exchanging `rm`'s halves; `Sax` the reverse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParOp {
+    Add16,
+    Asx,
+    Sax,
+    Sub16,
+    Add8,
+    Sub8,
+}
+
+/// The kind of a parallel addition or subtraction: the prefix of its mnemonic. Only `S` and `U` set GE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParKind {
+    /// Signed, modulo, sets GE.
+    S,
+    /// Signed saturating.
+    Q,
+    /// Signed halving.
+    Sh,
+    /// Unsigned, modulo, sets GE.
+    U,
+    /// Unsigned saturating.
+    Uq,
+    /// Unsigned halving.
+    Uh,
 }
 
 /// The source of an `MSR`.
@@ -528,6 +566,135 @@ pub enum Op {
         imm16: u16,
         top: bool,
     },
+    /// `UMAAL`: rdhi:rdlo = rn * rm + rdlo + rdhi, unsigned.
+    Umaal {
+        rdlo: Reg,
+        rdhi: Reg,
+        rn: Reg,
+        rm: Reg,
+    },
+    /// `SMUL<x><y>` (`ra` = None) and `SMLA<x><y>`: the signed product of a half of `rn` and a half of `rm` (`n_top`,
+    /// `m_top` pick the top halves). `SMLA` sets Q on overflow.
+    MulHalf {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        ra: Option<Reg>,
+        n_top: bool,
+        m_top: bool,
+    },
+    /// `SMULW<y>` (`ra` = None) and `SMLAW<y>`: the top 32 bits of the 48-bit product of `rn` and a half of `rm`.
+    /// `SMLAW` sets Q on overflow.
+    MulWord {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        ra: Option<Reg>,
+        m_top: bool,
+    },
+    /// `SMLAL<x><y>`: rdhi:rdlo += the signed product of the chosen halves.
+    MulHalfLong {
+        rdlo: Reg,
+        rdhi: Reg,
+        rn: Reg,
+        rm: Reg,
+        n_top: bool,
+        m_top: bool,
+    },
+    /// `SMUAD`, `SMUSD` (`sub`), and with `ra` `SMLAD`, `SMLSD`: the sum or difference of the two signed halfword
+    /// products, low minus high for `sub`. `swap` (the `X` forms) exchanges `rm`'s halves first. Q is set on overflow
+    /// of an addition.
+    MulDual {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        ra: Option<Reg>,
+        sub: bool,
+        swap: bool,
+    },
+    /// `SMLALD`, `SMLSLD` (`sub`): rdhi:rdlo += the sum or difference of the two signed halfword products.
+    MulDualLong {
+        rdlo: Reg,
+        rdhi: Reg,
+        rn: Reg,
+        rm: Reg,
+        sub: bool,
+        swap: bool,
+    },
+    /// `SMMUL` (`ra` = None), `SMMLA`, `SMMLS` (`sub`): the top 32 bits of `ra << 32 ± rn * rm`; `round` (the `R`
+    /// forms) adds `0x8000_0000` first.
+    MulHigh {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        ra: Option<Reg>,
+        sub: bool,
+        round: bool,
+    },
+    /// `QADD`, `QSUB`, `QDADD`, `QDSUB`: rd = sat(rm ± rn), with `rn` doubled and saturated first for the `D`
+    /// forms. Q is set when any saturation happens.
+    QArith {
+        op: QOp,
+        rd: Reg,
+        rm: Reg,
+        rn: Reg,
+    },
+    /// `SSAT`, `USAT` (`signed` = false): rd = `rn` shifted (`DecodeImmShift` with `kind` `Lsl` or `Asr`, so
+    /// `ASR #0` means 32) and saturated to a `bits`-bit signed or unsigned value. Q is set on saturation.
+    Sat {
+        rd: Reg,
+        rn: Reg,
+        signed: bool,
+        bits: u8,
+        kind: ShiftKind,
+        imm5: u8,
+    },
+    /// `SSAT16`, `USAT16`: each halfword of `rn` saturated to `bits` bits.
+    Sat16 {
+        rd: Reg,
+        rn: Reg,
+        signed: bool,
+        bits: u8,
+    },
+    /// The parallel additions and subtractions (`SADD16`, `UQSUB8`, `SHASX`, …).
+    Parallel {
+        op: ParOp,
+        kind: ParKind,
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+    },
+    /// `SEL`: each byte from `rn` where its GE bit is set, else from `rm`.
+    Sel {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+    },
+    /// `USAD8` (`ra` = None) and `USADA8`: the sum of the absolute differences of the four byte pairs, plus `ra`.
+    Usad8 {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        ra: Option<Reg>,
+    },
+    /// `PKHBT` (`top` = false: bottom half of `rn`, top half of `rm LSL imm5`) and `PKHTB` (bottom half of
+    /// `rm ASR imm5`, where 0 means 32, and top half of `rn`).
+    Pkh {
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+        top: bool,
+        imm5: u8,
+    },
+    /// `CRC32B/H/W` and, with `castagnoli`, `CRC32CB/H/W`: rd = CRC of the low `size` of `rm` into `rn`. Decoded,
+    /// but lowered through the fallback in v1 (spec §7).
+    Crc32 {
+        size: MemSize,
+        castagnoli: bool,
+        rd: Reg,
+        rn: Reg,
+        rm: Reg,
+    },
     /// `MUL` (`ra` = None), `MLA`, and `MLS` (`sub`).
     Mul {
         rd: Reg,
@@ -622,7 +789,8 @@ pub enum Op {
         target: u32,
         nonzero: bool,
     },
-    /// Single loads and stores. `signed` only for loads.
+    /// Single loads and stores. `signed` only for loads. The unprivileged forms (`LDRT`, `STRBT`, …) decode here
+    /// too: at PL0 they make the same access.
     Mem {
         load: bool,
         size: MemSize,
@@ -645,22 +813,24 @@ pub enum Op {
         mode: BlockMode,
         wback: bool,
     },
-    /// `LDREX*` and `LDAEX*` (`acquire`). `rt2` only for the doubleword form. T32 `LDREX`/`STREX` with a nonzero
-    /// offset decode as [`Op::Unknown`] for now.
+    /// `LDREX*` and `LDAEX*` (`acquire`). `rt2` only for the doubleword form. The address is `rn + offset`;
+    /// `offset` is nonzero only for T32 `LDREX` (word).
     LoadExcl {
         size: MemSize,
         rt: Reg,
         rt2: Option<Reg>,
         rn: Reg,
+        offset: u16,
         acquire: bool,
     },
-    /// `STREX*` and `STLEX*` (`release`); `rd` receives the status.
+    /// `STREX*` and `STLEX*` (`release`); `rd` receives the status. `offset` as for [`Op::LoadExcl`].
     StoreExcl {
         size: MemSize,
         rd: Reg,
         rt: Reg,
         rt2: Option<Reg>,
         rn: Reg,
+        offset: u16,
         release: bool,
     },
     /// `LDA*`.
@@ -685,7 +855,8 @@ pub enum Op {
     Mrs {
         rd: Reg,
     },
-    /// `MSR APSR_<fields>, …`.
+    /// `MSR APSR_<fields>, …`, and `MSR CPSR_<fields>` whose only other field is `c`: at PL0 a write to the `c`
+    /// field changes nothing. A write to the `x` field (which holds the E bit) decodes as [`Op::Unknown`].
     Msr {
         mask: MsrMask,
         src: MsrSrc,

@@ -3,11 +3,19 @@
 
 //! The A32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A5, with the
 //! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`] and Advanced SIMD to
-//! [`super::neon`], which T32 shares. Instruction families not yet handled decode as [`Op::Unknown`].
+//! [`super::neon`], which T32 shares. What is not handled yet decodes as [`Op::Unknown`]: `MSR` to the CPSR `x`
+//! field, and the coprocessor instructions other than CP15 transfers and VFP (`CDP`, `LDC`, `STC`, CP14).
+//!
+//! The system-level forms follow the ARMv8-A rules for EL0: `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
+//! `MRS`/`MSR` and the user-bank and exception-return `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB` (gone in ARMv8)
+//! are UNDEFINED.
+//!
+//! Should-be-zero and should-be-one bits (`(0)` and `(1)` in the ARM ARM) are not checked: an encoding that breaks
+//! them is CONSTRAINED UNPREDICTABLE, and the decoder takes the instruction its other bits name.
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2, neon, vfp,
+    Op, Operand2, ParKind, ParOp, QOp, neon, vfp,
 };
 use crate::isa::{Cond, ExecState, Reg, ShiftKind};
 
@@ -80,19 +88,17 @@ fn data_processing_and_misc(w: u32) -> Op {
             };
         }
         if op2 & 0b1001 == 0b1001 {
-            // LDRHT, LDRSBT, LDRSHT, STRHT: unprivileged forms, not handled yet.
             return if op1 & 0b10010 == 0b00010 {
-                Op::Unknown
+                extra_load_store_unprivileged(w)
             } else {
                 extra_load_store(w)
             };
         }
         if op1 & 0b11001 == 0b10000 {
-            // Halfword multiplies (SMLA<x><y> and the rest) are not handled yet.
             return if op2 & 0b1000 == 0 {
                 miscellaneous(w)
             } else {
-                Op::Unknown
+                halfword_multiply(w)
             };
         }
         let rm = reg(w, 0);
@@ -199,9 +205,10 @@ fn msr_immediate_and_hints(w: u32) -> Op {
             _ => Hint::Other,
         });
     }
-    if mask & 0b11 != 0 {
-        return Op::Unknown; // the system-level form (CPSR control and extension fields)
+    if mask & 0b10 != 0 {
+        return Op::Unknown; // the CPSR x field, which holds the E bit
     }
+    // a write to the CPSR c field changes nothing at PL0
     Op::Msr {
         mask: MsrMask {
             nzcvq: bit(w, 19),
@@ -214,6 +221,7 @@ fn msr_immediate_and_hints(w: u32) -> Op {
 fn miscellaneous(w: u32) -> Op {
     let op = bits(w, 22, 21);
     match bits(w, 6, 4) {
+        0b000 if bit(w, 9) => Op::Unpredictable, // banked-register MRS and MSR at PL0
         0b000 => match op {
             0b00 | 0b10 => {
                 let rd = reg(w, 12);
@@ -226,8 +234,8 @@ fn miscellaneous(w: u32) -> Op {
             0b01 => {
                 let mask = bits(w, 19, 16);
                 let rn = reg(w, 0);
-                if mask & 0b11 != 0 {
-                    Op::Unknown
+                if mask & 0b10 != 0 {
+                    Op::Unknown // the CPSR x field, which holds the E bit
                 } else if mask == 0 || rn.is_pc() {
                     Op::Unpredictable
                 } else {
@@ -257,16 +265,46 @@ fn miscellaneous(w: u32) -> Op {
             }
             _ => Op::Undefined,
         },
-        0b010 if op == 0b01 => Op::Unknown, // BXJ
-        0b011 if op == 0b01 => {
+        // BXJ: ARMv8 has the trivial Jazelle implementation, in which BXJ is BX
+        0b010 | 0b011 if op == 0b01 => {
             let rm = reg(w, 0);
             if rm.is_pc() {
                 Op::Unpredictable
             } else {
-                Op::BranchReg { rm, link: true }
+                Op::BranchReg {
+                    rm,
+                    link: bit(w, 4),
+                }
             }
         }
-        0b101 => Op::Unknown, // QADD, QSUB, QDADD, QDSUB
+        0b101 => {
+            let (rd, rn, rm) = (reg(w, 12), reg(w, 16), reg(w, 0));
+            if rd.is_pc() || rn.is_pc() || rm.is_pc() {
+                return Op::Unpredictable;
+            }
+            let op = match op {
+                0b00 => QOp::Add,
+                0b01 => QOp::Sub,
+                0b10 => QOp::DAdd,
+                _ => QOp::DSub,
+            };
+            Op::QArith { op, rd, rm, rn }
+        }
+        0b100 => {
+            // CRC32 and CRC32C (ARMv8): `cond 0001 0 sz 0 Rn Rd (0)(0) C (0) 0100 Rm`
+            let (rd, rn, rm) = (reg(w, 12), reg(w, 16), reg(w, 0));
+            if w >> 28 != Cond::Al.bits() || op == 0b11 || rd.is_pc() || rn.is_pc() || rm.is_pc() {
+                return Op::Unpredictable;
+            }
+            Op::Crc32 {
+                size: [MemSize::B8, MemSize::B16, MemSize::B32][op as usize],
+                castagnoli: bit(w, 9),
+                rd,
+                rn,
+                rm,
+            }
+        }
+        0b110 if op == 0b11 => Op::Unpredictable, // ERET at PL0
         0b111 => match op {
             0b01 if w >> 28 == Cond::Al.bits() => Op::Bkpt {
                 imm: ((bits(w, 19, 8) << 4) | bits(w, 3, 0)) as u16,
@@ -298,7 +336,18 @@ fn multiply(w: u32) -> Op {
     match bits(w, 23, 21) {
         0b000 => short(None, false, s),
         0b001 => short(Some(r12), false, s),
-        0b010 if !s => Op::Unknown, // UMAAL
+        0b010 if !s => {
+            let (rdhi, rdlo) = (r16, r12);
+            if rdhi.is_pc() || rdlo.is_pc() || r8.is_pc() || r0.is_pc() || rdhi == rdlo {
+                return Op::Unpredictable;
+            }
+            Op::Umaal {
+                rdlo,
+                rdhi,
+                rn: r0,
+                rm: r8,
+            }
+        }
         0b011 if !s => short(Some(r12), true, false),
         0b010 | 0b011 => Op::Undefined,
         long => {
@@ -328,9 +377,58 @@ const fn excl_size(sz: u32) -> MemSize {
     }
 }
 
+/// `SMLA<x><y>`, `SMLAW<y>`, `SMULW<y>`, `SMLAL<x><y>`, `SMUL<x><y>`.
+fn halfword_multiply(w: u32) -> Op {
+    let (r16, r12, r8, r0) = (reg(w, 16), reg(w, 12), reg(w, 8), reg(w, 0));
+    let (n_top, m_top) = (bit(w, 5), bit(w, 6));
+    if r16.is_pc() || r8.is_pc() || r0.is_pc() {
+        return Op::Unpredictable;
+    }
+    let ra = Some(r12);
+    match bits(w, 22, 21) {
+        0b00 | 0b01 if r12.is_pc() && !(bits(w, 22, 21) == 0b01 && n_top) => Op::Unpredictable,
+        0b00 => Op::MulHalf {
+            rd: r16,
+            rn: r0,
+            rm: r8,
+            ra,
+            n_top,
+            m_top,
+        },
+        0b01 => Op::MulWord {
+            rd: r16,
+            rn: r0,
+            rm: r8,
+            ra: if n_top { None } else { ra }, // bit 5 set is SMULW
+            m_top,
+        },
+        0b10 => {
+            if r12.is_pc() || r12 == r16 {
+                return Op::Unpredictable;
+            }
+            Op::MulHalfLong {
+                rdlo: r12,
+                rdhi: r16,
+                rn: r0,
+                rm: r8,
+                n_top,
+                m_top,
+            }
+        }
+        _ => Op::MulHalf {
+            rd: r16,
+            rn: r0,
+            rm: r8,
+            ra: None,
+            n_top,
+            m_top,
+        },
+    }
+}
+
 fn synchronization(w: u32) -> Op {
     if !bit(w, 23) {
-        return Op::Unknown; // SWP, SWPB
+        return Op::Undefined; // SWP and SWPB are not in ARMv8
     }
     let size = excl_size(bits(w, 22, 21));
     let rn = reg(w, 16);
@@ -356,6 +454,7 @@ fn synchronization(w: u32) -> Op {
             rt,
             rt2,
             rn,
+            offset: 0,
             acquire: kind == 0b10,
         }
     } else {
@@ -383,6 +482,7 @@ fn synchronization(w: u32) -> Op {
             rt,
             rt2,
             rn,
+            offset: 0,
             release: kind == 0b10,
         }
     }
@@ -454,10 +554,47 @@ fn extra_load_store(w: u32) -> Op {
     }
 }
 
-fn load_store_word_byte(w: u32, immediate: bool) -> Op {
-    if !bit(w, 24) && bit(w, 21) {
-        return Op::Unknown; // LDRT, STRT, LDRBT, STRBT
+/// `LDRHT`, `LDRSBT`, `LDRSHT`, `STRHT`: post-indexed, always writing back.
+fn extra_load_store_unprivileged(w: u32) -> Op {
+    let load = bit(w, 20);
+    let op2 = bits(w, 6, 5);
+    if !load && op2 != 0b01 {
+        return Op::Unpredictable; // LDRD and STRD, post-indexed with W = 1
     }
+    let (rt, rn) = (reg(w, 12), reg(w, 16));
+    let offset = if bit(w, 22) {
+        MemOffset::Imm((bits(w, 11, 8) << 4) | bits(w, 3, 0))
+    } else {
+        let rm = reg(w, 0);
+        if rm.is_pc() {
+            return Op::Unpredictable;
+        }
+        MemOffset::Reg {
+            rm,
+            kind: ShiftKind::Lsl,
+            imm5: 0,
+        }
+    };
+    if rt.is_pc() || rn.is_pc() || rn == rt {
+        return Op::Unpredictable;
+    }
+    let (size, signed) = match op2 {
+        0b01 => (MemSize::B16, false),
+        0b10 => (MemSize::B8, true),
+        _ => (MemSize::B16, true),
+    };
+    Op::Mem {
+        load,
+        size,
+        signed,
+        rt,
+        addr: addressing(w, offset),
+    }
+}
+
+/// `LDR`, `STR`, `LDRB`, `STRB`, and their unprivileged forms (`LDRT`, … : post-indexed with W = 1).
+fn load_store_word_byte(w: u32, immediate: bool) -> Op {
+    let unprivileged = !bit(w, 24) && bit(w, 21);
     let offset = if immediate {
         MemOffset::Imm(bits(w, 11, 0))
     } else {
@@ -474,11 +611,15 @@ fn load_store_word_byte(w: u32, immediate: bool) -> Op {
     let addr = addressing(w, offset);
     let rt = reg(w, 12);
     let byte = bit(w, 22);
-    if (addr.wback && (addr.rn.is_pc() || addr.rn == rt)) || (byte && rt.is_pc()) {
+    let load = bit(w, 20);
+    if (addr.wback && (addr.rn.is_pc() || addr.rn == rt))
+        || (byte && rt.is_pc())
+        || (unprivileged && load && rt.is_pc())
+    {
         return Op::Unpredictable;
     }
     Op::Mem {
-        load: bit(w, 20),
+        load,
         size: if byte { MemSize::B8 } else { MemSize::B32 },
         signed: false,
         rt,
@@ -528,7 +669,7 @@ fn media(w: u32) -> Op {
                 (0b111, 0b001) if !pc_bad => Op::Rbit { rd, rm },
                 (0b111, 0b101) if !pc_bad => Op::Revsh { rd, rm },
                 (0b011 | 0b111, 0b001 | 0b101) => Op::Unpredictable,
-                _ => Op::Unknown, // SSAT, USAT, PKH, SEL and the rest
+                _ => saturate_pack_select(w),
             }
         }
         0b10 => match (op1, op2) {
@@ -545,7 +686,7 @@ fn media(w: u32) -> Op {
                     }
                 }
             }
-            _ => Op::Unknown, // SMLAD, SMMUL and the rest
+            _ => signed_multiply(w),
         },
         0b11 => {
             let lsb = bits(w, 11, 7);
@@ -577,16 +718,180 @@ fn media(w: u32) -> Op {
                         }
                     }
                 }
-                _ => Op::Unknown, // USAD8, USADA8
+                _ if op1 == 0b11000 && op2 == 0b000 => {
+                    let (rd, ra, rm, rn) = (reg(w, 16), reg(w, 12), reg(w, 8), reg(w, 0));
+                    if rd.is_pc() || rm.is_pc() || rn.is_pc() {
+                        return Op::Unpredictable;
+                    }
+                    Op::Usad8 {
+                        rd,
+                        rn,
+                        rm,
+                        ra: if ra.is_pc() { None } else { Some(ra) },
+                    }
+                }
+                _ => Op::Undefined,
             }
         }
-        _ => Op::Unknown, // parallel add and subtract
+        _ => parallel(w),
+    }
+}
+
+/// The parallel additions and subtractions (`cond 0110 0 op1 Rn Rd 1111 op2 1 Rm`).
+fn parallel(w: u32) -> Op {
+    let kind = match bits(w, 22, 20) {
+        0b001 => ParKind::S,
+        0b010 => ParKind::Q,
+        0b011 => ParKind::Sh,
+        0b101 => ParKind::U,
+        0b110 => ParKind::Uq,
+        0b111 => ParKind::Uh,
+        _ => return Op::Undefined,
+    };
+    let op = match bits(w, 7, 5) {
+        0b000 => ParOp::Add16,
+        0b001 => ParOp::Asx,
+        0b010 => ParOp::Sax,
+        0b011 => ParOp::Sub16,
+        0b100 => ParOp::Add8,
+        0b111 => ParOp::Sub8,
+        _ => return Op::Undefined,
+    };
+    let (rd, rn, rm) = (reg(w, 12), reg(w, 16), reg(w, 0));
+    if rd.is_pc() || rn.is_pc() || rm.is_pc() {
+        return Op::Unpredictable;
+    }
+    Op::Parallel {
+        op,
+        kind,
+        rd,
+        rn,
+        rm,
+    }
+}
+
+/// `PKH`, `SEL`, `SSAT`, `USAT`, `SSAT16`, `USAT16` (media op1 = 01xxx, after the extends and reversals).
+fn saturate_pack_select(w: u32) -> Op {
+    let (rd, rn, rm) = (reg(w, 12), reg(w, 16), reg(w, 0));
+    let op1 = bits(w, 22, 20);
+    let op2 = bits(w, 7, 5);
+    let pc_bad = |regs: &[Reg]| regs.iter().any(|r| r.is_pc());
+    match (op1, op2) {
+        (0b000, _) if op2 & 1 == 0 => {
+            if pc_bad(&[rd, rn, rm]) {
+                return Op::Unpredictable;
+            }
+            Op::Pkh {
+                rd,
+                rn,
+                rm,
+                top: bit(w, 6),
+                imm5: bits(w, 11, 7) as u8,
+            }
+        }
+        (0b000, 0b101) => {
+            if pc_bad(&[rd, rn, rm]) {
+                return Op::Unpredictable;
+            }
+            Op::Sel { rd, rn, rm }
+        }
+        (0b010 | 0b011 | 0b110 | 0b111, _) if op2 & 1 == 0 => {
+            // SSAT Rd, #sat, Rn{, shift}: Rn is bits 3:0, the saturation width bits 20:16
+            if pc_bad(&[rd, rm]) {
+                return Op::Unpredictable;
+            }
+            let signed = op1 & 0b100 == 0;
+            let sat = bits(w, 20, 16) as u8;
+            Op::Sat {
+                rd,
+                rn: rm,
+                signed,
+                bits: if signed { sat + 1 } else { sat },
+                kind: if bit(w, 6) {
+                    ShiftKind::Asr
+                } else {
+                    ShiftKind::Lsl
+                },
+                imm5: bits(w, 11, 7) as u8,
+            }
+        }
+        (0b010 | 0b110, 0b001) => {
+            if pc_bad(&[rd, rm]) {
+                return Op::Unpredictable;
+            }
+            let signed = op1 == 0b010;
+            let sat = bits(w, 19, 16) as u8;
+            Op::Sat16 {
+                rd,
+                rn: rm,
+                signed,
+                bits: if signed { sat + 1 } else { sat },
+            }
+        }
+        _ => Op::Undefined,
+    }
+}
+
+/// `SMLAD`, `SMUAD`, `SMLSD`, `SMUSD`, `SMLALD`, `SMLSLD`, `SMMLA`, `SMMUL`, `SMMLS` (media op1 = 10xxx). The fields
+/// are `Rd` (or `RdHi`) 19:16, `Ra` (or `RdLo`) 15:12, `Rm` 11:8 and `Rn` 3:0.
+fn signed_multiply(w: u32) -> Op {
+    let (rd, ra, rm, rn) = (reg(w, 16), reg(w, 12), reg(w, 8), reg(w, 0));
+    let op2 = bits(w, 7, 5);
+    let flag = bit(w, 5); // M (swap) or R (round)
+    if rd.is_pc() || rm.is_pc() || rn.is_pc() {
+        return Op::Unpredictable;
+    }
+    let acc = if ra.is_pc() { None } else { Some(ra) };
+    match (bits(w, 24, 20), op2 >> 1) {
+        (0b10000, sub @ (0b00 | 0b01)) => Op::MulDual {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            sub: sub == 0b01,
+            swap: flag,
+        },
+        (0b10100, sub @ (0b00 | 0b01)) => {
+            if ra.is_pc() || ra == rd {
+                return Op::Unpredictable;
+            }
+            Op::MulDualLong {
+                rdlo: ra,
+                rdhi: rd,
+                rn,
+                rm,
+                sub: sub == 0b01,
+                swap: flag,
+            }
+        }
+        (0b10101, 0b00) => Op::MulHigh {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            sub: false,
+            round: flag,
+        },
+        (0b10101, 0b11) => {
+            if ra.is_pc() {
+                return Op::Unpredictable;
+            }
+            Op::MulHigh {
+                rd,
+                rn,
+                rm,
+                ra: acc,
+                sub: true,
+                round: flag,
+            }
+        }
+        _ => Op::Undefined,
     }
 }
 
 fn block_transfer(w: u32) -> Op {
     if bit(w, 22) {
-        return Op::Unknown; // user-bank and exception-return forms
+        return Op::Unpredictable; // the user-bank and exception-return forms, at PL0
     }
     let rn = reg(w, 16);
     let regs = bits(w, 15, 0) as u16;
@@ -706,6 +1011,12 @@ fn unconditional(w: u32, addr: u32) -> Op {
     if w & 0xFFFF_FDFF == 0xF101_0000 {
         return Op::Undefined; // SETEND ends the block with Halt Undefined (spec §4.3)
     }
+    if w & 0xFFF1_0020 == 0xF100_0000 {
+        return cps(bits(w, 19, 18), bit(w, 17), bits(w, 8, 6), bits(w, 4, 0));
+    }
+    if w & 0xFE50_0000 == 0xF840_0000 || w & 0xFE50_0000 == 0xF810_0000 {
+        return Op::Unpredictable; // SRS and RFE at PL0
+    }
     if w >> 25 == 0b111_1001 {
         return neon::data_processing(w);
     }
@@ -715,5 +1026,15 @@ fn unconditional(w: u32, addr: u32) -> Op {
     if bits(w, 27, 24) == 0b1110 && bits(w, 11, 9) == 0b101 && !bit(w, 4) {
         return vfp::decode_unconditional(w); // VSEL, VMAXNM, VMINNM, VRINT{A,N,P,M}, VCVT{A,N,P,M}
     }
-    Op::Unknown // CPS, SRS, RFE
+    Op::Undefined
+}
+
+/// `CPS` from its fields: the ARMv8-A UNPREDICTABLE cases, otherwise a NOP, since it changes nothing at PL0.
+/// T32 uses it too.
+pub(super) fn cps(imod: u32, m: bool, aif: u32, mode: u32) -> Op {
+    let enable_or_disable = imod & 0b10 != 0;
+    if (mode != 0 && !m) || (enable_or_disable == (aif == 0)) || imod == 0b01 || (imod == 0 && !m) {
+        return Op::Unpredictable;
+    }
+    Op::Hint(Hint::Other)
 }

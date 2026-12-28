@@ -35,8 +35,15 @@ Handled so far:
   ARMv8 `VRINT*`, `VCVT{A,N,P,M}` and the AES and SHA instructions, decoded but run through the fallback in v1), the
   modified immediates, `VEXT`, `VTBL`/`VTBX`, `VDUP`, the lane moves, and every `VLDn`/`VSTn` form.
 
-Not yet, in both: the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
-unprivileged loads and stores, and the system-level forms (`SRS`, `RFE`, `CPS`, banked registers).
+- **The rest of the integer set, in both:** `QADD`/`QSUB`/`QDADD`/`QDSUB`, `SSAT`/`USAT` and their 16-bit forms, the
+  parallel additions and subtractions, `SEL`, `USAD8`/`USADA8`, `PKHBT`/`PKHTB`, the halfword, word, dual and
+  most-significant-word multiplies, `UMAAL`, `CRC32`/`CRC32C` (decoded, run through the fallback in v1), `BXJ` (as
+  `BX`), the unprivileged loads and stores (the same access at PL0), and T32 `LDREX`/`STREX` with an offset.
+- **System-level forms, by the ARMv8-A rules for EL0:** `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
+  `MRS`/`MSR` and the user-bank `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB`, `SMC`, `HVC` and `HLT` are UNDEFINED.
+
+Not yet, in both: `MSR` to the CPSR `x` field (it holds the E bit), the coprocessor instructions other than CP15
+transfers and VFP, and `FLDMX`/`FSTMX`.
 
 ## Tests
 
@@ -46,7 +53,8 @@ cargo test --manifest-path crates/Cargo.toml -p arm32-core --locked
 
 `tests/decode_tests.rs` checks words an assembler produced, with the source line beside each.
 `tests/neon_tests.rs` decodes every word of `tests/neon_vectors.txt` (226 Advanced SIMD instructions, each as an A32
-and a T32 word from LLVM's assembler) and compares it with LLVM's disassembly of the same word.
+and a T32 word from LLVM's assembler) and compares it with LLVM's disassembly of the same word. `tests/int_tests.rs`
+does the same for the integer forms above with `tests/int_vectors.txt` (245 words).
 
 ## Credits
 

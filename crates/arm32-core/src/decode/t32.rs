@@ -2,9 +2,9 @@
 // Copyright (C) 2026 davdxpx
 
 //! The T32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A6). It lowers
-//! into the same [`Op`] as A32. Instruction families not yet handled decode as [`Op::Unknown`]: the
-//! saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the unprivileged loads and stores, `SRS`/`RFE` and
-//! `CPS`.
+//! into the same [`Op`] as A32. What is not handled yet decodes as [`Op::Unknown`]: `MSR` to the CPSR `x` field,
+//! and the coprocessor instructions other than CP15 transfers and VFP. The system-level forms follow the A32 rules
+//! for EL0 (see [`super::a32`]); `SMC` and `HVC` are UNDEFINED there.
 //!
 //! Two T32 forms read the PC word-aligned ([`DecodedInsn::literal_base`]): a [`Op::Mem`], [`Op::MemDual`] or
 //! [`Op::FpMem`] with `rn` = PC (the literal loads), and a [`Op::DataProc`] with `rn` = PC and an [`Operand2::Imm`]
@@ -15,7 +15,7 @@
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2, a32, neon, vfp,
+    Op, Operand2, ParKind, ParOp, QOp, a32, neon, vfp,
 };
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 
@@ -382,11 +382,18 @@ fn misc_16(hw: u32, addr: u32, it: ItState) -> Op {
             }
         }
         0b0110 if hw & 0xFFF7 == 0xB650 => Op::Undefined, // SETEND (spec §4.3)
+        0b0110 if hw & 0xFFE8 == 0xB660 => {
+            // CPS: im (bit 4) = 1 disables
+            if it.in_it() {
+                return Op::Unpredictable;
+            }
+            a32::cps(0b10 | bits(hw, 4, 4), false, bits(hw, 2, 0), 0)
+        }
         0b1010 => match bits(hw, 7, 6) {
             0b00 => Op::Rev { rd, rm },
             0b01 => Op::Rev16 { rd, rm },
             0b11 => Op::Revsh { rd, rm },
-            _ => Op::Unknown, // HLT (ARMv8)
+            _ => Op::Undefined, // HLT, UNDEFINED while halting debug is off, as at PL0
         },
         0b1100 | 0b1101 => {
             let regs = (bits(hw, 7, 0) | (u32::from(bit(hw, 8)) << 15)) as u16;
@@ -410,7 +417,7 @@ fn misc_16(hw: u32, addr: u32, it: ItState) -> Op {
             imm: bits(hw, 7, 0) as u16,
         },
         0b1111 => if_then_or_hint(hw, it),
-        _ => Op::Unknown, // CPS and unallocated encodings
+        _ => Op::Undefined,
     }
 }
 
@@ -528,7 +535,7 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
             neon::load_store(neon::from_t32_load_store((hw0 << 16) | hw1))
         }
         0b11 if op2 & 0b110_0000 == 0 => load_store_single(hw0, hw1, it),
-        0b11 if op2 & 0b111_0000 == 0b010_0000 => data_processing_register(hw0, hw1),
+        0b11 if op2 & 0b111_0000 == 0b010_0000 => data_processing_register(hw0, hw1, it),
         0b11 if op2 & 0b111_1000 == 0b011_0000 => multiply_32(hw0, hw1),
         0b11 if op2 & 0b111_1000 == 0b011_1000 => long_multiply_divide(hw0, hw1),
         // MRC, MCR, MRRC, MCRR and VFP: the A32 word with condition AL. hw0 = 0b1110_1111… is Advanced SIMD in T32,
@@ -567,7 +574,6 @@ fn data_processing_t32(opc: u32, s: bool, rd: Reg, rn: Reg, op2: Operand2, rm: O
         0b0011 if rn.is_pc() => (Mvn, None),
         0b0011 => (Orn, None),
         0b0100 => (Eor, Some(Teq)),
-        0b0110 if rm.is_some() => return Op::Unknown, // PKHBT, PKHTB
         0b1000 => (Add, Some(Cmn)),
         0b1010 => (Adc, None),
         0b1011 => (Sbc, None),
@@ -593,7 +599,10 @@ fn data_processing_t32(opc: u32, s: bool, rd: Reg, rn: Reg, op2: Operand2, rm: O
 
 fn data_processing_shifted(hw0: u32, hw1: u32) -> Op {
     if bit(hw1, 15) {
-        return Op::Undefined;
+        return Op::Unpredictable; // a should-be-zero bit
+    }
+    if bits(hw0, 8, 5) == 0b0110 {
+        return pkh(hw0, hw1);
     }
     let rm = r(hw1, 0);
     let imm5 = ((bits(hw1, 14, 12) << 2) | bits(hw1, 7, 6)) as u8;
@@ -610,6 +619,24 @@ fn data_processing_shifted(hw0: u32, hw1: u32) -> Op {
         op2,
         Some(rm),
     )
+}
+
+/// `PKHBT`, `PKHTB`: the shifted-register opcode 0110.
+fn pkh(hw0: u32, hw1: u32) -> Op {
+    if bit(hw0, 4) || bit(hw1, 4) {
+        return Op::Undefined; // S = 1 or T = 1
+    }
+    let (rd, rn, rm) = (r(hw1, 8), r(hw0, 0), r(hw1, 0));
+    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+        return Op::Unpredictable;
+    }
+    Op::Pkh {
+        rd,
+        rn,
+        rm,
+        top: bit(hw1, 5),
+        imm5: ((bits(hw1, 14, 12) << 2) | bits(hw1, 7, 6)) as u8,
+    }
 }
 
 fn data_processing_modified_imm(hw0: u32, hw1: u32) -> Op {
@@ -674,7 +701,35 @@ fn plain_binary_imm(hw0: u32, hw1: u32) -> Op {
                 msb: hi as u8,
             }
         }
-        0b10000 | 0b10010 | 0b11000 | 0b11010 => Op::Unknown, // SSAT, SSAT16, USAT, USAT16
+        op @ (0b10000 | 0b10010 | 0b11000 | 0b11010) => {
+            // SSAT, USAT; with sh = 1 and a zero shift, SSAT16 and USAT16
+            let signed = op & 0b01000 == 0;
+            let sh = op & 0b00010 != 0;
+            if sp_or_pc(rd) || sp_or_pc(rn) || bit(hw1, 5) {
+                return Op::Unpredictable;
+            }
+            if sh && lsb == 0 {
+                if bit(hw1, 4) {
+                    return Op::Unpredictable;
+                }
+                let sat = bits(hw1, 3, 0) as u8;
+                return Op::Sat16 {
+                    rd,
+                    rn,
+                    signed,
+                    bits: if signed { sat + 1 } else { sat },
+                };
+            }
+            let sat = hi as u8;
+            Op::Sat {
+                rd,
+                rn,
+                signed,
+                bits: if signed { sat + 1 } else { sat },
+                kind: if sh { ShiftKind::Asr } else { ShiftKind::Lsl },
+                imm5: lsb as u8,
+            }
+        }
         _ => Op::Undefined,
     }
 }
@@ -714,7 +769,23 @@ fn load_store_single(hw0: u32, hw1: u32, it: ItState) -> Op {
     } else if bit(hw1, 11) {
         let (index, add, wback) = (bit(hw1, 10), bit(hw1, 9), bit(hw1, 8));
         if index && add && !wback {
-            return Op::Unknown; // LDRT, STRT and the other unprivileged forms
+            // LDRT, STRT and the other unprivileged forms: at PL0 the same access as the offset form
+            if sp_or_pc(rt) {
+                return Op::Unpredictable;
+            }
+            return Op::Mem {
+                load,
+                size,
+                signed,
+                rt,
+                addr: Addressing {
+                    rn,
+                    offset: MemOffset::Imm(bits(hw1, 7, 0)),
+                    add: true,
+                    index: true,
+                    wback: false,
+                },
+            };
         }
         if !index && !wback {
             return Op::Undefined;
@@ -770,7 +841,7 @@ fn load_store_multiple_32(hw0: u32, hw1: u32, it: ItState) -> Op {
     let mode = match bits(hw0, 8, 7) {
         0b01 => BlockMode::Ia,
         0b10 => BlockMode::Db,
-        _ => return Op::Unknown, // SRS, RFE
+        _ => return Op::Unpredictable, // SRS and RFE at PL0
     };
     let (load, wback, rn) = (bit(hw0, 4), bit(hw0, 5), r(hw0, 0));
     let regs = hw1 as u16;
@@ -865,11 +936,9 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
     }
     if !bit(hw0, 7) {
         // LDREX and STREX (word), with an 8-bit word offset
-        if bits(hw1, 7, 0) != 0 {
-            return Op::Unknown;
-        }
+        let offset = (bits(hw1, 7, 0) << 2) as u16;
         if load {
-            if sp_or_pc(rt) {
+            if sp_or_pc(rt) || bits(hw1, 11, 8) != 0b1111 {
                 return Op::Unpredictable;
             }
             return Op::LoadExcl {
@@ -877,6 +946,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
                 rt,
                 rt2: None,
                 rn,
+                offset,
                 acquire: false,
             };
         }
@@ -889,6 +959,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
             rt,
             rt2: None,
             rn,
+            offset,
             release: false,
         };
     }
@@ -909,6 +980,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
                 rt,
                 rt2,
                 rn,
+                offset: 0,
                 acquire: op3 >> 2 == 0b11,
             }
         }
@@ -931,6 +1003,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
                 rt,
                 rt2,
                 rn,
+                offset: 0,
                 release: op3 >> 2 == 0b11,
             }
         }
@@ -943,7 +1016,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
     }
 }
 
-fn data_processing_register(hw0: u32, hw1: u32) -> Op {
+fn data_processing_register(hw0: u32, hw1: u32, it: ItState) -> Op {
     if bits(hw1, 15, 12) != 0b1111 {
         return Op::Undefined;
     }
@@ -985,12 +1058,25 @@ fn data_processing_register(hw0: u32, hw1: u32) -> Op {
         };
     }
     if op1 & 0b1000 != 0 && op2 & 0b1000 == 0 {
-        return Op::Unknown; // parallel addition and subtraction
+        return parallel(hw0, hw1);
     }
     if op1 & 0b1100 == 0b1000 && op2 & 0b1100 == 0b1000 {
         let pc_bad = sp_or_pc(rd) || sp_or_pc(rm);
+        let three_bad = pc_bad || sp_or_pc(rn);
         return match (op1 & 3, op2 & 3) {
-            (0b00, _) | (0b10, 0b00) => Op::Unknown, // QADD, QDADD, QSUB, QDSUB; SEL
+            (0b00 | 0b10, _) if three_bad => Op::Unpredictable,
+            (0b00, op) => Op::QArith {
+                op: match op {
+                    0b00 => QOp::Add,
+                    0b01 => QOp::DAdd,
+                    0b10 => QOp::Sub,
+                    _ => QOp::DSub,
+                },
+                rd,
+                rm,
+                rn,
+            },
+            (0b10, 0b00) => Op::Sel { rd, rn, rm },
             (0b01 | 0b11, _) if rn != rm || pc_bad => Op::Unpredictable,
             (0b01, 0b00) => Op::Rev { rd, rm },
             (0b01, 0b01) => Op::Rev16 { rd, rm },
@@ -1000,13 +1086,62 @@ fn data_processing_register(hw0: u32, hw1: u32) -> Op {
             _ => Op::Undefined,
         };
     }
+    if op1 & 0b1110 == 0b1100 && op2 & 0b1100 == 0b1000 {
+        // CRC32 and CRC32C (ARMv8): op1 = 110C, op2 = 10 sz
+        if it.in_it() || op2 & 0b11 == 0b11 || sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+            return Op::Unpredictable;
+        }
+        return Op::Crc32 {
+            size: [MemSize::B8, MemSize::B16, MemSize::B32][(op2 & 0b11) as usize],
+            castagnoli: op1 & 1 != 0,
+            rd,
+            rn,
+            rm,
+        };
+    }
     Op::Undefined
+}
+
+/// The parallel additions and subtractions: `hw0` = `1111 1010 1 op Rn`, `hw1` = `1111 Rd 0 U kind Rm`.
+fn parallel(hw0: u32, hw1: u32) -> Op {
+    let op = match bits(hw0, 6, 4) {
+        0b000 => ParOp::Add8,
+        0b001 => ParOp::Add16,
+        0b010 => ParOp::Asx,
+        0b100 => ParOp::Sub8,
+        0b101 => ParOp::Sub16,
+        0b110 => ParOp::Sax,
+        _ => return Op::Undefined,
+    };
+    let kind = match (bit(hw1, 6), bits(hw1, 5, 4)) {
+        (false, 0b00) => ParKind::S,
+        (false, 0b01) => ParKind::Q,
+        (false, 0b10) => ParKind::Sh,
+        (true, 0b00) => ParKind::U,
+        (true, 0b01) => ParKind::Uq,
+        (true, 0b10) => ParKind::Uh,
+        _ => return Op::Undefined,
+    };
+    let (rd, rn, rm) = (r(hw1, 8), r(hw0, 0), r(hw1, 0));
+    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+        return Op::Unpredictable;
+    }
+    Op::Parallel {
+        op,
+        kind,
+        rd,
+        rn,
+        rm,
+    }
 }
 
 fn multiply_32(hw0: u32, hw1: u32) -> Op {
     let (rn, ra, rd, rm) = (r(hw0, 0), r(hw1, 12), r(hw1, 8), r(hw1, 0));
-    if bits(hw0, 6, 4) != 0 || bits(hw1, 7, 6) != 0 {
-        return Op::Unknown; // the halfword, dual and most-significant-word multiplies, USAD8
+    if bits(hw1, 7, 6) != 0 {
+        return Op::Undefined;
+    }
+    if bits(hw0, 6, 4) != 0 {
+        return signed_multiply_32(bits(hw0, 6, 4), bits(hw1, 5, 4), rd, rn, rm, ra);
     }
     let (ra, sub) = match bits(hw1, 5, 4) {
         0b00 if ra.is_pc() => (None, false),
@@ -1024,6 +1159,65 @@ fn multiply_32(hw0: u32, hw1: u32) -> Op {
         ra,
         sub,
         s: false,
+    }
+}
+
+/// The halfword, dual and most-significant-word multiplies and `USAD8`: `multiply_32` with op1 (hw0 6:4) nonzero.
+/// `ra` = PC is the form without accumulation.
+fn signed_multiply_32(op1: u32, op2: u32, rd: Reg, rn: Reg, rm: Reg, ra: Reg) -> Op {
+    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) || ra.index() == 13 {
+        return Op::Unpredictable;
+    }
+    let acc = if ra.is_pc() { None } else { Some(ra) };
+    let flag = op2 & 1 != 0; // M (swap, or the top half of rm) or R (round)
+    match (op1, op2) {
+        (0b001, _) => Op::MulHalf {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            n_top: op2 & 0b10 != 0,
+            m_top: flag,
+        },
+        (0b010 | 0b100, 0b00 | 0b01) => Op::MulDual {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            sub: op1 == 0b100,
+            swap: flag,
+        },
+        (0b011, 0b00 | 0b01) => Op::MulWord {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            m_top: flag,
+        },
+        (0b101, 0b00 | 0b01) => Op::MulHigh {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            sub: false,
+            round: flag,
+        },
+        (0b110, 0b00 | 0b01) if acc.is_none() => Op::Unpredictable,
+        (0b110, 0b00 | 0b01) => Op::MulHigh {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+            sub: true,
+            round: flag,
+        },
+        (0b111, 0b00) => Op::Usad8 {
+            rd,
+            rn,
+            rm,
+            ra: acc,
+        },
+        _ => Op::Undefined,
     }
 }
 
@@ -1048,7 +1242,33 @@ fn long_multiply_divide(hw0: u32, hw1: u32) -> Op {
                 signed: op == 0b001,
             };
         }
-        _ => return Op::Unknown, // SMLALxy, SMLALD, SMLSLD, UMAAL
+        (op1 @ 0b100..=0b110, op2) => {
+            let op = match (op1, op2) {
+                (0b100, 0b1000..=0b1011) => Op::MulHalfLong {
+                    rdlo,
+                    rdhi,
+                    rn,
+                    rm,
+                    n_top: op2 & 0b10 != 0,
+                    m_top: op2 & 1 != 0,
+                },
+                (0b100 | 0b101, 0b1100 | 0b1101) => Op::MulDualLong {
+                    rdlo,
+                    rdhi,
+                    rn,
+                    rm,
+                    sub: op1 == 0b101,
+                    swap: op2 & 1 != 0,
+                },
+                (0b110, 0b0110) => Op::Umaal { rdlo, rdhi, rn, rm },
+                _ => return Op::Undefined,
+            };
+            if sp_or_pc(rdlo) || sp_or_pc(rdhi) || sp_or_pc(rn) || sp_or_pc(rm) || rdhi == rdlo {
+                return Op::Unpredictable;
+            }
+            return op;
+        }
+        _ => return Op::Undefined,
     };
     if sp_or_pc(rdlo) || sp_or_pc(rdhi) || sp_or_pc(rn) || sp_or_pc(rm) || rdhi == rdlo {
         return Op::Unpredictable;
@@ -1130,12 +1350,24 @@ fn branches_and_misc(hw0: u32, hw1: u32, pc: u32, it: ItState) -> (Op, Option<Co
                     Some(Cond::from_bits(cond)),
                 );
             }
-            (misc_control(hw0, hw1), None)
+            (misc_control(hw0, hw1, it), None)
         }
     }
 }
 
-fn misc_control(hw0: u32, hw1: u32) -> Op {
+fn misc_control(hw0: u32, hw1: u32, it: ItState) -> Op {
+    if hw0 == 0xF3AF && hw1 & 0xF800 == 0x8000 && bits(hw1, 10, 8) != 0 {
+        // CPS
+        if it.in_it() {
+            return Op::Unpredictable;
+        }
+        return a32::cps(
+            bits(hw1, 10, 9),
+            bit(hw1, 8),
+            bits(hw1, 7, 5),
+            bits(hw1, 4, 0),
+        );
+    }
     if hw0 == 0xF3AF && hw1 & 0xFF00 == 0x8000 {
         return Op::Hint(match hw1 & 0xFF {
             0 => Hint::Nop,
@@ -1162,8 +1394,26 @@ fn misc_control(hw0: u32, hw1: u32) -> Op {
                 kind: Barrier::Isb,
                 option,
             },
-            _ => Op::Unknown,
+            _ => Op::Undefined, // ENTERX, LEAVEX (ThumbEE, gone in ARMv8) and unallocated encodings
         };
+    }
+    if hw0 & 0xFFF0 == 0xF3C0 && hw1 == 0x8F00 {
+        // BXJ: ARMv8 has the trivial Jazelle implementation, in which BXJ is BX
+        let rm = r(hw0, 0);
+        return if sp_or_pc(rm) {
+            Op::Unpredictable
+        } else {
+            branch_in_it(it, Op::BranchReg { rm, link: false })
+        };
+    }
+    if hw0 == 0xF3DE && hw1 & 0xFF00 == 0x8F00 {
+        return Op::Unpredictable; // SUBS PC, LR, #imm8 and ERET at PL0
+    }
+    if (hw0 & 0xFFE0 == 0xF3E0 || hw0 & 0xFFE0 == 0xF380) && hw1 & 0xF0EF == 0x8020 {
+        return Op::Unpredictable; // banked-register MRS and MSR at PL0
+    }
+    if hw0 & 0xFFE0 == 0xF7E0 && hw1 & 0xF000 == 0x8000 {
+        return Op::Undefined; // HVC and SMC at PL0
     }
     if hw0 & 0xFFEF == 0xF3EF && hw1 & 0xF0FF == 0x8000 {
         let rd = r(hw1, 8);
@@ -1175,8 +1425,8 @@ fn misc_control(hw0: u32, hw1: u32) -> Op {
     }
     if hw0 & 0xFFE0 == 0xF380 && hw1 & 0xF0FF == 0x8000 {
         let (mask, rn) = (bits(hw1, 11, 8), r(hw0, 0));
-        return if mask & 0b11 != 0 {
-            Op::Unknown // the system-level form
+        return if mask & 0b10 != 0 {
+            Op::Unknown // the CPSR x field, which holds the E bit
         } else if bit(hw0, 4) || mask == 0 || sp_or_pc(rn) {
             Op::Unpredictable
         } else {
@@ -1189,5 +1439,5 @@ fn misc_control(hw0: u32, hw1: u32) -> Op {
             }
         };
     }
-    Op::Unknown // banked-register MRS and MSR, CPS, ERET, SMC and the rest
+    Op::Undefined
 }
