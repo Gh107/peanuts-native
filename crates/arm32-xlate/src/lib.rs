@@ -5,9 +5,10 @@
 //! cite by section (`arm32.md §4.8`).
 //!
 //! Everything the runtime also needs (the decoder, guest state, IR, interpreter and artifact reader) is in
-//! [`arm32_core`]; this crate holds only what runs at Prepare: [`discover`] today, and in later phases `opt`,
-//! `emit_a64`, `codegen`, `dispatch`, `artifact` and `layout`.
+//! [`arm32_core`]; this crate holds only what runs at Prepare: [`discover`] and [`opt`] today, and in later
+//! phases `emit_a64`, `codegen`, `dispatch`, `artifact` and `layout`.
 
 pub mod discover;
+pub mod opt;
 
 pub use arm32_core;
