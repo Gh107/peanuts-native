@@ -45,7 +45,6 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/net/pn_net.c",
     "engine/peanuts/net/pn_net.h",
     "engine/peanuts/net/pn_nextendo_ca.h",
-    "engine/peanuts/net/pn_npns.c",
     "engine/peanuts/net/pn_ssl.c",
     "engine/peanuts/net/pn_trust.c",
     "engine/peanuts/net/pn_trust.h",
