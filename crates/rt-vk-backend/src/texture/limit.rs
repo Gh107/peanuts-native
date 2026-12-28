@@ -56,6 +56,10 @@ fn keeps_named_image(pressed: bool, urgent: bool) -> bool {
     !pressed && !urgent
 }
 
+fn checks_registered(gone: bool, newer_fast: bool, pressed: bool, urgent: bool) -> bool {
+    (gone && keeps_named_image(pressed, urgent)) || (newer_fast && !urgent)
+}
+
 /// Maximum total bytes of pool-named baked lightmaps protected simultaneously under mild/moderate pressure.
 const LIGHTMAP_PROTECT_TOTAL_MAX: u64 = 128 * 1024 * 1024;
 /// Maximum frames between background `mark_registered` refreshes when `DM_VK_EAGER_TEX=0`.
@@ -1048,9 +1052,10 @@ impl Tex {
             };
             let newer = newer_any || newer_fast;
             let (last, size) = (im.last_frame, im.bytes);
-            // the walk over the pools' textures is made once, at the first image whose object is gone (or superseded early). When the system is short of
-            // memory or VRAM is full they go as before: Android would close the game next. The cache over its own limit is no such reason
-            let check_reg = (gone || newer_fast) && keeps_named_image(pressed, urgent);
+            // the walk over the pools' textures is made once, at the first image whose object is gone (or superseded early).
+            // Early superseded eviction (< 120 frames) always checks pool registration unless VRAM is urgent, so active
+            // shadow/lightmap pool textures are not evicted after 8 frames under normal memory pressure.
+            let check_reg = checks_registered(gone, newer_fast, pressed, urgent);
             let registered = check_reg && {
                 // SAFETY: the lock is held; it writes the images' `pool_frame`, and `im` is not used after it.
                 unsafe {
@@ -2890,6 +2895,15 @@ mod tests {
         );
         // Superseded image goes even if registered, once rest + fence + busy guards pass.
         assert_eq!(dead_kind(cur, old, true, false, false, true, true, true), 2);
+        // Early superseded eviction checks pool registration unless VRAM is urgent;
+        // orphaned eviction skips the check when pressed or urgent.
+        assert!(checks_registered(false, true, false, false));
+        assert!(checks_registered(false, true, true, false));
+        assert!(!checks_registered(false, true, true, true));
+        assert!(!checks_registered(false, true, false, true));
+        assert!(checks_registered(true, false, false, false));
+        assert!(!checks_registered(true, false, true, false));
+        assert!(!checks_registered(true, false, false, true));
     }
 
     #[test]
