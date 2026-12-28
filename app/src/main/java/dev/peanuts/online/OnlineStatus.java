@@ -122,7 +122,7 @@ public final class OnlineStatus {
             long minTokenMs, Reason refused, String latestProfileVersion) {
         OnlinePlayRow row = OnlinePlayRow.parse(onlinePlay);
         boolean offered = row.supports(providerId);
-        boolean tested = offered && row.tested;
+        boolean tested = offered && row.testedFor(providerId);
         Game effectiveGame = catalogGame != null ? catalogGame : row.pinnedGame(providerId, latestProfileVersion);
         String version = effectiveGame == null ? null : effectiveGame.recommended != null && !effectiveGame.recommended.isEmpty()
                 ? effectiveGame.recommended : effectiveGame.accepted.isEmpty() ? null : effectiveGame.accepted.get(0);

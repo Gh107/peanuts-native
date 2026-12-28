@@ -145,7 +145,7 @@ public final class RustendoProvider implements OnlineProvider {
     }
 
     @Override public boolean tested(String titleId) {
-        return OnlinePlayRow.parse(Nextendo.onlinePlay(titleId)).tested;
+        return OnlinePlayRow.parse(Nextendo.onlinePlay(titleId)).testedFor(ID);
     }
 
     @Override public boolean signedIn(Context c, String uid) {

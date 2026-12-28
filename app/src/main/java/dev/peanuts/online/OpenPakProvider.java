@@ -92,7 +92,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     @Override public boolean offered(String titleId) { return OnlinePlayRow.parse(Nextendo.onlinePlay(titleId)).supports(ID); }
     @Override public boolean tested(String titleId) {
         OnlinePlayRow row = OnlinePlayRow.parse(Nextendo.onlinePlay(titleId));
-        return row.supports(ID) && row.tested;
+        return row.testedFor(ID);
     }
 
     // ---- Custom server ----

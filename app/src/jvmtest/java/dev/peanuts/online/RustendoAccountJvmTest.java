@@ -135,6 +135,13 @@ public final class RustendoAccountJvmTest {
         check(r3h.available(), "rustendo 3h token available with 15m min");
         OnlineStatus rLow = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo:mk8dx@4.0.1", false, false, null, "4.0.1", 10 * 60_000L, 15 * 60_000L, null, null);
         check(rLow.reason == OnlineStatus.Reason.NO_GAME_TOKEN, "rustendo 10m token refused with 15m min");
+        OnlinePlayRow oneTested = OnlinePlayRow.parse("rustendo:mk8dx@4.0.1/tested openpak@latest");
+        check(oneTested.testedFor("rustendo") && !oneTested.testedFor("openpak"), "per-provider /tested");
+        check("mk8dx".equals(oneTested.slugFor("rustendo")) && oneTested.versionsFor("rustendo").equals(Collections.singletonList("4.0.1")), "slug & ver kept with /tested");
+        OnlinePlayRow bothTested = OnlinePlayRow.parse("rustendo:mk8dx@4.0.1/tested openpak@latest/tested");
+        check(bothTested.testedFor("rustendo") && bothTested.testedFor("openpak"), "both providers /tested");
+        OnlinePlayRow globalTested = OnlinePlayRow.parse("tested rustendo openpak");
+        check(globalTested.testedFor("rustendo") && globalTested.testedFor("openpak"), "global tested applies to all");
     }
 
     private static void testOnlineTextRules() throws Exception {

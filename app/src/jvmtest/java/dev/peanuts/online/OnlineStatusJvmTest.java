@@ -97,6 +97,25 @@ public final class OnlineStatusJvmTest {
         OnlineStatus rustNoPin = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo",
                 false, false, null, "2.3.0", 20 * H, null, "2.4.0");
         is(rustNoPin, Reason.AVAILABLE, "unpinned provider accepts any build");
+
+        // Per-provider /tested suffix and backwards compatibility with standalone tested
+        OnlinePlayRow partialTested = OnlinePlayRow.parse("rustendo:mk8dx@4.0.1/tested openpak@latest");
+        check(partialTested.tested && partialTested.testedFor("rustendo") && !partialTested.testedFor("openpak"), "only rustendo tested");
+        check("mk8dx".equals(partialTested.slugFor("rustendo")), "slug kept with /tested");
+        check(partialTested.versionsFor("rustendo").equals(Arrays.asList("4.0.1")), "version kept with /tested");
+        check(OnlineStatus.decideForProvider("rustendo", true, true, "rustendo:mk8dx@4.0.1/tested openpak@latest",
+                false, false, null, "4.0.1", 20 * H, null, "4.0.1").tested, "decideForProvider rustendo tested");
+        check(!OnlineStatus.decideForProvider("openpak", true, true, "rustendo:mk8dx@4.0.1/tested openpak@latest",
+                false, false, null, "4.0.1", 20 * H, null, "4.0.1").tested, "decideForProvider openpak not tested");
+
+        OnlinePlayRow bothTested = OnlinePlayRow.parse("rustendo:mk8dx@4.0.1/tested openpak@latest/tested");
+        check(bothTested.testedFor("rustendo") && bothTested.testedFor("openpak"), "both providers tested");
+        check("4.0.1".equals(bothTested.pinnedGame("openpak", "4.0.1").recommended), "@latest preserved with /tested");
+
+        OnlinePlayRow legacyGlobal = OnlinePlayRow.parse("tested");
+        check(legacyGlobal.tested && legacyGlobal.testedFor("nextendo"), "legacy global tested maps to nextendo");
+        OnlinePlayRow multiGlobal = OnlinePlayRow.parse("tested rustendo openpak");
+        check(multiGlobal.testedFor("rustendo") && multiGlobal.testedFor("openpak"), "global tested marks all providers");
         System.out.println("ok");
     }
 }

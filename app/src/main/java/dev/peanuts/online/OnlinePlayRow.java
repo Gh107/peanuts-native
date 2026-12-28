@@ -3,53 +3,64 @@ package dev.peanuts.online;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Parsed view of a game's {@code online_play} row in {@code game.tsv} / {@code .pnk} ({@code Profile.onlinePlay}).
- * Syntax: {@code online_play [tested] <provider>[:<slug>][@<ver1>[,<ver2>...]] [<provider>[:<slug>][@<ver1>[,<ver2>...]]...]}
- * (for example {@code online_play rustendo:mk8dx@4.0.1 openpak@latest}, {@code online_play rustendo:acnh@3.0.3 openpak@latest}).
+ * Syntax: {@code online_play [tested] <provider>[:<slug>][@<ver1>[,<ver2>...]][/tested] ...}
+ * (for example {@code online_play rustendo:mk8dx@4.0.1/tested openpak@latest/tested}, {@code online_play rustendo:acnh@3.0.3 openpak@latest}).
  * The special version token {@code latest} resolves to the highest display version declared by the game's profile builds.
+ * A standalone {@code tested} token applies to all providers in the row; {@code /tested} marks only that provider.
  * Legacy rows without an explicit provider token (for example {@code online_play tested}) map to {@code nextendo}.
  * Plain Java.
  */
 public final class OnlinePlayRow {
     public static final String LEGACY_DEFAULT_PROVIDER = "nextendo";
     public static final String LATEST = "latest";
-    public static final OnlinePlayRow NONE = new OnlinePlayRow(false, false, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap());
+    public static final OnlinePlayRow NONE = new OnlinePlayRow(false, false, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptySet());
 
     public final boolean offered;
     public final boolean tested;
     public final List<String> providers;
     public final Map<String, String> slugs;
     public final Map<String, List<String>> versions;
+    public final Set<String> testedProviders;
 
-    private OnlinePlayRow(boolean offered, boolean tested, List<String> providers, Map<String, String> slugs, Map<String, List<String>> versions) {
+    private OnlinePlayRow(boolean offered, boolean tested, List<String> providers, Map<String, String> slugs, Map<String, List<String>> versions, Set<String> testedProviders) {
         this.offered = offered;
         this.tested = tested;
         this.providers = Collections.unmodifiableList(providers);
         this.slugs = Collections.unmodifiableMap(slugs);
         this.versions = Collections.unmodifiableMap(versions);
+        this.testedProviders = Collections.unmodifiableSet(new LinkedHashSet<>(testedProviders));
     }
 
     public static OnlinePlayRow parse(String raw) {
         if (raw == null) return NONE;
         String trimmed = raw.trim();
         if (trimmed.isEmpty() || trimmed.equals("0")) return NONE;
-        boolean tested = false;
+        boolean globalTested = false;
         List<String> providers = new ArrayList<>();
         Map<String, String> slugs = new LinkedHashMap<>();
         Map<String, List<String>> versions = new LinkedHashMap<>();
+        Set<String> testedSet = new LinkedHashSet<>();
         for (String part : trimmed.split("\\s+")) {
             String tok = part.trim().toLowerCase(Locale.ROOT);
             if (tok.isEmpty()) continue;
             if (tok.equals("tested")) {
-                tested = true;
+                globalTested = true;
                 continue;
             }
             if (tok.equals("untested") || tok.equals("offered") || tok.equals("maybe")) continue;
+            boolean provTested = false;
+            if (tok.endsWith("/tested")) {
+                provTested = true;
+                tok = tok.substring(0, tok.length() - "/tested".length());
+            }
             int at = tok.indexOf('@');
             String head = at < 0 ? tok : tok.substring(0, at);
             String versPart = at < 0 ? null : tok.substring(at + 1);
@@ -58,6 +69,7 @@ public final class OnlinePlayRow {
             String slug = colon < 0 ? null : head.substring(colon + 1);
             if (id.matches("[a-z0-9_-]{2,32}")) {
                 if (!providers.contains(id)) providers.add(id);
+                if (provTested) testedSet.add(id);
                 if (slug != null && slug.matches("[a-z0-9_-]{2,24}")) slugs.put(id, slug);
                 if (versPart != null && !versPart.isEmpty()) {
                     List<String> vlist = new ArrayList<>();
@@ -70,12 +82,17 @@ public final class OnlinePlayRow {
             }
         }
         if (providers.isEmpty()) providers.add(LEGACY_DEFAULT_PROVIDER);
-        return new OnlinePlayRow(true, tested, providers, slugs, versions);
+        if (globalTested) testedSet.addAll(providers);
+        return new OnlinePlayRow(true, !testedSet.isEmpty(), providers, slugs, versions, testedSet);
     }
 
     public boolean supports(String providerId) {
         if (!offered || providerId == null) return false;
         return providers.contains(providerId.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public boolean testedFor(String providerId) {
+        return supports(providerId) && testedProviders.contains(providerId.trim().toLowerCase(Locale.ROOT));
     }
 
     /** Optional backend slug declared as {@code provider:<slug>} in {@code online_play}, or null. */
