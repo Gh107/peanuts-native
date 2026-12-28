@@ -1534,10 +1534,17 @@ impl BlockCx<'_> {
                 signed,
                 bits,
                 frac,
+                rounding,
                 value,
             } => {
                 let is_f64 = to == FpSize::F64;
-                self.ensure_fp_mode(FpMode::Vfp);
+                // From fixed point rounds to nearest whatever the FPSCR says: the standard mode has RMode 0, and its
+                // FZ and DN do not matter here (no input is a float, and every result is zero or normal).
+                self.ensure_fp_mode(if rounding == FpRounding::TiesEven {
+                    FpMode::NeonStd
+                } else {
+                    FpMode::Vfp
+                });
                 self.load_u32(W15, value);
                 if bits == 16 {
                     if signed {
