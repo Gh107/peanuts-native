@@ -67,6 +67,7 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/peanuts_services.c",
     "engine/peanuts/peanuts_services.h",
     "engine/peanuts/profile/game_profile_generic.h",
+    "engine/peanuts/profile/profile_rt.c",
     "engine/peanuts/profile/profile_rt.h",
     "engine/peanuts/profile/vk_prewarm_seed_generic.h",
     "engine/mods/ctgp/ctgp.h",

@@ -32,8 +32,8 @@ for line in sys.stdin:
     item = json.loads(line)
     if item.get("target", {}).get("name") == "rt_host" and item["reason"] == "compiler-artifact":
         print(item["filenames"][0])' < "$TMP/build.json")
-$CC -O1 -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/dump_runtime.c "$rt" -lpthread -ldl -lm -o "$TMP/dump_runtime"
-$CC -O1 -Wall -Werror -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/env_override.c "$rt" -lpthread -ldl -lm -o "$TMP/env_override"
+$CC -O1 -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/dump_runtime.c crates/rt-config/profile_storage.c "$rt" -lpthread -ldl -lm -o "$TMP/dump_runtime"
+$CC -O1 -Wall -Werror -I engine/peanuts/profile -I "$TMP" engine/peanuts/profile/test/env_override.c crates/rt-config/profile_storage.c "$rt" -lpthread -ldl -lm -o "$TMP/env_override"
 
 titles=$(python3 games/game.py list | cut -f1)
 checked=0

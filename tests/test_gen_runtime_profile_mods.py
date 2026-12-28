@@ -30,7 +30,7 @@ class ProfileModules(unittest.TestCase):
         self.assertNotEqual(normal, modded)
 
     def test_added_module_name_appears_in_the_bytes(self):
-        # not a full profile_rt.c decode (that is the host's own job, engine/peanuts/profile/test/); just confirms the new name is actually in the
+        # not a full rt-config profile.rs decode (that is the host's own job, engine/peanuts/profile/test/); just confirms the new name is actually in the
         # modules table's bytes, nul-terminated the way profile_rt.h's char[32] slots are
         modded = g.build_profile_bytes(self.g, modules_override=['main', 'subsdk0', 'sdk', 'subsdk9'])
         self.assertIn(b'subsdk9\x00', modded)

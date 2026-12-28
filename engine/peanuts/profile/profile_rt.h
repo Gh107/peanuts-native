@@ -123,13 +123,6 @@ _Static_assert(offsetof(dm_game_profile_t, fps_steps) % 8 == 0, "dm_pf_fps_steps
 _Static_assert(offsetof(dm_game_profile_t, drs_ctl) % 8 == 0, "dm_pf_drs_ctl_t has uint64_t members: must be 8-byte aligned");
 _Static_assert(sizeof(dm_game_profile_t) % 8 == 0, "the whole struct must round to its own (8-byte) alignment, like any C array of it would");
 
-#if __has_include("schema_stamp.h")
-#include "schema_stamp.h"
-#ifdef DM_PROFILE_LAYOUT_SIZE
-_Static_assert(sizeof(dm_game_profile_t) == DM_PROFILE_LAYOUT_SIZE, "profile layout differs from the encoder");
-#endif
-#endif
-
 extern dm_game_profile_t g_profile;   // the loaded profile; zeroed (all "off"/0/"") until profile_rt_load succeeds
 
 // Loads path (a title's <id>.profile.bin, written at pack time by gen_runtime_profile.py) into g_profile. NULL on success, else a message for the
@@ -140,7 +133,8 @@ const char *profile_rt_load(const char *path);
 // (env-<title ID>.txt; unset: the profile's value). Call right after profile_rt_load. Writes "KEY=v ..." for what it changed into msg ("" for nothing)
 void profile_rt_env_overrides(char *msg, size_t n);
 
-// Load the optional prewarm seed at startup. A read error is nonfatal and leaves the seed empty.
+// Loads the optional prewarm seed at startup. NULL also for no path (a title without a seed); a read error is not fatal and leaves the seed
+// empty: the caller logs the message with [RED].
 const char *profile_rt_load_seed(const char *path);
 
 extern const unsigned char *dm_vk_prewarm_seed;   // NULL / 0 until profile_rt_load_seed runs, same as an empty compiled-in seed

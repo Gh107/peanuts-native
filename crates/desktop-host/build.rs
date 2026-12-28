@@ -120,7 +120,7 @@ mod native {
 
     // The generic conformance profile is what the conformance APK compiles (-PnxGenericHost=true):
     // game_profile_generic.h defines every DM_GAME_* macro as a field of g_profile, zeroed until a
-    // profile.bin is loaded, and rt-config provides g_profile and the loader. schema_stamp.h
+    // profile.bin is loaded, and profile_storage.c passes g_profile to rt-config. schema_stamp.h
     // comes from gen_runtime_profile.py; on Python older than 3.12 games/game.py cannot be imported,
     // so fall back to the script's schema hash with the layout size taken from dm_game_profile_t.
     fn generate_schema_stamp(root: &Path, gen_dir: &Path) {
@@ -325,6 +325,7 @@ mod native {
         sources.extend(collect_c(&root.join("engine/gfx/nvn")));
         sources.extend(collect_c(&root.join("engine/gfx/tex")));
         sources.push(root.join("engine/host/hle_coop.c"));
+        sources.push(root.join("crates/rt-config/profile_storage.c"));
         for src in &sources {
             println!("cargo:rerun-if-changed={}", src.display());
         }

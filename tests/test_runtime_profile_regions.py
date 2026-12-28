@@ -18,6 +18,9 @@ class RuntimeProfileRegions(unittest.TestCase):
             text = (REPO / path).read_text()
             self.assertEqual(gen.splice(path, text, gen.region_text(path)), text, f'{path}: run python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --write')
 
+    def test_the_rust_layout_and_schema_are_current(self):
+        self.assertEqual(gen.c_regions(False), [], 'run python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --write')
+
     def test_markers_once_per_file(self):
         for path, name in gen.C_REGION_FILES.items():
             lines = (REPO / path).read_text().split('\n')

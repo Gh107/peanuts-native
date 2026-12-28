@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
     one("DM_RENDER_COND", &g_profile.render_cond);
     one("DM_TAIL_DECLARED_SIZES", &g_profile.tail_declared_sizes);
     char msg[8]; pn_rt_env_set_override("DM_AVC_LOW_LATENCY", "0"); profile_rt_env_overrides(msg, sizeof msg);   // a short buffer stays terminated
-    CHECK(memchr(msg, 0, sizeof msg) != NULL, "a short message buffer is terminated");
+    CHECK(!strcmp(msg, "DM_AVC_"), "a short message buffer holds the start of the text, terminated");
     printf("env_override: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }

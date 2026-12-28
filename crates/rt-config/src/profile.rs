@@ -8,12 +8,6 @@ use layout::{Profile, SCHEMA};
 use std::ffi::{CStr, c_char};
 use std::{fs, ptr};
 
-#[unsafe(no_mangle)]
-static mut g_profile: Profile = unsafe { std::mem::zeroed() };
-#[unsafe(no_mangle)]
-static mut dm_vk_prewarm_seed: *const u8 = ptr::null();
-#[unsafe(no_mangle)]
-static mut dm_vk_prewarm_seed_len: usize = 0;
 static mut SEED: Option<Box<[u8]>> = None;
 
 fn validate(p: &Profile) -> Result<(), &'static CStr> {
@@ -108,7 +102,10 @@ fn read(path: &CStr, limit: u64) -> std::io::Result<Vec<u8>> {
 
 // SAFETY: all three entry points run exclusively during startup. Paths are C strings.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn profile_rt_load(path: *const c_char) -> *const c_char {
+unsafe extern "C" fn pn_profile_load(dst: *mut Profile, path: *const c_char) -> *const c_char {
+    if dst.is_null() || path.is_null() {
+        return c"profile: missing profile or path".as_ptr();
+    }
     let Ok(bytes) = read(
         unsafe { CStr::from_ptr(path) },
         size_of::<Profile>() as u64 + 1,
@@ -121,21 +118,21 @@ unsafe extern "C" fn profile_rt_load(path: *const c_char) -> *const c_char {
     }
     // All fields are integers or arrays of integers. Copy padding too, as in the C loader.
     unsafe {
-        let dst = &raw mut g_profile;
         ptr::copy_nonoverlapping(bytes.as_ptr(), dst.cast(), bytes.len());
         validate(&*dst).err().map_or(ptr::null(), CStr::as_ptr)
     }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn profile_rt_env_overrides(msg: *mut c_char, n: usize) {
-    let dst = &raw mut g_profile;
-    let p = unsafe { &mut *dst };
+unsafe extern "C" fn pn_profile_env_overrides(dst: *mut Profile, msg: *mut c_char, n: usize) {
+    let Some(p) = (unsafe { dst.as_mut() }) else {
+        return;
+    };
     let mut text = String::new();
     for (key, field) in [
-        (c"DM_AVC_LOW_LATENCY", &mut p.avc_low_latency),
-        (c"DM_RENDER_COND", &mut p.render_cond),
-        (c"DM_TAIL_DECLARED_SIZES", &mut p.tail_declared_sizes),
+        (c"DM_AVC_LOW_LATENCY", &mut p.avc_low_latency), // the MediaCodec H.264 decoder
+        (c"DM_RENDER_COND", &mut p.render_cond),         // conditional rendering at replay
+        (c"DM_TAIL_DECLARED_SIZES", &mut p.tail_declared_sizes), // storage buffer sizes
     ] {
         let value = unsafe { crate::pn_rt_env_get(key.as_ptr()) };
         if value.is_null() {
@@ -153,7 +150,7 @@ unsafe extern "C" fn profile_rt_env_overrides(msg: *mut c_char, n: usize) {
         text.push('=');
         text.push(if *field == 0 { '0' } else { '1' });
     }
-    if n > 0 {
+    if n > 0 && !msg.is_null() {
         let len = text.len().min(n - 1);
         // The caller provides n writable bytes, including the terminator.
         unsafe {
@@ -164,10 +161,17 @@ unsafe extern "C" fn profile_rt_env_overrides(msg: *mut c_char, n: usize) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn profile_rt_load_seed(path: *const c_char) -> *const c_char {
+unsafe extern "C" fn pn_profile_load_seed(
+    out: *mut *const u8,
+    len: *mut usize,
+    path: *const c_char,
+) -> *const c_char {
+    if out.is_null() || len.is_null() {
+        return c"profile: missing seed output".as_ptr();
+    }
     unsafe {
-        dm_vk_prewarm_seed = ptr::null();
-        dm_vk_prewarm_seed_len = 0;
+        *out = ptr::null();
+        *len = 0;
         SEED = None;
         if path.is_null() || *path == 0 {
             return ptr::null();
@@ -177,8 +181,8 @@ unsafe extern "C" fn profile_rt_load_seed(path: *const c_char) -> *const c_char 
         };
         if !bytes.is_empty() {
             let seed = bytes.into_boxed_slice();
-            dm_vk_prewarm_seed = seed.as_ptr();
-            dm_vk_prewarm_seed_len = seed.len();
+            *out = seed.as_ptr();
+            *len = seed.len();
             SEED = Some(seed);
         }
     }
@@ -215,6 +219,35 @@ mod tests {
     }
 
     #[test]
+    fn every_string_needs_its_terminator() {
+        fn check(what: &str, field: impl Fn(&mut Profile) -> &mut [u8]) {
+            let mut p = valid();
+            field(&mut p).fill(b'x');
+            let said = validate(&p).unwrap_err().to_str().unwrap();
+            assert!(said.contains(what), "{what}: {said}");
+        }
+        check("scalar", |p| &mut p.id);
+        check("scalar", |p| &mut p.name);
+        check("scalar", |p| &mut p.romfs_marker);
+        check("scalar", |p| &mut p.args);
+        check("scalar", |p| &mut p.env);
+        check("scalar", |p| &mut p.fastboot_env);
+        check("scalar", |p| &mut p.code_words);
+        check("scalar", |p| &mut p.romfs_subst);
+        check("scalar", |p| &mut p.ue_fps_cvar);
+        check("modules[]", |p| p.modules.last_mut().unwrap());
+        check("display_versions[]", |p| &mut p.display_versions[0].build);
+        check("display_versions[]", |p| &mut p.display_versions[0].ver);
+        check("window_fn[]", |p| {
+            &mut p.window_fn.last_mut().unwrap().build
+        });
+        check("fps_steps[]", |p| {
+            &mut p.fps_steps.last_mut().unwrap().build
+        });
+        check("drs_ctl[]", |p| &mut p.drs_ctl.last_mut().unwrap().build);
+    }
+
+    #[test]
     fn fps_limits_are_inclusive_and_apply_to_active_rows_only() {
         let mut p = valid();
         p.fps_steps[0].ptr_off = 1 << 32;
@@ -234,12 +267,14 @@ mod tests {
     fn loading_rejects_a_short_file_and_overrides_use_the_runtime_snapshot() {
         let key = c"DM_AVC_LOW_LATENCY".as_ptr();
         let mut msg = [0; 256];
-        // This is the only test that uses the startup profile. The seed has separate storage.
+        let mut profile = valid();
         unsafe {
-            assert!(!profile_rt_load(c"Cargo.toml".as_ptr()).is_null());
+            assert!(!pn_profile_load(&mut profile, ptr::null()).is_null());
+            assert!(!pn_profile_load(&mut profile, c"Cargo.toml".as_ptr()).is_null());
             crate::pn_rt_env_set_override(key, c"1".as_ptr());
-            profile_rt_env_overrides(msg.as_mut_ptr(), msg.len());
-            let enabled = g_profile.avc_low_latency;
+            pn_profile_env_overrides(&mut profile, ptr::null_mut(), 16);
+            pn_profile_env_overrides(&mut profile, msg.as_mut_ptr(), msg.len());
+            let enabled = profile.avc_low_latency;
             crate::pn_rt_env_set_override(key, ptr::null());
             assert_eq!(enabled, 1);
             assert!(
@@ -263,17 +298,14 @@ mod tests {
         let file = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
         let expected = fs::read(path).unwrap();
         let missing = std::ffi::CString::new(path.join("missing").to_str().unwrap()).unwrap();
-        // Only this test uses the startup seed globals.
+        let (mut data, mut len) = (ptr::null(), 0);
         unsafe {
-            assert!(profile_rt_load_seed(file.as_ptr()).is_null());
-            assert_eq!(
-                std::slice::from_raw_parts(dm_vk_prewarm_seed, dm_vk_prewarm_seed_len),
-                expected
-            );
-            assert!(!profile_rt_load_seed(missing.as_ptr()).is_null());
-            assert!(dm_vk_prewarm_seed.is_null() && dm_vk_prewarm_seed_len == 0);
-            assert!(profile_rt_load_seed(ptr::null()).is_null());
-            assert!(profile_rt_load_seed(c"".as_ptr()).is_null());
+            assert!(pn_profile_load_seed(&mut data, &mut len, file.as_ptr()).is_null());
+            assert_eq!(std::slice::from_raw_parts(data, len), expected);
+            assert!(!pn_profile_load_seed(&mut data, &mut len, missing.as_ptr()).is_null());
+            assert!(data.is_null() && len == 0);
+            assert!(pn_profile_load_seed(&mut data, &mut len, ptr::null()).is_null());
+            assert!(pn_profile_load_seed(&mut data, &mut len, c"".as_ptr()).is_null());
         }
     }
 }

@@ -260,7 +260,7 @@ function(nxhost_add_generic tgt)
     COMMAND ${Python3_EXECUTABLE} ${PROFILE_DIR}/gen_runtime_profile.py schema-stamp ${SCHEMA_H}
     DEPENDS ${PROFILE_DIR}/gen_runtime_profile.py ${ROOT}/games/game.py
     COMMENT "generic host schema stamp")
-  add_library(${tgt} SHARED ${HOST_C} ${GFX_C} ${ASM_OUT} ${SCHEMA_H})
+  add_library(${tgt} SHARED ${ROOT}/crates/rt-config/profile_storage.c ${HOST_C} ${GFX_C} ${ASM_OUT} ${SCHEMA_H})
   target_link_libraries(${tgt} PRIVATE peanuts_rt)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)

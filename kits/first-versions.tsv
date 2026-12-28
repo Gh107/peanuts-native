@@ -1,7 +1,7 @@
 # first app versions	format 1
 # What a kit may hold that an app reads only from some version on, and the first app version that reads it (BUILD-KITS.md, "Minimum app version"):
 # patch_format, patch_row, binding_key and patch_rule for what the patch table reader takes (dm/tools/nso_match.py read_patch_table), profile_schema for the first 8
-# bytes of a profile.bin (its magic and schema: the host reads one schema only, profile_rt.c). A kit's min_app is the highest of its line's X.Y.0 and these
+# bytes of a profile.bin (its magic and schema: the host reads one schema only, rt-config profile.rs). A kit's min_app is the highest of its line's X.Y.0 and these
 # for what it holds. A new row kind, binding key, rule or table format, or a new profile schema, gets a row here with the first app version that reads it:
 # kits.py verify fails without one. Until a line's first release, a new profile schema replaces its line's row: no app of the line reads the old one.
 patch_format	1	0.2.0

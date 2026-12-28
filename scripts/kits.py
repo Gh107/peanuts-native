@@ -1273,7 +1273,7 @@ def app_text(k):
 
 def read_firsts(repo):
     """FIRSTS as {(what, name): first app version}: patch_format, patch_row, binding_key and patch_rule for what the patch table reader takes (nso_match.read_patch_table),
-    profile_schema for the first 8 bytes of a profile.bin (its magic and schema, the host's profile_rt.c reads one schema only); Problem when not well formed"""
+    profile_schema for the first 8 bytes of a profile.bin (its magic and schema, the host's rt-config profile.rs reads one schema only); Problem when not well formed"""
     p = Path(repo) / FIRSTS
     lines = p.read_text(encoding='utf-8').split('\n') if p.is_file() else []
     if not lines or lines[0] != FIRSTS_HEAD:
