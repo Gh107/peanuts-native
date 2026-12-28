@@ -70,10 +70,10 @@ typedef struct {
 static const api old_api = {old_now_ns, old_guest_ns, old_guest_ticks, old_dm_guest_frame, old_dm_entropy64, old_objmap_get, old_objmap_put, old_objmap_del, old_guest_clock_read_wait,
     old_guest_clock_freeze_for, old_guest_clock_freeze, old_dm_guest_frame_tick, old_dm_guest_suspend, old_dm_guest_suspend_wait, old_dm_detclock_enabled, old_dm_guest_suspended,
     g_getentropy, g_csrng_bytes, g_getenv};
-static const hle_force_ent *force(const char *name) {   // as loader.c: a name once, no other entry beside ours
+static const hle_force_ent *force(const char *name) {   // as loader.c: a name once, among the other takeovers of rt-horizon
     unsigned long size; const hle_force_ent *t = plat_table("swforce", &size), *hit = NULL;
-    if (!t || size != 2 * sizeof *t) die("%lu bytes of forced takeovers", t ? size : 0);
-    for (int i = 0; i < 2; i++) if (!strcmp(t[i].name, name)) { if (hit) die("%s twice", name); hit = &t[i]; }
+    if (!t || size % sizeof *t) die("%lu bytes of forced takeovers", t ? size : 0);
+    for (size_t i = 0; i < size / sizeof *t; i++) if (!strcmp(t[i].name, name)) { if (hit) die("%s twice", name); hit = &t[i]; }
     if (!hit) die("%s is not registered", name);
     return hit;
 }
