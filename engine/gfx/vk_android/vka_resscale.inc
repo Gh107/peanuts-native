@@ -105,7 +105,8 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     int locked = 0;
     if (im->holds > self) { if (pthread_mutex_trylock(&vka_rs_mu)) { vka_rs_st.busy++; return -1; } locked = 1; }
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L;
-    if (up) t.d.flags &= ~NVN_TEXTURE_FLAGS_IMAGE;   // (scaled images drop eager storage use; downscale keeps im->d.flags so IMAGE restores storage)
+    if (up) t.d.flags &= ~NVN_TEXTURE_FLAGS_IMAGE;   // (scaled images drop eager storage use)
+    else if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (down only: keep storage use)
     g_rswant = up; vka_img *n = img_create(&t, &im->f, 0); g_rswant = 0;
     if (!n) { if (locked) pthread_mutex_unlock(&vka_rs_mu);
               static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("res scale: texture serial %llu %ux%u format %#x: no image at %s could be made: it stays as it is", (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, up ? "the scaled size" : "1x");
