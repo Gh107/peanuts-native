@@ -204,6 +204,25 @@ fn failing<T>(how: Fail, protection: c_int, run: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+fn dirty_bounds_include_the_first_hit_once_and_clip_the_last_page() {
+    let m = Memory::pool(4);
+    let stamp = m.protect(0, 4);
+    let bounds = |first, len| {
+        let (mut lo, mut hi) = (0, 0);
+        // SAFETY: both outputs are writable and the pool covers the query.
+        let found = unsafe {
+            pn_mem_dirty_bounds_since(ptr::null(), m.page(first), len, stamp, &mut lo, &mut hi)
+        };
+        (found, lo, hi)
+    };
+    m.write(1);
+    assert_eq!(bounds(1, 17), (1, 0, 17));
+    assert_eq!(bounds(0, 4 * page()), (1, page(), 2 * page()));
+    m.write(3);
+    assert_eq!(bounds(0, 3 * page() + 7), (1, page(), 3 * page() + 7));
+}
+
+#[test]
 fn a_write_is_seen_and_ends_the_protection_of_its_page() {
     let m = Memory::pool(4);
     let stamp = m.protect(0, 4);
