@@ -1,0 +1,1548 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! The block IR (spec §4.1, §4.2): what lowering produces, the interpreter runs and codegen translates.
+//!
+//! - A [`Block`] has one entry key, its entry ITSTATE, a list of statements and one terminator.
+//! - A statement is one instruction ([`Inst`]) or a [`Stmt::Guarded`] list, which runs only if its condition holds on
+//!   the NZCV value current at that point. Guarded lists do not nest.
+//! - Values are SSA: each [`Value`] is defined once, by one instruction of its block, before any use. A value defined
+//!   inside a guarded list is used only inside that list. Guest state crosses blocks only through the state ops.
+//! - [`verify`] checks all of that and every operand's type.
+//!
+//! This stage holds the integer, flag, saturating, multiply, memory and system ops. The FP scalar and NEON ops of
+//! §4.2 join with their lowering.
+//!
+//! One addition to §4.2's terminators: [`Terminator::If`], for a conditional `BX`, `BLX`, `BL`, `SVC` or `BKPT` (A32,
+//! or the last slot of a T32 IT block). `CondJump` stays the form of a conditional direct branch.
+
+use core::fmt;
+
+use crate::decode::{Barrier, MemSize, ParKind, ParOp, QOp};
+use crate::isa::{Cond, ItState, Reg, ShiftKind};
+use crate::state::HaltReason;
+
+/// An entry key: the instruction's address with bit 0 set for T32 (spec §5.1).
+pub type Key = u32;
+
+/// An SSA value, `%n`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Value(pub u32);
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "%{}", self.0)
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "%{}", self.0)
+    }
+}
+
+/// The type of a value (spec §4.1). `Nzcv` is a flags value in bits 31:28, all other bits 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Type {
+    I1,
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    V64,
+    V128,
+    Nzcv,
+}
+
+/// One of the four condition flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Flag {
+    N,
+    Z,
+    C,
+    V,
+}
+
+impl Flag {
+    /// Its bit in host (and `GuestState::nzcv`) layout.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Flag::N => 31,
+            Flag::Z => 30,
+            Flag::C => 29,
+            Flag::V => 28,
+        }
+    }
+}
+
+/// `SetNzcv`'s mask: which flags the write changes. Bits 3:0 = N, Z, C, V.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FlagMask(pub u8);
+
+impl FlagMask {
+    pub const ALL: FlagMask = FlagMask(0b1111);
+    /// N and Z: `MULS`, `MLAS` and the long `S` multiplies.
+    pub const NZ: FlagMask = FlagMask(0b1100);
+    /// N, Z and C: the logical `S` instructions, which leave V unchanged.
+    pub const NZC: FlagMask = FlagMask(0b1110);
+
+    pub const fn has(self, flag: Flag) -> bool {
+        let bit = match flag {
+            Flag::N => 3,
+            Flag::Z => 2,
+            Flag::C => 1,
+            Flag::V => 0,
+        };
+        self.0 & (1 << bit) != 0
+    }
+
+    /// The bits of `GuestState::nzcv` the write changes.
+    pub const fn nzcv_bits(self) -> u32 {
+        ((self.0 as u32) & 0xF) << 28
+    }
+}
+
+/// Two-operand `i32` operations. Division by 0 gives 0, and `SDiv` of `INT_MIN` by -1 gives `INT_MIN` (spec §4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BinOp {
+    Add,
+    Sub,
+    And,
+    Orr,
+    Eor,
+    Bic,
+    Orn,
+    Mul,
+    UDiv,
+    SDiv,
+}
+
+/// One-operand `i32` operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnOp {
+    Not,
+    Clz,
+    Rbit,
+    Rev,
+    Rev16,
+    Revsh,
+}
+
+/// Why an indirect jump leaves the block; `Return` lets codegen use the return ring (spec §5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JumpKind {
+    /// The source is `lr`, or a load of the PC from `sp`.
+    Return,
+    Other,
+}
+
+/// One operation. Operands are values; the comment on each variant gives its operands and results.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Op {
+    // ---- constants ----
+    /// → i32
+    Const32(u32),
+    /// → i64
+    Const64(u64),
+    /// → i1
+    ConstBit(bool),
+
+    // ---- guest registers (§2.1) ----
+    /// → i32. r0–r14 only: lowering turns PC reads into constants (§4.3).
+    GetReg(Reg),
+    /// (i32). r0–r14 only: PC writes are terminators.
+    SetReg(Reg, Value),
+    /// → i32, in `qge` layout (bit 27 = Q, bits 19:16 = GE).
+    GetQge,
+    /// (i32). Writes `qge` masked to Q and GE.
+    SetQge(Value),
+    /// (i1). Sets Q if the bit is 1; never clears it.
+    SetQ(Value),
+
+    // ---- flags ----
+    /// → nzcv
+    GetNzcv,
+    /// (nzcv). Writes the flags the mask names and keeps the others.
+    SetNzcv { mask: FlagMask, value: Value },
+    /// (i1 n, i1 z, i1 c, i1 v) → nzcv
+    MakeNzcv(Value, Value, Value, Value),
+    /// (nzcv) → i1
+    FlagOf(Flag, Value),
+    /// → i1: ARM `ConditionHolds` on the current flags.
+    CondHolds(Cond),
+    /// (nzcv) → i32, the flags in bits 31:28 (`MRS`).
+    NzcvToI32(Value),
+    /// (i32) → nzcv, bits 31:28 of the value (`MSR`).
+    I32ToNzcv(Value),
+
+    // ---- integer ----
+    /// (i32) → i32
+    Unary(UnOp, Value),
+    /// (i32, i32) → i32
+    Binary(BinOp, Value, Value),
+    /// (i1, T, T) → T: the second operand if the bit is 1, else the third.
+    Select(Value, Value, Value),
+    /// (i32 or i64) → i1
+    IsZero(Value),
+    /// (i32 or i64) → i1, the given bit.
+    TestBit(u8, Value),
+    /// (i1) → i32, 0 or 1.
+    BitToI32(Value),
+    /// (i32) → i32: sign- or zero-extends the low `bits` (8 or 16).
+    Ext {
+        signed: bool,
+        bits: u8,
+        value: Value,
+    },
+    /// (i32) → i32: `UBFX`/`SBFX`.
+    Bfx {
+        lsb: u8,
+        width: u8,
+        signed: bool,
+        value: Value,
+    },
+    /// (i32 dst, i32 src) → i32: `dst` with bits lsb..lsb+width replaced by the low bits of `src` (`BFI`, `BFC`).
+    Bfi {
+        lsb: u8,
+        width: u8,
+        dst: Value,
+        src: Value,
+    },
+    /// (i32, i32) → i64, unsigned product.
+    UMull(Value, Value),
+    /// (i32, i32) → i64, signed product.
+    SMull(Value, Value),
+    /// (i64, i64) → i64, modulo 2^64.
+    Add64(Value, Value),
+    /// (i64) → i32, the low word.
+    Lo32(Value),
+    /// (i64) → i32, the high word.
+    Hi32(Value),
+    /// (i32 lo, i32 hi) → i64
+    Pair64(Value, Value),
+
+    // ---- flag-producing ALU (§4.2) ----
+    /// (i32 x, i32 y, i1 carry) → (i32, nzcv): ARM `AddWithCarry`. `SUB`/`CMP` = (x, NOT y, 1); `SBC` = (x, NOT y,
+    /// C); `RSB` = (NOT x, y, 1); `RSC` = (NOT x, y, C).
+    AddWithCarry(Value, Value, Value),
+
+    // ---- shifter (§4.4) ----
+    /// (i32 x, i1 carry) → (i32, i1 carry out): `DecodeImmShift` then `Shift_C`, from the encoded amount, so
+    /// `LSR #0` is LSR #32, `ASR #0` is ASR #32 and `ROR #0` is RRX.
+    ShiftImm {
+        kind: ShiftKind,
+        imm5: u8,
+        value: Value,
+        carry: Value,
+    },
+    /// (i32 x, i32 amount, i1 carry) → (i32, i1): `Shift_C` by the amount's low byte.
+    ShiftReg {
+        kind: ShiftKind,
+        value: Value,
+        amount: Value,
+        carry: Value,
+    },
+    /// (i1 carry) → (i32, i1): `ARMExpandImm_C`.
+    ExpandImmA32 { imm12: u16, carry: Value },
+    /// (i1 carry) → (i32, i1): `ThumbExpandImm_C`.
+    ExpandImmT32 { imm12: u16, carry: Value },
+
+    // ---- saturating and DSP ----
+    /// (i32) → (i32, i1 saturated): `SSAT` to `bits` (1–32).
+    SSat { bits: u8, value: Value },
+    /// (i32) → (i32, i1): `USAT` to `bits` (0–31).
+    USat { bits: u8, value: Value },
+    /// (i32) → (i32, i1): `SSAT16` to `bits` (1–16).
+    SSat16 { bits: u8, value: Value },
+    /// (i32) → (i32, i1): `USAT16` to `bits` (0–15).
+    USat16 { bits: u8, value: Value },
+    /// (i32 rm, i32 rn) → (i32, i1 q): `QADD Rd, Rm, Rn` and the rest; the `D` forms double `rn`.
+    QArith { op: QOp, rm: Value, rn: Value },
+    /// (i32 rn, i32 rm) → (i32, i32 ge): the parallel additions and subtractions; `ge` in `qge` bits 19:16, 0 for the
+    /// kinds that do not set GE.
+    Par {
+        op: ParOp,
+        kind: ParKind,
+        rn: Value,
+        rm: Value,
+    },
+    /// (i32 rn, i32 rm, i32 qge) → i32: `SEL` by the GE bits of `qge`.
+    Sel { rn: Value, rm: Value, ge: Value },
+    /// (i32, i32) → i32: the sum of absolute byte differences.
+    Usad8(Value, Value),
+    /// (i32 rn, i32 rm, optional i32 ra) → (i32, i1 q): `SMUL<x><y>` / `SMLA<x><y>`. Q is 0 without `ra`.
+    MulHalf {
+        n_top: bool,
+        m_top: bool,
+        rn: Value,
+        rm: Value,
+        ra: Option<Value>,
+    },
+    /// (i32 rn, i32 rm, optional i32 ra) → (i32, i1 q): `SMULW<y>` / `SMLAW<y>`.
+    MulWord {
+        m_top: bool,
+        rn: Value,
+        rm: Value,
+        ra: Option<Value>,
+    },
+    /// (i32 rn, i32 rm, i64 acc) → i64: `SMLAL<x><y>`.
+    MulHalfLong {
+        n_top: bool,
+        m_top: bool,
+        rn: Value,
+        rm: Value,
+        acc: Value,
+    },
+    /// (i32 rn, i32 rm, optional i32 ra) → (i32, i1 q): `SMUAD`/`SMLAD` (`sub` false), `SMUSD`/`SMLSD` (true); `swap`
+    /// exchanges `rm`'s halves first.
+    MulDual {
+        sub: bool,
+        swap: bool,
+        rn: Value,
+        rm: Value,
+        ra: Option<Value>,
+    },
+    /// (i32 rn, i32 rm, i64 acc) → i64: `SMLALD`/`SMLSLD`.
+    MulDualLong {
+        sub: bool,
+        swap: bool,
+        rn: Value,
+        rm: Value,
+        acc: Value,
+    },
+    /// (i32 rn, i32 rm, optional i32 ra) → i32: `SMMUL`, `SMMLA` (`sub` false), `SMMLS` (true); `round` adds
+    /// 0x8000_0000 before taking the high word.
+    MulHigh {
+        sub: bool,
+        round: bool,
+        rn: Value,
+        rm: Value,
+        ra: Option<Value>,
+    },
+    /// (i32 rn, i32 rm, i32 lo, i32 hi) → i64: `UMAAL`.
+    Umaal {
+        rn: Value,
+        rm: Value,
+        lo: Value,
+        hi: Value,
+    },
+    /// (i32 acc, i32 value) → i32: `CRC32*`, over the low `size` bytes of `value`. Lowering sends these to the
+    /// fallback in v1; the op is here for the interpreter.
+    Crc32 {
+        size: MemSize,
+        castagnoli: bool,
+        acc: Value,
+        value: Value,
+    },
+
+    // ---- memory (§4.5) ----
+    /// (i32 addr) → i32, zero- or sign-extended; `size` is 8, 16 or 32 bits.
+    Load {
+        size: MemSize,
+        signed: bool,
+        addr: Value,
+    },
+    /// (i32 addr, i32 value); `size` is 8, 16 or 32 bits.
+    Store {
+        size: MemSize,
+        addr: Value,
+        value: Value,
+    },
+    /// (i32 addr) → i64: one 64-bit access (`LDRD`).
+    LoadPair64(Value),
+    /// (i32 addr, i64 value): `STRD`.
+    StorePair64 { addr: Value, value: Value },
+    /// (i32 addr) → i32: `LDA*`.
+    LoadAcq { size: MemSize, addr: Value },
+    /// (i32 addr, i32 value): `STL*`.
+    StoreRel {
+        size: MemSize,
+        addr: Value,
+        value: Value,
+    },
+    /// (i32 addr) → i32, or i64 for `B64`: `LDREX*`/`LDAEX*`.
+    LoadExcl {
+        size: MemSize,
+        acquire: bool,
+        addr: Value,
+    },
+    /// (i32 addr, i32 or i64 value) → i32 status (0 = stored): `STREX*`/`STLEX*`.
+    StoreExcl {
+        size: MemSize,
+        release: bool,
+        addr: Value,
+        value: Value,
+    },
+    /// `CLREX`
+    ClearExcl,
+    /// `DMB`/`DSB`/`ISB` with its 4-bit option.
+    Barrier { kind: Barrier, option: u8 },
+
+    // ---- system (§4.7) ----
+    /// → i32: `TPIDRURO` if `ro`, else `TPIDRURW`.
+    GetTpidr { ro: bool },
+    /// (i32)
+    SetTpidrurw(Value),
+    /// → i64: the virtual or physical counter, scaled (§4.7).
+    ReadCounter { virt: bool },
+}
+
+impl Op {
+    /// The values the op reads, in operand order.
+    pub fn operands(&self) -> Vec<Value> {
+        use Op::*;
+        match *self {
+            Const32(_)
+            | Const64(_)
+            | ConstBit(_)
+            | GetReg(_)
+            | GetQge
+            | GetNzcv
+            | CondHolds(_)
+            | ClearExcl
+            | Barrier { .. }
+            | GetTpidr { .. }
+            | ReadCounter { .. } => vec![],
+            SetReg(_, v)
+            | SetQge(v)
+            | SetQ(v)
+            | SetNzcv { value: v, .. }
+            | FlagOf(_, v)
+            | NzcvToI32(v)
+            | I32ToNzcv(v)
+            | Unary(_, v)
+            | IsZero(v)
+            | TestBit(_, v)
+            | BitToI32(v)
+            | Ext { value: v, .. }
+            | Bfx { value: v, .. }
+            | Lo32(v)
+            | Hi32(v)
+            | ExpandImmA32 { carry: v, .. }
+            | ExpandImmT32 { carry: v, .. }
+            | SSat { value: v, .. }
+            | USat { value: v, .. }
+            | SSat16 { value: v, .. }
+            | USat16 { value: v, .. }
+            | Load { addr: v, .. }
+            | LoadPair64(v)
+            | LoadAcq { addr: v, .. }
+            | LoadExcl { addr: v, .. }
+            | SetTpidrurw(v) => vec![v],
+            Binary(_, a, b)
+            | UMull(a, b)
+            | SMull(a, b)
+            | Add64(a, b)
+            | Pair64(a, b)
+            | Usad8(a, b)
+            | Bfi { dst: a, src: b, .. }
+            | ShiftImm {
+                value: a, carry: b, ..
+            }
+            | QArith { rm: a, rn: b, .. }
+            | Par { rn: a, rm: b, .. }
+            | Crc32 {
+                acc: a, value: b, ..
+            }
+            | Store {
+                addr: a, value: b, ..
+            }
+            | StorePair64 { addr: a, value: b }
+            | StoreRel {
+                addr: a, value: b, ..
+            }
+            | StoreExcl {
+                addr: a, value: b, ..
+            } => vec![a, b],
+            Select(a, b, c)
+            | AddWithCarry(a, b, c)
+            | ShiftReg {
+                value: a,
+                amount: b,
+                carry: c,
+                ..
+            }
+            | Sel {
+                rn: a,
+                rm: b,
+                ge: c,
+            }
+            | MulHalfLong {
+                rn: a,
+                rm: b,
+                acc: c,
+                ..
+            }
+            | MulDualLong {
+                rn: a,
+                rm: b,
+                acc: c,
+                ..
+            } => vec![a, b, c],
+            MakeNzcv(a, b, c, d)
+            | Umaal {
+                rn: a,
+                rm: b,
+                lo: c,
+                hi: d,
+            } => vec![a, b, c, d],
+            MulHalf { rn, rm, ra, .. }
+            | MulWord { rn, rm, ra, .. }
+            | MulDual { rn, rm, ra, .. }
+            | MulHigh { rn, rm, ra, .. } => {
+                let mut v = vec![rn, rm];
+                v.extend(ra);
+                v
+            }
+        }
+    }
+
+    /// Whether the op changes guest state or memory, or has another effect beyond its results.
+    pub const fn has_effect(&self) -> bool {
+        use Op::*;
+        matches!(
+            self,
+            SetReg(..)
+                | SetQge(_)
+                | SetQ(_)
+                | SetNzcv { .. }
+                | Store { .. }
+                | StorePair64 { .. }
+                | StoreRel { .. }
+                | LoadExcl { .. }
+                | StoreExcl { .. }
+                | ClearExcl
+                | Barrier { .. }
+                | SetTpidrurw(_)
+                // a load can fault, so it is kept even when its value is unused
+                | Load { .. }
+                | LoadPair64(_)
+                | LoadAcq { .. }
+        )
+    }
+
+    /// Checks the operand types (`ty` gives a value's type) and gives the result types.
+    pub fn signature(&self, ty: &dyn Fn(Value) -> Option<Type>) -> Result<Vec<Type>, String> {
+        use Op::*;
+        use Type::*;
+        let want = |v: Value, t: Type| -> Result<(), String> {
+            match ty(v) {
+                Some(got) if got == t => Ok(()),
+                Some(got) => Err(format!("{v} is {got:?}, expected {t:?}")),
+                None => Err(format!("{v} is not defined here")),
+            }
+        };
+        let int = |v: Value| -> Result<Type, String> {
+            match ty(v) {
+                Some(t @ (I32 | I64)) => Ok(t),
+                Some(got) => Err(format!("{v} is {got:?}, expected I32 or I64")),
+                None => Err(format!("{v} is not defined here")),
+            }
+        };
+        let i32s = |vs: &[Value]| vs.iter().try_for_each(|&v| want(v, I32));
+        let narrow = |size: MemSize| -> Result<(), String> {
+            if size == MemSize::B64 {
+                Err("a 64-bit access goes through LoadPair64 or StorePair64".into())
+            } else {
+                Ok(())
+            }
+        };
+        Ok(match *self {
+            Const32(_) => vec![I32],
+            Const64(_) => vec![I64],
+            ConstBit(_) => vec![I1],
+            GetReg(r) => {
+                if r.is_pc() {
+                    return Err("GetReg pc: PC reads are constants".into());
+                }
+                vec![I32]
+            }
+            SetReg(r, v) => {
+                if r.is_pc() {
+                    return Err("SetReg pc: PC writes are terminators".into());
+                }
+                want(v, I32)?;
+                vec![]
+            }
+            GetQge => vec![I32],
+            SetQge(v) => {
+                want(v, I32)?;
+                vec![]
+            }
+            SetQ(v) => {
+                want(v, I1)?;
+                vec![]
+            }
+            GetNzcv => vec![Nzcv],
+            SetNzcv { mask, value } => {
+                if mask.0 == 0 || mask.0 > 0xF {
+                    return Err(format!("SetNzcv mask {:#x}", mask.0));
+                }
+                want(value, Nzcv)?;
+                vec![]
+            }
+            MakeNzcv(n, z, c, v) => {
+                for x in [n, z, c, v] {
+                    want(x, I1)?;
+                }
+                vec![Nzcv]
+            }
+            FlagOf(_, v) => {
+                want(v, Nzcv)?;
+                vec![I1]
+            }
+            CondHolds(c) => {
+                if c == Cond::Nv {
+                    return Err("CondHolds nv".into());
+                }
+                vec![I1]
+            }
+            NzcvToI32(v) => {
+                want(v, Nzcv)?;
+                vec![I32]
+            }
+            I32ToNzcv(v) => {
+                want(v, I32)?;
+                vec![Nzcv]
+            }
+            Unary(_, v) => {
+                want(v, I32)?;
+                vec![I32]
+            }
+            Binary(_, a, b) => {
+                i32s(&[a, b])?;
+                vec![I32]
+            }
+            Select(c, a, b) => {
+                want(c, I1)?;
+                let t = ty(a).ok_or_else(|| format!("{a} is not defined here"))?;
+                want(b, t)?;
+                vec![t]
+            }
+            IsZero(v) => {
+                int(v)?;
+                vec![I1]
+            }
+            TestBit(bit, v) => {
+                let t = int(v)?;
+                if u32::from(bit) >= if t == I32 { 32 } else { 64 } {
+                    return Err(format!("TestBit {bit} of a {t:?}"));
+                }
+                vec![I1]
+            }
+            BitToI32(v) => {
+                want(v, I1)?;
+                vec![I32]
+            }
+            Ext { bits, value, .. } => {
+                if bits != 8 && bits != 16 {
+                    return Err(format!("Ext of {bits} bits"));
+                }
+                want(value, I32)?;
+                vec![I32]
+            }
+            Bfx {
+                lsb, width, value, ..
+            } => {
+                check_field(lsb, width)?;
+                want(value, I32)?;
+                vec![I32]
+            }
+            Bfi {
+                lsb,
+                width,
+                dst,
+                src,
+            } => {
+                check_field(lsb, width)?;
+                i32s(&[dst, src])?;
+                vec![I32]
+            }
+            UMull(a, b) | SMull(a, b) => {
+                i32s(&[a, b])?;
+                vec![I64]
+            }
+            Add64(a, b) => {
+                want(a, I64)?;
+                want(b, I64)?;
+                vec![I64]
+            }
+            Lo32(v) | Hi32(v) => {
+                want(v, I64)?;
+                vec![I32]
+            }
+            Pair64(a, b) => {
+                i32s(&[a, b])?;
+                vec![I64]
+            }
+            AddWithCarry(x, y, c) => {
+                i32s(&[x, y])?;
+                want(c, I1)?;
+                vec![I32, Nzcv]
+            }
+            ShiftImm {
+                imm5, value, carry, ..
+            } => {
+                if imm5 > 31 {
+                    return Err(format!("ShiftImm imm5 {imm5}"));
+                }
+                want(value, I32)?;
+                want(carry, I1)?;
+                vec![I32, I1]
+            }
+            ShiftReg {
+                value,
+                amount,
+                carry,
+                ..
+            } => {
+                i32s(&[value, amount])?;
+                want(carry, I1)?;
+                vec![I32, I1]
+            }
+            ExpandImmA32 { imm12, carry } | ExpandImmT32 { imm12, carry } => {
+                if imm12 > 0xFFF {
+                    return Err(format!("imm12 {imm12:#x}"));
+                }
+                want(carry, I1)?;
+                vec![I32, I1]
+            }
+            SSat { bits, value } => {
+                saturate_bits(bits, 1, 32)?;
+                want(value, I32)?;
+                vec![I32, I1]
+            }
+            USat { bits, value } => {
+                saturate_bits(bits, 0, 31)?;
+                want(value, I32)?;
+                vec![I32, I1]
+            }
+            SSat16 { bits, value } => {
+                saturate_bits(bits, 1, 16)?;
+                want(value, I32)?;
+                vec![I32, I1]
+            }
+            USat16 { bits, value } => {
+                saturate_bits(bits, 0, 15)?;
+                want(value, I32)?;
+                vec![I32, I1]
+            }
+            QArith { rm, rn, .. } => {
+                i32s(&[rm, rn])?;
+                vec![I32, I1]
+            }
+            Par { rn, rm, .. } => {
+                i32s(&[rn, rm])?;
+                vec![I32, I32]
+            }
+            Sel { rn, rm, ge } => {
+                i32s(&[rn, rm, ge])?;
+                vec![I32]
+            }
+            Usad8(a, b) => {
+                i32s(&[a, b])?;
+                vec![I32]
+            }
+            MulHalf { rn, rm, ra, .. }
+            | MulWord { rn, rm, ra, .. }
+            | MulDual { rn, rm, ra, .. } => {
+                i32s(&[rn, rm])?;
+                if let Some(ra) = ra {
+                    want(ra, I32)?;
+                }
+                vec![I32, I1]
+            }
+            MulHalfLong { rn, rm, acc, .. } | MulDualLong { rn, rm, acc, .. } => {
+                i32s(&[rn, rm])?;
+                want(acc, I64)?;
+                vec![I64]
+            }
+            MulHigh {
+                sub, rn, rm, ra, ..
+            } => {
+                i32s(&[rn, rm])?;
+                match ra {
+                    Some(ra) => want(ra, I32)?,
+                    None if sub => return Err("MulHigh sub without an accumulator".into()),
+                    None => {}
+                }
+                vec![I32]
+            }
+            Umaal { rn, rm, lo, hi } => {
+                i32s(&[rn, rm, lo, hi])?;
+                vec![I64]
+            }
+            Crc32 {
+                size, acc, value, ..
+            } => {
+                if size == MemSize::B64 {
+                    return Err("Crc32 of 64 bits".into());
+                }
+                i32s(&[acc, value])?;
+                vec![I32]
+            }
+            Load { size, addr, .. } => {
+                narrow(size)?;
+                want(addr, I32)?;
+                vec![I32]
+            }
+            Store { size, addr, value } | StoreRel { size, addr, value } => {
+                narrow(size)?;
+                i32s(&[addr, value])?;
+                vec![]
+            }
+            LoadPair64(addr) => {
+                want(addr, I32)?;
+                vec![I64]
+            }
+            StorePair64 { addr, value } => {
+                want(addr, I32)?;
+                want(value, I64)?;
+                vec![]
+            }
+            LoadAcq { size, addr } => {
+                narrow(size)?;
+                want(addr, I32)?;
+                vec![I32]
+            }
+            LoadExcl { size, addr, .. } => {
+                want(addr, I32)?;
+                vec![if size == MemSize::B64 { I64 } else { I32 }]
+            }
+            StoreExcl {
+                size, addr, value, ..
+            } => {
+                want(addr, I32)?;
+                want(value, if size == MemSize::B64 { I64 } else { I32 })?;
+                vec![I32]
+            }
+            ClearExcl => vec![],
+            Barrier { option, .. } => {
+                if option > 0xF {
+                    return Err(format!("barrier option {option:#x}"));
+                }
+                vec![]
+            }
+            GetTpidr { .. } => vec![I32],
+            SetTpidrurw(v) => {
+                want(v, I32)?;
+                vec![]
+            }
+            ReadCounter { .. } => vec![I64],
+        })
+    }
+}
+
+fn check_field(lsb: u8, width: u8) -> Result<(), String> {
+    if width == 0 || u32::from(lsb) + u32::from(width) > 32 {
+        Err(format!("bit field lsb {lsb}, width {width}"))
+    } else {
+        Ok(())
+    }
+}
+
+fn saturate_bits(bits: u8, min: u8, max: u8) -> Result<(), String> {
+    if bits < min || bits > max {
+        Err(format!("saturation to {bits} bits (allowed {min}–{max})"))
+    } else {
+        Ok(())
+    }
+}
+
+/// One instruction: an op and the values it defines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inst {
+    pub results: Vec<Value>,
+    pub op: Op,
+}
+
+/// A statement of a block's body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stmt {
+    Inst(Inst),
+    /// Runs `body` only if `cond` holds on the flags current at this point. `cond` is neither `Al` nor `Nv`.
+    Guarded {
+        cond: Cond,
+        body: Vec<Inst>,
+    },
+}
+
+/// How a block ends (spec §4.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Terminator {
+    /// A direct branch, or the fallthrough at the block-length limit.
+    Jump(Key),
+    /// A conditional direct branch.
+    CondJump {
+        cond: Cond,
+        taken: Key,
+        fallthrough: Key,
+    },
+    /// `BL`/`BLX` immediate.
+    Call { target: Key, ret: Key },
+    /// `BLX` register; `key` is the target with bit 0 selecting T32.
+    CallIndirect { key: Value, ret: Key },
+    /// `BX`, a load to the PC, an ALU write to the PC.
+    IndirectJump { key: Value, kind: JumpKind },
+    /// Stop and return to the runtime (spec §2.2), resuming at `resume` with ITSTATE `resume_it`.
+    Halt {
+        reason: HaltReason,
+        info: u32,
+        resume: Key,
+        resume_it: ItState,
+    },
+    /// `then` if `cond` holds, else a jump to `else_key`. `then` is a `Call`, `CallIndirect`, `IndirectJump` or
+    /// `Halt`, and `cond` is neither `Al` nor `Nv`.
+    If {
+        cond: Cond,
+        then: Box<Terminator>,
+        else_key: Key,
+    },
+}
+
+impl Terminator {
+    /// The values the terminator reads.
+    pub fn operands(&self) -> Vec<Value> {
+        match self {
+            Terminator::CallIndirect { key, .. } | Terminator::IndirectJump { key, .. } => {
+                vec![*key]
+            }
+            Terminator::If { then, .. } => then.operands(),
+            _ => vec![],
+        }
+    }
+}
+
+/// One block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// The entry key.
+    pub key: Key,
+    /// ITSTATE at entry: 0 for a block translated code enters; nonzero only for the interpreter (spec §4.3).
+    pub entry_it: ItState,
+    pub body: Vec<Stmt>,
+    pub term: Terminator,
+    /// The number of values the block defines (`%0` .. `%(values - 1)`).
+    pub values: u32,
+}
+
+/// A verifier finding: which statement (or the terminator) and what is wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyError {
+    /// The statement index, or `None` for the terminator.
+    pub stmt: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.stmt {
+            Some(i) => write!(f, "statement {i}: {}", self.message),
+            None => write!(f, "terminator: {}", self.message),
+        }
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+/// Checks a block against the rules of spec §4.1 and every op's operand types.
+pub fn verify(block: &Block) -> Result<(), VerifyError> {
+    let n = block.values as usize;
+    let mut types: Vec<Option<Type>> = vec![None; n];
+    // the guarded statement a value was defined in, if any
+    let mut owner: Vec<Option<usize>> = vec![None; n];
+    let err = |stmt: Option<usize>, message: String| VerifyError { stmt, message };
+
+    for (i, stmt) in block.body.iter().enumerate() {
+        let (insts, guard): (&[Inst], Option<usize>) = match stmt {
+            Stmt::Inst(inst) => (core::slice::from_ref(inst), None),
+            Stmt::Guarded { cond, body } => {
+                if matches!(cond, Cond::Al | Cond::Nv) {
+                    return Err(err(Some(i), format!("guarded by {cond:?}")));
+                }
+                (body.as_slice(), Some(i))
+            }
+        };
+        for inst in insts {
+            let ty = |v: Value| {
+                let k = v.0 as usize;
+                match types.get(k).copied().flatten() {
+                    Some(t) if owner[k].is_none() || owner[k] == guard => Some(t),
+                    _ => None,
+                }
+            };
+            let result_types = inst.op.signature(&ty).map_err(|m| err(Some(i), m))?;
+            if result_types.len() != inst.results.len() {
+                return Err(err(
+                    Some(i),
+                    format!(
+                        "{:?} defines {} values, not {}",
+                        inst.op,
+                        result_types.len(),
+                        inst.results.len()
+                    ),
+                ));
+            }
+            for (&v, t) in inst.results.iter().zip(result_types) {
+                let k = v.0 as usize;
+                if k >= n {
+                    return Err(err(Some(i), format!("{v} is past the block's {n} values")));
+                }
+                if types[k].is_some() {
+                    return Err(err(Some(i), format!("{v} is defined twice")));
+                }
+                types[k] = Some(t);
+                owner[k] = guard;
+            }
+        }
+    }
+
+    let outer = |v: Value| -> Option<Type> {
+        let k = v.0 as usize;
+        types
+            .get(k)
+            .copied()
+            .flatten()
+            .filter(|_| owner[k].is_none())
+    };
+    verify_term(&block.term, &outer, false).map_err(|m| err(None, m))
+}
+
+fn verify_term(
+    term: &Terminator,
+    ty: &dyn Fn(Value) -> Option<Type>,
+    nested: bool,
+) -> Result<(), String> {
+    match term {
+        Terminator::Jump(_) | Terminator::Call { .. } => Ok(()),
+        Terminator::CondJump { cond, .. } => {
+            if nested {
+                return Err("CondJump inside If".into());
+            }
+            if matches!(cond, Cond::Al | Cond::Nv) {
+                return Err(format!("CondJump on {cond:?}"));
+            }
+            Ok(())
+        }
+        Terminator::CallIndirect { key, .. } | Terminator::IndirectJump { key, .. } => {
+            match ty(*key) {
+                Some(Type::I32) => Ok(()),
+                Some(t) => Err(format!("key {key} is {t:?}, expected I32")),
+                None => Err(format!("key {key} is not defined outside a guarded list")),
+            }
+        }
+        Terminator::Halt { reason, .. } => match reason {
+            HaltReason::None | HaltReason::IndirectMiss | HaltReason::Poll | HaltReason::Fault => {
+                Err(format!("Halt {reason:?} is not one lowering emits"))
+            }
+            _ => Ok(()),
+        },
+        Terminator::If { cond, then, .. } => {
+            if nested {
+                return Err("If inside If".into());
+            }
+            if matches!(cond, Cond::Al | Cond::Nv) {
+                return Err(format!("If on {cond:?}"));
+            }
+            if matches!(
+                **then,
+                Terminator::Jump(_) | Terminator::CondJump { .. } | Terminator::If { .. }
+            ) {
+                return Err("If around a direct jump: use CondJump".into());
+            }
+            verify_term(then, ty, true)
+        }
+    }
+}
+
+/// Builds one block, numbering values as it goes. Lowering uses it; its ops are checked by [`verify`] in
+/// [`Builder::finish`].
+pub struct Builder {
+    key: Key,
+    entry_it: ItState,
+    body: Vec<Stmt>,
+    guard: Option<(Cond, Vec<Inst>)>,
+    types: Vec<Type>,
+    error: Option<String>,
+}
+
+impl Builder {
+    pub fn new(key: Key, entry_it: ItState) -> Builder {
+        Builder {
+            key,
+            entry_it,
+            body: Vec::new(),
+            guard: None,
+            types: Vec::new(),
+            error: None,
+        }
+    }
+
+    /// Adds an op and gives the values it defines. A type error is kept and reported by [`Builder::finish`].
+    pub fn op(&mut self, op: Op) -> Vec<Value> {
+        let types = &self.types;
+        let result_types = match op.signature(&|v: Value| types.get(v.0 as usize).copied()) {
+            Ok(t) => t,
+            Err(m) => {
+                self.error.get_or_insert(m);
+                vec![]
+            }
+        };
+        let results: Vec<Value> = result_types
+            .into_iter()
+            .map(|t| {
+                self.types.push(t);
+                Value(self.types.len() as u32 - 1)
+            })
+            .collect();
+        let inst = Inst {
+            results: results.clone(),
+            op,
+        };
+        match &mut self.guard {
+            Some((_, body)) => body.push(inst),
+            None => self.body.push(Stmt::Inst(inst)),
+        }
+        results
+    }
+
+    /// Adds an op that defines one value.
+    pub fn value(&mut self, op: Op) -> Value {
+        match self.op(op)[..] {
+            [v] => v,
+            _ => {
+                self.error
+                    .get_or_insert(format!("{op:?} does not define exactly one value"));
+                Value(u32::MAX)
+            }
+        }
+    }
+
+    /// Adds an op that defines two values.
+    pub fn pair(&mut self, op: Op) -> (Value, Value) {
+        match self.op(op)[..] {
+            [a, b] => (a, b),
+            _ => {
+                self.error
+                    .get_or_insert(format!("{op:?} does not define exactly two values"));
+                (Value(u32::MAX), Value(u32::MAX))
+            }
+        }
+    }
+
+    /// Adds an op that defines no value.
+    pub fn effect(&mut self, op: Op) {
+        if !self.op(op).is_empty() {
+            self.error.get_or_insert(format!("{op:?} defines a value"));
+        }
+    }
+
+    /// Starts a guarded list: the ops added until [`Builder::end_guard`] run only if `cond` holds. `Al` adds them
+    /// unguarded.
+    pub fn begin_guard(&mut self, cond: Cond) {
+        if self.guard.is_some() {
+            self.error.get_or_insert("guarded lists do not nest".into());
+            return;
+        }
+        if cond != Cond::Al {
+            self.guard = Some((cond, Vec::new()));
+        }
+    }
+
+    pub fn end_guard(&mut self) {
+        if let Some((cond, body)) = self.guard.take()
+            && !body.is_empty()
+        {
+            self.body.push(Stmt::Guarded { cond, body });
+        }
+    }
+
+    /// The type of a value defined so far.
+    pub fn type_of(&self, v: Value) -> Option<Type> {
+        self.types.get(v.0 as usize).copied()
+    }
+
+    /// Ends the block with `term` and verifies it.
+    pub fn finish(mut self, term: Terminator) -> Result<Block, VerifyError> {
+        if self.guard.is_some() {
+            self.error
+                .get_or_insert("a guarded list is still open".into());
+            self.end_guard();
+        }
+        if let Some(message) = self.error {
+            return Err(VerifyError {
+                stmt: Some(self.body.len()),
+                message,
+            });
+        }
+        let block = Block {
+            key: self.key,
+            entry_it: self.entry_it,
+            body: self.body,
+            term,
+            values: self.types.len() as u32,
+        };
+        verify(&block)?;
+        Ok(block)
+    }
+}
+
+impl fmt::Display for Inst {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.results.is_empty() {
+            let names: Vec<String> = self.results.iter().map(Value::to_string).collect();
+            write!(f, "{} = ", names.join(", "))?;
+        }
+        write!(f, "{:?}", self.op)
+    }
+}
+
+impl fmt::Display for Block {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "block {:#010x} it={:#04x}:", self.key, self.entry_it.0)?;
+        for stmt in &self.body {
+            match stmt {
+                Stmt::Inst(inst) => writeln!(f, "  {inst}")?,
+                Stmt::Guarded { cond, body } => {
+                    writeln!(f, "  if {cond:?} {{")?;
+                    for inst in body {
+                        writeln!(f, "    {inst}")?;
+                    }
+                    writeln!(f, "  }}")?;
+                }
+            }
+        }
+        writeln!(f, "  {:?}", self.term)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inst(results: &[u32], op: Op) -> Inst {
+        Inst {
+            results: results.iter().map(|&v| Value(v)).collect(),
+            op,
+        }
+    }
+
+    fn block(body: Vec<Stmt>, term: Terminator, values: u32) -> Block {
+        Block {
+            key: 0x1000,
+            entry_it: ItState::NONE,
+            body,
+            term,
+            values,
+        }
+    }
+
+    /// `adds r0, r0, r1` then `bx lr`, through the builder.
+    #[test]
+    fn builder_makes_a_verified_block() {
+        let mut b = Builder::new(0x1000, ItState::NONE);
+        let x = b.value(Op::GetReg(Reg::from_bits(0)));
+        let y = b.value(Op::GetReg(Reg::from_bits(1)));
+        let c = b.value(Op::ConstBit(false));
+        let (sum, flags) = b.pair(Op::AddWithCarry(x, y, c));
+        b.effect(Op::SetReg(Reg::from_bits(0), sum));
+        b.effect(Op::SetNzcv {
+            mask: FlagMask::ALL,
+            value: flags,
+        });
+        let lr = b.value(Op::GetReg(Reg::LR));
+        let block = b
+            .finish(Terminator::IndirectJump {
+                key: lr,
+                kind: JumpKind::Return,
+            })
+            .unwrap();
+        assert_eq!(block.values, 6);
+        assert_eq!(block.body.len(), 7);
+        assert!(block.to_string().contains("AddWithCarry"));
+    }
+
+    #[test]
+    fn builder_guards_and_skips_al() {
+        let mut b = Builder::new(0x1001, ItState(0x08));
+        b.begin_guard(Cond::Eq);
+        let v = b.value(Op::Const32(1));
+        b.effect(Op::SetReg(Reg::from_bits(2), v));
+        b.end_guard();
+        b.begin_guard(Cond::Al);
+        let w = b.value(Op::Const32(2));
+        b.effect(Op::SetReg(Reg::from_bits(3), w));
+        b.end_guard();
+        let block = b.finish(Terminator::Jump(0x1005)).unwrap();
+        assert!(
+            matches!(&block.body[0], Stmt::Guarded { cond: Cond::Eq, body } if body.len() == 2)
+        );
+        assert!(matches!(block.body[1], Stmt::Inst(_)));
+    }
+
+    #[test]
+    fn builder_reports_type_errors() {
+        let mut b = Builder::new(0, ItState::NONE);
+        let bit = b.value(Op::ConstBit(true));
+        b.effect(Op::SetReg(Reg::from_bits(0), bit));
+        assert!(
+            b.finish(Terminator::Jump(4))
+                .unwrap_err()
+                .message
+                .contains("expected I32")
+        );
+
+        let mut b = Builder::new(0, ItState::NONE);
+        b.begin_guard(Cond::Ne);
+        assert!(
+            b.finish(Terminator::Jump(4))
+                .unwrap_err()
+                .message
+                .contains("still open")
+        );
+    }
+
+    #[test]
+    fn verify_rejects_pc_operands() {
+        let get = block(
+            vec![Stmt::Inst(inst(&[0], Op::GetReg(Reg::PC)))],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&get).is_err());
+        let set = block(
+            vec![
+                Stmt::Inst(inst(&[0], Op::Const32(0))),
+                Stmt::Inst(inst(&[], Op::SetReg(Reg::PC, Value(0)))),
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&set).unwrap_err().message.contains("terminators"));
+    }
+
+    #[test]
+    fn verify_rejects_use_before_def_and_double_def() {
+        let early = block(
+            vec![
+                Stmt::Inst(inst(&[], Op::SetReg(Reg::from_bits(0), Value(0)))),
+                Stmt::Inst(inst(&[0], Op::Const32(0))),
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&early).unwrap_err().message.contains("not defined"));
+        let twice = block(
+            vec![
+                Stmt::Inst(inst(&[0], Op::Const32(0))),
+                Stmt::Inst(inst(&[0], Op::Const32(1))),
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&twice).unwrap_err().message.contains("twice"));
+        let past = block(
+            vec![Stmt::Inst(inst(&[3], Op::Const32(0)))],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&past).unwrap_err().message.contains("past"));
+        let count = block(
+            vec![Stmt::Inst(inst(
+                &[0],
+                Op::AddWithCarry(Value(0), Value(0), Value(0)),
+            ))],
+            Terminator::Jump(4),
+            2,
+        );
+        assert!(verify(&count).is_err());
+    }
+
+    /// A value defined inside a guarded list is not visible after it, nor in another guarded list (spec §4.1).
+    #[test]
+    fn verify_scopes_guarded_values() {
+        let guarded = Stmt::Guarded {
+            cond: Cond::Eq,
+            body: vec![inst(&[0], Op::Const32(7))],
+        };
+        let after = block(
+            vec![
+                guarded.clone(),
+                Stmt::Inst(inst(&[], Op::SetReg(Reg::from_bits(0), Value(0)))),
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        assert_eq!(verify(&after).unwrap_err().stmt, Some(1));
+        let other = block(
+            vec![
+                guarded.clone(),
+                Stmt::Guarded {
+                    cond: Cond::Ne,
+                    body: vec![inst(&[], Op::SetReg(Reg::from_bits(0), Value(0)))],
+                },
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        assert!(verify(&other).is_err());
+        let key = block(
+            vec![guarded],
+            Terminator::IndirectJump {
+                key: Value(0),
+                kind: JumpKind::Other,
+            },
+            1,
+        );
+        assert_eq!(verify(&key).unwrap_err().stmt, None);
+        // an outer value is visible inside
+        let inside = block(
+            vec![
+                Stmt::Inst(inst(&[0], Op::Const32(7))),
+                Stmt::Guarded {
+                    cond: Cond::Eq,
+                    body: vec![inst(&[], Op::SetReg(Reg::from_bits(0), Value(0)))],
+                },
+            ],
+            Terminator::Jump(4),
+            1,
+        );
+        verify(&inside).unwrap();
+    }
+
+    #[test]
+    fn verify_checks_conditions_and_terminators() {
+        let al = block(
+            vec![Stmt::Guarded {
+                cond: Cond::Al,
+                body: vec![],
+            }],
+            Terminator::Jump(4),
+            0,
+        );
+        assert!(verify(&al).is_err());
+        let cj = block(
+            vec![],
+            Terminator::CondJump {
+                cond: Cond::Al,
+                taken: 8,
+                fallthrough: 4,
+            },
+            0,
+        );
+        assert!(verify(&cj).is_err());
+        let if_jump = block(
+            vec![],
+            Terminator::If {
+                cond: Cond::Eq,
+                then: Box::new(Terminator::Jump(8)),
+                else_key: 4,
+            },
+            0,
+        );
+        assert!(verify(&if_jump).is_err());
+        let svc = Terminator::Halt {
+            reason: HaltReason::Svc,
+            info: 0x27,
+            resume: 4,
+            resume_it: ItState::NONE,
+        };
+        let if_svc = block(
+            vec![],
+            Terminator::If {
+                cond: Cond::Ne,
+                then: Box::new(svc),
+                else_key: 4,
+            },
+            0,
+        );
+        verify(&if_svc).unwrap();
+        let poll = Terminator::Halt {
+            reason: HaltReason::Poll,
+            info: 0,
+            resume: 4,
+            resume_it: ItState::NONE,
+        };
+        assert!(verify(&block(vec![], poll, 0)).is_err());
+    }
+
+    #[test]
+    fn signatures_check_immediates() {
+        let ty = |_: Value| Some(Type::I32);
+        let bit = |_: Value| Some(Type::I1);
+        assert!(
+            Op::Bfx {
+                lsb: 31,
+                width: 2,
+                signed: false,
+                value: Value(0)
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        assert!(
+            Op::Bfx {
+                lsb: 31,
+                width: 1,
+                signed: false,
+                value: Value(0)
+            }
+            .signature(&ty)
+            .is_ok()
+        );
+        assert!(
+            Op::SSat {
+                bits: 0,
+                value: Value(0)
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        assert!(
+            Op::USat {
+                bits: 0,
+                value: Value(0)
+            }
+            .signature(&ty)
+            .is_ok()
+        );
+        assert!(
+            Op::Load {
+                size: MemSize::B64,
+                signed: false,
+                addr: Value(0)
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        assert!(
+            Op::ExpandImmA32 {
+                imm12: 0x1000,
+                carry: Value(0)
+            }
+            .signature(&bit)
+            .is_err()
+        );
+        assert!(Op::CondHolds(Cond::Nv).signature(&ty).is_err());
+        assert_eq!(
+            Op::LoadExcl {
+                size: MemSize::B64,
+                acquire: false,
+                addr: Value(0)
+            }
+            .signature(&ty)
+            .unwrap(),
+            vec![Type::I64]
+        );
+    }
+
+    #[test]
+    fn flag_masks() {
+        assert_eq!(FlagMask::ALL.nzcv_bits(), 0xF000_0000);
+        assert_eq!(FlagMask::NZC.nzcv_bits(), 0xE000_0000);
+        assert!(FlagMask::NZ.has(Flag::Z) && !FlagMask::NZ.has(Flag::C));
+        assert_eq!(Flag::C.bit(), 29);
+    }
+}
