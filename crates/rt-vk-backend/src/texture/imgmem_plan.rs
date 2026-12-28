@@ -159,7 +159,19 @@ pub fn can_drain_into(src: PnImgBlockCand, dst: PnImgBlockCand, split: bool) -> 
 
 /// Computes the block size in bytes from `DM_VK_IMGMEM_BLOCK_MB` (clamped to power-of-two 8..=64 MiB).
 pub fn resolve_block_bytes(requested_mb: i32, low_ram: bool) -> u64 {
-    let def_mb = if low_ram { 8 } else { 64 };
+    resolve_block_bytes_for_ram(requested_mb, low_ram, 0)
+}
+
+/// Same as [`resolve_block_bytes`], defaulting `<= 12 GB` class devices (`1..=13_312` MiB) to 16 MiB blocks
+/// so `vka_imem_trim()` can reclaim emptied blocks instead of stranding memory across 64 MiB blocks.
+pub fn resolve_block_bytes_for_ram(requested_mb: i32, low_ram: bool, total_ram_mb: u32) -> u64 {
+    let def_mb = if low_ram {
+        8
+    } else if (1..=13_312).contains(&total_ram_mb) {
+        16
+    } else {
+        64
+    };
     let mb = if requested_mb > 0 {
         requested_mb
     } else {
@@ -300,10 +312,15 @@ pub unsafe extern "C" fn pn_imgmem_pick_block(
     .map_or(-1, |i| i as i32)
 }
 
-/// Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram`).
+/// Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram` and RAM class).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_imgmem_block_bytes(requested_mb: i32, low_ram: bool) -> u64 {
-    resolve_block_bytes(requested_mb, low_ram)
+    let total_ram_mb = if requested_mb <= 0 && !low_ram {
+        rt_memory::stats::pn_mem_total_mb_cached().min(u64::from(u32::MAX)) as u32
+    } else {
+        0
+    };
+    resolve_block_bytes_for_ram(requested_mb, low_ram, total_ram_mb)
 }
 
 static GLOBAL_SPARES: std::sync::LazyLock<std::sync::Mutex<SparePool>> =
@@ -648,5 +665,10 @@ mod tests {
         assert_eq!(resolve_block_bytes(32, true), 32 << 20);
         assert_eq!(resolve_block_bytes(12, false), 64 << 20); // non-pow2 -> 64 MiB
         assert_eq!(resolve_block_bytes(4, false), 64 << 20); // below 8 -> 64 MiB
+        assert_eq!(resolve_block_bytes_for_ram(0, false, 11_264), 16 << 20);
+        assert_eq!(resolve_block_bytes_for_ram(0, false, 12_288), 16 << 20);
+        assert_eq!(resolve_block_bytes_for_ram(0, false, 16_384), 64 << 20);
+        assert_eq!(resolve_block_bytes_for_ram(0, true, 12_288), 8 << 20);
+        assert_eq!(resolve_block_bytes_for_ram(32, false, 12_288), 32 << 20);
     }
 }

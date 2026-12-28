@@ -37,6 +37,13 @@ pub const PN_TEX_TL_KEEP_FRAMES: u64 = 2;
 pub const PN_TEX_TL_WS_FRAMES: u64 = 8;
 /// A GPU-written image goes only after this many unused frames, and only under hard pressure.
 pub const PN_TEX_TL_GPU_FRAMES: u64 = 120;
+/// A superseded GPU-written image (replaced by a newer GPU-written image over the same guest memory)
+/// goes after this many unused frames when calm, once its fence is done and it is not busy.
+pub const PN_TEX_TL_GPU_SUPERSEDED_FRAMES: u64 = 16;
+/// Superseded GPU-written image rest frames while pressed or over the cache limit.
+pub const PN_TEX_TL_GPU_SUPERSEDED_PRESSED_FRAMES: u64 = 8;
+/// Orphaned GPU-written image rest frames while pressed.
+pub const PN_TEX_TL_GPU_ORPHAN_PRESSED_FRAMES: u64 = 32;
 /// The limit is never under this.
 pub const PN_TEX_TL_FLOOR: u64 = 536_870_912; // 512 MiB
 /// The 12 GB class: the reserve rules treat MemTotal at or under this differently.
@@ -531,18 +538,42 @@ pub fn dead_kind(
     owner_gone: bool,
     registered: bool,
 ) -> u32 {
-    if !gpu_owned
-        || busy
-        || fence_pending
-        || last_frame == 0
-        || cur_frame <= last_frame
-        || cur_frame - last_frame < PN_TEX_TL_GPU_FRAMES
-    {
+    dead_kind_with_age(
+        cur_frame,
+        last_frame,
+        gpu_owned,
+        busy,
+        fence_pending,
+        newer_used,
+        owner_gone,
+        registered,
+        PN_TEX_TL_GPU_FRAMES,
+        PN_TEX_TL_GPU_FRAMES,
+    )
+}
+
+/// Same safety guards as [`dead_kind`], with separate rest-frame ages for superseded (`newer_used`)
+/// and orphaned (`owner_gone && !registered`) GPU-written images.
+#[allow(clippy::too_many_arguments)]
+pub fn dead_kind_with_age(
+    cur_frame: u64,
+    last_frame: u64,
+    gpu_owned: bool,
+    busy: bool,
+    fence_pending: bool,
+    newer_used: bool,
+    owner_gone: bool,
+    registered: bool,
+    superseded_frames: u64,
+    orphan_frames: u64,
+) -> u32 {
+    if !gpu_owned || busy || fence_pending || last_frame == 0 || cur_frame <= last_frame {
         return 0;
     }
-    if newer_used {
+    let age = cur_frame - last_frame;
+    if newer_used && age >= superseded_frames {
         2
-    } else if owner_gone && !registered {
+    } else if owner_gone && !registered && age >= orphan_frames {
         1
     } else {
         0
@@ -953,5 +984,52 @@ mod tests {
         let lim_b = b.limit_with_prev(&healthy, &cfg, false, 1_024 * MIB);
         assert_eq!(lim_a, lim_b);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn dead_kind_with_age_evicts_superseded_sooner_without_weakening_guards() {
+        // Superseded calm (16 frames): blocked at 15, evicted as kind 2 at 16.
+        assert_eq!(
+            dead_kind_with_age(115, 100, true, false, false, true, false, false, 16, 120),
+            0
+        );
+        assert_eq!(
+            dead_kind_with_age(116, 100, true, false, false, true, false, false, 16, 120),
+            2
+        );
+        // Superseded pressed (8 frames): blocked at 7, evicted at 8.
+        assert_eq!(
+            dead_kind_with_age(107, 100, true, false, false, true, false, false, 8, 32),
+            0
+        );
+        assert_eq!(
+            dead_kind_with_age(108, 100, true, false, false, true, false, false, 8, 32),
+            2
+        );
+        // Busy or fence-pending never evicts even when superseded and old.
+        assert_eq!(
+            dead_kind_with_age(250, 100, true, true, false, true, false, false, 8, 32),
+            0
+        );
+        assert_eq!(
+            dead_kind_with_age(250, 100, true, false, true, true, false, false, 8, 32),
+            0
+        );
+        // Orphaned still honors orphan_frames (120 calm, 32 pressed) and registered guard.
+        assert_eq!(
+            dead_kind_with_age(140, 100, true, false, false, false, true, false, 16, 120),
+            0
+        );
+        assert_eq!(
+            dead_kind_with_age(132, 100, true, false, false, false, true, false, 8, 32),
+            1
+        );
+        assert_eq!(
+            dead_kind_with_age(132, 100, true, false, false, false, true, true, 8, 32),
+            0
+        );
+        // Legacy dead_kind retains 120-frame behavior for superseded images.
+        assert_eq!(dead_kind(219, 100, true, false, false, true, false, false), 0);
+        assert_eq!(dead_kind(220, 100, true, false, false, true, false, false), 2);
     }
 }

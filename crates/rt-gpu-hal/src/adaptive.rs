@@ -168,12 +168,22 @@ pub fn mem_thresholds_mb(total_ram_mb: u32) -> (u32, u32, u32) {
     let pct_8 = (total_ram_mb.saturating_mul(8)) / 100;
     let pct_4 = (total_ram_mb.saturating_mul(4)) / 100;
     let small = (SMALL_RAM_FROM_MB..SMALL_RAM_BELOW_MB).contains(&total_ram_mb);
+    let mid_12g = (10_240..=14_336).contains(&total_ram_mb);
     let (tight_min, crit_min) = if small {
         (SMALL_TIGHT_MIN_MB, SMALL_CRIT_MIN_MB)
     } else {
         (MEM_TIGHT_MIN_MB, MEM_CRIT_MIN_MB)
     };
-    let tight_enter = if pct_8 > tight_min { pct_8 } else { tight_min };
+    let tight_pct = if mid_12g {
+        (total_ram_mb.saturating_mul(10)) / 100
+    } else {
+        pct_8
+    };
+    let tight_enter = if tight_pct > tight_min {
+        tight_pct
+    } else {
+        tight_min
+    };
     let crit_enter = if pct_4 > crit_min { pct_4 } else { crit_min };
     let margin = if pct_4 > MEM_HYST_MIN_MB { pct_4 } else { MEM_HYST_MIN_MB };
     (tight_enter, crit_enter, margin)
@@ -894,5 +904,20 @@ mod backoff_tests {
         publish_backoff_sample(neg);
         assert_eq!(latest_backoff_sample(), neg);
         publish_backoff_sample(PnBackoffSample::default());
+    }
+
+    #[test]
+    fn mem_thresholds_tightens_12gb_class_to_ten_percent() {
+        let (tight_12, crit_12, _) = mem_thresholds_mb(11_264);
+        assert_eq!(tight_12, 1_126);
+        assert_eq!(crit_12, 450);
+        let (tight_12b, _, _) = mem_thresholds_mb(12_288);
+        assert_eq!(tight_12b, 1_228);
+        let (tight_16, crit_16, _) = mem_thresholds_mb(16_384);
+        assert_eq!(tight_16, 1_310);
+        assert_eq!(crit_16, 655);
+        let (tight_8, crit_8, _) = mem_thresholds_mb(7_391);
+        assert_eq!(tight_8, 1_280);
+        assert_eq!(crit_8, 800);
     }
 }
