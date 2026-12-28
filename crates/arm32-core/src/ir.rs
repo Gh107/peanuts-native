@@ -1263,6 +1263,11 @@ impl Builder {
         self.types.truncate(cp.values);
     }
 
+    /// The number of top-level statements so far: where the next instruction's ops begin.
+    pub fn body_len(&self) -> usize {
+        self.body.len()
+    }
+
     /// The type of a value defined so far.
     pub fn type_of(&self, v: Value) -> Option<Type> {
         self.types.get(v.0 as usize).copied()

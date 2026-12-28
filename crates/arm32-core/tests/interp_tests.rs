@@ -530,3 +530,157 @@ fn random_programs_halt_cleanly() {
         assert_eq!(s.halt_reason, halt as u32);
     }
 }
+
+// ---- blocks against single steps ----
+
+use arm32_core::ItState;
+use arm32_core::block::build_block;
+use arm32_core::interp::{Flow, exec_block};
+
+/// Runs from `s` block by block, `max` instructions a block at most, as translated code would. A fault, an invalid
+/// key or an unfetchable entry hands over to the interpreter from the start of that block, with state and memory as
+/// they were there, as the runtime does.
+fn run_blocks(s: &mut GuestState, m: &mut FlatMemory, code: &FlatMemory, max: u32) -> HaltReason {
+    for _ in 0..10_000 {
+        let entry = s.r[15] | u32::from(s.thumb);
+        let it = ItState(s.it_state);
+        let Ok(built) = build_block(code, entry, it, max, &|_| false) else {
+            return run(s, m, code, 1);
+        };
+        let (before, mem_before) = (s.clone(), m.clone());
+        let resume = |s: &mut GuestState, key: u32, it: ItState| {
+            s.thumb = (key & 1) as u8;
+            s.r[15] = key & !1;
+            s.it_state = it.0;
+        };
+        match exec_block(s, m, &built.block) {
+            Flow::Goto { key, it } if key & 3 != 2 => resume(s, key, it),
+            Flow::Halt {
+                reason: HaltReason::Poll,
+                resume: key,
+                resume_it,
+                ..
+            } => resume(s, key, resume_it),
+            Flow::Halt {
+                reason,
+                info,
+                resume: key,
+                resume_it,
+            } => {
+                resume(s, key, resume_it);
+                s.halt_reason = reason as u32;
+                s.halt_info = info;
+                return reason;
+            }
+            Flow::Goto { .. } | Flow::Fault(_) => {
+                *s = before;
+                *m = mem_before;
+                return run(s, m, code, 10_000);
+            }
+        }
+    }
+    HaltReason::Poll
+}
+
+/// Random programs run block by block, at three block lengths, end in exactly the state and memory that single steps
+/// give (spec §4.9: one semantic definition).
+#[test]
+fn blocks_match_single_steps() {
+    let mut x: u64 = 0xD1B5_4A32_D192_ED03;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x as u32
+    };
+    let (mut compared, mut long) = (0, 0);
+    for i in 0..3_000 {
+        let (mut s, mut m) = machine();
+        // a mix of random words and common straight-line forms, so runs get past the first few words
+        let common = [
+            0xE091_0002u32, // adds r0, r1, r2
+            0xE0B1_0002,    // adcs r0, r1, r2
+            0xE1B0_0251,    // asrs r0, r1, r2
+            0xE590_1000,    // ldr r1, [r0]
+            0xE580_2004,    // str r2, [r0, #4]
+            0x0280_0001,    // addeq r0, r0, #1
+            0xE150_0001,    // cmp r0, r1
+            0xE6A7_0011,    // ssat r0, #8, r1
+        ];
+        let words: Vec<u32> = (0..64)
+            .map(|_| {
+                let w = next();
+                if w % 3 == 0 {
+                    w
+                } else {
+                    common[(w >> 8) as usize % common.len()]
+                }
+            })
+            .collect();
+        m.put_words(CODE, &words);
+        for reg in &mut s.r[..13] {
+            *reg = DATA + 4 * (next() % 64);
+        }
+        s.nzcv = next() & 0xF000_0000;
+        s.thumb = (i % 2) as u8;
+        let code = m.clone();
+        let (mut s1, mut m1) = (s.clone(), m.clone());
+        let halt = run(&mut s1, &mut m1, &code, 500);
+        if halt == HaltReason::Poll {
+            continue;
+        }
+        for max in [1, 3, 256] {
+            let (mut s2, mut m2) = (s.clone(), m.clone());
+            let halt2 = run_blocks(&mut s2, &mut m2, &code, max);
+            assert_eq!(halt2, halt, "program {i}, blocks of {max}");
+            assert_eq!(s2, s1, "program {i}, blocks of {max}");
+            assert_eq!(m2.bytes, m1.bytes, "program {i}, blocks of {max}");
+        }
+        compared += 1;
+        if s1.r[15].wrapping_sub(CODE) >= 16 {
+            long += 1;
+        }
+    }
+    assert!(compared > 1_000, "only {compared} programs halted");
+    assert!(
+        long > 300,
+        "only {long} programs ran past their first four words"
+    );
+}
+
+#[test]
+fn fixed_programs_run_the_same_in_blocks() {
+    let progs: [&[u32]; 2] = [
+        &[
+            0xE3A0_0000,
+            0xE280_0001,
+            0xE350_000A,
+            0x1AFF_FFFC,
+            0xEF00_0002,
+        ],
+        &[
+            0xE92D_4010,
+            0xE3A0_4003,
+            0xEB00_0001,
+            0xE080_0004,
+            0xE8BD_8010,
+            0xE3A0_0027,
+            0xE12F_FF1E,
+        ],
+    ];
+    for prog in progs {
+        let (mut s, mut m) = machine();
+        m.put_words(CODE, prog);
+        m.put_words(CODE + 0x100, &[0xEF00_0005]);
+        s.r[14] = CODE + 0x100;
+        let code = m.clone();
+        let (mut s1, mut m1) = (s.clone(), m.clone());
+        let halt = run(&mut s1, &mut m1, &code, 1000);
+        assert_eq!(halt, HaltReason::Svc);
+        for max in [1, 2, 256] {
+            let (mut s2, mut m2) = (s.clone(), m.clone());
+            assert_eq!(run_blocks(&mut s2, &mut m2, &code, max), halt);
+            assert_eq!((s2, m2.bytes), (s1.clone(), m1.bytes.clone()));
+        }
+    }
+}

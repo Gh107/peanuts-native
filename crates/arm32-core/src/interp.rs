@@ -11,8 +11,8 @@
 //!
 //! The ops follow the ARM pseudocode of the ARM ARM; the comments name the function where the name helps.
 
-use crate::decode::{DecodedInsn, ParKind, ParOp, QOp, a32::arm_expand_imm, next_it_state};
-use crate::decode::{decode_a32, decode_t32, t32::is_32bit, t32::thumb_expand_imm};
+use crate::decode::t32::thumb_expand_imm;
+use crate::decode::{ParKind, ParOp, QOp, a32::arm_expand_imm, next_it_state};
 use crate::ir::{BinOp, Block, Builder, Inst, Key, Op, Stmt, Terminator, UnOp, Value};
 use crate::isa::{ItState, ShiftKind};
 use crate::lower::{Step, fallback, key, lower_insn};
@@ -261,7 +261,7 @@ pub fn run(
         if done >= budget {
             return halt(state, HaltReason::Poll, 0, here, it);
         }
-        let Some(insn) = fetch(code, pc, thumb, it) else {
+        let Some(insn) = crate::block::fetch(code, pc, thumb, it) else {
             return halt(state, HaltReason::Fault, pc, here, it);
         };
         let mut b = Builder::new(here, it);
@@ -314,20 +314,6 @@ pub fn run(
             }
         }
         done += 1;
-    }
-}
-
-fn fetch(code: &dyn CodeSource, pc: u32, thumb: bool, it: ItState) -> Option<DecodedInsn> {
-    if thumb {
-        let hw0 = code.fetch16(pc)?;
-        let hw1 = if is_32bit(hw0) {
-            code.fetch16(pc.wrapping_add(2))?
-        } else {
-            0
-        };
-        Some(decode_t32(hw0, hw1, pc, it))
-    } else {
-        Some(decode_a32(code.fetch32(pc)?, pc))
     }
 }
 

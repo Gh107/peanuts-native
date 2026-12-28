@@ -9,6 +9,7 @@
 //!
 //! The design is `peanuts-docs/development/core/arm32.md`, which comments cite by section (`arm32.md §4.6`).
 
+pub mod block;
 pub mod decode;
 pub mod interp;
 pub mod ir;

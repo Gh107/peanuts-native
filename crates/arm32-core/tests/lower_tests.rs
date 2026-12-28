@@ -450,3 +450,87 @@ fn halted_instructions_leave_no_ops() {
     assert!(b.body.is_empty());
     assert_eq!(b.values, 0);
 }
+
+// ---- block building (spec §4.8) ----
+
+use arm32_core::block::{BlockError, build_block};
+use arm32_core::interp::FlatMemory;
+
+const NOP: u32 = 0xE320_F000;
+
+fn a32_code(words: &[u32]) -> FlatMemory {
+    let mut m = FlatMemory::new(0x1000, 4 * words.len());
+    m.put_words(0x1000, words);
+    m
+}
+
+#[test]
+fn block_ends_at_a_branch() {
+    // mov r0, #0; add r0, r0, #1; b .
+    let m = a32_code(&[0xE3A0_0000, 0xE280_0001, 0xEAFF_FFFE, NOP]);
+    let b = build_block(&m, 0x1000, ItState::NONE, 256, &|_| false).unwrap();
+    assert_eq!(b.insns.len(), 3);
+    assert_eq!(b.starts.len(), 3);
+    assert_eq!(b.block.term, Terminator::Jump(0x1008));
+}
+
+#[test]
+fn block_ends_at_the_limit_and_at_entries() {
+    let m = a32_code(&[NOP; 10]);
+    let b = build_block(&m, 0x1000, ItState::NONE, 4, &|_| false).unwrap();
+    assert_eq!(
+        (b.insns.len(), &b.block.term),
+        (4, &Terminator::Jump(0x1010))
+    );
+    let b = build_block(&m, 0x1000, ItState::NONE, 256, &|k| k == 0x1008).unwrap();
+    assert_eq!(
+        (b.insns.len(), &b.block.term),
+        (2, &Terminator::Jump(0x1008))
+    );
+    // the entry itself is never a reason to stop
+    let b = build_block(&m, 0x1000, ItState::NONE, 256, &|k| k == 0x1000).unwrap();
+    assert_eq!(b.insns.len(), 10);
+    // running off the end of the code ends the block there
+    assert_eq!(b.block.term, Terminator::Jump(0x1028));
+}
+
+#[test]
+fn block_entry_must_be_fetchable() {
+    let m = a32_code(&[NOP]);
+    assert_eq!(
+        build_block(&m, 0x9000, ItState::NONE, 256, &|_| false),
+        Err(BlockError::Fetch { addr: 0x9000 })
+    );
+}
+
+/// itt ne; addne r1, #1; addne r1, #1; svc #0. A limit inside the IT block ends it with `Halt Poll`, and a known
+/// entry inside it does not split it (spec §4.3).
+#[test]
+fn block_inside_an_it_block() {
+    let mut m = FlatMemory::new(0x1000, 0x100);
+    m.put_halfwords(0x1000, &[0xBF1C, 0x3101, 0x3101, 0xDF00]);
+    let b = build_block(&m, 0x1001, ItState::NONE, 2, &|_| false).unwrap();
+    assert_eq!(b.insns.len(), 2);
+    let Terminator::Halt {
+        reason: HaltReason::Poll,
+        resume: 0x1005,
+        resume_it,
+        ..
+    } = b.block.term
+    else {
+        panic!("{:?}", b.block.term)
+    };
+    assert!(resume_it.is_last());
+    // resuming there, inside the IT block, as the interpreter does
+    let rest = build_block(&m, 0x1005, resume_it, 256, &|_| false).unwrap();
+    assert_eq!(rest.block.entry_it, resume_it);
+    assert!(matches!(
+        rest.block.term,
+        Terminator::Halt {
+            reason: HaltReason::Svc,
+            ..
+        }
+    ));
+    let whole = build_block(&m, 0x1001, ItState::NONE, 256, &|k| k == 0x1005).unwrap();
+    assert_eq!(whole.insns.len(), 4);
+}
