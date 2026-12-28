@@ -489,11 +489,14 @@ coverage:
 run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 $(B)/t_android_av: t_android_av.c ../android/av_android.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c $(call RT_LINK,horizon)
-# plat/movie_avc_android.c on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
+# rt-horizon movie_avc on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
 run: $(B)/t_android_mavc
-MAVC_DEPS = t_android_mavc.c ../plat/movie_avc_android.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_horizon.h $(RT_LIB) stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h stub_media/game_profile.h
+MAVC_RS = $(RT_CRATES)/rt-horizon/src
+$(B)/libmavc_host.a: mavc_host.rs $(wildcard $(MAVC_RS)/movie_avc/*.rs) $(MAVC_RS)/movie_colour.rs $(MAVC_RS)/movie_picture.rs | $(B)
+	$(RUSTC) --edition 2024 --crate-type staticlib -C panic=abort -O $< -o $@
+MAVC_DEPS = t_android_mavc.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_rt_env.h $(B)/libmavc_host.a stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h
 $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -Istub_media -D_GNU_SOURCE -Istub_aaudio -I.. -o $@ t_android_mavc.c $(call RT_LINK,horizon)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Istub_media -D_GNU_SOURCE -I.. -DPN_ANDROID_AVC -o $@ t_android_mavc.c $(B)/libmavc_host.a -lpthread -ldl -lm
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)

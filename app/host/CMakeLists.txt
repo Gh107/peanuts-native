@@ -6,7 +6,7 @@
 # The launcher APK builds one host per game instead: -DNX_GAMES=<title ID>,<title ID>,… makes libnxhost_<title ID>.so for each (the same sources, each with its own
 # profile header), and no plain nxhost or nxreplay (app/src/main/cpp/CMakeLists.txt links a libnxlaunch_<title ID>.so to each)
 # The Apple-only sources are left out. NVN replays on Vulkan (engine/gfx/vk_android); audio output, AAC, H.264 and input are Android implementations (engine/host/android,
-# engine/host/plat/movie_avc_android.c). The rest of their entry points are the Vulkan replay's (engine/gfx/vk_android; what it does not do yet logs [RED] lines).
+# crates/rt-horizon/src/movie_avc). The rest of their entry points are the Vulkan replay's (engine/gfx/vk_android; what it does not do yet logs [RED] lines).
 cmake_minimum_required(VERSION 3.22)
 project(nxhost C ASM)
 
@@ -55,8 +55,9 @@ endforeach()
 
 # The host: every C file of engine/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
-list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: engine/host/plat/movie_avc_android.c stands in
-list(APPEND HOST_C ${HOST}/plat/plat_android.c ${HOST}/plat/movie_avc_android.c)
+set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
+list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: crates/rt-horizon/src/movie_avc stands in
+list(APPEND HOST_C ${HOST}/plat/plat_android.c)
 # Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by engine/host/hle_coop.c and inert unless DM_COOP is set. The module is a pinned
 # third-party source the tree vendors separately (third_party/pokopia-coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). Where it is absent
 # the host builds as before: NX_COOP_VENDOR=0, dm_coop_node() is NULL and every hook keeps its offline answer

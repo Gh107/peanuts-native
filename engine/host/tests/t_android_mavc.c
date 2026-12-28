@@ -1,12 +1,12 @@
-// The Android H.264 decoder (plat/movie_avc_android.c) on Linux against a stand-in MediaCodec (stub_media/), for the measured reorder bound: which streams are held and
-// measured, the SPS the decoder is configured with, and that every picture still comes out, in presentation order. The stand-in decoder orders pictures by their packet
-// time and keeps as many as its SPS allows (bitstream_restriction max_num_reorder_frames, else the level's DPB, as c2.qti.avc.decoder did; 0 in low latency).
-#include "../dm.h"
+// The Rust AVC decoder against a stand-in MediaCodec that reorders by timestamp.
+#include <media/NdkMediaCodec.h>
+#include "../../include/pn_rt_env.h"
+#include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
-__thread _Atomic int dm_host_work;
-#include "../plat/movie_avc_android.c"
-
+#include "../hle_movie_avc.h"
+_Static_assert(sizeof(avc_rmeter) == 880 && offsetof(avc_rmeter, s.refs) == 32 && offsetof(avc_rmeter, dpb) == 72 && offsetof(avc_rmeter, depth_poc) == 860 && offsetof(avc_rmeter, pictures) == 868, "Rust Meter layout");
+int mavc_test_state(const mavc *, const uint8_t *, size_t);
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -142,17 +142,17 @@ static void t_measured(void) {
         const sps_t hd = {77, 40, 0, 4, 120, 68, 0}; uint8_t s2[64]; size_t n2 = mk_sps(&hd, s2);
         play(&hd, frames, 1, 1, 0);
         CHECK(mc.configured == 1 && mc.last.ncsd0 == 4 + ns && !memcmp(mc.last.csd0 + 4, sps, ns), "the held packets: a decoder with the first SPS as it is (configured %d)", mc.configured);
-        CHECK(a->rm_state == RM_HOLD && !memcmp(a->hsps, s2, n2), "the new stream is held and measured");
+        CHECK(mavc_test_state(a, s2, n2) == 1, "the new stream is held and measured");
         play(&hd, frames + 1, 3, 0, 1);
         avc_sps_facts f2; CHECK(mc.configured == 2 && avc_sps_facts_read(mc.last.csd0 + 4, mc.last.ncsd0 - 4, &f2) && f2.own_reorder == 1, "1080p level 4.0: its window of 4, bound 1 (configured %d)", mc.configured);
         take_all(1); CHECK(nout == 4, "the new stream's 4 pictures: %d (a new SPS closes the decoder with the pictures it keeps, as before: the first stream's 3 are inside)", nout); }
     // a deeper reorder after the window: a red line, pictures possibly out of order until the next IDR, where the decoder is made again with the stream's own SPS
     reset(); n = stream(gop_pbbb, 2); for (int g = 2; g < 4; g++) n += gop_pyr(frames + n, g * 8);
     play(&mp, frames, n, 1, 0);
-    CHECK(mc.configured == 1 && a->rm_over, "the pyramid goes past bound 1: over %d", a->rm_over);
+    CHECK(mc.configured == 1 && mavc_test_state(a, NULL, 0) == 2, "the pyramid goes past bound 1");
     take_all(0); int before = nout;
     {   uint8_t buf[1024]; int len = au(&mp, NULL, 1, 1, 0, 0, buf); CHECK(mavc_decode(a, buf, len, 1000000) == 0, "the next IDR"); }
-    CHECK(mc.configured == 2 && mc.last.ncsd0 == 4 + ns && !memcmp(mc.last.csd0 + 4, sps, ns) && a->rm_failed, "at the IDR the decoder is made again with the stream's SPS (configured %d)", mc.configured);
+    CHECK(mc.configured == 2 && mc.last.ncsd0 == 4 + ns && !memcmp(mc.last.csd0 + 4, sps, ns) && mavc_test_state(a, NULL, 0) == 3, "at the IDR the decoder is made again with the stream's SPS (configured %d)", mc.configured);
     take_all(1);
     CHECK(nout == n + 1 && before == n - 1, "every picture still out: %d of %d (before the IDR %d: the one the bound kept came out at the drain)", nout, n + 1, before);
 }
