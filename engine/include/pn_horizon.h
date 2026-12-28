@@ -527,6 +527,11 @@
 #define PN_UE_SLOTS 32
 
 /**
+ * A Metal buffer over one picture needs a 16 KiB page boundary.
+ */
+#define PN_VIDEO_ALIGNMENT 16384
+
+/**
  * The layout of the SDK's command headers.
  */
 enum PnAudrenHeader
@@ -2703,6 +2708,11 @@ typedef struct PnUeHost {
      */
     int gate;
 } PnUeHost;
+
+typedef struct PnVideoLayout {
+    uint64_t bytes;
+    uint32_t stride;
+} PnVideoLayout;
 
 #ifdef __cplusplus
 extern "C" {
@@ -5978,6 +5988,16 @@ int dm_ue_malloc_ue4_20(void);
  */
 void dm_ue_malloc_install(const struct PnUeModule *main,
                           const struct PnUeHost *host);
+
+/**
+ * The SDK supplies 16-bit dimensions. Widen before rounding the row and multiplying by height.
+ */
+struct PnVideoLayout pn_hz_video_layout(uint16_t width, uint16_t height);
+
+/**
+ * Writes and native handle lookups must both fit the complete picture in the pool.
+ */
+bool pn_hz_video_fits(uint64_t bytes, uint32_t index, uint64_t capacity);
 
 #ifdef __cplusplus
 }  // extern "C"

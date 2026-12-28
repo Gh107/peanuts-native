@@ -56,7 +56,10 @@ int main(void) {
 
     // Pools: one picture each, NV12 (format 3, as Bananza asks)
     cv_pref pref = h_cv_pref(16, 16, 3, 0);
-    assert(!h_cv_poolsize(&size, &align, &pref, 1) && size >= 16 * 16 * 4 && align == CV_NATIVE_ALIGN);   // a native image's picture on its own 16 KB page
+    cv_pref padded = pref; padded.w = 17; padded.h = 129;
+    assert(!h_cv_poolsize(&size, &align, &padded, 0) && size == 32768 && align == 16384);
+    assert(!h_cv_poolsize(&size, &align, &padded, 3) && size == 3 * 32768);
+    assert(!h_cv_poolsize(&size, &align, &pref, 1) && size >= 16 * 16 * 4 && align == 0x4000);   // a native image's picture on its own 16 KB page
     for (int i = 0; i < 3; i++) assert(!h_cv_pool(pool[i], mem, size, &pref, 1, 0) && pool_of(pool[i]));
 
     // Decoder: the submission-ready event is bound in its type and signalled
