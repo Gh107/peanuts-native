@@ -1073,6 +1073,12 @@ pub extern "C" fn pn_vkb_ahead_awaited(seeded: bool) {
     STARTS.store(true, SeqCst);
 }
 
+// Loading can overlap compilation. Count it once against the whole-list budget
+// (BananaNative vkpr_remaining_ms). Learned pipelines have their own completion gate.
+fn whole_list_expired(start: u64, now: u64, budget: u64) -> bool {
+    now.saturating_sub(start) >= budget
+}
+
 /// Waits for what the game's start waits for; the rest of the list goes on in the background. How many records were done,
 /// -1: there was nothing to wait for.
 #[unsafe(no_mangle)]
@@ -1095,7 +1101,7 @@ pub extern "C" fn pn_vkb_ahead_wait() -> i64 {
         if for_used && done() >= run.used {
             break;
         }
-        if !for_used && host.now() - since >= run.most_ns {
+        if !for_used && whole_list_expired(run.since, host.now(), run.most_ns) {
             log("startup prewarm: the rest of the list follows in the background");
             break;
         }
@@ -1187,6 +1193,15 @@ pub unsafe extern "C" fn pn_vkb_ahead_watch(out: *mut c_int) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_counts_toward_the_whole_list_budget() {
+        assert!(!whole_list_expired(100, 159, 60));
+        assert!(whole_list_expired(100, 160, 60));
+        assert!(whole_list_expired(100, 180, 60));
+        assert!(!whole_list_expired(100, 99, 60));
+        assert!(!whole_list_expired(100, 180, u64::MAX));
+    }
 
     #[test]
     fn guard_covers_the_first_start_and_cancels_if_none_start() {
