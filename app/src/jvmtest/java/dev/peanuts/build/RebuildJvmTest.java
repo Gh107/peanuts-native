@@ -50,8 +50,10 @@ public final class RebuildJvmTest {
         File root = new File(a[0]);
         Context c = new Context();
         c.files = new File(root, "files");
+        check(PnkStore.shaderCount(PnkStore.dir(c), ID) == 0, "no estimate before kit installation");
         kit(c, "1.0.0", "a.bin\t0\tvs\t00000000000000aa\tmain\nb.bin\t0\tfs\t00000000000000bb\tmain\n");
 
+        check(PnkStore.shaderCount(PnkStore.dir(c), ID) == 2, "the build plan counts both kit shaders");
         check(RuntimeShaderMap.matchesBuild(Kits.tables(c, ID), ID, BUILT), "the old build is of the kit's version of the game");
         check(!RuntimeShaderMap.matchesBuild(Kits.tables(c, ID), ID, Arrays.asList("main=" + "9".repeat(40))), "another version is told from it");
         check(RuntimeShaderMap.missingStatic(Kits.tables(c, ID), ID, library(root, 0xaa, 0xbb)) == 0, "a whole library is kept");

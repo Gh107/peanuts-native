@@ -693,7 +693,7 @@ public final class BuildService extends Service {
         logStart(r);
         if (!place.isEmpty()) log("queue: " + place);
         BuildHistory h = BuildPipeline.history(this);   // this device's own times (BuildTime.measured), the fallback's where it timed none
-        percent = new BuildPercent(BuildTime.measured(h == null ? null : h.list()), Upstream.shaderTotal(r.titleId), r.companionPackage != null && !r.companionPackage.isEmpty());
+        percent = new BuildPercent(BuildTime.measured(h == null ? null : h.list()), shaderCount(r.titleId), r.companionPackage != null && !r.companionPackage.isEmpty());
         BuildPipeline.percent(percent);   // Builds › Now: each step's own percent
         try {
             if (r.buildDestination != null && !new File(r.buildDestination).isDirectory())
@@ -1343,6 +1343,12 @@ public final class BuildService extends Service {
     static File companionRoot(File pack, File work) {
         File parent = pack == null ? null : pack.getAbsoluteFile().getParentFile();
         return new File(parent != null ? parent : work, "peanuts");
+    }
+
+    /** The shaders this build makes: the profile's count, else the installed .pnk kit's (its profile row says 0), 0 when neither says */
+    private int shaderCount(String titleId) {
+        int n = Upstream.shaderTotal(titleId);
+        return n > 0 ? n : PnkStore.shaderCount(PnkStore.dir(this), titleId);
     }
 
     private void progress(String step, int percent, String detail) {

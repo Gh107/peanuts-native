@@ -14,7 +14,8 @@ package dev.peanuts.build;
  * <p>
  * Shown as it is, a plan that changes (the shader rate becomes known, a step ends early) would move the bar back or make it leap. So the bar moves forward
  * only: at the pace that ends it when the time left runs out, plus a catch-up to the planned percent spread over CATCH_S, never faster than MAX_STEP a
- * second, never past 99 % before the build is done, and not at all while the build waits (a heat or battery pause, another game's build).
+ * second, never past 99 % before the build is done, and not at all while the build waits (a heat or battery pause, another game's build). One exception:
+ * a build that starts over ({@link #startOver}, Trying anyway) goes back to what is planned, or it would stand at 99 % for all the work it does again.
  * <p>
  * Parts done before this run (a resumed build) count with their planned time, so the bar goes on near where it stopped. Each part's own percent
  * ({@link #stepPercent}) and the seconds it ran ({@link #seconds}) are there for a page that lists the steps. No Android classes:
@@ -62,6 +63,8 @@ final class BuildPercent {
     private boolean working;   // and whether it works at it (not paused, not waiting)
     private long last = -1;
     private double shown;
+    private boolean over;   // started over: the next working report puts the bar at the planned percent, also when that is lower (startOver)
+    private long splitCount;   // the split's last count: one that falls to under half of it is another scan
     private boolean started;   // the build has worked at a part: from then on the bar only moves forward at its pace
 
     /**
@@ -180,6 +183,12 @@ final class BuildPercent {
         return move(-1, false, dt);
     }
 
+    /** The job failed and runs again with the checks relaxed: its bar stays for now, and goes to the planned percent at the job's next working report */
+    synchronized int startOver(long now) {
+        over = true;
+        return hold(now);
+    }
+
     /** Prepare's steps that were done before this run (job.json as this run found it: a resumed or adopted job), in Prepare's order */
     synchronized void before(String[] steps) {
         for (int k = 0; k < steps.length && k < STEPS; k++) {
@@ -209,6 +218,10 @@ final class BuildPercent {
                 if (state[i] == RUNNING) { f[i] = 1; end(i); }
                 else if (state[i] == PENDING) state[i] = DONE;
             } else if (s.equals("running")) {
+                if (i == SPLIT) {   // the split scans again from 0 when its first scan's tables are not the profile's: that scan was not the whole step
+                    if (state[i] == RUNNING && done[j] < splitCount / 2) again(i);
+                    splitCount = done[j];
+                }
                 run(i, fr);
             } else if (state[i] == DONE) {   // done, now pending again: it runs again (the run-time shaders' second run from the split)
                 again(i);
@@ -326,6 +339,7 @@ final class BuildPercent {
         working = works;
         double target = planned();
         if (Double.isNaN(target)) return percent();
+        if (over && works) { over = false; shown = Math.min(shown, target); }
         if (!started) { shown = Math.max(shown, Math.min(0.99, target)); started = works; return percent(); }
         if (!worked) return percent();
         double pace = (1 - shown) * dt / Math.max(secondsLeft(), 1);
