@@ -49,7 +49,7 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
     static ret cname(__VA_ARGS__);                                                                \
     PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)cname, why}; \
     static ret cname(__VA_ARGS__)
-// Same as above, but the implementation runs on this thread's big host stack (hle_bigstack.c): what is registered is a stub generated at compile time (the implementation's address goes into x16, then a jump to dm_bigstack_enter).
+// Same as above, but the implementation runs on this thread's big host stack (rt-scheduler big_stack.rs): what is registered is a stub generated at compile time (the implementation's address goes into x16, then a jump to dm_bigstack_enter).
 // For take-overs with large stack use (the file system sizes its buffers by PATH_MAX): a game thread's stack can be as small as 8 KB. Register arguments are carried over (<= 8 integer, <= 8 floating point) and two stack slots (a 9th and 10th integer argument); no more   // the two stack slots
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...)                                               \
     static ret cname(__VA_ARGS__) __attribute__((used));                                          \
@@ -62,7 +62,7 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)cname, why}; static ret cname(__VA_ARGS__)
 #endif
-// The game's call site inside a HLE_FORCE_BIG implementation: pass __builtin_return_address(0), which after a stack switch is the entry's own (hle_bigstack.c)
+// The game's call site inside a HLE_FORCE_BIG implementation: pass __builtin_return_address(0), which after a stack switch is the entry's own (rt-scheduler big_stack.rs)
 void *dm_bigstack_caller(void *ra);
 
 // Operation mode (0 handheld / 1 docked): owned by hle_oe.c, and the hid controller style follows it; the front end can switch it at runtime

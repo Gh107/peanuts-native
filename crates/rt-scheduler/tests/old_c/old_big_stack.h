@@ -1,22 +1,6 @@
-// Big-stack entry (hle.h HLE_FORCE_BIG): a take-over function runs directly on the stack of the guest thread that calls it, and the stack a game gives a thread can be small --
-// the save thread of Super Mario 3D World + Bowser's Fury has only 8 KB (CreateThread stack top 0x…9fe0, crash 0x21a0 below it); when it calls fs::MountSaveData,
-// the host's mount path (two 1 KB-class path buffers in h_fs_MountSave + two 1100-byte ones in mount_ex + snprintf) ran past the stack bottom, SIGBUS in __vfprintf.
-// On hardware this call is one IPC that needs a few hundred bytes of stack; the host's file system take-overs size their buffers by PATH_MAX, and one file open takes 6-7 KB (-fstack-usage: OpenFile 1.3 KB -> host_path_ex 1.9 KB -> path_component 3.2 KB).
-// How: what gets registered is a static stub (one per take-over function, which loads the implementation's address into x16 and jumps to dm_bigstack_enter). The entry looks at the current sp: inside the guest address block (a guest thread stack)
-// it switches to this thread's host stack (512 KB, mapped on first use, with a guard page), calls the implementation with x0-x8 / d0-d7 untouched, and switches back after it returns; outside the guest block (a host thread, or already on the host stack) it jumps straight through.
-// The implementation's own return address is then the instruction after the entry's call, not the game's call site: the entry keeps the game's return address beside the saved sp at the top of the host stack,
-// and dm_bigstack_caller (hle.h) gives it back, so take-overs that log their call site (audio Start / Stop / Close) name the game's code on either path.
-// Register arguments are carried over, and the first two stack slots of the caller (a 9th and 10th integer argument, or the first two stack-passed floating-point or variadic ones), copied onto
-// the host stack below the saved sp and return address. Functions that take more on the stack cannot use it   // the two stack slots
-// iOS does not allow generating executable code at run time, so the stubs are generated at compile time by the macro, not written at run time as DM_HLECOUNT does
-#include <pthread.h>
-#include <stdatomic.h>   // g_bs_ready for dm_bigstack_guest_ctx
-#include <stdint.h>
-#include <sys/mman.h>
-#include "dm.h"
-
-int dm_guest_as_contains(uintptr_t a);   // hle_svc.c
-
+// SPDX-License-Identifier: GPL-3.0-only
+// The big-stack entry as it was in C (engine/host/hle_bigstack.c), kept as the reference of compare_big_stack.c, which gives what it needs of the host's headers.
+// The host uses crates/rt-scheduler/src/big_stack.rs, which holds the reasons for it.
 #define BS_SIZE (512u << 10)
 #define BS_GUARD 16384u
 static pthread_key_t g_bs_key;
@@ -126,4 +110,3 @@ int dm_bigstack_guest_ctx(uintptr_t cur_sp, uint64_t *sp_out, uint64_t *fp_out, 
     x19_28[8] = top[-12]; x19_28[9] = top[-11];
     return 1;
 }
-

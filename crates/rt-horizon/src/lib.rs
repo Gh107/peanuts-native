@@ -5,6 +5,7 @@
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`hle_account.c`).
 //! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
+//! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
@@ -15,6 +16,7 @@
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`coop_auth`]: internet play's room code, link keys and message tags (`engine/peanuts/coop`).
+//! - [`coop_mpnet`]: transport framing, validation, rate limits and host slot/backoff helpers (`engine/peanuts/coop/coop_mpnet.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
@@ -31,14 +33,17 @@
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
+//! - [`local_room`]: Peanuts Local room state formatting, UTF-8 name cleaning, host kick validation and host-list parsing (`peanuts_local.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
+//! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`hle_movie_avc.c`, `movie_avc_android.c`).
 //! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`hle_movie_av1.c`,
 //!   `movie_avc_android.c`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
+//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`hle_oe.c`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
@@ -51,12 +56,14 @@
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, and the vtable the host puts there (`hle_uemalloc.c`).
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
+//! - [`trust`]: server TLS SPKI pin decoding, host pin table, and redirected-certificate pin-forgiveness policy (`engine/peanuts/net/pn_trust.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod account;
 pub mod add_on;
+pub mod amiibo;
 pub mod app_error;
 pub mod audren;
 pub mod audren_mix;
@@ -67,6 +74,7 @@ pub mod cheat_vm;
 pub mod clock;
 pub mod console_six_axis;
 pub mod coop_auth;
+pub mod coop_mpnet;
 pub mod decoder_search;
 pub mod eos;
 pub mod eventfd;
@@ -81,12 +89,15 @@ pub mod hook_guard;
 pub mod inline_keyboard;
 pub mod keys;
 pub mod language;
+pub mod local_room;
 pub mod mii;
 pub mod motion;
+pub mod movie_aac;
 pub mod movie_colour;
 pub mod movie_picture;
 pub mod movie_stream;
 pub mod nsp_toc;
+pub mod oe;
 pub mod pack_modules;
 pub mod pad_gyro;
 pub mod pad_join;
@@ -99,5 +110,6 @@ pub mod sf;
 pub mod single_joy;
 pub mod swkbd;
 pub mod touch;
+pub mod trust;
 pub mod udp_local;
 pub mod ue_malloc;

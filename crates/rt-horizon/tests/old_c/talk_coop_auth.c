@@ -10,7 +10,9 @@
 
 #ifdef OLD_COOP_AUTH
 #include "old_coop_auth.h"
+#include "old_coop_mpnet.h"
 _Static_assert(sizeof(PnCoopHmac) == sizeof(old_chmac) && sizeof(PnCoopLink) == sizeof(old_link) && offsetof(PnCoopLink, uwin) == offsetof(old_link, uwin), "an old link lies in a new one's place");
+_Static_assert(sizeof(PnCoopBucket) == sizeof(old_mp_bucket) && sizeof(PnCoopFailIp) == sizeof(old_mp_fail_ip) && offsetof(PnCoopFailIp, b) == offsetof(old_mp_fail_ip, b), "an old fail_ip lies in a new one's place");
 int32_t cct_eq(const void *a, const void *b, size_t n) { return old_cct_eq(a, b, n); }
 void cwipe(void *p, size_t n) { old_cwipe(p, n); }
 int32_t coop_room_normalize(const char *text, char *out) { return old_coop_room_normalize(text, out); }
@@ -22,6 +24,39 @@ void cauth_link_keys(PnCoopLink *link, const uint8_t *k, const uint8_t *ns, cons
 void cauth_frame_tag(const PnCoopHmac *k, uint64_t seq, const uint8_t *head, const uint8_t *body, size_t n, uint8_t *tag) { old_cauth_frame_tag((const old_chmac *)k, seq, head, body, n, tag); }
 void cauth_udp_tag(const PnCoopHmac *k, const uint8_t *packet, size_t n, uint8_t *tag) { old_cauth_udp_tag((const old_chmac *)k, packet, n, tag); }
 int32_t cauth_replay_ok(uint64_t *max, uint64_t *window, uint64_t seq) { return old_cauth_replay_ok(max, window, seq); }
+int pn_coop_mp_bucket_take(int64_t *milli, int64_t *last, int64_t now, int64_t rate, int64_t burst, int64_t n) { return old_coop_mp_bucket_take(milli, last, now, rate, burst, n); }
+int pn_coop_mp_fail_left(int64_t *milli, int64_t *last, int64_t now, int64_t per_min) { return old_coop_mp_fail_left(milli, last, now, per_min); }
+size_t pn_coop_mp_fail_ip_slot(struct PnCoopFailIp *slots, size_t count, uint32_t ip) { return old_coop_mp_fail_ip_slot((old_mp_fail_ip *)slots, count, ip); }
+void pn_coop_mp_ident_put(const char *build, uint64_t mods, uint8_t *out) { old_coop_mp_ident_put(build, mods, out); }
+int pn_coop_mp_ident_get(const uint8_t *buf, char *build_out, uint64_t *mods_out) { return old_coop_mp_ident_get(buf, build_out, mods_out); }
+int pn_coop_mp_udp_fits(int auth, size_t blen, int relay) { return old_coop_mp_udp_fits(auth, blen, relay); }
+size_t pn_coop_mp_dg_build(uint32_t sip, uint16_t sport, uint32_t dip, uint16_t dport, const uint8_t *payload, size_t len, uint8_t *out, size_t cap) { return old_coop_mp_dg_build(sip, sport, dip, dport, payload, len, out, cap); }
+int pn_coop_mp_dg_parse(const uint8_t *buf, size_t len, uint32_t *src_ip, uint32_t *dst_ip, uint16_t *src_port, uint16_t *dst_port) { return old_coop_mp_dg_parse(buf, len, src_ip, dst_ip, src_port, dst_port); }
+size_t pn_coop_mp_frame_encode(struct PnCoopLink *link, uint8_t msg_type, const uint8_t *body, size_t len, uint8_t *out, size_t cap) { return old_coop_mp_frame_encode((old_link *)link, msg_type, body, len, out, cap); }
+int pn_coop_mp_frame_decode(struct PnCoopLink *link, const uint8_t *rx, size_t rx_len, uint8_t *msg_type_out, size_t *body_off_out, size_t *body_len_out, size_t *frame_len_out) { return old_coop_mp_frame_decode((old_link *)link, rx, rx_len, msg_type_out, body_off_out, body_len_out, frame_len_out); }
+size_t pn_coop_mp_udp_encode(int auth, struct PnCoopLink *link, uint8_t msg_type, uint64_t token, uint8_t *buf, size_t blen, size_t cap) { return old_coop_mp_udp_encode(auth, (old_link *)link, msg_type, token, buf, blen, cap); }
+int pn_coop_mp_udp_parse_v2(const uint8_t *buf, size_t len, uint8_t *msg_type_out, uint64_t *token_out, size_t *body_off_out, size_t *body_len_out) { return old_coop_mp_udp_parse_v2(buf, len, msg_type_out, token_out, body_off_out, body_len_out); }
+int pn_coop_mp_udp_parse_v3_hdr(const uint8_t *buf, size_t len, uint8_t *msg_type_out, uint64_t *token_out, uint64_t *seq_out, size_t *body_off_out, size_t *body_len_out) { return old_coop_mp_udp_parse_v3_hdr(buf, len, msg_type_out, token_out, seq_out, body_off_out, body_len_out); }
+int pn_coop_mp_udp_verify_v3(struct PnCoopLink *link, const uint8_t *buf, size_t len, uint64_t seq) { return old_coop_mp_udp_verify_v3((old_link *)link, buf, len, seq); }
+void pn_coop_mp_relay_hello(uint8_t kind, const uint8_t *room, uint32_t id, uint32_t cookie, int want_udp, uint8_t *out) { old_coop_mp_relay_hello(kind, room, id, cookie, want_udp, out); }
+void pn_coop_mp_relay_ping(uint8_t *out) { old_coop_mp_relay_ping(out); }
+int pn_coop_mp_relay_parse_msg(const uint8_t *buf, size_t len, uint8_t *msg_type_out, uint8_t *code_out, uint32_t *arg_out, uint32_t *cookie_out) { return old_coop_mp_relay_parse_msg(buf, len, msg_type_out, code_out, arg_out, cookie_out); }
+const char *pn_coop_mp_relay_err(int code) { return old_coop_mp_relay_err(code); }
+void pn_coop_mp_x_bind_encode(uint64_t rtok, uint8_t *out) { old_coop_mp_x_bind_encode(rtok, out); }
+size_t pn_coop_mp_x_data_encode(struct PnCoopLink *link, uint64_t rtok, uint64_t token, uint8_t *dg_buf, size_t blen, uint8_t *out, size_t cap) { return old_coop_mp_x_data_encode((old_link *)link, rtok, token, dg_buf, blen, out, cap); }
+int pn_coop_mp_x_parse(const uint8_t *buf, size_t len, uint8_t *msg_type_out, uint8_t *flags_out, uint64_t *rtok_out, size_t *inner_off_out, size_t *inner_len_out) { return old_coop_mp_x_parse(buf, len, msg_type_out, flags_out, rtok_out, inner_off_out, inner_len_out); }
+int64_t pn_coop_mp_x_next_bind_ms(int64_t now, int x_on, int64_t x_fast) { return old_coop_mp_x_next_bind_ms(now, x_on, x_fast); }
+size_t pn_coop_mp_hello_encode(uint16_t proto, uint8_t platform, const uint8_t *uid, int auth, const uint8_t *nonce, uint8_t *out) { return old_coop_mp_hello_encode(proto, platform, uid, auth, nonce, out); }
+void pn_coop_mp_welcome_encode(uint16_t proto, uint16_t udp_port, int full, const char *build, uint64_t mods, uint8_t *out) { old_coop_mp_welcome_encode(proto, udp_port, full, build, mods, out); }
+void pn_coop_mp_chal_encode(const uint8_t *nh, uint8_t *out) { old_coop_mp_chal_encode(nh, out); }
+int pn_coop_mp_info_lists(const uint8_t *info, int node) { return old_coop_mp_info_lists(info, node); }
+uint32_t pn_coop_mp_refuse_code(uint32_t r) { return old_coop_mp_refuse_code(r); }
+int pn_coop_mp_kick_reason(const uint8_t *buf, size_t len) { return old_coop_mp_kick_reason(buf, len); }
+int pn_coop_mp_peer_compat(const char *local_build, uint64_t local_mods, const char *peer_build, uint64_t peer_mods) { return old_coop_mp_peer_compat(local_build, local_mods, peer_build, peer_mods); }
+int pn_coop_mp_accept_slot(const int *states, const int *nodes, const uint32_t *peer_ips, const int *relays, const int64_t *opened, size_t count, uint32_t incoming_ip, int can_evict, int *pending_out, int *evict_out) { return old_coop_mp_accept_slot(states, nodes, peer_ips, relays, opened, count, incoming_ip, can_evict, pending_out, evict_out); }
+int64_t pn_coop_mp_dial_backoff_ms(int fails, int is_cfg) { return old_coop_mp_dial_backoff_ms(fails, is_cfg); }
+void pn_coop_mp_ipstr(uint32_t ip, char *out) { old_coop_mp_ipstr(ip, out); }
+void pn_coop_mp_peer_tag(uint32_t ip, uint16_t port, const char *name, char *out, size_t cap) { old_coop_mp_peer_tag(ip, port, name, out, cap); }
 #endif
 
 const char *pn_env_get(const char *name) { (void)name; return NULL; }   // the environment's own node is not made here

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The socket calls that wait (hle_net.c) as a game reaches them: from a guest stack, through the stubs the hooks register and the real big-stack entry (hle_bigstack.c). While they wait,
+// The socket calls that wait (hle_net.c) as a game reaches them: from a guest stack, through the stubs the hooks register and the real big-stack entry (rt-scheduler big_stack.rs). While they wait,
 // the entry has the game's registers, without which a garbage collector's stop cannot count the thread as stopped (hle_thread.c nat_ctx_ok). arm64 only (engine/host/tests/Makefile ARM64_T)
 #include "../../engine/host/hle_net.c"
 #include <sys/mman.h>

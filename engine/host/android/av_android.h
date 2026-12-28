@@ -1,6 +1,6 @@
 // Pure audio and picture helpers of the Android host (no Android headers, no host state), so tests/t_android_av.c checks them on the Mac:
-// a linear resampler for an AAudio stream that would not open at 48 kHz, channel mapping for an AAC decoder whose output layout differs from the track's,
-// the SPS picture size for MediaCodec's format, MediaCodec output buffer layouts copied into tight NV12 or RGBA, and what a stream keeps for a hardware decoder that fails inside it.
+// a linear resampler for an AAudio stream that would not open at 48 kHz, the SPS picture size for MediaCodec's format, MediaCodec output buffer layouts copied into tight NV12 or RGBA,
+// and what a stream keeps for a hardware decoder that fails inside it.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -38,22 +38,6 @@ static inline void rs_run(nx_rs *r, const int16_t *src, uint32_t nsrc, int16_t *
         int16_t na = adv == 0 ? r->a[c] : adv == 1 ? r->b[c] : src[(adv - 2) * ch + c];
         int16_t nb = adv == 0 ? r->b[c] : src[(adv - 1) * ch + c];
         r->a[c] = na; r->b[c] = nb;
-    }
-}
-
-// ---------- Channel mapping ----------
-// Interleaved PCM16 from sch to dch channels: one source channel is copied to every output channel, one output channel takes the mean of all inputs,
-// otherwise the first min(sch, dch) channels are copied and the rest are silent (an AAC decoder that turns a mono track with parametric stereo into stereo, say)
-// In place (src == dst) works in either direction: a growing layout is walked from the end
-static inline void ch_map(const int16_t *src, int sch, int16_t *dst, int dch, size_t frames) {
-    for (size_t k = 0; k < frames; k++) {
-        size_t i = dch > sch ? frames - 1 - k : k;
-        const int16_t *s = src + i * (size_t)sch; int16_t *d = dst + i * (size_t)dch;
-        if (sch == dch) { memmove(d, s, (size_t)sch * sizeof *s); continue; }
-        if (sch == 1) { for (int c = 0; c < dch; c++) d[c] = s[0]; continue; }
-        if (dch == 1) { int32_t m = 0; for (int c = 0; c < sch; c++) m += s[c]; d[0] = (int16_t)(m / sch); continue; }
-        int16_t t[RS_MAXCH]; int n = sch < RS_MAXCH ? sch : RS_MAXCH; memcpy(t, s, (size_t)n * sizeof *s);   // src and dst may overlap
-        for (int c = 0; c < dch; c++) d[c] = c < n ? t[c] : 0;
     }
 }
 

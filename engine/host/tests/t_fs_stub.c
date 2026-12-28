@@ -6,7 +6,7 @@ void front_save_failed(int err) { g_nfail++; g_lasterr = err; }
 #include "../dm.h"
 module_t *g_mod;
 int g_nmod;
-// the guest address space (hle_svc.c): the unit test has none, so every stack is a host stack and the big-stack takeovers run on it directly (hle_bigstack.c)
+// the guest address space (hle_svc.c): the unit test has none, so every stack is a host stack and the big-stack takeovers run on it directly (rt-scheduler big_stack.rs)
 #include <stdint.h>
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 // main's imports (loader.c) and the MiiModel stand-in (hle_mii.c): no main module, no system data

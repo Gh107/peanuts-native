@@ -28,6 +28,82 @@
 #define PN_ADD_ON_MAX 2000
 
 /**
+ * Size of an `nn::nfp` application area in bytes.
+ */
+#define PN_AMIIBO_AREA_SIZE 216
+
+/**
+ * Maximum number of per-access-ID application areas kept on one virtual tag.
+ */
+#define PN_AMIIBO_MAX_AREAS 16
+
+/**
+ * Maximum number of pending writes queued for the helper thread.
+ */
+#define PN_AMIIBO_MAX_WRITES 8
+
+/**
+ * Delay before a tag placed in advance is found after `StartDetection` (0.3 s).
+ */
+#define PN_AMIIBO_FIND_NS 300000000
+
+/**
+ * Delay before an unmounted tag leaves the stand on its own (1.0 s).
+ */
+#define PN_AMIIBO_LIFT_NS 1000000000
+
+/**
+ * Virtual NFC device handle ID (`'NFP0'`).
+ */
+#define PN_AMIIBO_DEVICE_ID 1313230896
+
+/**
+ * `nn::nfp::DeviceState` values.
+ */
+#define PN_AMIIBO_STATE_INIT 0
+
+#define PN_AMIIBO_STATE_SEARCH 1
+
+#define PN_AMIIBO_STATE_FOUND 2
+
+#define PN_AMIIBO_STATE_REMOVED 3
+
+#define PN_AMIIBO_STATE_MOUNTED 4
+
+/**
+ * `nn::nfp::MountTarget` flags.
+ */
+#define PN_AMIIBO_MOUNT_ROM 1
+
+#define PN_AMIIBO_MOUNT_RAM 2
+
+/**
+ * Packed sizes of the `nn::nfp` info structures.
+ */
+#define PN_AMIIBO_TAG_INFO_SIZE 88
+
+#define PN_AMIIBO_MODEL_INFO_SIZE 64
+
+#define PN_AMIIBO_COMMON_INFO_SIZE 64
+
+#define PN_AMIIBO_REGISTER_INFO_SIZE 256
+
+/**
+ * Module 115 (`nfp`) result codes: `115 | (desc << 9)`.
+ */
+#define PN_AMIIBO_RES_OK 0
+
+#define PN_AMIIBO_RES_WRONG_SIZE (115 | (68 << 9))
+
+#define PN_AMIIBO_RES_WRONG_STATE (115 | (73 << 9))
+
+#define PN_AMIIBO_RES_TAG_GONE (115 | (97 << 9))
+
+#define PN_AMIIBO_RES_AREA_NONE (115 | (128 << 9))
+
+#define PN_AMIIBO_RES_AREA_EXISTS (115 | (168 << 9))
+
+/**
  * The header layout was taken from this list: SDK 6's, or SDK 21's (SDK 8–20's is not reported).
  */
 #define PN_AUDREN_HEADER_SDK6 1
@@ -222,6 +298,41 @@
 #define PN_LANGUAGE_DEFAULT 1
 
 /**
+ * Size of `nn::ldn::NetworkInfo` in bytes (`LDN_NETINFO`).
+ */
+#define PN_LOCAL_NETINFO_LEN 1152
+
+/**
+ * Maximum number of nodes in an LDN network (`LDN_NODES`).
+ */
+#define PN_LOCAL_NODES 8
+
+/**
+ * Maximum number of discovered hosts accepted from a host-list spec.
+ */
+#define PN_LOCAL_HOSTS_MAX 16
+
+/**
+ * Byte capacity (including NUL terminator) for each parsed host service name.
+ */
+#define PN_LOCAL_HOST_NAME_CAP 64
+
+/**
+ * `COOP_LDN_INVALID_STATE`: this device does not host an open network.
+ */
+#define PN_LOCAL_LDN_INVALID_STATE 16587
+
+/**
+ * `COOP_LDN_DEVICE_DISABLED`: this run has no co-op node.
+ */
+#define PN_LOCAL_LDN_DEVICE_DISABLED 11467
+
+/**
+ * `COOP_LDN_INVALID_ARGUMENT`: node 0, out of range, or not connected.
+ */
+#define PN_LOCAL_LDN_INVALID_ARGUMENT 49355
+
+/**
  * The default Miis of a console.
  */
 #define PN_MII_DEFAULTS 6
@@ -243,6 +354,20 @@
 #define PN_HZ_YUV_NV12 2
 
 #define PN_HZ_YUV_NV21 3
+
+#define PN_OE_MSG_FOCUS 15
+
+#define PN_OE_MSG_OPMODE 30
+
+#define PN_OE_MSG_PERFMODE 31
+
+#define PN_OE_MSG_GFXSCALE 300
+
+#define PN_OE_MQ_CAP 32
+
+#define PN_OE_GFX_SCALE_FOLLOW 3
+
+#define PN_OE_GFX_SCALE_KEEP -2
 
 /**
  * The bytes of a game's ControllerSupportArg.
@@ -302,6 +427,21 @@
  * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
  */
 #define PN_SWKBD_TEXT 2004
+
+/**
+ * Maximum number of host-to-SPKI-pin entries kept in one [`PnTrustPins`] table.
+ */
+#define PN_TRUST_PIN_MAX 16
+
+/**
+ * Buffer capacity (including trailing NUL) for each pinned host name.
+ */
+#define PN_TRUST_HOST_MAX 128
+
+/**
+ * Length in bytes of a decoded SHA-256 SPKI digest.
+ */
+#define PN_TRUST_SHA256_LEN 32
 
 /**
  * How many there are. Their descriptors follow the eventfds', below Select's 1024.
@@ -583,6 +723,30 @@ typedef enum PnKeyDiagKind {
     PnKeyDiagKind_Overflow = 2,
 } PnKeyDiagKind;
 
+typedef enum PnOePushResult {
+    PnOePushResult_Pushed = 0,
+    PnOePushResult_Coalesced = 1,
+    PnOePushResult_Overflow = 2,
+} PnOePushResult;
+
+typedef enum PnOeScriptStatus {
+    PnOeScriptStatus_Ok = 0,
+    PnOeScriptStatus_BadFormat = 1,
+    PnOeScriptStatus_UnknownKey = 2,
+} PnOeScriptStatus;
+
+typedef enum PnOeScriptKind {
+    PnOeScriptKind_Focus = 0,
+    PnOeScriptKind_OpMode = 1,
+    PnOeScriptKind_GfxScale = 2,
+    PnOeScriptKind_Bg = 3,
+} PnOeScriptKind;
+
+/**
+ * The decoder of one AAC track.
+ */
+typedef struct PnAac PnAac;
+
 /**
  * A cheat file and its meta file, read.
  */
@@ -639,6 +803,70 @@ typedef struct PnAddOns {
     int count;
     int index[PN_ADD_ON_MAX];
 } PnAddOns;
+
+/**
+ * Outcome of lifting the tag off the stand (`remove`, `StopDetection`, `Finalize`).
+ */
+typedef struct PnAmiiboLiftResult {
+    bool deactivate;
+    bool dropped_dirty;
+} PnAmiiboLiftResult;
+
+/**
+ * Outcome of placing an amiibo description onto the stand.
+ */
+typedef struct PnAmiiboPlaceResult {
+    /**
+     * 0: incomplete/bad description; 1: found at once (game was searching); 2: ready for next search.
+     */
+    int32_t result;
+    bool activate;
+    bool deactivate;
+    bool dropped_dirty;
+    char key[96];
+    char areas_note[176];
+} PnAmiiboPlaceResult;
+
+/**
+ * Outcome of a `Flush`, `CreateApplicationArea`, or `RecreateApplicationArea` write-queue push.
+ */
+typedef struct PnAmiiboWriteFlags {
+    bool queued;
+    bool dropped_oldest;
+} PnAmiiboWriteFlags;
+
+/**
+ * Outcome of one helper-thread tick at `now_ns`.
+ */
+typedef struct PnAmiiboTickResult {
+    bool activate;
+    bool deactivate;
+    bool dropped_dirty;
+    bool has_write;
+    bool more_writes;
+    uint64_t next_deadline_ns;
+} PnAmiiboTickResult;
+
+/**
+ * Calendar date as packed into `nn::nfp::CommonInfo` and `nn::nfp::RegisterInfo`.
+ */
+typedef struct PnAmiiboDate {
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+} PnAmiiboDate;
+
+/**
+ * One queued write for the C helper thread (`area-<access>.bin`, `.title`, `common.txt`).
+ */
+typedef struct PnAmiiboWrite {
+    char dir[512];
+    char title[17];
+    uint32_t access;
+    uint8_t data[PN_AMIIBO_AREA_SIZE];
+    uint16_t writes;
+    struct PnAmiiboDate written;
+} PnAmiiboWrite;
 
 /**
  * What is known of the SDK's command lists, one for all renderers, and what the last list showed for the log. Zeroed at the
@@ -1133,6 +1361,22 @@ typedef struct PnCoopLink {
 } PnCoopLink;
 
 /**
+ * Token bucket in thousandths of a token; mirrors `bucket` in `engine/peanuts/coop/coop_int.h`.
+ */
+typedef struct PnCoopBucket {
+    int64_t milli;
+    int64_t last;
+} PnCoopBucket;
+
+/**
+ * Per-address auth-failure bucket entry; mirrors `fail_ip[i]` in `coop_node`.
+ */
+typedef struct PnCoopFailIp {
+    uint32_t ip;
+    struct PnCoopBucket b;
+} PnCoopFailIp;
+
+/**
  * A main as it lies in memory: the code from `base` to `text_end`, the read-only data from `ro` to `ro_end`, all readable.
  */
 typedef struct PnMainImage {
@@ -1549,6 +1793,66 @@ typedef void (*PnKeyDiagFn)(enum PnKeyDiagKind kind, const char *token, size_t t
 typedef bool (*PnKeyEmitFn)(const struct PnKeyStep *step, void *ctx);
 
 /**
+ * Snapshot of a co-op node's room state captured under the node's lock.
+ */
+typedef struct PnLocalRoomSnap {
+    /**
+     * LDN state (`COOP_LS_*`).
+     */
+    int ls;
+    /**
+     * Disconnect reason (`COOP_DR_*`).
+     */
+    int reason;
+    /**
+     * Own node index (`0..7`).
+     */
+    int self_node;
+    /**
+     * Nonzero when `info` holds a live `NetworkInfo` (`AP_CREATED` or `STATION_CONNECTED` with `have_info`).
+     */
+    int have;
+    /**
+     * Nonzero while an auto node's game is browsing for rooms.
+     */
+    int browse;
+    /**
+     * Configured co-op role (`COOP_ROLE_*`).
+     */
+    int role;
+    /**
+     * Bound host port (`coop_port`), or `0` when not hosting.
+     */
+    uint16_t port;
+    /**
+     * Raw `0x480`-byte `NetworkInfo` (valid only when `have != 0`).
+     */
+    uint8_t info[PN_LOCAL_NETINFO_LEN];
+} PnLocalRoomSnap;
+
+/**
+ * Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
+ */
+typedef struct PnLocalHostList {
+    /**
+     * Number of parsed entries (`0..=PN_LOCAL_HOSTS_MAX`).
+     */
+    int count;
+    /**
+     * NUL-terminated service names (`names[i]` is valid for `i < count`).
+     */
+    char names[PN_LOCAL_HOSTS_MAX][PN_LOCAL_HOST_NAME_CAP];
+    /**
+     * Host-order IPv4 addresses.
+     */
+    uint32_t ips[PN_LOCAL_HOSTS_MAX];
+    /**
+     * Control ports (`1..=65535`).
+     */
+    uint16_t ports[PN_LOCAL_HOSTS_MAX];
+} PnLocalHostList;
+
+/**
  * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
  * [`MOST`]. Bytes only, so that a game's copy may lie anywhere.
  */
@@ -1605,6 +1909,48 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * `AMediaCodecBufferInfo`.
+ */
+typedef struct PnAacBufferInfo {
+    int32_t offset;
+    int32_t size;
+    int64_t time_us;
+    uint32_t flags;
+} PnAacBufferInfo;
+
+/**
+ * The functions of `AMediaCodec` and `AMediaFormat` the decoder calls, each as `media/NdkMediaCodec.h` and
+ * `media/NdkMediaFormat.h` have it; a codec and a format are the pointers these give.
+ */
+typedef struct PnAacCodec {
+    void *(*create_decoder)(const char *mime);
+    int (*configure)(void *codec, const void *format, void *surface, void *crypto, uint32_t flags);
+    int (*start)(void *codec);
+    int (*stop)(void *codec);
+    int (*delete_codec)(void *codec);
+    int (*name)(void *codec, char **name);
+    void (*release_name)(void *codec, char *name);
+    ptrdiff_t (*dequeue_input)(void *codec, int64_t wait_us);
+    uint8_t *(*input)(void *codec, size_t i, size_t *size);
+    int (*queue_input)(void *codec,
+                       size_t i,
+                       int64_t offset,
+                       size_t size,
+                       uint64_t time_us,
+                       uint32_t flags);
+    ptrdiff_t (*dequeue_output)(void *codec, struct PnAacBufferInfo *info, int64_t wait_us);
+    uint8_t *(*output)(void *codec, size_t i, size_t *size);
+    int (*release_output)(void *codec, size_t i, bool render);
+    void *(*output_format)(void *codec);
+    void *(*new_format)(void);
+    int (*delete_format)(void *format);
+    void (*set_string)(void *format, const char *key, const char *value);
+    void (*set_int32)(void *format, const char *key, int32_t value);
+    void (*set_buffer)(void *format, const char *key, const void *data, size_t size);
+    bool (*get_int32)(void *format, const char *key, int32_t *value);
+} PnAacCodec;
+
+/**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
  */
 typedef struct PnHzYuvLayout {
@@ -1640,6 +1986,56 @@ typedef struct PnNspToc {
     uint64_t size;
     uint32_t packages;
 } PnNspToc;
+
+/**
+ * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
+ */
+typedef struct PnOeQueue {
+    uint32_t buf[PN_OE_MQ_CAP];
+    int32_t head;
+    int32_t len;
+} PnOeQueue;
+
+/**
+ * Focus and library-applet nesting step: updated count, visible state, underflow/change/notify flags.
+ */
+typedef struct PnOeFocusStep {
+    int32_t applets;
+    int32_t seen;
+    bool underflow;
+    bool changed;
+    bool notify;
+} PnOeFocusStep;
+
+/**
+ * Result of parsing `DM_GRAPHICS_SCALE` (`0..=2` fixed or `PN_OE_GFX_SCALE_FOLLOW`).
+ */
+typedef struct PnOeGfxScaleParse {
+    int32_t setting;
+    bool invalid;
+} PnOeGfxScaleParse;
+
+/**
+ * Computed operation-mode / graphics-scale transition and change flags.
+ */
+typedef struct PnOeStateTransition {
+    int32_t new_opmode;
+    int32_t new_scale_setting;
+    int32_t new_gfx_scale;
+    bool opmode_changed;
+    bool scale_setting_changed;
+    bool scale_changed;
+} PnOeStateTransition;
+
+/**
+ * Parsed `DM_OE_SCRIPT` entry (`key=value@seconds`; `at_ns` clamped to `0..=1 year`).
+ */
+typedef struct PnOeScriptEntry {
+    enum PnOeScriptStatus status;
+    enum PnOeScriptKind kind;
+    int32_t value;
+    uint64_t at_ns;
+} PnOeScriptEntry;
 
 /**
  * The rest offset of one controller's gyroscope, zeroed for a new controller.
@@ -1916,6 +2312,22 @@ typedef struct PnGestureState {
 } PnGestureState;
 
 /**
+ * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
+ */
+typedef struct PnTrustPin {
+    char host[PN_TRUST_HOST_MAX];
+    uint8_t key[PN_TRUST_SHA256_LEN];
+} PnTrustPin;
+
+/**
+ * Fixed-capacity table of server TLS SPKI pins. Zero-initialized at start.
+ */
+typedef struct PnTrustPins {
+    uint32_t count;
+    struct PnTrustPin pins[PN_TRUST_PIN_MAX];
+} PnTrustPins;
+
+/**
  * A receive that waits: zeroed at first, then the same one again until the answer is not [`PN_UDP_WAIT`].
  */
 typedef struct PnUdpWait {
@@ -2082,6 +2494,163 @@ int pn_hz_add_on_list(const struct PnAddOns *list, int *out, int from, int most)
  * `out` must be writable for `cap` bytes.
  */
 void pn_hz_add_on_text(const struct PnAddOns *list, char *out, size_t cap);
+
+/**
+ * Marks the `nn::nfp` library initialized (`lib = 1`).
+ */
+void pn_hz_amiibo_init(void);
+
+/**
+ * Returns the `nn::nfp` library state (`0` uninitialized, `1` initialized).
+ */
+int32_t pn_hz_amiibo_lib_state(void);
+
+/**
+ * Finalizes the `nn::nfp` library: lifts any tag on the stand, resets state to `INIT`, and sets `lib = 0`.
+ */
+struct PnAmiiboLiftResult pn_hz_amiibo_finalize(void);
+
+/**
+ * Returns the current `nn::nfp::DeviceState`.
+ */
+int32_t pn_hz_amiibo_device_state(void);
+
+/**
+ * Parses an app amiibo description and places it on the stand (or queues it as ready).
+ *
+ * # Safety
+ * `desc` must be null or a valid NUL-terminated C string.
+ */
+struct PnAmiiboPlaceResult pn_hz_amiibo_place(const char *desc);
+
+/**
+ * Removes both any tag on the stand and any tag placed in advance.
+ */
+struct PnAmiiboLiftResult pn_hz_amiibo_remove(void);
+
+/**
+ * Starts tag detection at `now_ns`; returns `true` when the helper thread should be woken for a pending find deadline.
+ */
+bool pn_hz_amiibo_start_detection(uint64_t now_ns);
+
+/**
+ * Stops tag detection and lifts any tag currently on the stand.
+ */
+struct PnAmiiboLiftResult pn_hz_amiibo_stop_detection(void);
+
+/**
+ * Mounts the tag on the stand with `target` (0 defaults to `ROM | RAM`).
+ */
+uint32_t pn_hz_amiibo_mount(int32_t target);
+
+/**
+ * Unmounts the tag on the stand and arms the 1 s lift timer from `now_ns`.
+ *
+ * # Safety
+ * `wake_ticker` must be null or writable.
+ */
+uint32_t pn_hz_amiibo_unmount(uint64_t now_ns, bool *wake_ticker);
+
+/**
+ * Packs `nn::nfp::TagInfo` (0x58 bytes) into `out`.
+ *
+ * # Safety
+ * `out` must be null or writable for `PN_AMIIBO_TAG_INFO_SIZE` bytes.
+ */
+uint32_t pn_hz_amiibo_tag_info(uint8_t *out);
+
+/**
+ * Packs `nn::nfp::ModelInfo` (0x40 bytes) into `out`.
+ *
+ * # Safety
+ * `out` must be null or writable for `PN_AMIIBO_MODEL_INFO_SIZE` bytes.
+ */
+uint32_t pn_hz_amiibo_model_info(uint8_t *out);
+
+/**
+ * Packs `nn::nfp::CommonInfo` (0x40 bytes) into `out`.
+ *
+ * # Safety
+ * `out` must be null or writable for `PN_AMIIBO_COMMON_INFO_SIZE` bytes.
+ */
+uint32_t pn_hz_amiibo_common_info(uint8_t *out);
+
+/**
+ * Packs `nn::nfp::RegisterInfo` (0x100 bytes) into `out` when mounted with RAM.
+ *
+ * # Safety
+ * `out` must be null or writable for `PN_AMIIBO_REGISTER_INFO_SIZE` bytes.
+ */
+uint32_t pn_hz_amiibo_register_info(uint8_t *out);
+
+/**
+ * Checks whether a tag is on the stand for the settings applets, optionally packing
+ * `nn::nfp::RegisterInfo` (0x100 bytes) into `reg_out`.
+ *
+ * # Safety
+ * `reg_out` must be null or writable for `PN_AMIIBO_REGISTER_INFO_SIZE` bytes.
+ */
+uint32_t pn_hz_amiibo_applet_register_info(uint8_t *reg_out);
+
+/**
+ * Opens the application area for `access` on the mounted tag.
+ */
+uint32_t pn_hz_amiibo_open_area(uint32_t access);
+
+/**
+ * Reads up to `sz` bytes from the open application area into `buf`.
+ *
+ * # Safety
+ * `buf` must be writable for `min(sz, PN_AMIIBO_AREA_SIZE)` bytes when `sz > 0`, and
+ * `out_written` must be null or writable.
+ */
+uint32_t pn_hz_amiibo_get_area(uint8_t *buf, uint64_t sz, uint64_t *out_written);
+
+/**
+ * Stages `sz` bytes into the open application area buffer until `Flush`.
+ *
+ * # Safety
+ * `buf` must be readable for `sz` bytes when `sz > 0`.
+ */
+uint32_t pn_hz_amiibo_set_area(const uint8_t *buf, uint64_t sz);
+
+/**
+ * Flushes dirty changes in the open area back to the tag and queues a helper-thread write.
+ *
+ * # Safety
+ * `out_flags` must be null or writable.
+ */
+uint32_t pn_hz_amiibo_flush(struct PnAmiiboWriteFlags *out_flags);
+
+/**
+ * Creates (or recreates when `recreate` is true) the application area for `access` and queues a write.
+ *
+ * # Safety
+ * `data` must be null or readable for `size` bytes (when `size <= PN_AMIIBO_AREA_SIZE`), and
+ * `out_flags` must be null or writable.
+ */
+uint32_t pn_hz_amiibo_create_area(uint32_t access,
+                                  const uint8_t *data,
+                                  uint32_t size,
+                                  bool recreate,
+                                  struct PnAmiiboWriteFlags *out_flags);
+
+/**
+ * Advances find/lift timers at `now_ns` and pops one queued write into `write_out` if present.
+ *
+ * # Safety
+ * `write_out` must be null or writable.
+ */
+struct PnAmiiboTickResult pn_hz_amiibo_tick(uint64_t now_ns, struct PnAmiiboWrite *write_out);
+
+/**
+ * Formats the app status `key=value` lines into `out` (up to `cap` bytes including NUL),
+ * returning the full formatted byte length (matching `snprintf`).
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes.
+ */
+size_t pn_hz_amiibo_status(int32_t enabled, uint64_t now_ns, char *out, size_t cap);
 
 /**
  * The error number and texts of the ApplicationErrorArg at `arg` as one line in `out`, cut to `n` bytes with its 0.
@@ -2430,6 +2999,375 @@ void cauth_udp_tag(const struct PnCoopHmac *k,
 int cauth_replay_ok(uint64_t *max,
                     uint64_t *window,
                     uint64_t seq);
+
+/**
+ * Refills a per-second token bucket (thousandths of a token) and consumes `n` whole tokens if available.
+ * Returns 1 if taken, 0 if rate-limited.
+ *
+ * # Safety
+ * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
+ */
+int pn_coop_mp_bucket_take(int64_t *milli,
+                           int64_t *last,
+                           int64_t now,
+                           int64_t rate,
+                           int64_t burst,
+                           int64_t n);
+
+/**
+ * Refills a per-minute auth-failure budget (thousandths of a failure) and returns 1 if at least one failure remains.
+ *
+ * # Safety
+ * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
+ */
+int pn_coop_mp_fail_left(int64_t *milli,
+                         int64_t *last,
+                         int64_t now,
+                         int64_t per_min);
+
+/**
+ * Finds the per-IP auth-failure slot for `ip`, or evicts and resets the slot unseen the longest (lowest `b.last`).
+ *
+ * # Safety
+ * `slots` must point to `count` initialized `PnCoopFailIp` entries.
+ */
+size_t pn_coop_mp_fail_ip_slot(struct PnCoopFailIp *slots,
+                               size_t count,
+                               uint32_t ip);
+
+/**
+ * Encodes the 24-byte identity block (zero-padded 16-byte build ID clamped to 16 bytes + 8-byte LE mods).
+ *
+ * # Safety
+ * `build` must be null or a NUL-terminated C string; `out` must be writable for 24 bytes.
+ */
+void pn_coop_mp_ident_put(const char *build,
+                          uint64_t mods,
+                          uint8_t *out);
+
+/**
+ * Decodes a 24-byte identity block: all-zero build becomes `""`, otherwise must be 16 lowercase hex digits `[0-9a-f]`.
+ * Returns 1 on success, 0 on invalid build ID (leaving outputs untouched).
+ *
+ * # Safety
+ * `buf` must be readable for 24 bytes; `build_out` writable for 17 bytes; `mods_out` writable for `u64`.
+ */
+int pn_coop_mp_ident_get(const uint8_t *buf,
+                         char *build_out,
+                         uint64_t *mods_out);
+
+/**
+ * Returns 1 if a datagram of `blen` bytes fits within `UDP_SAFE_MAX` (1200) for direct or relay UDP framing.
+ */
+int pn_coop_mp_udp_fits(int auth,
+                        size_t blen,
+                        int relay);
+
+/**
+ * Builds a virtual datagram (12-byte header + payload) into `out`. Returns total bytes written, or 0 on overflow/small `cap`.
+ *
+ * # Safety
+ * `payload` must be readable for `len` bytes (may be null when `len == 0`); `out` writable for `cap` bytes and non-overlapping.
+ */
+size_t pn_coop_mp_dg_build(uint32_t sip,
+                           uint16_t sport,
+                           uint32_t dip,
+                           uint16_t dport,
+                           const uint8_t *payload,
+                           size_t len,
+                           uint8_t *out,
+                           size_t cap);
+
+/**
+ * Parses and validates a virtual datagram header (`len >= 12 && len - 12 <= COOP_DGRAM_MAX`).
+ * Returns 1 on success, 0 on invalid length or null buffer. Output pointers may be null if unwanted.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; each non-null output pointer must be writable.
+ */
+int pn_coop_mp_dg_parse(const uint8_t *buf,
+                        size_t len,
+                        uint32_t *src_ip,
+                        uint32_t *dst_ip,
+                        uint16_t *src_port,
+                        uint16_t *dst_port);
+
+/**
+ * Encodes a TCP frame (4-byte LE length + 1-byte type + body + optional 16-byte HMAC tag) into `out`.
+ * Advances `link.seq_tx` when `link` is keyed. Returns total wire bytes written, or 0 if invalid or `cap` is too small.
+ *
+ * # Safety
+ * `link` must be null or a valid `PnCoopLink`; `body` readable for `len` (may be null when `len == 0`); `out` writable for `cap` and non-overlapping.
+ */
+size_t pn_coop_mp_frame_encode(struct PnCoopLink *link,
+                               uint8_t msg_type,
+                               const uint8_t *body,
+                               size_t len,
+                               uint8_t *out,
+                               size_t cap);
+
+/**
+ * Decodes and optionally authenticates the next TCP frame in `rx[..rx_len]`.
+ * Returns `0` if incomplete, `1` if valid (advancing `link.seq_rx` when keyed), `-1` for bad frame length, `-2` for bad auth tag.
+ *
+ * # Safety
+ * `link` must be null or a valid `PnCoopLink`; `rx` readable for `rx_len` bytes (may be null when `rx_len < 5`); non-null outputs writable.
+ */
+int pn_coop_mp_frame_decode(struct PnCoopLink *link,
+                            const uint8_t *rx,
+                            size_t rx_len,
+                            uint8_t *msg_type_out,
+                            size_t *body_off_out,
+                            size_t *body_len_out,
+                            size_t *frame_len_out);
+
+/**
+ * Encodes a `PCU1` (16-byte header) or `PCU3` (24-byte header + 16-byte tag) UDP packet in place.
+ * The body of `blen` bytes must already sit at `buf + (auth ? 24 : 16)`.
+ * Returns total wire length, or 0 if unkeyed/invalid/too small `cap`.
+ *
+ * # Safety
+ * `buf` must be writable for `cap` bytes with body initialized at `buf + uhdr`; `link` valid when `auth != 0`.
+ */
+size_t pn_coop_mp_udp_encode(int auth,
+                             struct PnCoopLink *link,
+                             uint8_t msg_type,
+                             uint64_t token,
+                             uint8_t *buf,
+                             size_t blen,
+                             size_t cap);
+
+/**
+ * Parses a `PCU1` (protocol 2) UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_udp_parse_v2(const uint8_t *buf,
+                            size_t len,
+                            uint8_t *msg_type_out,
+                            uint64_t *token_out,
+                            size_t *body_off_out,
+                            size_t *body_len_out);
+
+/**
+ * Parses a `PCU3` (protocol 3) UDP packet header (before tag verification). Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_udp_parse_v3_hdr(const uint8_t *buf,
+                                size_t len,
+                                uint8_t *msg_type_out,
+                                uint64_t *token_out,
+                                uint64_t *seq_out,
+                                size_t *body_off_out,
+                                size_t *body_len_out);
+
+/**
+ * Verifies the trailing 16-byte HMAC tag and 64-packet replay window of a `PCU3` UDP packet.
+ * Returns `1` if valid, `-1` if bad tag or unkeyed/invalid arguments, `-2` if replayed/too old.
+ *
+ * # Safety
+ * `link` must be valid; `buf` readable for `len` bytes.
+ */
+int pn_coop_mp_udp_verify_v3(struct PnCoopLink *link, const uint8_t *buf, size_t len, uint64_t seq);
+
+/**
+ * Encodes a 32-byte `PKR1` relay hello message into `out`.
+ *
+ * # Safety
+ * `room` must be null or readable for 16 bytes; `out` writable for 32 bytes.
+ */
+void pn_coop_mp_relay_hello(uint8_t kind,
+                            const uint8_t *room,
+                            uint32_t id,
+                            uint32_t cookie,
+                            int want_udp,
+                            uint8_t *out);
+
+/**
+ * Encodes a 16-byte `PKR1` `RLY_PING` message into `out`.
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_relay_ping(uint8_t *out);
+
+/**
+ * Parses a 16-byte `PKR1` relay message. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_relay_parse_msg(const uint8_t *buf,
+                               size_t len,
+                               uint8_t *msg_type_out,
+                               uint8_t *code_out,
+                               uint32_t *arg_out,
+                               uint32_t *cookie_out);
+
+/**
+ * Returns the static human-readable explanation string for a `RLY_E_*` error code.
+ */
+const char *pn_coop_mp_relay_err(int code);
+
+/**
+ * Encodes a 16-byte `PRU1` `RLY_XU_BIND` message into `out`.
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_x_bind_encode(uint64_t rtok, uint8_t *out);
+
+/**
+ * Builds a `PCU3` `U_DGRAM` + tag in `dg_buf` (body already at `dg_buf + 24`) and wraps it in a 16-byte `PRU1` `RLY_XU_DATA` packet in `out`.
+ * Returns total wire length written to `out`, or 0 on error/small `cap`.
+ *
+ * # Safety
+ * `link` valid; `dg_buf` writable for `24 + blen + 16` with body at `dg_buf + 24`; `out` writable for `cap` and non-overlapping with `dg_buf`.
+ */
+size_t pn_coop_mp_x_data_encode(struct PnCoopLink *link,
+                                uint64_t rtok,
+                                uint64_t token,
+                                uint8_t *dg_buf,
+                                size_t blen,
+                                uint8_t *out,
+                                size_t cap);
+
+/**
+ * Parses a `PRU1` relay UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes; non-null output pointers writable.
+ */
+int pn_coop_mp_x_parse(const uint8_t *buf,
+                       size_t len,
+                       uint8_t *msg_type_out,
+                       uint8_t *flags_out,
+                       uint64_t *rtok_out,
+                       size_t *inner_off_out,
+                       size_t *inner_len_out);
+
+/**
+ * Computes the next relay-UDP bind timestamp: +5000 ms once active, +100 ms during initial fast window, +1000 ms otherwise.
+ */
+int64_t pn_coop_mp_x_next_bind_ms(int64_t now,
+                                  int x_on,
+                                  int64_t x_fast);
+
+/**
+ * Encodes a `M_HELLO` body (23 bytes without auth, 39 bytes with auth nonce). Returns bytes written, or 0 on null required pointers.
+ *
+ * # Safety
+ * `uid` readable for 16 bytes; `nonce` readable for 16 bytes when `auth != 0`; `out` writable for 23 or 39 bytes.
+ */
+size_t pn_coop_mp_hello_encode(uint16_t proto,
+                               uint8_t platform,
+                               const uint8_t *uid,
+                               int auth,
+                               const uint8_t *nonce,
+                               uint8_t *out);
+
+/**
+ * Encodes a 32-byte `M_WELCOME` body into `out`. When `full == 0`, only magic and protocol are populated.
+ *
+ * # Safety
+ * `build` null or NUL-terminated C string; `out` writable for 32 bytes.
+ */
+void pn_coop_mp_welcome_encode(uint16_t proto,
+                               uint16_t udp_port,
+                               int full,
+                               const char *build,
+                               uint64_t mods,
+                               uint8_t *out);
+
+/**
+ * Encodes a 22-byte `M_AUTH_CHAL` body (magic, protocol 3, host nonce) into `out`.
+ *
+ * # Safety
+ * `nh` readable for 16 bytes; `out` writable for 22 bytes.
+ */
+void pn_coop_mp_chal_encode(const uint8_t *nh, uint8_t *out);
+
+/**
+ * Checks whether a 0x480-byte `NetworkInfo` lists station `node` (1..7) as connected with matching ID and subnet address.
+ *
+ * # Safety
+ * `info` must be null or readable for 0x480 bytes.
+ */
+int pn_coop_mp_info_lists(const uint8_t *info,
+                          int node);
+
+/**
+ * Filters a host's `M_REFUSE` code so only valid `nn::ldn` Connect result codes reach the game.
+ */
+uint32_t pn_coop_mp_refuse_code(uint32_t r);
+
+/**
+ * Extracts and clamps a `M_KICK` disconnect reason byte into `[COOP_DR_BY_USER, COOP_DR_SIGNAL_LOST]`.
+ *
+ * # Safety
+ * `buf` must be readable for `len` bytes (may be null when `len == 0`).
+ */
+int pn_coop_mp_kick_reason(const uint8_t *buf,
+                           size_t len);
+
+/**
+ * Compares local and peer build IDs (first 16 chars if both non-empty) and mod fingerprints.
+ * Returns `0` compatible, `1` build differs, `2` mods differ.
+ *
+ * # Safety
+ * `local_build` and `peer_build` must be null or NUL-terminated C strings.
+ */
+int pn_coop_mp_peer_compat(const char *local_build,
+                           uint64_t local_mods,
+                           const char *peer_build,
+                           uint64_t peer_mods);
+
+/**
+ * Selects a free host connection slot (returned as `>= 0`, or `-1`), counts unjoined links from `incoming_ip`,
+ * and when full and `can_evict != 0`, selects the evictable unjoined link from the address with the most unjoined links (oldest first).
+ *
+ * # Safety
+ * All array pointers must be readable for `count` elements (when `count > 0`); non-null output pointers writable.
+ */
+int pn_coop_mp_accept_slot(const int *states,
+                           const int *nodes,
+                           const uint32_t *peer_ips,
+                           const int *relays,
+                           const int64_t *opened,
+                           size_t count,
+                           uint32_t incoming_ip,
+                           int can_evict,
+                           int *pending_out,
+                           int *evict_out);
+
+/**
+ * Computes station dial retry backoff in milliseconds (`min(500 * fails, is_cfg ? 1000 : 5000)`).
+ */
+int64_t pn_coop_mp_dial_backoff_ms(int fails, int is_cfg);
+
+/**
+ * Formats a host-order IPv4 address as dotted-decimal NUL-terminated ASCII into `out` (up to 16 bytes).
+ *
+ * # Safety
+ * `out` must be writable for 16 bytes.
+ */
+void pn_coop_mp_ipstr(uint32_t ip,
+                      char *out);
+
+/**
+ * Formats `"<ip>:<port> (<name>)"` (or `"<ip>:<port>"` when `name` is null/empty) into `out` with `snprintf` truncation.
+ *
+ * # Safety
+ * `name` must be null or a NUL-terminated C string; `out` writable for `cap` bytes.
+ */
+void pn_coop_mp_peer_tag(uint32_t ip,
+                         uint16_t port,
+                         const char *name,
+                         char *out,
+                         size_t cap);
 
 /**
  * Oodle's decoder in a main. Without one the answer is false, with the reason in `why` (`n` bytes).
@@ -3101,6 +4039,49 @@ bool pn_hz_language_is(int32_t language,
 int32_t pn_hz_language_region(int32_t language);
 
 /**
+ * Sanitizes a `NodeInfo` `userName` (at most `n` bytes, stopping at the first NUL) into `out`.
+ * Writes a NUL-terminated UTF-8 string (never longer than the input prefix before NUL) and
+ * returns its byte length excluding the NUL terminator.
+ *
+ * # Safety
+ * `out` must be writable for at least `n + 1` bytes (or `1` byte when `input` is null).
+ * `input` must be readable up to `n` bytes or the first NUL byte, whichever comes first.
+ */
+size_t pn_hz_local_clean_name(char *out, const uint8_t *input, size_t n);
+
+/**
+ * Formats a captured room snapshot as `"key=value\n"` lines into `out` (always NUL-terminated
+ * when `cap > 0`). Whole lines only; once a line does not fit, no later lines are written.
+ * Returns the written byte length excluding the trailing NUL.
+ *
+ * # Safety
+ * `out` must be writable for `cap` bytes when `cap > 0`. `snap` may be null (writes `""`).
+ * When `snap` is non-null, `snap->info` is read only if `snap->have != 0`.
+ */
+size_t pn_hz_local_format_room(const struct PnLocalRoomSnap *snap, char *out, size_t cap);
+
+/**
+ * Validates a host kick request for station `node` (`1..7`) against a room snapshot.
+ * Returns `0` and writes the station's host-order IPv4 to `out_ip` when valid, or a
+ * `PN_LOCAL_LDN_*` error code otherwise.
+ *
+ * # Safety
+ * `snap` may be null (returns `PN_LOCAL_LDN_DEVICE_DISABLED`). When non-null, `snap->info` is
+ * read only if `snap->have != 0`. `out_ip` must be writable when non-null.
+ */
+int pn_hz_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32_t *out_ip);
+
+/**
+ * Parses `<name>\t<a.b.c.d>\t<port>` lines from `spec` into `out` (at most `PN_LOCAL_HOSTS_MAX`).
+ * Malformed or oversized lines are skipped. Returns `out->count` (`0..=PN_LOCAL_HOSTS_MAX`).
+ *
+ * # Safety
+ * `spec` may be null (treated as empty); otherwise it must be a NUL-terminated C string.
+ * `out` must be non-null and writable for a `PnLocalHostList`.
+ */
+int pn_hz_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
+
+/**
  * Whether a game takes this Mii: CharInfoAccessor::IsValid checks the same.
  *
  * # Safety
@@ -3243,6 +4224,46 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * A decoder for an AAC track; NULL, with the reason in the log, when the phone has none or it refuses the configuration.
+ *
+ * `rate` and `channels`: the track's (Configure's MediaData), 0 when not known; filled from the AudioSpecificConfig `config`, or
+ * 48 kHz stereo. Without a configuration an AAC-LC one is made from them. `codec`: the functions to decode with, NULL for the
+ * phone's `AMediaCodec`.
+ *
+ * # Safety
+ * `codec` is NULL or functions that do what the NDK's do; `rate` and `channels` are writable; `config` is readable for `n` bytes.
+ */
+struct PnAac *pn_hz_aac_new(const struct PnAacCodec *codec,
+                            int32_t *rate,
+                            int32_t *channels,
+                            const uint8_t *config,
+                            int32_t n);
+
+/**
+ * Ends a decoder; NULL is none.
+ *
+ * # Safety
+ * `aac` is NULL or came from `pn_hz_aac_new`, and is not used again.
+ */
+void pn_hz_aac_free(struct PnAac *aac);
+
+/**
+ * One AAC frame in (none with `n` of 0 or less); 16-bit PCM, interleaved in the track's channel count, out: at most `most`
+ * samples, one output's worth. Returns the samples written, 0 while the decoder is still priming. Samples beyond `most` wait for
+ * the next call.
+ *
+ * # Safety
+ * `aac` came from `pn_hz_aac_new`, and no other thread uses it; `packet` is readable for `n` bytes, `out` writable for `most`
+ * samples.
+ */
+int32_t pn_hz_aac_decode(struct PnAac *aac,
+                         const uint8_t *packet,
+                         int32_t n,
+                         int64_t time_us,
+                         int16_t *out,
+                         int32_t most);
+
+/**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
  * 1 for the full range. False, with nothing written, when it cannot be read: the caller keeps its own default.
  *
@@ -3356,6 +4377,56 @@ bool pn_hz_nsp_toc(const struct PnNspFile *file,
                    struct PnNspToc *toc,
                    char *why,
                    size_t why_size);
+
+/**
+ * Pushes `msg` into `q`, coalescing 15/30/31/300 at their first queued position.
+ *
+ * # Safety
+ * `q` must be null or an exclusively locked pointer to an initialized [`PnOeQueue`].
+ */
+enum PnOePushResult pn_hz_oe_mq_push(struct PnOeQueue *q, uint32_t msg);
+
+/**
+ * Pops the oldest notification from `q` into `out`; leaves `*out` untouched when empty.
+ *
+ * # Safety
+ * `q` must be null or an exclusively locked pointer to [`PnOeQueue`]; `out` must be null or writable.
+ */
+bool pn_hz_oe_mq_pop(struct PnOeQueue *q,
+                     uint32_t *out);
+
+/**
+ * Computes one focus / library-applet nesting step.
+ */
+struct PnOeFocusStep pn_hz_oe_focus_step(int32_t applets,
+                                         int32_t window_focus,
+                                         int32_t prev_seen,
+                                         int32_t focus_mode,
+                                         int32_t delta);
+
+/**
+ * Parses `DM_GRAPHICS_SCALE` (`env` may be null).
+ *
+ * # Safety
+ * `env` must be null or a NUL-terminated C string.
+ */
+struct PnOeGfxScaleParse pn_hz_oe_parse_gfx_scale(const char *env);
+
+/**
+ * Computes an operation-mode / graphics-scale transition and which answers changed.
+ */
+struct PnOeStateTransition pn_hz_oe_state_transition(int32_t cur_opmode,
+                                                     int32_t cur_scale_setting,
+                                                     int32_t req_opmode,
+                                                     int32_t req_scale_setting);
+
+/**
+ * Parses one comma-delimited `DM_OE_SCRIPT` entry (`key=value@seconds`).
+ *
+ * # Safety
+ * `entry` must be null or a NUL-terminated C string.
+ */
+struct PnOeScriptEntry pn_hz_oe_script_parse_entry(const char *entry);
 
 /**
  * Fills `names` (at most `max` pointers into `buf`) from `<dir>/pack.tsv` and returns how many. 0 when the row cannot be
@@ -3881,6 +4952,90 @@ int32_t pn_hz_touch_history(void *out,
                             int32_t max,
                             int32_t n,
                             void (*read)(void*, int32_t));
+
+/**
+ * Decodes a pin string (`s`, length `n`) into 32 bytes at `out`.
+ *
+ * # Safety
+ * `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
+ */
+bool pn_hz_trust_decode_pin(const char *s,
+                            size_t n,
+                            uint8_t *out);
+
+/**
+ * Adds one `host` / `pin` entry to `pins`.
+ *
+ * # Safety
+ * `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
+ */
+bool pn_hz_trust_add_pin(struct PnTrustPins *pins,
+                         const char *host,
+                         size_t hn,
+                         const char *pin,
+                         size_t n);
+
+/**
+ * Parses a comma-separated `host=pin` environment string into `pins`.
+ *
+ * # Safety
+ * `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
+ */
+void pn_hz_trust_add_pins_env(struct PnTrustPins *pins,
+                              const char *env);
+
+/**
+ * Adds the legacy Nextendo default SPKI pins to `pins`.
+ *
+ * # Safety
+ * `pins` must be a valid writable pointer to [`PnTrustPins`].
+ */
+void pn_hz_trust_add_legacy_defaults(struct PnTrustPins *pins);
+
+/**
+ * Returns true if `(host, sha256)` matches an entry in `pins`.
+ *
+ * # Safety
+ * `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
+ */
+bool pn_hz_trust_pins_match(const struct PnTrustPins *pins,
+                            const char *host,
+                            const uint8_t *sha256);
+
+/**
+ * Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
+ */
+bool pn_hz_trust_can_forgive(int depth, bool has_next, uint32_t flags, uint32_t forgive_mask);
+
+/**
+ * Applies redirected-certificate pin-forgiveness policy.
+ *
+ * If eligible per [`pn_hz_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
+ * to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
+ *
+ * # Safety
+ * `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
+ */
+bool pn_hz_trust_verify_redirected(const struct PnTrustPins *pins,
+                                   const char *host,
+                                   const uint8_t *sha256,
+                                   int depth,
+                                   bool has_next,
+                                   uint32_t *flags,
+                                   uint32_t forgive_mask);
+
+/**
+ * True when `provider` selects legacy Nextendo defaults (NULL, empty, or `"nextendo"` case-insensitively).
+ *
+ * # Safety
+ * When non-null, `provider` must be a NUL-terminated C string.
+ */
+bool pn_hz_trust_is_legacy_provider(const char *provider);
+
+/**
+ * Static NUL-terminated log label describing what a server certificate was verified against.
+ */
+const char *pn_hz_trust_how(bool pinned, bool redirected, bool has_provider_ca);
 
 /**
  * Whether a local socket was made in this run.

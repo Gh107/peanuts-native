@@ -55,9 +55,6 @@ int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t t) { (void)a, (void)p,
 int mavc_take(mavc *a, int f, uint8_t *d, int w, int h, int64_t *t) { (void)a, (void)f, (void)d, (void)w, (void)h, (void)t; return 0; }
 int mavc_queued(const mavc *a) { (void)a; return 0; }
 int mavc_colour(const mavc *a, int *m, int *f) { (void)a, (void)m, (void)f; return 0; }
-maac *maac_new(int *r, int *c, const uint8_t *a, int n) { (void)r, (void)c, (void)a, (void)n; return NULL; }
-void maac_free(maac *m) { (void)m; }
-int maac_decode(maac *m, const uint8_t *p, int n, int64_t t, int16_t *o, int v) { (void)m, (void)p, (void)n, (void)t, (void)o, (void)v; return 0; }
 const char *dav1d_version(void) { return "none"; }
 void dav1d_default_settings(Dav1dSettings *s) { memset(s, 0, sizeof *s); }
 int dav1d_open(Dav1dContext **c, const Dav1dSettings *s) { (void)c, (void)s; return -1; }

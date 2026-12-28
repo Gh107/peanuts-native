@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	t_chmap			gone			replaced by crates/rt-horizon/src/movie_aac.rs::frames_in_another_channel_count, with the mapping it tested

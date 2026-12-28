@@ -1,11 +1,32 @@
-// AAC for the movie decoder on AMediaCodec (aac_android.h). Synchronous use from the decoder's host thread: each frame is queued and the outputs that are ready are taken
-// (waiting up to 5 ms while nothing is held), so a frame comes out about one frame after it went in, as AudioToolbox's converter primes on the Mac
-#include "../dm.h"
-#include "aac_android.h"
-#include "av_android.h"
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/host/android/aac_android.c as it was before crates/rt-horizon/src/movie_aac.rs, for compare_aac.c: copied as it stood, with the channel mapping of av_android.h and the
+// log line of dm.h. The NDK's headers are the stand-ins of engine/host/tests/stub_media, which have not every name used here.
+// keep() casts a NaN sample to int16_t, which C leaves undefined (0 on arm64 and x86_64, as Rust's cast says): -fsanitize=undefined is told to pass over that one.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
+#define AMEDIAFORMAT_KEY_SAMPLE_RATE "sample-rate"
+#define AMEDIAFORMAT_KEY_CHANNEL_COUNT "channel-count"
+#define AMEDIAFORMAT_KEY_IS_ADTS "is-adts"
+#define AMEDIAFORMAT_KEY_PCM_ENCODING "pcm-encoding"
+#define LOG(fmt, ...) ((void)fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__))
+#define RS_MAXCH 8
 
+static inline void ch_map(const int16_t *src, int sch, int16_t *dst, int dch, size_t frames) {
+    for (size_t k = 0; k < frames; k++) {
+        size_t i = dch > sch ? frames - 1 - k : k;
+        const int16_t *s = src + i * (size_t)sch; int16_t *d = dst + i * (size_t)dch;
+        if (sch == dch) { memmove(d, s, (size_t)sch * sizeof *s); continue; }
+        if (sch == 1) { for (int c = 0; c < dch; c++) d[c] = s[0]; continue; }
+        if (dch == 1) { int32_t m = 0; for (int c = 0; c < sch; c++) m += s[c]; d[0] = (int16_t)(m / sch); continue; }
+        int16_t t[RS_MAXCH]; int n = sch < RS_MAXCH ? sch : RS_MAXCH; memcpy(t, s, (size_t)n * sizeof *s);   // src and dst may overlap
+        for (int c = 0; c < dch; c++) d[c] = c < n ? t[c] : 0;
+    }
+}
+
+typedef struct maac maac;
 struct maac { AMediaCodec *c; int ch, rate, och, enc; int16_t *fifo; size_t fn, fcap; int red; };
 
 maac *maac_new(int *rate, int *ch, const uint8_t *asc_in, int an) {
@@ -41,6 +62,9 @@ maac *maac_new(int *rate, int *ch, const uint8_t *asc_in, int an) {
 }
 void maac_free(maac *m) { if (!m) return; AMediaCodec_stop(m->c); AMediaCodec_delete(m->c); free(m->fifo); free(m); }
 
+#ifdef __clang__
+__attribute__((no_sanitize("float-cast-overflow")))
+#endif
 static void keep(maac *m, const uint8_t *data, size_t bytes) {   // one output buffer into the FIFO, in the track's channel count
     size_t bps = m->enc == 4 ? 4 : 2, frames = bytes / (bps * (size_t)m->och);
     if (!frames) return;

@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	area_of			moved	crates/rt-horizon/src/amiibo.rs::area_of	crates/rt-horizon/src/amiibo.rs::area_crud_eviction_and_write_queue_overflow	Per-access-ID area lookup moved to rt-horizon.
+function	copy			moved	crates/rt-horizon/src/amiibo.rs::copy_cstr	crates/rt-horizon/src/amiibo.rs::parse_areas_edge_cases_and_max_limit	Bounded string copy moved to rt-horizon.
+function	date			moved	crates/rt-horizon/src/amiibo.rs::parse_date	crates/rt-horizon/src/amiibo.rs::parse_date_validation_and_defaults	YYYY-MM-DD parser moved to rt-horizon.
+function	hexval			moved	crates/rt-horizon/src/amiibo.rs::hex_val	crates/rt-horizon/src/amiibo.rs::parse_rejects_missing_or_malformed_required_fields	Hex digit decoder moved to rt-horizon.
+function	lift_locked			moved	crates/rt-horizon/src/amiibo.rs::lift	crates/rt-horizon/src/amiibo.rs::unflushed_dirty_drop_on_lift_stop_remove_finalize	Tag lift transition and dirty drop moved to rt-horizon.
+function	mounted			moved	crates/rt-horizon/src/amiibo.rs::mounted	crates/rt-horizon/src/amiibo.rs::state_machine_search_place_mount_unmount_and_lift	Mount target check moved to rt-horizon.
+function	parse			moved	crates/rt-horizon/src/amiibo.rs::parse_desc	crates/rt-horizon/src/amiibo.rs::parse_valid_and_required_fields	App amiibo descriptor parser moved to rt-horizon.
+function	queue_write			moved	crates/rt-horizon/src/amiibo.rs::queue_write	crates/rt-horizon/src/amiibo.rs::area_crud_eviction_and_write_queue_overflow	Bounded 8-entry write queue moved to rt-horizon.
+function	register_info			moved	crates/rt-horizon/src/amiibo.rs::pack_register_info	crates/rt-horizon/src/amiibo.rs::info_struct_packing_exact_bytes	NfpRegisterInfo byte packer moved to rt-horizon.
+function	tag_gone			moved	crates/rt-horizon/src/amiibo.rs::tag_info	crates/rt-horizon/src/amiibo.rs::state_machine_search_place_mount_unmount_and_lift	Tag-not-found result moved to rt-horizon PN_AMIIBO_RES_TAG_GONE.
+function	unhex			moved	crates/rt-horizon/src/amiibo.rs::unhex_exact	crates/rt-horizon/src/amiibo.rs::parse_valid_and_required_fields	Fixed-length hex decoder moved to rt-horizon.

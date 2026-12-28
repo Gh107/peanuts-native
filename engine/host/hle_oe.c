@@ -4,11 +4,10 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 #include "../include/pn_horizon.h"
-#include <unistd.h>
 
 // The operation mode is runtime state (the front end can change it: iOS overheat downgrade switches to handheld): the single source is here, taken once from DM_OPMODE at startup, the environment variable is not read again afterwards
 #include <stdatomic.h>
-#include <stdio.h>    // sscanf (DM_LAUNCH_PARAM)
+#include <stdio.h>    // FILE I/O (DM_LAUNCH_PARAM)
 #include <string.h>
 #include <unistd.h>   // sleep (ExecuteProgram waits for the front end to end the process)
 static _Atomic int g_opmode = -1;
@@ -20,11 +19,12 @@ int dm_opmode(void) {
 // ---------- System notification queue (AppletMessage): front end state changes → fetched by the game every frame with TryPopNotificationMessage ----------
 // Message numbers the host sends: 15 focus change, 30 operation mode change, 31 performance mode change, 300 graphics scale change (Switch 2 SDKs: the games' notification
 // handlers take 300 to oe::GetCurrentGraphicsScale, as 30 to GetOperationMode and 31 to GetPerformanceMode: Mario Kart World 1.8.0 main+0x29957b8, Ocarina of Time
-// main+0x3bc038c, Splatoon Raiders main+0x3e91528)
-enum { MSG_FOCUS = 15, MSG_OPMODE = 30, MSG_PERFMODE = 31, MSG_GFXSCALE = 300 };
-#define MQ 32
+// main+0x3bc038c, Splatoon Raiders main+0x3e91528). Queue and state transitions live in crates/rt-horizon/src/oe.rs (pn_hz_oe_*).
+enum { MSG_FOCUS = PN_OE_MSG_FOCUS, MSG_OPMODE = PN_OE_MSG_OPMODE, MSG_PERFMODE = PN_OE_MSG_PERFMODE, MSG_GFXSCALE = PN_OE_MSG_GFXSCALE };
 static pthread_mutex_t g_mq_lock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_mq_cond = PTHREAD_COND_INITIALIZER;   // cond: wakes the blocking PopNotificationMessage
-static uint32_t g_mq[MQ]; static int g_mqh, g_mqn;
+static PnOeQueue g_mq;
+#define g_mqh (g_mq.head)
+#define g_mqn (g_mq.len)
 static _Atomic int g_ntf_opmode, g_ntf_perfmode, g_ntf_gfxscale;          // only pushed after the game turns it on with Set*NotificationEnabled
 // Notification event (Hades main+0x3ed18c polls it every frame and pops one message each time it fires): the SDK's version returns the event oe::Initialize would have
 // created, and the host's oe::Initialize is a no-op, so TryWaitSystemEvent asserted on it. A host-owned auto-clear SystemEvent instead, which follows the queue as the am service's
@@ -40,25 +40,21 @@ static void mq_ev_sync(void) {
     if (g_mqn) hle_signal_system_event(g_mq_ev); else hle_clear_system_event(g_mq_ev);
     pthread_mutex_unlock(&g_mq_lock);
 }
-static void mq_push_(uint32_t m);
-static void mq_push(uint32_t m) { mq_push_(m); mq_ev_sync(); }
-static void mq_push_(uint32_t m) {
-    pthread_mutex_lock(&g_mq_lock);
+static void mq_push(uint32_t m) {
     // 15/30/31/300 are invalidation notifications meaning "query the current state", not events carrying historical values.
     // While one of the same type has not been taken yet, the first queue position is kept: a consumer loop only reads the latest state, repeated notifications write back the same thing, and with the same size there is no further resize.
     // Only these four state notifications are merged; future per-occurrence events (such as Resume/Exit) must not use this rule.
     // Legitimate producers only send these four, so at most four items are pending, and any number of focus losses/restores no longer hits the 32-slot limit; after a pop, new changes are enqueued as usual.
-    if (m == MSG_FOCUS || m == MSG_OPMODE || m == MSG_PERFMODE || m == MSG_GFXSCALE)
-        for (int i = 0; i < g_mqn; i++)
-            if (g_mq[(g_mqh + i) % MQ] == m) { pthread_mutex_unlock(&g_mq_lock); return; }
-    if (g_mqn == MQ) die("oe notification queue overflow (is the game not popping?)");
-    g_mq[(g_mqh + g_mqn++) % MQ] = m;
-    pthread_cond_broadcast(&g_mq_cond);
+    pthread_mutex_lock(&g_mq_lock);
+    PnOePushResult r = pn_hz_oe_mq_push(&g_mq, m);
+    if (r == PnOePushResult_Overflow) die("oe notification queue overflow (is the game not popping?)");
+    if (r == PnOePushResult_Pushed) pthread_cond_broadcast(&g_mq_cond);
     pthread_mutex_unlock(&g_mq_lock);
+    mq_ev_sync();
 }
 static void oe_state_set(int m, int scale);   // with the graphics scale, below
 // Called by the front end (overheat downgrade etc.): change the state and push 30 / 31 (and 300 when the scale follows the mode) according to the switches the game has turned on
-void dm_set_opmode(int m) { oe_state_set(m, -2); }
+void dm_set_opmode(int m) { oe_state_set(m, PN_OE_GFX_SCALE_KEEP); }
 // FocusState: 1 InFocus, 2 OutOfFocus, 3 Background. The front end calls dm_focus_set (iOS lifecycle / Mac window losing focus)
 static _Atomic int g_focus = 1; static _Atomic uint64_t g_focus_in_ns;   // the front end's state; time of its most recent entry into InFocus
 // Focus handling mode the game set (-1: none). The SDK's oe::SetFocusHandlingMode (SDK 18 sdk+0x3c5770) turns it into am's SetFocusHandlingMode(notify, ?, suspend) and
@@ -66,7 +62,6 @@ static _Atomic int g_focus = 1; static _Atomic uint64_t g_focus_in_ns;   // the 
 // the system suspends the game out of focus and it never sees message 15 (the host's suspend is the guest clock freeze and the graphics gate). Super Mario Galaxy 2 sets 3, and
 // its Wii layer's pause on focus 2 (main+0x663ba0) never finished: the main loop waits for the GX thread to pause (main+0x5ce870), which waits for work the paused CPU never sends
 static _Atomic int g_focus_mode = -1;
-static int focus_notifies(void) { int m = atomic_load(&g_focus_mode); return m != 0 && m != 3; }   // no mode set: notify, as before
 // Library applets the game has open (dm_applet_enter / dm_applet_leave, DM_APPLET in hle.h). On Horizon an applet the application starts takes its focus: am sends message 15
 // with OutOfFocus when it opens (libnx: AppletFocusState_OutOfFocus, "LibraryApplet open") and 15 with InFocus when it closes, and the application's Show call returns once it
 // has closed. The host's stand-ins answer on the caller's thread, so the game sees that pair around the call. Mario Kart 8 Deluxe applies the controller applet's answer only
@@ -75,13 +70,14 @@ static int focus_notifies(void) { int m = atomic_load(&g_focus_mode); return m !
 static int g_applets; static _Atomic int g_seen = 1; static pthread_mutex_t g_seen_lock = PTHREAD_MUTEX_INITIALIZER;
 static void focus_sync(int applets) {   // applets: +1 an applet opens, -1 one closes, 0 the front end's state changed
     pthread_mutex_lock(&g_seen_lock);
-    g_applets += applets;
-    if (g_applets < 0) die("dm_applet_leave without dm_applet_enter");
-    int w = atomic_load(&g_focus), s = w == 1 && g_applets ? 2 : w, changed = atomic_exchange(&g_seen, s) != s;
+    PnOeFocusStep step = pn_hz_oe_focus_step(g_applets, atomic_load(&g_focus), atomic_load(&g_seen), atomic_load(&g_focus_mode), applets);
+    if (step.underflow) die("dm_applet_leave without dm_applet_enter");
+    g_applets = step.applets;
+    atomic_store(&g_seen, step.seen);
     pthread_mutex_unlock(&g_seen_lock);
-    if (!changed) return;   // pushed outside the lock: 15 only says "query the state again", so pushes from two threads need no order
-    LOG("oe focus state → %d%s", s, applets > 0 ? " (library applet open)" : applets < 0 ? " (library applet closed)" : "");
-    if (focus_notifies()) mq_push(MSG_FOCUS);
+    if (!step.changed) return;   // pushed outside the lock: 15 only says "query the state again", so pushes from two threads need no order
+    LOG("oe focus state → %d%s", step.seen, applets > 0 ? " (library applet open)" : applets < 0 ? " (library applet closed)" : "");
+    if (step.notify) mq_push(PN_OE_MSG_FOCUS);
 }
 void dm_applet_enter(const char *name) { LOG("oe library applet: %s", name); focus_sync(1); }
 void dm_applet_leave(void) { focus_sync(-1); }
@@ -278,9 +274,10 @@ static int gfx_setting(void) {
     int v = g_gfx_scale;
     if (v < 0) {
         const char *e = pn_env_get("DM_GRAPHICS_SCALE");
-        if (e && *e >= '0' && *e <= '2' && !e[1]) { v = *e - '0'; LOG("oe: graphics scale %d in every operation mode (DM_GRAPHICS_SCALE)", v); }
-        else { if (e && *e) LOG("[RED] DM_GRAPHICS_SCALE=%s: must be 0, 1 or 2; the scale follows the operation mode", e); v = 3; }
-        int exp = -1; atomic_compare_exchange_strong(&g_gfx_scale, &exp, v); v = g_gfx_scale;
+        PnOeGfxScaleParse p = pn_hz_oe_parse_gfx_scale(e);
+        if (p.setting < PN_OE_GFX_SCALE_FOLLOW) LOG("oe: graphics scale %d in every operation mode (DM_GRAPHICS_SCALE)", p.setting);
+        else if (p.invalid) LOG("[RED] DM_GRAPHICS_SCALE=%s: must be 0, 1 or 2; the scale follows the operation mode", e);
+        int exp = -1; atomic_compare_exchange_strong(&g_gfx_scale, &exp, p.setting); v = g_gfx_scale;
     }
     return v;
 }
@@ -300,19 +297,19 @@ __attribute__((weak)) void dm_hid_opmode_changed(void) {}   // hle_hid.c; the we
 static pthread_mutex_t g_state_lock = PTHREAD_MUTEX_INITIALIZER;   // two producers (the panel, an overheat downgrade) do not interleave their read and store
 static void oe_state_set(int m, int scale) {
     pthread_mutex_lock(&g_state_lock);
-    int om = opmode(), os = gfx_setting(), nm = m < 0 ? om : m, ns = scale == -2 ? os : scale < 0 || scale > 2 ? 3 : scale;
-    int scale_changed = gfx_scale_of(ns, nm) != gfx_scale_of(os, om);
-    g_opmode = nm; g_gfx_scale = ns;
+    int om = opmode(), os = gfx_setting();
+    PnOeStateTransition t = pn_hz_oe_state_transition(om, os, m, scale);
+    g_opmode = t.new_opmode; g_gfx_scale = t.new_scale_setting;
     pthread_mutex_unlock(&g_state_lock);
-    if (nm != om) LOG("oe operation mode %d → %d", om, nm);
-    if (ns != os) LOG("oe: graphics scale setting %d → %d (3: following the operation mode), the game's scale %d", os, ns, gfx_scale_of(ns, nm));
-    if (nm != om) {
+    if (t.opmode_changed) LOG("oe operation mode %d → %d", om, t.new_opmode);
+    if (t.scale_setting_changed) LOG("oe: graphics scale setting %d → %d (3: following the operation mode), the game's scale %d", os, t.new_scale_setting, t.new_gfx_scale);
+    if (t.opmode_changed) {
         if (g_ntf_opmode) mq_push(MSG_OPMODE);
         if (g_ntf_perfmode && !DM_GAME_PERF_BOOST) mq_push(MSG_PERFMODE);   // the performance mode follows the operation mode (profile perf_mode boost: always Boost, it does not change)
         int n = atomic_load(&g_defres_n); for (int i = 0; i < n; i++) hle_signal_system_event(g_defres_ev[i]);
         dm_hid_opmode_changed();   // player 1's controller moves between No1 and Handheld with the mode: the style events fire, as on the console
     }
-    if (scale_changed && g_ntf_gfxscale) mq_push(MSG_GFXSCALE);
+    if (t.scale_changed && g_ntf_gfxscale) mq_push(MSG_GFXSCALE);
 }
 // The launcher's in-game panel (Game resolution while the game runs, Native.graphicsModeSet): the graphics scale and operation mode of the choice's graphics_scale row
 // (Profile.resolutionLive), set together with one round of notifications. scale -1 follows the mode and m -1 is the profile's op_mode: both -1 is what a start without the lines
@@ -358,7 +355,6 @@ HLE_FORCE_BIG("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", 
 // Scripted state changes (verify lifecycle / overheat downgrade / a graphics scale change without a window): DM_OE_SCRIPT="focus=3@10,focus=1@20,opmode=0@30,gscale=2@40" (second N;
 // gscale=-1 follows the operation mode again); bg=1 / bg=0 run the whole background round trip (see script_bg)
 // Time counts from the game's first notification fetch. Coexists with front end calls.
-#include <unistd.h>
 // bg=1 / bg=0: the whole "to background / back to foreground" sequence, in the same order as the scene lifecycle in front_ios.m (resign active -> enter background; enter foreground -> become active), minus the audio session reset iOS does on returning.
 // Used to reproduce "after going to the background and back" problems on the Mac (audio take-over and resume, guest clock freeze, graphics suspend); to imitate the process being suspended as well, send dmhost SIGSTOP / SIGCONT between the two items
 static void script_bg(int on) {
@@ -368,15 +364,15 @@ static void script_bg(int on) {
 static void *oe_script(void *arg) {
     char *buf = arg; uint64_t t0 = now_ns();
     for (char *save, *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-        char key[16]; int v; double at;
-        if (sscanf(tok, "%15[a-z]=%d@%lf", key, &v, &at) != 3) die("DM_OE_SCRIPT entry '%s' should be key=value@seconds", tok);
-        uint64_t due = t0 + (uint64_t)(at * 1e9), now = now_ns();
+        PnOeScriptEntry e = pn_hz_oe_script_parse_entry(tok);
+        if (e.status == PnOeScriptStatus_BadFormat) die("DM_OE_SCRIPT entry '%s' should be key=value@seconds", tok);
+        if (e.status == PnOeScriptStatus_UnknownKey) die("DM_OE_SCRIPT unknown key in '%s' (focus / opmode / gscale / bg)", tok);
+        uint64_t due = t0 + e.at_ns, now = now_ns();
         if (due > now) usleep((useconds_t)((due - now) / 1000));
-        if (!strcmp(key, "focus")) dm_focus_set(v);
-        else if (!strcmp(key, "opmode")) dm_set_opmode(v);
-        else if (!strcmp(key, "gscale")) oe_state_set(-1, v < 0 ? 3 : v);   // 0-2, or -1: follow the operation mode again
-        else if (!strcmp(key, "bg")) script_bg(v);
-        else die("DM_OE_SCRIPT unknown key '%s' (focus / opmode / gscale / bg)", key);
+        if (e.kind == PnOeScriptKind_Focus) dm_focus_set(e.value);
+        else if (e.kind == PnOeScriptKind_OpMode) dm_set_opmode(e.value);
+        else if (e.kind == PnOeScriptKind_GfxScale) oe_state_set(-1, e.value);   // 0-2, or -1: follow the operation mode again
+        else script_bg(e.value);
     }
     return NULL;
 }
@@ -389,15 +385,14 @@ static pthread_once_t g_oe_once = PTHREAD_ONCE_INIT;
 
 HLE_FORCE("_ZN2nn2oe20GetCurrentFocusStateEv", "foreground / background state; the front end's dm_focus_set, out of focus while a library applet is open", int, h_oe_GetFocus, void) { return atomic_load(&g_seen); }
 HLE_FORCE_BIG("_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE", "focus handling mode; 1 and 2 get focus notifications, 0 and 3 none (see g_focus_mode)", void, h_oe_SetFocusMode, int m) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
-    atomic_store(&g_focus_mode, m); LOG("oe::SetFocusHandlingMode %d (%s)", m, focus_notifies() ? "focus notifications" : "suspended out of focus, no focus notifications");
+    atomic_store(&g_focus_mode, m); LOG("oe::SetFocusHandlingMode %d (%s)", m, (m != 0 && m != 3) ? "focus notifications" : "suspended out of focus, no focus notifications");
 }
 
 // Notification: returns bool (w0), the host has no system notifications
 HLE_FORCE_BIG("_ZN2nn2oe25TryPopNotificationMessageEPj", "system notification queue; front end state changes are queued", unsigned, h_oe_TryPopMsg, uint32_t *msg) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     pthread_once(&g_oe_once, oe_script_start);
     pthread_mutex_lock(&g_mq_lock);
-    int ok = g_mqn > 0;
-    if (ok) { *msg = g_mq[g_mqh]; g_mqh = (g_mqh + 1) % MQ; g_mqn--; }
+    int ok = pn_hz_oe_mq_pop(&g_mq, msg);
     pthread_mutex_unlock(&g_mq_lock);
     if (ok) LOG("oe notification popped by the game: %u", *msg);   // state changes are rare, printing each one does not flood the log
     mq_ev_sync();   // signalled again while notifications remain, cleared when the queue is empty (also a signal left behind by a pop that found it empty)

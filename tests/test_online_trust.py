@@ -9,6 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .native_tools import host_hal_lib
+else:
+    from native_tools import host_hal_lib
+
 ROOT = Path(__file__).resolve().parents[1]
 NET = ROOT / 'engine/peanuts/net'
 MBED = ROOT / 'third_party/mbedtls'
@@ -18,6 +23,7 @@ CC = shutil.which(os.environ.get('CC', 'cc'))
 @unittest.skipUnless(CC, 'no C compiler')
 class Trust(unittest.TestCase):
     def test_pins(self):
+        rt_lib = host_hal_lib()
         flags = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(NET), '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
         srcs = sorted((MBED / 'library').glob('*.c')) + [NET / 'pn_trust.c', NET / 'tests/pn_trust_test.c']
         with tempfile.TemporaryDirectory() as d:
@@ -30,13 +36,14 @@ class Trust(unittest.TestCase):
             for obj, src, r in done:
                 self.assertEqual(r.returncode, 0, f'{src}: {r.stderr}')
             exe = Path(d) / 'pn_trust_test'
-            r = subprocess.run([CC, *[str(o) for o, _, _ in done], '-o', str(exe), '-lpthread'], capture_output=True, text=True)
+            r = subprocess.run([CC, *[str(o) for o, _, _ in done], str(rt_lib), '-o', str(exe), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             r = subprocess.run([str(exe), str(NET / 'tests')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('all ok', r.stdout)
 
     def test_provider_ca_and_base64_wildcard_pins(self):
+        rt_lib = host_hal_lib()
         flags = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(NET), '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
         harness = r'''
 #include "pn_trust.h"
@@ -75,7 +82,7 @@ int main(int argc, char **argv) {
             for obj, src, r in done:
                 self.assertEqual(r.returncode, 0, f'{src}: {r.stderr}')
             exe = Path(d) / 'provider_trust_test'
-            r = subprocess.run([CC, *[str(o) for o, _, _ in done], '-o', str(exe), '-lpthread'], capture_output=True, text=True)
+            r = subprocess.run([CC, *[str(o) for o, _, _ in done], str(rt_lib), '-o', str(exe), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             r = subprocess.run([str(exe), str(NET / 'tests')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

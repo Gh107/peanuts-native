@@ -65,6 +65,14 @@
 // would need two fragments, and a lost or dropped fragment loses the datagram. A larger one rides the link's TCP stream as M_DGRAM, which every build reads
 #define UDP_SAFE_MAX 1200
 
+_Static_assert(sizeof(PnCoopBucket) == sizeof(bucket) &&
+               offsetof(PnCoopBucket, milli) == offsetof(bucket, milli) &&
+               offsetof(PnCoopBucket, last) == offsetof(bucket, last) &&
+               sizeof(PnCoopFailIp) == sizeof(((coop_node *)0)->fail_ip[0]) &&
+               offsetof(PnCoopFailIp, ip) == offsetof(coop_node, fail_ip[0].ip) - offsetof(coop_node, fail_ip[0]) &&
+               offsetof(PnCoopFailIp, b) == offsetof(coop_node, fail_ip[0].b) - offsetof(coop_node, fail_ip[0]),
+               "PnCoopFailIp layout mismatch");
+
 static void conn_init(conn *c, csock s, int state) {
     free(c->rx); free(c->tx);
     memset(c, 0, sizeof *c); c->s = s; c->state = state; c->node = -1;
@@ -90,11 +98,9 @@ void cmp_send_frame(coop_node *n, conn *c, int type, const void *p, size_t len) 
     size_t tl = c->link.keyed ? CAUTH_TAG : 0;   // internet play: the tag after the body
     if (c->state < CONN_HELLO || c->closing || len + 1 + tl > MP_FRAME_MAX) return;
     if (c->txn + len + 5 + tl > TX_MAX || grow(&c->tx, &c->txcap, c->txn + len + 5 + tl)) { c->closing = 2; return; }   // a peer that stopped reading is lost
-    uint8_t *h = c->tx + c->txn;
-    put32(h, (uint32_t)(len + 1 + tl)); h[4] = (uint8_t)type;
-    if (len) memcpy(h + 5, p, len);
-    if (tl) cauth_frame_tag(&c->link.tcp_tx, c->link.seq_tx++, h, h + 5, len, h + 5 + len);
-    c->txn += len + 5 + tl;
+    size_t wrote = pn_coop_mp_frame_encode(&c->link, (uint8_t)type, p, len, c->tx + c->txn, c->txcap - c->txn);
+    if (!wrote) { c->closing = 2; return; }
+    c->txn += wrote;
     conn_flush(c);
 }
 static void conn_raw(conn *c, const void *p, size_t len) {   // the relay's own messages: unframed, before the pairing (and on its control link)
@@ -103,26 +109,12 @@ static void conn_raw(conn *c, const void *p, size_t len) {   // the relay's own 
     conn_flush(c);
 }
 static void relay_hello(conn *c, int kind, const uint8_t room[16], uint32_t id, uint32_t cookie) {
-    uint8_t h[RLY_HELLO_LEN] = {0};
-    put32(h, RLY_MAGIC); h[4] = (uint8_t)kind; h[5] = 1; memcpy(h + 8, room, 16); put32(h + 24, id); put32(h + 28, cookie);
-    if (c->x_rflag) h[6] = RLY_X_UDP;   // relay UDP extension (asked for)
+    uint8_t h[RLY_HELLO_LEN];
+    pn_coop_mp_relay_hello((uint8_t)kind, room, id, cookie, c->x_rflag, h);   // relay UDP extension (asked for)
     conn_raw(c, h, sizeof h);
 }
-static const char *relay_err(int code) {
-    switch (code) {
-    case RLY_E_NOROOM: return "no room with this code is open there (is the host hosting yet?)";
-    case RLY_E_TAKEN: return "a host already holds this room";
-    case RLY_E_FULL: return "the room is full";
-    case RLY_E_LIMIT: return "the relay is at one of its limits";
-    case RLY_E_TIMEOUT: return "the host did not answer through the relay in time";
-    case RLY_E_EXPIRED: return "the room reached the relay's age or byte limit";
-    default: return "it refused the request";
-    }
-}
-static void ipstr(char *o, uint32_t ip) { snprintf(o, 16, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 0xFF, ip >> 8 & 0xFF, ip & 0xFF); }
 static const char *peer_tag(peer *p, char *o, size_t n) {   // "<address>:47600 (<instance>)" for logs
-    char a[16]; ipstr(a, p->ip);
-    if (p->name[0]) snprintf(o, n, "%s:%u (%s)", a, p->port, p->name); else snprintf(o, n, "%s:%u", a, p->port);
+    pn_coop_mp_peer_tag(p->ip, p->port, p->name, o, n);
     return o;
 }
 static void zap(coop_node *n, csock s) {   // a socket the I/O thread may be polling right now: it closes it after the poll
@@ -133,7 +125,7 @@ static void zap(coop_node *n, csock s) {   // a socket the I/O thread may be pol
 static void bad_input(coop_node *n, conn *c, const char *who, const char *why) {   // a malformed frame: the link is closed
     n->bad_input++;
     if (n->bad_input <= 8 || n->bad_input % 100 == 0) {
-        char a[16]; ipstr(a, c->peer_ip);
+        char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
         coop_logf(n, "mp: %s %s:%u sent %s: link closed (%llu malformed inputs so far)", who, a, c->peer_port, why, (unsigned long long)n->bad_input);
     }
     c->closing = 2;
@@ -142,7 +134,7 @@ static void rate_drop(coop_node *n, conn *c, const char *what) {
     int64_t now = cplat_now_ms();
     n->rate_drops++; c->drops++;
     if (now - c->drop_log >= LOG_GAP_MS) {
-        char a[16]; ipstr(a, c->peer_ip);
+        char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
         coop_logf(n, "mp: %s:%u over its rate: %s dropped (%llu from this link so far)", a, c->peer_port, what, (unsigned long long)c->drops);
         c->drop_log = now;
     }
@@ -152,7 +144,7 @@ static int dgram_room(coop_node *n, conn *c) {   // a game datagram may queue on
     int64_t now = cplat_now_ms();
     n->rate_drops++; c->drops++;
     if (now - c->drop_log >= LOG_GAP_MS) {
-        char a[16]; ipstr(a, c->peer_ip);
+        char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
         coop_logf(n, "mp: %s:%u is not taking what was sent (%zu bytes waiting): game datagrams dropped (%llu from this link so far)", a, c->peer_port, c->txn,
                   (unsigned long long)c->drops);
         c->drop_log = now;
@@ -161,7 +153,8 @@ static int dgram_room(coop_node *n, conn *c) {   // a game datagram may queue on
 }
 static int dgram_ok(coop_node *n, conn *c, size_t len) {
     int64_t now = cplat_now_ms();
-    if (bucket_take(&c->dgrams, now, RATE_DGRAMS, 2 * RATE_DGRAMS, 1) && bucket_take(&c->bytes, now, RATE_BYTES, 2 * RATE_BYTES, (int64_t)len)) return 1;
+    if (pn_coop_mp_bucket_take(&c->dgrams.milli, &c->dgrams.last, now, RATE_DGRAMS, 2 * RATE_DGRAMS, 1) &&
+        pn_coop_mp_bucket_take(&c->bytes.milli, &c->bytes.last, now, RATE_BYTES, 2 * RATE_BYTES, (int64_t)len)) return 1;
     rate_drop(n, c, "game datagrams");
     return 0;
 }
@@ -171,7 +164,7 @@ int cmp_src_ok(coop_node *n, uint32_t ip) {
     int64_t now = cplat_now_ms();
     n->refused_src++;
     if (n->refused_src <= 4 || now - n->log_src_at >= LOG_GAP_MS) {
-        char a[16]; ipstr(a, ip);
+        char a[16]; pn_coop_mp_ipstr(ip, a);
         const char *vpn = n->cfg.scope == COOP_SCOPE_LAN ? coop_addr4_vpn(ip) : "";
         coop_logf(n, "mp: refused %s%s: not a %s address (%llu refused so far)%s", a, vpn, n->cfg.scope == COOP_SCOPE_LOOPBACK ? "loopback" :
                   n->cfg.scope == COOP_SCOPE_INTERNET ? "valid unicast" : "loopback, private or link-local", (unsigned long long)n->refused_src,
@@ -181,25 +174,20 @@ int cmp_src_ok(coop_node *n, uint32_t ip) {
     return 0;
 }
 // Failed room-code proofs (internet play): a budget per minute for all links and per address, as thousandths of a failure in a bucket
-static int fail_left(bucket *b, int64_t now, int64_t per_min) {
-    if (!b->last) { b->last = now; b->milli = per_min * 1000; }
-    int64_t add = (now - b->last) * per_min / 60;
-    if (add > 0) { b->milli += add; b->last = now; if (b->milli > per_min * 1000) b->milli = per_min * 1000; }
-    return b->milli >= 1000;
-}
 static bucket *fail_ip(coop_node *n, uint32_t ip) {
-    int k = 0;
-    for (int i = 0; i < 16; i++) { if (n->fail_ip[i].ip == ip) return &n->fail_ip[i].b; if (n->fail_ip[i].b.last < n->fail_ip[k].b.last) k = i; }
-    n->fail_ip[k].ip = ip; memset(&n->fail_ip[k].b, 0, sizeof n->fail_ip[k].b);   // the address unseen the longest makes room
-    return &n->fail_ip[k].b;
+    return &n->fail_ip[pn_coop_mp_fail_ip_slot((PnCoopFailIp *)n->fail_ip, 16, ip)].b;   // the address unseen the longest makes room
 }
 static int auth_allowed(coop_node *n, conn *c) {   // may this link try the room code now?
     int64_t now = cplat_now_ms();
-    int ok = fail_left(&n->fail_all, now, AUTH_FAILS_MIN) && (c->relay || fail_left(fail_ip(n, c->peer_ip), now, AUTH_FAILS_IP_MIN));
+    int ok = pn_coop_mp_fail_left(&n->fail_all.milli, &n->fail_all.last, now, AUTH_FAILS_MIN);
+    if (ok && !c->relay) {
+        bucket *fb = fail_ip(n, c->peer_ip);
+        ok = pn_coop_mp_fail_left(&fb->milli, &fb->last, now, AUTH_FAILS_IP_MIN);
+    }
     if (!ok) {
         n->auth_fail++;
         if (now - n->log_auth_at >= LOG_GAP_MS) {
-            char a[16]; ipstr(a, c->peer_ip);
+            char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
             coop_logf(n, "mp: a link from %s closed before its handshake: too many wrong room codes in the last minute%s (%llu failures so far)", a,
                       c->relay ? "" : " (from it, or from everyone)", (unsigned long long)n->auth_fail);
             n->log_auth_at = now;
@@ -209,47 +197,28 @@ static int auth_allowed(coop_node *n, conn *c) {   // may this link try the room
 }
 static void auth_failed(coop_node *n, conn *c) {
     int64_t now = cplat_now_ms();
-    fail_left(&n->fail_all, now, AUTH_FAILS_MIN); n->fail_all.milli -= 1000;
-    if (!c->relay) { bucket *b = fail_ip(n, c->peer_ip); fail_left(b, now, AUTH_FAILS_IP_MIN); b->milli -= 1000; }
+    pn_coop_mp_fail_left(&n->fail_all.milli, &n->fail_all.last, now, AUTH_FAILS_MIN);
+    n->fail_all.milli -= 1000;
+    if (!c->relay) {
+        bucket *b = fail_ip(n, c->peer_ip);
+        pn_coop_mp_fail_left(&b->milli, &b->last, now, AUTH_FAILS_IP_MIN);
+        b->milli -= 1000;
+    }
     n->auth_fail++;
     if (n->auth_fail <= 4 || now - n->log_auth_at >= LOG_GAP_MS) {
-        char a[16]; ipstr(a, c->peer_ip);
+        char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
         coop_logf(n, "mp: a link from %s:%u%s did not prove the room code (a wrong code, or not a player): closed (%llu failures so far)", a, c->peer_port,
                   c->relay ? " (through the relay)" : "", (unsigned long long)n->auth_fail);
         n->log_auth_at = now;
     }
 }
-// The identity in WELCOME, SCAN_RESP and JOIN: main's build ID as 16 hex digits (zeros: unknown), the mods fingerprint
-static void ident_put(coop_node *n, uint8_t *p) { memset(p, 0, 16); memcpy(p, n->build, strlen(n->build)); put64(p + 16, n->mods); }
-static int ident_get(const uint8_t *p, char build[17], uint64_t *mods) {
-    int zero = 1;
-    for (int i = 0; i < 16; i++) zero &= p[i] == 0;
-    if (zero) build[0] = 0;
-    else {
-        for (int i = 0; i < 16; i++) if (!((p[i] >= '0' && p[i] <= '9') || (p[i] >= 'a' && p[i] <= 'f'))) return 0;
-        memcpy(build, p, 16); build[16] = 0;
-    }
-    *mods = get64(p + 16);
-    return 1;
-}
 // A datagram's header and payload go to n->scratch + n->uhdr; send_udp puts the UDP header in front (and, in internet play, the tag behind)
 static size_t dg_build(coop_node *n, uint32_t sip, uint16_t sport, uint32_t dip, uint16_t dport, const uint8_t *p, size_t len) {
-    uint8_t *b = n->scratch + n->uhdr;
-    put32(b, sip); put32(b + 4, dip); put16(b + 8, sport); put16(b + 10, dport);
-    if (len) memcpy(b + MP_DG_HDR, p, len);
-    return MP_DG_HDR + len;
+    return pn_coop_mp_dg_build(sip, sport, dip, dport, p, len, n->scratch + n->uhdr, sizeof n->scratch - n->uhdr);
 }
 static void send_udp(coop_node *n, csock s, conn *c, int type, uint64_t token, uint32_t ip, uint16_t port, size_t blen) {
-    uint8_t *b = n->scratch;
-    if (n->cfg.auth) {
-        if (!c->link.keyed) return;
-        put32(b, MP_UMAGIC3); b[4] = (uint8_t)type; b[5] = b[6] = b[7] = 0; put64(b + 8, token); put64(b + 16, ++c->link.useq_tx);
-        cauth_udp_tag(&c->link.udp_tx, b, MP_UDP_HDR3 + blen, b + MP_UDP_HDR3 + blen);
-        cplat_sendto(s, b, MP_UDP_HDR3 + blen + CAUTH_TAG, ip, port);
-        return;
-    }
-    put32(b, MP_UMAGIC); b[4] = (uint8_t)type; b[5] = b[6] = b[7] = 0; put64(b + 8, token);
-    cplat_sendto(s, b, MP_UDP_HDR + blen, ip, port);
+    size_t len = pn_coop_mp_udp_encode(n->cfg.auth, &c->link, (uint8_t)type, token, n->scratch, blen, sizeof n->scratch);
+    if (len) cplat_sendto(s, n->scratch, len, ip, port);
 }
 peer *cmp_up(coop_node *n) { return n->upi >= 0 && n->upi < PEERS && n->pr[n->upi].used ? &n->pr[n->upi] : NULL; }
 
@@ -258,17 +227,8 @@ peer *cmp_up(coop_node *n) { return n->upi >= 0 && n->upi < PEERS && n->pr[n->up
 // says both ends bound, its datagrams go as PCU3 (as send_udp makes them: token, sequence number, tag) behind the relay's header
 static int x_enabled(coop_node *n) { return n->cfg.relay_ip && n->cfg.auth && !n->cfg.tcp_only; }
 static void x_send(coop_node *n, conn *c, uint64_t token, size_t blen) {
-    uint8_t *b = n->scratch, *x = n->x_buf;
-    put32(b, MP_UMAGIC3); b[4] = U_DGRAM; b[5] = b[6] = b[7] = 0; put64(b + 8, token); put64(b + 16, ++c->link.useq_tx);
-    cauth_udp_tag(&c->link.udp_tx, b, MP_UDP_HDR3 + blen, b + MP_UDP_HDR3 + blen);
-    memset(x, 0, RLY_X_HDR); put32(x, RLY_X_UMAGIC); x[4] = RLY_XU_DATA; put64(x + 8, c->x_rtok);
-    memcpy(x + RLY_X_HDR, b, MP_UDP_HDR3 + blen + CAUTH_TAG);
-    cplat_sendto(n->x_rsock, x, RLY_X_HDR + MP_UDP_HDR3 + blen + CAUTH_TAG, n->cfg.relay_ip, n->cfg.relay_port);
-}
-
-static int udp_fits(const coop_node *n, size_t bl, int relay) {   // a built datagram of bl bytes, as send_udp (relay 0) or x_send (relay 1) sends it
-    size_t hdr = relay ? RLY_X_HDR + MP_UDP_HDR3 + CAUTH_TAG : n->cfg.auth ? MP_UDP_HDR3 + CAUTH_TAG : MP_UDP_HDR;
-    return hdr + bl <= UDP_SAFE_MAX;
+    size_t len = pn_coop_mp_x_data_encode(&c->link, c->x_rtok, token, n->scratch, blen, n->x_buf, sizeof n->x_buf);
+    if (len) cplat_sendto(n->x_rsock, n->x_buf, len, n->cfg.relay_ip, n->cfg.relay_port);
 }
 
 // ---------- routing ----------
@@ -282,8 +242,8 @@ void cmp_route(coop_node *n, int from_node, uint32_t src_ip, uint16_t src_port, 
             conn *c = &n->hc[i];
             if (c->state != CONN_READY || c->node <= 0 || c->accept_pending || c->closing || c->node == from_node || !(bc || dst_ip == vip_of(n, c->node))) continue;
             if (!bl) bl = dg_build(n, src_ip, src_port, dst_ip, dst_port, p, len);
-            if (!n->cfg.tcp_only && c->udp_port && n->husock != CSOCK_BAD && udp_fits(n, bl, 0)) { send_udp(n, n->husock, c, U_DGRAM, c->token, c->udp_ip, c->udp_port, bl); n->st_udp_tx++; }
-            else if (c->x_on && udp_fits(n, bl, 1)) { x_send(n, c, c->token, bl); n->st_udp_tx++; }   // relay UDP extension
+            if (!n->cfg.tcp_only && c->udp_port && n->husock != CSOCK_BAD && pn_coop_mp_udp_fits(n->cfg.auth, bl, 0)) { send_udp(n, n->husock, c, U_DGRAM, c->token, c->udp_ip, c->udp_port, bl); n->st_udp_tx++; }
+            else if (c->x_on && pn_coop_mp_udp_fits(n->cfg.auth, bl, 1)) { x_send(n, c, c->token, bl); n->st_udp_tx++; }   // relay UDP extension
             else if (dgram_room(n, c)) {
                 cmp_send_frame(n, c, M_DGRAM, n->scratch + n->uhdr, bl);
                 n->st_tcp_tx++;
@@ -294,8 +254,8 @@ void cmp_route(coop_node *n, int from_node, uint32_t src_ip, uint16_t src_port, 
         peer *up = cmp_up(n);
         if (!up) return;
         size_t bl = dg_build(n, src_ip, src_port, dst_ip, dst_port, p, len);
-        if (!n->cfg.tcp_only && n->udp_ok && n->susock != CSOCK_BAD && udp_fits(n, bl, 0)) { send_udp(n, n->susock, &up->c, U_DGRAM, n->token, up->ip, up->udp_port, bl); n->st_udp_tx++; }
-        else if (up->c.x_on && udp_fits(n, bl, 1)) { x_send(n, &up->c, n->token, bl); n->st_udp_tx++; }   // relay UDP extension
+        if (!n->cfg.tcp_only && n->udp_ok && n->susock != CSOCK_BAD && pn_coop_mp_udp_fits(n->cfg.auth, bl, 0)) { send_udp(n, n->susock, &up->c, U_DGRAM, n->token, up->ip, up->udp_port, bl); n->st_udp_tx++; }
+        else if (up->c.x_on && pn_coop_mp_udp_fits(n->cfg.auth, bl, 1)) { x_send(n, &up->c, n->token, bl); n->st_udp_tx++; }   // relay UDP extension
         else if (dgram_room(n, &up->c)) {
             cmp_send_frame(n, &up->c, M_DGRAM, n->scratch + n->uhdr, bl);
             n->st_tcp_tx++;
@@ -303,18 +263,19 @@ void cmp_route(coop_node *n, int from_node, uint32_t src_ip, uint16_t src_port, 
     }
 }
 static void host_dgram(coop_node *n, conn *c, const uint8_t *b, size_t len, int udp) {   // a station's datagram: its source address is the station's own
-    if (c->node <= 0 || c->accept_pending || len < MP_DG_HDR || len - MP_DG_HDR > COOP_DGRAM_MAX || n->ls != COOP_LS_AP_CREATED) return;
+    uint32_t dst; uint16_t sp, dp;
+    if (c->node <= 0 || c->accept_pending || n->ls != COOP_LS_AP_CREATED || !pn_coop_mp_dg_parse(b, len, NULL, &dst, &sp, &dp)) return;
     if (!dgram_ok(n, c, len)) return;
     if (udp) n->st_udp_rx++; else n->st_tcp_rx++;
-    cmp_route(n, c->node, vip_of(n, c->node), get16(b + 8), get32(b + 4), get16(b + 10), b + MP_DG_HDR, len - MP_DG_HDR);
+    cmp_route(n, c->node, vip_of(n, c->node), sp, dst, dp, b + MP_DG_HDR, len - MP_DG_HDR);
 }
 static void station_dgram(coop_node *n, peer *p, const uint8_t *b, size_t len, int udp) {
-    if (n->ls != COOP_LS_STATION_CONNECTED || cmp_up(n) != p || len < MP_DG_HDR || len - MP_DG_HDR > COOP_DGRAM_MAX) return;
+    uint32_t src, dst; uint16_t sp, dp;
+    if (n->ls != COOP_LS_STATION_CONNECTED || cmp_up(n) != p || !pn_coop_mp_dg_parse(b, len, &src, &dst, &sp, &dp)) return;
     if (!dgram_ok(n, &p->c, len)) return;
     if (udp) n->st_udp_rx++; else n->st_tcp_rx++;
-    uint32_t src = get32(b), dst = get32(b + 4);
     if ((src & 0xFFFFFF00u) != n->subnet) return;   // the hub names senders inside the network only
-    if (vip_is_bcast(n, dst) || dst == vip_of(n, n->self)) cvnet_deliver(n, src, get16(b + 8), dst, get16(b + 10), b + MP_DG_HDR, len - MP_DG_HDR);
+    if (vip_is_bcast(n, dst) || dst == vip_of(n, n->self)) cvnet_deliver(n, src, sp, dst, dp, b + MP_DG_HDR, len - MP_DG_HDR);
 }
 
 // ---------- host side ----------
@@ -352,12 +313,12 @@ conn *cmp_host_conn_by_ip(coop_node *n, uint32_t ip) {
     return NULL;
 }
 static void host_welcome(coop_node *n, conn *c, int full) {   // not full: only the protocol, for a link that is closed next (internet play tells it nothing more)
-    uint8_t w[MP_WELCOME_LEN] = {0}; put32(w, MP_MAGIC); put16(w + 4, (uint32_t)n->proto);
-    if (full) { put16(w + 6, c->relay ? 0 : n->udp_port); ident_put(n, w + 8); }
+    uint8_t w[MP_WELCOME_LEN];
+    pn_coop_mp_welcome_encode((uint16_t)n->proto, c->relay ? 0 : n->udp_port, full, n->build, n->mods, w);
     cmp_send_frame(n, c, M_WELCOME, w, sizeof w);
 }
 static void host_up(coop_node *n, conn *c) {
-    char a[16]; ipstr(a, c->peer_ip);
+    char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
     c->state = CONN_READY;
     host_welcome(n, c, 1);
     if (c->x_rtok) cmp_send_frame(n, c, M_X_RUDP, NULL, 0);   // relay UDP extension (after WELCOME: the station waits for that first)
@@ -371,7 +332,7 @@ static void host_frame(coop_node *n, conn *c, int type, const uint8_t *b, size_t
         uint16_t proto = get16(b + 4);
         if (proto != n->proto) {   // told this host's protocol, so the other end can say what to update
             host_welcome(n, c, !n->cfg.auth); c->closing = 1;
-            char a[16]; ipstr(a, c->peer_ip);
+            char a[16]; pn_coop_mp_ipstr(c->peer_ip, a);
             if (proto == MP_PROTO_INET || n->proto == MP_PROTO_INET)
                 coop_logf(n, "mp: %s speaks coop protocol %u, this host %u: closed (internet play must be on for both players, or off for both)", a, proto, n->proto);
             else coop_logf(n, "mp: %s speaks coop protocol %u, this build %u: closed (both players need the same build of this app)", a, proto, n->proto);
@@ -383,7 +344,7 @@ static void host_frame(coop_node *n, conn *c, int type, const uint8_t *b, size_t
             if (!auth_allowed(n, c)) { c->closing = 2; return; }
             memcpy(c->hello, b + 6, 17); memcpy(c->ns, b + MP_HELLO_LEN, CAUTH_NONCE);
             cplat_random(c->nh, CAUTH_NONCE);
-            uint8_t ch[MP_CHAL_LEN]; put32(ch, MP_MAGIC); put16(ch + 4, MP_PROTO_INET); memcpy(ch + 6, c->nh, CAUTH_NONCE);
+            uint8_t ch[MP_CHAL_LEN]; pn_coop_mp_chal_encode(c->nh, ch);
             cmp_send_frame(n, c, M_AUTH_CHAL, ch, sizeof ch);
             c->state = CONN_AUTH;
             return;
@@ -404,22 +365,22 @@ static void host_frame(coop_node *n, conn *c, int type, const uint8_t *b, size_t
         host_up(n, c);
         return;
     }
-    if (!bucket_take(&c->frames, now, RATE_FRAMES, 2 * RATE_FRAMES, 1)) { rate_drop(n, c, "frames"); return; }
+    if (!pn_coop_mp_bucket_take(&c->frames.milli, &c->frames.last, now, RATE_FRAMES, 2 * RATE_FRAMES, 1)) { rate_drop(n, c, "frames"); return; }
     switch (type) {
     case M_SCAN_REQ: {
-        if (!bucket_take(&c->scans, now, RATE_SCANS, RATE_SCANS, 1)) { rate_drop(n, c, "scan requests"); break; }
+        if (!pn_coop_mp_bucket_take(&c->scans.milli, &c->scans.last, now, RATE_SCANS, RATE_SCANS, 1)) { rate_drop(n, c, "scan requests"); break; }
         uint8_t *r = n->scratch;   // 1 + 24 + 0x480 bytes
         r[0] = n->ls == COOP_LS_AP_CREATED && n->have_info;
-        ident_put(n, r + 1);
+        pn_coop_mp_ident_put(n->build, n->mods, r + 1);
         if (r[0]) memcpy(r + 1 + MP_IDENT_LEN, n->info, LDN_NETINFO);
         cmp_send_frame(n, c, M_SCAN_RESP, r, 1 + MP_IDENT_LEN + (r[0] ? LDN_NETINFO : 0));
         break;
     }
     case M_JOIN: {
         if (len < MP_JOIN_LEN) { bad_input(n, c, "station", "a short JOIN"); return; }
-        if (!bucket_take(&c->joins, now, RATE_JOINS, RATE_JOINS, 1)) { uint8_t r[4]; put32(r, COOP_LDN_CONNECT_REJECTED); cmp_send_frame(n, c, M_REFUSE, r, 4); rate_drop(n, c, "joins"); break; }
+        if (!pn_coop_mp_bucket_take(&c->joins.milli, &c->joins.last, now, RATE_JOINS, RATE_JOINS, 1)) { uint8_t r[4]; put32(r, COOP_LDN_CONNECT_REJECTED); cmp_send_frame(n, c, M_REFUSE, r, 4); rate_drop(n, c, "joins"); break; }
         char sb[17], name[40]; uint64_t sm;
-        if (!ident_get(b + 0x5A, sb, &sm)) { bad_input(n, c, "station", "a JOIN with a bad build ID"); return; }
+        if (!pn_coop_mp_ident_get(b + 0x5A, sb, &sm)) { bad_input(n, c, "station", "a JOIN with a bad build ID"); return; }
         uint16_t lcv = get16(b + 0x50);
         cldn_name(name, b + 0x20, 32);
         cldn_ident(n);
@@ -455,28 +416,20 @@ static void host_accept(coop_node *n) {
         // answering PINGs. With every slot taken, an unjoined link makes room: one from the address with the most unjoined links, the oldest of those,
         // so a station scanning with its one link goes last. A joined station's link is never taken. An evicted socket waits in zap[] for the end of
         // this poll; with zap[] full, no more are evicted this time
-        int pending = 0, unjoined[HOST_CONNS] = {0}; conn *slot = NULL, *old = NULL;
+        int st[HOST_CONNS], nd[HOST_CONNS], rl[HOST_CONNS], pending = 0, ei = -1;
+        uint32_t ips[HOST_CONNS]; int64_t op[HOST_CONNS];
         for (int j = 0; j < HOST_CONNS; j++) {
-            conn *c = &n->hc[j];
-            if (c->state == CONN_FREE) {
-                if (!slot) slot = c;
-                continue;
-            }
-            if (c->node > 0) continue;
-            if (c->peer_ip == ip) pending++;
-            for (int k = 0; k < HOST_CONNS; k++) unjoined[j] += n->hc[k].state != CONN_FREE && n->hc[k].node <= 0 && n->hc[k].peer_ip == c->peer_ip;
+            st[j] = n->hc[j].state; nd[j] = n->hc[j].node; ips[j] = n->hc[j].peer_ip;
+            rl[j] = n->hc[j].relay; op[j] = n->hc[j].opened;
         }
-        if (!slot && n->nzap < (int)(sizeof n->zap / sizeof n->zap[0]))
-            for (int j = 0; j < HOST_CONNS; j++) {
-                conn *c = &n->hc[j];
-                if (!unjoined[j] || c->relay || !(c->state == CONN_HELLO || c->state == CONN_AUTH || c->state == CONN_READY)) continue;
-                int b = old ? unjoined[old - n->hc] : 0;
-                if (!old || unjoined[j] > b || (unjoined[j] == b && c->opened < old->opened)) old = c;
-            }
-        if ((!slot && !old) || pending >= PENDING_PER_IP || !bucket_take(&n->accepts, now, RATE_ACCEPTS, RATE_ACCEPTS, 1)) {
+        int si = pn_coop_mp_accept_slot(st, nd, ips, rl, op, HOST_CONNS, ip, n->nzap < (int)(sizeof n->zap / sizeof n->zap[0]), &pending, &ei);
+        conn *slot = si >= 0 ? &n->hc[si] : NULL;
+        conn *old = ei >= 0 ? &n->hc[ei] : NULL;
+        if ((!slot && !old) || pending >= PENDING_PER_IP ||
+            !pn_coop_mp_bucket_take(&n->accepts.milli, &n->accepts.last, now, RATE_ACCEPTS, RATE_ACCEPTS, 1)) {
             n->rate_drops++;
             if (now - n->log_junk_at >= LOG_GAP_MS) {
-                char a[16], why[64]; ipstr(a, ip);
+                char a[16], why[64]; pn_coop_mp_ipstr(ip, a);
                 if (pending >= PENDING_PER_IP) snprintf(why, sizeof why, "it has %d links that have not joined", PENDING_PER_IP);
                 else snprintf(why, sizeof why, "%s", !slot && !old ? "every slot is taken" : "too many new links a second");
                 coop_logf(n, "mp: a link from %s closed at once: %s", a, why);
@@ -485,7 +438,7 @@ static void host_accept(coop_node *n) {
             cplat_close(s); continue;
         }
         if (!slot) {   // its socket closes after this poll (zap), so its number is not reused while the poll's results are read
-            char a[16]; ipstr(a, old->peer_ip);
+            char a[16]; pn_coop_mp_ipstr(old->peer_ip, a);
             n->rate_drops++;
             if (now - n->log_junk_at >= LOG_GAP_MS) {
                 coop_logf(n, "mp: every slot is taken: link %d from %s (the address with the most links that have not joined), closed for a new one", (int)(old - n->hc), a);
@@ -563,27 +516,14 @@ static void peer_say(coop_node *n, peer *p, int what, const char *fmt, const cha
     char t[96]; coop_logf(n, fmt, peer_tag(p, t, sizeof t), why);
 }
 static void peer_compat(coop_node *n, peer *p) {
-    char t[96]; const char *why = NULL;
-    if (n->build[0] && p->build[0] && strncmp(n->build, p->build, 16)) why = "game build";
-    else if (p->mods != n->mods) why = "mods or cheats";
+    char t[96];
+    int diff = pn_coop_mp_peer_compat(n->build, n->mods, p->build, p->mods);
+    const char *why = diff == 1 ? "game build" : diff == 2 ? "mods or cheats" : NULL;
     int was = p->compat; p->compat = why ? -1 : 1;
     if (why && was != -1)
         coop_logf(n, "mp: host %s hidden from scans: its %s differs (host %s, mods %016llx; this one %s, mods %016llx)", peer_tag(p, t, sizeof t), why,
                   p->build[0] ? p->build : "unknown", (unsigned long long)p->mods, n->build[0] ? n->build : "unknown", (unsigned long long)n->mods);
     if (!why && was == -1) coop_logf(n, "mp: host %s matches this build again", peer_tag(p, t, sizeof t));
-}
-static int info_lists(coop_node *n, const uint8_t *info, int node) {   // the NetworkInfo has this station at its node id and address
-    (void)n;
-    if (node <= 0 || node >= LDN_NODES) return 0;   // a host's ACCEPT names any byte: no pointer past the NetworkInfo is even formed
-    const uint8_t *nd = info + 0x50 + 0x18 + 0x40 * node;
-    return nd[0xB] && nd[0xA] == node && get32(nd) == ((get32(info + 0x68) & 0xFFFFFF00u) | (uint32_t)(node + 1));
-}
-static uint32_t refuse_code(uint32_t r) {   // a host's REFUSE: only nn::ldn's Connect results reach the game
-    switch (r) {
-    case COOP_LDN_CONNECT_NOT_FOUND: case COOP_LDN_CONNECT_REJECTED: case COOP_LDN_VERSION_TOO_LOW: case COOP_LDN_VERSION_TOO_HIGH:
-    case COOP_LDN_TOO_MANY_PLAYERS: case COOP_LDN_INVALID_STATE: return r;
-    default: return COOP_LDN_CONNECT_REJECTED;
-    }
 }
 static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, size_t len) {
     conn *c = &p->c; int idx = (int)(p - n->pr); int64_t now = cplat_now_ms(); char t[96];
@@ -629,7 +569,7 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
             return;
         }
         if (n->cfg.auth && !c->link.keyed) { bad_input(n, c, "host", "a WELCOME without the room-code handshake"); return; }
-        if (len < MP_WELCOME_LEN || !ident_get(b + 8, p->build, &p->mods)) { bad_input(n, c, "host", "a short or bad WELCOME"); return; }
+        if (len < MP_WELCOME_LEN || !pn_coop_mp_ident_get(b + 8, p->build, &p->mods)) { bad_input(n, c, "host", "a short or bad WELCOME"); return; }
         p->udp_port = p->relay ? 0 : get16(b + 6);   // through a relay, game datagrams stay on the link
         c->state = CONN_READY; p->fails = 0; p->dead_until = 0; p->said = 0;
         peer_compat(n, p);
@@ -637,11 +577,11 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
         if (c->x_rtok) cmp_send_frame(n, c, M_X_RUDP, NULL, 0);   // relay UDP extension
         return;
     }
-    if (!bucket_take(&c->frames, now, RATE_FRAMES, 2 * RATE_FRAMES, 1)) { rate_drop(n, c, "frames"); return; }
+    if (!pn_coop_mp_bucket_take(&c->frames.milli, &c->frames.last, now, RATE_FRAMES, 2 * RATE_FRAMES, 1)) { rate_drop(n, c, "frames"); return; }
     switch (type) {
     case M_SCAN_RESP: {
         if (len < 1 + MP_IDENT_LEN || (b[0] && len < 1 + MP_IDENT_LEN + LDN_NETINFO)) { bad_input(n, c, "host", "a short SCAN_RESP"); return; }
-        if (!ident_get(b + 1, p->build, &p->mods)) { bad_input(n, c, "host", "a SCAN_RESP with a bad build ID"); return; }
+        if (!pn_coop_mp_ident_get(b + 1, p->build, &p->mods)) { bad_input(n, c, "host", "a SCAN_RESP with a bad build ID"); return; }
         if (!p->scan_wait) break;
         peer_compat(n, p);
         p->scan_has = 0;
@@ -660,7 +600,7 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
         uint8_t *info = n->scratch; char why[96];
         memcpy(info, b + 9, LDN_NETINFO);
         int ok = cldn_info_sane(info, why, sizeof why);
-        if (ok && !info_lists(n, info, b[0])) { ok = 0; snprintf(why, sizeof why, "node %u is not this station", b[0]); }
+        if (ok && !pn_coop_mp_info_lists(info, b[0])) { ok = 0; snprintf(why, sizeof why, "node %u is not this station", b[0]); }
         if (ok && memcmp(info, p->scan_info, 0x20)) { ok = 0; snprintf(why, sizeof why, "another network than the one scanned"); }
         if (!ok) {
             n->bad_input++;
@@ -683,14 +623,14 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
     }
     case M_REFUSE:
         if (len < 4) { bad_input(n, c, "host", "a short REFUSE"); return; }
-        if (n->join_wait && n->join_peer == idx && !n->join_done) { n->join_result = refuse_code(get32(b)); n->join_done = 1; }
+        if (n->join_wait && n->join_peer == idx && !n->join_done) { n->join_result = pn_coop_mp_refuse_code(get32(b)); n->join_done = 1; }
         break;
     case M_SYNC:
         if (len < LDN_NETINFO) { bad_input(n, c, "host", "a short SYNC"); return; }
         if (n->ls == COOP_LS_STATION_CONNECTED && n->upi == idx) {
             uint8_t *info = n->scratch; char why[96];
             memcpy(info, b, LDN_NETINFO);
-            if (!cldn_info_sane(info, why, sizeof why) || !info_lists(n, info, n->self) || (get32(info + 0x68) & 0xFFFFFF00u) != n->subnet || memcmp(info, n->info, 0x20)) {
+            if (!cldn_info_sane(info, why, sizeof why) || !pn_coop_mp_info_lists(info, n->self) || (get32(info + 0x68) & 0xFFFFFF00u) != n->subnet || memcmp(info, n->info, 0x20)) {
                 n->bad_input++;
                 if (n->bad_input <= 8) coop_logf(n, "mp: host %s sent a NetworkInfo update the game must not read: ignored", peer_tag(p, t, sizeof t));
                 break;
@@ -699,7 +639,7 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
         }
         break;
     case M_KICK:
-        if (n->upi == idx) { int r = len ? b[0] : COOP_DR_DESTROYED_BY_USER; cldn_station_lost(n, r >= COOP_DR_BY_USER && r <= COOP_DR_SIGNAL_LOST ? r : COOP_DR_SIGNAL_LOST); }
+        if (n->upi == idx) cldn_station_lost(n, pn_coop_mp_kick_reason(b, len));
         break;
     case M_DGRAM: station_dgram(n, p, b, len, 0); break;
     case M_PING: cmp_send_frame(n, c, M_PONG, NULL, 0); break;
@@ -709,16 +649,15 @@ static void station_frame(coop_node *n, peer *p, int type, const uint8_t *b, siz
 }
 
 // ---------- relay UDP extension ----------
-static void x_token(coop_node *n, conn *c, const uint8_t *m) {   // the relay's message: this link's token
-    uint64_t t = get32(m + 8) | (uint64_t)get32(m + 12) << 32;
+static void x_token(coop_node *n, conn *c, uint64_t t) {   // the relay's message: this link's token
     if (!t) return;
     if (n->x_rsock == CSOCK_BAD) n->x_rsock = cplat_udp_open(0, 0, NULL);
     if (n->x_rsock == CSOCK_BAD) { coop_logf(n, "mp: no UDP socket for relay UDP: datagrams stay on the link"); return; }
     c->x_rtok = t; c->x_next = 0; c->x_fast = cplat_now_ms() + 5000;
 }
 static void x_bind(coop_node *n, conn *c) {
-    uint8_t m[RLY_X_HDR] = {0};
-    put32(m, RLY_X_UMAGIC); m[4] = RLY_XU_BIND; put64(m + 8, c->x_rtok);
+    uint8_t m[RLY_X_HDR];
+    pn_coop_mp_x_bind_encode(c->x_rtok, m);
     cplat_sendto(n->x_rsock, m, sizeof m, n->cfg.relay_ip, n->cfg.relay_port);
 }
 // Binds every 100 ms for 5 s, then every second until both ends are bound and the other end offered it; then every 5 s (the NAT's mapping)
@@ -731,30 +670,33 @@ static void x_tick(coop_node *n, conn *c, int64_t now) {
     }
     if (now < c->x_next) return;
     x_bind(n, c);
-    c->x_next = now + (c->x_on ? 5000 : now < c->x_fast ? 100 : 1000);
+    c->x_next = pn_coop_mp_x_next_bind_ms(now, c->x_on, c->x_fast);
 }
 // Packets from the relay: BOUND for a link's token, or DATA: a PCU3 datagram the other end tagged, checked as udp_read_auth does
 static void x_read(coop_node *n) {
     uint8_t b[RLY_X_HDR + MP_UDP_HDR3 + MP_DG_HDR + COOP_DGRAM_MAX + CAUTH_TAG + 64];   // the I/O thread's own stack
     for (int i = 0; i < UDP_READS; i++) {
         uint32_t ip; uint16_t port;
+        uint8_t xmt, xfl, umt;
+        uint64_t rt, token, seq;
+        size_t ioff, ilen, boff, blen;
         int64_t k = cplat_recvfrom(n->x_rsock, b, sizeof b, &ip, &port);
         if (k == -1 || k == -2) break;
-        if (k < 0 || ip != n->cfg.relay_ip || port != n->cfg.relay_port || k < RLY_X_HDR || k == (int64_t)sizeof b || get32(b) != RLY_X_UMAGIC) { n->udp_junk++; continue; }
-        uint64_t rt = get64(b + 8); conn *c = NULL; peer *p = NULL;
+        if (k < 0 || ip != n->cfg.relay_ip || port != n->cfg.relay_port || k == (int64_t)sizeof b ||
+            !pn_coop_mp_x_parse(b, (size_t)k, &xmt, &xfl, &rt, &ioff, &ilen)) { n->udp_junk++; continue; }
+        conn *c = NULL; peer *p = NULL;
         for (int j = 0; j < HOST_CONNS && rt && !c; j++) if (n->hc[j].state == CONN_READY && n->hc[j].x_rtok == rt) c = &n->hc[j];
         for (int j = 0; j < PEERS && rt && !c; j++) if (n->pr[j].used && n->pr[j].c.state == CONN_READY && n->pr[j].c.x_rtok == rt) { p = &n->pr[j]; c = &p->c; }
         if (!c || c->closing) { n->udp_junk++; continue; }
-        if (b[4] == RLY_XU_BOUND && k == RLY_X_HDR) { if (b[5] & 1) c->x_bound = 1; continue; }
-        uint8_t *d = b + RLY_X_HDR; size_t dn = (size_t)k - RLY_X_HDR;
-        if (b[4] != RLY_XU_DATA || !c->link.keyed || dn < MP_UDP_HDR3 + CAUTH_TAG || get32(d) != MP_UMAGIC3 || d[4] != U_DGRAM) { n->udp_junk++; continue; }
-        uint64_t token = get64(d + 8), seq = get64(d + 16);
+        if (xmt == RLY_XU_BOUND && ilen == 0) { if (xfl & 1) c->x_bound = 1; continue; }
+        const uint8_t *d = b + ioff;
+        if (xmt != RLY_XU_DATA || !c->link.keyed || !pn_coop_mp_udp_parse_v3_hdr(d, ilen, &umt, &token, &seq, &boff, &blen) || umt != U_DGRAM) { n->udp_junk++; continue; }
         if (p ? !n->token || token != n->token : c->node <= 0 || token != c->token) { n->udp_junk++; continue; }
-        uint8_t t[CAUTH_TAG]; cauth_udp_tag(&c->link.udp_rx, d, dn - CAUTH_TAG, t);
-        if (!cct_eq(t, d + dn - CAUTH_TAG, CAUTH_TAG)) { n->bad_tag++; n->udp_junk++; continue; }
-        if (!cauth_replay_ok(&c->link.useq_max, &c->link.uwin, seq)) { n->replays++; continue; }
-        if (p) station_dgram(n, p, d + MP_UDP_HDR3, dn - MP_UDP_HDR3 - CAUTH_TAG, 1);
-        else host_dgram(n, c, d + MP_UDP_HDR3, dn - MP_UDP_HDR3 - CAUTH_TAG, 1);
+        int vr = pn_coop_mp_udp_verify_v3(&c->link, d, ilen, seq);
+        if (vr == -1) { n->bad_tag++; n->udp_junk++; continue; }
+        if (vr == -2) { n->replays++; continue; }
+        if (p) station_dgram(n, p, d + boff, blen, 1);
+        else host_dgram(n, c, d + boff, blen, 1);
     }
 }
 
@@ -767,7 +709,7 @@ static void conn_close(coop_node *n, conn *c, peer *p, const char *why) {
         if (p->scan_wait) p->scan_done = 1;
         if (n->join_wait && n->join_peer == (int)(p - n->pr) && !n->join_done) { n->join_result = COOP_LDN_CONNECT_NOT_FOUND; n->join_done = 1; }
     } else {
-        if (c->state == CONN_READY) { char a[16]; ipstr(a, c->peer_ip); coop_logf(n, "mp: station link %d down: %s (%s)", (int)(c - n->hc), a, why); }
+        if (c->state == CONN_READY) { char a[16]; pn_coop_mp_ipstr(c->peer_ip, a); coop_logf(n, "mp: station link %d down: %s (%s)", (int)(c - n->hc), a, why); }
         if (c->node > 0) cmp_host_drop(n, c);
     }
     cplat_close(c->s);
@@ -785,44 +727,41 @@ static void conn_read(coop_node *n, conn *c, peer *p) {
         size_t off = 0;
         // relay UDP extension: the relay's token for this link comes before the visitor's OK, or before the host's first frame
         if (c->x_rflag && ((p && c->state == CONN_RELAY) || (!p && c->x_rpend)) && c->rxn >= 4) {
+            uint8_t rmt; uint32_t rarg, rcookie;
             if (get32(c->rx) != RLY_MAGIC) c->x_rpend = 0;   // frames: no token (a relay without the extension, or a visitor that did not ask)
-            else if (c->rxn >= RLY_MSG_LEN && c->rx[4] == RLY_X_UDP) {
-                x_token(n, c, c->rx);
+            else if (pn_coop_mp_relay_parse_msg(c->rx, c->rxn, &rmt, NULL, &rarg, &rcookie) && rmt == RLY_X_UDP) {
+                x_token(n, c, rarg | (uint64_t)rcookie << 32);
                 memmove(c->rx, c->rx + RLY_MSG_LEN, c->rxn - RLY_MSG_LEN); c->rxn -= RLY_MSG_LEN; c->x_rpend = 0;
             } else if (!p && c->rxn >= RLY_MSG_LEN) c->x_rpend = 0;   // left to the frames (a bad frame length closes the link)
         }
         if (c->state == CONN_RELAY && p && c->rxn >= RLY_MSG_LEN) {   // the relay's answer to a station's JOIN: paired with the host, or why not
-            const uint8_t *m = c->rx;
             int64_t now = cplat_now_ms();
+            uint8_t rmt = 0, rcode = 0;
+            int rok = pn_coop_mp_relay_parse_msg(c->rx, c->rxn, &rmt, &rcode, NULL, NULL);
             off = RLY_MSG_LEN;
-            if (get32(m) == RLY_MAGIC && m[4] == RLY_OK) {
-                uint8_t h[MP_HELLO3_LEN]; put32(h, MP_MAGIC); put16(h + 4, (uint32_t)n->proto); h[6] = n->cfg.platform; memcpy(h + 7, n->cfg.uid, 16);
-                memcpy(c->hello, h + 6, 17); cplat_random(c->ns, CAUTH_NONCE); memcpy(h + MP_HELLO_LEN, c->ns, CAUTH_NONCE);
+            if (rok && rmt == RLY_OK) {
+                uint8_t h[MP_HELLO3_LEN];
+                if (n->cfg.auth) cplat_random(c->ns, CAUTH_NONCE);
+                size_t hn = pn_coop_mp_hello_encode((uint16_t)n->proto, n->cfg.platform, n->cfg.uid, n->cfg.auth, c->ns, h);
+                if (n->cfg.auth) memcpy(c->hello, h + 6, 17);
                 c->state = CONN_HELLO; c->opened = now;
-                cmp_send_frame(n, c, M_HELLO, h, n->cfg.auth ? MP_HELLO3_LEN : MP_HELLO_LEN);
+                cmp_send_frame(n, c, M_HELLO, h, hn);
             } else {
-                int code = get32(m) == RLY_MAGIC && m[4] == RLY_ERR ? m[5] : RLY_E_BAD;
-                peer_say(n, p, 100 + code, "mp: %s: the relay says %s", relay_err(code));
+                int code = rok && rmt == RLY_ERR ? rcode : RLY_E_BAD;
+                peer_say(n, p, 100 + code, "mp: %s: the relay says %s", pn_coop_mp_relay_err(code));
                 p->fails++; p->dead_until = now + (code == RLY_E_NOROOM || code == RLY_E_TIMEOUT ? 2000 : 5000);   // within the relay's lookups a minute
                 c->closing = 2;
             }
         }
-        size_t tl = c->link.keyed ? CAUTH_TAG : 0;
-        while (c->state != CONN_RELAY && !c->x_rpend && c->rxn - off >= 5 && (c->closing == 0 || c->closing == 3)) {
-            uint32_t fl = get32(c->rx + off);
-            if (fl < 1 + tl || fl > MP_FRAME_MAX) { bad_input(n, c, p ? "host" : "a link from", "a bad frame length"); break; }
-            if (c->rxn - off < 4 + (size_t)fl) break;
-            const uint8_t *b = c->rx + off + 5;
-            size_t bl = fl - 1 - tl;
-            if (tl) {   // internet play: the tag over this direction's frame count, the header and the body
-                uint8_t t[CAUTH_TAG]; cauth_frame_tag(&c->link.tcp_rx, c->link.seq_rx, c->rx + off, b, bl, t);
-                if (!cct_eq(t, b + bl, CAUTH_TAG)) { n->bad_tag++; bad_input(n, c, p ? "host" : "a link from", "a frame whose tag does not verify (changed on the way, repeated or dropped)"); break; }
-                c->link.seq_rx++;
-            }
-            if (p) station_frame(n, p, c->rx[off + 4], b, bl); else host_frame(n, c, c->rx[off + 4], b, bl);
-            off += 4 + fl;
+        while (c->state != CONN_RELAY && !c->x_rpend && (c->closing == 0 || c->closing == 3)) {
+            uint8_t ft; size_t bo, bl, fl;
+            int r = pn_coop_mp_frame_decode(&c->link, c->rx + off, c->rxn - off, &ft, &bo, &bl, &fl);
+            if (r == 0) break;
+            if (r == -1) { bad_input(n, c, p ? "host" : "a link from", "a bad frame length"); break; }
+            if (r == -2) { n->bad_tag++; bad_input(n, c, p ? "host" : "a link from", "a frame whose tag does not verify (changed on the way, repeated or dropped)"); break; }
+            if (p) station_frame(n, p, ft, c->rx + off + bo, bl); else host_frame(n, c, ft, c->rx + off + bo, bl);
+            off += fl;
             if (c->state == CONN_FREE) return;
-            tl = c->link.keyed ? CAUTH_TAG : 0;   // keyed from the frame after AUTH_OK on
         }
         if (off) { memmove(c->rx, c->rx + off, c->rxn - off); c->rxn -= off; }
         if (!more) break;
@@ -831,17 +770,17 @@ static void conn_read(coop_node *n, conn *c, peer *p) {
 // Internet play's datagrams: the token finds the link, its key checks the tag over header and body, the window refuses repeats. A tagged datagram
 // from a new endpoint moves the link there (a NAT that changed its mapping), since nobody without the key can make one
 static void udp_read_auth(coop_node *n, int host, uint8_t *b, size_t k, int cut, uint32_t ip, uint16_t port) {
-    if (k < MP_UDP_HDR3 + CAUTH_TAG || cut || get32(b) != MP_UMAGIC3) { n->udp_junk++; return; }
-    int type = b[4]; uint64_t token = get64(b + 8), seq = get64(b + 16);
-    const uint8_t *body = b + MP_UDP_HDR3; size_t blen = k - MP_UDP_HDR3 - CAUTH_TAG;
+    uint8_t type; uint64_t token, seq; size_t boff, blen;
+    if (cut || !pn_coop_mp_udp_parse_v3_hdr(b, k, &type, &token, &seq, &boff, &blen)) { n->udp_junk++; return; }
+    const uint8_t *body = b + boff;
     conn *c = NULL; peer *up = NULL;
     if (host) {
         for (int j = 0; j < HOST_CONNS && !c; j++) if (n->hc[j].state == CONN_READY && n->hc[j].node > 0 && n->hc[j].token == token && !n->hc[j].closing && n->hc[j].link.keyed) c = &n->hc[j];
     } else if ((up = cmp_up(n)) && n->token && token == n->token && up->c.link.keyed) c = &up->c;
     if (!c) { n->udp_junk++; return; }
-    uint8_t t[CAUTH_TAG]; cauth_udp_tag(&c->link.udp_rx, b, k - CAUTH_TAG, t);
-    if (!cct_eq(t, b + k - CAUTH_TAG, CAUTH_TAG)) { n->bad_tag++; n->udp_junk++; return; }
-    if (!cauth_replay_ok(&c->link.useq_max, &c->link.uwin, seq)) { n->replays++; return; }
+    int vr = pn_coop_mp_udp_verify_v3(&c->link, b, k, seq);
+    if (vr == -1) { n->bad_tag++; n->udp_junk++; return; }
+    if (vr == -2) { n->replays++; return; }
     if (host) {
         if (type == U_HELLO) {
             if (!c->udp_port) coop_logf(n, "mp: node %d datagrams over UDP", c->node);
@@ -850,7 +789,7 @@ static void udp_read_auth(coop_node *n, int host, uint8_t *b, size_t k, int cut,
         } else if (type == U_DGRAM) {
             if (c->udp_port && (c->udp_ip != ip || c->udp_port != port)) {
                 int64_t now = cplat_now_ms();
-                if (now - n->log_roam_at >= LOG_GAP_MS) { char a[16]; ipstr(a, ip); coop_logf(n, "mp: node %d's datagrams now come from %s:%u", c->node, a, port); n->log_roam_at = now; }
+                if (now - n->log_roam_at >= LOG_GAP_MS) { char a[16]; pn_coop_mp_ipstr(ip, a); coop_logf(n, "mp: node %d's datagrams now come from %s:%u", c->node, a, port); n->log_roam_at = now; }
                 c->udp_ip = ip; c->udp_port = port;
             }
             if (c->udp_port) host_dgram(n, c, body, blen, 1);
@@ -866,14 +805,14 @@ static void udp_read(coop_node *n, int host) {
     csock s = host ? n->husock : n->susock;
     for (int i = 0; i < UDP_READS; i++) {
         uint32_t ip; uint16_t port;
+        uint8_t type; uint64_t token; size_t boff, blen;
         int64_t k = cplat_recvfrom(s, b, sizeof b, &ip, &port);
         if (k == -1 || k == -2) break;
         if (k < 0) { n->udp_junk++; continue; }   // over-long (dropped by the system) or an ICMP report
         if (host && !cmp_src_ok(n, ip)) continue;
         if (n->cfg.auth) { udp_read_auth(n, host, b, (size_t)k, k == (int64_t)sizeof b, ip, port); continue; }
-        if (k < MP_UDP_HDR || k == (int64_t)sizeof b || get32(b) != MP_UMAGIC) { n->udp_junk++; continue; }   // short, over-long (cut) or not ours
-        int type = b[4]; uint64_t token = get64(b + 8);
-        const uint8_t *body = b + MP_UDP_HDR; size_t blen = (size_t)k - MP_UDP_HDR;
+        if (k == (int64_t)sizeof b || !pn_coop_mp_udp_parse_v2(b, (size_t)k, &type, &token, &boff, &blen)) { n->udp_junk++; continue; }   // short, over-long (cut) or not ours
+        const uint8_t *body = b + boff;
         if (host) {
             conn *c = NULL;
             for (int j = 0; j < HOST_CONNS && !c; j++) if (n->hc[j].state == CONN_READY && n->hc[j].node > 0 && n->hc[j].token == token && !n->hc[j].closing) c = &n->hc[j];
@@ -906,14 +845,13 @@ static void peer_free(coop_node *n, peer *p) {
 static void peer_failed(coop_node *n, peer *p) {
     int64_t now = cplat_now_ms();
     if (p->src == PEER_DISC && p->nalt > 1) {   // a host on several networks: its next address right away; the back-off counts whole rounds
-        char was[16], next[16]; ipstr(was, p->ip);
-        p->alti = (p->alti + 1) % p->nalt; p->ip = p->alt[p->alti]; ipstr(next, p->ip);
+        char was[16], next[16]; pn_coop_mp_ipstr(p->ip, was);
+        p->alti = (p->alti + 1) % p->nalt; p->ip = p->alt[p->alti]; pn_coop_mp_ipstr(p->ip, next);
         if (!p->fails) coop_logf(n, "mp: host %s does not answer at %s: trying %s", p->name, was, next);
         if (p->alti) { p->dead_until = p->next_dial = now; return; }
     }
     p->fails++;
-    int64_t back = (int64_t)DIAL_RETRY_MS * p->fails, cap = p->src == PEER_CFG ? 1000 : DIAL_BACKOFF_MS;   // the configured host comes back quickly
-    p->dead_until = now + (back > cap ? cap : back);
+    p->dead_until = now + pn_coop_mp_dial_backoff_ms(p->fails, p->src == PEER_CFG);   // the configured host comes back quickly
     if (p->src == PEER_DISC && p->fails == 6) { char t[96]; coop_logf(n, "mp: host %s does not answer", peer_tag(p, t, sizeof t)); }
 }
 static void disc_sync(coop_node *n) {   // the station's peers follow what DNS-SD knows while it browses
@@ -1007,8 +945,9 @@ static void rc_close(coop_node *n, const char *why, int quiet) {
 }
 static void rc_msg(coop_node *n, const uint8_t *m) {
     int64_t now = cplat_now_ms();
-    if (get32(m) != RLY_MAGIC) { n->bad_input++; n->rc.closing = 2; return; }
-    switch (m[4]) {
+    uint8_t mt, code; uint32_t id, cookie;
+    if (!pn_coop_mp_relay_parse_msg(m, RLY_MSG_LEN, &mt, &code, &id, &cookie)) { n->bad_input++; n->rc.closing = 2; return; }
+    switch (mt) {
     case RLY_OK:
         if (!n->rc_open) {
             n->rc_open = 1; n->rc_fails = 0; n->rc_said = 0;
@@ -1017,7 +956,6 @@ static void rc_msg(coop_node *n, const uint8_t *m) {
         }
         break;
     case RLY_VISITOR: {   // a visitor asks for this room: a link of its own to the relay, which pairs the two
-        uint32_t id = get32(m + 8), cookie = get32(m + 12);
         conn *slot = NULL;
         for (int i = 0; i < HOST_CONNS && !slot; i++) if (n->hc[i].state == CONN_FREE) slot = &n->hc[i];
         if (!slot) { n->rate_drops++; coop_logf(n, "mp: visitor %u through the relay not answered: every link slot is taken", id); break; }
@@ -1028,9 +966,9 @@ static void rc_msg(coop_node *n, const uint8_t *m) {
         break;
     }
     case RLY_ERR:
-        if (n->rc_said != m[5]) { coop_logf(n, "mp: the relay refused the room: %s", relay_err(m[5])); n->rc_said = m[5]; }
+        if (n->rc_said != code) { coop_logf(n, "mp: the relay refused the room: %s", pn_coop_mp_relay_err(code)); n->rc_said = code; }
         n->rc.closing = 2; n->rc_open = 0; n->rc_said_at = now;   // said: the close that follows adds no line
-        if (m[5] == RLY_E_TAKEN && n->rc_next < now + 10000) n->rc_next = now + 10000;
+        if (code == RLY_E_TAKEN && n->rc_next < now + 10000) n->rc_next = now + 10000;
         break;
     default: break;   // RLY_GONE (the relay closes that visitor's link itself), RLY_PONG
     }
@@ -1067,7 +1005,7 @@ static void rc_timers(coop_node *n, int64_t now) {
         }
     } else if (c->state == CONN_CONNECTING && now - c->opened > CONNECT_TIMEOUT_MS) rc_close(n, "the relay does not answer", 0);
     else if (c->state == CONN_READY && !c->closing) {
-        if (now - c->last_tx >= RELAY_PING_MS) { uint8_t m[RLY_MSG_LEN] = {0}; put32(m, RLY_MAGIC); m[4] = RLY_PING; conn_raw(c, m, sizeof m); c->last_tx = now; }
+        if (now - c->last_tx >= RELAY_PING_MS) { uint8_t m[RLY_MSG_LEN]; pn_coop_mp_relay_ping(m); conn_raw(c, m, sizeof m); c->last_tx = now; }
         if (now - c->last_rx >= RELAY_TIMEOUT_MS) rc_close(n, "the relay went silent", 0);
     }
     if (c->state != CONN_FREE && c->closing) {
@@ -1083,7 +1021,7 @@ static void timers(coop_node *n) {
         n->profile_said = 1;   // once per Initialize: a Public network keeps other devices out, silently. Only the LAN ones count (not a phone's USB link
         caddr mine[16]; int nm = cplat_local_addrs(mine, 16, 1), lan = 0, pub = 0; char pubs[64] = "", oks[64] = "";   // beside the Wi-Fi, say)
         for (int i = 0; i < nm; i++) {
-            int cls = coop_addr4_class(mine[i].ip); char a[16]; ipstr(a, mine[i].ip);
+            int cls = coop_addr4_class(mine[i].ip); char a[16]; pn_coop_mp_ipstr(mine[i].ip, a);
             if (cls != COOP_ADDR_PRIVATE && cls != COOP_ADDR_LINKLOCAL) continue;
             char *to = mine[i].is_public ? pubs : oks; size_t l = strlen(to);
             if (l + 17 < sizeof pubs) snprintf(to + l, sizeof pubs - l, "%s%s", l ? ", " : "", a);
@@ -1108,9 +1046,11 @@ static void conn_io(coop_node *n, conn *c, peer *p, csock s, int got) {
         if (!p) { c->state = CONN_HELLO; c->x_rflag = c->x_rpend = x_enabled(n); relay_hello(c, RLY_ATTACH, n->room_id, c->rly_id, c->rly_cookie); return; }   // the host's link for one visitor
         if (p->relay) { c->state = CONN_RELAY; c->x_rflag = x_enabled(n); relay_hello(c, RLY_JOIN, n->room_id, 0, 0); return; }               // HELLO once the relay pairs it
         c->state = CONN_HELLO;
-        uint8_t h[MP_HELLO3_LEN]; put32(h, MP_MAGIC); put16(h + 4, (uint32_t)n->proto); h[6] = n->cfg.platform; memcpy(h + 7, n->cfg.uid, 16);
-        if (n->cfg.auth) { memcpy(c->hello, h + 6, 17); cplat_random(c->ns, CAUTH_NONCE); memcpy(h + MP_HELLO_LEN, c->ns, CAUTH_NONCE); }
-        cmp_send_frame(n, c, M_HELLO, h, n->cfg.auth ? MP_HELLO3_LEN : MP_HELLO_LEN);
+        uint8_t h[MP_HELLO3_LEN];
+        if (n->cfg.auth) cplat_random(c->ns, CAUTH_NONCE);
+        size_t hn = pn_coop_mp_hello_encode((uint16_t)n->proto, n->cfg.platform, n->cfg.uid, n->cfg.auth, c->ns, h);
+        if (n->cfg.auth) memcpy(c->hello, h + 6, 17);
+        cmp_send_frame(n, c, M_HELLO, h, hn);
         return;
     }
     if (got & (CP_IN | CP_ERR)) conn_read(n, c, p);
@@ -1192,11 +1132,11 @@ int cmp_start(coop_node *n) {
     for (int i = 0; i < HOST_CONNS; i++) conn_init(&n->hc[i], CSOCK_BAD, CONN_FREE);
     for (int i = 0; i < PEERS; i++) peer_free(n, &n->pr[i]);
     conn_init(&n->rc, CSOCK_BAD, CONN_FREE); n->rc_open = 0; n->rc_next = 0; n->rc_fails = 0; n->rc_said = 0;
-    char a[16]; ipstr(a, n->cfg.addr);
+    char a[16]; pn_coop_mp_ipstr(n->cfg.addr, a);
     if (n->cfg.role == COOP_ROLE_JOIN) { cmp_peer_cfg(n); coop_logf(n, "mp: joining %s:%u%s", a, n->cfg.port, n->cfg.auth ? " with the room code" : ""); }
     else if (n->cfg.role == COOP_ROLE_HOST) coop_logf(n, "mp: hosts on 127.0.0.1:%u while the game hosts", n->cfg.port);
     else if (n->cfg.relay_ip) {
-        cmp_peer_cfg(n); ipstr(a, n->cfg.relay_ip);
+        cmp_peer_cfg(n); pn_coop_mp_ipstr(n->cfg.relay_ip, a);
         coop_logf(n, "mp: auto through the relay %s:%u: opens the room there while the game hosts, asks it for the room's host while the game scans", a, n->cfg.relay_port);
     } else coop_logf(n, "mp: auto: hosts on %s (port %u) while the game hosts%s", n->cfg.scope == COOP_SCOPE_INTERNET ? "every interface for internet play" : "the LAN",
                      n->cfg.port, n->cfg.discovery ? ", finds LAN hosts with DNS-SD while it scans" : "; DNS-SD off (DM_COOP_DISCOVERY=0)");

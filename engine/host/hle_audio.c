@@ -499,7 +499,7 @@ static Result au_start_at(void *g, void *lr) {
     pthread_mutex_unlock(&g_aos_lock);
     return RES_OK;
 }
-// Start, Stop and Close run on the game's thread and call into the system's audio, which needs more stack than a game thread may have left; they run on the big host stack (hle_bigstack.c)
+// Start, Stop and Close run on the game's thread and call into the system's audio, which needs more stack than a game thread may have left; they run on the big host stack (rt-scheduler big_stack.rs)
 // dm_bigstack_caller gives the game's call site back for the log line
 HLE_FORCE_BIG("_ZN2nn5audio13StartAudioOutEPNS0_8AudioOutE", "start playback", Result, h_au_Start, void *g) { return au_start_at(g, dm_bigstack_caller(__builtin_return_address(0))); }
 // After the backend stops, return even its partly played buffer. FMOD can wait for these releases before joining its output thread (Pokemon Brilliant Diamond 1.0.0, PR #190).

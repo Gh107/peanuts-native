@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	bs_free			moved	crates/rt-scheduler/src/big_stack.rs::free	tests/test_big_stack_old_c.py::TestBigStackOldC.test_same_calls_as_the_old_c	
+function	bs_init			moved	crates/rt-scheduler/src/big_stack.rs::new_key	tests/test_big_stack_old_c.py::TestBigStackOldC.test_same_calls_as_the_old_c	
+function	dm_bigstack_caller			moved	crates/rt-scheduler/src/big_stack.rs::caller	tests/test_big_stack_old_c.py::TestBigStackOldC.test_same_calls_as_the_old_c	
+function	dm_bigstack_guest_ctx			moved	crates/rt-scheduler/src/big_stack.rs::guest_ctx	tests/test_big_stack_old_c.py::TestBigStackOldC.test_same_calls_as_the_old_c	
+function	dm_bigstack_top			moved	crates/rt-scheduler/src/big_stack.rs::top	tests/test_big_stack_old_c.py::TestBigStackOldC.test_same_calls_as_the_old_c	
