@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The pass that has the GPU decide a render condition (`DM_VK_RC_GPU=1`, restart; which conditions: [`super::conditions`]).
+//! It was `vka_rcgpu.c`.
+//!
+//! A buffer has a region of [`MOST`] predicates for each command buffer slot, used again only after that slot's fence. The
+//! pass (`selftest/rcpred.comp`, one invocation) reads both counters through their device addresses and writes a predicate,
+//! and `vkCmdBeginConditionalRenderingEXT` / `End` go through the encoder, in order with the draws. Without the switch the
+//! device is made without `VK_EXT_conditional_rendering`, and nothing here runs.
+
+use super::PnVkbSpirv;
+use super::vk::{ConditionInfo, Handle, made};
+use crate::memory::vk::{AddressInfo, AllocateFlags, Requirements};
+use crate::texture::vk::{
+    AllocateInfo, BufferInfo, ComputePipelineInfo, PipelineLayoutInfo, PushRange, ShaderInfo,
+    ShaderStage,
+};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::mem::transmute;
+use std::ptr::{from_ref, null};
+use std::sync::OnceLock;
+
+/// Predicates of a submission at most (16 KB a slot); a condition past them is decided at record time.
+const MOST: u32 = 4096;
+/// `VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT`, `_STORAGE_BUFFER_BIT`, `_SHADER_DEVICE_ADDRESS_BIT`.
+const USAGE: u32 = 0x200 | 0x20 | 0x2_0000;
+const MEMORY_DEVICE_LOCAL: u32 = 1;
+const SHADER_COMPUTE: u32 = 0x20;
+const BIND_COMPUTE: i32 = 1;
+const STAGE_COMPUTE: u32 = 0x800;
+const STAGE_ALL: u32 = 0x1_0000;
+const ACCESS_SHADER_WRITE: u32 = 0x40;
+/// `VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT`, `VK_ACCESS_MEMORY_WRITE_BIT`.
+const ACCESS_AFTER: u32 = 0x10_0000 | 0x1_0000;
+/// The site of the barriers in `DM_VK_GPUPROF`'s report.
+const HERE: &CStr = c"predicate.rs";
+
+/// What the pass needs of the replay (`vka_rcgpu.h`). It is handed over as the library is loaded, so what the device decides
+/// is read where the replay keeps it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnVkbPredicateHost {
+    pub device: *const *mut c_void,
+    /// The device has conditional rendering, and buffer device addresses.
+    pub conditional_rendering: *const c_int,
+    pub buffer_addresses: *const c_int,
+    /// Command buffer slots.
+    pub slots: u32,
+    /// The pass's shader.
+    pub code: PnVkbSpirv,
+    pub memory_type: unsafe extern "C" fn(types: u32, want: u32, avoid: u32) -> u32,
+    /// A full barrier, and one from stages and accesses to others; `line` of `file` says where.
+    pub barrier: unsafe extern "C" fn(cmd: *mut c_void, file: *const c_char, line: c_int),
+    pub barrier_stages: unsafe extern "C" fn(
+        cmd: *mut c_void,
+        src: u32,
+        src_access: u32,
+        dst: u32,
+        dst_access: u32,
+        file: *const c_char,
+        line: c_int,
+    ),
+    /// Another pipeline was bound: the draws set all of their state again.
+    pub pipeline_changed: unsafe extern "C" fn(),
+    /// Has the encoder call `f` with a copy of `arg`, in order; 0 = it is off.
+    pub encode: unsafe extern "C" fn(
+        f: Option<unsafe extern "C" fn(arg: *const c_void)>,
+        arg: *const c_void,
+        size: usize,
+    ) -> c_int,
+    /// The entries of the replay's function table, read at each call: a wrapper may go over one later.
+    pub proc_addr: *const c_void,
+    pub create_buffer: *const c_void,
+    pub destroy_buffer: *const c_void,
+    pub buffer_requirements: *const c_void,
+    pub allocate_memory: *const c_void,
+    pub free_memory: *const c_void,
+    pub bind_buffer_memory: *const c_void,
+    pub buffer_address: *const c_void,
+    pub create_layout: *const c_void,
+    pub destroy_layout: *const c_void,
+    pub create_shader: *const c_void,
+    pub destroy_shader: *const c_void,
+    pub create_pipelines: *const c_void,
+    pub bind_pipeline: *const c_void,
+    pub push_constants: *const c_void,
+    pub dispatch: *const c_void,
+}
+
+// SAFETY: addresses of the replay's statics and functions, which live as long as the process.
+unsafe impl Send for PnVkbPredicateHost {}
+// SAFETY: as above.
+unsafe impl Sync for PnVkbPredicateHost {}
+
+type Alloc = *const c_void;
+type Begin = unsafe extern "C" fn(Handle, *const ConditionInfo);
+type End = unsafe extern "C" fn(Handle);
+
+macro_rules! entries {
+    ($($name:ident($($arg:ident: $type:ty),*) $(-> $ret:ty)?;)*) => {
+        /// The Vulkan functions, each with its contract.
+        impl PnVkbPredicateHost {
+            $(unsafe fn $name(&self, $($arg: $type),*) $(-> $ret)? {
+                // SAFETY: the table's entry holds the function of this type; the rest is the caller's.
+                unsafe { (*self.$name.cast::<unsafe extern "C" fn($($type),*) $(-> $ret)?>())($($arg),*) }
+            })*
+        }
+    };
+}
+
+entries! {
+    proc_addr(d: Handle, name: *const c_char) -> *const c_void;
+    create_buffer(d: Handle, i: *const BufferInfo, a: Alloc, out: *mut u64) -> i32;
+    destroy_buffer(d: Handle, buffer: u64, a: Alloc);
+    buffer_requirements(d: Handle, buffer: u64, out: *mut Requirements);
+    allocate_memory(d: Handle, i: *const AllocateInfo, a: Alloc, out: *mut u64) -> i32;
+    free_memory(d: Handle, memory: u64, a: Alloc);
+    bind_buffer_memory(d: Handle, buffer: u64, memory: u64, at: u64) -> i32;
+    buffer_address(d: Handle, i: *const AddressInfo) -> u64;
+    create_layout(d: Handle, i: *const PipelineLayoutInfo, a: Alloc, out: *mut u64) -> i32;
+    destroy_layout(d: Handle, layout: u64, a: Alloc);
+    create_shader(d: Handle, i: *const ShaderInfo, a: Alloc, out: *mut u64) -> i32;
+    destroy_shader(d: Handle, shader: u64, a: Alloc);
+    create_pipelines(d: Handle, cache: u64, n: u32, i: *const ComputePipelineInfo, a: Alloc, out: *mut u64) -> i32;
+    bind_pipeline(cmd: Handle, point: i32, pipeline: u64);
+    push_constants(cmd: Handle, layout: u64, stages: u32, at: u32, bytes: u32, from: *const c_void);
+    dispatch(cmd: Handle, x: u32, y: u32, z: u32);
+}
+
+static HOST: OnceLock<PnVkbPredicateHost> = OnceLock::new();
+/// Set at the first [`vka_rcg_ready`]: None = the GPU cannot decide.
+static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+
+/// Hands over what the pass needs of the replay. The first call counts.
+///
+/// # Safety
+///
+/// `h` points to it; what it names lives as long as the process, and the entries are the Vulkan functions they are named after.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_predicate_host(h: *const PnVkbPredicateHost) {
+    // SAFETY: as documented.
+    if let Some(h) = unsafe { h.as_ref() } {
+        let _ = HOST.set(*h);
+    }
+}
+
+struct Pass {
+    host: &'static PnVkbPredicateHost,
+    begin: Begin,
+    end: End,
+    buffer: u64,
+    memory: u64,
+    address: u64,
+    layout: u64,
+    pipeline: u64,
+}
+
+impl Pass {
+    /// The predicate buffer and the pipeline, or what is missing, with nothing left behind.
+    fn new(h: &'static PnVkbPredicateHost) -> Result<Self, String> {
+        // SAFETY: the replay's own, set with the device.
+        let (d, conditional, addresses) = unsafe {
+            (
+                *h.device,
+                *h.conditional_rendering != 0,
+                *h.buffer_addresses != 0,
+            )
+        };
+        if !conditional {
+            return Err(" (DM_VK_RC_GPU=1): the device has no VK_EXT_conditional_rendering (or its conditionalRendering feature); decided at record time".into());
+        }
+        if !addresses {
+            return Err(" (DM_VK_RC_GPU=1): the device has no buffer device address; decided at record time".into());
+        }
+        // SAFETY: the device's functions by their names, null = it has none.
+        let (begin, end) = unsafe {
+            let begin = h.proc_addr(d, c"vkCmdBeginConditionalRenderingEXT".as_ptr());
+            let end = h.proc_addr(d, c"vkCmdEndConditionalRenderingEXT".as_ptr());
+            (
+                transmute::<*const c_void, Option<Begin>>(begin),
+                transmute::<*const c_void, Option<End>>(end),
+            )
+        };
+        let (Some(begin), Some(end)) = (begin, end) else {
+            return Err(": no vkCmdBeginConditionalRenderingEXT; decided at record time".into());
+        };
+        let mut p = Self {
+            host: h,
+            begin,
+            end,
+            buffer: 0,
+            memory: 0,
+            address: 0,
+            layout: 0,
+            pipeline: 0,
+        };
+        match p.fill(d) {
+            Ok(()) => Ok(p),
+            Err(why) => {
+                p.free(d);
+                Err(why)
+            }
+        }
+    }
+
+    fn fill(&mut self, d: Handle) -> Result<(), String> {
+        let h = self.host;
+        let buffer = BufferInfo {
+            size: u64::from(h.slots) * u64::from(MOST) * 4,
+            usage: USAGE,
+            ..Default::default()
+        };
+        // SAFETY: the device's functions, complete descriptions that outlive each call, and objects made here.
+        unsafe {
+            self.buffer = made(|out| h.create_buffer(d, &buffer, null(), out))
+                .map_err(|_| ": no predicate buffer")?;
+            let mut needs = Requirements::default();
+            h.buffer_requirements(d, self.buffer, &mut needs);
+            let mut memory_type = (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0);
+            if memory_type == u32::MAX {
+                memory_type = (h.memory_type)(needs.types, 0, 0);
+            }
+            let addresses = AllocateFlags::addresses();
+            let memory = AllocateInfo {
+                next: from_ref(&addresses).cast(),
+                size: needs.size,
+                memory_type,
+                ..Default::default()
+            };
+            if memory_type != u32::MAX {
+                self.memory =
+                    made(|out| h.allocate_memory(d, &memory, null(), out)).unwrap_or_default();
+            }
+            if self.memory == 0 || h.bind_buffer_memory(d, self.buffer, self.memory, 0) != 0 {
+                return Err(": no predicate memory".into());
+            }
+            self.address = h.buffer_address(d, &AddressInfo::new(self.buffer));
+            let constants = PushRange {
+                stages: SHADER_COMPUTE,
+                offset: 0,
+                size: size_of::<Constants>() as u32,
+            };
+            let layout = PipelineLayoutInfo {
+                ranges: 1,
+                push: &constants,
+                ..Default::default()
+            };
+            if self.address != 0 {
+                self.layout =
+                    made(|out| h.create_layout(d, &layout, null(), out)).unwrap_or_default();
+            }
+            if self.layout == 0 {
+                return Err(": no predicate pass".into());
+            }
+            let shader = ShaderInfo {
+                size: h.code.bytes,
+                code: h.code.words,
+                ..Default::default()
+            };
+            let module = made(|out| h.create_shader(d, &shader, null(), out))
+                .map_err(|_| ": no predicate pass")?;
+            let pipeline = ComputePipelineInfo {
+                stage: ShaderStage {
+                    stage: SHADER_COMPUTE,
+                    module,
+                    name: c"main".as_ptr(),
+                    ..Default::default()
+                },
+                layout: self.layout,
+                ..Default::default()
+            };
+            let made = made(|out| h.create_pipelines(d, 0, 1, &pipeline, null(), out));
+            h.destroy_shader(d, module, null());
+            self.pipeline = made.map_err(|r| format!(": predicate pipeline {r}"))?;
+        }
+        Ok(())
+    }
+
+    /// What a failed [`Self::fill`] made. The pipeline is the last of it.
+    fn free(&self, d: Handle) {
+        let h = self.host;
+        // SAFETY: objects of the device that nothing uses.
+        unsafe {
+            if self.layout != 0 {
+                h.destroy_layout(d, self.layout, null());
+            }
+            if self.buffer != 0 {
+                h.destroy_buffer(d, self.buffer, null());
+            }
+            if self.memory != 0 {
+                h.free_memory(d, self.memory, null());
+            }
+        }
+    }
+}
+
+/// The push constants of `selftest/rcpred.comp`: the counters' addresses and known values, the predicate's address, and the
+/// flags (`PN_VKB_PREDICATE_*`) as two words.
+type Constants = [u64; 6];
+
+fn pass() -> Option<&'static Pass> {
+    PASS.get()?.as_ref()
+}
+
+/// Whether the GPU can decide. The first call makes the pass; only called with `DM_VK_RC_GPU=1` ([`super::conditions`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_rcg_ready() -> c_int {
+    let pass = PASS.get_or_init(|| {
+        let replay = super::host()?;
+        let Some(h) = HOST.get() else {
+            replay.red("render conditions on the GPU: vka_rcgpu.h handed nothing over".into());
+            return None;
+        };
+        match Pass::new(h) {
+            Ok(pass) => {
+                replay.log("render conditions: the GPU decides those on counters no report of the replay writes (DM_VK_RC_GPU=1: VK_EXT_conditional_rendering, a predicate pass at each such condition)".into());
+                Some(pass)
+            }
+            Err(why) => {
+                replay.red(format!("render conditions on the GPU{why}"));
+                None
+            }
+        }
+    });
+    pass.is_some().into()
+}
+
+/// Records the pass for predicate `index` of `slot`, at the condition's place in `cmd`: the GPU's work before it has written
+/// memory, and conditional rendering after it can read the word at `word`. 0 = not recorded.
+///
+/// # Safety
+///
+/// `cmd` is null or being recorded, outside a pass; `word` is writable; on the replay thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vka_rcg_pred(
+    cmd: *mut c_void,
+    slot: u32,
+    index: u32,
+    flags: u32,
+    a: u64,
+    b: u64,
+    known_a: u64,
+    known_b: u64,
+    word: *mut u32,
+) -> c_int {
+    let Some(p) = pass().filter(|p| !cmd.is_null() && slot < p.host.slots && index < MOST) else {
+        return 0;
+    };
+    let (h, at) = (p.host, (slot * MOST + index) * 4);
+    let to = p.address + u64::from(at);
+    let constants: Constants = [a, b, known_a, known_b, to, flags.into()];
+    // SAFETY: as documented; the pass's own objects.
+    unsafe {
+        *word = at;
+        // earlier writes (copies, inline updates, fills, shader stores, earlier submissions) before the read
+        (h.barrier)(cmd, HERE.as_ptr(), line!() as c_int);
+        h.bind_pipeline(cmd, BIND_COMPUTE, p.pipeline);
+        let bytes = size_of_val(&constants) as u32;
+        let from = constants.as_ptr().cast();
+        h.push_constants(cmd, p.layout, SHADER_COMPUTE, 0, bytes, from);
+        h.dispatch(cmd, 1, 1, 1);
+        // (another layout's push constants: the draws' cached bindings are pushed again)
+        (h.pipeline_changed)();
+        // The predicate to conditional rendering, and every later command after the pass's reads: the block's inline updates,
+        // copies and fills (`copies.rs`: no barrier of their own) and shader stores may write the counters right after it
+        (h.barrier_stages)(
+            cmd,
+            STAGE_COMPUTE,
+            ACCESS_SHADER_WRITE,
+            STAGE_ALL,
+            ACCESS_AFTER,
+            HERE.as_ptr(),
+            line!() as c_int,
+        );
+    }
+    1
+}
+
+/// How many predicates a submission may have.
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_rcg_per() -> u32 {
+    MOST
+}
+
+/// What [`vka_rcg_cmd`] hands to the encoder.
+#[repr(C)]
+struct Command {
+    cmd: Handle,
+    word: u64,
+    end: c_int,
+}
+
+/// # Safety
+///
+/// `c` points to a [`Command`].
+unsafe extern "C" fn record(c: *const c_void) {
+    // SAFETY: as documented.
+    let c = unsafe { &*c.cast::<Command>() };
+    let Some(p) = pass() else {
+        return;
+    };
+    // SAFETY: the device's functions, on a command buffer being recorded.
+    unsafe {
+        if c.end != 0 {
+            (p.end)(c.cmd);
+        } else {
+            (p.begin)(
+                c.cmd,
+                &ConditionInfo {
+                    buffer: p.buffer,
+                    offset: c.word,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
+/// Begins conditional rendering by the predicate at `word`, or ends it, in order with the encoder's calls.
+///
+/// # Safety
+///
+/// `cmd` is being recorded; on the replay thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vka_rcg_cmd(cmd: *mut c_void, word: u32, end: c_int) {
+    let Some(p) = pass() else {
+        return;
+    };
+    let c = Command {
+        cmd,
+        word: word.into(),
+        end,
+    };
+    let arg = from_ref(&c).cast();
+    // SAFETY: the encoder copies the command.
+    unsafe {
+        if (p.host.encode)(Some(record), arg, size_of::<Command>()) == 0 {
+            record(arg);
+        }
+    }
+}

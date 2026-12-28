@@ -17,8 +17,11 @@ style = "both"
 usize_is_size_t = true
 
 [export]
-# vka_framegen.c declares the first as the vka_fg_backend it is; the others are the Java bridge's
-exclude = ["vka_fg_lsfg4", "Java_dev_peanuts_Bridge_shaderWatch", "Java_dev_peanuts_Bridge_shaderWatchLearn"]
+exclude = [
+    "vka_fg_lsfg4",   # declared by vka_framegen.c as the vka_fg_backend it is
+    "Java_dev_peanuts_Bridge_shaderWatch", "Java_dev_peanuts_Bridge_shaderWatchLearn",   # the Java bridge's
+    "vka_rcg_ready", "vka_rcg_pred", "vka_rcg_per", "vka_rcg_cmd",   # declared by vka.h
+]
 
 [export.rename]
 # as in pn_texture.h

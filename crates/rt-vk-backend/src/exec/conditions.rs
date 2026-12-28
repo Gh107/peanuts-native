@@ -7,7 +7,7 @@
 //! reads 0, a counted query in flight and a counter written as a constant are unknown, and what is unknown draws. Any other
 //! counter is read from memory, which is early where GPU work ahead of the condition writes it. With `DM_VK_RC_GPU=1` (restart,
 //! `VK_EXT_conditional_rendering`) such a counter is left to the GPU: a pass at the condition's place in the queue compares, and
-//! the block's draws and dispatches are recorded under its predicate (`vka_rcgpu.c`). Clears of images and a pass's load
+//! the block's draws and dispatches are recorded under its predicate ([`super::predicate`]). Clears of images and a pass's load
 //! operations go by the CPU's answer all the same. See rendering.md, Conditional rendering and queries.
 //!
 //! `DM_VK_RC_LOG=<lines>`: each counter reset and report, each condition with what is known of its two counters, and what the
@@ -67,7 +67,7 @@ pub struct PnVkbConditionHost {
     pub done: unsafe extern "C" fn() -> u64,
     /// Whether the 8 bytes at `addr` are placed, and their device address, 0 = none.
     pub counter: unsafe extern "C" fn(addr: u64, device: *mut u64) -> c_int,
-    /// `vka_rcgpu.c`: whether the GPU can decide, and how many predicates a submission has at most.
+    /// `predicate.rs`: whether the GPU can decide, and how many predicates a submission has at most.
     pub ready: unsafe extern "C" fn() -> c_int,
     pub most: unsafe extern "C" fn() -> u32,
     /// The command buffer's slot, which has predicates of its own.

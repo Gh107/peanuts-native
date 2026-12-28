@@ -32,7 +32,7 @@ mod segment;
 #[cfg(unix)]
 mod shadow;
 #[cfg_attr(not(unix), allow(dead_code))]
-mod vk;
+pub(crate) mod vk;
 mod windows;
 
 #[cfg(unix)]

@@ -106,6 +106,10 @@ info!(
     /// `VkShaderModuleCreateInfo`.
     ShaderInfo = 16 { flags: u32, bytes: usize, words: *const u32, }
 );
+info!(
+    /// `VkConditionalRenderingBeginInfoEXT`.
+    ConditionInfo = 1_000_081_002 { buffer: u64, offset: u64, flags: u32, }
+);
 
 impl QueryPoolInfo {
     pub const OCCLUSION: i32 = 0;
@@ -416,7 +420,7 @@ impl Device {
 }
 
 /// What `make` writes when its `VkResult` is success.
-fn made(make: impl FnOnce(&mut u64) -> i32) -> Result<u64, i32> {
+pub(super) fn made(make: impl FnOnce(&mut u64) -> i32) -> Result<u64, i32> {
     let mut object = 0;
     match make(&mut object) {
         0 => Ok(object),

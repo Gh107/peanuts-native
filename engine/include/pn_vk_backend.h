@@ -2946,7 +2946,7 @@ typedef struct PnVkbConditionHost {
      */
     int (*counter)(uint64_t addr, uint64_t *device);
     /**
-     * `vka_rcgpu.c`: whether the GPU can decide, and how many predicates a submission has at most.
+     * `predicate.rs`: whether the GPU can decide, and how many predicates a submission has at most.
      */
     int (*ready)(void);
     uint32_t (*most)(void);
@@ -3290,6 +3290,66 @@ typedef struct PnVkbMeshDraw {
      */
     uint64_t (*stops)[10];
 } PnVkbMeshDraw;
+
+/**
+ * What the pass needs of the replay (`vka_rcgpu.h`). It is handed over as the library is loaded, so what the device decides
+ * is read where the replay keeps it.
+ */
+typedef struct PnVkbPredicateHost {
+    void *const *device;
+    /**
+     * The device has conditional rendering, and buffer device addresses.
+     */
+    const int *conditional_rendering;
+    const int *buffer_addresses;
+    /**
+     * Command buffer slots.
+     */
+    uint32_t slots;
+    /**
+     * The pass's shader.
+     */
+    struct PnVkbSpirv code;
+    uint32_t (*memory_type)(uint32_t types, uint32_t want, uint32_t avoid);
+    /**
+     * A full barrier, and one from stages and accesses to others; `line` of `file` says where.
+     */
+    void (*barrier)(void *cmd, const char *file, int line);
+    void (*barrier_stages)(void *cmd,
+                           uint32_t src,
+                           uint32_t src_access,
+                           uint32_t dst,
+                           uint32_t dst_access,
+                           const char *file,
+                           int line);
+    /**
+     * Another pipeline was bound: the draws set all of their state again.
+     */
+    void (*pipeline_changed)(void);
+    /**
+     * Has the encoder call `f` with a copy of `arg`, in order; 0 = it is off.
+     */
+    int (*encode)(void (*f)(const void *arg), const void *arg, size_t size);
+    /**
+     * The entries of the replay's function table, read at each call: a wrapper may go over one later.
+     */
+    const void *proc_addr;
+    const void *create_buffer;
+    const void *destroy_buffer;
+    const void *buffer_requirements;
+    const void *allocate_memory;
+    const void *free_memory;
+    const void *bind_buffer_memory;
+    const void *buffer_address;
+    const void *create_layout;
+    const void *destroy_layout;
+    const void *create_shader;
+    const void *destroy_shader;
+    const void *create_pipelines;
+    const void *bind_pipeline;
+    const void *push_constants;
+    const void *dispatch;
+} PnVkbPredicateHost;
 
 /**
  * What DrawTexture samples: `vka_draw_source`.
@@ -7376,6 +7436,15 @@ void pn_vkb_mesh_end_barrier(bool rw,
                              uint32_t *src_access,
                              uint32_t *dst_stage,
                              uint32_t *dst_access);
+
+/**
+ * Hands over what the pass needs of the replay. The first call counts.
+ *
+ * # Safety
+ *
+ * `h` points to it; what it names lives as long as the process, and the entries are the Vulkan functions they are named after.
+ */
+void pn_vkb_predicate_host(const struct PnVkbPredicateHost *h);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.

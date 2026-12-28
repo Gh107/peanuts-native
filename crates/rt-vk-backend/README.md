@@ -104,6 +104,8 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/old_c/compare_gbar.c` makes 60,100 random steps of commands, game barriers and pass ends under each of 48 sets of switches and drivers; `gbar_sums.txt` holds check sums of every Vulkan call `vka_gbar.c` made of them, and the Rust has to make the same (`python3 -m unittest tests/test_gbar_old_c.py`).
 
+`tests/old_c/compare_rcgpu.c` does the same for the pass that has the GPU decide a render condition (`exec/predicate.rs`, what `vka_rcgpu.c` did): with each step of its setup failing in turn, the same Vulkan calls with the same arguments, answers and log lines (`python3 -m unittest tests/test_rcgpu_old_c.py`).
+
 `tests/old_c/compare_capture.c` runs 100 made-up games with `vka_capture.c` as it was and as it is: the same capture files, pictures and log, byte for byte (`python3 -m unittest tests/test_capture_old_c.py`).
 
 `tests/old_c/compare_gpu_profile.c` runs 3,000 made-up frames through the GPU profile's report as it was and as it is: the same lines (`python3 -m unittest tests/test_gpu_profile_old_c.py`).

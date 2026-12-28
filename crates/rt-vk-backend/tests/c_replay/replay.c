@@ -385,6 +385,11 @@ int vka_addr(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, VkDeviceAddre
 }
 uint64_t vka_done(void) { return passed; }
 static int gpu_can;
+int vka_enc_call(void (*f)(const void *), const void *arg, size_t n) { return 0; }
+#define vka_rcg_ready own_rcg_ready   // (the library has these too: src/exec/predicate.rs)
+#define vka_rcg_per own_rcg_per
+#define vka_rcg_pred own_rcg_pred
+#define vka_rcg_cmd own_rcg_cmd
 int vka_rcg_ready(void) { EVENT(83, "ready"); return gpu_can; }
 uint32_t vka_rcg_per(void) { return 3; }
 int vka_rcg_pred(VkCommandBuffer cb, unsigned slot, uint32_t i, uint32_t f, uint64_t a, uint64_t b, uint64_t ka, uint64_t kb, uint32_t *off) {

@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	rcg_cmd_fn			moved	crates/rt-vk-backend/src/exec/predicate.rs::record	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
+function	rcg_free			moved	crates/rt-vk-backend/src/exec/predicate.rs::free	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
+function	vka_rcg_cmd			moved	crates/rt-vk-backend/src/exec/predicate.rs::vka_rcg_cmd	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
+function	vka_rcg_per			moved	crates/rt-vk-backend/src/exec/predicate.rs::vka_rcg_per	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
+function	vka_rcg_pred			moved	crates/rt-vk-backend/src/exec/predicate.rs::vka_rcg_pred	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
+function	vka_rcg_ready			moved	crates/rt-vk-backend/src/exec/predicate.rs::vka_rcg_ready	tests/test_rcgpu_old_c.py::TestRcGpuOldC.test_same_calls_as_the_old_c	
