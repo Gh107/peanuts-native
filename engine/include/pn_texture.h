@@ -210,6 +210,22 @@
 #define PN_TEX_TL_GPU_FRAMES 120
 
 /**
+ * A superseded GPU-written image (replaced by a newer GPU-written image over the same guest memory)
+ * goes after this many unused frames when calm, once its fence is done and it is not busy.
+ */
+#define PN_TEX_TL_GPU_SUPERSEDED_FRAMES 16
+
+/**
+ * Superseded GPU-written image rest frames while pressed or over the cache limit.
+ */
+#define PN_TEX_TL_GPU_SUPERSEDED_PRESSED_FRAMES 8
+
+/**
+ * Orphaned GPU-written image rest frames while pressed.
+ */
+#define PN_TEX_TL_GPU_ORPHAN_PRESSED_FRAMES 32
+
+/**
  * The limit is never under this.
  */
 #define PN_TEX_TL_FLOOR 536870912
