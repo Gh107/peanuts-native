@@ -2356,6 +2356,15 @@ typedef struct PnSwkbdRequest {
 } PnSwkbdRequest;
 
 /**
+ * The enabled text check selected by the SDK layout. A null callback skips the check.
+ */
+typedef struct PnSwkbdCheck {
+    void *callback;
+    void *data;
+    bool with_data;
+} PnSwkbdCheck;
+
+/**
  * A finger on the picture: 0 to 1 from its top left corner. `dm_touch` in front.h.
  */
 typedef struct PnTouch {
@@ -5304,6 +5313,16 @@ void pn_hz_swkbd_put(const void *string,
  * `arg` is a ShowKeyboardArg; `dialog` has `PN_SWKBD_TEXT` bytes and `message` room for `cap`.
  */
 void pn_hz_swkbd_dialog(const uint8_t *arg, const uint8_t *dialog, char *message, size_t cap);
+
+/**
+ * Read the optional callback slots without assuming alignment. Prefer the
+ * user-data signature even when its data pointer is null.
+ *
+ * # Safety
+ * Each nonnegative offset in the discovered layout must address the corresponding
+ * flag byte or pointer within the live ShowKeyboardArg.
+ */
+struct PnSwkbdCheck pn_hz_swkbd_check(const uint8_t *arg, struct PnSwkbdLayout layout);
 
 /**
  * The front end's fingers changed: `touches` are all that are down now. Any thread.
