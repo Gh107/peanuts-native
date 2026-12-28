@@ -15,7 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#else
 #include <sys/resource.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 #include "pn_horizon.h"
@@ -294,7 +298,13 @@ int main(int argc, char **argv) {
     if (argc < 3) return 2;
     int checks = argv[2][0] == '1', bad = 0;           // DM_UE_FREE_CHECK is read once in a process
     pn_env_set_override("DM_UE_FREE_CHECK", argv[2]);
+    // Each allocation failure deliberately aborts a child. Linux pipes to crash
+    // collectors ignore RLIMIT_CORE, so keep the test arena out of those dumps.
+#ifdef __linux__
+    if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L)) { perror("PR_SET_DUMPABLE"); return 2; }
+#else
     setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});
+#endif
     g_arena = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0); g_image = aligned_alloc(4096, SIZE);
     g_trace = malloc(WORDS * sizeof *g_trace); g_first = malloc(WORDS * sizeof *g_first);
     if (g_arena == MAP_FAILED || !g_image || !g_trace || !g_first) { perror("memory"); return 2; }
