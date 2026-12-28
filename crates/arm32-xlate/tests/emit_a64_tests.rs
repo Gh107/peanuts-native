@@ -1563,14 +1563,15 @@ fn unconditional_branches_chain_past_128_mebibytes() {
         for _ in 0..(256 * 1024 / 4) {
             e.nop();
         }
-        veneers += e.island(256 * 1024).len();
+        // Conservatively reserve 64 MiB to force two relays without doubling test memory.
+        veneers += e.island(64 * 1024 * 1024).len();
     }
     let fwd_at = e.offset_bytes();
     e.bind(fwd);
     e.emit(MARK);
     let w = words_of(&e.finish().unwrap());
     assert_eq!(through_veneers(&w, reach(&w, 0)), fwd_at);
-    assert!(veneers >= 1);
+    assert!(veneers >= 2);
     assert_eq!(e_hops(&w), veneers + 1);
 }
 

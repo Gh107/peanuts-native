@@ -380,6 +380,19 @@ fn far_branch_program() -> (Vec<u8>, Vec<Seed>) {
 }
 
 #[test]
+fn forward_conditional_over_large_neon_blocks() {
+    let mut ws = vec![0x1A00_02B3]; // bne 0x1ad4
+    ws.extend(std::iter::repeat_n(0xF420_000F, 692)); // vld4.8 {d0-d3}, [r0]
+    ws.push(0xEF00_0000);
+    let b = words(&ws);
+    let seeds = [BASE, BASE + 4, BASE + 0x404, BASE + 0x6d4, BASE + 0xad4].map(entry);
+    let d = discover(&[image(BASE, &b)], &seeds, &DiscoverOptions::default());
+    assert_eq!(d.blocks.len(), 5);
+    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+    assert!(compiled.code.len() > 1 << 20);
+}
+
+#[test]
 fn far_conditional_branch_translates_and_validates() {
     let (b, seeds) = far_branch_program();
     let d = discover(&[image(BASE, &b)], &seeds, &DiscoverOptions::default());
@@ -512,9 +525,9 @@ fn co14_golden_artifact_hash_pinned() {
     let got = sha256(&art);
     // Pinned SHA-256 of the deterministic v1 artifact (bump XLATE_REVISION when intentionally changing codegen).
     const GOLDEN: [u8; 32] = [
-        0x53, 0x8C, 0x13, 0x9C, 0xA3, 0xA8, 0xD2, 0x28, 0x9D, 0x7D, 0x2D, 0x04, 0xC8, 0xA0, 0xDD,
-        0x51, 0x50, 0x21, 0x50, 0xFE, 0xF9, 0x0A, 0x0A, 0x83, 0x1C, 0x65, 0xE4, 0xE0, 0xDD, 0x48,
-        0xBF, 0xF1,
+        0xEC, 0xEA, 0x9D, 0x65, 0x54, 0x1B, 0x81, 0xBE, 0x8E, 0x94, 0x0F, 0x13, 0x95, 0x83, 0x48,
+        0x29, 0xB1, 0xFB, 0x7C, 0x38, 0x22, 0x4E, 0x39, 0x1A, 0x55, 0x23, 0x5B, 0x70, 0x2A, 0x06,
+        0x4B, 0x46,
     ];
     assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
 }

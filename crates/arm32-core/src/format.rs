@@ -20,7 +20,7 @@ pub const HEADER_SIZE: u32 = 0x80;
 /// Runtime/translator ABI version (spec §2, §3, §5).
 pub const XLATE_ABI: u32 = 1;
 /// Translator output revision; bump on any change to emitted code or layout.
-pub const XLATE_REVISION: u32 = 4;
+pub const XLATE_REVISION: u32 = 5;
 /// Alignment of the `CODE` section in bytes (16 KiB-page safe).
 pub const CODE_ALIGN: u32 = 0x4000;
 /// Required alignment of non-`CODE` sections in bytes.
@@ -713,8 +713,11 @@ impl<'a> ArtifactView<'a> {
             return Err(FormatError::Reserved);
         }
         // CODE holds whole A64 instructions.
-        if view.code.len() % 4 != 0 {
+        if !view.code.is_empty() && (view.code.len() < 16 || view.code.len() % 4 != 0) {
             return Err(FormatError::BadSectionTable);
+        }
+        if !view.code.is_empty() && view.code[8..16] != [0; 8] {
+            return Err(FormatError::Reserved);
         }
         if view
             .modules_raw

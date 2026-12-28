@@ -148,7 +148,8 @@ fn sample_artifact() -> Vec<u8> {
             perms: 0,
         },
     ];
-    let code = vec![0xAAu8; 64];
+    let mut code = vec![0xAAu8; 64];
+    code[8..16].fill(0);
     let entries = [
         EntryRecord {
             key: 0x0010_0000,
@@ -455,6 +456,15 @@ fn rejects_unusable_offsets_keys_kinds_and_reserved_bits() {
         it_state: 0,
         kind: RevmapKind::Stub as u8,
     }];
+    let short = build_artifact(&mods, &[], &[0; 4], &[], &stub, &[], &[], b"");
+    assert_eq!(
+        ArtifactView::parse(&short),
+        Err(FormatError::BadSectionTable)
+    );
+    assert_eq!(
+        patched(record_at(&base, SectionKind::Code, 0) + 8, &[1]),
+        Err(FormatError::Reserved)
+    );
     let odd = build_artifact(&mods, &[], &[0; 66], &[], &stub, &[], &[], b"");
     assert_eq!(ArtifactView::parse(&odd), Err(FormatError::BadSectionTable));
     let no_map = build_artifact(&mods, &[], &[0; 64], &[], &[], &[], &[], b"");

@@ -37,7 +37,8 @@ pub unsafe fn enter(ctx: &mut GuestState) -> HaltReason {
 ///
 /// # Safety
 ///
-/// `ctx` is valid for reads and writes and aligned, and no Rust reference to `*ctx` or any part of it is used
+/// `ctx` is valid for reads and writes and aligned, and no Rust reference except the atomic view
+/// of `halt_req` described above is used to access the context
 /// until the call returns. Apart from `halt_req`, nothing else accesses `*ctx` during the call. Everything
 /// [`enter`] requires of the runtime resources holds.
 #[cfg(target_arch = "aarch64")]

@@ -52,8 +52,9 @@ const OFF_CNT_SCALE: u32 = 0x1B8;
 /// Offset of `GuestState::cnt_offset` (`0x1C0`).
 const OFF_CNT_OFFSET: u32 = 0x1C0;
 
-/// The most bytes emitted between two island points (one block with its stubs, or one HLE stub). Blocks hold at
-/// most `max_block_insns` instructions, far below this.
+/// Check halfway through the reserve. The remaining 128 KiB covers one guest instruction
+/// (including any guarded body), its new branch fixups and the block terminator.
+/// A full block of structure loads can exceed the entire reserve.
 const ISLAND_RESERVE: usize = 256 * 1024;
 /// B's reach in bytes, either way.
 const B_REACH_BYTES: usize = 1 << 27;
@@ -377,11 +378,16 @@ pub fn translate_blocks(
             }
         }
 
+        let mut checkpoint = cx.e.offset_bytes();
         for (si, stmt) in built.block.body.iter().enumerate() {
             if let Some(ii) = insn_at[si] {
                 let insn = &built.insns[ii];
                 let ik = arm32_core::lower::key(insn.addr, insn.state);
                 let iit = insn_its[ii];
+                if cx.e.offset_bytes() - checkpoint >= ISLAND_RESERVE / 2 {
+                    place_island(cx.e, &mut revmap, ik);
+                    checkpoint = cx.e.offset_bytes();
+                }
                 cx.cur_key = ik;
                 cx.cur_it = iit;
                 let off = cx.e.offset_bytes() as u32;
@@ -423,6 +429,10 @@ pub fn translate_blocks(
         // Out-of-line stubs for this block.
         let stubs = core::mem::take(&mut cx.stubs);
         for stub in stubs {
+            if cx.e.offset_bytes() - checkpoint >= ISLAND_RESERVE / 2 {
+                place_island(cx.e, &mut revmap, key);
+                checkpoint = cx.e.offset_bytes();
+            }
             let off = cx.e.offset_bytes() as u32;
             match stub {
                 BlockStub::PollAndJump { label, target } => {
