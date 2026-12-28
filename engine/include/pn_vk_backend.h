@@ -9818,9 +9818,10 @@ int32_t pn_imgmem_pick_block(const struct PnImgBlockCand *blocks,
                              bool fullest_fit);
 
 /**
- * Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram`).
+ * Computes the block size in bytes from `requested_mb` (0 = default based on `low_ram` and RAM class).
  */
-uint64_t pn_imgmem_block_bytes(int32_t requested_mb, bool low_ram);
+uint64_t pn_imgmem_block_bytes(int32_t requested_mb,
+                               bool low_ram);
 
 /**
  * Attempts to park a freed dedicated allocation (4..=128 MiB) in the global spare pool.
