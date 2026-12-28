@@ -23,6 +23,7 @@ The Android host and companion share direct NSP/XCI mounts through `src/nsp/mod.
 cargo test --manifest-path crates/Cargo.toml -p rt-horizon --locked
 python3 -m unittest tests/test_audren_old_c.py   # the audio renderer rules against the C they replaced
 python3 -m unittest tests/test_mii_old_c.py   # the Miis, likewise
+python3 -m unittest tests/test_save_sync_old_c.py   # the saves in a cloud folder, likewise
 python3 -m unittest tests/test_swkbd_old_c.py   # the software keyboard, likewise
 python3 -m unittest tests/test_font_file_old_c.py   # the shared fonts' files, likewise
 python3 -m unittest tests/test_inline_keyboard_old_c.py   # the inline keyboard, likewise

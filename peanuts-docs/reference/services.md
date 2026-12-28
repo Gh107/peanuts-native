@@ -366,7 +366,7 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** `write_base` short-circuited `fprintf`, `fclose` and `rename` in one condition. A failed write skipped the close; `unlink` could then replace `errno` before logging.
 - **Fix:** always close an opened stream, preserve the first write/close/rename error, and rename the temporary file only after both writing and closing succeed. Cleanup leaves the previous sync metadata in place.
 - **Found on:** static analysis reported in [issue #313](https://github.com/seedds/nxnative/issues/313#issuecomment-6543080671); reproduced without game files.
-- **Check:** `t_save_sync_metadata` injects open, write, close and rename failures into the production writer, including simultaneous write/close failures and cleanup changing `errno`. It checks descriptor closure, preservation of existing metadata, diagnostics and a successful replacement. No cloud service or gameplay validation is claimed.
+- **Check:** `tests/test_save_sync_old_c.py` runs whole sessions through the C this was and the Rust that replaced it, and compares the answers and the files left, also where the temporary file cannot be opened, written (`/dev/full`, on Linux) or renamed. A failing close is not covered. No cloud service or gameplay validation is claimed.
 
 ## Add-on content
 

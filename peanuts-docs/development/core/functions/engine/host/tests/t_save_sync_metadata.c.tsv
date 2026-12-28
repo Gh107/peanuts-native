@@ -1,6 +1,8 @@
 kind	name	function	commit	fate	where	test	why
-function	test_fclose			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
-function	test_fopen			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
-function	test_fprintf			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
-function	test_rename			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
-function	test_unlink			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
+function	test_fclose			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	test_fopen			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	test_fprintf			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	test_rename			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	test_unlink			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	main			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
+function	run_case			gone			replaced by tests/test_save_sync_old_c.py, where the same calls fail on real files (sync-open, sync-write, sync-rename)
