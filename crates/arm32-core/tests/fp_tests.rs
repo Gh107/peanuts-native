@@ -405,6 +405,23 @@ fn run_guest(word: u32, dbl: bool, a: u64, b: u64, c: u64, fpscr: u32) -> GuestS
     s
 }
 
+/// `VCVT` from fixed point rounds to nearest in every FPSCR mode; `VCVT` from an integer follows the FPSCR. Found by
+/// the slice 1 Gate fuzzer against qemu-arm (fuzz T32 case 521).
+#[test]
+fn from_fixed_point_rounds_to_nearest() {
+    // VCVT.F32.U32 s2, s2, #20: 0x7F7FFFFF / 2^20 = 2047.99999905, between 0x44FEFFFF and 0x44FF0000
+    for mode in [0x0000_0000, 0x0040_0000, 0x0080_0000, 0x00C0_0000] {
+        let s = run_guest(0xEEBB_1AC6, false, 0, 0, 0x7F7F_FFFF, mode);
+        assert_eq!(s.s(2), 0x44FF_0000, "fpscr {mode:#010x}");
+        assert_eq!(s.fpscr & 0x9F, 0x10, "IXC only");
+    }
+    // VCVT.F32.U32 s2, s2 (from an integer): 0xFFFFFFFF rounds by the FPSCR
+    let s = run_guest(0xEEB8_1A41, false, 0, 0, 0xFFFF_FFFF, 0x00C0_0000);
+    assert_eq!(s.s(2), 0x4F7F_FFFF);
+    let s = run_guest(0xEEB8_1A41, false, 0, 0, 0xFFFF_FFFF, 0);
+    assert_eq!(s.s(2), 0x4F80_0000);
+}
+
 /// Each case: the guest word, where its result is, and the host instructions that compute the same (inputs in
 /// `v0`, `v1`, `v3` for the guest's registers 0, 1, 2; result in `d2`).
 macro_rules! lowered {
@@ -482,7 +499,8 @@ lowered!(lowered_f32, false,
     vfp(0xEEB8_0040, false, 2, 0, 0), Out::S2 => ["ucvtf s2, w9"];
     // VCVT.S32.F32 s2, s2, #16 and back (fixed point in place)
     0xEEBE_1AC8, Out::S2 => ["fcvtzs w10, s3, #16", "fmov s2, w10"];
-    0xEEBA_1AC8, Out::S2 => ["fmov w10, s3", "scvtf s2, w10, #16"];
+    // (from fixed point to nearest, whatever the FPSCR's mode: RMode cleared on the host)
+    0xEEBA_1AC8, Out::S2 => ["mrs x11, fpcr", "bic x11, x11, #0xC00000", "msr fpcr, x11", "fmov w10, s3", "scvtf s2, w10, #16"];
     // VCVTB/VCVTT.F16.F32 s2, s0: one half of s2 changes
     0xEEB3_1A40, Out::S2 => ["fcvt h4, s0", "fmov w10, s4", "fmov w11, s3", "bfi w11, w10, #0, #16", "fmov s2, w11"];
     0xEEB3_1AC0, Out::S2 => ["fcvt h4, s0", "fmov w10, s4", "fmov w11, s3", "bfi w11, w10, #16, #16", "fmov s2, w11"];

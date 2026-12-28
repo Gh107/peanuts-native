@@ -465,12 +465,15 @@ pub enum Op {
         rounding: FpRounding,
         value: Value,
     },
-    /// (i32) → F: `FixedToFP` of the low `bits` (16 or 32) with `frac` fraction bits, rounded by the FPSCR.
+    /// (i32) → F: `FixedToFP` of the low `bits` (16 or 32) with `frac` fraction bits. `rounding` is `Fpscr` for
+    /// `VCVT` from an integer (32 bits, `frac` 0) and `TiesEven` for `VCVT` from fixed point, which rounds to
+    /// nearest whatever the FPSCR says (`FixedToFP(..., FPRounding_TIEEVEN)` in the AArch32 pseudocode).
     FixedToF {
         to: FpSize,
         signed: bool,
         bits: u8,
         frac: u8,
+        rounding: FpRounding,
         value: Value,
     },
     /// (F) → i32, a half-precision value in bits 15:0 (FPSCR.AHP picks the format): `FPConvert`.
@@ -1213,10 +1216,21 @@ impl Op {
                 to,
                 bits,
                 frac,
+                rounding,
                 value,
                 ..
             } => {
                 fixed(bits, frac)?;
+                let want_rounding = if bits == 32 && frac == 0 {
+                    FpRounding::Fpscr
+                } else {
+                    FpRounding::TiesEven
+                };
+                if rounding != want_rounding {
+                    return Err(format!(
+                        "from fixed point of {bits} bits, {frac} fraction bits rounds {want_rounding:?}, not {rounding:?}"
+                    ));
+                }
                 want(value, I32)?;
                 vec![fp_type(to)]
             }
@@ -2082,6 +2096,34 @@ mod tests {
         assert!(!to_fixed(16, 0, FpRounding::TiesEven));
         assert!(!to_fixed(32, 4, FpRounding::Fpscr));
         assert!(!to_fixed(16, 8, FpRounding::MinusInf));
+    }
+
+    #[test]
+    fn verify_limits_rounding_from_fixed_point() {
+        // Gate fuzzing (slice 1, phase 5b): VCVT from fixed point rounds to nearest, VCVT from an integer by the
+        // FPSCR. No guest instruction takes any other mode.
+        let from_fixed = |bits: u8, frac: u8, rounding: FpRounding| {
+            let x = inst(&[0], Op::Const32(0x7F7F_FFFF));
+            let r = inst(
+                &[1],
+                Op::FixedToF {
+                    to: FpSize::F32,
+                    signed: false,
+                    bits,
+                    frac,
+                    rounding,
+                    value: Value(0),
+                },
+            );
+            let b = block(vec![Stmt::Inst(x), Stmt::Inst(r)], Terminator::Jump(4), 2);
+            verify(&b).is_ok()
+        };
+        assert!(from_fixed(32, 0, FpRounding::Fpscr));
+        assert!(from_fixed(32, 20, FpRounding::TiesEven));
+        assert!(from_fixed(16, 0, FpRounding::TiesEven));
+        assert!(!from_fixed(32, 0, FpRounding::TiesEven));
+        assert!(!from_fixed(32, 20, FpRounding::Fpscr));
+        assert!(!from_fixed(16, 8, FpRounding::Zero));
     }
 
     #[test]

@@ -926,9 +926,10 @@ fn fp_op(fp: &mut Fp, op: Op, v: &dyn Fn(Value) -> u64) -> u64 {
             signed,
             bits,
             frac,
+            rounding: mode,
             value,
         } => {
-            let r = fp.mode();
+            let r = rounding(fp, mode);
             fp.from_fixed(
                 format(to),
                 v(value) as u32,

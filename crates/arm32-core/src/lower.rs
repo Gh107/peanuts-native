@@ -1045,6 +1045,7 @@ impl Lower<'_> {
                     signed,
                     bits: 32,
                     frac: 0,
+                    rounding: FpRounding::Fpscr,
                     value: x,
                 });
                 self.fset(to, d, r);
@@ -2193,8 +2194,8 @@ impl Lower<'_> {
         End::None
     }
 
-    /// `VCVT` between FP and fixed point, in register `d`. Float to fixed rounds toward zero; a D register gets the
-    /// result extended to 64 bits.
+    /// `VCVT` between FP and fixed point, in register `d`. Float to fixed rounds toward zero, fixed to float to
+    /// nearest (ties to even), neither by the FPSCR; a D register gets the result extended to 64 bits.
     fn fp_fixed(
         &mut self,
         size: FpSize,
@@ -2243,6 +2244,7 @@ impl Lower<'_> {
                 signed,
                 bits,
                 frac,
+                rounding: FpRounding::TiesEven,
                 value: x,
             });
             self.fset(size, d, r);
