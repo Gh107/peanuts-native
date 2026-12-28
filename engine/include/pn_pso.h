@@ -16,6 +16,61 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_VIN_CVT 16
 
 /**
+ * Bytes of a driver segment buffer the host fills (`DMSH_DRV_SIZE`).
+ */
+#define PN_PSO_VKA_DRV_SIZE 2560
+
+/**
+ * NVN2 push constants bank (`DMSH_PUSH_BANK`).
+ */
+#define PN_PSO_VKA_PUSH_BANK 24
+
+/**
+ * Bytes of one NVN2 push constants block (`DMSH_PUSH_SIZE`).
+ */
+#define PN_PSO_VKA_PUSH_SIZE 256
+
+/**
+ * `VKA_WALK_REFUSE`: walker return value when the draw cannot run correctly.
+ */
+#define PN_PSO_VKA_WALK_REFUSE -1
+
+/**
+ * `VKA_POOL_READS`: the shader reads set 1 (texture or sampler pools).
+ */
+#define PN_PSO_VKA_POOL_READS 1
+
+/**
+ * `VKA_POOL_DYN`: the shader has dynamic handle arrays (`TEX_DYN` / `SAMP_DYN`), so c2 holds slot indices.
+ */
+#define PN_PSO_VKA_POOL_DYN 2
+
+/**
+ * `VKA_BF_TABPOOL`: `dmsh_vk_bind.flags` bit for a rewritten handle-table sampler record.
+ */
+#define PN_PSO_VKA_BF_TABPOOL 64
+
+/**
+ * `VKA_RF_DYN`: `vka_res.flags` bit for an element of a dynamic handle array.
+ */
+#define PN_PSO_VKA_RF_DYN 128
+
+/**
+ * `DMSH_VK_BF_SAMP_RAW`: a `SAMP_UBO` sampler half whose word is the sampler ID itself (handle type 2).
+ */
+#define PN_PSO_VKA_BF_SAMP_RAW 16
+
+/**
+ * `DMSH_VK_KIND_SHARED_SPILL`: compute shared memory past `DMSH_VK_SHARED_MAX`.
+ */
+#define PN_PSO_VKA_KIND_SHARED_SPILL 22
+
+/**
+ * `DMSH_VK_KIND_IMG_UBO`: bindless image handle in a uniform buffer.
+ */
+#define PN_PSO_VKA_KIND_IMG_UBO 25
+
+/**
  * Scan bit: module declares `OpCapability ClipDistance`.
  */
 #define PN_PSO_CLIP_CAP (1 << 0)
@@ -395,6 +450,101 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
  * Maximum combined main + shard cache bytes eligible for eager merge into runtime cache (256 MiB).
  */
 #define PN_PSO_SHARD_MERGE_MAX_BYTES (256ull << 20)
+
+/**
+ * Guest buffer address and size (`vka_range` in `vka_bind.h`).
+ */
+typedef struct PnVkaRange {
+    uint64_t addr;
+    uint64_t size;
+} PnVkaRange;
+
+/**
+ * NVN binding state seen by a draw or dispatch (`vka_bstate` in `vka_bind.h`).
+ */
+typedef struct PnVkaBstate {
+    struct PnVkaRange ubo[8][16];
+    struct PnVkaRange ssbo[8][16];
+    uint64_t tex[8][256];
+    uint64_t samp[8][128];
+    uint64_t img[8][32];
+    uint8_t push[2][256];
+    int tex_base;
+    int samp_base;
+    int tex_first;
+    int samp_first;
+    uint32_t base_instance;
+    uint32_t dispatch[3];
+    uint32_t nvn2;
+    uint32_t samples;
+} PnVkaBstate;
+
+/**
+ * Shader library entry header (`dmsh_vk_entry` in `dmsh_abi_vk.h`).
+ */
+typedef struct PnVkaEntry {
+    uint64_t key;
+    uint64_t vin_types;
+    uint8_t stage;
+    uint8_t mod_count;
+    uint16_t flags;
+    uint32_t module;
+    uint32_t bind;
+    uint16_t bind_count;
+    uint16_t fout_types;
+    uint16_t local[3];
+    uint8_t fout_mask;
+    uint8_t uint_mask;
+    uint32_t shared;
+    uint32_t c1_off;
+    uint32_t c1_len;
+    uint32_t vin_mask;
+    uint32_t c1_off_hi;
+    uint32_t reserved;
+} PnVkaEntry;
+
+/**
+ * Shader binding record (`dmsh_vk_bind` in `dmsh_abi_vk.h`).
+ */
+typedef struct PnVkaBind {
+    uint8_t kind;
+    uint8_t desc;
+    uint16_t binding;
+    uint8_t set;
+    uint8_t flags;
+    uint16_t count;
+    int16_t reg;
+    uint16_t off;
+    uint8_t skind;
+    uint8_t dim;
+    int16_t sreg;
+    uint16_t soff;
+    uint16_t step;
+    uint32_t bytes;
+} PnVkaBind;
+
+/**
+ * Guest memory read callback (`vka_read_fn` in `vka_bind.h`): returns non-zero when readable,
+ * 0 when not readable (the value then reads as 0).
+ */
+typedef int (*PnVkaReadFn)(void*, uint64_t, void*, size_t);
+
+/**
+ * One walked binding answer (`vka_res` in `vka_bind.h`).
+ */
+typedef struct PnVkaRes {
+    uint8_t what;
+    uint8_t desc;
+    uint8_t flags;
+    uint8_t dim;
+    uint16_t binding;
+    uint16_t elem;
+    int16_t bank;
+    int32_t tid;
+    int32_t sid;
+    uint64_t addr;
+    uint64_t size;
+} PnVkaRes;
 
 /**
  * The driver and the shaders the lists belong to.
@@ -904,6 +1054,100 @@ typedef struct PnVkbKeyVertex {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Combined texture slot handle (`vka_tex_slot`): past slot 31 an image slot shares the word.
+ *
+ * # Safety
+ * `s` is null or points to a readable `PnVkaBstate`.
+ */
+uint64_t pn_pso_vka_tex_slot(const struct PnVkaBstate *s, int st, unsigned int reg);
+
+/**
+ * The handle the driver's c2 holds at byte `off` for a stage (`vka_c2_handle`).
+ *
+ * # Safety
+ * `s` is null or points to a readable `PnVkaBstate`.
+ */
+uint64_t pn_pso_vka_c2_handle(const struct PnVkaBstate *s, int st, unsigned int off);
+
+/**
+ * Walks one stage's binding records for NVN stage `st` (`vka_walk`).
+ *
+ * # Safety
+ * `s` and `e` point to readable structs; when `e.bind_count > 0`, `bs` points to `e.bind_count`
+ * readable records; `out` points to `max` writable `PnVkaRes` slots when `max > 0`; `uses_pool`
+ * is null or writable; `why` is null or points to `whyn` writable bytes.
+ */
+int pn_pso_vka_walk(const struct PnVkaBstate *s,
+                    int st,
+                    const struct PnVkaEntry *e,
+                    const struct PnVkaBind *bs,
+                    uint32_t ssbo_align,
+                    uint64_t dev_align,
+                    int texu_elem,
+                    PnVkaReadFn rd,
+                    void *ctx,
+                    struct PnVkaRes *out,
+                    int max,
+                    int *uses_pool,
+                    char *why,
+                    size_t whyn);
+
+/**
+ * Rewrites a handle-table array record into its sampler's record while keeping where its table is
+ * (`vka_tabpool_record` in `vka_bind.h`).
+ *
+ * # Safety
+ * `x` is null or points to a readable and writable `PnVkaBind`.
+ */
+void pn_pso_vka_tabpool_record(struct PnVkaBind *x);
+
+/**
+ * Collects texture IDs from every pool-read handle table referenced by `e`'s binding records
+ * (`vka_tabpool_ids` in `vka_bind.h`).
+ *
+ * # Safety
+ * `s` and `e` point to readable structs; when `e.bind_count > 0`, `bs` points to `e.bind_count`
+ * readable records; `ids` points to `max` writable `c_int` slots when `max > 0`; `dim` is null or
+ * writable.
+ */
+int pn_pso_vka_tabpool_ids(const struct PnVkaBstate *s,
+                           int st,
+                           const struct PnVkaEntry *e,
+                           const struct PnVkaBind *bs,
+                           PnVkaReadFn rd,
+                           void *ctx,
+                           int *ids,
+                           int max,
+                           uint8_t *dim);
+
+/**
+ * Byte size of driver segment `bank` (`vka_drv_size` in `vka_bind.h`).
+ */
+size_t pn_pso_vka_drv_size(int bank);
+
+/**
+ * Fills a driver segment as the GPU's driver would (`vka_drv_fill` in `vka_bind.h`):
+ * `DMSH_DRV_SIZE` bytes for banks 0 and 2, `DMSH_PUSH_SIZE` for `DMSH_PUSH_BANK`.
+ *
+ * Pixel-stage sample rows at `DMSH_C0_SAMPLE_TABLE..+32` (bank 0, stage 1) are left zeroed here
+ * and filled by `pn_vkb_sample_rows` (`crates/rt-vk-backend/src/sample_table.rs`) in `vka_drv_fill`
+ * so `rt-pso` stays layer-pure with a single source of truth for NVN/NVN2 sample positions.
+ *
+ * # Safety
+ * `s` points to a readable `PnVkaBstate`; `d` points to `pn_pso_vka_drv_size(bank)` writable bytes.
+ */
+void pn_pso_vka_drv_fill(const struct PnVkaBstate *s, int st, int bank, int pool, uint8_t *d);
+
+/**
+ * Fills Ryujinx's support buffer (`vka_support_fill` in `vka_bind.h`): zeros, with
+ * `render_scale[73]` (`nvn_mtl.m support_buf`) floats at `192 + 16 * i` set to `1.0`.
+ *
+ * # Safety
+ * `d` is null (when `n == 0`) or points to `n` writable bytes.
+ */
+void pn_pso_vka_support_fill(uint8_t *d, size_t n);
 
 /**
  * # Safety

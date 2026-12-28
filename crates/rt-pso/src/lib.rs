@@ -3,6 +3,7 @@
 //! Pipeline-time SPIR-V rewrites for Vulkan replay. These do not affect the build-time shader chain.
 
 mod addr64;
+pub mod bind_walk;
 pub mod builds;
 pub mod cache_files;
 pub mod clip_dist;
@@ -81,6 +82,14 @@ mod words;
 pub mod zonly;
 
 pub use addr64::lower_addr64;
+pub use bind_walk::{
+    PN_PSO_VKA_BF_SAMP_RAW, PN_PSO_VKA_BF_TABPOOL, PN_PSO_VKA_DRV_SIZE, PN_PSO_VKA_KIND_IMG_UBO,
+    PN_PSO_VKA_KIND_SHARED_SPILL, PN_PSO_VKA_POOL_DYN, PN_PSO_VKA_POOL_READS, PN_PSO_VKA_PUSH_BANK,
+    PN_PSO_VKA_PUSH_SIZE, PN_PSO_VKA_RF_DYN, PN_PSO_VKA_WALK_REFUSE, PnVkaBind, PnVkaBstate,
+    PnVkaEntry, PnVkaRange, PnVkaReadFn, PnVkaRes, pn_pso_vka_c2_handle, pn_pso_vka_drv_fill,
+    pn_pso_vka_drv_size, pn_pso_vka_support_fill, pn_pso_vka_tabpool_ids,
+    pn_pso_vka_tabpool_record, pn_pso_vka_tex_slot, pn_pso_vka_walk,
+};
 pub use clip_dist::{
     PN_PSO_CLIP_CAP, PN_PSO_CLIP_STANDALONE, PN_PSO_CLIP_STRUCT_MEMBER, clip_dist_scan,
     lower_clip_dist_fragment, lower_clip_dist_vertex,
