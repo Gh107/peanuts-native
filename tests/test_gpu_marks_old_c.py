@@ -3,6 +3,7 @@
 
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ SEEN = ("create", "reset", "write", "results", "[vk] gpu prof: frame", "results 
         "[RED] vk: gpu prof: no timestamp query pool", "[vk] overlap", " 8191\n")
 
 
+@unittest.skipIf(sys.platform == "win32" or not HOST_CC, "requires a Unix C compiler")
 class TestGpuMarksOldC(unittest.TestCase):
     def test_same_calls_and_lines_as_the_old_c(self) -> None:
         lib = host_hal_lib()
