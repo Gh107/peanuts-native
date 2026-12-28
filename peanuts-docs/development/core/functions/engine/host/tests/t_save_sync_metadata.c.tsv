@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	test_fclose			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
+function	test_fopen			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
+function	test_fprintf			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
+function	test_rename			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c
+function	test_unlink			gone			replaced by linker wrappers for the Rust file operations in t_save_sync_metadata.c

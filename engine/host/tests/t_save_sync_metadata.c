@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int fail_open, fail_write, fail_close, fail_rename, closes, renames, unlinks, metadata_fd = -1;
+static int fail_open, fail_write, fail_close, fail_rename, closes, renames, unlinks, metadata_fd;
 static char temp[PATH_MAX], save[PATH_MAX], path[PATH_MAX], dir[] = "/tmp/dm-save-sync-metadata-XXXXXX";
 int dm_fs_clone_committed(const char *from, const char *to) { return plat_clone_tree(from, to); }
 
@@ -20,7 +20,8 @@ int __wrap_open64(const char *file, int flags, ...) {
     if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
     if (strcmp(file, temp)) return __real_open64(file, flags, mode);
     if (fail_open) { errno = EACCES; return -1; }
-    return metadata_fd = __real_open64(file, flags, mode);
+    metadata_fd = __real_open64(file, flags, mode);
+    return metadata_fd;
 }
 ssize_t __real_write(int, const void *, size_t);
 ssize_t __wrap_write(int fd, const void *buf, size_t n) {
@@ -30,18 +31,24 @@ ssize_t __wrap_write(int fd, const void *buf, size_t n) {
 int __real_close(int);
 int __wrap_close(int fd) {
     int r = __real_close(fd);
-    if (fd == metadata_fd) { closes++; if (fail_close) { errno = EIO; return -1; } }
+    if (fd != metadata_fd) return r;
+    closes++;
+    if (fail_close) { errno = EIO; return -1; }
     return r;
 }
 int __real_rename(const char *, const char *);
 int __wrap_rename(const char *from, const char *to) {
-    if (!strcmp(from, temp)) { renames++; if (fail_rename) { errno = EROFS; return -1; } }
+    if (strcmp(from, temp)) return __real_rename(from, to);
+    renames++;
+    if (fail_rename) { errno = EROFS; return -1; }
     return __real_rename(from, to);
 }
 int __real_unlink(const char *);
 int __wrap_unlink(const char *file) {
     int r = __real_unlink(file);
-    if (!strcmp(file, temp)) { unlinks++; errno = EBUSY; }
+    if (strcmp(file, temp)) return r;
+    unlinks++;
+    errno = EBUSY;
     return r;
 }
 
@@ -78,7 +85,8 @@ static void run_case(const char *name, int open_error, int write_error, int clos
 int main(void) {
     if (!mkdtemp(dir)) return 1;
     char file[PATH_MAX], cloud[PATH_MAX], bundle[PATH_MAX];
-    snprintf(save, sizeof save, "%s/save", dir); snprintf(file, sizeof file, "%s/data", save);
+    snprintf(save, sizeof save, "%s/save", dir);
+    snprintf(file, sizeof file, "%s/data", save);
     snprintf(path, sizeof path, "%s.sync", save); snprintf(temp, sizeof temp, "%s.tmp", path);
     snprintf(cloud, sizeof cloud, "%s/TEST", dir); snprintf(bundle, sizeof bundle, "%s/save.dmsync", cloud);
     if (mkdir(save, 0700) || mkdir(cloud, 0700) || setenv("DM_SAVE_SYNC", dir, 1)) return 1;

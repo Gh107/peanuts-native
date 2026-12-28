@@ -1,0 +1,36 @@
+kind	name	function	commit	fate	where	test	why
+function	backup_dir			moved	crates/rt-horizon/src/save_sync/sync.rs::backup	crates/rt-horizon/src/save_sync/sync.rs::only_own_numbered_backups_are_pruned	
+function	by_name			moved	crates/rt-horizon/src/save_sync/bundle.rs::children	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	cloud_file			moved	crates/rt-horizon/src/save_sync/sync.rs::new	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	copy_fd			moved	crates/rt-horizon/src/save_sync/bundle.rs::contents	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	deadline			moved	crates/rt-horizon/src/save_sync/sync.rs::save_sync_flush	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	device_name			moved	crates/rt-horizon/src/save_sync/bundle.rs::pack	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	fetch_thread			moved	crates/rt-horizon/src/save_sync/sync.rs::fetch	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	fetch_timed			moved	crates/rt-horizon/src/save_sync/sync.rs::fetch	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	folder_path			moved	crates/rt-horizon/src/save_sync/sync.rs::new	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	free_names			gone			replaced by automatic Vec cleanup when the directory walk ends
+function	front_save_sync_fetch			moved	crates/rt-horizon/src/save_sync/sync.rs::fetch	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	front_save_sync_store			moved	crates/rt-horizon/src/save_sync/sync.rs::store	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	has_entries			moved	crates/rt-horizon/src/save_sync/sync.rs::has_entries	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	hex			moved	crates/rt-horizon/src/save_sync/bundle.rs::finish	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	is_backup			moved	crates/rt-horizon/src/save_sync/sync.rs::backup_name	crates/rt-horizon/src/save_sync/sync.rs::only_own_numbered_backups_are_pruned	
+function	mkdirs			moved	crates/rt-horizon/src/save_sync/bundle.rs::mkdir	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	mount_once			moved	crates/rt-horizon/src/save_sync/sync.rs::ss_mount_host	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	names_of			moved	crates/rt-horizon/src/save_sync/bundle.rs::children	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	pack_entry			moved	crates/rt-horizon/src/save_sync/bundle.rs::entry	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	pack_save			moved	crates/rt-horizon/src/save_sync/bundle.rs::pack	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	path_ok			moved	crates/rt-horizon/src/save_sync/bundle.rs::valid	crates/rt-horizon/src/save_sync/bundle.rs::paths_must_stay_under_a_save_root	
+function	prune_backups			moved	crates/rt-horizon/src/save_sync/sync.rs::backup	crates/rt-horizon/src/save_sync/sync.rs::only_own_numbered_backups_are_pruned	
+function	pull			moved	crates/rt-horizon/src/save_sync/sync.rs::pull	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	read_base			moved	crates/rt-horizon/src/save_sync/sync.rs::base	crates/rt-horizon/src/save_sync/sync.rs::failed_replacement_preserves_the_previous_base	
+function	rm_tree			moved	crates/rt-horizon/src/save_sync/sync.rs::remove	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	save_sync_committed			moved	crates/rt-horizon/src/save_sync/sync.rs::save_sync_committed	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	save_sync_flush			moved	crates/rt-horizon/src/save_sync/sync.rs::save_sync_flush	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	send_save			moved	crates/rt-horizon/src/save_sync/sync.rs::send_from	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	sender			moved	crates/rt-horizon/src/save_sync/sync.rs::run	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	ss_decide			moved	crates/rt-horizon/src/save_sync.rs::ss_decide	crates/rt-horizon/src/save_sync/sync.rs::decisions_use_the_base_before_dates_and_keep_local_on_a_tie	
+function	upper_title			moved	crates/rt-horizon/src/save_sync.rs::title_id	crates/rt-horizon/src/save_sync/sync.rs::staging_directory_and_previous_cloud_save_survive_a_collision	
+function	walk			moved	crates/rt-horizon/src/save_sync/bundle.rs::walk	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	when			gone			replaced by transfer logs reporting file counts and the cloud path without formatting dates
+function	write_all			moved	crates/rt-horizon/src/save_sync/bundle.rs::contents	crates/rt-horizon/src/save_sync/bundle.rs::unpack_does_not_follow_existing_directory_links	
+function	write_base			moved	crates/rt-horizon/src/save_sync/sync.rs::write_base	crates/rt-horizon/src/save_sync/sync.rs::failed_replacement_preserves_the_previous_base	
