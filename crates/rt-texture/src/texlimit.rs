@@ -1029,7 +1029,13 @@ mod tests {
             0
         );
         // Legacy dead_kind retains 120-frame behavior for superseded images.
-        assert_eq!(dead_kind(219, 100, true, false, false, true, false, false), 0);
-        assert_eq!(dead_kind(220, 100, true, false, false, true, false, false), 2);
+        assert_eq!(
+            dead_kind(219, 100, true, false, false, true, false, false),
+            0
+        );
+        assert_eq!(
+            dead_kind(220, 100, true, false, false, true, false, false),
+            2
+        );
     }
 }

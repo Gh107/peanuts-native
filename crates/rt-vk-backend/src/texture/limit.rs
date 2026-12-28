@@ -1188,7 +1188,11 @@ impl Tex {
     /// Stricter check for early (< 120 frame) superseded GPU-written eviction: requires another
     /// live GPU-written image over the exact same `mem` pointer with matching format, target,
     /// mip levels, array layers, and sample count (allowing dynamic-res width/height changes).
-    pub(super) unsafe fn newer_gpu_superseded(&self, c: *mut PnTexCache, im: *mut PnTexImg) -> bool {
+    pub(super) unsafe fn newer_gpu_superseded(
+        &self,
+        c: *mut PnTexCache,
+        im: *mut PnTexImg,
+    ) -> bool {
         // SAFETY: the live images.
         unsafe {
             let cur = &*im;
