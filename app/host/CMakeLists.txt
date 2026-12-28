@@ -82,6 +82,7 @@ function(pn_rt_link tgt)
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input

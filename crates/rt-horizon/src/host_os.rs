@@ -9,6 +9,9 @@
 mod entropy;
 mod game_env;
 mod guest_clock;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod nvdrv;
 mod objmap;
 
 use std::ffi::{c_char, c_int, c_void};

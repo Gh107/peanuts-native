@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(NvOsDrvClose)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::close	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(NvOsDrvIoctl)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::ioctl	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(NvOsDrvIoctl2)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::ioctl	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(NvOsDrvIoctl3)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::ioctl	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(NvOsDrvMapSharedMem)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::map_shared	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(NvOsDrvOpen)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::open	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
+function	HLE_FORCE(_Z17NvOsDrvQueryEventijPN2nn2os15SystemEventTypeE)			moved	crates/rt-horizon/src/host_os/nvdrv.rs::query_event	crates/rt-horizon/src/host_os/nvdrv.rs::unavailable_driver	
