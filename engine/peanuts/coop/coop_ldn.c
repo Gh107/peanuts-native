@@ -5,8 +5,6 @@
 #include "../../include/pn_rt_env.h"
 #include <stdio.h>
 
-// nxnative's constant local user (account.rs FIRST), the default when DM_UID is unset
-static const uint64_t k_uid_default[2] = {0x78626c0000000001ull, 0x53574e4154495645ull};
 #define SCAN_LINK_MS 500     // a Scan waits this long for its links to the hosts, then this long again for their answers
 #define SCAN_LINK_INET_MS 1500   // internet play: round trips are longer and each link proves the room code (a relay pairs it first)
 #define BROWSE_GRACE_MS 1500 // the first scans after DNS-SD browsing starts wait up to this long from its start for hosts to be found
@@ -34,26 +32,9 @@ void cldn_wait(coop_node *n, int64_t ns) {
     if (n->cfg.hooks.sleep_ns) n->cfg.hooks.sleep_ns(n->cfg.hooks.user, ns); else cplat_sleep_ns(ns);
     cplat_lock(&n->lk);
 }
-static uint64_t fnv64(const void *p, size_t n) {
-    const uint8_t *b = p; uint64_t h = 0xcbf29ce484222325ull;
-    for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 0x100000001b3ull; }
-    return h;
-}
-// nn::ldn::SecurityConfig is 0x44 bytes: u16 SecurityMode, u16 PassphraseSize, u8 Passphrase[64]. Only the first PassphraseSize bytes
-// of the passphrase are the game's; the rest is whatever its buffer held (Mario Kart 8 Deluxe sets 32 of the 64), which differs from
-// console to console. Hashing all 0x44 bytes made host and station disagree and every join came back CONNECT_REJECTED. A config whose
-// unused bytes are zero hashes as before.
-static uint64_t sec_config_hash(const void *sec) {
-    const uint8_t *s = sec; uint8_t b[0x44]; size_t len = get16(s + 2);
-    if (len > 0x40) len = 0x40;
-    memset(b, 0, sizeof b); memcpy(b, s, 4 + len);
-    return fnv64(b, sizeof b);
-}
-void cldn_name(char *out, const uint8_t *p, size_t n) {   // up to n bytes to the first NUL, control bytes as '?'
-    size_t k = 0;
-    for (; k < n && p[k]; k++) out[k] = p[k] < 0x20 || p[k] == 0x7F ? '?' : (char)p[k];
-    out[k] = 0;
-}
+// SecurityConfig hashing (pn_coop_ldn_sec_config_hash), node MACs, name sanitization, address classification, config parsing, NetworkInfo
+// build/check and ScanFilter matching live in crates/rt-horizon/src/coop_ldn.rs.
+void cldn_name(char *out, const uint8_t *p, size_t n) { pn_coop_ldn_name(out, p, n); }
 void cldn_ident(coop_node *n) {   // what peers compare: main's build (16 hex digits, lower case) and the mods fingerprint
     const char *b = n->cfg.hooks.build ? n->cfg.hooks.build(n->cfg.hooks.user) : NULL;
     int k = 0;
@@ -69,121 +50,26 @@ void cldn_ident(coop_node *n) {   // what peers compare: main's build (16 hex di
 }
 
 // ---------- addresses ----------
-int coop_addr4_class(uint32_t ip) {
-    if (ip == 0 || ip == 0xFFFFFFFFu || (ip >> 28) == 0xE || (ip >> 24) == 0) return COOP_ADDR_INVALID;   // unspecified, broadcast, multicast, "this network"
-    if ((ip >> 24) == 127) return COOP_ADDR_LOOPBACK;
-    if ((ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8) return COOP_ADDR_PRIVATE;   // 10/8, 172.16/12, 192.168/16 (RFC 1918)
-    if ((ip >> 16) == 0xA9FE) return COOP_ADDR_LINKLOCAL;                                           // 169.254/16
-    return COOP_ADDR_PUBLIC;   // everything else, 100.64/10 (carrier NAT) included
-}
-const char *coop_addr4_vpn(uint32_t ip) {
-    if ((ip >> 24) == 26) return " (Radmin VPN's range)";
-    if ((ip >> 24) == 25) return " (Hamachi's range)";
-    if ((ip >> 22) == 0x191) return " (carrier NAT, or Tailscale's range)";   // 100.64/10
-    return "";
-}
-int coop_addr6_class(const uint8_t a[16]) {
-    static const uint8_t lo[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, zero[16] = {0};
-    static const uint8_t v4map[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-    if (!memcmp(a, lo, 16)) return COOP_ADDR_LOOPBACK;
-    if (!memcmp(a, zero, 16) || a[0] == 0xFF) return COOP_ADDR_INVALID;                              // unspecified, multicast
-    if (!memcmp(a, v4map, 12)) return coop_addr4_class((uint32_t)a[12] << 24 | (uint32_t)a[13] << 16 | (uint32_t)a[14] << 8 | a[15]);
-    if ((a[0] & 0xFE) == 0xFC) return COOP_ADDR_PRIVATE;                                              // fc00::/7 (unique local)
-    if (a[0] == 0xFE && (a[1] & 0xC0) == 0x80) return COOP_ADDR_LINKLOCAL;                            // fe80::/10
-    return COOP_ADDR_PUBLIC;
-}
-int coop_addr_allowed(int scope, int cls) {
-    if (cls == COOP_ADDR_LOOPBACK) return 1;
-    if (scope == COOP_SCOPE_INTERNET) return cls != COOP_ADDR_INVALID;   // internet play: who may stay is decided by the room code
-    return scope == COOP_SCOPE_LAN && (cls == COOP_ADDR_PRIVATE || cls == COOP_ADDR_LINKLOCAL);
-}
+int coop_addr4_class(uint32_t ip) { return pn_coop_ldn_addr4_class(ip); }
+const char *coop_addr4_vpn(uint32_t ip) { return pn_coop_ldn_addr4_vpn(ip); }
+int coop_addr6_class(const uint8_t a[16]) { return pn_coop_ldn_addr6_class(a); }
+int coop_addr_allowed(int scope, int cls) { return pn_coop_ldn_addr_allowed(scope, cls); }
 
 // ---------- configuration ----------
-static int parse_u(const char *s, const char *end, unsigned long max, unsigned long *out) {
-    unsigned long v = 0;
-    if (s == end) return -1;
-    for (; s < end; s++) { if (*s < '0' || *s > '9') return -1; v = v * 10 + (unsigned long)(*s - '0'); if (v > max) return -1; }
-    *out = v; return 0;
-}
-static int parse_ip(const char *s, const char *end, uint32_t *ip) {
-    if ((size_t)(end - s) == 9 && !memcmp(s, "localhost", 9)) { *ip = 0x7F000001u; return 0; }
-    uint32_t v = 0;
-    for (int i = 0; i < 4; i++) {
-        const char *d = s; while (d < end && *d != '.') d++;
-        unsigned long b; if (d - s > 3 || parse_u(s, d, 255, &b)) return -1;
-        v = v << 8 | (uint32_t)b;
-        if (i < 3) { if (d == end) return -1; s = d + 1; } else if (d != end) return -1;
-    }
-    *ip = v; return 0;
-}
-static int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-static int parse_uid(const char *s, uint8_t out[16]) {
-    if (strlen(s) != 32) return -1;
-    uint64_t w[2] = {0, 0};
-    for (int i = 0; i < 32; i++) { int h = hexv(s[i]); if (h < 0) return -1; w[i / 16] = w[i / 16] << 4 | (uint64_t)h; }
-    if (!w[0] && !w[1]) return -1;   // nn::account::InvalidUid
-    put64(out, w[0]); put64(out + 8, w[1]);
-    return 0;
-}
 int coop_cfg_parse(coop_cfg *c, const char *coop, const char *uid, char *err, size_t errn) { return coop_cfg_parse_ex(c, coop, uid, NULL, NULL, NULL, err, errn); }
 int coop_cfg_parse_ex(coop_cfg *c, const char *coop, const char *uid, const char *internet, const char *room, const char *relay, char *err, size_t errn) {
     memset(c, 0, sizeof *c);
-    c->platform = 1; c->discovery = 1;
-    put64(c->uid, k_uid_default[0]); put64(c->uid + 8, k_uid_default[1]);
-    if (!coop || !*coop || !strcmp(coop, "off") || !strcmp(coop, "0")) return 0;
-    const char *end = coop + strlen(coop);
-    unsigned long port;
-    int inet = 0;
-    if (internet && *internet && strcmp(internet, "0") && strcmp(internet, "off")) {
-        if (strcmp(internet, "1") && strcmp(internet, "on")) { snprintf(err, errn, "DM_COOP_INTERNET=%s: 1 (internet play) or 0 wanted", internet); return -1; }
-        inet = 1;
-    }
-    if (!strcmp(coop, "auto") || !strncmp(coop, "auto:", 5)) {
-        port = COOP_PORT_DEFAULT;
-        if (coop[4] == ':' && (parse_u(coop + 5, end, 65535, &port) || !port)) { snprintf(err, errn, "DM_COOP=%s: auto:<port 1-65535> wanted", coop); return -1; }
-        c->role = COOP_ROLE_AUTO; c->scope = COOP_SCOPE_LAN; c->port = (uint16_t)port;
-    } else if (!strncmp(coop, "host:", 5)) {
-        if (parse_u(coop + 5, end, 65535, &port)) { snprintf(err, errn, "DM_COOP=%s: host:<port> wants a port 0-65535", coop); return -1; }
-        c->role = COOP_ROLE_HOST; c->scope = COOP_SCOPE_LOOPBACK; c->addr = 0x7F000001u; c->port = (uint16_t)port;
-    } else if (!strncmp(coop, "join:", 5)) {
-        const char *colon = memchr(coop + 5, ':', (size_t)(end - coop - 5)), *ie = colon ? colon : end;
-        port = COOP_PORT_DEFAULT;
-        if (parse_ip(coop + 5, ie, &c->addr) || (colon && (parse_u(colon + 1, end, 65535, &port) || !port))) {
-            snprintf(err, errn, "DM_COOP=%s: join:<IPv4>[:<port>] wanted", coop); return -1;
-        }
-        int cls = coop_addr4_class(c->addr);
-        if (!coop_addr_allowed(inet ? COOP_SCOPE_INTERNET : COOP_SCOPE_LAN, cls)) {
-            if (inet) snprintf(err, errn, "DM_COOP=%s: %u.%u.%u.%u is not an address a host can have", coop, c->addr >> 24, c->addr >> 16 & 0xFF, c->addr >> 8 & 0xFF, c->addr & 0xFF);
-            else snprintf(err, errn, "DM_COOP=%s: %u.%u.%u.%u%s is not a loopback, private or link-local address; through a VPN or the internet, every player "
-                          "turns on internet play (DM_COOP_INTERNET=1, the host's room code)", coop, c->addr >> 24, c->addr >> 16 & 0xFF, c->addr >> 8 & 0xFF, c->addr & 0xFF,
-                          coop_addr4_vpn(c->addr));
-            return -1;
-        }
-        c->role = COOP_ROLE_JOIN; c->scope = cls == COOP_ADDR_LOOPBACK ? COOP_SCOPE_LOOPBACK : inet ? COOP_SCOPE_INTERNET : COOP_SCOPE_LAN; c->port = (uint16_t)port;
-    } else { snprintf(err, errn, "DM_COOP=%s: auto, auto:<port>, join:<IPv4>[:<port>], host:<port> or off wanted", coop); return -1; }
-    if (uid && *uid && parse_uid(uid, c->uid)) { snprintf(err, errn, "DM_UID=%s: 32 hex digits, not all zero, wanted", uid); return -1; }
-    if (!inet) return 1;
-    // internet play: the room code every link proves (a visitor needs the host's; a host without one gets a new one), the relay, any address
-    c->auth = 1;
-    if (c->role == COOP_ROLE_AUTO) c->scope = COOP_SCOPE_INTERNET;   // host: links from anywhere (port forwarding); join: any address. host: stays 127.0.0.1
-    if (room && *room) {
-        if (!coop_room_normalize(room, c->room)) { snprintf(err, errn, "DM_COOP_ROOM: a room code is 16 letters and digits, XXXX-XXXX-XXXX-XXXX as the host's log shows it"); return -1; }
-    } else if (c->role == COOP_ROLE_JOIN) { snprintf(err, errn, "DM_COOP_INTERNET=1: joining needs the host's room code (DM_COOP_ROOM=XXXX-XXXX-XXXX-XXXX)"); return -1; }
-    else { coop_room_new(c->room, cplat_random); c->room_new = 1; }
-    if (relay && *relay) {
-        const char *re = relay + strlen(relay), *colon = memchr(relay, ':', (size_t)(re - relay)), *ie = colon ? colon : re;
-        port = COOP_RELAY_PORT_DEFAULT;
-        if (parse_ip(relay, ie, &c->relay_ip) || (colon && (parse_u(colon + 1, re, 65535, &port) || !port)) || coop_addr4_class(c->relay_ip) == COOP_ADDR_INVALID) {
-            snprintf(err, errn, "DM_COOP_RELAY=%s: <IPv4>[:<port>] wanted", relay); return -1;
-        }
-        if (c->role != COOP_ROLE_AUTO) { snprintf(err, errn, "DM_COOP_RELAY needs DM_COOP=auto: it hosts through the relay while the game hosts and joins its room while the game scans"); return -1; }
-        c->relay_port = (uint16_t)port; c->discovery = 0;   // the relay is the meeting place: no DNS-SD
-    }
-    return 1;
+    PnCoopCfgParsed p;
+    int r = pn_coop_ldn_cfg_parse(&p, coop, uid, internet, room, relay, cplat_random, err, errn);
+    c->role = p.role; c->scope = p.scope; c->addr = p.addr; c->port = p.port; c->discovery = p.discovery;
+    memcpy(c->uid, p.uid, sizeof c->uid); c->platform = p.platform;
+    c->auth = p.auth; memcpy(c->room, p.room, sizeof c->room); c->room_new = p.room_new;
+    c->relay_ip = p.relay_ip; c->relay_port = p.relay_port;
+    return r;
 }
 int coop_env_uid(uint8_t out[16]) {
     const char *c = pn_env_get("DM_COOP"), *u = pn_env_get("DM_UID");
-    return c && *c && strcmp(c, "off") && strcmp(c, "0") && u && !parse_uid(u, out);
+    return c && *c && strcmp(c, "off") && strcmp(c, "0") && u && !pn_coop_ldn_parse_uid(u, out);
 }
 coop_node *coop_env_node(const coop_hooks *hooks) {
     static cmutex once = CMUTEX_INIT; static int done; static coop_node *node;
@@ -261,73 +147,30 @@ uint16_t coop_port(coop_node *n) { cnode_lock(n); uint16_t p = n->hosting ? n->b
 int coop_role(coop_node *n) { return n->cfg.role; }
 
 // ---------- the host's NetworkInfo ----------
-static void node_mac(coop_node *n, uint8_t *mac, const uint8_t *uid, int node) {
-    uint64_t h = fnv64(uid, 16);   // locally administered unicast, per device; the last two bytes keep it unique inside the network
-    mac[0] = 0x02; mac[1] = (uint8_t)h; mac[2] = (uint8_t)(h >> 8); mac[3] = (uint8_t)(h >> 16);
-    mac[4] = (uint8_t)(n->subnet >> 8); mac[5] = (uint8_t)(node + 1);
-}
-static void node_info(coop_node *n, uint8_t *nd, int node, const uint8_t *uid, const uint8_t *user, uint16_t lcv, uint8_t platform) {
-    put32(nd, vip_of(n, node));                    // Ipv4 (host order)
-    node_mac(n, nd + 4, uid, node);                // MacAddress
-    nd[0xA] = (uint8_t)node; nd[0xB] = 1;          // NodeId, IsConnected
-    memcpy(nd + 0xC, user, 0x20); nd[0x2C] = 0;    // UserName[33]
-    nd[0x2D] = platform;                           // Platform (Switch 2 era)
-    put16(nd + 0x2E, lcv);                         // LocalCommunicationVersion
-}
 void cldn_host_rebuild(coop_node *n) {
-    uint8_t *p = n->info, *l = p + 0x50;
-    memset(p, 0, LDN_NETINFO);
-    memcpy(p, n->netcfg, 0x10);                    // NetworkId.IntentId
-    memcpy(p + 0x10, n->session, 16);              // NetworkId.SessionId
-    node_mac(n, p + 0x20, n->cfg.uid, 0);          // Common.Bssid: the access point's MAC
-    static const char hx[] = "0123456789abcdef";
-    p[0x26] = 32;                                  // Common.Ssid: length, 32 characters
-    for (int i = 0; i < 16; i++) { p[0x27 + 2 * i] = (uint8_t)hx[n->session[i] >> 4]; p[0x28 + 2 * i] = (uint8_t)hx[n->session[i] & 15]; }
-    uint16_t ch = get16(n->netcfg + 0x10);
-    put16(p + 0x48, ch ? ch : 1);                  // Channel (0 asks for automatic)
-    p[0x4A] = 3; p[0x4B] = 2;                      // LinkLevel, NetworkType Ldn
-    memcpy(l, n->server_random, 16);               // Ldn.ServerRandom
-    put16(l + 0x10, n->sec_mode);                  // SecurityMode
-    l[0x12] = (uint8_t)n->policy;                  // StationAcceptPolicy
-    l[0x16] = n->netcfg[0x12];                     // NodeCountMax
-    int count = 1;
-    node_info(n, l + 0x18, 0, n->cfg.uid, n->user, n->self_lcv, n->cfg.platform);
-    for (int i = 0; i < HOST_CONNS; i++) {
+    PnCoopLdnNode nodes[LDN_NODES];
+    size_t ncnt = 0;
+    nodes[ncnt].node = 0; nodes[ncnt].platform = n->cfg.platform; nodes[ncnt].lcv = n->self_lcv;
+    memcpy(nodes[ncnt].uid, n->cfg.uid, 16); memcpy(nodes[ncnt].user, n->user, 0x30);
+    ncnt++;
+    for (int i = 0; i < HOST_CONNS && ncnt < LDN_NODES; i++) {
         conn *c = &n->hc[i];
         if (c->state != CONN_READY || c->node <= 0) continue;
-        node_info(n, l + 0x18 + 0x40 * c->node, c->node, c->uid, c->user, c->lcv, c->platform); count++;
+        nodes[ncnt].node = c->node; nodes[ncnt].platform = c->platform; nodes[ncnt].lcv = c->lcv;
+        memcpy(nodes[ncnt].uid, c->uid, 16); memcpy(nodes[ncnt].user, c->user, 0x30);
+        ncnt++;
     }
-    l[0x17] = (uint8_t)count;                      // NodeCount
-    put16(l + 0x21A, n->advn); memcpy(l + 0x21C, n->adv, n->advn);   // AdvertiseDataSize, AdvertiseData
-    put64(l + 0x428, n->challenge);                // Challenge
+    PnCoopLdnHostInput in = {
+        .netcfg = n->netcfg, .session = n->session, .server_random = n->server_random,
+        .adv = n->adv, .advn = n->advn, .sec_mode = n->sec_mode, .policy = n->policy,
+        .subnet = n->subnet, .challenge = n->challenge, .nodes = nodes, .node_count = ncnt,
+    };
+    pn_coop_ldn_host_rebuild(&in, n->info);
     n->have_info = 1; n->info_gen++;
 }
 // A NetworkInfo a host sent: the game parses it as the system's own, so only one inside nn::ldn's limits is handed on. Node slots that are not
 // connected and advertise bytes past the size are zeroed
-int cldn_info_sane(uint8_t *p, char *why, size_t wn) {
-    uint8_t *l = p + 0x50;
-#define INSANE(...) do { snprintf(why, wn, __VA_ARGS__); return 0; } while (0)
-    if (p[0x26] > 32) INSANE("an Ssid of %u bytes", p[0x26]);
-    if (p[0x4B] != 2) INSANE("NetworkType %u", p[0x4B]);
-    unsigned maxn = l[0x16], cnt = l[0x17], adv = get16(l + 0x21A);
-    if (!maxn || maxn > LDN_NODES) INSANE("NodeCountMax %u", maxn);
-    if (!cnt || cnt > maxn) INSANE("NodeCount %u of %u", cnt, maxn);
-    if (adv > LDN_ADV_MAX) INSANE("AdvertiseDataSize %u", adv);
-    uint32_t ip0 = get32(l + 0x18), sub = ip0 & 0xFFFFFF00u, s = sub >> 8 & 0xFF;
-    if ((ip0 & 0xFFFF0000u) != VIP_PREFIX || !s || s == 255 || (ip0 & 0xFF) != 1) INSANE("host address %u.%u.%u.%u", ip0 >> 24, ip0 >> 16 & 0xFF, s, ip0 & 0xFF);
-    unsigned listed = 0;
-    for (int k = 0; k < LDN_NODES; k++) {
-        uint8_t *nd = l + 0x18 + 0x40 * k;
-        if (!nd[0xB]) { memset(nd, 0, 0x40); continue; }
-        if (nd[0xB] != 1 || nd[0xA] != k || get32(nd) != (sub | (uint32_t)(k + 1))) INSANE("node %d's id or address", k);
-        if (!memchr(nd + 0xC, 0, 33)) INSANE("node %d's name is not terminated", k);
-        listed++;
-    }
-    if (listed != cnt || !l[0x18 + 0xB]) INSANE("%u nodes listed, NodeCount %u", listed, cnt);
-    memset(l + 0x21C + adv, 0, LDN_ADV_MAX - adv);
-#undef INSANE
-    return 1;
-}
+int cldn_info_sane(uint8_t *p, char *why, size_t wn) { return pn_coop_ldn_info_sane(p, why, wn); }
 static void host_teardown(coop_node *n, int reason) {   // the network ends: every station is told, nothing listens any more, the address plan goes
     for (int i = 0; i < HOST_CONNS; i++) if (n->hc[i].state == CONN_READY && n->hc[i].node > 0) cmp_host_kick(n, &n->hc[i], reason);
     cmp_host_close(n);
@@ -337,7 +180,7 @@ uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8
     if (n->ls != COOP_LS_AP_CREATED || memcmp(netid, n->info, 0x20)) return COOP_LDN_CONNECT_NOT_FOUND;
     if (sec_hash != n->sec_hash || n->policy == 1) return COOP_LDN_CONNECT_REJECTED;
     if (n->policy == 2 || n->policy == 3) {   // BlackList, WhiteList: the station's device against AddAcceptFilterEntry's
-        uint8_t mac[6]; node_mac(n, mac, c->uid, 0); int listed = 0;
+        uint8_t mac[6]; pn_coop_ldn_node_mac(n->subnet, c->uid, 0, mac); int listed = 0;
         for (int i = 0; i < n->nfilter; i++) listed |= !memcmp(n->filter[i], mac, 4);
         if (listed == (n->policy == 2)) { coop_logf(n, "ldn: a station refused by the accept filter (%s)", n->policy == 2 ? "BlackList" : "WhiteList"); return COOP_LDN_CONNECT_REJECTED; }
     }
@@ -421,7 +264,7 @@ static uint32_t create(coop_node *n, const void *netcfg, const void *sec, const 
     if (n->cfg.role != COOP_ROLE_JOIN && cmp_host_open(n)) { cnode_unlock(n); return COOP_LDN_DEVICE_DISABLED; }   // nothing can reach a network nobody listens for
     memcpy(n->netcfg, cf, 0x20); memcpy(n->user, user, 0x30);
     if (n->cfg.lcid && get64(n->netcfg) == ~0ull) put64(n->netcfg, n->cfg.lcid);
-    n->sec_mode = get16(sec); n->sec_hash = sec_config_hash(sec);   // the passphrase is compared as a hash and never leaves the node
+    n->sec_mode = get16(sec); n->sec_hash = pn_coop_ldn_sec_config_hash(sec);   // the passphrase is compared as a hash and never leaves the node
     if (secparam) { memcpy(n->server_random, secparam, 16); memcpy(n->session, secparam + 16, 16); }   // CreateNetworkPrivate: the stations know them
     else { cplat_random(n->session, 16); cplat_random(n->server_random, 16); }
     cplat_random(&n->challenge, 8);
@@ -461,18 +304,6 @@ uint32_t coop_ldn_close_station(coop_node *n) {
     cnode_lock(n);
     if (n->ls == COOP_LS_STATION_CONNECTED) { cmp_station_leave(n); n->have_info = 0; n->subnet = 0; }
     return move(n, S(STATION) | S(STATION_CONNECTED), COOP_LS_INITIALIZED);
-}
-static int filter_match(coop_node *n, const uint8_t *info, const uint8_t *f) {
-    uint32_t fl = get32(f + 0x5C);
-    uint64_t want = get64(f);
-    if (n->cfg.lcid && want == ~0ull) want = n->cfg.lcid;
-    if ((fl & 0x01) && get64(info) != want) return 0;                                    // LocalCommunicationId
-    if ((fl & 0x02) && memcmp(info + 0x10, f + 0x10, 16)) return 0;                      // SessionId
-    if ((fl & 0x04) && !(get32(f + 0x20) & info[0x4B])) return 0;                        // NetworkType (bit mask: 3 is any)
-    if ((fl & 0x08) && memcmp(info + 0x20, f + 0x24, 6)) return 0;                       // Bssid
-    if ((fl & 0x10) && (info[0x26] != f[0x2A] || memcmp(info + 0x27, f + 0x2B, info[0x26] < 33 ? info[0x26] : 33))) return 0;   // Ssid
-    if ((fl & 0x20) && get16(info + 0xA) != get16(f + 0xA)) return 0;                     // SceneId
-    return 1;
 }
 // Every host the station knows is asked for its NetworkInfo: the configured one (join), or the ones DNS-SD found (auto). A host whose build or
 // mods differ, or that speaks another coop protocol, is not listed (coop_mpnet.c logs why once)
@@ -524,7 +355,7 @@ uint32_t coop_ldn_scan(coop_node *n, void *out, int *count, int max, const void 
         p->scan_wait = 0;
         if (!p->scan_done || !p->scan_has) continue;
         if (p->compat < 0) { hidden++; continue; }
-        if (filter && !filter_match(n, p->scan_info, filter)) { filtered++; continue; }
+        if (filter && !pn_coop_ldn_filter_match(p->scan_info, filter, n->cfg.lcid)) { filtered++; continue; }
         if (found < max) memcpy((uint8_t *)out + (size_t)found * LDN_NETINFO, p->scan_info, LDN_NETINFO), found++;
     }
     if (count) *count = found;
@@ -559,7 +390,7 @@ uint32_t coop_ldn_connect(coop_node *n, const void *info, const void *sec, const
     if (n->cfg.lcid && get64(m) == ~0ull) put64(m, n->cfg.lcid);
     memcpy(m + 0x20, user, 0x30);
     put16(m + 0x50, (uint32_t)version);
-    put64(m + 0x52, sec_config_hash(sec));
+    put64(m + 0x52, pn_coop_ldn_sec_config_hash(sec));
     memset(m + 0x5A, 0, 16); memcpy(m + 0x5A, n->build, strlen(n->build)); put64(m + 0x6A, n->mods);
     n->join_wait = 1; n->join_done = 0; n->join_result = COOP_LDN_CONNECT_TIMEOUT; n->join_peer = (int)(p - n->pr);
     cmp_send_frame(n, &p->c, M_JOIN, m, sizeof m);

@@ -1361,6 +1361,74 @@ typedef struct PnCoopLink {
 } PnCoopLink;
 
 /**
+ * Parsed fields of a DNS-SD TXT record (`p=`, `b=`, `m=`, `a=`, `x=`).
+ */
+typedef struct PnCoopDiscTxt {
+    int proto;
+    char build[17];
+    uint64_t mods;
+    uint32_t txt_ip;
+    uint32_t txt_x[3];
+    int txt_nx;
+    int has_txt;
+} PnCoopDiscTxt;
+
+/**
+ * One of this machine's local IPv4 addresses and its subnet mask (`caddr` in `coop_int.h`).
+ */
+typedef struct PnCoopAddr {
+    uint32_t ip;
+    uint32_t mask;
+    int is_public;
+} PnCoopAddr;
+
+/**
+ * Parsed `DM_COOP` / `DM_UID` / `DM_COOP_INTERNET` / `DM_COOP_ROOM` / `DM_COOP_RELAY` configuration.
+ */
+typedef struct PnCoopCfgParsed {
+    int role;
+    int scope;
+    uint32_t addr;
+    uint16_t port;
+    int discovery;
+    uint8_t uid[16];
+    uint8_t platform;
+    int auth;
+    char room[17];
+    int room_new;
+    uint32_t relay_ip;
+    uint16_t relay_port;
+} PnCoopCfgParsed;
+
+/**
+ * One connected node (host or station) supplied to [`pn_coop_ldn_host_rebuild`].
+ */
+typedef struct PnCoopLdnNode {
+    int node;
+    uint8_t platform;
+    uint16_t lcv;
+    uint8_t uid[16];
+    uint8_t user[48];
+} PnCoopLdnNode;
+
+/**
+ * Inputs from `coop_node` for building the host's `0x480`-byte `NetworkInfo`.
+ */
+typedef struct PnCoopLdnHostInput {
+    const uint8_t *netcfg;
+    const uint8_t *session;
+    const uint8_t *server_random;
+    const uint8_t *adv;
+    uint16_t advn;
+    uint16_t sec_mode;
+    int policy;
+    uint32_t subnet;
+    uint64_t challenge;
+    const struct PnCoopLdnNode *nodes;
+    size_t node_count;
+} PnCoopLdnHostInput;
+
+/**
  * Token bucket in thousandths of a token; mirrors `bucket` in `engine/peanuts/coop/coop_int.h`.
  */
 typedef struct PnCoopBucket {
@@ -2999,6 +3067,219 @@ void cauth_udp_tag(const struct PnCoopHmac *k,
 int cauth_replay_ok(uint64_t *max,
                     uint64_t *window,
                     uint64_t seq);
+
+/**
+ * Parses a DNS-SD TXT record (length-prefixed `key=value` strings) into `out`.
+ *
+ * Clears `out` on entry when non-null. Returns `1` when `p`, `b`, and `m` are all valid (and any
+ * present `a` / `x` keys are valid), else `0`.
+ *
+ * # Safety
+ * `out` must be null or writable for a [`PnCoopDiscTxt`]. `txt` must be null or readable for `len` bytes.
+ */
+int pn_coop_disc_txt_parse(const uint8_t *txt,
+                           size_t len,
+                           struct PnCoopDiscTxt *out);
+
+/**
+ * Appends one NUL-terminated `key=value` string in DNS-SD TXT wire format (1-byte length prefix + bytes)
+ * to `out` at offset `at`, returning the new offset (or `at` unchanged if it exceeds 255 bytes or `cap`).
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes; `kv` must be null or NUL-terminated;
+ * `out` and `kv` must not overlap.
+ */
+size_t pn_coop_disc_txt_put(uint8_t *out,
+                            size_t cap,
+                            size_t at,
+                            const char *kv);
+
+/**
+ * Builds a DNS-SD TXT record in wire format (`p=`, `b=`, `m=`, optional `a=` and `x=`), returning bytes written.
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes; `build` must be null or NUL-terminated;
+ * `ip` must be null or readable for `nip` entries when `nip > 0`.
+ */
+size_t pn_coop_disc_txt_make(uint8_t *out,
+                             size_t cap,
+                             int proto,
+                             const char *build,
+                             uint64_t mods,
+                             const uint32_t *ip,
+                             int nip);
+
+/**
+ * Ranks a host's LAN addresses for its DNS-SD record, best first (at most `max`).
+ *
+ * Keeps only private (RFC 1918) and link-local (169.254/16) IPv4 addresses, deduplicates by IP,
+ * and stably sorts by: reachable network (`is_public == 0`) before Public (`is_public != 0`),
+ * private before link-local, and the default-route IP first among equals.
+ *
+ * # Safety
+ * `mine` must be null or readable for `n` entries when `n > 0`;
+ * `out` must be null or writable for `max` entries when `max > 0`.
+ */
+int pn_coop_disc_host_addrs(const struct PnCoopAddr *mine,
+                            int n,
+                            uint32_t route,
+                            uint32_t *out,
+                            int max);
+
+/**
+ * Assembles and orders candidate LAN addresses for a resolved DNS-SD instance:
+ * deduplicates `[resp_ip, txt.txt_ip, txt.txt_x[0..txt.txt_nx]]`, filters to non-zero LAN-allowed
+ * IPv4s (loopback, private, link-local), keeps up to `min(max, 4)` entries, and when more than one
+ * remains promotes the first address on a local subnet (`mine[0..nm]`) to index 0 while preserving
+ * the relative order of the rest.
+ *
+ * # Safety
+ * `txt` may be null or readable as [`PnCoopDiscTxt`]; `mine` may be null or readable for `nm` entries
+ * when `nm > 0`; `out` may be null or writable for `max` entries when `max > 0`.
+ */
+int pn_coop_disc_cand_addrs(uint32_t resp_ip,
+                            const struct PnCoopDiscTxt *txt,
+                            const struct PnCoopAddr *mine,
+                            int nm,
+                            uint32_t *out,
+                            int max);
+
+/**
+ * Validates a DNS-SD instance name from the network: non-null, non-empty, NUL-terminated strictly
+ * before `max` bytes, and containing no ASCII control characters (`< 0x20`) or DEL (`0x7F`).
+ *
+ * # Safety
+ * `s` must be null or readable up to the first NUL byte or `max` bytes, whichever comes first.
+ */
+int pn_coop_disc_name_ok(const char *s, size_t max);
+
+/**
+ * Formats `ip[0..n]` as comma-separated dotted IPv4 addresses into `out` (NUL-terminated when
+ * `cap > 0`), returning the number of non-NUL bytes written (clamped to `cap - 1`, or `0` if `cap == 0`).
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes; `ip` must be null or readable for `n` entries when `n > 0`.
+ */
+int pn_coop_disc_addr_list(char *out,
+                           size_t cap,
+                           const uint32_t *ip,
+                           int n);
+
+/**
+ * Classifies a host-order IPv4 address into `COOP_ADDR_*`.
+ */
+int pn_coop_ldn_addr4_class(uint32_t ip);
+
+/**
+ * Returns a static VPN hint suffix for public ranges commonly handed out by VPNs, or `""`.
+ */
+const char *pn_coop_ldn_addr4_vpn(uint32_t ip);
+
+/**
+ * Classifies a 16-byte IPv6 address into `COOP_ADDR_*`. Returns `COOP_ADDR_INVALID` when `a` is null.
+ *
+ * # Safety
+ * `a` must be null or readable for 16 bytes.
+ */
+int pn_coop_ldn_addr6_class(const uint8_t *a);
+
+/**
+ * Returns 1 when `cls` is allowed under `scope`, else 0.
+ */
+int pn_coop_ldn_addr_allowed(int scope, int cls);
+
+/**
+ * FNV-1a 64-bit hash of `nn::ldn::SecurityConfig` (0x44 bytes: u16 SecurityMode, u16 PassphraseSize,
+ * u8 Passphrase[64]).
+ *
+ * Only the first `PassphraseSize` bytes of the passphrase are the game's; the rest is whatever its
+ * buffer held (Mario Kart 8 Deluxe sets 32 of the 64), which differs from console to console.
+ * Hashing all 0x44 bytes made host and station disagree and every join came back `CONNECT_REJECTED`.
+ * A config whose unused bytes are zero hashes as before.
+ *
+ * # Safety
+ * `sec` must be null or readable for `4 + min(PassphraseSize, 64)` bytes (a 0x44-byte `SecurityConfig`).
+ */
+uint64_t pn_coop_ldn_sec_config_hash(const uint8_t *sec);
+
+/**
+ * Computes the 6-byte locally administered unicast MAC for a node inside `subnet`.
+ *
+ * # Safety
+ * `uid` must be readable for 16 bytes and `out_mac` writable for 6 bytes (no-op if either is null).
+ */
+void pn_coop_ldn_node_mac(uint32_t subnet, const uint8_t *uid, int node, uint8_t *out_mac);
+
+/**
+ * Copies up to `n` bytes to the first NUL into `out`, replacing control bytes (`< 0x20` or `0x7F`)
+ * with `'?'` and always NUL-terminating `out`. High bytes (`0x80..=0xFF`) are preserved.
+ *
+ * # Safety
+ * `out` must be null or writable for `n + 1` bytes; `p` must be null or readable up to the first NUL or `n` bytes.
+ */
+void pn_coop_ldn_name(char *out,
+                      const uint8_t *p,
+                      size_t n);
+
+/**
+ * Parses a 32-hex-digit `nn::account::Uid` (not all zero) into two little-endian `u64` words.
+ * Returns 0 on success, -1 on invalid input (leaving `out` untouched).
+ *
+ * # Safety
+ * `s` must be null or NUL-terminated; `out` must be null or writable for 16 bytes.
+ */
+int pn_coop_ldn_parse_uid(const char *s, uint8_t *out);
+
+/**
+ * Parses `DM_COOP` / `DM_UID` / `DM_COOP_INTERNET` / `DM_COOP_ROOM` / `DM_COOP_RELAY` into `out`.
+ * Returns 1 when configured, 0 when off/unset, -1 on error (writing a message into `err[errn]`).
+ *
+ * # Safety
+ * `out` must be writable; string inputs must be null or NUL-terminated; `err` must be null or
+ * writable for `errn` bytes; `random`, when provided, must fill the buffer it is given.
+ */
+int pn_coop_ldn_cfg_parse(struct PnCoopCfgParsed *out,
+                          const char *coop,
+                          const char *uid,
+                          const char *internet,
+                          const char *room,
+                          const char *relay,
+                          void (*random)(void*, size_t),
+                          char *err,
+                          size_t errn);
+
+/**
+ * Builds the host's `0x480`-byte `nn::ldn::NetworkInfo` from `input` into `out_info`.
+ *
+ * # Safety
+ * `input` must be readable; non-null fields inside `input` must be readable for their sizes
+ * (`netcfg` 0x20, `session` 16, `server_random` 16, `adv` `min(advn, 0x180)`, `nodes` `node_count`);
+ * `out_info` must be writable for `0x480` bytes.
+ */
+void pn_coop_ldn_host_rebuild(const struct PnCoopLdnHostInput *input,
+                              uint8_t *out_info);
+
+/**
+ * Validates a `0x480`-byte `NetworkInfo` received from a host. Returns 1 if sane, 0 otherwise
+ * (writing the reason into `why[wn]`). Disconnected node slots and trailing advertise bytes are zeroed.
+ *
+ * # Safety
+ * `info` must be null or readable and writable for `0x480` bytes; `why` must be null or writable for `wn` bytes.
+ */
+int pn_coop_ldn_info_sane(uint8_t *info,
+                          char *why,
+                          size_t wn);
+
+/**
+ * Evaluates an `nn::ldn::ScanFilter` (`0x60` bytes) against a `NetworkInfo` (`0x480` bytes).
+ * `lcid` replaces `~0u64` in the filter when non-zero. Returns 1 on match, 0 otherwise.
+ *
+ * # Safety
+ * `info` must be null or readable for `0x480` bytes; `filter` must be null or readable for `0x60` bytes.
+ */
+int pn_coop_ldn_filter_match(const uint8_t *info,
+                             const uint8_t *filter,
+                             uint64_t lcid);
 
 /**
  * Refills a per-second token bucket (thousandths of a token) and consumes `n` whole tokens if available.

@@ -12,7 +12,8 @@ Peanuts Co-op carries a game's local wireless mode between devices on the same n
 | `coop_plat.c` | sockets, threads, locks, time and randomness |
 | `coop_int.h` | what the files share; not for the host |
 
-Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust, `crates/rt-horizon/src/coop_auth.rs`, so a program that
+Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust (`crates/rt-horizon/src/coop_auth.rs`), and DNS-SD LAN discovery's TXT record parsing and encoding, host address ranking, candidate assembly and name checks are in Rust (`crates/rt-horizon/src/coop_disc.rs`), so a program that
+Internet play's room code and message authentication (SHA-256, HMAC-SHA256, HKDF) are in Rust, `crates/rt-horizon/src/coop_auth.rs`, and `coop_ldn.c`'s pure LDN rules (address classification, config parsing, passphrase hash, node MAC, name sanitization, `0x480` `NetworkInfo` build/check and `ScanFilter` matching) are in `crates/rt-horizon/src/coop_ldn.rs`, so a program that
 builds these files links `librt_host.a` too.
 
 ## How it is used
@@ -50,7 +51,7 @@ builds these files links `librt_host.a` too.
 
 nn::ldn's SecurityConfig is 0x44 bytes: u16 SecurityMode, u16 PassphraseSize, u8 Passphrase[64], and only the first PassphraseSize bytes of
 the passphrase are the game's; the rest is whatever its buffer held. Host (`coop_ldn_create_network`) and station (`coop_ldn_connect`) hash
-the mode, the size and the first PassphraseSize bytes (at most 64) in a zeroed 0x44-byte buffer, through one helper (`sec_config_hash`).
+the mode, the size and the first PassphraseSize bytes (at most 64) in a zeroed 0x44-byte buffer, through one helper (`pn_coop_ldn_sec_config_hash` in `crates/rt-horizon/src/coop_ldn.rs`).
 Hashing all 0x44 bytes made two devices running the same game disagree: Mario Kart 8 Deluxe 4.0.1 sets 32 of the 64 bytes, the other 32
 differed between an AYN Thor and a Xiaomi 15, and every join came back `CONNECT_REJECTED` (0x86cb in the game). A config whose unused bytes
 are zero hashes the same either way, so other builds of the protocol agree for such games.
@@ -71,5 +72,8 @@ are zero hashes the same either way, so other builds of the protocol agree for s
 
 `python3 -m unittest tests/test_coop_auth_old_c.py`: internet play's room code, keys and tags against the C they replaced, and whole sessions on 127.0.0.1
 between a build with that C and one with the Rust, each as host and as visitor.
+`python3 -m unittest tests/test_coop_disc_old_c.py`: DNS-SD LAN discovery's TXT records, host address ranking, candidate selection and name checks against the C they replaced.
+
+`python3 -m unittest tests/test_coop_ldn_old_c.py`: `coop_ldn.rs` against the C helpers it replaced from `coop_ldn.c`.
 
 `LICENSE` is in this folder. The relay UDP extension parts come from Recompia (GPL-3.0); the folder ships as part of the GPL-3.0-or-later APK.
