@@ -21,15 +21,13 @@ static void guest_main(void) {
     const PnDecoderMain *decoder = m == end ? NULL : &(PnDecoderMain){{m->base, m->text_end, m->ro_off, m->data_off}, module_sym(m, "LZ5_decompress_safe")};
     pn_hz_decoder_run(decoder, false);   // DM_OODLE_SERVE tool mode: the game's own Oodle decoder over stdin / stdout (rt-horizon/src/decoder_run.rs, exits when the input ends)
     uint32_t hmain = svc_thread_main_init();   // Main thread handle: x0 of nnosInitialize (stored in an sdk global, used by ThreadManagerImplByHorizon); x1 = pointer to the argument area
-    // Copy Start step by step: _init_libc1 = __nnmusl_init_locks (initializes the stdio etc. locks as recursive locks; skipping it self-deadlocks on nested locking in putc) + __init_ssp.
-    // The three callbacks passed in by rtld: A only sets an rtld flag (skipped), B = each module's DT_INIT (before nnMain), C = destructors (not done)
+    // As Start does: _init_libc1 = __nnmusl_init_locks (makes the stdio locks recursive; without it putc deadlocks) + __init_ssp. Of rtld's three callbacks only B, each module's DT_INIT, is needed (A sets an rtld flag, C runs destructors)
     ((fn0)req("_init_libc0"))();
     LOG(">>> nnosInitialize"); ((fn2)req("nnosInitialize"))(hmain, 0);
     { void dm_legacy_stack_region(void); dm_legacy_stack_region(); }   // redirect a legacy fixed stack range after Horizon initialization
     ((fn0)req("_init_libc1"))();
     LOG(">>> nninitInitializeSdkModule"); ((fn0)req("nninitInitializeSdkModule"))();
-    // The game arguments are in place before nninitStartup, as on hardware (nn::os takes them from the process argument area in nnosInitialize): Unreal Engine's nninitStartup
-    // (Octopath Traveler 0, main+0x12afc) reads -SwitchVirtualAddressSpaceSize= and its other memory options there
+    // The game arguments are in place before nninitStartup, as on hardware: Unreal Engine's (Octopath Traveler 0, main+0x12afc) reads its memory options there (-SwitchVirtualAddressSpaceSize=)
     ((fnp)req("_ZN2nn2os11SetHostArgcEi"))((void *)(uint64_t)g_argc);
     ((fnp)req("_ZN2nn2os11SetHostArgvEPPc"))(g_argv);
     LOG(">>> nninitStartup"); ((fn0)req("nninitStartup"))();
@@ -92,8 +90,7 @@ static void host_preload(int argc, char **argv) {
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
-    // Time zone: nn::time::ToCalendarTime (hle_time.c) and the guest libc's localtime_r / mktime (hle_table.c) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME
-    // pins it to UTC: a replay must convert to the same calendar time on every machine
+    // Time zone: nn::time::ToCalendarTime (hle_time.c) and the guest libc's localtime_r / mktime (hle_table.c) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
     if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
     // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
     struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {

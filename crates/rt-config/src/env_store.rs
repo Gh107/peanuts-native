@@ -395,7 +395,9 @@ pub fn ue_malloc_rows() -> Option<&'static CStr> {
 /// game's, so nothing is allocated here.
 pub fn ue_free_check() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| pn_env_get("DM_UE_FREE_CHECK").is_some_and(|v| v.to_bytes().starts_with(b"1")))
+    *ON.get_or_init(|| {
+        pn_env_get("DM_UE_FREE_CHECK").is_some_and(|v| v.to_bytes().starts_with(b"1"))
+    })
 }
 
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or

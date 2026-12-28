@@ -901,7 +901,10 @@ unsafe impl Sync for ForceEntry {}
 /// to it, so that every host has it.
 #[used]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,swforce"))]
-#[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = "swforce"))]
+#[cfg_attr(
+    all(unix, not(target_vendor = "apple")),
+    unsafe(link_section = "swforce")
+)]
 static SET_TLS_ALLOCATOR: ForceEntry = ForceEntry {
     name: SET_TLS_NAME.as_ptr(),
     hook: set_tls_allocator as *const c_void,

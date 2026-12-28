@@ -2,6 +2,7 @@
 """Unreal Engine's allocator (rt-horizon ue_malloc) against the C of engine/host/hle_uemalloc.c and ue_malloc_row.h it was ported from (crates/rt-horizon/tests/old_c)."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ else:
     from native_tools import HOST_CC, ROOT, host_hal_lib, run_native
 
 
+@unittest.skipIf(sys.platform == "win32" or not HOST_CC, "requires a Unix C compiler")
 class TestUeMallocOldC(unittest.TestCase):
     def test_same_rows_and_vtables_as_the_old_c(self) -> None:
         # compare_ue_malloc.c by its full path: run_native looks in tests/native
