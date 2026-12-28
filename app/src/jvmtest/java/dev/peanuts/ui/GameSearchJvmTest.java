@@ -84,6 +84,10 @@ public final class GameSearchJvmTest {
         eq("[Mario Kart 8 Deluxe (DLC)]", find(SMALL, "0100152000023001"));
         eq("[Mario Kart 8 Deluxe (ID)]", find(SMALL, "01001520"));
         eq("[] unknown", find(SMALL, "0100ABCDEF012000"));
+        eq("[] unknown", find(SMALL, "0400ABCDEF012000"));   // a Switch 2 game's
+        List<GameSearch.Game> two = Arrays.asList(g("0400ABCDEF012000", "Second", "", 0));
+        eq("[Second (ID)]", find(two, "0400ABCDEF012000"));
+        eq("[Second (ID)]", find(two, "0400abcd"));
         // a file name: its title ID and its version
         eq("[Mario Kart 8 Deluxe (UPDATE v1441792)]", find(SMALL, "Mario Kart 8 Deluxe [0100152000022800][v1441792].nsp"));
         GameSearch.Hit h = GameSearch.find(SMALL, "[0100152000022800][v1376256].nsp").hits.get(0);

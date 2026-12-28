@@ -30,7 +30,7 @@ public final class FrontendMedia {
     private static final List<String> ESDE = Arrays.asList("covers", "fanart", "titlescreens", "marquees", "miximages");
     private static final List<String> COCOON = Arrays.asList("icon", "hero", "screenshot_title", "screenshot_gameplay", "logo");
     private static final List<String> NEOSTATION = Arrays.asList("box2d", "fanarts", "wheels");
-    private static final Pattern ID = Pattern.compile("(?i)(?<![0-9a-f])(01[0-9a-f]{14})(?![0-9a-f])");
+    private static final Pattern ID = Pattern.compile("(?i)(?<![0-9a-f])(0[14][0-9a-f]{14})(?![0-9a-f])");
 
     /** The folder with the Switch's picture types: picked/downloaded_media/switch, picked/switch or picked itself; null when none of them has one */
     public static File systemDir(File picked) {

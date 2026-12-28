@@ -3334,6 +3334,7 @@ public final class Library {
             Map<String, dev.peanuts.build.PnkFeedClient.FeedEntry> feedUpdates = new HashMap<>();
             dev.peanuts.build.PnkFeedClient.FeedSnapshot snap = dev.peanuts.build.PnkFeedClient.readCachedSnapshot(a);
             KitsUi.cacheSnapshot(snap);
+            dev.peanuts.build.KitSources.load(a);   // a game's page asks what they have on the main thread
             Map<String, dev.peanuts.build.PnkFeedClient.FeedEntry> byId = new HashMap<>();
             for (dev.peanuts.build.PnkFeedClient.FeedEntry e : snap.entries) {
                 if (e.titleId == null || e.titleId.isEmpty() || "fixes".equalsIgnoreCase(e.titleId)) continue;

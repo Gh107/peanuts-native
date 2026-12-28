@@ -45,6 +45,9 @@ public final class PnkPerfPresetsJvmTest {
                 "DM_RES_SCALE",
                 "DM_FPS_LIMIT",
                 "DM_VK_POOL_BLOCKS",
+                "DM_VK_EVENT_WAIT",
+                "DM_VK_NDSR_INPUT",
+                "DM_VK_PLACE_PART_MB",
                 "DM_VK_PRESENT_SGSR")) {
             check(PnkStore.RUNTIME_LEGACY_ENV_ALLOWLIST.contains(key),
                     "allowlist missing verified key: " + key);
@@ -92,7 +95,7 @@ public final class PnkPerfPresetsJvmTest {
         check(lines.contains("DM_MEM_FILEBACK=1"), "policy ram_saver must beat stale DM_MEM_FILEBACK=0: " + lines);
         check(!lines.contains("DM_MEM_FILEBACK=0"), "stale DM_MEM_FILEBACK=0 must not be emitted: " + lines);
         check(lines.contains("DM_VK_TS_GAIN=53"), "allowlisted DM_VK_TS_GAIN emitted: " + lines);
-        check(lines.contains("DM_VK_POOL_BLOCKS=0"), "conditional driver_id=18 rule must not override legacy_env: " + lines);
+        check(lines.contains("DM_VK_POOL_BLOCKS=1"), "RAM saver takes precedence over legacy pool settings: " + lines);
         check(lines.contains("DM_RES_SCALE=0.75"), "allowlisted DM_RES_SCALE emitted: " + lines);
         for (String l : lines) {
             check(!l.startsWith("DM_SAVE="), "DM_SAVE must never be emitted: " + l);
@@ -102,6 +105,7 @@ public final class PnkPerfPresetsJvmTest {
         // User alreadySet overrides ALWAYS win over driver_rules, policies, and legacy_env.
         Set<String> userSet = new HashSet<>(Arrays.asList("DM_VK_OCCLUSION", "DM_FPS_LIMIT", "DM_VK_PUSH_DELTA"));
         List<String> overridden = PnkStore.parseRuntimeEnvLines(tomlInline, userSet, true);
+        check(overridden.contains("DM_VK_POOL_BLOCKS=0"), "without RAM saver the conditional driver rule must leave legacy_env alone: " + overridden);
         for (String l : overridden) {
             check(!l.startsWith("DM_VK_OCCLUSION="), "user override must block DM_VK_OCCLUSION: " + l);
             check(!l.startsWith("DM_FPS_LIMIT="), "user override must block DM_FPS_LIMIT: " + l);
@@ -283,6 +287,8 @@ public final class PnkPerfPresetsJvmTest {
                 "title_id\t0x" + id + "\n"
                 + "name\tUnsigned Adventure\n"
                 + "status\tplayable\n"
+                + "graphics_scale\t1920x1080\t0\thandheld\n"
+                + "graphics_scale\t1280x720\t2\thandheld\n"
                 + "scene_scale_palette\tPack/Bootup.pack.zs\tSceneParam\t0.75,0.5\n"
                 + "scene_output\t1280x720\t1280x720\tmeasured\n"
                 + "res_preset\tperformance\t1280x720\tfixed:540\tPerformance\n"
@@ -295,6 +301,8 @@ public final class PnkPerfPresetsJvmTest {
         Profile p = Profile.parse(table).get(0);
         check(ResPresets.presets(p).size() == 1 && "performance".equals(ResPresets.presets(p).get(0).id),
                 "unsigned kit keeps safe res_preset: " + p.presets);
+        check(p.resolutionEnv("1280x720").equals(java.util.List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")),
+                "unsigned kit keeps graphics_scale: " + p.resolutionEnv("1280x720"));
         List<SceneRes.Preset> scenes = SceneRes.presets(p);
         check(scenes.size() == 1 && !scenes.get(0).arg() && "540p".equals(scenes.get(0).name),
                 "unsigned kit must drop scene_arg while keeping safe scene_scale: " + scenes);

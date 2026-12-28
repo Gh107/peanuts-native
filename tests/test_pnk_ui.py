@@ -72,6 +72,18 @@ class SettingsAndFeedUi(unittest.TestCase):
         update = page[page.index('private void updateAll() {'):]
         self.assertIn('i.state == KitShelf.State.UPDATE)', update[:update.index('KitRow.start(')], 'Update all leaves a file\'s kit to its own question')
 
+    def test_a_source_s_kit_is_asked_about_as_a_file(self):
+        """A kit of a repository the player added takes the picked file's way: the same checks, the same question, never the signed kits' way"""
+        file, shelf, page = read_ui('KitFile.java'), read_ui('KitShelf.java'), read_ui('KitsPage.java')
+        fetch = file[file.index('        void download('):file.index('        private boolean another(')]
+        self.assertIn('kit(f);', fetch)
+        self.assertNotIn('put(', fetch)
+        self.assertIn('return now == State.NONE ? !own : now == State.FILE', shelf, 'never offered over a signed kit or the app\'s own tables')
+        self.assertIn('KitSourcesUi.open(this, this::load)', page)
+        self.assertIn('KitSources.refresh(c)', page)
+        self.assertNotIn('KitSources', read_ui('KitWork.java'), 'nothing brings a source\'s kit by itself')
+        self.assertIn('KitSources.now(titleId)', read_ui('GameSheet.java'))
+
     def test_two_pages_of_the_same_parts(self):
         page = read_ui('KitsPage.java')
         for word in ('"Check now"', '"Download"', '"Import a file"', '"Update all"', '"My games"', '"From a file "', '"Waiting "'):

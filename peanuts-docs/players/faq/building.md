@@ -331,6 +331,17 @@ change the game's code: the app refuses that without a signature.
   never replaces your file by itself. If both hold the same, there is nothing to build again.
 - **From a file** on the page lists the games that use one. Please say so in an issue about such a game.
 
+### Can I add another source of build kits?
+
+Yes. On Settings › App › **Build kits**, tap the link button at the top, then **Add a source**, and type a public GitHub repository as
+`owner/repository`. It needs a `SHA256SUMS` file that lists its `.pnk` kits.
+
+- A game of yours that has no signed kit then says which source has one. **Get** downloads it and asks you, as for a kit from a file.
+- **Check now** also looks at your sources. A newer kit shows as an update, and you take it yourself.
+- Tap a source in the list to remove it. The kits you use already stay.
+
+### Can I use an older `.zip` kit?
+
 An older `.zip` kit is offered the signed kit first too. Without one, the app can change the file into a `.pnk` on the device,
 which is then a kit from a file like any other. One that changes the game's code cannot be used that way.
 

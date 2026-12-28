@@ -152,6 +152,7 @@ public final class GameSheet {
             dev.peanuts.build.PnkFeedClient.FeedEntry fe = KitsUi.cachedEntry(titleId);
             if (KitsUi.pnkCanDownload(fe)) return "Kit available";
             if (fe != null && !fe.compatible) return KitsUi.pnkImpactBadge(fe);
+            if (sourceKit(fe) != null) return "Kit available, not signed";
             return a.getString(R.string.kit_required);
         }
         Library lib = Library.now();
@@ -218,6 +219,13 @@ public final class GameSheet {
                 p.line = KitsUi.pnkImpactDetail(fe);
                 p.icon = R.drawable.ic_build;
                 p.run = () -> KitsUi.downloadPnkUpdate(a, fe, this::afterPnkImported);
+                return p;
+            }
+            dev.peanuts.build.KitSources.Kit s = sourceKit(fe);
+            if (s != null) {
+                p.label = "Get kit";
+                p.line = "From " + s.source + ", not signed";
+                p.run = () -> KitFile.fetch(a, s, this::afterPnkImported);
                 return p;
             }
             p.label = "Import .pnk kit";
@@ -455,6 +463,14 @@ public final class GameSheet {
         }
         if (unknown()) {
             PUi.add(box, info(Upstream.profileMissing(title.titleId, title.name)), 4);
+            dev.peanuts.build.KitSources.Kit s = sourceKit(KitsUi.cachedEntry(titleId));
+            if (s != null) {
+                LinearLayout k = card();
+                k.addView(PUi.heading(a, "Kit " + s.version + " from " + s.source));
+                PUi.add(k, PUi.body(a, "A source you added has a kit for this game. It is not signed, so the app asks you before it is used."), 6);
+                PUi.add(k, PUi.button(a, "Get kit", PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> KitFile.fetch(a, s, this::afterPnkImported))), 12, PUi.wrap());
+                PUi.add(box, k, 12);
+            }
             LinearLayout c = card();
             c.addView(PUi.heading(a, "Import a .pnk kit"));
             PUi.add(c, PUi.body(a, "Add support for this game from a .pnk kit file without updating or restarting the app."), 6);
@@ -504,6 +520,9 @@ public final class GameSheet {
         // the quiet ways
         quiet(building, title.base != null && title.base.canReimport());
     }
+
+    /** The kit a source the player added has of a game the feed has none of (one that waits for a newer app counts as one), else null */
+    private dev.peanuts.build.KitSources.Kit sourceKit(dev.peanuts.build.PnkFeedClient.FeedEntry fe) { return fe != null ? null : dev.peanuts.build.KitSources.now(titleId); }
 
     private int gap() { return box.getChildCount() == 0 ? 4 : 12; }
 

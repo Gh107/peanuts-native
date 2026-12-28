@@ -61,6 +61,9 @@ final class KitFile {
     /** A picked file whose picker was another's (Use a kit file). ended: once, whichever way it ends, also when nothing was taken: a mod's install waits for it (ModKitGet) */
     static void take(Activity a, Uri u, Runnable then, Runnable ended) { new Import(a, null, then, ended).read(u); }
 
+    /** The kit of a source the player added (KitSources): downloaded, then checked and asked about as a picked file is */
+    static void fetch(Activity a, dev.peanuts.build.KitSources.Kit k, Runnable then) { new Import(a, k.titleId, then, null).download(k); }
+
     /** What a file holds */
     enum What { PNK, OLD_KIT, MOD_KIT, COMPANION, DAMAGED, OTHER }
 
@@ -92,6 +95,7 @@ final class KitFile {
         private final String wanted;
         private final Runnable then;
         private String fileName = "";
+        private dev.peanuts.build.KitSources.Kit listing;
         private File file;
         private Steps steps;
         private volatile boolean stopped;
@@ -185,6 +189,23 @@ final class KitFile {
             });
         }
 
+        void download(dev.peanuts.build.KitSources.Kit k) {
+            fileName = k.fileName();
+            listing = k;
+            open("kit", "Getting the kit", fileName, "From " + k.source, true, "Downloading it", "Checking every part of it", "Looking for a signed one of this game");
+            work(() -> {
+                File f = dev.peanuts.build.KitSources.download(app, k, new PnkFeedClient.Progress() {
+                    @Override public void at(long done, long total) {}
+                    @Override public boolean stopped() { return stopped; }
+                });
+                file = f;
+                if (stopped) { drop(); return; }
+                step(1);
+                if (what(f) != What.PNK) throw new IOException("It is not a .pnk kit.");
+                kit(f);
+            });
+        }
+
         private boolean another(String id, String name) {
             if (wanted == null || wanted.equalsIgnoreCase(id)) return false;
             String want = name(wanted);
@@ -206,6 +227,8 @@ final class KitFile {
             PnkImporter.ProbeResult p = importer.probeKit(f);
             String id = p.titleId.toUpperCase(Locale.ROOT);
             if (another(id, p.name)) return;
+            if (listing != null && !listing.version.equals(p.version))
+                throw new IOException("The kit version does not match the version listed by " + listing.source + ".");
             boolean signed = p.tier.level < 2;
             String why = Kits.pnkCodeProblem(app, f, id, p.tier.level);
             if (why != null) {
@@ -268,6 +291,7 @@ final class KitFile {
             String[] signer = KitDetails.unknownSigner(p);
             KitAsk q = ask("warning", signer == null ? title : signer[0], p.name + ", build kit " + p.version);
             if (signer != null) q.say(signer[1]);
+            if (listing != null) q.say("It is from github.com/" + listing.source + ", a source you added.");
             about(q.say(say).card(false, "What it can do", KitAsk.UNSIGNED), p, details).trust()
                     .show("Use this kit", () -> put(p, true, keepOver), null, null, "Cancel", null);
         }

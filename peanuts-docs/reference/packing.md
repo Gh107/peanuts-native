@@ -1,5 +1,14 @@
 # Packing
 
+## Build kits
+
+### An unsigned kit loses its resolution preset at launch
+
+- **Symptom:** A game with an unsigned kit offers a resolution in Settings but starts without the selected graphics scale.
+- **Cause:** `PnkStore` discarded `graphics_scale` rows together with rows that request code patches.
+- **Fix:** Keep the scale rows that select `DM_GRAPHICS_SCALE` and `DM_OPMODE`. A `window_fn` patch still requires a verified kit.
+- **Found on:** Switch 2 build kits. The unsigned profile in `PnkPerfPresetsJvmTest` checks the launch values for 1280×720.
+
 ## Build tools
 
 ### Homebrew .NET is on PATH but apphosts cannot find the runtime

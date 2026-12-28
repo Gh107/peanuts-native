@@ -22,6 +22,7 @@ KIT_STAGE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitStage.java"
 KIT_RUN_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitRun.java"
 KIT_TEST_REPORT_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitTestReport.java"
 KIT_NOTES_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitNotes.java"
+KIT_SOURCES_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/KitSources.java"
 PNK_MIGRATION_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkMigration.java"
 
 sys.path.insert(0, str(ROOT / "tests"))
@@ -237,6 +238,35 @@ public final class PnkFeedClientJvmTest {
         Path root = Path.of(args[0]);
         Files.createDirectories(root);
         Context ctx = new Context(root.resolve("files").toFile(), root.resolve("cache").toFile());
+
+        // 0. The player's own kit sources (KitSources): what they typed, and what an index names.
+        for (String typed : new String[] {"Some-one/kits", " https://github.com/Some-one/kits ", "github.com/Some-one/kits.git", "https://github.com/Some-one/kits/tree/main/kits"})
+            check("Some-one/kits".equals(KitSources.parse(typed)), "source read: " + typed);
+        for (String typed : new String[] {null, "", "kits", "https://example.com/Some-one/kits", "a/..", "a b/c", "http://github.com/a/b", "a/b\nc", "example.com/a/b"})
+            check(KitSources.parse(typed) == null, "no source: " + typed);
+        String h1 = "a".repeat(64), h2 = "B".repeat(64);
+        java.util.Map<String, KitSources.Kit> listed = KitSources.read("a/b", h1 + "  kits/0400000000010000-0.9.0.pnk\r\n" + h2 + " *./kits/0400000000010000-0.10.0.pnk\n"
+                + h1 + "  0400486024dec000-1.0.pnk\n" + h1 + "  ../0400000000020000-1.0.0.pnk\n" + h1 + "  kits/../0400000000020000-1.0.0.pnk\n"
+                + h1 + "  kits/0400000000020000-1.0.0.zip\n" + "abc  0400000000020000-1.0.0.pnk\nREADME\n");
+        check(listed.size() == 2, "only the kits an index names inside its repository: " + listed.keySet());
+        KitSources.Kit found = listed.get("0400000000010000");
+        check(found.version.equals("0.10.0") && found.path.equals("kits/0400000000010000-0.10.0.pnk") && found.sha256.equals("b".repeat(64)), "the newest version of a game");
+        check(found.fileName().equals("0400000000010000-0.10.0.pnk"), "its file name");
+        check(KitSources.url(found.source, found.path).equals("https://raw.githubusercontent.com/a/b/HEAD/kits/0400000000010000-0.10.0.pnk"), "its address");
+        check(listed.containsKey("0400486024DEC000"), "title IDs in upper case");
+        check(KitSources.list(ctx).isEmpty() && KitSources.find(ctx, "0400000000010000") == null, "no source until the player adds one");
+        Path indexes = ctx.getFilesDir().toPath().resolve("peanuts/kit-sources");
+        Files.createDirectories(indexes);
+        Files.writeString(indexes.resolve("a~b.sums"), h1 + "  0400000000010000-0.10.0.pnk\n");
+        Files.writeString(indexes.resolve("c~d.sums"), h2 + "  0400000000010000-0.10.0.pnk\n" + h2 + "  0100000000010000-1.0.pnk\n");
+        Prefs.open(ctx, "kit_sources").edit().putString("list", "a/b\nc/d").commit();
+        KitSources.load(ctx);
+        check(KitSources.count(ctx, "c/d") == 2 && KitSources.now("0100000000010000") != null, "offline catalog includes both generations");
+        check(KitSources.now("0400000000010000").source.equals("a/b"), "first source wins a tie");
+        KitSources.remove(ctx, "a/b");
+        check(KitSources.now("0400000000010000").source.equals("c/d") && !Files.exists(indexes.resolve("a~b.sums")), "removal reveals the next source");
+        KitSources.remove(ctx, "c/d");
+        check(KitSources.now("0400000000010000") == null, "no stale offers after removal");
 
         // 1. HTTPS enforcement and https -> http redirect rejection as IOException.
         check("https://example.com/feed.json".equals(PnkFeedClient.requireHttpsUrl("https://example.com/feed.json")),
@@ -1065,6 +1095,7 @@ class PnkFeedClientTests(unittest.TestCase):
                 PNK_FEED_JAVA,
                 PNK_TRUST_JAVA,
                 PNK_FEED_CLIENT_JAVA,
+                KIT_SOURCES_JAVA,
                 PNK_MIGRATION_JAVA,
                 KIT_NOTES_JAVA,
                 KIT_STAGE_JAVA,
