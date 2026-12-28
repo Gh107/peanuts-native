@@ -182,6 +182,49 @@ unsafe fn kept(kept: *const c_void, at: usize, len: usize) -> Option<&'static Ra
         .or_else(|| find(at, len))
 }
 
+/// Splits `[at, at + len)`, which no single range holds, over the pools that lie side by side under it, front to back: `each`
+/// gets a range and its part, and ends the walk with false. Whether it came to the end; a hole ends it.
+///
+/// After nxnative's `nvn_dirty_since_cached` (`dm/gfx/nvn/nvn_dirty.c`).
+fn side_by_side(
+    at: usize,
+    len: usize,
+    mut each: impl FnMut(&'static Range, usize, usize) -> bool,
+) -> bool {
+    let Some(end) = at.checked_add(len) else {
+        return false;
+    };
+    let mut from = at;
+    while from < end {
+        // Of pools that share a page the one that reaches farthest, then as in `find`: protection and checks agree.
+        let mut here: Option<&'static Range> = None;
+        let rank = |r: &Range| (r.end(), std::cmp::Reverse(r.slot.load(Relaxed)));
+        index::over(from, from + 1, |r| {
+            if r.holds(from, 1) && here.is_none_or(|h| rank(h) < rank(r)) {
+                here = Some(r);
+            }
+        });
+        let Some(range) = here else { return false };
+        let to = range.end().min(end);
+        if to <= from || !each(range, from, to) {
+            return false;
+        }
+        from = to;
+    }
+    true
+}
+
+/// Whether nothing was written after `stamp` to a span over several pools. A pool that comes or goes during the look: no.
+fn clean_side_by_side(at: usize, len: usize, stamp: u64) -> bool {
+    // Keep the set of pools stable for the entire walk. Unrelated registrations
+    // must not make a clean span appear written.
+    let _held = LOCK.lock();
+    side_by_side(at, len, |range, from, to| {
+        let (first, last) = (range.page_of(from), range.page_of(to - 1));
+        stamp >= range.born.load(Relaxed) && written(range, first, last, stamp, false).is_none()
+    })
+}
+
 /// A range's unused slot.
 fn slot(held: &mut Held) -> Option<&'static Range> {
     if let Some(ended) = find_range(|r| !r.live.load(Acquire)) {
@@ -389,15 +432,26 @@ pub(crate) fn protect(at: usize, len: usize) {
     // The range must live until the last `mprotect`: its end makes the pages writable under the same lock. Before, a pool that ended
     // between the search and the first page was left read-only with nobody to release it.
     let mut held = LOCK.lock();
-    let Some(range) = find(at, len).filter(|_| len > 0) else {
+    if len == 0 {
         return;
+    }
+    let (mut failed, mut blocks, mut red) = (Failed::default(), false, None);
+    let mut part = |range: &'static Range, from: usize, to: usize| {
+        let calls = failed.calls;
+        let (first, last) = range.blocks(from, to);
+        blocks |= range.protect(first, last, &mut held, &mut failed);
+        if failed.calls > calls && !range.failed.swap(true, SeqCst) {
+            red.get_or_insert([&range.pool, &range.base, &range.end].map(|a| a.load(Relaxed)));
+        }
+        true
     };
-    let mut failed = Failed::default();
-    let (first, last) = range.blocks(at, at + len);
-    let blocks = range.protect(first, last, &mut held, &mut failed);
+    if let Some(range) = find(at, len) {
+        part(range, at, at + len);
+    } else if side_by_side(at, len, |_, _, _| true) {
+        // All the pools under it, or with a hole none: such a span counts as written at every check anyway.
+        side_by_side(at, len, part);
+    }
     let (regions, mask) = (held.first, held.block_mask);
-    let red = failed.calls > 0 && !range.failed.swap(true, SeqCst);
-    let of = [&range.pool, &range.base, &range.end].map(|a| a.load(Relaxed));
     drop(held);
     // Log lines take stderr's lock, which a thread that waits for the tracker may hold.
     if blocks {
@@ -406,7 +460,7 @@ pub(crate) fn protect(at: usize, len: usize) {
             (mask + 1) >> 10
         ));
     }
-    if red {
+    if let Some(of) = red {
         report::failed(&failed, of);
     }
     report::stuck();
@@ -662,9 +716,12 @@ pub unsafe extern "C" fn pn_mem_dirty_since_span(
     if len == 0 {
         return 0;
     }
+    if at.checked_add(len).is_none() {
+        return 1;
+    }
     // SAFETY: the caller's contract.
     let Some(range) = (unsafe { kept(span, at, len) }) else {
-        return 1;
+        return c_int::from(!clean_side_by_side(at, len, stamp));
     };
     if stamp < range.born.load(Relaxed) {
         return 1;

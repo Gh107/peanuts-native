@@ -35,12 +35,18 @@ int main(int argc, char **argv) {
         else if (what < 40) {   // an upload: stamp, protect, read
             unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = 1 + below(pool[i].n - off); uint8_t *at = pool[i].at + off; if (below(20) == 0) n += 3 * PAGE;
             tex[t].span = nvn_dirty_span(at, n); tex[t].at = at; tex[t].n = n; tex[t].stamp = nvn_dirty_now(); num(tex[t].span != NULL); num(tex[t].stamp);
-            nvn_dirty_protect(at, below(100) ? n : 0);
+            // Replay the old single-pool upload contract. It never protected a span
+            // crossing pools. dirty/tests.rs checks protection and writes across joins.
+            size_t protect = below(100) ? n : 0;
+            if (!protect || tex[t].span) nvn_dirty_protect(at, protect);
         } else if (what < 60) { for (unsigned k = (unsigned)below(6); k > 0; k--) { unsigned i = (unsigned)below(live); uint8_t *at = pool[i].at + below(pool[i].n); *(volatile uint8_t *)at = (uint8_t)step; } }
         else if (what < 70) { unsigned i = (unsigned)below(live); size_t off = below(pool[i].n), n = below(pool[i].n - off + 1) + (below(8) ? 0 : 5 * PAGE); fail = 0; if (prepare) prepare(pool[i].at + off, n); }
         else if (what < 92 && tex[t].at) {
             size_t off = below(tex[t].n), n = below(tex[t].n - off + 1), lo = 5, hi = 5; uint64_t stamp = tex[t].stamp - (below(10) ? 0 : below(tex[t].stamp + 1));
-            int whole = nvn_dirty_since(tex[t].at, tex[t].n, stamp), part = nvn_dirty_since_span(tex[t].span, tex[t].at + off, n, stamp), b = nvn_dirty_bounds_since(tex[t].span, tex[t].at + off, n, stamp, &lo, &hi);
+            // Recheck coverage since the pool may have been replaced since upload.
+            int whole = !nvn_dirty_span(tex[t].at, tex[t].n) || nvn_dirty_since(tex[t].at, tex[t].n, stamp);
+            int part = (n && !nvn_dirty_span(tex[t].at + off, n)) || nvn_dirty_since_span(tex[t].span, tex[t].at + off, n, stamp);
+            int b = nvn_dirty_bounds_since(tex[t].span, tex[t].at + off, n, stamp, &lo, &hi);
             num((uint64_t)whole); num((uint64_t)part); num((uint64_t)b); num(lo); num(hi); seen[whole != 0]++; seen[2 + (part != 0)]++;
         } else if (what < 94) { uint8_t *at = arena + below(pages) * PAGE; fail = 0; nvn_dirty_hold(at, below(60) * PAGE); num(nvn_dirty_now()); nvn_dirty_unhold(); }
         else if (what < 97 && tex[t].at) nvn_dirty_unprotect_unused(tex[t].at, tex[t].n);
