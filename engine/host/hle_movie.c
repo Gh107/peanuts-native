@@ -85,7 +85,7 @@ typedef struct {
     mavc *avc; int avc_drain; int64_t drain_pts; // H.264 (hle_movie_avc.c); avc_drain: the end-of-stream packet's output had a picture; the pictures still queued leave one per free slot, then an empty output with the
                                                  // end-of-stream flag and the packet's time (drain_pts)
     vpx_codec_ctx_t vpx; int vpx_on, red_dec, red_img;
-    int cs709, csfull, cs_known, cs_said;        // the colour space (0 BT.601, 1 BT.709, 2 BT.2020) and range the stream declares (md_colorspace); cs_known 0: none read yet; cs_said: the key last logged
+    _Atomic int cs, cs_said;                     // cs: the nv12-colorspace key the stream declares, 0 while none is read; written holding dmu, read by any thread (md_format); cs_said: the key last logged
     uint8_t *bgra; size_t bgra_cap;              // native-texture mode: the picture with red and blue swapped, for a BGRA8 / BGRX8 client texture (md_out_tex)
     // Vorbis: the identification and setup headers from Configure's MediaData ("csd-0", "csd-1", as with Android's MediaCodec), the decoder (opened at the first packet), channels / rate, Ogg page sequence
     uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb;
@@ -331,7 +331,7 @@ static int md_vpx(mdec_t *d, const uint8_t *p, int n, int slot) {
     size_t need = (size_t)d->w * d->h * (rgba ? 4 : 3) / (rgba ? 1 : 2);
     if (d->out[slot].cap < need) { free(d->out[slot].frm); d->out[slot].frm = malloc(need); d->out[slot].cap = need; }   // a Configure after Reset may change the size
     if (rgba) md_rgba(last, d->out[slot].frm, d->w, d->h); else md_nv12(last, d->out[slot].frm, d->w, d->h);
-    if (last->cs != VPX_CS_UNKNOWN) { d->cs709 = last->cs == VPX_CS_BT_2020 ? 2 : last->cs == VPX_CS_BT_709; d->csfull = last->range == VPX_CR_FULL_RANGE; d->cs_known = 1; }   // for nv12-colorspace (md_colorspace)
+    if (last->cs != VPX_CS_UNKNOWN) d->cs = pn_hz_movie_colorspace(last->cs == VPX_CS_BT_2020 ? 2 : last->cs == VPX_CS_BT_709, last->range == VPX_CR_FULL_RANGE);   // for nv12-colorspace (md_format)
     return 1;
 }
 // ---------- Vorbis ----------
@@ -415,15 +415,18 @@ static void md_aac_close(mdec_t *d) { pn_hz_aac_free(d->aac); d->aac = NULL; }
 // The H.264 decoder, made by Configure (when the stream's parameter sets come with it) or by the first packet; RGBA pictures in the native texture mode either way.
 // Absolum's movies bring csd-0 / csd-1 to Configure, and a decoder made there used to stay NV12: the frames' bytes went into the RGBA texture as they were
 static void md_avc_open(mdec_t *d) { if (!d->avc) { d->avc = mavc_new(); if (d->fmt == MD_FMT_ABGR) mavc_set_rgba(d->avc); } }
+// The key by the SPS the decoder has read last. The caller holds dmu: Stop frees the decoder
+static void md_avc_colour(mdec_t *d) { int matrix, full; d->cs = mavc_colour(d->avc, &matrix, &full) ? pn_hz_movie_colorspace(matrix, full) : 0; }
 // H.264: decode the packet (if any) and hand out the next picture in presentation order (with jflush every queued one in turn); 1 = a picture is in the slot, its time in jpts_out
 static int md_avc(mdec_t *d, const uint8_t *p, int n, int slot, int take_only) {
     md_avc_open(d);
+    if (!d->cs && !take_only && n > 0) { mavc_param_sets(d->avc, p, (size_t)n); md_avc_colour(d); }   // an SPS in the stream: known before its decoder opens, which takes many ms on a phone
     if (!take_only && n > 0) mavc_decode(d->avc, p, n, d->jpts);
     if (d->w <= 0 || d->h <= 0) return 0;
     size_t need = (size_t)d->w * d->h * (d->fmt == MD_FMT_ABGR ? 4 : 3) / (d->fmt == MD_FMT_ABGR ? 1 : 2);
     if (d->out[slot].cap < need) { free(d->out[slot].frm); d->out[slot].frm = malloc(need); d->out[slot].cap = need; }
     int got = mavc_take(d->avc, d->jflush, d->out[slot].frm, d->w, d->h, &d->jpts_out);
-    if (got) d->cs_known = mavc_colour(d->avc, &d->cs709, &d->csfull);   // for nv12-colorspace (md_colorspace): the SPS's colour space
+    if (got) md_avc_colour(d);
     return got;
 }
 static void md_close(mdec_t *d) { if (d->vpx_on) { vpx_codec_destroy(&d->vpx); d->vpx_on = 0; } if (d->vb) { stb_vorbis_close(d->vb); d->vb = NULL; } if (d->aac) md_aac_close(d); if (d->avc) { mavc_free(d->avc); d->avc = NULL; } }
@@ -653,13 +656,16 @@ HLE_FORCE("_ZN5movie7Decoder9ConfigureEPNS_9MediaDataE", "movie decoder configur
         MD_TRACE(d, 0, "Configure (%s): %d channels %d Hz, headers %d + %d bytes", d->type == MD_TYPE_AAC ? "AAC" : "Vorbis", ch, rate, d->vhdr_n[0], d->vhdr_n[1]);
         return 0;
     }
-    d->cs_known = 0;   // a new stream declares its own colour space (md_colorspace)
+    dm_host_lock(&d->dmu);   // the decoder's thread uses d->avc and d->cs
+    d->cs = 0;   // a new stream declares its own colour space (md_format)
     if (d->type == MD_TYPE_AVC && md) {   // SPS / PPS: csd-0 / csd-1 (Annex B, as Android's MediaCodec takes them) or, from this SDK's MP4 demuxer (Super Mario Odyssey), "avcc" = the avcC box
         md_avc_open(d);
         void *b = NULL;
         for (int k = 0; k < 2; k++) { char key[8]; snprintf(key, sizeof key, "csd-%d", k); if (G.find_buf(md, key, &b) && b && G.data(b) && G.size(b)) mavc_param_sets(d->avc, G.data(b), G.size(b)); }
         if (G.find_buf(md, "avcc", &b) && b && G.data(b) && G.size(b)) mavc_avcc(d->avc, G.data(b), G.size(b));
+        md_avc_colour(d);   // before the first picture
     }
+    pthread_mutex_unlock(&d->dmu);
     int w = 0, h = 0; if (md) { G.find_i32(md, "width", &w); G.find_i32(md, "height", &h); }
     dm_host_mutex_lock(&d->mu); if (w > 0 && h > 0 && !d->fmt_sent) { d->w = w; d->h = h; } pthread_mutex_unlock(&d->mu);
     MD_TRACE(d, 0, "Configure: MediaData width %d height %d", w, h);
@@ -812,10 +818,6 @@ HLE_FORCE("_ZN5movie7Decoder24AcquireOutputBufferIndexEPiPlPjS1_", "movie decode
 // 4 BT.709 full, 5 BT.2020 (the first four are the matrices of Kirby Star Allies' movie player, main+0x1529d8 on 4.0.0a, which indexes them by the key minus 1). Without the key
 // FindInt32 leaves 0, and that player takes its default matrix, all zeros: every movie drew black, its sound playing. The stream's declared colour space and range (the
 // SPS's VUI for H.264, the VP9 header); a stream that declares none is BT.601 limited, as with the SDK's decoder, whatever its size
-static int md_colorspace(const mdec_t *d) {
-    if (!d->cs_known) return 1;
-    return d->cs709 == 2 ? 5 : (d->cs709 ? 3 : 1) + (d->csfull != 0);
-}
 static void md_format(mdec_t *d, void *md) {
     if (MD_AUDIO(d)) { G.set_i32(md, "channel-count", d->ch > 0 ? d->ch : 2); G.set_i32(md, "sample-rate", d->rate > 0 ? d->rate : 48000); return; }
     int w, h, stride, slice; md_dims(d, &w, &h, &stride, &slice);
@@ -828,10 +830,9 @@ static void md_format(mdec_t *d, void *md) {
     // every chroma row was read from the first one (a grey movie with vertical bands). The picture size again, as the SDK's DecoderImpl::GetOutputBufferFormatFromDecoder
     // (SDK 19 subsdk0+0x121f50) also sets it
     G.set_i32(md, "nv12-uv-stride", stride); G.set_i32(md, "nv12-width", w); G.set_i32(md, "nv12-height", h);
-    if (!d->cs_known && d->avc) d->cs_known = mavc_colour(d->avc, &d->cs709, &d->csfull);   // an SPS from Configure, before the first picture
     int ov = DM_GAME_MOVIE_NV12_COLORSPACE;   // game.tsv movie_nv12_colorspace
-    int cs = ov ? ov : md_colorspace(d); G.set_i32(md, "nv12-colorspace", cs);   // md_colorspace
-    if (cs != d->cs_said) { d->cs_said = cs; LOG("[movie] nv12-colorspace %d (%s)", cs, ov ? "from profile movie_nv12_colorspace" : d->cs_known ? "as the stream declares" : "the stream declares none: BT.601 limited"); }
+    int known = d->cs, cs = ov ? ov : known ? known : 1; G.set_i32(md, "nv12-colorspace", cs);
+    if (atomic_exchange(&d->cs_said, cs) != cs) { LOG("[movie] nv12-colorspace %d (%s)", cs, ov ? "from profile movie_nv12_colorspace" : known ? "as the stream declares" : "the stream declares none: BT.601 limited"); }
 }
 HLE_FORCE("_ZN5movie7Decoder15GetOutputFormatEPNS_9MediaDataE", "movie decoder: output format (NV12)", int, h_movie_OutFmt, void **self, void *md) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;

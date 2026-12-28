@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rule is based on igawa6's C implementation in engine/host/movie_vui.h.
-//! The colour space an H.264 stream declares in its SPS's VUI, for the movie key `nv12-colorspace` (`hle_movie.c`
-//! `md_colorspace`), by the rule of the SDK's own decoder.
+//! The colour space an H.264 stream declares in its SPS's VUI, and the movie key `nv12-colorspace` (`hle_movie.c`
+//! `md_format`) of a declared one, by the rule of the SDK's own decoder.
 //!
 //! Read in Kirby Star Allies 4.0.0a's subsdk0 (NintendoSDK_movie, SDK 4.4.1): NVMM's decoder picks an NvColorSpace in
 //! `cbBeginSequence` (+0x62f80): BT.709 only when the stream declares matrix_coefficients 1, colour_primaries 1 and
@@ -187,6 +187,17 @@ pub unsafe extern "C" fn pn_hz_movie_h264_colour(
     true
 }
 
+/// The key `nv12-colorspace` of a declared colour space: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020; `full` not 0 for the full range,
+/// which BT.2020 has no key of its own for. Never 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_movie_colorspace(matrix: i32, full: i32) -> i32 {
+    match matrix {
+        2 => 5,
+        0 => 1 + i32::from(full != 0),
+        _ => 3 + i32::from(full != 0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +360,13 @@ mod tests {
         w.u(100, 8).u(0, 16).ue(0).ue(1).ue(0).ue(0).u(0, 1).u(1, 1);
         w.u(1, 1).ue(5).u(0, 31).u(1, 1).u(0x7fff_fffe, 31);
         let _ = sps_colour(&w.nal());
+    }
+
+    #[test]
+    fn the_key_of_every_colour_space() {
+        let keys = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]
+            .map(|(matrix, full)| pn_hz_movie_colorspace(matrix, full));
+        assert_eq!(keys, [1, 2, 3, 4, 5, 5]);
     }
 
     #[test]

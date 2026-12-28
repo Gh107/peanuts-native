@@ -16,6 +16,7 @@ static int fails;
 
 // ---- The host around the two files ----
 struct dm_flags g_flag;
+dm_game_profile_t g_profile;
 __thread _Atomic int dm_host_work;
 uint64_t now_ns(void) { return 1000000000ull; }
 void *guest_sym(const char *n) { (void)n; return NULL; }
@@ -45,16 +46,19 @@ const char *vpx_codec_version_str(void) { return "none"; }
 const char *vpx_codec_err_to_string(vpx_codec_err_t e) { (void)e; return "none"; }
 const char *vpx_codec_error(const vpx_codec_ctx_t *c) { (void)c; return "none"; }
 const char *vpx_codec_error_detail(const vpx_codec_ctx_t *c) { (void)c; return NULL; }
-mavc *mavc_new(void) { return NULL; }
-void mavc_free(mavc *a) { (void)a; }
+// the AVC one says whether its owner's dmu is held: Stop frees it on another thread
+static struct { mdec_t *of; int sps, known, matrix, full, picture, open, unheld, cs; } avc;   // sps: what it is given holds a readable one; cs: the key when the last packet reached the decoder
+static void avc_held(void) { if (!pthread_mutex_trylock(&avc.of->dmu)) { avc.unheld++; pthread_mutex_unlock(&avc.of->dmu); } }
+mavc *mavc_new(void) { avc_held(); avc.open++; return (mavc *)&avc; }
+void mavc_free(mavc *a) { (void)a; avc_held(); avc.open--; }
 void mavc_drop(mavc *a) { (void)a; }
 void mavc_set_rgba(mavc *a) { (void)a; }
-void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { (void)a, (void)p, (void)n; }
+void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { (void)a, (void)p, (void)n; avc_held(); avc.known = avc.sps; }
 void mavc_avcc(mavc *a, const uint8_t *p, size_t n) { (void)a, (void)p, (void)n; }
-int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t t) { (void)a, (void)p, (void)n, (void)t; return 0; }
-int mavc_take(mavc *a, int f, uint8_t *d, int w, int h, int64_t *t) { (void)a, (void)f, (void)d, (void)w, (void)h, (void)t; return 0; }
+int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t t) { (void)a, (void)p, (void)n, (void)t; avc.cs = avc.of->cs; avc.known = avc.sps; return 0; }
+int mavc_take(mavc *a, int f, uint8_t *d, int w, int h, int64_t *t) { (void)a, (void)f, (void)d, (void)w, (void)h, (void)t; return avc.picture; }
 int mavc_queued(const mavc *a) { (void)a; return 0; }
-int mavc_colour(const mavc *a, int *m, int *f) { (void)a, (void)m, (void)f; return 0; }
+int mavc_colour(const mavc *a, int *m, int *f) { (void)a; avc_held(); if (avc.known) *m = avc.matrix, *f = avc.full; return avc.known; }
 const char *dav1d_version(void) { return "none"; }
 void dav1d_default_settings(Dav1dSettings *s) { memset(s, 0, sizeof *s); }
 int dav1d_open(Dav1dContext **c, const Dav1dSettings *s) { (void)c, (void)s; return -1; }
@@ -120,6 +124,39 @@ static void sizes(void) {
     sent("a VP8 key frame", MD_TYPE_VP8, vp8, sizeof vp8, 320, 180);
     for (int n = 1; n < 9; n++) sent("a VP9 key frame cut short", MD_TYPE_VP9, vp9, n, 1920, 1080);   // as with any stream that gives no size
     for (int n = 1; n < 10; n++) sent("a VP8 key frame cut short", MD_TYPE_VP8, vp8, n, 1920, 1080);
+}
+
+// ---- The colour space of an H.264 stream ----
+static int colorspace, has_sets;
+static void set_i32(void *md, const char *k, int v) { (void)md; if (!strcmp(k, "nv12-colorspace")) colorspace = v; }
+static void set_rect(void *md, const char *k, int l, int t, int r, int b) { (void)md, (void)k, (void)l, (void)t, (void)r, (void)b; }
+static int find_i32(const void *md, const char *k, int *v) { (void)md, (void)k, (void)v; return 0; }
+static int find_buf(const void *md, const char *k, void **b) { (void)md; *b = &has_sets; return has_sets && !strcmp(k, "csd-0"); }
+static void *data(const void *b) { return (void *)b; }
+static size_t size(const void *b) { (void)b; return 1; }
+static int says(void **self) { colorspace = -1; h_movie_OutFmt(self, self); return colorspace; }
+static void packet(mdec_t *d, int sps, int matrix, int full, int picture) {   // as md_pump: one packet, holding dmu
+    avc.sps = sps; avc.matrix = matrix; avc.full = full; avc.picture = picture;
+    pthread_mutex_lock(&d->dmu); md_avc(d, (const uint8_t *)"", 1, 0, 0); pthread_mutex_unlock(&d->dmu);
+}
+static void colours(void) {
+    G.set_i32 = set_i32; G.set_rect = set_rect; G.find_i32 = find_i32; G.find_buf = find_buf; G.data = data; G.size = size;
+    mdec_t d = { .type = MD_TYPE_AVC, .fmt = MD_FMT_NV12, .w = 16, .h = 16 };
+    pthread_mutex_init(&d.mu, NULL); pthread_mutex_init(&d.dmu, NULL);
+    void *self[2] = { NULL, &d };
+    avc.of = &d; avc.sps = avc.matrix = avc.full = 1;
+    CHECK(says(self) == 1, "no decoder yet: %d", colorspace);
+    has_sets = 1; h_movie_Configure(self, self);
+    CHECK(says(self) == 4, "the SPS Configure brings, before any packet: %d", colorspace);
+    has_sets = avc.known = 0; h_movie_Configure(self, self);
+    CHECK(says(self) == 1, "a new stream without one: %d", colorspace);
+    packet(&d, 1, 1, 0, 0); CHECK(says(self) == 3 && avc.cs == 3, "an SPS in the first packet, before it is decoded: %d, then %d", avc.cs, colorspace);
+    packet(&d, 1, 2, 1, 0); CHECK(says(self) == 3, "the next SPS waits for a picture: %d", colorspace);
+    packet(&d, 1, 2, 1, 1); CHECK(says(self) == 5, "and comes with it: %d", colorspace);
+    packet(&d, 0, 0, 0, 1); CHECK(says(self) == 1, "an SPS that cannot be read: %d", colorspace);
+    pthread_mutex_lock(&d.dmu); md_close(&d); pthread_mutex_unlock(&d.dmu);
+    CHECK(says(self) == 1 && !avc.open && !avc.unheld, "after Stop: %d, %d open, %d calls without dmu", colorspace, avc.open, avc.unheld);
+    free(d.out[0].frm);
 }
 
 // ---- Vorbis: one channel, both block sizes 64, an all-zero residue ----
@@ -203,6 +240,7 @@ static void av1(void) {
 
 int main(void) {
     sizes();
+    colours();
     vorbis();
     av1();
     printf("movie streams: %s\n", fails ? "FAILED" : "ok");
