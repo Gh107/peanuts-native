@@ -528,6 +528,19 @@ pub fn pn_guard_enter(phase: u32) {
     }
 }
 
+/// No worker started. Lift the mark without counting a clean run.
+pub fn cancel_phase(phase: u32) {
+    let Ok(mut g) = GUARD.lock() else { return };
+    let Some(l) = g.as_mut() else { return };
+    if l.held == Some(phase) {
+        l.held = None;
+    }
+    if l.state.open == Some(phase) {
+        l.state.open = None;
+        save(&l.path, &l.state);
+    }
+}
+
 /// Unmarks `phase`; returns true when the next start will try a step higher, its log line in `pn_guard_line`.
 pub fn pn_guard_leave(phase: u32) -> bool {
     let Ok(mut g) = GUARD.lock() else {
