@@ -47,6 +47,45 @@ def _init_temp_repo(files: dict[str, bytes]) -> Path:
 
 
 class CorePurityTests(unittest.TestCase):
+    def test_profile_moves_are_bound_to_the_retired_source_and_exact_call(self):
+        diff = """diff --git a/engine/host/main.c b/engine/host/main.c
+--- a/engine/host/main.c
++++ b/engine/host/main.c
+@@ -0,0 +1 @@
++pn_hz_host_os_init(DM_GAME_ENV);
+diff --git a/engine/host/hle_os.c b/engine/host/hle_os.c
+--- a/engine/host/hle_os.c
++++ /dev/null
+@@ -1,2 +0,0 @@
+-int a = DM_GAME_ENV;
+-log("DM_GAME_ENV");
+"""
+        scan = guard.scan_added_core_lines
+        call = "pn_hz_host_os_init(DM_GAME_ENV);"
+        self.assertEqual(scan(diff), [])
+        self.assertTrue(scan(diff.replace("hle_os.c", "other.c")))
+        self.assertTrue(scan(diff.replace("main.c", "other.c")))
+        for replacement in ("if (pn_enabled(DM_GAME_ENV)) run();",
+                            'if (getenv("DM_GAME_ENV")) run();',
+                            "pn_hz_host_os_init(DM_GAME_NEW);", call + "\n+" + call):
+            self.assertTrue(scan(diff.replace(call, replacement)), replacement)
+
+    def test_each_profile_move_is_limited_to_its_destination(self):
+        for source, entries in guard.PROFILE_MOVES.items():
+            for path, code in entries:
+                with self.subTest(source=source, code=code):
+                    diff = (f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                            f"@@ -0,0 +1 @@\n+{code}\ndiff --git a/{source} b/test.h\n"
+                            f"rename from {source}\nrename to crates/demo/tests/old_c/test.h\n")
+                    self.assertEqual(guard.scan_added_core_lines(diff), [])
+                    self.assertTrue(guard.scan_added_core_lines(diff.replace("tests/old_c", "src")))
+
+    def test_game_notes_are_docs_but_the_profile_is_not(self):
+        self.assertEqual(guard.classify_layer("games/README.md"), "docs")
+        self.assertEqual(guard.classify_layer("games/demo/README.md"), "docs")
+        self.assertEqual(guard.classify_layer("games/demo/game.tsv"), "games")
+
+
     def setUp(self) -> None:
         self.repos: list[Path] = []
 

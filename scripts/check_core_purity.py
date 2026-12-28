@@ -51,6 +51,36 @@ PER_GAME_DIFF_PATTERNS = PER_GAME_LITERAL_PATTERNS + (
     re.compile(r"\bDM_GAME_[A-Za-z0-9_]+"),
 )
 
+# Existing profile inputs passed to the replacement ABI. Match the complete
+# statement and destination only when the corresponding C implementation
+# disappears in the same diff. A new use of the same setting still fails.
+PROFILE_MOVES = {
+    "engine/host/hle_os.c": (
+        ("crates/rt-config/src/env_store.rs",
+         'pn_env_get("DM_GAME_ENV")'),
+        ("crates/rt-horizon/src/host_os/game_env.rs",
+         'Some(_) => "DM_GAME_ENV",'),
+        ("engine/host/main.c",
+         'pn_hz_host_os_init(DM_GAME_ENV);'),
+        ("engine/host/main.c",
+         'pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);'),
+    ),
+    "engine/host/hle_uecvar.c": (
+        ("engine/host/main.c",
+         'if (!n) n = pn_hz_pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);'),
+        ("engine/host/main.c",
+         'for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) pn_hz_ue_cvar_main(g_mod[i].base, g_mod[i].ue_cvar, (size_t)g_mod[i].n_ue_cvar, DM_GAME_UE_TEXTURE_POOL, pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, false), plat_mem_read, dm_guest_write_prepare);'),
+    ),
+    "engine/host/plat/movie_avc_android.c": (
+        ("engine/host/hle_movie_avc.h",
+         '#ifndef DM_GAME_AVC_LOW_LATENCY'),
+        ("engine/host/hle_movie_avc.h",
+         '#define DM_GAME_AVC_LOW_LATENCY 1'),
+        ("engine/host/hle_movie_avc.h",
+         '#define mavc_new() mavc_create(DM_GAME_AVC_LOW_LATENCY, pn_env_get("DM_AVC_REORDER_AUTO"), avc_sps_size, avc_sps_in_order, avc_sps_with_bound, avc_rm_start, avc_rm_picture, nx_nv12_to_rgba)'),
+    ),
+}
+
 CRLF_ALLOWED_EXTS = frozenset({".bat", ".ps1", ".cmd"})
 BINARY_EXTS = frozenset({
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".bmp", ".svgz",
@@ -94,6 +124,8 @@ def classify_layer(path: str) -> str:
         return "packer"
     if path.startswith("app/"):
         return "app"
+    if path.startswith("games/") and path.endswith("/README.md"):
+        return "docs"
     if path.startswith(("games/", "kits/games/", "kits/mods/")):
         return "games"
     if path.startswith("peanuts-docs/") or path.endswith(".md"):
@@ -153,6 +185,13 @@ def scan_added_core_lines(diff_text: str) -> list[str]:
     in_block = False
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
+    # Git may recognize the retired source as the old-C fixture in a test.
+    fixtures = set(re.findall(r"^rename from (.+)\nrename to (?:crates|engine)/.*/tests?/old_c/", diff_text, re.M))
+    moves = {
+        entry for source, entries in PROFILE_MOVES.items()
+        if source in fixtures or f"\n--- a/{source}\n+++ /dev/null\n" in diff_text
+        for entry in entries
+    }
     for raw in diff_text.splitlines():
         if raw.startswith("diff --git "):
             cur_path = None
@@ -172,7 +211,9 @@ def scan_added_core_lines(diff_text: str) -> list[str]:
         if raw.startswith("+") and not raw.startswith("+++"):
             code, in_block = strip_c_rust_comment(raw[1:], in_block)
             if code.strip():
-                hit = _detect_per_game_code(code, include_macro_names=True)
+                entry = (cur_path, code.strip())
+                hit = _detect_per_game_code(code, include_macro_names=entry not in moves)
+                moves.discard(entry)
                 if hit:
                     findings.append(
                         f"{cur_path}:{line_no}: {hit}. "
