@@ -229,12 +229,18 @@ impl Overlay {
             ));
         }
         if !turned.ready(gpu, host, target.format) {
+            if turned.waiting_for_format(target.format) {
+                return Ok(false);
+            }
             return Err(NO_LAYOUT);
         }
         if self.pipeline == 0 || self.format != target.format {
-            if self.pipeline != 0 {
-                gpu.queue_idle();
-                gpu.destroy_pipeline(std::mem::take(&mut self.pipeline));
+            if !super::passes::retire_pipeline(
+                &mut self.pipeline,
+                || gpu.queue_idle(),
+                |p| gpu.destroy_pipeline(p),
+            ) {
+                return Ok(false);
             }
             self.pipeline = turned
                 .pipeline(gpu, host, target.format, true)
@@ -242,8 +248,12 @@ impl Overlay {
             self.format = target.format;
         }
         if set != self.holds {
-            self.make_room(gpu, turned, need)
-                .map_err(|r| ("image or upload buffer", r))?;
+            if !self
+                .make_room(gpu, turned, need)
+                .map_err(|r| ("image or upload buffer", r))?
+            {
+                return Ok(false);
+            }
             if !self.upload(gpu, target) {
                 return Ok(false);
             }
@@ -256,17 +266,17 @@ impl Overlay {
 
     /// The image and the uploads for at least `need`, rounded up so that a block a few pixels wider does not make them
     /// again, which waits for the queue.
-    fn make_room(&mut self, gpu: &Gpu, turned: &Turned, need: [u32; 2]) -> Result<(), i32> {
+    fn make_room(&mut self, gpu: &Gpu, turned: &Turned, need: [u32; 2]) -> Result<bool, i32> {
         let [w, h] = self.size;
         if self.image != 0 && w >= need[0] && h >= need[1] {
-            return Ok(());
+            return Ok(true);
         }
         let size = [
             need[0].next_multiple_of(64).max(w),
             need[1].next_multiple_of(64).max(h),
         ];
-        if self.image != 0 {
-            gpu.queue_idle(); // earlier presents still read the old image
+        if self.image != 0 && !gpu.queue_idle() {
+            return Ok(false); // earlier presents still read the old image
         }
         self.free(gpu);
         if let Err(r) = self.make(gpu, turned, size) {
@@ -278,7 +288,7 @@ impl Overlay {
         self.size = size;
         self.fresh = true;
         self.holds = 0;
-        Ok(())
+        Ok(true)
     }
 
     fn make(&mut self, gpu: &Gpu, turned: &Turned, size: [u32; 2]) -> Result<(), i32> {

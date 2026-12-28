@@ -45,6 +45,15 @@ class FenceRing(unittest.TestCase):
         self.assertEqual(source.count(WAITS), 1)
         self.assertTrue(any(run.returncode for run in self.runs(source.replace(WAITS, "    "), range(1, 4))))
 
+    def test_framegen_teardown(self) -> None:
+        source = (ROOT / "engine/gfx/vk_android/vka_framegen.c").read_text("utf8")
+        with tempfile.TemporaryDirectory() as tmp:
+            code = between(source, "static uint64_t retry_teardown;", "// An output as a vka_img")
+            (Path(tmp) / "teardown.inc").write_text(code, encoding="utf8")
+            exe = Path(tmp) / "teardown"
+            subprocess.run([HOST_CC, ROOT / "tests/native/t_framegen_teardown.c", f"-I{tmp}", "-o", exe], check=True)
+            subprocess.run([exe], check=True)
+
     def test_the_queue_gets_idle_while_submissions_come_in(self) -> None:
         source = (ROOT / SOURCE).read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:

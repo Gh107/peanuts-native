@@ -231,9 +231,10 @@ impl Gpu {
         }
     }
 
-    fn queue_idle(&self) {
+    #[must_use]
+    fn queue_idle(&self) -> bool {
         // SAFETY: a plain call; it says itself when the queue hangs.
-        unsafe { (self.replay.queue_idle)() };
+        unsafe { (self.replay.queue_idle)() != 0 }
     }
 }
 

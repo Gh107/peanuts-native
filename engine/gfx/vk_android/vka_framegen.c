@@ -238,9 +238,17 @@ static int load(void) {
     return 0;
 }
 
-static void teardown(void) {
-    if (!F.built && !F.out[0]) return;
-    vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
+// A refused submit can leave even a built chain unusable. Keep its owner and
+// all references until idle, without spending the hang timeout every frame.
+static uint64_t retry_teardown;
+static int teardown(void) {
+    if (!F.built && !F.out[0]) return 1;
+    if (!vka_hung() && now_ns() < retry_teardown) return 0;
+    if (!vka_queue_idle() && !vka_hung()) {
+        retry_teardown = now_ns() + 1000000000ull;
+        return 0;
+    }
+    retry_teardown = 0;
     for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
     if (F.be) F.be->free();
     F.built = 0;
@@ -251,6 +259,7 @@ static void teardown(void) {
         F.out[i] = NULL;
     }
     pn_fg_pacer_init(&F.pacer); F.out_period = 0; F.longer_since = 0;
+    return 1;
 }
 
 // An output as a vka_img, so the present shows it as it shows the window texture (blit or the rotated copy) and keeps it alive while it reads it
@@ -289,7 +298,7 @@ static VkFormat own_fmt(const vka_img *im, int format) {
 }
 
 static int rebuild_now(VkExtent2D e, int flow) {
-    teardown();
+    if (!teardown()) return 0;
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; }
     if (!F.be->build(e, flow, F.out, F.out_view)) { teardown(); return 0; }
     F.built = 1;
@@ -377,12 +386,14 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
     int live = atomic_load(&g_live_ask);
+    if (retry_teardown && !teardown()) return 0;
     if (F.state && pn_fg_backend_switch(live, F.ask)) {   // another generator chosen in game: drop this one (or its failure) and pick again
         VLOG("frame generation: %s chosen in game (was %s)", pn_fg_backend_ask_name(live), F.be ? F.be->name : "unavailable");
-        teardown(); F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
+        if (!teardown()) return 0;
+        F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
     }
     if (!on) {
-        if (F.built) { teardown(); VLOG("frame generation off"); }
+        if (F.built && teardown()) { VLOG("frame generation off"); }
         // Off forgets a failure (LSFG without its DLL, say): the overlay and the panel say off, and the next on tries the choice again
         if (F.state < 0) { F.state = pn_fg_backend_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }
         atomic_store(&g_state, 0); reason("%s", "off");
@@ -438,7 +449,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
     if (!F.built || F.ext.width != e.width || F.ext.height != e.height || (F.be->uses_flow && F.flow != flow)) {
-        if (!rebuild(e, flow)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
+        if (!rebuild(e, flow)) { vka_tex_drop(im); if (retry_teardown) return 0; unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
     F.pacer.min_base = (float)FG_LIVE_U32(lsfg_min_fps, 30u);   // its floor (live)
