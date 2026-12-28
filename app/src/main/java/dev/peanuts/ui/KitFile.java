@@ -332,7 +332,8 @@ final class KitFile {
         private void lookAgain(File f, String id, String name) {
             open("folder", "An older kit file", name, null, true, "Looking for a signed kit of this game");
             work(() -> {
-                PnkFeedClient.syncFeedManual(app, null);
+                PnkFeedClient.FeedSnapshot s = PnkFeedClient.syncFeedManual(app, null);
+                if (s != null && s.signatureVerified) KitsUi.cacheSnapshot(s);
                 if (stopped) { drop(); return; }
                 older(f, id);
             });

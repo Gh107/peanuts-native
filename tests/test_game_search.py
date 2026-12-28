@@ -43,6 +43,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('for (PnkFeedClient.FeedEntry k : feed.entries)', cat, 'every game with a kit in the feed is listed')
         self.assertIn('all = out.isEmpty() ? own(c) : Collections.unmodifiableList(out);', cat, "the app's own list only until a feed was read")
         self.assertIn('PnkFeedClient.syncFeedManual(app, null)', (UI / 'AboutPage.java').read_text(encoding='utf-8'), 'Check now works while downloads are off')
+        kits_ui = (UI / 'KitsUi.java').read_text(encoding='utf-8')
+        self.assertIn('if (snap.signatureVerified && !snap.entries.isEmpty()) lastFetched = snap;', kits_ui, 'empty or unverified snapshots must not block About -> Games refresh')
+        for fname in ('KitsPage.java', 'KitFile.java', 'KitWork.java'):
+            src = (UI / fname).read_text(encoding='utf-8')
+            self.assertIn('KitsUi.cacheSnapshot(', src, f'{fname} caches verified feed sync snapshots')
 
     def test_page(self):
         self.assertRegex((APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8'), r'<activity android:name="dev\.peanuts\.ui\.GameCatalogPage"[^\n]*android:exported="false"')

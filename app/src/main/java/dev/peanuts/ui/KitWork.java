@@ -156,7 +156,11 @@ public final class KitWork {
         Context app = c.getApplicationContext();
         String id = PnkStore.requireTitleId(titleId);
         PnkFeedClient.FeedEntry e = PnkFeedClient.entryFor(app, id);
-        if (e == null) { PnkFeedClient.syncFeed(app, p); e = PnkFeedClient.entryFor(app, id); }
+        if (e == null) {
+            PnkFeedClient.FeedSnapshot s = PnkFeedClient.syncFeed(app, p);
+            if (s != null && s.signatureVerified) KitsUi.cacheSnapshot(s);
+            e = PnkFeedClient.entryFor(app, id);
+        }
         String left = e == null ? PnkFeedClient.skipped(app, id) : null;
         if (e == null || e.newest() == null) throw new IOException(left == null ? "the feed has no kit of it for this app" : "this app cannot read its entry in the feed: " + left);
         bring(app, id, e.newest(), p, () -> { });

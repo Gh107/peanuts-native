@@ -317,6 +317,7 @@ public final class KitsPage extends Activity {
                 PnkFeedClient.FeedSnapshot s = PnkFeedClient.syncFeedManual(c, null);
                 ok = s.signatureVerified;   // a verified list may come with a note about the trust lists: logged below
                 why = s.error;
+                if (ok) KitsUi.cacheSnapshot(s);
             }
             String reason = why;
             boolean net = ok || online(c);

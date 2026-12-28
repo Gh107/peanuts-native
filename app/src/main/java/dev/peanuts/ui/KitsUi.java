@@ -301,7 +301,7 @@ final class KitsUi {
         }
         synchronized (CACHE_LOCK) {
             cachedSnapshot = snap;
-            lastFetched = snap;
+            if (snap.signatureVerified && !snap.entries.isEmpty()) lastFetched = snap;
             cachedEntries = Collections.unmodifiableMap(nextEntries);
             cachedAt = Collections.unmodifiableMap(nextAt);
         }
