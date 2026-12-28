@@ -708,12 +708,12 @@ fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
     assert_eq!(pn_hal_live_staging_burst_pct(), 100);
 
     // Hysteresis band keeps onTrimMemory latched even above tight_enter until tight_enter + margin.
-    // For 12000 MiB: tight_enter = 960, margin = 480, exit band = 1440.
+    // For 12000 MiB: tight_enter = 1200 (10%), margin = 480, exit band = 1680.
     pn_hal_live_reset();
     pn_hal_os_trim(15);
     let g_band = pn_hal_os_trim_gen();
     for _ in 0..5 {
-        let _ = step(1200, 12000);
+        let _ = step(1300, 12000);
         assert_eq!(pn_hal_os_trim_level(), 15);
         assert_eq!(pn_hal_os_trim_gen(), g_band);
     }
@@ -734,7 +734,7 @@ fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
     pn_hal_os_trim(15);
     let g_low = pn_hal_os_trim_gen();
     for _ in 0..5 {
-        // 900 MiB on 12000 MiB is below tight_enter (960 MiB).
+        // 900 MiB on 12000 MiB is below tight_enter (1200 MiB).
         let _ = step(900, 12000);
         assert_eq!(pn_hal_os_trim_level(), 15);
         assert_eq!(pn_hal_os_trim_gen(), g_low);
