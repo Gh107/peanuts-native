@@ -64,6 +64,7 @@ public final class Hud {
     /** A line's switch. A line that had none of its own follows the one it came with until Custom sets it (HudSettings.PARENT: 1% low the graph's, the frame time the frame rate's) */
     static boolean item(Context c, String key) {
         SharedPreferences p = prefs(c);
+        if ("latency".equals(key)) return p.getBoolean("overlay_latency", false);
         String with = HudSettings.PARENT.get(key);
         return p.getBoolean("overlay_" + key, with == null || p.getBoolean("overlay_" + with, true));
     }
@@ -220,7 +221,8 @@ public final class Hud {
     private static String latency;
     public static void sampleLatency(Context c, boolean visible) {
         String preset = preset(prefs(c));
-        boolean enabled = visible && ("custom".equals(preset) ? item(c, "latency") : "full".equals(preset));
+        // The implicit Full preset must not start scheduler tracing.
+        boolean enabled = visible && ("custom".equals(preset) || "full".equals(preset)) && item(c, "latency");
         if (!enabled && latency == null) return;
         long ns = 0;
         try { ns = Bridge.systemLatency(enabled, System.nanoTime()); }
