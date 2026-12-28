@@ -50,12 +50,102 @@ fn class_of(range: &Range) -> &'static Index {
     &CLASSES[[1 << 17, 1 << 22, 1 << 27].partition_point(|&most| most < size)]
 }
 
+// BananaNative 78c2e008 caches repeated host writes. Here even the pre-write
+// hook can run in a signal, so use fixed atomic slots instead of thread-local
+// storage. Ranges always start and end on pages. Within a page one search
+// therefore proves both unique hits and gaps until the next index change.
+struct PageHit {
+    recent: AtomicUsize,
+    sequence: AtomicUsize,
+    changes: AtomicUsize,
+    page: AtomicUsize,
+    range: AtomicPtr<Range>,
+}
+
+static HITS: [PageHit; 128] = [const {
+    PageHit {
+        recent: AtomicUsize::new(0),
+        sequence: AtomicUsize::new(0),
+        changes: AtomicUsize::new(1),
+        page: AtomicUsize::new(0),
+        range: AtomicPtr::new(std::ptr::null_mut()),
+    }
+}; 128];
+
+impl PageHit {
+    fn read(&self, page: usize, generation: usize) -> Option<Option<&'static Range>> {
+        let seq = self.sequence.load(Acquire);
+        if seq & 1 != 0
+            || self.page.load(Relaxed) != page
+            || self.changes.load(Relaxed) != generation
+        {
+            return None;
+        }
+        let range = self.range.load(Relaxed);
+        fence(Acquire);
+        if self.sequence.load(Relaxed) != seq || CHANGES.load(Relaxed) != generation {
+            return None;
+        }
+        // SAFETY: null (a gap) or a permanent range slot, as in Index::look_up.
+        Some(unsafe { range.as_ref() })
+    }
+
+    fn remember(&self, page: usize, generation: usize, range: Option<&'static Range>) {
+        // A scan of unrelated pages must not evict hot entries or issue a
+        // compare-exchange per page. A race on this hint only costs a miss.
+        if self.recent.load(Relaxed) != page {
+            self.recent.store(page, Relaxed);
+            return;
+        }
+        // Never wait for a publisher interrupted by this very signal.
+        let seq = self.sequence.load(Relaxed);
+        if seq & 1 != 0
+            || self
+                .sequence
+                .compare_exchange_weak(seq, seq.wrapping_add(1), Acquire, Relaxed)
+                .is_err()
+        {
+            return;
+        }
+        fence(Release);
+        self.page.store(page, Relaxed);
+        self.changes.store(generation, Relaxed);
+        self.range.store(
+            range.map_or(std::ptr::null_mut(), |r| std::ptr::from_ref(r).cast_mut()),
+            Relaxed,
+        );
+        self.sequence.store(seq.wrapping_add(2), Release);
+    }
+}
+
 /// Every live range over a byte of `[lo, hi)`, by their slots.
 pub(super) fn over(lo: usize, hi: usize, mut to: impl FnMut(&'static Range)) {
     let here = |range: &Range| range.base() < hi && range.end() > lo;
-    if let Some(found) = look_up(lo, hi) {
-        let live = |r: &&Range| r.live.load(Acquire) && here(r);
-        found.into_iter().flatten().filter(live).for_each(to);
+    let generation = CHANGES.load(Acquire);
+    let shift = super::fault::PAGE_SHIFT.load(Relaxed);
+    let page = lo >> shift;
+    let single =
+        shift != 0 && generation & 1 == 0 && lo < hi && page == hi.wrapping_sub(1) >> shift;
+    let hit = &HITS[(page ^ (page >> 7)) & (HITS.len() - 1)];
+    let live = |r: &&Range| r.live.load(Acquire) && here(r);
+    if single {
+        if let Some(cached) = hit.read(page, generation) {
+            if let Some(range) = cached.filter(live) {
+                to(range);
+            }
+            return;
+        }
+    }
+    if let Some(found) = look_up(lo, hi, generation) {
+        if single && found[1].is_none() {
+            hit.remember(page, generation, found[0]);
+        }
+        for r in found {
+            let Some(r) = r else { break };
+            if live(&r) {
+                to(r);
+            }
+        }
         return;
     }
     for_each_live(|range| {
@@ -66,8 +156,7 @@ pub(super) fn over(lo: usize, hi: usize, mut to: impl FnMut(&'static Range)) {
 }
 
 /// The ranges [`over`] is about. `None`: the index changed meanwhile, or there are too many for this.
-fn look_up(lo: usize, hi: usize) -> Option<[Option<&'static Range>; 8]> {
-    let changes = CHANGES.load(Acquire);
+fn look_up(lo: usize, hi: usize, changes: usize) -> Option<[Option<&'static Range>; 8]> {
     let mut found = [None; 8];
     for class in &CLASSES {
         class.look_up(lo, hi, &mut found)?;
@@ -113,6 +202,10 @@ impl Index {
 
 /// Puts `range` among the found ones, which are in the order of their slots. `None`: there is no room.
 fn place(found: &mut [Option<&'static Range>; 8], range: &'static Range) -> Option<()> {
+    if found[0].is_none() {
+        found[0] = Some(range);
+        return Some(());
+    }
     let slot = |r: &Range| r.slot.load(Relaxed);
     let mut next = Some(range);
     for place in found {
