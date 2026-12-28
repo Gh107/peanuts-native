@@ -10437,7 +10437,7 @@ void pn_vkb_samp_describe(int id,
 
 /**
  * The depth attachment (`VkRenderingAttachmentInfo`) of the pass about to begin in `cmd`: `depth`, its own. For a pass
- * with none that draws into one image of [`FORMATS`] it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
+ * with none that draws into images of [`FORMATS`] only it is a scratch one (`DM_VK_SCRATCH_DEPTH`; unset, the driver's
  * default), and `pass.scratch` is its format. `keep`: `depth` as it is. The result is read before the next call.
  *
  * # Safety

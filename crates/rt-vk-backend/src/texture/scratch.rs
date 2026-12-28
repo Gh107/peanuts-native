@@ -20,12 +20,15 @@ use std::ffi::c_void;
 use std::ptr::{from_ref, null};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 /// The targets seen to go wrong: R8G8_UNORM, R16_SFLOAT, R32G32B32A32_SFLOAT, B10G11R11_UFLOAT_PACK32.
 const FORMATS: [u32; 4] = [16, 76, 109, 122];
 const FORMAT_D16: i32 = 124;
 /// The sizes kept: Super Mario Odyssey has about a dozen at each of its resolutions.
 const KEPT: usize = 64;
+/// After one could not be made, none is tried for this long: the passes that want one come many times a frame.
+const PAUSE: Duration = Duration::from_secs(5);
 
 struct Scratch {
     size: [u32; 2],
@@ -72,6 +75,11 @@ fn take_last<T>(kept: &mut [T], fits: impl Fn(&T) -> bool) -> bool {
     };
     kept[at..].rotate_left(1);
     true
+}
+
+/// Whether `now` is still in the pause after the one that could not be made at `failed`.
+fn pausing(failed: Option<Instant>, now: Instant) -> bool {
+    failed.is_some_and(|at| now.saturating_duration_since(at) < PAUSE)
 }
 
 fn destroy(t: &Tex, x: &Scratch) {
@@ -147,8 +155,14 @@ impl Tex {
     fn scratch_depth(&self, size: [u32; 2], cmd: Handle) -> *const c_void {
         static SAID: AtomicI32 = AtomicI32::new(0);
         static TOLD: AtomicI32 = AtomicI32::new(0);
+        /// When one could last not be made: for [`PAUSE`] only the passes of a kept size get theirs.
+        static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
         let mut kept = lock(&SCRATCH);
         if !take_last(&mut kept, |x| x.size == size) {
+            let mut failed = lock(&FAILED);
+            if pausing(*failed, Instant::now()) {
+                return null();
+            }
             let mut new = Box::new(Scratch {
                 size,
                 image: 0,
@@ -162,8 +176,9 @@ impl Tex {
             });
             if let Err(why) = self.make_scratch(&mut new) {
                 destroy(self, &new);
+                *failed = Some(Instant::now());
                 self.red_once(&SAID, || {
-                    format!("no scratch depth buffer of {size:?}: {why}; the pass goes without")
+                    format!("no scratch depth buffer of {size:?}: {why}; passes of a new size go without, tried again after {PAUSE:?}")
                 });
                 return null();
             }
@@ -370,6 +385,16 @@ mod tests {
         assert!(take_last(&mut kept, |x| *x == [1600, 900]));
         assert_eq!(kept[0], [800, 450]);
         assert!(!take_last(&mut Vec::<[u32; 2]>::new(), |_| true));
+    }
+
+    #[test]
+    fn after_a_failure_none_is_tried_until_the_pause_is_over() {
+        let at = Instant::now();
+        assert!(!pausing(None, at), "none failed");
+        assert!(pausing(Some(at), at));
+        assert!(pausing(Some(at), at + PAUSE - Duration::from_millis(1)));
+        assert!(!pausing(Some(at), at + PAUSE));
+        assert!(pausing(Some(at + PAUSE), at), "a clock read before it");
     }
 
     #[test]
