@@ -72,7 +72,7 @@ fn a32_data_processing() {
         dp(Add, false, 3, 4, Operand2::ImmA32 { imm12: 0x4FF })
     ); // add r3, r4, #0xFF000000
     assert_eq!(a32(0x08, 0xE056_5187), dp(Sub, true, 5, 6, sh(7, Lsl, 3))); // subs r5, r6, r7, lsl #3
-    // LSR #32, ASR #32 and RRX keep their encoded amount of 0 (spec §4.4)
+    // LSR #32, ASR #32 and RRX keep their encoded amount of 0 (arm32.md §4.4)
     assert_eq!(a32(0x0C, 0xE1A0_8029), dp(Mov, false, 8, 0, sh(9, Lsr, 0))); // lsr r8, r9, #32
     assert_eq!(a32(0x10, 0xE1A0_8049), dp(Mov, false, 8, 0, sh(9, Asr, 0))); // asr r8, r9, #32
     assert_eq!(a32(0x14, 0xE1A0_0061), dp(Mov, false, 0, 0, sh(1, Ror, 0))); // rrx r0, r1
@@ -463,7 +463,7 @@ fn a32_system() {
     assert_eq!(a32(0x110, 0xEF12_3456), Op::Svc { imm: 0x12_3456 }); // svc #0x123456
     assert_eq!(a32(0x114, 0xE12A_BC7D), Op::Bkpt { imm: 0xABCD }); // bkpt #0xabcd
     assert_eq!(a32(0x118, 0xE7F1_23F4), Op::Udf { imm: 0x1234 }); // udf #0x1234
-    assert_eq!(a32(0x11C, 0xF101_0200), Op::Undefined); // setend be (spec §4.3)
+    assert_eq!(a32(0x11C, 0xF101_0200), Op::Undefined); // setend be (arm32.md §4.3)
 }
 
 #[test]
@@ -775,7 +775,7 @@ fn t32_16bit_in_it_and_edge_cases() {
     assert_eq!(t16(0x40, 0xB400), Op::Unpredictable); // push {} (empty list)
     assert_eq!(t32(0x24, 0x46F7, 0, first).0, Op::Unpredictable); // mov pc, lr, not last in IT
     assert_eq!(t32(0x24, 0x46F7, 0, last).0, dp(Mov, false, 15, 0, lsl(14))); // mov pc, lr, last in IT
-    assert_eq!(t16(0x50, 0xB650), Op::Undefined); // setend le (spec §4.3)
+    assert_eq!(t16(0x50, 0xB650), Op::Undefined); // setend le (arm32.md §4.3)
 }
 
 #[test]

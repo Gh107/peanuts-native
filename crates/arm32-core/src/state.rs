@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! `GuestState`, one per guest thread (spec §2). Its layout is ABI: translated code, the trampoline and the runtime
+//! `GuestState`, one per guest thread (arm32.md §2). Its layout is ABI: translated code, the trampoline and the runtime
 //! address fields by the offsets below, and a change bumps `XLATE_ABI`.
 
 use core::mem::{offset_of, size_of};
 
-/// The FPSCR bits the guest can hold (NZCV, QC, AHP, DN, FZ, RMode and the cumulative flags; spec §4.6).
+/// The FPSCR bits the guest can hold (NZCV, QC, AHP, DN, FZ, RMode and the cumulative flags; arm32.md §4.6).
 pub const FPSCR_MASK: u32 = 0xFFC0_009F;
 /// The cumulative exception bits (QC and IDC, IXC, UFC, OFC, DZC, IOC).
 pub const FPSCR_CUMULATIVE: u32 = 0x0800_009F;
@@ -38,35 +38,35 @@ pub struct GuestState {
     /// 1, 2, 4 or 8.
     pub excl_size: u8,
     pub excl_addr: u32,
-    /// The value LDREX* read (interpreter only, spec §4.5).
+    /// The value LDREX* read (interpreter only, arm32.md §4.5).
     pub excl_val: u64,
     /// A [`HaltReason`] value.
     pub halt_reason: u32,
-    /// Depends on `halt_reason` (spec §2.2).
+    /// Depends on `halt_reason` (arm32.md §2.2).
     pub halt_info: u32,
     pub _arch_rsvd: [u8; 16],
     /// q0..q15: `v[i][0]` = d(2i), `v[i][1]` = d(2i+1).
     pub v: [[u64; 2]; 16],
     /// Host address of guest address 0 (x28).
     pub guest_base: u64,
-    /// The indirect-branch table (spec §5.1; x20).
+    /// The indirect-branch table (arm32.md §5.1; x20).
     pub hash_table: u64,
-    /// This thread's return ring (spec §5.2; x22).
+    /// This thread's return ring (arm32.md §5.2; x22).
     pub ring: u64,
-    /// The dispatcher's entry (spec §5.3; x27).
+    /// The dispatcher's entry (arm32.md §5.3; x27).
     pub dispatcher: u64,
-    /// The trampoline's exit routine (spec §3.4).
+    /// The trampoline's exit routine (arm32.md §3.4).
     pub exit_stub: u64,
     /// 32 - log2(table slots).
     pub hash_shift: u32,
-    /// Saved w23 (spec §5.2).
+    /// Saved w23 (arm32.md §5.2).
     pub ring_index: u32,
-    /// Nonzero = stop at the next poll point (spec §3.5); written by other threads.
+    /// Nonzero = stop at the next poll point (arm32.md §3.5); written by other threads.
     pub halt_req: u32,
     pub _rt_pad: u32,
-    /// Guest ticks per host tick, unsigned 32.32 fixed point (spec §4.7).
+    /// Guest ticks per host tick, unsigned 32.32 fixed point (arm32.md §4.7).
     pub cnt_scale: u64,
-    /// Subtracted after scaling (spec §4.7).
+    /// Subtracted after scaling (arm32.md §4.7).
     pub cnt_offset: u64,
     /// Saved by the trampoline.
     pub host_sp: u64,
@@ -181,7 +181,7 @@ impl GuestState {
         }
     }
 
-    /// d(n), n = 0..31 (spec §2.1).
+    /// d(n), n = 0..31 (arm32.md §2.1).
     pub fn d(&self, n: usize) -> u64 {
         self.v[n / 2][n % 2]
     }
@@ -211,7 +211,7 @@ impl GuestState {
         self.v[i] = [value as u64, (value >> 64) as u64];
     }
 
-    /// CPSR as reported (spec §2.1): flags, Q and GE, the T bit, the IT bits and USR mode.
+    /// CPSR as reported (arm32.md §2.1): flags, Q and GE, the T bit, the IT bits and USR mode.
     pub fn cpsr(&self) -> u32 {
         let it = u32::from(self.it_state);
         self.nzcv
@@ -229,7 +229,7 @@ impl Default for GuestState {
     }
 }
 
-/// Why translated code or the interpreter stopped (`GuestState::halt_reason`, spec §2.2).
+/// Why translated code or the interpreter stopped (`GuestState::halt_reason`, arm32.md §2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum HaltReason {

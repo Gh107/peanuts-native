@@ -438,7 +438,7 @@ fn integer_unallocated_and_unpredictable() {
             "cps #0x0 with M = 0: imod = 00 and no mode change",
         ),
         (0xF108_0000, Unpredictable, "cpsie none"),
-        (0xF101_0200, Undefined, "setend be (spec §4.3)"),
+        (0xF101_0200, Undefined, "setend be (arm32.md §4.3)"),
         (0xE12F_FF2F, Unpredictable, "bxj pc"),
         (0xE12A_F001, Unknown, "msr CPSR_fx, r1: the x field holds E"),
     ];

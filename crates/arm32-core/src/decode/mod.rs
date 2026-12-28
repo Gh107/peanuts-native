@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! One decoded form for A32 and T32 (spec §1.2). The tables are written by hand from the ARM Architecture Reference
-//! Manual (ARMv7-A/R, and ARMv8-A for its AArch32 additions); nothing is derived from another decoder (spec §8).
+//! One decoded form for A32 and T32 (arm32.md §1.2). The tables are written by hand from the ARM Architecture Reference
+//! Manual (ARMv7-A/R, and ARMv8-A for its AArch32 additions); nothing is derived from another decoder (arm32.md §8).
 //!
 //! The decoder keeps what lowering needs to get flags right: a modified immediate stays an `imm12` with its form, so
 //! `ARMExpandImm_C`/`ThumbExpandImm_C` give the carry, and an immediate shift keeps its encoded amount, so `LSR #32`,
-//! `ASR #32` and `RRX` stay apart (spec §4.4).
+//! `ASR #32` and `RRX` stay apart (arm32.md §4.4).
 //!
 //! Three outcomes are kept apart:
 //! - [`Op::Undefined`]: UNDEFINED in the architecture. Lowering ends the block with `Halt Undefined`.
@@ -50,7 +50,7 @@ impl DecodedInsn {
         self.addr.wrapping_add(self.width as u32)
     }
 
-    /// The value a read of the PC gives (spec §4.3): address + 8 in A32, + 4 in T32.
+    /// The value a read of the PC gives (arm32.md §4.3): address + 8 in A32, + 4 in T32.
     pub const fn pc_read(&self) -> u32 {
         match self.state {
             ExecState::A32 => self.addr.wrapping_add(8),
@@ -275,7 +275,7 @@ pub enum FpSize {
 }
 
 /// The two- and three-operand VFP operations, by mnemonic. `VMLA`, `VMLS`, `VNMLA` and `VNMLS` round twice; the `VF*`
-/// forms are fused (spec §4.6).
+/// forms are fused (arm32.md §4.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FpOp3 {
     /// `d = d + n * m`
@@ -351,7 +351,7 @@ pub enum VKind {
     Poly,
 }
 
-/// The Advanced SIMD data-processing operations, one per instruction (spec §4.2). Which operand form uses an
+/// The Advanced SIMD data-processing operations, one per instruction (arm32.md §4.2). Which operand form uses an
 /// operation is given by the [`Op`] variant that carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VOp {
@@ -389,9 +389,9 @@ pub enum VOp {
     Qrdmulh,
     Recpe,
     Rsqrte,
-    /// Rounds the product before subtracting (spec §4.6)
+    /// Rounds the product before subtracting (arm32.md §4.6)
     Recps,
-    /// Rounds the product before subtracting (spec §4.6)
+    /// Rounds the product before subtracting (arm32.md §4.6)
     Rsqrts,
     // comparisons; the `*Z` forms compare with zero
     Ceq,
@@ -489,7 +489,7 @@ pub enum VOp {
         rounding: FpRounding,
         exact: bool,
     },
-    // the cryptography extension: decoded, lowered by the fallback in v1 (spec §4.7)
+    // the cryptography extension: decoded, lowered by the fallback in v1 (arm32.md §4.7)
     Aese,
     Aesd,
     Aesmc,
@@ -687,7 +687,7 @@ pub enum Op {
         imm5: u8,
     },
     /// `CRC32B/H/W` and, with `castagnoli`, `CRC32CB/H/W`: rd = CRC of the low `size` of `rm` into `rn`. Decoded,
-    /// but lowered through the fallback in v1 (spec §7).
+    /// but lowered through the fallback in v1 (arm32.md §7).
     Crc32 {
         size: MemSize,
         castagnoli: bool,
@@ -899,7 +899,8 @@ pub enum Op {
         d: u8,
         imm8: u8,
     },
-    /// `VCMP` and `VCMPE` (`signalling`); `m` = `None` compares with +0.0. Writes FPSCR.NZCV, never APSR (spec §4.6).
+    /// `VCMP` and `VCMPE` (`signalling`); `m` = `None` compares with +0.0. Writes FPSCR.NZCV, never APSR
+    /// (arm32.md §4.6).
     FpCmp {
         size: FpSize,
         d: u8,
@@ -993,7 +994,7 @@ pub enum Op {
         rt: Option<Reg>,
     },
     /// `VMSR <reg>, Rt`; `reg` is the 4-bit FP system register (`1` = FPSCR; other values trap UNDEFINED at EL0 only
-    /// when the predicate passes). For FPSCR, the value is masked by `FPSCR_MASK` (spec §4.6).
+    /// when the predicate passes). For FPSCR, the value is masked by `FPSCR_MASK` (arm32.md §4.6).
     Vmsr {
         reg: u8,
         rt: Reg,
@@ -1082,7 +1083,7 @@ pub enum Op {
         m: u8,
         imm4: u8,
     },
-    /// `VTBL` and `VTBX` (`extend`) with the `len` table registers from `n` (spec §4.6).
+    /// `VTBL` and `VTBX` (`extend`) with the `len` table registers from `n` (arm32.md §4.6).
     VTbl {
         extend: bool,
         d: u8,
@@ -1107,7 +1108,7 @@ pub enum Op {
     },
     /// `VLDn` and `VSTn`. Member `k` of a structure, for register `r` of the `regs` of a member, is D register
     /// `d + k * inc + r`. `align` is the alignment the address must have, in bytes (0: none). Single-lane and
-    /// all-lanes loads only read memory (spec §4.5).
+    /// all-lanes loads only read memory (arm32.md §4.5).
     VLdSt {
         load: bool,
         n: u8,
@@ -1139,7 +1140,7 @@ pub enum Op {
     Unknown,
 }
 
-/// The decoder's IT bookkeeping (spec §4.3): the state of the instruction just decoded and of the one after it.
+/// The decoder's IT bookkeeping (arm32.md §4.3): the state of the instruction just decoded and of the one after it.
 pub fn next_it_state(insn: &DecodedInsn, it: ItState) -> ItState {
     match insn.op {
         Op::It { firstcond, mask } => ItState(((firstcond.bits() as u8) << 4) | mask),

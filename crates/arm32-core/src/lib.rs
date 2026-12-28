@@ -6,6 +6,8 @@
 //! this one definition of every instruction.
 //!
 //! Layer `base`: no crate of the workspace below it (`scripts/check_crate_layers.py`).
+//!
+//! The design is `peanuts-docs/development/core/arm32.md`, which comments cite by section (`arm32.md §4.6`).
 
 pub mod decode;
 pub mod isa;

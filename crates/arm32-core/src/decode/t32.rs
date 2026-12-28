@@ -10,8 +10,8 @@
 //! [`Op::FpMem`] with `rn` = PC (the literal loads), and a [`Op::DataProc`] with `rn` = PC and an [`Operand2::Imm`]
 //! (`ADR`).
 //!
-//! IT rules (spec §4.3): an instruction inside an IT block takes its condition from ITSTATE; `IT`, `CBZ`/`CBNZ` and the
-//! conditional `B` are UNPREDICTABLE inside one, and a branch there must be its last instruction.
+//! IT rules (arm32.md §4.3): an instruction inside an IT block takes its condition from ITSTATE; `IT`, `CBZ`/`CBNZ` and
+//! the conditional `B` are UNPREDICTABLE inside one, and a branch there must be its last instruction.
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
@@ -127,7 +127,7 @@ fn mem16(load: bool, size: MemSize, signed: bool, rt: Reg, rn: Reg, offset: MemO
 }
 
 fn decode_16(hw: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
-    // 16-bit data-processing instructions set flags only outside an IT block (spec §4.3).
+    // 16-bit data-processing instructions set flags only outside an IT block (arm32.md §4.3).
     let s = !it.in_it();
     let op = match bits(hw, 15, 10) {
         0b00_0000..=0b00_1111 => shift_add_sub_move_compare(hw, s, it),
@@ -381,7 +381,7 @@ fn misc_16(hw: u32, addr: u32, it: ItState) -> Op {
                 wback: true,
             }
         }
-        0b0110 if hw & 0xFFF7 == 0xB650 => Op::Undefined, // SETEND (spec §4.3)
+        0b0110 if hw & 0xFFF7 == 0xB650 => Op::Undefined, // SETEND (arm32.md §4.3)
         0b0110 if hw & 0xFFE8 == 0xB660 => {
             // CPS: im (bit 4) = 1 disables
             if it.in_it() {

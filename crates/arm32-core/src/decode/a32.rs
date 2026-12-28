@@ -1011,7 +1011,7 @@ fn unconditional(w: u32, addr: u32) -> Op {
         return Op::Hint(Hint::Preload);
     }
     if w & 0xFFFF_FDFF == 0xF101_0000 {
-        return Op::Undefined; // SETEND ends the block with Halt Undefined (spec §4.3)
+        return Op::Undefined; // SETEND ends the block with Halt Undefined (arm32.md §4.3)
     }
     if w & 0xFFF1_0020 == 0xF100_0000 {
         return cps(bits(w, 19, 18), bit(w, 17), bits(w, 8, 6), bits(w, 4, 0));

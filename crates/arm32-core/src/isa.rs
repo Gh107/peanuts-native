@@ -41,7 +41,7 @@ impl fmt::Display for Reg {
 }
 
 /// A condition code. `Nv` (0b1111) is never "never": in A32 it selects the unconditional instruction space, and the
-/// decoder never puts it on an instruction (spec §4.3).
+/// decoder never puts it on an instruction (arm32.md §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Cond {
@@ -114,7 +114,7 @@ impl Cond {
     }
 }
 
-/// The shift of a shifted register operand. `RRX` is `Ror` with an immediate amount of 0 (spec §4.4).
+/// The shift of a shifted register operand. `RRX` is `Ror` with an immediate amount of 0 (arm32.md §4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShiftKind {
     Lsl,

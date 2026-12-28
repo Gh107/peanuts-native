@@ -322,6 +322,7 @@ Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --of
 | 13 | [ledger/README.md](ledger/README.md) | Knowledge ledger: issue references and driver notes per C source, and the check that keeps open rows with their code |
 | 14 | [functions/README.md](functions/README.md) | Function ledger: where each C function or driver and switch branch went when it left the C, to Rust with its test or gone with the reason |
 | 15 | [nvn2.md](nvn2.md) | Switch 2 / NVN2 zero-tax architecture, symbol status table, 1D vs 3D indirect mesh contract, deferred push constants, and C holdout migration plan |
+| 16 | [arm32.md](arm32.md) | The AArch32 engine (`crates/arm32-core`, `crates/arm32-xlate`): guest state, the AArch64 register map, entry and exit, the block IR, the indirect-branch table and return ring, the artifact format and the differential tests |
 
 Related kit specifications live in [pnk-kits.md](../pnk-kits.md) and [BUILD-KITS.md](../BUILD-KITS.md).
 
