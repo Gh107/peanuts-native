@@ -560,7 +560,13 @@ HLE_FORCE("_ZN2nn3hid14InitializeNpadEv", "connect to the hid service; the host 
 // game ({No1..No4, Handheld}) gets players 1..4, and a fifth controller is not used
 HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; the host records them and reports further players only on supported ids", void, h_hid_SetIds, const uint32_t *ids, uint64_t n) {
     uint32_t m = pn_hz_pad_ids(ids, n), was = reported(), one = connected_id();
-    if (atomic_exchange(&g_ids_supported, m) == m) return;
+    uint32_t old = atomic_exchange(&g_ids_supported, m);
+    if (old == m) return;
+    uint32_t changed = pn_hz_pad_reader_changes(atomic_load(&g_players), old, m);
+    for (int p = 1; p < DM_PLAYERS; p++) if (changed >> p & 1) {
+        atomic_store(&g_pad_latch[p], 0);
+        atomic_store(&g_pad_read[p], now_ns());
+    }
     for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
     LOG("hid supported controller ids %#x (bit n: No n+1, bit 8 Handheld, bit 9 Other)", m);
     for (int p = 1; p < DM_PLAYERS; p++) if ((reported() ^ was) >> p & 1) style_changed((uint32_t)p);

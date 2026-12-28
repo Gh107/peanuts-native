@@ -167,6 +167,18 @@ static void t_npads(void) {
     h_hid_ShowCtrl(info, NULL);
     CHECK(info[0] == 4, "the applet reports four players");
 
+    dm_pad_set_player(4, 0, 0, 0, 0, 0);
+    dm_pad_set_player(3, DM_BTN_A, 0, 0, 0, 0);
+    dm_pad_set_player(3, 0, 0, 0, 0, 0);
+    ids((const uint32_t[]){0, 1, 2, 3, 4, NPAD_HANDHELD}, 6);
+    CHECK(buttons_of(4, STYLE_FULLKEY) == 0, "a newly supported player's earlier tap stays out");
+    CHECK(buttons_of(3, STYLE_FULLKEY) == DM_BTN_A, "the player who kept the same reader keeps the tap");
+    dm_pad_set_player(4, DM_BTN_ZR, 0, 0, 0, 0);
+    dm_pad_set_player(4, 0, 0, 0, 0, 0);
+    ids((const uint32_t[]){0, NPAD_HANDHELD}, 2);
+    CHECK(!(buttons_of(0, STYLE_FULLKEY) & DM_BTN_ZR), "player 1 does not inherit player 5's earlier tap");
+    ids((const uint32_t[]){0, 1, 2, 3, NPAD_HANDHELD}, 5);
+
     // Player 2 goes away: No2 disconnected, its input released
     dm_pad_players(0x1);
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && atomic_load(&g_pad_btn[1]) == 0, "a disconnected player's npad and input are cleared");

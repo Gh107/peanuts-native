@@ -5078,6 +5078,13 @@ int32_t pn_hz_pad_player(bool handheld, uint32_t id);
 uint32_t pn_hz_pad_sources(uint32_t players, uint32_t ids, int32_t player);
 
 /**
+ * Controllers that gained, lost or switched readers when the supported npads changed.
+ * A secondary controller feeds its own player, player 1, or nobody. Only a change
+ * in that assignment invalidates a quick press waiting for its reader.
+ */
+uint32_t pn_hz_pad_reader_changes(uint32_t players, uint32_t before, uint32_t after);
+
+/**
  * The players the game is told of.
  */
 uint32_t pn_hz_pad_reported(uint32_t players, uint32_t ids);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_hid.c.
+// Reader changes follow seedds, nxnative 790c51d64a (MIT).
 //! Which player's controller the game finds on which npad, and what a controller read adds up to (engine/host/hle_hid.c).
 //!
 //! Player 1 is always connected: on the Handheld npad in handheld mode, on No1 otherwise. Player n is on No n in handheld
@@ -298,6 +299,16 @@ pub extern "C" fn pn_hz_pad_sources(players: u32, ids: u32, player: i32) -> u32 
     sources(players, ids, player)
 }
 
+/// Controllers that gained, lost or switched readers when the supported npads changed.
+/// A secondary controller feeds its own player, player 1, or nobody. Only a change
+/// in that assignment invalidates a quick press waiting for its reader.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_pad_reader_changes(players: u32, before: u32, after: u32) -> u32 {
+    let own = reported(players, before) ^ reported(players, after);
+    let merged = sources(players, before, 0) ^ sources(players, after, 0);
+    own | merged
+}
+
 /// The players the game is told of.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hz_pad_reported(players: u32, ids: u32) -> u32 {
@@ -509,6 +520,19 @@ mod tests {
 
     fn pack(a: [i32; 4]) -> u64 {
         (0..4).fold(0, |v, i| v | u64::from(a[i] as u16) << (16 * i))
+    }
+
+    #[test]
+    fn presses_follow_the_same_reader_only() {
+        let players = 0b1111;
+        let changed = |a, b| pn_hz_pad_reader_changes(players, a, b);
+        // Players 1 and 2 keep their readers. The third controller becomes visible.
+        assert_eq!(changed(0b0011, 0b0111), 0b0100);
+        // Player 2 switches to feeding player 1. Players 3 and 4 start feeding them too.
+        assert_eq!(changed(0b0011, 1), 0b1110);
+        assert_eq!(changed(1, 0b0011), 0b1110);
+        assert_eq!(changed(1, ids(&[NO1, HANDHELD])), 0);
+        assert_eq!(changed(0b1111, ALL_IDS), 0);
     }
 
     #[test]
