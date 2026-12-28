@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! The VFP decoder, by the ARM Architecture Reference Manual (ARMv7-A/R A7.5–A7.9, and ARMv8-A for `VSEL`, `VMAXNM`,
+//! The VFP decoder, by the ARM Architecture Reference Manual (ARMv7-A/R A7.5-A7.9, and ARMv8-A for `VSEL`, `VMAXNM`,
 //! `VMINNM`, `VRINT*` and `VCVT{A,N,P,M}`). It serves both instruction sets: the T32 word `hw0 << 16 | hw1` of a VFP
 //! instruction is the A32 word with condition AL, or with condition 1111 for the ARMv8 forms.
 //!
