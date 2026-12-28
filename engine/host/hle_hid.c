@@ -1020,8 +1020,7 @@ int touch_fill_n(void *out, int max, uint64_t now_ns);
 static void touch_read(void *s, int n) {
     keys_sync();   // DM_KEYS frame steps due in this frame (their touches), before the read
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(0, now_ns()), (void)0);
-    if (dm_opmode() == 0) { touch_fill_n(s, n, now_ns()); return; }
-    int64_t *p = s; p[0] = atomic_fetch_add(&g_sampling, 1) + 1; ((int32_t *)s)[2] = 0; ((int32_t *)s)[3] = 0;
+    touch_fill_n(s, dm_opmode() == 0 ? n : 0, now_ns());   // one touch sample counter across both modes
 }
 HLE_FORCE("_ZN2nn3hid21InitializeTouchScreenEv", "connect to the hid touch screen; the host takes touch points from the front end", void, h_hid_InitTouch, void) {}
 // SDK 18 overload with two ints (Super Mario Galaxy); the SDK's own one opens the hid service and aborts in sm::Initialize

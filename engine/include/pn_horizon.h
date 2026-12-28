@@ -4789,7 +4789,13 @@ struct PnSwkbdCheck pn_hz_swkbd_check(const uint8_t *arg, struct PnSwkbdLayout l
 void pn_hz_touch_set(const struct PnTouch *touches, int32_t n);
 
 /**
- * Fills an nn::hid::TouchScreenState with room for `max` touch points, 1 to 16, and returns how many it has.
+ * Forget unseen taps before publishing a change between handheld and docked mode.
+ */
+void pn_hz_touch_mode_change(void);
+
+/**
+ * Fills an nn::hid::TouchScreenState with room for `max` touch points, 0 to 16, and returns how many it has.
+ * Zero advances the same sample counter while docked without taking any contacts.
  *
  * # Safety
  *

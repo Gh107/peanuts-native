@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_touch.c.
+// Docking and gesture cancellation follow seedds and Eliran Zach, nxnative (MIT), 01ec314e1b, 8a117eb32b, a5ed444903.
 //! The touch screen as a game reads it (engine/host/hle_touch.c): its touch points, the reads before the last, and the
 //! gestures the console's hid builds from them.
 //!
@@ -341,8 +342,9 @@ impl Gestures {
                     self.may_tap = true;
                 }
             } else if g.count != self.last.count {
-                // starts over at the next sample
+                // The next sample starts over, or writes Idle if the remaining fingers lifted.
                 s.kind = CANCEL;
+                self.force = true;
                 self.may_tap = false;
                 g = Shape::NONE;
             } else if moved {
@@ -501,6 +503,20 @@ impl Screen {
                 f.contact = Contact::Lifted;
             }
             f.again = None; // pressed and lifted again before the End went out: that End is still the first press's
+        }
+    }
+
+    /// A docked game may never poll. Discard unseen taps at the mode boundary, keeping
+    /// the Start of a held finger and the End of any contact the game already saw.
+    fn mode_change(&mut self) {
+        for (finger, pointer) in self.fingers.iter_mut().zip(&mut self.pointers) {
+            if finger.contact == Contact::Lifted && !finger.reported {
+                *finger = Finger::NONE;
+            }
+            pointer.pending &= pointer.down;
+        }
+        if !self.pointers.iter().any(|p| p.down) {
+            self.gestures.may_tap = false;
         }
     }
 
@@ -672,14 +688,21 @@ pub unsafe extern "C" fn pn_hz_touch_set(touches: *const PnTouch, n: i32) {
     with_screen(|s| s.set(touches));
 }
 
-/// Fills an nn::hid::TouchScreenState with room for `max` touch points, 1 to 16, and returns how many it has.
+/// Forget unseen taps before publishing a change between handheld and docked mode.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_touch_mode_change() {
+    with_screen(Screen::mode_change);
+}
+
+/// Fills an nn::hid::TouchScreenState with room for `max` touch points, 0 to 16, and returns how many it has.
+/// Zero advances the same sample counter while docked without taking any contacts.
 ///
 /// # Safety
 ///
 /// `out` can be written for 0x10 + 0x28 * `max` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_touch_read(out: *mut c_void, max: i32, now_ns: u64) -> i32 {
-    let max = max.clamp(1, FINGERS as i32) as usize;
+    let max = max.clamp(0, FINGERS as i32) as usize;
     let mut points = [Point::NONE; FINGERS];
     let (sample, delta_ns, count) = with_screen(|s| s.read(&mut points[..max], now_ns));
     let head = ScreenHead {
@@ -790,6 +813,59 @@ mod tests {
     fn newest(s: &mut Screen, now_ns: u64) -> PnGestureState {
         s.sample_gestures(now_ns);
         *s.gestures.entry(0).unwrap()
+    }
+
+    #[test]
+    fn docked_taps_do_not_reappear_even_when_the_game_never_polled() {
+        for polls in [0, 3] {
+            let mut s = Screen::NEW;
+            s.mode_change();
+            s.set(&[finger(2, 0.5, 0.5)]);
+            s.set(&[]);
+            for sample in 1..=polls {
+                assert_eq!(points(&mut s, 0, S), []);
+                assert_eq!(s.sample, sample);
+            }
+            s.mode_change();
+            assert_eq!(points(&mut s, 16, 2 * S), []);
+            assert_eq!(s.sample, polls + 1);
+            assert!(!s.sample_gestures(2 * S));
+        }
+    }
+
+    #[test]
+    fn mode_change_preserves_held_fingers_and_ends_a_seen_touch_without_a_tap() {
+        let mut s = Screen::NEW;
+        s.set(&[finger(1, 0.5, 0.5)]);
+        assert_eq!(points(&mut s, 0, S), []);
+        s.mode_change();
+        assert_eq!(points(&mut s, 16, 2 * S), [(1, START, 640, 360)]);
+        assert_eq!(newest(&mut s, 2 * S).kind, TOUCH);
+        s.mode_change();
+        s.set(&[]);
+        s.mode_change();
+        assert_eq!(points(&mut s, 16, 3 * S), [(1, END, 640, 360)]);
+        assert_eq!(newest(&mut s, 3 * S).kind, CANCEL);
+        assert_eq!(newest(&mut s, 4 * S).kind, IDLE);
+    }
+
+    #[test]
+    fn a_finger_count_cancel_returns_to_idle_when_all_fingers_lift_between_reads() {
+        let mut s = Screen::NEW;
+        let fingers = [finger(0, 0.25, 0.5), finger(1, 0.75, 0.5)];
+        s.set(&fingers);
+        assert_eq!(newest(&mut s, S).kind, TOUCH);
+        s.set(&fingers[..1]);
+        let cancel = newest(&mut s, S + 16 * MS);
+        assert_eq!(cancel.kind, CANCEL);
+        s.set(&[]);
+        let idle = newest(&mut s, S + 32 * MS);
+        assert_eq!((idle.kind, idle.sample), (IDLE, cancel.sample + 1));
+        assert!(!s.sample_gestures(S + 48 * MS));
+        s.set(&fingers[..1]);
+        assert_eq!(newest(&mut s, 2 * S).attributes, NEW_TOUCH);
+        s.set(&[]);
+        assert_eq!(newest(&mut s, 2 * S + 16 * MS).kind, TAP);
     }
 
     #[test]
