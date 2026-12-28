@@ -1,5 +1,11 @@
 # rt-pso
 
+The mesh replay converts task and mesh SPIR-V in [memu](src/memu/mod.rs).
+The [vertex shader](src/memu_vs.rs) reads the arena using the same layout.
+[Pixel inputs and direct payload checks](src/memu_spv.rs) keep the fallback
+to a workgroup copy for payloads that cannot be read directly. The C reference
+in `tests/old_c/old_memu_spv.c` covers the Switch 2 clip and primitive ID changes.
+
 Vulkan replay uses Rust directly for capability and subgroup queries, fragment output masks, specialization freezing and dual-source blending. Rust also handles vertex input conversion, precise depth and texture pool feedback. These runtime operations do not change the build-time shader chain.
 
 Every module of a game's shader has its words from one chain (`src/module`): the library's words, what the entry's binding records call for, what the device and driver need, then the variant a pipeline asks for, named by one recipe. The device, the switches and the profile are handed over once.

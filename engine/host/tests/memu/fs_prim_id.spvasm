@@ -1,0 +1,35 @@
+; A pixel shader that reads the primitive ID its mesh program writes, as the library build leaves one (vk_android_spv.py per_primitive_inputs; written by hand, no
+; game code): the PrimitiveId input is PerPrimitiveEXT and Flat, location 0 interpolated; colour = in0 + float(ID)
+               OpCapability Shader
+               OpCapability Geometry
+               OpCapability MeshShadingEXT
+               OpExtension "SPV_EXT_mesh_shader"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %in0 %pid %col
+               OpExecutionMode %main OriginUpperLeft
+               OpDecorate %in0 Location 0
+               OpDecorate %pid BuiltIn PrimitiveId
+               OpDecorate %pid Flat
+               OpDecorate %pid PerPrimitiveEXT
+               OpDecorate %col Location 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+        %int = OpTypeInt 32 1
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+    %p_in_v4 = OpTypePointer Input %v4float
+     %p_in_i = OpTypePointer Input %int
+   %p_out_v4 = OpTypePointer Output %v4float
+        %in0 = OpVariable %p_in_v4 Input
+        %pid = OpVariable %p_in_i Input
+        %col = OpVariable %p_out_v4 Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+          %a = OpLoad %v4float %in0
+          %i = OpLoad %int %pid
+          %f = OpConvertSToF %float %i
+          %b = OpCompositeConstruct %v4float %f %f %f %f
+          %c = OpFAdd %v4float %a %b
+               OpStore %col %c
+               OpReturn
+               OpFunctionEnd

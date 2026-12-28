@@ -6,7 +6,6 @@
 #include "vka_memu.h"
 #include "vka_memu_abi.h"
 #include "vka_memu_helpers_spv.h"
-#include "../../include/pn_pso.h"
 #include "../../include/pn_vk_backend.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
@@ -42,6 +41,7 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
         for (unsigned i = 0; i < s->e->bind_count; i++) if (pn_pso_tbuf_atomic_desc(s->b[i].desc, s->b[i].binding, s->e->stage, tm) == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) d->nsb += s->b[i].count ? s->b[i].count : 1;
         d->nsb += 2;
         if (d->nsb > V.props.limits.maxPerStageDescriptorStorageBuffers) { snprintf(err, sizeof err, "%u storage buffers with the arena and the records, the device's compute stage takes %u", d->nsb, V.props.limits.maxPerStageDescriptorStorageBuffers); d->state = -1; }
+        if (d->L.clip_count && (!V.clip_dist || d->L.clip_count > V.props.limits.maxClipDistances)) { snprintf(err, sizeof err, "%u clip distances the device cannot take", d->L.clip_count); d->state = -1; }
         if (d->L.threads > V.props.limits.maxComputeWorkGroupInvocations) { snprintf(err, sizeof err, "a workgroup of %u invocations", d->L.threads); d->state = -1; }
         d->ce = *s->e; d->ce.stage = DMSH_VK_STAGE_CS; d->ce.key = s->key ^ VKA_MEMU_KEY_CS;
         memset(&d->ve, 0, sizeof d->ve); d->ve.key = s->key ^ VKA_MEMU_KEY_VS; d->ve.stage = DMSH_VK_STAGE_VS;
@@ -89,7 +89,7 @@ vka_shader *vka_memu_vs_of(vka_shader *s) {
     pthread_mutex_lock(&g_mu); vka_shader *have = d->vs; pthread_mutex_unlock(&g_mu);
     if (have) return have;
     char err[256] = ""; size_t on = 0;
-    uint32_t *o = vka_memu_vs(&d->L, &on, err, sizeof err);
+    uint32_t *o = pn_pso_memu_vs(&d->L, &on, err, sizeof err);
     VkShaderModule mod = o ? make_module(o, on) : VK_NULL_HANDLE; free(o);
     if (!mod) { VRED_ONCE("mesh shader %016llx: the vertex shader of its output not made (%s); its draws are skipped", (unsigned long long)s->key, err[0] ? err : "vkCreateShaderModule failed"); return NULL; }
     vka_shader *v = derive(s, &d->ve, mod, 2);
@@ -115,9 +115,9 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
     if (!d) return 1;
     char err[128]; size_t nb = 0; uint64_t in = 0;
     uint32_t *w = vka_shader_memu_words(fs, &nb, err, sizeof err);   // (the pixel shader's base words; their inputs are every module's)
-    int known = w && vka_memu_fs_input_locs(w, nb / 4, &in);
+    int known = w && pn_pso_memu_fs_input_locs(w, nb / 4, &in);
     free(w);
-    return !known || !(in & ~vka_memu_vs_locs(&d->L));
+    return !known || !(in & ~pn_pso_memu_vs_locs(&d->L));
 }
 // Shared device-local mesh arena (128 MiB cap); per-submission 64-byte control slots.
 enum { NARENA = 16, NOLD = 4 };

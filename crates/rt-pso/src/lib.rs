@@ -32,8 +32,10 @@ pub mod img_retype;
 pub mod input_remap;
 mod layouts;
 pub mod learned;
+pub mod memu;
 pub mod memu_sink;
 pub mod memu_spv;
+pub mod memu_vs;
 pub mod module;
 #[cfg(test)]
 #[path = "../tests/modules/mod.rs"]
@@ -109,8 +111,11 @@ pub use img_retype::img_retype;
 pub use input_remap::input_remap;
 pub use memu_sink::{MemuSinkStats, memu_sink};
 pub use memu_spv::{
-    memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok, memu_vs_locs,
+    memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok,
     pn_pso_memu_fs_flat, pn_pso_memu_fs_input_locs, pn_pso_memu_payload_direct_ok,
+};
+pub use memu_vs::{
+    PN_PSO_MEMU_PRIM_ID_LOC, PnMemuLayout, memu_vs, pn_pso_memu_record, pn_pso_memu_vs,
     pn_pso_memu_vs_locs,
 };
 pub use msaa_to_1x::{PnClassMasks, msaa_to_1x, pn_pso_class_masks, pn_pso_retyped_dim};

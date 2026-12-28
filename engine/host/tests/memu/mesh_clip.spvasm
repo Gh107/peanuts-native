@@ -1,0 +1,81 @@
+; A triangle mesh module with clip distances and a primitive ID, in the form of the translator's SpirvMeshEntry.cs (written by hand, no game code): the per-vertex
+; block holds Position and ClipDistance float[2]; location 0 per vertex, PrimitiveId and location 1 per primitive. Invocation v: position (v, 0, 0, 1), clip distances
+; v and 1, location 0 (v, 0, 0, 1); primitive v: indices (v, v, v), ID v + 7, location 1 (v, 0, 0, 1)
+               OpCapability Shader
+               OpCapability ClipDistance
+               OpCapability MeshShadingEXT
+               OpExtension "SPV_EXT_mesh_shader"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint MeshEXT %main "main" %lid %pos %out0 %prim1 %pid %idx
+               OpExecutionMode %main LocalSize 32 1 1
+               OpExecutionMode %main OutputVertices 32
+               OpExecutionMode %main OutputPrimitivesEXT 32
+               OpExecutionMode %main OutputTrianglesEXT
+               OpDecorate %lid BuiltIn LocalInvocationIndex
+               OpDecorate %pv Block
+               OpMemberDecorate %pv 0 BuiltIn Position
+               OpMemberDecorate %pv 1 BuiltIn ClipDistance
+               OpDecorate %out0 Location 0
+               OpDecorate %prim1 Location 1
+               OpDecorate %prim1 PerPrimitiveEXT
+               OpDecorate %pid BuiltIn PrimitiveId
+               OpDecorate %pid PerPrimitiveEXT
+               OpDecorate %idx BuiltIn PrimitiveTriangleIndicesEXT
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+    %v4float = OpTypeVector %float 4
+     %v3uint = OpTypeVector %uint 3
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_7 = OpConstant %uint 7
+    %uint_32 = OpConstant %uint 32
+    %float_0 = OpConstant %float 0
+    %float_1 = OpConstant %float 1
+       %clip = OpTypeArray %float %uint_2
+         %pv = OpTypeStruct %v4float %clip
+     %pv_arr = OpTypeArray %pv %uint_32
+     %v4_arr = OpTypeArray %v4float %uint_32
+      %u_arr = OpTypeArray %uint %uint_32
+     %u3_arr = OpTypeArray %v3uint %uint_32
+   %p_in_u32 = OpTypePointer Input %uint
+   %p_out_pv = OpTypePointer Output %pv_arr
+  %p_out_v4a = OpTypePointer Output %v4_arr
+   %p_out_ua = OpTypePointer Output %u_arr
+  %p_out_u3a = OpTypePointer Output %u3_arr
+   %p_out_v4 = OpTypePointer Output %v4float
+    %p_out_f = OpTypePointer Output %float
+    %p_out_u = OpTypePointer Output %uint
+   %p_out_u3 = OpTypePointer Output %v3uint
+        %lid = OpVariable %p_in_u32 Input
+        %pos = OpVariable %p_out_pv Output
+       %out0 = OpVariable %p_out_v4a Output
+      %prim1 = OpVariable %p_out_v4a Output
+        %pid = OpVariable %p_out_ua Output
+        %idx = OpVariable %p_out_u3a Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+               OpSetMeshOutputsEXT %uint_32 %uint_32
+          %l = OpLoad %uint %lid
+          %f = OpConvertUToF %float %l
+          %v = OpCompositeConstruct %v4float %f %float_0 %float_0 %float_1
+         %p0 = OpAccessChain %p_out_v4 %pos %l %uint_0
+               OpStore %p0 %v
+         %d0 = OpAccessChain %p_out_f %pos %l %uint_1 %uint_0
+               OpStore %d0 %f
+         %d1 = OpAccessChain %p_out_f %pos %l %uint_1 %uint_1
+               OpStore %d1 %float_1
+         %p1 = OpAccessChain %p_out_v4 %out0 %l
+               OpStore %p1 %v
+         %p2 = OpAccessChain %p_out_v4 %prim1 %l
+               OpStore %p2 %v
+         %id = OpIAdd %uint %l %uint_7
+         %p3 = OpAccessChain %p_out_u %pid %l
+               OpStore %p3 %id
+          %t = OpCompositeConstruct %v3uint %l %l %l
+         %p4 = OpAccessChain %p_out_u3 %idx %l
+               OpStore %p4 %t
+               OpReturn
+               OpFunctionEnd
