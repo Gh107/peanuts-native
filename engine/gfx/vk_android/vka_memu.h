@@ -11,7 +11,7 @@ struct vka_shader;
 // A task or mesh shader's emulation: its layout and, made at first use, its compute forms (by GL depth) and the vertex shader of its output
 typedef struct vka_memu_sh {
     int state;                       // 1 usable, -1 refused (logged once)
-    vka_memu_layout L;
+    PnMemuLayout L;
     uint32_t nsb;                    // its storage buffer descriptors (with the emulation's two: within maxPerStageDescriptorStorageBuffers)
     dmsh_vk_entry ce, ve;            // the entries of its compute form (the stage compute) and of its vertex shader (no binding)
     struct vka_shader *cs[2], *vs;

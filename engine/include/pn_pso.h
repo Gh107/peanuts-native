@@ -116,6 +116,12 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_IMG_FLOAT_H2 3
 
 /**
+ * The location that carries a mesh program's primitive ID to the pixel shader. A vertex shader cannot write
+ * `PrimitiveId`, so it goes as a flat input. 30: drivers with 124 pixel shader input components end there.
+ */
+#define PN_PSO_MEMU_PRIM_ID_LOC 30
+
+/**
  * The library's module `variant`, or `VKA_MOD_CENTROID_INPUT`.
  */
 #define PN_MODULE_LIBRARY 0
@@ -454,6 +460,81 @@ typedef struct PnPsoImgDecl {
 } PnPsoImgDecl;
 
 /**
+ * What a task or mesh module of the library is, read from the module itself (`vka_memu_layout_of`; the translator's
+ * SpirvMeshEntry.cs forms).
+ *
+ * Words of a vertex in the arena: position x, y, z, w, the point size (points), 4 per per-vertex location in `vloc`
+ * order, the clip distances. Of a primitive: its indices (3, or 1 for a point), the cull word (points), the primitive
+ * ID, 4 per per-primitive location in `ploc` order; an indexed draw's primitive is its 3 indices only.
+ */
+typedef struct PnMemuLayout {
+    /**
+     * 1 task (TaskEXT), 0 mesh (MeshEXT). The fields from `max_v` on are a mesh program's.
+     */
+    int32_t task;
+    /**
+     * The workgroup.
+     */
+    uint32_t local[3];
+    uint32_t threads;
+    /**
+     * The task payload the module writes (task) or reads (mesh; 0: it reads none).
+     */
+    uint32_t payload_words;
+    /**
+     * OutputVertices.
+     */
+    uint32_t max_v;
+    /**
+     * OutputPrimitivesEXT.
+     */
+    uint32_t max_p;
+    /**
+     * OutputPoints (else OutputTrianglesEXT).
+     */
+    int32_t points;
+    /**
+     * The per-vertex block has PointSize.
+     */
+    int32_t point_size;
+    /**
+     * The CullPrimitiveEXT array is there.
+     */
+    int32_t cull;
+    /**
+     * The per-vertex generic locations, in arena order (ascending).
+     */
+    uint8_t vloc[32];
+    /**
+     * The per-primitive ones.
+     */
+    uint8_t ploc[32];
+    int32_t nvloc;
+    int32_t nploc;
+    /**
+     * Words per vertex.
+     */
+    uint32_t vw;
+    /**
+     * Words per primitive (the expanded form's).
+     */
+    uint32_t pw;
+    /**
+     * Drawn as indexed triangles (triangles without per-primitive values); else expanded (each corner a vertex of its
+     * own).
+     */
+    int32_t indexed;
+    /**
+     * ClipDistance floats per vertex.
+     */
+    uint32_t clip_count;
+    /**
+     * The per-primitive PrimitiveId array is there; the vertex shader hands it on at `PN_PSO_MEMU_PRIM_ID_LOC`.
+     */
+    int32_t prim_id;
+} PnMemuLayout;
+
+/**
  * The device, the switches and the profile, read once, and the replay's functions. The words go out as `malloc` memory.
  */
 typedef struct PnModuleHost {
@@ -521,7 +602,7 @@ typedef struct PnModuleHost {
      */
     void (*table_record)(void *record);
     /**
-     * Per-primitive inputs of a pixel shader made flat (`vka_memu_fs_flat`), null: as it is, or refused with `err`.
+     * Per-primitive inputs of a pixel shader made flat (`pn_pso_memu_fs_flat`), null: as it is, or refused with `err`.
      */
     uint32_t *(*flat_inputs)(const uint32_t*, size_t, size_t*, char*, size_t);
     /**
@@ -915,6 +996,34 @@ int32_t pn_pso_img_float_rule(uint32_t decl,
                               int32_t decl_views);
 
 /**
+ * The layout of a task or mesh module. 1: known; 0 with the reason in `err` (a form the emulation does not take: lines,
+ * other built-in outputs, 16-bit outputs).
+ *
+ * # Safety
+ * `w` must point to `nw` readable words, `layout` to a writable layout, `err` to `errn` writable bytes (or be null).
+ */
+int pn_pso_memu_layout_of(const uint32_t *w,
+                          size_t nw,
+                          struct PnMemuLayout *layout,
+                          char *err,
+                          size_t errn);
+
+/**
+ * Convert a task or mesh module. For a requested mesh payload read, mode reports
+ * 1 for direct access, 2 for the workgroup fallback, or 0 when inapplicable.
+ *
+ * # Safety
+ * `w` covers `nw` words, `mode` and `out_nw` are writable and `err` covers `errn` bytes.
+ */
+uint32_t *pn_pso_memu_cs(const uint32_t *w,
+                         size_t nw,
+                         uint32_t flags,
+                         uint32_t *mode,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
  * C ABI of [`memu_fs_flat`]: returns a `malloc`'d SPIR-V buffer (caller calls `free`), or null.
  *
  * # Safety
@@ -922,18 +1031,6 @@ int32_t pn_pso_img_float_rule(uint32_t decl,
  * non-null `err` must point to `errn` writable bytes.
  */
 uint32_t *pn_pso_memu_fs_flat(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
-
-/**
- * C ABI of [`memu_vs_locs`].
- *
- * # Safety
- * `vloc` must be null or point to `max(0, nvloc)` readable bytes;
- * `ploc` must be null or point to `max(0, nploc)` readable bytes.
- */
-uint64_t pn_pso_memu_vs_locs(const uint8_t *vloc,
-                             int32_t nvloc,
-                             const uint8_t *ploc,
-                             int32_t nploc);
 
 /**
  * C ABI of [`memu_fs_input_locs`]: 1 on success with `*mask` written, else 0 (`*mask = 0`).
@@ -950,6 +1047,34 @@ int32_t pn_pso_memu_fs_input_locs(const uint32_t *w, size_t nw, uint64_t *mask);
  * `w` must be null or point to `nw` readable words.
  */
 int32_t pn_pso_memu_payload_direct_ok(const uint32_t *w, size_t nw, uint32_t payload);
+
+/**
+ * C ABI of [`memu_vs`]: a `malloc`'d module, or null with the reason in `err`.
+ *
+ * # Safety
+ * `layout` must be null or readable; non-null `out_nw` must be writable; non-null `err` must point to `errn` writable
+ * bytes.
+ */
+uint32_t *pn_pso_memu_vs(const struct PnMemuLayout *layout,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
+ * C ABI of [`PnMemuLayout::locations`]; 0 without a layout.
+ *
+ * # Safety
+ * `layout` must be null or readable.
+ */
+uint64_t pn_pso_memu_vs_locs(const struct PnMemuLayout *layout);
+
+/**
+ * C ABI of [`PnMemuLayout::record`].
+ *
+ * # Safety
+ * `layout` must be null or readable; `rec` must be null or point to 32 writable words.
+ */
+void pn_pso_memu_record(const struct PnMemuLayout *layout, uint32_t *rec);
 
 /**
  * Hands over the device (once, before any module is made; later calls change nothing).

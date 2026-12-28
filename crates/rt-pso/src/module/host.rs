@@ -58,7 +58,7 @@ pub struct PnModuleHost {
     pub pool: Option<unsafe extern "C" fn(reads: *mut bool) -> u32>,
     /// A handle table's record made its sampler's (`vka_tabpool_record`).
     pub table_record: Option<unsafe extern "C" fn(record: *mut c_void)>,
-    /// Per-primitive inputs of a pixel shader made flat (`vka_memu_fs_flat`), null: as it is, or refused with `err`.
+    /// Per-primitive inputs of a pixel shader made flat (`pn_pso_memu_fs_flat`), null: as it is, or refused with `err`.
     pub flat_inputs:
         Option<unsafe extern "C" fn(*const u32, usize, *mut usize, *mut c_char, usize) -> *mut u32>,
     /// The capture a transform feedback variant's words get (`vka_tf_words`), null for every other key.

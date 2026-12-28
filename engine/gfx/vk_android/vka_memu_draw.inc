@@ -121,7 +121,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         if (!E->vs || !E->mcs || (ts && !E->tcs)) return 1;
         if (!memu_pipe(E->mcs, &E->ml, &E->mp)) return 1;
         if (ts && !memu_pipe(E->tcs, &E->tl, &E->tp)) return 1;
-        vka_memu_rec_mesh(&mi->L, r);
+        pn_pso_memu_record(&mi->L, r);
         r[VKA_MEMU_R_FLAGS] |= ts ? VKA_MEMU_F_TASK : 0; r[VKA_MEMU_R_WT] = ts ? ti->L.payload_words : 0;
         r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;
         if (dw->ind) {   // {count, first}, as the GPU holds it now

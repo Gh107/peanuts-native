@@ -6,11 +6,14 @@
 
 use core::ffi::c_char;
 
+use crate::memu_vs::PN_PSO_MEMU_PRIM_ID_LOC;
 use crate::replay::{c_words, put_text, to_c};
 use crate::spv::*;
 
 const CAP_MESH_SHADING_EXT: u32 = 5283;
 const DEC_PER_PRIMITIVE_EXT: u32 = 5271;
+const BUILTIN_PRIMITIVE_ID: u32 = 7;
+const CAP_GEOMETRY: u32 = 2;
 const SC_TASK_PAYLOAD_EXT: u32 = 5402;
 
 fn ext_str_eq(words: &[u32], needle: &[u8]) -> bool {
@@ -31,6 +34,9 @@ fn ext_str_eq(words: &[u32], needle: &[u8]) -> bool {
 
 /// Flattens `PerPrimitiveEXT` inputs in a fragment shader SPIR-V module, dropping
 /// `MeshShadingEXT` and `SPV_EXT_mesh_shader`.
+///
+/// A `PrimitiveId` input so decorated is the mesh program's own (the library build marks it only then): it becomes the
+/// flat input at `PN_PSO_MEMU_PRIM_ID_LOC` that the generated vertex shader writes.
 ///
 /// Returns `Ok(None)` when the module has no `PerPrimitiveEXT` decorations.
 pub fn memu_fs_flat(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
@@ -70,6 +76,16 @@ pub fn memu_fs_flat(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
     if other_mesh {
         return Err("per-primitive block members, or not a pixel shader".into());
     }
+    let prim_id = mesh_prim_id(w);
+    if let Some((_, signed)) = prim_id {
+        if !signed {
+            return Err("a primitive ID that is not an int".into());
+        }
+        if generic_input_locs(w).is_none_or(|m| m >> PN_PSO_MEMU_PRIM_ID_LOC & 1 != 0) {
+            return Err(format!("location {PN_PSO_MEMU_PRIM_ID_LOC} is not free for the primitive ID"));
+        }
+    }
+    let geometry = prim_id.is_some() && !has_builtin(w, &[9, 10]); // Layer, ViewportIndex need the capability too
 
     let mut out = Vec::with_capacity(w.len() + 16);
     out.extend_from_slice(&w[..5]);
@@ -81,7 +97,21 @@ pub fn memu_fs_flat(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
             i += len;
             continue;
         }
+        if op == OP_CAPABILITY && len >= 2 && w[i + 1] == CAP_GEOMETRY && geometry {
+            i += len;
+            continue;
+        }
         if op == OP_EXTENSION && ext_str_eq(&w[i + 1..i + len], b"SPV_EXT_mesh_shader") {
+            i += len;
+            continue;
+        }
+        if let Some((id, _)) = prim_id
+            && op == OP_DECORATE
+            && len >= 4
+            && w[i + 1] == id
+            && w[i + 2] == DEC_BUILTIN
+        {
+            out.extend_from_slice(&[w[i], id, DEC_LOCATION, PN_PSO_MEMU_PRIM_ID_LOC]);
             i += len;
             continue;
         }
@@ -102,15 +132,39 @@ pub fn memu_fs_flat(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
     Ok(Some(out))
 }
 
-/// Bitmask of generic output locations written by a mesh layout's generated vertex shader.
-pub fn memu_vs_locs(vloc: &[u8], ploc: &[u8]) -> u64 {
-    let mut mask = 0u64;
-    for &loc in vloc.iter().chain(ploc.iter()) {
-        if loc < 64 {
-            mask |= 1u64 << loc;
+/// The instructions of `w` before its first function, as (opcode, words).
+fn declarations(w: &[u32]) -> impl Iterator<Item = (u32, &[u32])> {
+    let mut i = 5usize;
+    core::iter::from_fn(move || {
+        let head = *w.get(i)?;
+        let (op, len) = (head & 0xffff, (head >> 16) as usize);
+        if len == 0 || op == OP_FUNCTION {
+            return None;
         }
-    }
-    mask
+        let x = w.get(i..i + len)?;
+        i += len;
+        Some((op, x))
+    })
+}
+
+fn has_builtin(w: &[u32], which: &[u32]) -> bool {
+    declarations(w).any(|(op, x)| {
+        op == OP_DECORATE && x.len() >= 4 && x[2] == DEC_BUILTIN && which.contains(&x[3])
+    })
+}
+
+/// The `PrimitiveId` input that is `PerPrimitiveEXT`, and whether it is a signed 32-bit integer.
+fn mesh_prim_id(w: &[u32]) -> Option<(u32, bool)> {
+    let find = |f: &dyn Fn(u32, &[u32]) -> bool| declarations(w).find(|&(op, x)| f(op, x));
+    let id = declarations(w).find_map(|(op, x)| {
+        (op == OP_DECORATE && x.len() >= 4 && x[2] == DEC_BUILTIN && x[3] == BUILTIN_PRIMITIVE_ID)
+            .then(|| x[1])
+    })?;
+    find(&|op, x| op == OP_DECORATE && x.len() >= 3 && x[1] == id && x[2] == DEC_PER_PRIMITIVE_EXT)?;
+    let var = find(&|op, x| op == OP_VARIABLE && x.len() >= 4 && x[2] == id && x[3] == SC_INPUT)?.1;
+    let ptr = find(&|op, x| op == OP_TYPE_POINTER && x.len() >= 4 && x[1] == var[1])?.1;
+    let int = find(&|op, x| op == OP_TYPE_INT && x.len() >= 4 && x[1] == ptr[3]);
+    Some((id, int.is_some_and(|(_, x)| x[2] == 32 && x[3] == 1)))
 }
 
 #[inline]
@@ -169,11 +223,17 @@ fn array_len(w: &[u32], def: &[usize], isc: &[bool], cval: &[u32], t: u32) -> (u
     (n, elem)
 }
 
+/// The input locations a pixel shader reads, with `PN_PSO_MEMU_PRIM_ID_LOC` for a mesh program's primitive ID. `None`: it cannot tell (a
 /// Bitmask of user input locations read by a fragment shader SPIR-V module.
 ///
 /// Returns `None` when the mask cannot be determined (not SPIR-V, non-constant array,
 /// block/64-bit/matrix input, or location past 63).
 pub fn memu_fs_input_locs(w: &[u32]) -> Option<u64> {
+    let own = generic_input_locs(w)?;
+    Some(own | u64::from(mesh_prim_id(w).is_some()) << PN_PSO_MEMU_PRIM_ID_LOC)
+}
+
+fn generic_input_locs(w: &[u32]) -> Option<u64> {
     if w.len() < 5 || w[0] != SPV_MAGIC {
         return None;
     }
@@ -561,33 +621,6 @@ pub unsafe extern "C" fn pn_pso_memu_fs_flat(
     }
 }
 
-/// C ABI of [`memu_vs_locs`].
-///
-/// # Safety
-/// `vloc` must be null or point to `max(0, nvloc)` readable bytes;
-/// `ploc` must be null or point to `max(0, nploc)` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_pso_memu_vs_locs(
-    vloc: *const u8,
-    nvloc: i32,
-    ploc: *const u8,
-    nploc: i32,
-) -> u64 {
-    let vs = if vloc.is_null() || nvloc <= 0 {
-        &[]
-    } else {
-        // SAFETY: per contract.
-        unsafe { core::slice::from_raw_parts(vloc, nvloc as usize) }
-    };
-    let ps = if ploc.is_null() || nploc <= 0 {
-        &[]
-    } else {
-        // SAFETY: per contract.
-        unsafe { core::slice::from_raw_parts(ploc, nploc as usize) }
-    };
-    memu_vs_locs(vs, ps)
-}
-
 /// C ABI of [`memu_fs_input_locs`]: 1 on success with `*mask` written, else 0 (`*mask = 0`).
 ///
 /// # Safety
@@ -768,8 +801,6 @@ mod tests {
 
     #[test]
     fn vs_locs_and_fs_input_locs_cover_arrays_and_errors() {
-        assert_eq!(memu_vs_locs(&[0, 2], &[1]), 0b111);
-        assert_eq!(memu_vs_locs(&[63, 64], &[]), 1u64 << 63);
         let fs = build_fs(false, false, 2, Some(3));
         assert_eq!(memu_fs_input_locs(&fs), Some(0b1_1100));
         assert_eq!(memu_fs_input_locs(&[SPV_MAGIC, 0, 0]), None);
