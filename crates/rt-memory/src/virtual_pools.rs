@@ -41,7 +41,7 @@ use rt_ir::objects::{PnNvnMappingRequest, PnNvnMemoryPool};
 use std::ffi::{c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{
-    AtomicBool, AtomicU64, AtomicUsize,
+    AtomicBool, AtomicU32, AtomicU64, AtomicUsize,
     Ordering::{Acquire, Relaxed, Release, SeqCst},
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -150,12 +150,21 @@ impl Pool {
             return false;
         }
         if (voff | r.size | poff) % PAGE != 0 {
-            log(format_args!(
-                "[RED] virtual pool {pool:#x}: request {}+{} (physical offset {}) is not 4 KB aligned",
-                Hex(voff),
-                Hex(r.size),
-                Hex(poff)
-            ));
+            static UNALIGNED: AtomicU32 = AtomicU32::new(0);
+            let n = UNALIGNED.fetch_add(1, Relaxed);
+            if n < 8 {
+                let tail = if n == 7 {
+                    " (later cases are not logged)"
+                } else {
+                    ""
+                };
+                log(format_args!(
+                    "[RED] virtual pool {pool:#x}: request {}+{} (physical offset {}) is not 4 KB aligned{tail}",
+                    Hex(voff),
+                    Hex(r.size),
+                    Hex(poff)
+                ));
+            }
             return false;
         }
         // SAFETY: a request names a pool the game holds initialized, or none.
@@ -831,5 +840,31 @@ mod tests {
             !pn_mem_vp_any(&o, around, PAGE),
             "a stale pool pointer reads nothing"
         );
+    }
+
+    #[test]
+    fn unaligned_requests_are_refused_without_moving_generation() {
+        let mut o = object(0x100000);
+        // SAFETY: local object reserved and released within this test.
+        unsafe { pn_mem_vp_reserve(&mut o, 0x10000) };
+        let gen_before = pn_mem_vp_generation();
+        for (voff, size) in [(0x1, 0x10000), (0xc, 0x30000)] {
+            let req = PnNvnMappingRequest {
+                phys: ptr::null(),
+                poff: 0,
+                voff,
+                size,
+                storage_class: 0,
+                reserved: 0,
+            };
+            // SAFETY: local object and local request.
+            assert_eq!(
+                unsafe { pn_mem_vp_map(&mut o, &req, 1) },
+                PnMemVpMapped::Refused
+            );
+        }
+        assert_eq!(pn_mem_vp_generation(), gen_before);
+        // SAFETY: local object reserved above.
+        unsafe { pn_mem_vp_release(&mut o) };
     }
 }

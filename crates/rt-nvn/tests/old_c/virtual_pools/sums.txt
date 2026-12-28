@@ -8,7 +8,7 @@
 35000 e84818f55d479089
 40000 b86fcd5793cfe20d
 MapVirtual took 2932, addresses with memory 836, runs 2659, bytes copied 33873388, changed 2426, mapped whole 227
-log: 5375 lines, 0062d7e39e12bb2e
+log: 5162 lines, 2b7f3def1dec17bf
 ---- 2 12 24 2
 5000 79e844737197b594
 10000 099d3625a075ee88
@@ -19,7 +19,7 @@ log: 5375 lines, 0062d7e39e12bb2e
 35000 1d4833e1cdb6cd32
 40000 5383f2d5265ea719
 MapVirtual took 3469, addresses with memory 895, runs 19497, bytes copied 39495956, changed 2533, mapped whole 339
-log: 6265 lines, 56818e593af769a4
+log: 6011 lines, ab8d02da73cb2cd3
 ---- 3 40 24 2
 5000 e773668d4a0188e5
 10000 611faf10609839dd
@@ -30,7 +30,7 @@ log: 6265 lines, 56818e593af769a4
 35000 7dca0dcc598bfd59
 40000 51b410d32135a0f1
 MapVirtual took 3395, addresses with memory 831, runs 41592, bytes copied 37605993, changed 2447, mapped whole 289
-log: 6325 lines, 98fc67c64c16f428
+log: 6057 lines, e289fc7dc6037995
 ---- 4 40 10 8
 5000 94c06bc6fb559588
 10000 2645f7e64b1d8e8a
@@ -41,7 +41,7 @@ log: 6325 lines, 98fc67c64c16f428
 35000 861c87b7230c1448
 40000 9d509047ffa24a89
 MapVirtual took 1236, addresses with memory 330, runs 14316, bytes copied 11406627, changed 1805, mapped whole 79
-log: 3323 lines, 2a3fe04d24aed853
+log: 3240 lines, a50e052a6e037ece
 ---- 5 160 28 1
 5000 10d5b58feafd5707
 10000 1d2e2469f04ba044
@@ -52,7 +52,7 @@ log: 3323 lines, 2a3fe04d24aed853
 35000 ea1d8924e95b2e88
 40000 15d1d5e4cc418474
 MapVirtual took 4005, addresses with memory 756, runs 50460, bytes copied 43342268, changed 2010, mapped whole 342
-log: 7195 lines, bf3aaa2927456d9a
+log: 6841 lines, 902dc2f9588fd8e5
 ---- 6 6 28 0
 5000 755e742427913f84
 10000 62975b63459c7152
@@ -63,4 +63,4 @@ log: 7195 lines, bf3aaa2927456d9a
 35000 7a94a3867c5f1a6b
 40000 bf8c073930403fd1
 MapVirtual took 3924, addresses with memory 967, runs 11974, bytes copied 45601364, changed 2789, mapped whole 357
-log: 7183 lines, c674fa7148470e61
+log: 6894 lines, b46b49cc9cc99d5e
