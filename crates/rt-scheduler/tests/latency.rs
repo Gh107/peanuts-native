@@ -341,3 +341,21 @@ fn an_option_is_on_in_its_own_stretches_only() {
     }
     assert_eq!(Latency::new(1, 7).options(5), 5);
 }
+
+#[test]
+fn overlay_tracks_polled_input_until_display_feedback_expires() {
+    use rt_scheduler::latency::*;
+    assert_eq!(pn_sched_latency_hud(true, MS), 0);
+    pn_sched_latency_pad(0, 1, 0, 0, 0, 0, 10 * MS);
+    pn_sched_latency_present(100000, 0, 0, 11 * MS);
+    pn_sched_latency_shown(100000, 16 * MS, 0);
+    assert_eq!(pn_sched_latency_hud(true, 17 * MS), 0);
+    pn_sched_latency_poll(1, 20 * MS);
+    pn_sched_latency_present(100001, 0, 0, 30 * MS);
+    assert_eq!(pn_sched_latency_hud(true, 31 * MS), 0);
+    pn_sched_latency_shown(100001, 46 * MS, 0);
+    assert_eq!(pn_sched_latency_hud(true, 50 * MS), 36 * MS);
+    assert_eq!(pn_sched_latency_hud(true, 3100 * MS), 0);
+    pn_sched_latency_hud(false, 3200 * MS);
+    assert!(!pn_sched_latency_on());
+}

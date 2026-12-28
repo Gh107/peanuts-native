@@ -118,6 +118,9 @@ const COMPARED: [Compared; 6] = [
 pub const MODES: u32 = 1 + COMPARED.len() as u32;
 
 pub struct Latency {
+    hud_only: bool,
+    latest_shown: u64,
+    latest_delay: u64,
     compared: Option<&'static Compared>,
     rng: u64,
     ring: Box<[Frame; RING]>,
@@ -177,6 +180,9 @@ pub fn median_range(v: &[f64], error: f64) -> Option<(f64, f64, f64)> {
 impl Latency {
     pub fn new(mode: u32, seed: u64) -> Self {
         let mut l = Latency {
+            hud_only: false,
+            latest_shown: 0,
+            latest_delay: 0,
             compared: (mode as usize).checked_sub(2).and_then(|i| COMPARED.get(i)),
             rng: seed | 1,
             ring: Box::new([Frame::default(); RING]),
@@ -273,6 +279,16 @@ impl Latency {
     /// The game presents. `draws` counts from the start of the run. `acted`: a pacing option did
     /// something in this frame.
     pub fn present(&mut self, ticket: u64, draws: u64, limit: i32, acted: bool, now: u64) {
+        // The overlay may start mid-run. It needs only the input-to-present association,
+        // without diagnostic comparison windows or a backlog of tickets to retire.
+        if self.hud_only {
+            self.ring[ticket as usize % RING] = Frame {
+                ticket,
+                input: std::mem::take(&mut self.input),
+                ..Frame::default()
+            };
+            return;
+        }
         let gap = now.saturating_sub(self.last);
         if self.last == 0 {
             self.began = now;
@@ -333,11 +349,18 @@ impl Latency {
         let f = &mut self.ring[id as usize % RING];
         if id != 0 && f.ticket as u32 == id {
             f.shown = at;
+            if f.input != 0 && at > f.input && at > self.latest_shown {
+                self.latest_shown = at;
+                self.latest_delay = at - f.input;
+            }
         }
     }
 
     /// The present thread is through with `ticket`. Returns the lines to log, mostly none.
     pub fn report(&mut self, ticket: u64) -> Option<String> {
+        if self.hud_only {
+            return None;
+        }
         let mut out = None;
         while self.retired + LAG < ticket {
             self.retired += 1;
@@ -545,6 +568,7 @@ impl Latency {
 
 // ---- The C side ----
 
+static HUD: AtomicBool = AtomicBool::new(false);
 /// `DM_VK_LATENCY` is on, or a pacing option.
 static ON: AtomicBool = AtomicBool::new(false);
 /// The player's own pacing options.
@@ -573,7 +597,42 @@ fn pacer() -> MutexGuard<'static, Option<Paced>> {
 /// Whether any of it is on: the other calls are for then only.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_on() -> bool {
-    ON.load(Relaxed)
+    ON.load(Relaxed) || HUD.load(Relaxed)
+}
+
+/// Latest controller or touch change to actual presentation in ns, zero when stale or unavailable.
+pub fn pn_sched_latency_hud(enabled: bool, now: u64) -> u64 {
+    let mut current = state();
+    if !enabled {
+        HUD.store(false, Relaxed);
+        if current.as_ref().is_some_and(|l| l.hud_only) {
+            *current = None;
+        }
+        return 0;
+    }
+    let l = current.get_or_insert_with(|| {
+        let mut l = Latency::new(1, now);
+        l.hud_only = true;
+        l
+    });
+    HUD.store(true, Relaxed);
+    if now >= l.latest_shown && now - l.latest_shown <= 3_000_000_000 {
+        l.latest_delay
+    } else {
+        0
+    }
+}
+
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_Bridge_systemLatency(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+    enabled: u8,
+    now: i64,
+) -> i64 {
+    pn_sched_latency_hud(enabled != 0, now as u64) as i64
 }
 
 /// Once, before the first present. `mode`: `DM_VK_LATENCY`; `options`: the pacing options that

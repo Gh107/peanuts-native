@@ -54,6 +54,8 @@ public final class OverlayLook {
         Spot spot = new Spot(a, HudSettings.spot(a), i -> { HudSettings.spot(a, i); now.setText(HudSettings.SPOT_NAMES[i]); });
         place.addView(spot, new LinearLayout.LayoutParams(Look.dp(a, 128), Look.dp(a, 72)));
         body.add(place, 12);
+        String[] graphs = HudSettings.GRAPH_NAMES;
+        body.row(new Row(a, "pie", "Frame time graph", 1, 0).slider(graphs, 1, HudSettings.bars(a) ? 1 : 0, i -> graphs[i], i -> HudSettings.bars(a, i == 1)));
         String[] sizes = HudSettings.sizeNames();
         body.row(new Row(a, "resize", "Size", 1, 0).slider(sizes, sizes.length - 1, HudSettings.sizeStep(a), i -> sizes[i], i -> HudSettings.sizeStep(a, i)));
         if (dev.peanuts.companion.Companion.hasSecondDisplay(a))

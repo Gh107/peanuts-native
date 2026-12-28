@@ -89,6 +89,7 @@ function(pn_rt_link tgt)
   foreach(sym pn_voice_force nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
+      Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
       Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn peanuts_ovl_block peanuts_ovl_corner)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()

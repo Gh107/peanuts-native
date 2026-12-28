@@ -2,6 +2,15 @@
 
 Frame pacing: the host's frame step, engine frame limiters, present intervals and display rates. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+## Performance overlay
+
+### Frame time graph and GPU usage
+
+- **Symptom:** The Android overlay line moves twice a second, a graph alone can have zero width, or the GPU row shows time without utilization.
+- **Cause:** The fallback view used the text refresh interval and the table took its width from text rows. Some Adreno devices expose only the KGSL `gpubusy` interval counters.
+- **Fix:** The host draws at each present. The fallback checks the frame sequence on display callbacks and redraws the line when samples change. A graph sets a minimum table width. GPU usage falls back to busy time divided by total time for a valid interval. Game CPU usage is process CPU time divided by elapsed time and available cores. Latency measures a button press or stick movement through the game's input read to the corresponding driver-reported presentation. It expires after three seconds without a new sample.
+- **Found on:** Android 17 with Adreno 840, using the overlay test harness.
+
 ## Frame step
 
 ### Frame cap checked and used from the same sample
