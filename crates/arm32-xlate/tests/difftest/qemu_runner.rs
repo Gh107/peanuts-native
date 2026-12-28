@@ -19,7 +19,7 @@ use super::elf32_builder::{self, Code, SIGINFO_SIZE, StateIn, UCONTEXT_SIZE, lay
 pub struct Snapshot {
     /// The signal that stopped it: 4 (SIGILL) at the closing `UDF`, another one if the test itself faulted.
     pub signo: u32,
-    /// r0–r15. r15 is the address of the instruction that raised the signal.
+    /// r0-r15. r15 is the address of the instruction that raised the signal.
     pub r: [u32; 16],
     pub cpsr: u32,
     pub fpscr: u32,
@@ -42,7 +42,7 @@ impl Snapshot {
 
 /// Offsets in the ARM `ucontext` (Linux `arch/arm/include/asm/ucontext.h`, as qemu-user writes it).
 mod uc {
-    /// `uc_mcontext.arm_r0`; r1–r15 and `arm_cpsr` follow, one word each.
+    /// `uc_mcontext.arm_r0`; r1-r15 and `arm_cpsr` follow, one word each.
     pub const R0: usize = 32;
     pub const CPSR: usize = 96;
     /// `uc_regspace`: the VFP frame (magic, size, `fpregs[32]`, `fpscr`).

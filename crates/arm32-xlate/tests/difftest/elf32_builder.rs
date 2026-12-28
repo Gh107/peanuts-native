@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // Builds a static ELF32 ARM Linux program that runs one test sequence from a given guest state and reports the state
 // it ends in. The sequence ends in `UDF`; the program's own signal handler then writes the signal frame (every core
-// register, CPSR, d0–d31 and FPSCR, as the kernel saves them) and the test page to stdout, and exits.
+// register, CPSR, d0-d31 and FPSCR, as the kernel saves them) and the test page to stdout, and exits.
 
 /// Where the parts of the program sit in guest memory.
 pub mod layout {
@@ -26,10 +26,10 @@ pub mod layout {
 }
 
 /// The guest state a test starts from. Its offsets match `GuestState` where they overlap (r at 0x00, APSR at 0x40,
-/// FPSCR at 0x48, d0–d31 at 0x80).
+/// FPSCR at 0x48, d0-d31 at 0x80).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StateIn {
-    /// r0–r14. The prologue enters the test at `layout::CODE`, so r15 is not given.
+    /// r0-r14. The prologue enters the test at `layout::CODE`, so r15 is not given.
     pub r: [u32; 15],
     /// N, Z, C, V, Q and GE in their CPSR bits; other bits are ignored.
     pub apsr: u32,
@@ -130,7 +130,7 @@ pub fn harness() -> (Vec<u32>, u32) {
         c.push(a32::mov_imm8(3, 8));
         syscall(&mut c, nr::RT_SIGACTION);
     }
-    // Flags, FPSCR, d0–d31, then r0–r15 in one LDM (r15 = entry | thumb, an interworking load).
+    // Flags, FPSCR, d0-d31, then r0-r15 in one LDM (r15 = entry | thumb, an interworking load).
     mov32(&mut c, 0, STATE_IN);
     c.push(a32::ldr_imm(1, 0, 0x40));
     c.push(a32::msr_apsr_nzcvqg(1));
