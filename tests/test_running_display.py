@@ -369,6 +369,7 @@ static char g_reason[200];
 static void reason(const char *fmt, const char *a) { snprintf(g_reason, sizeof g_reason, fmt, a); }
 static void vka_fps_fg(int state, int mult) { assert(state == -1 && mult == 1); told++; }
 void pn_fg_pacer_init(PnFgPacer *p) { memset(p, 0, sizeof *p); }
+static uint64_t now_ns(void) { return 0; }
 static int vka_queue_idle(void) { idles++; return 1; }
 int32_t pn_fg_wait_bounded(int32_t (*wait)(void*), int32_t (*hung)(void), void *arg, int32_t timeout) {
     if (!wait) return -1;
@@ -388,7 +389,7 @@ static int fence_step(void *f) { return (int)vk.vkWaitForFences(V.dev, 1, (VkFen
 #define VRED(...) ((void)0)
 #define vka_device_lost(what) (lost++)
 static void vka_tex_drop(void *im) { if (im == &output) return; assert(im == (wait_result ? &next : &image)); drops++; }
-''' + body('static void unavailable(') + body('static void teardown(void) {') + r'''
+''' + body('static void unavailable(') + body('static uint64_t retry_teardown;') + r'''
 static void build(void) {   // what a game frame finds made, or makes again after a teardown
     if (F.built) return;
     F.built = 1; F.be = &backend; F.out[0] = &output; F.out_view[0] = (VkImageView)(uintptr_t)1; views++;

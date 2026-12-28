@@ -229,9 +229,6 @@ impl Overlay {
             ));
         }
         if !turned.ready(gpu, host, target.format) {
-            if turned.waiting_for_format(target.format) {
-                return Ok(false);
-            }
             return Err(NO_LAYOUT);
         }
         if self.pipeline == 0 || self.format != target.format {
