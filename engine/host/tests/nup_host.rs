@@ -5,6 +5,8 @@
 mod fs_paths;
 #[path = "../../../crates/rt-horizon/src/nsp_toc.rs"]
 mod nsp_toc;
+#[path = "../../../crates/rt-horizon/src/nup_image.rs"]
+mod nup_image;
 #[path = "../../../crates/rt-horizon/src/romfs_image.rs"]
 pub mod romfs_image;
 #[path = "../../../crates/rt-scheduler/src/thread_name.rs"]

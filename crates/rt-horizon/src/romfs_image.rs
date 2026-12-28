@@ -106,6 +106,24 @@ impl Image {
     }
 }
 
+pub fn set_errno(e: c_int) {
+    // SAFETY: this thread's.
+    unsafe { *errno_ptr() = e };
+}
+
+/// The descriptor a spec names in place of a path: `fd:<n>/<name>`, or `fd:<n>`.
+pub fn descriptor(path: &[u8]) -> Option<c_int> {
+    number(path.strip_prefix(b"fd:")?.split(|&b| b == b'/').next()?)
+}
+
+/// A number of digits only.
+pub fn number<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
 /// A name the host can look up: one component of a path.
 pub fn plain(name: &[u8]) -> bool {
     !name.is_empty()
@@ -192,8 +210,8 @@ fn open(path: &CStr) -> io::Result<*mut Image> {
 unsafe extern "C" fn romfs_image_open(path: *const c_char) -> *mut Image {
     // SAFETY: the contract.
     open(unsafe { CStr::from_ptr(path) }).unwrap_or_else(|e| {
-        // A file that ends too early is no error of the system's. SAFETY: this thread's errno.
-        unsafe { *errno_ptr() = e.raw_os_error().unwrap_or(EINVAL) };
+        // A file that ends too early is no error of the system's
+        set_errno(e.raw_os_error().unwrap_or(EINVAL));
         null_mut()
     })
 }
@@ -235,16 +253,20 @@ unsafe extern "C" fn romfs_image_close(m: *mut Image) {
 /// # Safety
 /// `buf` is writable for `size` bytes, or memory of the game's that makes the system answer `EFAULT`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn romfs_image_read(fd: c_int, buf: *mut c_void, size: usize, off: i64) -> c_int {
+pub unsafe extern "C" fn romfs_image_read(
+    fd: c_int,
+    buf: *mut c_void,
+    size: usize,
+    off: i64,
+) -> c_int {
     let mut done = 0;
     while done < size {
         // SAFETY: inside buf. Not through a slice: C's memory need not be set yet.
         match unsafe { pread(fd, buf.byte_add(done), size - done, off + done as i64) } {
-            // SAFETY: this thread's errno.
-            0 => unsafe {
-                *errno_ptr() = EINVAL;
+            0 => {
+                set_errno(EINVAL);
                 return 0;
-            },
+            }
             n if n > 0 => done += n as usize,
             _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
             _ => return 0,
@@ -322,5 +344,20 @@ mod tests {
         }
         assert!(plain(&[b'x'; 0x300]) && !plain(&[b'x'; 0x301]));
         assert!(plain(b"...") && !plain(b"..") && !plain(b""));
+    }
+
+    #[test]
+    fn file_picker_descriptors_are_nonnegative_decimal_ints() {
+        assert_eq!(descriptor(b"fd:12/file.xci"), Some(12));
+        assert_eq!(descriptor(b"fd:0"), Some(0));
+        for path in [
+            b"fd:".as_slice(),
+            b"fd:+1",
+            b"fd:1x/foo",
+            b"fd:2147483648",
+            b"/fd:1",
+        ] {
+            assert_eq!(descriptor(path), None);
+        }
     }
 }

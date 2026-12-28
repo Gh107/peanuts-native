@@ -4,7 +4,7 @@
 //! The importer reads containers and sections. The host and companion share
 //! the same immutable index and section tables for each live mount.
 mod ffi;
-use crate::romfs_image::{Image, Item, SHARED, errno_ptr, plain};
+use crate::romfs_image::{Image, Item, SHARED, descriptor, errno_ptr, plain};
 use ffi::*;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull, null_mut};
@@ -46,13 +46,6 @@ fn leaf(path: &[u8]) -> &[u8] {
 }
 fn text(s: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(s)
-}
-fn descriptor(path: &[u8]) -> Option<i32> {
-    let digits = path.strip_prefix(b"fd:")?.split(|&b| b == b'/').next()?;
-    if !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 // The importer keeps pointers into the container and from an update to its base.
@@ -722,21 +715,6 @@ unsafe extern "C" fn pn_nsp_read(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn file_picker_descriptors_are_nonnegative_decimal_ints() {
-        assert_eq!(descriptor(b"fd:12/file.xci"), Some(12));
-        assert_eq!(descriptor(b"fd:0"), Some(0));
-        for path in [
-            b"fd:".as_slice(),
-            b"fd:+1",
-            b"fd:1x/foo",
-            b"fd:2147483648",
-            b"/fd:1",
-        ] {
-            assert_eq!(descriptor(path), None);
-        }
-    }
 
     #[test]
     fn index_groups_children_and_keeps_file_offsets() {

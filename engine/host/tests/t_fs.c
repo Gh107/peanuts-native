@@ -139,16 +139,16 @@ static void nup_tests(const char *root) {
               "a zstd file reads in pieces, the last one cut at its end (%zu + %zu)", r1, r2);
         CHECK(h_fs_ReadFile(&r3, h, 102000, got, 10) == RES_OK && r3 == 0, "a read at the end gives 0 bytes");
         nup_aux *a = g_mnt[0].img->aux;
-        CHECK(a->nz == 1 && a->z[0].refs == 1 && a->held == 102000, "the open holds the decompressed bytes (refs %u, held %llu)", a->z[0].refs, (unsigned long long)a->held);
+        CHECK(a->nz == 1 && a->ndec == 1 && a->held == 102000, "the open holds the decompressed bytes (%llu)", (unsigned long long)a->held);
         h_fs_CloseFile(h);
-        CHECK(a->z[0].refs == 0 && a->z[0].buf, "closed, the bytes stay cached within the budget");
+        CHECK(a->held == 102000, "closed, the bytes stay cached within the budget");
     }
     g_nmnt = 0; setenv("DM_NUP_CACHE_MB", "0", 1);
     snprintf(spec, sizeof spec, "%s:base", np); setenv("DM_ROMFS", spec, 1);
     CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs("rom:/top.txt", got, sizeof got) && !strcmp(got, "base-top"), ":base selects the base");
     CHECK(read_fs("rom:/data/e", got, sizeof got) && !got[0], "an empty file reads as empty");
     CHECK(read_fs("rom:/data/z", got, sizeof got) && !memcmp(got, want, 102000), "the file sharing the zstd extent reads the same bytes");
-    { nup_aux *a = g_mnt[0].img->aux; CHECK(!a->z[0].buf && !a->held, "with DM_NUP_CACHE_MB=0 nothing stays cached after close"); }
+    { nup_aux *a = g_mnt[0].img->aux; CHECK(a->ndec == 1 && !a->held, "with DM_NUP_CACHE_MB=0 nothing stays cached after close"); }
     { int t = -1; CHECK(h_fs_GetEntryType(&t, "rom:/data") == RES_OK && t == ENT_DIR, "a directory is a directory"); }
     unsetenv("DM_NUP_CACHE_MB");
     // a large compressed file (here: DM_NUP_DISK_MB of 0.05 MiB, the 102,000-byte file is "large") is decompressed into a temporary file and mapped: the same bytes,
@@ -160,9 +160,9 @@ static void nup_tests(const char *root) {
         CHECK(h_fs_ReadFile(&r1, h, 0, got, 50000) == RES_OK && h_fs_ReadFile(&r2, h, 50000, got + 50000, 60000) == RES_OK && r1 == 50000 && r2 == 52000 && !memcmp(got, want, 102000),
               "a large zstd file reads its bytes from the temporary file (%zu + %zu)", r1, r2);
         nup_aux *a = g_mnt[0].img->aux;
-        CHECK(a->z[0].mapped && a->held == 0, "it is mapped from a temporary file, outside the cache's budget (mapped %d, held %llu)", a->z[0].mapped, (unsigned long long)a->held);
+        CHECK(a->ndec == 1 && a->held == 0, "it is mapped from a temporary file, outside the cache's budget (held %llu)", (unsigned long long)a->held);
+        h_fs_CloseFile(h); CHECK(h_fs_OpenFile(&h, "rom:/data/z", MODE_READ) == RES_OK && a->ndec == 1, "closed, the map stays: no second decompression at the next open");
         h_fs_CloseFile(h);
-        CHECK(a->z[0].buf && a->ndec == 1, "closed, the map stays: no second decompression at the next open");
         char tl[1200]; snprintf(tl, sizeof tl, "%s/nup-", root); DIR *d = opendir(root); int left = 0; struct dirent *de;
         while (d && (de = readdir(d))) if (!strncmp(de->d_name, "nup-", 4)) left++;
         if (d) closedir(d);

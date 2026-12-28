@@ -1,0 +1,369 @@
+// The C that crates/rt-horizon/src/nup_image.rs was ported from (engine/host/nup_image.h), its names with old_ before them; only for compare_nup_image.c.
+// Validated NUP index shared by the host and companion (peanuts-docs/development/android/NUP.md).
+// Raw files use pread. Compressed files stay pinned in the LRU cache or a temporary mapping while open.
+#pragma once
+#define LOG(...) do { fprintf(stderr, "[old] " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "../include/pn_rt_env.h"
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "old_romfs_image.h"
+#include "../include/pn_horizon.h"
+#include "plat/plat.h"
+
+// Android and tests link zstddeclib.c. Without DM_NUP_ZSTD only raw files open.
+#ifdef DM_NUP_ZSTD
+size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
+unsigned ZSTD_isError(size_t code);
+const char *ZSTD_getErrorName(size_t code);
+typedef struct ZSTD_DCtx_s ZSTD_DStream;
+typedef struct ZSTD_inBuffer_s { const void *src; size_t size; size_t pos; } ZSTD_inBuffer;
+typedef struct ZSTD_outBuffer_s { void *dst; size_t size; size_t pos; } ZSTD_outBuffer;
+ZSTD_DStream *ZSTD_createDStream(void);
+size_t ZSTD_freeDStream(ZSTD_DStream *zds);
+size_t ZSTD_decompressStream(ZSTD_DStream *zds, ZSTD_outBuffer *output, ZSTD_inBuffer *input);
+#endif
+#include <sys/mman.h>
+#include <time.h>
+static inline uint64_t dm_now_ns_nup(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+
+#define IMG_ENT_ZSTD 4   // in memory only (a NUP image): a = index in old_nup_z
+#define NUP_NONE 0xFFFFFFFFu
+
+typedef struct {
+    uint64_t off, stored, size;
+    uint8_t *buf;          // the decompressed file, or NULL
+    uint8_t mapped;        // buf is a read-only map of a temporary file (a large file): kept for the image's life, not in the cache's budget
+    uint32_t refs;         // opens holding buf
+    uint8_t loading;       // a thread is decompressing it (the others wait on old_nup_aux.cv)
+    uint64_t used;         // LRU stamp
+} old_nup_z;
+typedef struct {
+    pthread_mutex_t lock; pthread_cond_t cv;
+    uint64_t nz, held, budget, clock, disk_min, ndec;   // disk_min: files of this size and more go to a temporary file (0: none); ndec: decompressions
+    old_nup_z *z;
+    char what[160];        // "<file> package <selector>", for messages
+} old_nup_aux;
+
+static void old_nup_aux_free(void *p) {
+    old_nup_aux *a = p; if (!a) return;
+    for (uint64_t i = 0; i < a->nz; i++) { if (a->z[i].mapped) munmap(a->z[i].buf, a->z[i].size ? (size_t)a->z[i].size : 1); else free(a->z[i].buf); }
+    free(a->z); pthread_mutex_destroy(&a->lock); pthread_cond_destroy(&a->cv); free(a);
+}
+
+// Split a .nup or plaintext .nsp spec, stripping a trailing /romfs from its optional selector.
+static int old_nup_split(const char *spec, char *file, size_t fn, char *sel, size_t sn) {
+    const char *c = NULL;
+    for (const char *p = spec; *p; p++) if (!strncmp(p, ".nup:", 5) || !strncmp(p, ".nsp:", 5)) c = p;   // a plaintext NSP is read as a NUP file (crates/rt-horizon/src/nsp_toc.rs)
+    size_t L = strlen(spec);
+    if (!c) {
+        if (L < 4 || (strcmp(spec + L - 4, ".nup") && strcmp(spec + L - 4, ".nsp"))) return 0;
+        if (L >= fn) return 0;
+        memcpy(file, spec, L + 1); if (sn) sel[0] = 0; return 1;
+    }
+    size_t flen = (size_t)(c - spec) + 4;
+    if (flen >= fn || strlen(c + 5) >= sn) return 0;
+    memcpy(file, spec, flen); file[flen] = 0;
+    memcpy(sel, c + 5, strlen(c + 5) + 1);
+    size_t s = strlen(sel);
+    while (s && sel[s - 1] == '/') sel[--s] = 0;
+    if (s >= 6 && !strcmp(sel + s - 6, "/romfs")) sel[s - 6] = 0;
+    return 1;
+}
+static int old_nup_is_spec(const char *spec) { char file[1100], sel[128]; return spec && old_nup_split(spec, file, sizeof file, sel, sizeof sel); }
+
+// Android document spec fd:<n>/<name>: duplicate the launcher's descriptor for pread.
+// Return 1 with *fd, 0 for a path, or -1 with EBADF for a closed descriptor.
+static int old_nup_fd_spec(const char *file, int *fd) {
+    if (strncmp(file, "fd:", 3) || file[3] < '0' || file[3] > '9') return 0;
+    char *end; long n = strtol(file + 3, &end, 10);
+    if ((*end != '/' && *end) || n < 0 || n > INT_MAX) return 0;
+    if (fcntl((int)n, F_GETFD) < 0) { errno = EBADF; return -1; }
+    *fd = (int)n; return 1;
+}
+// A read descriptor of the .nup a spec's file part names (its path, or a duplicate of fd:<n>); -1 with errno
+static int old_nup_open_file(const char *file) {
+    int fd = -1, k = old_nup_fd_spec(file, &fd);
+    if (k < 0) return -1;
+    if (k) return fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    return open(file, O_RDONLY | O_CLOEXEC);
+}
+
+static uint32_t old_nup_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint64_t old_nup_u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+
+// Opens spec as an image; NULL with errno set (EINVAL for a file that is not a valid NUP or a selector naming no package) and a reason in why.
+static old_romfs_img *old_nup_image_open(const char *spec, char *why, size_t wn) {
+    char file[1100], sel[128]; uint8_t sb[0x80]; uint8_t *toc = NULL; old_romfs_img *m = NULL; old_nup_aux *aux = NULL; uint32_t *queue = NULL; uint8_t *seen = NULL;
+    int fd = -1, e = EINVAL; struct stat st;
+#define NUP_BAD(...) do { snprintf(why, wn, __VA_ARGS__); goto bad; } while (0)
+    if (!old_nup_split(spec, file, sizeof file, sel, sizeof sel)) NUP_BAD("not a .nup path");
+    if ((fd = old_nup_open_file(file)) < 0) { e = errno; NUP_BAD("cannot open %s", file); }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !old_romfs_image_read(fd, sb, sizeof sb, 0)) { e = errno ? errno : EINVAL; NUP_BAD("cannot read the superblock (not a file?)"); }
+    int nsp = !memcmp(sb, "PFS0", 4);   // a plaintext NSP: its TOC is made from it, its files are extents of it at any alignment (crates/rt-horizon/src/nsp_toc.rs)
+    if (!nsp && memcmp(sb, "NUP\x01", 4)) NUP_BAD("not a NUP file (magic)");
+    uint16_t hsize; memcpy(&hsize, sb + 4, 2);
+    uint64_t toc_off = old_nup_u64(sb + 8), toc_size = old_nup_u64(sb + 0x10), blob = old_nup_u64(sb + 0x38), fsize = old_nup_u64(sb + 0x40);
+    uint32_t npk = old_nup_u32(sb + 0x48), sflags = old_nup_u32(sb + 0x4C);
+    if (nsp) {
+        PnNspToc made = {0}; const PnNspFile in = {.fd = fd, .size = (uint64_t)st.st_size, .read = old_romfs_image_read};
+        if (!pn_hz_nsp_toc(&in, malloc, &made, why, wn)) goto bad;
+        toc = made.data; toc_size = made.size; npk = made.packages;
+        blob = 0; fsize = (uint64_t)st.st_size;
+    } else {
+    if (hsize < 0x80 || toc_off != hsize || blob % 16 || toc_size < 0x30 || toc_size > (1ull << 31) || blob < toc_off + toc_size || fsize != (uint64_t)st.st_size)
+        NUP_BAD("superblock sizes do not match the file (copied in part?)");
+    if (sflags) NUP_BAD("unknown superblock flags %#x", sflags);
+    if (!npk) NUP_BAD("no packages");
+    if (!(toc = malloc((size_t)toc_size))) { e = ENOMEM; NUP_BAD("out of memory for the TOC"); }
+    if (!old_romfs_image_read(fd, toc, (size_t)toc_size, (off_t)toc_off)) { e = errno ? errno : EINVAL; NUP_BAD("cannot read the TOC"); }
+    { uint8_t h[32]; plat_sha256(toc, (size_t)toc_size, h); if (memcmp(h, sb + 0x18, 32)) NUP_BAD("the TOC's SHA-256 does not match (a damaged file)"); }
+    }
+    if (memcmp(toc, "TOC\x01", 4) || old_nup_u32(toc + 4) != npk) NUP_BAD("bad TOC header");
+    uint64_t nd = old_nup_u64(toc + 8), nf = old_nup_u64(toc + 0x10), pool_off = old_nup_u64(toc + 0x18), pool_size = old_nup_u64(toc + 0x20);
+    uint64_t o_pk = 0x30, o_dir = o_pk + 0x40ull * npk;
+    if (nd > toc_size / 0x18 || nf > toc_size / 0x50 || nd + nf > UINT32_MAX) NUP_BAD("bad TOC counts");
+    uint64_t o_file = o_dir + 0x18 * nd, o_kids = o_file + 0x50 * nf;
+    if (o_kids > toc_size || pool_off < o_kids || pool_off > toc_size || pool_size > toc_size - pool_off) NUP_BAD("TOC regions out of bounds");
+    uint64_t nkids = (pool_off - o_kids) / 4;   // the children array runs up to the string pool (SPEC §3: the pool comes after it)
+    const uint8_t *pool = toc + pool_off;
+
+    // The package
+    int64_t pick = -1; uint32_t best_ver = 0; int want_kind = -1; uint64_t want_tid = 0; uint32_t want_ver = 0; int aoc = -1, want_prog = 0;
+    // program/<n>/base and program/<n>/update/<version>: program n of a multi-program application, base and update packages of title ID + n
+    // (peanuts-docs/development/android/NUP.md, Programs); base and update/<version> are program 0's
+    if (!strncmp(sel, "program/", 8)) { char *e; long q = strtol(sel + 8, &e, 10); if (e == sel + 8 || *e != '/' || q < 1 || q > 15) NUP_BAD("bad program in selector \"%s\"", sel); want_prog = (int)q; memmove(sel, e + 1, strlen(e + 1) + 1);
+                                       if (strcmp(sel, "base") && strncmp(sel, "update/", 7)) NUP_BAD("program selector \"%s\" names no base or update", sel); }
+    if (!sel[0]) want_kind = -2;   // the highest-version update, else the base
+    else if (!strcmp(sel, "base")) want_kind = 0;
+    else if (!strncmp(sel, "update/", 7) && sel[7] && strspn(sel + 7, "0123456789") == strlen(sel + 7)) { want_kind = 1; want_ver = (uint32_t)strtoul(sel + 7, NULL, 10); }
+    else if (!strncmp(sel, "addon/", 6) && strlen(sel + 6) == 16 && strspn(sel + 6, "0123456789abcdefABCDEF") == 16) { want_kind = 2; want_tid = strtoull(sel + 6, NULL, 16); }
+    else if (!strncmp(sel, "aoc/", 4) && sel[4] && strspn(sel + 4, "0123456789") == strlen(sel + 4)) { want_kind = 2; aoc = atoi(sel + 4); }
+    else NUP_BAD("unknown selector \"%s\" (base, update/<version> or addon/<title ID>)", sel);
+    int own = 15;   // the file's own program, the lowest among its base and update packages: a .nup of one program alone reads as a game
+    for (uint32_t i = 0; i < npk; i++) { const uint8_t *p = toc + o_pk + 0x40ull * i; if (p[0x18] < 2 && (int)(old_nup_u64(p) & 0xF) < own) own = (int)(old_nup_u64(p) & 0xF); }
+    for (uint32_t i = 0; i < npk; i++) {
+        const uint8_t *p = toc + o_pk + 0x40ull * i; uint8_t kind = p[0x18];
+        if (kind >= 5) NUP_BAD("package %u: unknown kind %u", i, kind);
+        if (old_nup_u32(p + 0x10) == NUP_NONE) continue;   // no RomFS
+        uint64_t tid = old_nup_u64(p); uint32_t ver = old_nup_u32(p + 0x14);
+        int prog = (int)(tid & 0xF) == own ? 0 : (int)(tid & 0xF);
+        if (kind < 2 && prog != want_prog) continue;   // another program's package
+        if (want_kind == -2) { if (kind == 1 && (pick < 0 || toc[o_pk + 0x40 * pick + 0x18] != 1 || ver > best_ver)) { pick = i; best_ver = ver; }
+                               else if (kind == 0 && pick < 0) pick = i; }
+        else if (kind == want_kind && (want_kind == 0 || (want_kind == 1 && ver == want_ver) || (want_kind == 2 && (aoc >= 0 ? (int)(tid & 0xfff) == aoc : tid == want_tid)))) { pick = i; break; }
+    }
+    if (pick < 0) NUP_BAD("no package %s with a RomFS", sel[0] ? sel : "(update or base)");
+    uint32_t root = old_nup_u32(toc + o_pk + 0x40 * pick + 0x10);
+    if (root >= nd) NUP_BAD("package romfs_dir out of range");
+
+    // Breadth-first walk from the RomFS root: entry 0 is the root, each directory's children are one run of entries (old_romfs_image_open's shape)
+    uint64_t n = 1, names = 0, nz = 0;
+    if (!(queue = malloc(sizeof *queue * (size_t)(nd + 1))) || !(seen = calloc((size_t)nd, 1))) { e = ENOMEM; NUP_BAD("out of memory"); }
+    // pass 1: count entries, name bytes and compressed files, and check the tree
+    { uint64_t qh = 0, qt = 0; queue[qt++] = root; seen[root] = 1;
+      while (qh < qt) {
+          const uint8_t *d = toc + o_dir + 0x18ull * queue[qh++];
+          uint64_t first = old_nup_u32(d + 8), cnt = old_nup_u32(d + 12);
+          if (first > nkids || cnt > nkids - first) NUP_BAD("a directory's children are out of range");
+          const uint8_t *prev = NULL; uint32_t plen = 0;
+          for (uint64_t j = 0; j < cnt; j++) {
+              uint32_t id = old_nup_u32(toc + o_kids + 4 * (first + j));
+              if (id >= nd + nf) NUP_BAD("a child node id is out of range");
+              const uint8_t *r = id < nd ? toc + o_dir + 0x18ull * id : toc + o_file + 0x50ull * (id - nd);
+              uint32_t no = old_nup_u32(r), nl = old_nup_u32(r + 4);
+              if ((uint64_t)no + nl > pool_size || !nl || nl > 0x300) NUP_BAD("a name is out of range");
+              const uint8_t *nm = pool + no;
+              if (memchr(nm, 0, nl) || memchr(nm, '/', nl) || (nl == 1 && nm[0] == '.') || (nl == 2 && !memcmp(nm, "..", 2))) NUP_BAD("a name is not a plain file name");
+              if (prev) { int c = memcmp(prev, nm, plen < nl ? plen : nl); if (c > 0 || (!c && plen >= nl)) NUP_BAD("children are not sorted by name (or repeat a name)"); }
+              prev = nm; plen = nl;
+              if (id < nd) { if (seen[id]) NUP_BAD("a directory is reached twice"); seen[id] = 1; queue[qt++] = id; }
+              else {
+                  uint64_t size = old_nup_u64(r + 8), xo = old_nup_u64(r + 0x10), xs = old_nup_u64(r + 0x18); uint8_t codec = r[0x40];
+                  if (codec > 1) NUP_BAD("unknown codec %u", codec);
+                  if (size && (xo < blob || (xo % 16 && !nsp) || xs > fsize - xo || xo > fsize)) NUP_BAD("a file's extent is out of bounds");
+                  if (!codec && xs != size) NUP_BAD("a raw file's extent is not its size");
+                  if (codec == 1) { if (!xs) NUP_BAD("an empty zstd extent"); nz++; }
+              }
+              n++; names += nl;
+          }
+      }
+    }
+    if (n > UINT32_MAX) NUP_BAD("too many entries");
+    // pass 2: the entries, in the same order
+    size_t isz = (size_t)n * sizeof(old_img_ent) + (size_t)names;
+    if (!(m = calloc(1, sizeof *m))) { e = ENOMEM; NUP_BAD("out of memory"); }
+    m->fd = fd; fd = -1;
+    if (!(m->e = malloc(isz ? isz : 1)) || !(aux = calloc(1, sizeof *aux))) { e = ENOMEM; NUP_BAD("out of memory"); }
+    pthread_mutex_init(&aux->lock, NULL); pthread_cond_init(&aux->cv, NULL);
+    if (nz && !(aux->z = calloc((size_t)nz, sizeof *aux->z))) { e = ENOMEM; NUP_BAD("out of memory"); }
+    m->n = n; m->names = (const char *)m->e + n * sizeof(old_img_ent); aux->nz = nz;
+    { const char *mb = pn_env_get("DM_NUP_CACHE_MB"); aux->budget = (uint64_t)(mb && *mb ? atoll(mb) : 128) << 20; }
+    { const char *mb = pn_env_get("DM_NUP_DISK_MB"); aux->disk_min = (uint64_t)((mb && *mb ? strtod(mb, NULL) : 64) * 1048576.0); }   // (a fraction of a MiB: the unit test)
+    { const char *b = strrchr(file, '/'); snprintf(aux->what, sizeof aux->what, "%s package %s", b ? b + 1 : file, sel[0] ? sel : "(newest)"); }
+    m->aux = aux; m->aux_free = old_nup_aux_free;
+    { char *np = (char *)m->names; uint64_t at = 0, k = 1, zi = 0, qh = 0, qt = 0;
+      memset(&m->e[0], 0, sizeof m->e[0]); queue[qt++] = root;
+      // entry k of a directory is dequeued in entry order: the queue holds NUP dir ids and, in step, the image entries they became (entry 0, then each directory child in turn)
+      uint64_t *ent_of = malloc(sizeof *ent_of * (size_t)(nd + 1)); if (!ent_of) { e = ENOMEM; NUP_BAD("out of memory"); }
+      ent_of[0] = 0;
+      while (qh < qt) {
+          uint64_t me = ent_of[qh]; const uint8_t *d = toc + o_dir + 0x18ull * queue[qh++];
+          uint64_t first = old_nup_u32(d + 8), cnt = old_nup_u32(d + 12);
+          m->e[me].a = k; m->e[me].b = cnt;
+          for (uint64_t j = 0; j < cnt; j++, k++) {
+              uint32_t id = old_nup_u32(toc + o_kids + 4 * (first + j));
+              const uint8_t *r = id < nd ? toc + o_dir + 0x18ull * id : toc + o_file + 0x50ull * (id - nd);
+              uint32_t no = old_nup_u32(r), nl = old_nup_u32(r + 4);
+              old_img_ent *x = &m->e[k]; memset(x, 0, sizeof *x);
+              x->name = (uint32_t)at; x->nlen = (uint16_t)nl; memcpy(np + at, pool + no, nl); at += nl;
+              if (id < nd) { ent_of[qt] = k; queue[qt++] = id; }
+              else {
+                  x->type = 1; x->b = old_nup_u64(r + 8);
+                  if (r[0x40] == 1) { old_nup_z *z = &aux->z[zi]; z->off = old_nup_u64(r + 0x10); z->stored = old_nup_u64(r + 0x18); z->size = x->b; x->a = zi++; x->flags = IMG_ENT_ZSTD; }
+                  else x->a = old_nup_u64(r + 0x10);
+              }
+          }
+      }
+      free(ent_of);
+    }
+    free(queue); free(seen); free(toc);
+    return m;
+bad:
+    if (m) { m->aux = NULL; old_romfs_image_close(m); m = NULL; } else if (fd >= 0) close(fd);
+    old_nup_aux_free(aux); free(queue); free(seen); free(toc);
+    errno = e; return NULL;
+#undef NUP_BAD
+}
+
+// Frees cached buffers no open holds, oldest first, until the cache fits its budget (or only held ones are left). Called with a->lock held
+static void old_nup_z_trim(old_nup_aux *a) {
+    while (a->held > a->budget) {
+        old_nup_z *old = NULL;
+        for (uint64_t i = 0; i < a->nz; i++) { old_nup_z *z = &a->z[i]; if (z->buf && !z->mapped && !z->refs && !z->loading && (!old || z->used < old->used)) old = z; }
+        if (!old) return;
+        free(old->buf); old->buf = NULL; a->held -= old->size;
+    }
+}
+#ifdef DM_NUP_ZSTD
+// Stream 8 MiB chunks to an unlinked read-only mapping. NULL means no temp file or a bad frame (*bad).
+static uint8_t *old_nup_z_disk(int fd, const old_nup_z *z, int *bad, char *why, size_t wn) {
+    const char *td = pn_env_get("TMPDIR"); char path[512];
+    snprintf(path, sizeof path, "%s/nup-XXXXXX", td && *td ? td : "/tmp");
+    int t = mkstemp(path); if (t < 0) { LOG("[RED] fs NUP: no temporary file in %s (errno %d): a %llu MiB compressed file is decompressed into memory", td && *td ? td : "/tmp", errno, (unsigned long long)(z->size >> 20)); return NULL; }
+    unlink(path);
+    enum { CH = 8 << 20 };
+    uint8_t *in = malloc(CH), *outb = malloc(CH); ZSTD_DStream *ds = ZSTD_createDStream(); uint64_t done = 0, rd = 0; int e = 0; size_t last = 0;
+    if (!in || !outb || !ds) e = ENOMEM;
+    while (!e && rd < z->stored) {
+        size_t n = z->stored - rd < CH ? (size_t)(z->stored - rd) : CH;
+        if (!old_romfs_image_read(fd, in, n, (off_t)(z->off + rd))) { e = errno ? errno : EIO; snprintf(why, wn, "cannot read the extent (errno %d)", e); *bad = 1; break; }
+        rd += n;
+        ZSTD_inBuffer ib = {in, n, 0};
+        // Until this chunk is consumed, and at the extent's end until the decoder has given out all it holds (a full output buffer may leave decoded bytes inside it)
+        for (int more = 1; !e && more;) {
+            ZSTD_outBuffer ob = {outb, CH, 0};
+            size_t r = ZSTD_decompressStream(ds, &ob, &ib); last = r;
+            if (ZSTD_isError(r)) { LOG("[RED] fs NUP: streaming zstd refused a %llu MiB file (%s): decompressed into memory", (unsigned long long)(z->size >> 20), ZSTD_getErrorName(r)); e = EIO; break; }   // (e.g. a frame window beyond the streaming limit: the one-shot decoder has none)
+            more = ib.pos < ib.size || (rd == z->stored && r != 0 && ob.pos == ob.size);
+            if (done + ob.pos > z->size) { snprintf(why, wn, "zstd: the frame is longer than the file's %llu bytes", (unsigned long long)z->size); e = EIO; *bad = 1; break; }
+            for (size_t w = 0; w < ob.pos;) { ssize_t k = pwrite(t, outb + w, ob.pos - w, (off_t)(done + w)); if (k <= 0) { e = errno ? errno : EIO; break; } w += (size_t)k; }
+            done += ob.pos;
+        }
+    }
+    if (!e && done != z->size) { snprintf(why, wn, "zstd: short frame (%llu of %llu bytes; %llu of %llu stored bytes read, the decoder %s)", (unsigned long long)done, (unsigned long long)z->size, (unsigned long long)rd, (unsigned long long)z->stored, last ? "still wanted input: the extent is cut short" : "ended its frame there"); e = EIO; *bad = 1; }
+    free(in); free(outb); if (ds) ZSTD_freeDStream(ds);
+    void *p = MAP_FAILED;
+    if (!e) p = mmap(NULL, z->size ? (size_t)z->size : 1, PROT_READ, MAP_SHARED, t, 0);
+    close(t);   // (the map keeps the file; unlinked, it goes with the map)
+    if (p == MAP_FAILED) { if (!*bad && e != EIO) LOG("[RED] fs NUP: no temporary file for a %llu MiB compressed file in %s (errno %d): decompressed into memory", (unsigned long long)(z->size >> 20), td && *td ? td : "/tmp", e ? e : errno); return NULL; }
+    return p;
+}
+#endif
+// Pin the decompressed file until old_nup_z_put. Concurrent callers share one decode. NULL sets errno and why.
+static const uint8_t *old_nup_z_get(old_romfs_img *m, uint64_t zi, char *why, size_t wn) {
+    old_nup_aux *a = m->aux; old_nup_z *z = &a->z[zi];
+    pthread_mutex_lock(&a->lock);
+    while (z->loading) pthread_cond_wait(&a->cv, &a->lock);
+    if (z->buf) { z->refs++; z->used = ++a->clock; pthread_mutex_unlock(&a->lock); return z->buf; }
+    z->loading = 1; pthread_mutex_unlock(&a->lock);
+    uint8_t *out = NULL, *src = NULL; int e = 0;
+#ifndef DM_NUP_ZSTD
+    snprintf(why, wn, "this host is built without a zstd decompressor (DM_NUP_ZSTD)"); e = ENOTSUP;
+#else
+    int bad = 0; uint8_t mapped = 0;
+    if (a->disk_min && z->size >= a->disk_min) {
+        uint64_t t0 = dm_now_ns_nup();
+        if ((out = old_nup_z_disk(m->fd, z, &bad, why, wn))) { mapped = 1; LOG("fs NUP: a %.0f MiB compressed file of %s decompressed into a temporary file (%.1f s), mapped read-only", z->size / 1048576.0, a->what, (dm_now_ns_nup() - t0) / 1e9); }
+        else if (bad) e = EIO;
+    }
+    if (mapped || e) {}
+    else if (!(out = malloc(z->size ? (size_t)z->size : 1)) || !(src = malloc((size_t)z->stored))) { snprintf(why, wn, "out of memory for %llu bytes", (unsigned long long)z->size); e = ENOMEM; }
+    else if (!old_romfs_image_read(m->fd, src, (size_t)z->stored, (off_t)z->off)) { e = errno ? errno : EIO; snprintf(why, wn, "cannot read the extent (errno %d)", e); }
+    else {
+        size_t r = ZSTD_decompress(out, (size_t)z->size, src, (size_t)z->stored);
+        if (ZSTD_isError(r) || r != z->size) { snprintf(why, wn, "zstd: %s (%zu of %llu bytes)", ZSTD_isError(r) ? ZSTD_getErrorName(r) : "short frame", ZSTD_isError(r) ? 0 : r, (unsigned long long)z->size); e = EIO; }
+    }
+#endif
+    free(src);
+    pthread_mutex_lock(&a->lock);
+    z->loading = 0;
+#ifdef DM_NUP_ZSTD
+    if (e) { if (!mapped) free(out); out = NULL; }
+    else {
+        z->buf = out; z->mapped = mapped; z->refs++; z->used = ++a->clock; a->ndec++; if (!mapped) a->held += z->size; old_nup_z_trim(a);
+        if (!(a->ndec & 255)) LOG("fs NUP: %llu decompressions of the %llu compressed files of %s so far (a file the cache gave up is decompressed again at its next open)", (unsigned long long)a->ndec, (unsigned long long)a->nz, a->what);
+    }
+#else
+    if (e) { free(out); out = NULL; }
+    else { z->buf = out; z->refs++; z->used = ++a->clock; a->held += z->size; old_nup_z_trim(a); }
+#endif
+    pthread_cond_broadcast(&a->cv); pthread_mutex_unlock(&a->lock);
+    if (e) errno = e;
+    return out;
+}
+static void old_nup_z_put(old_romfs_img *m, uint64_t zi) {
+    old_nup_aux *a = m->aux; pthread_mutex_lock(&a->lock);
+    if (a->z[zi].refs) a->z[zi].refs--;
+    old_nup_z_trim(a); pthread_mutex_unlock(&a->lock);
+}
+
+// Read up to cap bytes of a package metadata record, returning its full size or -1 if absent.
+// Type 2 is control.nacp. Accept both SPEC §5 numbering and the zero-based variant.
+static int64_t old_nup_meta_record(const char *spec, unsigned type, void *out, size_t cap) {
+    char file[1100], sel[128]; uint8_t sb[0x80], *toc = NULL, *blk = NULL; int64_t r = -1; int fd = -1;
+    if (!old_nup_split(spec, file, sizeof file, sel, sizeof sel) || (fd = old_nup_open_file(file)) < 0) return -1;
+    if (!old_romfs_image_read(fd, sb, sizeof sb, 0) || memcmp(sb, "NUP\x01", 4)) goto out;
+    uint64_t toc_off = old_nup_u64(sb + 8), toc_size = old_nup_u64(sb + 0x10), fsize = old_nup_u64(sb + 0x40); uint32_t npk = old_nup_u32(sb + 0x48);
+    if (!npk || toc_size < 0x30 + 0x40ull * npk || toc_size > (1ull << 31) || !(toc = malloc((size_t)toc_size)) || !old_romfs_image_read(fd, toc, (size_t)toc_size, (off_t)toc_off)) goto out;
+    { size_t sl = strlen(sel); if (sl >= 6 && !strcmp(sel + sl - 6, "/romfs")) sel[sl - 6] = 0; }
+    int want_kind = !sel[0] ? -2 : !strcmp(sel, "base") ? 0 : !strncmp(sel, "update/", 7) ? 1 : -1; uint32_t want_ver = want_kind == 1 ? (uint32_t)strtoul(sel + 7, NULL, 10) : 0;
+    if (want_kind == -1) goto out;   // add-ons and programs carry no control data of their own here
+    int64_t pick = -1; uint32_t best = 0;
+    for (uint32_t i = 0; i < npk; i++) {
+        const uint8_t *p = toc + 0x30 + 0x40ull * i; uint8_t kind = p[0x18]; uint32_t ver = old_nup_u32(p + 0x14);
+        if (want_kind == -2) { if (kind == 1 && (pick < 0 || ver > best)) { pick = i; best = ver; } else if (kind == 0 && pick < 0) pick = i; }
+        else if (kind == want_kind && (kind == 0 || ver == want_ver)) { pick = i; break; }
+    }
+    if (pick < 0) goto out;
+    const uint8_t *p = toc + 0x30 + 0x40ull * (uint64_t)pick; uint64_t moff = old_nup_u64(p + 0x20); uint32_t msize = old_nup_u32(p + 0x28);
+    if (!moff || !msize || msize > (8u << 20) || moff < toc_off + toc_size || moff + msize > fsize || !(blk = malloc(msize)) || !old_romfs_image_read(fd, blk, msize, (off_t)moff)) goto out;
+    int shifted = msize >= 8 && old_nup_u32(blk) == 0;   // a type 0 record first (u16 type 0, u16 0): the packer that numbers types one lower
+    for (uint64_t o = 0; o + 8 <= msize;) {
+        unsigned t = blk[o] | blk[o + 1] << 8; uint32_t n = old_nup_u32(blk + o + 4);
+        if (n > msize - o - 8) break;
+        if (t + (unsigned)shifted == type) { size_t c = n < cap ? n : cap; memcpy(out, blk + o + 8, c); r = n; break; }
+        o += 8 + (uint64_t)n;
+    }
+out:
+    free(toc); free(blk); if (fd >= 0) close(fd);
+    return r;
+}
+

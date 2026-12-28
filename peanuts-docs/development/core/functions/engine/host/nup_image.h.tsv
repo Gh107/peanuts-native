@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	nup_aux_free			moved	crates/rt-horizon/src/nup_image.rs::release	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_fd_spec			moved	crates/rt-horizon/src/nup_image.rs::nup_fd_spec	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_image_open			moved	crates/rt-horizon/src/nup_image.rs::open	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_is_spec			moved	crates/rt-horizon/src/nup_image.rs::nup_is_spec	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_meta_record			moved	crates/rt-horizon/src/nup_image.rs::meta_record	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_open_file			moved	crates/rt-horizon/src/nup_image.rs::open_file	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_split			moved	crates/rt-horizon/src/nup_image.rs::split	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_u32			moved	crates/rt-horizon/src/nsp_toc.rs::u32_at	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_u64			moved	crates/rt-horizon/src/nsp_toc.rs::u64_at	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_z_disk			moved	crates/rt-horizon/src/nup_image.rs::to_disk	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_z_get			moved	crates/rt-horizon/src/nup_image.rs::pin	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_z_put			moved	crates/rt-horizon/src/nup_image.rs::unpin	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	nup_z_trim			moved	crates/rt-horizon/src/nup_image.rs::trim	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+function	dm_now_ns_nup			gone			replaced by std::time::Instant
+branch	#ifdef DM_NUP_ZSTD			moved	crates/rt-horizon/src/nup_image.rs::decompress	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+branch	#ifdef DM_NUP_ZSTD	nup_z_get		moved	crates/rt-horizon/src/nup_image.rs::decompress	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	
+branch	#ifndef DM_NUP_ZSTD	nup_z_get		moved	crates/rt-horizon/src/nup_image.rs::decompress	tests/test_nup_image_old_c.py::TestNupImageOldC.test_same_images_files_and_errors_as_the_old_c	

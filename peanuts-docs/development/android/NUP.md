@@ -78,7 +78,7 @@ the rest after it is unambiguous. Tools take these wherever they take the matchi
 `<file>.nup:<selector>/romfs` (also `<file>.nup:<selector>` and plain `<file>.nup`, both meaning that package's RomFS), and
 `pack.tsv` writes the full `/romfs` form.
 
-## Host (engine/host/hle_fs.c, engine/host/nup_image.h)
+## Host (engine/host/hle_fs.c, crates/rt-horizon/src/nup_image.rs)
 
 - `DM_ROMFS` may be `<file>.nup` or `<file>.nup:<selector>`. The mount reads the TOC, checks it, and maps the chosen
   package's `romfs_dir` subtree onto the same in-memory index a RomFS image (DMROMFS1) uses, so lookups, listings and
@@ -103,7 +103,7 @@ Without All files access an Android app can open a file the user picked only thr
 works (`/proc/self/fd/<n>` reopened by path is not reliable on every provider). So a `.nup` picked with the system file picker
 (app/README.md, "A .nup used where it is") is read by descriptor everywhere:
 
-- Host: a spec's file part may be `fd:<n>/<name>` in place of a path (`nup_image.h` `nup_fd_spec`, `nup_open_file`): descriptor
+- Host: a spec's file part may be `fd:<n>/<name>` in place of a path (`nup_image.rs` `open_file`): descriptor
   `<n>`, which the launcher opened (`PickedNup.detachedFd`) and keeps for the process's life; each image opens its own duplicate
   (`F_DUPFD_CLOEXEC`), reads with pread only (the position the duplicates share never matters) and closes it with the image; a
   descriptor that is not open is refused. `<name>` is for messages. `DM_ROMFS=fd:<n>/<name>:update/<v>/romfs`; the add-on link

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on the C implementation in engine/host/nsp_toc.h and on packer/nsp.py.
-//! A plaintext NSP (NSP Box: a PFS0 of unsigned NCAs) read where it is, for `nup_image.h`: the TOC of a NUP file (SPEC section 3)
+//! A plaintext NSP (NSP Box: a PFS0 of unsigned NCAs) read where it is, for `nup_image.rs`: the TOC of a NUP file (SPEC section 3)
 //! that describes it, every RomFS file a raw extent of the NSP. The reader goes on with it as with the TOC of a `.nup`.
 //!
 //! A package is `update/<version>` for a game of that version, `base` for version 0 and `addon/<title ID>` for a DLC, each with only
@@ -51,11 +51,11 @@ fn no_memory<E>(_: E) -> Why {
     why(format_args!("out of memory"))
 }
 
-fn u32_at(b: &[u8], at: usize) -> u32 {
+pub fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(*b[at..].first_chunk().unwrap())
 }
 
-fn u64_at(b: &[u8], at: usize) -> u64 {
+pub fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(*b[at..].first_chunk().unwrap())
 }
 
@@ -611,6 +611,17 @@ impl Toc {
     }
 }
 
+/// The TOC of an NSP of `size` bytes, and its packages. `read` fills a buffer from an offset, or answers false.
+pub fn nsp_toc(size: u64, read: &dyn Fn(&mut [u8], u64) -> bool) -> Res<(Vec<u8>, u32)> {
+    let toc = Toc::read(&Nsp { size, read })?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(toc.size()).map_err(no_memory)?;
+    out.resize(toc.size(), 0);
+    toc.write(&mut out);
+    Ok((out, toc.packages.len() as u32))
+}
+
+// [`nsp_toc`] for the comparison with the old C (tests/old_c/compare_nsp_toc.c); the host has no other use for it
 /// Makes the TOC of `file` in memory from `alloc`, which the caller frees. False if the file is not such an NSP or cannot be read, with
 /// the reason in `why` (cut off to fit `why_size` bytes with its 0).
 ///
@@ -634,29 +645,19 @@ pub unsafe extern "C" fn pn_hz_nsp_toc(
         // SAFETY: the slice is writable for its length, and the function is as the contract says.
         unsafe { (file.read)(file.fd, out.as_mut_ptr().cast(), out.len(), off) != 0 }
     };
-    let nsp = Nsp {
-        size: file.size,
-        read: &read,
-    };
-    let made = Toc::read(&nsp).and_then(|t| {
-        let size = t.size();
+    let made = nsp_toc(file.size, &read).and_then(|(bytes, packages)| {
         // SAFETY: the contract.
-        let data = unsafe { alloc(size) }.cast::<u8>();
+        let data = unsafe { alloc(bytes.len()) }.cast::<u8>();
         if data.is_null() {
             return Err(no_memory(()));
         }
-        // SAFETY: just allocated with that size; zeroed before it is seen as bytes.
-        let out = unsafe {
-            data.write_bytes(0, size);
-            std::slice::from_raw_parts_mut(data, size)
-        };
-        t.write(out);
-        // SAFETY: `toc` is non-null and writable per the contract; `write` avoids reading uninitialized memory.
+        // SAFETY: just allocated with that size; `toc` is non-null and writable per the contract.
         unsafe {
+            data.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
             toc.write(PnNspToc {
                 data,
-                size: size as u64,
-                packages: t.packages.len() as u32,
+                size: bytes.len() as u64,
+                packages,
             });
         }
         Ok(())

@@ -1,7 +1,7 @@
 kind	name	function	commit	fate	where	test	why
 function	count_tree			moved	crates/rt-horizon/src/nsp/mod.rs::index	engine/peanuts/import/tests/nsp_test.c::main	
 function	crypt_ok			moved	crates/rt-horizon/src/nsp/mod.rs::check	engine/peanuts/import/tests/nsp_test.c::main	
-function	fd_part			moved	crates/rt-horizon/src/nsp/mod.rs::descriptor	crates/rt-horizon/src/nsp/mod.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
+function	fd_part			moved	crates/rt-horizon/src/romfs_image.rs::descriptor	crates/rt-horizon/src/romfs_image.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
 function	index_of			moved	crates/rt-horizon/src/nsp/mod.rs::index	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
 function	keys_ready			moved	crates/rt-horizon/src/nsp/mod.rs::open	engine/peanuts/import/tests/nsp_test.c::main	
 function	leaf			moved	crates/rt-horizon/src/nsp/mod.rs::leaf	engine/peanuts/import/tests/nsp_test.c::main	

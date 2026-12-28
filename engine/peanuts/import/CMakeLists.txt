@@ -175,7 +175,7 @@ else()
     set(NSP_HOST_UNITS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c)
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
     set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
-    # how hle_fs.c reads a guest path (pn_hz_fs_*) and nup_image.h a plaintext NSP (pn_hz_nsp_toc): files of the host's Rust core that need no other, with their own copy of
+    # how hle_fs.c reads a guest path (pn_hz_fs_*) and nup_image.h an image (nup_image.rs): files of the host's Rust core that need no other, with their own copy of
     # Rust's core library
     set(NUP_HOST_RS ${NSP_ROOT}/engine/host/tests/nsp_host.rs)
     set(NUP_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_nup_host.a)
@@ -183,7 +183,7 @@ else()
       COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${NUP_HOST_RS} -o ${NUP_HOST_LIB}
       DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/engine/host/tests/nup_host.rs
               ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
-              ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nup_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
               ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs
               ${NSP_ROOT}/crates/rt-horizon/src/save_sync.rs
               ${NSP_ROOT}/crates/rt-horizon/src/save_sync/bundle.rs ${NSP_ROOT}/crates/rt-horizon/src/save_sync/sync.rs VERBATIM)
