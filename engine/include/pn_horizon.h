@@ -287,6 +287,10 @@
  */
 #define PN_KEY_STEPS (1 << 20)
 
+#define PN_REC_STICK_STEP 2
+
+#define PN_REC_TOUCH_STEP 5
+
 /**
  * How many languages the console has.
  */
@@ -1886,6 +1890,17 @@ typedef void (*PnKeyDiagFn)(enum PnKeyDiagKind kind, const char *token, size_t t
  * Callback invoked for each expanded step. Returning `false` stops parsing and reports [`PnKeyDiagKind::Overflow`].
  */
 typedef bool (*PnKeyEmitFn)(const struct PnKeyStep *step, void *ctx);
+
+/**
+ * Recording units are hundredths of stick travel and thousandths of touch position.
+ */
+typedef struct PnRecordedInput {
+    uint64_t btn;
+    int32_t q[4];
+    int32_t touch;
+    int32_t tx;
+    int32_t ty;
+} PnRecordedInput;
 
 /**
  * Snapshot of a co-op node's room state captured under the node's lock.
@@ -4390,6 +4405,21 @@ void pn_hz_keys_sort_steps(struct PnKeyStep *steps,
  */
 bool pn_hz_keys_all_framed(const struct PnKeyStep *steps,
                            size_t count);
+
+bool pn_hz_rec_idle(const struct PnRecordedInput *s);
+
+/**
+ * Suppress sub-step motion but always preserve a departure from or return to centre.
+ */
+bool pn_hz_rec_same(const struct PnRecordedInput *a, const struct PnRecordedInput *b);
+
+/**
+ * Use the parser's own button names. Never return a truncated token.
+ *
+ * # Safety
+ * A non-null out must hold cap initialized writable bytes disjoint from s.
+ */
+bool pn_hz_rec_keys(const struct PnRecordedInput *s, char *out, size_t cap);
 
 /**
  * The language a tag asks for, its place in the list; -1 when the console has none for it.

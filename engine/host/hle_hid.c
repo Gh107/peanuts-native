@@ -140,8 +140,6 @@ static void keys_sync(void) {
     }
     pthread_mutex_unlock(&g_sync_mu);
 }
-// The key names of NpadButton bits 0..15 (dm_input.h): DM_KEYS and DM_CTL read them, DM_REC writes them
-static const char *const key_names[16] = {"A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
 static void keys_diag(PnKeyDiagKind kind, const char *tok, size_t len, void *ctx) {
     (void)ctx;
     int n = len > (size_t)INT_MAX ? INT_MAX : (int)len;
@@ -390,8 +388,8 @@ static void usable_changed(void) { void (*fn)(void) = atomic_load(&g_usable_fn);
 // centre; the touchscreen as its first finger (T<x>x<y> in thousandths of the picture), recorded again when it moves REC_TOUCH_STEP thousandths, taken at player 1's controller reads
 // (a touch that came and went between two of them counts once). The reading thread takes a mutex, compares and formats into memory; a writer thread appends that to the file every
 // REC_FLUSH_MS (no file I/O on an input or guest thread). Off, a read costs one branch
-enum { REC_STICK_STEP = 2, REC_TOUCH_STEP = 5, REC_FLUSH_MS = 250 };
-typedef struct { uint64_t btn; int32_t q[4]; int touch; int32_t tx, ty; } rec_state;   // q: the sticks in hundredths; tx, ty: thousandths
+enum { REC_STICK_STEP = PN_REC_STICK_STEP, REC_TOUCH_STEP = PN_REC_TOUCH_STEP, REC_FLUSH_MS = 250 };
+typedef PnRecordedInput rec_state;
 static _Atomic int g_rec_on;
 static pthread_mutex_t g_rec_mu = PTHREAD_MUTEX_INITIALIZER, g_rec_io = PTHREAD_MUTEX_INITIALIZER;
 static rec_state g_rec_cur; static uint64_t g_rec_from;   // the open state and the frame it began
@@ -400,27 +398,8 @@ static int g_rec_touch, g_rec_tlatch; static float g_rec_tx, g_rec_ty;   // the 
 static char *g_rec_buf; static size_t g_rec_len, g_rec_cap;   // text not written yet
 static FILE *g_rec_file;
 extern void (*_Atomic dm_touch_observer)(const dm_touch *t, int n);   // hle_touch.c: called by dm_touch_set (the front ends), not by dm_touch_script
-static int rec_idle(const rec_state *s) { return !s->btn && !s->q[0] && !s->q[1] && !s->q[2] && !s->q[3] && !s->touch; }
-static int rec_same(const rec_state *a, const rec_state *b) {   // within the recording's steps
-    if (a->btn != b->btn || a->touch != b->touch) return 0;
-    if (a->touch && (abs(a->tx - b->tx) >= REC_TOUCH_STEP || abs(a->ty - b->ty) >= REC_TOUCH_STEP)) return 0;
-    for (int i = 0; i < 4; i++) if (!a->q[i] != !b->q[i] || abs(a->q[i] - b->q[i]) >= REC_STICK_STEP) return 0;
-    return 1;
-}
-// One state as DM_KEYS keys ("A+ZR+L0.50/-0.25+T0.250x0.750"); returns the length
-static int rec_keys(const rec_state *s, char *out, size_t cap) {
-    int n = 0;
-    #define PUT(fmt, ...) do { int w_ = snprintf(out + n, cap - (size_t)n, "%s" fmt, n ? "+" : "", ##__VA_ARGS__); if (w_ > 0 && (size_t)(n + w_) < cap) n += w_; } while (0)
-    for (int b = 0; b < 16; b++) if (s->btn >> b & 1) PUT("%s", key_names[b]);
-    if (s->btn & DM_BTN_SHAKE) PUT("Shake");
-    if (s->q[0] || s->q[1]) PUT("L%.2f/%.2f", s->q[0] / 100.0, s->q[1] / 100.0);
-    if (s->q[2] || s->q[3]) PUT("R%.2f/%.2f", s->q[2] / 100.0, s->q[3] / 100.0);
-    if (s->touch) PUT("T%.3fx%.3f", s->tx / 1000.0, s->ty / 1000.0);   // fixed decimals: "0x…" would read as a hexadecimal number
-    #undef PUT
-    return n;
-}
 static void rec_step(const rec_state *s, uint64_t from, uint64_t to) {   // appends one step to the text buffer (g_rec_mu held)
-    char keys[160], line[200]; rec_keys(s, keys, sizeof keys);
+    char keys[160] = {0}, line[200]; if (!pn_hz_rec_keys(s, keys, sizeof keys)) return;
     int n = snprintf(line, sizeof line, "f%llu:%s~f%llu,\n", (unsigned long long)from, keys, (unsigned long long)(to - from));
     if (n <= 0 || (size_t)n >= sizeof line) return;
     if (g_rec_len + (size_t)n > g_rec_cap) { size_t cap = g_rec_cap ? g_rec_cap * 2 : 4096; while (cap < g_rec_len + (size_t)n) cap *= 2; char *b = realloc(g_rec_buf, cap); if (!b) return; g_rec_buf = b; g_rec_cap = cap; }
@@ -428,8 +407,8 @@ static void rec_step(const rec_state *s, uint64_t from, uint64_t to) {   // appe
 }
 static void rec_frame_done(void) {   // the reads of frame g_rec_at are over: its state ends the open one when it differs (g_rec_mu held)
     if (!g_rec_have) return;
-    if (!rec_same(&g_rec_frame, &g_rec_cur)) {
-        if (!rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, g_rec_at);
+    if (!pn_hz_rec_same(&g_rec_frame, &g_rec_cur)) {
+        if (!pn_hz_rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, g_rec_at);
         g_rec_cur = g_rec_frame; g_rec_from = g_rec_at;
     }
     g_rec_have = 0;
@@ -464,7 +443,7 @@ void dm_rec_finish(void) {
     pthread_mutex_lock(&g_rec_mu);
     uint64_t last = g_rec_have ? g_rec_at + 1 : 0; rec_frame_done();
     uint64_t f = dm_guest_frame(); if (f < last) f = last;
-    if (!rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, f);
+    if (!pn_hz_rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, f);
     g_rec_cur = (rec_state){0}; g_rec_from = f;
     pthread_mutex_unlock(&g_rec_mu);
     rec_flush();
