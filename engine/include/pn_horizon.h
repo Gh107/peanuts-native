@@ -2326,6 +2326,14 @@ typedef struct PnNpadState {
 typedef void (*PnSaveFailedFn)(void *ctx, int err);
 
 /**
+ * Offset of the version text (including a possible variant) for the loader's diagnostic.
+ */
+typedef struct PnSdkVersion {
+    int32_t major;
+    size_t start;
+} PnSdkVersion;
+
+/**
  * Where the SDK's setters put what moves between SDK versions, as offsets in the argument; -1 for what the SDK has no setter
  * for, or one whose code is not known.
  */
@@ -5237,6 +5245,22 @@ void nxhost_save_failed_callback(PnSaveFailedFn f, void *ctx);
  * Tells the launcher, if it asked for it; whether it did.
  */
 bool pn_hz_save_failed(int err);
+
+/**
+ * First recognized major version, or zero if absent.
+ *
+ * # Safety
+ * `text` must be readable for `len` bytes.
+ */
+struct PnSdkVersion pn_hz_sdk_version(const uint8_t *text, size_t len);
+
+/**
+ * Whether the file system log format names the Switch 2 build spec.
+ *
+ * # Safety
+ * `text` must be readable for `len` bytes.
+ */
+bool pn_hz_sdk_ounce(const uint8_t *text, size_t len);
 
 /**
  * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1

@@ -156,6 +156,7 @@ pub mod save_notice;
 /// cbindgen:ignore
 #[cfg(unix)]
 mod save_sync;
+pub mod sdk_strings;
 /// cbindgen:ignore
 #[cfg(all(test, unix, not(target_os = "android")))]
 #[path = "host_os/sdkinit.rs"]
