@@ -1,2 +1,13 @@
 kind	name	function	commit	fate	where	test	why
 function	front_metal_layer		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
+function	dm_fps_hold60		8aab361d9a	gone			dead: a weak reference in the replay (nvn_present.c); left null it reads as 0, which the stub returned
+function	dm_guest_as_contains		8aab361d9a	gone			dead: no unit in the t_nvn link calls it any more (the link has no undefined reference to it)
+function	dm_guest_unmapped		8aab361d9a	gone			replaced by crates/desktop-host/src/lib.rs::dm_guest_unmapped: the t_nvn link now takes it from desktop-host
+function	dm_thread_native_wait		8aab361d9a	gone			dead: a weak reference in the replay; left null the call is skipped, as the empty stub did
+function	dm_vi_frame_queued		8aab361d9a	gone			replaced by crates/desktop-host/src/lib.rs::dm_vi_frame_queued: the t_nvn link now takes it from desktop-host
+function	dm_vi_layer_crop		8aab361d9a	gone			replaced by crates/desktop-host/src/lib.rs::dm_vi_layer_crop: the t_nvn link now takes it from desktop-host
+function	gfx_dispatch		8aab361d9a	gone			dead: it served only the 5e null-callback checks, which this change removes (see the PR text, open question 5e)
+function	module_of		8aab361d9a	gone			replaced by crates/desktop-host/src/lib.rs::module_of: the t_nvn link now takes it from desktop-host
+function	now_ns		8aab361d9a	gone			replaced by crates/desktop-host/src/lib.rs::now_ns: the t_nvn link now takes it from desktop-host
+function	nxhost_fps_limit_get		8aab361d9a	gone			dead: a weak reference in the replay (nvn_present.c); left null it reads as 0, which the stub returned
+function	svc_thread_dump		8aab361d9a	gone			dead: no unit in the t_nvn link calls it any more (the link has no undefined reference to it)
