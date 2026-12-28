@@ -1753,10 +1753,11 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
     // through a copy the GPU makes here, after everything recorded so far (a full barrier before the first copy of the dispatch, one after the last: tbuf_gcopy_end)
     int tc = DRAW_LIVE_I32(tbuf_copy, -1);
     int copy_sw = tc >= 0 ? (tc != 0) : !DM_GAME_TBUF_COPY_OFF;   // PEANUTS: profile key tbuf_copy off forces in-place views; DM_VK_TBUF_COPY overrides
-    int writes = storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0;   // read-only storage texel buffer may take the aligned scratch copy
+    int writes = storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0;
     int viewable = run >= bytes && !(o % al);
-    int gw = !writes && bytes && bytes <= PN_TBUF_COPY_MAX && (copy_sw || !viewable || g_tbuf_disp) && DRAW_LIVE_BOOL(tbuf_gw, 1) && vka_tex_gw_tbuf_pending(addr, bytes);
-    int path = pn_tex_tbuf_path(writes, bytes, run >= bytes, !(o % al), copy_sw, gw, !g_tbuf_disp);
+    int ro_unview = storage && !writes && !viewable;   // only unviewable read-only storage texel buffers take a scratch copy
+    int gw = (!storage || ro_unview) && bytes && bytes <= PN_TBUF_COPY_MAX && (copy_sw || !viewable || g_tbuf_disp) && DRAW_LIVE_BOOL(tbuf_gw, 1) && vka_tex_gw_tbuf_pending(addr, bytes);
+    int path = pn_tex_tbuf_path(storage && !ro_unview, bytes, run >= bytes, !(o % al), copy_sw, gw, !g_tbuf_disp);
     if (path == PnTbufPath_Cpu && !gw && viewable && copy_sw && g_tbs_on && tbuf_static(addr, bytes)) path = PnTbufPath_Place;   // PEANUTS: a static texel buffer (tbuf_static)
     if (path == PnTbufPath_Place && viewable) ub_trk_add(writes ? PN_VKB_READ_TEXEL_RW : PN_VKB_READ_TEXEL, addr, bytes);
     if (path == PnTbufPath_Gpu) ovl_read(PN_VKB_READ_COPY, addr, bytes);
@@ -1816,7 +1817,7 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
             (unsigned long long)addr, (unsigned long long)bytes, run < bytes ? "not in placed guest memory" : "not aligned to the device's texel buffer offset");
         return VK_NULL_HANDLE; }
     uint64_t mx = (uint64_t)V.props.limits.maxTexelBufferElements; if (texel && bytes / texel > mx) bytes = mx * texel;
-    if (writes && DRAW_LIVE_BOOL(tbuf_gw, 1)) vka_tex_gw_tbuf(addr, bytes);   // PEANUTS: the shader may store into it: the CPU does not have those bytes until this submission is done
+    if (storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && DRAW_LIVE_BOOL(tbuf_gw, 1)) vka_tex_gw_tbuf(addr, bytes);   // PEANUTS: the shader may store into it: the CPU does not have those bytes until this submission is done
     uint64_t gen = vka_mem_gen();
     // PEANUTS: the table is also started again when 7/8 full (each view destroyed once this submission is done, as at a new generation). It used to fill and then return no
     // view: every texel buffer bound after that read as empty until the next generation (Hogwarts Legacy's forward lighting and GPU scene data, a burst of wrong surfaces).

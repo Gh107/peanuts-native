@@ -151,19 +151,21 @@ impl Pool {
         }
         if (voff | r.size | poff) % PAGE != 0 {
             static UNALIGNED: AtomicU32 = AtomicU32::new(0);
-            let n = UNALIGNED.fetch_add(1, Relaxed);
-            if n < 8 {
-                let tail = if n == 7 {
-                    " (later cases are not logged)"
-                } else {
-                    ""
-                };
-                log(format_args!(
-                    "[RED] virtual pool {pool:#x}: request {}+{} (physical offset {}) is not 4 KB aligned{tail}",
-                    Hex(voff),
-                    Hex(r.size),
-                    Hex(poff)
-                ));
+            if UNALIGNED.load(Relaxed) < 8 {
+                let n = UNALIGNED.fetch_add(1, Relaxed);
+                if n < 8 {
+                    let tail = if n == 7 {
+                        " (later cases are not logged)"
+                    } else {
+                        ""
+                    };
+                    log(format_args!(
+                        "[RED] virtual pool {pool:#x}: request {}+{} (physical offset {}) is not 4 KB aligned{tail}",
+                        Hex(voff),
+                        Hex(r.size),
+                        Hex(poff)
+                    ));
+                }
             }
             return false;
         }
