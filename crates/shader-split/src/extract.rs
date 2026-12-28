@@ -593,66 +593,70 @@ pub fn extract_bahs(
         .iter()
         .map(|&(_, c, ref s)| (c, c + ctl_len(&s.ctl)))
         .collect();
-    let out: Vec<ExtractedShader> = found
+    let mut candidates: Vec<(usize, ExtractedShader)> = found
         .into_iter()
         .filter(|&(ent_a, _, _)| !spans.iter().any(|&(lo, hi)| lo <= ent_a && ent_a < hi))
-        .map(|(_, _, s)| s)
+        .map(|(ent_a, _, s)| (ent_a, s))
         .collect();
 
-    let bahs_var = bahs_variations(d, label, &out);
-    Ok((out, bahs_var))
+    // A validated binary array is authoritative: descriptor-shaped words also occur in a record's
+    // other payload, outside every entry slot (Ocarina of Time's AglShader.sharcb@0x1b41cc paired a
+    // pixel control section with vertex code). Same rule as `bahs_shaders` in `shader_split.py`.
+    let mut taken: HashSet<usize> = candidates.iter().map(|&(a, _)| a).collect();
+    let mut bahs_var = HashMap::new();
+    if let Some((recs, end)) = bahs_binary_records(d, region, &taken) {
+        let slots: HashSet<usize> = recs.iter().map(|&(a, _)| a).collect();
+        taken.retain(|a| slots.contains(a));
+        candidates.retain(|(a, _)| slots.contains(a));
+        bahs_var = bahs_variations(d, label, &taken, &recs, end);
+    }
+    Ok((candidates.into_iter().map(|(_, s)| s).collect(), bahs_var))
+}
+
+/// The validated binary array of a BAHS file, (entry offset, kind) per record and the array's end, or
+/// `None` for a layout that does not read back (`bahs_binary_records` in `shader_split.py`).
+fn bahs_binary_records(
+    d: &[u8],
+    region: usize,
+    taken: &HashSet<usize>,
+) -> Option<(Vec<(usize, u32)>, usize)> {
+    let arr = taken.iter().min()?.checked_sub(0x18).filter(|&a| a >= 0x20)?;
+    let asz = u32_le(d, arr)? as usize;
+    let acnt = u32_le(d, arr + 4)? as usize;
+    let end = arr.checked_add(asz)?;
+    let strays = (taken.len() / 100).max(1);
+    if acnt == 0 || end > region || acnt < taken.len().saturating_sub(strays) {
+        return None;
+    }
+    let mut o = arr + 8;
+    let mut recs = Vec::new();
+    for _ in 0..acnt {
+        if o + 0x20 > end {
+            return None;
+        }
+        let rs = u32_le(d, o)? as usize;
+        if rs < 0x20 {
+            return None;
+        }
+        recs.push((o + 0x10, u32_le(d, o + 4)?));
+        o = o.checked_add(rs)?;
+    }
+    let slots: HashSet<usize> = recs.iter().map(|&(a, _)| a).collect();
+    if o != end || taken.difference(&slots).count() > strays {
+        return None;
+    }
+    Some((recs, end))
 }
 
 fn bahs_variations(
     d: &[u8],
     label: &str,
-    entries: &[ExtractedShader],
+    taken: &HashSet<usize>,
+    recs: &[(usize, u32)],
+    o: usize,
 ) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    if entries.is_empty() {
-        return map;
-    }
-    let taken: HashSet<usize> = entries
-        .iter()
-        .filter_map(|e| {
-            let hex_part = e.source.rsplit('@').next()?;
-            usize::from_str_radix(hex_part.trim_start_matches("0x"), 16).ok()
-        })
-        .collect();
-    let Some(&min_taken) = taken.iter().min() else {
-        return map;
-    };
-    if min_taken < 0x38 {
-        return map;
-    }
-    let arr = min_taken - 0x18;
-    let (Some(asz), Some(acnt)) = (u32_le(d, arr).map(|v| v as usize), u32_le(d, arr + 4).map(|v| v as usize)) else {
-        return map;
-    };
-    if arr + asz + 8 > d.len() || acnt < taken.len().saturating_sub((taken.len() / 100).max(1)) {
-        return map;
-    }
-    let mut o = arr + 8;
-    let mut recs = Vec::with_capacity(acnt);
-    for _ in 0..acnt {
-        if o + 0x20 > arr + asz {
-            return map;
-        }
-        let rs = u32_le(d, o).unwrap() as usize;
-        let kind = u32_le(d, o + 4).unwrap();
-        if rs < 0x20 {
-            return map;
-        }
-        recs.push((o + 0x10, kind));
-        o += rs;
-    }
-    let unmatched = taken
-        .iter()
-        .filter(|a| !recs.iter().any(|&(ra, _)| ra == **a))
-        .count();
-    if o != arr + asz || unmatched > (taken.len() / 100).max(1) {
-        return map;
-    }
+    let acnt = recs.len();
     let (Some(psz), Some(pcnt)) = (u32_le(d, o).map(|v| v as usize), u32_le(d, o + 4).map(|v| v as usize)) else {
         return map;
     };
@@ -2467,6 +2471,52 @@ mod tests {
     use archives::ArchiveError;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    /// Two binary records and descriptor-shaped payload at 0x1c0, outside their entry slots
+    /// (`bahs_with_payload_entry` in packer/tests/test_split_bahs_entries.py).
+    fn bahs_with_payload_entry() -> Vec<u8> {
+        fn put(d: &mut [u8], at: usize, words: &[u32]) {
+            for (i, w) in words.iter().enumerate() {
+                d[at + 4 * i..at + 4 * i + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        let mut d = vec![0u8; 0x700];
+        put(&mut d, 0x18, &[0x200, 0x500]);
+        put(&mut d, 0x40, &[0x408, 2]);
+        for (rec, off) in [(0x48usize, 0u32), (0x248, 0x100)] {
+            put(&mut d, rec, &[0x200, 0]);
+            put(&mut d, rec + 0x10, &[off, 0, 0xe0, 0x68]);
+            let ctl = rec + 0x78;
+            d[ctl..ctl + 4].copy_from_slice(&CTL_MAGIC);
+            put(&mut d, ctl + 4, &[0xc9]);
+            put(&mut d, ctl + 0x38, &[0x100, 0, 0x100, 0x100]);
+            put(&mut d, 0x500 + off as usize, &[0x000c_0481]);
+        }
+        put(&mut d, 0x1c0, &[0x100, 0, 0xe0, 0x100]);
+        d
+    }
+
+    fn bahs_sources(d: &[u8]) -> Vec<String> {
+        extract_bahs(d, "f").unwrap().0.into_iter().map(|s| s.source).collect()
+    }
+
+    #[test]
+    fn bahs_payload_outside_the_binary_records_is_no_shader() {
+        assert_eq!(bahs_sources(&bahs_with_payload_entry()), ["f#BAHS@0x58", "f#BAHS@0x258"]);
+    }
+
+    #[test]
+    fn bahs_unrecognized_array_keeps_the_scan_candidates() {
+        for (field, value) in [(0x40usize, 0u32), (0x40, 0xffff), (0x44, 0), (0x48, 0x10), (0x248, 0x1fc)] {
+            let mut d = bahs_with_payload_entry();
+            d[field..field + 4].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(
+                bahs_sources(&d),
+                ["f#BAHS@0x58", "f#BAHS@0x1c0", "f#BAHS@0x258"],
+                "{field:#x} = {value:#x}"
+            );
+        }
+    }
 
     struct TrackingReader<'a> {
         inner: Cursor<&'a [u8]>,
