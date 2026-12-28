@@ -490,6 +490,16 @@ mod tests {
         assert_eq!(path(n, 2 << 20, n, y, y, n, y), Cpu, "two pools (#2730)");
         assert_eq!(path(n, 2 << 20, y, y, y, n, y), Place, "one placed range");
         assert_eq!(path(y, 2 << 20, n, y, y, n, y), Empty, "storage, two pools");
+        assert_eq!(
+            path(n, 208, y, n, n, n, n),
+            Cpu,
+            "read-only misaligned small storage texel buffer"
+        );
+        assert_eq!(
+            path(n, 208, y, n, n, y, n),
+            Gpu,
+            "read-only misaligned small storage texel buffer with pending GPU write"
+        );
     }
 
     #[test]
