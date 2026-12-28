@@ -167,6 +167,7 @@ pub(crate) const OP_IMAGE_SAMPLE_PROJ_EXPLICIT_LOD: u32 = 92;
 pub(crate) const OP_IMAGE_SAMPLE_PROJ_DREF_IMPLICIT_LOD: u32 = 93;
 pub(crate) const OP_IMAGE_FETCH: u32 = 95;
 pub(crate) const OP_IMAGE_GATHER: u32 = 96;
+pub(crate) const OP_IMAGE_DREF_GATHER: u32 = 97;
 pub(crate) const OP_IMAGE_READ: u32 = 98;
 pub(crate) const OP_IMAGE_WRITE: u32 = 99;
 pub(crate) const OP_IMAGE: u32 = 100;
