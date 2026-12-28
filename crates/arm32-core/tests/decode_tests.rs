@@ -1368,6 +1368,37 @@ fn vfp_conditions_and_edge_cases() {
         },
     ); // vmrs sp, fpscr (ARMv8-A allows SP)
     vfp_both(0, 0xEEE1_FA10, Op::Unpredictable); // vmsr fpscr, pc
+    // Reserved selectors: VMRS 0b0010-0b0100 and VMSR 0b0010-0b0111 are not
+    // allocated (LLVM prints `<unknown>` for each), so they are UNPREDICTABLE, not an ordinary system register.
+    // The allocated ones (FPSID, FPSCR, MVFR2-0, FPEXC and the FPINST pair) keep their selector for the EL0 check.
+    for sel in 0..16u32 {
+        let vmrs = 0xEEF0_0A10 | (sel << 16);
+        let vmsr = 0xEEE0_0A10 | (sel << 16);
+        if (2..=4).contains(&sel) {
+            vfp_both(0, vmrs, Op::Unpredictable);
+        } else {
+            vfp_both(
+                0,
+                vmrs,
+                Op::Vmrs {
+                    reg: sel as u8,
+                    rt: Some(r(0)),
+                },
+            );
+        }
+        if (2..=7).contains(&sel) {
+            vfp_both(0, vmsr, Op::Unpredictable);
+        } else {
+            vfp_both(
+                0,
+                vmsr,
+                Op::Vmsr {
+                    reg: sel as u8,
+                    rt: r(0),
+                },
+            );
+        }
+    }
     vfp_both(0, 0xEC50_0B12, Op::Unpredictable); // vmov r0, r0, d2: the same register twice
     vfp_both(0, 0xEC90_0B22, Op::Unpredictable); // vldmia r0, {d0-d16}: 17 registers
     vfp_both(0, 0xEC90_0B05, Op::Unknown); // fldmiax r0, {d0, d1}: an odd word count
