@@ -20,6 +20,8 @@ mod weak;
 
 pub mod audio;
 pub mod audio_follow;
+#[cfg(any(target_os = "android", test))]
+mod audio_voice;
 #[cfg(all(target_arch = "aarch64", unix))]
 mod big_stack;
 pub mod conceal;

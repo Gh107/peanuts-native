@@ -270,7 +270,7 @@ pub unsafe extern "C" fn pn_audio_follow(
     FOLLOWER.play(sound, i == 0, buf, frames, cap, now_ns) as i32
 }
 
-/// A group of the game's voices was paused and started again within 300 ms (`peanuts_audiovoice.c`, the game's thread).
+/// A group of the game's voices was paused and started again within 300 ms (`audio_voice`, the game's thread).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_as_resync(now_ns: u64) {
     FOLLOWER.resync(now_ns);
