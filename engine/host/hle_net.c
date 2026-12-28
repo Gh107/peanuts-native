@@ -221,9 +221,9 @@ int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t 
     int np = pn_hz_select_polls(&g_efd, nfds, sets, sk_virtual, cn, p, sizeof p / sizeof *p);
     pthread_mutex_unlock(&g_efd_mu);
     if (np < 0) return sk_fail();
-    int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1;
+    int ms = pn_hz_select_timeout(tv);
     if (!np) return sk_idle(ms);
-    int got = dm_sk_poll(p, (uint64_t)np, (int)ms);
+    int got = dm_sk_poll(p, (uint64_t)np, ms);
     if (got < 0) return got;
     if (!pn_hz_select_answer(sets, p, (size_t)np)) return efd_err(SK_EBADF, LIBC_EBADF);   // a virtual socket closed after validation: not Poll's POLLNVAL, and the caller's sets stay as they are
     return got;
