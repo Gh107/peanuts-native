@@ -26,7 +26,7 @@ static void note(int what, const void *arg, size_t size) {
     told[what]++;
     if (n || !again) return;   // the first callback of a Calc only
     reentered++;
-    if (again == 1) { if (side) rust_appear(again_kb, 9, 1); else old_appear(again_kb, 9, 1); }
+    if (again == 1) { if (side) rust_appear(again_kb, 9, 1); else old_appear(again_kb, 9, 2); }
     if (again == 2) { if (side) pn_hz_ikb_disappear(table, again_kb); else old_disappear(again_kb); }
     if (again == 3) { if (side) pn_hz_ikb_finalize(table, again_kb); else old_fin(again_kb); }
 }
@@ -39,7 +39,7 @@ static void on_changed(const PnIkbText *a) { note(5, a, sizeof *a); }
 static void on_enter_u8(const PnIkbTextUtf8 *a) { note(6, a, sizeof *a); }
 static void on_changed_u8(const PnIkbTextUtf8 *a) { note(7, a, sizeof *a); }
 
-// Calc as hle_swkbd.c has it now
+// Calc as hle_swkbd.c has it now, without Appear's answer (c.answer), which the old C did not give
 static int rust_calc(const void *kb, int typed, const char *text) {
     PnIkbCalc c; pn_hz_ikb_calc(table, kb, &c);
     if (c.fin_init) c.fin_init();
@@ -86,7 +86,7 @@ int main(void) {
         case 8: SET(enter_u8, on_enter_u8); break;
         case 9: SET(changed_u8, on_changed_u8); break;
         case 10: a = ikb_slot(kb); b = pn_hz_ikb_place(table, kb); if (a >= 0 && b >= 0) g_ikb[a].utf8_mode = table[b].utf8_mode = (int)R(2); break;
-        case 11: case 12: { int32_t max = R(3) ? (int32_t)R(30) - 3 : (int32_t)R(600); int delay = R(3) ? 1 : 1 + (int)R(4); old_appear(kb, max, delay); rust_appear(kb, max, delay); break; }
+        case 11: case 12: { int32_t max = R(3) ? (int32_t)R(30) - 3 : (int32_t)R(600); int delay = R(3) ? 1 : 1 + (int)R(4); old_appear(kb, max, delay < 2 ? 2 : delay); rust_appear(kb, max, delay); break; }
         case 13: old_disappear(kb); pn_hz_ikb_disappear(table, kb); break;
         case 14: {   // the words' rules stay in C: the same state goes to both
             old_word_guard = (int)R(2); if (R(2)) old_set_words(kb, R(2) ? kb : NULL, (int32_t)R(3) - 1); else old_unset_words(kb);

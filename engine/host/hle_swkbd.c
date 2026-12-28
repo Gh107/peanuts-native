@@ -123,7 +123,7 @@ static PnIkb g_ikb[PN_IKB_MAX];
 static pthread_mutex_t g_ikb_mu = PTHREAD_MUTEX_INITIALIZER;
 static int ikb_slot(const void *kb) { return pn_hz_ikb_place(g_ikb, kb); }   // the caller holds the lock
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard10InitializeEPv", "inline keyboard: no applet started (the host has no applet proxy), reports success", unsigned, h_ikb_Init, void *kb, void *work) {
-    (void)work; pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].fin_init_due = 1; pthread_mutex_unlock(&g_ikb_mu);
+    (void)work; pthread_mutex_lock(&g_ikb_mu); int i = pn_hz_ikb_initialize(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
     LOG("swkbd: inline keyboard Initialize %p (the host starts no applet; Appear asks for the text the way ShowKeyboard does)%s", kb, i < 0 ? "[RED] registration table full" : "");
     return 1;
 }
@@ -139,7 +139,6 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard24SetDecidedCancelCallbackEPFvvE", "inlin
 IKB_IGNORE_CB("_ZN2nn5swkbd14InlineKeyboard22SetMovedCursorCallbackEPFvPKNS0_14MovedCursorArgEE", h_ikb_SetMoved)
 // UTF-8 inline keyboard callback setters
 IKB_IGNORE_CB("_ZN2nn5swkbd14InlineKeyboard26SetMovedCursorCallbackUtf8EPFvPKNS0_18MovedCursorArgUtf8EE", h_ikb_SetMovedU8)
-
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE", "inline keyboard: records the enter callback", void, h_ikb_SetEnter, void *kb, PnIkbTextCall fn) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb); if (i >= 0) g_ikb[i].enter = fn; pthread_mutex_unlock(&g_ikb_mu);
 }
@@ -159,22 +158,29 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard27SetFinishedKeyboardCallbackEPFvvE", "in
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE", "inline keyboard appears: the next Calc asks for the text (DM_KBD or the front end's input box)", void, h_ikb_Appear, void *kb, const void *arg) {
     int32_t max = 0; if (arg) memcpy(&max, (const uint8_t *)arg + 0x20, 4);
-    // optional per-game Appear->Calc delay (default 1 tick; DM_SWKBD_INLINE_DELAY overrides)
+    // optional per-game Appear->Calc delay (DM_SWKBD_INLINE_DELAY overrides); pn_hz_ikb_appear keeps it to 2 to 120 ticks
     int delay = 1;
 #ifdef DM_GAME_IKB_APPEAR_DELAY
     if (DM_GAME_IKB_APPEAR_DELAY > 1) delay = DM_GAME_IKB_APPEAR_DELAY;
 #endif
     const char *env_delay = pn_env_get("DM_SWKBD_INLINE_DELAY");
-    if (env_delay && *env_delay) {
-        int d = atoi(env_delay);
-        delay = d < 1 ? 1 : d > 120 ? 120 : d;
-    }
-
+    if (env_delay && *env_delay) delay = atoi(env_delay);
     pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_appear(g_ikb, kb, max, delay); pthread_mutex_unlock(&g_ikb_mu);
-    LOG("swkbd: inline keyboard Appear %p (at most %d characters) → text asked for in %d tick(s)", kb, max, delay);
+    LOG("swkbd: inline keyboard Appear %p (at most %d characters) → text asked for in %d tick(s), 2 at least", kb, max, delay);
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard9DisappearEv", "inline keyboard hidden: the finished callback follows on the next Calc", void, h_ikb_Disappear, void *kb) {
     pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_disappear(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
+}
+static void ikb_tell(const PnIkbCalc *c, const char *text, int decided) {   // a text for the game's changed-string callback and, once decided, its enter callback
+    static PnIkbText a; static PnIkbTextUtf8 a8;   // one keyboard request at a time; static keeps 3 KB off the guest stack
+    pn_hz_ikb_text(text, c->max_len, &a, &a8);
+    if (c->utf8) {
+        if (c->changed_u8) c->changed_u8(&a8);
+        if (decided && c->enter_u8) c->enter_u8(&a8);
+    } else {
+        if (c->changed) c->changed(&a);
+        if (decided && c->enter) c->enter(&a);
+    }
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame update: a pending Appear gets the text and the game's callbacks; returns the keyboard state", int, h_ikb_Calc, void *kb) {
     PnIkbCalc c;
@@ -182,6 +188,7 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
     if (c.fin_init) c.fin_init();   // guest code, called on the guest thread that called Calc (as on hardware)
     if (c.released) c.released();
     if (c.finished) c.finished();
+    if (c.answer) ikb_tell(&c, c.start, 0);
     if (!c.ask) {
         pthread_mutex_lock(&g_ikb_mu); int state = pn_hz_ikb_state(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);
         return state;
@@ -190,21 +197,12 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
     if (c.takes_text) {   // PEANUTS: accept UTF-8 enter callback; as swkbd_show, DM_KBD answers without a box and the guest clock stands still while the box is up
         const char *script = pn_env_get("DM_KBD");
         if (script) { snprintf(text, sizeof text, "%s", script); r = 1; }
-        else { guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", "", c.max_len, text, sizeof text); guest_clock_freeze_for(2, 0); }
+        else { guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", c.start, c.max_len, text, sizeof text); guest_clock_freeze_for(2, 0); }
     }
     LOG("swkbd: inline keyboard %p → %s%s%s", kb, r > 0 ? "OK '" : c.takes_text ? "cancel" : "no enter callback, cancel", r > 0 ? text : "", r > 0 ? "'" : "");
     pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_closed(g_ikb, kb); pthread_mutex_unlock(&g_ikb_mu);   // the keyboard closes once the text is decided or cancelled
     if (r <= 0) { if (c.cancel) c.cancel(); return 1; }
-    static PnIkbText a; static PnIkbTextUtf8 a8;   // one keyboard request at a time; static keeps 3 KB off the guest stack
-    pn_hz_ikb_text(text, c.max_len, &a, &a8);
-    if (c.utf8) {
-        if (c.changed_u8) c.changed_u8(&a8);
-        if (c.enter_u8) c.enter_u8(&a8);
-    } else {
-        if (c.changed) c.changed(&a);
-        if (c.enter) c.enter(&a);
-    }
-
+    ikb_tell(&c, text, 1);
     return 1;
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard29SetFinishedInitializeCallbackEPFvvE", "inline keyboard: records the finished-initialize callback, called on the next Calc after Initialize", void, h_ikb_SetFinInit, void *kb, PnIkbCall fn) {
@@ -253,7 +251,9 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard11SetUtf8ModeEb", "inline keyboard: recor
 
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard26IsUsedTouchPointByKeyboardEii", "inline keyboard touch hit test: the keyboard is never shown", unsigned, h_ikb_TouchHit, void *kb, int x, int y) { (void)kb; (void)x; (void)y; return 0; }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard12GetMaxHeightEv", "inline keyboard height on screen: 400 of the 720 lines (the keyboard is never shown)", int, h_ikb_MaxH, void *kb) { (void)kb; return 400; }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard12SetInputTextERKNS0_9InputTextE", "inline keyboard: set text (the host does not show it, ignored)", void, h_ikb_SetText, void *kb, const void *t) { (void)kb; (void)t; }
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard12SetInputTextERKNS0_9InputTextE", "inline keyboard: the text it starts from, for Appear's answer and the input box", void, h_ikb_SetText, void *kb, const void *t) {
+    pthread_mutex_lock(&g_ikb_mu); pn_hz_ikb_set_text(g_ikb, kb, t); pthread_mutex_unlock(&g_ikb_mu);
+}
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard12SetCursorPosEi", "inline keyboard: set cursor (the host does not show it, ignored)", void, h_ikb_SetCursor, void *kb, int pos) { (void)kb; (void)pos; }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard8GetImageEPvm", "inline keyboard image: none (returns false)", unsigned, h_ikb_GetImage, void *kb, void *buf, size_t n) { (void)kb; (void)buf; (void)n; return 0; }
 // The keyboard draws into a 1280 × 720 picture on hardware; Monster Hunter Rise makes three textures of this size for it (a 0 × 0 answer made its texture creation return null, then a null read at main+0x7713044)

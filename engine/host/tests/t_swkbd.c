@@ -181,9 +181,6 @@ int main(void) {
     printf("14 an SDK without the setters keeps the first layout and no text check\n");
     swkbd_layout_read(NULL, NULL, NULL);
     CHECK(g_swkbd_layout.work == 0x4d0 && g_swkbd_layout.tc_flag == -1, "defaults: work %#x flag %d", g_swkbd_layout.work, g_swkbd_layout.tc_flag);
-
-
-
     // InlineKeyboard UTF-8 dispatch, delay countdown, and ikb_word_guard (cases 15 to 17)
     {
         void (*ikb_appear)(void *, const void *) = swkbd_ikb_hook("Appear");
@@ -204,6 +201,7 @@ int main(void) {
         ikb_set_u8_mode(kb1, 1);
         setenv("DM_KBD", "Caf\xC3\xA9", 1);
         ikb_appear(kb1, appear_arg);
+        CHECK(ikb_calc(kb1) == 3 && g_ikb_u8 == 0, "the first Calc after Appear shows the keyboard and asks nothing");
         ikb_calc(kb1);
         unsetenv("DM_KBD");
         CHECK(g_ikb_u8 == 1 && g_ikb_u16 == 0 && !strcmp(g_ikb_u8_str, "Caf\xC3\xA9") && g_ikb_u8_len == 4 && g_ikb_u8_cur == 4,

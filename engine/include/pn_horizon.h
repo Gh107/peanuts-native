@@ -1787,6 +1787,14 @@ typedef struct PnIkb {
      */
     int32_t max_len;
     int32_t state;
+    /**
+     * `Appear` is not answered yet.
+     */
+    int32_t answer_due;
+    /**
+     * The text the keyboard starts from (`SetInputText`), up to its 0.
+     */
+    uint16_t start[502];
 } PnIkb;
 
 /**
@@ -1796,6 +1804,10 @@ typedef struct PnIkbCalc {
     PnIkbCall fin_init;
     PnIkbCall released;
     PnIkbCall finished;
+    /**
+     * `Appear` is answered now: `start` goes to the changed-string callback. Never in the `Calc` that asks.
+     */
+    bool answer;
     /**
      * Whether the request is answered now, and whether the game takes a text at all (else it is cancelled).
      */
@@ -1811,6 +1823,10 @@ typedef struct PnIkbCalc {
     PnIkbTextCall changed;
     PnIkbTextUtf8Call enter_u8;
     PnIkbTextUtf8Call changed_u8;
+    /**
+     * The text the keyboard starts from, in UTF-8: for the answer and for the player's box.
+     */
+    char start[1504];
 } PnIkbCalc;
 
 /**
@@ -4158,6 +4174,25 @@ int pn_hz_hook_guard(const char *dir,
 int32_t pn_hz_ikb_place(struct PnIkb *all, const void *kb);
 
 /**
+ * `Initialize`: the finished-initialize callback is due and no text is set. The place, -1 when the table is full.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`].
+ */
+int32_t pn_hz_ikb_initialize(struct PnIkb *all,
+                             const void *kb);
+
+/**
+ * `SetInputText`: the text the keyboard starts from. An `InputText` holds it inline, 500 units and a 0.
+ *
+ * # Safety
+ * As [`pn_hz_ikb_place`]; `text` is null or readable up to its 0 or 500 units.
+ */
+void pn_hz_ikb_set_text(struct PnIkb *all,
+                        const void *kb,
+                        const void *text);
+
+/**
  * `Finalize` and the destructor: the keyboard's place is free again.
  *
  * # Safety
@@ -4166,8 +4201,8 @@ int32_t pn_hz_ikb_place(struct PnIkb *all, const void *kb);
 void pn_hz_ikb_finalize(struct PnIkb *all, const void *kb);
 
 /**
- * `Appear`: the keyboard is shown, and the `delay`th `Calc` from now asks for a text of at most `max` characters (a limit that is
- * not 1 to 500 is none).
+ * `Appear`: the keyboard is shown, and the `delay`th `Calc` from now, the second at the earliest, asks for a text of at most
+ * `max` characters (a limit that is not 1 to 500 is none). The first answers with the text the keyboard starts from.
  *
  * # Safety
  * As [`pn_hz_ikb_place`].

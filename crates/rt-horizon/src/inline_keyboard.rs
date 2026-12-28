@@ -7,6 +7,10 @@
 //! On hardware a resident applet draws the keyboard and `Calc` collects its results. The host has no such applet: `Appear`
 //! arms one request, and a `Calc` after it asks for the text and hands it to the game's callbacks.
 //!
+//! The first `Calc` after `Appear` never asks: the keyboard answers `Appear` with a changed-string callback that holds the text it
+//! starts from, and is seen shown once. GRID Autosport drops that first callback, so without it the typed name was the one dropped
+//! (after upstream nxnative e32990aeac, MIT).
+//!
 //! `Calc` returns the keyboard's state as Monster Hunter Rise reads it (main+0x6fb3e6c: an entered name is finished only when
 //! 1 follows a value that is not 0): 0 until initialization has finished, 1 ready or hidden, 3 shown.
 
@@ -19,6 +23,9 @@ use crate::swkbd::{pn_hz_swkbd_utf8, pn_hz_swkbd_utf16};
 pub const PN_IKB_MAX: usize = 4;
 /// The most UTF-16 units of a text.
 const TEXT_UNITS: usize = 500;
+
+/// The `Calc`s from `Appear` to the text, at least and at most.
+const DELAY: (i32, i32) = (2, 120);
 
 const READY: i32 = 1;
 const SHOWN: i32 = 3;
@@ -83,6 +90,10 @@ pub struct PnIkb {
     /// The most characters of the text; 0: no limit of the game's.
     pub max_len: i32,
     pub state: i32,
+    /// `Appear` is not answered yet.
+    pub answer_due: i32,
+    /// The text the keyboard starts from (`SetInputText`), up to its 0.
+    pub start: [u16; 502],
 }
 
 /// What a `Calc` does: the calls that are due, in this order, then the text if it is asked for.
@@ -92,6 +103,8 @@ pub struct PnIkbCalc {
     pub fin_init: PnIkbCall,
     pub released: PnIkbCall,
     pub finished: PnIkbCall,
+    /// `Appear` is answered now: `start` goes to the changed-string callback. Never in the `Calc` that asks.
+    pub answer: bool,
     /// Whether the request is answered now, and whether the game takes a text at all (else it is cancelled).
     pub ask: bool,
     pub takes_text: bool,
@@ -103,6 +116,8 @@ pub struct PnIkbCalc {
     pub changed: PnIkbTextCall,
     pub enter_u8: PnIkbTextUtf8Call,
     pub changed_u8: PnIkbTextUtf8Call,
+    /// The text the keyboard starts from, in UTF-8: for the answer and for the player's box.
+    pub start: [c_char; 1504],
 }
 
 impl PnIkb {
@@ -124,6 +139,8 @@ impl PnIkb {
         utf8_mode: 0,
         max_len: 0,
         state: 0,
+        answer_due: 0,
+        start: [0; 502],
     };
 
     fn calc(&mut self) -> PnIkbCalc {
@@ -146,23 +163,37 @@ impl PnIkb {
             self.finished_due = 0;
             calc.finished = self.finished;
         }
+        if self.answer_due != 0 {
+            self.answer_due = 0;
+            calc.answer = true;
+            self.text_calls(&mut calc);
+        }
         if self.pending > 1 {
             self.pending -= 1;
         } else if self.pending == 1 {
             self.pending = 0;
-            let utf16 = self.enter.is_some() || self.changed.is_some();
-            let utf8 = self.enter_u8.is_some() || self.changed_u8.is_some();
             calc.ask = true;
             calc.takes_text = self.enter.is_some() || self.enter_u8.is_some();
-            calc.utf8 = utf8 && (self.utf8_mode != 0 || !utf16);
-            calc.max_len = self.max_len;
             calc.cancel = self.cancel;
-            calc.enter = self.enter;
-            calc.changed = self.changed;
-            calc.enter_u8 = self.enter_u8;
-            calc.changed_u8 = self.changed_u8;
+            self.text_calls(&mut calc);
+            self.start[0] = 0;
         }
         calc
+    }
+
+    /// Whom a text goes to, and the one the keyboard starts from.
+    fn text_calls(&self, calc: &mut PnIkbCalc) {
+        let utf16 = self.enter.is_some() || self.changed.is_some();
+        let utf8 = self.enter_u8.is_some() || self.changed_u8.is_some();
+        calc.utf8 = utf8 && (self.utf8_mode != 0 || !utf16);
+        calc.max_len = self.max_len;
+        calc.enter = self.enter;
+        calc.changed = self.changed;
+        calc.enter_u8 = self.enter_u8;
+        calc.changed_u8 = self.changed_u8;
+        let (to, room) = (calc.start.as_mut_ptr(), calc.start.len());
+        // SAFETY: both arrays are whole, and 500 units take 1500 bytes at most.
+        unsafe { pn_hz_swkbd_utf8(self.start.as_ptr(), TEXT_UNITS, to, room) };
     }
 }
 
@@ -171,6 +202,7 @@ impl PnIkbCalc {
         fin_init: None,
         released: None,
         finished: None,
+        answer: false,
         ask: false,
         takes_text: false,
         utf8: false,
@@ -180,6 +212,7 @@ impl PnIkbCalc {
         changed: None,
         enter_u8: None,
         changed_u8: None,
+        start: [0; 1504],
     };
 }
 
@@ -204,6 +237,49 @@ pub unsafe extern "C" fn pn_hz_ikb_place(all: *mut PnIkb, kb: *const c_void) -> 
     place(all, kb).map_or(-1, |i| i as i32)
 }
 
+/// `Initialize`: the finished-initialize callback is due and no text is set. The place, -1 when the table is full.
+///
+/// # Safety
+/// As [`pn_hz_ikb_place`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_ikb_initialize(all: *mut PnIkb, kb: *const c_void) -> i32 {
+    // SAFETY: the caller's contract.
+    let all = unsafe { &mut *all.cast::<[PnIkb; PN_IKB_MAX]>() };
+    let i = place(all, kb);
+    if let Some(i) = i {
+        all[i].fin_init_due = 1;
+        all[i].start[0] = 0;
+    }
+    i.map_or(-1, |i| i as i32)
+}
+
+/// `SetInputText`: the text the keyboard starts from. An `InputText` holds it inline, 500 units and a 0.
+///
+/// # Safety
+/// As [`pn_hz_ikb_place`]; `text` is null or readable up to its 0 or 500 units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_ikb_set_text(
+    all: *mut PnIkb,
+    kb: *const c_void,
+    text: *const c_void,
+) {
+    // SAFETY: the caller's contract.
+    let all = unsafe { &mut *all.cast::<[PnIkb; PN_IKB_MAX]>() };
+    let Some(i) = place(all, kb) else { return };
+    let start = &mut all[i].start;
+    *start = [0; 502];
+    if text.is_null() {
+        return;
+    }
+    for (n, to) in start[..TEXT_UNITS].iter_mut().enumerate() {
+        // SAFETY: the caller's contract: no unit before this one was the 0.
+        *to = unsafe { text.cast::<u16>().add(n).read_unaligned() };
+        if *to == 0 {
+            break;
+        }
+    }
+}
+
 /// `Finalize` and the destructor: the keyboard's place is free again.
 ///
 /// # Safety
@@ -217,8 +293,8 @@ pub unsafe extern "C" fn pn_hz_ikb_finalize(all: *mut PnIkb, kb: *const c_void) 
     }
 }
 
-/// `Appear`: the keyboard is shown, and the `delay`th `Calc` from now asks for a text of at most `max` characters (a limit that is
-/// not 1 to 500 is none).
+/// `Appear`: the keyboard is shown, and the `delay`th `Calc` from now, the second at the earliest, asks for a text of at most
+/// `max` characters (a limit that is not 1 to 500 is none). The first answers with the text the keyboard starts from.
 ///
 /// # Safety
 /// As [`pn_hz_ikb_place`].
@@ -232,7 +308,8 @@ pub unsafe extern "C" fn pn_hz_ikb_appear(
     // SAFETY: the caller's contract.
     let all = unsafe { &mut *all.cast::<[PnIkb; PN_IKB_MAX]>() };
     if let Some(i) = place(all, kb) {
-        all[i].pending = delay;
+        all[i].pending = delay.clamp(DELAY.0, DELAY.1);
+        all[i].answer_due = 1;
         all[i].state = SHOWN;
         let limited = (1..=TEXT_UNITS as i32).contains(&max);
         all[i].max_len = if limited { max } else { 0 };
@@ -249,6 +326,8 @@ pub unsafe extern "C" fn pn_hz_ikb_disappear(all: *mut PnIkb, kb: *const c_void)
     let all = unsafe { &mut *all.cast::<[PnIkb; PN_IKB_MAX]>() };
     if let Some(i) = place(all, kb) {
         all[i].pending = 0;
+        all[i].answer_due = 0;
+        all[i].start[0] = 0;
         all[i].finished_due = 1;
         if all[i].state != 0 {
             all[i].state = READY;
@@ -350,6 +429,15 @@ mod tests {
             // SAFETY: as above.
             unsafe { pn_hz_ikb_appear(self.0.as_mut_ptr(), kb(n), max, delay) };
         }
+        /// The `Calc` that asks after an `Appear` with no delay of its own.
+        fn asked(&mut self, n: usize) -> PnIkbCalc {
+            assert!(!self.calc(n).ask);
+            self.calc(n)
+        }
+        fn set_text(&mut self, n: usize, text: &[u16]) {
+            // SAFETY: as above; the text ends with a 0 or has 500 units.
+            unsafe { pn_hz_ikb_set_text(self.0.as_mut_ptr(), kb(n), text.as_ptr().cast()) };
+        }
         fn state(&self, n: usize) -> i32 {
             // SAFETY: as above.
             unsafe { pn_hz_ikb_state(self.0.as_ptr(), kb(n)) }
@@ -393,12 +481,59 @@ mod tests {
         assert!(!t.calc(1).ask);
     }
 
+    fn start(c: &PnIkbCalc) -> &CStr {
+        // SAFETY: the text ends with a 0.
+        unsafe { CStr::from_ptr(c.start.as_ptr()) }
+    }
+
+    #[test]
+    fn appear_is_answered_once_with_the_starting_text() {
+        let mut t = Table::new();
+        t.at(1).changed = Some(on_text);
+        t.set_text(1, &[0x43, 0xe9, 0, 0x7a]);
+        t.appear(1, 0, 1);
+        let c = t.calc(1);
+        assert!(c.answer && !c.ask && c.changed.is_some());
+        assert_eq!((start(&c), t.state(1)), (c"Cé", SHOWN));
+        let c = t.calc(1);
+        assert!(c.ask && !c.answer);
+        assert_eq!(start(&c), c"Cé"); // what the player's box starts with
+        t.appear(1, 0, 3);
+        let c = t.calc(1);
+        assert!(c.answer);
+        assert_eq!(start(&c), c""); // the text went with the keyboard
+        assert!(!t.calc(1).answer);
+    }
+
+    #[test]
+    fn the_starting_text_goes_with_disappear_and_initialize() {
+        let mut t = Table::new();
+        t.set_text(1, &[0x41; 500]);
+        t.appear(1, 0, 1);
+        assert_eq!(start(&t.calc(1)).count_bytes(), 500);
+        // SAFETY: the table is the test's own.
+        unsafe { pn_hz_ikb_disappear(t.0.as_mut_ptr(), kb(1)) };
+        t.appear(1, 0, 1);
+        assert_eq!(start(&t.calc(1)), c"");
+        t.appear(1, 0, 1);
+        // SAFETY: as above.
+        unsafe { pn_hz_ikb_disappear(t.0.as_mut_ptr(), kb(1)) };
+        assert!(!t.calc(1).answer); // hidden before it could answer
+        t.set_text(1, &[0x41, 0]);
+        // SAFETY: as above.
+        assert_eq!(unsafe { pn_hz_ikb_initialize(t.0.as_mut_ptr(), kb(1)) }, 0);
+        assert_eq!((t.at(1).start[0], t.at(1).fin_init_due), (0, 1));
+        // SAFETY: as above; no text is an empty one.
+        unsafe { pn_hz_ikb_set_text(t.0.as_mut_ptr(), kb(1), std::ptr::null()) };
+        assert_eq!(t.at(1).start[0], 0);
+    }
+
     #[test]
     fn a_limit_out_of_range_is_none() {
         let mut t = Table::new();
         for (max, kept) in [(-1, 0), (0, 0), (1, 1), (500, 500), (501, 0)] {
             t.appear(1, max, 1);
-            assert_eq!(t.calc(1).max_len, kept);
+            assert_eq!(t.asked(1).max_len, kept);
         }
     }
 
@@ -408,7 +543,7 @@ mod tests {
         t.at(1).cancel = Some(call);
         t.at(1).changed = Some(on_text);
         t.appear(1, 0, 1);
-        let c = t.calc(1);
+        let c = t.asked(1);
         assert!(c.ask && !c.takes_text && c.cancel.is_some());
     }
 
@@ -462,7 +597,7 @@ mod tests {
             k.enter = if utf16 { Some(on_text) } else { None };
             k.enter_u8 = if utf8 { Some(on_utf8) } else { None };
             t.appear(1, 0, 1);
-            assert_eq!(t.calc(1).utf8, want);
+            assert_eq!((t.calc(1).utf8, t.calc(1).utf8), (want, want));
         }
     }
 
