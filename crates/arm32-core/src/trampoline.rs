@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! AArch64 entry trampoline, exit routine and indirect-branch dispatcher (spec §3.2–§3.4, §5.3).
+//! AArch64 entry trampoline, exit routine and indirect-branch dispatcher (spec §3.2-§3.4, §5.3).
 //!
 //! Both the differential test runner and `rt-arm32` share this single copy.
 //! Zero C or assembly files live under `engine/`.

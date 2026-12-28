@@ -687,7 +687,7 @@ impl BlockCx<'_> {
                 op: m,
             })?;
         // Free dead operands? Wait: compute operand loads before allocating results or allocate results after
-        // freeing dead inputs? No — some ops overwrite a scratch register while reading inputs, so load inputs,
+        // freeing dead inputs? No: some ops overwrite a scratch register while reading inputs, so load inputs,
         // allocate results, emit, and free dead inputs right after. Keeping results disjoint from live inputs is
         // simplest and safest.
         let mut out_slots = Vec::with_capacity(inst.results.len());
