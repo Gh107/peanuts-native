@@ -271,7 +271,6 @@
     "engine/host/hle_codec_video.c": 821,
     "engine/host/hle_coop.c": 98,
     "engine/host/hle_coop.h": 77,
-    "engine/host/hle_count.c": 64,
     "engine/host/hle_fontll.c": 142,
     "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
@@ -299,8 +298,6 @@
     "engine/host/hle_nvdrv.c": 17,
     "engine/host/hle_oe.c": 477,
     "engine/host/hle_offline.c": 265,
-    "engine/host/hle_oodle.c": 152,
-    "engine/host/hle_os.c": 206,
     "engine/host/hle_ro.c": 159,
     "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_sdkinit.c": 15,
@@ -311,7 +308,6 @@
     "engine/host/hle_thread.c": 1939,
     "engine/host/hle_time.c": 251,
     "engine/host/hle_touch.c": 52,
-    "engine/host/hle_uecvar.c": 39,
     "engine/host/hle_uemalloc.c": {
       "ceiling": 257,
       "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
@@ -675,16 +671,10 @@
     "engine/peanuts/peanuts_local.c": 129,
     "engine/peanuts/peanuts_local.h": 58,
     "engine/peanuts/peanuts_memory_probe.h": 52,
-    "engine/peanuts/peanuts_nsp.c": 285,
     "engine/peanuts/peanuts_nsp.h": 65,
-    "engine/peanuts/peanuts_nup.c": 183,
     "engine/peanuts/peanuts_nup.h": 42,
     "engine/peanuts/peanuts_services.c": 155,
     "engine/peanuts/peanuts_services.h": 59,
-    "engine/peanuts/peanuts_shaderwatch.c": {
-      "ceiling": 47,
-      "exception": "upstream/dev intake 98faea8224"
-    },
     "engine/peanuts/profile/game_profile_generic.h": {
       "ceiling": 96,
       "exception": "upstream/dev intake ba5eb6f58a"

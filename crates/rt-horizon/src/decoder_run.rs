@@ -536,9 +536,11 @@ pub unsafe extern "C" fn pn_hz_decoder_run(main: *const PnDecoderMain, late: boo
         // SAFETY: as above.
         unsafe { serve(main, late) };
     }
-    if late && let Some(job) = oodle_job() {
-        // SAFETY: as above.
-        unsafe { run_job(main, job) }
+    if late {
+        if let Some(job) = oodle_job() {
+            // SAFETY: as above.
+            unsafe { run_job(main, job) }
+        }
     }
 }
 
