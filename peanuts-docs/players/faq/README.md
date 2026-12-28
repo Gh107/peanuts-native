@@ -100,6 +100,8 @@ When something goes wrong, start at [Troubleshooting](../troubleshooting/README.
 - [Can I build without internet?](building.md#can-i-build-without-internet)
 - [A cover says "A fix is ready". What is it?](building.md#a-cover-says-a-fix-is-ready-what-is-it)
 - [Can I use a build kit that is not from the releases?](building.md#can-i-use-a-build-kit-that-is-not-from-the-releases)
+- [Can I add another source of build kits?](building.md#can-i-add-another-source-of-build-kits)
+- [Can I use an older `.zip` kit?](building.md#can-i-use-an-older-zip-kit)
 - [Do my built games play after the app got smaller?](building.md#do-my-built-games-play-after-the-app-got-smaller)
 - [Can I build on a PC or a Mac instead?](building.md#can-i-build-on-a-pc-or-a-mac-instead)
 - [Can I use a pack made on a computer or on another phone?](building.md#can-i-use-a-pack-made-on-a-computer-or-on-another-phone)
