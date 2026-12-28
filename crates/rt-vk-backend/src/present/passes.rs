@@ -388,6 +388,8 @@ pub(super) struct Turned {
     state: State,
     pub kit: Kit,
     pipeline: u64,
+    // A failed wait leaves at most one reusable pipeline per inactive surface format.
+    pending: Vec<(i32, u64)>,
 }
 
 /// The constants of `rot.vert`: texture coordinates from the viewport's own 0 to 1.
@@ -439,9 +441,58 @@ fn format_change_retries_after_a_failed_wait() {
     assert_eq!(dropped, [42]);
 }
 
+#[test]
+fn rotation_keeps_in_flight_formats_until_a_successful_wait() {
+    let mut turned = Turned {
+        pipeline: 10,
+        ..Default::default()
+    };
+    let mut dropped = Vec::new();
+    assert_eq!(turned.change_format(1, 2, false, |p| dropped.push(p)), None);
+    turned.pipeline = 20;
+    for _ in 0..4 {
+        turned.pipeline = turned
+            .change_format(2, 1, false, |p| dropped.push(p))
+            .unwrap();
+        assert_eq!(turned.pipeline, 10);
+        turned.pipeline = turned
+            .change_format(1, 2, false, |p| dropped.push(p))
+            .unwrap();
+        assert_eq!(turned.pipeline, 20);
+        assert_eq!(turned.pending.len(), 1);
+    }
+    assert!(dropped.is_empty());
+    assert_eq!(turned.change_format(2, 3, true, |p| dropped.push(p)), None);
+    assert_eq!(dropped, [20, 10]);
+    assert!(turned.pending.is_empty());
+}
+
 impl Turned {
-    pub(super) fn waiting_for_format(&self, format: i32) -> bool {
-        matches!(self.state, State::Ready(old) if old != format)
+    // Swapchain creation uses readiness to choose the surface transform. A failed wait
+    // prevents destruction, but it must not change rotation or the swapchain extent.
+    fn change_format(
+        &mut self,
+        old: i32,
+        new: i32,
+        idle: bool,
+        mut destroy: impl FnMut(u64),
+    ) -> Option<u64> {
+        let pipeline = std::mem::take(&mut self.pipeline);
+        if idle {
+            destroy(pipeline);
+            for (_, handle) in self.pending.drain(..) {
+                destroy(handle);
+            }
+            None
+        } else {
+            let reuse = self
+                .pending
+                .iter()
+                .position(|&(f, _)| f == new)
+                .map(|i| self.pending.swap_remove(i).1);
+            self.pending.push((old, pipeline));
+            reuse
+        }
     }
 
     pub fn failed(&self) -> bool {
@@ -465,14 +516,15 @@ impl Turned {
                     }
                 }
             }
-            State::Ready(_) => {}
-        }
-        if !retire_pipeline(
-            &mut self.pipeline,
-            || gpu.queue_idle(),
-            |p| gpu.destroy_pipeline(p),
-        ) {
-            return false;
+            State::Ready(old) => {
+                if let Some(handle) =
+                    self.change_format(old, format, gpu.queue_idle(), |p| gpu.destroy_pipeline(p))
+                {
+                    self.pipeline = handle;
+                    self.state = State::Ready(format);
+                    return true;
+                }
+            }
         }
         match self.pipeline(gpu, host, format, false) {
             Ok(made) => {
