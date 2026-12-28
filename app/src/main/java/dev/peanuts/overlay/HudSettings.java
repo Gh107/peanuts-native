@@ -22,7 +22,7 @@ public final class HudSettings {
     private HudSettings() {}
 
     /** Every item a preset sets (Prefs.overlayItem); all on by default */
-    static final String[] ITEMS = {"fps", "throttle", "gpu", "cpu", "battery", "soc", "graph", "driver", "tag", "memory", "power"};
+    static final String[] ITEMS = {"fps", "throttle", "gpu", "cpu", "battery", "soc", "graph", "driver", "tag", "memory", "power", "latency"};
 
     /** The preset the row names before the player picked one: every item is on until then (Prefs.overlayItem and Hud.item default to true), which is Full */
     static final String DEFAULT_PRESET = "full";
@@ -31,12 +31,11 @@ public final class HudSettings {
 
     /**
      * The table's rows for each preset, for testing and reviews: Minimal the frame rate and its graph (a clean recording), Normal adds how smooth it is (1% low,
-     * the frame time) and how long the phone lasts (temperature, power, battery), Full adds why (GPU, the CPU clock cap) and the memory and driver. "low" and
-     * "frame" have no switch of their own. The table has no throttle dot, as the pill: the CPU clock row and the temperature tell it
+     * the frame time) and how long the phone lasts (temperature, power, battery), Full adds why (GPU, the CPU clock cap) and the memory and driver. Custom has individual switches. The table has no throttle dot, as the pill: the CPU clock row and the temperature tell it
      */
     static final String[] TABLE_MINIMAL = {"fps", "graph"};
     static final String[] TABLE_NORMAL = {"fps", "graph", "low", "frame", "soc", "power", "battery"};
-    static final String[] TABLE_FULL = {"fps", "graph", "low", "frame", "gpu", "cpu", "soc", "power", "battery", "memory", "driver"};
+    static final String[] TABLE_FULL = {"fps", "graph", "low", "frame", "latency", "gpu", "cpuusage", "cpu", "soc", "power", "battery", "memory", "driver"};
 
     /** The table's rows for a preset (null: "custom", the item switches) */
     static Set<String> tableItems(String preset) {
@@ -49,13 +48,13 @@ public final class HudSettings {
     }
 
     /**
-     * The pill's items for each preset: one line, so GPU, CPU, the driver and the game's memory stay in the table (Hud.pill). Normal is what players ask about
+     * The pill's items for each preset: one line, so clocks, the driver and the game's memory stay in the table (Hud.pill). Normal is what players ask about
      * (the frame rate and the temperature); the graph, "low" (1%L, no switch of its own), the battery, the power draw and RAM are Full's. The pill has no throttle dot (a capped
      * clock is not heat): its temperature turns orange at 70 °C and red when hot, and the table and the bottom stats page keep the clock caps
      */
     static final String[] PILL_MINIMAL = {"fps"};
     static final String[] PILL_NORMAL = {"fps", "soc"};
-    static final String[] PILL_FULL = {"fps", "graph", "low", "soc", "battery", "power", "memory"};
+    static final String[] PILL_FULL = {"fps", "graph", "frame", "latency", "low", "cpuusage", "gpu", "soc", "battery", "power", "memory"};
 
     /** The pill's items for a preset (null: "custom", the item switches) */
     static Set<String> pillItems(String preset) {
@@ -112,7 +111,7 @@ public final class HudSettings {
                 else e.putBoolean("overlay_" + k, on.contains(k));
             }
             if (on != null) {   // Custom starts from the lines the preset shows
-                for (String k : PARENT.keySet()) e.putBoolean("overlay_" + k, in(pill && "low".equals(k) ? pillItems(preset) : tableItems(preset), k));
+                for (String k : PARENT.keySet()) e.putBoolean("overlay_" + k, in(pill && ("low".equals(k) || "frame".equals(k)) ? pillItems(preset) : tableItems(preset), k));
                 e.putBoolean("overlay_driver", tableItems(preset).contains("driver"));
             }
         }
@@ -120,18 +119,18 @@ public final class HudSettings {
     }
 
     /** The lines with a switch of their own only in Custom, and the older switch each follows until the player sets it (Hud.item) */
-    static final java.util.Map<String, String> PARENT = java.util.Map.of("low", "graph", "frame", "fps", "fg", "fps", "gamemem", "memory", "ram", "memory");
+    static final java.util.Map<String, String> PARENT = java.util.Map.of("cpuusage", "cpu", "low", "graph", "frame", "fps", "fg", "fps", "gamemem", "memory", "ram", "memory");
 
     /** Whether a preset's lines hold k: the generator comes with its frame rate, both memory lines with "memory"; 1% low and the frame time it names itself */
     static boolean in(Set<String> on, String k) { return on.contains(k) || on.contains("fg".equals(k) ? "fps" : "gamemem".equals(k) || "ram".equals(k) ? "memory" : k); }
 
     /** Every line each style can show, in its order: key, name, icon (pi_<name>) */
-    private static final String[][] PILL_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"low", "1% low", "aim"}, {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"},
+    private static final String[][] PILL_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"frame", "Frame time", "timing"}, {"latency", "System latency", "timing"}, {"low", "1% low", "aim"}, {"cpuusage", "Game CPU usage", "cpu"}, {"gpu", "GPU usage", "gpu"}, {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"},
             {"power", "Power", "usb"}, {"ram", "Memory in use", "memory"}, {"tag", "Build tag", "info"}};
-    private static final String[][] TABLE_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"fg", "Frame generation", "frame-gen"}, {"low", "1% low", "aim"}, {"frame", "Frame time", "timing"},
-            {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clock", "cpu"}, {"soc", "Temperature", "temp"}, {"power", "Power", "usb"}, {"battery", "Battery", "battery"}, {"gamemem", "Memory of the game", "game"},
+    private static final String[][] TABLE_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"fg", "Frame generation", "frame-gen"}, {"low", "1% low", "aim"}, {"frame", "Frame time", "timing"}, {"latency", "System latency", "timing"},
+            {"cpuusage", "Game CPU usage", "cpu"}, {"gpu", "GPU usage and clock", "gpu"}, {"cpu", "CPU clock", "cpu"}, {"soc", "Temperature", "temp"}, {"power", "Power", "usb"}, {"battery", "Battery", "battery"}, {"gamemem", "Memory of the game", "game"},
             {"ram", "Memory in use", "memory"}, {"driver", "GPU driver", "driver"}, {"tag", "Build tag", "info"}};
-    private static final String[][] CLASSIC_LINES = {{"throttle", "Heat dot", "temp"}, {"fps", "Frame rate and frame time", "gauge"}, {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clocks", "cpu"},
+    private static final String[][] CLASSIC_LINES = {{"throttle", "Heat dot", "temp"}, {"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"frame", "Frame time", "timing"}, {"latency", "System latency", "timing"}, {"cpuusage", "Game CPU usage", "cpu"}, {"gpu", "GPU usage and clock", "gpu"}, {"cpu", "CPU clocks", "cpu"},
             {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"}, {"power", "Power, beside the battery", "usb"}, {"memory", "Memory", "memory"}, {"tag", "Build tag", "info"}};
 
     /** The lines Custom chooses from in the style that is on */
@@ -144,6 +143,10 @@ public final class HudSettings {
         for (java.util.Map.Entry<String, String> f : PARENT.entrySet()) if (f.getValue().equals(key)) e.putBoolean("overlay_" + f.getKey(), line(c, f.getKey()));   // a line that followed this one stays as it is
         e.putBoolean("overlay_" + key, on).commit();
     }
+
+    public static final String[] GRAPH_NAMES = {"Line", "Bars"};
+    public static boolean bars(Context c) { return prefs(c).getBoolean("overlay_graph_bars", false); }
+    public static void bars(Context c, boolean bars) { prefs(c).edit().putBoolean("overlay_graph_bars", bars).apply(); }
 
     public static final String[] STYLES = {"pill", "table", "classic"}, STYLE_NAMES = {"Pill", "Table", "Classic"};
     public static int style(Context c) { return Math.max(0, Arrays.asList(STYLES).indexOf(Hud.style(prefs(c)))); }
@@ -191,6 +194,8 @@ public final class HudSettings {
                 box.addView(b, lp);
             }
         }
+        choice(c, box, "Frame time graph", GRAPH_NAMES, new String[] {"line", "bars"}, () -> bars(c) ? "bars" : "line",
+                v -> bars(c, "bars".equals(v)), ID + 50);
         // Position: the corner code is its row (t / b) and its column (l / c / r), two short tracks like the picture's Top / Centre / Bottom
         choice(c, box, "Position", new String[] {"Top", "Bottom"}, new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1),
                 v -> p.edit().putString(Hud.CORNER, v + Hud.corner(p).charAt(1)).apply(), ID + 20);

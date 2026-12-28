@@ -626,6 +626,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Frame rate
 
+- The Android overlay line moves twice a second, a graph alone can have zero width, or the GPU row shows time without utilization. → [Frame time graph and GPU usage](../reference/frame-rate.md#frame-time-graph-and-gpu-usage)
 - clang reports division by zero in `fstep_tick` (`nvn_present.c`). → [Frame cap checked and used from the same sample](../reference/frame-rate.md#frame-cap-checked-and-used-from-the-same-sample)
 - a 30 fps game to run at 60; after the floor was lowered, slow motion on a GPU-bound device (GitHub issue #9). → [sead's dynamic present interval, `ksys::VFR` and the host's frame step](../reference/frame-rate.md#seads-dynamic-present-interval-ksysvfr-and-the-hosts-frame-step)
 - otherwise stationary gameplay benchmarks show roughly 125–135 ms frame spikes at their verification screenshots; adaptive-cap results vary between runs. → [Benchmark captures perturb the measured frame pacing](../reference/frame-rate.md#benchmark-captures-perturb-the-measured-frame-pacing)

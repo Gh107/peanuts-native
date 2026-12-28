@@ -491,7 +491,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Native.presentationDeadlineSet(display == null ? 0 : display.getPresentationDeadlineNanos());
     }
 
-
     /**
      * The overlay, twice a second: top right the frame rate and the other items that are on (Overlay), top left the build tag; nothing is read while it is off. Both go to
      * the host's present, which draws them into the game's images (Overlay.Block, redrawn only when the text changed), so the window over the SurfaceView stays still; the
@@ -508,6 +507,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
         if (started && resumedNow) presentationDeadlineUpdate();   // reuse the active 500 ms tick, after the mode request
         boolean on = overlayOn() && !dev.peanuts.ui.GameScreen.hidesOverlay(this);   // && !GameScreen.hidesOverlay (the second screen's stats page is up)
+        dev.peanuts.overlay.Hud.sampleLatency(this, on);
         CharSequence t = on ? stats.tick() : null, g = on && dev.peanuts.overlay.Hud.tagOn(this) ? tag.getText() : null;   // Hud.tagOn (off by default under the pill)
         dev.peanuts.ui.GameScreen.buildTag(tag.getText());   // the stats page always names the build (whatever the overlay's own tag switch says)
         boolean host = tagBlock.host(g) & fpsBlock.host(t);   // both every time: a block that is off empties its corner
@@ -516,6 +516,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!host && t != null) {
             String k = Overlay.key(t);
             if (!k.equals(fpsShown)) { fps.setText(t); fpsShown = k; }   // the same text again would lay the window out again for nothing
+            dev.peanuts.overlay.Hud.followLine(fps);
         }
         ui.postDelayed(this::fpsTick, 500);
     }

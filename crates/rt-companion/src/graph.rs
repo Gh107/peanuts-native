@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Ports engine/peanuts/peanuts_graph.c by igawa6.
-//! The overlay's frame-time bars, painted by the host on every presented game frame.
+//! The overlay's frame-time graph, painted by the host on every presented game frame.
 //!
-//! The launcher draws the stats block (overlay slot 1) twice a second and says where the bars sit in it. The host keeps
-//! that block, paints the newest frames into it and hands it back to the overlay, so the bars move at the game's rate.
+//! The launcher draws the stats block (overlay slot 1) twice a second and says where the samples sit in it. The host keeps
+//! that block, paints the newest frames into it and hands it back to the overlay, so the samples move at the game's rate.
 use crate::frametime::{CAP, pn_ft_read};
 use core::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
@@ -24,6 +24,7 @@ const BOTTOM: c_int = 2;
 static PLAIN: AtomicBool = AtomicBool::new(false);
 /// The table's bars: the menu's yellow on pace, opaque. It wins over `PLAIN`.
 static SOLID: AtomicBool = AtomicBool::new(false);
+static COLUMNS: AtomicBool = AtomicBool::new(true);
 static BARS: AtomicUsize = AtomicUsize::new(MAX_BARS);
 /// The stats block's place, as rt-vk-backend's present/overlay.rs numbers them.
 static CORNER: AtomicI32 = AtomicI32::new(TOP_RIGHT);
@@ -31,6 +32,7 @@ static BLOCK: Mutex<Block> = Mutex::new(Block::EMPTY);
 
 #[derive(Clone, Copy)]
 struct Style {
+    columns: bool,
     plain: bool,
     solid: bool,
     bars: usize,
@@ -39,6 +41,7 @@ struct Style {
 impl Style {
     fn now() -> Self {
         Self {
+            columns: COLUMNS.load(Relaxed),
             plain: PLAIN.load(Relaxed),
             solid: SOLID.load(Relaxed),
             bars: BARS.load(Relaxed),
@@ -98,7 +101,7 @@ fn fill(row: &mut [u8], pixel: [u8; 4]) {
     }
 }
 
-/// Fills `area` with the background left of it, then draws the last frames of `ms` (1 to `CAP`, oldest first) as bars,
+/// Fills `area` with the background left of it, then draws the last frames of `ms` (1 to `CAP`, oldest first) as a line or bars,
 /// the newest on the right. The area lies inside the pixels, whose rows are `stride` bytes apart.
 fn draw(pixels: &mut [u8], stride: usize, area: Area, ms: &[f32], style: Style) {
     let Area { x, y, w, h } = area;
@@ -115,6 +118,39 @@ fn draw(pixels: &mut [u8], stride: usize, area: Area, ms: &[f32], style: Style) 
     }
     let target = median(ms);
     let show = ms.len().min(style.bars);
+    if !style.columns {
+        let thickness = 1 + h / 16;
+        let mut previous = None;
+        for (i, &ms) in ms[ms.len() - show..].iter().enumerate() {
+            let col = style.bars - show + i;
+            let u = col * (w - 1) / (style.bars - 1).max(1);
+            let fraction = if target > 0.0 {
+                (ms / (2.0 * target)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let v = ((1.0 - fraction) * (h - thickness) as f32).round() as usize;
+            let pixel = style.pixel(style.colour(ms, target));
+            let (left, top) = previous.unwrap_or((u, v));
+            // Walk the longer axis to keep even a one-pixel-wide spike connected.
+            let steps = (u - left).max(v.abs_diff(top)).max(1);
+            for j in 1..=steps {
+                let cx = left + ((u - left) * j + steps / 2) / steps;
+                let cy = (top * (steps - j) + v * j) / steps;
+                for row in pixels[(y + cy) * stride..]
+                    .chunks_mut(stride)
+                    .take(thickness)
+                {
+                    fill(
+                        &mut row[(x + cx) * 4..(x + (cx + thickness).min(w)) * 4],
+                        pixel,
+                    );
+                }
+            }
+            previous = Some((u, v));
+        }
+        return;
+    }
     let step = w as f32 / style.bars as f32;
     let gap = usize::from(step > 3.0);
     for (i, &ms) in ms[ms.len() - show..].iter().enumerate() {
@@ -352,6 +388,15 @@ pub extern "system" fn Java_dev_peanuts_Bridge_graphSolid(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_Bridge_graphColumns(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    on: u8,
+) {
+    COLUMNS.store(on != 0, Relaxed);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_Bridge_graphBars(
     _env: *mut c_void,
     _class: *mut c_void,
@@ -380,6 +425,7 @@ mod tests {
     const H: usize = 24;
     const BACKGROUND: [u8; 4] = [10, 20, 30, 200];
     const TABLE: Style = Style {
+        columns: true,
         plain: false,
         solid: false,
         bars: MAX_BARS,
@@ -411,6 +457,25 @@ mod tests {
 
     fn at(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
         pixels[(y * W + x) * 4..][..4].try_into().unwrap()
+    }
+
+    #[test]
+    fn line_connects_spikes_and_clears_the_bars() {
+        let mut pixels = drawn(&frames(), PILL);
+        let line = Style {
+            columns: false,
+            ..PILL
+        };
+        draw(&mut pixels, W * 4, BOX, &frames(), line);
+        assert_eq!(at(&pixels, 8, 11), line.pixel(0xBDBDBD));
+        assert_eq!(at(&pixels, 8, 19), BACKGROUND);
+        assert_eq!(at(&pixels, 55, 4), line.pixel(0xF44336));
+        for y in 4..=11 {
+            assert!((54..=55).any(|x| at(&pixels, x, y) != BACKGROUND));
+        }
+        let few = drawn(&frames()[36..], line);
+        assert_eq!(at(&few, 43, 11), BACKGROUND);
+        assert_eq!(at(&few, 44, 11)[3], 217);
     }
 
     #[test]

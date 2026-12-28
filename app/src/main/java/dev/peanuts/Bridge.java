@@ -38,6 +38,9 @@ public final class Bridge {
     public static native void graphRect(int x, int y, int w, int h);
     /** The columns the host splits that box into, 1..48 (rt-companion graph.rs): the table's 48, the pill's fewer */
     public static native void graphBars(int n);
+    public static native void graphColumns(boolean bars);
+    /** Latest input-to-display delay in nanoseconds, zero without recent display feedback. */
+    public static native long systemLatency(boolean enabled, long nowNs);
     /** On-pace bars light grey (the pill) or green (the table): rt-companion graph.rs */
     public static native void graphPlain(boolean on);
     /** The table's bars: on pace in the menu's yellow, slow orange, solid (rt-companion graph.rs) */

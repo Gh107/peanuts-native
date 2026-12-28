@@ -4,6 +4,9 @@ public final class FrameStatsJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     public static void main(String[] a) {
+        check(FrameStats.cpuPercent(2000, 1000, 8) == 25, "two busy cores of eight");
+        check(FrameStats.cpuPercent(0, 1000, 8) == 0, "idle process");
+        check(FrameStats.cpuPercent(500, 5000, 8) == -1, "discard stale sample");
         float[] f = new float[100];
         for (int i = 0; i < 99; i++) f[i] = 33.3f;
         f[99] = 100f;
@@ -58,7 +61,7 @@ public final class FrameStatsJvmTest {
         check(!p1.equals(FrameStats.placeholder(g, 52, 48, 33.3f)), "placeholder changes with data");
         check(!p1.equals(p2), "placeholder changes with count");
         char c = p1.charAt(47);
-        check(FrameStats.levelOf(c) == 2 && FrameStats.bucketOf(c) == 7, "decode red top bar");
+        check(FrameStats.levelOf(c) == 2 && FrameStats.bucketOf(c) == FrameStats.BUCKETS - 1, "decode red peak");
         check(FrameStats.levelOf(p1.charAt(0)) == 0, "decode green");
         check(FrameStats.batteryLevel(30f) == 0 && FrameStats.batteryLevel(42f) == 0 && FrameStats.batteryLevel(Float.NaN) == 0, "bat: normal up to 42");
         check(FrameStats.batteryLevel(42.5f) == 1 && FrameStats.batteryLevel(45f) == 1, "bat: yellow above 42 up to 45");

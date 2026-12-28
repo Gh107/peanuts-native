@@ -11,7 +11,7 @@ import java.util.List;
  * The GPU's load and clock and the CPU's clocks as the kernel reports them (the stats page, StatsView), read from sysfs under a root (/ on the phone, a
  * folder in a JVM test). Pure Java: files only.
  * <ul>
- * <li>GPU: Adreno's kgsl node (sys/class/kgsl/kgsl-3d0): gpu_busy_percentage ("47 %") and gpuclk / max_gpuclk in Hz. A GPU without that node has no tile
+ * <li>GPU: Adreno's kgsl node (sys/class/kgsl/kgsl-3d0): gpu_busy_percentage ("47 %") or gpubusy (busy and total time), and gpuclk / max_gpuclk in Hz. A GPU without that node has no tile
  *     ({@link #hasGpu}).</li>
  * <li>CPU: the cpufreq policies (sys/devices/system/cpu/cpufreq/policy*): the main cluster is the one with the most cores, as Overlay's throttle dot takes it;
  *     its scaling_cur_freq (the clock now), scaling_max_freq (the cap now) and cpuinfo_max_freq (its top clock), in kHz.</li>
@@ -41,11 +41,21 @@ public final class DeviceStats {
     /** The GPU's load now, 0..100; -1 unread */
     public int gpuBusy() {
         String s = read(new File(kgsl, "gpu_busy_percentage"));
-        if (s == null) return -1;
-        int i = 0;
-        while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
-        if (i == 0) return -1;
-        try { return Math.min(100, Integer.parseInt(s.substring(0, i))); } catch (NumberFormatException e) { return -1; }
+        if (s != null) {
+            int i = 0;
+            while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+            if (i > 0) try { return Math.min(100, Integer.parseInt(s.substring(0, i))); }
+            catch (NumberFormatException ignored) { /* try the interval counters */ }
+        }
+        // Some Adreno devices expose only the busy and total times for the last interval.
+        String times = read(new File(kgsl, "gpubusy"));
+        if (times == null) return -1;
+        String[] pair = times.split("\\s+");
+        if (pair.length != 2) return -1;
+        try {
+            long busy = Long.parseLong(pair[0]), total = Long.parseLong(pair[1]);
+            return total > 0 && busy >= 0 && busy <= total ? (int) Math.round(100.0 * busy / total) : -1;
+        } catch (NumberFormatException e) { return -1; }
     }
 
     /** The GPU's clock now and its top clock in MHz; -1 unread */

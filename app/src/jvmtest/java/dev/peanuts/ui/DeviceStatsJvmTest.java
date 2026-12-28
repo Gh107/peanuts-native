@@ -42,6 +42,16 @@ public final class DeviceStatsJvmTest {
         check(Math.abs(d.cpuCap() - 1824000f / 2803200f) < 1e-6, "capped");
         put(root, "sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "garbage\n");
         check(d.gpuBusy() == -1, "GPU busy unreadable");
+        String counters = "sys/class/kgsl/kgsl-3d0/gpubusy";
+        put(root, counters, "  83443  1003886\n");
+        check(d.gpuBusy() == 8, "GPU interval fallback");
+        put(root, counters, "0 1000");
+        check(d.gpuBusy() == 0, "GPU idle");
+        put(root, counters, "0 0");
+        check(d.gpuBusy() == -1, "no interval measured");
+        put(root, counters, "4 3");
+        check(d.gpuBusy() == -1, "invalid GPU interval");
+        new File(root, counters).delete();
         put(root, "sys/class/kgsl/kgsl-3d0/gpuclk", "295000000\n");
         put(root, "sys/class/kgsl/kgsl-3d0/max_gpuclk", "348000000\n");
         check(d.gpuMhz() == 295 && d.gpuMaxMhz() == 348, "running clock and kernel ceiling are separate");

@@ -44,7 +44,7 @@ class Wiring(unittest.TestCase):
         self.assertRegex(sp, r'dev\.peanuts\.ui\.PanelPolish\.apply\(box\);')
         g = (NX / 'GameActivity.java').read_text()
         self.assertRegex(g, r'dev\.peanuts\.overlay\.Hud\.driver\(.*\);')
-        for f, n in (('Overlay.java', 11), ('MainActivity.java', 3), ('GameActivity.java', 3)):   # the hooks in upstream's files, and no other line
+        for f, n in (('Overlay.java', 14), ('MainActivity.java', 3), ('GameActivity.java', 5)):   # the hooks in upstream's files, and no other line
             self.assertEqual(sum('dev.peanuts.overlay.Hud' in l for l in (NX / f).read_text().splitlines()), n, f + ': a hook added or gone; change the count with the hook')
         b = (PEA / 'Bridge.java').read_text()
         self.assertIn('public static native int frameTimes(float[] out);', b)
@@ -66,7 +66,7 @@ class Wiring(unittest.TestCase):
         self.assertLess(n.index('if (peanuts_ovl_block)'), n.index('return nxhost_overlay_set(slot'))
         self.assertRegex((REPO / 'app' / 'host' / 'libnxhost.map').read_text(), r'peanuts_ovl_block;')
         cm = (REPO / 'app' / 'host' / 'CMakeLists.txt').read_text()
-        for f in ('graphRect', 'graphPlain', 'graphSolid', 'graphBars', 'overlayCorner'):   # looked up by name: the link must keep them
+        for f in ('graphRect', 'graphPlain', 'graphSolid', 'graphBars', 'graphColumns', 'systemLatency', 'overlayCorner'):   # looked up by name: the link must keep them
             self.assertIn('Java_dev_peanuts_Bridge_' + f, cm)
         self.assertRegex(cm, r'peanuts_ovl_block peanuts_ovl_corner\)')
         self.assertIn('pn_graph_frame(nxhost_overlay_set, nxhost_overlay_state);', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
@@ -96,7 +96,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('String[][][] all = {PILL_LINES, TABLE_LINES, CLASSIC_LINES};', s)
         self.assertIn('b.setOnClickListener(v -> { line(c, key, b.isChecked()); sync[0].run(); });', s)
         items = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
-        self.assertEqual(len(items), 11)
+        self.assertEqual(len(items), 12)
         own = set(re.findall(r'"(\w+)", "\w+"', re.search(r'PARENT = java\.util\.Map\.of\((.*?)\);', s)[1]))
         lines = set(re.findall(r'\{"([a-z]+)", "[^"]*", "[a-z-]+"\}', s[s.index('PILL_LINES = '):s.index('lines(Context c)')]))
         self.assertEqual(lines, items | own)   # no switch without a line, no line without a switch
@@ -130,14 +130,30 @@ class Wiring(unittest.TestCase):
         s = (OV / 'HudSettings.java').read_text()
         self.assertIn('PILL_MINIMAL = {"fps"}', s)
         self.assertIn('PILL_NORMAL = {"fps", "soc"}', s)   # the pill in the in-game menu's look (#1201)
-        self.assertIn('PILL_FULL = {"fps", "graph", "low", "soc", "battery", "power", "memory"}', s)
+        self.assertIn('PILL_FULL = {"fps", "graph", "frame", "latency", "low", "cpuusage", "gpu", "soc", "battery", "power", "memory"}', s)
         self.assertIn('STYLES = {"pill", "table", "classic"}, STYLE_NAMES = {"Pill", "Table", "Classic"}', s)
         self.assertIn('new String[] {"t", "b"}, () -> Hud.corner(p).substring(0, 1)', s)
         self.assertIn('new String[] {"l", "c", "r"}, () -> Hud.corner(p).substring(1)', s)
         labels = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
         for name in ('PILL_MINIMAL', 'PILL_NORMAL', 'PILL_FULL'):
             block = s[s.index(name + ' = {'):]
-            self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low'}, name)
+            self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low', 'frame', 'cpuusage'}, name)
+
+    def test_overlay_controls(self):
+        settings = (OV / 'HudSettings.java').read_text()
+        for style in ('PILL', 'TABLE', 'CLASSIC'):
+            lines = settings.split(style + '_LINES = ', 1)[1].split(';', 1)[0]
+            for key in ('graph', 'frame', 'latency', 'cpuusage', 'gpu'):
+                self.assertIn('{"' + key + '",', lines, style)
+        span = (OV / 'HistogramSpan.java').read_text()
+        self.assertIn('canvas.drawLine(', span)
+        self.assertIn('canvas.drawRect(', span)
+        self.assertIn('Bridge.graphColumns(columns)', span)
+        self.assertIn('Hud.followLine(fps)', (NX / 'GameActivity.java').read_text())
+        self.assertIn('view.postOnAnimation(this)', span)
+        self.assertIn('if (columns || following) return;', span)
+        # A graph-only table has no text rows to supply its width.
+        self.assertIn('if (r.hist != null) em = Math.max(em, 8f);', (OV / 'Hud.java').read_text())
 
     def test_table(self):
         # the table in the pill's look: its background with firmer corners, floating, the presets' rows, the power row, no throttle dot
@@ -168,7 +184,7 @@ class Wiring(unittest.TestCase):
         labels = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
         for name in ('TABLE_MINIMAL', 'TABLE_NORMAL', 'TABLE_FULL', 'NORMAL'):
             block = s[s.index('    static final String[] ' + name + ' = {'):]
-            self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low', 'frame'}, name)
+            self.assertLessEqual(set(re.findall(r'"(\w+)"', block[:block.index('}')])), labels | {'low', 'frame', 'cpuusage'}, name)
         # the switches a table preset ticks read what its rows show
         norm = s[s.index('    static final String[] NORMAL = {'):]
         for k in ('fps', 'graph', 'soc', 'battery', 'power'):

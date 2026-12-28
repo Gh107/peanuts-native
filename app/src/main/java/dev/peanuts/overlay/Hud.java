@@ -25,11 +25,11 @@ import java.util.Locale;
 /**
  * the overlay's top-right block as a label / value table (Overlay.tick hands its readings here). Built from spans only, because the upstream path draws a
  * CharSequence into a bitmap and redraws when Overlay.key (text and colours) changes: a row is a RowSpan (icon, label, right-aligned value, all rows one width) and
- * the frame-time histogram a ReplacementSpan over a placeholder whose chars encode the bars (so a new frame changes the key). The table is in the pill's look
+ * the frame-time trace a ReplacementSpan over a placeholder whose chars encode the points (so a new frame changes the key). The table is in the pill's look
  * (its background, colours and icons), its rows in groups set apart by room: the frames (fps, graph, 1% low, frame time, GPU, CPU clock), the phone (temperature,
  * power, battery, memory) and the driver.
  * The style ("table", the default, "pill" or "classic") and the preset are in the launcher's preferences file, the one Prefs uses. The pill is one line: the dot,
- * the fps, a short histogram, 1%L and the temperature (an icon, IconSpan; Normal), with the preset's own items (HudSettings.pillItems) and any value that turns yellow or red.
+ * the fps, a short trace, 1%L and the temperature (an icon, IconSpan; Normal), with the preset's own items (HudSettings.pillItems) and any value that turns yellow or red.
  */
 public final class Hud {
     private Hud() {}
@@ -51,7 +51,7 @@ public final class Hud {
     private static final int RED = 0xFFF44336;
     /** BARS: the table graph's columns, a frame each; WINDOW: the frames the target (median) and 1% low use (the host's ring, PN_FT_CAP) */
     private static final int BARS = 48, WINDOW = 512;
-    /** The graph row's height against a text row: its bars on pace are 5/8 high, so a full row left a gap under the fps */
+    /** The graph row's height against a text row: the trace sits halfway up on pace, so a full row left a gap under the fps */
     private static final float GRAPH_LINE = 0.8f;
     private static final float GIB = 1024f * 1024f * 1024f;
 
@@ -97,7 +97,7 @@ public final class Hud {
     static String preset(SharedPreferences p) { return p.getString(PRESET, "pill".equals(style(p)) ? "normal" : HudSettings.DEFAULT_PRESET); }
 
     /** Whether an item of the table that Overlay.tick has no switch of its own for is on (the early return) */
-    public static boolean extra(Context c) { return wants(c, "graph", "driver", "power", "low", "frame", "gamemem", "ram"); }
+    public static boolean extra(Context c) { return wants(c, "latency", "cpuusage", "graph", "driver", "power", "low", "frame", "gamemem", "ram"); }
 
     /** The short driver name the DRV row shows, null before GameActivity set it (the second screen's stats page, dev.peanuts.ui.StatsView) */
     public static String driverName() { return driver; }
@@ -108,7 +108,7 @@ public final class Hud {
         driver = s.isEmpty() ? "System" : s;
     }
 
-    /** One row: its group (0 the frames, 1 the phone, 2 the driver), label, value, icon (IconSpan, -1 none) and value colour; {@code hist} is the histogram's placeholder */
+    /** One row: its group (0 the frames, 1 the phone, 2 the driver), label, value, icon (IconSpan, -1 none) and value colour; {@code hist} is the trace's placeholder */
     private static final class Row {
         final int group;
         final String label, value;
@@ -132,15 +132,28 @@ public final class Hud {
                                      long rss, long memTotal, long memAvail, boolean memLow) {
         SharedPreferences p = prefs(c);
         sendCorner(p);
+        columns = HudSettings.bars(c);
         int scale = p.getInt(SCALE, 100);
         String style = style(p);
-        if ("classic".equals(style)) { graphOff(); return scaled(classic, scale); }
+        if ("classic".equals(style)) {
+            SpannableStringBuilder block = new SpannableStringBuilder(classic);
+            if (latency != null) {
+                if (block.length() > 0) block.append('\n');
+                block.append("Latency ").append(latency);
+            }
+            int count = item(c, "graph") ? readFrames() : 0;
+            if (count >= 10) {
+                if (block.length() > 0) block.append('\n');
+                appendGraph(block, count, FrameStats.median(frames, count), false);
+            } else graphOff();
+            return block.length() == 0 ? null : scaled(block, scale);
+        }
         if ("pill".equals(style)) return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, charging, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));
         // the preset's rows (HudSettings.tableItems); Custom: the item switches, 1% low with the graph and the frame time with the fps as before
         java.util.Set<String> on = HudSettings.tableItems(preset(p));
         java.util.function.Predicate<String> has = k -> on != null ? HudSettings.in(on, k) : item(c, k);
         boolean fps = has.test("fps"), graph = has.test("graph"), low1 = has.test("low"), ft = has.test("frame") && fresh;
-        // the frame-time window: the histogram, 1% low and the frame time's colour all take their target from its median
+        // the frame-time window: the trace, 1% low and the frame time's colour all take their target from its median
         int n = graph || low1 || ft || (fps && fresh) ? readFrames() : 0;
         float target = n >= 10 ? FrameStats.median(frames, n) : Float.NaN;
         int pace = fresh && !Float.isNaN(target) && !Float.isNaN(rate[2]) ? FrameStats.level(rate[2], target) : 0;
@@ -161,10 +174,12 @@ public final class Hud {
         float low = n >= 10 ? FrameStats.onePercentLowFps(frames, n) : Float.NaN;
         if (low1 && !Float.isNaN(low)) rows.add(row(0, "1% low", fmt("%.0f", low), -1, FrameStats.lowLevel(low, target)));
         if (ft) rows.add(row(0, "Frame", fmt("%.1f ms", rate[2]), -1, pace));
+        if (latency != null) rows.add(row(0, "Latency", latency, -1, 0));
         if (has.test("gpu")) {
             String gpuVal = gpuText(rate[5], fresh);
             if (!gpuVal.isEmpty()) rows.add(row(0, "GPU", gpuVal, -1, 0));
         }
+        if (has.test("cpuusage")) rows.add(row(0, "Game CPU", cpuUsage(), -1, 0));
         // the main cluster's clock cap (Overlay.mainCap), not its load: never coloured, as a cap is not a fault (the fps, frame and graph show when it slows the game)
         if (has.test("cpu") && !Float.isNaN(cap)) rows.add(row(0, "CPU clock", fmt("%.0f%%", cap * 100f), -1, 0));
         if (has.test("soc")) {
@@ -187,26 +202,82 @@ public final class Hud {
         if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
         boolean hasGraph = false;
         for (Row r : rows) hasGraph |= r.hist != null;
-        if (!hasGraph) graphOff();   // no bars in this block: the host paints none
+        if (!hasGraph) graphOff();   // no trace in this block: the host paints none
         if (rows.isEmpty()) return null;
         return scaled(build(rows), Math.max(25, Math.round(scale * PILL_BASE * tableFit)));
     }
 
+    /** Only the Android fallback needs a display callback. The host draws at each present. */
+    public static void followLine(android.widget.TextView view) {
+        if (columns || !(view.getText() instanceof Spanned)) return;
+        Spanned text = (Spanned) view.getText();
+        for (HistogramSpan graph : text.getSpans(0, text.length(), HistogramSpan.class)) graph.follow(view, text);
+    }
+
+    private static boolean columns;
+    public static boolean graphColumns() { return columns; }
+
+    private static String latency;
+    public static void sampleLatency(Context c, boolean visible) {
+        String preset = preset(prefs(c));
+        boolean enabled = visible && ("custom".equals(preset) ? item(c, "latency") : "full".equals(preset));
+        if (!enabled && latency == null) return;
+        long ns = 0;
+        try { ns = Bridge.systemLatency(enabled, System.nanoTime()); }
+        catch (UnsatisfiedLinkError e) { /* host without display feedback */ }
+        latency = !enabled ? null : ns > 0 ? fmt("%.1f ms", ns / 1e6) : "--";
+    }
+
+    private static long cpuAt, cpuTime;
+    private static String cpuValue = "--";
+
+    /** Game process CPU time as a share of the cores available to it. Discard intervals across pauses. */
+    public static String cpuUsage() {
+        long now = SystemClock.elapsedRealtime();
+        long elapsed = now - cpuAt;
+        if (cpuAt == 0 || elapsed >= 900) {
+            long time = android.os.Process.getElapsedCpuTime();
+            int percent = FrameStats.cpuPercent(time - cpuTime, elapsed, Runtime.getRuntime().availableProcessors());
+            cpuValue = cpuAt == 0 || percent < 0 ? "--" : percent + "%";
+            cpuAt = now;
+            cpuTime = time;
+        }
+        return cpuValue;
+    }
+
+    private static void appendGraph(SpannableStringBuilder s, int n, float target, boolean pill) {
+        int shown = Math.min(pill ? PILL_FRAMES : BARS, n);
+        int start = s.length();
+        s.append(FrameStats.placeholder(frames, n - shown, shown, target));
+        HistogramSpan span = pill ? new HistogramSpan(PILL_BARS, true) : new HistogramSpan(10, false);
+        s.setSpan(span, start, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (pill) s.setSpan(new RelativeSizeSpan(GRAPH_SIZE), start, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
     private static final DeviceStats deviceStats = new DeviceStats(new File("/"));
     private static int gpuBusy = -1, gpuMhz = -1;
-    private static long gpuAt;
+    private static long gpuAt, gpuBusyAt;
     private static boolean gpuRead;
 
     /** GPU load % and clock (MHz) via DeviceStats (sampled at most once per second; -1 when kgsl is unreadable) plus frame time in ms */
     public static String gpuText(float ms, boolean fresh) {
+        sampleGpu();
+        return FrameStats.gpuText(ms, fresh, gpuBusy, gpuMhz);
+    }
+
+    private static void sampleGpu() {
         long now = SystemClock.elapsedRealtime();
         if (!gpuRead || now - gpuAt >= 900L) {
             gpuAt = now;
             gpuRead = true;
-            gpuBusy = deviceStats.gpuBusy();
+            // KGSL may return an empty interval between samples. Keep one recent reading.
+            int busy = deviceStats.gpuBusy();
+            if (busy >= 0) {
+                gpuBusy = busy;
+                gpuBusyAt = now;
+            } else if (now - gpuBusyAt >= 2000L) gpuBusy = -1;
             gpuMhz = deviceStats.gpuMhz();
         }
-        return FrameStats.gpuText(ms, fresh, gpuBusy, gpuMhz);
     }
 
     private static float watts = Float.NaN;
@@ -247,7 +318,9 @@ public final class Hud {
         float em = 0f;
         for (Row r : rows) {
             k.append(r.label).append('/');
-            if (r.hist == null && !r.label.isEmpty()) em = Math.max(em, RowSpan.need(r.label, r.value, r.icon >= 0, r.big));
+            // A graph by itself has no label or value to set the table width.
+            if (r.hist != null) em = Math.max(em, 8f);
+            else if (!r.label.isEmpty()) em = Math.max(em, RowSpan.need(r.label, r.value, r.icon >= 0, r.big));
         }
         if (!k.toString().equals(tableRows)) { tableRows = k.toString(); tableEm = 0f; }
         tableEm = Math.max(tableEm, (float) Math.ceil(em * 2f) / 2f);
@@ -271,7 +344,7 @@ public final class Hud {
         return s;
     }
 
-    /** The whole block at scale percent of its size (a span over all of it, so the histogram's paint is scaled too); null stays null */
+    /** The whole block at scale percent of its size (a span over all of it, so the trace's paint is scaled too); null stays null */
     private static CharSequence scaled(CharSequence t, int scale) {
         if (t == null || scale == 100 || scale <= 0) return t;
         SpannableStringBuilder s = new SpannableStringBuilder(t);
@@ -392,7 +465,7 @@ public final class Hud {
         return new int[] {0, t + gap, side + gap};
     }
 
-    /** The pill's histogram: 6 chars wide, the newest 20 frames (HistogramSpan tells the host, Bridge.graphBars; the table: its width, BARS) */
+    /** The pill's trace: 6 chars wide, the newest 20 frames (HistogramSpan tells the host, Bridge.graphBars; the table: its width, BARS) */
     private static final int PILL_BARS = 6, PILL_FRAMES = 20;
     /**
      * The pill is plain, in the in-game menu's colours (dev.peanuts.ingame.Look): the frame rate first, in its own segment (ChipSpan: yellow while the game keeps
@@ -428,13 +501,16 @@ public final class Hud {
         }
         boolean bars = false;
         if (graph && n >= 10) {
-            int shown = Math.min(PILL_FRAMES, n);
-            if (s.length() > 0) s.append('\u2002');   // an en space between the pill's items
-            int hs = s.length();
-            s.append(FrameStats.placeholder(frames, n - shown, shown, target));
-            s.setSpan(new HistogramSpan(PILL_BARS, true), hs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            s.setSpan(new RelativeSizeSpan(GRAPH_SIZE), hs, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (s.length() > 0) s.append('\u2002');
+            appendGraph(s, n, target, true);
             bars = true;
+        }
+        if (has.test("frame") && fresh) put(s, fmt("%.1f ms", rate[2]), SECONDARY, SECONDARY_SIZE, false);
+        if (latency != null) put(s, "Latency " + latency, SECONDARY, SECONDARY_SIZE, false);
+        if (has.test("cpuusage")) put(s, "CPU " + cpuUsage(), SECONDARY, SECONDARY_SIZE, false);
+        if (has.test("gpu")) {
+            sampleGpu();
+            put(s, "GPU " + (gpuBusy < 0 ? "--" : gpuBusy + "%"), SECONDARY, SECONDARY_SIZE, false);
         }
         if (low1 && n >= 10) {
             float low = FrameStats.onePercentLowFps(frames, n);

@@ -208,7 +208,7 @@ final class Overlay {
             else if (rate[3] == 1 || rate[3] == 2) s.append(String.format(Locale.ROOT, "%.0f→%.0f fps", rate[0], rate[1]));
             else s.append(String.format(Locale.ROOT, "%.0f fps", rate[0]));
         }
-        if (fps && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
+        if (dev.peanuts.overlay.Hud.wants(ctx, "frame") && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
         String gen = fresh && (rate[3] == 1 || rate[3] == 2) ? FrameGenChoice.running(Native.frameGenBackend()) : null;   // the generator running (ZeroFG, LSFG), null: none named
         dev.peanuts.overlay.Hud.generator(gen);   // the table's FG row and the pill's rate name it too
         if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, gen != null ? gen : "FG");
@@ -219,6 +219,7 @@ final class Overlay {
         } else if (gpu && fresh && rate[5] >= 0) {
             line(s, String.format(Locale.ROOT, "GPU %.1f ms", rate[5]));
         }
+        if (classic && dev.peanuts.overlay.Hud.wants(ctx, "cpuusage")) line(s, "Game CPU " + dev.peanuts.overlay.Hud.cpuUsage());
         if (cpu) caps(s);
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // SoC temperature line (SocTemp)
         if (bat && batLevel >= 0) {
@@ -241,6 +242,7 @@ final class Overlay {
     static String key(CharSequence t) {
         if (!(t instanceof Spanned)) return t.toString();
         StringBuilder k = new StringBuilder(t);
+        if (dev.peanuts.overlay.Hud.graphColumns()) k.append('\u0001');
         Spanned sp = (Spanned) t;
         for (ForegroundColorSpan c : sp.getSpans(0, t.length(), ForegroundColorSpan.class)) k.append('\u0000').append(sp.getSpanStart(c)).append(':').append(c.getForegroundColor());
         return k.toString();

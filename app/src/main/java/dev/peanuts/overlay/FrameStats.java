@@ -3,14 +3,19 @@ package dev.peanuts.overlay;
 import java.util.Arrays;
 
 /**
- * the overlay table's frame-time maths (pure Java): the median, the 1% low, a frame's level against the target, and the histogram's placeholder text.
+ * the overlay table's frame-time maths (pure Java): the median, the 1% low, a frame's level against the target, and the trace's placeholder text.
  * The target is the median of the window, so a 30 fps game aims at 33.3 ms and a 60 fps one at 16.7 ms.
  */
 public final class FrameStats {
     private FrameStats() {}
 
-    /** Levels, as Overlay's throttle dot: 0 green, 1 yellow, 2 red */
-    public static final int BUCKETS = 8;
+    public static int cpuPercent(long cpuMs, long elapsedMs, int cores) {
+        if (cpuMs < 0 || elapsedMs <= 0 || elapsedMs > 3000 || cores <= 0) return -1;
+        return Math.min(100, Math.round(100f * cpuMs / elapsedMs / cores));
+    }
+
+    /** Vertical resolution of the Android trace for each of the three colour levels */
+    public static final int BUCKETS = 64;
 
     /** Median of ms[0..n) in ms; NaN for no frame */
     public static float median(float[] ms, int n) {
@@ -114,13 +119,13 @@ public final class FrameStats {
         return total > 0 && (double) used / total > 0.85 ? 1 : 0;
     }
 
-    /** The bar's height class, 0..7: 0 for a frame of no time, 7 from twice the target */
+    /** The point's height class, 0..63: 0 for a frame of no time, 63 from twice the target */
     public static int bucket(float ms, float target) {
         if (!(target > 0) || !(ms > 0)) return 0;
         return Math.min(BUCKETS - 1, (int) (ms / (target * 2f) * BUCKETS));
     }
 
-    /** One char a bar, level * 8 + bucket counted from 'A': what the histogram span draws, and what makes Overlay.key see a change of the data */
+    /** One char per point, level * BUCKETS + bucket counted from 'A': what the trace span draws, and what makes Overlay.key see a change of the data */
     public static String placeholder(float[] ms, int from, int count, float target) {
         StringBuilder b = new StringBuilder(count);
         for (int i = from; i < from + count; i++) b.append((char) ('A' + level(ms[i], target) * BUCKETS + bucket(ms[i], target)));
