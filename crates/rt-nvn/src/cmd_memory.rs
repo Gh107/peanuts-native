@@ -29,6 +29,11 @@
 //! sub-allocates many recordings out of one big chunk, and a later grant inside it freed segments still in use.) The pool
 //! grows on demand, up to [`CAP`].
 //!
+//! **Pieces.** A short list that outgrows the game's memory by a record or two takes a piece of [`PIECE`] bytes instead of a
+//! whole segment, given back by its guest range just like one. Splatoon 3 records each material's list into a 512-byte chunk
+//! sized for the console's commands, and its callback adds nothing: a record of 40 bytes did not fit, and each list held
+//! 256 KB for as long as its model was loaded, 4,035 lists at frame 1,152, which reached the cap at a level load.
+//!
 //! **Rooms (#807).** A grant from an empty pool with a length of at most [`ROOM`], outside a recording, takes no segment: it
 //! gets a room in a shared chunk ([`crate::cmd_rooms`]), and the room's unused tail goes back when the recording ends in it.
 //! Super Mario Odyssey hands out such a 512-byte grant before each display list once its heap is full; a 256 KB segment each
@@ -51,6 +56,7 @@ use rt_ir::objects::{PnNvnCommandBuffer, PnNvnMemoryPool};
 use rt_ir::{OP_COUNT, OP_END, OP_JUMP};
 use std::alloc::{Layout, alloc};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ptr;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64,
@@ -61,6 +67,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// A host segment, except one for a record that needs more.
 const SEGMENT: usize = 256 << 10;
 const ROOM: usize = 4 << 10;
+/// What a short list that outgrows its guest memory gets.
+const PIECE: usize = 1 << 10;
+/// The most guest bytes of such a list, its JUMP among them: how far before a grant [`Pieces::release`] has to look.
+const SHORT: usize = 4 << 10;
 /// What the host lends in all: every segment's and every chunk's bytes.
 const CAP: u64 = 1 << 30;
 /// A JUMP record: its header and the address it goes to.
@@ -79,8 +89,53 @@ struct Segment {
 // SAFETY: only addresses are kept here; the bytes are the recorder's.
 unsafe impl Send for Segment {}
 
+/// The pieces short lists go on in. A game can hold thousands, so neither a grant nor a lend goes through all of them.
+struct Pieces {
+    /// Those of live lists, by the start of the list's guest range and their own: that range's end.
+    held: BTreeMap<(usize, usize), usize>,
+    /// The guest range of the list in the piece that ends at the key, or of the last one there, as a free segment keeps it.
+    by_end: BTreeMap<usize, (usize, usize)>,
+    free: Vec<*mut u8>,
+}
+
+// SAFETY: only addresses are kept here; the bytes are the recorder's.
+unsafe impl Send for Pieces {}
+
+impl Pieces {
+    /// The guest range of the list that writes at `cur` in the piece that ends at `end`.
+    fn origin(&self, cur: usize, end: usize) -> Option<(usize, usize)> {
+        let origin = self.by_end.get(&end)?;
+        (cur >= end - PIECE).then_some(*origin)
+    }
+
+    /// A free piece for the list of the guest range `origin`.
+    fn take(&mut self, origin: (usize, usize)) -> Option<*mut u8> {
+        let start = self.free.pop()?;
+        self.held.insert((origin.0, start.addr()), origin.1);
+        self.by_end.insert(start.addr() + PIECE, origin);
+        Some(start)
+    }
+
+    /// The game gives out `[lo, hi)`: the pieces of the lists there are free.
+    fn release(&mut self, lo: usize, hi: usize) {
+        if lo >= hi {
+            return;
+        }
+        let near = self.held.range((lo.saturating_sub(SHORT), 0)..(hi, 0));
+        let dead: Vec<_> = near
+            .filter(|&(_, &end)| end > lo)
+            .map(|(&k, _)| k)
+            .collect();
+        for key in dead {
+            self.held.remove(&key);
+            self.free.push(ptr::with_exposed_provenance_mut(key.1));
+        }
+    }
+}
+
 struct Lent {
     segments: Vec<Segment>,
+    pieces: Pieces,
     bytes: u64,
     /// Segments lent so far.
     times: u32,
@@ -94,6 +149,11 @@ struct Lent {
 
 static LENT: Mutex<Lent> = Mutex::new(Lent {
     segments: Vec::new(),
+    pieces: Pieces {
+        held: BTreeMap::new(),
+        by_end: BTreeMap::new(),
+        free: Vec::new(),
+    },
     bytes: 0,
     times: 0,
     chunks: 0,
@@ -138,6 +198,9 @@ impl Lent {
             |s: &&Segment| cur >= s.start.addr() && ptr::eq(o.end, s.start.wrapping_add(s.size));
         if let Some(s) = self.segments.iter().find(holds) {
             return s.origin;
+        }
+        if let Some(origin) = self.pieces.origin(cur, o.end.addr()) {
+            return origin;
         }
         if o.recording == 0 {
             return (0, 0);
@@ -200,8 +263,29 @@ impl Lent {
         start
     }
 
-    /// The game gives out `[lo, hi)`: a segment whose recording's guest bytes overlap it is free.
+    /// A piece for a short list with records in guest memory. None: the list is none, or there is no memory.
+    fn piece(&mut self, o: &PnNvnCommandBuffer) -> Option<*mut u8> {
+        let origin = self.origin(o);
+        if origin.0 == 0 || origin.1 - origin.0 > SHORT {
+            return None;
+        }
+        if self.pieces.free.is_empty() {
+            let chunk = self.memory(SEGMENT);
+            if chunk.is_null() {
+                return None;
+            }
+            chunk.expose_provenance();
+            let all = (0..SEGMENT / PIECE).rev();
+            self.pieces
+                .free
+                .extend(all.map(|i| chunk.wrapping_add(i * PIECE)));
+        }
+        self.pieces.take(origin)
+    }
+
+    /// The game gives out `[lo, hi)`: a segment or a piece whose recording's guest bytes overlap it is free.
     fn release(&mut self, lo: usize, hi: usize) {
+        self.pieces.release(lo, hi);
         for s in &mut self.segments {
             if s.origin.1 > lo && s.origin.0 < hi {
                 s.busy = false;
@@ -265,6 +349,20 @@ unsafe fn switch(o: &mut PnNvnCommandBuffer, start: *mut u8, size: usize) {
 /// # Safety
 /// As for [`switch`].
 unsafe fn lend(o: &mut PnNvnCommandBuffer, need: usize, frame: u64, reuse_old: bool) -> bool {
+    if need != 0 && need + JUMP as usize <= PIECE && o.recording == 1 {
+        let piece = lent().piece(o);
+        if let Some(piece) = piece {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                log(format_args!(
+                    "[nvn] command memory: a short list outgrew the game's memory by {need} bytes, the host lends pieces of {PIECE} bytes for such lists (logged once)"
+                ));
+            }
+            // SAFETY: the caller's contract; the piece is the recording's alone.
+            unsafe { switch(o, piece, PIECE) };
+            return true;
+        }
+    }
     let size = segment_size(need);
     if o.recording == 2 && !o.cur.is_null() && o.end.addr() - o.cur.addr() >= JUMP as usize {
         // The list's first record, so that it has bytes of its own that the game gives out again once the list is dead.
@@ -719,7 +817,7 @@ mod tests {
         o.recording = 2;
         record(&mut o, 5, 32);
         // SAFETY: as above.
-        assert!(unsafe { pn_nvn_cmd_lend(&mut o, 80, 1, false) });
+        assert!(unsafe { pn_nvn_cmd_lend(&mut o, PIECE as u32, 1, false) });
         let segment = o.cur;
         assert_eq!((o.used, o.mem_size), (48, 48 + SEGMENT as u64));
         record(&mut o, 6, 64);
@@ -770,7 +868,7 @@ mod tests {
         assert!(add(&mut a, 4096));
         record(&mut a, 5, 16);
         // SAFETY: as above.
-        assert!(unsafe { pn_nvn_cmd_lend(&mut a, 512, 1, false) });
+        assert!(unsafe { pn_nvn_cmd_lend(&mut a, PIECE as u32, 1, false) });
         let tail = a.cur;
         let busy = || {
             lent()
@@ -888,6 +986,105 @@ mod tests {
         o.cur = o.cur.wrapping_sub(8);
         add(&mut o, 0x40, 512);
         assert_eq!(o.used, 0);
+    }
+
+    /// Splatoon 3: thousands of live lists of 512-byte chunks, each a 40-byte record too long. They take pieces, not a segment
+    /// each (4,096 reach the cap), and recording the lists again takes the same pieces.
+    #[test]
+    fn short_lists_that_outgrow_their_chunk_take_pieces() {
+        const LISTS: usize = 6000;
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut memory = vec![0u64; LISTS * 64];
+        let game = pool(&mut memory);
+        let before = lent().bytes;
+        let round = |frame| {
+            let mut tails = Vec::new();
+            for i in 0..LISTS {
+                let mut o = command_buffer();
+                let at = (i * 512) as i64;
+                // SAFETY: the objects and the memory are this test's.
+                assert!(unsafe { pn_nvn_cmd_add(&mut o, &game, at, 512, frame, false, false) });
+                o.recording = 2;
+                record(&mut o, 27, 480);
+                // SAFETY: as above.
+                assert!(unsafe { pn_nvn_cmd_lend(&mut o, 40, frame, false) });
+                record(&mut o, 28, 24);
+                record(&mut o, OP_END, 8);
+                tails.push((o.begin, o.cur.addr() - 32));
+            }
+            tails
+        };
+        extern "C" fn all_mapped(_: usize, _: usize) -> u64 {
+            0
+        }
+        let mut tails = round(1);
+        for &(begin, tail) in &tails {
+            let mut from = Source::new(begin);
+            // SAFETY: the lists above.
+            assert_eq!(unsafe { next_record(&mut from, all_mapped) }, 480);
+            from.at = from.at.wrapping_add(480);
+            // SAFETY: as above.
+            assert_eq!(unsafe { next_record(&mut from, all_mapped) }, 24);
+            assert_eq!(from.at.addr(), tail);
+        }
+        tails.sort_unstable_by_key(|t| t.1);
+        assert!(tails.windows(2).all(|w| w[1].1 - w[0].1 >= PIECE));
+        let taken = lent().bytes - before;
+        assert!(taken <= (LISTS * PIECE).next_multiple_of(SEGMENT) as u64);
+        for frame in 2..5 {
+            round(frame);
+        }
+        assert_eq!(lent().bytes - before, taken);
+    }
+
+    /// A short list that outgrows its piece as well goes on in another; both hang off the list's guest bytes, and only those
+    /// free them. A long list, or one with no record of its own yet, takes a segment.
+    #[test]
+    fn a_piece_is_held_until_its_lists_guest_bytes_are_given_out() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut memory = vec![0u64; 4096];
+        let game = pool(&mut memory);
+        // SAFETY: the objects and the memory are this test's.
+        let add = |o: &mut PnNvnCommandBuffer, at, n| unsafe {
+            assert!(pn_nvn_cmd_add(o, &game, at, n, 1, false, false));
+        };
+        // SAFETY: as above.
+        let lend = |o: &mut PnNvnCommandBuffer, n| unsafe {
+            assert!(pn_nvn_cmd_lend(o, n, 1, false));
+            o.end.addr() - o.cur.addr()
+        };
+        let held = |at: *mut u8| lent().pieces.held.keys().any(|k| k.1 == at.addr());
+
+        let mut o = command_buffer();
+        add(&mut o, 8192, 512);
+        o.recording = 2;
+        record(&mut o, 27, 480);
+        assert_eq!(lend(&mut o, 40), PIECE);
+        let first = o.cur;
+        record(&mut o, 28, 1000);
+        assert_eq!(lend(&mut o, 40), PIECE);
+        let second = o.cur;
+        let mut other = command_buffer();
+        add(&mut other, 8192 - 512, 512);
+        add(&mut other, 8192 + 496, 512);
+        assert!(held(first) && held(second));
+        add(&mut other, 8192 + 488, 512);
+        assert!(!held(first) && !held(second));
+
+        let mut long = command_buffer();
+        add(&mut long, 0, 8192);
+        long.recording = 2;
+        record(&mut long, 27, 8000);
+        assert_eq!(lend(&mut long, 512), SEGMENT);
+        let mut empty = command_buffer();
+        add(&mut empty, 16384, 64);
+        empty.recording = 2;
+        assert_eq!(lend(&mut empty, 80), SEGMENT);
+        let mut large = command_buffer();
+        add(&mut large, 20480, 512);
+        large.recording = 2;
+        record(&mut large, 27, 480);
+        assert_eq!(lend(&mut large, PIECE as u32), SEGMENT);
     }
 
     #[test]

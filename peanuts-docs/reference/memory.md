@@ -932,3 +932,12 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause:** SDK 0.12.17 sets fixed stack bounds before the stack-region GetInfo types existed.
 - **Fix:** After Horizon startup, use the host stack reservation only if the exported resource manager lies in writable SDK data and the initialized page bounds and guard match the legacy layout.
 - **Found on:** Minecraft: Story Mode - The Complete Adventure 1.0.0.
+
+### Short lists that outgrow their chunk took a 256 KB segment each
+
+- **Symptom:** the game stops at a level load with `FATAL NVN command memory: the game's pool is empty and host-lent segments reached 1024 MB without being reclaimed by the game's blocks`. With `DM_NVN_CMDSTAT=1` the host-lent count climbs by thousands while the game's own grants are small and steady.
+- **Cause:** a game records each material's list into a fixed chunk sized for the console's commands (Splatoon 3: 512 bytes) and its memory callback adds nothing. The host's records are larger: a record of 40 bytes did not fit, and the host lent a segment of 256 KB for it. The list lives as long as its model is loaded, so the segment was right not to come back: 4,035 of them at frame 1,152, then the cap.
+- **Fix:** a list with at most 4 KB in guest memory goes on in a piece of 1 KB (`crates/rt-nvn/src/cmd_memory.rs` `Pieces`), given back like a segment when the game gives out the list's guest bytes again. The pieces are kept by those bytes, so a grant looks only at the lists next to it, however many there are. A longer list, a record that fits no piece, and a list with no record of its own yet still take a segment.
+- **Check:** `cargo test --manifest-path crates/Cargo.toml -p rt-nvn --lib cmd_memory`: 6,000 live lists of 512 bytes, each 40 bytes too long, take 6 MB where 4,096 segments reached the cap, and recording them again takes nothing more.
+- **Not checked:** a device run of this version. The first form of the fix, in C on `dev` (peanuts-native#3607: rooms of the #807 arena, which do not come back), ran Splatoon 3 for 11 minutes.
+- **Found on:** Splatoon 3 12.0.0 (`0100C2500FC20000`), AYN Thor, Android 13, Turnip 26.0.3: the Side Order level load stopped at the cap.

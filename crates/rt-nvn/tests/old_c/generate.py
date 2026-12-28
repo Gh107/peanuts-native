@@ -58,9 +58,18 @@ def virtual_pools(read, new: bool) -> str:
 
 def lending(text: str, new: bool) -> str:
     """nvn_cmdmem.c. The old C with what cmd_memory.rs `lend` does otherwise on purpose: a list that goes to a host segment before its first record starts
-    with a JUMP where it was, or, without room for one, hangs off the last byte before that; not off the 16 bytes behind, which may be another list's."""
+    with a JUMP where it was, or, without room for one, hangs off the last byte before that; not off the 16 bytes behind, which may be another list's. And a
+    short list that outgrows its guest memory goes on in a piece (old_cmd_pieces.h), not in a segment."""
     if new:
         return text
+    pieces = (HERE / 'old_cmd_pieces.h').read_text(encoding='utf-8')
+    for at, more in (('// Take a segment of n bytes: origin', pieces),
+                     ('    if (!in_seg && o && o->recording && o->cur) {\n', '    if (!in_seg && cur) in_seg = piece_origin(o, &lo, &hi);\n'),
+                     ('            size_t sz = hostseg_size(o, 0, size + keep); cmd_new_segment(',
+                      '            uint8_t *piece = piece_take(o, size + keep);\n            if (piece) { cmd_new_segment(o, piece, PIECE); break; }\n'),
+                     ('    for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].busy && g_hostseg[i].org_hi > lo', '    piece_release(lo, hi);\n')):
+        assert text.count(at) == 1, at
+        text = text.replace(at, more + at)
     for was, now in (('    static unsigned total; uint64_t f = dm_nvn_frame_count(); uint8_t *m = NULL;\n',
                       '    if (o && o->recording == 2 && o->cur && o->end - o->cur >= 16) { ((cmd_t *)o)->begin = o->cur; ((cmd_t *)o)->recording = 1; }\n'),
                      ('        hi = cur + 16;\n', '        if (o->recording == 2) { lo = o->used ? cur - 1 : 0; hi = o->used ? cur : 0; }\n')):
