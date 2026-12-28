@@ -9,6 +9,7 @@
 //! [`skip_warn`] tells the player once when the driver may be why much is skipped, and [`warm_notice`] while draws wait for
 //! pipelines still being made.
 //! [`custom_driver`] reads which GPU driver the player picked, and [`driver_env`] has the variables it needs.
+//! [`sample_table`] is where a pixel shader reads its sample positions.
 //! [`no_memory`] makes driver calls again that ran out of memory. [`dev_ext`] asks for two device extensions and reads their features.
 //! [`lost_fill`] makes the buffer fills that Qualcomm's driver drops. [`tlsig`] is the queue of the timeline values the host signals in the GPU's place. [`pipeline`] makes the shader
 //! modules. [`framegen`] runs LSFG 4 between two game frames, and [`present`] draws a frame into its swapchain image where a blit does not do. [`texture`] makes the textures' Vulkan objects and records their copies and compute passes; every other Vulkan
@@ -34,6 +35,7 @@ pub mod no_memory;
 pub mod part_wait;
 pub mod pipeline;
 pub mod present;
+pub mod sample_table;
 pub mod skip_warn;
 pub mod state;
 pub mod tail;

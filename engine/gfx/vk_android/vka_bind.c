@@ -1,5 +1,6 @@
 // The binding walker (vka_bind.h): nvn_mtl.m encode_args' sources for each binding kind, written once for the Vulkan replay and its Mac test
 #include "vka_bind.h"
+#include "../../include/pn_vk_backend.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -207,20 +208,7 @@ int vka_tabpool_ids(const vka_bstate *s, int st, const dmsh_vk_entry *e, const d
 
 
 static int c0_ssbo_base(int st) { return st == 0 ? DMSH_C0_SSBO_VS : st == 1 ? DMSH_C0_SSBO_PS : st == 2 ? DMSH_C0_SSBO_GS : st == 5 ? DMSH_C0_SSBO_CS : st == 6 ? DMSH_C0_SSBO_TS : st == 7 ? DMSH_C0_SSBO_MS : -1; }
-static void c0_sample_rows(uint8_t *d, uint32_t samples) {
-    static const uint8_t pos[5][16] = {
-        {0x88},
-        {0xCC, 0x44},
-        {0x26, 0x6E, 0xA2, 0xEA},
-        {0x59, 0xB7, 0x9D, 0x35, 0xD3, 0x71, 0xFB, 0x1F},
-        {0x99, 0x57, 0xA5, 0x7C, 0x63, 0xDA, 0xBD, 0x3B, 0xE6, 0x18, 0x24, 0xC2, 0x80, 0x4F, 0xFE, 0x01},
-    };
-    if (samples < 1 || samples > 16 || (samples & (samples - 1))) samples = 1;
-    int l = __builtin_ctz(samples);
-    uint32_t info[4] = {samples - 1, (uint32_t)l, 0, 0};
-    memcpy(d + DMSH_C0_SAMPLE_TABLE, pos[l], DMSH_C0_SAMPLE_BYTES); memcpy(d + DMSH_C0_SAMPLE_INFO, info, sizeof info);
-}
-
+_Static_assert(DMSH_C0_SAMPLE_BYTES == 16 && DMSH_C0_SAMPLE_INFO == DMSH_C0_SAMPLE_TABLE + 16, "pn_vkb_sample_rows writes both as one block");
 size_t vka_drv_size(int bank) { return bank == DMSH_PUSH_BANK ? DMSH_PUSH_SIZE : DMSH_DRV_SIZE; }
 void vka_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
     if (bank == DMSH_PUSH_BANK) { memcpy(d, s->push[st == 5], DMSH_PUSH_SIZE); return; }
@@ -232,7 +220,7 @@ void vka_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
             memcpy(d + base + DMSH_C0_ROW * r, &a, 8); memcpy(d + base + DMSH_C0_ROW * r + 8, &n, 4);
         }
         if (st != 5) { const float max_point = 2047.0f; memcpy(d + DMSH_C0_POINT_SIZE, &max_point, 4); memcpy(d + DMSH_C0_BASE_INSTANCE, &s->base_instance, 4); }
-        if (st == 1) c0_sample_rows(d, s->samples);
+        if (st == 1) pn_vkb_sample_rows(d + DMSH_C0_SAMPLE_TABLE, s->samples, s->nvn2 != 0);
         if (st == 5) {
             memcpy(d + DMSH_C0_DISPATCH, s->dispatch, 12);
             if (s->nvn2) memcpy(d + DMSH_C0_DISPATCH_NVN2, s->dispatch, 12);
