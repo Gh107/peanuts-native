@@ -542,6 +542,10 @@ pub enum VForm {
     /// One operand and the result of the same length, with an immediate: the fraction bits of a fixed-point
     /// `VCVT`, or a shift amount.
     Imm { q: bool, amount: u8 },
+    /// Narrowing shift by immediate: `V128` input to `V64` result.
+    ImmNarrow { amount: u8 },
+    /// Lengthening shift (or `VMOVL`) by immediate: `V64` input to `V128` result.
+    ImmLong { amount: u8 },
 }
 
 impl VForm {
@@ -552,6 +556,8 @@ impl VForm {
             VForm::Diff(VDiff::Long) => [Type::V128, Type::V64, Type::V64, Type::V128],
             VForm::Diff(VDiff::Wide) => [Type::V128, Type::V128, Type::V64, Type::V128],
             VForm::Diff(VDiff::Narrow) => [Type::V64, Type::V128, Type::V128, Type::V64],
+            VForm::ImmNarrow { .. } => [Type::V64, Type::V128, Type::V64, Type::V64],
+            VForm::ImmLong { .. } => [Type::V128, Type::V64, Type::V64, Type::V128],
         }
     }
 }
@@ -2292,6 +2298,136 @@ mod tests {
                 acc: None,
             }
             .signature(&ty)
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn neon_ir_checks_shift_and_diff_forms() {
+        use crate::decode::{VElem, VKind, VOp};
+        let v64 = |_: Value| Some(Type::V64);
+        let mixed = |v: Value| match v.0 {
+            0 => Some(Type::V64),
+            1 => Some(Type::V128),
+            _ => None,
+        };
+
+        // ImmNarrow: V128 -> V64, amount in 1..=(size/2)
+        let shrn = |amount: u8, a: Value| Op::Neon {
+            op: VOp::Shrn,
+            elem: VElem {
+                kind: VKind::Int,
+                size: 16,
+            },
+            form: VForm::ImmNarrow { amount },
+            a,
+            b: None,
+            acc: None,
+        };
+        assert_eq!(
+            shrn(4, Value(1)).signature(&mixed).unwrap(),
+            vec![Type::V64]
+        );
+        assert!(shrn(4, Value(0)).signature(&mixed).is_err());
+        assert!(shrn(0, Value(1)).signature(&mixed).is_err());
+        assert!(shrn(9, Value(1)).signature(&mixed).is_err());
+
+        // ImmLong: V64 -> V128, Shll uses 1..size for Signed/Unsigned and size for Int; Movl uses 0
+        let shll = |kind: VKind, amount: u8, a: Value| Op::Neon {
+            op: VOp::Shll,
+            elem: VElem { kind, size: 8 },
+            form: VForm::ImmLong { amount },
+            a,
+            b: None,
+            acc: None,
+        };
+        assert_eq!(
+            shll(VKind::Signed, 7, Value(0)).signature(&mixed).unwrap(),
+            vec![Type::V128]
+        );
+        assert_eq!(
+            shll(VKind::Int, 8, Value(0)).signature(&mixed).unwrap(),
+            vec![Type::V128]
+        );
+        assert!(shll(VKind::Signed, 0, Value(0)).signature(&mixed).is_err());
+        assert!(shll(VKind::Signed, 7, Value(1)).signature(&mixed).is_err());
+        let movl = |amount: u8| Op::Neon {
+            op: VOp::Movl,
+            elem: VElem {
+                kind: VKind::Unsigned,
+                size: 16,
+            },
+            form: VForm::ImmLong { amount },
+            a: Value(0),
+            b: None,
+            acc: None,
+        };
+        assert_eq!(movl(0).signature(&mixed).unwrap(), vec![Type::V128]);
+        assert!(movl(1).signature(&mixed).is_err());
+
+        // Accumulating Imm shifts require acc
+        for op in [VOp::Sra, VOp::Rsra, VOp::Sri, VOp::Sli] {
+            let kind = if matches!(op, VOp::Sri | VOp::Sli) {
+                VKind::Int
+            } else {
+                VKind::Signed
+            };
+            let imm = |acc| Op::Neon {
+                op,
+                elem: VElem { kind, size: 16 },
+                form: VForm::Imm {
+                    q: false,
+                    amount: 3,
+                },
+                a: Value(0),
+                b: None,
+                acc,
+            };
+            assert!(imm(None).signature(&v64).is_err(), "{op:?} needs acc");
+            assert_eq!(
+                imm(Some(Value(0))).signature(&v64).unwrap(),
+                vec![Type::V64]
+            );
+        }
+
+        // Accumulating Diff ops require acc (V128 for Long)
+        for op in [VOp::Abal, VOp::Mlal, VOp::Mlsl, VOp::Qdmlal, VOp::Qdmlsl] {
+            let diff = |acc| Op::Neon {
+                op,
+                elem: VElem {
+                    kind: VKind::Signed,
+                    size: 16,
+                },
+                form: VForm::Diff(VDiff::Long),
+                a: Value(0),
+                b: Some(Value(0)),
+                acc,
+            };
+            assert!(diff(None).signature(&mixed).is_err(), "{op:?} needs acc");
+            assert!(
+                diff(Some(Value(0))).signature(&mixed).is_err(),
+                "{op:?} acc must be V128"
+            );
+            assert_eq!(
+                diff(Some(Value(1))).signature(&mixed).unwrap(),
+                vec![Type::V128]
+            );
+        }
+
+        // VMULL.P64 remains unsupported (falls back to CRYPTO_CRC)
+        assert!(
+            Op::Neon {
+                op: VOp::Mull,
+                elem: VElem {
+                    kind: VKind::Poly,
+                    size: 64,
+                },
+                form: VForm::Diff(VDiff::Long),
+                a: Value(0),
+                b: Some(Value(0)),
+                acc: None,
+            }
+            .signature(&mixed)
             .is_err()
         );
     }

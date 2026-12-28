@@ -11,10 +11,11 @@
 //!
 //! This stage holds the integer and bitwise operations of the three-register same-length form, the float ones, the
 //! float two-register forms (`VABS`, `VNEG`, compares with zero, the estimates, `VCVT` between f32 and integers,
-//! `VRINT*`) and the fixed-point `VCVT`. [`supported`] says which operations and shapes [`eval`] holds; lowering
-//! sends the rest to the fallback.
+//! `VRINT*`), the fixed-point `VCVT`, the immediate shifts (same-length, narrowing and lengthening, plus `VMOVL` and
+//! max-shift `VSHLL`), and the three-register different-length forms (long, wide and narrow, except `VMULL.P64`).
+//! [`supported`] says which operations and shapes [`eval`] holds; lowering sends the rest to the fallback.
 
-use crate::decode::{FpRounding, VElem, VKind, VOp};
+use crate::decode::{FpRounding, VDiff, VElem, VKind, VOp};
 use crate::fp::{self, Format, Fp, Rounding};
 use crate::ir::VForm;
 
@@ -29,96 +30,155 @@ pub const fn standard_fpscr(fpscr: u32) -> u32 {
 /// Returns `(needs_b, needs_acc)` for a supported [`Op::Neon`](crate::ir::Op::Neon) operation.
 pub const fn operand_shape(op: VOp, form: VForm) -> (bool, bool) {
     use VOp::*;
-    if !matches!(form, VForm::Same { .. }) {
-        return (false, false);
+    match form {
+        VForm::Same { .. } => {
+            let unary = matches!(
+                op,
+                Abs | Neg
+                    | CeqZ
+                    | CgeZ
+                    | CgtZ
+                    | CleZ
+                    | CltZ
+                    | Recpe
+                    | Rsqrte
+                    | FloatToInt { .. }
+                    | IntToFloat { .. }
+                    | Rint { .. }
+            );
+            let acc = matches!(op, Aba | Mla | Mls | Bsl | Bit | Bif | Fma | Fms);
+            (!unary, acc)
+        }
+        VForm::Imm { .. } => (false, matches!(op, Sra | Rsra | Sri | Sli)),
+        VForm::ImmNarrow { .. } | VForm::ImmLong { .. } => (false, false),
+        VForm::Diff(_) => (true, matches!(op, Abal | Mlal | Mlsl | Qdmlal | Qdmlsl)),
     }
-    let unary = matches!(
-        op,
-        Abs | Neg
-            | CeqZ
-            | CgeZ
-            | CgtZ
-            | CleZ
-            | CltZ
-            | Recpe
-            | Rsqrte
-            | FloatToInt { .. }
-            | IntToFloat { .. }
-            | Rint { .. }
-    );
-    let acc = matches!(op, Aba | Mla | Mls | Bsl | Bit | Bif | Fma | Fms);
-    (!unary, acc)
 }
 
 /// Whether [`eval`] holds `op` on `elem` in `form`.
 pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
     use VOp::*;
-    if let VForm::Imm { amount, .. } = form {
-        return matches!(op, FloatToFixed { .. } | FixedToFloat { .. })
-            && elem.kind == VKind::Float
-            && elem.size == 32
-            && (1..=32).contains(&amount);
-    }
-    let VForm::Same { q } = form else {
-        return false;
-    };
-    if matches!(op, And | Bic | Orr | Orn | Eor | Bsl | Bit | Bif) {
-        return elem.kind != VKind::Float && matches!(elem.size, 8 | 16 | 32 | 64);
-    }
-    if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
-        return elem.size == 32
-            && (elem.kind == VKind::Float
-                || (matches!(op, Recpe | Rsqrte) && elem.kind == VKind::Unsigned))
-            && match op {
-                Pmax | Pmin | Padd => !q,
-                Add
-                | Sub
-                | Abd
-                | Mul
-                | Mla
-                | Mls
-                | Fma
-                | Fms
-                | Max
-                | Min
-                | MaxNm
-                | MinNm
-                | Ceq
-                | Cge
-                | Cgt
-                | Acge
-                | Acgt
-                | Recps
-                | Rsqrts
-                | Abs
-                | Neg
-                | CeqZ
-                | CgeZ
-                | CgtZ
-                | CleZ
-                | CltZ
-                | Recpe
-                | Rsqrte
-                | FloatToInt { .. }
-                | IntToFloat { .. }
-                | Rint { .. } => true,
-                _ => false,
-            };
-    }
     let int_8_64 = matches!(elem.size, 8 | 16 | 32 | 64);
     let int_8_32 = matches!(elem.size, 8 | 16 | 32);
-    match op {
-        Add | Sub | Qadd | Qsub | Shl | Rshl | Qshl | Qrshl => elem.kind != VKind::Poly && int_8_64,
-        Qdmulh | Qrdmulh => elem.kind == VKind::Signed && matches!(elem.size, 16 | 32),
-        Mul => {
-            (elem.kind == VKind::Poly && elem.size == 8)
-                || (matches!(elem.kind, VKind::Int | VKind::Signed | VKind::Unsigned) && int_8_32)
+    let int_16_64 = matches!(elem.size, 16 | 32 | 64);
+    let signed_or_unsigned = matches!(elem.kind, VKind::Signed | VKind::Unsigned);
+    match form {
+        VForm::Imm { amount, .. } => {
+            if elem.kind == VKind::Float {
+                return matches!(op, FloatToFixed { .. } | FixedToFloat { .. })
+                    && elem.size == 32
+                    && (1..=32).contains(&amount);
+            }
+            if !int_8_64 {
+                return false;
+            }
+            match op {
+                Shr | Sra | Rshr | Rsra => signed_or_unsigned && (1..=elem.size).contains(&amount),
+                Sri => elem.kind == VKind::Int && (1..=elem.size).contains(&amount),
+                Shl | Sli => elem.kind == VKind::Int && amount < elem.size,
+                Qshl => signed_or_unsigned && amount < elem.size,
+                Qshlu => elem.kind == VKind::Signed && amount < elem.size,
+                _ => false,
+            }
         }
-        Pmax | Pmin | Padd => !q && elem.kind != VKind::Poly && int_8_32,
-        Hadd | Rhadd | Hsub | Abd | Aba | Max | Min | Mla | Mls | Ceq | Cge | Cgt | Tst => {
-            elem.kind != VKind::Poly && int_8_32
+        VForm::ImmNarrow { amount } => {
+            if !int_16_64 || !(1..=(elem.size / 2)).contains(&amount) {
+                return false;
+            }
+            match op {
+                Shrn | Rshrn => elem.kind == VKind::Int,
+                Qshrn | Qrshrn => signed_or_unsigned,
+                Qshrun | Qrshrun => elem.kind == VKind::Signed,
+                _ => false,
+            }
         }
-        _ => false,
+        VForm::ImmLong { amount } => {
+            if !int_8_32 {
+                return false;
+            }
+            match op {
+                Movl => signed_or_unsigned && amount == 0,
+                Shll => {
+                    (signed_or_unsigned && (1..elem.size).contains(&amount))
+                        || (elem.kind == VKind::Int && amount == elem.size)
+                }
+                _ => false,
+            }
+        }
+        VForm::Diff(VDiff::Long) => match op {
+            Addl | Subl | Abdl | Abal | Mlal | Mlsl => signed_or_unsigned && int_8_32,
+            // VMULL.P64 belongs to the crypto extension and stays on the fallback.
+            Mull => {
+                (signed_or_unsigned && int_8_32) || (elem.kind == VKind::Poly && elem.size == 8)
+            }
+            Qdmull | Qdmlal | Qdmlsl => elem.kind == VKind::Signed && matches!(elem.size, 16 | 32),
+            _ => false,
+        },
+        VForm::Diff(VDiff::Wide) => matches!(op, Addw | Subw) && signed_or_unsigned && int_8_32,
+        VForm::Diff(VDiff::Narrow) => {
+            matches!(op, Addhn | Raddhn | Subhn | Rsubhn) && elem.kind == VKind::Int && int_16_64
+        }
+        VForm::Same { q } => {
+            if matches!(op, And | Bic | Orr | Orn | Eor | Bsl | Bit | Bif) {
+                return elem.kind != VKind::Float && int_8_64;
+            }
+            if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
+                return elem.size == 32
+                    && (elem.kind == VKind::Float
+                        || (matches!(op, Recpe | Rsqrte) && elem.kind == VKind::Unsigned))
+                    && match op {
+                        Pmax | Pmin | Padd => !q,
+                        Add
+                        | Sub
+                        | Abd
+                        | Mul
+                        | Mla
+                        | Mls
+                        | Fma
+                        | Fms
+                        | Max
+                        | Min
+                        | MaxNm
+                        | MinNm
+                        | Ceq
+                        | Cge
+                        | Cgt
+                        | Acge
+                        | Acgt
+                        | Recps
+                        | Rsqrts
+                        | Abs
+                        | Neg
+                        | CeqZ
+                        | CgeZ
+                        | CgtZ
+                        | CleZ
+                        | CltZ
+                        | Recpe
+                        | Rsqrte
+                        | FloatToInt { .. }
+                        | IntToFloat { .. }
+                        | Rint { .. } => true,
+                        _ => false,
+                    };
+            }
+            match op {
+                Add | Sub | Qadd | Qsub | Shl | Rshl | Qshl | Qrshl => {
+                    elem.kind != VKind::Poly && int_8_64
+                }
+                Qdmulh | Qrdmulh => elem.kind == VKind::Signed && matches!(elem.size, 16 | 32),
+                Mul => {
+                    (elem.kind == VKind::Poly && elem.size == 8)
+                        || (matches!(elem.kind, VKind::Int | VKind::Signed | VKind::Unsigned)
+                            && int_8_32)
+                }
+                Pmax | Pmin | Padd => !q && elem.kind != VKind::Poly && int_8_32,
+                Hadd | Rhadd | Hsub | Abd | Aba | Max | Min | Mla | Mls | Ceq | Cge | Cgt | Tst => {
+                    elem.kind != VKind::Poly && int_8_32
+                }
+                _ => false,
+            }
+        }
     }
 }
 
@@ -138,19 +198,30 @@ pub fn eval(
     if !supported(op, elem, form) {
         return None;
     }
-    let (q, amount) = match form {
-        VForm::Same { q } => (q, 0),
-        VForm::Imm { q, amount } => (q, amount),
-        VForm::Diff(_) => return None,
-    };
-    if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
-        let mut fp = Fp::new(standard_fpscr(*fpscr));
-        let r = float(&mut fp, op, elem, q, u32::from(amount), a, b, acc);
-        *fpscr |= fp.flags;
-        return r;
-    }
     let mut qc = false;
-    let r = integer(op, elem, q, a, b, acc, &mut qc);
+    let r = match form {
+        VForm::Same { q } => {
+            if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
+                let mut fp = Fp::new(standard_fpscr(*fpscr));
+                let r = float(&mut fp, op, elem, q, 0, a, b, acc);
+                *fpscr |= fp.flags;
+                return r;
+            }
+            integer(op, elem, q, a, b, acc, &mut qc)
+        }
+        VForm::Imm { q, amount } => {
+            if elem.kind == VKind::Float {
+                let mut fp = Fp::new(standard_fpscr(*fpscr));
+                let r = float(&mut fp, op, elem, q, u32::from(amount), a, b, acc);
+                *fpscr |= fp.flags;
+                return r;
+            }
+            shift_imm(op, elem, q, u32::from(amount), a, acc, &mut qc)
+        }
+        VForm::ImmNarrow { amount } => shift_narrow(op, elem, u32::from(amount), a, &mut qc),
+        VForm::ImmLong { amount } => shift_long(op, elem, u32::from(amount), a),
+        VForm::Diff(shape) => diff(op, elem, shape, a, b, acc, &mut qc),
+    };
     if qc {
         *fpscr |= QC;
     }
@@ -453,6 +524,256 @@ fn shift_by(
             r
         }
     }
+}
+
+/// Same-length integer shifts by immediate (`VSHR`, `VSRA`, `VRSHR`, `VRSRA`, `VSRI`, `VSLI`, `VSHL`, `VQSHL`,
+/// `VQSHLU`).
+fn shift_imm(
+    op: VOp,
+    elem: VElem,
+    q: bool,
+    amount: u32,
+    a: u128,
+    acc: u128,
+    qc: &mut bool,
+) -> Option<u128> {
+    use VOp::*;
+    let width = if q { 128 } else { 64 };
+    let mask = if q { u128::MAX } else { u128::from(u64::MAX) };
+    let (a, acc) = (a & mask, acc & mask);
+    let size = u32::from(elem.size);
+    let n = width / size;
+    let signed = elem.kind == VKind::Signed;
+    let mut r = 0;
+    for i in 0..n {
+        let src = get(a, size, i);
+        let dst = get(acc, size, i);
+        let x = ext(src, size, signed);
+        let d = ext(dst, size, signed);
+        let v: u128 = match op {
+            Shr => (x >> amount) as u128,
+            Sra => d.wrapping_add(x >> amount) as u128,
+            Rshr => ((x + (1i128 << (amount - 1))) >> amount) as u128,
+            Rsra => d.wrapping_add((x + (1i128 << (amount - 1))) >> amount) as u128,
+            Sri => {
+                if amount == size {
+                    u128::from(dst)
+                } else {
+                    let keep_low = (1u64 << (size - amount)) - 1;
+                    u128::from((dst & !keep_low) | ((src >> amount) & keep_low))
+                }
+            }
+            Sli => {
+                let keep_low = if amount == 0 { 0 } else { (1u64 << amount) - 1 };
+                u128::from((dst & keep_low) | ((src << amount) & !keep_low))
+            }
+            Shl => u128::from(src << amount),
+            Qshl if signed => {
+                let lo = -(1i128 << (size - 1));
+                let hi = (1i128 << (size - 1)) - 1;
+                if x > (hi >> amount) {
+                    *qc = true;
+                    hi as u128
+                } else if x < (lo >> amount) {
+                    *qc = true;
+                    lo as u128
+                } else {
+                    (x << amount) as u128
+                }
+            }
+            Qshl => {
+                let hi = if size == 64 {
+                    u128::from(u64::MAX)
+                } else {
+                    (1u128 << size) - 1
+                };
+                let u = u128::from(src);
+                if u > (hi >> amount) {
+                    *qc = true;
+                    hi
+                } else {
+                    u << amount
+                }
+            }
+            Qshlu => {
+                let hi = if size == 64 {
+                    u128::from(u64::MAX)
+                } else {
+                    (1u128 << size) - 1
+                };
+                if x < 0 {
+                    *qc = true;
+                    0
+                } else {
+                    let u = x as u128;
+                    if u > (hi >> amount) {
+                        *qc = true;
+                        hi
+                    } else {
+                        u << amount
+                    }
+                }
+            }
+            _ => return None,
+        };
+        r = put(r, size, i, v);
+    }
+    Some(r)
+}
+
+/// Narrowing shifts by immediate (`VSHRN`, `VRSHRN`, `VQSHRN`, `VQRSHRN`, `VQSHRUN`, `VQRSHRUN`): `V128 -> V64`.
+fn shift_narrow(op: VOp, elem: VElem, amount: u32, a: u128, qc: &mut bool) -> Option<u128> {
+    use VOp::*;
+    let in_size = u32::from(elem.size);
+    let out_size = in_size / 2;
+    let n = 128 / in_size;
+    let signed = elem.kind == VKind::Signed;
+    let mut r = 0;
+    for i in 0..n {
+        let src = get(a, in_size, i);
+        let v: u128 = match op {
+            Shrn => u128::from(src) >> amount,
+            Rshrn => (u128::from(src) + (1u128 << (amount - 1))) >> amount,
+            Qshrn => sat(ext(src, in_size, signed) >> amount, out_size, signed, qc) as u128,
+            Qrshrn => {
+                let x = ext(src, in_size, signed);
+                sat(
+                    (x + (1i128 << (amount - 1))) >> amount,
+                    out_size,
+                    signed,
+                    qc,
+                ) as u128
+            }
+            Qshrun => sat(ext(src, in_size, true) >> amount, out_size, false, qc) as u128,
+            Qrshrun => {
+                let x = ext(src, in_size, true);
+                sat((x + (1i128 << (amount - 1))) >> amount, out_size, false, qc) as u128
+            }
+            _ => return None,
+        };
+        r = put(r, out_size, i, v);
+    }
+    Some(r)
+}
+
+/// Lengthening shifts by immediate and `VMOVL` (`V64 -> V128`).
+fn shift_long(op: VOp, elem: VElem, amount: u32, a: u128) -> Option<u128> {
+    use VOp::*;
+    let in_size = u32::from(elem.size);
+    let out_size = in_size * 2;
+    let n = 64 / in_size;
+    let signed = elem.kind == VKind::Signed;
+    let mut r = 0;
+    for i in 0..n {
+        let src = get(a, in_size, i);
+        let v: u128 = match op {
+            Movl => ext(src, in_size, signed) as u128,
+            Shll if elem.kind == VKind::Int => u128::from(src) << amount,
+            Shll => (ext(src, in_size, signed) << amount) as u128,
+            _ => return None,
+        };
+        r = put(r, out_size, i, v);
+    }
+    Some(r)
+}
+
+/// Three-register different-length forms: long, wide and narrow.
+fn diff(
+    op: VOp,
+    elem: VElem,
+    shape: VDiff,
+    a: u128,
+    b: u128,
+    acc: u128,
+    qc: &mut bool,
+) -> Option<u128> {
+    use VOp::*;
+    let signed = elem.kind == VKind::Signed;
+    let mut r = 0;
+    match shape {
+        VDiff::Long => {
+            let in_size = u32::from(elem.size);
+            let out_size = in_size * 2;
+            let n = 64 / in_size;
+            for i in 0..n {
+                let x = ext(get(a, in_size, i), in_size, signed);
+                let y = ext(get(b, in_size, i), in_size, signed);
+                let d_raw = ext(get(acc, out_size, i), out_size, signed);
+                let d_signed = ext(get(acc, out_size, i), out_size, true);
+                let v: i128 = match op {
+                    Addl => x + y,
+                    Subl => x - y,
+                    Abdl => (x - y).abs(),
+                    Abal => d_raw.wrapping_add((x - y).abs()),
+                    Mull if elem.kind == VKind::Poly => {
+                        i128::from(poly_mul8_long(get(a, 8, i) as u8, get(b, 8, i) as u8))
+                    }
+                    Mull => x * y,
+                    Mlal => d_raw.wrapping_add(x * y),
+                    Mlsl => d_raw.wrapping_sub(x * y),
+                    Qdmull => sat(2 * x * y, out_size, true, qc),
+                    // Two-stage SignedSatQ per ARMv8-A VQDMLAL/VQDMLSL: saturate 2*x*y first, then d ± prod.
+                    Qdmlal => {
+                        let prod = sat(2 * x * y, out_size, true, qc);
+                        sat(d_signed + prod, out_size, true, qc)
+                    }
+                    Qdmlsl => {
+                        let prod = sat(2 * x * y, out_size, true, qc);
+                        sat(d_signed - prod, out_size, true, qc)
+                    }
+                    _ => return None,
+                };
+                r = put(r, out_size, i, v as u128);
+            }
+        }
+        VDiff::Wide => {
+            let in_size = u32::from(elem.size);
+            let out_size = in_size * 2;
+            let n = 64 / in_size;
+            for i in 0..n {
+                let x = ext(get(a, out_size, i), out_size, signed);
+                let y = ext(get(b, in_size, i), in_size, signed);
+                let v: i128 = match op {
+                    Addw => x + y,
+                    Subw => x - y,
+                    _ => return None,
+                };
+                r = put(r, out_size, i, v as u128);
+            }
+        }
+        VDiff::Narrow => {
+            let in_size = u32::from(elem.size);
+            let out_size = in_size / 2;
+            let n = 128 / in_size;
+            let round = 1i128 << (out_size - 1);
+            for i in 0..n {
+                let x = i128::from(get(a, in_size, i));
+                let y = i128::from(get(b, in_size, i));
+                let v: i128 = match op {
+                    Addhn => (x + y) >> out_size,
+                    Raddhn => (x + y + round) >> out_size,
+                    Subhn => (x - y) >> out_size,
+                    Rsubhn => (x - y + round) >> out_size,
+                    _ => return None,
+                };
+                r = put(r, out_size, i, v as u128);
+            }
+        }
+    }
+    Some(r)
+}
+
+/// `PolynomialMult` of two bytes keeping all 15 result bits in a `u16` (`VMULL.P8`).
+const fn poly_mul8_long(x: u8, y: u8) -> u16 {
+    let mut r = 0u16;
+    let mut i = 0;
+    while i < 8 {
+        if (y >> i) & 1 != 0 {
+            r ^= (x as u16) << i;
+        }
+        i += 1;
+    }
+    r
 }
 
 /// `PolynomialMult` of two bytes, keeping the low 8 bits (`VMUL.P8`).

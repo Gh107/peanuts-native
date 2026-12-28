@@ -16,18 +16,19 @@
 //!
 //! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
 //! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Of Advanced SIMD it lowers
-//! what [`neon::supported`] holds (the integer, bitwise and f32 three-register forms, the f32 two-register forms and
-//! the fixed-point `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
+//! what [`neon::supported`] holds (the integer, bitwise and f32 three-register forms, the f32 two-register forms, the
+//! fixed-point `VCVT`, immediate shifts including `VMOVL` and max-shift `VSHLL`, and the long/wide/narrow forms except
+//! `VMULL.P64`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. The other Advanced SIMD forms, CRC32 and crypto end the block with
 //! `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
 
 use crate::decode::{
     Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
-    MsrSrc, Op as D, Operand2, ParKind, VElem, VImmOp, VKind, VMemShape, VOp, VPost,
+    MsrSrc, Op as D, Operand2, ParKind, VDiff, VElem, VImmOp, VKind, VMemShape, VOp, VPost,
     a32::arm_expand_imm, t32::thumb_expand_imm, vfp::vfp_expand_imm,
 };
 use crate::ir::{
-    BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, UnOp, VForm,
-    Value,
+    BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, Type, UnOp,
+    VForm, Value,
 };
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 use crate::neon;
@@ -1144,6 +1145,14 @@ impl Lower<'_> {
                     },
                 ..
             } => self.fallback(fallback::CRYPTO_CRC),
+            D::VThreeDiff {
+                op,
+                elem,
+                shape,
+                d,
+                n,
+                m,
+            } => self.neon_diff(op, elem, shape, d, n, m),
             D::VThree {
                 op,
                 elem,
@@ -1152,7 +1161,13 @@ impl Lower<'_> {
                 n,
                 m,
             } => self.neon_three(op, elem, q, d, n, m),
-            D::VMisc { op, elem, q, d, m } => self.neon_unary(op, elem, VForm::Same { q }, d, m),
+            D::VMisc { op, elem, q, d, m } => {
+                if op == VOp::Shll {
+                    self.neon_shift(op, elem, q, d, m, elem.size)
+                } else {
+                    self.neon_unary(op, elem, VForm::Same { q }, d, m)
+                }
+            }
             D::VShift {
                 op,
                 elem,
@@ -1160,7 +1175,7 @@ impl Lower<'_> {
                 d,
                 m,
                 shift,
-            } => self.neon_unary(op, elem, VForm::Imm { q, amount: shift }, d, m),
+            } => self.neon_shift(op, elem, q, d, m, shift),
             D::VImm { op, q, d, imm, .. } => {
                 let wide = |x: u64| {
                     if q {
@@ -1705,6 +1720,43 @@ impl Lower<'_> {
         let a = self.vget(q, m);
         let r = self.neon(op, elem, form, a, None, None);
         self.vset(q, d, r);
+        End::None
+    }
+
+    /// Immediate shifts (`VForm::Imm`, `VForm::ImmNarrow`, `VForm::ImmLong`), plus `VMOVL` and max-shift `VSHLL`.
+    fn neon_shift(&mut self, op: VOp, elem: VElem, q: bool, d: u8, m: u8, shift: u8) -> End {
+        let form = match op {
+            VOp::Shrn | VOp::Rshrn | VOp::Qshrn | VOp::Qrshrn | VOp::Qshrun | VOp::Qrshrun => {
+                VForm::ImmNarrow { amount: shift }
+            }
+            VOp::Movl | VOp::Shll => VForm::ImmLong { amount: shift },
+            _ => VForm::Imm { q, amount: shift },
+        };
+        if !neon::supported(op, elem, form) {
+            return self.fallback(fallback::NO_LOWERING);
+        }
+        let [r_t, a_t, _, acc_t] = form.types();
+        let (_, needs_acc) = neon::operand_shape(op, form);
+        let a = self.vget(a_t == Type::V128, m);
+        let acc = needs_acc.then(|| self.vget(acc_t == Type::V128, d));
+        let r = self.neon(op, elem, form, a, None, acc);
+        self.vset(r_t == Type::V128, d, r);
+        End::None
+    }
+
+    /// The three-register different-length forms (long, wide and narrow).
+    fn neon_diff(&mut self, op: VOp, elem: VElem, shape: VDiff, d: u8, n: u8, m: u8) -> End {
+        let form = VForm::Diff(shape);
+        if !neon::supported(op, elem, form) {
+            return self.fallback(fallback::NO_LOWERING);
+        }
+        let [r_t, a_t, b_t, acc_t] = form.types();
+        let (_, needs_acc) = neon::operand_shape(op, form);
+        let a = self.vget(a_t == Type::V128, n);
+        let b = self.vget(b_t == Type::V128, m);
+        let acc = needs_acc.then(|| self.vget(acc_t == Type::V128, d));
+        let r = self.neon(op, elem, form, a, Some(b), acc);
+        self.vset(r_t == Type::V128, d, r);
         End::None
     }
 

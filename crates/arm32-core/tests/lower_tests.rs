@@ -330,11 +330,11 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); the long forms are not
+    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8); the by-scalar forms are not
     // lowered yet
-    let vadd = t32(0xEF81, 0x0002, 0x2000, ItState(0x08)); // vaddleq.s8 q0, d1, d2, the last IT slot
-    let Terminator::If { then, .. } = &vadd.term else {
-        panic!("{:?}", vadd.term)
+    let vmul = t32(0xEF91, 0x0842, 0x2000, ItState(0x08)); // vmuleq.i16 d0, d1, d2[0], the last IT slot
+    let Terminator::If { then, .. } = &vmul.term else {
+        panic!("{:?}", vmul.term)
     };
     assert!(matches!(
         **then,
@@ -538,7 +538,7 @@ fn block_inside_an_it_block() {
 
 #[test]
 fn vmull_p64_uses_crypto_fallback_reason() {
-    // vmull.p64 (0xF2A10E02) gets fallback reason CRYPTO_CRC (3), while vmull.p8 stays NO_LOWERING (1).
+    // vmull.p64 (0xF2A10E02) gets fallback reason CRYPTO_CRC (3), while vmull.p8 lowers normally.
     let p64 = a32(0xF2A1_0E02);
     assert!(matches!(
         p64.term,
@@ -549,12 +549,5 @@ fn vmull_p64_uses_crypto_fallback_reason() {
         }
     ));
     let p8 = a32(0xF281_0E02);
-    assert!(matches!(
-        p8.term,
-        Terminator::Halt {
-            reason: HaltReason::Fallback,
-            info: 1,
-            ..
-        }
-    ));
+    assert_eq!(p8.term, Terminator::Jump(0x1004));
 }
