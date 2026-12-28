@@ -1739,7 +1739,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .max_lod_bias = l->maxSamplerLodBias, .max_image_1d = l->maxImageDimension1D, .max_image_2d = l->maxImageDimension2D, .max_texel_elements = l->maxTexelBufferElements,
         .texel_buffer_align = l->minTexelBufferOffsetAlignment, .minmax = V.minmax != 0, .storage_buffer_align = V.sb_align ? V.sb_align : 16, .astc_image = V.astc_block_texel != 0,
         .storage_buffer_range = l->maxStorageBufferRange, .max_groups = l->maxComputeWorkGroupCount[0],
-        .astc = V.astc_4x4 != 0, .compression_control = V.comp_ctl != 0, .memory_budget = V.mem_budget != 0, .raw_views = rawview_on() != 0, .families = ifam_on() != 0, .max_allocations = l->maxMemoryAllocationCount,
+        .astc = V.astc_4x4 != 0, .compression_control = V.comp_ctl != 0, .memory_budget = V.mem_budget != 0, .raw_views = rawview_on() != 0, .families = ifam_on() != 0, .upload_finite = tex_epoch_default(PnEpochGateId_VkUploadFinite) != 0, .max_allocations = l->maxMemoryAllocationCount,
         .msaa_down = TEX_CFG_I32(shader.msaa_down, 0), .target_samples = l->framebufferColorSampleCounts & l->framebufferDepthSampleCounts,
         .update_after_bind = V.uab != 0, .pool_images = LIMIT(SampledImages), .pool_samplers = LIMIT(Samplers), .pool_storage_images = LIMIT(StorageImages), .pool_buffers = LIMIT(StorageBuffers),
         .sampler_slots = TEX_CFG_U32(tex.samp_slots, 4096u * 8u), .max_sets = l->maxBoundDescriptorSets, .pool_reads = TEX_CFG_BOOL(tex.pool_fb, 1) != 0, .fragment_stores = V.fstores != 0,

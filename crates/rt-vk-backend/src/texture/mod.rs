@@ -197,6 +197,8 @@ pub struct PnVkbTexDevice {
     /// one address share an allocation (`DM_VK_IMG_FAMILY`).
     pub raw_views: bool,
     pub families: bool,
+    /// The epoch gate `VkUploadFinite`: `DM_VK_UPLOAD_FINITE` when it is not set.
+    pub upload_finite: bool,
     /// `DM_VK_MSAA_DOWN`, and the sample counts both colour and depth can be drawn with ([`rt_texture::new_image::msaa_down`]).
     pub msaa_down: i32,
     pub target_samples: u32,

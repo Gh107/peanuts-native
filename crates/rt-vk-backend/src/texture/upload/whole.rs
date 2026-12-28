@@ -137,6 +137,8 @@ impl Tex {
                     let piece = unsafe { std::slice::from_raw_parts(s.ptr, size) };
                     self.scan_zero_blocks(im, t, &shape, [level, layer], piece);
                 }
+                // SAFETY: the piece just filled.
+                unsafe { self.keep_finite(t, s.ptr, size) };
                 let region = rows_region(im, &s, &shape, [level, layer], [0, image.down]);
                 self.copy_in(cmd, s.buffer, im, &[region]);
                 bytes += size as u64;
@@ -281,6 +283,8 @@ impl Tex {
         for ((piece, s), _) in good.take_while(|(_, bad)| !**bad) {
             let shape = LevelShape::new(im, d, piece.level);
             let at = [piece.level, piece.layer];
+            // SAFETY: the piece the helpers filled; they are done.
+            unsafe { self.keep_finite(t, s.ptr, piece.bytes as usize) };
             let region = rows_region(im, s, &shape, at, [0, piece.by]);
             self.copy_in(cmd, s.buffer, im, &[region]);
             bytes += piece.bytes;

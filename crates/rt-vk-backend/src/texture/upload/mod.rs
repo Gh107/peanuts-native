@@ -22,11 +22,14 @@ pub use whole::*;
 
 use super::vk::*;
 use super::{PnVkbKeptMemory, Tex};
+use crate::diag::cfmt::Hex;
+use rt_ir::objects::PnNvnTexture;
+use rt_texture::finite;
 use rt_texture::image::PnTexImg;
 use rt_texture::upload::LevelShape;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// What an upload asks of the replay's C.
 #[repr(C)]
@@ -107,6 +110,44 @@ impl Tex {
             // SAFETY: a plain query.
             ..0 => unsafe { (self.host.upload.decodes_threaded)() != 0 },
             on => on != 0,
+        }
+    }
+
+    /// Texels taken out of `t`'s storage, before they are copied into its image: a float texture's that are not finite become
+    /// 0 (`DM_VK_UPLOAD_FINITE`, [`rt_texture::finite`]).
+    ///
+    /// # Safety
+    /// `texels` has `n` bytes, all written, which nothing else reads or writes meanwhile.
+    pub(super) unsafe fn keep_finite(&self, t: &PnNvnTexture, texels: *mut u8, n: usize) {
+        if !finite::is_float(t.d.format) {
+            return;
+        }
+        let on = match self.live().map_or(-1, |l| l.upload_finite.load(Relaxed)) {
+            ..0 => self.dev.upload_finite,
+            on => on != 0,
+        };
+        if !on {
+            return;
+        }
+        // SAFETY: the caller's contract.
+        let texels = unsafe { std::slice::from_raw_parts_mut(texels, n) };
+        let changed = finite::zero_non_finite(t.d.format, texels);
+        if changed != 0 {
+            self.say_not_finite(t, changed);
+        }
+    }
+
+    #[cold]
+    fn say_not_finite(&self, t: &PnNvnTexture, changed: u64) {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        if SAID.fetch_add(1, Relaxed) < 16 {
+            self.log(format!(
+                "texture serial {} {}x{} format {}: {changed} non-finite values from its storage set to 0 (DM_VK_UPLOAD_FINITE=0: as stored)",
+                t.serial,
+                t.d.width,
+                t.d.height,
+                Hex(u64::from(t.d.format as u32))
+            ));
         }
     }
 

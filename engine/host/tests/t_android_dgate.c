@@ -9,7 +9,7 @@ int main(void) {
         {"DM_VK_IMG_DECL_REMAKE", 1u, 0.0}, {"DM_VK_IMG_DEAD", 2u, 0.0},
         {"DM_VK_TEX_LINGER_FRESH", 2u, 0.0}, {"DM_VK_IMG_GPU_ONCE", 3u, 0.0},
         {"DM_VK_REUP_SAME", 3u, 0.0}, {"DM_VK_UB_INC", 3u, 0.0},
-        {"DM_VK_QUAD_DERIV", 4u, 0.0},
+        {"DM_VK_QUAD_DERIV", 4u, 0.0}, {"DM_VK_UPLOAD_FINITE", 4u, 0.0},
     };
     double old = -99.0; uint32_t ep = 99u;
     for (size_t i = 0; i < sizeof(g) / sizeof(g[0]); i++) {

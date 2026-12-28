@@ -30,7 +30,9 @@ static void not_here(void) { abort(); }
 #define vka_fileback_bytes (void *)not_here
 #define dm_movie_playing (void *)not_here
 #define vka_imem_zbytes (void *)not_here
-#define tex_epoch_default not_here
+// Of the gates only the one the device is made with is asked for, as it was before it: inputs.c switches it (finite_texels)
+static int gate_default(uint32_t gate) { return gate == PnEpochGateId_VkUploadFinite ? 0 : (abort(), 0); }
+#define tex_epoch_default gate_default
 #define pn_env_get(name) NULL
 static void vka_imem_trim(int drop_all_empty) { (void)drop_all_empty; }
 static uint64_t vka_tex_gw_seq(void) { return 0; }
