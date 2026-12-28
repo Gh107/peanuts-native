@@ -16,7 +16,7 @@ pub mod layout {
     pub const DATA: u32 = 0x0004_0000;
     pub const STATE_IN: u32 = DATA;
     pub const SIGACTION: u32 = DATA + 0x200;
-    pub const STACK_T: u32 = DATA + 0x210;
+    pub const STACK_T: u32 = DATA + 0x220;
     pub const ALT_STACK: u32 = DATA + 0x1000;
     pub const ALT_STACK_SIZE: u32 = 0x8000;
     pub const DATA_SIZE: u32 = 0x1000 + ALT_STACK_SIZE;
@@ -177,7 +177,7 @@ fn words_le(words: &[u32]) -> Vec<u8> {
 /// The data segment: `StateIn`, `sigaction`, `stack_t`; the alternate stack is zero-filled in memory (p_memsz).
 fn data_segment(state: &StateIn, handler: u32) -> Vec<u8> {
     use layout::*;
-    let mut d = vec![0u8; 0x220];
+    let mut d = vec![0u8; 0x230];
     let mut put =
         |off: u32, v: u32| d[off as usize..off as usize + 4].copy_from_slice(&v.to_le_bytes());
     for (i, &v) in state.r.iter().enumerate() {
@@ -362,4 +362,19 @@ fn elf_header_and_segments() {
     assert_eq!(&elf[code_off..code_off + 4], &a32::UDF0.to_le_bytes());
     let page_off = ph(3, 1) as usize;
     assert_eq!(&elf[page_off..page_off + 5], &[0xAA, 0xAA, 0xAA, 0xAA, 0]);
+}
+
+#[test]
+fn sigaction_mask_and_stack_t_do_not_overlap() {
+    let elf = build(&StateIn::default(), Code::A32(&[0xE320_F000]), &[]);
+    let ph_data_off =
+        u32::from_le_bytes(elf[52 + 32 * 2 + 4..52 + 32 * 2 + 8].try_into().unwrap()) as usize;
+    let word = |rel: usize| {
+        let o = ph_data_off + rel;
+        u32::from_le_bytes(elf[o..o + 4].try_into().unwrap())
+    };
+    assert_eq!(&elf[ph_data_off + 0x20C..ph_data_off + 0x214], &[0u8; 8]);
+    assert_eq!(word(0x220), layout::ALT_STACK);
+    assert_eq!(word(0x224), 0);
+    assert_eq!(word(0x228), layout::ALT_STACK_SIZE);
 }

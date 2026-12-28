@@ -3,9 +3,13 @@
 // Runs a test program from `elf32_builder` under `qemu-arm -cpu max` (the oracle, spec §7) and reads the state it
 // ends in from what its signal handler writes.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::elf32_builder::{self, Code, SIGINFO_SIZE, StateIn, UCONTEXT_SIZE, layout};
 
@@ -113,41 +117,136 @@ pub fn parse(out: &[u8]) -> Result<Snapshot, String> {
 
 static SERIAL: AtomicU32 = AtomicU32::new(0);
 
-/// Builds the program, runs it under `qemu` and returns the state it ended in.
-pub fn run(
-    qemu: &std::path::Path,
+/// Default per-case deadline for `qemu-arm`.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Creates a unique executable file under `dir` using `create_new(true)` so pre-existing files (including saved
+/// `ARM32_DIFFTEST_KEEP` fixtures from earlier runs sharing a PID) are never overwritten.
+pub fn write_unique_elf(dir: &Path, pid: u32, elf: &[u8]) -> Result<PathBuf, String> {
+    write_unique_elf_from(dir, pid, SERIAL.fetch_add(1, Ordering::Relaxed), elf)
+}
+
+/// Same as [`write_unique_elf`], starting the collision scan at `start_serial`.
+pub fn write_unique_elf_from(
+    dir: &Path,
+    pid: u32,
+    start_serial: u32,
+    elf: &[u8],
+) -> Result<PathBuf, String> {
+    let mut serial = start_serial;
+    loop {
+        let path = dir.join(format!("arm32-difftest-{pid}-{serial}.elf"));
+        serial = serial.wrapping_add(1);
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("create {}: {e}", path.display())),
+        };
+        if let Err(e) = file.write_all(elf) {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("write {}: {e}", path.display()));
+        }
+        drop(file);
+        // qemu-user refuses a program without the execute bit, and exits 1 without a message.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            {
+                let _ = std::fs::remove_file(&path);
+                return Err(format!("chmod {}: {e}", path.display()));
+            }
+        }
+        return Ok(path);
+    }
+}
+
+/// Builds the program, runs it under `qemu` with [`DEFAULT_TIMEOUT`], and returns the state it ended in.
+pub fn run(qemu: &Path, state: &StateIn, code: Code<'_>, page: &[u8]) -> Result<Snapshot, String> {
+    run_with_timeout(qemu, state, code, page, DEFAULT_TIMEOUT)
+}
+
+/// Builds the program, runs it under `qemu` bounded by `timeout`, and returns the state it ended in.
+pub fn run_with_timeout(
+    qemu: &Path,
     state: &StateIn,
     code: Code<'_>,
     page: &[u8],
+    timeout: Duration,
 ) -> Result<Snapshot, String> {
     let elf = elf32_builder::build(state, code, page);
-    let name = format!(
-        "arm32-difftest-{}-{}.elf",
-        std::process::id(),
-        SERIAL.fetch_add(1, Ordering::Relaxed)
-    );
     // ARM32_DIFFTEST_KEEP=<dir> keeps every program there, to run it by hand (`qemu-arm -cpu max -strace <file>`).
     let keep = std::env::var_os("ARM32_DIFFTEST_KEEP").map(PathBuf::from);
-    let path = keep.clone().unwrap_or_else(std::env::temp_dir).join(name);
-    std::fs::write(&path, &elf).map_err(|e| format!("write {}: {e}", path.display()))?;
-    // qemu-user refuses a program without the execute bit, and exits 1 without a message.
-    #[cfg(unix)]
+    let dir = keep.clone().unwrap_or_else(std::env::temp_dir);
+    let path = write_unique_elf(&dir, std::process::id(), &elf)?;
+    let cleanup = || {
+        if keep.is_none() {
+            let _ = std::fs::remove_file(&path);
+        }
+    };
+    let mut child = match Command::new(qemu)
+        .args(["-cpu", "max"])
+        .arg(&path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
-    }
-    let output = Command::new(qemu).args(["-cpu", "max"]).arg(&path).output();
-    if keep.is_none() {
-        let _ = std::fs::remove_file(&path);
-    }
-    let output = output.map_err(|e| format!("run {}: {e}", qemu.display()))?;
-    if !output.status.success() {
+        Ok(c) => c,
+        Err(e) => {
+            cleanup();
+            return Err(format!("run {}: {e}", qemu.display()));
+        }
+    };
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let out_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                cleanup();
+                return Err(format!(
+                    "qemu-arm timed out after {timeout:?} (input: {})",
+                    path.display()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                cleanup();
+                return Err(format!("wait {}: {e}", qemu.display()));
+            }
+        }
+    };
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    cleanup();
+    if !status.success() {
         return Err(format!(
-            "qemu-arm exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+            "qemu-arm exited with {status}: {}",
+            String::from_utf8_lossy(&stderr)
         ));
     }
-    parse(&output.stdout)
+    parse(&stdout)
 }

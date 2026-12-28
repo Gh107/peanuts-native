@@ -80,3 +80,38 @@ fn qemu_oracle_reports_the_test_page() {
     assert_eq!(&snap.page[..16], &[7; 16]);
     assert_eq!(&snap.page[0x10..0x14], &0xDEAD_BEEFu32.to_le_bytes());
 }
+
+/// A nonterminating guest program (`b .`) times out cleanly instead of hanging.
+#[test]
+fn qemu_oracle_times_out_on_infinite_loop() {
+    let Some(qemu) = qemu_runner::qemu_or_skip("qemu_oracle_times_out_on_infinite_loop") else {
+        return;
+    };
+    let err = qemu_runner::run_with_timeout(
+        &qemu,
+        &StateIn::default(),
+        Code::A32(&[0xEAFF_FFFE]),
+        &[],
+        std::time::Duration::from_millis(400),
+    )
+    .expect_err("infinite loop must time out");
+    assert!(err.contains("timed out"), "unexpected error: {err}");
+}
+
+/// `write_unique_elf` preserves pre-existing files instead of overwriting them.
+#[test]
+fn keep_files_are_never_overwritten() {
+    let dir = std::env::temp_dir().join(format!("arm32-unique-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p1 = qemu_runner::write_unique_elf_from(&dir, 4242, 0, b"first").unwrap();
+    // Simulate a collision at serial 0 under another PID by pre-creating the target path.
+    let colliding = dir.join("arm32-difftest-9999-0.elf");
+    std::fs::write(&colliding, b"existing").unwrap();
+    let p2 = qemu_runner::write_unique_elf_from(&dir, 9999, 0, b"second").unwrap();
+    assert_ne!(p1, p2);
+    assert_eq!(std::fs::read(&colliding).unwrap(), b"existing");
+    assert_eq!(std::fs::read(&p1).unwrap(), b"first");
+    assert_eq!(std::fs::read(&p2).unwrap(), b"second");
+    let _ = std::fs::remove_dir_all(&dir);
+}
