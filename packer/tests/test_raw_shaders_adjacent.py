@@ -75,6 +75,11 @@ def unaligned_image(at=UCTL, n=NRAW, sph=SPH_VS):
 
 
 class RawShaders(unittest.TestCase):
+    def test_truncated_headers_are_not_shader_candidates(self):
+        for tail in (ss.CTL_MAGIC, ss.CTL_MAGIC + bytes(0x700), b'BNSH\0\0\0\0'):
+            for pad in (0, 1):
+                self.assertEqual(self.shaders(bytes(0x100 + pad) + tail), ([], ''))
+
     def shaders(self, d):
         """raw_shaders' output, with its [RED] lines kept for the tests that need them"""
         log = io.StringIO()
