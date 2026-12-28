@@ -1044,6 +1044,53 @@ fn literal_base_is_word_aligned_in_t32() {
 }
 
 #[test]
+fn t32_armv8_sp_and_mls_ra_pc() {
+    assert_eq!(
+        decode_t32(0xF240, 0x0D04, 0, ItState::NONE).op,
+        Op::MovImm16 {
+            rd: Reg::SP,
+            imm16: 4,
+            top: false,
+        }
+    ); // movw sp, #4
+    assert_eq!(
+        decode_t32(0xE8D1, 0xDFAF, 0, ItState::NONE).op,
+        Op::LoadAcq {
+            size: MemSize::B32,
+            rt: Reg::SP,
+            rn: r(1),
+        }
+    ); // lda sp, [r1]
+    assert_eq!(
+        decode_t32(0xFB01, 0xD012, 0, ItState::NONE).op,
+        Op::Mul {
+            rd: r(0),
+            rn: r(1),
+            rm: r(2),
+            ra: Some(Reg::SP),
+            sub: true,
+            s: false,
+        }
+    ); // mls r0, r1, r2, sp
+    assert_eq!(
+        decode_t32(0xF001, 0x0D0F, 0, ItState::NONE).op,
+        dp(DpOp::And, false, 13, 1, Operand2::ImmT32 { imm12: 0x00F })
+    ); // and sp, r1, #0xf
+    assert_eq!(
+        decode_t32(0xF3EF, 0x8D00, 0, ItState::NONE).op,
+        Op::Mrs { rd: Reg::SP }
+    ); // mrs sp, apsr
+    assert_eq!(
+        decode_t32(0xE890, 0x2002, 0, ItState::NONE).op,
+        Op::Unpredictable
+    ); // ldmia.w r0, {r1, sp}: ARMv8-A still forbids SP in register list
+    assert_eq!(
+        decode_t32(0xFB01, 0xF012, 0, ItState::NONE).op,
+        Op::Unpredictable
+    ); // mls r0, r1, r2, pc
+}
+
+#[test]
 fn t32_decodes_every_first_halfword_without_panicking() {
     // every 16-bit encoding, and every 32-bit first halfword against a spread of second halfwords
     let hw1s: Vec<u16> = (0..=0xFFFFu32)
@@ -1233,9 +1280,16 @@ fn vfp_transfers() {
     vfp_both(0x0AC, 0xEC43_2B13, pair(false, 2, 3, 3, true)); // vmov d3, r2, r3
     vfp_both(0x0B0, 0xEC47_6A12, pair(false, 6, 7, 4, false)); // vmov s4, s5, r6, r7
     vfp_both(0x0B4, 0xEC59_8A1F, pair(true, 8, 9, 30, false)); // vmov r8, r9, s30, s31
-    vfp_both(0x0B8, 0xEEF1_0A10, Op::Vmrs { rt: Some(r(0)) }); // vmrs r0, fpscr
-    vfp_both(0x0BC, 0xEEF1_FA10, Op::Vmrs { rt: None }); // vmrs APSR_nzcv, fpscr
-    vfp_both(0x0C0, 0xEEE1_1A10, Op::Vmsr { rt: r(1) }); // vmsr fpscr, r1
+    vfp_both(
+        0x0B8,
+        0xEEF1_0A10,
+        Op::Vmrs {
+            reg: 1,
+            rt: Some(r(0)),
+        },
+    ); // vmrs r0, fpscr
+    vfp_both(0x0BC, 0xEEF1_FA10, Op::Vmrs { reg: 1, rt: None }); // vmrs APSR_nzcv, fpscr
+    vfp_both(0x0C0, 0xEEE1_1A10, Op::Vmsr { reg: 1, rt: r(1) }); // vmsr fpscr, r1
 }
 
 #[test]
@@ -1283,21 +1337,50 @@ fn vfp_conditions_and_edge_cases() {
         (add, Cond::Ne, 4)
     );
     // edited rows, each from an assembled word above
-    vfp_both(0, 0xEEF8_0A10, Op::Undefined); // vmrs r0, fpexc: not accessible at PL0
+    // vmrs r0, fpexc: carries sysreg 8 so the EL0 check runs only when the predicate passes
+    vfp_both(
+        0,
+        0xEEF8_0A10,
+        Op::Vmrs {
+            reg: 8,
+            rt: Some(r(0)),
+        },
+    );
+    let vmrseq_fpexc = decode_a32(0x0EF8_0A10, 0);
+    assert_eq!(vmrseq_fpexc.cond, Cond::Eq);
+    assert_eq!(
+        vmrseq_fpexc.op,
+        Op::Vmrs {
+            reg: 8,
+            rt: Some(r(0)),
+        }
+    );
+    vfp_both(0, 0xEEF8_FA10, Op::Unpredictable); // vmrs pc, fpexc
+    let vmsreq_fpexc = decode_a32(0x0EE8_0A10, 0);
+    assert_eq!(vmsreq_fpexc.cond, Cond::Eq);
+    assert_eq!(vmsreq_fpexc.op, Op::Vmsr { reg: 8, rt: r(0) });
+    vfp_both(
+        0,
+        0xEEF1_DA10,
+        Op::Vmrs {
+            reg: 1,
+            rt: Some(Reg::SP),
+        },
+    ); // vmrs sp, fpscr (ARMv8-A allows SP)
     vfp_both(0, 0xEEE1_FA10, Op::Unpredictable); // vmsr fpscr, pc
     vfp_both(0, 0xEC50_0B12, Op::Unpredictable); // vmov r0, r0, d2: the same register twice
     vfp_both(0, 0xEC90_0B22, Op::Unpredictable); // vldmia r0, {d0-d16}: 17 registers
     vfp_both(0, 0xEC90_0B05, Op::Unknown); // fldmiax r0, {d0, d1}: an odd word count
     vfp_both(0, 0xEE80_0AC1, Op::Undefined); // vdiv with bit 6 set: unallocated
     vfp_both(0, 0xEEBA_0A6F, Op::Unpredictable); // vcvt.f32.s16 with 31 fraction bits
-    // T32 alone rejects SP as a core register and PC as a VSTR base
+    // T32 allows SP as a core register in ARMv8-A, and still rejects PC as a VSTR base
     let sp_move = Op::FpMovCore {
         to_core: false,
         rt: Reg::SP,
         sn: 0,
     };
     assert_eq!(a32(0, 0xEE00_DA10), sp_move); // vmov s0, sp
-    assert_eq!(t32(0, 0xEE00, 0xDA10, ItState::NONE).0, Op::Unpredictable);
+    assert_eq!(t32(0, 0xEE00, 0xDA10, ItState::NONE).0, sp_move);
     let pc_store = Op::FpMem {
         load: false,
         size: F32,

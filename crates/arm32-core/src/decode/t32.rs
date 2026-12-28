@@ -558,12 +558,9 @@ const fn r(w: u32, lo: u32) -> Reg {
     Reg::from_bits(w >> lo)
 }
 
-const fn sp_or_pc(reg: Reg) -> bool {
-    reg.index() == 13 || reg.is_pc()
-}
-
 /// The data-processing operations of the shifted-register and modified-immediate forms, with their aliases and the
-/// ARM ARM's UNPREDICTABLE register rules. `rm` is the register of the shifted-register form.
+/// ARMv8-A UNPREDICTABLE register rules (R13/SP is permitted; PC is restricted). `rm` is the register of the
+/// shifted-register form.
 fn data_processing_t32(opc: u32, s: bool, rd: Reg, rn: Reg, op2: Operand2, rm: Option<Reg>) -> Op {
     use DpOp::*;
     let (op, compare) = match opc {
@@ -586,12 +583,7 @@ fn data_processing_t32(opc: u32, s: bool, rd: Reg, rn: Reg, op2: Operand2, rm: O
         _ if rd.is_pc() => return Op::Unpredictable,
         _ => op,
     };
-    let sp_arith = matches!(op, Add | Sub | Cmp | Cmn) && rn.index() == 13;
-    let plain_move = op == Mov && !s && op2 == plain(rm.unwrap_or(Reg::PC));
-    if (rd.index() == 13 && !(sp_arith && op != Cmp && op != Cmn) && !plain_move)
-        || (op.uses_rn() && (rn.is_pc() || (rn.index() == 13 && !sp_arith)))
-        || rm.is_some_and(|m| m.is_pc() || (m.index() == 13 && !plain_move))
-    {
+    if (op.uses_rn() && rn.is_pc()) || rm.is_some_and(Reg::is_pc) {
         return Op::Unpredictable;
     }
     dp(op, s, rd, rn, op2)
@@ -627,7 +619,7 @@ fn pkh(hw0: u32, hw1: u32) -> Op {
         return Op::Undefined; // S = 1 or T = 1
     }
     let (rd, rn, rm) = (r(hw1, 8), r(hw0, 0), r(hw1, 0));
-    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+    if rd.is_pc() || rn.is_pc() || rm.is_pc() {
         return Op::Unpredictable;
     }
     Op::Pkh {
@@ -660,14 +652,14 @@ fn plain_binary_imm(hw0: u32, hw1: u32) -> Op {
     match bits(hw0, 8, 4) {
         op @ (0b00000 | 0b01010) => {
             // ADDW and SUBW; Rn = PC is ADR
-            if rd.is_pc() || (rd.index() == 13 && rn.index() != 13) {
+            if rd.is_pc() {
                 return Op::Unpredictable;
             }
             let op = if op == 0 { DpOp::Add } else { DpOp::Sub };
             dp(op, false, rd, rn, Operand2::Imm(imm12))
         }
         op @ (0b00100 | 0b01100) => {
-            if sp_or_pc(rd) {
+            if rd.is_pc() {
                 return Op::Unpredictable;
             }
             let imm16 = ((bits(hw0, 3, 0) << 12) | imm12) as u16;
@@ -678,7 +670,7 @@ fn plain_binary_imm(hw0: u32, hw1: u32) -> Op {
             }
         }
         op @ (0b10100 | 0b11100) => {
-            if sp_or_pc(rd) || sp_or_pc(rn) || lsb + hi > 31 || bit(hw1, 5) {
+            if rd.is_pc() || rn.is_pc() || lsb + hi > 31 || bit(hw1, 5) {
                 return Op::Unpredictable;
             }
             Op::Bfx {
@@ -690,7 +682,7 @@ fn plain_binary_imm(hw0: u32, hw1: u32) -> Op {
             }
         }
         0b10110 => {
-            if sp_or_pc(rd) || rn.index() == 13 || hi < lsb || bit(hw1, 5) {
+            if rd.is_pc() || hi < lsb || bit(hw1, 5) {
                 return Op::Unpredictable;
             }
             let rn = if rn.is_pc() { None } else { Some(rn) };
@@ -705,7 +697,7 @@ fn plain_binary_imm(hw0: u32, hw1: u32) -> Op {
             // SSAT, USAT; with sh = 1 and a zero shift, SSAT16 and USAT16
             let signed = op & 0b01000 == 0;
             let sh = op & 0b00010 != 0;
-            if sp_or_pc(rd) || sp_or_pc(rn) || bit(hw1, 5) {
+            if rd.is_pc() || rn.is_pc() || bit(hw1, 5) {
                 return Op::Unpredictable;
             }
             if sh && lsb == 0 {
@@ -770,7 +762,7 @@ fn load_store_single(hw0: u32, hw1: u32, it: ItState) -> Op {
         let (index, add, wback) = (bit(hw1, 10), bit(hw1, 9), bit(hw1, 8));
         if index && add && !wback {
             // LDRT, STRT and the other unprivileged forms: at PL0 the same access as the offset form
-            if sp_or_pc(rt) {
+            if rt.is_pc() {
                 return Op::Unpredictable;
             }
             return Op::Mem {
@@ -799,7 +791,7 @@ fn load_store_single(hw0: u32, hw1: u32, it: ItState) -> Op {
         }
     } else if bits(hw1, 11, 6) == 0 {
         let rm = r(hw1, 0);
-        if sp_or_pc(rm) {
+        if rm.is_pc() {
             return Op::Unpredictable;
         }
         let offset = MemOffset::Reg {
@@ -832,7 +824,6 @@ fn load_store_single(hw0: u32, hw1: u32, it: ItState) -> Op {
         (true, MemSize::B8 | MemSize::B16, true) if !addr.wback => Op::Hint(Hint::Preload),
         (true, MemSize::B32, true) => branch_in_it(it, op), // LDR PC: an interworking branch
         (_, _, true) => Op::Unpredictable,
-        (_, MemSize::B8 | MemSize::B16, false) if rt.index() == 13 => Op::Unpredictable,
         _ => op,
     }
 }
@@ -901,8 +892,8 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
             index,
             wback,
         };
-        if sp_or_pc(rt)
-            || sp_or_pc(r8)
+        if rt.is_pc()
+            || r8.is_pc()
             || (load && rt == r8)
             || (wback && (rn == rt || rn == r8))
             || (rn.is_pc() && (wback || !load))
@@ -919,7 +910,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
     let op3 = bits(hw1, 7, 4);
     if load && bit(hw0, 7) && op3 <= 0b0001 {
         // TBB and TBH; Rn = PC is the usual form
-        if hw1 & 0xFF00 != 0xF000 || rn.index() == 13 || sp_or_pc(r0) {
+        if hw1 & 0xFF00 != 0xF000 || r0.is_pc() {
             return Op::Unpredictable;
         }
         return branch_in_it(
@@ -938,7 +929,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
         // LDREX and STREX (word), with an 8-bit word offset
         let offset = (bits(hw1, 7, 0) << 2) as u16;
         if load {
-            if sp_or_pc(rt) || bits(hw1, 11, 8) != 0b1111 {
+            if rt.is_pc() || bits(hw1, 11, 8) != 0b1111 {
                 return Op::Unpredictable;
             }
             return Op::LoadExcl {
@@ -950,7 +941,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
                 acquire: false,
             };
         }
-        if sp_or_pc(rt) || sp_or_pc(r8) || r8 == rn || r8 == rt {
+        if rt.is_pc() || r8.is_pc() || r8 == rn || r8 == rt {
             return Op::Unpredictable;
         }
         return Op::StoreExcl {
@@ -972,7 +963,7 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
             if op3 == 0b0110 {
                 return Op::Undefined;
             }
-            if sp_or_pc(rt) || rt2.is_some_and(|t| sp_or_pc(t) || t == rt) {
+            if rt.is_pc() || rt2.is_some_and(|t| t.is_pc() || t == rt) {
                 return Op::Unpredictable;
             }
             Op::LoadExcl {
@@ -989,11 +980,11 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
             if op3 == 0b0110 {
                 return Op::Undefined;
             }
-            if sp_or_pc(rt)
-                || sp_or_pc(r0)
+            if rt.is_pc()
+                || r0.is_pc()
                 || r0 == rn
                 || r0 == rt
-                || rt2.is_some_and(|t| sp_or_pc(t) || t == r0)
+                || rt2.is_some_and(|t| t.is_pc() || t == r0)
             {
                 return Op::Unpredictable;
             }
@@ -1009,8 +1000,8 @@ fn dual_exclusive_table(hw0: u32, hw1: u32, it: ItState) -> Op {
         }
         // LDA*, STL* (10xx); 1011 is unallocated
         (0b10, _) if op3 == 0b1011 => Op::Undefined,
-        (0b10, true) if !sp_or_pc(rt) => Op::LoadAcq { size, rt, rn },
-        (0b10, false) if !sp_or_pc(rt) => Op::StoreRel { size, rt, rn },
+        (0b10, true) if !rt.is_pc() => Op::LoadAcq { size, rt, rn },
+        (0b10, false) if !rt.is_pc() => Op::StoreRel { size, rt, rn },
         (0b10, _) => Op::Unpredictable,
         _ => Op::Undefined,
     }
@@ -1024,7 +1015,7 @@ fn data_processing_register(hw0: u32, hw1: u32, it: ItState) -> Op {
     let (rn, rd, rm) = (r(hw0, 0), r(hw1, 8), r(hw1, 0));
     if op2 == 0 && op1 < 0b1000 {
         // LSL, LSR, ASR, ROR (register)
-        if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+        if rd.is_pc() || rn.is_pc() || rm.is_pc() {
             return Op::Unpredictable;
         }
         let op2 = Operand2::ShiftReg {
@@ -1035,7 +1026,7 @@ fn data_processing_register(hw0: u32, hw1: u32, it: ItState) -> Op {
         return dp(DpOp::Mov, op1 & 1 != 0, rd, R0, op2);
     }
     if op2 & 0b1000 != 0 && op1 <= 0b0101 {
-        if sp_or_pc(rd) || rn.index() == 13 || sp_or_pc(rm) || bit(hw1, 6) {
+        if rd.is_pc() || rm.is_pc() || bit(hw1, 6) {
             return Op::Unpredictable;
         }
         let (signed, size, dual) = match op1 {
@@ -1061,8 +1052,8 @@ fn data_processing_register(hw0: u32, hw1: u32, it: ItState) -> Op {
         return parallel(hw0, hw1);
     }
     if op1 & 0b1100 == 0b1000 && op2 & 0b1100 == 0b1000 {
-        let pc_bad = sp_or_pc(rd) || sp_or_pc(rm);
-        let three_bad = pc_bad || sp_or_pc(rn);
+        let pc_bad = rd.is_pc() || rm.is_pc();
+        let three_bad = pc_bad || rn.is_pc();
         return match (op1 & 3, op2 & 3) {
             (0b00 | 0b10, _) if three_bad => Op::Unpredictable,
             (0b00, op) => Op::QArith {
@@ -1088,7 +1079,7 @@ fn data_processing_register(hw0: u32, hw1: u32, it: ItState) -> Op {
     }
     if op1 & 0b1110 == 0b1100 && op2 & 0b1100 == 0b1000 {
         // CRC32 and CRC32C (ARMv8): op1 = 110C, op2 = 10 sz
-        if it.in_it() || op2 & 0b11 == 0b11 || sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+        if it.in_it() || op2 & 0b11 == 0b11 || rd.is_pc() || rn.is_pc() || rm.is_pc() {
             return Op::Unpredictable;
         }
         return Op::Crc32 {
@@ -1123,7 +1114,7 @@ fn parallel(hw0: u32, hw1: u32) -> Op {
         _ => return Op::Undefined,
     };
     let (rd, rn, rm) = (r(hw1, 8), r(hw0, 0), r(hw1, 0));
-    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) {
+    if rd.is_pc() || rn.is_pc() || rm.is_pc() {
         return Op::Unpredictable;
     }
     Op::Parallel {
@@ -1149,7 +1140,7 @@ fn multiply_32(hw0: u32, hw1: u32) -> Op {
         0b01 => (Some(ra), true),
         _ => return Op::Undefined,
     };
-    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) || ra.is_some_and(|a| a.index() == 13) {
+    if rd.is_pc() || rn.is_pc() || rm.is_pc() || ra.is_some_and(Reg::is_pc) {
         return Op::Unpredictable;
     }
     Op::Mul {
@@ -1165,12 +1156,9 @@ fn multiply_32(hw0: u32, hw1: u32) -> Op {
 /// The halfword, dual and most-significant-word multiplies and `USAD8`: `multiply_32` with op1 (hw0 6:4) nonzero.
 /// `ra` = PC is the form without accumulation.
 fn signed_multiply_32(op1: u32, op2: u32, rd: Reg, rn: Reg, rm: Reg, ra: Reg) -> Op {
-    if sp_or_pc(rd) || sp_or_pc(rn) || sp_or_pc(rm) || ra.index() == 13 {
-        return Op::Unpredictable;
-    }
     let acc = if ra.is_pc() { None } else { Some(ra) };
     let flag = op2 & 1 != 0; // M (swap, or the top half of rm) or R (round)
-    match (op1, op2) {
+    let op = match (op1, op2) {
         (0b001, _) => Op::MulHalf {
             rd,
             rn,
@@ -1202,7 +1190,7 @@ fn signed_multiply_32(op1: u32, op2: u32, rd: Reg, rn: Reg, rm: Reg, ra: Reg) ->
             sub: false,
             round: flag,
         },
-        (0b110, 0b00 | 0b01) if acc.is_none() => Op::Unpredictable,
+        (0b110, 0b00 | 0b01) if acc.is_none() => return Op::Unpredictable,
         (0b110, 0b00 | 0b01) => Op::MulHigh {
             rd,
             rn,
@@ -1217,8 +1205,12 @@ fn signed_multiply_32(op1: u32, op2: u32, rd: Reg, rn: Reg, rm: Reg, ra: Reg) ->
             rm,
             ra: acc,
         },
-        _ => Op::Undefined,
+        _ => return Op::Undefined,
+    };
+    if rd.is_pc() || rn.is_pc() || rm.is_pc() {
+        return Op::Unpredictable;
     }
+    op
 }
 
 fn long_multiply_divide(hw0: u32, hw1: u32) -> Op {
@@ -1232,7 +1224,7 @@ fn long_multiply_divide(hw0: u32, hw1: u32) -> Op {
             if bits(hw1, 15, 12) != 0b1111 {
                 return Op::Undefined;
             }
-            if sp_or_pc(rdhi) || sp_or_pc(rn) || sp_or_pc(rm) {
+            if rdhi.is_pc() || rn.is_pc() || rm.is_pc() {
                 return Op::Unpredictable;
             }
             return Op::Div {
@@ -1263,14 +1255,14 @@ fn long_multiply_divide(hw0: u32, hw1: u32) -> Op {
                 (0b110, 0b0110) => Op::Umaal { rdlo, rdhi, rn, rm },
                 _ => return Op::Undefined,
             };
-            if sp_or_pc(rdlo) || sp_or_pc(rdhi) || sp_or_pc(rn) || sp_or_pc(rm) || rdhi == rdlo {
+            if rdlo.is_pc() || rdhi.is_pc() || rn.is_pc() || rm.is_pc() || rdhi == rdlo {
                 return Op::Unpredictable;
             }
             return op;
         }
         _ => return Op::Undefined,
     };
-    if sp_or_pc(rdlo) || sp_or_pc(rdhi) || sp_or_pc(rn) || sp_or_pc(rm) || rdhi == rdlo {
+    if rdlo.is_pc() || rdhi.is_pc() || rn.is_pc() || rm.is_pc() || rdhi == rdlo {
         return Op::Unpredictable;
     }
     Op::MulLong {
@@ -1400,7 +1392,7 @@ fn misc_control(hw0: u32, hw1: u32, it: ItState) -> Op {
     if hw0 & 0xFFF0 == 0xF3C0 && hw1 == 0x8F00 {
         // BXJ: ARMv8 has the trivial Jazelle implementation, in which BXJ is BX
         let rm = r(hw0, 0);
-        return if sp_or_pc(rm) {
+        return if rm.is_pc() {
             Op::Unpredictable
         } else {
             branch_in_it(it, Op::BranchReg { rm, link: false })
@@ -1417,8 +1409,8 @@ fn misc_control(hw0: u32, hw1: u32, it: ItState) -> Op {
     }
     if hw0 & 0xFFEF == 0xF3EF && hw1 & 0xF0FF == 0x8000 {
         let rd = r(hw1, 8);
-        return if bit(hw0, 4) || sp_or_pc(rd) {
-            Op::Unpredictable // MRS SPSR at PL0, or Rd = SP or PC
+        return if bit(hw0, 4) || rd.is_pc() {
+            Op::Unpredictable // MRS SPSR at PL0, or Rd = PC
         } else {
             Op::Mrs { rd }
         };
@@ -1427,7 +1419,7 @@ fn misc_control(hw0: u32, hw1: u32, it: ItState) -> Op {
         let (mask, rn) = (bits(hw1, 11, 8), r(hw0, 0));
         return if mask & 0b10 != 0 {
             Op::Unknown // the CPSR x field, which holds the E bit
-        } else if bit(hw0, 4) || mask == 0 || sp_or_pc(rn) {
+        } else if bit(hw0, 4) || mask == 0 || rn.is_pc() {
             Op::Unpredictable
         } else {
             Op::Msr {

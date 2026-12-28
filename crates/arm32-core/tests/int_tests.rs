@@ -457,7 +457,19 @@ fn integer_unallocated_and_unpredictable() {
             Unpredictable,
             "ssat r1, #0x1, r2 with hw1 bit 5 set",
         ),
-        (0xFB12, 0xD103, Unpredictable, "smlabb r1, r2, r3, sp"),
+        (
+            0xFB12,
+            0xD103,
+            Op::MulHalf {
+                rd: r(1),
+                rn: r(2),
+                rm: r(3),
+                ra: Some(Reg::SP),
+                n_top: false,
+                m_top: false,
+            },
+            "smlabb r1, r2, r3, sp",
+        ),
         (0xFB62, 0xF103, Unpredictable, "smmls r1, r2, r3, pc"),
         (
             0xFB72,
@@ -467,7 +479,24 @@ fn integer_unallocated_and_unpredictable() {
         ),
         (0xFBE3, 0x2264, Unpredictable, "umaal r2, r2, r3, r4"),
         (0xF852, 0xFE04, Unpredictable, "ldrt pc, [r2, #4]"),
-        (0xF852, 0xDE04, Unpredictable, "ldrt sp, [r2, #4]"),
+        (
+            0xF852,
+            0xDE04,
+            Op::Mem {
+                load: true,
+                size: MemSize::B32,
+                signed: false,
+                rt: Reg::SP,
+                addr: Addressing {
+                    rn: r(2),
+                    offset: MemOffset::Imm(4),
+                    add: true,
+                    index: true,
+                    wback: false,
+                },
+            },
+            "ldrt sp, [r2, #4]",
+        ),
         (0xE810, 0xC000, Unpredictable, "rfedb r0"),
         (0xE80D, 0xC013, Unpredictable, "srsdb sp, #0x13"),
         (0xF3DE, 0x8F00, Unpredictable, "eret"),
@@ -517,4 +546,8 @@ fn integer_unallocated_and_unpredictable() {
         decode_t32(0xF3C3, 0x8F00, 0, ItState(0x04)).op,
         Unpredictable
     ); // `itt eq`, first of two
+    // Opcode allocation precedes PC operand checks in signed_multiply / signed_multiply_32
+    assert_eq!(decode_a32(0xE720_F010, 0x1000).op, Undefined);
+    assert_eq!(decode_a32(0xE72F_F010, 0x1000).op, Undefined);
+    assert_eq!(decode_t32(0xFB22, 0xFF23, 0, ItState::NONE).op, Undefined); // op1 = 010, op2 = 10 (unallocated), Rd = PC
 }

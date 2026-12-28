@@ -6,8 +6,8 @@
 //! instruction is the A32 word with condition AL, or with condition 1111 for the ARMv8 forms.
 //!
 //! The Advanced SIMD instructions that share the transfer space (`VDUP` from a core register, and the lane moves of
-//! every size) are decoded here too. `FLDMX`/`FSTMX` decode as [`Op::Unknown`]. At PL0 only FPSCR is
-//! reachable through `VMRS`/`VMSR`; the other system registers are UNDEFINED (spec §2).
+//! every size) are decoded here too. `FLDMX`/`FSTMX` decode as [`Op::Unknown`]. `VMRS`/`VMSR` carry the 4-bit FP
+//! system register index so the EL0 check (`reg != 1`, i.e. not FPSCR) runs only when the predicate passes.
 
 use super::{Addressing, BlockMode, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, Op};
 use crate::isa::{Cond, Reg};
@@ -82,7 +82,7 @@ pub const fn vfp_expand_imm(imm8: u8, size: FpSize) -> u64 {
 }
 
 /// Decodes a word of the conditional VFP space: coprocessor 10 or 11, bits 27:24 = 110x or 1110. `t32` applies the
-/// T32 rules (SP is not a valid core register; `VSTR` and `VLDM` may not use PC as the base).
+/// T32 rules (`VSTR` and `VLDM` may not use PC as the base; ARMv8-A allows SP as a core register).
 pub(super) fn decode(w: u32, t32: bool) -> Op {
     if bits(w, 27, 24) == 0b1110 {
         if bit(w, 4) {
@@ -287,9 +287,9 @@ fn other_data_processing(w: u32, size: FpSize) -> Op {
     }
 }
 
-/// A core register that a VFP transfer may not use: PC, and in T32 also SP.
-const fn bad_core(rt: Reg, t32: bool) -> bool {
-    rt.is_pc() || (t32 && rt.index() == 13)
+/// A core register that a VFP transfer may not use: PC (ARMv8-A allows SP in T32).
+const fn bad_core(rt: Reg, _t32: bool) -> bool {
+    rt.is_pc()
 }
 
 fn transfer_32(w: u32, t32: bool) -> Op {
@@ -308,21 +308,24 @@ fn transfer_32(w: u32, t32: bool) -> Op {
                 }
             }
             0b111 => {
-                if bits(w, 19, 16) != 0b0001 {
-                    return Op::Undefined; // FPSID, FPEXC and MVFR* are not accessible at PL0
-                }
+                let sysreg = bits(w, 19, 16) as u8;
                 if to_core {
                     if rt.is_pc() {
-                        Op::Vmrs { rt: None }
-                    } else if t32 && rt.index() == 13 {
-                        Op::Unpredictable
+                        if sysreg == 1 {
+                            Op::Vmrs { reg: 1, rt: None }
+                        } else {
+                            Op::Unpredictable
+                        }
                     } else {
-                        Op::Vmrs { rt: Some(rt) }
+                        Op::Vmrs {
+                            reg: sysreg,
+                            rt: Some(rt),
+                        }
                     }
-                } else if bad_core(rt, t32) {
+                } else if rt.is_pc() {
                     Op::Unpredictable
                 } else {
-                    Op::Vmsr { rt }
+                    Op::Vmsr { reg: sysreg, rt }
                 }
             }
             _ => Op::Undefined,

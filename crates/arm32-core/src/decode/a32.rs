@@ -10,8 +10,9 @@
 //! `MRS`/`MSR` and the user-bank and exception-return `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB` (gone in ARMv8)
 //! are UNDEFINED.
 //!
-//! Should-be-zero and should-be-one bits (`(0)` and `(1)` in the ARM ARM) are not checked: an encoding that breaks
-//! them is CONSTRAINED UNPREDICTABLE, and the decoder takes the instruction its other bits name.
+//! Should-be-zero and should-be-one bits (`(0)` and `(1)` in the ARM ARM) are mostly not checked: an encoding that
+//! breaks them is CONSTRAINED UNPREDICTABLE, and the decoder takes the instruction its other bits name. Exceptions:
+//! [`super::vfp`] checks the `(0)` bits on `VMOV (immediate)` and `VCMP #0`.
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
@@ -838,11 +839,8 @@ fn signed_multiply(w: u32) -> Op {
     let (rd, ra, rm, rn) = (reg(w, 16), reg(w, 12), reg(w, 8), reg(w, 0));
     let op2 = bits(w, 7, 5);
     let flag = bit(w, 5); // M (swap) or R (round)
-    if rd.is_pc() || rm.is_pc() || rn.is_pc() {
-        return Op::Unpredictable;
-    }
     let acc = if ra.is_pc() { None } else { Some(ra) };
-    match (bits(w, 24, 20), op2 >> 1) {
+    let op = match (bits(w, 24, 20), op2 >> 1) {
         (0b10000, sub @ (0b00 | 0b01)) => Op::MulDual {
             rd,
             rn,
@@ -885,8 +883,12 @@ fn signed_multiply(w: u32) -> Op {
                 round: flag,
             }
         }
-        _ => Op::Undefined,
+        _ => return Op::Undefined,
+    };
+    if rd.is_pc() || rm.is_pc() || rn.is_pc() {
+        return Op::Unpredictable;
     }
+    op
 }
 
 fn block_transfer(w: u32) -> Op {

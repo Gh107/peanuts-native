@@ -986,12 +986,16 @@ pub enum Op {
         lane: u8,
         signed: bool,
     },
-    /// `VMRS Rt, FPSCR`; `rt` = `None` is `VMRS APSR_nzcv, FPSCR`.
+    /// `VMRS Rt, <reg>`; `reg` is the 4-bit FP system register (`1` = FPSCR; other values trap UNDEFINED at EL0 only
+    /// when the predicate passes). `rt` = `None` is `VMRS APSR_nzcv, FPSCR`.
     Vmrs {
+        reg: u8,
         rt: Option<Reg>,
     },
-    /// `VMSR FPSCR, Rt` (spec §4.6: the value is masked by `FPSCR_MASK`).
+    /// `VMSR <reg>, Rt`; `reg` is the 4-bit FP system register (`1` = FPSCR; other values trap UNDEFINED at EL0 only
+    /// when the predicate passes). For FPSCR, the value is masked by `FPSCR_MASK` (spec §4.6).
     Vmsr {
+        reg: u8,
         rt: Reg,
     },
     /// `VLDR` and `VSTR`: an immediate offset, never writeback. `rn` = PC reads [`DecodedInsn::literal_base`].
