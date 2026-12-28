@@ -452,11 +452,21 @@ pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const 
     let ovr = if val.is_null() {
         None
     } else {
-        Some(unsafe { CStr::from_ptr(val) }.to_string_lossy().into_owned())
+        Some(
+            unsafe { CStr::from_ptr(val) }
+                .to_string_lossy()
+                .into_owned(),
+        )
     };
     if let Ok(mut guard) = global_store().write() {
         guard.set_override(k, ovr.as_deref());
     }
+}
+
+/// Restart-only size override for the blocks shared by Vulkan images.
+pub fn imgmem_block_mb() -> i32 {
+    static MB: OnceLock<i32> = OnceLock::new();
+    *MB.get_or_init(|| get_var("DM_VK_IMGMEM_BLOCK_MB").map_or(0, |v| atoi(&v).max(0)))
 }
 
 #[cfg(test)]
