@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! AArch64 entry trampoline, exit routine and indirect-branch dispatcher (spec §3.2-§3.4, §5.3).
+//! AArch64 entry trampoline, exit routine and indirect-branch dispatcher (arm32.md §3.2-§3.4, §5.3).
 //!
-//! Both the differential test runner and `rt-arm32` share this single copy.
+//! The differential test runner, and the runtime crate `rt-arm32` later, share this single copy.
 //! Zero C or assembly files live under `engine/`.
 
 use crate::state::{GuestState, HaltReason};
 
-/// Entry into translated AArch32 code from Rust. Requires `ctx.it_state == 0` (spec §3.2).
+/// Entry into translated AArch32 code from Rust. Requires `ctx.it_state == 0` (arm32.md §3.2).
 ///
 /// If `ctx.dispatcher` or `ctx.exit_stub` is 0, fills them with [`dispatcher_addr`] and [`exit_stub_addr`].
 ///
 /// # Safety
 ///
 /// Keep all reachable runtime resources live for the entire call. The hash table must match
-/// `hash_shift` and include the overflow slots (§5.1). Any reachable ring must be writable,
-/// private to this thread and initialized with a valid byte index (§5.2). All reachable host
-/// targets, including nonzero stub overrides, must be trusted executable code obeying §3.
+/// `hash_shift` and include the overflow slots (arm32.md §5.1). Any reachable ring must be writable,
+/// private to this thread and initialized with a valid byte index (arm32.md §5.2). All reachable host
+/// targets, including nonzero stub overrides, must be trusted executable code obeying arm32.md §3.
 /// The guest window and fault handling must cover all guest accesses. Respect Rust aliasing
 /// and synchronization rules for the context and all mapped memory throughout execution.
 ///
@@ -33,7 +33,7 @@ pub unsafe fn enter(ctx: &mut GuestState) -> HaltReason {
 
 /// [`enter`] through a raw pointer, so that another thread can ask for a stop while translated code runs: it may
 /// write `halt_req` during the call, and only with an atomic store (`AtomicU32::from_ptr` on
-/// `&raw mut (*ctx).halt_req`); translated code polls it (spec §3.5).
+/// `&raw mut (*ctx).halt_req`); translated code polls it (arm32.md §3.5).
 ///
 /// # Safety
 ///
@@ -48,7 +48,7 @@ pub unsafe fn enter_raw(ctx: *mut GuestState) -> HaltReason {
         assert_eq!(
             (*ctx).it_state,
             0,
-            "cannot enter translated code inside an IT block (spec §3.2)"
+            "cannot enter translated code inside an IT block (arm32.md §3.2)"
         );
         if (*ctx).dispatcher == 0 {
             (*ctx).dispatcher = dispatcher_addr();
@@ -62,19 +62,19 @@ pub unsafe fn enter_raw(ctx: *mut GuestState) -> HaltReason {
     HaltReason::from_u32(raw).expect("trampoline returned invalid HaltReason")
 }
 
-/// Address of the dispatcher entry point (`ctx.dispatcher`, spec §5.3).
+/// Address of the dispatcher entry point (`ctx.dispatcher`, arm32.md §5.3).
 #[cfg(target_arch = "aarch64")]
 pub fn dispatcher_addr() -> u64 {
     pn_arm32_trampoline_dispatch as *const () as usize as u64
 }
 
-/// Address of the exit routine (`ctx.exit_stub`, spec §3.4).
+/// Address of the exit routine (`ctx.exit_stub`, arm32.md §3.4).
 #[cfg(target_arch = "aarch64")]
 pub fn exit_stub_addr() -> u64 {
     pn_arm32_trampoline_exit as *const () as usize as u64
 }
 
-/// Address of the restore half of the exit routine, used by the fault handler (spec §3.6).
+/// Address of the restore half of the exit routine, used by the fault handler (arm32.md §3.6).
 #[cfg(target_arch = "aarch64")]
 pub fn restore_stub_addr() -> u64 {
     pn_arm32_trampoline_restore as *const () as usize as u64
@@ -116,7 +116,7 @@ macro_rules! def_trampoline {
             "str  x16, [x19, #0x1C8]",
             "mrs  x16, fpcr",
             "str  x16, [x19, #0x1D0]",
-            // Load runtime registers (spec §3.2).
+            // Load runtime registers (arm32.md §3.2).
             "ldr  x28, [x19, #0x180]", // guest_base
             "ldr  x20, [x19, #0x188]", // hash_table
             "ldr  x22, [x19, #0x190]", // ring
@@ -199,8 +199,8 @@ macro_rules! def_trampoline {
             "orr  w25, w25, w16",
             "str  w25, [x19, #0x048]",
             concat!($pfx, "pn_arm32_trampoline_restore:"),
-            // Fault handler enters here after copying guest state into ctx (spec §3.6). Both paths clear the
-            // exclusive monitor (spec §3.4 step 6, CO-01).
+            // Fault handler enters here after copying guest state into ctx (arm32.md §3.6). Both paths clear the
+            // exclusive monitor (arm32.md §3.4 step 6, CO-01).
             "clrex",
             "ldr  w0,  [x19, #0x068]",
             "ldr  x16, [x19, #0x1D0]",
@@ -221,7 +221,7 @@ macro_rules! def_trampoline {
             "ret",
             ".p2align 4",
             concat!($pfx, "pn_arm32_trampoline_dispatch:"),
-            // Flag-preserving dispatcher with poll point and 8 probes (spec §5.3).
+            // Flag-preserving dispatcher with poll point and 8 probes (arm32.md §5.3).
             "ldr  w17, [x19, #0x1B0]",
             "cbnz w17, 4f",
             "movz w17, #0x79B1",

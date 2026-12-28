@@ -6,7 +6,7 @@
 //!
 //! Everything the runtime also needs (the decoder, guest state, IR, interpreter and artifact reader) is in
 //! [`arm32_core`]; this crate holds only what runs at Prepare: [`discover`], [`opt`], [`emit_a64`], [`dispatch`],
-//! [`codegen`] and [`artifact`] today, and in a later phase `layout`.
+//! [`codegen`] and [`artifact`] today, and later `layout`.
 
 pub mod artifact;
 pub mod codegen;

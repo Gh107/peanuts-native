@@ -2,8 +2,9 @@
 
 The shared core of the AArch32 engine (issue #3984): what Prepare and the runtime both need, defined once. Today it has
 the guest's ISA types, `GuestState`, the A32/T32 decoder, block builder, IR, lowering, interpreter, software FP, the
-NEON evaluator, the artifact reader and hash table builder (`format`, spec §5.1 and §6) and the AArch64 entry
-trampoline, exit routine and dispatcher (`trampoline`, spec §3 and §5.3).
+NEON evaluator, the artifact reader and hash table builder (`format`,
+[arm32.md](../../peanuts-docs/development/core/arm32.md) §5.1 and §6) and the AArch64 entry trampoline, exit routine and
+dispatcher (`trampoline`, §3 and §5.3).
 
 | | |
 |---|---|

@@ -337,7 +337,7 @@ fn split_flag_masks_translate() {
     }
 }
 
-/// A binding takes precedence over a block at its key (spec §6.6), repeated identical
+/// A binding takes precedence over a block at its key (arm32.md §6.6), repeated identical
 /// bindings collapse to one, and conflicting or invalid bindings are refused.
 #[test]
 fn hle_bindings_take_precedence_and_are_normalized() {
@@ -660,7 +660,7 @@ mod hw {
 
     // `pn_test_x24_enter(ctx)` is an AAPCS64 function: it saves the caller's x24 itself, sets the sentinel and
     // calls the shared trampoline, so no Rust inline assembly block changes x24 behind the compiler. The exit and
-    // dispatch probes, installed through `ctx.exit_stub` and `ctx.dispatcher` (spec §3.4, §5.3), record x24 inside
+    // dispatch probes, installed through `ctx.exit_stub` and `ctx.dispatcher` (arm32.md §3.4, §5.3), record x24 inside
     // CODE before the trampoline restores the caller's registers. They touch only registers that are scratch at
     // those points (x15 at exit, x17 and x26 in the dispatcher) and no flags.
     core::arch::global_asm!(
@@ -719,7 +719,7 @@ mod hw {
         X24_BAD.store(0, Ordering::SeqCst);
         ctx.exit_stub = pn_test_x24_exit as *const () as usize as u64;
         ctx.dispatcher = pn_test_x24_dispatch as *const () as usize as u64;
-        // SAFETY: the caller's guarantees for `enter`; the probes obey §3 at their entry points.
+        // SAFETY: the caller's guarantees for `enter`; the probes obey arm32.md §3 at their entry points.
         let raw = unsafe { pn_test_x24_enter(ctx as *mut GuestState) };
         Probe {
             reason: HaltReason::from_u32(raw).expect("halt reason"),
@@ -909,7 +909,7 @@ mod hw {
         (s_jit, jit_data)
     }
 
-    /// The relaxed B.cond goes to 0x41004 when Z is clear and falls through to
+    /// Run natively: the relaxed B.cond goes to 0x41004 when Z is clear and falls through to
     /// 0x1004 when Z is set.
     #[test]
     fn far_conditional_branch_matches_interp() {
@@ -921,7 +921,7 @@ mod hw {
         }
     }
 
-    /// `SetNzcv` with mask N|C (0b1010) writes N and C from the value and keeps Z
+    /// Run natively: `SetNzcv` with mask N|C (0b1010) writes N and C from the value and keeps Z
     /// and V, for every starting NZCV.
     #[test]
     fn split_flag_mask_runs() {
@@ -990,7 +990,7 @@ mod hw {
         }
     }
 
-    /// 45 `ADC r0, r1, r2` with unread NZCV results.
+    /// Run natively: 45 `ADC r0, r1, r2` with unread NZCV results.
     #[test]
     fn many_unread_results_match_interp() {
         let mut ws = vec![0xE0A1_0002u32; 45];
@@ -1323,7 +1323,7 @@ mod hw {
 
     #[test]
     fn a32_dsp_sat_and_qarith_match_interp() {
-        // carry-over: new vector 6 (CO-06: Q flag set by SSAT/USAT/QArith)
+        // carry-over: #3624 (CO-06: Q flag set by SSAT/USAT/QArith)
         let code = words(&[
             0xE6A7_0011, // ssat r0, #8, r1
             0xE6E8_2011, // usat r2, #8, r1
@@ -1427,7 +1427,7 @@ mod hw {
 
     #[test]
     fn a32_dsp_multiplies_match_interp() {
-        // carry-over: new vector 6 (CO-06: SMLAxy sets Q)
+        // carry-over: #3624 (CO-06: SMLAxy sets Q)
         let code = words(&[
             0xE160_0281, // smulbb r0, r1, r2
             0xE103_4281, // smlabb r3, r1, r2, r4
@@ -1897,7 +1897,7 @@ mod hw {
 
     #[test]
     fn a32_neon_float_and_fp_mode_switch_match_interp() {
-        // carry-over: CO-03 (VRECPS/VRSQRTS Inf*0/denorm & rounded product), V16 (FP mode switching in same block)
+        // carry-over: CO-03 (VRECPS/VRSQRTS Inf*0/denorm & rounded product), CO-07 (FP mode switching in one block)
         let code = words(&[
             0xEE30_2A20, // vadd.f32 s4, s0, s1 (VFP mode!)
             0xF204_2D46, // vadd.f32 q1, q2, q3 (switches to NEON-std)

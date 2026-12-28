@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! Deterministic writer for AOT artifact format v1 (`PNA32XL\0`, spec §6).
+//! Deterministic writer for AOT artifact format v1 (`PNA32XL\0`, arm32.md §6).
 
 use arm32_core::format::{
     ARTIFACT_FORMAT, ARTIFACT_MAGIC, CODE_ALIGN, EntryRecord, FallbackRecord, HEADER_SIZE, Header,
@@ -28,7 +28,7 @@ pub struct ArtifactInput<'a> {
     pub hles: &'a [HleRecord],
     /// NUL-terminated strings referenced by `name_off` fields.
     pub strings: &'a [u8],
-    /// Canonical SHA-256 digest of translation options (spec §6.1).
+    /// Canonical SHA-256 digest of translation options (arm32.md §6.1).
     pub options_digest: [u8; 32],
     /// Header `flags` (e.g. `FLAG_HAS_T32`).
     pub flags: u32,
@@ -38,7 +38,7 @@ fn align_up(v: usize, align: usize) -> usize {
     (v + (align - 1)) & !(align - 1)
 }
 
-/// Serializes an artifact buffer deterministically (spec §6.1, §6.7).
+/// Serializes an artifact buffer deterministically (arm32.md §6.1, §6.7).
 pub fn write_artifact(input: &ArtifactInput<'_>) -> Vec<u8> {
     // Sort every table as specified for byte-identical determinism; MODULES stays in load order.
     let mut layouts = input.layouts.to_vec();

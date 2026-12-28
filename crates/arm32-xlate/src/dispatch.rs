@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! Control-flow, exit, poll, return-ring and HLE-stub code sequences emitted by `codegen.rs` (spec §3.3, §3.5,
+//! Control-flow, exit, poll, return-ring and HLE-stub code sequences emitted by `codegen.rs` (arm32.md §3.3, §3.5,
 //! §5.2, §6.3, §6.6).
 //!
 //! Every helper preserves host `NZCV`, `x18`, `x24` and `sp`.
@@ -17,7 +17,7 @@ const OFF_EXIT_STUB: u32 = 0x1A0;
 /// Offset of `GuestState::halt_req` (`0x1B0`).
 const OFF_HALT_REQ: u32 = 0x1B0;
 
-/// Emits `exit_common` at offset 0 of `CODE` (spec §6.3) and pads to 16 bytes with zero words.
+/// Emits `exit_common` at offset 0 of `CODE` (arm32.md §6.3) and pads to 16 bytes with zero words.
 pub fn emit_exit_common(e: &mut Emitter) -> Label {
     let label = e.new_label();
     e.bind(label);
@@ -28,7 +28,7 @@ pub fn emit_exit_common(e: &mut Emitter) -> Label {
     label
 }
 
-/// Loads the exit word (`w16`, `w17`, `w25`, spec §3.3) and branches to `exit_common`.
+/// Loads the exit word (`w16`, `w17`, `w25`, arm32.md §3.3) and branches to `exit_common`.
 pub fn emit_halt(
     e: &mut Emitter,
     exit_common: Label,
@@ -71,14 +71,14 @@ pub fn emit_poll_halt_key_in_w16(e: &mut Emitter, exit_common: Label) {
     emit_branch_exit(e, exit_common);
 }
 
-/// Emits a flag-free poll point check (`ldr w17, [x19, #0x1B0]; cbnz w17, poll_stub`, spec §3.5).
+/// Emits a flag-free poll point check (`ldr w17, [x19, #0x1B0]; cbnz w17, poll_stub`, arm32.md §3.5).
 pub fn emit_poll_check(e: &mut Emitter, poll_stub: Label) {
     e.ldr(false, W17, X19, OFF_HALT_REQ);
     e.cbnz(false, W17, poll_stub);
 }
 
 /// Emits the call prefix that sets `lr = ret_key`, checks the poll point, and pushes `(ret_key, ret_label)` onto the
-/// return-address ring (spec §5.2). Preserves `w16` (for `CallIndirect`) and `NZCV`.
+/// return-address ring (arm32.md §5.2). Preserves `w16` (for `CallIndirect`) and `NZCV`.
 pub fn emit_call_push_ring(e: &mut Emitter, ret_key: u32, ret_label: Label, poll_stub: Label) {
     e.mov_imm32(W14, ret_key);
     emit_poll_check(e, poll_stub);
@@ -90,7 +90,7 @@ pub fn emit_call_push_ring(e: &mut Emitter, ret_key: u32, ret_label: Label, poll
     e.str_uxtw(true, X25, X17, W23);
 }
 
-/// Emits the return-address ring check and branch for target key in `w16` (zero-extended in `x16`, spec §5.2).
+/// Emits the return-address ring check and branch for target key in `w16` (zero-extended in `x16`, arm32.md §5.2).
 /// Falls through to `br x27` (dispatcher) on a miss. Preserves `NZCV`.
 pub fn emit_return_ring(e: &mut Emitter, poll_stub: Label) {
     // A full ring can hit forever after wrap. Poll before consuming the prediction.
@@ -113,7 +113,7 @@ pub fn emit_indirect_dispatch(e: &mut Emitter) {
     e.br(X27);
 }
 
-/// Emits an HLE exit stub (spec §6.6).
+/// Emits an HLE exit stub (arm32.md §6.6).
 pub fn emit_hle_stub(e: &mut Emitter, exit_common: Label, key: u32, id: u32) {
     emit_halt(e, exit_common, HaltReason::Hle, id, key, ItState::NONE);
 }

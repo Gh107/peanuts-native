@@ -37,7 +37,7 @@ pub const X14: Reg = Reg(14);
 pub const X15: Reg = Reg(15);
 pub const X16: Reg = Reg(16);
 pub const X17: Reg = Reg(17);
-// x18 is reserved on Apple platforms (spec §3.1) and intentionally omitted from named constants.
+// x18 is reserved on Apple platforms (arm32.md §3.1) and intentionally omitted from named constants.
 pub const X19: Reg = Reg(19);
 pub const X20: Reg = Reg(20);
 pub const X21: Reg = Reg(21);
@@ -432,7 +432,7 @@ impl Emitter {
         self.labels[label.0].map(|w| (w as i64 - self.words.len() as i64) * 4)
     }
 
-    /// Places veneers for forward fixups that could fall out of reach before the next island (spec §6.3). Call it
+    /// Places veneers for forward fixups that could fall out of reach before the next island (arm32.md §6.3). Call it
     /// only where at most `reserve_bytes` are emitted before the next call or [`Emitter::finish`]. Emits nothing
     /// when no fixup is at risk; otherwise a `B` over the island, then one veneer `B label` per label at risk, each
     /// itself a forward fixup that a later island may relay again (so B's ±128 MiB chains). A veneer needs no
@@ -1183,7 +1183,7 @@ impl Emitter {
     }
 
     /// `ADR xRd, target`. A bound target beyond ±1 MiB becomes `ADRP xRd; ADD xRd, xRd, #lo12`, which assumes
-    /// the buffer starts on a 4 KiB boundary (CODE is mapped at a page boundary, spec §6.1).
+    /// the buffer starts on a 4 KiB boundary (CODE is mapped at a page boundary, arm32.md §6.1).
     pub fn adr(&mut self, rd: Reg, target: Label) {
         if let Some(d) = self.back_distance(target).filter(|&d| d < -REACH_ADR) {
             let here = self.offset_bytes() as i64;

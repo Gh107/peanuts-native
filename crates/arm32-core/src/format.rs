@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! AOT artifact format v1 (`PNA32XL\0`, spec §6) and deterministic indirect-branch hash table builder (spec §5.1).
+//! AOT artifact format v1 (`PNA32XL\0`, arm32.md §6) and deterministic indirect-branch hash table builder
+//! (arm32.md §5.1).
 //!
 //! Prepare (`arm32-xlate`) writes artifacts; the runtime (`rt-arm32`) parses and validates them with
 //! [`ArtifactView::parse`] and [`ArtifactView::verify_modules`], then builds the in-memory hash table via
@@ -17,7 +18,7 @@ pub const ARTIFACT_MAGIC: [u8; 8] = *b"PNA32XL\0";
 pub const ARTIFACT_FORMAT: u32 = 1;
 /// Size of the fixed artifact header in bytes.
 pub const HEADER_SIZE: u32 = 0x80;
-/// Runtime/translator ABI version (spec §2, §3, §5).
+/// Runtime/translator ABI version (arm32.md §2, §3, §5).
 pub const XLATE_ABI: u32 = 1;
 /// Translator output revision; bump on any change to emitted code or layout.
 pub const XLATE_REVISION: u32 = 5;
@@ -34,7 +35,7 @@ pub const SECTION_ENTRY_SIZE: usize = 24;
 /// Number of sections in artifact v1.
 pub const SECTION_COUNT: usize = 8;
 
-/// Multiplicative hash constant for the indirect-branch table (spec §5.1).
+/// Multiplicative hash constant for the indirect-branch table (arm32.md §5.1).
 pub const HASH_MUL: u32 = 0x9E37_79B1;
 /// Maximum probe window length (and overflow slot count) for the hash table.
 pub const HASH_PROBES: usize = 8;
@@ -50,7 +51,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// Artifact section kinds, in ascending order (spec §6.1).
+/// Artifact section kinds, in ascending order (arm32.md §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum SectionKind {
@@ -104,7 +105,7 @@ impl SectionKind {
     }
 }
 
-/// Artifact header (`0x80` bytes, little-endian, spec §6.1).
+/// Artifact header (`0x80` bytes, little-endian, arm32.md §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
     pub magic: [u8; 8],
@@ -169,7 +170,7 @@ impl Header {
     }
 }
 
-/// One 24-byte section table entry (spec §6.1).
+/// One 24-byte section table entry (arm32.md §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionEntry {
     pub kind: u32,
@@ -201,7 +202,7 @@ impl SectionEntry {
     }
 }
 
-/// One 64-byte `MODULES` record (spec §6.2).
+/// One 64-byte `MODULES` record (arm32.md §6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleRecord {
     pub file_sha256: [u8; 32],
@@ -244,7 +245,7 @@ impl ModuleRecord {
     }
 }
 
-/// Guest address-space region kinds (spec §6.4).
+/// Guest address-space region kinds (arm32.md §6.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum RegionKind {
@@ -280,7 +281,7 @@ impl RegionKind {
     }
 }
 
-/// One 16-byte `LAYOUT` record (spec §6.4).
+/// One 16-byte `LAYOUT` record (arm32.md §6.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutRecord {
     pub kind: u32,
@@ -312,7 +313,7 @@ impl LayoutRecord {
     }
 }
 
-/// One 8-byte `ENTRIES` record (spec §6.3).
+/// One 8-byte `ENTRIES` record (arm32.md §6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryRecord {
     pub key: u32,
@@ -338,7 +339,7 @@ impl EntryRecord {
     }
 }
 
-/// Kind tag inside a [`RevmapRecord`] (spec §6.3).
+/// Kind tag inside a [`RevmapRecord`] (arm32.md §6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum RevmapKind {
@@ -348,7 +349,7 @@ pub enum RevmapKind {
     Stub = 1,
 }
 
-/// One 12-byte `REVMAP` record (spec §6.3).
+/// One 12-byte `REVMAP` record (arm32.md §6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RevmapRecord {
     pub code_off: u32,
@@ -380,7 +381,7 @@ impl RevmapRecord {
     }
 }
 
-/// One 8-byte `FALLBACK` record (spec §6.5).
+/// One 8-byte `FALLBACK` record (arm32.md §6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FallbackRecord {
     pub key: u32,
@@ -406,7 +407,7 @@ impl FallbackRecord {
     }
 }
 
-/// One 12-byte `HLE` record (spec §6.6).
+/// One 12-byte `HLE` record (arm32.md §6.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HleRecord {
     pub key: u32,
@@ -435,7 +436,7 @@ impl HleRecord {
     }
 }
 
-/// One 16-byte indirect-branch hash table slot (spec §5.1).
+/// One 16-byte indirect-branch hash table slot (arm32.md §5.1).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HashSlot {
@@ -448,7 +449,7 @@ const _: () = assert!(core::mem::size_of::<HashSlot>() == 16);
 /// Why [`build_hash_table`] could not build a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HashTableError {
-    /// Two entries share a key (spec §6.3 requires unique keys); no table size could place them.
+    /// Two entries share a key (arm32.md §6.3 requires unique keys); no table size could place them.
     DuplicateKey(u32),
     /// The table needed more memory than could be allocated.
     Alloc,
@@ -465,7 +466,7 @@ impl fmt::Display for HashTableError {
 
 impl std::error::Error for HashTableError {}
 
-/// Builds the indirect-branch hash table deterministically from `entries` (spec §5.1).
+/// Builds the indirect-branch hash table deterministically from `entries` (arm32.md §5.1).
 ///
 /// Returns `(table, hash_shift)` where `table.len() == N + HASH_PROBES` and `hash_shift == 32 - log2(N)`.
 /// Entries are inserted in ascending `key` order regardless of input slice order. Keys must be unique. With
@@ -525,7 +526,7 @@ pub fn build_hash_table(
     }
 }
 
-/// Whether `key` is a valid entry key (spec §5.1): A32 keys have bits 1:0 = 00, T32 keys have bit 0 = 1.
+/// Whether `key` is a valid entry key (arm32.md §5.1): A32 keys have bits 1:0 = 00, T32 keys have bit 0 = 1.
 const fn valid_key(key: u32) -> bool {
     key & 3 != 2
 }
@@ -751,7 +752,7 @@ impl<'a> ArtifactView<'a> {
         }
 
         // Validate REVMAP: strictly ascending by code_off at whole instructions, known kinds, valid keys, zero
-        // padding. Populated CODE starts with the exit_common stub's record at offset 0 (spec §6.3).
+        // padding. Populated CODE starts with the exit_common stub's record at offset 0 (arm32.md §6.3).
         if code_len > 0 && view.revmap_raw.is_empty() {
             return Err(FormatError::BadRevmap);
         }
@@ -776,7 +777,7 @@ impl<'a> ArtifactView<'a> {
             prev_off = Some(r.code_off);
         }
 
-        // Validate FALLBACK and HLE: strictly ascending valid keys (spec §6.5, §6.6).
+        // Validate FALLBACK and HLE: strictly ascending valid keys (arm32.md §6.5, §6.6).
         let ascending_keys = |raw: &[u8], size: usize| {
             let mut prev: Option<u32> = None;
             raw.chunks_exact(size).all(|c| {
@@ -818,7 +819,7 @@ impl<'a> ArtifactView<'a> {
         Ok(view)
     }
 
-    /// Checks that the loaded modules match the artifact's count, order and SHA-256 digests (spec §6.2).
+    /// Checks that the loaded modules match the artifact's count, order and SHA-256 digests (arm32.md §6.2).
     pub fn verify_modules(&self, expected_sha256: &[[u8; 32]]) -> Result<(), FormatError> {
         if expected_sha256.len() != self.header.module_count as usize {
             return Err(FormatError::BadModuleCount {
@@ -879,7 +880,7 @@ impl<'a> ArtifactView<'a> {
         RevmapRecord::from_bytes(&self.revmap_raw[index * 12..][..12])
     }
 
-    /// Returns the `REVMAP` entry with the largest `code_off <= code_off` (spec §6.3).
+    /// Returns the `REVMAP` entry with the largest `code_off <= code_off` (arm32.md §6.3).
     /// Assumes nothing about the order of guest `key` values.
     pub fn lookup_revmap(&self, code_off: u32) -> Option<RevmapRecord> {
         let n = self.revmap_len();

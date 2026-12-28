@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 
 //! Tests for `arm32_core::format`: artifact v1 parsing, validation (CO-14), `REVMAP` lookup (CO-12) and the
-//! indirect-branch hash table builder (spec §5.1).
+//! indirect-branch hash table builder (arm32.md §5.1).
 
 use arm32_core::format::{
     ARTIFACT_FORMAT, ARTIFACT_MAGIC, ArtifactView, CODE_ALIGN, EMPTY_KEY, EntryRecord,
@@ -376,7 +376,7 @@ fn hash_table_builder_is_deterministic_and_grows() {
     }
 }
 
-/// The file offset of record `index` of section `kind` (1-based section kind, as in spec §6.1).
+/// The file offset of record `index` of section `kind` (1-based section kind, as in arm32.md §6.1).
 fn record_at(buf: &[u8], kind: SectionKind, index: usize) -> usize {
     let entry = HEADER_SIZE as usize + (kind as usize - 1) * SECTION_ENTRY_SIZE;
     let off = u64::from_le_bytes(buf[entry + 8..entry + 16].try_into().unwrap()) as usize;
@@ -391,7 +391,7 @@ fn patched(at: usize, bytes: &[u8]) -> Result<(), FormatError> {
 }
 
 /// A record the runtime would follow must name a whole aligned A64 instruction, a valid
-/// key (spec §5.1) and a known kind, and reserved bits stay zero (spec §6.1-§6.3).
+/// key (arm32.md §5.1) and a known kind, and reserved bits stay zero (arm32.md §6.1-§6.3).
 #[test]
 fn rejects_unusable_offsets_keys_kinds_and_reserved_bits() {
     let base = sample_artifact();

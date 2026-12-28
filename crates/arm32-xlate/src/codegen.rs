@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! IR → AArch64 code generation (spec §3, §4, §5, §6.3).
+//! IR → AArch64 code generation (arm32.md §3, §4, §5, §6.3).
 //!
 //! This stage translates the integer, flag, shifter, multiply, DSP, memory (plain, pair, acquire/release, exclusive,
 //! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`), VFP (with per-block FP mode tracking), all
@@ -71,7 +71,7 @@ pub(crate) const V29: VReg = VReg(29);
 pub(crate) const V30: VReg = VReg(30);
 pub(crate) const V31: VReg = VReg(31);
 
-/// Tracked host `FPCR` mode within a block (spec §4.6, V16).
+/// Tracked host `FPCR` mode within a block (arm32.md §4.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FpMode {
     Vfp,
@@ -104,7 +104,7 @@ pub enum CodegenError {
     HleConflict {
         key: Key,
     },
-    /// A block or HLE binding key that is not a valid entry key (spec §5.1).
+    /// A block or HLE binding key that is not a valid entry key (arm32.md §5.1).
     BadKey {
         key: Key,
     },
@@ -285,7 +285,7 @@ pub fn translate_blocks(
     let mut revmap: Vec<RevmapRecord> = Vec::new();
     let mut entries: Vec<EntryRecord> = Vec::new();
 
-    // Offset 0: `exit_common` (spec §6.3).
+    // Offset 0: `exit_common` (arm32.md §6.3).
     let exit_common = dispatch::emit_exit_common(&mut e);
     revmap.push(RevmapRecord {
         code_off: 0,
@@ -300,7 +300,7 @@ pub fn translate_blocks(
         block_labels.insert(key, e.new_label());
     }
     // One binding per key: identical repeats collapse, conflicting IDs are refused. A binding takes precedence over
-    // a block at its key, which gets the exit stub instead of a translation (spec §6.6).
+    // a block at its key, which gets the exit stub instead of a translation (arm32.md §6.6).
     let mut hle_sorted: Vec<(Key, u32)> = hles.to_vec();
     hle_sorted.sort_unstable();
     hle_sorted.dedup();
@@ -319,7 +319,7 @@ pub fn translate_blocks(
     }
     let hle_bound = |key: Key| hle_sorted.binary_search_by_key(&key, |&(k, _)| k).is_ok();
     let label_keys: BTreeMap<Label, Key> = block_labels.iter().map(|(&k, &l)| (l, k)).collect();
-    // Veneers for forward branches about to fall out of reach (spec §6.3), placed between blocks. Each gets a
+    // Veneers for forward branches about to fall out of reach (arm32.md §6.3), placed between blocks. Each gets a
     // REVMAP stub record naming the key it resumes.
     let place_island = |e: &mut Emitter, revmap: &mut Vec<RevmapRecord>, near: Key| {
         for v in e.island(ISLAND_RESERVE) {
@@ -421,7 +421,7 @@ pub fn translate_blocks(
                 push_revmap(&mut revmap, off, ik, lit, RevmapKind::Insn);
             }
         }
-        // Block terminators always execute in VFP mode (spec §4.6).
+        // Block terminators always execute in VFP mode (arm32.md §4.6).
         cx.ensure_fp_mode(FpMode::Vfp);
         let term = built.block.term.clone();
         cx.emit_term(&term)?;
@@ -487,7 +487,7 @@ pub fn translate_blocks(
         }
     }
 
-    // Emit HLE exit stubs (spec §6.6).
+    // Emit HLE exit stubs (arm32.md §6.6).
     for &(key, id) in &hle_sorted {
         place_island(&mut e, &mut revmap, key);
         let label = block_labels[&key];
@@ -1129,7 +1129,7 @@ impl BlockCx<'_> {
                 self.e.stlr(sz, W17, X16);
             }
             Op::LoadExcl { size, addr, .. } => {
-                // Always acquire (spec §4.5, CO-01).
+                // Always acquire (arm32.md §4.5, CO-01).
                 self.load_u32(W15, addr);
                 self.emit_align_check(size.bytes() as u8, W15);
                 self.e.add_uxtw(X16, X28, W15, 0);
@@ -1145,7 +1145,7 @@ impl BlockCx<'_> {
             Op::StoreExcl {
                 size, addr, value, ..
             } => {
-                // Always release (spec §4.5, CO-01).
+                // Always release (arm32.md §4.5, CO-01).
                 self.load_u32(W15, addr);
                 self.emit_align_check(size.bytes() as u8, W15);
                 self.e.add_uxtw(X16, X28, W15, 0);
@@ -1181,7 +1181,7 @@ impl BlockCx<'_> {
                 self.e.str(false, W15, X19, OFF_TPIDRURW);
             }
             Op::ReadCounter { .. } => {
-                // Exact spec §4.7 inline sequence (CO-11).
+                // Exact arm32.md §4.7 inline sequence (CO-11).
                 self.e.mrs(X16, SysReg::CntvctEl0);
                 self.e.ldr(true, X17, X19, OFF_CNT_SCALE);
                 self.e.mul(true, X25, X16, X17);

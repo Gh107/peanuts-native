@@ -5,7 +5,7 @@
 //!
 //! Covers all non-crypto Advanced SIMD ops supported by [`arm32_core::neon`], plus `GetV`/`SetV`/`ConstV`,
 //! `VGetLane`/`VSetLane`, `VDup`, `VExt`, and `VTbl`/`VTBX`. All floating-point NEON ops switch host `FPCR` to
-//! [`FpMode::NeonStd`] (DN=1, FZ=1, RMode=0, AHP kept; spec §4.6 V16).
+//! [`FpMode::NeonStd`] (DN=1, FZ=1, RMode=0, AHP kept; arm32.md §4.6).
 
 use arm32_core::decode::{FpRounding, VDiff, VElem, VKind, VOp};
 use arm32_core::ir::{VForm, Value};
@@ -305,7 +305,7 @@ impl BlockCx<'_> {
             VOp::Pmax => self.emit_f3(false, true, 0, 0x1E, a, b, out),
             VOp::Pmin => self.emit_f3(false, true, 2, 0x1E, a, b, out),
             VOp::Mla | VOp::Mls => {
-                // Non-fused `VMLA`/`VMLS.F32`: round product first, then add/sub (spec §4.6).
+                // Non-fused `VMLA`/`VMLS.F32`: round product first, then add/sub (arm32.md §4.6).
                 self.load_vec(q, V30, acc.expect("mla acc"));
                 self.load_vec(q, V28, a);
                 self.load_vec(q, V29, b.expect("mla b"));
@@ -395,7 +395,7 @@ impl BlockCx<'_> {
     }
 
     /// `VRECPS`/`VRSQRTS`: round product first, and turn `Inf * (0 or denorm)` into a zero product while preserving
-    /// `IDC` on denormals (CO-03, spec §4.6).
+    /// `IDC` on denormals (CO-03, arm32.md §4.6).
     fn emit_neon_recip_step(&mut self, q: bool, sqrt: bool, a: Value, b: Value, out: Slot) {
         let arr_s = if q { Arr::S4 } else { Arr::S2 };
         self.load_vec(q, V29, a);
