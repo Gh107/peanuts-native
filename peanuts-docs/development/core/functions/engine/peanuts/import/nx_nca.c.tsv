@@ -7,3 +7,15 @@ function	find_reloc			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_m
 function	find_reloc_in			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
 function	find_sub			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
 branch	if (getenv("NX_DEBUG"))	nx_nca_set_base		gone			replaced by the same line with `sb &&`: an update that takes the whole RomFS from the base has none.
+function	ctr_for			moved	crates/rt-host/src/nx_nca.rs::nx_nca_ctr_for	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Pure AES-CTR counter computation moved to no_std Rust.
+function	derive_keys			moved	crates/rt-host/src/nx_nca.rs::nx_nca_derive_keys	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Key derivation from master keys moved to no_std Rust reusing nx_aes.
+function	hexid			moved	crates/rt-host/src/nx_nca.rs::write_hex_id	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	CNMT content id hex formatting moved into nx_nca_parse_cnmt.
+function	keys_same			moved	crates/rt-host/src/nx_nca.rs::nx_nca_keys_same	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Key table equality comparison moved to no_std Rust.
+function	leaf_name			moved	crates/rt-host/src/nx_nca.rs::nx_nca_leaf_name	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Path leaf-name extraction moved to no_std Rust.
+function	name_cmp			moved	crates/rt-host/src/nx_nca.rs::name_cmp	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Unsigned byte-order node name comparison moved into nx_nca_node_insert_pos.
+function	nx_container_find			moved	crates/rt-host/src/nx_nca.rs::nx_container_find	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Case-insensitive container entry lookup exported directly from no_std Rust.
+function	nx_hex			moved	crates/rt-host/src/nx_nca.rs::nx_hex	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Exact hex decoding exported directly from no_std Rust.
+function	nx_hex_prefix			moved	crates/rt-host/src/nx_nca.rs::nx_hex_prefix	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	32-hex-digit NCA id prefix decoding exported directly from no_std Rust.
+function	nx_node_find			moved	crates/rt-host/src/nx_nca.rs::nx_node_find	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Tree path lookup exported directly from no_std Rust.
+function	trim			moved	crates/rt-host/src/nx_nca.rs::trim_ascii	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	ASCII whitespace trimming moved into prod.keys and title.keys line parsers.
+function	u16			moved	crates/rt-host/src/nx_nca.rs::read_u16	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Only used for CNMT header fields, now parsed in nx_nca_parse_cnmt.

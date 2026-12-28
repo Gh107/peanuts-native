@@ -175,9 +175,11 @@ class Logic(unittest.TestCase):
         self.assertTrue(self.java('keys', 'ab.nca in /sd/roms/Kart.nsp: prod.keys has no titlekek_12', 'Kart', 1).startswith('Kart.nsp needs a key'), 'the file, not its path')
         for w in (words, personal):   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
             self.assertFalse(re.search(r'[·•—–!]| - ', w), w)
-        for rel, msg in (('nx_nca.c', why), ('nx_nca.c', 'no ticket it can be read with: the file\'s is personalized'), ('nx_direct.c', "NCA's ticket is personalized"),
-                         ('nximport.c', '"%s in %s: %s", nm, c->path, n->key_why')):
-            self.assertIn(msg, (REPO / 'engine/peanuts/import' / rel).read_text(encoding='utf-8'), 'the importer says it in these words')
+        for rel, msg in (('crates/rt-host/src/nx_nca.rs', why),
+                         ('crates/rt-host/src/nx_nca.rs', 'no ticket it can be read with: the file\'s is personalized'),
+                         ('engine/peanuts/import/nx_direct.c', "NCA's ticket is personalized"),
+                         ('engine/peanuts/import/nximport.c', '"%s in %s: %s", nm, c->path, n->key_why')):
+            self.assertIn(msg, (REPO / rel).read_text(encoding='utf-8'), 'the importer says it in these words')
 
     def test_another_titles_update_in_a_players_words(self):   # the picked update is not this game's (nximport.c, issue #2816)
         said = self.java('update', "the update v262144 that was picked is not in the game's files", 'DRAGON QUEST XI S', 1)

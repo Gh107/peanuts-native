@@ -10,7 +10,6 @@
 #endif
 #include "nximport.h"
 #include "nx_internal.h"
-#include <ctype.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <fcntl.h>
@@ -36,9 +35,50 @@ void nx_err(const char *fmt, ...) {
 }
 const char *nximport_last_error(void) { return nx_errbuf; }
 
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+
+// Pure helpers in crates/rt-host/src/nx_nca.rs (also exports nx_hex, nx_hex_prefix, nx_container_find, nx_node_find)
+typedef struct NxKeyScratch { uint8_t mk[32][16], has_mk[32], src[6][16], has_src[6]; } NxKeyScratch;
+typedef struct NxFs0Header { uint32_t count, str_size, entry_size; size_t table_size; uint64_t data_off; } NxFs0Header;
+typedef struct NxFs0Entry { size_t name_off, name_len; uint64_t off, size; } NxFs0Entry;
+typedef struct NxNcaMeta { uint64_t nca_size, title_id; int content_type, key_gen, kaek_idx, has_rights; uint8_t rights_id[16]; } NxNcaMeta;
+typedef struct NxSectionHeader { uint64_t ms, me, off, size, data_off; int fs_type, hash_type, crypt_type, has_sparse, has_comp, comp_header_ok; uint8_t ctr[16]; } NxSectionHeader;
+typedef struct NxSparseInfo { uint64_t table_off, table_size, phys_base; uint32_t entry_count; uint16_t generation; uint8_t ctr_tmpl[16]; } NxSparseInfo;
+typedef struct NxBktrInfo { uint64_t reloc_off, reloc_size, sub_off, sub_size; int base_only; uint32_t ctr_val; } NxBktrInfo;
+typedef struct NxCompInfo { uint64_t table_off, table_size, need; uint32_t entry_count, sets; } NxCompInfo;
+typedef struct NxRomfsHeader { uint64_t dir_meta_off, dir_meta_size, file_meta_off, file_meta_size, data_base, max_dirs, max_files; } NxRomfsHeader;
+typedef struct NxRomfsDirEntry { uint32_t sibling, child, file, name_off, name_len; } NxRomfsDirEntry;
+typedef struct NxRomfsFileEntry { uint32_t sibling; uint64_t off, size; uint32_t name_off, name_len; } NxRomfsFileEntry;
+_Static_assert(sizeof(NxTitleKey) == 32 && sizeof(NxKeys) == 2232 && offsetof(NxKeys, tk) == 2216, "nx_nca.rs Keys");
+_Static_assert(sizeof(NxEntry) == 272 && sizeof(NxContainer) == 1064 && offsetof(NxContainer, e) == 1032, "nx_nca.rs Container");
+_Static_assert(offsetof(NxNode, is_dir) == 8 && offsetof(NxNode, kids) == 16 && offsetof(NxNode, nkids) == 24 && offsetof(NxNode, cap) == 28, "nx_nca.rs Node");
+_Static_assert(sizeof(NxTitle) == 784 && offsetof(NxTitle, program_size) == 224 && offsetof(NxTitle, name) == 272, "nx_nca.rs Title");
+int nx_nca_parse_title_key_line(const char *line, NxTitleKey *out);
+void nx_nca_parse_prod_key_line(const char *line, NxKeys *nk, NxKeyScratch *sc);
+void nx_nca_derive_keys(NxKeys *nk, const NxKeyScratch *sc);
+int nx_nca_keys_same(const NxKeys *a, const NxKeys *b);
+int nx_nca_parse_fs0_header(const uint8_t h[16], uint64_t base_off, int hfs, uint32_t max_count, uint32_t max_str, NxFs0Header *out);
+int nx_nca_parse_fs0_entry(const uint8_t *tab, size_t tab_len, uint32_t count, uint32_t str_size, int hfs, uint32_t idx, uint64_t data_off, NxFs0Entry *out);
+int nx_nca_parse_ticket(const uint8_t *buf, size_t len, NxTitleKey *out);
+int nx_nca_probe_header_magic(const uint8_t raw[0x400], const uint8_t header_key[32]);
+int nx_nca_probe_container(const uint8_t h[0x400], int has_header_key, const uint8_t header_key[32], uint64_t *xci_root_off);
+int nx_nca_xci_find_secure(const NxEntry *entries, int n);
+void nx_nca_ctr_for(uint8_t ctr[16], const uint8_t tmpl[16], uint64_t abs_off);
+const char *nx_nca_leaf_name(const char *path);
+int nx_nca_decrypt_header(uint8_t hdr[0xC00], const uint8_t header_key[32]);
+void nx_nca_parse_header(const uint8_t hdr[0xC00], NxNcaMeta *out);
+int nx_nca_resolve_key(const uint8_t hdr[0xC00], const NxNcaMeta *meta, const NxKeys *keys, int has_tk, const uint8_t tk[16], int personal, uint8_t key_raw[16], NxAes *key_aes, char key_why[160]);
+int nx_nca_parse_section(const uint8_t hdr[0xC00], int sec_idx, NxSectionHeader *out);
+int nx_nca_parse_sparse_info(const uint8_t fh[0x200], const uint8_t sec_ctr[16], uint64_t nca_size, int key_ready, NxSparseInfo *out);
+int nx_nca_parse_bktr_info(const uint8_t fh[0x200], uint64_t sec_size, NxBktrInfo *out);
+int nx_nca_parse_comp_info(const uint8_t fh[0x200], NxCompInfo *out);
+int nx_nca_node_insert_pos(const NxNode *dir, const char *name);
+int nx_nca_parse_romfs_header(const uint8_t h[0x50], uint64_t data_off, NxRomfsHeader *out);
+int nx_nca_romfs_dir_entry(const uint8_t *dm, uint64_t dms, uint32_t off, uint64_t *dirs_left, NxRomfsDirEntry *out);
+int nx_nca_romfs_file_entry(const uint8_t *fm, uint64_t fms, uint32_t off, uint64_t data_base, uint64_t *files_left, NxRomfsFileEntry *out);
+int nx_nca_nacp_first_title(const uint8_t *tb, size_t tb_len, char name[256], char publisher[256]);
+int nx_nca_parse_cnmt(const uint8_t *buf, size_t len, int want_program, int *program_max, NxTitle *out);
 
 int nx_pread_all(int fd, void *buf, size_t n, uint64_t off) {
     uint8_t *p = buf;
@@ -54,32 +94,14 @@ int nx_pread_all(int fd, void *buf, size_t n, uint64_t off) {
 // ---------------------------------------------------------------- keys
 NxKeys nx_keys;
 
-int nx_hex(const char *s, uint8_t *out, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        int v = 0;
-        for (int k = 0; k < 2; k++) {
-            char c = s[2 * i + k]; int d;
-            if (c >= '0' && c <= '9') d = c - '0'; else if (c >= 'a' && c <= 'f') d = c - 'a' + 10; else if (c >= 'A' && c <= 'F') d = c - 'A' + 10; else return -1;
-            v = v << 4 | d;
-        }
-        out[i] = (uint8_t)v;
-    }
-    return s[2 * n] == 0 ? 0 : -1;
-}
-
-int nx_hex_prefix(const char *s, uint8_t out[16]) {   // a file's name that starts with an NCA id (32 hex digits) → its 16 bytes; 0 ok
-    char h[33]; if (strlen(s) < 32) return -1; memcpy(h, s, 32); h[32] = 0; return nx_hex(h, out, 16);
-}
-
-static void trim(char *s) { size_t n = strlen(s); while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0; while (*s && isspace((unsigned char)*s)) memmove(s, s + 1, strlen(s)); }
-
 static int load_title_keys(NxKeys *ks, const char *path) {
     FILE *f = fopen(path, "r"); if (!f) return 0;
     char line[512];
     while (fgets(line, sizeof line, f)) {
-        char *eq = strchr(line, '='); if (!eq) continue; *eq = 0; char *k = line, *v = eq + 1; trim(k); trim(v);
-        NxTitleKey t; if (nx_hex(k, t.rights, 16) || nx_hex(v, t.key, 16)) continue;
-        NxTitleKey *nt = realloc(ks->tk, sizeof *nt * (size_t)(ks->ntk + 1)); if (!nt) break; ks->tk = nt; ks->tk[ks->ntk++] = t;
+        NxTitleKey t;
+        if (!nx_nca_parse_title_key_line(line, &t)) continue;
+        NxTitleKey *nt = realloc(ks->tk, sizeof *nt * (size_t)(ks->ntk + 1)); if (!nt) break;
+        ks->tk = nt; ks->tk[ks->ntk++] = t;
     }
     fclose(f); return 1;
 }
@@ -88,60 +110,22 @@ static int load_title_keys(NxKeys *ks, const char *path) {
 // finds no file). A load parses into a table of its own and changes nx_keys under g_keys_mu only when the keys differ; the title keys that were replaced stay
 // allocated (find_titlekey, the only reader of the title keys, takes the same lock), so no reader is left with freed memory
 static pthread_mutex_t g_keys_mu = PTHREAD_MUTEX_INITIALIZER;
-static int keys_same(const NxKeys *a, const NxKeys *b) {
-    return a->loaded == b->loaded && a->has_header_key == b->has_header_key && !memcmp(a->header_key, b->header_key, sizeof a->header_key)
-        && !memcmp(a->kaek, b->kaek, sizeof a->kaek) && !memcmp(a->has_kaek, b->has_kaek, sizeof a->has_kaek)
-        && !memcmp(a->titlekek, b->titlekek, sizeof a->titlekek) && !memcmp(a->has_titlekek, b->has_titlekek, sizeof a->has_titlekek)
-        && a->ntk == b->ntk && (!a->ntk || !memcmp(a->tk, b->tk, sizeof *a->tk * (size_t)a->ntk));
-}
 static void keys_publish(NxKeys *nk) {
     pthread_mutex_lock(&g_keys_mu);
-    if (keys_same(nk, &nx_keys)) free(nk->tk);
+    if (nx_nca_keys_same(nk, &nx_keys)) free(nk->tk);
     else nx_keys = *nk;
     pthread_mutex_unlock(&g_keys_mu);
-}
-
-// The sources a key set derives its key area keys and title keks from, as prod.keys names them: the three key areas in NxKeys.kaek's order, then the rest
-static const char *const src_name[6] = { "key_area_key_application_source", "key_area_key_ocean_source", "key_area_key_system_source",
-                                         "aes_kek_generation_source", "aes_key_generation_source", "titlekek_source" };
-// A prod.keys that has master_key_<g> but not the keys derived from it (issue #1427: a DLC's meta NCA of generation 0c, "prod.keys has no
-// key_area_key_application_0c") gets them derived as Eden and hactool do; a key the file has is kept as it is
-static void derive_keys(NxKeys *nk, uint8_t mk[32][16], const uint8_t has_mk[32], uint8_t src[6][16], const uint8_t has_src[6]) {
-    for (int g = 0; g < 32; g++) {
-        if (!has_mk[g]) continue;
-        NxAes m; nx_aes_init(&m, mk[g]);
-        if (!nk->has_titlekek[g] && has_src[5]) { nx_aes_decrypt_block(&m, src[5], nk->titlekek[g]); nk->has_titlekek[g] = 1; }
-        if (!has_src[3] || !has_src[4]) continue;
-        uint8_t kek[16]; nx_aes_decrypt_block(&m, src[3], kek);
-        NxAes ka; nx_aes_init(&ka, kek);
-        for (int i = 0; i < 3; i++) {
-            if (nk->has_kaek[i][g] || !has_src[i]) continue;
-            uint8_t sk[16]; nx_aes_decrypt_block(&ka, src[i], sk);
-            NxAes ks; nx_aes_init(&ks, sk); nx_aes_decrypt_block(&ks, src[4], nk->kaek[i][g]); nk->has_kaek[i][g] = 1;
-        }
-    }
 }
 
 int nximport_keys(const char *prod_keys_path) {
     FILE *f = fopen(prod_keys_path, "r");
     if (!f) { nx_err("cannot open %s: %s", prod_keys_path, strerror(errno)); return -1; }
     NxKeys nk; memset(&nk, 0, sizeof nk);
-    uint8_t mk[32][16], has_mk[32] = {0}, src[6][16], has_src[6] = {0};
+    NxKeyScratch sc; memset(&sc, 0, sizeof sc);
     char line[1024];
-    while (fgets(line, sizeof line, f)) {
-        char *eq = strchr(line, '='); if (!eq) continue; *eq = 0; char *k = line, *v = eq + 1; trim(k); trim(v);
-        if (!strcmp(k, "header_key")) { if (!nx_hex(v, nk.header_key, 32)) { nk.has_header_key = 1; } continue; }
-        const char *pre[3] = { "key_area_key_application_", "key_area_key_ocean_", "key_area_key_system_" };
-        for (int i = 0; i < 3; i++) {
-            size_t pl = strlen(pre[i]);
-            if (!strncmp(k, pre[i], pl) && strlen(k) == pl + 2) { int g = (int)strtol(k + pl, NULL, 16); if (g >= 0 && g < 32 && !nx_hex(v, nk.kaek[i][g], 16)) { nk.has_kaek[i][g] = 1; } }
-        }
-        if (!strncmp(k, "titlekek_", 9) && strlen(k) == 11) { int g = (int)strtol(k + 9, NULL, 16); if (g >= 0 && g < 32 && !nx_hex(v, nk.titlekek[g], 16)) { nk.has_titlekek[g] = 1; } }
-        if (!strncmp(k, "master_key_", 11) && strlen(k) == 13) { int g = (int)strtol(k + 11, NULL, 16); if (g >= 0 && g < 32 && !nx_hex(v, mk[g], 16)) { has_mk[g] = 1; } }
-        for (int i = 0; i < 6; i++) if (!strcmp(k, src_name[i]) && !nx_hex(v, src[i], 16)) has_src[i] = 1;
-    }
+    while (fgets(line, sizeof line, f)) nx_nca_parse_prod_key_line(line, &nk, &sc);
     fclose(f);
-    derive_keys(&nk, mk, has_mk, src, has_src);
+    nx_nca_derive_keys(&nk, &sc);
     if (!nk.has_header_key) { nx_err("%s has no header_key", prod_keys_path); keys_publish(&nk); return -1; }
     if (!nk.has_kaek[0][0]) { nx_err("%s has no key_area_key_application_00", prod_keys_path); keys_publish(&nk); return -1; }
     // title.keys beside it
@@ -162,18 +146,26 @@ static int add_entry(NxContainer *c, const char *name, size_t nlen, uint64_t off
 
 // PFS0 (entry 0x18) or HFS0 (entry 0x40) header at off; data begins at off + header size. 0 ok
 static int read_fs0(NxContainer *c, uint64_t off, int hfs, uint64_t *data_start) {
-    uint8_t h[0x10]; if (nx_pread_all(c->fd, h, 0x10, off)) return -1;
-    if (memcmp(h, hfs ? "HFS0" : "PFS0", 4)) { nx_err("%s: no %s header at %llu", c->path, hfs ? "HFS0" : "PFS0", (unsigned long long)off); return -1; }
-    uint32_t n = u32(h + 4), ss = u32(h + 8); size_t es = hfs ? 0x40 : 0x18;
-    if (n > 100000 || ss > (64u << 20)) { nx_err("%s: bad %s header", c->path, hfs ? "HFS0" : "PFS0"); return -1; }
-    uint8_t *tab = malloc(es * n + ss + 1); if (!tab) { nx_err("out of memory"); return -1; }
-    if (nx_pread_all(c->fd, tab, es * n + ss, off + 0x10)) { free(tab); return -1; }
-    const char *st = (const char *)tab + es * n; tab[es * n + ss] = 0;
-    uint64_t data = off + 0x10 + es * n + ss; if (data_start) *data_start = data;
-    for (uint32_t i = 0; i < n; i++) {
-        const uint8_t *e = tab + es * i; uint32_t no = u32(e + 0x10);
-        if (no >= ss) { nx_err("%s: entry name out of range", c->path); free(tab); return -1; }
-        if (add_entry(c, st + no, strnlen(st + no, ss - no), data + u64(e), u64(e + 8))) { free(tab); return -1; }
+    uint8_t h[0x10]; NxFs0Header fh;
+    if (nx_pread_all(c->fd, h, 0x10, off)) return -1;
+    int rc = nx_nca_parse_fs0_header(h, off, hfs, 100000, 64u << 20, &fh);
+    if (rc == -1) { nx_err("%s: no %s header at %llu", c->path, hfs ? "HFS0" : "PFS0", (unsigned long long)off); return -1; }
+    if (rc < 0) { nx_err("%s: bad %s header", c->path, hfs ? "HFS0" : "PFS0"); return -1; }
+    uint8_t *tab = malloc(fh.table_size + 1); if (!tab) { nx_err("out of memory"); return -1; }
+    if (nx_pread_all(c->fd, tab, fh.table_size, off + 0x10)) { free(tab); return -1; }
+    tab[fh.table_size] = 0;
+    if (data_start) *data_start = fh.data_off;
+    for (uint32_t i = 0; i < fh.count; i++) {
+        NxFs0Entry fe;
+        if (nx_nca_parse_fs0_entry(tab, fh.table_size, fh.count, fh.str_size, hfs, i, fh.data_off, &fe)) {
+            nx_err("%s: entry name out of range", c->path);
+            free(tab);
+            return -1;
+        }
+        if (add_entry(c, (const char *)tab + fe.name_off, fe.name_len, fe.off, fe.size)) {
+            free(tab);
+            return -1;
+        }
     }
     free(tab); return 0;
 }
@@ -184,11 +176,11 @@ static int load_tickets(NxContainer *c) {
         if (l < 4 || strcmp(e->name + l - 4, ".tik") || e->size < 0x2C0 || e->size > 0x4000) continue;
         uint8_t *t = malloc((size_t)e->size); if (!t) continue;
         if (!nx_pread_all(c->fd, t, (size_t)e->size, e->off)) {
-            uint32_t sig = u32(t); size_t body = sig == 0x10000 ? 0x240 : sig == 0x10004 ? 0x140 : sig == 0x10005 ? 0x80 : sig == 0x10001 ? 0x140 : sig == 0x10002 ? 0x80 : sig == 0x10003 ? 0x60 : 0x140;
-            if (body + 0x170 <= e->size && t[body + 0x141] == 0) {   // a common ticket: the title key block holds the key in the clear
-                NxTitleKey tk; memcpy(tk.key, t + body + 0x40, 16); memcpy(tk.rights, t + body + 0x160, 16);
+            NxTitleKey tk;
+            int tr = nx_nca_parse_ticket(t, (size_t)e->size, &tk);
+            if (tr == 1) {   // a common ticket: the title key block holds the key in the clear
                 NxTitleKey *nt = realloc(c->tik, sizeof *nt * (size_t)(c->ntik + 1)); if (nt) { c->tik = nt; c->tik[c->ntik++] = tk; }
-            } else if (body + 0x170 <= e->size) c->personal++;   // a personalized ticket: counted, so a reader can say why a title key is missing
+            } else if (tr == 2) c->personal++;   // a personalized ticket: counted, so a reader can say why a title key is missing
         }
         free(t);
     }
@@ -217,11 +209,13 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
         (void)fcntl(c->fd, F_RDAHEAD, 1);   // macOS has no posix_fadvise: its readahead switch (on by default; asked for all the same)
 #endif
     }
-    uint8_t h[0x400]; if (size < 0x400) { nx_err("%s: too small", path); goto fail; }
+    uint8_t h[0x400]; uint64_t root = 0;
+    if (size < 0x400) { nx_err("%s: too small", path); goto fail; }
     if (nx_pread_all(c->fd, h, sizeof h, 0)) goto fail;
-    if (!memcmp(h, "PFS0", 4)) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }
-    else if (!memcmp(h + 0x100, "HEAD", 4)) {   // XCI: the root HFS0 at hfs0_offset, its partitions' entries relative to the end of the root header
-        c->kind = 1; uint64_t root = u64(h + 0x130);
+    int kind = nx_nca_probe_container(h, nx_keys.has_header_key, nx_keys.header_key, &root);
+    if (kind == 0) { c->kind = 0; if (read_fs0(c, 0, 0, NULL)) goto fail; }
+    else if (kind == 1) {   // XCI: the root HFS0 at hfs0_offset, its partitions' entries relative to the end of the root header
+        c->kind = 1;
         NxContainer r; memset(&r, 0, sizeof r); r.fd = c->fd; snprintf(r.path, sizeof r.path, "%s", path);
         uint64_t data; if (read_fs0(&r, root, 1, &data)) { free(r.e); goto fail; }
         // update, normal, secure, logo: the game is in the secure partition, on every card and in an XCI made from an NSP. The others hold the system update
@@ -229,22 +223,21 @@ static int container_open(NxContainer *c, const char *path, int fd, int stream) 
         // names. Every partition but update was read before, so the meta NCA outside secure was opened too, and one that did not read as an NCA failed the
         // whole XCI, in the library's scan and in Build (GitHub issue #280: "not an NCA" for a card's XCI whose keys read other games). Without a secure
         // partition every partition but update is read, as before
-        int secure = -1;
-        for (int i = 0; i < r.n; i++) if (!strcmp(r.e[i].name, "secure")) secure = i;
+        int secure = nx_nca_xci_find_secure(r.e, r.n);
         for (int i = 0; i < r.n; i++) {
             if (secure >= 0 ? i != secure : !strcmp(r.e[i].name, "update")) continue;   // the system update partition is not a title of the game
             if (read_fs0(c, r.e[i].off, 1, NULL)) { free(r.e); goto fail; }
         }
         free(r.e);
-    } else if (!memcmp(h + 0x200, "NCA3", 4) || !memcmp(h + 0x200, "NCA2", 4)) { c->kind = 2; if (add_entry(c, "nca", 3, 0, size)) goto fail; }
-    else {   // an NCA is encrypted: decrypt its header to tell
-        uint8_t hdr[0x400]; NxAes a1, a2;
-        if (!nx_keys.has_header_key) { nx_err("%s: not an NSP or XCI (and no header key to try an NCA)", path); goto fail; }
-        if (nx_pread_all(c->fd, hdr, 0x400, 0)) goto fail;
-        nx_aes_init(&a1, nx_keys.header_key); nx_aes_init(&a2, nx_keys.header_key + 16);
-        nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, hdr, hdr, 0x400);
-        if (memcmp(hdr + 0x200, "NCA3", 4) && memcmp(hdr + 0x200, "NCA2", 4)) { nx_err("%s: not an NSP, XCI or NCA", path); goto fail; }
-        c->kind = 2; if (add_entry(c, "nca", 3, 0, size)) goto fail;
+    } else if (kind == 2) {
+        c->kind = 2;
+        if (add_entry(c, "nca", 3, 0, size)) goto fail;
+    } else if (kind == -1) {
+        nx_err("%s: not an NSP or XCI (and no header key to try an NCA)", path);
+        goto fail;
+    } else {
+        nx_err("%s: not an NSP, XCI or NCA", path);
+        goto fail;
     }
     load_tickets(c);
     return 0;
@@ -256,16 +249,7 @@ int nx_container_open_rt(NxContainer *c, const char *path, int fd) { return cont
 
 void nx_container_close(NxContainer *c) { if (c->fd >= 0) close(c->fd); c->fd = -1; free(c->e); c->e = NULL; c->n = 0; free(c->tik); c->tik = NULL; c->ntik = 0; }
 
-const NxEntry *nx_container_find(const NxContainer *c, const char *name) {
-    for (int i = 0; i < c->n; i++) if (!strcasecmp(c->e[i].name, name)) return &c->e[i];
-    return NULL;
-}
-
 // ---------------------------------------------------------------- NCA
-static void ctr_for(uint8_t ctr[16], const uint8_t tmpl[16], uint64_t abs_off) {
-    memcpy(ctr, tmpl, 8); uint64_t o = abs_off >> 4;
-    for (int j = 0; j < 8; j++) { ctr[15 - j] = (uint8_t)o; o >>= 8; }
-}
 
 // Up to three pieces that lie one after the other in the file, in one system call where the system has preadv (Linux, Android); a short or failed
 // read is done again piece by piece (nx_pread_all loops and names the error)
@@ -310,9 +294,9 @@ static int ctr_read_at(NxNca *n, const uint8_t tmpl[16], uint64_t abs, uint64_t 
     if (mid) { v[nv].p = buf + h; v[nv++].n = mid; }
     if (t) { v[nv].p = tb; v[nv++].n = 16; }
     if (nca_readv(n, v, nv, blk)) return -1;
-    if (in) { ctr_for(ctr, tmpl, cabs - in); nx_aes_ctr(&n->key, ctr, hb, hb, 16); memcpy(buf, hb + in, h); }
-    if (mid) { ctr_for(ctr, tmpl, cabs + h); nx_aes_ctr(&n->key, ctr, buf + h, buf + h, mid); }
-    if (t) { ctr_for(ctr, tmpl, cabs + h + mid); nx_aes_ctr(&n->key, ctr, tb, tb, 16); memcpy(buf + h + mid, tb, t); }
+    if (in) { nx_nca_ctr_for(ctr, tmpl, cabs - in); nx_aes_ctr(&n->key, ctr, hb, hb, 16); memcpy(buf, hb + in, h); }
+    if (mid) { nx_nca_ctr_for(ctr, tmpl, cabs + h); nx_aes_ctr(&n->key, ctr, buf + h, buf + h, mid); }
+    if (t) { nx_nca_ctr_for(ctr, tmpl, cabs + h + mid); nx_aes_ctr(&n->key, ctr, tb, tb, 16); memcpy(buf + h + mid, tb, t); }
     return 0;
 }
 static int ctr_read(NxNca *n, const uint8_t tmpl[16], uint64_t abs, uint8_t *buf, size_t len) { return ctr_read_at(n, tmpl, abs, abs, buf, len); }
@@ -351,28 +335,27 @@ static int sparse_read(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t len) 
 // The table is AES-CTR with the section's counter whose generation half is the sparse generation << 16, at its own body position; its layout is the BKTR relocation
 // table's (a 0x4000 header node: set count @4, end offset @8; then 0x4000 entry sets: count @4, end @8, entries @0x10 of 0x14: virtual (8), physical (8), storage index (4))
 static int sparse_load(NxNca *n, int s, const uint8_t *fh) {
-    NxSection *S = &n->sec[s]; uint8_t *tb = NULL; NxSparse *sp = NULL;
-    uint64_t toff = u64(fh + 0x148), tsize = u64(fh + 0x150), pbase = u64(fh + 0x168); uint32_t cnt = u32(fh + 0x158 + 8); uint16_t gen = (uint16_t)(fh[0x170] | fh[0x171] << 8);
-    if (memcmp(fh + 0x158, "BKTR", 4) || u32(fh + 0x15C) != 1) NX_FAIL("%s: section %d: bad sparse table header", n->id, s);
+    NxSection *S = &n->sec[s]; uint8_t *tb = NULL; NxSparse *sp = NULL; NxSparseInfo si;
+    int rc = nx_nca_parse_sparse_info(fh, S->ctr, n->size, n->key_ok || S->crypt_type == 1, &si);
+    if (rc == -1) NX_FAIL("%s: section %d: bad sparse table header", n->id, s);
+    if (rc == -3) NX_FAIL("%s: %s", n->id, n->key_why);
+    if (rc == -2) NX_FAIL("%s: section %d: sparse table out of bounds", n->id, s);
     if (!(sp = calloc(1, sizeof *sp))) NX_FAIL("out of memory");
-    sp->phys_base = pbase;
-    if (cnt) {
-        if (!n->key_ok && S->crypt_type != 1) NX_FAIL("%s: %s", n->id, n->key_why);
-        if (tsize < 0x8000 || tsize > (256u << 20) || pbase > n->size || toff > n->size - pbase || tsize > n->size - pbase - toff) NX_FAIL("%s: section %d: sparse table out of bounds", n->id, s);
-        if (!(tb = malloc((size_t)tsize))) NX_FAIL("out of memory");
-        uint8_t tmpl[16]; memcpy(tmpl, S->ctr, 16); uint32_t g = (uint32_t)gen << 16; for (int j = 0; j < 4; j++) { tmpl[7 - j] = (uint8_t)g; g >>= 8; }
-        if (S->crypt_type == 1 ? nca_read(n, tb, (size_t)tsize, pbase + toff) : ctr_read(n, tmpl, pbase + toff, tb, (size_t)tsize)) goto fail;
-        uint32_t bad = 0; int64_t ne = nx_map_count(tb, (size_t)tsize, 0x3FF0 / 0x14, &bad);
+    sp->phys_base = si.phys_base;
+    if (si.entry_count) {
+        if (!(tb = malloc((size_t)si.table_size))) NX_FAIL("out of memory");
+        if (S->crypt_type == 1 ? nca_read(n, tb, (size_t)si.table_size, si.phys_base + si.table_off) : ctr_read(n, si.ctr_tmpl, si.phys_base + si.table_off, tb, (size_t)si.table_size)) goto fail;
+        uint32_t bad = 0; int64_t ne = nx_map_count(tb, (size_t)si.table_size, 0x3FF0 / 0x14, &bad);
         if (ne == -1) NX_FAIL("%s: section %d: bad sparse table (%u entry sets; wrong key or counter?)", n->id, s, u32(tb + 4));
         if (ne < 0) NX_FAIL("%s: section %d: bad sparse entry set %u", n->id, s, bad);
         sp->nr = (uint32_t)ne;
-        if (sp->nr != cnt) NX_FAIL("%s: section %d: the sparse table has %u entries, its header %u", n->id, s, sp->nr, cnt);
+        if (sp->nr != si.entry_count) NX_FAIL("%s: section %d: the sparse table has %u entries, its header %u", n->id, s, sp->nr, si.entry_count);
         sp->r = calloc(sp->nr, sizeof *sp->r);
         if (!sp->r) NX_FAIL("out of memory");
-        nx_map_relocs(tb, (size_t)tsize, sp->r, sp->nr);
+        nx_map_relocs(tb, (size_t)si.table_size, sp->r, sp->nr);
         for (uint32_t i = 0; i < sp->nr; i++) if (sp->r[i].patch > 1) NX_FAIL("%s: section %d: sparse entry %u has storage index %u", n->id, s, i, sp->r[i].patch);
         if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s section %d: sparse, %u entries, table @%#llx+%#llx, data from %#llx, generation %u, virtual end %#llx\n", n->id, s, sp->nr,
-                                        (unsigned long long)(pbase + toff), (unsigned long long)tsize, (unsigned long long)pbase, gen, (unsigned long long)sp->r[sp->nr - 1].end);
+                                        (unsigned long long)(si.phys_base + si.table_off), (unsigned long long)si.table_size, (unsigned long long)si.phys_base, si.generation, (unsigned long long)sp->r[sp->nr - 1].end);
         free(tb);
     }
     S->sparse = sp;
@@ -391,39 +374,36 @@ static int sec_read_plain(NxNca *n, int s, uint64_t off, uint8_t *buf, size_t le
 }
 
 int nx_nca_set_base(NxNca *p, int s, NxNca *base, int base_sec) {
-    NxSection *S = &p->sec[s]; uint8_t *rb = NULL, *sb = NULL; NxBktr *b = NULL;
+    NxSection *S = &p->sec[s]; uint8_t *rb = NULL, *sb = NULL; NxBktr *b = NULL; NxBktrInfo bi;
     if (S->crypt_type != 4) { nx_err("%s: section %d is not a patch (BKTR) section", p->id, s); return -1; }
-    const uint8_t *fh = p->hdr + 0x400 + 0x200 * s;
-    uint64_t roff = u64(fh + 0x100), rsize = u64(fh + 0x108), soff = u64(fh + 0x120), ssize = u64(fh + 0x128);
-    if (memcmp(fh + 0x110, "BKTR", 4) || memcmp(fh + 0x130, "BKTR", 4)) NX_FAIL("%s: section %d has no BKTR headers", p->id, s);
-    // A code-only update can map the entire RomFS to the base, with no patch data or subsection entries.
-    int base_only = !roff && !ssize && !u32(fh + 0x138);
-    if (rsize < 0x4000 || rsize > (256u << 20) || (!base_only && ssize < 0x4000) || ssize > (256u << 20) || roff + rsize != soff || soff + ssize > S->size) NX_FAIL("%s: BKTR tables out of bounds", p->id);
-    if (!(rb = malloc((size_t)rsize)) || (ssize && !(sb = malloc((size_t)ssize))) || !(b = calloc(1, sizeof *b))) NX_FAIL("out of memory");
-    if (sec_read_plain(p, s, roff, rb, (size_t)rsize) || (ssize && sec_read_plain(p, s, soff, sb, (size_t)ssize))) goto fail;
-    if (sb && getenv("NX_DEBUG")) { fprintf(stderr, "nximport: %s BKTR reloc @%#llx+%#llx:", p->id, (unsigned long long)roff, (unsigned long long)rsize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", rb[i]); fprintf(stderr, "\n  subsec @%#llx+%#llx:", (unsigned long long)soff, (unsigned long long)ssize); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", sb[i]); fprintf(stderr, "\n"); }
+    int brc = nx_nca_parse_bktr_info(p->hdr + 0x400 + 0x200 * s, S->size, &bi);
+    if (brc == -1) NX_FAIL("%s: section %d has no BKTR headers", p->id, s);
+    if (brc < 0) NX_FAIL("%s: BKTR tables out of bounds", p->id);
+    if (!(rb = malloc((size_t)bi.reloc_size)) || (bi.sub_size && !(sb = malloc((size_t)bi.sub_size))) || !(b = calloc(1, sizeof *b))) NX_FAIL("out of memory");
+    if (sec_read_plain(p, s, bi.reloc_off, rb, (size_t)bi.reloc_size) || (bi.sub_size && sec_read_plain(p, s, bi.sub_off, sb, (size_t)bi.sub_size))) goto fail;
+    if (sb && getenv("NX_DEBUG")) { fprintf(stderr, "nximport: %s BKTR reloc @%#llx+%#llx:", p->id, (unsigned long long)bi.reloc_off, (unsigned long long)bi.reloc_size); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", rb[i]); fprintf(stderr, "\n  subsec @%#llx+%#llx:", (unsigned long long)bi.sub_off, (unsigned long long)bi.sub_size); for (int i = 0; i < 0x20; i++) fprintf(stderr, " %02x", sb[i]); fprintf(stderr, "\n"); }
     // both blocks: maps_raw.rs. The region after the data (the tables) uses the section's own counter: one subsection more, with section_ctr_low
-    uint32_t bad = 0; int64_t ne = nx_map_count(rb, (size_t)rsize, 0x3FF0 / 0x14, &bad);
+    uint32_t bad = 0; int64_t ne = nx_map_count(rb, (size_t)bi.reloc_size, 0x3FF0 / 0x14, &bad);
     if (ne == -1) NX_FAIL("%s: bad relocation block", p->id);
     if (ne < 0) NX_FAIL("%s: bad relocation bucket", p->id);
     b->total = u64(rb + 8); b->nr = (uint32_t)ne;
     if (!(b->r = calloc((size_t)b->nr + 1, sizeof *b->r))) NX_FAIL("out of memory");
-    nx_map_relocs(rb, (size_t)rsize, b->r, b->nr);
-    if (base_only) {
+    nx_map_relocs(rb, (size_t)bi.reloc_size, b->r, b->nr);
+    if (bi.base_only) {
         if (!b->nr) NX_FAIL("%s: empty relocation block", p->id);
         for (uint32_t i = 0; i < b->nr; i++) if (b->r[i].patch) NX_FAIL("%s: patch data without a subsection table", p->id);
         goto ready;
     }
-    ne = nx_map_count(sb, (size_t)ssize, 0x3FF, &bad);
+    ne = nx_map_count(sb, (size_t)bi.sub_size, 0x3FF, &bad);
     if (ne == -1) NX_FAIL("%s: bad subsection block", p->id);
     uint64_t data_end = u64(sb + 8);   // the patch data's end: the relocation table's offset (newer NCAs) or the subsection's (hactool's check)
-    if (data_end != roff && data_end != soff) NX_FAIL("%s: the subsection block's size does not match the tables", p->id);
+    if (data_end != bi.reloc_off && data_end != bi.sub_off) NX_FAIL("%s: the subsection block's size does not match the tables", p->id);
     if (ne < 0) NX_FAIL("%s: bad subsection bucket", p->id);
     b->ns = (uint32_t)ne + 1;
     if (!(b->s = calloc(b->ns, sizeof *b->s))) NX_FAIL("out of memory");
-    nx_map_subsecs(sb, (size_t)ssize, b->s, b->ns, data_end, u32(fh + 0x140), S->size);
+    nx_map_subsecs(sb, (size_t)bi.sub_size, b->s, b->ns, data_end, bi.ctr_val, S->size);
 ready:
-    b->tables_off = roff;
+    b->tables_off = bi.reloc_off;
     free(rb); free(sb);
     free(S->bktr); S->bktr = b; S->base = base; S->base_sec = base_sec;
     return 0;
@@ -487,23 +467,21 @@ int nx_sec_read_raw(NxNca *n, int s, uint64_t off, void *buf, size_t len) {
 // hash layer (Atmosphère's CreateStorageByRawStorage: hash, then compression), so the table offset and the entries' physical offsets count from the data
 // level (S->data_off: the IVFC data level or the PFS0), and the decompressed bytes are the RomFS/PFS0 itself. The table: maps_raw.rs.
 static int comp_load(NxNca *n, int s) {
-    NxSection *S = &n->sec[s]; const uint8_t *ci = n->hdr + 0x400 + 0x200 * s + 0x178; uint8_t *tb = NULL; NxComp *c = NULL;
-    uint64_t toff = u64(ci), tsize = u64(ci + 8); uint32_t cnt = u32(ci + 0x18);
-    if (memcmp(ci + 0x10, "BKTR", 4) || u32(ci + 0x14) != 1) NX_FAIL("%s: section %d: bad compression table header", n->id, s);
-    const uint32_t per = (0x4000 - 0x10) / 0x18, sets = cnt / per + (cnt % per != 0);
-    if (!cnt || sets > (0x4000 - 0x10) / 8) NX_FAIL("%s: section %d: %u compression entries (not supported)", n->id, s, cnt);   // more than 1.39 M entries would need L2 nodes
-    uint64_t need = (uint64_t)0x4000 * (1 + sets);
-    if (tsize < need || tsize > (256u << 20) || toff > UINT64_MAX - tsize) NX_FAIL("%s: section %d: compression table out of bounds", n->id, s);
-    if (!(tb = malloc((size_t)need)) || !(c = calloc(1, sizeof *c))) NX_FAIL("out of memory");
-    if (nx_sec_read_raw(n, s, S->data_off + toff, tb, (size_t)need)) goto fail;
-    if (u32(tb + 4) != sets) NX_FAIL("%s: section %d: compression table root has %u entry sets, expected %u", n->id, s, u32(tb + 4), sets);
-    c->total = u64(tb + 8); c->table_off = toff; c->cache.comp = c; c->cache.cached = UINT32_MAX;
-    if (!(c->e = calloc(cnt, sizeof *c->e))) NX_FAIL("out of memory");
-    uint32_t i = 0; int64_t got = nx_map_comps(tb, (size_t)need, c->e, cnt, toff, &i); const NxCompEntry *x = &c->e[i];
+    NxSection *S = &n->sec[s]; uint8_t *tb = NULL; NxComp *c = NULL; NxCompInfo ci;
+    int crc = nx_nca_parse_comp_info(n->hdr + 0x400 + 0x200 * s, &ci);
+    if (crc == -1) NX_FAIL("%s: section %d: bad compression table header", n->id, s);
+    if (crc == -2) NX_FAIL("%s: section %d: %u compression entries (not supported)", n->id, s, ci.entry_count);   // more than 1.39 M entries would need L2 nodes
+    if (crc < 0) NX_FAIL("%s: section %d: compression table out of bounds", n->id, s);
+    if (!(tb = malloc((size_t)ci.need)) || !(c = calloc(1, sizeof *c))) NX_FAIL("out of memory");
+    if (nx_sec_read_raw(n, s, S->data_off + ci.table_off, tb, (size_t)ci.need)) goto fail;
+    if (u32(tb + 4) != ci.sets) NX_FAIL("%s: section %d: compression table root has %u entry sets, expected %u", n->id, s, u32(tb + 4), ci.sets);
+    c->total = u64(tb + 8); c->table_off = ci.table_off; c->cache.comp = c; c->cache.cached = UINT32_MAX;
+    if (!(c->e = calloc(ci.entry_count, sizeof *c->e))) NX_FAIL("out of memory");
+    uint32_t i = 0; int64_t got = nx_map_comps(tb, (size_t)ci.need, c->e, ci.entry_count, ci.table_off, &i); const NxCompEntry *x = &c->e[i];
     if (got == -1) NX_FAIL("%s: section %d: bad compression entry set %u", n->id, s, i);
     if (got < 0) NX_FAIL("%s: section %d: bad compression entry %u (virtual %#llx..%#llx, physical %#llx+%#x, type %d)", n->id, s, i, (unsigned long long)x->virt, (unsigned long long)x->end, (unsigned long long)x->phys, x->psize, x->type);
     c->n = (uint32_t)got;
-    if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s section %d: %u compression entries, table @%#llx+%#llx, %llu bytes decompressed\n", n->id, s, c->n, (unsigned long long)toff, (unsigned long long)tsize, (unsigned long long)c->total);
+    if (getenv("NX_DEBUG")) fprintf(stderr, "nximport: %s section %d: %u compression entries, table @%#llx+%#llx, %llu bytes decompressed\n", n->id, s, c->n, (unsigned long long)ci.table_off, (unsigned long long)ci.table_size, (unsigned long long)c->total);
     free(tb); S->comp = c; return 0;
 fail:
     free(tb); if (c) { free(c->e); free(c); } return -1;
@@ -669,12 +647,6 @@ static int find_titlekey(const NxContainer *c, const uint8_t rights[16], uint8_t
     return found;
 }
 
-// A path's file name: the importer's messages about a file start with it, which the app's card names to the player (dev.peanuts.build.Compressed.failure)
-static const char *leaf_name(const char *path) {
-    const char *s = strrchr(path, '/'), *b = strrchr(path, '\\'); if (b && (!s || b > s)) s = b;
-    return s ? s + 1 : path;
-}
-
 // the size bytes at off of fd hash to an SHA-256 that starts as name says (a console's NCA is named by the first half of its SHA-256) → 1
 static int named_by_sha(int fd, uint64_t off, uint64_t size, const char *name) {
     uint8_t id[16], sha[32], *b; NxSha256 h;
@@ -697,49 +669,34 @@ int nx_nca_open_store(NxNca *n, const NxContainer *c, const NxEntry *e, NxStore 
     // reads it). The NCA's own header gives its size: when that fits in the file and the bytes hash to the NCA's name, the NCA is taken at that size, else cut off
     uint64_t file_size = 0, avail = UINT64_MAX; int past = 0;
     if (!store) { struct stat st; if (!fstat(n->fd, &st)) { file_size = (uint64_t)st.st_size; avail = file_size < e->off ? 0 : file_size - e->off; past = e->size > avail; } }
-#define NCA_CUT_OFF() do { nx_err("%s: %s lies outside its file (%llu + %llu > %llu bytes): the file is cut off", leaf_name(c->path), n->id, (unsigned long long)e->off, (unsigned long long)e->size, (unsigned long long)file_size); return -1; } while (0)
+#define NCA_CUT_OFF() do { nx_err("%s: %s lies outside its file (%llu + %llu > %llu bytes): the file is cut off", nx_nca_leaf_name(c->path), n->id, (unsigned long long)e->off, (unsigned long long)e->size, (unsigned long long)file_size); return -1; } while (0)
     if (past && avail < 0xC00) NCA_CUT_OFF();
     if (nca_read(n, n->hdr, 0xC00, 0)) return -1;
-    NxAes a1, a2; nx_aes_init(&a1, nx_keys.header_key); nx_aes_init(&a2, nx_keys.header_key + 16);
-    nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, n->hdr, n->hdr, 0x400);
-    if (!memcmp(n->hdr + 0x200, "NCA3", 4)) nx_aes_xts_decrypt(&a1, &a2, 2, 0x200, n->hdr + 0x400, n->hdr + 0x400, 0x800);
-    else if (!memcmp(n->hdr + 0x200, "NCA2", 4)) { for (int i = 0; i < 4; i++) nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, n->hdr + 0x400 + 0x200 * i, n->hdr + 0x400 + 0x200 * i, 0x200); }
-    else if (past) NCA_CUT_OFF();
-    else { nx_err("%s: not an NCA (wrong header key?)", n->id); return -1; }
-    if (past) { uint64_t hs = u64(n->hdr + 0x208); if (hs < 0xC00 || hs > avail || !named_by_sha(n->fd, e->off, hs, e->name)) NCA_CUT_OFF(); n->size = hs; }
-#undef NCA_CUT_OFF
-    n->content_type = n->hdr[0x205]; n->title_id = u64(n->hdr + 0x210);
-    int kg = n->hdr[0x206]; if (n->hdr[0x220] > kg) kg = n->hdr[0x220]; if (kg) kg--; n->key_gen = kg;
-    int kaek = n->hdr[0x207];
-    static const uint8_t zeros[0x58];
-    n->has_rights = memcmp(n->hdr + 0x230, zeros, 16) != 0;
-    if (kg >= 32 || kaek > 2) { snprintf(n->key_why, sizeof n->key_why, "key generation %d / key area index %d out of range", kg, kaek); }
-    else if (n->has_rights) {
-        uint8_t tk[16];
-        if (!find_titlekey(c, n->hdr + 0x230, tk)) snprintf(n->key_why, sizeof n->key_why, "%s", c && c->personal
-                ? "no ticket it can be read with: the file's is personalized (its title key is wrapped for one console)" : "no ticket for its rights id (not in the file, nor in title.keys)");
-        else if (!nx_keys.has_titlekek[kg]) snprintf(n->key_why, sizeof n->key_why, "prod.keys has no titlekek_%02x", kg);
-        else { NxAes k; nx_aes_init(&k, nx_keys.titlekek[kg]); nx_aes_decrypt_block(&k, tk, tk); nx_aes_init(&n->key, tk); memcpy(n->key_raw, tk, 16); n->key_ok = 1; }
-    } else {
-        if (!nx_keys.has_kaek[kaek][kg]) snprintf(n->key_why, sizeof n->key_why, "prod.keys has no key_area_key_%s_%02x", kaek == 0 ? "application" : kaek == 1 ? "ocean" : "system", kg);
-        else { NxAes k; uint8_t area[0x40]; nx_aes_init(&k, nx_keys.kaek[kaek][kg]); nx_aes_ecb_decrypt(&k, n->hdr + 0x300, area, 0x40); nx_aes_init(&n->key, area + 0x20); memcpy(n->key_raw, area + 0x20, 16); n->key_ok = 1; }   // key 2: the CTR key
+    if (nx_nca_decrypt_header(n->hdr, nx_keys.header_key) < 0) {
+        if (past) NCA_CUT_OFF();
+        nx_err("%s: not an NCA (wrong header key?)", n->id); return -1;
     }
+    NxNcaMeta meta; nx_nca_parse_header(n->hdr, &meta);
+    if (past) { if (meta.nca_size < 0xC00 || meta.nca_size > avail || !named_by_sha(n->fd, e->off, meta.nca_size, e->name)) NCA_CUT_OFF(); n->size = meta.nca_size; }
+#undef NCA_CUT_OFF
+    n->content_type = meta.content_type; n->title_id = meta.title_id; n->key_gen = meta.key_gen; n->has_rights = meta.has_rights;
+    uint8_t tk[16]; int has_tk = meta.has_rights ? find_titlekey(c, meta.rights_id, tk) : 0;
+    n->key_ok = nx_nca_resolve_key(n->hdr, &meta, &nx_keys, has_tk, tk, c && c->personal, n->key_raw, &n->key, n->key_why);
     for (int i = 0; i < 4; i++) {
-        const uint8_t *te = n->hdr + 0x240 + 0x10 * i, *fh = n->hdr + 0x400 + 0x200 * i; NxSection *S = &n->sec[i];
-        uint64_t ms = u32(te), me = u32(te + 4); if (!me) continue;
-        S->present = 1; S->off = ms * 0x200; S->size = (me - ms) * 0x200;
-        S->fs_type = fh[2]; S->hash_type = fh[3]; S->crypt_type = fh[4];
-        for (int j = 0; j < 8; j++) S->ctr[j] = fh[0x140 + 7 - j];
-        if (memcmp(fh + 0x148, zeros, 0x30) && sparse_load(n, i, fh)) { nx_nca_close(n); return -1; }   // a sparse section (sparse_load; was "not supported")
+        NxSectionHeader sh;
+        if (!nx_nca_parse_section(n->hdr, i, &sh)) continue;
+        NxSection *S = &n->sec[i];
+        S->present = 1; S->off = sh.off; S->size = sh.size; S->fs_type = sh.fs_type; S->hash_type = sh.hash_type; S->crypt_type = sh.crypt_type;
+        memcpy(S->ctr, sh.ctr, sizeof S->ctr);
+        if (sh.has_sparse && sparse_load(n, i, n->hdr + 0x400 + 0x200 * i)) { nx_nca_close(n); return -1; }   // a sparse section (sparse_load; was "not supported")
         // A section lies inside its NCA (media units of 0x200: no sum here can wrap). A sparse section's range is virtual, larger than the NCA: its table and
         // data are checked where they are read (sparse_load, sparse_read)
-        if (me < ms || (!S->sparse && me * 0x200 > n->size)) { nx_err("%s: section %d (%#llx..%#llx) lies outside the NCA (%#llx bytes)", n->id, i, (unsigned long long)(ms * 0x200), (unsigned long long)(me * 0x200), (unsigned long long)n->size); nx_nca_close(n); return -1; }
-        if (memcmp(fh + 0x178, zeros, 0x28)) {   // CompressionInfo: the table is read on the first read of the section (comp_load)
-            if (memcmp(fh + 0x188, "BKTR", 4) || u32(fh + 0x18C) != 1) { nx_err("%s: section %d: bad compression table header", n->id, i); nx_nca_close(n); return -1; }
+        if (sh.me < sh.ms || (!S->sparse && sh.me * 0x200 > n->size)) { nx_err("%s: section %d (%#llx..%#llx) lies outside the NCA (%#llx bytes)", n->id, i, (unsigned long long)sh.off, (unsigned long long)(sh.me * 0x200), (unsigned long long)n->size); nx_nca_close(n); return -1; }
+        if (sh.has_comp) {   // CompressionInfo: the table is read on the first read of the section (comp_load)
+            if (!sh.comp_header_ok) { nx_err("%s: section %d: bad compression table header", n->id, i); nx_nca_close(n); return -1; }
             S->compressed = 1;
         }
-        if (S->fs_type == NX_FS_PFS0) S->data_off = u64(fh + 0x40);               // PFS0 superblock (at +8): master hash 0x20, block size, 2, hash table offset/size, pfs0_offset @+0x38
-        else if (S->fs_type == NX_FS_ROMFS) S->data_off = u64(fh + 0x8 + 0x10 + 0x18 * 5);   // IVFC level 6 (the data) logical offset
+        S->data_off = sh.data_off;
     }
     return 0;
 }
@@ -757,25 +714,11 @@ NxNode *nx_node_new(const char *name, size_t nlen, int is_dir) {
 }
 void nx_node_free(NxNode *n) { if (!n) return; for (int i = 0; i < n->nkids; i++) nx_node_free(n->kids[i]); free(n->kids); free(n->name); free(n); }
 
-static int name_cmp(const char *a, const char *b) {   // memcmp order, shorter-prefix first
-    size_t la = strlen(a), lb = strlen(b); int c = memcmp(a, b, la < lb ? la : lb); return c ? c : (la < lb ? -1 : la > lb);
-}
 NxNode *nx_node_add(NxNode *d, NxNode *k) {
-    int lo = 0, hi = d->nkids;
-    while (lo < hi) { int m = (lo + hi) / 2, c = name_cmp(d->kids[m]->name, k->name); if (!c) { nx_err("repeated name %s", k->name); return NULL; } if (c < 0) lo = m + 1; else hi = m; }
+    int lo = nx_nca_node_insert_pos(d, k->name);
+    if (lo < 0) { nx_err("repeated name %s", k->name); return NULL; }
     if (d->nkids == d->cap) { int nc = d->cap ? d->cap * 2 : 8; NxNode **nk = realloc(d->kids, sizeof *nk * (size_t)nc); if (!nk) { nx_err("out of memory"); return NULL; } d->kids = nk; d->cap = nc; }
     memmove(d->kids + lo + 1, d->kids + lo, sizeof *d->kids * (size_t)(d->nkids - lo)); d->kids[lo] = k; d->nkids++; return k;
-}
-NxNode *nx_node_find(NxNode *root, const char *path) {
-    NxNode *n = root;
-    while (*path && n) {
-        if (*path == '/') { path++; continue; }
-        const char *e = strchr(path, '/'); size_t l = e ? (size_t)(e - path) : strlen(path);
-        NxNode *f = NULL;
-        for (int i = 0; i < n->nkids; i++) if (strlen(n->kids[i]->name) == l && !memcmp(n->kids[i]->name, path, l)) { f = n->kids[i]; break; }
-        n = f; path += l;
-    }
-    return n;
 }
 int nx_node_read_tc(const NxNode *f, uint64_t off, void *buf, size_t len, NxCompCache *cc) {
     if (f->is_dir) { nx_err("%s is a directory", f->name); return -1; }
@@ -791,20 +734,21 @@ int nx_node_read_whole(const NxNode *f, uint8_t **out, size_t max) {
 }
 
 NxNode *nx_pfs0_tree(NxNca *n, int s) {
-    NxSection *S = &n->sec[s]; uint8_t h[0x10]; uint8_t *tab = NULL; NxNode *root = NULL;
+    NxSection *S = &n->sec[s]; uint8_t h[0x10]; uint8_t *tab = NULL; NxNode *root = NULL; NxFs0Header fh;
     if (!S->present || S->fs_type != NX_FS_PFS0) NX_FAIL("%s: section %d is not a PFS0", n->id, s);
     if (nx_sec_read(n, s, S->data_off, h, 0x10)) goto fail;
-    if (memcmp(h, "PFS0", 4)) NX_FAIL("%s: section %d has no PFS0 header (wrong key?)", n->id, s);
-    uint32_t cnt = u32(h + 4), ss = u32(h + 8);
-    if (cnt > 10000 || ss > (16u << 20)) NX_FAIL("%s: bad PFS0 header", n->id);
-    if (!(tab = malloc(0x18 * (size_t)cnt + ss + 1))) NX_FAIL("out of memory");
-    if (nx_sec_read(n, s, S->data_off + 0x10, tab, 0x18 * (size_t)cnt + ss)) goto fail;
-    tab[0x18 * cnt + ss] = 0; const char *st = (const char *)tab + 0x18 * cnt; uint64_t data = S->data_off + 0x10 + 0x18 * (uint64_t)cnt + ss;
+    int rc = nx_nca_parse_fs0_header(h, S->data_off, 0, 10000, 16u << 20, &fh);
+    if (rc == -1) NX_FAIL("%s: section %d has no PFS0 header (wrong key?)", n->id, s);
+    if (rc < 0) NX_FAIL("%s: bad PFS0 header", n->id);
+    if (!(tab = malloc(fh.table_size + 1))) NX_FAIL("out of memory");
+    if (nx_sec_read(n, s, S->data_off + 0x10, tab, fh.table_size)) goto fail;
+    tab[fh.table_size] = 0;
     if (!(root = nx_node_new("", 0, 1))) NX_FAIL("out of memory");
-    for (uint32_t i = 0; i < cnt; i++) {
-        const uint8_t *e = tab + 0x18 * i; uint32_t no = u32(e + 0x10); if (no >= ss) NX_FAIL("%s: PFS0 name out of range", n->id);
-        NxNode *f = nx_node_new(st + no, strnlen(st + no, ss - no), 0); if (!f) NX_FAIL("out of memory");
-        f->nca = n; f->sec = s; f->off = data + u64(e); f->size = u64(e + 8);
+    for (uint32_t i = 0; i < fh.count; i++) {
+        NxFs0Entry fe;
+        if (nx_nca_parse_fs0_entry(tab, fh.table_size, fh.count, fh.str_size, 0, i, fh.data_off, &fe)) NX_FAIL("%s: PFS0 name out of range", n->id);
+        NxNode *f = nx_node_new((const char *)tab + fe.name_off, fe.name_len, 0); if (!f) NX_FAIL("out of memory");
+        f->nca = n; f->sec = s; f->off = fe.off; f->size = fe.size;
         if (!nx_node_add(root, f)) { nx_node_free(f); goto fail; }
     }
     free(tab); return root;
@@ -817,39 +761,43 @@ fail:
 typedef struct { NxNca *n; int s; uint8_t *dm, *fm; uint64_t dms, fms, data, dirs_left, files_left; } RomCtx;
 static int romfs_walk(RomCtx *c, NxNode *dir, uint32_t d, int depth) {
     if (depth > 64) { nx_err("RomFS too deep"); return -1; }
-    if ((uint64_t)d + 0x18 > c->dms) { nx_err("RomFS directory entry out of range"); return -1; }
-    const uint8_t *e = c->dm + d; uint32_t child = u32(e + 8), file = u32(e + 12);
-    while (file != 0xFFFFFFFFu) {
-        if ((uint64_t)file + 0x20 > c->fms) { nx_err("RomFS file entry out of range"); return -1; }
-        if (!c->files_left--) { nx_err("RomFS has more files than its table holds"); return -1; }
-        const uint8_t *f = c->fm + file; uint32_t nl = u32(f + 0x1C); if ((uint64_t)file + 0x20 + nl > c->fms) { nx_err("RomFS file name out of range"); return -1; }
-        NxNode *k = nx_node_new((const char *)f + 0x20, nl, 0); if (!k) { nx_err("out of memory"); return -1; }
-        k->nca = c->n; k->sec = c->s; k->off = c->data + u64(f + 8); k->size = u64(f + 16);
+    NxRomfsDirEntry cur;
+    if (nx_nca_romfs_dir_entry(c->dm, c->dms, d, NULL, &cur)) { nx_err("RomFS directory entry out of range"); return -1; }
+    for (uint32_t file = cur.file; file != 0xFFFFFFFFu; ) {
+        NxRomfsFileEntry fe;
+        int rc = nx_nca_romfs_file_entry(c->fm, c->fms, file, c->data, &c->files_left, &fe);
+        if (rc == -1) { nx_err("RomFS file entry out of range"); return -1; }
+        if (rc == -2) { nx_err("RomFS has more files than its table holds"); return -1; }
+        if (rc < 0) { nx_err("RomFS file name out of range"); return -1; }
+        NxNode *k = nx_node_new((const char *)c->fm + fe.name_off, fe.name_len, 0); if (!k) { nx_err("out of memory"); return -1; }
+        k->nca = c->n; k->sec = c->s; k->off = fe.off; k->size = fe.size;
         if (!nx_node_add(dir, k)) { nx_node_free(k); return -1; }
-        file = u32(f + 4);
+        file = fe.sibling;
     }
-    while (child != 0xFFFFFFFFu) {
-        if ((uint64_t)child + 0x18 > c->dms) { nx_err("RomFS directory entry out of range"); return -1; }
-        if (!c->dirs_left--) { nx_err("RomFS has more directories than its table holds"); return -1; }
-        const uint8_t *s = c->dm + child; uint32_t nl = u32(s + 0x14); if ((uint64_t)child + 0x18 + nl > c->dms) { nx_err("RomFS directory name out of range"); return -1; }
-        NxNode *k = nx_node_new((const char *)s + 0x18, nl, 1); if (!k) { nx_err("out of memory"); return -1; }
+    for (uint32_t child = cur.child; child != 0xFFFFFFFFu; ) {
+        NxRomfsDirEntry de;
+        int rc = nx_nca_romfs_dir_entry(c->dm, c->dms, child, &c->dirs_left, &de);
+        if (rc == -1) { nx_err("RomFS directory entry out of range"); return -1; }
+        if (rc == -2) { nx_err("RomFS has more directories than its table holds"); return -1; }
+        if (rc < 0) { nx_err("RomFS directory name out of range"); return -1; }
+        NxNode *k = nx_node_new((const char *)c->dm + de.name_off, de.name_len, 1); if (!k) { nx_err("out of memory"); return -1; }
         if (!nx_node_add(dir, k)) { nx_node_free(k); return -1; }
         if (romfs_walk(c, k, child, depth + 1)) return -1;
-        child = u32(s + 4);
+        child = de.sibling;
     }
     return 0;
 }
 
 NxNode *nx_romfs_tree(NxNca *n, int s) {
-    NxSection *S = &n->sec[s]; uint8_t h[0x50]; RomCtx c = { n, s, NULL, NULL, 0, 0, 0, 0, 0 }; NxNode *root = NULL;
+    NxSection *S = &n->sec[s]; uint8_t h[0x50]; RomCtx c = { n, s, NULL, NULL, 0, 0, 0, 0, 0 }; NxNode *root = NULL; NxRomfsHeader rh;
     if (!S->present || S->fs_type != NX_FS_ROMFS) NX_FAIL("%s: section %d is not a RomFS", n->id, s);
     if (nx_sec_read(n, s, S->data_off, h, 0x50)) goto fail;
-    if (u64(h) != 0x50) NX_FAIL("%s: section %d has no RomFS header (wrong key or base?)", n->id, s);
-    uint64_t dmo = u64(h + 0x18), fmo = u64(h + 0x38); c.dms = u64(h + 0x20); c.fms = u64(h + 0x40); c.data = S->data_off + u64(h + 0x48);
-    if (c.dms > (512u << 20) || c.fms > (512u << 20)) NX_FAIL("%s: RomFS tables too large", n->id);
+    int rc = nx_nca_parse_romfs_header(h, S->data_off, &rh);
+    if (rc == -1) NX_FAIL("%s: section %d has no RomFS header (wrong key or base?)", n->id, s);
+    if (rc < 0) NX_FAIL("%s: RomFS tables too large", n->id);
+    c.dms = rh.dir_meta_size; c.fms = rh.file_meta_size; c.data = rh.data_base; c.dirs_left = rh.max_dirs; c.files_left = rh.max_files;
     if (!(c.dm = malloc((size_t)c.dms + 1)) || !(c.fm = malloc((size_t)c.fms + 1))) NX_FAIL("out of memory");
-    if (nx_sec_read(n, s, S->data_off + dmo, c.dm, (size_t)c.dms) || nx_sec_read(n, s, S->data_off + fmo, c.fm, (size_t)c.fms)) goto fail;
-    c.dirs_left = c.dms / 0x18; c.files_left = c.fms / 0x20;
+    if (nx_sec_read(n, s, S->data_off + rh.dir_meta_off, c.dm, (size_t)c.dms) || nx_sec_read(n, s, S->data_off + rh.file_meta_off, c.fm, (size_t)c.fms)) goto fail;
     if (!(root = nx_node_new("", 0, 1))) NX_FAIL("out of memory");
     if (romfs_walk(&c, root, 0, 0)) goto fail;
     free(c.dm); free(c.fm); return root;
@@ -858,8 +806,6 @@ fail:
 }
 
 // ---------------------------------------------------------------- titles
-static void hexid(char out[33], const uint8_t *id) { for (int i = 0; i < 16; i++) sprintf(out + 2 * i, "%02x", id[i]); }
-
 static int nacp_strings(NxNca *ctl, char name[256], char publisher[256]) {
     int s = nx_nca_find_section(ctl, NX_FS_ROMFS); if (s < 0) return -1;
     NxNode *root = nx_romfs_tree(ctl, s); if (!root) return -1;
@@ -867,17 +813,17 @@ static int nacp_strings(NxNca *ctl, char name[256], char publisher[256]) {
     if (f && !f->is_dir && f->size >= 0x3000 && !nx_node_read_whole(f, &b, 0x4000)) {
         // A control.nacp of system 20.0.0 and later may hold its titles deflated: the byte at 0x3215 is 1, the first two bytes are the deflated length and
         // the raw deflate stream that follows inflates to 32 entries of 0x300 bytes (Breath of the Wild 1.9.0's update). Read as plain text they are noise
-        uint8_t *tl = NULL; int nt = 16; const uint8_t *tb = b;
+        uint8_t *tl = NULL; size_t tb_len = 16u * 0x300; const uint8_t *tb = b;
         if (f->size >= 0x3216 && b[0x3215] == 1) {
             unsigned cl = b[0] | (unsigned)b[1] << 8; z_stream zs; memset(&zs, 0, sizeof zs);
             if (cl && cl <= 0x3000 - 2 && (tl = calloc(1, 0x6000)) && inflateInit2(&zs, -15) == Z_OK) {
                 zs.next_in = b + 2; zs.avail_in = cl; zs.next_out = tl; zs.avail_out = 0x6000;
                 int zr = inflate(&zs, Z_FINISH); inflateEnd(&zs);
-                if ((zr == Z_STREAM_END || zr == Z_OK || zr == Z_BUF_ERROR) && zs.total_out >= 0x300) { tb = tl; nt = (int)(zs.total_out / 0x300); }
+                if ((zr == Z_STREAM_END || zr == Z_OK || zr == Z_BUF_ERROR) && zs.total_out >= 0x300) { tb = tl; tb_len = zs.total_out; }
             }
             if (tb == b) { nx_err("control.nacp: its deflated titles could not be read"); free(tl); free(b); nx_node_free(root); return -1; }
         }
-        for (int i = 0; i < nt; i++) { const uint8_t *e = tb + 0x300 * i; if (e[0]) { snprintf(name, 256, "%.255s", (const char *)e); snprintf(publisher, 256, "%.255s", (const char *)e + 0x200); break; } }   // entry 0 is AmericanEnglish
+        nx_nca_nacp_first_title(tb, tb_len, name, publisher);
         rc = 0;   // read: a control.nacp with no title entry leaves name and publisher as they were
         free(tl);
     }
@@ -894,11 +840,9 @@ int nx_title_control(const NxTitle *t, NxNca *ctl) {
 // #1697, #1745, #1750: 1 when the first 0x400 bytes of the NCA at e decrypt to an NCA's header with prod.keys' header_key, as nx_nca_open_store
 // reads them; 0 when they do not; -1 when they cannot be read. Quiet: a read that fails leaves the error the caller had
 static int header_reads(const NxContainer *c, const NxEntry *e) {
-    uint8_t h[0x400]; NxAes a1, a2;
+    uint8_t h[0x400];
     if (e->size < 0xC00 || pread(c->fd, h, sizeof h, (off_t)e->off) != (ssize_t)sizeof h) return -1;
-    nx_aes_init(&a1, nx_keys.header_key); nx_aes_init(&a2, nx_keys.header_key + 16);
-    nx_aes_xts_decrypt(&a1, &a2, 0, 0x200, h, h, 0x400);
-    return !memcmp(h + 0x200, "NCA3", 4) || !memcmp(h + 0x200, "NCA2", 4);
+    return nx_nca_probe_header_magic(h, nx_keys.header_key);
 }
 
 // #1697, #1745, #1750: a title's meta NCA whose header does not decrypt to an NCA's said only "<nca>: not an NCA (wrong header key?)", and the app's
@@ -912,17 +856,17 @@ static void meta_not_nca(const NxContainer *c, const NxEntry *e) {
     if (header_reads(c, e) != 0) return;
     uint8_t raw[0x204];
     if (pread(c->fd, raw, sizeof raw, (off_t)e->off) == (ssize_t)sizeof raw && (!memcmp(raw + 0x200, "NCA3", 4) || !memcmp(raw + 0x200, "NCA2", 4))) {
-        nx_err("%s: %s does not read as an NCA: its header is not encrypted, as a tool that decrypts NCAs leaves it", leaf_name(c->path), e->name); return;
+        nx_err("%s: %s does not read as an NCA: its header is not encrypted, as a tool that decrypts NCAs leaves it", nx_nca_leaf_name(c->path), e->name); return;
     }
     int others = 0;
     for (int i = 0; i < c->n; i++) {
         const NxEntry *f = &c->e[i]; size_t l = strlen(f->name);
         if (f == e || l < 4 || (strcmp(f->name + l - 4, ".nca") && strcmp(f->name + l - 4, ".ncz"))) continue;
         int r = header_reads(c, f); if (r < 0) continue;
-        if (r) { nx_err("%s: %s does not read as an NCA, while the file's other NCAs read with the same keys: the file is damaged", leaf_name(c->path), e->name); return; }
+        if (r) { nx_err("%s: %s does not read as an NCA, while the file's other NCAs read with the same keys: the file is damaged", nx_nca_leaf_name(c->path), e->name); return; }
         others++;
     }
-    nx_err("%s: %s does not read as an NCA, nor %s (wrong header key, or not a dump?)", leaf_name(c->path), e->name,
+    nx_err("%s: %s does not read as an NCA, nor %s (wrong header key, or not a dump?)", nx_nca_leaf_name(c->path), e->name,
            others == 0 ? "is there another NCA in the file to try" : others == 1 ? "does the file's other NCA" : "do any of the file's other NCAs");
 }
 
@@ -936,28 +880,14 @@ int nx_container_titles(NxContainer *c, NxTitle **out, int *count) {
         NxNca m; if (nx_nca_open(&m, c, e)) { if (c->kind == 2) continue; meta_not_nca(c, e); goto fail; }
         if (m.content_type != 1) { nx_nca_close(&m); continue; }
         int s = nx_nca_find_section(&m, NX_FS_PFS0); NxNode *root = s >= 0 ? nx_pfs0_tree(&m, s) : NULL; if (s < 0) nx_err("%s: the meta NCA %s has no PFS0 section", c->path, e->name);
-        if (!root && s >= 0 && !m.key_ok) nx_err("%s: %s: %s", leaf_name(c->path), e->name, m.key_why);   // names the file, as a cut-off one is (#1427)
+        if (!root && s >= 0 && !m.key_ok) nx_err("%s: %s: %s", nx_nca_leaf_name(c->path), e->name, m.key_why);   // names the file, as a cut-off one is (#1427)
         if (!root) { nx_nca_close(&m); goto fail; }
         NxNode *cf = NULL; for (int k = 0; k < root->nkids; k++) { size_t kl = strlen(root->kids[k]->name); if (kl > 5 && !strcmp(root->kids[k]->name + kl - 5, ".cnmt")) { cf = root->kids[k]; break; } }
         uint8_t *b = NULL;
         if (!cf || cf->size < 0x20 || nx_node_read_whole(cf, &b, 1u << 20)) { nx_node_free(root); nx_nca_close(&m); if (!cf) nx_err("%s: no .cnmt in %s", c->path, e->name); goto fail; }
-        NxTitle t; memset(&t, 0, sizeof t); t.c = c; t.meta = e;
-        t.title_id = u64(b); t.version = u32(b + 8); int type = b[0xC]; uint16_t ext = u16(b + 0xE), cc = u16(b + 0x10);
-        t.kind = type == 0x80 ? 0 : type == 0x81 ? 1 : type == 0x82 ? 2 : -1;
-        t.app_id = t.kind == 0 ? t.title_id : (ext >= 8 && cf->size >= 0x28 ? u64(b + 0x20) : 0);
-        for (uint32_t k = 0; k < cc; k++) {
-            size_t ro = 0x20 + ext + 0x38 * k; if (ro + 0x38 > cf->size) break;
-            const uint8_t *r = b + ro; int ct = r[0x36];
-            // a record: the content's SHA-256 (0x20), its NCA id (0x10), its size (6 bytes), its type
-            uint64_t sz = 0; for (int q = 5; q >= 0; q--) sz = sz << 8 | r[0x30 + q];
-            // a multi-program application (Hotline Miami Collection: a picker and two games) has one Program and one Control record per program index (0x37);
-            // a base's and an update's are read for one index (nx_program), an add-on's are its own
-            if (t.kind != 2) { if (ct == 1 && r[0x37] < 32) t.programs |= 1u << r[0x37]; if (r[0x37] > nx_program_max && r[0x37] < 16) nx_program_max = r[0x37];   // nx_program_max
-                               if (r[0x37] != nx_program) continue; }
-            if (ct == 1 && !t.program[0]) { hexid(t.program, r + 0x20); memcpy(t.program_sha, r, 32); t.program_size = sz; }
-            else if (ct == 3 && !t.control[0]) { hexid(t.control, r + 0x20); memcpy(t.control_sha, r, 32); t.control_size = sz; }
-            else if (ct == 2 && !t.data[0]) { hexid(t.data, r + 0x20); memcpy(t.data_sha, r, 32); t.data_size = sz; }
-        }
+        NxTitle t;
+        nx_nca_parse_cnmt(b, (size_t)cf->size, nx_program, &nx_program_max, &t);
+        t.c = c; t.meta = e;
         free(b); nx_node_free(root); nx_nca_close(&m);
         if (t.kind < 0) continue;   // system/delta metas are not titles of the library
         { NxNca ctl; if (!nx_title_control(&t, &ctl)) { nacp_strings(&ctl, t.name, t.publisher); nx_nca_close(&ctl); } }
