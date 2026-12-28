@@ -918,7 +918,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
         const void *a = p + 8;
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
-        uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 ? pn_vkb_work_begins() : 0;   // work is timed, state is not
+        uint64_t t_work = h.op < 64 && (PN_VKB_WORK_OPS >> h.op & 1) && (h.op != OP_RESET_COUNTER || pn_vkb_oq_on()) && (h.op != OP_RENDER_COND || h.size < 8 + sizeof(p_render_cond) || ((const p_render_cond *)a)->mode < 2) ? pn_vkb_work_begins() : 0;   // work is timed, state and no-op queries are not
         if (vka_tf_q.ended && !pn_rg_tf_keeps(&vka_tf_q, h.op, a, S.d.tf_on && S.d.rast_discard)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS: captures wait for the pass's end
         if (g_memu_cover && pn_rg_mesh_stop(h.op) >= 0 && !(h.op == OP_BARRIER && pn_vkb_mesh_crosses())
             && h.op != OP_RENDER_COND && !(h.op == OP_SET_RT && h.size >= 8 + sizeof(p_set_rt) && msh_same_rt(a)))
