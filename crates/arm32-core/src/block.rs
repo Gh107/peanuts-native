@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! Block building (spec §4.8): from one entry key, decode and lower until the block ends.
+//! Block building (arm32.md §4.8): from one entry key, decode and lower until the block ends.
 //!
 //! A block ends:
 //! - at a terminator: a branch, a write to the PC, `SVC`, `BKPT`, `UDF`, an undefined word, a fallback;
-//! - after `max_insns` instructions (spec default 256);
+//! - after `max_insns` instructions (default 256, arm32.md §4.8);
 //! - before an address that is a known entry of another block (`stop_at`);
 //! - before an instruction that cannot be fetched.
 //!
-//! Inside an IT block a known entry does not end the block, since entry keys carry no ITSTATE (spec §4.3), and a
+//! Inside an IT block a known entry does not end the block, since entry keys carry no ITSTATE (arm32.md §4.3), and a
 //! block that must end there for another reason continues with `Halt Poll` and the next ITSTATE: the runtime finishes
 //! the IT block in the interpreter.
 
@@ -22,7 +22,7 @@ use crate::isa::ItState;
 use crate::lower::{Step, lower_insn};
 use crate::state::HaltReason;
 
-/// The spec's default block length (spec §1.3, §4.8).
+/// The default block length (arm32.md §4.8).
 pub const DEFAULT_MAX_INSNS: u32 = 256;
 
 /// One built block and the guest instructions it covers.
@@ -32,7 +32,7 @@ pub struct BuiltBlock {
     /// The instructions, in order. The last one may have ended the block.
     pub insns: Vec<DecodedInsn>,
     /// For each instruction, the index of the first body statement it added (its ops run from there to the next
-    /// instruction's start). Codegen's reverse map (spec §6.3) starts from it.
+    /// instruction's start). Codegen's reverse map (arm32.md §6.3) starts from it.
     pub starts: Vec<usize>,
 }
 

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 
 //! ARM floating point in software, on bit patterns: the ARM ARM's `FPUnpack`, `FPRound`, NaN processing and the
-//! arithmetic, comparison, conversion and rounding functions the VFP instructions use (spec §4.6). The interpreter
+//! arithmetic, comparison, conversion and rounding functions the VFP instructions use (arm32.md §4.6). The interpreter
 //! runs FP ops through this, so its results do not depend on the host's FP unit or its mode.
 //!
 //! - **Mode** comes from the FPSCR: RMode (23:22), FZ (24), DN (25) and AHP (26). FZ does not apply to half
@@ -554,7 +554,7 @@ impl Fp {
     }
 
     /// `FPRecipStep` (`VRECPS`: `2 - a × b`) or, with `sqrt`, `FPRSqrtStep` (`VRSQRTS`: `(3 - a × b) / 2`), the
-    /// AArch32 forms: the product is rounded first, and infinity times zero is a zero product (spec §4.6).
+    /// AArch32 forms: the product is rounded first, and infinity times zero is a zero product (arm32.md §4.6).
     pub fn recip_step(&mut self, fmt: Format, a: u64, b: u64, sqrt: bool) -> u64 {
         let (ua, ub) = (self.unpack(fmt, a), self.unpack(fmt, b));
         if let Some(r) = self.process_nans(fmt, &[(ua, a), (ub, b)]) {

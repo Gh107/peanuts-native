@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! AOT entry discovery (spec §4.8): from the seeds, follow direct control flow to every block entry, and build each
+//! AOT entry discovery (arm32.md §4.8): from the seeds, follow direct control flow to every block entry, and build each
 //! block so that it stops at every other entry.
 //!
 //! - **Seeds** come from the caller, which reads them from the modules: the entry point, `STT_FUNC` symbols,
 //!   relocated words, `.init_array`/`.fini_array` and HLE-bound symbols. A value seed's bit 0 selects T32; a value
 //!   outside every module's `.text` is not an entry.
 //! - **Traversal** adds the targets of direct branches and calls (with `BLX`'s mode switch), conditional
-//!   fallthroughs, call-return addresses (V11) and the instruction after an `SVC`, and the literal-pool words and
+//!   fallthroughs, call-return addresses (CO-10) and the instruction after an `SVC`, and the literal-pool words and
 //!   `MOVW`/`MOVT` pairs it reaches whose value falls in `.text`. There is no linear sweep.
 //! - **Blocks stop at entries.** A block that a later entry falls inside is built again, so every block ends at the
 //!   next known entry. Overlapping blocks stay allowed: an entry inside an IT block does not split it.
-//! - **HLE-bound keys** are entries with a stub instead of a translation (spec §6.6): they are not built or followed.
-//! - **Determinism** (spec §6.7): the work list and every table are ordered by key.
+//! - **HLE-bound keys** are entries with a stub instead of a translation (arm32.md §6.6): they are not built or
+//!   followed.
+//! - **Determinism** (arm32.md §6.7): the work list and every table are ordered by key.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -51,7 +52,7 @@ pub enum Reason {
     Branch,
     /// The target of a direct call.
     Call,
-    /// The return address of a call (V11).
+    /// The return address of a call (CO-10).
     Return,
     /// The fallthrough of a conditional branch, or where a block continues (`SVC`, the length limit).
     Fallthrough,
@@ -96,7 +97,7 @@ pub enum Diagnostic {
 /// Discovery's options.
 #[derive(Clone, Copy, Debug)]
 pub struct DiscoverOptions {
-    /// The block length limit (spec §4.8).
+    /// The block length limit (arm32.md §4.8).
     pub max_block_insns: u32,
 }
 
@@ -121,7 +122,7 @@ pub struct Discovery {
 }
 
 impl Discovery {
-    /// The `FALLBACK` list (spec §6.5): the key of every instruction a block hands to the fallback, and its reason
+    /// The `FALLBACK` list (arm32.md §6.5): the key of every instruction a block hands to the fallback, and its reason
     /// code, sorted by key.
     pub fn fallbacks(&self) -> Vec<(Key, u32)> {
         let mut out = BTreeMap::new();
@@ -385,7 +386,7 @@ const fn can_both_pass(low: u8, high: u8) -> bool {
     low >= al || high >= al || (low ^ 1) != high
 }
 
-/// The literal-pool words and `MOVW`/`MOVT` pairs of a block (spec §4.8), as value seeds. Returns surviving `MOVW`
+/// The literal-pool words and `MOVW`/`MOVT` pairs of a block (arm32.md §4.8), as value seeds. Returns surviving `MOVW`
 /// candidates at block exit so straight-line splits preserve pairs across boundaries.
 fn values(
     text: &Text<'_>,

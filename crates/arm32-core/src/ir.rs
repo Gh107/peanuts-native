@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! The block IR (spec §4.1, §4.2): what lowering produces, the interpreter runs and codegen translates.
+//! The block IR (arm32.md §4.1, §4.2): what lowering produces, the interpreter runs and codegen translates.
 //!
 //! - A [`Block`] has one entry key, its entry ITSTATE, a list of statements and one terminator.
 //! - A statement is one instruction ([`Inst`]) or a [`Stmt::Guarded`] list, which runs only if its condition holds on
@@ -16,7 +16,7 @@
 //! (`V128`) registers; [`Op::Neon`] carries the decoded operation, and those that saturate (FPSCR.QC) or compute in
 //! floating point are effects.
 //!
-//! Two terminators beyond a plain branch (spec §4.2):
+//! Two terminators beyond a plain branch (arm32.md §4.2):
 //! - [`Terminator::If`], for a conditional instruction that ends the block other than a direct branch: `BL`, `BX`,
 //!   `BLX`, a load or ALU write to the PC, `SVC`, a fallback. Its `then` may use the values of a guarded list just
 //!   before it under the same condition, which hold the instruction's own work. `CondJump` stays the form of a
@@ -24,7 +24,7 @@
 //! - [`Terminator::TestJump`], for `CBZ`/`CBNZ`, whose condition is a value rather than the flags.
 //!
 //! A block that ends inside an IT block continues with `Halt Poll` and the next instruction's ITSTATE in place of a
-//! `Jump`, because entry keys carry no ITSTATE (spec §4.3): the runtime resumes such a thread in the interpreter.
+//! `Jump`, because entry keys carry no ITSTATE (arm32.md §4.3): the runtime resumes such a thread in the interpreter.
 
 use core::fmt;
 
@@ -34,7 +34,7 @@ use crate::decode::{
 use crate::isa::{Cond, ItState, Reg, ShiftKind};
 use crate::state::HaltReason;
 
-/// An entry key: the instruction's address with bit 0 set for T32 (spec §5.1).
+/// An entry key: the instruction's address with bit 0 set for T32 (arm32.md §5.1).
 pub type Key = u32;
 
 /// An SSA value, `%n`.
@@ -53,7 +53,7 @@ impl fmt::Display for Value {
     }
 }
 
-/// The type of a value (spec §4.1). `Nzcv` is a flags value in bits 31:28, all other bits 0.
+/// The type of a value (arm32.md §4.1). `Nzcv` is a flags value in bits 31:28, all other bits 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     I1,
@@ -116,7 +116,7 @@ impl FlagMask {
     }
 }
 
-/// Two-operand `i32` operations. Division by 0 gives 0, and `SDiv` of `INT_MIN` by -1 gives `INT_MIN` (spec §4.2).
+/// Two-operand `i32` operations. Division by 0 gives 0, and `SDiv` of `INT_MIN` by -1 gives `INT_MIN` (arm32.md §4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Add,
@@ -142,7 +142,7 @@ pub enum UnOp {
     Revsh,
 }
 
-/// Why an indirect jump leaves the block; `Return` lets codegen use the return ring (spec §5.2).
+/// Why an indirect jump leaves the block; `Return` lets codegen use the return ring (arm32.md §5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JumpKind {
     /// The source is `lr`, or a load of the PC from `sp`.
@@ -161,8 +161,8 @@ pub enum Op {
     /// → i1
     ConstBit(bool),
 
-    // ---- guest registers (§2.1) ----
-    /// → i32. r0-r14 only: lowering turns PC reads into constants (§4.3).
+    // ---- guest registers (arm32.md §2.1) ----
+    /// → i32. r0-r14 only: lowering turns PC reads into constants (arm32.md §4.3).
     GetReg(Reg),
     /// (i32). r0-r14 only: PC writes are terminators.
     SetReg(Reg, Value),
@@ -235,7 +235,7 @@ pub enum Op {
     /// (i32 lo, i32 hi) → i64
     Pair64(Value, Value),
 
-    // ---- flag-producing ALU (§4.2) ----
+    // ---- flag-producing ALU (arm32.md §4.2) ----
     /// (i32 x, i32 y, i1 carry) → (i32, nzcv): ARM `AddWithCarry`. `SUB`/`CMP` = (x, NOT y, 1); `SBC` = (x, NOT y,
     /// C); `RSB` = (NOT x, y, 1); `RSC` = (NOT x, y, C).
     AddWithCarry(Value, Value, Value),
@@ -247,7 +247,7 @@ pub enum Op {
         value: Value,
     },
 
-    // ---- shifter (§4.4) ----
+    // ---- shifter (arm32.md §4.4) ----
     /// (i32 x, i1 carry) → (i32, i1 carry out): `DecodeImmShift` then `Shift_C`, from the encoded amount, so
     /// `LSR #0` is LSR #32, `ASR #0` is ASR #32 and `ROR #0` is RRX.
     ShiftImm {
@@ -356,7 +356,7 @@ pub enum Op {
         value: Value,
     },
 
-    // ---- memory (§4.5) ----
+    // ---- memory (arm32.md §4.5) ----
     /// (i32 addr) → i32, zero- or sign-extended; `size` is 8, 16 or 32 bits.
     Load {
         size: MemSize,
@@ -399,15 +399,15 @@ pub enum Op {
     /// `DMB`/`DSB`/`ISB` with its 4-bit option.
     Barrier { kind: Barrier, option: u8 },
 
-    // ---- system (§4.7) ----
+    // ---- system (arm32.md §4.7) ----
     /// → i32: `TPIDRURO` if `ro`, else `TPIDRURW`.
     GetTpidr { ro: bool },
     /// (i32)
     SetTpidrurw(Value),
-    /// → i64: the virtual or physical counter, scaled (§4.7).
+    /// → i64: the virtual or physical counter, scaled (arm32.md §4.7).
     ReadCounter { virt: bool },
 
-    // ---- VFP (§4.6) ----
+    // ---- VFP (arm32.md §4.6) ----
     /// → f32: S register n (0-31).
     GetS(u8),
     /// (f32)
@@ -490,7 +490,7 @@ pub enum Op {
     /// `MemA` of `LDRD`, `LDM`, `VLDR`, `VLDM` and their stores, or the alignment a `VLDn`/`VSTn` names.
     CheckAlign { bytes: u8, addr: Value },
 
-    // ---- Advanced SIMD (§4.6) ----
+    // ---- Advanced SIMD (arm32.md §4.6) ----
     /// → V64 (D register `n`) or, with `q`, V128 (Q register `n / 2`, `n` even).
     GetV { q: bool, n: u8 },
     /// (V64 or V128): as [`Op::GetV`].
@@ -508,7 +508,7 @@ pub enum Op {
     },
     /// (i32) → V64 or V128: the low `size` bits of `value` in every lane (`VDUP`).
     VDup { q: bool, size: u8, value: Value },
-    /// (V, V, optional V) → V: an Advanced SIMD data-processing instruction on whole registers (spec §4.2), its
+    /// (V, V, optional V) → V: an Advanced SIMD data-processing instruction on whole registers (arm32.md §4.2), its
     /// shape given by `form`. `a` and `b` are the decoder's `n` and `m` (for the two-register forms, `a` is `m`), and
     /// `acc` is the destination's old value for the operations that read it.
     Neon {
@@ -527,7 +527,7 @@ pub enum Op {
         m: Value,
     },
     /// (V64 × `len`, V64 index, optional V64 dst) → V64: `VTBL`, or `VTBX` with `dst`. An index of 8 × `len` or more
-    /// gives 0, or `dst`'s byte (spec §4.6). Unused `table` entries repeat the last.
+    /// gives 0, or `dst`'s byte (arm32.md §4.6). Unused `table` entries repeat the last.
     VTbl {
         len: u8,
         table: [Value; 4],
@@ -1432,7 +1432,7 @@ pub enum Stmt {
     },
 }
 
-/// How a block ends (spec §4.2).
+/// How a block ends (arm32.md §4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminator {
     /// A direct branch, or the fallthrough at the block-length limit.
@@ -1449,7 +1449,7 @@ pub enum Terminator {
     CallIndirect { key: Value, ret: Key },
     /// `BX`, a load to the PC, an ALU write to the PC.
     IndirectJump { key: Value, kind: JumpKind },
-    /// Stop and return to the runtime (spec §2.2), resuming at `resume` with ITSTATE `resume_it`.
+    /// Stop and return to the runtime (arm32.md §2.2), resuming at `resume` with ITSTATE `resume_it`.
     Halt {
         reason: HaltReason,
         info: u32,
@@ -1496,7 +1496,7 @@ impl Terminator {
 pub struct Block {
     /// The entry key.
     pub key: Key,
-    /// ITSTATE at entry: 0 for a block translated code enters; nonzero only for the interpreter (spec §4.3).
+    /// ITSTATE at entry: 0 for a block translated code enters; nonzero only for the interpreter (arm32.md §4.3).
     pub entry_it: ItState,
     pub body: Vec<Stmt>,
     pub term: Terminator,
@@ -1523,7 +1523,7 @@ impl fmt::Display for VerifyError {
 
 impl std::error::Error for VerifyError {}
 
-/// Checks a block against the rules of spec §4.1 and every op's operand types.
+/// Checks a block against the rules of arm32.md §4.1 and every op's operand types.
 pub fn verify(block: &Block) -> Result<(), VerifyError> {
     let n = block.values as usize;
     let mut types: Vec<Option<Type>> = vec![None; n];
@@ -2011,7 +2011,7 @@ mod tests {
         assert!(verify(&count).is_err());
     }
 
-    /// A value defined inside a guarded list is not visible after it, nor in another guarded list (spec §4.1).
+    /// A value defined inside a guarded list is not visible after it, nor in another guarded list (arm32.md §4.1).
     #[test]
     fn verify_scopes_guarded_values() {
         let guarded = Stmt::Guarded {
@@ -2100,7 +2100,7 @@ mod tests {
 
     #[test]
     fn verify_limits_rounding_from_fixed_point() {
-        // Gate fuzzing (slice 1, phase 5b): VCVT from fixed point rounds to nearest, VCVT from an integer by the
+        // Found by the differential fuzzer: VCVT from fixed point rounds to nearest, VCVT from an integer by the
         // FPSCR. No guest instruction takes any other mode.
         let from_fixed = |bits: u8, frac: u8, rounding: FpRounding| {
             let x = inst(&[0], Op::Const32(0x7F7F_FFFF));

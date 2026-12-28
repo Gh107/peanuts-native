@@ -476,7 +476,7 @@ impl Rng {
 
 /// The float cases: the guest word (the three-register forms as above; the two-register forms read d4 or q2), Q,
 /// whether the inputs must avoid infinities, and the host counterpart. `VRECPS`/`VRSQRTS` round the product first
-/// (spec §4.6), so their host sequences are `fmul` then the subtraction; AArch32 makes infinity × 0 a zero product,
+/// (arm32.md §4.6), so their host sequences are `fmul` then the subtraction; AArch32 makes infinity × 0 a zero product,
 /// which no host sequence gives, so those inputs carry no infinities here (`vrecps_and_vrsqrts_special_cases` covers
 /// them). `VMLA`/`VMLS.F32` also round the product first.
 type FloatCase = (u32, bool, bool, fn([u128; 3]) -> (u128, u64));

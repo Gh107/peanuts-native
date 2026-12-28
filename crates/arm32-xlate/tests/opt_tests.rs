@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Dead-flag elimination tests (spec §4.4): shape checks on hand-encoded A32 blocks, and random blocks run before and
-// after the pass by the interpreter, which must agree.
+// Dead-flag elimination tests (arm32.md §4.4): shape checks on hand-encoded A32 blocks, and random blocks run before
+// and after the pass by the interpreter, which must agree.
 
 use arm32_core::GuestState;
 use arm32_core::ItState;
@@ -100,7 +100,7 @@ fn xorshift(x: &mut u64) -> u32 {
 /// Random A32 and T32 blocks, mostly flag-setting, give the same exit, state and memory before and after the pass,
 /// from random states. A fault is compared without NZCV: a write the pass removed is dead at the end of the block,
 /// but would have been current where an earlier instruction faulted (the runtime re-runs a faulting block from its
-/// start, spec §4.9).
+/// start, arm32.md §4.9).
 #[test]
 fn optimized_blocks_run_the_same() {
     let a32 = [

@@ -7,7 +7,7 @@
 //!
 //! Lanes are little-endian: lane `i` of `size` bits is bits `i × size` up. A saturating operation that saturates sets
 //! FPSCR.QC. Floating point runs in the ARM standard FPSCR mode (default NaN, flush to zero, round to nearest; AHP
-//! kept) and raises the FPSCR's cumulative flags (spec §4.6).
+//! kept) and raises the FPSCR's cumulative flags (arm32.md §4.6).
 //!
 //! This module holds the non-crypto Advanced SIMD forms: three-register same-length (integer, bitwise and f32),
 //! three-register different-length (long, wide and narrow, except `VMULL.P64`), by-scalar (via duplicated operand in
@@ -477,7 +477,7 @@ fn float(
             Sub => fp.add(F, x, y, true),
             Abd => fp.add(F, x, y, true) & !SIGN,
             Mul => fp.mul(F, x, y),
-            // VMLA/VMLS.F32 round the product, then add (spec §4.6)
+            // VMLA/VMLS.F32 round the product, then add (arm32.md §4.6)
             Mla => {
                 let p = fp.mul(F, x, y);
                 fp.add(F, d, p, false)
@@ -974,7 +974,7 @@ pub const fn ext_bytes(n: u128, m: u128, imm4: u32, q: bool) -> u128 {
 }
 
 /// `VTBL`/`VTBX`: each byte of `index` picks a byte of the `table` (little-endian, `8 × len` bytes); an index past
-/// the table gives 0, or with `dst` the byte of `dst` (spec §4.6).
+/// the table gives 0, or with `dst` the byte of `dst` (arm32.md §4.6).
 pub fn table_lookup(table: &[u64], index: u64, dst: Option<u64>) -> u64 {
     let mut r = 0u64;
     for i in 0..8 {

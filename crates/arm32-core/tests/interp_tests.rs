@@ -115,7 +115,7 @@ fn division_corners() {
     assert_eq!(alu(0xE730_F211, [u32::MAX, 2, 0], 0).0, 0x7FFF_FFFF);
 }
 
-/// Register shifts by 0, 31, 32 and 33 (spec §4.4), from flags C and V set: V never changes.
+/// Register shifts by 0, 31, 32 and 33 (arm32.md §4.4), from flags C and V set: V never changes.
 #[test]
 fn register_shift_corners() {
     let x = 0x8000_0001;
@@ -153,7 +153,7 @@ fn immediate_shift_corners() {
     assert_eq!(alu(0xE1B0_0061, [2, 0, 0], 0), (1, 0)); // rrxs, C out = bit 0
 }
 
-/// ADCS, SBCS, RSBS and RSCS, C = NOT borrow (spec §4.2).
+/// ADCS, SBCS, RSBS and RSCS, C = NOT borrow (arm32.md §4.2).
 #[test]
 fn carry_chains() {
     assert_eq!(alu(0xE0B1_0002, [u32::MAX, 0, 0], C), (0, Z | C)); // adcs
@@ -165,7 +165,7 @@ fn carry_chains() {
     assert_eq!(alu(0xE0F1_0002, [0, 5, 0], C), (5, C));
 }
 
-/// MULS sets N and Z only (spec §4.4).
+/// MULS sets N and Z only (arm32.md §4.4).
 #[test]
 fn muls_keeps_c_and_v() {
     assert_eq!(alu(0xE010_0291, [0, 9, 0], C | V), (0, Z | C | V));
@@ -430,7 +430,7 @@ fn interworking_call() {
     assert_eq!((r.s.r[0], r.s.thumb, r.s.r[15]), (7, 0, CODE + 8));
 }
 
-/// ldr pc, [r0] loads a T32 address: bit 0 switches the instruction set (spec §4.3).
+/// ldr pc, [r0] loads a T32 address: bit 0 switches the instruction set (arm32.md §4.3).
 #[test]
 fn pc_load_interworks() {
     let (mut s, mut m) = machine();
@@ -506,7 +506,7 @@ fn t32_table_branch() {
     assert_eq!(t32(&prog, |s, _| s.r[0] = 1).s.r[1], 11);
 }
 
-/// Decoding, lowering and running every pseudo-random word never panics, and every stop is a halt the spec names.
+/// Decoding, lowering and running every pseudo-random word never panics, and every stop is a halt arm32.md §2.2 names.
 #[test]
 fn random_programs_halt_cleanly() {
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -583,7 +583,7 @@ fn run_blocks(s: &mut GuestState, m: &mut FlatMemory, code: &FlatMemory, max: u3
 }
 
 /// Random programs run block by block, at three block lengths, end in exactly the state and memory that single steps
-/// give (spec §4.9: one semantic definition).
+/// give (arm32.md §4.9: one semantic definition).
 #[test]
 fn blocks_match_single_steps() {
     let mut x: u64 = 0xD1B5_4A32_D192_ED03;
@@ -746,7 +746,7 @@ fn vfp_immediates_and_fpscr() {
         (0x3FC0_0000, 0x3FC0_0000, 0xC000_0000_0000_0000)
     );
     assert_eq!(s.r[0], 0x2300_0010);
-    // VMSR keeps only FPSCR_MASK (spec §4.6); VMRS APSR_nzcv copies FPSCR[31:28]
+    // VMSR keeps only FPSCR_MASK (arm32.md §4.6); VMRS APSR_nzcv copies FPSCR[31:28]
     assert_eq!(s.fpscr, arm32_core::state::FPSCR_MASK);
     assert_eq!(s.nzcv, 0xF000_0000);
 }
@@ -856,7 +856,7 @@ fn vfp_t32_program() {
     assert_eq!((r.s.d(8), r.s.r[13]), (0xDEAD_BEEF_0BAD_F00D, STACK));
 }
 
-// ---- word alignment of the MemA forms (spec §4.5; words from clang) ----
+// ---- word alignment of the MemA forms (arm32.md §4.5; words from clang) ----
 
 /// `LDRD`/`STRD`, `LDM`/`STM` and multi-register `PUSH`/`POP` need a word-aligned address, 8-byte alignment is not
 /// needed, and a fault leaves the registers and memory as they were. A single-register `PUSH` is `STR` (`MemU`) and
@@ -1172,7 +1172,7 @@ fn neon_t32_program() {
 
 /// `VRECPS` (`2 - n × m`) and `VRSQRTS` (`(3 - n × m) / 2`) take infinity × 0 as a zero product, with a flushed
 /// denormal counting as zero, where a fused or host sequence would give a NaN (AArch32 `FPRecipStep`,
-/// `FPRSqrtStep`; spec §4.6). Lanes are (n, m) pairs in d2 and d4.
+/// `FPRSqrtStep`; arm32.md §4.6). Lanes are (n, m) pairs in d2 and d4.
 #[test]
 fn vrecps_and_vrsqrts_special_cases() {
     let run = |word: u32, n: [u32; 2], m: [u32; 2]| {

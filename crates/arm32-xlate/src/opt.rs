@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! Dead-flag elimination (spec §4.4), then removal of the pure ops nothing uses.
+//! Dead-flag elimination (arm32.md §4.4), then removal of the pure ops nothing uses.
 //!
 //! - **Backward over one block.** All four flags are live at the terminator (another block or the runtime may read
 //!   them); liveness across blocks can come later without changing the IR.
@@ -10,8 +10,8 @@
 //! - **Writers.** A `SetNzcv` whose flags are all dead is removed; one with some dead flags writes only the live ones.
 //!   A write kills the flags it writes; for a guarded list the flags live before it are those live if it runs, those
 //!   live if it does not, and those its condition tests.
-//! - **Then dead code.** An op with no effect (spec: loads count as effects, since they can fault) whose results
-//!   nothing uses is removed, and a guarded list left empty with it.
+//! - **Then dead code.** An op with no effect (arm32.md §4.4: loads count as effects, since they can fault) whose
+//!   results nothing uses is removed, and a guarded list left empty with it.
 //!
 //! The pass is conservative: what it keeps is exactly what the block computed before, at every exit (checked against
 //! `arm32_core::interp` in `tests/opt_tests.rs`).
@@ -199,7 +199,7 @@ fn flags_backward(inst: &mut Inst, live: u8, uses: &[u8], stats: &mut OptStats) 
         ),
         Op::CondHolds(c) => (live | cond_reads(*c), true),
         // Faulting memory and alignment ops may expose NZCV if resumed at the faulting PC and later stopped at Poll
-        // (spec §4.9), so keep all flags live across them.
+        // (arm32.md §4.9), so keep all flags live across them.
         Op::Load { .. }
         | Op::LoadAcq { .. }
         | Op::LoadPair64(_)

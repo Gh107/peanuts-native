@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The software FP (`arm32_core::fp`) against the host's own FP unit. AArch64 scalar FP implements the same ARM
-// pseudocode as AArch32 VFP, and FPCR holds AHP, DN, FZ and RMode at FPSCR's positions (spec §4.6), so on an AArch64
-// host every result's bits and cumulative flags must match, in every mode. Other hosts skip these tests.
+// pseudocode as AArch32 VFP, and FPCR holds AHP, DN, FZ and RMode at FPSCR's positions (arm32.md §4.6), so on an
+// AArch64 host every result's bits and cumulative flags must match, in every mode. Other hosts skip these tests.
 #![cfg(target_arch = "aarch64")]
 
 use arm32_core::block::build_block;
@@ -406,7 +406,7 @@ fn run_guest(word: u32, dbl: bool, a: u64, b: u64, c: u64, fpscr: u32) -> GuestS
 }
 
 /// `VCVT` from fixed point rounds to nearest in every FPSCR mode; `VCVT` from an integer follows the FPSCR. Found by
-/// the slice 1 Gate fuzzer against qemu-arm (fuzz T32 case 521).
+/// the differential fuzzer against qemu-arm (fuzz T32 case 521).
 #[test]
 fn from_fixed_point_rounds_to_nearest() {
     // VCVT.F32.U32 s2, s2, #20: 0x7F7FFFFF / 2^20 = 2039.99999905, between 0x44FEFFFF and 0x44FF0000
@@ -462,7 +462,7 @@ lowered!(lowered_f32, false,
     vfp(0xEE20_0000, false, 2, 0, 1), Out::S2 => ["fmul s2, s0, s1"];
     vfp(0xEE80_0000, false, 2, 0, 1), Out::S2 => ["fdiv s2, s0, s1"];
     vfp(0xEE20_0040, false, 2, 0, 1), Out::S2 => ["fnmul s2, s0, s1"];
-    // VMLA, VMLS, VNMLA, VNMLS: two roundings (spec §4.6)
+    // VMLA, VMLS, VNMLA, VNMLS: two roundings (arm32.md §4.6)
     vfp(0xEE00_0000, false, 2, 0, 1), Out::S2 => ["fmul s4, s0, s1", "fadd s2, s3, s4"];
     vfp(0xEE00_0040, false, 2, 0, 1), Out::S2 => ["fmul s4, s0, s1", "fneg s4, s4", "fadd s2, s3, s4"];
     vfp(0xEE10_0040, false, 2, 0, 1), Out::S2 => ["fmul s4, s0, s1", "fneg s4, s4", "fneg s5, s3", "fadd s2, s5, s4"];

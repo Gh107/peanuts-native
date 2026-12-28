@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Discovery tests (spec §4.8). The A32 words are hand-encoded from the ARM ARM encodings, with each branch's offset
+// Discovery tests (arm32.md §4.8). The A32 words are hand-encoded from the ARM ARM encodings, with each branch's offset
 // worked out in its comment; the random-code test checks the two invariants on any input: every direct successor of
 // a block is an entry, and no block runs through another entry outside an IT block.
 
@@ -357,7 +357,7 @@ fn direct(t: &Terminator, out: &mut Vec<u32>) {
     }
 }
 
-/// A `MOVW`/`MOVT` pair is a seed whenever both predicates can pass (spec §4.8). A
+/// A `MOVW`/`MOVT` pair is a seed whenever both predicates can pass (arm32.md §4.8). A
 /// conditional write between them leaves the `MOVW` value on the path where it is skipped; inverse predicates rule
 /// the pair out only while no flag write comes between. Words from clang; the target 0x1021 is the Thumb
 /// `svc #1` at 0x1020.

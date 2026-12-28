@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! The shared IR interpreter (spec §4.9). It runs what [`crate::lower`] produces, so translated code and the
+//! The shared IR interpreter (arm32.md §4.9). It runs what [`crate::lower`] produces, so translated code and the
 //! interpreter have one semantic definition of every instruction.
 //!
 //! - [`exec_block`] runs one block on a [`GuestState`] and says where control goes. The optimiser's tests compare
 //!   blocks through it.
 //! - [`run`] decodes, lowers and runs one instruction at a time, from `state.r[15]`, until a halt, a translated entry
-//!   with `it_state == 0`, or `budget` instructions. At every instruction boundary the state is exactly §2's.
+//!   with `it_state == 0`, or `budget` instructions. At every instruction boundary the state is exactly as arm32.md §2
+//!   defines it.
 //!
 //! The ops follow the ARM pseudocode of the ARM ARM; the comments name the function where the name helps.
 
@@ -71,7 +72,7 @@ pub trait GuestMemory {
         Ok(true)
     }
 
-    /// The host counter that `ReadCounter` scales (spec §4.7). 0 where there is none.
+    /// The host counter that `ReadCounter` scales (arm32.md §4.7). 0 where there is none.
     fn host_ticks(&mut self) -> u64 {
         0
     }
@@ -261,7 +262,7 @@ fn term(state: &GuestState, vals: &[u128], t: &Terminator) -> Flow {
     }
 }
 
-/// Runs from `state.r[15]` (spec §4.9) and returns why it stopped: a halt (as `state.halt_reason`), `Poll` when
+/// Runs from `state.r[15]` (arm32.md §4.9) and returns why it stopped: a halt (as `state.halt_reason`), `Poll` when
 /// `budget` instructions have run, or `None` when it reached an entry of `code` outside an IT block after at least
 /// one instruction, where translated code takes over.
 pub fn run(
@@ -317,7 +318,7 @@ pub fn run(
         match exec_block(state, mem, &block) {
             Flow::Goto { key, it } => {
                 if key & 3 == 2 {
-                    // not a valid A32 entry: the runtime reports a PC alignment fault (spec §4.3)
+                    // not a valid A32 entry: the runtime reports a PC alignment fault (arm32.md §4.3)
                     return halt(state, HaltReason::Fault, key, key, ItState::NONE);
                 }
                 set_pc(state, key, it);
@@ -335,7 +336,7 @@ pub fn run(
                 resume_it,
             } => return halt(state, reason, info, resume, resume_it),
             Flow::Fault(f) => {
-                // the state before the faulting instruction (spec §3.6)
+                // the state before the faulting instruction (arm32.md §3.6)
                 *state = before;
                 return halt(state, HaltReason::Fault, f.addr, here, it);
             }
@@ -834,7 +835,7 @@ fn exec(
             one(r)
         }
         Op::ReadCounter { .. } => {
-            // (host × scale) >> 32, then minus the offset (spec §4.7)
+            // (host × scale) >> 32, then minus the offset (arm32.md §4.7)
             let host = mem.host_ticks();
             let scaled = ((u128::from(host) * u128::from(state.cnt_scale)) >> 32) as u64;
             one(scaled.wrapping_sub(state.cnt_offset))
@@ -967,7 +968,7 @@ fn sign(x: u64, n: u32) -> u64 {
     })
 }
 
-/// Exclusives keep their alignment faults (spec §4.5).
+/// Exclusives keep their alignment faults (arm32.md §4.5).
 fn aligned(addr: u32, n: u32) -> Result<(), MemFault> {
     if addr % n == 0 {
         Ok(())
@@ -997,7 +998,7 @@ fn binary(op: BinOp, x: u32, y: u32) -> u32 {
         BinOp::Bic => x & !y,
         BinOp::Orn => x | !y,
         BinOp::Mul => x.wrapping_mul(y),
-        // division by 0 gives 0, INT_MIN / -1 gives INT_MIN (spec §4.2)
+        // division by 0 gives 0, INT_MIN / -1 gives INT_MIN (arm32.md §4.2)
         BinOp::UDiv => x.checked_div(y).unwrap_or(0),
         BinOp::SDiv => {
             if y == 0 {

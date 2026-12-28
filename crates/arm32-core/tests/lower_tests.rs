@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Lowering tests. Every word of the decoder's vector files, and a sweep of pseudo-random A32 and T32 words, must lower
-// to a block that `ir::verify` accepts. Then the shapes the spec fixes: flag masks, guards, PC reads and writes,
+// to a block that `ir::verify` accepts. Then the shapes arm32.md §4 fixes: flag masks, guards, PC reads and writes,
 // block ends and halts. What the lowered ops compute is checked against the interpreter in `interp_tests.rs`.
 
 use arm32_core::decode::MemSize;
@@ -130,7 +130,7 @@ fn arithmetic_flags_set_all_four() {
     );
 }
 
-/// Logical `S` forms set C from the shifter, or keep it when the shifter keeps it; V never changes (spec §4.4).
+/// Logical `S` forms set C from the shifter, or keep it when the shifter keeps it; V never changes (arm32.md §4.4).
 #[test]
 fn logical_flags_keep_v() {
     assert_eq!(masks(&a32(0xE1B0_0081)), [FlagMask::NZC]); // movs r0, r1, lsl #1
@@ -330,7 +330,7 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Op::Unknown falls back only when its condition holds (spec §4.8); all non-crypto Advanced SIMD
+    // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8); all non-crypto Advanced SIMD
     // forms are lowered now
     let unk = t32(0xEC90, 0x0B05, 0x2000, ItState(0x08)); // fldmiax r0, {d0, d1} (eq), the last IT slot
     let Terminator::If { then, .. } = &unk.term else {
@@ -452,7 +452,7 @@ fn halted_instructions_leave_no_ops() {
     assert_eq!(b.values, 0);
 }
 
-// ---- block building (spec §4.8) ----
+// ---- block building (arm32.md §4.8) ----
 
 use arm32_core::block::{BlockError, build_block};
 use arm32_core::interp::FlatMemory;
@@ -505,7 +505,7 @@ fn block_entry_must_be_fetchable() {
 }
 
 /// itt ne; addne r1, #1; addne r1, #1; svc #0. A limit inside the IT block ends it with `Halt Poll`, and a known
-/// entry inside it does not split it (spec §4.3).
+/// entry inside it does not split it (arm32.md §4.3).
 #[test]
 fn block_inside_an_it_block() {
     let mut m = FlatMemory::new(0x1000, 0x100);

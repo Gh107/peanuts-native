@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! `DecodedInsn` → IR (spec §4). One instruction at a time into a [`Builder`]; block building (`block.rs`) calls
+//! `DecodedInsn` → IR (arm32.md §4). One instruction at a time into a [`Builder`]; block building (`block.rs`) calls
 //! [`lower_insn`] until it returns [`Step::End`].
 //!
 //! - **Conditions.** A conditional instruction's work goes into one guarded list. If it ends the block, the
 //!   terminator is a `CondJump` (direct branch) or an `If` whose other arm continues at the next instruction.
-//! - **PC reads** become constants (spec §4.3): address + 8 in A32, + 4 in T32, and `Align(PC, 4)` for the T32 literal
-//!   forms and `ADR` (the rule `decode::t32` documents).
+//! - **PC reads** become constants (arm32.md §4.3): address + 8 in A32, + 4 in T32, and `Align(PC, 4)` for the T32
+//!   literal forms and `ADR` (the rule `decode::t32` documents).
 //! - **PC writes** end the block: interworking for loads, `BX` and A32 ALU writes; T32 ALU writes stay in T32.
-//! - **Faults** (spec §3.6): a single access comes before any register write, and a multiple load writes its registers
-//!   and then its base after every access. The `MemA` forms (`LDRD`/`STRD`, `LDM`/`STM`, VFP loads and stores)
-//!   check word alignment first (spec §4.5).
+//! - **Faults** (arm32.md §3.6): a single access comes before any register write, and a multiple load writes its
+//!   registers and then its base after every access. The `MemA` forms (`LDRD`/`STRD`, `LDM`/`STM`, VFP loads and
+//!   stores) check word alignment first (arm32.md §4.5).
 //! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
 //!
-//! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter, VFP (spec §4.6:
+//! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter, VFP (arm32.md §4.6:
 //! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR), and all non-crypto Advanced
 //! SIMD forms: what [`neon::supported`] holds (three-register same-length and different-length forms except
 //! `VMULL.P64`, by-scalar, immediate shifts, two-register misc, narrowing moves, pair permutes, fixed-point `VCVT`,
 //! and f32↔f16 `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. Crypto,
-//! `VMULL.P64`, CRC32 and `Op::Unknown` end the block with `Halt Fallback` (spec §6.5 reasons 1 and 3).
+//! `VMULL.P64`, CRC32 and `Op::Unknown` end the block with `Halt Fallback` (arm32.md §6.5 reasons 1 and 3).
 
 use crate::decode::{
     Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
@@ -34,7 +34,7 @@ use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 use crate::neon;
 use crate::state::HaltReason;
 
-/// `halt_info` of a `Halt Fallback` (spec §6.5).
+/// `halt_info` of a `Halt Fallback` (arm32.md §6.5).
 pub mod fallback {
     /// An instruction with no lowering.
     pub const NO_LOWERING: u32 = 1;
@@ -44,7 +44,7 @@ pub mod fallback {
     pub const CRYPTO_CRC: u32 = 3;
 }
 
-/// The `CNTFRQ` value (spec §4.7).
+/// The `CNTFRQ` value (arm32.md §4.7).
 pub const CNTFRQ: u32 = 19_200_000;
 
 /// What [`lower_insn`] did.
@@ -56,7 +56,7 @@ pub enum Step {
     End(Terminator),
 }
 
-/// The entry key of an instruction at `addr` in `state` (spec §5.1).
+/// The entry key of an instruction at `addr` in `state` (arm32.md §5.1).
 pub const fn key(addr: u32, state: ExecState) -> Key {
     match state {
         ExecState::A32 => addr,
@@ -100,7 +100,7 @@ impl Lower<'_> {
         if let Some((reason, info)) = self.unconditional_halt() {
             return Step::End(self.halt_here(reason, info));
         }
-        // a branch inside an IT block but not in its last slot is UNPREDICTABLE (spec §4.3)
+        // a branch inside an IT block but not in its last slot is UNPREDICTABLE (arm32.md §4.3)
         if self.it.in_it() && !self.it.is_last() && writes_pc(&insn.op) {
             return Step::End(self.halt_here(HaltReason::Undefined, insn.raw));
         }
@@ -192,7 +192,7 @@ impl Lower<'_> {
         self.b.value(Op::ConstBit(v))
     }
 
-    /// A register read; the PC reads as a constant (spec §4.3).
+    /// A register read; the PC reads as a constant (arm32.md §4.3).
     fn reg(&mut self, r: Reg) -> Value {
         if r.is_pc() {
             let pc = self.insn.pc_read();
@@ -755,7 +755,7 @@ impl Lower<'_> {
                     return End::Halt(HaltReason::Undefined, self.insn.raw);
                 }
                 let (address, wback) = self.address(&addr);
-                // two word accesses through MemA: the address must be word aligned (spec §4.5)
+                // two word accesses through MemA: the address must be word aligned (arm32.md §4.5)
                 self.b.effect(Op::CheckAlign {
                     bytes: 4,
                     addr: address,
@@ -858,7 +858,7 @@ impl Lower<'_> {
             }
             D::Hint(_) | D::It { .. } => End::None,
             D::Mrs { rd } => {
-                // the bits other than NZCV, Q and GE report USR mode, as spec §2.1 says
+                // the bits other than NZCV, Q and GE report USR mode, as arm32.md §2.1 says
                 let nzcv = self.b.value(Op::GetNzcv);
                 let flags = self.b.value(Op::NzcvToI32(nzcv));
                 let qge = self.b.value(Op::GetQge);
@@ -1283,7 +1283,7 @@ impl Lower<'_> {
         }
     }
 
-    /// A conditional `Halt Fallback`: a false condition still falls through (spec §4.8).
+    /// A conditional `Halt Fallback`: a false condition still falls through (arm32.md §4.8).
     fn fallback(&self, reason: u32) -> End {
         End::Term(self.halt_here(HaltReason::Fallback, reason))
     }
@@ -1398,7 +1398,7 @@ impl Lower<'_> {
                 _ => self.bin(BinOp::Sub, b, a),
             }
         } else {
-            // AddWithCarry, with C = NOT borrow (spec §4.2)
+            // AddWithCarry, with C = NOT borrow (arm32.md §4.2)
             let (x, y, c) = match op {
                 DpOp::Add | DpOp::Cmn => (a, b, self.bit(false)),
                 DpOp::Adc => (a, b, self.carry_in()),
@@ -1606,7 +1606,7 @@ impl Lower<'_> {
             .filter(|i| regs & (1 << i) != 0)
             .map(Reg::from_bits)
             .collect();
-        // every access is a word through MemA: the lowest address must be word aligned (spec §4.5)
+        // every access is a word through MemA: the lowest address must be word aligned (arm32.md §4.5)
         let first = if start == 0 {
             base
         } else {
@@ -1641,7 +1641,7 @@ impl Lower<'_> {
                 });
             }
         }
-        // registers after every access, the base last (spec §3.6); a loaded base wins over writeback
+        // registers after every access, the base last (arm32.md §3.6); a loaded base wins over writeback
         let mut pc = None;
         for (&r, &v) in list.iter().zip(&loaded) {
             if r.is_pc() {
@@ -1679,7 +1679,7 @@ impl Lower<'_> {
     }
 }
 
-// ---- VFP (spec §4.6) ----
+// ---- VFP (arm32.md §4.6) ----
 
 /// The element of the Advanced SIMD bitwise operations.
 const BITWISE: VElem = VElem {
@@ -1687,7 +1687,7 @@ const BITWISE: VElem = VElem {
     size: 64,
 };
 
-/// Advanced SIMD (spec §4.6).
+/// Advanced SIMD (arm32.md §4.6).
 impl Lower<'_> {
     fn vget(&mut self, q: bool, n: u8) -> Value {
         self.b.value(Op::GetV { q, n })
@@ -1880,8 +1880,8 @@ impl Lower<'_> {
         self.bin(BinOp::Add, base, k)
     }
 
-    /// `VLDn`/`VSTn` (ARM `VLD1`-`VLD4`, `VST1`-`VST4`): every access, then the registers, then the base (spec
-    /// §3.6). The alignment the encoding names is checked first; without one the elements may be unaligned.
+    /// `VLDn`/`VSTn` (ARM `VLD1`-`VLD4`, `VST1`-`VST4`): every access, then the registers, then the base
+    /// (arm32.md §3.6). The alignment the encoding names is checked first; without one the elements may be unaligned.
     #[allow(clippy::too_many_arguments)]
     fn neon_mem(
         &mut self,
@@ -2397,7 +2397,7 @@ impl Lower<'_> {
         }
     }
 
-    /// `VLDM`/`VSTM`: every access, then the registers, then the base (spec §3.6).
+    /// `VLDM`/`VSTM`: every access, then the registers, then the base (arm32.md §3.6).
     #[allow(clippy::too_many_arguments)]
     fn fp_mem_multi(
         &mut self,
