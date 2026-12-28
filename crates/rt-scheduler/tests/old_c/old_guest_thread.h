@@ -1,12 +1,6 @@
-// Host-initiated guest threads (host background work that calls the game's own allocator / locks, such as the movie player's, needs a complete SDK thread context).
-// Approach: on a guest thread (e.g. before guest_main enters nnMain) call the SDK's nn::os::CreateThread / StartThread directly, with a host function as the entry --
-// the thread is created by the SDK, so ThreadType, thread handle and TLS slots are all in place, and the game's malloc / nn::os locks work as usual (the lock tag word holds this thread's guest handle).
-// Constraints: must be called on a guest thread (SDK thread creation goes through the SVC gate); not exposed to the game.
-// Self-test DM_GUEST_SPAWN_TEST=1: before guest_main enters nnMain, start one thread that does "SDK malloc/free + lock an nn::os mutex and check that the owner is itself", and report the result after WaitThread finishes.
-#include "hle.h"
-#include "../include/pn_rt_env.h"
-#include <stdatomic.h>
-#include <unistd.h>
+// SPDX-License-Identifier: GPL-3.0-only
+// The host's own guest threads as they were in C (engine/host/hle_guestthread.c), kept as the reference of compare_guest_thread.c, which gives what it needs of the
+// host's headers. The host uses crates/rt-scheduler/src/guest_thread.rs.
 typedef int (*create_fn)(void *tt, void (*fn)(void *), void *arg, void *stack, size_t size, int prio);
 typedef void (*tt_fn)(void *tt);
 static void *need(const char *n) { void *p = guest_sym(n); if (!p) die("host guest thread: missing symbol %s", n); return p; }

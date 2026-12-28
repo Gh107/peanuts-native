@@ -466,7 +466,7 @@ static void release_fallback(void) {
 }
 // Exercise the real host helper through SDK-shaped test entry points. Its stack
 // allocation must reach MapMemory as guest backing and outlive SDK copyback.
-#include "../hle_guestthread.c"
+void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size); void dm_guest_thread_join(void *tt);   // rt-scheduler guest_thread.rs
 static void (*helper_entry)(void *);
 static void *helper_arg, *helper_stack;
 static size_t helper_size;

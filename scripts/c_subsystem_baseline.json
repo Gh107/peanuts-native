@@ -281,7 +281,6 @@
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_glslc.c": 47,
-    "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.h": 13,
     "engine/host/hle_hid.c": 1139,
     "engine/host/hle_lifecycle.c": 25,

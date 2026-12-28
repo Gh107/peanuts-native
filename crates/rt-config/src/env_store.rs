@@ -306,6 +306,11 @@ fn forced(value: &str) -> Option<bool> {
     (!value.is_empty()).then(|| atoi(value) == 1)
 }
 
+/// `DM_GUEST_SPAWN_TEST`: the check of the host's own guest threads (`rt-scheduler` `guest_thread.rs`); 2 also keeps one.
+pub fn guest_spawn_test() -> Option<i32> {
+    get_var("DM_GUEST_SPAWN_TEST").map(|value| atoi(&value))
+}
+
 /// C's `atoi`.
 fn atoi(value: &str) -> i32 {
     let blank = |c| matches!(c, '\t'..='\r' | ' ');

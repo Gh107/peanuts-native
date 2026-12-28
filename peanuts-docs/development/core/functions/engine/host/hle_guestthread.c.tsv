@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_guest_spawn_selftest			moved	crates/rt-scheduler/src/guest_thread.rs::self_test	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	dm_guest_thread_join			moved	crates/rt-scheduler/src/guest_thread.rs::join	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	dm_guest_thread_spawn			moved	crates/rt-scheduler/src/guest_thread.rs::spawn	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	need			gone			replaced by the need! macro of crates/rt-scheduler/src/guest_thread.rs
+function	park_body			moved	crates/rt-scheduler/src/guest_thread.rs::stay	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	selftest_body			moved	crates/rt-scheduler/src/guest_thread.rs::check	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	spawn_tramp			moved	crates/rt-scheduler/src/guest_thread.rs::run	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	
+function	stack_from_vam			moved	crates/rt-scheduler/src/guest_thread.rs::from_virtual_memory	tests/test_guest_thread_old_c.py::TestGuestThreadOldC.test_same_calls_as_the_old_c	

@@ -132,39 +132,6 @@ unsafe extern "C" fn guest_ctx(
     1
 }
 
-/// A function another definition of the same name replaces. Hidden, so that a call goes straight to it: a linker's stub on the
-/// way would lose `x16`.
-#[cfg(target_vendor = "apple")]
-macro_rules! weak {
-    ($name:literal) => {
-        concat!(
-            ".globl _",
-            $name,
-            "\n.private_extern _",
-            $name,
-            "\n.weak_definition _",
-            $name,
-            "\n.p2align 2\n_",
-            $name,
-            ":"
-        )
-    };
-}
-#[cfg(not(target_vendor = "apple"))]
-macro_rules! weak {
-    ($name:literal) => {
-        concat!(
-            ".weak ",
-            $name,
-            "\n.hidden ",
-            $name,
-            "\n.p2align 2\n",
-            $name,
-            ":"
-        )
-    };
-}
-
 // The entry's frame, on the stack it was called on (0xa0 bytes): x0-x8 and x16 at 0, d0-d7 at 0x50, x29 and x30 at 0x90.
 core::arch::global_asm!(
     ".text",

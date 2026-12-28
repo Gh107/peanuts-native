@@ -8,11 +8,15 @@
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, the frame limiter's schedule, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
 // the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, the class of a guest thread and
-// the priority of the recording one, the yield and spin waits of guest threads, which thread has a font engine of the SDK's, the big host stack a take-over runs on, and the sound that follows the game's pace. New: when a fence may
+// the priority of the recording one, the yield and spin waits of guest threads, which thread has a font engine of the SDK's, the big host stack a take-over runs on, the host's own guest threads, and the sound that follows the game's pace. New: when a fence may
 // complete before the GPU is done (tail.rs, asked through rt-vk-backend). New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
 // asks here: first as a shadow next to its own decisions, compared, then in their place.
+
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), unix))]
+#[macro_use]
+mod weak;
 
 pub mod audio;
 pub mod audio_follow;
@@ -26,6 +30,9 @@ pub mod frame_rate;
 pub mod frame_step;
 pub mod gpu_floor;
 pub mod gpu_timestamps;
+/// cbindgen:ignore
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), unix))]
+mod guest_thread;
 pub mod latency;
 pub mod meter_lead;
 pub mod pace;

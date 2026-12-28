@@ -36,7 +36,7 @@ static void guest_main(void) {
     LOG(">>> nninitStartup"); ((fn0)req("nninitStartup"))();
     ((fn0)req("_init_libc2"))();
     run_module_inits();   // rtld callback B: each module's DT_INIT (global constructors)
-    { void dm_guest_spawn_selftest(void); dm_guest_spawn_selftest(); }   // DM_GUEST_SPAWN_TEST self-test of host-created guest threads (hle_guestthread.c)
+    { void dm_guest_spawn_selftest(void); dm_guest_spawn_selftest(); }   // DM_GUEST_SPAWN_TEST self-test of host-created guest threads (rt-scheduler guest_thread.rs)
     pn_hz_decoder_run(decoder, true);   // DM_OODLE_SERVE with a decoder that needs the game's malloc (LZ5), and DM_OODLE_JOB: decode a job file and exit (for the offline shader tools)
     LOG(">>> nnMain"); ((fn2)req("nnMain"))((uint64_t)g_argc, (uint64_t)g_argv);
     LOG("nnMain returned");
