@@ -466,13 +466,12 @@ fn a32_system() {
 
 #[test]
 fn a32_unpredictable_undefined_and_unknown() {
-    // These words are the assembled ones above with one field changed by hand, except `vadd.i32`, which is assembled.
+    // These words are the assembled ones above with one field changed by hand.
     assert_eq!(a32(0, 0xE5B1_1004), Op::Unpredictable); // ldr r1, [r1, #4]! : writeback to Rt
     assert_eq!(a32(0, 0xE1C2_10D8), Op::Unpredictable); // ldrd r1, r2, [r2, #8] : odd Rt
     assert_eq!(a32(0, 0xE8BD_0000), Op::Unpredictable); // pop {} : empty list
     assert_eq!(a32(0, 0xE8B0_0003), Op::Unpredictable); // ldm r0!, {r0, r1} : writeback with Rn listed
     assert_eq!(a32(0, 0xE091_F002), Op::Unpredictable); // adds pc, r1, r2 : exception return at PL0
-    assert_eq!(a32(0, 0xF221_0802), Op::Unknown); // vadd.i32 d0, d1, d2 : Advanced SIMD not handled yet
     assert_eq!(a32(0, 0xEE1D_0770), Op::Undefined); // mrc p7, 0, r0, c13, c0, 3 : no such coprocessor
 }
 
@@ -571,7 +570,6 @@ fn t32_system() {
     assert_eq!(t32(0x134, 0xF382, 0x8400, none).0, msr(false, true, 2)); // msr apsr_g, r2
     // A coprocessor instruction is the A32 word with condition AL
     assert_eq!(t32(0x138, 0xEE1D, 0x0F70, none).0, a32(0, 0xEE1D_0F70)); // mrc p15, 0, r0, c13, c0, 3
-    assert_eq!(t32(0x13C, 0xEF21, 0x0802, none).0, Op::Unknown); // vadd.i32 d0, d1, d2 (Advanced SIMD)
 }
 
 #[test]
@@ -1200,11 +1198,13 @@ fn vfp_transfers() {
     };
     vfp_both(0x098, 0xEE00_1A10, core(false, 1, 0)); // vmov s0, r1
     vfp_both(0x09C, 0xEE11_2A90, core(true, 2, 3)); // vmov r2, s3
-    let lane = |to_core, rt, dn, lane| Op::FpMovLane {
+    let lane = |to_core, rt, dn, lane| Op::MovLane {
         to_core,
         rt: r(rt),
         dn,
+        size: 32,
         lane,
+        signed: false,
     };
     vfp_both(0x0A0, 0xEE20_4B10, lane(false, 4, 0, 1)); // vmov.32 d0[1], r4
     vfp_both(0x0A4, 0xEE11_5B90, lane(true, 5, 17, 0)); // vmov.32 r5, d17[0]
@@ -1222,9 +1222,6 @@ fn vfp_transfers() {
     vfp_both(0x0B8, 0xEEF1_0A10, Op::Vmrs { rt: Some(r(0)) }); // vmrs r0, fpscr
     vfp_both(0x0BC, 0xEEF1_FA10, Op::Vmrs { rt: None }); // vmrs APSR_nzcv, fpscr
     vfp_both(0x0C0, 0xEEE1_1A10, Op::Vmsr { rt: r(1) }); // vmsr fpscr, r1
-    // Advanced SIMD words in the same space
-    vfp_both(0x134, 0xEE40_1B30, Op::Unknown); // vmov.8 d0[1], r1
-    vfp_both(0x138, 0xEE80_1B10, Op::Unknown); // vdup.32 d0, r1
 }
 
 #[test]

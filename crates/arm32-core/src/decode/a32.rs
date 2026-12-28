@@ -2,12 +2,12 @@
 // Copyright (C) 2026 davdxpx
 
 //! The A32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A5, with the
-//! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`], which T32 shares. Instruction
-//! families not yet handled decode as [`Op::Unknown`].
+//! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`] and Advanced SIMD to
+//! [`super::neon`], which T32 shares. Instruction families not yet handled decode as [`Op::Unknown`].
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2, vfp,
+    Op, Operand2, neon, vfp,
 };
 use crate::isa::{Cond, ExecState, Reg, ShiftKind};
 
@@ -706,8 +706,14 @@ fn unconditional(w: u32, addr: u32) -> Op {
     if w & 0xFFFF_FDFF == 0xF101_0000 {
         return Op::Undefined; // SETEND ends the block with Halt Undefined (spec §4.3)
     }
+    if w >> 25 == 0b111_1001 {
+        return neon::data_processing(w);
+    }
+    if w >> 24 == 0xF4 && !bit(w, 20) {
+        return neon::load_store(w);
+    }
     if bits(w, 27, 24) == 0b1110 && bits(w, 11, 9) == 0b101 && !bit(w, 4) {
         return vfp::decode_unconditional(w); // VSEL, VMAXNM, VMINNM, VRINT{A,N,P,M}, VCVT{A,N,P,M}
     }
-    Op::Unknown // Advanced SIMD, CPS, SRS, RFE
+    Op::Unknown // CPS, SRS, RFE
 }

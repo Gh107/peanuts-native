@@ -5,9 +5,9 @@
 //! `VMINNM`, `VRINT*` and `VCVT{A,N,P,M}`). It serves both instruction sets: the T32 word `hw0 << 16 | hw1` of a VFP
 //! instruction is the A32 word with condition AL, or with condition 1111 for the ARMv8 forms.
 //!
-//! Advanced SIMD instructions that share this space (`VDUP`, the 8- and 16-bit lane moves) decode as
-//! [`Op::Unknown`], as do `FLDMX`/`FSTMX`. At PL0 only FPSCR is reachable through `VMRS`/`VMSR`; the other system
-//! registers are UNDEFINED (spec §2).
+//! The Advanced SIMD instructions that share the transfer space (`VDUP` from a core register, and the lane moves of
+//! every size) are decoded here too. `FLDMX`/`FSTMX` decode as [`Op::Unknown`]. At PL0 only FPSCR is
+//! reachable through `VMRS`/`VMSR`; the other system registers are UNDEFINED (spec §2).
 
 use super::{Addressing, BlockMode, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, Op};
 use crate::isa::{Cond, Reg};
@@ -328,19 +328,51 @@ fn transfer_32(w: u32, t32: bool) -> Op {
             _ => Op::Undefined,
         };
     }
-    // Lane moves: only the 32-bit form is VFP. The 8- and 16-bit forms and VDUP are Advanced SIMD.
-    let lane32 = bits(w, 22, 22) == 0 && bits(w, 6, 5) == 0 && !bit(w, 23);
-    if !lane32 {
-        return Op::Unknown;
+    // Lane moves and VDUP (core register). The 32-bit lane move is VFP; the 8- and 16-bit ones and VDUP are
+    // Advanced SIMD.
+    if !to_core && bit(w, 23) {
+        if bit(w, 6) {
+            return Op::Undefined; // bit 6 is 0 in VDUP's encoding
+        }
+        let size = match (bit(w, 22), bit(w, 5)) {
+            (true, false) => 8,
+            (false, true) => 16,
+            (false, false) => 32,
+            (true, true) => return Op::Undefined,
+        };
+        let (q, d) = (bit(w, 21), vn(w, FpSize::F64));
+        if q && d & 1 != 0 {
+            return Op::Undefined;
+        }
+        if bad_core(rt, t32) {
+            return Op::Unpredictable;
+        }
+        return Op::VDupCore { q, d, rt, size };
+    }
+    let (opc1, opc2) = (bits(w, 22, 21), bits(w, 6, 5));
+    let (size, lane) = if opc1 & 0b10 != 0 {
+        (8, ((opc1 & 1) << 2) | opc2)
+    } else if opc2 & 1 != 0 {
+        (16, ((opc1 & 1) << 1) | (opc2 >> 1))
+    } else if opc2 == 0 {
+        (32, opc1 & 1)
+    } else {
+        return Op::Undefined;
+    };
+    let unsigned = to_core && bit(w, 23);
+    if size == 32 && unsigned {
+        return Op::Undefined;
     }
     if bad_core(rt, t32) {
         return Op::Unpredictable;
     }
-    Op::FpMovLane {
+    Op::MovLane {
         to_core,
         rt,
         dn: vn(w, FpSize::F64),
-        lane: u8::from(bit(w, 21)),
+        size,
+        lane: lane as u8,
+        signed: to_core && size < 32 && !unsigned,
     }
 }
 

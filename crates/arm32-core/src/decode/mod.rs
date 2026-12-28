@@ -14,6 +14,7 @@
 //! - [`Op::Unknown`]: a valid encoding this decoder does not handle yet. Lowering ends the block with `Halt Fallback`.
 
 pub mod a32;
+pub mod neon;
 pub mod t32;
 pub mod vfp;
 
@@ -289,6 +290,224 @@ pub enum FpRounding {
     PlusInf,
     /// Toward -infinity (`*M`)
     MinusInf,
+}
+
+/// The element type of an Advanced SIMD operation, as its mnemonic names it (`.S8`, `.I16`, `.F32`, `.P8`). In a
+/// long, wide or narrow form it is the type of the last source register `m`. Bitwise operations, which name no type,
+/// use `Int` with size 64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VElem {
+    pub kind: VKind,
+    /// 8, 16, 32 or 64
+    pub size: u8,
+}
+
+/// The kind of an Advanced SIMD element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VKind {
+    /// Sign does not matter (`.I`)
+    Int,
+    Signed,
+    Unsigned,
+    Float,
+    Poly,
+}
+
+/// The Advanced SIMD data-processing operations, one per instruction (spec §4.2). Which operand form uses an
+/// operation is given by the [`Op`] variant that carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VOp {
+    // integer and float arithmetic
+    Add,
+    Sub,
+    Hadd,
+    Rhadd,
+    Hsub,
+    Qadd,
+    Qsub,
+    Abd,
+    Aba,
+    Abs,
+    Neg,
+    Qabs,
+    Qneg,
+    Max,
+    Min,
+    MaxNm,
+    MinNm,
+    Pmax,
+    Pmin,
+    Padd,
+    Paddl,
+    Padal,
+    Mul,
+    Mla,
+    Mls,
+    /// Fused
+    Fma,
+    /// Fused
+    Fms,
+    Qdmulh,
+    Qrdmulh,
+    Recpe,
+    Rsqrte,
+    /// Rounds the product before subtracting (spec §4.6)
+    Recps,
+    /// Rounds the product before subtracting (spec §4.6)
+    Rsqrts,
+    // comparisons; the `*Z` forms compare with zero
+    Ceq,
+    Cge,
+    Cgt,
+    Acge,
+    Acgt,
+    Tst,
+    CeqZ,
+    CgeZ,
+    CgtZ,
+    CleZ,
+    CltZ,
+    // bitwise
+    And,
+    Bic,
+    Orr,
+    Orn,
+    Eor,
+    Bsl,
+    Bit,
+    Bif,
+    Mvn,
+    Cls,
+    Clz,
+    Cnt,
+    // shifts by register: as in `VSHL Dd, Dm, Dn`, the value is `m` and the signed shift amounts are in `n`
+    Shl,
+    Rshl,
+    Qshl,
+    Qrshl,
+    // shifts by immediate
+    Shr,
+    Rshr,
+    Sra,
+    Rsra,
+    Sri,
+    Sli,
+    Qshlu,
+    Shrn,
+    Rshrn,
+    Qshrn,
+    Qrshrn,
+    Qshrun,
+    Qrshrun,
+    /// `VSHLL`; in the two-register form the shift is the element size
+    Shll,
+    Movl,
+    // long, wide and narrow
+    Addl,
+    Addw,
+    Subl,
+    Subw,
+    Addhn,
+    Raddhn,
+    Subhn,
+    Rsubhn,
+    Abal,
+    Abdl,
+    Mlal,
+    Mlsl,
+    Mull,
+    Qdmlal,
+    Qdmlsl,
+    Qdmull,
+    Movn,
+    Qmovn,
+    Qmovun,
+    // permutes
+    Rev16,
+    Rev32,
+    Rev64,
+    Swp,
+    Trn,
+    Uzp,
+    Zip,
+    // conversions
+    FloatToInt {
+        signed: bool,
+        rounding: FpRounding,
+    },
+    IntToFloat {
+        signed: bool,
+    },
+    /// Fixed point with `shift` fraction bits; float to fixed rounds toward zero
+    FloatToFixed {
+        signed: bool,
+    },
+    FixedToFloat {
+        signed: bool,
+    },
+    F32ToF16,
+    F16ToF32,
+    Rint {
+        rounding: FpRounding,
+        exact: bool,
+    },
+    // the cryptography extension: decoded, lowered by the fallback in v1 (spec §4.7)
+    Aese,
+    Aesd,
+    Aesmc,
+    Aesimc,
+    Sha1c,
+    Sha1p,
+    Sha1m,
+    Sha1su0,
+    Sha1h,
+    Sha1su1,
+    Sha256h,
+    Sha256h2,
+    Sha256su0,
+    Sha256su1,
+}
+
+/// The register shape of an Advanced SIMD three-register form of different lengths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VDiff {
+    /// Qd = op(Dn, Dm)
+    Long,
+    /// Qd = op(Qn, Dm)
+    Wide,
+    /// Dd = op(Qn, Qm)
+    Narrow,
+}
+
+/// The operation of an Advanced SIMD modified immediate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VImmOp {
+    Mov,
+    Mvn,
+    Orr,
+    Bic,
+}
+
+/// What an Advanced SIMD element or structure load or store transfers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VMemShape {
+    /// `VLDn`/`VSTn` (multiple structures): `regs` registers for each of the `n` structure members
+    Multi { regs: u8 },
+    /// One structure to or from lane `index`
+    Lane { index: u8 },
+    /// `VLDn` (all lanes): one structure replicated to every lane of `regs` registers per member
+    All { regs: u8 },
+}
+
+/// The writeback of an Advanced SIMD element or structure load or store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VPost {
+    /// Rm = PC
+    None,
+    /// Rm = SP: Rn advances by the bytes transferred
+    Size,
+    /// Rn advances by Rm
+    Reg(Reg),
 }
 
 /// What the instruction does.
@@ -586,12 +805,15 @@ pub enum Op {
         m: u8,
         double: bool,
     },
-    /// `VMOV.32` between a core register and lane `lane` of D register `dn`.
-    FpMovLane {
+    /// `VMOV` between a core register and lane `lane` of D register `dn`, with elements of `size` bits (32 is VFP, 8
+    /// and 16 are Advanced SIMD). `signed` (core register targets only) sign-extends an 8- or 16-bit element.
+    MovLane {
         to_core: bool,
         rt: Reg,
         dn: u8,
+        size: u8,
         lane: u8,
+        signed: bool,
     },
     /// `VMRS Rt, FPSCR`; `rt` = `None` is `VMRS APSR_nzcv, FPSCR`.
     Vmrs {
@@ -617,6 +839,110 @@ pub enum Op {
         rn: Reg,
         mode: BlockMode,
         wback: bool,
+    },
+    // Advanced SIMD. A register number counts D registers; with `q` the operands are the Q registers `d / 2` and so on,
+    // and their numbers are even.
+    /// Three registers of the same length.
+    VThree {
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    /// Three registers of different lengths.
+    VThreeDiff {
+        op: VOp,
+        elem: VElem,
+        shape: VDiff,
+        d: u8,
+        n: u8,
+        m: u8,
+    },
+    /// Two registers and the scalar `Dm[index]`; `long` is `Qd = op(Dn, Dm[index])`.
+    VScalar {
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        long: bool,
+        d: u8,
+        n: u8,
+        m: u8,
+        index: u8,
+    },
+    /// Two registers and a shift amount (or the fraction bits of a fixed-point `VCVT`). Narrowing shifts read a Q
+    /// register and write a D register; `VSHLL` and `VMOVL` the reverse.
+    VShift {
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        d: u8,
+        m: u8,
+        shift: u8,
+    },
+    /// Two registers, miscellaneous (`VMOVN` and the other narrowing moves read Q and write D; the `VSHLL` here,
+    /// the reverse).
+    VMisc {
+        op: VOp,
+        elem: VElem,
+        q: bool,
+        d: u8,
+        m: u8,
+    },
+    /// One register and a modified immediate. `imm` is the expanded 64-bit pattern (`AdvSIMDExpandImm`), before
+    /// `VMVN` and `VBIC` invert it; `cmode` gives its element type.
+    VImm {
+        op: VImmOp,
+        q: bool,
+        d: u8,
+        cmode: u8,
+        imm: u64,
+    },
+    /// `VEXT`: bytes from `imm4` of the pair `n:m`.
+    VExt {
+        q: bool,
+        d: u8,
+        n: u8,
+        m: u8,
+        imm4: u8,
+    },
+    /// `VTBL` and `VTBX` (`extend`) with the `len` table registers from `n` (spec §4.6).
+    VTbl {
+        extend: bool,
+        d: u8,
+        n: u8,
+        len: u8,
+        m: u8,
+    },
+    /// `VDUP` of the scalar `Dm[index]`.
+    VDupLane {
+        q: bool,
+        d: u8,
+        m: u8,
+        size: u8,
+        index: u8,
+    },
+    /// `VDUP` of core register `rt`.
+    VDupCore {
+        q: bool,
+        d: u8,
+        rt: Reg,
+        size: u8,
+    },
+    /// `VLDn` and `VSTn`. Member `k` of a structure, for register `r` of the `regs` of a member, is D register
+    /// `d + k * inc + r`. `align` is the alignment the address must have, in bytes (0: none). Single-lane and
+    /// all-lanes loads only read memory (spec §4.5).
+    VLdSt {
+        load: bool,
+        n: u8,
+        shape: VMemShape,
+        size: u8,
+        d: u8,
+        inc: u8,
+        rn: Reg,
+        post: VPost,
+        align: u8,
     },
     Svc {
         imm: u32,

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 
 //! The T32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A6). It lowers
-//! into the same [`Op`] as A32. Instruction families not yet handled decode as [`Op::Unknown`]: Advanced SIMD, the
+//! into the same [`Op`] as A32. Instruction families not yet handled decode as [`Op::Unknown`]: the
 //! saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the unprivileged loads and stores, `SRS`/`RFE` and
 //! `CPS`.
 //!
@@ -15,7 +15,7 @@
 
 use super::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, Hint, MemOffset, MemSize, MsrMask, MsrSrc,
-    Op, Operand2, a32, vfp,
+    Op, Operand2, a32, neon, vfp,
 };
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 
@@ -510,6 +510,13 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
         );
     }
     let op2 = bits(hw0, 10, 4);
+    // Advanced SIMD data processing (`111U 1111 …`)
+    if hw0 & 0xEF00 == 0xEF00 {
+        return (
+            neon::data_processing(neon::from_t32_data((hw0 << 16) | hw1)),
+            None,
+        );
+    }
     let op = match bits(hw0, 12, 11) {
         0b01 if op2 & 0b110_0100 == 0b000_0000 => load_store_multiple_32(hw0, hw1, it),
         0b01 if op2 & 0b110_0100 == 0b000_0100 => dual_exclusive_table(hw0, hw1, it),
@@ -517,13 +524,15 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
         0b10 if bit(hw1, 15) => return branches_and_misc(hw0, hw1, pc, it),
         0b10 if op2 & 0b010_0000 == 0 => data_processing_modified_imm(hw0, hw1),
         0b10 => plain_binary_imm(hw0, hw1),
-        0b11 if op2 & 0b111_0001 == 0b001_0000 => Op::Unknown, // Advanced SIMD element loads and stores
+        0b11 if op2 & 0b111_0001 == 0b001_0000 => {
+            neon::load_store(neon::from_t32_load_store((hw0 << 16) | hw1))
+        }
         0b11 if op2 & 0b110_0000 == 0 => load_store_single(hw0, hw1, it),
         0b11 if op2 & 0b111_0000 == 0b010_0000 => data_processing_register(hw0, hw1),
         0b11 if op2 & 0b111_1000 == 0b011_0000 => multiply_32(hw0, hw1),
         0b11 if op2 & 0b111_1000 == 0b011_1000 => long_multiply_divide(hw0, hw1),
-        // MRC, MCR, MRRC, MCRR and VFP: the A32 word with condition AL. hw0 = 0b1110_1111… is Advanced SIMD in T32 (it
-        // is SVC in A32).
+        // MRC, MCR, MRRC, MCRR and VFP: the A32 word with condition AL. hw0 = 0b1110_1111… is Advanced SIMD in T32,
+        // matched above (it is SVC in A32).
         _ if matches!(bits(hw0, 15, 8), 0xEC..=0xEE) => a32::coprocessor((hw0 << 16) | hw1, true),
         // The ARMv8 VFP forms with condition 1111; they are UNPREDICTABLE inside an IT block
         _ if bits(hw0, 15, 8) == 0b1111_1110 && bits(hw1, 11, 9) == 0b101 && !bit(hw1, 4) => {

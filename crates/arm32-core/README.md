@@ -30,8 +30,12 @@ Handled so far:
   or 1111): the arithmetic, the fused multiply-adds, `VMOV` (immediate and register), `VABS`, `VNEG`, `VSQRT`, `VCMP`/
   `VCMPE`, every `VCVT` (between sizes, to and from integers and fixed point, half precision), `VRINT*`, `VSEL`,
   `VMAXNM`/`VMINNM`, the core-register moves, `VMRS`/`VMSR` FPSCR, `VLDR`/`VSTR` and `VLDM`/`VSTM`/`VPUSH`/`VPOP`.
+- **Advanced SIMD, in both** (`decode/neon.rs`; a T32 word is turned into its A32 word first): three registers of the
+  same length, long, wide and narrow forms, by-scalar forms, shifts by immediate, two-register miscellaneous (with the
+  ARMv8 `VRINT*`, `VCVT{A,N,P,M}` and the AES and SHA instructions, decoded but run through the fallback in v1), the
+  modified immediates, `VEXT`, `VTBL`/`VTBX`, `VDUP`, the lane moves, and every `VLDn`/`VSTn` form.
 
-Not yet, in both: Advanced SIMD, the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
+Not yet, in both: the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
 unprivileged loads and stores, and the system-level forms (`SRS`, `RFE`, `CPS`, banked registers).
 
 ## Tests
@@ -41,6 +45,8 @@ cargo test --manifest-path crates/Cargo.toml -p arm32-core --locked
 ```
 
 `tests/decode_tests.rs` checks words an assembler produced, with the source line beside each.
+`tests/neon_tests.rs` decodes every word of `tests/neon_vectors.txt` (226 Advanced SIMD instructions, each as an A32
+and a T32 word from LLVM's assembler) and compares it with LLVM's disassembly of the same word.
 
 ## Credits
 
