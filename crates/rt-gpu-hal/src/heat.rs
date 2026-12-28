@@ -8,7 +8,8 @@
 //!   minutes. So 0.95 counts as severe, until the headroom has been under 0.88 for a minute.
 //! - **Main cores held**: some phones lower the clock their cores may reach and still report status 0 (2,803 to 1,113 MHz in
 //!   five minutes on an Adreno 735 phone). Exposed via [`cores_held`] / [`pn_hal_cores_held`] so the GPU clock floor can
-//!   avoid deepening CPU thermal throttling while GPU load is modest.
+//!   avoid deepening CPU thermal throttling while GPU load is modest, and feeding [`crate::live::effective_thermal_status`]
+//!   so silent main-cluster throttling escalates the adaptive controller to at least `Warm` (status 2) unless `DM_THERMAL_CAP=0`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -137,6 +138,16 @@ pub extern "C" fn pn_hal_cores_held() -> bool {
 /// The player wants nothing taken back for the headroom (`DM_THERMAL_CAP=0`); Android's own status still counts.
 pub fn ignore(on: bool) {
     IGNORE.store(on, Relaxed);
+}
+
+/// Whether `DM_THERMAL_CAP=0` is suppressing proactive thermal throttling (`near_severe` / `cores_held`).
+pub fn is_ignored() -> bool {
+    IGNORE.load(Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn set_cores_held_for_test(held: bool) {
+    CORES_HELD.store(held, Relaxed);
 }
 
 /// One tick, before [`crate::pn_hal_live_step`]'s: Android's thermal status (-1 unknown) and headroom (NaN unknown). Logs a

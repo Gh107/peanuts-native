@@ -183,7 +183,7 @@
     "engine/gfx/vk_android/vka_nanscan.c": 149,
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
-    "engine/gfx/vk_android/vka_perf.c": 472,
+    "engine/gfx/vk_android/vka_perf.c": 468,
     "engine/gfx/vk_android/vka_present.c": {
       "ceiling": 791,
       "exception": "upstream/dev intake cd676cc6d6"

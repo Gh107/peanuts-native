@@ -43,6 +43,14 @@ include = [
     "PnBackendDefaultsInput",
     "PnBackendDefaults",
     "PnDriverProfile",
+    "PN_ADPF_MAX_TIDS",
+    "PnAdpfCaps",
+    "PnAdpfInitResult",
+    "PnAdpfActionKind",
+    "PnAdpfAction",
+    "PnAdpfOutcome",
+    "PnAdpfReportKind",
+    "PnAdpfFrameDecision",
 ]
 exclude = [
     "VK_DRIVER_ID_MESA_RADV",

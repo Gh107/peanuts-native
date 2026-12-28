@@ -354,6 +354,25 @@ pub extern "C" fn pn_hal_live_reset() {
     FLOOR_CAP.store(100, Ordering::Relaxed);
 }
 
+/// Effective Android thermal status combining the platform status with early headroom
+/// (`near_severe` -> at least 3 / Hot) and silent main-cluster CPU throttling
+/// (`cores_held` -> at least 2 / Warm, unless `DM_THERMAL_CAP=0`).
+pub fn effective_thermal_status(
+    thermal_status: i32,
+    near_severe: bool,
+    cores_held: bool,
+    ignored: bool,
+) -> u8 {
+    let floor = if near_severe {
+        3
+    } else if cores_held && !ignored {
+        2
+    } else {
+        0
+    };
+    thermal_status.clamp(floor, 5) as u8
+}
+
 /// One tick: Android's thermal status, MemAvailable and MemTotal (MiB, 0 unknown), the frame time and its target
 /// (tenths of ms; [`crate::adapt_step`] does not use them, the caller passes 0), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
 /// returns true.
@@ -414,8 +433,13 @@ pub unsafe extern "C" fn pn_hal_live_step(
     let sample = PnAdaptiveSample {
         // Only logged: the hottest of all CPU and GPU sensors peaks over 90 degrees while Android's status is still 0.
         temp_c_tenths: 0,
-        // (about to throttle counts as severe)
-        android_thermal_status: thermal_status.clamp(if crate::heat::near_severe() { 3 } else { 0 }, 5) as u8,
+        // (about to throttle counts as severe; main cores held counts as moderate/Warm unless ignored)
+        android_thermal_status: effective_thermal_status(
+            thermal_status,
+            crate::heat::near_severe(),
+            crate::heat::cores_held(),
+            crate::heat::is_ignored(),
+        ),
         avail_ram_mb: avail_mb,
         total_ram_mb: total_mb,
         frame_ms_tenths,
@@ -602,6 +626,11 @@ pub extern "C" fn pn_hal_floor_top(floor: i32, highest_only: bool) -> i32 {
     if highest_only && top > 0 { 100 } else { top }
 }
 
+/// The latest adaptive controller thermal cap for GPU clock floor (0..=100).
+pub(crate) fn floor_cap_pct() -> i32 {
+    FLOOR_CAP.load(Ordering::Relaxed) as i32
+}
+
 /// Computes the live ADPF span percentage, target duration (ns), and report suppression flag
 /// using the latest adaptive controller thermal cap (`FLOOR_CAP`).
 #[unsafe(no_mangle)]
@@ -750,6 +779,42 @@ mod tests {
         );
         assert_eq!(adpf_legacy_report_ns(18 * MS, 0, 26 * MS, target), 18 * MS);
         assert_eq!(adpf_legacy_report_ns(18 * MS, -1, 26 * MS, target), 18 * MS);
+    }
+
+    #[test]
+    fn cores_held_drives_live_step_floor_cap_adpf_and_backoff() {
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        pn_hal_live_reset();
+        crate::heat::ignore(false);
+        crate::heat::set_cores_held_for_test(true);
+
+        let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
+        let adv = unsafe {
+            assert!(pn_hal_live_step(0, 8000, 12000, 0, 0, 100, adv.as_mut_ptr()));
+            adv.assume_init()
+        };
+        assert_eq!(adv.thermal_level, PnThermalLevel::Warm);
+        assert_eq!(adv.gpu_floor_cap_pct, 75);
+        assert_eq!(pn_hal_floor_top(100, false), 75);
+        assert_eq!(crate::adaptive::latest_backoff_sample().android_thermal_status, 2);
+        let plan = pn_hal_adpf_plan(16_666_667, 16_666_667, 75, true, -1, true);
+        assert_eq!(plan.target_ns, 22_222_222);
+
+        // DM_THERMAL_CAP=0 suppresses cores_held escalation.
+        pn_hal_live_reset();
+        crate::heat::ignore(true);
+        crate::heat::set_cores_held_for_test(true);
+        let mut adv2 = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
+        let adv2 = unsafe {
+            assert!(pn_hal_live_step(0, 8000, 12000, 0, 0, 100, adv2.as_mut_ptr()));
+            adv2.assume_init()
+        };
+        assert_eq!(adv2.thermal_level, PnThermalLevel::Cool);
+        assert_eq!(adv2.gpu_floor_cap_pct, 100);
+        crate::heat::ignore(false);
+        pn_hal_live_reset();
     }
 
     #[test]

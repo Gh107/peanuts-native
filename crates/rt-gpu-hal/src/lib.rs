@@ -9,6 +9,7 @@ fn log(line: &str) {
 }
 
 pub mod adaptive;
+pub mod adpf;
 pub mod bcn;
 pub mod budget;
 pub mod caps_off;
@@ -36,6 +37,16 @@ pub use adaptive::{
     pn_hal_pace_gpu, pn_hal_thermal_scale, pn_hal_top3_busiest, set_power_watts, thermal_scale,
     top3_busiest, PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnHalAdpfPolicy,
     PnHalThreadSample, PnMemPressure, PnThermalLevel,
+};
+pub use adpf::{
+    adpf_format_fail_ex, decide_frame_report, pn_hal_adpf_format_fail_ex,
+    pn_hal_adpf_format_features, pn_hal_adpf_frame_decide, pn_hal_adpf_init,
+    pn_hal_adpf_is_usable, pn_hal_adpf_note_frame_started, pn_hal_adpf_on_create,
+    pn_hal_adpf_on_set_threads, pn_hal_adpf_period_min_step, pn_hal_adpf_plan_update,
+    pn_hal_adpf_register_tid, pn_hal_adpf_reset, pn_hal_adpf_set_target, pn_hal_adpf_status,
+    AdpfState, DEFAULT_ADPF_TARGET_NS, MAX_CREATE_RETRIES, PeriodMinTracker, PnAdpfAction,
+    PnAdpfActionKind, PnAdpfCaps, PnAdpfFrameDecision, PnAdpfInitResult, PnAdpfOutcome,
+    PnAdpfReportKind, PN_ADPF_MAX_TIDS,
 };
 pub use clear_readback::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
 pub use compat::{
@@ -74,9 +85,10 @@ pub use glattr::{
 pub use heat::{cores_held, pn_hal_cores_held, pn_hal_live_heat};
 pub use scale::pn_hal_live_load;
 pub use live::{
-    due_at, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim,
-    pn_hal_live_due, pn_hal_live_reset, pn_hal_live_staging_burst_pct, pn_hal_live_step,
-    pn_hal_os_trim, pn_hal_os_trim_gen, pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
+    due_at, effective_thermal_status, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top,
+    pn_hal_live_cache_trim, pn_hal_live_due, pn_hal_live_reset, pn_hal_live_staging_burst_pct,
+    pn_hal_live_step, pn_hal_os_trim, pn_hal_os_trim_gen, pn_hal_os_trim_level,
+    pn_hal_os_trim_take_urgent,
 };
 pub use guard::{
     pn_guard_enter, pn_guard_hold, pn_guard_leave, pn_guard_line, pn_guard_open, pn_guard_prewarm_threads, pn_guard_stop,

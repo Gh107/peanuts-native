@@ -13,6 +13,21 @@
 #define PN_PSI_UNKNOWN UINT32_MAX
 
 /**
+ * Maximum number of threads tracked in one ADPF performance hint session.
+ */
+#define PN_ADPF_MAX_TIDS 16
+
+/**
+ * Default ADPF target work duration (60 Hz = 16.67 ms).
+ */
+#define DEFAULT_ADPF_TARGET_NS 16666667
+
+/**
+ * Maximum consecutive session-creation failures before latching off.
+ */
+#define MAX_CREATE_RETRIES 6
+
+/**
  * Hang keys kept per GPU and driver build.
  */
 #define PN_BUDGET_MAX_HANGS 32
@@ -308,6 +323,47 @@ typedef uint8_t PnMemPressure;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+/**
+ * Outcome of probing platform ADPF support during init.
+ */
+typedef enum PnAdpfInitResult {
+    /**
+     * Turned off explicitly by `DM_VK_ADPF=0`.
+     */
+    PnAdpfInitResult_Disabled = 0,
+    /**
+     * Manager or core NDK entry points missing.
+     */
+    PnAdpfInitResult_NoManager = 1,
+    /**
+     * Manager exists, but the platform Power HAL reports ADPF sessions unsupported.
+     */
+    PnAdpfInitResult_Unsupported = 2,
+    /**
+     * ADPF hint sessions are usable.
+     */
+    PnAdpfInitResult_Ready = 3,
+} PnAdpfInitResult;
+
+/**
+ * Action requested by [`AdpfState::plan_update`].
+ */
+typedef enum PnAdpfActionKind {
+    PnAdpfActionKind_None = 0,
+    PnAdpfActionKind_SetThreads = 1,
+    PnAdpfActionKind_CreateSession = 2,
+} PnAdpfActionKind;
+
+/**
+ * Which NDK reporting call the C shell should invoke for the current frame.
+ */
+typedef enum PnAdpfReportKind {
+    PnAdpfReportKind_None = 0,
+    PnAdpfReportKind_SpanReport2 = 1,
+    PnAdpfReportKind_GpuReport2 = 2,
+    PnAdpfReportKind_LegacyReport = 3,
+} PnAdpfReportKind;
+
 enum PnGpuBackend
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -458,6 +514,132 @@ typedef struct PnHalThreadSample {
     int32_t tid;
     uint64_t ns;
 } PnHalThreadSample;
+
+/**
+ * Platform ADPF capabilities probed once via `dlopen`/`dlsym` in `vka_perf.c`.
+ */
+typedef struct PnAdpfCaps {
+    /**
+     * Whether `DM_VK_ADPF` is enabled (1 by default).
+     */
+    bool enabled;
+    /**
+     * Whether `APerformanceHint_getManager()` and required core symbols are present.
+     */
+    bool has_manager;
+    /**
+     * Whether `APerformanceHint_setThreads` is present (API 34+).
+     */
+    bool has_threads;
+    /**
+     * Whether `APerformanceHint_closeSession` is present (API 33+).
+     */
+    bool has_close;
+    /**
+     * Whether `APerformanceHint_reportActualWorkDuration2` with GPU duration is present (API 35+).
+     */
+    bool has_report2;
+    /**
+     * Whether `APerformanceHint_createSessionUsingConfig` and its setters are present (API 36+).
+     */
+    bool has_create_cfg;
+    /**
+     * Whether `APerformanceHint_isFeatureSupported` is present (API 36+).
+     */
+    bool has_feature_fn;
+    /**
+     * Value of `APerformanceHint_isFeatureSupported(SESSIONS)` when `has_feature_fn` is true.
+     */
+    bool feat_sessions;
+    /**
+     * Value of `APerformanceHint_isFeatureSupported(GRAPHICS_PIPELINE)` when `has_feature_fn` is true.
+     */
+    bool feat_graphics_pipeline;
+    /**
+     * Whether `DM_VK_ADPF_PIPELINE` is enabled (1 by default).
+     */
+    bool pipeline_enabled;
+    /**
+     * Return value of `APerformanceHint_getPreferredUpdateRateNanos(mgr)` (`-1` if unsupported/missing).
+     */
+    int64_t preferred_rate_ns;
+    /**
+     * Return value of `APerformanceHint_getMaxGraphicsPipelineThreadsCount(mgr)` (`0` if unknown).
+     */
+    int32_t max_pipeline_threads;
+} PnAdpfCaps;
+
+/**
+ * Concrete session update action for the thin C NDK shell to execute.
+ */
+typedef struct PnAdpfAction {
+    enum PnAdpfActionKind kind;
+    bool use_pipeline;
+    int32_t nt;
+    int64_t target_ns;
+    int32_t tids[PN_ADPF_MAX_TIDS];
+} PnAdpfAction;
+
+/**
+ * Result returned to the C shell after executing a `SetThreads` or `CreateSession` action.
+ */
+typedef struct PnAdpfOutcome {
+    /**
+     * When true, C should immediately call `plan_update` again (e.g. after pruning dead TIDs).
+     */
+    bool retry_now;
+    /**
+     * When true, C must keep the existing live `g_s` handle untouched (replacement failed).
+     */
+    bool keep_existing;
+    /**
+     * Emit `[RED]` diagnostic using [`pn_hal_adpf_format_fail_ex`].
+     */
+    bool log_red;
+    /**
+     * Emit informational session-creation / recovery line.
+     */
+    bool log_created;
+    /**
+     * Emit informational plain fallback line after `createSessionUsingConfig` failed.
+     */
+    bool log_plain_fallback;
+    /**
+     * Consecutive initial creation failures (reset to 0 on success).
+     */
+    int32_t fail_count;
+    /**
+     * Maximum retries before latching off.
+     */
+    int32_t max_retries;
+    /**
+     * Non-zero when a session succeeded after this many prior failures.
+     */
+    int32_t recovered_after;
+    /**
+     * Live TID count currently tracked.
+     */
+    int32_t nt;
+    /**
+     * Target work duration (ns).
+     */
+    int64_t target_ns;
+    /**
+     * Whether the active session uses graphics-pipeline mode.
+     */
+    bool is_pipeline;
+} PnAdpfOutcome;
+
+/**
+ * Per-frame target update and duration-reporting decision.
+ */
+typedef struct PnAdpfFrameDecision {
+    bool update_target;
+    int64_t target_ns;
+    enum PnAdpfReportKind report_kind;
+    int32_t span_pct;
+    int64_t report_ns;
+} PnAdpfFrameDecision;
 
 /**
  * rt-config's `pn_rt_env_get`: a switch's value, or null when it is not set.
@@ -989,6 +1171,125 @@ void pn_hal_pace_cpu(char *out, uintptr_t cap);
  */
 void pn_hal_pace_gpu(char *out,
                      uintptr_t cap);
+
+/**
+ * Initializes the global ADPF session state machine from probed platform capabilities.
+ *
+ * # Safety
+ * `caps` must be null or point to a valid [`PnAdpfCaps`].
+ */
+enum PnAdpfInitResult pn_hal_adpf_init(const struct PnAdpfCaps *caps);
+
+/**
+ * Returns whether ADPF hint sessions are usable after [`pn_hal_adpf_init`].
+ */
+bool pn_hal_adpf_is_usable(void);
+
+/**
+ * Registers a calling thread's TID in the global ADPF session state machine.
+ */
+bool pn_hal_adpf_register_tid(int32_t tid);
+
+/**
+ * Notifies the global ADPF session state machine that frame presentation has begun.
+ */
+void pn_hal_adpf_note_frame_started(void);
+
+/**
+ * Plans the next ADPF session update action (`None`, `SetThreads`, or `CreateSession`).
+ */
+struct PnAdpfAction pn_hal_adpf_plan_update(uint64_t now_ns);
+
+/**
+ * Reports the outcome of `APerformanceHint_setThreads` to the global ADPF state machine.
+ */
+struct PnAdpfOutcome pn_hal_adpf_on_set_threads(bool ok);
+
+/**
+ * Reports the outcome of `createSessionUsingConfig` / `createSession` to the global state machine.
+ */
+struct PnAdpfOutcome pn_hal_adpf_on_create(bool created,
+                                           bool is_pipeline,
+                                           bool pipeline_attempted_and_failed,
+                                           uint64_t now_ns);
+
+/**
+ * Records a target duration change; returns `true` if a live session needs `updateTargetWorkDuration`.
+ */
+bool pn_hal_adpf_set_target(int64_t target_ns);
+
+/**
+ * Reads whether a live ADPF session exists and its current target work duration (ns).
+ *
+ * # Safety
+ * Non-null output pointers must be valid and writable.
+ */
+void pn_hal_adpf_status(bool *out_has_session, int64_t *out_target_ns);
+
+/**
+ * Updates the shortest stable present period tracker (60 consecutive presents within 2 %).
+ */
+int64_t pn_hal_adpf_period_min_step(double period_s, int64_t current_min_ns);
+
+/**
+ * Evaluates target update and duration report selection for the current frame.
+ */
+struct PnAdpfFrameDecision pn_hal_adpf_frame_decide(int64_t shortest_period_ns,
+                                                    int64_t present_period_ns,
+                                                    int32_t adpf_floor_pct,
+                                                    bool adpf_transport,
+                                                    int32_t explicit_span_pct,
+                                                    bool with_gpu,
+                                                    int64_t work_ns,
+                                                    int64_t wall_ns,
+                                                    int64_t gpu_ns,
+                                                    int64_t s_start_ns,
+                                                    int64_t s_total_ns);
+
+/**
+ * Formats an extended ADPF session creation failure into `out` (null-safe, truncation-safe,
+ * always NUL-terminated when `cap > 0`, unwind-safe).
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes. `soc` and `err_str` must be null or
+ * NUL-terminated. When `tids` is non-null and `nt > 0`, `tids` must point to at least
+ * `min(nt, 64)` readable `i32` entries.
+ */
+uintptr_t pn_hal_adpf_format_fail_ex(char *out,
+                                     uintptr_t cap,
+                                     int32_t api,
+                                     const char *soc,
+                                     const int32_t *tids,
+                                     int32_t nt,
+                                     int64_t target_ns,
+                                     int64_t pref_rate_ns,
+                                     int32_t cfg_rc,
+                                     int32_t err,
+                                     const char *err_str,
+                                     int32_t attempt,
+                                     int32_t max_attempts,
+                                     bool has_threads,
+                                     bool has_report2,
+                                     bool has_create_cfg,
+                                     bool has_close);
+
+/**
+ * Formats the ADPF feature capability log line into `out` (null-safe, truncation-safe).
+ *
+ * # Safety
+ * `out` must be null or writable for `cap` bytes. `flags` must be readable for 6 entries when non-null.
+ */
+uintptr_t pn_hal_adpf_format_features(char *out,
+                                      uintptr_t cap,
+                                      const bool *flags,
+                                      bool has_report2,
+                                      int64_t pref_rate_ns,
+                                      int32_t max_pipe_threads);
+
+/**
+ * Resets global ADPF state (used by tests).
+ */
+void pn_hal_adpf_reset(void);
 
 /**
  * Mask contribution of one BC1..BC7 probe (zero-based), from VkFormatProperties.optimalTilingFeatures.

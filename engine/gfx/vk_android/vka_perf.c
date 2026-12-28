@@ -1,12 +1,5 @@
-// CPU scheduling for the replay on Android: what Apple's time-constraint policy does for nvn_mtl.m's present thread (nvn_present.c set_time_constraint), here an ADPF
-// performance hint session (APerformanceHint_*, Android 13): the threads that carry a frame (the game's submitting and presenting threads, the replay's present and completion
-// threads) are in one session whose target is the present period, and each frame reports how long the submitting thread worked on it (its CPU time between two presents).
-// The system then keeps the clocks those threads need, and moves them to faster cores, instead of ramping down between frames and back up late (the frame-to-frame swings on the
-// SM8850 phone). The replay's own threads also run at THREAD_PRIORITY_URGENT_DISPLAY (nice -8). DM_VK_ADPF=0 turns the session off.
-// The entry points are looked up at run time: libandroid has them from API 33, setThreads from 34.
-// From API 35 the report also carries the frame's GPU time (APerformanceHint_reportActualWorkDuration2, AWorkDuration_setActualGpuDurationNanos): the GPU's governor sees
-// the frame's GPU work against the target instead of only its busy percentage (on the SM8850 phone the same replayed frame took 35 ms of GPU time right after a busy
-// stretch and 94-98 ms after 2.6 s of idle GPU: its clock follows load). DM_VK_ADPF_GPU=0 (live) reports CPU time only
+// Android ADPF performance hint session shell (policy in crates/rt-gpu-hal/src/adpf.rs) and pace/longframe diagnostics.
+// Entry points are looked up at run time: API 33 core, 34 setThreads, 35 reportActualWorkDuration2, 36 config/features.
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_vk_backend.h"
@@ -48,104 +41,134 @@ static struct {
     int (*report)(APerformanceHintSession *, int64_t);
     int (*threads)(APerformanceHintSession *, const int32_t *, size_t);
     void (*close)(APerformanceHintSession *);
+    int64_t (*pref_rate)(APerformanceHintManager *);
     void *(*wd_create)(void); void (*wd_release)(void *); void (*wd_start)(void *, int64_t); void (*wd_total)(void *, int64_t); void (*wd_cpu)(void *, int64_t);
     void (*wd_gpu)(void *, int64_t); int (*report2)(APerformanceHintSession *, void *);
-    // API 36: a session made from a creation config, marked as part of the graphics pipeline (the frame's work, CPU and GPU, rather than any thread's); the feature query
     void *(*cfg_create)(void); void (*cfg_release)(void *); void (*cfg_tids)(void *, const int32_t *, size_t); void (*cfg_target)(void *, int64_t); void (*cfg_pipeline)(void *, _Bool);
     int (*create_cfg)(APerformanceHintManager *, void *, APerformanceHintSession **); _Bool (*feature)(int);
+    int32_t (*max_pipe_threads)(APerformanceHintManager *);
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
-static int g_create_fail;   // guarded by g_mu in session_update()
-enum { MAXT = 16 };
-static int32_t g_tid[MAXT]; static int g_nt, g_dirty;
-static int64_t g_target = 16666667;
+static APerformanceHintSession *g_s; static int g_state;
+static int64_t g_pref_rate;
 static void avail_init(void) {
     g_state = -1;
-    if (!PERF_CFG_BOOL(dev.adpf_enabled, 1)) { VLOG("DM_VK_ADPF=0: no performance hint session"); return; }
-    void *h = dlopen("libandroid.so", RTLD_NOW);
-    if (!h) return;
-    H.get = dlsym(h, "APerformanceHint_getManager"); H.create = dlsym(h, "APerformanceHint_createSession"); H.target = dlsym(h, "APerformanceHint_updateTargetWorkDuration");
-    H.report = dlsym(h, "APerformanceHint_reportActualWorkDuration"); H.threads = dlsym(h, "APerformanceHint_setThreads"); H.close = dlsym(h, "APerformanceHint_closeSession");
-    H.wd_create = dlsym(h, "AWorkDuration_create"); H.wd_release = dlsym(h, "AWorkDuration_release"); H.wd_start = dlsym(h, "AWorkDuration_setWorkPeriodStartTimestampNanos");
-    H.wd_total = dlsym(h, "AWorkDuration_setActualTotalDurationNanos"); H.wd_cpu = dlsym(h, "AWorkDuration_setActualCpuDurationNanos");
-    H.wd_gpu = dlsym(h, "AWorkDuration_setActualGpuDurationNanos"); H.report2 = dlsym(h, "APerformanceHint_reportActualWorkDuration2");
-    if (!H.get || !H.create || !H.target || !H.report || !H.get()) { VRED("no ADPF performance hint manager: the frame's threads run on the default governor"); return; }
-    H.cfg_create = dlsym(h, "ASessionCreationConfig_create"); H.cfg_release = dlsym(h, "ASessionCreationConfig_release"); H.cfg_tids = dlsym(h, "ASessionCreationConfig_setTids");
-    H.cfg_target = dlsym(h, "ASessionCreationConfig_setTargetWorkDurationNanos"); H.cfg_pipeline = dlsym(h, "ASessionCreationConfig_setGraphicsPipeline");
-    H.create_cfg = dlsym(h, "APerformanceHint_createSessionUsingConfig"); H.feature = dlsym(h, "APerformanceHint_isFeatureSupported");
-    if (H.feature) {   // APerformanceHintFeature in the NDK's order: sessions, power efficiency, surface binding, graphics pipeline, auto CPU, auto GPU
-        static const char *const nm[] = {"sessions", "power efficiency", "surface binding", "graphics pipeline", "auto CPU", "auto GPU"};
-        char b[160]; size_t o = 0; for (int i = 0; i < 6 && o < sizeof b; i++) o += (size_t)snprintf(b + o, sizeof b - o, "%s%s %d", i ? "," : "", nm[i], (int)H.feature(i));
-        VLOG("ADPF features: %s; report with GPU time %s", b, H.report2 && H.wd_gpu ? "yes" : "no");
+    bool enabled = PERF_CFG_BOOL(dev.adpf_enabled, 1) != 0;
+    void *h = enabled ? dlopen("libandroid.so", RTLD_NOW) : NULL;
+    if (h) {
+        H.get = dlsym(h, "APerformanceHint_getManager"); H.create = dlsym(h, "APerformanceHint_createSession"); H.target = dlsym(h, "APerformanceHint_updateTargetWorkDuration");
+        H.report = dlsym(h, "APerformanceHint_reportActualWorkDuration"); H.threads = dlsym(h, "APerformanceHint_setThreads"); H.close = dlsym(h, "APerformanceHint_closeSession");
+        H.pref_rate = dlsym(h, "APerformanceHint_getPreferredUpdateRateNanos");
+        H.wd_create = dlsym(h, "AWorkDuration_create"); H.wd_release = dlsym(h, "AWorkDuration_release"); H.wd_start = dlsym(h, "AWorkDuration_setWorkPeriodStartTimestampNanos");
+        H.wd_total = dlsym(h, "AWorkDuration_setActualTotalDurationNanos"); H.wd_cpu = dlsym(h, "AWorkDuration_setActualCpuDurationNanos");
+        H.wd_gpu = dlsym(h, "AWorkDuration_setActualGpuDurationNanos"); H.report2 = dlsym(h, "APerformanceHint_reportActualWorkDuration2");
+        H.cfg_create = dlsym(h, "ASessionCreationConfig_create"); H.cfg_release = dlsym(h, "ASessionCreationConfig_release"); H.cfg_tids = dlsym(h, "ASessionCreationConfig_setTids");
+        H.cfg_target = dlsym(h, "ASessionCreationConfig_setTargetWorkDurationNanos"); H.cfg_pipeline = dlsym(h, "ASessionCreationConfig_setGraphicsPipeline");
+        H.create_cfg = dlsym(h, "APerformanceHint_createSessionUsingConfig"); H.feature = dlsym(h, "APerformanceHint_isFeatureSupported");
+        H.max_pipe_threads = dlsym(h, "APerformanceHint_getMaxGraphicsPipelineThreadsCount");
     }
-    g_state = 1;
+    APerformanceHintManager *mgr = (H.get && H.create && H.target && H.report) ? H.get() : NULL;
+    g_pref_rate = (mgr && H.pref_rate) ? H.pref_rate(mgr) : 0;
+    PnAdpfCaps caps = {
+        .enabled = enabled, .has_manager = mgr != NULL,
+        .has_threads = H.threads != NULL, .has_close = H.close != NULL,
+        .has_report2 = H.report2 != NULL && H.wd_create != NULL && H.wd_gpu != NULL,
+        .has_create_cfg = H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg,
+        .has_feature_fn = H.feature != NULL, .feat_sessions = H.feature ? H.feature(0) : false,
+        .feat_graphics_pipeline = H.feature ? H.feature(3) : false,
+        .pipeline_enabled = PERF_CFG_BOOL(dev.adpf_pipeline, 1) != 0, .preferred_rate_ns = g_pref_rate,
+        .max_pipeline_threads = (mgr && H.max_pipe_threads) ? H.max_pipe_threads(mgr) : 0,
+    };
+    if (caps.enabled && mgr && H.feature) {
+        bool flags[6]; char b[224];
+        for (int i = 0; i < 6; i++) flags[i] = H.feature(i);
+        pn_hal_adpf_format_features(b, sizeof b, flags, caps.has_report2, g_pref_rate, caps.max_pipeline_threads);
+        VLOG("%s", b);
+    }
+    switch (pn_hal_adpf_init(&caps)) {
+    case PnAdpfInitResult_Disabled:
+        VLOG("DM_VK_ADPF=0: no performance hint session"); break;
+    case PnAdpfInitResult_NoManager:
+        VRED("no ADPF performance hint manager: the frame's threads run on the default governor"); break;
+    case PnAdpfInitResult_Unsupported:
+        VLOG("ADPF hint sessions not supported by platform Power HAL (preferred_rate=%lld): default governor", (long long)g_pref_rate); break;
+    default: g_state = 1; break;
+    }
 }
-// Looked up once: a thread that came while another was still looking returned with nothing and never joined the session; pthread_once also publishes H to every caller
 static int avail(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, avail_init); return g_state > 0; }
+static int try_create_cfg(APerformanceHintManager *mgr, const int32_t *tids, size_t nt, int64_t tgt, _Bool pipe, APerformanceHintSession **out) {
+    void *c = H.cfg_create();
+    if (!c) return ENOMEM;
+    H.cfg_tids(c, tids, nt);
+    H.cfg_target(c, tgt);
+    H.cfg_pipeline(c, pipe);
+    int r = H.create_cfg(mgr, c, out);
+    if (H.cfg_release) H.cfg_release(c);
+    return r;
+}
 static void session_update(void) {   // g_mu held
-    if (!g_dirty || !g_nt) return;
-    g_dirty = 0;
-    PnHalAdpfPolicy pol = pn_hal_adpf_session_policy(g_create_fail, g_s != NULL, H.close != NULL, H.threads != NULL, g_target);
-    if (pol.skip_update) return;
-    g_target = pol.target_ns;
-    if (g_s && H.threads && !H.threads(g_s, g_tid, (size_t)g_nt)) return;
-    if (g_s && H.close) H.close(g_s);
-    g_s = NULL; int pipe = 0;
-    // DM_VK_ADPF_PIPELINE=0 (restart with the session; default 1): a plain session. With 1 (API 36) the session is made as part of the graphics pipeline, whose reported
-    // GPU time is the platform's input for the GPU's clock as well; a session the platform refuses as one (it limits graphics pipeline threads) is made plainly
-    if (H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg && PERF_CFG_BOOL(dev.adpf_pipeline, 1)) {
-        void *c = H.cfg_create();
-        if (c) { H.cfg_tids(c, g_tid, (size_t)g_nt); H.cfg_target(c, g_target); H.cfg_pipeline(c, 1);
-                 // plain ADPF fallback is expected when the platform refuses the graphics-pipeline flag; real session creation failure still logs VRED below
-                 int r = H.create_cfg(H.get(), c, &g_s); if (r || !g_s) { static int n; if (n++ < 2) VLOG("ADPF graphics pipeline session of %d threads not made (%d): a plain one", g_nt, r); g_s = NULL; } else pipe = 1;
-                 if (H.cfg_release) H.cfg_release(c); }
-    }
-    errno = 0;
-    if (!g_s) g_s = H.create(H.get(), g_tid, (size_t)g_nt, g_target);
-    int err = errno;
-    if (!g_s) {
-        g_create_fail++;
-        char soc[PROP_VALUE_MAX] = "", msg[384];
-        if (__system_property_get("ro.soc.model", soc) <= 0 || !soc[0]) {
-            if (__system_property_get("ro.board.platform", soc) <= 0) soc[0] = 0;
+    for (int iter = 0; iter < 3; iter++) {
+        uint64_t now = now_ns();
+        PnAdpfAction act = pn_hal_adpf_plan_update(now);
+        if (act.kind == PnAdpfActionKind_None)
+            return;
+        if (act.kind == PnAdpfActionKind_SetThreads) {
+            bool ok = g_s && H.threads && !H.threads(g_s, act.tids, (size_t)act.nt);
+            if (!pn_hal_adpf_on_set_threads(ok).retry_now) return;
+            continue;
         }
-        pn_hal_adpf_format_fail(msg, sizeof msg, android_get_device_api_level(), soc, g_tid, g_nt, g_target, err, err ? strerror(err) : NULL, H.threads != NULL, H.report2 != NULL, H.create_cfg != NULL, H.close != NULL);
-        VRED("%s", msg);
-    } else {
-        g_create_fail = 0;
-        VLOG("ADPF session%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", g_nt, g_target / 1e6);
+        APerformanceHintManager *mgr = H.get();
+        APerformanceHintSession *ns = NULL;
+        int pipe = 0, cfg_rc = 0, err = 0;
+        bool pipe_fail = false;
+        if (act.use_pipeline) {
+            cfg_rc = try_create_cfg(mgr, act.tids, (size_t)act.nt, act.target_ns, 1, &ns);
+            if (cfg_rc || !ns) { pipe_fail = true; ns = NULL; } else pipe = 1;
+        }
+        errno = 0;
+        if (!ns) {
+            ns = H.create(mgr, act.tids, (size_t)act.nt, act.target_ns);
+            err = errno;
+        }
+        if (!ns && H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg && !act.use_pipeline) {
+            cfg_rc = try_create_cfg(mgr, act.tids, (size_t)act.nt, act.target_ns, 0, &ns);
+            if (cfg_rc) ns = NULL;
+        }
+        if (ns) {
+            if (g_s && H.close) H.close(g_s);
+            g_s = ns;
+        }
+        PnAdpfOutcome out = pn_hal_adpf_on_create(ns != NULL, pipe != 0, pipe_fail, now);
+        if (out.log_plain_fallback) VLOG("ADPF graphics pipeline session of %d threads not made (%d): a plain one", act.nt, cfg_rc);
+        if (out.log_created)
+            VLOG("ADPF session%s: %d threads, target %.2f ms%s", pipe ? " (graphics pipeline)" : "", out.nt, out.target_ns / 1e6, out.recovered_after ? " (recovered)" : "");
+        if (out.log_red) {
+            char soc[PROP_VALUE_MAX] = "", msg[448];
+            if (__system_property_get("ro.soc.model", soc) <= 0 || !soc[0]) {
+                if (__system_property_get("ro.board.platform", soc) <= 0) soc[0] = 0;
+            }
+            const char *es = err ? strerror(err) : NULL;
+            pn_hal_adpf_format_fail_ex(msg, sizeof msg, android_get_device_api_level(), soc,
+                act.tids, act.nt, act.target_ns, g_pref_rate, cfg_rc, err, es,
+                out.fail_count, out.max_retries,
+                H.threads != NULL, H.report2 != NULL, H.create_cfg != NULL, H.close != NULL);
+            VRED("%s", msg);
+        }
+        if (!out.retry_now) return;
     }
 }
-// The calling thread takes part in frames: into the session (once)
 void vka_perf_thread(int nice) {
-    static __thread int in;   // 1: in the session (or there is none), 2: priority set, the session was full
+    static __thread int in;
     if (in == 1) return;
     if (nice && !in) setpriority(PRIO_PROCESS, 0, nice);
     in = avail() ? 2 : 1;
     if (in == 1) return;
-    int32_t t = (int32_t)gettid();
     pthread_mutex_lock(&g_mu);
-    int k = 0; while (k < g_nt && g_tid[k] != t) k++;
-    if (k == g_nt && g_nt < MAXT) { g_tid[g_nt++] = t; g_dirty = 1; }
-    if (k < g_nt) in = 1;
+    if (pn_hal_adpf_register_tid((int32_t)gettid())) in = 1;
     session_update();
     pthread_mutex_unlock(&g_mu);
 }
-// Once per frame, on the thread that presents (gpb_present): the present period the game asked for, and this thread's CPU time since its last present as the work done
-// DM_VK_ADPF_SPAN=p (live; default 0 = off): the reports with GPU time say how long the frame's work took, not how long the frame was shown. Without it the total
-// duration of each report is the wall time between two presents, which is the present period itself: every report reads "exactly on target" whatever the work took
-// (DKB's 20 ms of recording at 30 fps, or 36 ms at a 2 GHz cap that put it at 20 fps), so the session can neither see slack to give back nor a frame it is about to
-// miss. With p > 0 the report is the newest frame whose GPU work is done: its start the replay's start of recording its first submission, its total that start to
-// the GPU end of its last submission (vka_exec.c, the same span as the adaptive GPU clock floor; the game's frame-rate controller measures about the same), CPU the
-// replay thread's time, GPU its busy time; the target p % of the period, at most 33.3 ms (so a game the controller dropped to 20 fps still aims at 30: with the 50 ms
-// period as target the session would lower the clocks until the frame took 50 ms and keep it there). Each frame is reported once. Not phone-checked (STUTTER-TEST.md)
-// Since 2026-11-05 the period is the game's shortest (vka_dev.c vka_floor_period_ns: 16.7 ms unless the game asked for less, or DM_VK_GPU_FLOOR_PERIOD), not the current
-// one capped at 33.3 ms: at 30 fps a frame the controller could only take back to 60 fps once it fits in a vsync. Unset (-1), DM_VK_ADPF_SPAN is 100 when the session is
-// the GPU clock floor (vka_floor_adpf: neither VK_QCOM_queue_perf_hint nor the KGSL constraint) and 0 otherwise. With the queue hint or KGSL as the floor the session still
-// sets the CPU clocks and cores of the replay's threads, and the old reports read a frame recorded in 30 ms at 20 fps as on target against the 50 ms period; whether that
-// holds the frame rate low after the phone cools is open (peanuts-docs/reference/frame-rate.md "A dynamic interval that does not step back up after the phone cools on the Vulkan
-// replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
+// Per-frame ADPF duration/span reporting (DM_VK_ADPF_SPAN; policy in crates/rt-gpu-hal/src/adpf.rs, notes in peanuts-docs/reference/frame-rate.md).
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
 static int adpf_gpu_ok(void) { return H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1); }
 static PnAdpfPlan adpf_plan_now(int64_t pres_ns, int with_gpu) { int vka_floor_adpf(void), vka_floor_kgsl(void); int64_t vka_floor_period_ns(void); return pn_hal_adpf_plan(vka_floor_period_ns(), pres_ns, vka_floor_adpf(), !V.perf_hint && !vka_floor_kgsl(), PERF_LIVE_I32(adpf_span_pct, -1), with_gpu != 0); }
@@ -153,60 +176,55 @@ uint64_t vka_floor_span_of(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
-    if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
-        // a period counts once 60 presents in a row asked for it (within 2 %): a single present at one vsync of a 120 Hz tick (8.3 ms) during a menu or a load
-        // had set the GPU floor's period for the rest of the session, so DM_VK_GPU_FLOOR_AUTO aimed at 8.3 ms in a game presenting every 16.7 ms (Super Mario Bros.
-        // Wonder on the Thor, 2026-11-30); a game that steps between intervals holds each for far longer than 60 presents
-        static int64_t cand; static int run;
-        extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
-        if (cand && p >= cand - cand / 50 && p <= cand + cand / 50) run++; else { cand = p; run = 1; }
-        if (run >= 60 && (!m || cand < m)) atomic_store_explicit(&vka_period_min_ns, cand, memory_order_relaxed);
-    }
+    extern _Atomic int64_t vka_period_min_ns;
+    int64_t m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
+    int64_t nm = pn_hal_adpf_period_min_step(period_s, m);
+    if (nm != m) atomic_store_explicit(&vka_period_min_ns, nm, memory_order_relaxed);
     if (!avail()) return;
     vka_perf_thread(0);
     static __thread int64_t last; struct timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     int64_t c = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, work = last ? c - last : 0; last = c;
     static __thread int64_t wlast; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t w = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, w0 = wlast; wlast = w;
-    int64_t gpu = 0, s_start = 0, s_total = 0;   // newest frame with GPU time, its start (CLOCK_MONOTONIC) and its span
+    int64_t gpu = 0, s_start = 0, s_total = 0;
     int with_gpu = adpf_gpu_ok();
-    PnAdpfPlan plan = adpf_plan_now(vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667), with_gpu);   // (the span goes in the reports with GPU time only)
+    int64_t pres_ns = vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);
+    int vka_floor_adpf(void), vka_floor_kgsl(void); int64_t vka_floor_period_ns(void);
+    int64_t shortest_ns = vka_floor_period_ns();
+    int floor_adpf = vka_floor_adpf();
+    bool adpf_transport = !V.perf_hint && !vka_floor_kgsl();
+    int32_t span_pct = PERF_LIVE_I32(adpf_span_pct, -1);
+    PnAdpfPlan plan = pn_hal_adpf_plan(shortest_ns, pres_ns, floor_adpf, adpf_transport, span_pct, with_gpu != 0);
     if (with_gpu || work > 0) {
         static __thread uint64_t reported; uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = gpb_gpu_ms(g); if (!(gm > 0)) continue;
             if (!plan.span_pct) { gpu = (int64_t)(gm * 1e6); break; }
-            if (g <= reported) break;   // reported already: nothing newer is in
+            if (g <= reported) break;
             uint64_t sp = vka_floor_span_of(g), st = pn_vkb_frame_began(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
             gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); reported = g;
             break;
         }
     }
-    int64_t tgt = plan.target_ns;   // the frame cap's period for the GPU floor and ADPF (0.1.8)
     pthread_mutex_lock(&g_mu);
+    pn_hal_adpf_note_frame_started();
     session_update();
-    if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
-    if (g_s && !plan.suppress_report && plan.span_pct) {
-        if (gpu > 0 && s_total > 0 && s_start > 0) {
-            static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, plan.span_pct); }
-        }
-    } else if (g_s && !plan.suppress_report && with_gpu && gpu > 0 && w0 && w > w0) {
+    PnAdpfFrameDecision dec = pn_hal_adpf_frame_decide(shortest_ns, pres_ns, floor_adpf, adpf_transport, span_pct, with_gpu != 0, work, w0 ? w - w0 : 0, gpu, s_start, s_total);
+    if (dec.update_target && g_s) { H.target(g_s, dec.target_ns); VLOG("ADPF target %.2f ms", dec.target_ns / 1e6); }
+    if (dec.report_kind == PnAdpfReportKind_SpanReport2 || dec.report_kind == PnAdpfReportKind_GpuReport2) {
         static void *wd; if (!wd) wd = H.wd_create();
-        if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && !plan.suppress_report && work > 0) H.report(g_s, pn_hal_adpf_report_ns(work, w - w0, gpu, tgt));
+        if (wd) {
+            bool is_span = dec.report_kind == PnAdpfReportKind_SpanReport2;
+            H.wd_start(wd, is_span ? s_start : w0); H.wd_total(wd, is_span ? s_total : w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
+            int r = H.report2(g_s, wd); static int nl;
+            if (r && nl++ < 3) VRED("ADPF report %s: %d", is_span ? "of the frame's span" : "with GPU time", r);
+            else if (!r && !nl++) VLOG("ADPF: frames report their %s (%.2f ms, GPU %.2f ms) against %.2f ms", is_span ? "span" : "GPU time", (is_span ? s_total : w - w0) / 1e6, gpu / 1e6, dec.target_ns / 1e6);
+        }
+    } else if (dec.report_kind == PnAdpfReportKind_LegacyReport) H.report(g_s, dec.report_ns);
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (crates/rt-scheduler/src/pace.rs) ----------
-// DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): every that many ms, on the replay thread at a present, one line with what decides a dynamic interval's frame rate:
-//   [vk] pace up to frame F (5.0 s): interval 2 60 %, 3 40 %; 24.1 fps; GPU busy p50/p90 31.2/40.3 ms, recording start to GPU end p50/p90 48.0/60.1 ms; replay recording
-//   32.0 ms a frame (its CPU 21.0), 21000 draws; GPU clock floor KGSL 100 % (0); ADPF span against 16.7 ms; window 30 fps, panel 30.00 Hz; thermal 3, headroom nan; CPU MHz 2745/3628 3129/4608; GPU MHz 680/680; power 5.3 W
-// The game's controller (DKB main+0x204a18) steps up only once its measure of a frame (start to GPU end, about the span here) fits the faster interval, so the line tells
-// a frame that cannot fit (the span, the recording or the GPU time over the period of the next faster interval) from one held by the clocks: the floor, ADPF, the thermal
-// status (AThermal_getCurrentThermalStatus: 0 none, 1 light, 2 moderate, 3 severe, 4 critical) and the CPU and GPU clocks (cpufreq policies, KGSL: now / cap). The window's rate and the
-// panel's refresh show whether the panel runs below the game's rate (vka_present.c frame_rate, DM_VK_FRAME_RATE_HOLD)
+// DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): interval shares, GPU/span p50/p90, replay cost, floor, ADPF, thermal, clocks.
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_worker_sub_cpu(void); void gpb_stats(uint64_t *passes, uint64_t *draws);
 const char *vka_floor_state(int *pct, int *res); void vka_present_rates(int *fps, double *hz);
 static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, int);   // the thermal manager, looked up once (th_status)
@@ -219,11 +237,7 @@ static int pace_thermal(float *headroom) {   // the thermal status (-1: not avai
     pn_hal_live_heat(s, *headroom);
     return s;
 }
-// the thermal state on iOS's scale (0 nominal, 1 fair, 2 serious, 3 critical) for nvn_present.c's thermal cap (frame rates above 30 hold 30 while serious or worse) and
-// its probes' gates. Opt-in on Android: only with DM_THERMAL_CAP set and not 0 (the launcher sets 1 for a profile with thermal_cap 1, Hogwarts Legacy), else -1 (none) as
-// before, so every other game runs as it did. Light and moderate are fair, severe serious, critical and above critical. The status is a binder call: read at most once a
-// second (callers ask once a second, and the probe gates on every frame). A Galaxy S24 Ultra at severe (skin 45 C) had its GPU capped at 231 of 1,000 MHz (kgsl
-// max_gpuclk) while Hogwarts Legacy ran uncapped at 24-37 fps (2026-11-24)
+// Thermal state on iOS scale (0 nominal..3 critical), opt-in via DM_THERMAL_CAP=1, cached 1 s (pn_hal_thermal_scale).
 int dm_thermal_now(void) {
     static _Atomic int on = -1, cached = -1; static _Atomic uint64_t at;
     int o = atomic_load_explicit(&on, memory_order_relaxed);
@@ -239,14 +253,7 @@ int dm_thermal_now(void) {
 // "now/cap" MHz of the GPU (KGSL: gpuclk and max_gpuclk in Hz, the cap lowered by thermal limits; else devfreq's cur_freq / max_freq), "not readable" where neither is.
 // With the CPU's it tells a frame held by a clock cap (Forgejo #224, #248, #264: CPU caps of 1.7-2.0 GHz on a Galaxy S25 with Qualcomm's driver while the GPU clock floor
 // asked for its highest clock) from one that is not
-static void pace_gpu(char *b, size_t n) {
-    pn_hal_pace_gpu(b, n);
-}
-// The second pace line: where the recording's time goes. Its parts a frame: the draws (all of them, timed one by one in vka_draw.c; their phases come from a sample), the texture work at each
-// submission's start (vka_tex_prepare), the rest of the start, the commit; the remainder is the other records (split by crates/rt-vk-backend diag/work.rs). The start is split
-// (vka_exec_begin_parts) into the wait for a command buffer slot's fence (the GPU's work), the segment joins with their queue-idle wait (vka_mem_join_stats) and the rest. Then
-// the replay thread's and the encoder's scheduling: time on a core, time runnable but waiting for one (another thread had it), and their switches (voluntary: blocked
-// on a lock, a futex or a fence; involuntary: preempted); then the encoder's time by kind of call and the draw path by phase
+// Second pace line: per-frame recording breakdown and replay/encoder thread scheduling.
 void vka_draw_pace(char *b, size_t n, double *all_ms); void vka_enc_pace(char *b, size_t n, double frames); void vka_exec_phases(uint64_t *begin, uint64_t *prep, uint64_t *commit); void vka_exec_commit_parts(uint64_t *enc, uint64_t *up, uint64_t *sub); void vka_exec_begin_parts(uint64_t *slot, uint64_t *join); void vka_mem_join_stats(uint64_t *idle_ns); void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n); void vka_qhold_stats(uint64_t *v);
 int vka_rec_tid(void); int vka_enc_tid(void);
 static int pace_thr(int tid, PnPaceThr *o) {
@@ -295,11 +302,11 @@ static void pace_tick(double period_s) {
     if (f > 10 && f - 10 > sampled) sampled = f - 10;
     if (now - P.t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
-    char itv[96], cpus[160], gpus[48]; pn_sched_pace_intervals(&P, itv, sizeof itv); pn_hal_pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
+    char itv[96], cpus[160], gpus[48]; pn_sched_pace_intervals(&P, itv, sizeof itv); pn_hal_pace_cpu(cpus, sizeof cpus); pn_hal_pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     int th = th_status();
     int pct = adpf_plan_now(0, adpf_gpu_ok()).span_pct;
-    pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
+    bool have = false; int64_t tg = 0; pn_hal_adpf_status(&have, &tg);
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
     VLOG("pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
@@ -335,28 +342,17 @@ void dm_perf_time_constraint(uint64_t period_ns) {
     pthread_mutex_lock(&g_mu);
     int64_t c_ns = vka_cap_period_clamp((int64_t)period_ns);   // the frame cap's period for the GPU floor and ADPF (0.1.8)
     PnAdpfPlan p = adpf_plan_now(c_ns, adpf_gpu_ok());
-    if (!p.span_pct && period_ns >= 4000000 && period_ns <= 200000000 && p.target_ns != g_target) { g_target = p.target_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
+    if (!p.span_pct && period_ns >= 4000000 && period_ns <= 200000000 && pn_hal_adpf_set_target(p.target_ns) && g_s) H.target(g_s, p.target_ns);
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The [longframe] line's attribution on the Vulkan replay (hooks of rt-nvn's frame_stats.rs) ----------
-// gpb_frame_extra, at the end of each game frame on the game's presenting thread: what the replay side spent or waited since the last frame. "game waited for the replay
-// worker" is the game's submit blocked on a full job queue (vka_worker.c push: the replay is a frame behind and still recording); "replay recording" the worker's time in
-// submissions; "replay waited for the encoder" the replay thread blocked on the command encoder's ring (vka_enc.c); "cache save" the saver thread's time writing the
-// pipeline cache (off the frame path since 2026-11-03, listed to rule it out); "waited for prewarm" the frame path waiting for a prewarm thread that was making the same
-// pipeline; "pool placement" the time memory pools took to become placed Vulkan memory on any thread (vka_mem.c; the work only, not the wait for another placement),
-// "give-back" the time finalized pools took to become anonymous memory again (with the wait for the GPU to be done with them), and "the pool table's lock waited for"
-// the lookups that waited for the segment table meanwhile, on the replay thread and on the others (the game's NVN calls); "waited for give-backs" (only when some did) the
-// placements and releases that waited for a give-back over their range to end (vka_mem.c pend_wait), the time and the number of waits. gpb_gpu_extra, when the line is printed (8 frames later): the GPU's span against its busy time (vka_exec.c): a span far above the busy time is GPU time spent waiting for the recording, i.e. a CPU stall on the replay thread, not GPU work
+// gpb_frame_extra reports replay/encoder/pool/pipeline waits per frame; gpb_gpu_extra reports GPU span and top 3 busiest threads.
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_enc_waits(void); uint64_t vka_worker_sub_cpu(void);
 void vka_mem_waits(uint64_t *place_ns, uint64_t *place_bytes, uint64_t *place_n, uint64_t *give_ns, uint64_t *wait_rec_ns, uint64_t *wait_other_ns);
 void vka_mem_pend_waits(uint64_t *ns, uint64_t *n);   // vka_mem.c: the waits for give-backs (pend_wait), for "waited for give-backs" below
 void vka_tex_new_stats(uint64_t *n, uint64_t *ns);   // vka_tex.c: new images and the time they took on the replay thread (with their first content), for "new images" below
 void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns);   // vka_pso.c: "kept-result pipelines", "skipped draws", "pipeline states" below
-// The busiest threads of a long frame. A sampler thread (dm-lfthreads) reads every thread's run time (/proc/self/task/<tid>/schedstat, ns; else stat's utime + stime in
-// clock ticks) every DM_LONGFRAME_THREADS ms (250; 0 = off, restart) into a ring. A frame of at least 100 ms posts a request at its end; the sampler takes a fresh reading
-// and names the 3 threads that ran most since the newest reading older than the frame's start (the window is the frame plus at most one period, and the moment the sampler
-// took it). The line is printed 8 frames later (gpb_gpu_extra), by when the answer is in; the presenting thread never scans /proc itself. Names are /proc's comm: the guest
-// threads carry "<handle> <guest name>" (hle_thread.c), the replay's "vk-…". A loading hitch whose own thread is idle then says who ran: the game's loader, a vk- thread, nobody
+// Sampler thread (dm-lfthreads): reads /proc/self/task/<tid>/{schedstat,stat} every DM_LONGFRAME_THREADS ms (250, 0 off).
 enum { TS_MAX = 192, TS_RING = 16, TS_REQ = 16 };
 typedef struct { uint64_t t; int n; PnHalThreadSample e[TS_MAX]; } tsnap;
 static tsnap g_ts[TS_RING]; static unsigned g_tsn;
