@@ -776,3 +776,49 @@ fn a_look_misses_no_pool_while_others_of_its_size_come_and_go() {
         pn_mem_dirty_remove(pool, size);
     }
 }
+
+#[test]
+fn a_span_over_adjacent_pools_is_tracked_as_one() {
+    let m = Memory::new(8);
+    let pool = |first: usize, pages: usize| pn_mem_dirty_add(m.page(first), pages * page());
+    let end = |first: usize, pages: usize| pn_mem_dirty_remove(m.page(first), pages * page());
+    pool(0, 3);
+    pool(3, 2);
+    pool(5, 3);
+    assert!(pn_mem_dirty_span(m.page(1), 6 * page()).is_null());
+    let stamp = m.protect(1, 6);
+    assert!(!m.since(1, 6, stamp), "clean over three pools");
+    assert!(!m.since(1, 0, 0), "no byte was written");
+    // Each pool's page counts, the last one's too.
+    for i in [2, 4, 6] {
+        let stamp = m.protect(1, 6);
+        assert!(!m.since(1, 6, stamp));
+        m.write(i);
+        assert!(m.since(1, 6, stamp), "page {i}");
+    }
+    // Outside the span.
+    let stamp = m.protect(1, 6);
+    m.write(7);
+    assert!(!m.since(1, 6, stamp));
+    // Another pool over a part of the memory: older stamps count as written.
+    end(3, 2);
+    assert!(m.since(1, 6, stamp), "a hole");
+    pool(3, 2);
+    assert!(m.since(1, 6, stamp), "registered after the stamp");
+    assert!(pn_mem_dirty_since(m.page(1), usize::MAX, stamp) != 0);
+    end(0, 3);
+    end(3, 2);
+    end(5, 3);
+}
+
+#[test]
+fn a_hole_of_one_page_leaves_a_span_written() {
+    let m = Memory::new(5);
+    pn_mem_dirty_add(m.page(0), 2 * page());
+    pn_mem_dirty_add(m.page(3), 2 * page());
+    let stamp = m.protect(0, 5);
+    assert!(m.since(0, 5, stamp));
+    assert!(m.writable(0), "nothing was protected in vain");
+    pn_mem_dirty_remove(m.page(0), 2 * page());
+    pn_mem_dirty_remove(m.page(3), 2 * page());
+}
