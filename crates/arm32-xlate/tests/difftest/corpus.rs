@@ -1,0 +1,1058 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The hand-written differential corpus (spec §7): each case runs under qemu-arm, the
+// interpreter and translated code (`three_way::check`), and where the architecture fixes the answer the test also
+// checks it directly, so the three cannot agree on a wrong value. Every encoding is from LLVM's assembler
+// (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then `llvm-objdump -d`),
+// with its source in the comment. Carry-over cases credit the pull request they come from.
+
+use std::path::PathBuf;
+
+use arm32_core::state::FPSCR_MASK;
+
+use super::elf32_builder::{Code, StateIn, layout};
+use super::qemu_runner;
+use super::three_way::{self, Arch, Case, NativeStats};
+
+const Q: u32 = 1 << 27;
+const IOC: u32 = 1 << 0;
+const IXC: u32 = 1 << 4;
+const IDC: u32 = 1 << 7;
+
+fn qemu(test: &str) -> Option<PathBuf> {
+    qemu_runner::qemu_or_skip(test)
+}
+
+fn state(thumb: bool, regs: &[(usize, u32)]) -> StateIn {
+    let mut s = StateIn {
+        thumb,
+        ..StateIn::default()
+    };
+    for &(i, v) in regs {
+        s.r[i] = v;
+    }
+    s
+}
+
+fn run_case(test: &str, case: &Case<'_>) -> (Arch, NativeStats) {
+    three_way::check(case, qemu(test).as_deref()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn run(test: &str, state: StateIn, code: Code<'_>, page: &[u8]) -> Arch {
+    run_case(
+        test,
+        &Case {
+            name: test,
+            state,
+            code,
+            page,
+            seeds: &[],
+        },
+    )
+    .0
+}
+
+fn every_exit(test: &str, state: StateIn, code: Code<'_>, page: &[u8]) {
+    let case = Case {
+        name: test,
+        state,
+        code,
+        page,
+        seeds: &[],
+    };
+    three_way::check_every_exit(&case, qemu(test).as_deref()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn s_reg(a: &Arch, n: usize) -> u32 {
+    (a.d[n / 2] >> (32 * (n % 2))) as u32
+}
+
+fn f32x2(lo: u32, hi: u32) -> u64 {
+    u64::from(lo) | (u64::from(hi) << 32)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-01: exclusives (new vector 1). carry-over: #3271 packer/tests/test_a32_translate_mem.py:135-144, #3624
+// packer/arm32_xlate.c:1952-1956.
+
+const CO01_A32: &[u32] = &[
+    0xE190_1F9F, // ldrex r1, [r0]
+    0xE180_2F93, // strex r2, r3, [r0]
+    0xE1D0_4F9F, // ldrexb r4, [r0]
+    0xE1C0_5F93, // strexb r5, r3, [r0]
+    0xE1F0_6F9F, // ldrexh r6, [r0]
+    0xE1E0_7F93, // strexh r7, r3, [r0]
+    0xE1B0_8F9F, // ldrexd r8, r9, [r0]
+    0xE1A0_AF98, // strexd r10, r8, r9, [r0]
+    0xE190_BC9F, // lda r11, [r0]
+    0xE180_FC93, // stl r3, [r0]
+    0xE190_1F9F, // ldrex r1, [r0]
+    0xF57F_F01F, // clrex
+    0xE180_2F93, // strex r2, r3, [r0]
+];
+
+const CO01_T32: &[u16] = &[
+    0xE850, 0x1F00, // ldrex r1, [r0]
+    0xE840, 0x3200, // strex r2, r3, [r0]
+    0xE8D0, 0x4F4F, // ldrexb r4, [r0]
+    0xE8C0, 0x3F45, // strexb r5, r3, [r0]
+    0xE8D0, 0x6F5F, // ldrexh r6, [r0]
+    0xE8C0, 0x3F57, // strexh r7, r3, [r0]
+    0xE8D0, 0x897F, // ldrexd r8, r9, [r0]
+    0xE8C0, 0x897A, // strexd r10, r8, r9, [r0]
+    0xE8D0, 0xBFAF, // lda r11, [r0]
+    0xE8C0, 0x3FAF, // stl r3, [r0]
+    0xE850, 0x1F00, // ldrex r1, [r0]
+    0xF3BF, 0x8F2F, // clrex
+    0xE840, 0x3200, // strex r2, r3, [r0]
+];
+
+fn page_pattern() -> Vec<u8> {
+    (0..256u32).map(|i| (i * 7 + 3) as u8).collect()
+}
+
+#[test]
+fn co01_exclusives_a32_t32() {
+    let page = page_pattern();
+    for thumb in [false, true] {
+        let code = if thumb {
+            Code::T32(CO01_T32)
+        } else {
+            Code::A32(CO01_A32)
+        };
+        let s = state(thumb, &[(0, layout::PAGE + 0x10), (3, 0x1122_3344)]);
+        let a = run("co01_exclusives_a32_t32", s, code, &page);
+        assert_eq!(a.end, "Undefined");
+        // Each STREX* right after its LDREX* succeeds; the last one, after CLREX, fails.
+        assert_eq!(
+            (a.r[5], a.r[7], a.r[10], a.r[2]),
+            (0, 0, 0, 1),
+            "thumb={thumb}"
+        );
+        assert_eq!(a.r[11], 0x1122_3344, "LDA reads what the stores left");
+        assert_eq!(&a.page[0x10..0x14], &0x1122_3344u32.to_le_bytes());
+    }
+}
+
+/// Two guest threads take a spinlock built from LDREX/STREX and released by STL, with plain loads and stores in
+/// the critical section and no DMB: the acquire/release forms the translator emits (LDAXR/STLXR, STLR) must order
+/// them (CO-01).
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const CO01_SPINLOCK: &[u32] = &[
+    0xE190_2F9F, // spin: ldrex r2, [r0]
+    0xE352_0000, // cmp r2, #0
+    0x1AFF_FFFC, // bne spin
+    0xE3A0_2001, // mov r2, #1
+    0xE180_3F92, // strex r3, r2, [r0]
+    0xE353_0000, // cmp r3, #0
+    0x1AFF_FFF8, // bne spin
+    0xE591_5000, // ldr r5, [r1]
+    0xE285_5001, // add r5, r5, #1
+    0xE581_5000, // str r5, [r1]
+    0xE3A0_2000, // mov r2, #0
+    0xE180_FC92, // stl r2, [r0]
+    0xE254_4001, // subs r4, r4, #1
+    0x1AFF_FFF1, // bne spin
+];
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[test]
+fn co01_two_thread_spinlock_native() {
+    use super::a64_runner::{Translated, Window, enter_plain, translate};
+    use super::elf32_builder::code_bytes;
+    use super::three_way::guest_state;
+    const N: u32 = 200_000;
+    let code = code_bytes(Code::A32(CO01_SPINLOCK));
+    struct Shared(Translated, Window);
+    // SAFETY: the code, table and window are only read by the threads, apart from the guest page the program
+    // itself synchronises.
+    unsafe impl Sync for Shared {}
+    let shared = Shared(
+        translate(&code, &[layout::CODE], true).unwrap(),
+        Window::new(&code, &[]),
+    );
+    let s = state(
+        false,
+        &[(0, layout::PAGE), (1, layout::PAGE + 0x40), (4, N)],
+    );
+    let init = guest_state(&s);
+    let ends: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (shared, init) = (&shared, &init);
+                // SAFETY: the program touches only the test page of the shared window.
+                scope.spawn(move || unsafe { enter_plain(&shared.0, &shared.1, init) })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for st in &ends {
+        assert_eq!(st.halt_reason, arm32_core::HaltReason::Undefined as u32);
+        assert_eq!(st.r[4], 0);
+    }
+    let page = shared.1.page();
+    let counter = u32::from_le_bytes(page[0x40..0x44].try_into().unwrap());
+    assert_eq!(counter, 2 * N, "lost updates in the critical section");
+    assert_eq!(&page[..4], &[0; 4], "lock released");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-02: single-lane VLD1-VLD4 never write memory (new vector 2). carry-over: #3624 packer/arm32_xlate.c:984-987.
+
+const CO02: &[u32] = &[
+    0xF4A0_002F, // vld1.8 {d0[1]}, [r0]
+    0xF4A0_158F, // vld2.16 {d1[2], d2[2]}, [r0]
+    0xF4A0_3A8F, // vld3.32 {d3[1], d4[1], d5[1]}, [r0]
+    0xF4A0_636F, // vld4.8 {d6[3], d7[3], d8[3], d9[3]}, [r0]
+    0xF4A0_A83F, // vld1.32 {d10[0]}, [r0:32]
+    0xF4A0_B5EF, // vld2.16 {d11[3], d13[3]}, [r0]
+    0xF4A0_EBCF, // vld4.32 {d14[1], d16[1], d18[1], d20[1]}, [r0]
+];
+
+/// The loads read the code region, which is read-only in all three runners: a write back would fault.
+#[test]
+fn co02_single_lane_loads_from_read_only_memory() {
+    let mut s = state(false, &[(0, layout::CODE)]);
+    for (i, d) in s.d.iter_mut().enumerate() {
+        *d = 0x0101_0101_0101_0101u64.wrapping_mul(i as u64 + 1);
+    }
+    let a = run(
+        "co02_single_lane_loads_from_read_only_memory",
+        s,
+        Code::A32(CO02),
+        &[],
+    );
+    assert_eq!(a.end, "Undefined");
+    assert_eq!(a.r[15], layout::CODE + 4 * CO02.len() as u32);
+    // vld1.8 {d0[1]}: lane 1 of d0 takes the byte at r0, the low byte of the first instruction word.
+    assert_eq!(a.d[0], 0x0101_0101_0101_2F01);
+    assert_eq!(a.d[10] & 0xFFFF_FFFF, u64::from(CO02[0]));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const CO02_LOOP: &[u32] = &[
+    0xF4A0_000F, // loop: vld1.8 {d0[0]}, [r0]
+    0xE251_1001, // subs r1, r1, #1
+    0x1AFF_FFFC, // bne loop
+];
+
+/// A host thread adds to the upper bytes of a word while the guest loads byte 0 of it in a loop: no store may be
+/// lost, which a load that writes the word back would do (CO-02).
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[test]
+fn co02_single_lane_load_races_a_store_native() {
+    use super::a64_runner::{Window, enter_plain, translate};
+    use super::elf32_builder::code_bytes;
+    use super::three_way::guest_state;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    let code = code_bytes(Code::A32(CO02_LOOP));
+    let t = translate(&code, &[layout::CODE], true).unwrap();
+    let window = Window::new(&code, &[0x5A]);
+    let word = layout::PAGE;
+    // SAFETY: the page is mapped, aligned and only accessed atomically by the host and by single-byte loads.
+    let cell = unsafe { AtomicU32::from_ptr(window.page_ptr(word) as *mut u32) };
+    let done = AtomicBool::new(false);
+    let s = state(false, &[(0, word), (1, 2_000_000)]);
+    let init = guest_state(&s);
+    let adds = std::thread::scope(|scope| {
+        let adder = scope.spawn(|| {
+            let mut n = 0u32;
+            while !done.load(Ordering::Relaxed) || n < 1000 {
+                cell.fetch_add(0x100, Ordering::Relaxed);
+                n += 1;
+            }
+            n
+        });
+        // SAFETY: the program only reads the test page.
+        let st = unsafe { enter_plain(&t, &window, &init) };
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(st.halt_reason, arm32_core::HaltReason::Undefined as u32);
+        assert_eq!(st.d(0) & 0xFF, 0x5A);
+        adder.join().unwrap()
+    });
+    assert_eq!(
+        cell.load(Ordering::Relaxed),
+        0x5Au32.wrapping_add(adds.wrapping_mul(0x100)),
+        "a store was lost"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-03: VRECPS/VRSQRTS (new vector 3). carry-over: #3271 packer/a32/emit_neon.py:308-321.
+
+const CO03: &[u32] = &[
+    0xF202_0F54, // vrecps.f32 q0, q1, q2
+    0xF222_6F54, // vrsqrts.f32 q3, q1, q2
+    0xF202_8F15, // vrecps.f32 d8, d2, d5
+    0xF223_9F14, // vrsqrts.f32 d9, d3, d4
+];
+
+#[test]
+fn co03_vrecps_vrsqrts_inf_zero_denormal_nan() {
+    const INF: u32 = 0x7F80_0000;
+    const NAN: u32 = 0x7FC0_0001;
+    const ONE: u32 = 0x3F80_0000;
+    for fpscr in [0, 0x03C0_0000] {
+        let mut s = state(false, &[]);
+        s.fpscr = fpscr;
+        s.d[2] = f32x2(INF, 0); // q1 = [inf, 0, inf, nan]
+        s.d[3] = f32x2(INF, NAN);
+        s.d[4] = f32x2(0, INF); // q2 = [0, inf, denormal, 1.0]
+        s.d[5] = f32x2(0x0000_0001, ONE);
+        let a = run(
+            "co03_vrecps_vrsqrts_inf_zero_denormal_nan",
+            s,
+            Code::A32(CO03),
+            &[],
+        );
+        // Inf * 0 gives 2.0 (VRECPS) and 1.5 (VRSQRTS); a denormal is flushed (Advanced SIMD is always FZ), so
+        // inf * denormal is inf * 0 too, and IDC records the flush.
+        for lane in [0, 1, 2] {
+            assert_eq!(s_reg(&a, lane), 0x4000_0000, "vrecps lane {lane}");
+            assert_eq!(s_reg(&a, 12 + lane), 0x3FC0_0000, "vrsqrts lane {lane}");
+        }
+        assert_ne!(a.fpscr & IDC, 0, "IDC");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-04: VTBL/VTBX out-of-range indices, 1-4 registers (new vector 4). carry-over: #3271
+// packer/a32/emit_neon.py:117-140.
+
+const CO04: &[u32] = &[
+    0xF3B0_A824, // vtbl.8 d10, {d0}, d20
+    0xF3B0_B924, // vtbl.8 d11, {d0, d1}, d20
+    0xF3B0_CA24, // vtbl.8 d12, {d0, d1, d2}, d20
+    0xF3B0_DB24, // vtbl.8 d13, {d0, d1, d2, d3}, d20
+    0xF3B0_E864, // vtbx.8 d14, {d0}, d20
+    0xF3B0_F964, // vtbx.8 d15, {d0, d1}, d20
+    0xF3F0_0A64, // vtbx.8 d16, {d0, d1, d2}, d20
+    0xF3F0_1B64, // vtbx.8 d17, {d0, d1, d2, d3}, d20
+];
+
+#[test]
+fn co04_vtbl_vtbx_out_of_range() {
+    let table: Vec<u8> = (0..32u8).map(|i| 0x80 | i).collect();
+    for indices in [
+        [0x00u8, 0x07, 0x08, 0x0F, 0x10, 0x17, 0x18, 0xFF],
+        [0x1F, 0x20, 0x09, 0x11, 0x19, 0x01, 0x80, 0x0E],
+    ] {
+        let mut s = state(false, &[]);
+        for r in 0..4 {
+            s.d[r] = u64::from_le_bytes(table[8 * r..8 * r + 8].try_into().unwrap());
+        }
+        s.d[20] = u64::from_le_bytes(indices);
+        for d in &mut s.d[14..18] {
+            *d = 0xAAAA_AAAA_AAAA_AAAA;
+        }
+        let a = run("co04_vtbl_vtbx_out_of_range", s, Code::A32(CO04), &[]);
+        for len in 1..=4usize {
+            let pick = |keep: u8| -> u64 {
+                let bytes: Vec<u8> = indices
+                    .iter()
+                    .map(|&i| {
+                        if usize::from(i) < 8 * len {
+                            table[usize::from(i)]
+                        } else {
+                            keep
+                        }
+                    })
+                    .collect();
+                u64::from_le_bytes(bytes.try_into().unwrap())
+            };
+            assert_eq!(a.d[9 + len], pick(0), "vtbl len {len}");
+            assert_eq!(a.d[13 + len], pick(0xAA), "vtbx len {len}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-05: words with no lowering (new vector 5). carry-over: #3271 packer/a32/translate.py:106 (not reproduced).
+// In Slice 1 nothing executes CRC32 or crypto (spec §6.5 reason 3): the interpreter and translated code both stop
+// with `Halt Fallback` at the word, for the runtime to emulate. So the oracle checks the state before the word, and
+// the interpreter and translated code must agree on the halt. The conditional half of the vector, a false-condition
+// word with no lowering, is in lower_tests.rs: every A32 word without a lowering is unconditional, and in
+// T32 they are UNPREDICTABLE inside an IT block, so qemu cannot judge it.
+
+const CO05: &[u32] = &[
+    0xE280_0001, // add r0, r0, #1
+    0xE101_1042, // crc32b r1, r1, r2
+    0xE280_0001, // add r0, r0, #1
+];
+
+const CO05_AES: &[u32] = &[
+    0xE280_0001, // add r0, r0, #1
+    0xF3B0_0302, // aese.8 q0, q1
+    0xE280_0001, // add r0, r0, #1
+];
+
+#[test]
+fn co05_fallback_words_halt_at_the_word() {
+    let test = "co05_fallback_words_halt_at_the_word";
+    for code in [CO05, CO05_AES] {
+        let mut s = state(false, &[(1, 0xFFFF_FFFF), (2, 0x1234_5678)]);
+        s.d[2] = 0x8899_AABB_CCDD_EEFF;
+        let before = run(test, s.clone(), Code::A32(&code[..1]), &[]);
+        let case = Case {
+            name: test,
+            state: s,
+            code: Code::A32(code),
+            page: &[],
+            seeds: &[],
+        };
+        // interpreter and translated code only
+        let (a, _) = three_way::check(&case, None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(a.end, "Fallback");
+        assert_eq!(a.r[15], layout::CODE + 4, "halted at the word");
+        // The prefix ends in its UDF at the same address, CODE + 4: everything but the end must match.
+        assert_eq!(
+            Arch {
+                end: before.end.clone(),
+                ..a.clone()
+            },
+            before,
+            "the state up to the word is the oracle's"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-06: Q flag and rounding. carry-over: #3624. The T32
+// SVC resume PC is checked in codegen_tests.rs: under qemu-user an SVC is a real system call.
+
+const CO06: &[u32] = &[
+    0xE6A7_0011, // ssat r0, #0x8, r1
+    0xE6E8_2011, // usat r2, #0x8, r1
+    0xE103_5484, // smlabb r3, r4, r4, r5
+    0xE105_7055, // qadd r7, r5, r5
+    0xEEB6_0A60, // vrintr.f32 s0, s1
+    0xEEB6_1B42, // vrintr.f64 d1, d2
+    0xEEB7_2A60, // vrintx.f32 s4, s1
+    0xE6A3_8F31, // ssat16 r8, #0x4, r1
+];
+
+#[test]
+fn co06_q_flag_and_vrintr() {
+    let test = "co06_q_flag_and_vrintr";
+    let mk = || {
+        let mut s = state(false, &[(1, 1000), (4, 0x7FFF), (5, 0x7FFF_FFF0)]);
+        s.d[0] = f32x2(0, 0x4020_0000); // s1 = 2.5
+        s.d[2] = 2.5f64.to_bits();
+        s.fpscr = 0; // round to nearest even
+        s
+    };
+    every_exit(test, mk(), Code::A32(CO06), &[]);
+    let first = run(test, mk(), Code::A32(&CO06[..1]), &[]);
+    assert_eq!(
+        (first.r[0], first.qge & Q),
+        (127, Q),
+        "SSAT saturates and sets Q"
+    );
+    let rint = run(test, mk(), Code::A32(&CO06[..6]), &[]);
+    assert_eq!(s_reg(&rint, 0), 0x4000_0000, "vrintr 2.5 -> 2.0");
+    assert_eq!(rint.d[1], 2.0f64.to_bits());
+    assert_eq!(rint.fpscr & IXC, 0, "VRINTR raises no IXC");
+    let all = run(test, mk(), Code::A32(CO06), &[]);
+    assert_eq!(all.fpscr & IXC, IXC, "VRINTX raises IXC");
+    assert_eq!(all.r[2], 255);
+    assert_eq!(all.r[7], 0x7FFF_FFFF);
+    assert_eq!(all.r[8], 7, "SSAT16 #4 of (1000, 0)");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-07: the full FPSCR at every exit; VFP and Advanced SIMD in one block, VMSR inside an Advanced SIMD run (V16).
+// carry-over: #3271 packer/a32/emit_neon.py:284-291, #3624 packer/arm32_xlate.c:742-746.
+
+const CO07_A32: &[u32] = &[
+    0xEE30_0A81, // vadd.f32 s0, s1, s2
+    0xF206_4D48, // vadd.f32 q2, q3, q4
+    0xEE2B_AB0C, // vmul.f64 d10, d11, d12
+    0xEEE1_0A10, // vmsr fpscr, r0
+    0xF306_AD58, // vmul.f32 q5, q3, q4
+    0xEEC0_1A81, // vdiv.f32 s3, s1, s2
+    0xF226_CD48, // vsub.f32 q6, q3, q4
+    0xEEF1_1A10, // vmrs r1, fpscr
+    0xEEBD_2A60, // vcvtr.s32.f32 s4, s1
+    0xEEB1_DBCB, // vsqrt.f64 d13, d11
+    0xF206_ED58, // vmla.f32 q7, q3, q4
+    0xEEF1_FA10, // vmrs APSR_nzcv, fpscr
+];
+
+const CO07_T32: &[u16] = &[
+    0xEE30, 0x0A81, // vadd.f32 s0, s1, s2
+    0xEF06, 0x4D48, // vadd.f32 q2, q3, q4
+    0xEE2B, 0xAB0C, // vmul.f64 d10, d11, d12
+    0xEEE1, 0x0A10, // vmsr fpscr, r0
+    0xFF06, 0xAD58, // vmul.f32 q5, q3, q4
+    0xEEC0, 0x1A81, // vdiv.f32 s3, s1, s2
+    0xEF26, 0xCD48, // vsub.f32 q6, q3, q4
+    0xEEF1, 0x1A10, // vmrs r1, fpscr
+    0xEEBD, 0x2A60, // vcvtr.s32.f32 s4, s1
+    0xEEB1, 0xDBCB, // vsqrt.f64 d13, d11
+    0xEF06, 0xED58, // vmla.f32 q7, q3, q4
+    0xEEF4, 0x0A41, // vcmp.f32 s1, s2
+    0xEEF1, 0xFA10, // vmrs APSR_nzcv, fpscr
+    0xBFCC, // ite gt
+    0xEEF0, 0x2A60, // vmovgt.f32 s5, s1
+    0xEEF0, 0x2A41, // vmovle.f32 s5, s2
+];
+
+fn co07_state(thumb: bool, fpscr: u32, vmsr: u32) -> StateIn {
+    let mut s = state(thumb, &[(0, vmsr)]);
+    s.fpscr = fpscr;
+    s.d[0] = f32x2(0, 0x3EAA_AAAB); // s1 = 1/3
+    s.d[1] = f32x2(0x0040_0000, 0); // s2 = a denormal
+    s.d[6] = f32x2(0x3F80_0001, 0x7F80_0001); // q3 = [1+ulp, sNaN, -0, 1e30]
+    s.d[7] = f32x2(0x8000_0000, 0x7149_F2CA);
+    s.d[8] = f32x2(0x3F7F_FFFF, 0x0000_0003); // q4 = [1-ulp, denormal, 3.0, 1e30]
+    s.d[9] = f32x2(0x4040_0000, 0x7149_F2CA);
+    s.d[11] = 3.0f64.to_bits();
+    s.d[12] = f64::from_bits(0x0000_0000_0000_0005).to_bits();
+    s
+}
+
+#[test]
+fn co07_full_fpscr_at_every_exit() {
+    for (fpscr, vmsr) in [
+        (0x0040_0000, 0x0340_0000),
+        (0x0300_0000, 0x00C0_0000),
+        (0, 0),
+    ] {
+        every_exit(
+            "co07_full_fpscr_at_every_exit",
+            co07_state(false, fpscr, vmsr),
+            Code::A32(CO07_A32),
+            &[],
+        );
+        every_exit(
+            "co07_full_fpscr_at_every_exit",
+            co07_state(true, fpscr, vmsr),
+            Code::T32(CO07_T32),
+            &[],
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-08: a T32 function reached only through a pointer (V17). carry-over: #3624 tools/arm32_thumb.py:28-38.
+
+/// The pointer is built by MOVW/MOVT, which discovery reads; the T32 function sits at CODE + 0x30.
+const CO08_MOVW: &[u32] = &[
+    0xE300_0031, // movw r0, #0x31
+    0xE340_0002, // movt r0, #0x2
+    0xE12F_FF30, // blx r0
+    0xE282_2001, // add r2, r2, #1
+    0xE7F0_00F0, // udf #0x0
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0xE320_F000, // nop
+    0x4770_3105, // T32: adds r1, #0x5; bx lr
+];
+
+/// The pointer is computed (ADR, then ADD #1), which discovery cannot follow; the T32 function sits at CODE + 0x18.
+const CO08_ADR: &[u32] = &[
+    0xE28F_0010, // add r0, pc, #16 (adr r0, thumb_fn)
+    0xE280_0001, // add r0, r0, #1
+    0xE510_3001, // ldr r3, [r0, #-0x1]
+    0xE12F_FF30, // blx r0
+    0xE282_2001, // add r2, r2, #1
+    0xE7F0_00F0, // udf #0x0
+    0x4770_3105, // T32: adds r1, #0x5; bx lr
+];
+
+#[test]
+fn co08_thumb_reached_only_through_a_pointer() {
+    let test = "co08_thumb_reached_only_through_a_pointer";
+    let s = state(false, &[(1, 10), (2, 20)]);
+    for (code, fn_key, end) in [
+        (CO08_MOVW, layout::CODE + 0x31, layout::CODE + 0x10),
+        (CO08_ADR, layout::CODE + 0x19, layout::CODE + 0x14),
+    ] {
+        for seeded in [false, true] {
+            let seeds = [fn_key];
+            let case = Case {
+                name: test,
+                state: s.clone(),
+                code: Code::A32(code),
+                page: &[],
+                seeds: if seeded { &seeds } else { &[] },
+            };
+            let (a, stats) = run_case(test, &case);
+            assert_eq!((a.r[1], a.r[2], a.r[15]), (15, 21, end), "seeded={seeded}");
+            assert!(!a.thumb);
+            if seeded && cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+                assert!(stats.translated.contains(&fn_key), "{stats:?}");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-09: the return ring (V11). carry-over: #3332 packer/prepare_encoder.py:8-78, tests/translation.c:76.
+
+const CO09_RECURSE: &[u32] = &[
+    0xEB00_0000, // bl rec
+    0xE7F0_00F0, // udf #0x0
+    0xE350_0000, // rec: cmp r0, #0
+    0x012F_FF1E, // bxeq lr
+    0xE52D_E004, // str lr, [sp, #-0x4]!
+    0xE240_0001, // sub r0, r0, #1
+    0xE281_1001, // add r1, r1, #1
+    0xEBFF_FFF9, // bl rec
+    0xE49D_F004, // ldr pc, [sp], #4
+];
+
+const CO09_LOOP: &[u32] = &[
+    0xEB00_0002, // loop: bl f
+    0xE254_4001, // subs r4, r4, #1
+    0x1AFF_FFFC, // bne loop
+    0xE7F0_00F0, // udf #0x0
+    0xE281_1001, // f: add r1, r1, #1
+    0xE12F_FF1E, // bx lr
+];
+
+const CO09_BLX_LR: &[u32] = &[
+    0xE28F_E008, // add lr, pc, #8 (adr lr, f)
+    0xE12F_FF3E, // blx lr
+    0xE282_2001, // add r2, r2, #1
+    0xE7F0_00F0, // udf #0x0
+    0xE281_1003, // f: add r1, r1, #3
+    0xE12F_FF1E, // bx lr
+];
+
+/// A return to somewhere other than the call's return address (the `longjmp` shape): the ring entry mismatches.
+const CO09_LONGJMP: &[u32] = &[
+    0xEB00_0001, // bl f
+    0xE282_2064, // add r2, r2, #100
+    0xE7F0_00F0, // udf #0x0
+    0xE281_1001, // f: add r1, r1, #1
+    0xE28F_E000, // add lr, pc, #0 (adr lr, g)
+    0xE12F_FF1E, // bx lr
+    0xE283_3007, // g: add r3, r3, #7
+    0xE7F0_00F0, // udf #0x0
+];
+
+const CO09_T32_LOOP: &[u16] = &[
+    0xF000, 0xF803, // loop: bl f
+    0x3C01, // subs r4, #0x1
+    0xD1FB, // bne loop
+    0xDE00, // udf #0x0
+    0x3101, // f: adds r1, #0x1
+    0xB500, // push {lr}
+    0xBD00, // pop {pc}
+];
+
+/// A32 BLX (immediate) to T32 and back.
+const CO09_BLX_IMM: &[u32] = &[
+    0xFA00_0001, // blx thumb_fn
+    0xE282_2001, // add r2, r2, #1
+    0xE7F0_00F0, // udf #0x0
+    0x4770_3109, // T32: adds r1, #0x9; bx lr
+];
+
+/// T32 BLX (immediate) to A32 and back.
+const CO09_T32_BLX: &[u16] = &[
+    0xF000, 0xE802, // blx arm_fn
+    0x3201, // adds r2, #0x1
+    0xDE00, // udf #0x0
+    0x1005, 0xE281, // A32: add r1, r1, #5
+    0xFF1E, 0xE12F, // A32: bx lr
+];
+
+#[test]
+fn co09_recursion_wraps_the_ring() {
+    let test = "co09_recursion_wraps_the_ring";
+    for depth in [0, 3, 63, 64, 65, 130] {
+        let s = state(false, &[(0, depth), (13, layout::PAGE + 0x1000)]);
+        let a = run(test, s, Code::A32(CO09_RECURSE), &[]);
+        assert_eq!(
+            (a.r[0], a.r[1], a.r[15]),
+            (0, depth, layout::CODE + 4),
+            "depth {depth}"
+        );
+        assert_eq!(a.r[13], layout::PAGE + 0x1000);
+    }
+}
+
+#[test]
+fn co09_ring_hits_do_not_dispatch() {
+    let test = "co09_ring_hits_do_not_dispatch";
+    let count = |iterations: u32, thumb: bool| -> NativeStats {
+        let code = if thumb {
+            Code::T32(CO09_T32_LOOP)
+        } else {
+            Code::A32(CO09_LOOP)
+        };
+        let s = state(thumb, &[(4, iterations), (13, layout::PAGE + 0x1000)]);
+        let case = Case {
+            name: test,
+            state: s,
+            code,
+            page: &[],
+            seeds: &[],
+        };
+        let (a, stats) = run_case(test, &case);
+        assert_eq!((a.r[1], a.r[4]), (iterations, 0));
+        stats
+    };
+    for thumb in [false, true] {
+        let (one, many) = (count(1, thumb), count(50, thumb));
+        assert_eq!(
+            one.dispatches, many.dispatches,
+            "every return after the first call must hit the ring (thumb={thumb})"
+        );
+    }
+}
+
+#[test]
+fn co09_blx_lr_mismatch_and_interworking() {
+    let test = "co09_blx_lr_mismatch_and_interworking";
+    let a = run(test, state(false, &[]), Code::A32(CO09_BLX_LR), &[]);
+    assert_eq!((a.r[1], a.r[2]), (3, 1), "BLX LR branches to the old LR");
+    let a = run(test, state(false, &[]), Code::A32(CO09_LONGJMP), &[]);
+    assert_eq!(
+        (a.r[1], a.r[2], a.r[3]),
+        (1, 0, 7),
+        "the mismatched return goes to g"
+    );
+    assert_eq!(a.r[15], layout::CODE + 0x1C);
+    let a = run(test, state(false, &[]), Code::A32(CO09_BLX_IMM), &[]);
+    assert_eq!((a.r[1], a.r[2], a.thumb), (9, 1, false));
+    let a = run(test, state(true, &[]), Code::T32(CO09_T32_BLX), &[]);
+    assert_eq!((a.r[1], a.r[2], a.thumb), (5, 1, true));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-15: non-fused VMLA/VMLS/VNMLA/VNMLS, NaN operand order with DN = 0 (spec §4.6).
+
+const CO15: &[u32] = &[
+    0xEE00_0A81, // vmla.f32 s0, s1, s2
+    0xEE40_1AC1, // vmls.f32 s3, s1, s2
+    0xEE10_2AC1, // vnmla.f32 s4, s1, s2
+    0xEE50_2A81, // vnmls.f32 s5, s1, s2
+    0xEE03_3A84, // vmla.f32 s6, s7, s8
+    0xEE45_4A25, // vmla.f32 s9, s10, s11
+    0xEE09_8B0A, // vmla.f64 d8, d9, d10
+    0xEE19_BB0A, // vnmls.f64 d11, d9, d10
+];
+
+#[test]
+fn co15_non_fused_multiply_accumulate_and_nan_order() {
+    let test = "co15_non_fused_multiply_accumulate_and_nan_order";
+    let nan_state = || {
+        let mut s = state(false, &[]);
+        s.d[0] = f32x2(0x7FC0_0001, 0x7F80_0002); // s0 qNaN (addend), s1 sNaN
+        s.d[1] = f32x2(0x7FC0_0003, 0x3F80_0000); // s2 qNaN, s3 1.0
+        s.d[2] = f32x2(0x7F80_0004, 0x7FC0_0005); // s4 sNaN, s5 qNaN
+        s.d[3] = f32x2(0x3F80_0000, 0x4040_0000); // s6 1.0, s7 3.0
+        s.d[4] = f32x2(0x7FC0_0006, 0xBF80_0000); // s8 qNaN, s9 -1.0
+        s.d[5] = f32x2(0x3F80_0001, 0x3F7F_FFFF); // s10 1+2^-23, s11 1-2^-24
+        s.d[8] = 0x7FF8_0000_0000_0008; // d8 qNaN
+        s.d[9] = 1.5f64.to_bits();
+        s.d[10] = 0x7FF0_0000_0000_000A; // d10 sNaN
+        s.d[11] = 2.0f64.to_bits();
+        s
+    };
+    every_exit(test, nan_state(), Code::A32(CO15), &[]);
+    let a = run(test, nan_state(), Code::A32(CO15), &[]);
+    // (1+2^-23)(1-2^-24) rounds to 1.0 before the add: -1 + 1.0 = +0. A fused multiply-add would give 2^-24-2^-47.
+    assert_eq!(s_reg(&a, 9), 0, "VMLA is not fused");
+    assert_eq!(a.fpscr & IOC, IOC, "a signalling NaN operand raises IOC");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-16: VCVT/VCVTR out of range set IOC without IXC (spec §4.6).
+
+const CO16: &[u32] = &[
+    0xEEBD_0AE0, // vcvt.s32.f32 s0, s1
+    0xEEBD_1A60, // vcvtr.s32.f32 s2, s1
+    0xEEFC_1AC2, // vcvt.u32.f32 s3, s4
+    0xEEFC_2A42, // vcvtr.u32.f32 s5, s4
+    0xEEBD_3BC4, // vcvt.s32.f64 s6, d4
+    0xEEFC_3BC5, // vcvt.u32.f64 s7, d5
+    0xEEBE_4A67, // vcvt.s16.f32 s8, s8, #1
+    0xEEFF_4A48, // vcvt.u16.f32 s9, s9, #0
+    0xEEF1_0A10, // vmrs r0, fpscr
+];
+
+#[test]
+fn co16_out_of_range_conversions_set_ioc_only() {
+    let test = "co16_out_of_range_conversions_set_ioc_only";
+    let mut s = state(false, &[]);
+    s.d[0] = f32x2(0, 1.0e10f32.to_bits()); // s1
+    s.d[2] = f32x2(0xBFC0_0000, 0); // s4 = -1.5
+    // s8 = 70000.0 and s9 = -30.0; as d4 they read as about -4.3e9, out of range for s32 too.
+    s.d[4] = f32x2(70000.0f32.to_bits(), 0xC1F0_0000);
+    s.d[5] = 5.0e9f64.to_bits();
+    every_exit(test, s.clone(), Code::A32(CO16), &[]);
+    let a = run(test, s, Code::A32(CO16), &[]);
+    assert_eq!(s_reg(&a, 0), 0x7FFF_FFFF);
+    assert_eq!(s_reg(&a, 2), 0x7FFF_FFFF);
+    assert_eq!(
+        (s_reg(&a, 3), s_reg(&a, 5)),
+        (0, 0),
+        "negative to unsigned saturates to 0"
+    );
+    assert_eq!((s_reg(&a, 6), s_reg(&a, 7)), (0x8000_0000, 0xFFFF_FFFF));
+    assert_eq!(
+        (s_reg(&a, 8), s_reg(&a, 9)),
+        (0x7FFF, 0),
+        "16-bit fixed point saturates"
+    );
+    assert_eq!(a.r[0] & (IOC | IXC), IOC, "IOC without IXC");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CO-17: VMSR 0xFFFFFFFF then VMRS reads FPSCR_MASK under qemu-arm -cpu max (spec §4.6) [H until this runs].
+
+const CO17: &[u32] = &[
+    0xE3E0_0000, // mvn r0, #0
+    0xEEE1_0A10, // vmsr fpscr, r0
+    0xEEF1_1A10, // vmrs r1, fpscr
+    0xE3A0_2000, // mov r2, #0
+    0xEEE1_2A10, // vmsr fpscr, r2
+    0xEEF1_3A10, // vmrs r3, fpscr
+];
+
+/// qemu-arm -cpu max (8.2.2) reads back 0xFFFF009F: it also keeps FPSCR bits 21:16 (Len, FZ16 and Stride),
+/// which the Cortex-A57 the spec targets does not implement (§4.6, `FPSCR_MASK`). So the interpreter and translated
+/// code are held to `FPSCR_MASK`, and qemu's own value is pinned so a change in it shows up here. What a real A57
+/// reads back is not checked.
+#[test]
+fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
+    let test = "co17_vmsr_all_ones_reads_back_fpscr_mask";
+    let case = Case {
+        name: test,
+        state: state(false, &[]),
+        code: Code::A32(CO17),
+        page: &[],
+        seeds: &[],
+    };
+    let (a, _) = three_way::check(&case, None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(a.r[1], FPSCR_MASK);
+    assert_eq!(a.r[3], 0);
+    if let Some(q) = qemu(test) {
+        let snap = qemu_runner::run(&q, &case.state, case.code, &[]).unwrap();
+        assert_eq!(
+            (snap.r[1], snap.r[3]),
+            (0xFFFF_009F, 0),
+            "qemu's FPSCR changed"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Integer edge cases: carry and overflow, shifts by 0, 31, 32 and 33, RRX, literal loads, block transfers with
+// writeback, IT blocks, TBB/TBH, CBZ/CBNZ and BX interworking.
+
+const INT_A32: &[u32] = &[
+    0xE091_0002, // adds r0, r1, r2
+    0xE0B1_3002, // adcs r3, r1, r2
+    0xE052_4001, // subs r4, r2, r1
+    0xE0D1_5002, // sbcs r5, r1, r2
+    0xE0F1_6002, // rscs r6, r1, r2
+    0xE1B0_7811, // lsls r7, r1, r8
+    0xE1B0_9831, // lsrs r9, r1, r8
+    0xE1B0_A851, // asrs r10, r1, r8
+    0xE1B0_B871, // rors r11, r1, r8
+    0xE1B0_C061, // rrxs r12, r1
+    0xE090_0F81, // adds r0, r0, r1, lsl #31
+];
+
+#[test]
+fn int_carry_overflow_and_register_shifts() {
+    let test = "int_carry_overflow_and_register_shifts";
+    for (r1, r2) in [
+        (0x8000_0000, 0x8000_0000),
+        (0x7FFF_FFFF, 1),
+        (0xFFFF_FFFF, 1),
+        (0, 0),
+        (0x8000_0001, 0x7FFF_FFFF),
+    ] {
+        for shift in [0, 1, 31, 32, 33, 255, 256] {
+            for apsr in [0x2000_0000, 0xD000_0000] {
+                let mut s = state(false, &[(1, r1), (2, r2), (8, shift)]);
+                s.apsr = apsr;
+                every_exit(test, s, Code::A32(INT_A32), &[]);
+            }
+        }
+    }
+}
+
+const MEM_A32: &[u32] = &[
+    0xE8B0_000E, // ldm r0!, {r1, r2, r3}
+    0xE920_0030, // stmdb r0!, {r4, r5}
+    0xE990_00C0, // ldmib r0, {r6, r7}
+    0xE800_0300, // stmda r0, {r8, r9}
+    0xE5B0_B004, // ldr r11, [r0, #0x4]!
+    0xE440_1003, // strb r1, [r0], #-3
+    0xE1D0_C0F2, // ldrsh r12, [r0, #2]
+    0xE59F_A004, // ldr r10, [pc, #0x4] (the first literal)
+    0xE14F_20D0, // ldrd r2, r3, [pc, #-0] (both literals)
+    0xEA00_0001, // b .+12 (over the literals)
+    0x1234_5678, // .word 0x12345678
+    0x9ABC_DEF0, // .word 0x9abcdef0
+    0xE280_0000, // add r0, r0, #0
+];
+
+#[test]
+fn int_block_transfers_and_literal_loads() {
+    let s = state(
+        false,
+        &[
+            (0, layout::PAGE + 0x100),
+            (4, 0x4444),
+            (5, 0x5555),
+            (8, 0x8888),
+            (9, 0x9999),
+        ],
+    );
+    let a = run(
+        "int_block_transfers_and_literal_loads",
+        s,
+        Code::A32(MEM_A32),
+        &page_pattern(),
+    );
+    assert_eq!(
+        (a.r[10], a.r[2], a.r[3]),
+        (0x1234_5678, 0x1234_5678, 0x9ABC_DEF0)
+    );
+    assert_eq!(a.end, "Undefined");
+}
+
+const IT_T32: &[u16] = &[
+    0x4288, // cmp r0, r1
+    0xBFC6, // itte gt
+    0x1C52, // addgt r2, r2, #0x1
+    0x1E5B, // subgt r3, r3, #0x1
+    0x2407, // movle r4, #0x7
+    0xBF02, // ittt eq
+    0x2501, // moveq r5, #0x1
+    0xEB16, 0x0606, // addseq.w r6, r6, r6
+    0x007F, // lsleq r7, r7, #0x1
+    0xF118, 0x0801, // adds.w r8, r8, #0x1
+    0xBF38, // it lo
+    0xF109, 0x0902, // addlo.w r9, r9, #0x2
+];
+
+#[test]
+fn t32_it_blocks() {
+    for (r0, r1) in [(5, 3), (3, 5), (4, 4), (0x8000_0000, 1)] {
+        for r8 in [0, 0xFFFF_FFFF] {
+            let s = state(
+                true,
+                &[(0, r0), (1, r1), (6, 0x8000_0000), (7, 3), (8, r8), (9, 10)],
+            );
+            every_exit("t32_it_blocks", s, Code::T32(IT_T32), &[]);
+        }
+    }
+}
+
+const TBB_T32: &[u16] = &[
+    0xE8DF, 0xF000, // tbb [pc, r0]
+    0x0302, 0x0504, // .byte 2, 3, 4, 5
+    0x3101, // adds r1, #0x1
+    0x3102, // adds r1, #0x2
+    0x3104, // adds r1, #0x4
+    0x3108, // adds r1, #0x8
+    0x3201, // adds r2, #0x1
+];
+
+const TBH_T32: &[u16] = &[
+    0xE8DF, 0xF010, // tbh [pc, r0, lsl #1]
+    0x0003, 0x0004, 0x0005, // .hword 3, 4, 5
+    0x3101, // adds r1, #0x1
+    0x3102, // adds r1, #0x2
+    0x3104, // adds r1, #0x4
+    0x3201, // adds r2, #0x1
+];
+
+const CBZ_T32: &[u16] = &[
+    0xB100, // cbz r0, 1f
+    0x3101, // adds r1, #0x1
+    0x3201, // 1: adds r2, #0x1
+    0xB903, // cbnz r3, 2f
+    0x3401, // adds r4, #0x1
+    0x3501, // 2: adds r5, #0x1
+];
+
+const BX_T32: &[u16] = &[
+    0xF20F, 0x0005, // adr.w r0, #5 (the Thumb address of the first adds, past the nop)
+    0x4700, // bx r0
+    0xBF00, // nop
+    0x3101, // adds r1, #0x1
+    0x3101, // adds r1, #0x1
+];
+
+#[test]
+fn t32_table_branches_cbz_and_bx() {
+    let test = "t32_table_branches_cbz_and_bx";
+    for i in 0..4u32 {
+        let a = run(test, state(true, &[(0, i)]), Code::T32(TBB_T32), &[]);
+        assert_eq!(a.r[1], (0xF << i) & 0xF, "tbb {i}");
+    }
+    for i in 0..3u32 {
+        let a = run(test, state(true, &[(0, i)]), Code::T32(TBH_T32), &[]);
+        assert_eq!(a.r[1], (7 << i) & 7, "tbh {i}");
+    }
+    for (r0, r3) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let a = run(
+            test,
+            state(true, &[(0, r0), (3, r3)]),
+            Code::T32(CBZ_T32),
+            &[],
+        );
+        assert_eq!((a.r[1], a.r[4]), (u32::from(r0 != 0), u32::from(r3 == 0)));
+    }
+    let a = run(test, state(true, &[]), Code::T32(BX_T32), &[]);
+    assert_eq!((a.r[1], a.thumb), (2, true));
+}
+
+const VCVT_FROM_FIXED_A32: &[u32] = &[
+    0xEEBB_1AC6, // vcvt.f32.u32 s2, s2, #20
+    0xEEBA_3B46, // vcvt.f64.s16 d3, d3, #4
+    0xEEB8_2A42, // vcvt.f32.u32 s4, s4
+];
+
+const VCVT_FROM_FIXED_T32: &[u16] = &[
+    0xEEBB, 0x1AC6, // vcvt.f32.u32 s2, s2, #20
+    0xEEBA, 0x3B46, // vcvt.f64.s16 d3, d3, #4
+    0xEEB8, 0x2A42, // vcvt.f32.u32 s4, s4
+];
+
+/// Found by the differential fuzzer (T32 case 521, A32 case 479): `VCVT` from fixed point rounds to nearest in every
+/// FPSCR mode (qemu-arm: "The AArch32 versions of fix-to-float must always round-to-nearest"); `VCVT` from an
+/// integer rounds by the FPSCR. 0x7F7FFFFF / 2^20 lies between 0x44FEFFFF and 0x44FF0000.
+#[test]
+fn vcvt_from_fixed_point_rounds_to_nearest() {
+    let test = "vcvt_from_fixed_point_rounds_to_nearest";
+    for (mode, from_int) in [
+        (0x0000_0000, 0x4F80_0000),
+        (0x0040_0000, 0x4F80_0000),
+        (0x0080_0000, 0x4F7F_FFFF),
+        (0x00C0_0000, 0x4F7F_FFFF),
+    ] {
+        for thumb in [false, true] {
+            let mut s = state(thumb, &[]);
+            s.fpscr = mode;
+            s.d[1] = f32x2(0x7F7F_FFFF, 0); // s2
+            s.d[2] = f32x2(0xFFFF_FFFF, 0); // s4
+            s.d[3] = 0x8001; // -32767 as s16
+            let code = if thumb {
+                Code::T32(VCVT_FROM_FIXED_T32)
+            } else {
+                Code::A32(VCVT_FROM_FIXED_A32)
+            };
+            every_exit(test, s.clone(), code, &[]);
+            let a = run(test, s, code, &[]);
+            assert_eq!(s_reg(&a, 2), 0x44FF_0000, "fpscr {mode:#x}");
+            assert_eq!(a.d[3], 0xC09F_FFC0_0000_0000); // -2047.9375, exact
+            assert_eq!(s_reg(&a, 4), from_int, "fpscr {mode:#x}");
+            assert_eq!(a.fpscr & 0x9F, 0x10, "IXC only");
+        }
+    }
+}

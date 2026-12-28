@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Differential tests of the AArch32 translator (spec §7): the qemu-arm oracle and the test programs it
-// runs.
+// Differential tests of the AArch32 translator (spec §7, the Slice 1 Gate): every case runs under the qemu-arm oracle,
+// the IR interpreter and the translated AArch64 code (`three_way`), over a hand-written corpus (`corpus`) and a
+// seeded fuzzer (`fuzz`). The native runs need Linux on AArch64; elsewhere the oracle and the interpreter run.
 
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+mod a64_runner;
+mod corpus;
 mod elf32_builder;
+mod fuzz;
 mod qemu_runner;
+mod three_way;
 
 use elf32_builder::{Code, StateIn, layout};
 
@@ -141,4 +147,42 @@ fn owned_temp_dir_leaves_existing_paths_alone() {
     std::fs::remove_dir(&dir).unwrap();
     std::fs::remove_file(first.join("old")).unwrap();
     std::fs::remove_dir(&first).unwrap();
+}
+
+/// The Slice 1 Gate fuzz run, A32: zero disagreements over `ARM32_FUZZ_CASES` blocks (5,000 by default).
+#[test]
+fn fuzz_a32() {
+    let qemu = qemu_runner::qemu_or_skip("fuzz_a32");
+    let failures = fuzz::run(false, qemu.as_deref());
+    assert!(
+        failures.is_empty(),
+        "{} of the A32 cases disagree (seed {:#x}); the first ones:\n{}",
+        failures.len(),
+        fuzz::seed(),
+        failures
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// The Slice 1 Gate fuzz run, T32.
+#[test]
+fn fuzz_t32() {
+    let qemu = qemu_runner::qemu_or_skip("fuzz_t32");
+    let failures = fuzz::run(true, qemu.as_deref());
+    assert!(
+        failures.is_empty(),
+        "{} of the T32 cases disagree (seed {:#x}); the first ones:\n{}",
+        failures.len(),
+        fuzz::seed(),
+        failures
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }

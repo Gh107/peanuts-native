@@ -164,10 +164,27 @@ pub fn harness() -> (Vec<u32>, u32) {
     (c, handler)
 }
 
-/// The test sequence as bytes, ending in `UDF #0` of its instruction set.
+/// The test sequence, which ends in `UDF #0` of its instruction set.
+#[derive(Clone, Copy, Debug)]
 pub enum Code<'a> {
     A32(&'a [u32]),
     T32(&'a [u16]),
+}
+
+/// The sequence as it sits at `layout::CODE`, with its closing `UDF #0`.
+pub fn code_bytes(code: Code<'_>) -> Vec<u8> {
+    match code {
+        Code::A32(words) => words
+            .iter()
+            .chain([a32::UDF0].iter())
+            .flat_map(|w| w.to_le_bytes())
+            .collect(),
+        Code::T32(halves) => halves
+            .iter()
+            .chain([T32_UDF0].iter())
+            .flat_map(|h| h.to_le_bytes())
+            .collect(),
+    }
 }
 
 fn words_le(words: &[u32]) -> Vec<u8> {
@@ -221,18 +238,7 @@ pub fn build(state: &StateIn, code: Code<'_>, page: &[u8]) -> Vec<u8> {
         "the test page holds at most {PAGE_SIZE} bytes"
     );
     let (harness_words, handler) = harness();
-    let code_bytes = match code {
-        Code::A32(words) => {
-            let mut w = words.to_vec();
-            w.push(a32::UDF0);
-            words_le(&w)
-        }
-        Code::T32(halves) => halves
-            .iter()
-            .chain([T32_UDF0].iter())
-            .flat_map(|h| h.to_le_bytes())
-            .collect(),
-    };
+    let code_bytes = code_bytes(code);
     assert!(
         code_bytes.len() <= CODE_MAX,
         "the test sequence is longer than {CODE_MAX} bytes"
