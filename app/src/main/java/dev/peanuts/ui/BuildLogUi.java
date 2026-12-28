@@ -6,12 +6,16 @@ import android.app.ActivityOptions;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -27,9 +31,12 @@ import dev.peanuts.build.RuntimeLogShare;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.SyncFailedException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +55,7 @@ public final class BuildLogUi {
     public static final int REQ_SAVE = 71;
     private static final String TAG = "peanuts.build", PREFS = "peanuts_buildlog", SAVE = "_save";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile String pendingSave;
 
     private BuildLogUi() {}
 
@@ -179,43 +187,90 @@ public final class BuildLogUi {
     }
 
     private static android.os.Bundle onThisDisplay(Activity a) {
-        try { return a.getDisplay() == null ? null : ActivityOptions.makeBasic().setLaunchDisplayId(a.getDisplay().getDisplayId()).toBundle(); }
-        catch (RuntimeException e) { return null; }
+        try {
+            Display d = a.getDisplay();
+            if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return null;
+            return ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId()).toBundle();
+        } catch (RuntimeException e) { return null; }
     }
 
     /** Save to a folder: the system's file picker makes the file, the zip is copied into it ({@link #result}) */
     static void saveTo(Activity a, File zip) {
-        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVE, zip.getPath()).apply();   // the picker may outlive this process
+        pendingSave = zip.getPath();
+        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVE, zip.getPath()).commit();   // the picker may outlive this process
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, zip.getName());
-        try { a.startActivityForResult(i, REQ_SAVE, onThisDisplay(a)); }
-        catch (ActivityNotFoundException e) { Toasts.makeText(a, "This phone has no file picker to save with.", Toast.LENGTH_LONG).show(); }
+        try { a.startActivityForResult(i, REQ_SAVE); }
+        catch (ActivityNotFoundException e) {
+            pendingSave = null;
+            a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(SAVE).apply();
+            Toasts.makeText(a, "This phone has no file picker to save with.", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** The file picker's answer (LibrarySettings.result asks here first); true when it was Save to a folder's */
     public static boolean result(Activity a, int request, int result, Intent data) {
         if (request != REQ_SAVE) return false;
-        String p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SAVE, null);
+        String p = pendingSave;
+        pendingSave = null;
+        if (p == null) p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SAVE, null);
         a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(SAVE).apply();
-        if (result != Activity.RESULT_OK || data == null || data.getData() == null || p == null) return true;
-        File zip = new File(p);
+        if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
         Uri to = data.getData();
         Context app = a.getApplicationContext();
+        ContentResolver cr = app.getContentResolver();
+        if (p == null) {
+            new Thread(() -> deleteQuietly(cr, to), "peanuts-build-log-clean").start();
+            Toasts.makeText(app, "The log bundle could not be saved. Open Share log again.", Toast.LENGTH_LONG).show();
+            return true;
+        }
+        File zip = new File(p);
         new Thread(() -> {
             String msg;
-            if (!zip.isFile()) msg = "The log bundle is no longer there. A log bundle is kept for a day. Open Share log again.";
-            else try (InputStream in = new FileInputStream(zip); OutputStream out = app.getContentResolver().openOutputStream(to, "w")) {
-                if (out == null) throw new IOException("the folder took no file");
-                byte[] b = new byte[64 << 10];
-                for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+            if (!zip.isFile() || zip.length() == 0) {
+                deleteQuietly(cr, to);
+                msg = "The log bundle is no longer there. A log bundle is kept for a day. Open Share log again.";
+            } else try {
+                copyToUri(cr, zip, to);
                 msg = "Saved " + zip.getName() + ".";
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "save log bundle: " + e);
+                deleteQuietly(cr, to);
                 msg = "The log bundle was not saved: " + sentence(e.getMessage());
             }
             String fm = msg;
             MAIN.post(() -> Toasts.makeText(app, fm, Toast.LENGTH_LONG).show());
         }, "peanuts-build-log-save").start();
         return true;
+    }
+
+    private static void copyToUri(ContentResolver cr, File zip, Uri to) throws IOException {
+        long expected = zip.length();
+        long written = 0;
+        ParcelFileDescriptor pfd = null;
+        try { pfd = cr.openFileDescriptor(to, "wt"); }
+        catch (FileNotFoundException | UnsupportedOperationException ignored) { /* fall through to openOutputStream */ }
+        byte[] b = new byte[64 << 10];
+        if (pfd != null) {
+            try (ParcelFileDescriptor d = pfd;
+                 InputStream in = new FileInputStream(zip);
+                 FileOutputStream out = new FileOutputStream(d.getFileDescriptor())) {
+                for (int n; (n = in.read(b)) > 0; ) { out.write(b, 0, n); written += n; }
+                out.flush();
+                try { d.getFileDescriptor().sync(); } catch (SyncFailedException ignored) { /* provider does not support sync */ }
+            }
+        } else {
+            try (InputStream in = new FileInputStream(zip); OutputStream out = cr.openOutputStream(to, "wt")) {
+                if (out == null) throw new IOException("the folder took no file");
+                for (int n; (n = in.read(b)) > 0; ) { out.write(b, 0, n); written += n; }
+                out.flush();
+            }
+        }
+        if (written <= 0 || written != expected) throw new IOException("only " + written + " of " + expected + " bytes were written");
+    }
+
+    private static void deleteQuietly(ContentResolver cr, Uri to) {
+        try { DocumentsContract.deleteDocument(cr, to); }
+        catch (Exception ignored) { /* best-effort cleanup of an empty placeholder */ }
     }
 
     // ---- Share log: a game run or a build ----
