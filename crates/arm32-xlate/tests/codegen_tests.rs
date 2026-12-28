@@ -328,9 +328,27 @@ mod hw {
         data_init: &[u8],
         hles: &[(u32, u32)],
     ) -> (GuestState, Vec<u8>) {
+        compare_with_interp_seeded(
+            code_bytes,
+            start_key,
+            &[entry(start_key)],
+            init,
+            data_init,
+            hles,
+        )
+    }
+
+    fn compare_with_interp_seeded(
+        code_bytes: &[u8],
+        start_key: u32,
+        seeds: &[Seed],
+        init: impl Fn(&mut GuestState),
+        data_init: &[u8],
+        hles: &[(u32, u32)],
+    ) -> (GuestState, Vec<u8>) {
         let d = discover(
             &[image(BASE, code_bytes)],
-            &[entry(start_key)],
+            seeds,
             &DiscoverOptions::default(),
         );
         let compiled = translate_blocks(&d.blocks, hles).unwrap();
@@ -414,6 +432,8 @@ mod hw {
         assert_eq!(s_jit.r, s_int.r, "GPR mismatch");
         assert_eq!(s_jit.nzcv, s_int.nzcv, "NZCV mismatch");
         assert_eq!(s_jit.qge, s_int.qge, "QGE mismatch");
+        assert_eq!(s_jit.fpscr, s_int.fpscr, "FPSCR mismatch");
+        assert_eq!(s_jit.v, s_int.v, "VFP/NEON register mismatch");
         assert_eq!(s_jit.thumb, s_int.thumb, "thumb mismatch");
         let mut int_data = vec![0u8; data_init.len()];
         if !data_init.is_empty() {
@@ -675,5 +695,521 @@ mod hw {
         assert_eq!(s.halt_info, 77);
         assert_eq!(s.r[15], 0x5000);
         assert_eq!(s.r[14], 0x1234);
+    }
+
+    #[test]
+    fn a32_dsp_sat_and_qarith_match_interp() {
+        // carry-over: new vector 6 (CO-06: Q flag set by SSAT/USAT/QArith)
+        let code = words(&[
+            0xE6A7_0011, // ssat r0, #8, r1
+            0xE6E8_2011, // usat r2, #8, r1
+            0xE6BF_3011, // ssat r3, #32, r1
+            0xE6E0_4011, // usat r4, #0, r1
+            0xE6A7_5F36, // ssat16 r5, #8, r6
+            0xE6E8_7F36, // usat16 r7, #8, r6
+            0xE10A_8059, // qadd r8, r9, r10
+            0xE12A_B059, // qsub r11, r9, r10
+            0xE14A_C059, // qdadd r12, r9, r10
+            0xE16A_0059, // qdsub r0, r9, r10
+            0xEF00_0020, // svc #0x20
+        ]);
+        for (r1, r6, r9, r10, nzcv, qge) in [
+            (
+                0x0000_0020u32,
+                0x0010_FFF0u32,
+                100u32,
+                50u32,
+                0xA000_0000u32,
+                0x0005_0000u32,
+            ),
+            (
+                0x0000_0100,
+                0x0100_FF00,
+                0x7FFF_FFFF,
+                0x0000_0001,
+                0x5000_0000,
+                0x000A_0000,
+            ),
+            (
+                0xFFFF_FE00,
+                0x8000_7FFF,
+                0x8000_0000,
+                0x4000_0000,
+                0xF000_0000,
+                0x0000_0000,
+            ),
+            (
+                0x0000_0000,
+                0x007F_FF80,
+                0x0000_0001,
+                0x7FFF_FFFF,
+                0x6000_0000,
+                0x000F_0000,
+            ),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.r[1] = r1;
+                    s.r[6] = r6;
+                    s.r[9] = r9;
+                    s.r[10] = r10;
+                    s.nzcv = nzcv;
+                    s.qge = qge;
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_dsp_parallel_sel_usad8_match_interp() {
+        let code = words(&[
+            0xE611_0F92, // sadd8 r0, r1, r2
+            0xE611_3FF2, // ssub8 r3, r1, r2
+            0xE651_4F92, // uadd8 r4, r1, r2
+            0xE651_5FF2, // usub8 r5, r1, r2
+            0xE611_6F12, // sadd16 r6, r1, r2
+            0xE611_7F32, // sasx r7, r1, r2
+            0xE611_8F52, // ssax r8, r1, r2
+            0xE621_9F12, // qadd16 r9, r1, r2
+            0xE661_AFF2, // uqsub8 r10, r1, r2
+            0xE631_BF12, // shadd16 r11, r1, r2
+            0xE671_CF92, // uhadd8 r12, r1, r2
+            0xE681_0FB2, // sel r0, r1, r2
+            0xE783_F211, // usad8 r3, r1, r2
+            0xEF00_0021, // svc #0x21
+        ]);
+        for (r1, r2, nzcv) in [
+            (0x01FF_807Fu32, 0x0201_8080u32, 0x9000_0000u32),
+            (0x7FFF_8000, 0x0001_FFFF, 0x6000_0000),
+            (0xFFFF_0000, 0x0001_0001, 0xF000_0000),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.r[1] = r1;
+                    s.r[2] = r2;
+                    s.nzcv = nzcv;
+                },
+                &[],
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn a32_dsp_multiplies_match_interp() {
+        // carry-over: new vector 6 (CO-06: SMLAxy sets Q)
+        let code = words(&[
+            0xE160_0281, // smulbb r0, r1, r2
+            0xE103_4281, // smlabb r3, r1, r2, r4
+            0xE105_42A1, // smlatb r5, r1, r2, r4
+            0xE126_02A1, // smulwb r6, r1, r2
+            0xE127_4281, // smlawb r7, r1, r2, r4
+            0xE149_8281, // smlalbb r8, r9, r1, r2
+            0xE70A_F211, // smuad r10, r1, r2
+            0xE70B_4231, // smladx r11, r1, r2, r4
+            0xE70C_F251, // smusd r12, r1, r2
+            0xE749_8211, // smlald r8, r9, r1, r2
+            0xE749_8271, // smlsldx r8, r9, r1, r2
+            0xE750_F211, // smmul r0, r1, r2
+            0xE753_4211, // smmla r3, r1, r2, r4
+            0xE755_42F1, // smmlsr r5, r1, r2, r4
+            0xE049_8291, // umaal r8, r9, r1, r2
+            0xEF00_0022, // svc #0x22
+        ]);
+        for (r1, r2, r4, r8, r9, nzcv) in [
+            (
+                0x8000_8000u32,
+                0x8000_8000u32,
+                0x7FFF_FFFFu32,
+                0xFFFF_FFFFu32,
+                0xFFFF_FFFFu32,
+                0x5000_0000u32,
+            ),
+            (
+                0x1234_FEDC,
+                0x89AB_4321,
+                0x8000_0000,
+                0x0000_0010,
+                0x0000_0020,
+                0xA000_0000,
+            ),
+            (
+                0x7FFF_7FFF,
+                0x7FFF_7FFF,
+                0x0000_0005,
+                0x0000_0001,
+                0x8000_0000,
+                0x0000_0000,
+            ),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.r[1] = r1;
+                    s.r[2] = r2;
+                    s.r[4] = r4;
+                    s.r[8] = r8;
+                    s.r[9] = r9;
+                    s.nzcv = nzcv;
+                },
+                &[],
+                &[],
+            );
+        }
+        // Standalone SMUAD sets Q even with no accumulator.
+        let smuad_only = words(&[0xE70A_F211, 0xEF00_0022]);
+        let (s, _) = compare_with_interp(
+            &smuad_only,
+            BASE,
+            |s| {
+                s.r[1] = 0x8000_8000;
+                s.r[2] = 0x8000_8000;
+            },
+            &[],
+            &[],
+        );
+        assert_ne!(s.qge & (1 << 27), 0, "SMUAD overflow must set Q");
+    }
+
+    #[test]
+    fn a32_vfp_arith_and_co15_match_interp() {
+        // carry-over: CO-15 (non-fused VMLA/VMLS/VNMLA/VNMLS NaN operand order at DN=0)
+        let code = words(&[
+            0xEE30_2A20, // vadd.f32 s4, s0, s1
+            0xEE70_2A60, // vsub.f32 s5, s0, s1
+            0xEE20_3A20, // vmul.f32 s6, s0, s1
+            0xEEC0_3A20, // vdiv.f32 s7, s0, s1
+            0xEEB1_4AC0, // vsqrt.f32 s8, s0
+            0xEEF0_4AC0, // vabs.f32 s9, s0
+            0xEEB1_5A60, // vneg.f32 s10, s1
+            0xEE40_5A20, // vmla.f32 s11, s0, s1
+            0xEE00_6A60, // vmls.f32 s12, s0, s1
+            0xEE50_6A60, // vnmla.f32 s13, s0, s1
+            0xEE10_7A20, // vnmls.f32 s14, s0, s1
+            0xEEE0_7A20, // vfma.f32 s15, s0, s1
+            0xEEA0_8A60, // vfms.f32 s16, s0, s1
+            0xEED0_8A60, // vfnma.f32 s17, s0, s1
+            0xEE90_9A20, // vfnms.f32 s18, s0, s1
+            0xFEC0_9A20, // vmaxnm.f32 s19, s0, s1
+            0xFE80_AA60, // vminnm.f32 s20, s0, s1
+            0xFE40_AA20, // vseleq.f32 s21, s0, s1
+            0xEE31_CB02, // vadd.f64 d12, d1, d2
+            0xEEA1_DB02, // vfma.f64 d13, d1, d2
+            0xFE01_EB02, // vseleq.f64 d14, d1, d2
+            0xEF00_0023, // svc #0x23
+        ]);
+        for (s0, s1, acc, d1, d2, fpscr, nzcv) in [
+            // Normal finite values
+            (
+                1.5f32.to_bits(),
+                2.25f32.to_bits(),
+                3.0f32.to_bits(),
+                1.5f64.to_bits(),
+                (-2.5f64).to_bits(),
+                0u32,
+                0x4000_0000u32,
+            ),
+            // SNaN / QNaN operand order at DN=0 (CO-15)
+            (
+                0x7F80_0123,
+                0x7FC0_0456,
+                1.0f32.to_bits(),
+                0x7FF0_0000_0000_0001,
+                0x7FF8_0000_0000_0002,
+                0,
+                0x0000_0000,
+            ),
+            // Non-fused vs fused rounding difference: (1 + 2^-12) * (1 + 2^-12) - 1
+            (
+                0x3F80_0800,
+                0x3F80_0800,
+                0xBF80_0000,
+                1.0001f64.to_bits(),
+                1.0001f64.to_bits(),
+                0x0040_0000,
+                0x4000_0000,
+            ),
+        ] {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.set_s(0, s0);
+                    s.set_s(1, s1);
+                    for r in 11..=18 {
+                        s.set_s(r, acc);
+                    }
+                    s.set_d(1, d1);
+                    s.set_d(2, d2);
+                    s.set_d(13, (-1.0f64).to_bits());
+                    s.fpscr = fpscr;
+                    s.nzcv = nzcv;
+                },
+                &[],
+                &[],
+            );
+        }
+        // VABS/VNEG on SNaN must NOT raise IOC and must NOT quiet the NaN.
+        let abs_neg = words(&[0xEEF0_4AC0, 0xEEB1_5A60, 0xEF00_0023]);
+        let (s, _) = compare_with_interp(
+            &abs_neg,
+            BASE,
+            |s| {
+                s.set_s(0, 0xFF80_0123);
+                s.set_s(1, 0x7F80_0456);
+            },
+            &[],
+            &[],
+        );
+        assert_eq!(s.fpscr, 0);
+        assert_eq!(s.s(9), 0x7F80_0123);
+        assert_eq!(s.s(10), 0xFF80_0456);
+    }
+
+    #[test]
+    fn a32_vfp_cmp_fpscr_and_rint_match_interp() {
+        // carry-over: CO-06 (VRINTR uses frinti, no IXC), CO-17 (VMSR masks by FPSCR_MASK)
+        let code = words(&[
+            0xEEB4_0A60, // vcmp.f32 s0, s1
+            0xEEB4_0AE0, // vcmpe.f32 s0, s1
+            0xEEB4_1B42, // vcmp.f64 d1, d2
+            0xEEF1_FA10, // vmrs APSR_nzcv, fpscr
+            0xEEB6_2A40, // vrintr.f32 s4, s0
+            0xEEF7_2A40, // vrintx.f32 s5, s0
+            0xFEB9_3A40, // vrintn.f32 s6, s0
+            0xFEFA_3A40, // vrintp.f32 s7, s0
+            0xFEBB_4A40, // vrintm.f32 s8, s0
+            0xEEF6_4AC0, // vrintz.f32 s9, s0
+            0xFEB8_5A40, // vrinta.f32 s10, s0
+            0xEEB6_6B41, // vrintr.f64 d6, d1
+            0xEEB7_7B41, // vrintx.f64 d7, d1
+            0xEF00_0024, // svc #0x24
+        ]);
+        for rmode in 0..4u32 {
+            compare_with_interp(
+                &code,
+                BASE,
+                |s| {
+                    s.set_s(0, 2.5f32.to_bits());
+                    s.set_s(1, 3.5f32.to_bits());
+                    s.set_d(1, (-2.5f64).to_bits());
+                    s.set_d(2, (-2.5f64).to_bits());
+                    s.fpscr = rmode << 22;
+                    s.nzcv = 0x5000_0000;
+                },
+                &[],
+                &[],
+            );
+        }
+        // VRINTR alone on 1.5 must NOT raise IXC (CO-06).
+        let vrintr_only = words(&[0xEEB6_2A40, 0xEF00_0024]);
+        let (s, _) = compare_with_interp(
+            &vrintr_only,
+            BASE,
+            |s| {
+                s.set_s(0, 1.5f32.to_bits());
+            },
+            &[],
+            &[],
+        );
+        assert_eq!(s.fpscr & 0x10, 0, "VRINTR must not raise IXC");
+
+        // VMSR 0xFFFFFFFF -> VMRS reads back FPSCR_MASK (CO-17).
+        let vmsr_code = words(&[0xEEE1_0A10, 0xEEF1_1A10, 0xEF00_0025]);
+        let (s, _) = compare_with_interp(
+            &vmsr_code,
+            BASE,
+            |s| {
+                s.r[0] = 0xFFFF_FFFF;
+            },
+            &[],
+            &[],
+        );
+        assert_eq!(s.r[1], arm32_core::state::FPSCR_MASK);
+    }
+
+    #[test]
+    fn a32_vfp_cvt_fixed_and_f16_match_interp() {
+        // carry-over: CO-16 (out-of-range VCVT/VCVTR sets IOC without IXC)
+        let cvt_basic = words(&[
+            0xEEB7_4AC0, // vcvt.f64.f32 d4, s0
+            0xEEB7_5BC1, // vcvt.f32.f64 s10, d1
+            0xEEFD_5AC0, // vcvt.s32.f32 s11, s0
+            0xEEBC_6AC0, // vcvt.u32.f32 s12, s0
+            0xEEFD_6BC1, // vcvt.s32.f64 s13, d1
+            0xEEBC_7BC1, // vcvt.u32.f64 s14, d1
+            0xEEFD_7A40, // vcvtr.s32.f32 s15, s0
+            0xEEBC_8A40, // vcvtr.u32.f32 s16, s0
+            0xEEFD_8B41, // vcvtr.s32.f64 s17, d1
+            0xEEBC_9B41, // vcvtr.u32.f64 s18, d1
+            0xEEF8_9AC1, // vcvt.f32.s32 s19, s2
+            0xEEB8_AA41, // vcvt.f32.u32 s20, s2
+            0xEEB8_BBC1, // vcvt.f64.s32 d11, s2
+            0xEEB8_CB41, // vcvt.f64.u32 d12, s2
+            0xEF00_0026, // svc #0x26
+        ]);
+        for rmode in 0..4u32 {
+            for (s0, d1) in [
+                (1.75f32.to_bits(), (-2.25f64).to_bits()),
+                (1e20f32.to_bits(), (-1e20f64).to_bits()),
+                (f32::NAN.to_bits(), f64::INFINITY.to_bits()),
+            ] {
+                compare_with_interp(
+                    &cvt_basic,
+                    BASE,
+                    |s| {
+                        s.set_s(0, s0);
+                        s.set_d(1, d1);
+                        s.set_s(2, (-12345i32) as u32);
+                        s.fpscr = rmode << 22;
+                    },
+                    &[],
+                    &[],
+                );
+            }
+        }
+
+        // CO-16: 16-bit & 32-bit fixed-point edge cases.
+        let cvt_s16_0 = words(&[0xEEBE_2A48, 0xEF00_0027]); // vcvt.s16.f32 s4, s4, #0
+        let cvt_u16_0 = words(&[0xEEFF_2A48, 0xEF00_0027]); // vcvt.u16.f32 s5, s5, #0
+        for val in [40000.5f32, -40000.5f32, -0.5f32, 32767.5f32, f32::NAN] {
+            compare_with_interp(&cvt_s16_0, BASE, |s| s.set_s(4, val.to_bits()), &[], &[]);
+        }
+        for val in [-1.5f32, -0.5f32, 70000.5f32, 65535.5f32, f32::INFINITY] {
+            compare_with_interp(&cvt_u16_0, BASE, |s| s.set_s(5, val.to_bits()), &[], &[]);
+        }
+
+        let cvt_fixed = words(&[
+            0xEEBE_3A46, // vcvt.s16.f32 s6, s6, #4
+            0xEEFF_3A46, // vcvt.u16.f32 s7, s7, #4
+            0xEEBE_4ACC, // vcvt.s32.f32 s8, s8, #8
+            0xEEFF_4ACC, // vcvt.u32.f32 s9, s9, #8
+            0xEEBA_5A46, // vcvt.f32.s16 s10, s10, #4
+            0xEEFB_5A46, // vcvt.f32.u16 s11, s11, #4
+            0xEEBA_6ACC, // vcvt.f32.s32 s12, s12, #8
+            0xEEFB_6ACC, // vcvt.f32.u32 s13, s13, #8
+            0xEEBE_8B46, // vcvt.s16.f64 d8, d8, #4
+            0xEEBF_9B46, // vcvt.u16.f64 d9, d9, #4
+            0xEEBA_AB46, // vcvt.f64.s16 d10, d10, #4
+            0xEEBB_BB46, // vcvt.f64.u16 d11, d11, #4
+            0xEF00_0027, // svc #0x27
+        ]);
+        compare_with_interp(
+            &cvt_fixed,
+            BASE,
+            |s| {
+                s.set_s(6, (-12.34f32).to_bits());
+                s.set_s(7, 12.34f32.to_bits());
+                s.set_s(8, (-5.75f32).to_bits());
+                s.set_s(9, 5.75f32.to_bits());
+                s.set_s(10, 0xFFFF_FF80);
+                s.set_s(11, 0x0000_8123);
+                s.set_s(12, 0xFFFF_FE00);
+                s.set_s(13, 0x0001_0203);
+                s.set_d(8, (-12.34f64).to_bits());
+                s.set_d(9, 12.34f64.to_bits());
+                s.set_d(10, 0xFFFF_FF80u32 as u64);
+                s.set_d(11, 0x0000_8123u64);
+            },
+            &[],
+            &[],
+        );
+
+        // VCVTB/VCVTT f16 with AHP=0 and AHP=1.
+        let cvt_f16 = words(&[
+            0xEEB3_2A40, // vcvtb.f16.f32 s4, s0
+            0xEEB3_2AE0, // vcvtt.f16.f32 s4, s1
+            0xEEF2_2A42, // vcvtb.f32.f16 s5, s4
+            0xEEB2_3AC2, // vcvtt.f32.f16 s6, s4
+            0xEEF3_3B41, // vcvtb.f16.f64 s7, d1
+            0xEEF3_3BC2, // vcvtt.f16.f64 s7, d2
+            0xEEB2_8B63, // vcvtb.f64.f16 d8, s7
+            0xEEB2_9BE3, // vcvtt.f64.f16 d9, s7
+            0xEF00_0028, // svc #0x28
+        ]);
+        for ahp in [0u32, 1u32 << 26] {
+            for (s0, s1, d1, d2) in [
+                (
+                    1.5f32.to_bits(),
+                    (-65504.0f32).to_bits(),
+                    0.25f64.to_bits(),
+                    100000.0f64.to_bits(),
+                ),
+                (
+                    f32::NAN.to_bits(),
+                    f32::NEG_INFINITY.to_bits(),
+                    f64::INFINITY.to_bits(),
+                    f64::NAN.to_bits(),
+                ),
+            ] {
+                compare_with_interp(
+                    &cvt_f16,
+                    BASE,
+                    |s| {
+                        s.set_s(0, s0);
+                        s.set_s(1, s1);
+                        s.set_d(1, d1);
+                        s.set_d(2, d2);
+                        s.fpscr = ahp;
+                    },
+                    &[],
+                    &[],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a32_unaligned_ldm_faults() {
+        let code = words(&[
+            0xE890_000E, // ldm r0, {r1, r2, r3}
+            0xEF00_0029, // svc #0x29
+        ]);
+        let (s, _) = compare_with_interp(
+            &code,
+            BASE,
+            |s| {
+                s.r[0] = 0x8002; // unaligned
+                s.r[1] = 0x1111_1111;
+                s.r[2] = 0x2222_2222;
+                s.r[3] = 0x3333_3333;
+            },
+            &[0u8; 64],
+            &[],
+        );
+        assert_eq!(s.halt_reason, HaltReason::Fault as u32);
+        assert_eq!(s.halt_info, 0x8002);
+        assert_eq!(s.r[15], BASE);
+        assert_eq!(s.r[1], 0x1111_1111);
+    }
+
+    #[test]
+    fn a32_return_ring_mismatch_co09() {
+        // carry-over: #3332 prepare_encoder.py:8-78 (CO-09 return-ring miss falls back to hash table)
+        let code = words(&[
+            0xEB00_0000, // bl callee (+8)
+            0xEF00_002A, // svc #0x2a
+            0xE28F_E000, // callee: add lr, pc, #0 (alt at +0x10)
+            0xE12F_FF1E, // bx lr
+            0xE3A0_002A, // alt: mov r0, #42
+            0xEF00_002B, // svc #0x2b
+        ]);
+        let (s, _) = compare_with_interp_seeded(
+            &code,
+            BASE,
+            &[entry(BASE), entry(BASE + 0x10)],
+            |_| {},
+            &[],
+            &[],
+        );
+        assert_eq!(s.r[0], 42);
+        assert_eq!(s.halt_info, 0x2B);
     }
 }

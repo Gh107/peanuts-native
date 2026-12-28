@@ -1454,7 +1454,7 @@ impl Emitter {
         self.fp_dp1(is_f64, 15, vd, vn);
     }
 
-    /// `FCVT` between F16 (0), F32 (1), F64 (2).
+    /// `FCVT` between F32 (0), F64 (1), F16 (3).
     pub fn fcvt(&mut self, from_opc: u32, to_opc: u32, vd: VReg, vn: VReg) {
         self.emit(0x1E22_4000 | (from_opc << 22) | (to_opc << 15) | (vn.idx() << 5) | vd.idx());
     }
@@ -1493,6 +1493,54 @@ impl Emitter {
         self.emit(0x1E20_2000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | opc);
     }
 
+    pub fn fcvtns(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E20_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtnu(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E21_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtas(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E24_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtau(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E25_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtps(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E28_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtpu(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E29_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtms(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E30_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
+    pub fn fcvtmu(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
+        self.emit(
+            sf_bit(sf) | 0x1E31_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
+        );
+    }
+
     pub fn fcvtzs(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg) {
         self.emit(
             sf_bit(sf) | 0x1E38_0000 | (u32::from(is_f64) << 22) | (vn.idx() << 5) | rd.idx(),
@@ -1505,6 +1553,34 @@ impl Emitter {
         );
     }
 
+    pub fn fcvtzs_fixed(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg, fbits: u32) {
+        let max = if sf { 64 } else { 32 };
+        debug_assert!(fbits >= 1 && fbits <= max);
+        let scale = 64 - fbits;
+        self.emit(
+            sf_bit(sf)
+                | 0x1E18_0000
+                | (u32::from(is_f64) << 22)
+                | ((scale & 0x3F) << 10)
+                | (vn.idx() << 5)
+                | rd.idx(),
+        );
+    }
+
+    pub fn fcvtzu_fixed(&mut self, sf: bool, is_f64: bool, rd: Reg, vn: VReg, fbits: u32) {
+        let max = if sf { 64 } else { 32 };
+        debug_assert!(fbits >= 1 && fbits <= max);
+        let scale = 64 - fbits;
+        self.emit(
+            sf_bit(sf)
+                | 0x1E19_0000
+                | (u32::from(is_f64) << 22)
+                | ((scale & 0x3F) << 10)
+                | (vn.idx() << 5)
+                | rd.idx(),
+        );
+    }
+
     pub fn scvtf(&mut self, sf: bool, is_f64: bool, vd: VReg, rn: Reg) {
         self.emit(
             sf_bit(sf) | 0x1E22_0000 | (u32::from(is_f64) << 22) | (rn.idx() << 5) | vd.idx(),
@@ -1514,6 +1590,34 @@ impl Emitter {
     pub fn ucvtf(&mut self, sf: bool, is_f64: bool, vd: VReg, rn: Reg) {
         self.emit(
             sf_bit(sf) | 0x1E23_0000 | (u32::from(is_f64) << 22) | (rn.idx() << 5) | vd.idx(),
+        );
+    }
+
+    pub fn scvtf_fixed(&mut self, sf: bool, is_f64: bool, vd: VReg, rn: Reg, fbits: u32) {
+        let max = if sf { 64 } else { 32 };
+        debug_assert!(fbits >= 1 && fbits <= max);
+        let scale = 64 - fbits;
+        self.emit(
+            sf_bit(sf)
+                | 0x1E02_0000
+                | (u32::from(is_f64) << 22)
+                | ((scale & 0x3F) << 10)
+                | (rn.idx() << 5)
+                | vd.idx(),
+        );
+    }
+
+    pub fn ucvtf_fixed(&mut self, sf: bool, is_f64: bool, vd: VReg, rn: Reg, fbits: u32) {
+        let max = if sf { 64 } else { 32 };
+        debug_assert!(fbits >= 1 && fbits <= max);
+        let scale = 64 - fbits;
+        self.emit(
+            sf_bit(sf)
+                | 0x1E03_0000
+                | (u32::from(is_f64) << 22)
+                | ((scale & 0x3F) << 10)
+                | (rn.idx() << 5)
+                | vd.idx(),
         );
     }
 

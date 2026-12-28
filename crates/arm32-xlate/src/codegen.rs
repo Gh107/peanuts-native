@@ -3,15 +3,17 @@
 
 //! IR → AArch64 code generation (spec §3, §4, §5, §6.3).
 //!
-//! This stage translates the integer, flag, shifter, multiply, memory (plain, pair, acquire/release, exclusive,
-//! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`) and control-flow ops, plus HLE stubs and
-//! `REVMAP` emission. DSP, VFP and NEON ops return [`CodegenError::UnsupportedOp`] for now.
+//! This stage translates the integer, flag, shifter, multiply, DSP, memory (plain, pair, acquire/release, exclusive,
+//! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`), VFP (with per-block FP mode tracking) and
+//! control-flow ops, plus HLE stubs and `REVMAP` emission. NEON ops return [`CodegenError::UnsupportedOp`] for
+//! now; `Op::Crc32` stays interpreter-only in v1.
 //!
 //! Invariants:
 //! - `x18`, `x24` and `sp` are never modified.
 //! - Host `NZCV` holds guest `APSR.NZCV` at every guest instruction boundary and across every non-flag-writing op.
-//! - SSA values live in 32-bit-aligned lane slots across `v16..=v29` (56 lanes), freed immediately after their
-//!   last use.
+//! - Host `FPCR` is in VFP mode at every block entry, exit and `VMSR`.
+//! - SSA values live in 32-bit-aligned lane slots across `v16..=v26` (44 lanes), freed immediately after their
+//!   last use, leaving `v27..=v31` as dedicated per-op vector scratches.
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -19,22 +21,28 @@ use std::collections::BTreeMap;
 use arm32_core::block::BuiltBlock;
 use arm32_core::decode::a32::arm_expand_imm;
 use arm32_core::decode::t32::thumb_expand_imm;
-use arm32_core::decode::{Barrier, MemSize, next_it_state};
+use arm32_core::decode::{
+    Barrier, FpRounding, FpSize, MemSize, ParKind, ParOp, QOp, next_it_state,
+};
 use arm32_core::format::{EntryRecord, RevmapKind, RevmapRecord};
 use arm32_core::ir::{
-    BinOp, Block, FlagMask, Inst, JumpKind, Key, Op, Stmt, Terminator, Type, UnOp, Value,
+    BinOp, Block, FBinOp, FUnOp, FlagMask, Inst, JumpKind, Key, Op, Stmt, Terminator, Type, UnOp,
+    Value,
 };
+use arm32_core::state::{FPSCR_CUMULATIVE, FPSCR_MASK};
 use arm32_core::{Cond, HaltReason, ItState, ShiftKind};
 
 use crate::dispatch;
 use crate::emit_a64::{
     Cond as A64Cond, EmitError, Emitter, Label, Reg, Shift, SysReg, VReg, W15, W16, W17, W21, W25,
-    WZR, X15, X16, X17, X19, X25, X26, X27, X28, XZR,
+    W30, WZR, X15, X16, X17, X19, X25, X26, X27, X28, XZR,
 };
 
 /// Offset of `GuestState::nzcv` (`0x040`).
 #[allow(dead_code)]
 const OFF_NZCV: u32 = 0x040;
+/// Offset of `GuestState::fpscr` (`0x048`).
+const OFF_FPSCR: u32 = 0x048;
 /// Offset of `GuestState::tpidrurw` (`0x050`).
 const OFF_TPIDRURW: u32 = 0x050;
 /// Offset of `GuestState::tpidruro` (`0x054`).
@@ -44,10 +52,23 @@ const OFF_CNT_SCALE: u32 = 0x1B8;
 /// Offset of `GuestState::cnt_offset` (`0x1C0`).
 const OFF_CNT_OFFSET: u32 = 0x1C0;
 
-/// First and count of scratch vector registers used as SSA value slots (`v16..=v29`).
+/// First and count of scratch vector registers used as SSA value slots (`v16..=v26`).
 const SLOT_V_BASE: u8 = 16;
-const SLOT_V_COUNT: u8 = 14;
+const SLOT_V_COUNT: u8 = 11;
 const SLOT_LANES: usize = (SLOT_V_COUNT as usize) * 4;
+
+/// Dedicated per-op scratch vector registers (`v29..=v31`; `v27..=v28` reserved for `VTBL`).
+const V29: VReg = VReg(29);
+const V30: VReg = VReg(30);
+const V31: VReg = VReg(31);
+
+/// Tracked host `FPCR` mode within a block (spec §4.6, V16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+enum FpMode {
+    Vfp,
+    NeonStd,
+}
 
 /// Output of [`translate_blocks`].
 #[derive(Clone, Debug)]
@@ -268,6 +289,7 @@ pub fn translate_blocks(
             cur_key: key,
             cur_it: built.block.entry_it,
             last_insn_addr: built.insns.last().map_or(key & !1, |i| i.addr),
+            fp_mode: FpMode::Vfp,
         };
 
         // Precompute statement index -> (instruction index, entry ITSTATE) mapping for REVMAP.
@@ -305,9 +327,11 @@ pub fn translate_blocks(
                 Stmt::Guarded { cond, body } => {
                     let skip = cx.e.new_label();
                     cx.e.b_cond(A64Cond::from_arm(*cond).invert(), skip);
+                    let entry_mode = cx.fp_mode;
                     for (ii, inst) in body.iter().enumerate() {
                         cx.emit_inst(inst, (si, ii))?;
                     }
+                    cx.ensure_fp_mode(entry_mode);
                     cx.e.bind(skip);
                 }
             }
@@ -324,6 +348,8 @@ pub fn translate_blocks(
                 push_revmap(&mut revmap, off, ik, lit, RevmapKind::Insn);
             }
         }
+        // Block terminators always execute in VFP mode (spec §4.6).
+        cx.ensure_fp_mode(FpMode::Vfp);
         let term = built.block.term.clone();
         cx.emit_term(&term)?;
 
@@ -445,9 +471,55 @@ struct BlockCx<'a> {
     cur_key: Key,
     cur_it: ItState,
     last_insn_addr: u32,
+    fp_mode: FpMode,
 }
 
 impl BlockCx<'_> {
+    fn ensure_fp_mode(&mut self, mode: FpMode) {
+        if self.fp_mode == mode {
+            return;
+        }
+        self.e.ldr(false, W16, X19, OFF_FPSCR);
+        match mode {
+            FpMode::Vfp => {
+                // FPCR control bits: AHP(26), DN(25), FZ(24), RMode(23:22).
+                self.e
+                    .and_imm(false, W16, W16, 0x07C0_0000)
+                    .expect("fpcr vfp mask");
+            }
+            FpMode::NeonStd => {
+                // Keep AHP(26); force DN(25)=1, FZ(24)=1, RMode(23:22)=0.
+                self.e
+                    .and_imm(false, W16, W16, 0x0400_0000)
+                    .expect("fpcr ahp mask");
+                self.e
+                    .orr_imm(false, W16, W16, 0x0300_0000)
+                    .expect("fpcr dn|fz mask");
+            }
+        }
+        self.e.msr(SysReg::Fpcr, X16);
+        self.fp_mode = mode;
+    }
+
+    fn load_fp(&mut self, is_f64: bool, vd: VReg, v: Value) {
+        if is_f64 {
+            self.load_u64(X15, v);
+            self.e.fmov_to_v(true, vd, X15);
+        } else {
+            self.load_u32(W15, v);
+            self.e.fmov_to_v(false, vd, W15);
+        }
+    }
+
+    fn store_fp(&mut self, is_f64: bool, s: Slot, vn: VReg) {
+        if is_f64 {
+            self.e.fmov_from_v(true, X15, vn);
+            self.store_u64(s, X15);
+        } else {
+            self.e.fmov_from_v(false, W15, vn);
+            self.store_u32(s, W15);
+        }
+    }
     fn load_u32(&mut self, rd: Reg, v: Value) {
         let s = self.alloc.get(v);
         self.e.umov(4, rd, s.vreg(), s.lane);
@@ -1011,6 +1083,433 @@ impl BlockCx<'_> {
                 self.e.sub_reg(true, X16, X16, X17);
                 self.store_u64(out[0], X16);
             }
+            // ---- DSP and saturating ops ----
+            Op::SSat { bits, value } => {
+                self.load_u32(W15, value);
+                if bits >= 32 {
+                    self.store_u32(out[0], W15);
+                    self.store_u32(out[1], WZR);
+                } else {
+                    self.e.mrs(X26, SysReg::Nzcv);
+                    self.emit_sat_s32(W15, W25, bits, W30);
+                    self.e.msr(SysReg::Nzcv, X26);
+                    self.store_u32(out[0], W15);
+                    self.store_u32(out[1], W25);
+                }
+            }
+            Op::USat { bits, value } => {
+                self.load_u32(W15, value);
+                self.e.mrs(X26, SysReg::Nzcv);
+                self.emit_sat_u32(W15, W25, bits, W30);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out[0], W15);
+                self.store_u32(out[1], W25);
+            }
+            Op::SSat16 { bits, value } | Op::USat16 { bits, value } => {
+                let signed = matches!(op, Op::SSat16 { .. });
+                self.load_u32(W15, value);
+                self.e.mrs(X26, SysReg::Nzcv);
+                // Lane 0 (low halfword, sign-extended to 32 bits).
+                self.e.sbfm(false, W16, W15, 0, 15);
+                if signed {
+                    self.emit_sat_s32(W16, W25, bits, W30);
+                } else {
+                    self.emit_sat_u32(W16, W25, bits, W30);
+                }
+                self.e.ubfm(false, W16, W16, 0, 15);
+                // Lane 1 (high halfword, sign-extended to 32 bits).
+                self.e.sbfm(false, W15, W15, 16, 31);
+                if signed {
+                    self.emit_sat_s32(W15, W17, bits, W30);
+                } else {
+                    self.emit_sat_u32(W15, W17, bits, W30);
+                }
+                self.e.bfm(false, W16, W15, 16, 15);
+                self.e.orr_shifted(false, W25, W25, W17, Shift::Lsl, 0);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out[0], W16);
+                self.store_u32(out[1], W25);
+            }
+            Op::QArith { op: q_op, rm, rn } => {
+                self.emit_qarith(q_op, rm, rn, out[0], out[1]);
+            }
+            Op::Par {
+                op: par_op,
+                kind,
+                rn,
+                rm,
+            } => {
+                self.emit_par(par_op, kind, rn, rm, out[0], out[1]);
+            }
+            Op::Sel { rn, rm, ge } => {
+                self.load_u32(W15, rn);
+                self.load_u32(W16, rm);
+                self.load_u32(W17, ge);
+                self.e.mrs(X26, SysReg::Nzcv);
+                self.e.mov_imm32(W25, 0);
+                for i in 0..4u32 {
+                    self.e
+                        .ands_imm(false, WZR, W17, 1u64 << (16 + i))
+                        .expect("ge bit");
+                    self.e.csel(false, W30, W15, W16, A64Cond::Ne);
+                    if i > 0 {
+                        self.e.lsr_imm(false, W30, W30, 8 * i);
+                    }
+                    self.e.bfm(false, W25, W30, (32 - 8 * i) % 32, 7);
+                }
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out[0], W25);
+            }
+            Op::Usad8(x, y) => {
+                self.load_u32(W15, x);
+                self.load_u32(W16, y);
+                self.e.mrs(X26, SysReg::Nzcv);
+                self.e.mov_imm32(W25, 0);
+                for i in 0..4u32 {
+                    self.e.ubfm(false, W17, W15, 8 * i, 8 * i + 7);
+                    self.e.ubfm(false, W30, W16, 8 * i, 8 * i + 7);
+                    self.e.subs_shifted(false, W17, W17, W30, Shift::Lsl, 0);
+                    self.e.csneg(false, W17, W17, W17, A64Cond::Pl);
+                    self.e.add_reg(false, W25, W25, W17);
+                }
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out[0], W25);
+            }
+            Op::MulHalf {
+                n_top,
+                m_top,
+                rn,
+                rm,
+                ra,
+            } => {
+                self.load_u32(W15, rn);
+                let (nl, nh) = if n_top { (16, 31) } else { (0, 15) };
+                self.e.sbfm(true, X15, X15, nl, nh);
+                self.load_u32(W16, rm);
+                let (ml, mh) = if m_top { (16, 31) } else { (0, 15) };
+                self.e.sbfm(true, X16, X16, ml, mh);
+                self.e.mul(true, X15, X15, X16);
+                if let Some(a) = ra {
+                    self.load_u32(W16, a);
+                    self.e.sbfm(true, X16, X16, 0, 31);
+                    self.e.add_reg(true, X15, X15, X16);
+                    self.emit_check_i32_overflow(X15, W25);
+                } else {
+                    self.e.mov_imm32(W25, 0);
+                }
+                self.store_u32(out[0], W15);
+                self.store_u32(out[1], W25);
+            }
+            Op::MulWord { m_top, rn, rm, ra } => {
+                self.load_u32(W15, rn);
+                self.e.sbfm(true, X15, X15, 0, 31);
+                self.load_u32(W16, rm);
+                let (ml, mh) = if m_top { (16, 31) } else { (0, 15) };
+                self.e.sbfm(true, X16, X16, ml, mh);
+                self.e.mul(true, X15, X15, X16);
+                if let Some(a) = ra {
+                    self.load_u32(W16, a);
+                    self.e.sbfm(true, X16, X16, 0, 31);
+                    self.e.add_shifted(true, X15, X15, X16, Shift::Lsl, 16);
+                }
+                self.e.asr_imm(true, X15, X15, 16);
+                if ra.is_some() {
+                    self.emit_check_i32_overflow(X15, W25);
+                } else {
+                    self.e.mov_imm32(W25, 0);
+                }
+                self.store_u32(out[0], W15);
+                self.store_u32(out[1], W25);
+            }
+            Op::MulHalfLong {
+                n_top,
+                m_top,
+                rn,
+                rm,
+                acc,
+            } => {
+                self.load_u32(W15, rn);
+                let (nl, nh) = if n_top { (16, 31) } else { (0, 15) };
+                self.e.sbfm(true, X15, X15, nl, nh);
+                self.load_u32(W16, rm);
+                let (ml, mh) = if m_top { (16, 31) } else { (0, 15) };
+                self.e.sbfm(true, X16, X16, ml, mh);
+                self.load_u64(X17, acc);
+                self.e.madd(true, X15, X15, X16, X17);
+                self.store_u64(out[0], X15);
+            }
+            Op::MulDual {
+                sub,
+                swap,
+                rn,
+                rm,
+                ra,
+            } => {
+                self.emit_dual_product(sub, swap, rn, rm);
+                if let Some(a) = ra {
+                    self.load_u32(W16, a);
+                    self.e.sbfm(true, X16, X16, 0, 31);
+                    self.e.add_reg(true, X15, X15, X16);
+                }
+                // `SMUAD` of 0x8000_8000 * 0x8000_8000 sets Q even without `ra`.
+                self.emit_check_i32_overflow(X15, W25);
+                self.store_u32(out[0], W15);
+                self.store_u32(out[1], W25);
+            }
+            Op::MulDualLong {
+                sub,
+                swap,
+                rn,
+                rm,
+                acc,
+            } => {
+                self.emit_dual_product(sub, swap, rn, rm);
+                self.load_u64(X16, acc);
+                self.e.add_reg(true, X15, X15, X16);
+                self.store_u64(out[0], X15);
+            }
+            Op::MulHigh {
+                sub,
+                round,
+                rn,
+                rm,
+                ra,
+            } => {
+                self.load_u32(W15, rn);
+                self.load_u32(W16, rm);
+                self.e.smaddl(X15, W15, W16, XZR);
+                if let Some(a) = ra {
+                    self.load_u32(W16, a);
+                    self.e.lsl_imm(true, X16, X16, 32);
+                    if sub {
+                        self.e.sub_reg(true, X15, X16, X15);
+                    } else {
+                        self.e.add_reg(true, X15, X16, X15);
+                    }
+                } else if sub {
+                    self.e.sub_reg(true, X15, XZR, X15);
+                }
+                if round {
+                    self.e.mov_imm32(W16, 0x8000_0000);
+                    self.e.add_reg(true, X15, X15, X16);
+                }
+                self.e.lsr_imm(true, X15, X15, 32);
+                self.store_u32(out[0], W15);
+            }
+            Op::Umaal { rn, rm, lo, hi } => {
+                self.load_u32(W15, rn);
+                self.load_u32(W16, rm);
+                self.load_u32(W17, lo);
+                self.load_u32(W25, hi);
+                self.e.umaddl(X15, W15, W16, X17);
+                self.e.add_reg(true, X15, X15, X25);
+                self.store_u64(out[0], X15);
+            }
+            // ---- VFP scalar ops ----
+            Op::GetS(n) => {
+                self.e.umov(4, W15, VReg(n / 4), u32::from(n % 4));
+                self.store_u32(out[0], W15);
+            }
+            Op::SetS(n, val) => {
+                self.load_u32(W15, val);
+                self.e.ins_gp(4, VReg(n / 4), u32::from(n % 4), W15);
+            }
+            Op::GetD(n) => {
+                self.e.umov(8, X15, VReg(n / 2), u32::from(n % 2));
+                self.store_u64(out[0], X15);
+            }
+            Op::SetD(n, val) => {
+                self.load_u64(X15, val);
+                self.e.ins_gp(8, VReg(n / 2), u32::from(n % 2), X15);
+            }
+            Op::Bitcast(val) => {
+                if self.alloc.get(val).lanes == 2 {
+                    self.load_u64(X15, val);
+                    self.store_u64(out[0], X15);
+                } else {
+                    self.load_u32(W15, val);
+                    self.store_u32(out[0], W15);
+                }
+            }
+            Op::FUn {
+                op: un_op,
+                size,
+                value,
+            } => {
+                let is_f64 = size == FpSize::F64;
+                if un_op == FUnOp::Sqrt {
+                    self.ensure_fp_mode(FpMode::Vfp);
+                }
+                self.load_fp(is_f64, V30, value);
+                match un_op {
+                    FUnOp::Abs => self.e.fabs(is_f64, V30, V30),
+                    FUnOp::Neg => self.e.fneg(is_f64, V30, V30),
+                    FUnOp::Sqrt => self.e.fsqrt(is_f64, V30, V30),
+                }
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::FBin {
+                op: bin_op,
+                size,
+                a,
+                b,
+            } => {
+                let is_f64 = size == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_fp(is_f64, V30, a);
+                self.load_fp(is_f64, V31, b);
+                match bin_op {
+                    FBinOp::Add => self.e.fadd(is_f64, V30, V30, V31),
+                    FBinOp::Sub => self.e.fsub(is_f64, V30, V30, V31),
+                    FBinOp::Mul => self.e.fmul(is_f64, V30, V30, V31),
+                    FBinOp::Div => self.e.fdiv(is_f64, V30, V30, V31),
+                    FBinOp::MaxNm => self.e.fmaxnm(is_f64, V30, V30, V31),
+                    FBinOp::MinNm => self.e.fminnm(is_f64, V30, V30, V31),
+                }
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::FMulAdd { size, addend, a, b } => {
+                let is_f64 = size == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_fp(is_f64, V29, addend);
+                self.load_fp(is_f64, V30, a);
+                self.load_fp(is_f64, V31, b);
+                self.e.fmadd(is_f64, V30, V30, V31, V29);
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::FCmp {
+                size,
+                signalling,
+                a,
+                b,
+            } => {
+                let is_f64 = size == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.e.mrs(X26, SysReg::Nzcv);
+                self.load_fp(is_f64, V30, a);
+                self.load_fp(is_f64, V31, b);
+                self.e.fcmp(is_f64, V30, V31, signalling);
+                self.e.mrs(X15, SysReg::Nzcv);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out[0], W15);
+            }
+            Op::FCvt { to, value } => {
+                self.ensure_fp_mode(FpMode::Vfp);
+                let to_f64 = to == FpSize::F64;
+                self.load_fp(!to_f64, V30, value);
+                let (from_opc, to_opc) = if to_f64 { (0, 1) } else { (1, 0) };
+                self.e.fcvt(from_opc, to_opc, V30, V30);
+                self.store_fp(to_f64, out[0], V30);
+            }
+            Op::FRint {
+                size,
+                rounding,
+                exact,
+                value,
+            } => {
+                let is_f64 = size == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_fp(is_f64, V30, value);
+                match (rounding, exact) {
+                    (FpRounding::Fpscr, true) => self.e.frintx(is_f64, V30, V30),
+                    (FpRounding::Fpscr, false) => self.e.frinti(is_f64, V30, V30),
+                    (FpRounding::TiesEven, _) => self.e.frintn(is_f64, V30, V30),
+                    (FpRounding::PlusInf, _) => self.e.frintp(is_f64, V30, V30),
+                    (FpRounding::MinusInf, _) => self.e.frintm(is_f64, V30, V30),
+                    (FpRounding::Zero, _) => self.e.frintz(is_f64, V30, V30),
+                    (FpRounding::TiesAway, _) => self.e.frinta(is_f64, V30, V30),
+                }
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::FToFixed {
+                from,
+                signed,
+                bits,
+                frac,
+                rounding,
+                value,
+            } => {
+                self.emit_f_to_fixed(from, signed, bits, frac, rounding, value, out[0]);
+            }
+            Op::FixedToF {
+                to,
+                signed,
+                bits,
+                frac,
+                value,
+            } => {
+                let is_f64 = to == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_u32(W15, value);
+                if bits == 16 {
+                    if signed {
+                        self.e.sbfm(false, W15, W15, 0, 15);
+                    } else {
+                        self.e.ubfm(false, W15, W15, 0, 15);
+                    }
+                }
+                if frac == 0 {
+                    if signed {
+                        self.e.scvtf(false, is_f64, V30, W15);
+                    } else {
+                        self.e.ucvtf(false, is_f64, V30, W15);
+                    }
+                } else if signed {
+                    self.e.scvtf_fixed(false, is_f64, V30, W15, u32::from(frac));
+                } else {
+                    self.e.ucvtf_fixed(false, is_f64, V30, W15, u32::from(frac));
+                }
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::FToHalf { from, value } => {
+                let is_f64 = from == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_fp(is_f64, V30, value);
+                self.e.fcvt(u32::from(is_f64), 3, V30, V30);
+                self.e.umov(2, W15, V30, 0);
+                self.store_u32(out[0], W15);
+            }
+            Op::HalfToF { to, value } => {
+                let is_f64 = to == FpSize::F64;
+                self.ensure_fp_mode(FpMode::Vfp);
+                self.load_u32(W15, value);
+                self.e.ins_gp(2, V30, 0, W15);
+                self.e.fcvt(3, u32::from(is_f64), V30, V30);
+                self.store_fp(is_f64, out[0], V30);
+            }
+            Op::GetFpscr => {
+                self.e.ldr(false, W15, X19, OFF_FPSCR);
+                self.e.mrs(X16, SysReg::Fpsr);
+                self.e.mov_imm32(W17, FPSCR_CUMULATIVE);
+                self.e.and_shifted(false, W16, W16, W17, Shift::Lsl, 0);
+                self.e.bic_shifted(false, W15, W15, W17, Shift::Lsl, 0);
+                self.e.orr_shifted(false, W15, W15, W16, Shift::Lsl, 0);
+                self.e.str(false, W15, X19, OFF_FPSCR);
+                self.store_u32(out[0], W15);
+            }
+            Op::SetFpscr(val) => {
+                self.load_u32(W15, val);
+                self.e.mov_imm32(W16, FPSCR_MASK);
+                self.e.and_shifted(false, W15, W15, W16, Shift::Lsl, 0);
+                self.e.str(false, W15, X19, OFF_FPSCR);
+                self.e
+                    .and_imm(false, W16, W15, 0x07C0_0000)
+                    .expect("fpcr mask");
+                self.e.msr(SysReg::Fpcr, X16);
+                self.e.mov_imm32(W16, FPSCR_CUMULATIVE);
+                self.e.and_shifted(false, W16, W15, W16, Shift::Lsl, 0);
+                self.e.msr(SysReg::Fpsr, X16);
+                self.fp_mode = FpMode::Vfp;
+            }
+            Op::SetFpscrNzcv(val) => {
+                self.load_u32(W15, val);
+                self.e.ldr(false, W16, X19, OFF_FPSCR);
+                self.e
+                    .and_imm(false, W16, W16, 0x0FFF_FFFF)
+                    .expect("keep non-nzcv");
+                self.e.orr_shifted(false, W16, W16, W15, Shift::Lsl, 0);
+                self.e.str(false, W16, X19, OFF_FPSCR);
+            }
             other => {
                 return Err(CodegenError::UnsupportedOp {
                     key: self.key,
@@ -1019,6 +1518,338 @@ impl BlockCx<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Clamps signed 32-bit `val` to `[-(1<<(bits-1)), (1<<(bits-1))-1]`. Caller must save `NZCV`.
+    fn emit_sat_s32(&mut self, val: Reg, sat_out: Reg, bits: u8, tmp: Reg) {
+        let max = ((1i32 << (bits - 1)) - 1) as u32;
+        let min = (-(1i32 << (bits - 1))) as u32;
+        self.e.mov_imm32(tmp, max);
+        self.e.cmp_reg(false, val, tmp);
+        self.e.cset(false, sat_out, A64Cond::Gt);
+        self.e.csel(false, val, tmp, val, A64Cond::Gt);
+        self.e.mov_imm32(tmp, min);
+        self.e.cmp_reg(false, val, tmp);
+        self.e.csel(false, val, tmp, val, A64Cond::Lt);
+        self.e.cset(false, tmp, A64Cond::Lt);
+        self.e
+            .orr_shifted(false, sat_out, sat_out, tmp, Shift::Lsl, 0);
+    }
+
+    /// Clamps signed 32-bit `val` to `[0, (1<<bits)-1]` (`bits` in `0..=31`). Caller must save `NZCV`.
+    fn emit_sat_u32(&mut self, val: Reg, sat_out: Reg, bits: u8, tmp: Reg) {
+        let max = if bits == 0 { 0 } else { (1u32 << bits) - 1 };
+        self.e.mov_imm32(tmp, max);
+        self.e.cmp_reg(false, val, tmp);
+        self.e.cset(false, sat_out, A64Cond::Gt);
+        self.e.csel(false, val, tmp, val, A64Cond::Gt);
+        self.e.cmp_imm(false, val, 0);
+        self.e.csel(false, val, WZR, val, A64Cond::Lt);
+        self.e.cset(false, tmp, A64Cond::Lt);
+        self.e
+            .orr_shifted(false, sat_out, sat_out, tmp, Shift::Lsl, 0);
+    }
+
+    /// Clamps signed 64-bit `val` to signed 32-bit range. Caller must save `NZCV`.
+    fn emit_sat_s64_to_i32(&mut self, val: Reg, sat_out: Reg, tmp: Reg, tmp2: Reg) {
+        self.e.mov_imm64(tmp, 0x7FFF_FFFF);
+        self.e.cmp_reg(true, val, tmp);
+        self.e.cset(false, sat_out, A64Cond::Gt);
+        self.e.csel(true, val, tmp, val, A64Cond::Gt);
+        self.e.mov_imm64(tmp, (-0x8000_0000i64) as u64);
+        self.e.cmp_reg(true, val, tmp);
+        self.e.csel(true, val, tmp, val, A64Cond::Lt);
+        self.e.cset(false, tmp2, A64Cond::Lt);
+        self.e
+            .orr_shifted(false, sat_out, sat_out, tmp2, Shift::Lsl, 0);
+    }
+
+    /// Sets `sat_out` (0 or 1) if signed 64-bit `val` does not fit in signed 32-bit. Preserves `NZCV`.
+    fn emit_check_i32_overflow(&mut self, val: Reg, sat_out: Reg) {
+        self.e.sbfm(true, X17, val, 0, 31);
+        self.e.mrs(X26, SysReg::Nzcv);
+        self.e.cmp_reg(true, val, X17);
+        self.e.cset(false, sat_out, A64Cond::Ne);
+        self.e.msr(SysReg::Nzcv, X26);
+    }
+
+    fn emit_qarith(&mut self, op: QOp, rm: Value, rn: Value, out_val: Slot, out_sat: Slot) {
+        self.load_u32(W15, rn);
+        self.load_u32(W16, rm);
+        self.e.mrs(X26, SysReg::Nzcv);
+        self.e.sbfm(true, X15, X15, 0, 31);
+        self.e.sbfm(true, X16, X16, 0, 31);
+        match op {
+            QOp::Add => {
+                self.e.add_reg(true, X15, X16, X15);
+                self.emit_sat_s64_to_i32(X15, W25, X17, W30);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out_val, W15);
+                self.store_u32(out_sat, W25);
+            }
+            QOp::Sub => {
+                self.e.sub_reg(true, X15, X16, X15);
+                self.emit_sat_s64_to_i32(X15, W25, X17, W30);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out_val, W15);
+                self.store_u32(out_sat, W25);
+            }
+            QOp::DAdd | QOp::DSub => {
+                self.e.add_reg(true, X15, X15, X15);
+                self.emit_sat_s64_to_i32(X15, W25, X17, W30);
+                if op == QOp::DAdd {
+                    self.e.add_reg(true, X16, X16, X15);
+                } else {
+                    self.e.sub_reg(true, X16, X16, X15);
+                }
+                self.emit_sat_s64_to_i32(X16, W15, X17, W30);
+                self.e.orr_shifted(false, W25, W25, W15, Shift::Lsl, 0);
+                self.e.msr(SysReg::Nzcv, X26);
+                self.store_u32(out_val, W16);
+                self.store_u32(out_sat, W25);
+            }
+        }
+    }
+
+    fn emit_par(
+        &mut self,
+        op: ParOp,
+        kind: ParKind,
+        rn: Value,
+        rm: Value,
+        out_val: Slot,
+        out_ge: Slot,
+    ) {
+        let signed = matches!(kind, ParKind::S | ParKind::Q | ParKind::Sh);
+        let (bits, lanes) = match op {
+            ParOp::Add8 | ParOp::Sub8 => (8u32, 4u32),
+            _ => (16u32, 2u32),
+        };
+        let needs_nzcv = matches!(kind, ParKind::Q | ParKind::Uq);
+        if needs_nzcv {
+            self.e.mrs(X26, SysReg::Nzcv);
+        }
+        self.e.mov_imm32(W30, 0);
+        self.e.mov_imm32(W25, 0);
+        for i in 0..lanes {
+            let (j, add) = match op {
+                ParOp::Add16 | ParOp::Add8 => (i, true),
+                ParOp::Sub16 | ParOp::Sub8 => (i, false),
+                ParOp::Asx => (1 - i, i == 1),
+                ParOp::Sax => (1 - i, i == 0),
+            };
+            self.load_u32(W15, rn);
+            self.load_u32(W16, rm);
+            let (n_lsb, n_msb) = (bits * i, bits * i + bits - 1);
+            let (m_lsb, m_msb) = (bits * j, bits * j + bits - 1);
+            if signed {
+                self.e.sbfm(false, W15, W15, n_lsb, n_msb);
+                self.e.sbfm(false, W16, W16, m_lsb, m_msb);
+            } else {
+                self.e.ubfm(false, W15, W15, n_lsb, n_msb);
+                self.e.ubfm(false, W16, W16, m_lsb, m_msb);
+            }
+            if add {
+                self.e.add_reg(false, W15, W15, W16);
+            } else {
+                self.e.sub_reg(false, W15, W15, W16);
+            }
+            match kind {
+                ParKind::S => {
+                    self.e.mvn(false, W17, W15);
+                    self.e.lsr_imm(false, W17, W17, 31);
+                }
+                ParKind::U if add => {
+                    self.e.ubfm(false, W17, W15, bits, bits);
+                }
+                ParKind::U => {
+                    self.e.mvn(false, W17, W15);
+                    self.e.lsr_imm(false, W17, W17, 31);
+                }
+                ParKind::Q | ParKind::Uq | ParKind::Sh | ParKind::Uh => {}
+            }
+            if matches!(kind, ParKind::S | ParKind::U) {
+                if bits == 8 {
+                    self.e.orr_shifted(false, W25, W25, W17, Shift::Lsl, 16 + i);
+                } else {
+                    self.e.add_shifted(false, W17, W17, W17, Shift::Lsl, 1);
+                    self.e
+                        .orr_shifted(false, W25, W25, W17, Shift::Lsl, 16 + 2 * i);
+                }
+            }
+            match kind {
+                ParKind::S | ParKind::U => {}
+                ParKind::Sh | ParKind::Uh => self.e.asr_imm(false, W15, W15, 1),
+                ParKind::Q => self.emit_sat_s32(W15, W17, bits as u8, W16),
+                ParKind::Uq => self.emit_sat_u32(W15, W17, bits as u8, W16),
+            }
+            self.e.bfm(false, W30, W15, (32 - bits * i) % 32, bits - 1);
+        }
+        if needs_nzcv {
+            self.e.msr(SysReg::Nzcv, X26);
+        }
+        self.store_u32(out_val, W30);
+        self.store_u32(out_ge, W25);
+    }
+
+    /// Computes `SMUAD`/`SMUSD` intermediate 64-bit result in `X15`. Clobbers `X15`, `X16`, `X17`, `X25`.
+    fn emit_dual_product(&mut self, sub: bool, swap: bool, rn: Value, rm: Value) {
+        self.load_u32(W15, rn);
+        self.load_u32(W16, rm);
+        if swap {
+            self.e.ror_imm(false, W16, W16, 16);
+        }
+        self.e.sbfm(true, X17, X15, 0, 15);
+        self.e.sbfm(true, X25, X16, 0, 15);
+        self.e.mul(true, X17, X17, X25);
+        self.e.sbfm(true, X15, X15, 16, 31);
+        self.e.sbfm(true, X16, X16, 16, 31);
+        self.e.mul(true, X15, X15, X16);
+        if sub {
+            self.e.sub_reg(true, X15, X17, X15);
+        } else {
+            self.e.add_reg(true, X15, X17, X15);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_f_to_fixed(
+        &mut self,
+        from: FpSize,
+        signed: bool,
+        bits: u8,
+        frac: u8,
+        rounding: FpRounding,
+        value: Value,
+        out: Slot,
+    ) {
+        let is_f64 = from == FpSize::F64;
+        self.ensure_fp_mode(FpMode::Vfp);
+        self.load_fp(is_f64, V30, value);
+        if bits == 16 {
+            self.e.mrs(X25, SysReg::Fpsr);
+            self.e.mrs(X26, SysReg::Nzcv);
+            if frac == 0 {
+                self.e.fcvtzs(true, is_f64, X15, V30);
+            } else {
+                self.e.fcvtzs_fixed(true, is_f64, X15, V30, u32::from(frac));
+            }
+            let (min_val, max_val): (i64, i64) = if signed { (-32768, 32767) } else { (0, 65535) };
+            self.e.mov_imm64(X16, min_val as u64);
+            self.e.mov_imm64(X17, max_val as u64);
+            let l_hi = self.e.new_label();
+            let l_lo = self.e.new_label();
+            let l_done = self.e.new_label();
+            self.e.cmp_reg(true, X15, X17);
+            self.e.b_cond(A64Cond::Gt, l_hi);
+            self.e.cmp_reg(true, X15, X16);
+            self.e.b_cond(A64Cond::Lt, l_lo);
+            self.e.b(l_done);
+            self.e.bind(l_hi);
+            self.e.mov_reg(true, X15, X17);
+            self.e.orr_imm(true, X25, X25, 1).expect("IOC bit");
+            self.e.msr(SysReg::Fpsr, X25);
+            self.e.b(l_done);
+            self.e.bind(l_lo);
+            self.e.mov_reg(true, X15, X16);
+            self.e.orr_imm(true, X25, X25, 1).expect("IOC bit");
+            self.e.msr(SysReg::Fpsr, X25);
+            self.e.bind(l_done);
+            self.e.msr(SysReg::Nzcv, X26);
+            self.store_u32(out, W15);
+            return;
+        }
+        if frac > 0 {
+            if signed {
+                self.e
+                    .fcvtzs_fixed(false, is_f64, W15, V30, u32::from(frac));
+            } else {
+                self.e
+                    .fcvtzu_fixed(false, is_f64, W15, V30, u32::from(frac));
+            }
+            self.store_u32(out, W15);
+            return;
+        }
+        match rounding {
+            FpRounding::Zero => {
+                if signed {
+                    self.e.fcvtzs(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtzu(false, is_f64, W15, V30);
+                }
+            }
+            FpRounding::TiesAway => {
+                if signed {
+                    self.e.fcvtas(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtau(false, is_f64, W15, V30);
+                }
+            }
+            FpRounding::TiesEven => {
+                if signed {
+                    self.e.fcvtns(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtnu(false, is_f64, W15, V30);
+                }
+            }
+            FpRounding::PlusInf => {
+                if signed {
+                    self.e.fcvtps(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtpu(false, is_f64, W15, V30);
+                }
+            }
+            FpRounding::MinusInf => {
+                if signed {
+                    self.e.fcvtms(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtmu(false, is_f64, W15, V30);
+                }
+            }
+            FpRounding::Fpscr => {
+                // `VCVTR`: dispatch on FPCR.RMode (bits 23:22) without modifying NZCV.
+                let l_rn = self.e.new_label();
+                let l_rp = self.e.new_label();
+                let l_rm = self.e.new_label();
+                let l_done = self.e.new_label();
+                self.e.mrs(X16, SysReg::Fpcr);
+                self.e.ubfm(false, W16, W16, 22, 23);
+                self.e.cbz(false, W16, l_rn);
+                self.e.sub_imm(false, W16, W16, 1);
+                self.e.cbz(false, W16, l_rp);
+                self.e.sub_imm(false, W16, W16, 1);
+                self.e.cbz(false, W16, l_rm);
+                // RMode == 3: Toward zero.
+                if signed {
+                    self.e.fcvtzs(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtzu(false, is_f64, W15, V30);
+                }
+                self.e.b(l_done);
+                self.e.bind(l_rn);
+                if signed {
+                    self.e.fcvtns(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtnu(false, is_f64, W15, V30);
+                }
+                self.e.b(l_done);
+                self.e.bind(l_rp);
+                if signed {
+                    self.e.fcvtps(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtpu(false, is_f64, W15, V30);
+                }
+                self.e.b(l_done);
+                self.e.bind(l_rm);
+                if signed {
+                    self.e.fcvtms(false, is_f64, W15, V30);
+                } else {
+                    self.e.fcvtmu(false, is_f64, W15, V30);
+                }
+                self.e.bind(l_done);
+            }
+        }
+        self.store_u32(out, W15);
     }
 
     fn emit_shift_reg(
