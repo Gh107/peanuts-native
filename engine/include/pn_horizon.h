@@ -295,6 +295,10 @@
  */
 #define PN_KEY_STEPS (1 << 20)
 
+#define PN_REC_STICK_STEP 2
+
+#define PN_REC_TOUCH_STEP 5
+
 /**
  * How many languages the console has.
  */
@@ -1904,6 +1908,77 @@ typedef void (*PnKeyDiagFn)(enum PnKeyDiagKind kind, const char *token, size_t t
  * Callback invoked for each expanded step. Returning `false` stops parsing and reports [`PnKeyDiagKind::Overflow`].
  */
 typedef bool (*PnKeyEmitFn)(const struct PnKeyStep *step, void *ctx);
+
+/**
+ * Recording units are hundredths of stick travel and thousandths of touch position.
+ */
+typedef struct PnRecordedInput {
+    uint64_t btn;
+    int32_t q[4];
+    int32_t touch;
+    int32_t tx;
+    int32_t ty;
+} PnRecordedInput;
+
+/**
+ * Snapshot of a co-op node's room state captured under the node's lock.
+ */
+typedef struct PnLocalRoomSnap {
+    /**
+     * LDN state (`COOP_LS_*`).
+     */
+    int ls;
+    /**
+     * Disconnect reason (`COOP_DR_*`).
+     */
+    int reason;
+    /**
+     * Own node index (`0..7`).
+     */
+    int self_node;
+    /**
+     * Nonzero when `info` holds a live `NetworkInfo` (`AP_CREATED` or `STATION_CONNECTED` with `have_info`).
+     */
+    int have;
+    /**
+     * Nonzero while an auto node's game is browsing for rooms.
+     */
+    int browse;
+    /**
+     * Configured co-op role (`COOP_ROLE_*`).
+     */
+    int role;
+    /**
+     * Bound host port (`coop_port`), or `0` when not hosting.
+     */
+    uint16_t port;
+    /**
+     * Raw `0x480`-byte `NetworkInfo` (valid only when `have != 0`).
+     */
+    uint8_t info[PN_LOCAL_NETINFO_LEN];
+} PnLocalRoomSnap;
+
+/**
+ * Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
+ */
+typedef struct PnLocalHostList {
+    /**
+     * Number of parsed entries (`0..=PN_LOCAL_HOSTS_MAX`).
+     */
+    int count;
+    /**
+     * NUL-terminated service names (`names[i]` is valid for `i < count`).
+     */
+    char names[PN_LOCAL_HOSTS_MAX][PN_LOCAL_HOST_NAME_CAP];
+    /**
+     * Host-order IPv4 addresses.
+     */
+    uint32_t ips[PN_LOCAL_HOSTS_MAX];
+    /**
+     * Control ports (`1..=65535`).
+     */
+    uint16_t ports[PN_LOCAL_HOSTS_MAX];
+} PnLocalHostList;
 
 /**
  * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
@@ -3866,6 +3941,21 @@ void pn_hz_keys_sort_steps(struct PnKeyStep *steps,
  */
 bool pn_hz_keys_all_framed(const struct PnKeyStep *steps,
                            size_t count);
+
+bool pn_hz_rec_idle(const struct PnRecordedInput *s);
+
+/**
+ * Suppress sub-step motion but always preserve a departure from or return to centre.
+ */
+bool pn_hz_rec_same(const struct PnRecordedInput *a, const struct PnRecordedInput *b);
+
+/**
+ * Use the parser's own button names. Never return a truncated token.
+ *
+ * # Safety
+ * A non-null out must hold cap initialized writable bytes disjoint from s.
+ */
+bool pn_hz_rec_keys(const struct PnRecordedInput *s, char *out, size_t cap);
 
 /**
  * The language a tag asks for, its place in the list; -1 when the console has none for it.

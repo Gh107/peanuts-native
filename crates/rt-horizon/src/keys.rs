@@ -514,6 +514,138 @@ pub unsafe extern "C" fn pn_hz_keys_all_framed(steps: *const PnKeyStep, count: u
     all_framed(slice)
 }
 
+/// Recording units are hundredths of stick travel and thousandths of touch position.
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct PnRecordedInput {
+    pub btn: u64,
+    pub q: [i32; 4],
+    pub touch: i32,
+    pub tx: i32,
+    pub ty: i32,
+}
+
+pub const PN_REC_STICK_STEP: u32 = 2;
+pub const PN_REC_TOUCH_STEP: u32 = 5;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_rec_idle(s: &PnRecordedInput) -> bool {
+    s.btn == 0 && s.q == [0; 4] && s.touch == 0
+}
+
+/// Suppress sub-step motion but always preserve a departure from or return to centre.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_rec_same(a: &PnRecordedInput, b: &PnRecordedInput) -> bool {
+    a.btn == b.btn
+        && a.touch == b.touch
+        && (a.touch == 0
+            || (a.tx.abs_diff(b.tx) < PN_REC_TOUCH_STEP && a.ty.abs_diff(b.ty) < PN_REC_TOUCH_STEP))
+        && a.q
+            .iter()
+            .zip(b.q)
+            .all(|(&x, y)| (x == 0) == (y == 0) && x.abs_diff(y) < PN_REC_STICK_STEP)
+}
+
+fn record_keys(s: &PnRecordedInput, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Write;
+    let cap = buf.len();
+    let mut dst = buf;
+    let mut sep = "";
+    for (i, name) in KEY_NAMES.iter().enumerate() {
+        if s.btn & (1 << i) != 0 {
+            dst.write_all(sep.as_bytes())?;
+            dst.write_all(name)?;
+            sep = "+";
+        }
+    }
+    if s.btn & BTN_SHAKE != 0 {
+        write!(dst, "{sep}Shake")?;
+        sep = "+";
+    }
+    for (label, q) in ["L", "R"].into_iter().zip(s.q.chunks_exact(2)) {
+        if q != [0, 0] {
+            write!(
+                dst,
+                "{sep}{label}{:.2}/{:.2}",
+                f64::from(q[0]) / 100.0,
+                f64::from(q[1]) / 100.0
+            )?;
+            sep = "+";
+        }
+    }
+    if s.touch != 0 {
+        write!(
+            dst,
+            "{sep}T{:.3}x{:.3}",
+            f64::from(s.tx) / 1000.0,
+            f64::from(s.ty) / 1000.0
+        )?;
+    }
+    dst.write_all(&[0])?;
+    Ok(cap - dst.len() - 1)
+}
+
+/// Use the parser's own button names. Never return a truncated token.
+///
+/// # Safety
+/// A non-null out must hold cap initialized writable bytes disjoint from s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_rec_keys(s: &PnRecordedInput, out: *mut c_char, cap: usize) -> bool {
+    if out.is_null() || cap == 0 {
+        return false;
+    }
+    // SAFETY: the caller provides the full output buffer.
+    let buf = unsafe { std::slice::from_raw_parts_mut(out.cast::<u8>(), cap) };
+    if record_keys(s, buf).is_ok() {
+        return true;
+    }
+    buf[0] = 0;
+    false
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+    #[test]
+    fn held_sticks_ignore_noise_but_centre_is_exact() {
+        let mut a = PnRecordedInput::default();
+        let mut b = a;
+        assert!(pn_hz_rec_idle(&a));
+        b.q[1] = 1;
+        assert!(!pn_hz_rec_same(&a, &b));
+        a.q[1] = 2;
+        assert!(pn_hz_rec_same(&a, &b));
+        a.q[1] = 3;
+        assert!(!pn_hz_rec_same(&a, &b));
+        b = a;
+        a.touch = 1;
+        b.touch = 1;
+        b.tx = 4;
+        assert!(pn_hz_rec_same(&a, &b));
+        b.tx = 5;
+        assert!(!pn_hz_rec_same(&a, &b));
+    }
+    #[test]
+    fn recording_uses_fixed_decimal_keys_and_a_terminator() {
+        let s = PnRecordedInput {
+            btn: 1 | 1 << 9 | BTN_SHAKE,
+            q: [50, -25, 0, 100],
+            touch: 1,
+            tx: 250,
+            ty: 750,
+        };
+        let mut out = [0xff; 160];
+        let n = record_keys(&s, &mut out).unwrap();
+        assert_eq!(
+            &out[..=n],
+            b"A+ZR+Shake+L0.50/-0.25+R0.00/1.00+T0.250x0.750\0"
+        );
+        // SAFETY: the shortened capacity is within out.
+        assert!(!unsafe { pn_hz_rec_keys(&s, out.as_mut_ptr().cast(), n) });
+        assert_eq!(out[0], 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
