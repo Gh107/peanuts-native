@@ -979,6 +979,7 @@ int vka_queue_idle(void) {
     gate_cw_leave(cs);
     vka_worker_cpu_wait_end(cw);
     if (r) {
+        if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("queue idle: timeline");
         VRED("queue idle: fence %llu not reached in %.1f s (%d): not waited for", (unsigned long long)q, vka_hang_ns() / 1e9, r);
         return 0;
     }
@@ -986,10 +987,13 @@ int vka_queue_idle(void) {
         pthread_mutex_lock(&V.qmu);
         int closed = vka_hung() || vka_gate_pending();   // (after a hang a gate counts as open though nothing opened it)
         if (!closed)
-            vk.vkQueueWaitIdle(V.q);
+            r = vk.vkQueueWaitIdle(V.q);
         pthread_mutex_unlock(&V.qmu);
-        if (!closed)
-            return 1;
+        if (!closed) {
+            if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkQueueWaitIdle");
+            if (r) VRED("vkQueueWaitIdle returned %d", r);
+            return r == VK_SUCCESS;
+        }
         if (vka_hung() || now_ns() - t0 > vka_hang_ns()) {
             VRED("queue idle: a GPU wait for the CPU did not end in %.1f s: not waited for", (now_ns() - t0) / 1e9);
             return 0;

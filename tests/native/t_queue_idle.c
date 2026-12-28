@@ -13,7 +13,13 @@
 static struct { VkDevice dev; VkQueue q; VkSemaphore tl; uint64_t tl_queued; pthread_mutex_t qmu; } V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
 static uint64_t reserved, gpu, now, blocked;   // the last fence reserved, what the GPU has done, the clock, the fence a CPU thread waits for
 static int coming, gates, stuck, idles;        // gated submissions still to come in, closed gates, whether they stay closed, vkQueueWaitIdle calls
-static VkResult answer;
+static VkResult answer, idle_answer;
+static int losses;
+static void vka_device_lost(const char *what) {
+    assert(!pthread_mutex_trylock(&V.qmu));
+    pthread_mutex_unlock(&V.qmu);
+    losses++;
+}
 static uint64_t now_ns(void) { return now; }
 static uint64_t vka_fence_queued(void) { return V.tl_queued; }
 static uint64_t vka_fence_last(void) { return reserved; }
@@ -38,7 +44,7 @@ static VkResult wait_idle(VkQueue q) {
     (void)q, idles++;
     assert(pthread_mutex_trylock(&V.qmu));
     if (gates || hung) puts("the queue waits at a gate while its lock is held"), exit(1);
-    return VK_SUCCESS;
+    return idle_answer;
 }
 static struct { PFN_vkWaitSemaphores vkWaitSemaphores; PFN_vkQueueWaitIdle vkQueueWaitIdle; } vk = {wait_semaphores, wait_idle};
 static int gate_cw_enter(uint64_t f) { (void)f; return -1; }
@@ -55,6 +61,15 @@ int main(void) {
     assert(vka_queue_idle() == 0 && idles == 2);
     hung = gates = 0, answer = VK_TIMEOUT;
     assert(vka_queue_idle() == 0 && idles == 2 && !pthread_mutex_trylock(&V.qmu));
+    pthread_mutex_unlock(&V.qmu);
+    assert(!losses);
+    answer = VK_ERROR_DEVICE_LOST;
+    assert(!vka_queue_idle() && losses == 1 && idles == 2);
+    answer = VK_SUCCESS;
+    idle_answer = VK_ERROR_DEVICE_LOST;
+    assert(!vka_queue_idle() && losses == 2 && idles == 3);
+    idle_answer = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(!vka_queue_idle() && losses == 2 && idles == 4);
     puts("the queue is idle, and its lock was never held over a gate");
     return 0;
 }

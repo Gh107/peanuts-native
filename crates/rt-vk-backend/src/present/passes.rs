@@ -409,7 +409,41 @@ unsafe fn turn_code(host: &PnVkbPresentHost) -> [&'static [u32]; 2] {
     ]
 }
 
+// Keep the old format and handle together until earlier presents finish.
+pub(super) fn retire_pipeline(
+    pipeline: &mut u64,
+    idle: impl FnOnce() -> bool,
+    destroy: impl FnOnce(u64),
+) -> bool {
+    if *pipeline != 0 {
+        if !idle() {
+            return false;
+        }
+        destroy(std::mem::take(pipeline));
+    }
+    true
+}
+
+#[test]
+fn format_change_retries_after_a_failed_wait() {
+    let mut pipeline = 42;
+    let mut dropped = Vec::new();
+    for idle in [false, true, true] {
+        assert_eq!(
+            retire_pipeline(&mut pipeline, || idle, |p| dropped.push(p)),
+            idle
+        );
+        assert_eq!(pipeline, if idle { 0 } else { 42 });
+        assert_eq!(dropped.len(), usize::from(idle));
+    }
+    assert_eq!(dropped, [42]);
+}
+
 impl Turned {
+    pub(super) fn waiting_for_format(&self, format: i32) -> bool {
+        matches!(self.state, State::Ready(old) if old != format)
+    }
+
     pub fn failed(&self) -> bool {
         self.state == State::Failed
     }
@@ -433,9 +467,12 @@ impl Turned {
             }
             State::Ready(_) => {}
         }
-        if self.pipeline != 0 {
-            gpu.queue_idle(); // a new swapchain format: no copy in flight
-            gpu.destroy_pipeline(std::mem::take(&mut self.pipeline));
+        if !retire_pipeline(
+            &mut self.pipeline,
+            || gpu.queue_idle(),
+            |p| gpu.destroy_pipeline(p),
+        ) {
+            return false;
         }
         match self.pipeline(gpu, host, format, false) {
             Ok(made) => {
@@ -581,9 +618,12 @@ impl<K: OnePass> Scaler<K> {
             }
             State::Ready(_) => {}
         }
-        if self.pipeline != 0 {
-            gpu.queue_idle(); // a new swapchain format: no pass in flight
-            gpu.destroy_pipeline(std::mem::take(&mut self.pipeline));
+        if !retire_pipeline(
+            &mut self.pipeline,
+            || gpu.queue_idle(),
+            |p| gpu.destroy_pipeline(p),
+        ) {
+            return false;
         }
         let Some(made) = gpu.scaler_pipeline(K::NAME, K::CODE, format, self.kit.layout) else {
             self.state = State::Failed;
@@ -798,9 +838,12 @@ impl Fsr {
             }
             State::Ready(_) => {}
         }
-        if self.rcas != 0 {
-            gpu.queue_idle(); // a new swapchain format: no pass in flight
-            gpu.destroy_pipeline(std::mem::take(&mut self.rcas));
+        if !retire_pipeline(
+            &mut self.rcas,
+            || gpu.queue_idle(),
+            |p| gpu.destroy_pipeline(p),
+        ) {
+            return false;
         }
         if self.easu_only != 0 {
             gpu.destroy_pipeline(std::mem::take(&mut self.easu_only));
