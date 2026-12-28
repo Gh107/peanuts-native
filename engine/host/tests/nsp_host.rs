@@ -3,3 +3,4 @@
 #[path = "../../../crates/rt-horizon/src/nsp/mod.rs"]
 mod nsp;
 mod nup_host;
+use nup_host::romfs_image;

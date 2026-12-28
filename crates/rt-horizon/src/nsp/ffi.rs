@@ -130,8 +130,4 @@ unsafe extern "C" {
     pub fn nx_node_free(root: *mut Node);
     pub fn free(p: *mut c_void);
     pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    #[cfg_attr(target_os = "android", link_name = "__errno")]
-    #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    pub fn errno_ptr() -> *mut i32;
 }

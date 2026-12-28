@@ -183,7 +183,7 @@ else()
       COMMAND ${NX_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${NUP_HOST_RS} -o ${NUP_HOST_LIB}
       DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/engine/host/tests/nup_host.rs
               ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
-              ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
+              ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
               ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs
               ${NSP_ROOT}/crates/rt-horizon/src/save_sync.rs
               ${NSP_ROOT}/crates/rt-horizon/src/save_sync/bundle.rs ${NSP_ROOT}/crates/rt-horizon/src/save_sync/sync.rs VERBATIM)

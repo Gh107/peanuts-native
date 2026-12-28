@@ -29,8 +29,12 @@ class Images(unittest.TestCase):
                           '    if (!m) return 1;\n'
                           '    romfs_image_close(m);\n    return 0;\n}\n')
         cls.validator = root / 'validate'
+        if not shutil.which('rustc'): raise unittest.SkipTest('rustc unavailable')
+        # the validator itself: crates/rt-horizon/src/romfs_image.rs needs no other file
+        subprocess.run(['rustc', '--edition=2024', '--crate-type=staticlib', '-C', 'panic=abort', '-O', '-o', str(root / 'libromfs_image.a'),
+                        str(REPO / 'crates/rt-horizon/src/romfs_image.rs')], cwd=REPO / 'crates', check=True)
         subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'engine/host'),
-                        str(source), '-o', str(cls.validator)], check=True)
+                        str(source), str(root / 'libromfs_image.a'), '-lpthread', '-ldl', '-lm', '-o', str(cls.validator)], check=True)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)

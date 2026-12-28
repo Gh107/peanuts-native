@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	romfs_image_close			moved	crates/rt-horizon/src/romfs_image.rs::romfs_image_close	tests/test_romfs_image_old_c.py::TestRomfsImageOldC.test_same_images_and_errors_as_the_old_c	
+function	romfs_image_open			moved	crates/rt-horizon/src/romfs_image.rs::open	tests/test_romfs_image_old_c.py::TestRomfsImageOldC.test_same_images_and_errors_as_the_old_c	
+function	romfs_image_read			moved	crates/rt-horizon/src/romfs_image.rs::romfs_image_read	tests/test_romfs_image_old_c.py::TestRomfsImageOldC.test_same_images_and_errors_as_the_old_c	
