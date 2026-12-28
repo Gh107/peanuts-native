@@ -156,7 +156,6 @@
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
     "engine/gfx/vk_android/vka_gmem.h": 40,
-    "engine/gfx/vk_android/vka_gprof.c": 104,
     "engine/gfx/vk_android/vka_guest.c": {
       "ceiling": 849,
       "platform_lines": 8,
@@ -316,8 +315,6 @@
     "engine/host/main.c": 182,
     "engine/host/motion_fusion.h": 15,
     "engine/host/nup_image.h": 389,
-    "engine/host/plat/front_android.c": 33,
-    "engine/host/plat/movie_avc_android.c": 316,
     "engine/host/plat/plat.h": {
       "ceiling": 180,
       "platform_lines": 33,
@@ -334,7 +331,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/romfs_image.h": 78,
-    "engine/host/save_sync.c": 563,
     "engine/host/save_sync.h": 47,
     "engine/host/tests/memory_profile/game_profile.h": 16,
     "engine/host/tests/memu/memu_fixtures.h": 105,
@@ -342,7 +338,6 @@
     "engine/host/tests/stub_aaudio/aaudio/AAudio.h": 26,
     "engine/host/tests/stub_aaudio/asm/sigcontext.h": 4,
     "engine/host/tests/stub_android/android/log.h": 10,
-    "engine/host/tests/stub_media/game_profile.h": 1,
     "engine/host/tests/stub_media/media/NdkMediaCodec.h": 25,
     "engine/host/tests/stub_media/media/NdkMediaFormat.h": 25,
     "engine/host/tests/t_account.c": 75,
@@ -547,7 +542,6 @@
     },
     "engine/host/tests/t_sa_align.c": 35,
     "engine/host/tests/t_save_sync.c": 223,
-    "engine/host/tests/t_save_sync_metadata.c": 103,
     "engine/host/tests/t_sf.c": 47,
     "engine/host/tests/t_shared_font.c": {
       "ceiling": 207,
@@ -677,10 +671,6 @@
     "engine/peanuts/peanuts_services.h": 59,
     "engine/peanuts/profile/game_profile_generic.h": {
       "ceiling": 96,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
-    "engine/peanuts/profile/profile_rt.c": {
-      "ceiling": 106,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/peanuts/profile/profile_rt.h": {

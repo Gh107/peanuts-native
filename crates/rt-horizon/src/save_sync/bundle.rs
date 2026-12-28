@@ -180,10 +180,10 @@ pub(super) fn pack(
         }
         Ok(s.meta)
     })();
-    if result.is_err()
-        && let Some(path) = out
-    {
-        let _ = fs::remove_file(path);
+    if result.is_err() {
+        if let Some(path) = out {
+            let _ = fs::remove_file(path);
+        }
     }
     result
 }

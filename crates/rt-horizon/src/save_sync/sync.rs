@@ -33,15 +33,16 @@ fn base(save: &Path) -> Vec<u8> {
             Ok(0) | Err(_) => return hash,
             Ok(_) => {}
         }
-        if let Some(value) = line.strip_prefix(b"base\t")
-            && value
+        if let Some(value) = line.strip_prefix(b"base\t") {
+            if value
                 .iter()
                 .take_while(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
                 .count()
                 == 32
-        {
-            hash.clear();
-            hash.extend_from_slice(&value[..32]);
+            {
+                hash.clear();
+                hash.extend_from_slice(&value[..32]);
+            }
         }
     }
 }
@@ -296,8 +297,10 @@ impl Session {
                 if suffix(&here, ".pend1").try_exists()? || suffix(&here, ".pend2").try_exists()? {
                     return Err(io::Error::other("pending save journal"));
                 }
-                if had && let Some(dir) = &kept {
-                    check(pair(self.ops.clone_tree, &here, &dir.join(name))?)?;
+                if had {
+                    if let Some(dir) = &kept {
+                        check(pair(self.ops.clone_tree, &here, &dir.join(name))?)?;
+                    }
                 }
                 let new = suffix(&here, ".new");
                 remove(&new)?;
@@ -311,8 +314,10 @@ impl Session {
                 status?;
             } else if fresh {
                 fs::rename(source, here)?;
-            } else if had && let Some(dir) = &kept {
-                fs::rename(here, dir.join(name))?;
+            } else if had {
+                if let Some(dir) = &kept {
+                    fs::rename(here, dir.join(name))?;
+                }
             }
         }
         record(&self.save, remote.hash());
