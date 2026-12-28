@@ -2,9 +2,8 @@
 // Copyright (C) 2026 davdxpx
 
 //! The AArch32 guest's shared core: the ISA types, `GuestState`, A32/T32 decoder, block builder, IR, lowering,
-//! interpreter, software FP and NEON evaluator. The artifact reader (`format`) and trampoline (`trampoline`) are not
-//! in it yet. Prepare (`arm32-xlate`) and the runtime (`rt-arm32`) both use this one definition of every
-//! instruction.
+//! interpreter, software FP, NEON evaluator, artifact reader (`format`) and AArch64 trampoline (`trampoline`).
+//! Prepare (`arm32-xlate`) and the runtime (`rt-arm32`) both use this one definition of every instruction.
 //!
 //! Layer `base`: no crate of the workspace below it (`scripts/check_crate_layers.py`).
 //!
@@ -12,6 +11,7 @@
 
 pub mod block;
 pub mod decode;
+pub mod format;
 pub mod fp;
 pub mod interp;
 pub mod ir;
@@ -19,6 +19,7 @@ pub mod isa;
 pub mod lower;
 pub mod neon;
 pub mod state;
+pub mod trampoline;
 
 pub use decode::{DecodedInsn, Op, decode_a32, decode_t32};
 pub use isa::{Cond, ExecState, ItState, Reg, ShiftKind};

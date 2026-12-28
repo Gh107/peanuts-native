@@ -1,0 +1,1076 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! AArch64 emitter encoding checks against LLVM (`clang --target=aarch64-linux-gnu` + `llvm-objdump`), plus
+//! label fixups, immediate helpers and range checks.
+
+use arm32_xlate::emit_a64::*;
+
+#[test]
+fn encodings_match_llvm() {
+    let cases: &[(u32, u32)] = &[
+        // movz w1, #0x1234, lsl #16
+        (0x52A2_4681, {
+            let mut e = Emitter::new();
+            e.movz(false, W1, 0x1234, 16);
+            e.words()[0]
+        }),
+        // movz x2, #0xABCD, lsl #48
+        (0xD2F5_79A2, {
+            let mut e = Emitter::new();
+            e.movz(true, X2, 0xABCD, 48);
+            e.words()[0]
+        }),
+        // movn w3, #0x5678
+        (0x128A_CF03, {
+            let mut e = Emitter::new();
+            e.movn(false, W3, 0x5678, 0);
+            e.words()[0]
+        }),
+        // movk x4, #0x9ABC, lsl #32
+        (0xF2D3_5784, {
+            let mut e = Emitter::new();
+            e.movk(true, X4, 0x9ABC, 32);
+            e.words()[0]
+        }),
+        // add w0, w1, #0x123
+        (0x1104_8C20, {
+            let mut e = Emitter::new();
+            e.add_imm(false, W0, W1, 0x123);
+            e.words()[0]
+        }),
+        // add x0, x1, #0x123, lsl #12
+        (0x9144_8C20, {
+            let mut e = Emitter::new();
+            e.add_imm_lsl12(true, X0, X1, 0x123);
+            e.words()[0]
+        }),
+        // adds x2, x3, #1
+        (0xB100_0462, {
+            let mut e = Emitter::new();
+            e.adds_imm(true, X2, X3, 1);
+            e.words()[0]
+        }),
+        // sub w4, w5, #0x40
+        (0x5101_00A4, {
+            let mut e = Emitter::new();
+            e.sub_imm(false, W4, W5, 0x40);
+            e.words()[0]
+        }),
+        // subs w6, w7, #8
+        (0x7100_20E6, {
+            let mut e = Emitter::new();
+            e.subs_imm(false, W6, W7, 8);
+            e.words()[0]
+        }),
+        // add w0, w1, w2, lsl #5
+        (0x0B02_1420, {
+            let mut e = Emitter::new();
+            e.add_shifted(false, W0, W1, W2, Shift::Lsl, 5);
+            e.words()[0]
+        }),
+        // adds x0, x1, x2, asr #12
+        (0xAB82_3020, {
+            let mut e = Emitter::new();
+            e.adds_shifted(true, X0, X1, X2, Shift::Asr, 12);
+            e.words()[0]
+        }),
+        // sub w3, w4, w5, lsr #3
+        (0x4B45_0C83, {
+            let mut e = Emitter::new();
+            e.sub_shifted(false, W3, W4, W5, Shift::Lsr, 3);
+            e.words()[0]
+        }),
+        // subs w3, w4, w5
+        (0x6B05_0083, {
+            let mut e = Emitter::new();
+            e.subs_shifted(false, W3, W4, W5, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // add x16, x28, w1, uxtw
+        (0x8B21_4390, {
+            let mut e = Emitter::new();
+            e.add_uxtw(X16, X28, W1, 0);
+            e.words()[0]
+        }),
+        // add x16, x28, w1, uxtw #2
+        (0x8B21_4B90, {
+            let mut e = Emitter::new();
+            e.add_uxtw(X16, X28, W1, 2);
+            e.words()[0]
+        }),
+        // adc w0, w1, w2
+        (0x1A02_0020, {
+            let mut e = Emitter::new();
+            e.adc(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // adcs w0, w1, w2
+        (0x3A02_0020, {
+            let mut e = Emitter::new();
+            e.adcs(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // sbc w0, w1, w2
+        (0x5A02_0020, {
+            let mut e = Emitter::new();
+            e.sbc(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // sbcs x0, x1, x2
+        (0xFA02_0020, {
+            let mut e = Emitter::new();
+            e.sbcs(true, X0, X1, X2);
+            e.words()[0]
+        }),
+        // and w0, w1, w2, lsl #4
+        (0x0A02_1020, {
+            let mut e = Emitter::new();
+            e.and_shifted(false, W0, W1, W2, Shift::Lsl, 4);
+            e.words()[0]
+        }),
+        // bic w0, w1, w2
+        (0x0A22_0020, {
+            let mut e = Emitter::new();
+            e.bic_shifted(false, W0, W1, W2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // orr x0, x1, x2
+        (0xAA02_0020, {
+            let mut e = Emitter::new();
+            e.orr_shifted(true, X0, X1, X2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // orn w0, w1, w2
+        (0x2A22_0020, {
+            let mut e = Emitter::new();
+            e.orn_shifted(false, W0, W1, W2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // eor x26, x26, x16
+        (0xCA10_035A, {
+            let mut e = Emitter::new();
+            e.eor_shifted(true, X26, X26, X16, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // eon w0, w1, w2
+        (0x4A22_0020, {
+            let mut e = Emitter::new();
+            e.eon_shifted(false, W0, W1, W2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // ands w0, w1, w2
+        (0x6A02_0020, {
+            let mut e = Emitter::new();
+            e.ands_shifted(false, W0, W1, W2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // bics w0, w1, w2
+        (0x6A22_0020, {
+            let mut e = Emitter::new();
+            e.bics_shifted(false, W0, W1, W2, Shift::Lsl, 0);
+            e.words()[0]
+        }),
+        // and w17, w16, #0x07C00000
+        (0x120A_1211, {
+            let mut e = Emitter::new();
+            e.and_imm(false, W17, W16, 0x07C0_0000).unwrap();
+            e.words()[0]
+        }),
+        // and w16, w16, #~1
+        (0x121F_7A10, {
+            let mut e = Emitter::new();
+            e.and_imm(false, W16, W16, 0xFFFF_FFFE).unwrap();
+            e.words()[0]
+        }),
+        // orr x0, x1, #0x5555555555555555
+        (0xB200_F020, {
+            let mut e = Emitter::new();
+            e.orr_imm(true, X0, X1, 0x5555_5555_5555_5555).unwrap();
+            e.words()[0]
+        }),
+        // eor w0, w1, #0x00FF00FF
+        (0x5200_9C20, {
+            let mut e = Emitter::new();
+            e.eor_imm(false, W0, W1, 0x00FF_00FF).unwrap();
+            e.words()[0]
+        }),
+        // ands w0, w1, #0xFF
+        (0x7200_1C20, {
+            let mut e = Emitter::new();
+            e.ands_imm(false, W0, W1, 0xFF).unwrap();
+            e.words()[0]
+        }),
+        // sbfm w0, w1, #0, #7
+        (0x1300_1C20, {
+            let mut e = Emitter::new();
+            e.sbfm(false, W0, W1, 0, 7);
+            e.words()[0]
+        }),
+        // bfm w0, w1, #24, #7
+        (0x3318_1C20, {
+            let mut e = Emitter::new();
+            e.bfm(false, W0, W1, 24, 7);
+            e.words()[0]
+        }),
+        // ubfm w0, w1, #8, #15
+        (0x5308_3C20, {
+            let mut e = Emitter::new();
+            e.ubfm(false, W0, W1, 8, 15);
+            e.words()[0]
+        }),
+        // lsl w0, w1, #5
+        (0x531B_6820, {
+            let mut e = Emitter::new();
+            e.lsl_imm(false, W0, W1, 5);
+            e.words()[0]
+        }),
+        // lsr x0, x1, #12
+        (0xD34C_FC20, {
+            let mut e = Emitter::new();
+            e.lsr_imm(true, X0, X1, 12);
+            e.words()[0]
+        }),
+        // asr w0, w1, #31
+        (0x131F_7C20, {
+            let mut e = Emitter::new();
+            e.asr_imm(false, W0, W1, 31);
+            e.words()[0]
+        }),
+        // extr x16, x26, x25, #32
+        (0x93D9_8350, {
+            let mut e = Emitter::new();
+            e.extr(true, X16, X26, X25, 32);
+            e.words()[0]
+        }),
+        // ror w0, w1, #7
+        (0x1381_1C20, {
+            let mut e = Emitter::new();
+            e.ror_imm(false, W0, W1, 7);
+            e.words()[0]
+        }),
+        // udiv w0, w1, w2
+        (0x1AC2_0820, {
+            let mut e = Emitter::new();
+            e.udiv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // sdiv w0, w1, w2
+        (0x1AC2_0C20, {
+            let mut e = Emitter::new();
+            e.sdiv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // lslv w0, w1, w2
+        (0x1AC2_2020, {
+            let mut e = Emitter::new();
+            e.lslv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // lsrv w0, w1, w2
+        (0x1AC2_2420, {
+            let mut e = Emitter::new();
+            e.lsrv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // asrv w0, w1, w2
+        (0x1AC2_2820, {
+            let mut e = Emitter::new();
+            e.asrv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // rorv w0, w1, w2
+        (0x1AC2_2C20, {
+            let mut e = Emitter::new();
+            e.rorv(false, W0, W1, W2);
+            e.words()[0]
+        }),
+        // rbit w0, w1
+        (0x5AC0_0020, {
+            let mut e = Emitter::new();
+            e.rbit(false, W0, W1);
+            e.words()[0]
+        }),
+        // rev16 w0, w1
+        (0x5AC0_0420, {
+            let mut e = Emitter::new();
+            e.rev16(false, W0, W1);
+            e.words()[0]
+        }),
+        // rev w0, w1
+        (0x5AC0_0820, {
+            let mut e = Emitter::new();
+            e.rev(false, W0, W1);
+            e.words()[0]
+        }),
+        // rev x0, x1
+        (0xDAC0_0C20, {
+            let mut e = Emitter::new();
+            e.rev(true, X0, X1);
+            e.words()[0]
+        }),
+        // rev32 x0, x1
+        (0xDAC0_0820, {
+            let mut e = Emitter::new();
+            e.rev32(X0, X1);
+            e.words()[0]
+        }),
+        // clz w0, w1
+        (0x5AC0_1020, {
+            let mut e = Emitter::new();
+            e.clz(false, W0, W1);
+            e.words()[0]
+        }),
+        // madd w0, w1, w2, w3
+        (0x1B02_0C20, {
+            let mut e = Emitter::new();
+            e.madd(false, W0, W1, W2, W3);
+            e.words()[0]
+        }),
+        // msub w0, w1, w2, w3
+        (0x1B02_8C20, {
+            let mut e = Emitter::new();
+            e.msub(false, W0, W1, W2, W3);
+            e.words()[0]
+        }),
+        // smaddl x0, w1, w2, x3
+        (0x9B22_0C20, {
+            let mut e = Emitter::new();
+            e.smaddl(X0, W1, W2, X3);
+            e.words()[0]
+        }),
+        // umaddl x0, w1, w2, x3
+        (0x9BA2_0C20, {
+            let mut e = Emitter::new();
+            e.umaddl(X0, W1, W2, X3);
+            e.words()[0]
+        }),
+        // smulh x0, x1, x2
+        (0x9B42_7C20, {
+            let mut e = Emitter::new();
+            e.smulh(X0, X1, X2);
+            e.words()[0]
+        }),
+        // umulh x26, x16, x17
+        (0x9BD1_7E1A, {
+            let mut e = Emitter::new();
+            e.umulh(X26, X16, X17);
+            e.words()[0]
+        }),
+        // csel w0, w1, w2, eq
+        (0x1A82_0020, {
+            let mut e = Emitter::new();
+            e.csel(false, W0, W1, W2, Cond::Eq);
+            e.words()[0]
+        }),
+        // csinc w0, w1, w2, ne
+        (0x1A82_1420, {
+            let mut e = Emitter::new();
+            e.csinc(false, W0, W1, W2, Cond::Ne);
+            e.words()[0]
+        }),
+        // csinv w0, w1, w2, cs
+        (0x5A82_2020, {
+            let mut e = Emitter::new();
+            e.csinv(false, W0, W1, W2, Cond::Cs);
+            e.words()[0]
+        }),
+        // csneg w0, w1, w2, lt
+        (0x5A82_B420, {
+            let mut e = Emitter::new();
+            e.csneg(false, W0, W1, W2, Cond::Lt);
+            e.words()[0]
+        }),
+        // cset w0, gt
+        (0x1A9F_D7E0, {
+            let mut e = Emitter::new();
+            e.cset(false, W0, Cond::Gt);
+            e.words()[0]
+        }),
+        // br x27
+        (0xD61F_0360, {
+            let mut e = Emitter::new();
+            e.br(X27);
+            e.words()[0]
+        }),
+        // blr x17
+        (0xD63F_0220, {
+            let mut e = Emitter::new();
+            e.blr(X17);
+            e.words()[0]
+        }),
+        // ret
+        (0xD65F_03C0, {
+            let mut e = Emitter::new();
+            e.ret(X30);
+            e.words()[0]
+        }),
+        // ldr w0, [x19, #0x40]
+        (0xB940_4260, {
+            let mut e = Emitter::new();
+            e.ldr(false, W0, X19, 0x40);
+            e.words()[0]
+        }),
+        // ldr x20, [x19, #0x188]
+        (0xF940_C674, {
+            let mut e = Emitter::new();
+            e.ldr(true, X20, X19, 0x188);
+            e.words()[0]
+        }),
+        // str w17, [x19, #0x1B0]
+        (0xB901_B271, {
+            let mut e = Emitter::new();
+            e.str(false, W17, X19, 0x1B0);
+            e.words()[0]
+        }),
+        // str x16, [x19, #0x1C8]
+        (0xF900_E670, {
+            let mut e = Emitter::new();
+            e.str(true, X16, X19, 0x1C8);
+            e.words()[0]
+        }),
+        // ldrb w0, [x19, #0x58]
+        (0x3941_6260, {
+            let mut e = Emitter::new();
+            e.ldrb(W0, X19, 0x58);
+            e.words()[0]
+        }),
+        // strb w0, [x19, #0x59]
+        (0x3901_6660, {
+            let mut e = Emitter::new();
+            e.strb(W0, X19, 0x59);
+            e.words()[0]
+        }),
+        // ldrsb w0, [x19, #4]
+        (0x39C0_1260, {
+            let mut e = Emitter::new();
+            e.ldrsb(false, W0, X19, 4);
+            e.words()[0]
+        }),
+        // ldrh w0, [x19, #6]
+        (0x7940_0E60, {
+            let mut e = Emitter::new();
+            e.ldrh(W0, X19, 6);
+            e.words()[0]
+        }),
+        // strh w0, [x19, #8]
+        (0x7900_1260, {
+            let mut e = Emitter::new();
+            e.strh(W0, X19, 8);
+            e.words()[0]
+        }),
+        // ldrsh w0, [x19, #10]
+        (0x79C0_1660, {
+            let mut e = Emitter::new();
+            e.ldrsh(false, W0, X19, 10);
+            e.words()[0]
+        }),
+        // ldrsw x0, [x19, #12]
+        (0xB980_0E60, {
+            let mut e = Emitter::new();
+            e.ldrsw(X0, X19, 12);
+            e.words()[0]
+        }),
+        // ldr w0, [x28, w1, uxtw]
+        (0xB861_4B80, {
+            let mut e = Emitter::new();
+            e.ldr_uxtw(false, W0, X28, W1);
+            e.words()[0]
+        }),
+        // str w0, [x28, w1, uxtw]
+        (0xB821_4B80, {
+            let mut e = Emitter::new();
+            e.str_uxtw(false, W0, X28, W1);
+            e.words()[0]
+        }),
+        // ldrb w0, [x28, w1, uxtw]
+        (0x3861_4B80, {
+            let mut e = Emitter::new();
+            e.ldrb_uxtw(W0, X28, W1);
+            e.words()[0]
+        }),
+        // strb w0, [x28, w1, uxtw]
+        (0x3821_4B80, {
+            let mut e = Emitter::new();
+            e.strb_uxtw(W0, X28, W1);
+            e.words()[0]
+        }),
+        // ldrsb w0, [x28, w1, uxtw]
+        (0x38E1_4B80, {
+            let mut e = Emitter::new();
+            e.ldrsb_uxtw(false, W0, X28, W1);
+            e.words()[0]
+        }),
+        // ldrh w0, [x28, w1, uxtw]
+        (0x7861_4B80, {
+            let mut e = Emitter::new();
+            e.ldrh_uxtw(W0, X28, W1);
+            e.words()[0]
+        }),
+        // strh w0, [x28, w1, uxtw]
+        (0x7821_4B80, {
+            let mut e = Emitter::new();
+            e.strh_uxtw(W0, X28, W1);
+            e.words()[0]
+        }),
+        // ldrsh w0, [x28, w1, uxtw]
+        (0x78E1_4B80, {
+            let mut e = Emitter::new();
+            e.ldrsh_uxtw(false, W0, X28, W1);
+            e.words()[0]
+        }),
+        // ldp x19, x20, [sp, #16]
+        (0xA941_53F3, {
+            let mut e = Emitter::new();
+            e.ldp(true, X19, X20, SP, 16);
+            e.words()[0]
+        }),
+        // stp w0, w1, [x19, #0]
+        (0x2900_0660, {
+            let mut e = Emitter::new();
+            e.stp(false, W0, W1, X19, 0);
+            e.words()[0]
+        }),
+        // ldarb w0, [x16]
+        (0x08DF_FE00, {
+            let mut e = Emitter::new();
+            e.ldar(0, W0, X16);
+            e.words()[0]
+        }),
+        // ldarh w0, [x16]
+        (0x48DF_FE00, {
+            let mut e = Emitter::new();
+            e.ldar(1, W0, X16);
+            e.words()[0]
+        }),
+        // ldar w0, [x16]
+        (0x88DF_FE00, {
+            let mut e = Emitter::new();
+            e.ldar(2, W0, X16);
+            e.words()[0]
+        }),
+        // stlrb w0, [x16]
+        (0x089F_FE00, {
+            let mut e = Emitter::new();
+            e.stlr(0, W0, X16);
+            e.words()[0]
+        }),
+        // stlrh w0, [x16]
+        (0x489F_FE00, {
+            let mut e = Emitter::new();
+            e.stlr(1, W0, X16);
+            e.words()[0]
+        }),
+        // stlr w0, [x16]
+        (0x889F_FE00, {
+            let mut e = Emitter::new();
+            e.stlr(2, W0, X16);
+            e.words()[0]
+        }),
+        // ldaxrb w0, [x16]
+        (0x085F_FE00, {
+            let mut e = Emitter::new();
+            e.ldaxr(0, W0, X16);
+            e.words()[0]
+        }),
+        // ldaxrh w0, [x16]
+        (0x485F_FE00, {
+            let mut e = Emitter::new();
+            e.ldaxr(1, W0, X16);
+            e.words()[0]
+        }),
+        // ldaxr w0, [x16]
+        (0x885F_FE00, {
+            let mut e = Emitter::new();
+            e.ldaxr(2, W0, X16);
+            e.words()[0]
+        }),
+        // stlxrb w17, w0, [x16]
+        (0x0811_FE00, {
+            let mut e = Emitter::new();
+            e.stlxr(0, W17, W0, X16);
+            e.words()[0]
+        }),
+        // stlxrh w17, w0, [x16]
+        (0x4811_FE00, {
+            let mut e = Emitter::new();
+            e.stlxr(1, W17, W0, X16);
+            e.words()[0]
+        }),
+        // stlxr w17, w0, [x16]
+        (0x8811_FE00, {
+            let mut e = Emitter::new();
+            e.stlxr(2, W17, W0, X16);
+            e.words()[0]
+        }),
+        // ldaxp w0, w1, [x16]
+        (0x887F_8600, {
+            let mut e = Emitter::new();
+            e.ldaxp32(W0, W1, X16);
+            e.words()[0]
+        }),
+        // stlxp w17, w0, w1, [x16]
+        (0x8831_8600, {
+            let mut e = Emitter::new();
+            e.stlxp32(W17, W0, W1, X16);
+            e.words()[0]
+        }),
+        // clrex
+        (0xD503_3F5F, {
+            let mut e = Emitter::new();
+            e.clrex();
+            e.words()[0]
+        }),
+        // dmb ish
+        (0xD503_3BBF, {
+            let mut e = Emitter::new();
+            e.dmb(11);
+            e.words()[0]
+        }),
+        // dsb sy
+        (0xD503_3F9F, {
+            let mut e = Emitter::new();
+            e.dsb(15);
+            e.words()[0]
+        }),
+        // isb
+        (0xD503_3FDF, {
+            let mut e = Emitter::new();
+            e.isb(15);
+            e.words()[0]
+        }),
+        // mrs x26, nzcv
+        (0xD53B_421A, {
+            let mut e = Emitter::new();
+            e.mrs(X26, SysReg::Nzcv);
+            e.words()[0]
+        }),
+        // msr nzcv, x26
+        (0xD51B_421A, {
+            let mut e = Emitter::new();
+            e.msr(SysReg::Nzcv, X26);
+            e.words()[0]
+        }),
+        // mrs x16, fpcr
+        (0xD53B_4410, {
+            let mut e = Emitter::new();
+            e.mrs(X16, SysReg::Fpcr);
+            e.words()[0]
+        }),
+        // msr fpcr, x16
+        (0xD51B_4410, {
+            let mut e = Emitter::new();
+            e.msr(SysReg::Fpcr, X16);
+            e.words()[0]
+        }),
+        // mrs x16, fpsr
+        (0xD53B_4430, {
+            let mut e = Emitter::new();
+            e.mrs(X16, SysReg::Fpsr);
+            e.words()[0]
+        }),
+        // msr fpsr, x16
+        (0xD51B_4430, {
+            let mut e = Emitter::new();
+            e.msr(SysReg::Fpsr, X16);
+            e.words()[0]
+        }),
+        // mrs x16, cntvct_el0
+        (0xD53B_E050, {
+            let mut e = Emitter::new();
+            e.mrs(X16, SysReg::CntvctEl0);
+            e.words()[0]
+        }),
+        // nop
+        (0xD503_201F, {
+            let mut e = Emitter::new();
+            e.nop();
+            e.words()[0]
+        }),
+        // brk #0x123
+        (0xD420_2460, {
+            let mut e = Emitter::new();
+            e.brk(0x123);
+            e.words()[0]
+        }),
+        // ldr s0, [x19, #0x80]
+        (0xBD40_8260, {
+            let mut e = Emitter::new();
+            e.ldr_v(32, VReg(0), X19, 0x80);
+            e.words()[0]
+        }),
+        // ldr d1, [x19, #0x88]
+        (0xFD40_4661, {
+            let mut e = Emitter::new();
+            e.ldr_v(64, VReg(1), X19, 0x88);
+            e.words()[0]
+        }),
+        // ldr q2, [x19, #0xA0]
+        (0x3DC0_2A62, {
+            let mut e = Emitter::new();
+            e.ldr_v(128, VReg(2), X19, 0xA0);
+            e.words()[0]
+        }),
+        // str s0, [x19, #0x80]
+        (0xBD00_8260, {
+            let mut e = Emitter::new();
+            e.str_v(32, VReg(0), X19, 0x80);
+            e.words()[0]
+        }),
+        // str d1, [x19, #0x88]
+        (0xFD00_4661, {
+            let mut e = Emitter::new();
+            e.str_v(64, VReg(1), X19, 0x88);
+            e.words()[0]
+        }),
+        // str q2, [x19, #0xA0]
+        (0x3D80_2A62, {
+            let mut e = Emitter::new();
+            e.str_v(128, VReg(2), X19, 0xA0);
+            e.words()[0]
+        }),
+        // ldr s0, [x28, w1, uxtw]
+        (0xBC61_4B80, {
+            let mut e = Emitter::new();
+            e.ldr_v_uxtw(32, VReg(0), X28, W1);
+            e.words()[0]
+        }),
+        // ldr d1, [x28, w1, uxtw]
+        (0xFC61_4B81, {
+            let mut e = Emitter::new();
+            e.ldr_v_uxtw(64, VReg(1), X28, W1);
+            e.words()[0]
+        }),
+        // str d1, [x28, w1, uxtw]
+        (0xFC21_4B81, {
+            let mut e = Emitter::new();
+            e.str_v_uxtw(64, VReg(1), X28, W1);
+            e.words()[0]
+        }),
+        // fmov s0, w1
+        (0x1E27_0020, {
+            let mut e = Emitter::new();
+            e.fmov_to_v(false, VReg(0), W1);
+            e.words()[0]
+        }),
+        // fmov d0, x1
+        (0x9E67_0020, {
+            let mut e = Emitter::new();
+            e.fmov_to_v(true, VReg(0), X1);
+            e.words()[0]
+        }),
+        // fmov w0, s1
+        (0x1E26_0020, {
+            let mut e = Emitter::new();
+            e.fmov_from_v(false, W0, VReg(1));
+            e.words()[0]
+        }),
+        // fmov x0, d1
+        (0x9E66_0020, {
+            let mut e = Emitter::new();
+            e.fmov_from_v(true, X0, VReg(1));
+            e.words()[0]
+        }),
+        // fmov s0, s1
+        (0x1E20_4020, {
+            let mut e = Emitter::new();
+            e.fmov_v(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fmul s0, s1, s2
+        (0x1E22_0820, {
+            let mut e = Emitter::new();
+            e.fmul(false, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fdiv d0, d1, d2
+        (0x1E62_1820, {
+            let mut e = Emitter::new();
+            e.fdiv(true, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fadd s0, s1, s2
+        (0x1E22_2820, {
+            let mut e = Emitter::new();
+            e.fadd(false, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fsub d0, d1, d2
+        (0x1E62_3820, {
+            let mut e = Emitter::new();
+            e.fsub(true, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fmaxnm s0, s1, s2
+        (0x1E22_6820, {
+            let mut e = Emitter::new();
+            e.fmaxnm(false, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fminnm d0, d1, d2
+        (0x1E62_7820, {
+            let mut e = Emitter::new();
+            e.fminnm(true, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+        // fabs s0, s1
+        (0x1E20_C020, {
+            let mut e = Emitter::new();
+            e.fabs(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fneg d0, d1
+        (0x1E61_4020, {
+            let mut e = Emitter::new();
+            e.fneg(true, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fsqrt s0, s1
+        (0x1E21_C020, {
+            let mut e = Emitter::new();
+            e.fsqrt(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintn s0, s1
+        (0x1E24_4020, {
+            let mut e = Emitter::new();
+            e.frintn(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintp s0, s1
+        (0x1E24_C020, {
+            let mut e = Emitter::new();
+            e.frintp(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintm s0, s1
+        (0x1E25_4020, {
+            let mut e = Emitter::new();
+            e.frintm(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintz s0, s1
+        (0x1E25_C020, {
+            let mut e = Emitter::new();
+            e.frintz(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frinta s0, s1
+        (0x1E26_4020, {
+            let mut e = Emitter::new();
+            e.frinta(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frintx s0, s1
+        (0x1E27_4020, {
+            let mut e = Emitter::new();
+            e.frintx(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // frinti s0, s1
+        (0x1E27_C020, {
+            let mut e = Emitter::new();
+            e.frinti(false, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvt d0, s1
+        (0x1E22_C020, {
+            let mut e = Emitter::new();
+            e.fcvt(0, 1, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvt s0, d1
+        (0x1E62_4020, {
+            let mut e = Emitter::new();
+            e.fcvt(1, 0, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvt h0, s1
+        (0x1E23_C020, {
+            let mut e = Emitter::new();
+            e.fcvt(0, 3, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fcvt s0, h1
+        (0x1EE2_4020, {
+            let mut e = Emitter::new();
+            e.fcvt(3, 0, VReg(0), VReg(1));
+            e.words()[0]
+        }),
+        // fmadd s0, s1, s2, s3
+        (0x1F02_0C20, {
+            let mut e = Emitter::new();
+            e.fmadd(false, VReg(0), VReg(1), VReg(2), VReg(3));
+            e.words()[0]
+        }),
+        // fmsub d0, d1, d2, d3
+        (0x1F42_8C20, {
+            let mut e = Emitter::new();
+            e.fmsub(true, VReg(0), VReg(1), VReg(2), VReg(3));
+            e.words()[0]
+        }),
+        // fcmp s0, s1
+        (0x1E21_2000, {
+            let mut e = Emitter::new();
+            e.fcmp(false, VReg(0), VReg(1), false);
+            e.words()[0]
+        }),
+        // fcmpe d0, d1
+        (0x1E61_2010, {
+            let mut e = Emitter::new();
+            e.fcmp(true, VReg(0), VReg(1), true);
+            e.words()[0]
+        }),
+        // fcmp s0, #0.0
+        (0x1E20_2008, {
+            let mut e = Emitter::new();
+            e.fcmp_zero(false, VReg(0), false);
+            e.words()[0]
+        }),
+        // fcmpe d0, #0.0
+        (0x1E60_2018, {
+            let mut e = Emitter::new();
+            e.fcmp_zero(true, VReg(0), true);
+            e.words()[0]
+        }),
+        // fcvtzs w0, s1
+        (0x1E38_0020, {
+            let mut e = Emitter::new();
+            e.fcvtzs(false, false, W0, VReg(1));
+            e.words()[0]
+        }),
+        // fcvtzu w0, d1
+        (0x1E79_0020, {
+            let mut e = Emitter::new();
+            e.fcvtzu(false, true, W0, VReg(1));
+            e.words()[0]
+        }),
+        // scvtf s0, w1
+        (0x1E22_0020, {
+            let mut e = Emitter::new();
+            e.scvtf(false, false, VReg(0), W1);
+            e.words()[0]
+        }),
+        // ucvtf d0, w1
+        (0x1E63_0020, {
+            let mut e = Emitter::new();
+            e.ucvtf(false, true, VReg(0), W1);
+            e.words()[0]
+        }),
+        // dup v0.4s, w1
+        (0x4E04_0C20, {
+            let mut e = Emitter::new();
+            e.dup_gp(Arr::S4, VReg(0), W1);
+            e.words()[0]
+        }),
+        // dup v0.8b, w1
+        (0x0E01_0C20, {
+            let mut e = Emitter::new();
+            e.dup_gp(Arr::B8, VReg(0), W1);
+            e.words()[0]
+        }),
+        // umov w0, v1.h[2]
+        (0x0E0A_3C20, {
+            let mut e = Emitter::new();
+            e.umov(2, W0, VReg(1), 2);
+            e.words()[0]
+        }),
+        // umov x0, v1.d[1]
+        (0x4E18_3C20, {
+            let mut e = Emitter::new();
+            e.umov(8, X0, VReg(1), 1);
+            e.words()[0]
+        }),
+        // ins v0.s[3], w1
+        (0x4E1C_1C20, {
+            let mut e = Emitter::new();
+            e.ins_gp(4, VReg(0), 3, W1);
+            e.words()[0]
+        }),
+        // ext v0.16b, v1.16b, v2.16b, #5
+        (0x6E02_2820, {
+            let mut e = Emitter::new();
+            e.ext_v(true, VReg(0), VReg(1), VReg(2), 5);
+            e.words()[0]
+        }),
+        // tbl v0.8b, {v1.16b, v2.16b}, v3.8b
+        (0x0E03_2020, {
+            let mut e = Emitter::new();
+            e.tbl(false, false, 2, VReg(0), VReg(1), VReg(3));
+            e.words()[0]
+        }),
+        // tbx v0.8b, {v1.16b, v2.16b, v3.16b, v4.16b}, v5.8b
+        (0x0E05_7020, {
+            let mut e = Emitter::new();
+            e.tbl(false, true, 4, VReg(0), VReg(1), VReg(5));
+            e.words()[0]
+        }),
+        // movi v0.2d, #0
+        (0x6F00_E400, {
+            let mut e = Emitter::new();
+            e.movi_zero(VReg(0));
+            e.words()[0]
+        }),
+        // orr v0.16b, v1.16b, v2.16b
+        (0x4EA2_1C20, {
+            let mut e = Emitter::new();
+            e.orr_v(true, VReg(0), VReg(1), VReg(2));
+            e.words()[0]
+        }),
+    ];
+    for (i, &(want, got)) in cases.iter().enumerate() {
+        assert_eq!(got, want, "case {i}: got {got:#010x}, want {want:#010x}");
+    }
+}
+
+#[test]
+fn logical_imm_rejects_unrepresentable_values() {
+    assert!(encode_logical_imm(0, false).is_none());
+    assert!(encode_logical_imm(u32::MAX as u64, false).is_none());
+    assert!(encode_logical_imm(0, true).is_none());
+    assert!(encode_logical_imm(u64::MAX, true).is_none());
+    assert!(encode_logical_imm(0x1234, false).is_none());
+    assert!(encode_logical_imm(0x07C0_0000, false).is_some());
+    assert!(encode_logical_imm(0xAAAA_5555_AAAA_5555, true).is_none());
+    assert!(encode_logical_imm(0x5555_5555_5555_5555, true).is_some());
+}
+
+#[test]
+fn labels_patch_forward_and_backward() {
+    let mut e = Emitter::new();
+    let fwd = e.new_label();
+    let back = e.new_label();
+    e.bind(back);
+    e.nop();
+    e.b(fwd);
+    e.b_cond(Cond::Eq, back);
+    e.cbz(false, W0, fwd);
+    e.cbnz(true, X1, back);
+    e.tbz(X2, 33, fwd);
+    e.tbnz(W3, 5, back);
+    e.adr(X16, fwd);
+    e.bind(fwd);
+    e.ret(X30);
+    let bytes = e.finish().unwrap();
+    assert_eq!(bytes.len(), 9 * 4);
+
+    // Check b fwd (+7 words), b.eq back (-2 words), adr fwd (+2 words = +8 bytes).
+    let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+    assert_eq!(w(1), 0x1400_0007);
+    assert_eq!(w(2), 0x54FF_FFC0);
+    assert_eq!(w(7), 0x1000_0030);
+}
+
+#[test]
+fn unbound_label_and_out_of_range_error() {
+    let mut e = Emitter::new();
+    let l = e.new_label();
+    e.b(l);
+    assert!(matches!(e.finish(), Err(EmitError::UnboundLabel(0))));
+
+    let mut e = Emitter::new();
+    assert!(matches!(
+        e.adrp_delta(X0, 1 << 20),
+        Err(EmitError::OutOfRange { kind: "ADRP", .. })
+    ));
+}
