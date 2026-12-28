@@ -20,7 +20,7 @@ void dm_touch_set(const dm_touch *t, int n) {
 }
 void dm_touch_script(const dm_touch *t, int n) { pn_hz_touch_set((const PnTouch *)t, n); }
 
-// Fill one TouchScreenState<max> (out is 0x10 + 0x28 * max bytes; max 1 to 16); now_ns is used for delta_time. Returns the number of touch points written
+// Fill one TouchScreenState<max> (0x10 + 0x28 * max bytes, zero points while docked). Returns the number of touch points written.
 int touch_fill_n(void *out, int max, uint64_t now_ns) {
     int k = pn_hz_touch_read(out, max, now_ns);
     // DM_TOUCH_LOG=1 (acceptance diagnostics): each read with non-zero touch points logs one line -- sample number, touch count, and for each point finger_id / panel x,y / attributes (1 Start, 2 End); capped at 500 lines

@@ -299,6 +299,7 @@ static void oe_state_set(int m, int scale) {
     pthread_mutex_lock(&g_state_lock);
     int om = opmode(), os = gfx_setting();
     PnOeStateTransition t = pn_hz_oe_state_transition(om, os, m, scale);
+    if (t.opmode_changed) pn_hz_touch_mode_change();
     g_opmode = t.new_opmode; g_gfx_scale = t.new_scale_setting;
     pthread_mutex_unlock(&g_state_lock);
     if (t.opmode_changed) LOG("oe operation mode %d → %d", om, t.new_opmode);
