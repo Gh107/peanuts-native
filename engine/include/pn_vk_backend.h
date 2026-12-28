@@ -8447,6 +8447,11 @@ const char *pn_vkb_cache_path(void);
 uint64_t pn_vkb_cache_library(void);
 
 /**
+ * Whose pipeline cache this is: the device and the driver build's `pipelineCacheUUID`, and the file's generation.
+ */
+uint64_t pn_vkb_cache_identity(void);
+
+/**
  * The time saves took so far, in ns.
  */
 uint64_t pn_vkb_cache_save_ns(void);

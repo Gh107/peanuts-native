@@ -339,7 +339,7 @@ fn missing(host: &'static Host, wanted: Job<Wanted>, oldest: bool) {
             let made = make::graphics(host, Ask::BackgroundTry, d.shaders, &d.layout, &d.key);
             if made.pipeline != 0 {
                 let place = " in the background, from its parts";
-                note_draw(host, &d, missing_since, true, place);
+                note_draw(host, &d, missing_since, made.ns, true, place);
                 publish(host, job, d, &made);
                 let mut c = counts();
                 c.made += 1;
@@ -353,10 +353,10 @@ fn missing(host: &'static Host, wanted: Job<Wanted>, oldest: bool) {
     let pass = Pass::wait(true, long, key);
     let since = host.now();
     match what {
-        What::Draw(d) => build(host, job, d, Ask::Background, missing_since),
+        What::Draw(d) => build(host, job, d, Ask::Background, missing_since, 0),
         What::Dispatch(d) => {
             let module = d.shader.compute_module(d.retyped);
-            build_dispatch(host, job, &d, module, Ask::Background);
+            build_dispatch(host, job, &d, module, Ask::Background, 0);
         }
     }
     drop((counted, pass));
@@ -441,7 +441,7 @@ fn make_dispatch(host: &Host, wanted: Job<Wanted>, least_mb: u32) {
     let since = host.now();
     if let What::Dispatch(d) = &what {
         let module = d.shader.compute_module(d.retyped);
-        build_dispatch(host, job, d, module, Ask::Background);
+        build_dispatch(host, job, d, module, Ask::Background, 0);
     }
     drop(active);
     let now = host.now();

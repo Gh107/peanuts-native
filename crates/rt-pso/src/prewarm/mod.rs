@@ -10,11 +10,14 @@
 pub(crate) mod hashes;
 /// cbindgen:ignore
 pub mod list;
+/// cbindgen:ignore
+pub mod priority;
 pub mod record;
 /// cbindgen:ignore
 pub mod used;
 
 use crate::cache_files::write_whole;
+use crate::heavy::pn_heavy_has;
 use crate::learned::{PnLearnedPipeline, other_driver};
 use crate::module::host::Few;
 use crate::module::maker;
@@ -22,6 +25,7 @@ use crate::pso_cache::{PrewarmOrder, pn_pso_prewarm_order};
 use crate::tf::PnTfLayout;
 use hashes::Hashes;
 use list::{List, Loaded};
+use priority::{Candidate, Costs, MESH_LANE};
 use record::*;
 use std::ffi::{CStr, c_char};
 use std::panic::catch_unwind;
@@ -40,8 +44,12 @@ pub struct PnPrewarmHost {
     pub seed: *const u8,
     pub seed_len: usize,
     pub use_seed: bool,
-    /// The shader library played.
+    /// The shader library played, the driver build's pipeline cache (`pn_vkb_cache_identity`), and whether one was read.
     pub library: u64,
+    pub cache: u64,
+    pub warm: bool,
+    /// Only what is worth it is made ahead ([`priority`], `DM_VK_PREWARM_PICK`).
+    pub pick: bool,
     /// The device has no vertex input dynamic state; mesh draws go through compute.
     pub static_input: bool,
     pub mesh_compute: bool,
@@ -64,17 +72,22 @@ pub struct Listed {
     pub kind: u8,
     pub usable: bool,
     pub shaders: [u64; 5],
-    /// What [`used`] is told at the pipeline's first use, 0 with learning off.
+    /// What [`used`] is told at the pipeline's first use, and [`built`]; 0 when neither keeps anything.
     pub hash: u64,
     /// The key's bytes, or a compute pipeline's masks.
     pub key: &'static [u8],
 }
 
+#[derive(Default)]
 struct Files {
     list: String,
     used: String,
     captures: String,
+    costs: String,
     library: u64,
+    cache: u64,
+    warm: bool,
+    pick: bool,
     static_input: bool,
     mesh_compute: bool,
     repeat: u32,
@@ -102,6 +115,11 @@ struct Prewarm {
     used: Mutex<Used>,
     used_dirty: AtomicBool,
     used_read: AtomicBool,
+    /// What the records cost and how many runs asked for them, and whether the file lacks some of it.
+    costs: Mutex<Costs>,
+    costs_dirty: AtomicBool,
+    /// The compute pipelines without retyped images of the profile's list.
+    seeded: OnceLock<Hashes>,
     /// The capture pipelines of the runs before.
     captures: OnceLock<Vec<Capture>>,
     /// The list is read and ordered.
@@ -210,6 +228,17 @@ impl Prewarm {
                 }
             }
         }
+        if seeded != 0 || use_seed && f.pick {
+            let mut of_seed = Hashes::default();
+            if let Ok(all) = record::open(seed) {
+                for (r, key) in records(seed, all).filter(|(r, key)| r.usable(key)) {
+                    if r.kind == PN_PREWARM_COMPUTE && r.len == 0 {
+                        of_seed.add(r.hash(key));
+                    }
+                }
+            }
+            _ = self.seeded.set(of_seed);
+        }
         let loaded = Loaded {
             bytes: l.bytes().to_vec(),
             count: l.count,
@@ -220,6 +249,55 @@ impl Prewarm {
             loaded.count
         ));
         _ = self.loaded.set(loaded);
+    }
+
+    /// What the runs before learned of the records' costs, after the list.
+    fn read_costs(&self, f: &Files) {
+        let Some(d) = small_file(&f.costs, priority::FILE_MOST, f.repeat) else {
+            return;
+        };
+        let read = {
+            let l = lock(&self.list);
+            Costs::read(&d, f.library, f.cache, f.warm, |hash| l.has(hash))
+        };
+        match read {
+            Ok(costs) => *lock(&self.costs) = costs,
+            Err(why) => log(format!(
+                "prewarm costs {}: {why}: not used (this run's replace them)",
+                f.costs
+            )),
+        }
+    }
+
+    /// See [`Costs::observe`]; records of the list only.
+    fn observe(&self, hash: u64, ns: Option<u64>, requested: bool) {
+        if !self.picks() || !lock(&self.list).has(hash) {
+            return;
+        }
+        if lock(&self.costs).observe(hash, ns, requested) {
+            self.costs_dirty.store(true, Relaxed);
+        }
+    }
+
+    fn picks(&self) -> bool {
+        self.list_path().is_some_and(|f| f.pick)
+    }
+
+    fn save_costs(&self, library: u64) {
+        static UNWRITTEN: Few = Few::new();
+        let Some(f) = self.list_path().filter(|f| f.pick) else {
+            return;
+        };
+        if !self.costs_dirty.swap(false, SeqCst) {
+            return;
+        }
+        let file = lock(&self.costs).file(library, f.cache);
+        if !write_whole(&f.costs, &file) {
+            self.costs_dirty.store(true, Relaxed);
+            if UNWRITTEN.within(f.repeat) {
+                red(format!("prewarm costs not written to {}", f.costs));
+            }
+        }
     }
 
     /// The files of the runs before, once.
@@ -305,7 +383,8 @@ impl Prewarm {
         }
     }
 
-    fn made(&self, r: Record, key: &[u8]) {
+    /// `ns`: what the build took; the game asked for it.
+    fn made(&self, r: Record, key: &[u8], ns: u64) {
         if self.list_path().is_none() {
             return;
         }
@@ -315,6 +394,7 @@ impl Prewarm {
             self.new.fetch_add(1, Relaxed);
         }
         drop(l);
+        self.observe(r.hash(key), Some(ns), true);
         if learning() {
             self.use_one(r.hash(key), true);
         }
@@ -426,18 +506,76 @@ impl Prewarm {
         }
     }
 
-    fn plan(&self, most: u32, only: bool) -> PrewarmOrder {
+    /// The records of [`priority`], at most `most`, mesh pipelines first, and how many those are. `among`: of these hashes
+    /// only (bit 0 set).
+    fn picked(&self, loaded: &Loaded, p: &Plan, among: Option<&Hashes>) -> (Vec<usize>, u32) {
+        let Some(files) = self.list_path() else {
+            return (Vec::new(), 0);
+        };
+        let costs = lock(&self.costs);
+        let least = costs.least_sessions(p.pick_percent);
+        let (mut all, mut fit, mut measured) = (Vec::new(), 0, 0);
+        for (at, r, key) in list::all(&loaded.bytes) {
+            if !files.fits(&r, key) {
+                continue;
+            }
+            let hash = r.hash(key);
+            if among.is_some_and(|a| !a.has(hash | 1)) {
+                continue;
+            }
+            fit += 1;
+            let score = costs.score(hash);
+            measured += u32::from(score != 0);
+            let base = r.kind == PN_PREWARM_COMPUTE && r.len == 0;
+            let needed = base || r.kind == PN_PREWARM_MESH;
+            let heavy = || r.shaders.iter().any(|&s| s != 0 && pn_heavy_has(s));
+            if !needed && !costs.keeps(hash, least, p.pick_ms) && !heavy() {
+                continue;
+            }
+            let of_seed = |s: &Hashes| costs.sessions(hash) == 0 && s.has(hash.max(1));
+            let lane = match r.kind {
+                PN_PREWARM_MESH => MESH_LANE,
+                PN_PREWARM_COMPUTE if base && self.seeded.get().is_some_and(of_seed) => 3,
+                PN_PREWARM_COMPUTE => 1,
+                _ => 2,
+            };
+            all.push(Candidate { at, score, lane });
+        }
+        let picked = priority::pick(&all, p.most as usize);
+        log(format!(
+            "prewarm pick: {} of {fit} keys for this driver made ahead ({measured} asked for by earlier runs; kept: {least} runs or {} ms); {} left to their first use",
+            picked.0.len(),
+            p.pick_ms,
+            fit - picked.0.len() as u32
+        ));
+        picked
+    }
+
+    fn plan(&self, p: &Plan) -> PrewarmOrder {
+        let Plan { most, only, .. } = *p;
         let Some(loaded) = self.loaded.get() else {
             return PrewarmOrder::default();
         };
         let learning = learning();
-        // (with learning on every record is ordered first, and the order is cut)
-        let n = if learning {
-            loaded.count
+        let (mut places, mesh) = if self.picks() {
+            // (the choice is made here: below, what the runs before used only comes first in each part of it)
+            let among = (only && learning).then(|| {
+                let mut used = Hashes::default();
+                for e in &lock(&self.used).before {
+                    used.add(e.hash | 1);
+                }
+                used
+            });
+            self.picked(loaded, p, among.as_ref())
         } else {
-            loaded.count.min(most)
+            // (with learning on every record is ordered first, and the order is cut)
+            let n = if learning {
+                loaded.count
+            } else {
+                loaded.count.min(most)
+            };
+            list::in_order(loaded, n as usize)
         };
-        let (mut places, mesh) = list::in_order(loaded, n as usize);
         let hash =
             |at: &usize| Record::read(&loaded.bytes[*at..]).map_or(0, |(r, key, _)| r.hash(key));
         let hashes: Vec<u64> = places.iter().filter(|_| learning).map(hash).collect();
@@ -483,11 +621,7 @@ impl Prewarm {
         let (mut here, mut all) = (0, 0);
         for (_, r, key) in list::all(lock(&self.list).bytes()).filter(|(_, r, _)| r.bad == 0) {
             all += 1;
-            let made = match r.kind {
-                PN_PREWARM_MESH => !f.mesh_compute,
-                PN_PREWARM_GRAPHICS => Key::of(key).vertex.vin_static == u32::from(f.static_input),
-                _ => true,
-            };
+            let made = f.fits(&r, key);
             here += u32::from(made && r.usable(key));
         }
         let u = lock(&self.used);
@@ -564,8 +698,12 @@ pub unsafe extern "C" fn pn_prewarm_open(host: *const PnPrewarmHost) {
         let files = Files {
             used: format!("{list}.{driver}.hot"),
             captures: format!("{list}.{driver}.tf"),
+            costs: format!("{list}.{driver}.cost"),
             list,
             library: h.library,
+            cache: h.cache,
+            warm: h.warm,
+            pick: h.pick && rt_config::env_store::prewarm_policy().0,
             static_input: h.static_input,
             mesh_compute: h.mesh_compute,
             repeat: h.repeat,
@@ -575,6 +713,9 @@ pub unsafe extern "C" fn pn_prewarm_open(host: *const PnPrewarmHost) {
         }
         if let Some(f) = STATE.list_path() {
             STATE.read_list(f, seed, h.use_seed);
+            if f.pick {
+                STATE.read_costs(f);
+            }
         }
         if learning() {
             STATE.read_used();
@@ -601,10 +742,22 @@ pub fn known() -> Known {
     }
 }
 
-/// Orders the records to make ahead, at most `most`: mesh pipelines first, and in each part those the runs before used,
-/// the last run's first. `only`: no others. Once.
-pub fn plan(most: u32, only: bool) -> PrewarmOrder {
-    STATE.plan(most, only)
+/// What [`plan`] is to choose.
+#[derive(Clone, Copy, Debug)]
+pub struct Plan {
+    /// At most so many records.
+    pub most: u32,
+    /// None but those the runs before used.
+    pub only: bool,
+    /// See [`Costs::least_sessions`] and [`Costs::keeps`].
+    pub pick_percent: u32,
+    pub pick_ms: u32,
+}
+
+/// Orders the records to make ahead: mesh pipelines first, and in each part those the runs before used, the last run's
+/// first. Once.
+pub fn plan(p: &Plan) -> PrewarmOrder {
+    STATE.plan(p)
 }
 
 /// The record at place `i` of the plan.
@@ -615,7 +768,11 @@ pub fn record(i: u32) -> Option<Listed> {
         kind: r.kind,
         usable,
         shaders: r.shaders,
-        hash: if usable && learning() { r.hash(key) } else { 0 },
+        hash: if usable && (learning() || STATE.picks()) {
+            r.hash(key)
+        } else {
+            0
+        },
         key,
     })
 }
@@ -633,8 +790,8 @@ pub fn capture(i: u32) -> Option<&'static Capture> {
 }
 
 /// A pipeline made while the game ran: into the list unless it is there. `capture`: it is one of its vertex shader's
-/// transform feedback variant with that layout, which the list never takes.
-pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout>) {
+/// transform feedback variant with that layout, which the list never takes. `ns`: what the build took.
+pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout>, ns: u64) {
     let r = Record {
         kind,
         len: key.len() as u32,
@@ -643,20 +800,31 @@ pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout
     };
     match capture {
         Some(layout) => STATE.made_capture(r, key, *layout),
-        None => STATE.made(r, key),
+        None => STATE.made(r, key, ns),
+    }
+}
+
+/// A pipeline was made ahead from the record of `hash` in `ns`. The game has not asked for it yet ([`used`]).
+pub fn built(hash: u64, ns: u64) {
+    if hash != 0 {
+        STATE.observe(hash, Some(ns), false);
     }
 }
 
 /// The first use of a pipeline made ahead from the record of `hash` ([`PnPrewarmRecord::hash`], or a capture's).
 pub fn used(hash: u64) {
-    if hash != 0 && learning() {
+    if hash == 0 {
+        return;
+    }
+    STATE.observe(hash, None, true);
+    if learning() {
         STATE.use_one(hash, false);
     }
 }
 
-/// Whether what the run used waits for a save.
+/// Whether what the run used, or what it cost, waits for a save.
 pub fn pn_prewarm_due() -> bool {
-    STATE.used_dirty.load(Relaxed)
+    STATE.used_dirty.load(Relaxed) || STATE.costs_dirty.load(Relaxed)
 }
 
 /// Writes the list, its newest `keep` records (0: all), and what the runs used, as far as they changed. The records
@@ -664,6 +832,7 @@ pub fn pn_prewarm_due() -> bool {
 pub fn pn_prewarm_save(keep: u32, library: u64) -> i32 {
     let n = catch_unwind(|| STATE.save_list(keep)).unwrap_or(-1);
     _ = catch_unwind(|| STATE.save_used(library));
+    _ = catch_unwind(|| STATE.save_costs(library));
     n
 }
 
@@ -685,28 +854,28 @@ pub fn explain(
     if SAID.load(Relaxed) >= most || SAID.fetch_add(1, Relaxed) >= most {
         return;
     }
-        let linked = if linked { ", linked" } else { "" };
-        let made = format!("pipeline made{place} ({ms:.1} ms{linked}), not in the prewarm list:");
-        log(match list::nearest(loaded, kind, shaders, key) {
-            None => format!(
-                "{made} no record with these shaders ({} {:016x} fs {:016x}; first met in this run)",
-                if kind == PN_PREWARM_MESH {
-                    "mesh"
-                } else {
-                    "vs"
-                },
-                shaders[0],
-                shaders[1]
-            ),
-            Some((n, parts)) => format!(
-                "{made} {n} records with these shaders, the nearest differs in {}",
-                if parts.is_empty() {
-                    "nothing: the same key (the prewarm threads had not reached it yet)"
-                } else {
-                    &parts
-                }
-            ),
-        });
+    let linked = if linked { ", linked" } else { "" };
+    let made = format!("pipeline made{place} ({ms:.1} ms{linked}), not in the prewarm list:");
+    log(match list::nearest(loaded, kind, shaders, key) {
+        None => format!(
+            "{made} no record with these shaders ({} {:016x} fs {:016x}; first met in this run)",
+            if kind == PN_PREWARM_MESH {
+                "mesh"
+            } else {
+                "vs"
+            },
+            shaders[0],
+            shaders[1]
+        ),
+        Some((n, parts)) => format!(
+            "{made} {n} records with these shaders, the nearest differs in {}",
+            if parts.is_empty() {
+                "nothing: the same key (the prewarm threads had not reached it yet)"
+            } else {
+                &parts
+            }
+        ),
+    });
 }
 
 /// The numbers of the Peanuts tab (dev.peanuts.shaders.HostWatch):
@@ -738,5 +907,54 @@ pub fn depth_zero(d: &[u8]) -> i32 {
     match votes.unwrap_or_default() {
         (0, 0) => -1,
         (zero, gl) => (zero > gl).into(),
+    }
+}
+
+impl Files {
+    fn fits(&self, r: &Record, key: &[u8]) -> bool {
+        match r.kind {
+            PN_PREWARM_MESH => !self.mesh_compute,
+            PN_PREWARM_GRAPHICS => Key::of(key).vertex.vin_static == u32::from(self.static_input),
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn a_one_record_budget_follows_cost_only_when_enabled() {
+        for (pick, expected) in [(false, 1), (true, 2)] {
+            let state = Prewarm::default();
+            _ = state.files.set(Files {
+                list: "test".into(),
+                pick,
+                ..Files::default()
+            });
+            let mut list = List::default();
+            for shader in [1, 2] {
+                let r = Record {
+                    kind: PN_PREWARM_COMPUTE,
+                    shaders: [shader, 0, 0, 0, 0],
+                    ..Record::default()
+                };
+                assert!(list.add(r, &[]));
+                lock(&state.costs).observe(r.hash(&[]), Some(shader * 10_000_000), true);
+            }
+            _ = state.loaded.set(Loaded {
+                bytes: list.bytes().to_vec(),
+                count: list.count,
+            });
+            let order = state.plan(&Plan {
+                most: 1,
+                only: false,
+                pick_percent: 12,
+                pick_ms: 50,
+            });
+            assert_eq!(order.count, 1);
+            assert_eq!(state.record(0).unwrap().1.shaders[0], expected);
+        }
     }
 }

@@ -59,6 +59,11 @@ impl List {
         &self.bytes
     }
 
+    /// Whether a record of that hash is in the list.
+    pub fn has(&self, hash: u64) -> bool {
+        self.known.has(hash.max(1))
+    }
+
     /// The record at `at` names a shader that is gone: the next save drops it.
     pub fn drop_at(&mut self, at: usize) {
         if let Some(bad) = self.bytes.get_mut(at + offset_of!(Record, bad)) {

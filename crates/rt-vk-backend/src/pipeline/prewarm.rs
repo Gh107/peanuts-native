@@ -649,6 +649,7 @@ impl Run {
                     return true;
                 }
                 let scratch_h = scratch.handle();
+                let since = std::time::Instant::now();
                 let made = make::compute_cache_only(
                     host,
                     scratch_h,
@@ -657,10 +658,12 @@ impl Run {
                     module,
                     &retyped,
                 );
+                let took = since.elapsed().as_nanos() as u64;
                 if scratch_h.is_some() {
                     scratch.record_one();
                 }
                 if made {
+                    prewarm::built(r.hash, took);
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
                     add(&self.since_parts_checkpoint);
@@ -690,7 +693,9 @@ impl Run {
                     && programs().is_some_and(|p| {
                         p.cache.has_main() && !p.classic() && !slow_parts::whole()
                     });
+                let since = std::time::Instant::now();
                 if can_gpl && make::prepare(host, true, shaders, &layout, &key) {
+                    prewarm::built(r.hash, since.elapsed().as_nanos() as u64);
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
                     add(&self.since_parts_checkpoint);
@@ -701,11 +706,14 @@ impl Run {
                     return false;
                 }
                 let scratch_h = scratch.handle();
+                let since = std::time::Instant::now();
                 let made = make::graphics_cache_only(host, scratch_h, shaders, &layout, &key);
+                let took = since.elapsed().as_nanos() as u64;
                 if scratch_h.is_some() {
                     scratch.record_one();
                 }
                 if made {
+                    prewarm::built(r.hash, took);
                     add(&self.handles_released);
                     add(&self.since_checkpoint);
                     add(&self.since_parts_checkpoint);
@@ -943,7 +951,13 @@ fn begin(host: &'static Host, cold: bool) {
         }
         return;
     }
-    let order = prewarm::plan(most, only);
+    let (_, percent, ms) = rt_config::env_store::prewarm_policy();
+    let order = prewarm::plan(&prewarm::Plan {
+        most,
+        only,
+        pick_percent: percent,
+        pick_ms: ms,
+    });
     let used = order.hot_mesh + order.hot_other + captures;
     let first = cold && SEEDED.load(SeqCst);
     let own_s = host.cfg().map_or(60, |c| c.pso.prewarm_wait_s);

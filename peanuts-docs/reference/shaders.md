@@ -2461,3 +2461,10 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Fix:** at a sticky restart after a native crash `PackService` reads the abort message from the crash's tombstone (`BuildWatch.abortMessage`, field 14 of `tombstone.proto`), lowers the workers when it says out of memory or no memory, and writes the message into the step log. `ended with exit code -9` is a kill (`ID_KILLED`), and a step that fails as `ID_MEMORY` or `ID_KILLED` raises the level before Retry. The level halves the workers at most three times (`BuildMemory.plan`, never under one), and a step Android ends more than `MAX_STARTS` times still fails, so another native crash still stops the build.
 - **Check:** `python3 -m unittest packer/tests/test_android_exitnotice.py packer/tests/test_android_preparetext.py tests/test_build_queue.py` (with a JDK).
 - **Found on:** Batman: Arkham Asylum (`0100E870163CA000`, GitHub issues #2563 and #2600), Retroid Pocket 6 with 12 GB and 8 GB.
+
+### Pipeline prewarming under a limited startup budget (Android)
+
+- **Symptom:** A pipeline that takes a long time to build can fall outside the startup limit even when the game uses it regularly.
+- **Cause:** List order alone does not account for build time or the number of sessions that used each pipeline.
+- **Fix:** Keep a driver-specific `.cost` file beside the list. Rank candidates by peak build time and session count, reserving every fourth choice for ordinary list order. Unknown records remain eligible. Set `DM_VK_PREWARM_PICK=0` to restore the previous planner. The default thresholds are 12 percent of the highest session count and 50 ms for a previously requested build.
+- **Found on:** Host test `prewarm::selection_tests::a_one_record_budget_follows_cost_only_when_enabled` in `rt-pso`. Device impact has not been measured.

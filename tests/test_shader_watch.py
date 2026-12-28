@@ -99,7 +99,9 @@ class OffMeansOff(unittest.TestCase):
     def test_every_step_asks_the_switch(self):
         rust = read(PREWARM / 'mod.rs')
         self.assertIn('if learning() {\n            STATE.read_used();', rust)
-        self.assertIn('if hash != 0 && learning() {', rust)
+        used = body(rust, 'pub fn used(hash: u64)')
+        self.assertIn('if hash == 0 {\n        return;', used)
+        self.assertIn('if learning() {\n        STATE.use_one(hash, false);', used)
         self.assertIn('self.list_path().filter(|_| learning())', body(rust, 'fn save_used('))
         self.assertIn('!learning()', body(rust, 'fn made_capture('))
         learn = body(rust, 'fn learn(&self, on: bool)')
@@ -155,7 +157,7 @@ class OffMeansOff(unittest.TestCase):
 
     def test_capture_pipelines_only_when_learning(self):
         table = read(REPO / 'crates/rt-vk-backend/src/pipeline/table.rs')
-        self.assertIn('prewarm::made(kind, keys, key, (capture > 0).then_some(&layout));', table)
+        self.assertIn('prewarm::made(kind, keys, key, (capture > 0).then_some(&layout), ns);', table)
         start = body(self.threads, 'fn begin(')
         self.assertIn('let captures = if learning && host.c.ahead.captures {\n        known.captures', start)
         self.assertIn('let used = order.hot_mesh + order.hot_other + captures;', start)   # made first and waited for, as the runs' other pipelines

@@ -919,6 +919,22 @@ pub extern "C" fn pn_vkb_cache_library() -> u64 {
     CACHE.get().map_or(0, |c| c.library.load(Relaxed))
 }
 
+/// Whose pipeline cache this is: the device and the driver build's `pipelineCacheUUID`, and the file's generation.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_cache_identity() -> u64 {
+    CACHE.get().map_or(0, |c| {
+        let h = &c.host;
+        let mut all = h.uuid.to_vec();
+        all.extend(h.vendor.to_le_bytes());
+        all.extend(h.device_id.to_le_bytes());
+        if !h.generation.is_null() {
+            // SAFETY: NUL-terminated for the process, per `pn_vkb_cache_open`'s contract.
+            all.extend(unsafe { CStr::from_ptr(h.generation) }.to_bytes());
+        }
+        rt_pso::pso_cache::blob_hash(&all)
+    })
+}
+
 /// The time saves took so far, in ns.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_cache_save_ns() -> u64 {
