@@ -18,6 +18,7 @@ mod cpu_writes;
 mod first_use;
 mod follow;
 mod formats;
+mod image_index;
 mod images;
 pub mod imgmem_plan;
 mod lifetime;
