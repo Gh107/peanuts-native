@@ -3231,7 +3231,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (depth_writes(d)) R.dwrote = 1;   // PEANUTS: (vka_dfeed_split)
     if (!R.swrite && draw_writes(sh, d)) R.swrite = 1;
     if (!R.sread && draw_reads_img(sh, d)) R.sread = 1;
-    d->b.samples = R.samples;
+    d->b.samples = R.samples; d->b.nvn2 = (uint32_t)vka_nvn2();
     if (g_fs_sub) { int rg = vka_shader_tex_range(g_fs_sub);   // a texture retype starts from the library's module, not the moved inputs: not drawn (the colour draw then tests LEQUAL)
                     if (rg >= 0 && rg < 5 && (k.tex_u[rg] | k.tex_s[rg])) { VRED_ONCE("mesh_prepass_cut: the prepass's pixel shader %016llx reads integer textures: its depth not drawn", (unsigned long long)g_fs_sub->key); return; } }
     const vka_shader *fs = d->rast_discard ? NULL : sh[1];

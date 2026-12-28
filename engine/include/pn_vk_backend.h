@@ -9417,6 +9417,18 @@ bool pn_vkb_swapchain_refresh(struct PnVkbPresent *present,
                               bool frame_generation);
 
 /**
+ * Writes the sample table and its index words, 32 bytes, for a pass of `samples` samples (a count that is none counts as 1).
+ * `nvn2`: a Switch 2 game's.
+ *
+ * # Safety
+ *
+ * `out` must be valid for writes of 32 bytes.
+ */
+void pn_vkb_sample_rows(uint8_t *out,
+                        uint32_t samples,
+                        bool nvn2);
+
+/**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the
  * device's skips by cause (`PN_VKB_SKIP_*`), `other` = every other skip. True once, at the second window in a row whose
  * share of the device's skips in all draws and dispatches attempted is over `threshold_pct` (0 = never), with the
