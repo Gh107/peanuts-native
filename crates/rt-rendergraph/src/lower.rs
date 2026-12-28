@@ -20,8 +20,8 @@ use rt_ir::{
     OP_RESET_COUNTER, OP_SCISSOR, OP_SET_RT, OP_SET_SAMP_POOL, OP_SET_TEX_POOL, OP_SIGNAL_EVENT,
     OP_STENCIL, OP_TF_BIND, OP_TF_STATE, OP_TILED_CACHE, OP_UPDATE_UB, OP_VIEWPORTS, OP_VP_SWIZZLE,
     OP_WAIT_EVENT, OP_WAIT_SYNC, PBindBuf, PBindProgram, PBindState, PBindUboSmall, PBindVbuf,
-    PBindVbuf1, PClearColor, PClearDs, PDiscard, PDraw, PDrawIdx, PRastDiscard, PRenderCond,
-    PScissor, PSetRt, PTfState, PUpdateUb, PViewports, Record,
+    PBindVbuf1, PClearColor, PClearDs, PDepthClamp, PDiscard, PDraw, PDrawIdx, PRastDiscard,
+    PRenderCond, PScissor, PSetRt, PTfState, PUpdateUb, PViewports, PVpSwizzle, Record,
 };
 
 use crate::abi::{PN_RG_DS_DEPTH, PN_RG_DS_STENCIL};
@@ -235,6 +235,8 @@ pub struct QueueState {
     pub chmask: Option<u32>,
     /// `rast_discard` may be wrong (a malformed walk) until the next `OP_RAST_DISCARD`.
     pub discard_unsure: bool,
+    /// `scissor` may be stale (a malformed walk or unseen queue) until the next `OP_SCISSOR`.
+    pub scissor_unsure: bool,
     pub render_cond: RenderCond,
     /// Transform feedback is on (Begin or Resume, until End or Pause).
     pub tf_active: bool,
@@ -285,6 +287,8 @@ pub struct Raster {
     pub ds: Option<u64>,
     /// Viewport 0: x, y, width, height.
     pub viewport: Option<[f32; 4]>,
+    pub depth_clamp: Option<bool>,
+    pub vp_swizzle: Option<[u8; 4]>,
 }
 
 const BIND_STATE_COLOR: i32 = 1;
@@ -390,6 +394,15 @@ impl QueueState {
         if !one_primitive {
             return 0;
         }
+        // Geometry and tessellation stages can emit overlapping or multi-layer primitives.
+        // Binding a VS+FS program on all graphics stages (0x1f) populates slots 2..=4 with
+        // that same program; `tf_capture` is true iff the program has VS and no GS/TCS/TES.
+        if self.programs[2..=4]
+            .iter()
+            .any(|p| p.is_some_and(|f| !f.tf_capture))
+        {
+            return 0;
+        }
         let r = &self.raster;
         let (Some(color), Some(ms), Some(poly), Some(ds), Some(vp), Some(rt), Some(m)) = (
             r.color,
@@ -420,12 +433,13 @@ impl QueueState {
         let (w, h) = (rt.width as f32, rt.height as f32);
         let [x, y, vw, vh] = vp;
         let viewport = x <= 0.0 && y <= 0.0 && x + vw >= w && y + vh >= h;
-        let scissor = self.scissor.is_none_or(|[sx, sy, sw, sh]| {
-            sx <= 0
-                && sy <= 0
-                && i64::from(sx) + i64::from(sw) >= i64::from(rt.width)
-                && i64::from(sy) + i64::from(sh) >= i64::from(rt.height)
-        });
+        let scissor = !self.scissor_unsure
+            && self.scissor.is_none_or(|[sx, sy, sw, sh]| {
+                sx <= 0
+                    && sy <= 0
+                    && i64::from(sx) + i64::from(sw) >= i64::from(rt.width)
+                    && i64::from(sy) + i64::from(sh) >= i64::from(rt.height)
+            });
         if !(fixed && viewport && scissor) || rt.layers != 1 {
             return 0;
         }
@@ -441,6 +455,7 @@ impl QueueState {
         self.chmask = None;
         self.raster = Raster::default();
         self.discard_unsure = true;
+        self.scissor_unsure = true;
         self.bufs.unsure_vbuf = 0xffff;
         self.bufs.unsure_other = true;
     }
@@ -626,6 +641,22 @@ fn l6_draw_sig(q: &QueueState, d: Option<&PDraw>, di: Option<&PDrawIdx>, mask: u
         fnv_mix(&mut h, sh as u64);
     } else {
         fnv_mix(&mut h, 0);
+    }
+    match q.raster.depth_clamp {
+        Some(on) => {
+            fnv_mix(&mut h, 1);
+            fnv_mix(&mut h, u64::from(on));
+        }
+        None => fnv_mix(&mut h, 0),
+    }
+    match q.raster.vp_swizzle {
+        Some(sw) => {
+            fnv_mix(&mut h, 1);
+            for b in sw {
+                fnv_mix(&mut h, u64::from(b));
+            }
+        }
+        None => fnv_mix(&mut h, 0),
     }
     fnv_mix(&mut h, u64::from(mask));
     h
@@ -1605,9 +1636,17 @@ fn clear_ds(q: &QueueState, c: &PClearDs) -> PlanOp {
 const fn no_mark(op: u32, gather: Gather) -> bool {
     let known = matches!(
         op,
-        OP_BIND_STATE | OP_RENDER_COND | OP_VIEWPORTS | OP_WAIT_EVENT | OP_WAIT_SYNC
+        OP_BIND_STATE
+            | OP_RENDER_COND
+            | OP_VIEWPORTS
+            | OP_DEPTH_CLAMP
+            | OP_VP_SWIZZLE
+            | OP_WAIT_EVENT
+            | OP_WAIT_SYNC
     );
-    !gather.plan && is_state(op) && (!known || op == OP_VIEWPORTS && !gather.l6)
+    !gather.plan
+        && is_state(op)
+        && (!known || matches!(op, OP_VIEWPORTS | OP_DEPTH_CLAMP | OP_VP_SWIZZLE) && !gather.l6)
 }
 
 /// Records that never end a pass: the replay's own list (`exec`) and what `vka_state_op` takes.
@@ -1756,6 +1795,7 @@ fn lower_one(
         OP_SCISSOR => {
             let s = r.read::<PScissor>();
             q.scissor = Some([s.x, s.y, s.w, s.h]);
+            q.scissor_unsure = false;
             out.same = same;
             PlanOp::State
         }
@@ -1846,6 +1886,17 @@ fn lower_one(
             if v.first == 0 && v.n > 0 {
                 let [x, y, w, h, ..] = v.v[0];
                 q.raster.viewport = Some([x, y, w, h]);
+            }
+            PlanOp::State
+        }
+        OP_DEPTH_CLAMP => {
+            q.raster.depth_clamp = Some(r.read::<PDepthClamp>().on != 0);
+            PlanOp::State
+        }
+        OP_VP_SWIZZLE => {
+            let v = r.read::<PVpSwizzle>();
+            if v.first == 0 && v.n > 0 {
+                q.raster.vp_swizzle = Some(v.sw[0]);
             }
             PlanOp::State
         }
@@ -3924,17 +3975,19 @@ mod tests {
                 r
             }
             fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
-                let (known, full_outputs) = match prog {
-                    0x100 => (true, 0b01),
-                    0x200 => (true, 0b11),
-                    0x300 => (false, 0b01),
-                    _ => (true, 0b01),
+                let (known, full_outputs, tf_capture) = match prog {
+                    0x100 => (true, 0b01, true),
+                    0x200 => (true, 0b11, true),
+                    0x300 => (false, 0b01, true),
+                    0x400 => (true, 0b01, false),
+                    _ => (true, 0b01, true),
                 };
                 (
                     stages,
                     Some(ProgramFacts {
                         key: prog,
                         known,
+                        tf_capture,
                         fs: Some(FsFacts {
                             outputs: full_outputs,
                             full_outputs,
@@ -4071,5 +4124,69 @@ mod tests {
         ops_nort.push(draw_tri(4, 3));
         let p4 = lower_l6(&ops_nort, &mut q4).marks();
         assert!(p4.l6_marks.is_empty(), "stale / rt_key==None skipped");
+
+        // Binding a VS+FS program (no GS/TCS/TES, tf_capture=true) on all graphics stages
+        // (0x1f) keeps L6 candidate eligibility; binding a program with GS/TCS/TES
+        // (tf_capture=false) on 0x1f or any of stages 2..=4 disqualifies it.
+        let mut ops_all = setup.to_vec();
+        ops_all.push(set_rt2(10, 20)); // 6
+        ops_all.push(bind(0x100, 0x1f)); // 7: VS+FS on all graphics stages -> kept
+        ops_all.push(draw_tri(4, 3)); // 8
+        ops_all.push(bind(0x400, 0x1f)); // 9: GS/TCS/TES on all graphics stages -> rejected
+        ops_all.push(draw_tri(4, 3)); // 10
+        let mut qall = QueueState::default();
+        let pall = lower_l6(&ops_all, &mut qall).marks();
+        assert_eq!(pall.l6_marks.len(), 1);
+        assert_eq!(pall.l6_marks[0].op, 8);
+
+        for stage in [2u32, 3, 4] {
+            let mut ops_st = setup.to_vec();
+            ops_st.push(set_rt2(10, 20)); // 6
+            ops_st.push(bind(0x400, (1 << STAGE_FRAGMENT) | (1 << stage))); // 7
+            ops_st.push(draw_tri(4, 3)); // 8
+            let mut qs = QueueState::default();
+            let ps = lower_l6(&ops_st, &mut qs).marks();
+            assert!(
+                ps.l6_marks.is_empty(),
+                "stage {stage} with tf_capture=false must disqualify L6 candidate"
+            );
+        }
+
+        // Unsure scissor (e.g. after malformed walk or unseen queue) rejects L6 until OP_SCISSOR.
+        let mut ops_sc = setup.to_vec();
+        ops_sc.push(set_rt2(10, 20)); // 6
+        ops_sc.push(bind(0x100, 1 << STAGE_FRAGMENT)); // 7
+        ops_sc.push(draw_tri(4, 3)); // 8: scissor_unsure -> skipped
+        ops_sc.push(scissor(0, 0, W as i32, H as i32)); // 9: clears scissor_unsure
+        ops_sc.push(draw_tri(4, 3)); // 10: now eligible
+        let mut qsc = QueueState {
+            scissor_unsure: true,
+            ..QueueState::default()
+        };
+        let psc = lower_l6(&ops_sc, &mut qsc).marks();
+        assert_eq!(psc.l6_marks.len(), 1);
+        assert_eq!(psc.l6_marks[0].op, 10);
+
+        // OP_DEPTH_CLAMP and OP_VP_SWIZZLE must separate draw_sig.
+        let mut dc: PDepthClamp = zeroed();
+        dc.on = 1;
+        let mut sw: PVpSwizzle = zeroed();
+        sw.first = 0;
+        sw.n = 1;
+        sw.sw[0] = [0, 1, 0, 0];
+        let mut ops_sig = setup.to_vec();
+        ops_sig.push(set_rt2(10, 20)); // 6
+        ops_sig.push(bind(0x100, 1 << STAGE_FRAGMENT)); // 7
+        ops_sig.push(draw_tri(4, 3)); // 8: baseline
+        ops_sig.push(rec(OP_DEPTH_CLAMP, &bytes(&dc))); // 9
+        ops_sig.push(draw_tri(4, 3)); // 10: depth_clamp=true
+        ops_sig.push(rec(OP_VP_SWIZZLE, &bytes(&sw))); // 11
+        ops_sig.push(draw_tri(4, 3)); // 12: vp_swizzle set
+        let mut qsig = QueueState::default();
+        let psig = lower_l6(&ops_sig, &mut qsig).marks();
+        assert_eq!(psig.l6_marks.len(), 3);
+        assert_ne!(psig.l6_marks[0].draw_sig, psig.l6_marks[1].draw_sig);
+        assert_ne!(psig.l6_marks[1].draw_sig, psig.l6_marks[2].draw_sig);
+        assert_ne!(psig.l6_marks[0].draw_sig, psig.l6_marks[2].draw_sig);
     }
 }

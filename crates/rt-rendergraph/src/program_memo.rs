@@ -74,6 +74,20 @@ impl ProgramMemo {
         set[..=at].rotate_right(1);
         (set[0].mask, set[0].facts)
     }
+
+    /// Drops any cached entry for a released program `serial`.
+    pub(crate) fn forget(&mut self, serial: u64) {
+        if serial == 0 {
+            return;
+        }
+        for set in self.0.iter_mut() {
+            for slot in set.iter_mut() {
+                if slot.serial == serial {
+                    *slot = Slot::default();
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +145,35 @@ mod tests {
         }
         // 40,000 binds, 400 of them the first
         assert!(asked < 2000, "asked {asked} times");
+    }
+
+    #[test]
+    fn forget_clears_released_program_serial() {
+        let mut memo = ProgramMemo::default();
+        let mut asked = 0;
+        let mut bind = |memo: &mut ProgramMemo, serial, stages| {
+            let before = asked;
+            memo.bind(serial, stages, 0, || {
+                asked += 1;
+                (
+                    stages,
+                    Some(ProgramFacts {
+                        known: true,
+                        key: serial,
+                        ..Default::default()
+                    }),
+                )
+            });
+            asked > before
+        };
+        assert!(bind(&mut memo, 42, 0x3));
+        assert!(!bind(&mut memo, 42, 0x3));
+        assert!(bind(&mut memo, 43, 0x3));
+        memo.forget(42);
+        assert!(
+            bind(&mut memo, 42, 0x3),
+            "forgotten serial must be re-queried"
+        );
+        assert!(!bind(&mut memo, 43, 0x3), "other serial stays cached");
     }
 }

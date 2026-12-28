@@ -167,3 +167,72 @@ fn cache_by_key_reads_other_words_again_and_unknown_stays_unknown() {
         );
     }
 }
+
+/// Builds a fragment module containing the synthetic `SPEC_ALPHA_FUNC` (`SpecId 1`) alpha-test
+/// `OpKill` chain comparing `SpecId 1` against `cmp_fn`, plus optional extra body instructions.
+fn alpha_test_module(cmp_fn: u32, extra: &[Vec<u32>]) -> Vec<u32> {
+    let mut body = vec![
+        ins(71, &[10, 1, 1]),           // OpDecorate %spec SpecId 1
+        ins(21, &[1, 32, 0]),           // %u32 = OpTypeInt 32 0
+        ins(20, &[2]),                  // %bool = OpTypeBool
+        ins(50, &[1, 10, 0]),           // %spec = OpSpecConstant %u32 0
+        ins(43, &[1, 11, cmp_fn]),      // %fn = OpConstant %u32 cmp_fn
+        ins(41, &[2, 12]),              // %true = OpConstantTrue %bool
+        ins(42, &[2, 13]),              // %false = OpConstantFalse %bool
+        ins(54, &[3, 4, 0, 5]),         // OpFunction (entry)
+        ins(248, &[20]),                // OpLabel %entry
+        ins(170, &[2, 30, 10, 11]),     // %is_fn = OpIEqual %bool %spec %fn
+        ins(169, &[2, 31, 30, 13, 12]), // %res = OpSelect %bool %is_fn %false %true
+        ins(247, &[22, 0]),             // OpSelectionMerge %ok 0
+        ins(250, &[31, 22, 21]),        // OpBranchConditional %res %ok %kill
+        ins(248, &[21]),                // OpLabel %kill
+        ins(252, &[]),                  // OpKill
+        ins(248, &[22]),                // OpLabel %ok
+    ];
+    body.extend_from_slice(extra);
+    body.push(ins(253, &[])); // OpReturn
+    body.push(ins(56, &[])); // OpFunctionEnd
+    module(&body)
+}
+
+#[test]
+fn synthetic_alpha_test_kill_is_ignored_when_alpha_test_off_or_always() {
+    for cmp_fn in 1..=7 {
+        let m = alpha_test_module(cmp_fn, &[]);
+        assert!(
+            !fs_facts(&m).unwrap().discard,
+            "cmp_fn={cmp_fn} synthetic alpha-test OpKill must not mark discard"
+        );
+    }
+}
+
+#[test]
+fn synthetic_alpha_test_with_real_reachable_kill_sets_discard() {
+    let m = alpha_test_module(
+        2,
+        &[
+            ins(250, &[99, 23, 24]), // arbitrary branch to %real_kill
+            ins(248, &[23]),
+            ins(252, &[]),
+            ins(248, &[24]),
+        ],
+    );
+    assert!(fs_facts(&m).unwrap().discard);
+}
+
+#[test]
+fn synthetic_alpha_test_kill_label_targeted_elsewhere_sets_discard() {
+    let m = alpha_test_module(2, &[ins(249, &[21])]); // OpBranch %kill
+    assert!(fs_facts(&m).unwrap().discard);
+}
+
+#[test]
+fn alpha_test_comparing_against_zero_or_always_stays_conservative() {
+    for cmp_fn in [0, 8] {
+        let m = alpha_test_module(cmp_fn, &[]);
+        assert!(
+            fs_facts(&m).unwrap().discard,
+            "cmp_fn={cmp_fn} must stay conservative"
+        );
+    }
+}

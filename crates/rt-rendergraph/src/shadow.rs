@@ -775,6 +775,7 @@ impl ShadowState {
             // A queue first seen after a reset may have state the replay kept: uncertain until
             // its next OP_SET_RT.
             stale: reset_before || unseen,
+            scissor_unsure: reset_before || unseen,
             bufs: if reset_before || unseen {
                 Bindings::unknown()
             } else {
@@ -991,6 +992,7 @@ impl ShadowState {
     }
 
     fn forget_program(&mut self, key: u64) {
+        self.programs.forget(key);
         for q in self.queues.values_mut() {
             q.forget_program(key);
         }
@@ -1060,12 +1062,13 @@ impl ShadowState {
     }
 
     /// Rule L6 (`SkeletonPlan::l6_at`) for a pass begun at op `at` of `sub`.
-    /// Requires a certain, non-deferred plan (works in `MARKS_ONLY` mode).
+    /// Requires a certain plan; works in `MARKS_ONLY` mode and early conditional plans
+    /// (`lower_one` already excludes any draw under `RenderCond::Unknown`).
     pub(crate) fn l6_at(&self, sub: u64, at: u32) -> Option<L6Mark> {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain != 0 || p.deferred.is_some() {
+        if p.uncertain != 0 || (p.deferred.is_some() && !p.early) {
             return None;
         }
         p.plan.l6_at(at)

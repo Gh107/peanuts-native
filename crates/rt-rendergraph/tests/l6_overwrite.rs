@@ -9,8 +9,8 @@ use std::mem::{size_of, zeroed};
 use std::sync::Mutex;
 
 use rt_ir::{
-    OP_BIND_PROGRAM, OP_BIND_STATE, OP_DRAW, OP_END, OP_SET_RT, OP_VIEWPORTS, PBindProgram,
-    PBindState, PDraw, PSetRt, PViewports,
+    OP_BIND_PROGRAM, OP_BIND_STATE, OP_DRAW, OP_END, OP_RENDER_COND, OP_SET_RT, OP_VIEWPORTS,
+    PBindProgram, PBindState, PDraw, PRenderCond, PSetRt, PViewports,
 };
 use rt_rendergraph::shadow::{
     PnRgAttachment, PnRgProgramFacts, PnRgShadowHooks, PnRgShadowSwitches, PnRgTargets,
@@ -313,5 +313,53 @@ fn l6_full_lifecycle_gating_and_foreign_thread_safety() {
     assert!(summary.contains("L6 proofs"), "summary: {summary}");
     assert!(summary.contains("refused 2"), "summary: {summary}");
 
+    unsafe { pn_rg_destroy(rg) };
+}
+
+fn render_cond(mode: i32) -> Vec<u8> {
+    let mut c: PRenderCond = unsafe { zeroed() };
+    c.mode = mode;
+    rec(OP_RENDER_COND, bytes_of(&c))
+}
+
+#[test]
+fn l6_applies_to_unconditional_draw_in_deferred_submission() {
+    let _guard = GLOBAL_L6_LOCK.lock().unwrap();
+    let rg_off = new_rg(PN_RG_RULES_DEFAULT);
+    unsafe { pn_rg_destroy(rg_off) };
+    let rg = new_rg(PN_RG_RULE_L6_OVERWRITE | PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY);
+    // Unconditional fullscreen draw (op 8) followed by a memory render condition (mode 0)
+    // and a conditional draw (op 10) that must NOT be treated as an L6 candidate.
+    let w = world(&[
+        state_word(1, 3 << 8), // LOGIC_OP_COPY
+        state_word(2, 0xf),    // chmask slot 0 full
+        ms_zero(),
+        state_word(4, 2 << 3), // POLYGON_MODE_FILL
+        state_word(5, 0),      // depth/stencil off
+        vp_full(),
+        set_rt1(42),
+        bind_fs(PROG_FS),
+        draw_tri(),     // op 8: unconditional
+        render_cond(0), // op 9: RenderCond::Unknown -> deferred early plan
+        draw_tri(),     // op 10: conditional -> excluded
+        render_cond(2), // op 11: reset to unconditional Draw for next submission
+    ]);
+    let mut ops = PnRgPassOps::default();
+    for frame in 1..=9u64 {
+        let sub = 500 + frame;
+        submit(rg, &w, sub);
+        assert!(unsafe { pn_rg_pass_ops(rg, sub, 8, 0, 0, W, H, 1, 1, true, &mut ops) });
+        if frame <= 8 {
+            assert_eq!((ops.l6_action, ops.l6_dc), (1, 0), "frame {frame}");
+            let mut epoch = 0u32;
+            assert!(unsafe { pn_rg_l6_bind(0, &mut epoch) });
+            pn_rg_l6_complete(0, epoch, AREA);
+        } else {
+            assert_eq!((ops.l6_action, ops.l6_dc), (2, 1), "frame 9 DontCare");
+        }
+        assert!(!unsafe { pn_rg_pass_ops(rg, sub, 10, 0, 0, W, H, 1, 1, true, &mut ops) });
+        assert_eq!((ops.l6_action, ops.l6_dc), (0, 0), "conditional excluded");
+        unsafe { pn_rg_shadow_done(rg, sub) };
+    }
     unsafe { pn_rg_destroy(rg) };
 }

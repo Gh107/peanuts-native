@@ -7,9 +7,12 @@
 //! A shader never scanned is unknown, which the planner takes conservatively.
 
 use crate::spv::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+/// SpecId of the synthetic alpha test's function (`DMSH_VK_SPEC_ALPHA_FUNC`).
+const SPEC_ALPHA_FUNC: u32 = 1;
 
 /// Bit of [`PnPsoFsFacts::unbounded_reads`]: a buffer of no fixed size (a storage buffer ending in a runtime array,
 /// or memory by device address).
@@ -21,7 +24,9 @@ pub const PN_PSO_UNBOUNDED_IMAGE: u8 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnPsoFsFacts {
-    /// `OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation` anywhere in the module.
+    /// `OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation` reachable when the
+    /// synthetic `SPEC_ALPHA_FUNC` (`SpecId 1`) alpha test is off (`0`) or `ALWAYS` (`8`).
+    /// Callers check `alpha_func` separately.
     pub discard: bool,
     /// An Output variable decorated `BuiltIn SampleMask`.
     pub sample_mask: bool,
@@ -44,6 +49,16 @@ pub fn fs_facts(w: &[u32]) -> Option<PnPsoFsFacts> {
     let mut elem_of: HashMap<u32, (u32, bool)> = HashMap::new(); // array type -> (element type, runtime)
     let mut structs_with_rt: Vec<u32> = Vec::new();
     let mut pointee: HashMap<u32, (u32, u32)> = HashMap::new(); // pointer type -> (storage class, pointee)
+    let mut alpha_spec_decorated: HashSet<u32> = HashSet::new();
+    let mut u32_types: HashSet<u32> = HashSet::new();
+    let mut alpha_spec_ids: HashSet<u32> = HashSet::new();
+    let mut alpha_fn_consts: HashSet<u32> = HashSet::new();
+    let mut always_true: HashSet<u32> = HashSet::new();
+    let mut always_false: HashSet<u32> = HashSet::new();
+    let mut cur_label: u32 = 0;
+    let mut next_is_entry = false;
+    let mut live_targets: HashSet<u32> = HashSet::new();
+    let mut kill_labels: Vec<u32> = Vec::new();
     let mut i = 5;
     while i < w.len() {
         let (op, len) = (w[i] & 0xffff, (w[i] >> 16) as usize);
@@ -52,9 +67,74 @@ pub fn fs_facts(w: &[u32]) -> Option<PnPsoFsFacts> {
         }
         let x = &w[i..i + len];
         match op {
-            OP_KILL | OP_TERMINATE_INVOCATION | OP_DEMOTE_TO_HELPER_INVOCATION => f.discard = true,
+            OP_TYPE_INT if len >= 4 && x[2] == 32 && x[3] == 0 => {
+                u32_types.insert(x[1]);
+            }
+            OP_SPEC_CONSTANT
+                if len >= 4
+                    && u32_types.contains(&x[1])
+                    && alpha_spec_decorated.contains(&x[2])
+                    && x[3] == 0 =>
+            {
+                alpha_spec_ids.insert(x[2]);
+            }
+            OP_CONSTANT if len >= 4 && u32_types.contains(&x[1]) && (1..=7).contains(&x[3]) => {
+                alpha_fn_consts.insert(x[2]);
+            }
+            OP_CONSTANT_TRUE if len >= 3 => {
+                always_true.insert(x[2]);
+            }
+            OP_I_EQUAL if len >= 5 => {
+                if (alpha_spec_ids.contains(&x[3]) && alpha_fn_consts.contains(&x[4]))
+                    || (alpha_spec_ids.contains(&x[4]) && alpha_fn_consts.contains(&x[3]))
+                {
+                    always_false.insert(x[2]);
+                }
+            }
+            OP_SELECT if len >= 6 => {
+                if always_false.contains(&x[3]) && always_true.contains(&x[5]) {
+                    always_true.insert(x[2]);
+                }
+            }
+            OP_FUNCTION => {
+                next_is_entry = true;
+                cur_label = 0;
+            }
+            OP_FUNCTION_END => {
+                next_is_entry = false;
+                cur_label = 0;
+            }
+            OP_LABEL if len >= 2 => {
+                cur_label = x[1];
+                if next_is_entry {
+                    live_targets.insert(cur_label);
+                    next_is_entry = false;
+                }
+            }
+            OP_BRANCH if len >= 2 => {
+                live_targets.insert(x[1]);
+            }
+            OP_BRANCH_CONDITIONAL if len >= 4 => {
+                live_targets.insert(x[2]);
+                if !always_true.contains(&x[1]) {
+                    live_targets.insert(x[3]);
+                }
+            }
+            OP_SWITCH if len >= 3 => {
+                live_targets.extend(x[2..].iter().copied());
+            }
+            OP_KILL | OP_TERMINATE_INVOCATION | OP_DEMOTE_TO_HELPER_INVOCATION => {
+                if cur_label == 0 {
+                    f.discard = true;
+                } else {
+                    kill_labels.push(cur_label);
+                }
+            }
             OP_DECORATE if len >= 4 && x[2] == DEC_BUILTIN => {
                 builtin.insert(x[1], x[3]);
+            }
+            OP_DECORATE if len >= 4 && x[2] == DEC_SPEC_ID && x[3] == SPEC_ALPHA_FUNC => {
+                alpha_spec_decorated.insert(x[1]);
             }
             OP_TYPE_IMAGE | OP_TYPE_SAMPLED_IMAGE if len >= 2 => image_types.push(x[1]),
             OP_TYPE_RUNTIME_ARRAY if len >= 3 => {
@@ -112,6 +192,9 @@ pub fn fs_facts(w: &[u32]) -> Option<PnPsoFsFacts> {
             _ => {}
         }
         i += len;
+    }
+    if kill_labels.iter().any(|lbl| live_targets.contains(lbl)) {
+        f.discard = true;
     }
     Some(f)
 }

@@ -424,7 +424,9 @@ typedef struct PnCompileDriver {
  */
 typedef struct PnPsoFsFacts {
     /**
-     * `OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation` anywhere in the module.
+     * `OpKill`, `OpTerminateInvocation` or `OpDemoteToHelperInvocation` reachable when the
+     * synthetic `SPEC_ALPHA_FUNC` (`SpecId 1`) alpha test is off (`0`) or `ALWAYS` (`8`).
+     * Callers check `alpha_func` separately.
      */
     bool discard;
     /**

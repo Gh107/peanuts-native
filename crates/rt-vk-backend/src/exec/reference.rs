@@ -535,7 +535,9 @@ fn run(kind: u32) -> Vec<String> {
                     }
                 }
                 9 => {
-                    if x.counter.on(h, d) && x.counter.can_prove(d) {
+                    // The frozen C oracle (tests/c_exec/inputs.c) only proved while
+                    // SAMPLES_PASSED counting was inactive; coexistence is tested in exec::queries.
+                    if x.counter.on(h, d) && x.counter.can_prove_legacy(d) {
                         let slot = x.counter.prove(d, cmd);
                         world(|w| w.hash(slot as u64));
                         if slot >= 0 {

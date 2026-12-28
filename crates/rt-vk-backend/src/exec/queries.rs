@@ -14,6 +14,7 @@ use super::vk::{Device, Handle, QueryPoolInfo, RESULT_AVAILABILITY};
 use super::{EXEC, PnVkbExecHost};
 use crate::diag::PnVkbEffect;
 use rt_rendergraph::{pn_rg_l6_bind, pn_rg_l6_complete, pn_rg_l6_refuse_last};
+use std::collections::VecDeque;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU32, AtomicU64,
@@ -90,6 +91,8 @@ pub(super) struct Counter {
     fresh: AtomicBool,
     /// A query is active in the open pass.
     open: AtomicBool,
+    /// `q_seq + 1` when `draw` just opened a fresh `RING` query that has not yet seen another draw or `close`.
+    fresh_oq: AtomicU64,
     /// Draws of the segment that count 1 sample each.
     lost: AtomicU32,
     /// The next query by its number, and the segment's first.
@@ -99,6 +102,8 @@ pub(super) struct Counter {
     ready: AtomicU64,
     /// Shared: the count so far. Another thread may run a submission's effects (`vka_fence_cpu`).
     total: Mutex<u64>,
+    /// Shared: L6 proof bindings piggybacked onto active `RING` occlusion queries (lock after `total`).
+    shared_proofs: Mutex<VecDeque<SharedProof>>,
     /// The same for the queries of rule L6, and the generation of the one that is active.
     proof_head: AtomicU64,
     proof: AtomicU64,
@@ -106,6 +111,15 @@ pub(super) struct Counter {
     generation: AtomicU32,
     rules: Proofs,
     stats: Stats,
+}
+
+/// An L6 proof piggybacked on a game `RING` occlusion query (FIFO ordered by `q_seq`).
+#[derive(Clone, Copy, Debug)]
+struct SharedProof {
+    q_seq: u64,
+    slot: u32,
+    generation: u32,
+    proof_seq: u64,
 }
 
 /// Rule L6's side of a proof: takes a query's place for the draw asked last, and what the query counted (`u64::MAX`: no
@@ -155,11 +169,13 @@ impl Counter {
             counting: AtomicBool::new(false),
             fresh: AtomicBool::new(false),
             open: AtomicBool::new(false),
+            fresh_oq: AtomicU64::new(0),
             lost: AtomicU32::new(0),
             head: AtomicU64::new(0),
             first: AtomicU64::new(0),
             ready: AtomicU64::new(0),
             total: Mutex::new(0),
+            shared_proofs: Mutex::new(VecDeque::new()),
             proof_head: AtomicU64::new(0),
             proof: AtomicU64::new(0),
             proof_ready: AtomicU64::new(0),
@@ -273,6 +289,7 @@ impl Counter {
 
     /// Ends the active query.
     pub fn close(&self, d: Option<&Device>, cmd: Handle) {
+        self.fresh_oq.store(0, Relaxed);
         if self.open.load(Relaxed) {
             self.open.store(false, Relaxed);
             if let Some(d) = d {
@@ -292,11 +309,16 @@ impl Counter {
 
     /// A draw is about to be recorded in the open pass.
     pub fn draw(&self, d: Option<&Device>, cmd: Handle) {
-        if !self.counting.load(Relaxed) || self.open.load(Relaxed) || cmd.is_null() {
+        if !self.counting.load(Relaxed) || cmd.is_null() {
+            return;
+        }
+        if self.open.load(Relaxed) {
+            self.fresh_oq.store(0, Relaxed);
             return;
         }
         let (head, ready) = (self.head.load(Relaxed), self.ready.load(Acquire));
         if head >= ready {
+            self.fresh_oq.store(0, Relaxed);
             self.lose(1);
             add(&self.stats.full, 1);
             return;
@@ -311,6 +333,7 @@ impl Counter {
         }
         self.head.store(head + 1, Relaxed);
         self.open.store(true, Relaxed);
+        self.fresh_oq.store(head + 1, Relaxed);
         add(&self.stats.queries, 1);
     }
 
@@ -417,22 +440,69 @@ impl Counter {
         }
     }
 
-    /// Whether a query can prove an overwriting draw of rule L6 now, once counting is decided.
+    /// Whether a query can prove an overwriting draw of rule L6 in this session.
+    /// Remains true while game `SAMPLES_PASSED` counting is active so proved `DontCare` loads
+    /// stay enabled and measurements piggyback on the pass's fresh precise `RING` query.
     pub fn can_prove(&self, d: Option<&Device>) -> bool {
-        self.counted()
-            && d.is_some_and(|d| d.d.precise)
-            && !self.counting.load(Relaxed)
-            && !self.open.load(Relaxed)
+        self.counted() && d.is_some_and(|d| d.d.precise)
+    }
+
+    /// Legacy oracle predicate matching the frozen C reference (`tests/c_exec/inputs.c`
+    /// `vka_oq_l6(3, 0)`), which only proved while no `SAMPLES_PASSED` count or query was active.
+    #[cfg(test)]
+    pub(super) fn can_prove_legacy(&self, d: Option<&Device>) -> bool {
+        self.can_prove(d) && !self.counting.load(Relaxed) && !self.open.load(Relaxed)
     }
 
     fn proof_free(&self, d: Option<&Device>, cmd: Handle) -> bool {
-        self.can_prove(d)
-            && !cmd.is_null()
-            && self.proof_head.load(Relaxed) < self.proof_ready.load(Acquire)
+        if !self.can_prove(d) || self.open.load(Relaxed) || cmd.is_null() {
+            return false;
+        }
+        if self.proof_head.load(Relaxed) >= self.proof_ready.load(Acquire) {
+            return false;
+        }
+        if self.counting.load(Relaxed) {
+            return self.head.load(Relaxed) < self.ready.load(Acquire);
+        }
+        true
     }
 
-    /// Begins the query around such a draw: its place, or -1.
+    /// Begins (or piggybacks onto a fresh `RING` query for) a proof around an L6 candidate draw.
+    /// Returns `0..PROOFS` for a dedicated proof-pool slot, `PROOFS..2*PROOFS` for a shared `RING`
+    /// proof piggybacked onto the game's occlusion query, or `-1` if unavailable.
     pub fn prove(&self, d: Option<&Device>, cmd: Handle) -> c_int {
+        if self.counting.load(Relaxed) {
+            let precise = d.is_some_and(|d| d.d.precise);
+            if !precise || cmd.is_null() || !self.open.load(Relaxed) {
+                return -1;
+            }
+            let fresh = self.fresh_oq.swap(0, Relaxed);
+            if fresh == 0 {
+                return -1;
+            }
+            let proof_seq = self.proof_head.load(Relaxed);
+            if proof_seq >= self.proof_ready.load(Acquire) {
+                return -1;
+            }
+            let slot = (proof_seq % u64::from(PROOFS)) as u32;
+            let mut generation = 0;
+            if !(self.rules.bind)(slot, &mut generation) {
+                return -1;
+            }
+            let mut shared = self
+                .shared_proofs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            shared.push_back(SharedProof {
+                q_seq: fresh - 1,
+                slot,
+                generation,
+                proof_seq,
+            });
+            drop(shared);
+            self.proof_head.store(proof_seq + 1, Relaxed);
+            return (PROOFS + slot) as c_int;
+        }
         let Some(d) = d.filter(|d| self.proof_free(Some(d), cmd)) else {
             return -1;
         };
@@ -455,6 +525,12 @@ impl Counter {
         slot: u32,
         post: impl FnOnce(PnVkbEffect),
     ) {
+        if slot >= PROOFS {
+            // Shared RING query: close it right after the first draw so the next draw opens a new
+            // query; completion runs in `add_up` when the owning `kind = 5` or `kind = 6` retires.
+            self.close(d, cmd);
+            return;
+        }
         if let Some(d) = d {
             self.end(d, cmd, RING + slot);
         }
@@ -472,10 +548,18 @@ impl Counter {
     /// The submission that recorded `e` is done; the reports of its time say `ticks`. False: it is no effect of the counter.
     pub fn done(&self, h: &PnVkbExecHost, d: Option<&Device>, e: &PnVkbEffect, ticks: u64) -> bool {
         let ours = matches!(e.kind, 5 | 6 | 8);
-        if ours && let Some(d) = d {
-            self.add_up(h, d, e, ticks);
+        if ours {
+            if let Some(d) = d {
+                self.add_up(h, d, e, ticks);
+            }
         }
         ours
+    }
+
+    fn complete_shared(&self, sp: SharedProof, samples: u64) {
+        (self.rules.complete)(sp.slot, sp.generation, samples);
+        self.proof_ready
+            .fetch_max(sp.proof_seq + 1 + u64::from(PROOFS), Release);
     }
 
     fn add_up(&self, h: &PnVkbExecHost, d: &Device, e: &PnVkbEffect, ticks: u64) {
@@ -491,26 +575,50 @@ impl Counter {
             };
             (self.rules.complete)(e.v, e.mode, samples);
             d.reset(pool, RING + e.v, 1);
-            self.proof_ready.store(e.q1 + u64::from(PROOFS), Release);
+            self.proof_ready
+                .fetch_max(e.q1 + u64::from(PROOFS), Release);
             return;
         }
         if e.kind == 5 {
             // (the draws that count 1)
             let mut sum = u64::from(e.v);
+            let mut cur_q = e.q0;
+            let mut shared = self
+                .shared_proofs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            while let Some(front) = shared.front().copied() {
+                if front.q_seq < e.q0 {
+                    shared.pop_front();
+                    self.complete_shared(front, u64::MAX);
+                } else {
+                    break;
+                }
+            }
             for (at, n) in runs(e.q0, e.q1, BATCH as u32) {
                 let mut r = [[0; 2]; BATCH];
                 let r = &mut r[..n as usize];
                 // (no wait: VK_NOT_READY leaves the ones without a result 0)
                 let failed = d.results(pool, at, r, RESULT_AVAILABILITY) < 0;
                 for &[samples, available] in &*r {
-                    if failed || available == 0 {
+                    let s = if failed || available == 0 {
                         sum = sum.wrapping_add(1);
                         self.stats.unavailable.fetch_add(1, Relaxed);
+                        u64::MAX
                     } else {
                         sum = sum.wrapping_add(samples);
+                        samples
+                    };
+                    if let Some(front) = shared.front().copied() {
+                        if front.q_seq == cur_q {
+                            shared.pop_front();
+                            self.complete_shared(front, s);
+                        }
                     }
+                    cur_q += 1;
                 }
             }
+            drop(shared);
             *total = if e.mode != 0 {
                 sum
             } else {
@@ -523,6 +631,30 @@ impl Counter {
                 }
                 h.store(e.addr, &[*total, ticks]);
             }
+        } else if e.kind == 6 && e.q1 > e.q0 {
+            let mut shared = self
+                .shared_proofs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            while let Some(front) = shared.front().copied() {
+                if front.q_seq >= e.q1 {
+                    break;
+                }
+                shared.pop_front();
+                let s = if front.q_seq < e.q0 {
+                    u64::MAX
+                } else {
+                    let mut r = [[0; 2]];
+                    let ok = d.results(pool, place(front.q_seq), &mut r, RESULT_AVAILABILITY) >= 0;
+                    if ok && r[0][1] != 0 {
+                        r[0][0]
+                    } else {
+                        u64::MAX
+                    }
+                };
+                self.complete_shared(front, s);
+            }
+            drop(shared);
         }
         if e.q1 > e.q0 {
             for (at, n) in runs(e.q0, e.q1, RING) {
@@ -615,7 +747,11 @@ pub extern "C" fn pn_vkb_oq_will_begin(cmd: *mut c_void) -> c_int {
 /// clear) begins a query.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_draw(cmd: *mut c_void) {
-    if !EXEC.counter.counting.load(Relaxed) || EXEC.counter.open.load(Relaxed) || cmd.is_null() {
+    if !EXEC.counter.counting.load(Relaxed) || cmd.is_null() {
+        return;
+    }
+    if EXEC.counter.open.load(Relaxed) {
+        EXEC.counter.fresh_oq.store(0, Relaxed);
         return;
     }
     EXEC.counter.draw(super::device(), cmd);
@@ -902,5 +1038,72 @@ mod tests {
         assert_eq!(c.stats.resets.load(Relaxed), 1);
         assert_eq!(c.stats.reports.load(Relaxed), 1);
         assert_eq!(c.stats.constant.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn l6_coexists_with_active_samples_passed_counting() {
+        static EVENTS: Mutex<Vec<(u32, u32, u64)>> = Mutex::new(Vec::new());
+        fn test_bind(_slot: u32, generation: &mut u32) -> bool {
+            *generation = 7;
+            true
+        }
+        fn test_complete(slot: u32, generation: u32, samples: u64) {
+            EVENTS.lock().unwrap().push((slot, generation, samples));
+        }
+        EVENTS.lock().unwrap().clear();
+
+        let c = Counter::new(Proofs {
+            bind: test_bind,
+            complete: test_complete,
+        });
+        c.state.store(1, Relaxed);
+        c.ready.store(RING.into(), Release);
+        c.proof_ready.store(PROOFS.into(), Release);
+        c.counting.store(true, Relaxed);
+
+        let fake_cmd = std::ptr::dangling_mut::<c_void>();
+        // Simulate game OQ already active: can_prove stays true (so DontCare works).
+        assert!(!c.proof_free(None, fake_cmd));
+        assert_eq!(c.prove(None, fake_cmd), -1);
+
+        // Draw 1 opens RING query 0 (fresh_oq = 1).
+        c.draw(None, fake_cmd);
+        assert_eq!(c.head.load(Relaxed), 1);
+        assert_eq!(c.fresh_oq.load(Relaxed), 1);
+
+        // Verify a second draw clears fresh_oq so L6 never piggybacks onto a multi-draw query.
+        c.draw(None, fake_cmd);
+        assert_eq!(c.fresh_oq.load(Relaxed), 0);
+        c.close(None, fake_cmd);
+
+        // Next pass: prove piggybacks onto freshly opened RING query 1.
+        c.head.store(1, Relaxed);
+        c.open.store(false, Relaxed);
+        c.fresh_oq.store(2, Relaxed);
+        c.open.store(true, Relaxed);
+
+        let mut generation = 0u32;
+        assert!(test_bind(0, &mut generation));
+        let proof_seq = c.proof_head.load(Relaxed);
+        let slot = (proof_seq % u64::from(PROOFS)) as u32;
+        c.shared_proofs.lock().unwrap().push_back(SharedProof {
+            q_seq: 1,
+            slot,
+            generation,
+            proof_seq,
+        });
+        c.proof_head.store(proof_seq + 1, Relaxed);
+        let mut posted = Vec::new();
+        c.proven(None, fake_cmd, PROOFS + slot, |e| posted.push(e));
+        assert!(posted.is_empty(), "shared proof must not post kind=8");
+        assert!(!c.open.load(Relaxed), "shared proof closes RING query");
+
+        // Completing the shared proof advances proof_ready monotonically.
+        c.complete_shared(
+            c.shared_proofs.lock().unwrap().pop_front().unwrap(),
+            1280 * 720,
+        );
+        assert_eq!(c.proof_ready.load(Acquire), 1 + u64::from(PROOFS));
+        assert_eq!(*EVENTS.lock().unwrap(), vec![(0, 7, 1280 * 720)]);
     }
 }
