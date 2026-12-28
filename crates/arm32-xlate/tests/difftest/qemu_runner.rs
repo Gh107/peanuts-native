@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Runs a test program from `elf32_builder` under `qemu-arm -cpu max` (the oracle, spec §7) and reads the state it
-// ends in from what its signal handler writes.
+// ends in from what its signal handler writes. With `ARM32_ORACLE=cpu` the program runs on the CPU itself instead, on
+// an AArch64 machine whose kernel runs AArch32 programs (a phone over adb, say): real hardware as the oracle.
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write};
@@ -49,8 +50,19 @@ mod uc {
     pub const VFP_MAGIC: u32 = 0x5646_5001;
 }
 
-/// The `qemu-arm` to use: `QEMU_ARM`, or `qemu-arm` on `PATH`.
+/// What [`find_qemu`] returns for `ARM32_ORACLE=cpu`: run the program itself, not under qemu.
+pub const CPU_ORACLE: &str = "<cpu>";
+
+/// Whether `oracle` is the CPU itself (`ARM32_ORACLE=cpu`).
+pub fn is_cpu(oracle: &Path) -> bool {
+    oracle.as_os_str() == CPU_ORACLE
+}
+
+/// The oracle: [`CPU_ORACLE`] for `ARM32_ORACLE=cpu`, else the `qemu-arm` to use: `QEMU_ARM`, or `qemu-arm` on `PATH`.
 pub fn find_qemu() -> Option<PathBuf> {
+    if std::env::var("ARM32_ORACLE").is_ok_and(|v| v == "cpu") {
+        return Some(PathBuf::from(CPU_ORACLE));
+    }
     if let Ok(p) = std::env::var("QEMU_ARM") {
         let pb = PathBuf::from(p);
         return pb.is_file().then_some(pb);
@@ -184,13 +196,7 @@ pub fn run_with_timeout(
             let _ = std::fs::remove_file(&path);
         }
     };
-    let mut child = match Command::new(qemu)
-        .args(["-cpu", "max"])
-        .arg(&path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    let mut child = match spawn(qemu, &path) {
         Ok(c) => c,
         Err(e) => {
             cleanup();
@@ -249,4 +255,30 @@ pub fn run_with_timeout(
         ));
     }
     parse(&stdout)
+}
+
+/// `ETXTBSY`: the kernel will not run a file that some process still has open for writing.
+const ETXTBSY: i32 = 26;
+
+/// Starts the program under `oracle`. Run on the CPU, `exec` can fail with `ETXTBSY` while another test thread's
+/// `fork` still holds the new file open for writing (the child closes it only at its own `exec`); that clears within
+/// milliseconds, so it is retried. qemu only reads the file and never meets it.
+fn spawn(oracle: &Path, path: &Path) -> std::io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        let mut cmd = if is_cpu(oracle) {
+            Command::new(path)
+        } else {
+            let mut c = Command::new(oracle);
+            c.args(["-cpu", "max"]).arg(path);
+            c
+        };
+        match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+            Err(e) if e.raw_os_error() == Some(ETXTBSY) && tries < 200 => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(5));
+            }
+            r => return r,
+        }
+    }
 }

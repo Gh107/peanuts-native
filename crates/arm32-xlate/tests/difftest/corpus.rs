@@ -75,7 +75,12 @@ fn f32x2(lo: u32, hi: u32) -> u64 {
 // CO-01: exclusives (new vector 1). carry-over: #3271 packer/tests/test_a32_translate_mem.py:135-144, #3624
 // packer/arm32_xlate.c:1952-1956.
 
+// Both sequences first write the word back unchanged: on real hardware the first write to the page takes a fault, and
+// the return from it clears the exclusive monitor, so an STREX that is the first write fails (allowed, which is why
+// real code loops). Found running with ARM32_ORACLE=cpu on a phone.
 const CO01_A32: &[u32] = &[
+    0xE590_C000, // ldr r12, [r0]
+    0xE580_C000, // str r12, [r0]
     0xE190_1F9F, // ldrex r1, [r0]
     0xE180_2F93, // strex r2, r3, [r0]
     0xE1D0_4F9F, // ldrexb r4, [r0]
@@ -92,6 +97,8 @@ const CO01_A32: &[u32] = &[
 ];
 
 const CO01_T32: &[u16] = &[
+    0xF8D0, 0xC000, // ldr.w r12, [r0]
+    0xF8C0, 0xC000, // str.w r12, [r0]
     0xE850, 0x1F00, // ldrex r1, [r0]
     0xE840, 0x3200, // strex r2, r3, [r0]
     0xE8D0, 0x4F4F, // ldrexb r4, [r0]
@@ -137,7 +144,10 @@ fn co01_exclusives_a32_t32() {
 /// Two guest threads take a spinlock built from LDREX/STREX and released by STL, with plain loads and stores in
 /// the critical section and no DMB: the acquire/release forms the translator emits (LDAXR/STLXR, STLR) must order
 /// them (CO-01).
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 const CO01_SPINLOCK: &[u32] = &[
     0xE190_2F9F, // spin: ldrex r2, [r0]
     0xE352_0000, // cmp r2, #0
@@ -155,7 +165,10 @@ const CO01_SPINLOCK: &[u32] = &[
     0x1AFF_FFF1, // bne spin
 ];
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 #[test]
 fn co01_two_thread_spinlock_native() {
     use super::a64_runner::{Translated, Window, enter_plain, translate};
@@ -229,7 +242,10 @@ fn co02_single_lane_loads_from_read_only_memory() {
     assert_eq!(a.d[10] & 0xFFFF_FFFF, u64::from(CO02[0]));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 const CO02_LOOP: &[u32] = &[
     0xF4A0_000F, // loop: vld1.8 {d0[0]}, [r0]
     0xE251_1001, // subs r1, r1, #1
@@ -238,7 +254,10 @@ const CO02_LOOP: &[u32] = &[
 
 /// A host thread adds to the upper bytes of a word while the guest loads byte 0 of it in a loop: no store may be
 /// lost, which a load that writes the word back would do (CO-02).
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 #[test]
 fn co02_single_lane_load_races_a_store_native() {
     use super::a64_runner::{Window, enter_plain, translate};
@@ -584,7 +603,12 @@ fn co08_thumb_reached_only_through_a_pointer() {
             let (a, stats) = run_case(test, &case);
             assert_eq!((a.r[1], a.r[2], a.r[15]), (15, 21, end), "seeded={seeded}");
             assert!(!a.thumb);
-            if seeded && cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            if seeded
+                && cfg!(all(
+                    any(target_os = "linux", target_os = "android"),
+                    target_arch = "aarch64"
+                ))
+            {
                 assert!(stats.translated.contains(&fn_key), "{stats:?}");
             }
         }
@@ -820,8 +844,9 @@ const CO17: &[u32] = &[
 
 /// qemu-arm -cpu max (8.2.2) reads back 0xFFFF009F: it also keeps FPSCR bits 21:16 (Len, FZ16 and Stride),
 /// which the Cortex-A57 the spec targets does not implement (§4.6, `FPSCR_MASK`). So the interpreter and translated
-/// code are held to `FPSCR_MASK`, and qemu's own value is pinned so a change in it shows up here. What a real A57
-/// reads back is not checked.
+/// code are held to `FPSCR_MASK`, and qemu's own value is pinned so a change in it shows up here. A Cortex-A510 or
+/// A710 (ARMv9, with `ARM32_ORACLE=cpu`) reads back 0xFFC8009F, which is printed, not pinned: the core may vary. What a
+/// real A57 reads back is not checked.
 #[test]
 fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
     let test = "co17_vmsr_all_ones_reads_back_fpscr_mask";
@@ -837,6 +862,10 @@ fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
     assert_eq!(a.r[3], 0);
     if let Some(q) = qemu(test) {
         let snap = qemu_runner::run(&q, &case.state, case.code, &[]).unwrap();
+        if qemu_runner::is_cpu(&q) {
+            eprintln!("{test}: the CPU reads back {:#010x}", snap.r[1]);
+            return;
+        }
         assert_eq!(
             (snap.r[1], snap.r[3]),
             (0xFFFF_009F, 0),

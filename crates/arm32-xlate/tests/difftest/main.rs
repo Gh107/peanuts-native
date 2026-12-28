@@ -4,7 +4,10 @@
 // the IR interpreter and the translated AArch64 code (`three_way`), over a hand-written corpus (`corpus`) and a
 // seeded fuzzer (`fuzz`). The native runs need Linux on AArch64; elsewhere the oracle and the interpreter run.
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 mod a64_runner;
 mod corpus;
 mod elf32_builder;

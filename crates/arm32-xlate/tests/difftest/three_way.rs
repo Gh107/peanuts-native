@@ -201,7 +201,10 @@ pub struct Case<'a> {
     pub page: &'a [u8],
     /// Keys to seed discovery with besides `layout::CODE | thumb` (function pointers, vtable entries).
     #[cfg_attr(
-        not(all(target_os = "linux", target_arch = "aarch64")),
+        not(all(
+            any(target_os = "linux", target_os = "android"),
+            target_arch = "aarch64"
+        )),
         allow(dead_code)
     )]
     pub seeds: &'a [u32],
@@ -213,7 +216,10 @@ pub struct NativeStats {
     pub translated: Vec<u32>,
     /// For the unoptimized and the optimized run.
     #[cfg_attr(
-        not(all(target_os = "linux", target_arch = "aarch64")),
+        not(all(
+            any(target_os = "linux", target_os = "android"),
+            target_arch = "aarch64"
+        )),
         allow(dead_code)
     )]
     pub handbacks: [u32; 2],
@@ -238,7 +244,7 @@ impl std::fmt::Display for Failure {
 
 /// Runs `case` under every runner available and returns the agreed state, or every disagreement.
 ///
-/// The oracle runs when `qemu` is given; the native runs only on Linux `aarch64`. The interpreter always runs.
+/// The oracle runs when `qemu` is given; the native runs only on Linux and Android `aarch64`. The interpreter always runs.
 pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats), Failure> {
     let code = code_bytes(case.code);
     let (int, int_state) = run_interp(&case.state, &code, case.page);
@@ -280,7 +286,10 @@ pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats)
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
 fn native(
     case: &Case<'_>,
     code: &[u8],
@@ -327,7 +336,10 @@ fn native(
     stats
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+)))]
 fn native(
     _case: &Case<'_>,
     _code: &[u8],
