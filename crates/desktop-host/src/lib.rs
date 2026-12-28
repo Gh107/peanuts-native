@@ -502,7 +502,7 @@ mod platform {
 
     #[cfg(not(target_os = "linux"))]
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn plat_table(name: *const c_char, size: *mut c_ulong) -> *const c_void {
+    pub unsafe extern "C" fn plat_table(_name: *const c_char, size: *mut c_ulong) -> *const c_void {
         note("plat_table");
         if !size.is_null() {
             unsafe {
