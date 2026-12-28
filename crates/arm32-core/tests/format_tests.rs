@@ -6,10 +6,10 @@
 
 use arm32_core::format::{
     ARTIFACT_FORMAT, ARTIFACT_MAGIC, ArtifactView, CODE_ALIGN, EMPTY_KEY, EntryRecord,
-    FLAG_HAS_T32, FallbackRecord, FormatError, HASH_MUL, HASH_PROBES, HEADER_SIZE, Header,
-    HleRecord, LayoutRecord, ModuleRecord, RegionKind, RevmapKind, RevmapRecord, SECTION_ALIGN,
-    SECTION_COUNT, SECTION_ENTRY_SIZE, SectionEntry, SectionKind, TRAILER_SIZE, XLATE_ABI,
-    XLATE_REVISION, build_hash_table, sha256,
+    FLAG_HAS_T32, FallbackRecord, FormatError, HASH_MUL, HASH_PROBES, HEADER_SIZE, HashTableError,
+    Header, HleRecord, LayoutRecord, ModuleRecord, RegionKind, RevmapKind, RevmapRecord,
+    SECTION_ALIGN, SECTION_COUNT, SECTION_ENTRY_SIZE, SectionEntry, SectionKind, TRAILER_SIZE,
+    XLATE_ABI, XLATE_REVISION, build_hash_table, sha256,
 };
 
 fn align_up(v: usize, align: usize) -> usize {
@@ -295,7 +295,7 @@ fn rejects_bad_header_digest_and_layout() {
             size: 0x0001_0000,
             perms: 3,
         }],
-        &[0; 16],
+        &[],
         &[],
         &[],
         &[],
@@ -319,7 +319,7 @@ fn rejects_bad_header_digest_and_layout() {
                 perms: 3,
             },
         ],
-        &[0; 16],
+        &[],
         &[],
         &[],
         &[],
@@ -346,7 +346,7 @@ fn revmap_lookup_handles_decreasing_and_interleaved_keys() {
 
 #[test]
 fn hash_table_builder_is_deterministic_and_grows() {
-    let (empty, shift) = build_hash_table(&[], 0x1000);
+    let (empty, shift) = build_hash_table(&[], 0x1000).expect("hash table");
     assert_eq!(empty.len(), 1024 + HASH_PROBES);
     assert_eq!(shift, 32 - 10);
     assert!(empty.iter().all(|s| s.key == EMPTY_KEY && s.host == 0));
@@ -360,8 +360,8 @@ fn hash_table_builder_is_deterministic_and_grows() {
     }
     let mut rev = entries.clone();
     rev.reverse();
-    let (t1, s1) = build_hash_table(&entries, 0x5000_0000);
-    let (t2, s2) = build_hash_table(&rev, 0x5000_0000);
+    let (t1, s1) = build_hash_table(&entries, 0x5000_0000).expect("hash table");
+    let (t2, s2) = build_hash_table(&rev, 0x5000_0000).expect("hash table");
     assert_eq!((&t1, s1), (&t2, s2));
     assert!(t1.len() >= 2048 + HASH_PROBES);
 
@@ -373,4 +373,122 @@ fn hash_table_builder_is_deterministic_and_grows() {
             .expect("entry missing from probe window");
         assert_eq!(hit.host, 0x5000_0000 + u64::from(e.code_off));
     }
+}
+
+/// The file offset of record `index` of section `kind` (1-based section kind, as in spec §6.1).
+fn record_at(buf: &[u8], kind: SectionKind, index: usize) -> usize {
+    let entry = HEADER_SIZE as usize + (kind as usize - 1) * SECTION_ENTRY_SIZE;
+    let off = u64::from_le_bytes(buf[entry + 8..entry + 16].try_into().unwrap()) as usize;
+    off + index * kind.entry_size() as usize
+}
+
+fn patched(at: usize, bytes: &[u8]) -> Result<(), FormatError> {
+    let mut b = sample_artifact();
+    b[at..at + bytes.len()].copy_from_slice(bytes);
+    resign(&mut b);
+    ArtifactView::parse(&b).map(|_| ())
+}
+
+/// A record the runtime would follow must name a whole aligned A64 instruction, a valid
+/// key (spec §5.1) and a known kind, and reserved bits stay zero (spec §6.1-§6.3).
+#[test]
+fn rejects_unusable_offsets_keys_kinds_and_reserved_bits() {
+    let base = sample_artifact();
+    let e0 = record_at(&base, SectionKind::Entries, 0);
+    let r0 = record_at(&base, SectionKind::Revmap, 0);
+    let r2 = record_at(&base, SectionKind::Revmap, 2);
+    let f0 = record_at(&base, SectionKind::Fallback, 0);
+    let h0 = record_at(&base, SectionKind::Hle, 0);
+    let m0 = record_at(&base, SectionKind::Modules, 0);
+    // ENTRIES: code_off 17 and 18 are not instruction boundaries; 60 is the last whole instruction of 64 bytes.
+    assert_eq!(
+        patched(e0 + 4, &17u32.to_le_bytes()),
+        Err(FormatError::BadEntries)
+    );
+    assert_eq!(
+        patched(e0 + 4, &18u32.to_le_bytes()),
+        Err(FormatError::BadEntries)
+    );
+    assert_eq!(patched(e0 + 4, &60u32.to_le_bytes()), Ok(()));
+    // ENTRIES: an A32 key with bit 1 set is not an entry.
+    assert_eq!(
+        patched(e0, &0x0010_0002u32.to_le_bytes()),
+        Err(FormatError::BadEntries)
+    );
+    // REVMAP: an unknown kind, a first record that is not the exit_common stub, an unaligned offset, a bad key,
+    // nonzero padding.
+    assert_eq!(patched(r0 + 9, &[7]), Err(FormatError::BadRevmap));
+    assert_eq!(
+        patched(r0 + 9, &[RevmapKind::Insn as u8]),
+        Err(FormatError::BadRevmap)
+    );
+    assert_eq!(
+        patched(r2, &26u32.to_le_bytes()),
+        Err(FormatError::BadRevmap)
+    );
+    assert_eq!(
+        patched(r2 + 4, &0x0010_0006u32.to_le_bytes()),
+        Err(FormatError::BadRevmap)
+    );
+    assert_eq!(patched(r2 + 10, &[1]), Err(FormatError::BadRevmap));
+    // FALLBACK and HLE keys.
+    assert_eq!(
+        patched(f0, &0x0010_0012u32.to_le_bytes()),
+        Err(FormatError::BadFallback)
+    );
+    assert_eq!(
+        patched(h0, &0x0010_0042u32.to_le_bytes()),
+        Err(FormatError::BadHle)
+    );
+    // Reserved header flags and module padding.
+    assert_eq!(
+        patched(0x18, &3u32.to_le_bytes()),
+        Err(FormatError::Reserved)
+    );
+    assert_eq!(patched(m0 + 0x38, &[1]), Err(FormatError::Reserved));
+
+    // CODE must hold whole instructions, and populated CODE starts with the exit_common stub's REVMAP record.
+    let mods = sample_modules();
+    let stub = [RevmapRecord {
+        code_off: 0,
+        key: 0,
+        it_state: 0,
+        kind: RevmapKind::Stub as u8,
+    }];
+    let odd = build_artifact(&mods, &[], &[0; 66], &[], &stub, &[], &[], b"");
+    assert_eq!(ArtifactView::parse(&odd), Err(FormatError::BadSectionTable));
+    let no_map = build_artifact(&mods, &[], &[0; 64], &[], &[], &[], &[], b"");
+    assert_eq!(ArtifactView::parse(&no_map), Err(FormatError::BadRevmap));
+    let ok = build_artifact(&mods, &[], &[0; 64], &[], &stub, &[], &[], b"");
+    assert!(ArtifactView::parse(&ok).is_ok());
+    let empty = build_artifact(&mods, &[], &[], &[], &[], &[], &[], b"");
+    assert!(ArtifactView::parse(&empty).is_ok());
+}
+
+/// Out-of-range indices return `None` instead of overflowing.
+#[test]
+fn record_accessors_reject_huge_indices() {
+    let buf = sample_artifact();
+    let view = ArtifactView::parse(&buf).unwrap();
+    assert_eq!(view.module(usize::MAX / 64), None);
+    assert_eq!(view.module(2), None);
+    assert_eq!(view.revmap_at(usize::MAX / 12), None);
+    assert_eq!(view.revmap_at(4), None);
+    assert!(view.revmap_at(3).is_some());
+}
+
+/// Duplicate keys are refused instead of growing the table forever.
+#[test]
+fn hash_table_builder_rejects_duplicate_keys() {
+    let dup = vec![
+        EntryRecord {
+            key: 0x1000,
+            code_off: 16,
+        };
+        9
+    ];
+    assert_eq!(
+        build_hash_table(&dup, 0).map(|_| ()),
+        Err(HashTableError::DuplicateKey(0x1000))
+    );
 }

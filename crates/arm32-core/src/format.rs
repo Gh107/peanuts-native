@@ -445,27 +445,62 @@ pub struct HashSlot {
 
 const _: () = assert!(core::mem::size_of::<HashSlot>() == 16);
 
+/// Why [`build_hash_table`] could not build a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HashTableError {
+    /// Two entries share a key (spec §6.3 requires unique keys); no table size could place them.
+    DuplicateKey(u32),
+    /// The table needed more memory than could be allocated.
+    Alloc,
+}
+
+impl fmt::Display for HashTableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HashTableError::DuplicateKey(k) => write!(f, "duplicate hash table key {k:#010x}"),
+            HashTableError::Alloc => write!(f, "hash table allocation failed"),
+        }
+    }
+}
+
+impl std::error::Error for HashTableError {}
+
 /// Builds the indirect-branch hash table deterministically from `entries` (spec §5.1).
 ///
 /// Returns `(table, hash_shift)` where `table.len() == N + HASH_PROBES` and `hash_shift == 32 - log2(N)`.
-/// Entries are inserted in ascending `key` order regardless of input slice order.
-pub fn build_hash_table(entries: &[EntryRecord], code_base: u64) -> (Vec<HashSlot>, u32) {
+/// Entries are inserted in ascending `key` order regardless of input slice order. Keys must be unique. With
+/// unique keys growth ends by `N = 2^32` at the latest, where the hash is a bijection; the allocation is fallible.
+pub fn build_hash_table(
+    entries: &[EntryRecord],
+    code_base: u64,
+) -> Result<(Vec<HashSlot>, u32), HashTableError> {
     let mut sorted: Vec<EntryRecord> = entries.to_vec();
     sorted.sort_by_key(|e| e.key);
+    if let Some(w) = sorted.windows(2).find(|w| w[0].key == w[1].key) {
+        return Err(HashTableError::DuplicateKey(w[0].key));
+    }
     let mut n = sorted
         .len()
         .saturating_mul(2)
         .max(HASH_MIN_SLOTS)
         .next_power_of_two();
     loop {
+        if n > 1usize << 32 {
+            return Err(HashTableError::Alloc);
+        }
         let shift = 32 - n.trailing_zeros();
-        let mut table = vec![
+        let len = n.checked_add(HASH_PROBES).ok_or(HashTableError::Alloc)?;
+        let mut table: Vec<HashSlot> = Vec::new();
+        table
+            .try_reserve_exact(len)
+            .map_err(|_| HashTableError::Alloc)?;
+        table.resize(
+            len,
             HashSlot {
                 key: EMPTY_KEY,
                 host: 0,
-            };
-            n + HASH_PROBES
-        ];
+            },
+        );
         let mut ok = true;
         for e in &sorted {
             let h = (e.key.wrapping_mul(HASH_MUL) >> shift) as usize;
@@ -484,10 +519,23 @@ pub fn build_hash_table(entries: &[EntryRecord], code_base: u64) -> (Vec<HashSlo
             }
         }
         if ok {
-            return (table, shift);
+            return Ok((table, shift));
         }
-        n = n.checked_mul(2).expect("hash table size overflow");
+        n = n.checked_mul(2).ok_or(HashTableError::Alloc)?;
     }
+}
+
+/// Whether `key` is a valid entry key (spec §5.1): A32 keys have bits 1:0 = 00, T32 keys have bit 0 = 1.
+const fn valid_key(key: u32) -> bool {
+    key & 3 != 2
+}
+
+/// Whether a whole 4-byte A64 instruction starts at `off` inside `code_len` bytes of CODE.
+fn insn_in(off: u32, code_len: usize) -> bool {
+    off % 4 == 0
+        && (off as usize)
+            .checked_add(4)
+            .is_some_and(|end| end <= code_len)
 }
 
 /// Errors reported by [`ArtifactView::parse`] and [`ArtifactView::verify_modules`].
@@ -500,15 +548,27 @@ pub enum FormatError {
     XlateAbi(u32),
     XlateRevision(u32),
     CodeAlign(u32),
-    TotalSize { expected: u64, actual: u64 },
+    TotalSize {
+        expected: u64,
+        actual: u64,
+    },
     BadTrailerDigest,
     BadSectionTable,
     BadInputDigest,
-    BadModuleCount { expected: u32, actual: usize },
-    ModuleMismatch { index: usize },
+    BadModuleCount {
+        expected: u32,
+        actual: usize,
+    },
+    ModuleMismatch {
+        index: usize,
+    },
     BadEntries,
     BadRevmap,
     BadLayout,
+    BadFallback,
+    BadHle,
+    /// A reserved header flag or a reserved field of a record is not zero.
+    Reserved,
 }
 
 impl fmt::Display for FormatError {
@@ -536,6 +596,9 @@ impl fmt::Display for FormatError {
             FormatError::BadEntries => write!(f, "invalid ENTRIES section"),
             FormatError::BadRevmap => write!(f, "invalid REVMAP section"),
             FormatError::BadLayout => write!(f, "invalid LAYOUT section"),
+            FormatError::BadFallback => write!(f, "invalid FALLBACK section"),
+            FormatError::BadHle => write!(f, "invalid HLE section"),
+            FormatError::Reserved => write!(f, "reserved field not zero"),
         }
     }
 }
@@ -646,6 +709,20 @@ impl<'a> ArtifactView<'a> {
             strings: slices[7],
         };
 
+        if header.flags & !FLAG_HAS_T32 != 0 {
+            return Err(FormatError::Reserved);
+        }
+        // CODE holds whole A64 instructions.
+        if view.code.len() % 4 != 0 {
+            return Err(FormatError::BadSectionTable);
+        }
+        if view
+            .modules_raw
+            .chunks_exact(64)
+            .any(|m| m[0x38..0x40].iter().any(|&x| x != 0))
+        {
+            return Err(FormatError::Reserved);
+        }
         if view.modules_raw.len() / 64 != header.module_count as usize {
             return Err(FormatError::BadModuleCount {
                 expected: header.module_count,
@@ -656,32 +733,61 @@ impl<'a> ArtifactView<'a> {
             return Err(FormatError::BadInputDigest);
         }
 
-        // Validate ENTRIES: strictly ascending by key and code_off within CODE.
+        // Validate ENTRIES: strictly ascending valid keys, each at a whole instruction inside CODE.
+        let code_len = view.code.len();
         let mut prev_key: Option<u32> = None;
         for chunk in view.entries_raw.chunks_exact(8) {
             let e = EntryRecord::from_bytes(chunk).ok_or(FormatError::BadEntries)?;
-            if matches!(prev_key, Some(pk) if e.key <= pk) {
-                return Err(FormatError::BadEntries);
-            }
-            if u64::from(e.code_off) >= view.code.len() as u64 {
+            if matches!(prev_key, Some(pk) if e.key <= pk)
+                || !valid_key(e.key)
+                || !insn_in(e.code_off, code_len)
+            {
                 return Err(FormatError::BadEntries);
             }
             prev_key = Some(e.key);
         }
 
-        // Validate REVMAP: strictly ascending by code_off, starting at 0 when non-empty.
+        // Validate REVMAP: strictly ascending by code_off at whole instructions, known kinds, valid keys, zero
+        // padding. Populated CODE starts with the exit_common stub's record at offset 0 (spec §6.3).
+        if code_len > 0 && view.revmap_raw.is_empty() {
+            return Err(FormatError::BadRevmap);
+        }
         let mut prev_off: Option<u32> = None;
         for chunk in view.revmap_raw.chunks_exact(12) {
             let r = RevmapRecord::from_bytes(chunk).ok_or(FormatError::BadRevmap)?;
             match prev_off {
-                None if r.code_off != 0 => return Err(FormatError::BadRevmap),
+                None if r.code_off != 0 || r.kind != RevmapKind::Stub as u8 => {
+                    return Err(FormatError::BadRevmap);
+                }
                 Some(po) if r.code_off <= po => return Err(FormatError::BadRevmap),
                 _ => {}
             }
-            if u64::from(r.code_off) >= view.code.len() as u64 {
+            let known = r.kind == RevmapKind::Insn as u8 || r.kind == RevmapKind::Stub as u8;
+            if !known
+                || !valid_key(r.key)
+                || !insn_in(r.code_off, code_len)
+                || chunk[10..12] != [0, 0]
+            {
                 return Err(FormatError::BadRevmap);
             }
             prev_off = Some(r.code_off);
+        }
+
+        // Validate FALLBACK and HLE: strictly ascending valid keys (spec §6.5, §6.6).
+        let ascending_keys = |raw: &[u8], size: usize| {
+            let mut prev: Option<u32> = None;
+            raw.chunks_exact(size).all(|c| {
+                let k = get_u32(c, 0);
+                let ok = valid_key(k) && !matches!(prev, Some(p) if k <= p);
+                prev = Some(k);
+                ok
+            })
+        };
+        if !ascending_keys(view.fallback_raw, 8) {
+            return Err(FormatError::BadFallback);
+        }
+        if !ascending_keys(view.hle_raw, 12) {
+            return Err(FormatError::BadHle);
         }
 
         // Validate LAYOUT: sorted by base, 64 KiB aligned, non-overlapping, within 4 GiB.
@@ -733,8 +839,10 @@ impl<'a> ArtifactView<'a> {
     }
 
     pub fn module(&self, index: usize) -> Option<ModuleRecord> {
-        let start = index.checked_mul(64)?;
-        ModuleRecord::from_bytes(self.modules_raw.get(start..start + 64)?)
+        if index >= self.module_count() {
+            return None;
+        }
+        ModuleRecord::from_bytes(&self.modules_raw[index * 64..][..64])
     }
 
     pub fn modules(&self) -> Vec<ModuleRecord> {
@@ -762,8 +870,10 @@ impl<'a> ArtifactView<'a> {
     }
 
     pub fn revmap_at(&self, index: usize) -> Option<RevmapRecord> {
-        let start = index.checked_mul(12)?;
-        RevmapRecord::from_bytes(self.revmap_raw.get(start..start + 12)?)
+        if index >= self.revmap_len() {
+            return None;
+        }
+        RevmapRecord::from_bytes(&self.revmap_raw[index * 12..][..12])
     }
 
     /// Returns the `REVMAP` entry with the largest `code_off <= code_off` (spec §6.3).

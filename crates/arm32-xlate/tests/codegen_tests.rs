@@ -493,7 +493,7 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, hles).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
 
         // Guest window: 0x0000..0x10000 mapped RW (code is read from host by interp; data lives at 0x8000).
@@ -750,7 +750,7 @@ mod hw {
         stub.br(X17);
         compiled.code.extend(stub.finish().unwrap());
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         ring.slots[..64].fill(u64::from(BASE));
         ring.slots[64..].fill(exec.ptr as u64 + u64::from(target));
@@ -795,7 +795,7 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = BASE;
@@ -824,7 +824,7 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = BASE;
@@ -879,7 +879,7 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[(0x5000, 77)]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
         let mut s = GuestState::new();
         s.r[15] = 0x5000;
@@ -1716,7 +1716,7 @@ mod hw {
         );
         let compiled = translate_blocks(&d.blocks, &[]).unwrap();
         let exec = ExecBuf::new(&compiled.code);
-        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64);
+        let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
         let mut ring = RingBuf::new();
 
         // Map guest window with the page at 0x8000 set strictly PROT_READ.

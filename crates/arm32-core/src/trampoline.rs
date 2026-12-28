@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn indirect_miss_a32_and_t32_preserve_flags() {
-        let (table, shift) = build_hash_table(&[], 0);
+        let (table, shift) = build_hash_table(&[], 0).expect("hash table");
         for (addr, thumb) in [(0x2000u32, 0u8), (0x3004u32, 1u8)] {
             let mut ctx = GuestState::new();
             ctx.r[15] = addr;
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn poll_exit_preserves_key_and_flags() {
-        let (table, shift) = build_hash_table(&[], 0);
+        let (table, shift) = build_hash_table(&[], 0).expect("hash table");
         let mut ctx = GuestState::new();
         ctx.r[15] = 0x4008;
         ctx.thumb = 1;
@@ -341,7 +341,8 @@ mod tests {
                 code_off: 0,
             }],
             target,
-        );
+        )
+        .expect("hash table");
         let mut ctx = GuestState::new();
         ctx.r[0] = 10;
         ctx.r[1] = 20;
