@@ -774,7 +774,7 @@ mod tests {
             match word as u32 {
                 OP_END => return 1,
                 OP_DRAW => {
-                    if COLD_LOOKUP.get() {
+                    if COLD_LOOKUP.get() && make::host().is_some_and(|h| workers::threads(h) > 0) {
                         make::STATS.lock().cache_misses += 1;
                     }
                     if fault != Fault::Skipped {
