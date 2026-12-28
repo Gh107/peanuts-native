@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The seeded differential fuzzer (spec §7, Slice 1 Gate): random straight-line A32 and T32 blocks in the Cortex-A57
+// The seeded differential fuzzer (arm32.md §7): random straight-line A32 and T32 blocks in the Cortex-A57
 // AArch32 EL0 subset, each from a random state, under `qemu-arm -cpu max`, the interpreter and translated code.
 //
 // Candidates are random words from instruction classes (data processing, multiply, media, VFP, Advanced SIMD,
@@ -184,7 +184,7 @@ fn keep(insn: &DecodedInsn, mem: bool) -> bool {
         Op::Vmrs { reg, .. } => reg == 1,
         Op::Vmsr { .. } | Op::Mrs { .. } | Op::Cp15 { .. } | Op::Cp15Pair { .. } => false,
         Op::Hint(_) => false,
-        // decoded, but executed by nothing in Slice 1 (spec §6.5 reason 3)
+        // decoded, but executed by nothing in this version (arm32.md §6.5 reason 3)
         Op::Crc32 { .. } => false,
         Op::VThree { op, .. } | Op::VMisc { op, .. }
             if matches!(

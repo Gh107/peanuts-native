@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Differential tests of the AArch32 translator (spec §7, the Slice 1 Gate): every case runs under the qemu-arm oracle,
+// Differential tests of the AArch32 translator (arm32.md §7): every case runs under the qemu-arm oracle,
 // the IR interpreter and the translated AArch64 code (`three_way`), over a hand-written corpus (`corpus`) and a
 // seeded fuzzer (`fuzz`). The native runs need Linux on AArch64; elsewhere the oracle and the interpreter run.
 
@@ -157,7 +157,7 @@ fn owned_temp_dir_leaves_existing_paths_alone() {
     std::fs::remove_dir(parent).unwrap();
 }
 
-/// The Slice 1 Gate fuzz run, A32: zero disagreements over `ARM32_FUZZ_CASES` blocks (5,000 by default).
+/// The differential fuzz run, A32: zero disagreements over `ARM32_FUZZ_CASES` blocks (5,000 by default).
 #[test]
 fn fuzz_a32() {
     let qemu = qemu_runner::qemu_or_skip("fuzz_a32");
@@ -176,7 +176,7 @@ fn fuzz_a32() {
     );
 }
 
-/// The Slice 1 Gate fuzz run, T32.
+/// The differential fuzz run, T32.
 #[test]
 fn fuzz_t32() {
     let qemu = qemu_runner::qemu_or_skip("fuzz_t32");

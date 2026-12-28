@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Runs a test program from `elf32_builder` under `qemu-arm -cpu max` (the oracle, spec §7) and reads the state it
+// Runs a test program from `elf32_builder` under `qemu-arm -cpu max` (the oracle, arm32.md §7) and reads the state it
 // ends in from what its signal handler writes. With `ARM32_ORACLE=cpu` the program runs on the CPU itself instead, on
 // an AArch64 machine whose kernel runs AArch32 programs (a phone over adb, say): real hardware as the oracle.
 

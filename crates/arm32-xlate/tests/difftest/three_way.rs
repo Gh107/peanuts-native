@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The Slice 1 Gate comparison (spec §7): one test sequence from one state under `qemu-arm -cpu max` (the oracle),
+// The three-way comparison (arm32.md §7): one test sequence from one state under `qemu-arm -cpu max` (the oracle),
 // `arm32_core::interp::run`, and the translated AArch64 code before and after dead-flag elimination. Every run is
 // reduced to the architectural state the guest can see (`Arch`) and the four must agree on every field.
 
@@ -26,7 +26,7 @@ pub struct Arch {
     pub qge: u32,
     pub thumb: bool,
     pub it: u8,
-    /// Masked by `FPSCR_MASK`: the bits a guest can hold (spec §4.6).
+    /// Masked by `FPSCR_MASK`: the bits a guest can hold (arm32.md §4.6).
     pub fpscr: u32,
     pub d: [u64; 32],
     pub page: Vec<u8>,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Runs a test sequence as translated AArch64 code (spec §7): discovery, optional dead-flag elimination,
+// Runs a test sequence as translated AArch64 code (arm32.md §7): discovery, optional dead-flag elimination,
 // codegen, then `mmap(RW)` → copy → `dc cvau`/`ic ivau` → `mprotect(RX)`, and entry through the one shared
 // `arm32_core::trampoline` on a reserved 4 GiB guest window laid out as `elf32_builder::layout`. A `Fallback` or
 // `IndirectMiss` halt runs the interpreter until it reaches a translated entry, as the runtime will, and enters again.
@@ -269,7 +269,7 @@ impl CodeSource for EntrySource<'_> {
     }
 }
 
-/// The guest half of every ring slot starts invalid, so nothing hits before a call fills it (spec §5.2).
+/// The guest half of every ring slot starts invalid, so nothing hits before a call fills it (arm32.md §5.2).
 pub struct Ring {
     pub slots: Box<[u64; 128]>,
 }
@@ -495,7 +495,7 @@ pub fn run(
         X24_EXIT.store(0, Ordering::SeqCst);
         let dispatches_before = DISPATCHES.load(Ordering::SeqCst);
         // SAFETY: the code, table, ring and window live to the end of this function; the window reserves the whole
-        // 4 GiB a 32-bit guest address can reach from `guest_base`; the probes obey spec §3 where they run. A test
+        // 4 GiB a 32-bit guest address can reach from `guest_base`; the probes obey arm32.md §3 where they run. A test
         // sequence that touches memory outside its two regions faults the test process.
         let raw = unsafe { pn_difftest_enter(&mut st) };
         let reason = HaltReason::from_u32(raw).ok_or("bad halt reason")?;
@@ -504,7 +504,7 @@ pub fn run(
             X24_EXIT.load(Ordering::SeqCst),
         );
         // The dispatcher's miss and poll paths branch to the trampoline's exit directly, not through
-        // `ctx.exit_stub` (spec §5.3), so the exit probe does not run there; the dispatch probe checked x18 and x24
+        // `ctx.exit_stub` (arm32.md §5.3), so the exit probe does not run there; the dispatch probe checked x18 and x24
         // on the way in.
         let seen = EXIT_SEEN.load(Ordering::SeqCst) != 0;
         let via_dispatcher = !seen

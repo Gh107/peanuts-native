@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The hand-written differential corpus (spec §7): each case runs under qemu-arm, the
+// The hand-written differential corpus (arm32.md §7): each case runs under qemu-arm, the
 // interpreter and translated code (`three_way::check`), and where the architecture fixes the answer the test also
 // checks it directly, so the three cannot agree on a wrong value. Every encoding is from LLVM's assembler
 // (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then `llvm-objdump -d`),
@@ -90,7 +90,7 @@ fn f32x2(lo: u32, hi: u32) -> u64 {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-01: exclusives (new vector 1). carry-over: #3271 packer/tests/test_a32_translate_mem.py:135-144, #3624
+// CO-01: exclusives. carry-over: #3271 packer/tests/test_a32_translate_mem.py:135-144, #3624
 // packer/arm32_xlate.c:1952-1956.
 
 // Both sequences first write the word back unchanged: on real hardware the first write to the page takes a fault, and
@@ -228,7 +228,7 @@ fn co01_two_thread_spinlock_native() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-02: single-lane VLD1-VLD4 never write memory (new vector 2). carry-over: #3624 packer/arm32_xlate.c:984-987.
+// CO-02: single-lane VLD1-VLD4 never write memory. carry-over: #3624 packer/arm32_xlate.c:984-987.
 
 const CO02: &[u32] = &[
     0xF4A0_002F, // vld1.8 {d0[1]}, [r0]
@@ -329,7 +329,7 @@ fn co02_single_lane_load_races_a_store_native() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-03: VRECPS/VRSQRTS (new vector 3). carry-over: #3271 packer/a32/emit_neon.py:308-321.
+// CO-03: VRECPS/VRSQRTS. carry-over: #3271 packer/a32/emit_neon.py:308-321.
 
 const CO03: &[u32] = &[
     0xF202_0F54, // vrecps.f32 q0, q1, q2
@@ -367,7 +367,7 @@ fn co03_vrecps_vrsqrts_inf_zero_denormal_nan() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-04: VTBL/VTBX out-of-range indices, 1-4 registers (new vector 4). carry-over: #3271
+// CO-04: VTBL/VTBX out-of-range indices, 1-4 registers. carry-over: #3271
 // packer/a32/emit_neon.py:117-140.
 
 const CO04: &[u32] = &[
@@ -418,12 +418,12 @@ fn co04_vtbl_vtbx_out_of_range() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-05: words with no lowering (new vector 5). carry-over: #3271 packer/a32/translate.py:106 (not reproduced).
-// In Slice 1 nothing executes CRC32 or crypto (spec §6.5 reason 3): the interpreter and translated code both stop
-// with `Halt Fallback` at the word, for the runtime to emulate. So the oracle checks the state before the word, and
-// the interpreter and translated code must agree on the halt. The conditional half of the vector, a false-condition
-// word with no lowering, is in lower_tests.rs: every A32 word without a lowering is unconditional, and in
-// T32 they are UNPREDICTABLE inside an IT block, so qemu cannot judge it.
+// CO-05: words with no lowering. carry-over: #3271 packer/a32/translate.py:106 (not reproduced).
+// In this version nothing executes CRC32 or crypto (arm32.md §6.5 reason 3): the interpreter and translated code both
+// stop with `Halt Fallback` at the word, for the runtime to emulate. So the oracle checks the state before the word,
+// and the interpreter and translated code must agree on the halt. The conditional half of the vector, a false-condition
+// word with no lowering, is in lower_tests.rs: every A32 word without a lowering is unconditional, and in T32 they are
+// UNPREDICTABLE inside an IT block, so qemu cannot judge it.
 
 const CO05: &[u32] = &[
     0xE280_0001, // add r0, r0, #1
@@ -532,7 +532,7 @@ fn co06_q_flag_and_vrintr() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-07: the full FPSCR at every exit; VFP and Advanced SIMD in one block, VMSR inside an Advanced SIMD run (V16).
+// CO-07: the full FPSCR at every exit; VFP and Advanced SIMD in one block, VMSR inside an Advanced SIMD run.
 // carry-over: #3271 packer/a32/emit_neon.py:284-291, #3624 packer/arm32_xlate.c:742-746.
 
 const CO07_A32: &[u32] = &[
@@ -614,7 +614,7 @@ fn co07_full_fpscr_at_every_exit() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-08: a T32 function reached only through a pointer (V17). carry-over: #3624 tools/arm32_thumb.py:28-38.
+// CO-08: a T32 function reached only through a pointer. carry-over: #3624 tools/arm32_thumb.py:28-38.
 
 /// The pointer is built by MOVW/MOVT, which discovery reads; the T32 function sits at CODE + 0x30.
 const CO08_MOVW: &[u32] = &[
@@ -678,7 +678,7 @@ fn co08_thumb_reached_only_through_a_pointer() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-09: the return ring (V11). carry-over: #3332 packer/prepare_encoder.py:8-78, tests/translation.c:76.
+// CO-09: the return ring. carry-over: #3332 packer/prepare_encoder.py:8-78, tests/translation.c:76.
 
 const CO09_RECURSE: &[u32] = &[
     0xEB00_0000, // bl rec
@@ -824,7 +824,7 @@ fn co09_blx_lr_mismatch_and_interworking() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-15: non-fused VMLA/VMLS/VNMLA/VNMLS, NaN operand order with DN = 0 (spec §4.6).
+// CO-15: non-fused VMLA/VMLS/VNMLA/VNMLS, NaN operand order with DN = 0 (arm32.md §4.6).
 
 const CO15: &[u32] = &[
     0xEE00_0A81, // vmla.f32 s0, s1, s2
@@ -862,7 +862,7 @@ fn co15_non_fused_multiply_accumulate_and_nan_order() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-16: VCVT/VCVTR out of range set IOC without IXC (spec §4.6).
+// CO-16: VCVT/VCVTR out of range set IOC without IXC (arm32.md §4.6).
 
 const CO16: &[u32] = &[
     0xEEBD_0AE0, // vcvt.s32.f32 s0, s1
@@ -904,7 +904,7 @@ fn co16_out_of_range_conversions_set_ioc_only() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-17: VMSR 0xFFFFFFFF then VMRS reads FPSCR_MASK under qemu-arm -cpu max (spec §4.6) [H until this runs].
+// CO-17: VMSR 0xFFFFFFFF then VMRS: what qemu-arm -cpu max, the CPU and the engine read back (arm32.md §4.6).
 
 const CO17: &[u32] = &[
     0xE3E0_0000, // mvn r0, #0
