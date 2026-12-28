@@ -66,15 +66,31 @@ unsafe fn same_targets(a: &PSetRt, b: &PSetRt, by_serial: bool) -> bool {
         };
         pn_rg_tex_same(x, sx, y, sy, by_serial)
     };
-    let viewed = |x: u8, y: u8| (x != 0) == (y != 0);
+    // BananaNative afb6e331, rt_att_of: a view cannot affect an empty slot.
+    let attachment = |x, y, hx, hy, vx: &[u16; 8], vy: &[u16; 8]| {
+        if x == 0 || y == 0 {
+            return x == y;
+        }
+        (x == y || texture(x, y)) && (hx != 0) == (hy != 0) && (hx == 0 || same_view(vx, vy))
+    };
     a.n == b.n
-        && texture(a.depth, b.depth)
-        && viewed(a.has_dview, b.has_dview)
-        && (a.has_dview == 0 || same_view(&a.dview, &b.dview))
+        && attachment(
+            a.depth,
+            b.depth,
+            a.has_dview,
+            b.has_dview,
+            &a.dview,
+            &b.dview,
+        )
         && (0..a.n.clamp(0, 8) as usize).all(|i| {
-            texture(a.color[i], b.color[i])
-                && viewed(a.has_cview[i], b.has_cview[i])
-                && (a.color[i] == 0 || a.has_cview[i] == 0 || same_view(&a.cview[i], &b.cview[i]))
+            attachment(
+                a.color[i],
+                b.color[i],
+                a.has_cview[i],
+                b.has_cview[i],
+                &a.cview[i],
+                &b.cview[i],
+            )
         })
 }
 
@@ -249,6 +265,26 @@ mod tests {
         unsafe {
             assert!(pn_vkb_targets_same(null(), null(), 0));
             assert!(!pn_vkb_targets_same(from_ref(&a).cast(), null(), 0));
+        }
+    }
+
+    #[test]
+    fn unused_views_do_not_break_a_pass() {
+        let t = texture(1);
+        let a = targets(&[at(&t), 0], 0);
+        let mut b = a;
+        b.has_cview[1] = 1;
+        b.cview[1][0] = FORMAT;
+        b.has_dview = 1;
+        b.dview[0] = LAYERS;
+        for rules in [0, SERIAL] {
+            assert!(same(&a, &b, rules) && same(&b, &a, rules));
+            let mut c = b;
+            c.depth = at(&t);
+            assert!(!same(&a, &c, rules));
+            c.depth = 0;
+            c.color[1] = at(&t);
+            assert!(!same(&a, &c, rules));
         }
     }
 
