@@ -59,7 +59,7 @@ static void module_open(void) {
 #endif
     PnModuleHost h = {
         .subgroup_size = V.subgroup_size, .subgroup_min = V.subgroup_min, .subgroup_max = V.subgroup_max,
-        .subgroup_stages = V.subgroup_stages, .subgroup_req_stages = V.subgroup_req_stages, .subgroup_quad = V.subgroup_quad != 0,
+        .subgroup_stages = V.subgroup_stages, .subgroup_req_stages = V.subgroup_req_stages, .subgroup_quad = V.subgroup_quad != 0, .subgroup_ballot = V.subgroup_ballot != 0,
         .shared_memory = V.props.limits.maxComputeSharedMemorySize, .geometry = V.geom != 0, .tessellation = V.tess != 0,
         .task = V.task != 0, .mesh = V.mesh != 0, .mesh_compute = V.memu != 0, .compute_invocations = V.props.limits.maxComputeWorkGroupInvocations,
         .task_invocations = V.task_inv, .mesh_invocations = V.mesh_inv,

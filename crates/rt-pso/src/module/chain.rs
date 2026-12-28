@@ -540,7 +540,12 @@ impl Maker {
         let st = self.stages();
         let pin = st.pin[usize::from(run_stage)];
         let runs_64 = pin == 64 || (pin == 0 && h.c.subgroup_min == 64 && h.c.subgroup_max == 64);
-        if !stage_ok || st.lib_lanes != 64 || !runs_64 || self.runs_one_lane(key, run_stage) {
+        if !stage_ok
+            || !h.c.subgroup_ballot
+            || st.lib_lanes != 64
+            || !runs_64
+            || self.runs_one_lane(key, run_stage)
+        {
             return w;
         }
         match step(|| half_bcast(&w)) {

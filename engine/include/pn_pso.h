@@ -474,6 +474,10 @@ typedef struct PnModuleHost {
      * Quad operations in subgroups.
      */
     bool subgroup_quad;
+    /**
+     * Ballot operations (broadcasts) in subgroups.
+     */
+    bool subgroup_ballot;
     bool geometry;
     bool tessellation;
     /**

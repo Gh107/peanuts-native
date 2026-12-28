@@ -588,7 +588,6 @@ static int init_once(void) {
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
     vka_kgsl_after(V.perf_hint != NULL);
     { int vka_floor_adpf(void), vka_floor_kgsl(void); if (!V.perf_hint && !vka_floor_kgsl()) VLOG("GPU clock floor through ADPF: %s", vka_floor_adpf() ? "each frame's span and GPU time reported against the game's shortest period (DM_VK_GPU_FLOOR_VIA)" : "off (DM_VK_GPU_FLOOR=0 or DM_VK_GPU_FLOOR_VIA=kgsl or off)"); }
-
     VkPhysicalDeviceMapMemoryPlacedPropertiesEXT pmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT};
     VkPhysicalDeviceSubgroupSizeControlPropertiesEXT p_ssc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES_EXT, .pNext = placed ? &pmp : NULL};
     VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES, .pNext = placed ? &pmp : NULL};
@@ -657,6 +656,7 @@ static int init_once(void) {
          p11.subgroupSupportedOperations, p11.subgroupQuadOperationsInAllStages ? "yes" : "no", req_sg_stages);
     V.subgroup_stages = p11.subgroupSupportedStages;
     V.subgroup_quad = !!(p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);   // PEANUTS: rt-pso module/chain.rs quad_shfl
+    V.subgroup_ballot = !!(p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);   // PEANUTS: rt-pso module/chain.rs half_bcasts
     V.cache_ctl = dev_v13 ? f13.pipelineCreationCacheControl : (x_pcc && f_pcc.pipelineCreationCacheControl);
     V.subgroup_req_stages = (dev_v13 ? f13.subgroupSizeControl : (x_ssc && f_ssc.subgroupSizeControl)) ? req_sg_stages : 0;
     V.subgroup_size = p11.subgroupSize; V.subgroup_min = min_sg ? min_sg : p11.subgroupSize; V.subgroup_max = max_sg ? max_sg : p11.subgroupSize;

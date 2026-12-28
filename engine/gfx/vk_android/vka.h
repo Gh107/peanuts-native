@@ -144,8 +144,8 @@ typedef struct {
     uint32_t max_push, max_vin_bindings, subgroup_size, subgroup_min, subgroup_max, subgroup_stages;   // subgroup_stages: VkShaderStageFlags with subgroup operations
     uint32_t subgroup_req_stages;                   // VkShaderStageFlags a pipeline may pin the subgroup size in (requiredSubgroupSizeStages; 0 without subgroupSizeControl)
     int subgroup_quad;                              // PEANUTS: VK_SUBGROUP_FEATURE_QUAD_BIT (quad operations; in the fragment stage wherever it has subgroup operations)
-    // The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on
-    // feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")
+    int subgroup_ballot;                            // PEANUTS: VK_SUBGROUP_FEATURE_BALLOT_BIT
+    // The driver (VkPhysicalDeviceDriverProperties.driverID). Per-driver defaults come from the HAL (vka_hal_defaults), which keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")
     int driver_id;
     VkDeviceSize ub_align, sb_align, ub_range, sb_range;
     VkDeviceSize placed_align, max_alloc;
