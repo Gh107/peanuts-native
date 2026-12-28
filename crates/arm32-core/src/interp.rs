@@ -34,20 +34,38 @@ pub trait GuestMemory {
     fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault>;
     fn write(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault>;
 
+    /// Acquire read (`LDA*`, `LDAEX*`). Default runs `read` followed by an acquire fence.
+    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+        self.read(addr, buf)?;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+        Ok(())
+    }
+
+    /// Release write (`STL*`). Default runs a release fence followed by `write`.
+    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        self.write(addr, data)
+    }
+
     /// Stores the low `size` bytes of `new` at `addr` if the `size` bytes there equal `expected`, as one atomic step;
-    /// says whether it stored. The default is not atomic: a memory shared with other threads overrides it.
+    /// says whether it stored. `release` requests release ordering when storing (`STLEX*`). The default is not
+    /// atomic: a memory shared with other threads overrides it.
     fn compare_exchange(
         &mut self,
         addr: u32,
         size: u32,
         expected: u64,
         new: u64,
+        release: bool,
     ) -> Result<bool, MemFault> {
         let mut buf = [0u8; 8];
         let n = size as usize;
         self.read(addr, &mut buf[..n])?;
         if u64::from_le_bytes(buf) != expected {
             return Ok(false);
+        }
+        if release {
+            core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         }
         self.write(addr, &new.to_le_bytes()[..n])?;
         Ok(true)
@@ -266,8 +284,12 @@ pub fn run(
         if done >= budget {
             return halt(state, HaltReason::Poll, 0, here, it);
         }
-        let Some(insn) = crate::block::fetch(code, pc, thumb, it) else {
+        if !thumb && pc & 3 != 0 {
             return halt(state, HaltReason::Fault, pc, here, it);
+        }
+        let insn = match crate::block::fetch(code, pc, thumb, it) {
+            Ok(i) => i,
+            Err(fault_addr) => return halt(state, HaltReason::Fault, fault_addr, here, it),
         };
         let mut b = Builder::new(here, it);
         let term = match lower_insn(&mut b, &insn, it) {
@@ -392,7 +414,7 @@ fn exec(
         Op::I32ToNzcv(x) => one(u64::from(w(x) & 0xF000_0000)),
         Op::Unary(op, x) => one(u64::from(unary(op, w(x)))),
         Op::Binary(op, x, y) => one(u64::from(binary(op, w(x), w(y)))),
-        Op::Select(c, x, y) => one(if b(c) { v(x) } else { v(y) }),
+        Op::Select(c, x, y) => (if b(c) { vq(x) } else { vq(y) }, 0),
         Op::IsZero(x) => one(u64::from(v(x) == 0)),
         Op::TestBit(n, x) => one((v(x) >> n) & 1),
         Op::BitToI32(x) => one(v(x) & 1),
@@ -627,9 +649,21 @@ fn exec(
             let x = load(mem, w(addr), size.bytes())?;
             one(if signed { sign(x, size.bytes()) } else { x })
         }
-        Op::LoadAcq { size, addr } => one(load(mem, w(addr), size.bytes())?),
-        Op::Store { size, addr, value } | Op::StoreRel { size, addr, value } => {
+        Op::LoadAcq { size, addr } => {
+            let (a, n) = (w(addr), size.bytes());
+            aligned(a, n)?;
+            let mut buf = [0u8; 8];
+            mem.read_acquire(a, &mut buf[..n as usize])?;
+            one(u64::from_le_bytes(buf))
+        }
+        Op::Store { size, addr, value } => {
             mem.write(w(addr), &v(value).to_le_bytes()[..size.bytes() as usize])?;
+            (0, 0)
+        }
+        Op::StoreRel { size, addr, value } => {
+            let (a, n) = (w(addr), size.bytes());
+            aligned(a, n)?;
+            mem.write_release(a, &v(value).to_le_bytes()[..n as usize])?;
             (0, 0)
         }
         Op::LoadPair64(addr) => one(load(mem, w(addr), 8)?),
@@ -637,10 +671,20 @@ fn exec(
             mem.write(w(addr), &v(value).to_le_bytes())?;
             (0, 0)
         }
-        Op::LoadExcl { size, addr, .. } => {
+        Op::LoadExcl {
+            size,
+            addr,
+            acquire,
+        } => {
             let (a, n) = (w(addr), size.bytes());
             aligned(a, n)?;
-            let x = load(mem, a, n)?;
+            let x = if acquire {
+                let mut buf = [0u8; 8];
+                mem.read_acquire(a, &mut buf[..n as usize])?;
+                u64::from_le_bytes(buf)
+            } else {
+                load(mem, a, n)?
+            };
             state.excl_valid = 1;
             state.excl_size = n as u8;
             state.excl_addr = a;
@@ -648,14 +692,17 @@ fn exec(
             one(x)
         }
         Op::StoreExcl {
-            size, addr, value, ..
+            size,
+            addr,
+            value,
+            release,
         } => {
             let (a, n) = (w(addr), size.bytes());
             aligned(a, n)?;
             let open =
                 state.excl_valid != 0 && state.excl_addr == a && u32::from(state.excl_size) == n;
             state.excl_valid = 0;
-            let stored = open && mem.compare_exchange(a, n, state.excl_val, v(value))?;
+            let stored = open && mem.compare_exchange(a, n, state.excl_val, v(value), release)?;
             one(u64::from(!stored))
         }
         Op::ClearExcl => {

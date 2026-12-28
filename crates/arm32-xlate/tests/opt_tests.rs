@@ -181,7 +181,6 @@ fn optimized_blocks_run_the_same() {
         assert_eq!(f2, f1, "block {i}\n{original}\n{}", b.block);
         if matches!(f1, Flow::Fault(_)) {
             faults += 1;
-            s2.nzcv = s1.nzcv;
         }
         assert_eq!(s2, s1, "block {i}\n{original}\n{}", b.block);
         assert_eq!(m2.bytes, m1.bytes, "block {i}");
@@ -190,4 +189,42 @@ fn optimized_blocks_run_the_same() {
     assert!(total.flag_writes_removed > 5_000, "{total:?}");
     assert!(total.flag_writes_narrowed > 500, "{total:?}");
     assert!(total.ops_removed > 5_000, "{total:?}");
+}
+
+/// Dead-flag elimination keeps flags live across a faulting load so resuming and stopping at Poll sees
+/// identical NZCV.
+#[test]
+fn flags_survive_fault_then_poll() {
+    use arm32_core::HaltReason;
+    use arm32_core::interp::run;
+    // adds r0, r1, r2; ldr r7, [r6]; subs r3, r4, r5; svc #0
+    let words = [0xE091_0002u32, 0xE596_7000, 0xE054_3005, SVC0];
+    let mut b = built(&words);
+    let orig = b.block.clone();
+    optimize_built(&mut b);
+
+    let mut s = GuestState::new();
+    s.r[4] = 2;
+    s.r[5] = 1;
+    s.r[6] = 0x1_0000; // unmapped for the initial run
+    s.r[15] = CODE;
+    let mut m1 = FlatMemory::new(CODE, 0x100);
+    m1.put_words(CODE, &words);
+    let mut m2 = m1.clone();
+    let (mut s1, mut s2) = (s.clone(), s);
+    let f1 = exec_block(&mut s1, &mut m1, &orig);
+    let f2 = exec_block(&mut s2, &mut m2, &b.block);
+    assert_eq!(f1, f2);
+    assert!(matches!(f1, Flow::Fault(_)));
+    assert_eq!(s1.nzcv, s2.nzcv, "NZCV must match at fault point");
+
+    // Map the target page and resume both saved states at 0x1004 with budget 1 (Poll at 0x1008).
+    let mut m = FlatMemory::new(CODE, 0x1_0000 - CODE as usize + 4);
+    m.put_words(CODE, &words);
+    let code = m.clone();
+    s1.r[15] = CODE + 4;
+    s2.r[15] = CODE + 4;
+    assert_eq!(run(&mut s1, &mut m.clone(), &code, 1), HaltReason::Poll);
+    assert_eq!(run(&mut s2, &mut m, &code, 1), HaltReason::Poll);
+    assert_eq!(s1.nzcv, s2.nzcv, "NZCV must match at subsequent Poll");
 }

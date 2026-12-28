@@ -136,7 +136,7 @@ impl Lower<'_> {
     fn unconditional_halt(&self) -> Option<(HaltReason, u32)> {
         let raw = self.insn.raw;
         Some(match self.insn.op {
-            D::Undefined | D::Unpredictable | D::Udf { .. } => (HaltReason::Undefined, raw),
+            D::Undefined | D::Unpredictable => (HaltReason::Undefined, raw),
             D::Bkpt { imm } => (HaltReason::Breakpoint, u32::from(imm)),
             _ => return None,
         })
@@ -903,7 +903,7 @@ impl Lower<'_> {
                 rt,
             } => {
                 if rt.is_pc() {
-                    return End::Halt(HaltReason::Undefined, self.insn.raw);
+                    return End::Term(self.halt_here(HaltReason::Undefined, self.insn.raw));
                 }
                 match (load, opc1, crn, crm, opc2) {
                     (true, 0, 13, 0, 2 | 3) => {
@@ -1089,7 +1089,11 @@ impl Lower<'_> {
                 lane,
                 signed,
             } => self.mov_lane(to_core, rt, dn, size, lane, signed),
-            D::Vmrs { rt } => {
+            D::Udf { .. } => End::Term(self.halt_here(HaltReason::Undefined, self.insn.raw)),
+            D::Vmrs { reg, rt } => {
+                if reg != 1 {
+                    return End::Term(self.halt_here(HaltReason::Undefined, self.insn.raw));
+                }
                 let x = self.b.value(Op::GetFpscr);
                 match rt {
                     Some(rt) => self.write(rt, x),
@@ -1100,7 +1104,10 @@ impl Lower<'_> {
                     }
                 }
             }
-            D::Vmsr { rt } => {
+            D::Vmsr { reg, rt } => {
+                if reg != 1 {
+                    return End::Term(self.halt_here(HaltReason::Undefined, self.insn.raw));
+                }
                 let x = self.reg(rt);
                 self.b.effect(Op::SetFpscr(x));
                 End::None
@@ -1128,6 +1135,15 @@ impl Lower<'_> {
             D::VThree { op, .. } | D::VMisc { op, .. } if is_crypto(op) => {
                 self.fallback(fallback::CRYPTO_CRC)
             }
+            D::VThreeDiff {
+                op: VOp::Mull,
+                elem:
+                    VElem {
+                        kind: VKind::Poly,
+                        size: 64,
+                    },
+                ..
+            } => self.fallback(fallback::CRYPTO_CRC),
             D::VThree {
                 op,
                 elem,

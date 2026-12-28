@@ -535,3 +535,26 @@ fn block_inside_an_it_block() {
     let whole = build_block(&m, 0x1001, ItState::NONE, 256, &|k| k == 0x1005).unwrap();
     assert_eq!(whole.insns.len(), 4);
 }
+
+#[test]
+fn vmull_p64_uses_crypto_fallback_reason() {
+    // vmull.p64 (0xF2A10E02) gets fallback reason CRYPTO_CRC (3), while vmull.p8 stays NO_LOWERING (1).
+    let p64 = a32(0xF2A1_0E02);
+    assert!(matches!(
+        p64.term,
+        Terminator::Halt {
+            reason: HaltReason::Fallback,
+            info: 3,
+            ..
+        }
+    ));
+    let p8 = a32(0xF281_0E02);
+    assert!(matches!(
+        p8.term,
+        Terminator::Halt {
+            reason: HaltReason::Fallback,
+            info: 1,
+            ..
+        }
+    ));
+}

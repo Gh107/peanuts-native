@@ -108,6 +108,72 @@ fn literals_and_movw_movt_are_seeds() {
     ));
 }
 
+/// `MOVW`/`MOVT` pairs survive block splits (`max_block_insns = 1`, mid-pair seed) and matching
+/// predicates.
+#[test]
+fn movw_movt_survives_splits_and_matching_conds() {
+    let b = literal_program();
+    let d_split = discover(
+        &[image(&b)],
+        &[entry(BASE)],
+        &DiscoverOptions { max_block_insns: 1 },
+    );
+    assert_eq!(d_split.entries.get(&0x1018), Some(&Reason::Literal));
+    assert_eq!(d_split.entries.get(&0x1021), Some(&Reason::MovwMovt));
+
+    let d_seed = discover(
+        &[image(&b)],
+        &[entry(BASE), entry(BASE + 8)],
+        &DiscoverOptions::default(),
+    );
+    assert_eq!(d_seed.entries.get(&0x1021), Some(&Reason::MovwMovt));
+
+    // movweq r1, #0x1021 (0x0301_1021); movteq r1, #0 (0x0340_1000); bx r0
+    let cond_b = bytes(&[
+        NOP,
+        0x0301_1021,
+        0x0340_1000,
+        0xE12F_FF10,
+        NOP,
+        NOP,
+        NOP,
+        NOP,
+        0xBF00_DF01,
+    ]);
+    let d_cond = discover(
+        &[image(&cond_b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    assert_eq!(d_cond.entries.get(&0x1021), Some(&Reason::MovwMovt));
+}
+
+/// Truncated trailing A32 return addresses and truncated Thumb-32 instructions do not leave dangling
+/// entries without blocks.
+#[test]
+fn truncated_entries_are_not_kept() {
+    // 6-byte image: `bl self` at 0x1000, trailing 0x0000 halfword at 0x1004 (too short for A32)
+    let b = [0xFE, 0xFF, 0xFF, 0xEB, 0x00, 0x00];
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert!(
+        !d.entries.contains_key(&0x1004),
+        "dangling A32 return key: {:?}",
+        d.entries
+    );
+    // Truncated 32-bit Thumb MOVW first halfword alone
+    let t = [0x40, 0xF2];
+    let dt = discover(
+        &[image(&t)],
+        &[entry(BASE | 1)],
+        &DiscoverOptions::default(),
+    );
+    assert!(
+        dt.entries.is_empty(),
+        "dangling Thumb-32 key: {:?}",
+        dt.entries
+    );
+}
+
 #[test]
 fn a_write_between_movw_and_movt_is_not_a_pair() {
     // movw r1, #0x1021; mov r1, #0; bx r0: no movt follows its movw
@@ -226,9 +292,8 @@ fn invariants_on_random_code() {
         let d = discover(std::slice::from_ref(&img), &seeds, &opts);
         for (&k, r) in &d.entries {
             assert!(
-                *r == Reason::Hle
-                    || d.blocks.contains_key(&k)
-                    || d.diagnostics.contains(&Diagnostic::Unfetchable { key: k })
+                *r == Reason::Hle || d.blocks.contains_key(&k),
+                "entry {k:#x} ({r:?}) has no block"
             );
         }
         checked += d.blocks.len();

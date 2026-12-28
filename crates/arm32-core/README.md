@@ -1,8 +1,8 @@
 # arm32-core
 
 The shared core of the AArch32 engine (issue #3984): what Prepare and the runtime both need, defined once. Today it has
-the guest's ISA types, `GuestState` and the A32/T32 decoder; the block IR, lowering, the interpreter, the artifact reader
-and the trampoline are not in it yet.
+the guest's ISA types, `GuestState`, the A32/T32 decoder, block builder, IR, lowering, interpreter, software FP and the
+NEON evaluator; the artifact reader (`format`) and trampoline (`trampoline`) are not in it yet.
 
 | | |
 |---|---|

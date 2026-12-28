@@ -168,10 +168,17 @@ impl Text<'_> {
         })
     }
 
-    /// Whether `key` can start a block: in a `.text`, and 4-aligned for A32.
+    /// Whether `key` can start a block: in a `.text`, 4-aligned for A32, and its entire first instruction is fetchable.
     fn valid(&self, key: Key) -> bool {
         let addr = key & !1;
-        (key & 1 == 1 || addr & 3 == 0) && self.text_at(addr, 2).is_some()
+        if key & 1 == 1 {
+            let Some(hw0) = self.fetch16(addr) else {
+                return false;
+            };
+            !arm32_core::decode::t32::is_32bit(hw0) || self.fetch16(addr.wrapping_add(2)).is_some()
+        } else {
+            addr & 3 == 0 && self.text_at(addr, 4).is_some()
+        }
     }
 }
 
@@ -184,11 +191,14 @@ impl CodeSource for Text<'_> {
 
 /// Runs discovery over `modules` from `seeds`.
 pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -> Discovery {
+    type MovwMap = BTreeMap<Reg, BTreeSet<(u16, u8)>>;
     let text = Text(modules);
     let mut d = Discovery::default();
     let mut work: BTreeSet<Key> = BTreeSet::new();
     // instruction key → the blocks that cover it after their first instruction
     let mut covered: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
+    // block entry key → surviving MOVW (imm16, cond) candidates propagated across straight-line splits
+    let mut movw_in: BTreeMap<Key, MovwMap> = BTreeMap::new();
 
     for s in seeds {
         if text.valid(s.key) {
@@ -221,6 +231,7 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
         }) {
             Ok(b) => b,
             Err(BlockError::Fetch { .. }) => {
+                d.entries.remove(&key);
                 d.diagnostics.push(Diagnostic::Unfetchable { key });
                 continue;
             }
@@ -245,7 +256,8 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
 
         let mut found = Vec::new();
         successors(&built.block.term, &mut found);
-        values(&text, &built, &mut found);
+        let incoming = movw_in.get(&key).cloned().unwrap_or_default();
+        let outgoing = values(&text, &built, incoming, &mut found);
         for (target, reason) in found {
             if text.valid(target) {
                 add_entry(&mut d, &mut work, &covered, target, reason);
@@ -254,6 +266,27 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
             } else {
                 d.diagnostics
                     .push(Diagnostic::BadTarget { from: key, target });
+            }
+        }
+        if !outgoing.is_empty() {
+            if let Some(fallthrough) = straight_line_fallthrough(&built.block.term) {
+                if d.entries.contains_key(&fallthrough)
+                    && d.entries.get(&fallthrough) != Some(&Reason::Hle)
+                {
+                    let dst = movw_in.entry(fallthrough).or_default();
+                    let mut changed = false;
+                    for (reg, cands) in outgoing {
+                        let entry = dst.entry(reg).or_default();
+                        let before = entry.len();
+                        entry.extend(cands);
+                        if entry.len() != before {
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        work.insert(fallthrough);
+                    }
+                }
             }
         }
         d.blocks.insert(key, built);
@@ -329,10 +362,30 @@ fn successors(t: &Terminator, out: &mut Vec<(Key, Reason)>) {
     }
 }
 
-/// The literal-pool words and `MOVW`/`MOVT` pairs of a block (spec §4.8), as value seeds.
-fn values(text: &Text<'_>, b: &BuiltBlock, out: &mut Vec<(Key, Reason)>) {
-    // the MOVW value each register holds, until something else writes it
-    let mut low: BTreeMap<Reg, u16> = BTreeMap::new();
+/// Returns the straight-line fallthrough target of a terminator, if execution can continue directly into the next
+/// sequential block (including conditional branches and block splits).
+fn straight_line_fallthrough(t: &Terminator) -> Option<Key> {
+    match t {
+        Terminator::Jump(k) => Some(*k),
+        Terminator::CondJump { fallthrough, .. } | Terminator::TestJump { fallthrough, .. } => {
+            Some(*fallthrough)
+        }
+        Terminator::If { otherwise, .. } => match otherwise.as_ref() {
+            Terminator::Jump(k) => Some(*k),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The literal-pool words and `MOVW`/`MOVT` pairs of a block (spec §4.8), as value seeds. Returns surviving `MOVW`
+/// candidates at block exit so straight-line splits preserve pairs across boundaries.
+fn values(
+    text: &Text<'_>,
+    b: &BuiltBlock,
+    mut low: BTreeMap<Reg, BTreeSet<(u16, u8)>>,
+    out: &mut Vec<(Key, Reason)>,
+) -> BTreeMap<Reg, BTreeSet<(u16, u8)>> {
     for (i, insn) in b.insns.iter().enumerate() {
         match insn.op {
             D::Mem {
@@ -358,8 +411,13 @@ fn values(text: &Text<'_>, b: &BuiltBlock, out: &mut Vec<(Key, Reason)>) {
                 imm16,
                 top: true,
             } => {
-                if let Some(lo) = low.get(&rd) {
-                    out.push(((u32::from(imm16) << 16) | u32::from(*lo), Reason::MovwMovt));
+                if let Some(cands) = low.get(&rd) {
+                    let cur = insn.cond as u8;
+                    for &(lo, low_cond) in cands {
+                        if low_cond == Cond::Al as u8 || low_cond == cur {
+                            out.push(((u32::from(imm16) << 16) | u32::from(lo), Reason::MovwMovt));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -382,9 +440,9 @@ fn values(text: &Text<'_>, b: &BuiltBlock, out: &mut Vec<(Key, Reason)>) {
             imm16,
             top: false,
         } = insn.op
-            && insn.cond == Cond::Al
         {
-            low.insert(rd, imm16);
+            low.entry(rd).or_default().insert((imm16, insn.cond as u8));
         }
     }
+    low
 }

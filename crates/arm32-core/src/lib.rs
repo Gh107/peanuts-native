@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-//! The AArch32 guest's shared core: the decoder, guest state, and in later phases the block IR, lowering, the
-//! interpreter, the artifact reader and the trampoline. Prepare (`arm32-xlate`) and the runtime (`rt-arm32`) both use
-//! this one definition of every instruction.
+//! The AArch32 guest's shared core: the ISA types, `GuestState`, A32/T32 decoder, block builder, IR, lowering,
+//! interpreter, software FP and NEON evaluator. The artifact reader (`format`) and trampoline (`trampoline`) are not
+//! in it yet. Prepare (`arm32-xlate`) and the runtime (`rt-arm32`) both use this one definition of every
+//! instruction.
 //!
 //! Layer `base`: no crate of the workspace below it (`scripts/check_crate_layers.py`).
 //!

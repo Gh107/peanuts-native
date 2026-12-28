@@ -71,6 +71,9 @@ pub fn build_block(
     let thumb = entry & 1 != 0;
     let mut b = Builder::new(entry, entry_it);
     let mut addr = entry & !1;
+    if !thumb && addr & 3 != 0 {
+        return Err(BlockError::Fetch { addr });
+    }
     let mut it = entry_it;
     let mut insns = Vec::new();
     let mut starts = Vec::new();
@@ -81,11 +84,14 @@ pub fn build_block(
         {
             break continue_at(here, it);
         }
-        let Some(insn) = fetch(code, addr, thumb, it) else {
-            if insns.is_empty() {
-                return Err(BlockError::Fetch { addr });
+        let insn = match fetch(code, addr, thumb, it) {
+            Ok(i) => i,
+            Err(fault_addr) => {
+                if insns.is_empty() {
+                    return Err(BlockError::Fetch { addr: fault_addr });
+                }
+                break continue_at(here, it);
             }
-            break continue_at(here, it);
         };
         starts.push(b.body_len());
         insns.push(insn);
@@ -119,23 +125,31 @@ fn continue_at(next: Key, it: ItState) -> Terminator {
     }
 }
 
-/// Decodes the instruction at `addr`, or `None` if it cannot be fetched.
+/// Decodes the instruction at `addr`, or returns the failing halfword/word address if it cannot be fetched.
 pub(crate) fn fetch(
     code: &dyn CodeSource,
     addr: u32,
     thumb: bool,
     it: ItState,
-) -> Option<DecodedInsn> {
+) -> Result<DecodedInsn, u32> {
     use crate::decode::{decode_a32, decode_t32, t32::is_32bit};
     if thumb {
-        let hw0 = code.fetch16(addr)?;
+        let hw0 = code.fetch16(addr).ok_or(addr)?;
         let hw1 = if is_32bit(hw0) {
-            code.fetch16(addr.wrapping_add(2))?
+            code.fetch16(addr.wrapping_add(2))
+                .ok_or(addr.wrapping_add(2))?
         } else {
             0
         };
-        Some(decode_t32(hw0, hw1, addr, it))
+        Ok(decode_t32(hw0, hw1, addr, it))
     } else {
-        Some(decode_a32(code.fetch32(addr)?, addr))
+        let w = code.fetch32(addr).ok_or_else(|| {
+            if code.fetch16(addr).is_some() {
+                addr.wrapping_add(2)
+            } else {
+                addr
+            }
+        })?;
+        Ok(decode_a32(w, addr))
     }
 }

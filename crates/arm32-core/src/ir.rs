@@ -1267,6 +1267,13 @@ impl Op {
                 if !crate::neon::supported(op, elem, form) {
                     return Err(format!("{op:?} on {elem:?} in {form:?} is not held yet"));
                 }
+                let (needs_b, needs_acc) = crate::neon::operand_shape(op, form);
+                if b.is_some() != needs_b {
+                    return Err(format!("{op:?} in {form:?} expects b={needs_b}"));
+                }
+                if acc.is_some() != needs_acc {
+                    return Err(format!("{op:?} in {form:?} expects acc={needs_acc}"));
+                }
                 let [r, ta, tb, tacc] = form.types();
                 want(a, ta)?;
                 if let Some(b) = b {
@@ -1734,10 +1741,11 @@ impl Builder {
     }
 
     pub fn end_guard(&mut self) {
-        if let Some((cond, body)) = self.guard.take()
-            && !body.is_empty()
-        {
-            self.body.push(Stmt::Guarded { cond, body });
+        match self.guard.take() {
+            Some((cond, body)) if !body.is_empty() => {
+                self.body.push(Stmt::Guarded { cond, body });
+            }
+            _ => {}
         }
     }
 
@@ -2216,5 +2224,75 @@ mod tests {
         assert_eq!(FlagMask::NZC.nzcv_bits(), 0xE000_0000);
         assert!(FlagMask::NZ.has(Flag::Z) && !FlagMask::NZ.has(Flag::C));
         assert_eq!(Flag::C.bit(), 29);
+    }
+
+    #[test]
+    fn neon_ir_rejects_invalid_size_and_missing_operands() {
+        use crate::decode::{VElem, VKind, VOp};
+        let ty = |_: Value| Some(Type::V64);
+        // size=0 must fail verification (would otherwise divide by zero in neon::eval)
+        assert!(
+            Op::Neon {
+                op: VOp::Add,
+                elem: VElem {
+                    kind: VKind::Int,
+                    size: 0,
+                },
+                form: VForm::Same { q: false },
+                a: Value(0),
+                b: Some(Value(0)),
+                acc: None,
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        // Binary op missing `b` must fail verification
+        assert!(
+            Op::Neon {
+                op: VOp::Add,
+                elem: VElem {
+                    kind: VKind::Int,
+                    size: 8,
+                },
+                form: VForm::Same { q: false },
+                a: Value(0),
+                b: None,
+                acc: None,
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        // Unary op with unexpected `b` must also fail verification
+        assert!(
+            Op::Neon {
+                op: VOp::Abs,
+                elem: VElem {
+                    kind: VKind::Float,
+                    size: 32,
+                },
+                form: VForm::Same { q: false },
+                a: Value(0),
+                b: Some(Value(0)),
+                acc: None,
+            }
+            .signature(&ty)
+            .is_err()
+        );
+        // Accumulating op missing `acc` must fail verification
+        assert!(
+            Op::Neon {
+                op: VOp::Mla,
+                elem: VElem {
+                    kind: VKind::Int,
+                    size: 32,
+                },
+                form: VForm::Same { q: false },
+                a: Value(0),
+                b: Some(Value(0)),
+                acc: None,
+            }
+            .signature(&ty)
+            .is_err()
+        );
     }
 }

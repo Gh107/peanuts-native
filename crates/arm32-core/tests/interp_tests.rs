@@ -1204,3 +1204,195 @@ fn vrecps_and_vrsqrts_special_cases() {
     assert_eq!(run(vrsqrts, [inf, one], [0, one]), ([half3, one], 0));
     assert_eq!(run(vrsqrts, [two, ninf], [half3, two]), ([0, inf], 0));
 }
+
+/// Ordered accesses (`LDA*`/`STL*`) require natural alignment even when plain loads/stores do not.
+#[test]
+fn ordered_accesses_require_alignment() {
+    // lda r0, [r1] (E1910C9F)
+    let r = a32(&[0xE191_0C9F], |s, m| {
+        s.r[0] = 7;
+        s.r[1] = DATA + 1;
+        m.put_words(DATA, &[0x1234_5678, 0]);
+    });
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!((r.s.r[15], r.s.halt_info, r.s.r[0]), (CODE, DATA + 1, 7));
+
+    // stl r0, [r1] (E181FC90)
+    let r = a32(&[0xE181_FC90], |s, m| {
+        s.r[0] = 7;
+        s.r[1] = DATA + 1;
+        m.put_words(DATA, &[0, 0]);
+    });
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!(
+        (r.s.r[15], r.s.halt_info, r.m.word(DATA)),
+        (CODE, DATA + 1, 0)
+    );
+
+    // ldah r0, [r1] (E1F10C9F) and stlh r0, [r1] (E1E1FC90)
+    let r = a32(&[0xE1F1_0C9F], |s, _| {
+        s.r[0] = 9;
+        s.r[1] = DATA + 1;
+    });
+    assert_eq!(
+        (r.halt, r.s.halt_info, r.s.r[0]),
+        (HaltReason::Fault, DATA + 1, 9)
+    );
+    let r = a32(&[0xE1E1_FC90], |s, _| {
+        s.r[0] = 9;
+        s.r[1] = DATA + 1;
+    });
+    assert_eq!(
+        (r.halt, r.s.halt_info, r.m.word(DATA)),
+        (HaltReason::Fault, DATA + 1, 0)
+    );
+}
+
+/// Failed predicates must skip `UDF`, non-FPSCR `VMRS`/`VMSR`, and invalid CP15 reads (advancing IT).
+#[test]
+fn failed_predicates_do_not_trap() {
+    // Thumb: it eq; udf #7; svc #0 (svc resumes at CODE + 6)
+    let r = t32(&[0x08, 0xBF, 0x07, 0xDE, 0x00, 0xDF], |s, _| s.nzcv = 0);
+    assert_eq!(
+        (r.halt, r.s.r[15], r.s.it_state),
+        (HaltReason::Svc, CODE + 6, 0)
+    );
+    let r = t32(&[0x08, 0xBF, 0x07, 0xDE, 0x00, 0xDF], |s, _| s.nzcv = Z);
+    assert_eq!((r.halt, r.s.r[15]), (HaltReason::Undefined, CODE + 2));
+
+    // A32: vmrseq r0, fpexc (0x0EF80A10); svc #0 resumes at CODE + 8
+    let r = a32(&[0x0EF8_0A10], |s, _| {
+        s.r[0] = 7;
+        s.nzcv = 0;
+    });
+    assert_eq!(
+        (r.halt, r.s.r[15], r.s.r[0]),
+        (HaltReason::Svc, CODE + 8, 7)
+    );
+    let r = a32(&[0x0EF8_0A10], |s, _| {
+        s.r[0] = 7;
+        s.nzcv = Z;
+    });
+    assert_eq!((r.halt, r.s.r[15]), (HaltReason::Undefined, CODE));
+
+    // A32: mrceq APSR_nzcv, ... (0x0E1DFF70); svc #0 resumes at CODE + 8
+    let r = a32(&[0x0E1D_FF70], |s, _| s.nzcv = 0);
+    assert_eq!((r.halt, r.s.r[15]), (HaltReason::Svc, CODE + 8));
+    let r = a32(&[0x0E1D_FF70], |s, _| s.nzcv = Z);
+    assert_eq!((r.halt, r.s.r[15]), (HaltReason::Undefined, CODE));
+}
+
+/// Re-entering `interp::run` with a misaligned A32 PC must fault again without executing there.
+#[test]
+fn misaligned_a32_pc_faults_on_reentry() {
+    let (mut s, mut m) = machine();
+    m.put_words(0x2000, &[0xE12F_FF10]); // bx r0
+    m.write_bytes(0x1002, &0xE3A0_0007u32.to_le_bytes()); // mov r0, #7
+    s.r[15] = 0x2000;
+    s.r[0] = 0x1002;
+    let code = m.clone();
+    assert_eq!(run(&mut s, &mut m, &code, 10), HaltReason::Fault);
+    assert_eq!((s.r[15], s.halt_info, s.r[0]), (0x1002, 0x1002, 0x1002));
+    // Re-enter with unchanged state and budget 1: must fault again without changing r0.
+    assert_eq!(run(&mut s, &mut m, &code, 1), HaltReason::Fault);
+    assert_eq!((s.r[15], s.halt_info, s.r[0]), (0x1002, 0x1002, 0x1002));
+}
+
+/// A split Thumb-32 fetch fault reports the missing second halfword address while keeping resume PC & IT.
+#[test]
+fn split_thumb_fetch_reports_missing_halfword() {
+    let mut m = FlatMemory::new(0x1000, 0x1000); // ends at 0x2000
+    m.put_halfwords(0x1FFE, &[0xF240]); // first halfword of 32-bit MOVW at end of mapping
+    let mut s = GuestState::new();
+    s.thumb = 1;
+    s.r[15] = 0x1FFE;
+    s.it_state = 0x08;
+    s.nzcv = Z;
+    let code = m.clone();
+    assert_eq!(run(&mut s, &mut m, &code, 10), HaltReason::Fault);
+    assert_eq!((s.halt_info, s.r[15], s.it_state), (0x2000, 0x1FFE, 0x08));
+}
+
+/// Ordered loads/stores/exclusives invoke the acquire/release `GuestMemory` methods.
+#[test]
+fn ordered_memory_methods_are_invoked() {
+    use arm32_core::interp::{GuestMemory, MemFault};
+    struct TracingMem {
+        inner: FlatMemory,
+        events: Vec<&'static str>,
+    }
+    impl GuestMemory for TracingMem {
+        fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+            self.events.push("r");
+            self.inner.read(addr, buf)
+        }
+        fn write(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+            self.events.push("w");
+            self.inner.write(addr, data)
+        }
+        fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+            self.events.push("ra");
+            self.inner.read(addr, buf)
+        }
+        fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+            self.events.push("wr");
+            self.inner.write(addr, data)
+        }
+        fn compare_exchange(
+            &mut self,
+            addr: u32,
+            size: u32,
+            expected: u64,
+            new: u64,
+            release: bool,
+        ) -> Result<bool, MemFault> {
+            self.events.push(if release { "cx_rel" } else { "cx" });
+            self.inner
+                .compare_exchange(addr, size, expected, new, release)
+        }
+    }
+    let (mut s, mut inner) = machine();
+    inner.put_words(
+        CODE,
+        &[
+            0xE191_0C9F, // lda r0, [r1]
+            0xE181_FC90, // stl r0, [r1]
+            0xE191_2E9F, // ldaex r2, [r1]
+            0xE181_3E92, // stlex r3, r2, [r1]
+            0xE191_2F9F, // ldrex r2, [r1]
+            0xE181_3F92, // strex r3, r2, [r1]
+            SVC0,
+        ],
+    );
+    s.r[1] = DATA;
+    let code = inner.clone();
+    let mut mem = TracingMem {
+        inner,
+        events: Vec::new(),
+    };
+    assert_eq!(run(&mut s, &mut mem, &code, 100), HaltReason::Svc);
+    assert_eq!(mem.events, ["ra", "wr", "ra", "cx_rel", "r", "cx"]);
+}
+
+/// `Op::Select` on `V128` preserves all 128 bits.
+#[test]
+fn select_preserves_v128() {
+    use arm32_core::ItState;
+    use arm32_core::interp::exec_block;
+    use arm32_core::ir::{Builder, Op, Terminator};
+    let mut b = Builder::new(CODE, ItState::NONE);
+    let c = b.value(Op::ConstBit(true));
+    let hi = 1u128 << 100;
+    let t = b.value(Op::ConstV { q: true, bits: hi });
+    let f = b.value(Op::ConstV { q: true, bits: 0 });
+    let sel = b.value(Op::Select(c, t, f));
+    b.effect(Op::SetV {
+        q: true,
+        n: 0,
+        value: sel,
+    });
+    let block = b.finish(Terminator::Jump(CODE + 4)).unwrap();
+    let (mut s, mut m) = machine();
+    exec_block(&mut s, &mut m, &block);
+    assert_eq!(s.q(0), hi);
+}

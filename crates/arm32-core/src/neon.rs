@@ -26,18 +26,49 @@ pub const fn standard_fpscr(fpscr: u32) -> u32 {
     (fpscr & (1 << 26)) | (1 << 25) | (1 << 24)
 }
 
+/// Returns `(needs_b, needs_acc)` for a supported [`Op::Neon`](crate::ir::Op::Neon) operation.
+pub const fn operand_shape(op: VOp, form: VForm) -> (bool, bool) {
+    use VOp::*;
+    if !matches!(form, VForm::Same { .. }) {
+        return (false, false);
+    }
+    let unary = matches!(
+        op,
+        Abs | Neg
+            | CeqZ
+            | CgeZ
+            | CgtZ
+            | CleZ
+            | CltZ
+            | Recpe
+            | Rsqrte
+            | FloatToInt { .. }
+            | IntToFloat { .. }
+            | Rint { .. }
+    );
+    let acc = matches!(op, Aba | Mla | Mls | Bsl | Bit | Bif | Fma | Fms);
+    (!unary, acc)
+}
+
 /// Whether [`eval`] holds `op` on `elem` in `form`.
 pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
     use VOp::*;
-    if let VForm::Imm { .. } = form {
+    if let VForm::Imm { amount, .. } = form {
         return matches!(op, FloatToFixed { .. } | FixedToFloat { .. })
-            && elem.kind == VKind::Float;
+            && elem.kind == VKind::Float
+            && elem.size == 32
+            && (1..=32).contains(&amount);
     }
     let VForm::Same { q } = form else {
         return false;
     };
+    if matches!(op, And | Bic | Orr | Orn | Eor | Bsl | Bit | Bif) {
+        return elem.kind != VKind::Float && matches!(elem.size, 8 | 16 | 32 | 64);
+    }
     if elem.kind == VKind::Float || matches!(op, Recpe | Rsqrte) {
         return elem.size == 32
+            && (elem.kind == VKind::Float
+                || (matches!(op, Recpe | Rsqrte) && elem.kind == VKind::Unsigned))
             && match op {
                 Pmax | Pmin | Padd => !q,
                 Add
@@ -74,11 +105,19 @@ pub fn supported(op: VOp, elem: VElem, form: VForm) -> bool {
                 _ => false,
             };
     }
+    let int_8_64 = matches!(elem.size, 8 | 16 | 32 | 64);
+    let int_8_32 = matches!(elem.size, 8 | 16 | 32);
     match op {
-        Pmax | Pmin | Padd => !q,
-        Add | Sub | Hadd | Rhadd | Hsub | Qadd | Qsub | Abd | Aba | Max | Min | Mul | Mla | Mls
-        | Qdmulh | Qrdmulh | Ceq | Cge | Cgt | Tst | Shl | Rshl | Qshl | Qrshl | And | Bic
-        | Orr | Orn | Eor | Bsl | Bit | Bif => true,
+        Add | Sub | Qadd | Qsub | Shl | Rshl | Qshl | Qrshl => elem.kind != VKind::Poly && int_8_64,
+        Qdmulh | Qrdmulh => elem.kind == VKind::Signed && matches!(elem.size, 16 | 32),
+        Mul => {
+            (elem.kind == VKind::Poly && elem.size == 8)
+                || (matches!(elem.kind, VKind::Int | VKind::Signed | VKind::Unsigned) && int_8_32)
+        }
+        Pmax | Pmin | Padd => !q && elem.kind != VKind::Poly && int_8_32,
+        Hadd | Rhadd | Hsub | Abd | Aba | Max | Min | Mla | Mls | Ceq | Cge | Cgt | Tst => {
+            elem.kind != VKind::Poly && int_8_32
+        }
         _ => false,
     }
 }
