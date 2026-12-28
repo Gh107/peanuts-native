@@ -62,12 +62,19 @@ pub enum Learned {
 }
 
 /// The table and the file behind it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ViewLearn {
     pub pairs: Vec<Pair>,
     pub path: Option<PathBuf>,
+    save_blocked: bool,
     clock: u64,
     cap: usize,
+}
+
+impl Default for ViewLearn {
+    fn default() -> Self {
+        Self::new(0)
+    }
 }
 
 impl ViewLearn {
@@ -79,7 +86,10 @@ impl ViewLearn {
             } else {
                 cap
             },
-            ..Default::default()
+            pairs: Vec::new(),
+            clock: 0,
+            path: None,
+            save_blocked: false,
         }
     }
 
@@ -212,21 +222,34 @@ impl ViewLearn {
 
     /// Reads the pairs kept in `path` (None: none are kept across runs), which the file is from now on: how many, how many
     /// lines were dropped, and false when the file could not be written again without those.
-    pub fn open(&mut self, path: Option<PathBuf>) -> (usize, usize, bool) {
-        self.path = path;
-        let text = self
-            .path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        let (n, dropped) = self.read(&text.unwrap_or_default());
-        (n, dropped, dropped == 0 || self.save())
+    pub fn open(&mut self, path: Option<PathBuf>) -> std::io::Result<(usize, usize, bool)> {
+        *self = Self::new(self.cap);
+        let Some(path) = path else {
+            return Ok((0, 0, true));
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                std::fs::rename(&path, path.with_extension("bad"))?;
+                self.path = Some(path);
+                return Err(e);
+            }
+            Err(e) => {
+                self.save_blocked = true;
+                return Err(e);
+            }
+        };
+        self.path = Some(path);
+        let (n, dropped) = self.read(&text);
+        Ok((n, dropped, dropped == 0 || self.save()))
     }
 
     /// Writes the file (a temporary file renamed over it, so a run that ends while writing leaves
     /// the old one); `true` when there is no file to write or it was written.
     pub fn save(&self) -> bool {
         let Some(path) = &self.path else {
-            return true;
+            return !self.save_blocked;
         };
         write_whole(path, &self.text()).is_ok()
     }
