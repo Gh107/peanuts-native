@@ -46,13 +46,18 @@ impl Pieces {
         }
     }
 
+    // As in Asterwake e53b0cff, search again by address after each split.
+    // Disjoint pieces have increasing ends, even when holes separate them.
+    fn first_after(&self, lo: usize) -> usize {
+        self.list.partition_point(|p| p.hi <= lo)
+    }
+
     fn overlap(&self, lo: usize, hi: usize) -> bool {
         (lo < self.unknown.1 && self.unknown.0 < hi)
             || self
                 .list
-                .iter()
-                .take_while(|p| p.lo < hi)
-                .any(|p| p.hi > lo)
+                .get(self.first_after(lo))
+                .is_some_and(|p| p.lo < hi)
     }
 
     /// Room for `extra` pieces past the reserved slots.
@@ -76,10 +81,10 @@ impl Pieces {
         if hi <= lo {
             return Ok(None);
         }
-        let Some(i) = self.list.iter().position(|p| p.hi > lo) else {
+        let i = self.first_after(lo);
+        let Some(&p) = self.list.get(i) else {
             return Ok(None);
         };
-        let p = self.list[i];
         if p.lo >= hi {
             return Ok(None);
         }
@@ -269,6 +274,33 @@ mod tests {
             assert_eq!(t.take(lo, hi, false), Ok(None));
         }
         assert_eq!(t.list, two().list);
+    }
+
+    #[test]
+    fn lookup_tracks_split_tails_holes_and_reinsertions() {
+        let mut t = Pieces::new();
+        for i in (0..256).rev() {
+            let lo = i * 0x4000;
+            t.insert(PnFilePiece {
+                lo,
+                hi: lo + 0x3000,
+                off: lo as u64,
+            });
+        }
+        for i in (0..256).step_by(3) {
+            let lo = i * 0x4000 + 0x1000;
+            let (piece, _) = t.take(lo, lo + 0x1000, false).unwrap().unwrap();
+            assert_eq!(piece.off, lo as u64);
+            if i % 2 == 0 {
+                t.insert(piece);
+            }
+        }
+        for lo in (0..=0x10_0000).step_by(0x800) {
+            for hi in [lo + 1, lo + 0x1000, lo + 0x4001] {
+                let expected = t.list.iter().any(|p| p.lo < hi && p.hi > lo);
+                assert_eq!(t.overlap(lo, hi), expected);
+            }
+        }
     }
 
     #[test]
