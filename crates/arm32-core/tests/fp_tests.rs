@@ -409,7 +409,7 @@ fn run_guest(word: u32, dbl: bool, a: u64, b: u64, c: u64, fpscr: u32) -> GuestS
 /// the slice 1 Gate fuzzer against qemu-arm (fuzz T32 case 521).
 #[test]
 fn from_fixed_point_rounds_to_nearest() {
-    // VCVT.F32.U32 s2, s2, #20: 0x7F7FFFFF / 2^20 = 2047.99999905, between 0x44FEFFFF and 0x44FF0000
+    // VCVT.F32.U32 s2, s2, #20: 0x7F7FFFFF / 2^20 = 2039.99999905, between 0x44FEFFFF and 0x44FF0000
     for mode in [0x0000_0000, 0x0040_0000, 0x0080_0000, 0x00C0_0000] {
         let s = run_guest(0xEEBB_1AC6, false, 0, 0, 0x7F7F_FFFF, mode);
         assert_eq!(s.s(2), 0x44FF_0000, "fpscr {mode:#010x}");
