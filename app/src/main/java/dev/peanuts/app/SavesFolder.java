@@ -235,7 +235,8 @@ final class SavesFolder {
         if (from.isDirectory()) {
             if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
             File[] l = from.listFiles();
-            if (l != null) for (File f : l) copyTree(f, new File(to, f.getName()), n);
+            if (l == null) throw new IOException("cannot list " + from);
+            for (File f : l) copyTree(f, new File(to, f.getName()), n);
         } else {
             SaveStore.copyTree(from, to);   // on the storage before the rename gives the copy its name
             to.setLastModified(from.lastModified());   // a filesystem that refuses keeps the copy's time
@@ -243,9 +244,9 @@ final class SavesFolder {
         }
     }
 
-    private static void count(File d, long[] n) {
+    private static void count(File d, long[] n) throws IOException {
         File[] l = d.listFiles();
-        if (l == null) return;
+        if (l == null) throw new IOException("cannot list " + d);
         for (File f : l) { if (f.isDirectory()) count(f, n); else { n[0]++; n[1] += f.length(); } }
     }
 

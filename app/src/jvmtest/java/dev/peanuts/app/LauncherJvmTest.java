@@ -41,6 +41,27 @@ public final class LauncherJvmTest {
         return s;
     }
 
+    private static final class UnreadableDir extends File {
+        private static final long serialVersionUID = 1L;
+        UnreadableDir(File f) { super(f.getPath()); }
+        @Override public String[] list() { return null; }
+    }
+
+    static void unreadable(File t) throws IOException {
+        check(!SaveStore.hasFiles(new File(t, "missing")), "missing folder stays empty");
+        for (boolean source : new boolean[]{false, true}) {
+            File s = save(new File(t, source ? "source" : "target"), "old");
+            File a = new File(s.getPath() + SaveStore.RESTORE_SUFFIX);
+            write(new File(a, "slot0.bin"), "new");
+            check(SaveStore.hasFiles(new UnreadableDir(s)), "unreadable folder may contain a save");
+            boolean refused = false;
+            try { SaveStore.swap(source ? new UnreadableDir(a) : a, source ? s : new UnreadableDir(s)); }
+            catch (IOException e) { refused = true; }
+            check(refused && text(new File(s, "slot0.bin")).contains("old") && new File(a, "slot0.bin").isFile()
+                    && new File(s, "common/common.bin").isFile() && SaveStore.marker(s, 1).isFile(), "failed listing preserves both copies and recovery marker");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args[0].equals("recover")) {
             try { System.out.println(SaveStore.recover(new File(args[1])) ? "recovered" : "nothing"); } catch (IOException e) { System.out.println("refused: " + e.getMessage()); }
@@ -55,6 +76,7 @@ public final class LauncherJvmTest {
             }
             return;
         }
+        if (args[0].equals("unreadable")) { unreadable(new File(args[1])); return; }
         if (args[0].equals("locked")) { locked(new File(args[1])); return; }
         File t = new File(args[0]);
         profiles();
