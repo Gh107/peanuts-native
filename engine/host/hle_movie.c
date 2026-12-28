@@ -162,32 +162,33 @@ static void md_event(mdec_t *d, int i) {   // 0 input 1 output 2 format 3 error
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size);
 void dm_host_lock(pthread_mutex_t *m);   // hle_thread.c
 static pthread_mutex_t g_dfmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_dfcv = PTHREAD_COND_INITIALIZER;
-static struct { void *d; int ev; uint64_t due; } g_dfq[64]; static int g_ndfq, g_dfthr;
+static PnMovieEvents g_dfq;
+static int g_dfthr;
 static void md_defer_body(void *arg);
 static void md_defer_at(void *d, int ev, uint64_t due) {
     dm_host_lock(&g_dfmu);
     if (!g_dfthr) { g_dfthr = 1; dm_guest_thread_spawn(md_defer_body, NULL, 16, 64 << 10); }
-    for (int i = 0; i < g_ndfq; i++) if (g_dfq[i].d == d && g_dfq[i].ev == ev && g_dfq[i].due <= due) { pthread_mutex_unlock(&g_dfmu); return; }   // already due by then
-    if (g_ndfq < 64) g_dfq[g_ndfq++] = (__typeof__(g_dfq[0])){d, ev, due};
-    else LOG("[RED] movie: deferred event queue full, dropping one");
+    int queued = pn_hz_movie_enqueue(&g_dfq, (PnMovieEvent){d, ev, due});
+    if (!queued) { pthread_mutex_unlock(&g_dfmu); return; }
+    if (queued < 0) LOG("[RED] movie: deferred event queue full, dropping one");
     pthread_cond_signal(&g_dfcv); pthread_mutex_unlock(&g_dfmu);
 }
 static void md_defer(void *d, int ev) { md_defer_at(d, ev, now_ns() + 2000000); }
 static void md_defer_drop(void *d) {
     dm_host_lock(&g_dfmu);
-    int n = 0; for (int i = 0; i < g_ndfq; i++) if (g_dfq[i].d != d) g_dfq[n++] = g_dfq[i];
-    g_ndfq = n; pthread_mutex_unlock(&g_dfmu);
+    pn_hz_movie_cancel(&g_dfq, d);
+    pthread_mutex_unlock(&g_dfmu);
 }
 // signal under the lock: the destructor first drops pending entries under it, so a signal never interleaves with destruction
 static void md_defer_body(void *arg) {
     (void)arg;
     dm_host_lock(&g_dfmu);
     for (;;) {
-        uint64_t now = now_ns(), next = 0; int k = -1;
-        for (int i = 0; i < g_ndfq && k < 0; i++) { if (g_dfq[i].due <= now) k = i; else if (!next || g_dfq[i].due < next) next = g_dfq[i].due; }
-        if (k >= 0) {
-            mdec_t *d = g_dfq[k].d; int e = g_dfq[k].ev;
-            memmove(g_dfq + k, g_dfq + k + 1, (size_t)(--g_ndfq - k) * sizeof *g_dfq);
+        uint64_t now = now_ns();
+        PnMovieEvent item = pn_hz_movie_next(&g_dfq, now);
+        uint64_t next = item.due;
+        if (item.decoder) {
+            mdec_t *d = item.decoder; int e = item.event;
             if (d->started) md_event(d, e);   // not after Stop: the game takes its events apart right after Stop (a Stop within 2 ms of a Flush let the deferred signal hit events being torn down)
             continue;
         }

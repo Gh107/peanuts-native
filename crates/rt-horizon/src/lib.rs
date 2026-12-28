@@ -115,6 +115,7 @@ pub mod movie_av1;
 #[cfg(target_os = "android")]
 mod movie_avc;
 pub mod movie_colour;
+pub mod movie_events;
 pub mod movie_picture;
 pub mod movie_stream;
 #[cfg(any(target_os = "android", all(test, unix)))]
