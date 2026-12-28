@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
         CHECK(pn_online_session() == 0 && pn_online_players(out, sizeof out) == 0 && !out[0], "no online play declared, nobody met");
         for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) pn_fr_Add(NULL, &other[i], &me);
         pn_online_players(out, sizeof out);
-        CHECK(!strcmp(out, "Mario\nLuigi\nPeach\nToad"), "the names met, each once, without controls, direction marks, 4-byte forms, invalid bytes, the player's own name or outer spaces");
+        CHECK(!strcmp(out, "Mario\nLuigi\nPeach\nDavid\nToad"), "the names met, each once, one that equals the player's own too, without controls, direction marks, 4-byte forms, invalid bytes or outer spaces");
         CHECK(pn_fr_Open(NULL) == RES_OK && pn_online_session() == 1, "DeclareOpenOnlinePlaySession: the game plays online");
         char small[12]; pn_online_players(small, sizeof small);
         CHECK(!strcmp(small, "Mario\nLuigi"), "a name that does not fit whole is left out");
