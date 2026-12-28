@@ -101,7 +101,7 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('if learning() {\n            STATE.read_used();', rust)
         used = body(rust, 'pub fn used(hash: u64)')
         self.assertIn('if hash == 0 {\n        return;', used)
-        self.assertIn('if learning() {\n        STATE.use_one(hash, false);', used)
+        self.assertIn('if learning() {\n        STATE.observe(hash, None, true);\n        STATE.use_one(hash, false);', used)
         self.assertIn('self.list_path().filter(|_| learning())', body(rust, 'fn save_used('))
         self.assertIn('!learning()', body(rust, 'fn made_capture('))
         learn = body(rust, 'fn learn(&self, on: bool)')
