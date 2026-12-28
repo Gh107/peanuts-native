@@ -362,7 +362,7 @@ final class Prepare {
                     lastJson = null;
                     lastChange = SystemClock.elapsedRealtime();
                     w.changed(SystemClock.uptimeMillis());
-                    p.on(percent.hold(SystemClock.elapsedRealtime()), "Trying anyway: " + STEP_TEXT[si]);
+                    p.on(percent.startOver(SystemClock.elapsedRealtime()), "Trying anyway: " + STEP_TEXT[si]);
                     try { c.startForegroundService(Upstream.packStart(c, file)); } catch (RuntimeException e) { throw new BuildListener.Failure("Android did not let the build start again. Nothing is lost. Open " + appName() + " and tap Resume on the game's card.", BuildListener.CANCELLED); }
                     continue;
                 }

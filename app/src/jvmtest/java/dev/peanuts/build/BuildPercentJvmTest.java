@@ -38,6 +38,8 @@ public final class BuildPercentJvmTest {
         thor();
         passedIn();
         steps();
+        splitScansAgain();
+        startsOver();
         System.out.println("ok");
     }
 
@@ -287,6 +289,52 @@ public final class BuildPercentJvmTest {
         t.done[3] = 5_000;
         int at = t.run(1);
         check(at >= 40 && at <= 75, "a build resumed half way through its shaders: " + at + " %");
+    }
+
+    /** The split scans twice, then every file; a finished first scan is not a finished step, so the bar stays low for the shaders to come */
+    private static void splitScansAgain() {
+        BuildPercent b = new BuildPercent(null, 42_847, false);
+        Sim s = new Sim(b);
+        s.took(b.skip(BuildPercent.IMPORT, s.now));
+        s.stepOver(0, 1, 3);
+        s.stepOver(1, 1000, 65);
+        s.step = 2;
+        s.st[2] = "running";
+        for (int n : new int[] {1_442, 1_442, 186_583}) {   // two targeted scans, then every file
+            s.total[2] = n;
+            int secs = n == 186_583 ? 900 : 20;
+            for (int i = 1; i <= secs; i++) { s.now += 1000; s.done[2] = (long) n * i / secs; s.report(); }
+        }
+        check(s.last <= 65, "the shaders are still to come: " + s.last + " %");
+        s.st[2] = "done";
+        s.shaders(42_847, 780, 10);
+    }
+
+    /** The job fails after its split and runs again from there: the bar goes back once, to what is planned, then moves on */
+    private static void startsOver() {
+        BuildPercent b = new BuildPercent(null, 1_000, false);   // planned far too short: the bar is near its end
+        Sim s = new Sim(b);
+        s.took(b.skip(BuildPercent.IMPORT, s.now));
+        s.stepOver(0, 1, 3);
+        s.stepOver(1, 1000, 65);
+        s.stepOver(2, 186_583, 1200);
+        int before = s.last;
+        s.now += 1000;
+        same(before, s.took(b.startOver(s.now)), "it stays until the job works again");
+        s.st[2] = "running";
+        s.done[2] = 0;
+        s.stage = "translate";
+        s.step = 3;
+        s.st[2] = "done";
+        s.st[3] = "running";
+        s.total[3] = 42_847;
+        s.eta = 780;
+        s.now += 1000;
+        int after = b.job(s.step, s.st, s.done, s.total, s.stage, s.eta, true, s.now);
+        check(after < before, "back to the plan: " + before + " -> " + after);
+        s.last = after;
+        int end = s.shaders(42_847, 780, 10);
+        check(end > after + 20, "and it moves on: " + after + " -> " + end);
     }
 
     /** The run-time shaders: the game is started once, then the job runs again from its split; the bar slows down but never goes back to 45 */

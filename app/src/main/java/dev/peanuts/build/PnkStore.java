@@ -1867,6 +1867,27 @@ public final class PnkStore {
         return new File(c.getCacheDir(), "pnk-stage");
     }
 
+    /** The shaders of an installed kit's largest shader set (the rows of its shader_map.tsv), 0 when it has none or cannot be read */
+    static int shaderCount(File pnkRoot, String titleId) {
+        int most = 0;
+        try {
+            File[] sets = new File(kitDir(pnkRoot, titleId), "shaders").listFiles(File::isDirectory);
+            if (sets == null) return 0;
+            for (File set : sets) {
+                File map = new File(set, "shader_map.tsv");
+                if (!map.isFile()) continue;
+                int n = 0;
+                try (java.io.BufferedReader r = Files.newBufferedReader(map.toPath(), StandardCharsets.UTF_8)) {
+                    for (String l; (l = r.readLine()) != null; ) if (!l.startsWith("#") && l.indexOf(".bin\t") > 0) n++;
+                }
+                most = Math.max(most, n);
+            }
+        } catch (IOException | RuntimeException e) {
+            return most;   // only the bar's plan: the build itself says what is wrong with the kit
+        }
+        return most;
+    }
+
     public static File kitDir(Context c, String titleId) {
         return kitDir(dir(c), titleId);
     }
