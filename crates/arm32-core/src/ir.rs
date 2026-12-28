@@ -13,8 +13,15 @@
 //! This stage holds the integer, flag, saturating, multiply, memory and system ops. The FP scalar and NEON ops of
 //! §4.2 join with their lowering.
 //!
-//! One addition to §4.2's terminators: [`Terminator::If`], for a conditional `BX`, `BLX`, `BL`, `SVC` or `BKPT` (A32,
-//! or the last slot of a T32 IT block). `CondJump` stays the form of a conditional direct branch.
+//! Two additions to §4.2's terminators:
+//! - [`Terminator::If`], for a conditional instruction that ends the block other than a direct branch: `BL`, `BX`,
+//!   `BLX`, a load or ALU write to the PC, `SVC`, a fallback. Its `then` may use the values of a guarded list just
+//!   before it under the same condition, which hold the instruction's own work. `CondJump` stays the form of a
+//!   conditional direct branch.
+//! - [`Terminator::TestJump`], for `CBZ`/`CBNZ`, whose condition is a value rather than the flags.
+//!
+//! A block that ends inside an IT block continues with `Halt Poll` and the next instruction's ITSTATE in place of a
+//! `Jump`, because entry keys carry no ITSTATE (spec §4.3): the runtime resumes such a thread in the interpreter.
 
 use core::fmt;
 
@@ -228,6 +235,13 @@ pub enum Op {
     /// C); `RSB` = (NOT x, y, 1); `RSC` = (NOT x, y, C).
     AddWithCarry(Value, Value, Value),
 
+    /// (i32) → i32: a shift by a constant 1–31, with no carry (packing, extension rotates).
+    ShiftConst {
+        kind: ShiftKind,
+        amount: u8,
+        value: Value,
+    },
+
     // ---- shifter (§4.4) ----
     /// (i32 x, i1 carry) → (i32, i1 carry out): `DecodeImmShift` then `Shift_C`, from the encoded amount, so
     /// `LSR #0` is LSR #32, `ASR #0` is ASR #32 and `ROR #0` is RRX.
@@ -418,6 +432,7 @@ impl Op {
             | BitToI32(v)
             | Ext { value: v, .. }
             | Bfx { value: v, .. }
+            | ShiftConst { value: v, .. }
             | Lo32(v)
             | Hi32(v)
             | ExpandImmA32 { carry: v, .. }
@@ -682,6 +697,13 @@ impl Op {
                 want(c, I1)?;
                 vec![I32, Nzcv]
             }
+            ShiftConst { amount, value, .. } => {
+                if amount == 0 || amount > 31 {
+                    return Err(format!("ShiftConst by {amount}"));
+                }
+                want(value, I32)?;
+                vec![I32]
+            }
             ShiftImm {
                 imm5, value, carry, ..
             } => {
@@ -893,12 +915,18 @@ pub enum Terminator {
         resume: Key,
         resume_it: ItState,
     },
-    /// `then` if `cond` holds, else a jump to `else_key`. `then` is a `Call`, `CallIndirect`, `IndirectJump` or
-    /// `Halt`, and `cond` is neither `Al` nor `Nv`.
+    /// `then` if `cond` holds, else `otherwise`. `then` is a `Call`, `CallIndirect`, `IndirectJump` or `Halt`;
+    /// `otherwise` is a `Jump` or a `Halt Poll` (inside an IT block); `cond` is neither `Al` nor `Nv`.
     If {
         cond: Cond,
         then: Box<Terminator>,
-        else_key: Key,
+        otherwise: Box<Terminator>,
+    },
+    /// To `taken` if the `i1` value is 1, else to `fallthrough`.
+    TestJump {
+        test: Value,
+        taken: Key,
+        fallthrough: Key,
     },
 }
 
@@ -909,7 +937,14 @@ impl Terminator {
             Terminator::CallIndirect { key, .. } | Terminator::IndirectJump { key, .. } => {
                 vec![*key]
             }
-            Terminator::If { then, .. } => then.operands(),
+            Terminator::If {
+                then, otherwise, ..
+            } => {
+                let mut v = then.operands();
+                v.extend(otherwise.operands());
+                v
+            }
+            Terminator::TestJump { test, .. } => vec![*test],
             _ => vec![],
         }
     }
@@ -1007,20 +1042,66 @@ pub fn verify(block: &Block) -> Result<(), VerifyError> {
             .flatten()
             .filter(|_| owner[k].is_none())
     };
-    verify_term(&block.term, &outer, false).map_err(|m| err(None, m))
+    // an If's `then` may also use the values of a guarded list just before it, under its condition, that leaves the
+    // flags alone: they are defined whenever `then` runs
+    let tail = match (&block.term, block.body.last()) {
+        (Terminator::If { cond, .. }, Some(Stmt::Guarded { cond: g, body }))
+            if g == cond && !body.iter().any(|i| matches!(i.op, Op::SetNzcv { .. })) =>
+        {
+            Some(block.body.len() - 1)
+        }
+        _ => None,
+    };
+    let inner = |v: Value| -> Option<Type> {
+        let k = v.0 as usize;
+        types
+            .get(k)
+            .copied()
+            .flatten()
+            .filter(|_| owner[k].is_none() || owner[k] == tail)
+    };
+    match &block.term {
+        Terminator::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            if matches!(cond, Cond::Al | Cond::Nv) {
+                return Err(err(None, format!("If on {cond:?}")));
+            }
+            if !matches!(
+                **then,
+                Terminator::Call { .. }
+                    | Terminator::CallIndirect { .. }
+                    | Terminator::IndirectJump { .. }
+                    | Terminator::Halt { .. }
+            ) {
+                return Err(err(None, "If around a direct jump: use CondJump".into()));
+            }
+            let poll = matches!(
+                **otherwise,
+                Terminator::Halt {
+                    reason: HaltReason::Poll,
+                    ..
+                }
+            );
+            if !poll && !matches!(**otherwise, Terminator::Jump(_)) {
+                return Err(err(
+                    None,
+                    "If's otherwise is not a Jump or Halt Poll".into(),
+                ));
+            }
+            verify_term(then, &inner).map_err(|m| err(None, m))?;
+            verify_term(otherwise, &outer).map_err(|m| err(None, m))
+        }
+        term => verify_term(term, &outer).map_err(|m| err(None, m)),
+    }
 }
 
-fn verify_term(
-    term: &Terminator,
-    ty: &dyn Fn(Value) -> Option<Type>,
-    nested: bool,
-) -> Result<(), String> {
+fn verify_term(term: &Terminator, ty: &dyn Fn(Value) -> Option<Type>) -> Result<(), String> {
     match term {
         Terminator::Jump(_) | Terminator::Call { .. } => Ok(()),
         Terminator::CondJump { cond, .. } => {
-            if nested {
-                return Err("CondJump inside If".into());
-            }
             if matches!(cond, Cond::Al | Cond::Nv) {
                 return Err(format!("CondJump on {cond:?}"));
             }
@@ -1033,28 +1114,31 @@ fn verify_term(
                 None => Err(format!("key {key} is not defined outside a guarded list")),
             }
         }
-        Terminator::Halt { reason, .. } => match reason {
-            HaltReason::None | HaltReason::IndirectMiss | HaltReason::Poll | HaltReason::Fault => {
+        Terminator::Halt {
+            reason, resume_it, ..
+        } => match reason {
+            HaltReason::None | HaltReason::IndirectMiss | HaltReason::Fault => {
                 Err(format!("Halt {reason:?} is not one lowering emits"))
+            }
+            HaltReason::Poll if !resume_it.in_it() => {
+                Err("Halt Poll outside an IT block: use Jump".into())
             }
             _ => Ok(()),
         },
-        Terminator::If { cond, then, .. } => {
-            if nested {
-                return Err("If inside If".into());
-            }
-            if matches!(cond, Cond::Al | Cond::Nv) {
-                return Err(format!("If on {cond:?}"));
-            }
-            if matches!(
-                **then,
-                Terminator::Jump(_) | Terminator::CondJump { .. } | Terminator::If { .. }
-            ) {
-                return Err("If around a direct jump: use CondJump".into());
-            }
-            verify_term(then, ty, true)
-        }
+        Terminator::TestJump { test, .. } => match ty(*test) {
+            Some(Type::I1) => Ok(()),
+            Some(t) => Err(format!("test {test} is {t:?}, expected I1")),
+            None => Err(format!("test {test} is not defined outside a guarded list")),
+        },
+        Terminator::If { .. } => Err("If inside If".into()),
     }
+}
+
+/// A point in a [`Builder`] to roll back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    body: usize,
+    values: usize,
 }
 
 /// Builds one block, numbering values as it goes. Lowering uses it; its ops are checked by [`verify`] in
@@ -1157,6 +1241,26 @@ impl Builder {
         {
             self.body.push(Stmt::Guarded { cond, body });
         }
+    }
+
+    /// The point to return to with [`Builder::rollback`]. Taken outside a guarded list.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            body: self.body.len(),
+            values: self.types.len(),
+        }
+    }
+
+    /// Drops every statement and value added since `cp`, as when an instruction turns out to halt before it runs.
+    /// Called outside a guarded list.
+    pub fn rollback(&mut self, cp: Checkpoint) {
+        if self.guard.is_some() {
+            self.error
+                .get_or_insert("rollback inside a guarded list".into());
+            return;
+        }
+        self.body.truncate(cp.body);
+        self.types.truncate(cp.values);
     }
 
     /// The type of a value defined so far.
@@ -1438,7 +1542,7 @@ mod tests {
             Terminator::If {
                 cond: Cond::Eq,
                 then: Box::new(Terminator::Jump(8)),
-                else_key: 4,
+                otherwise: Box::new(Terminator::Jump(4)),
             },
             0,
         );
@@ -1454,7 +1558,7 @@ mod tests {
             Terminator::If {
                 cond: Cond::Ne,
                 then: Box::new(svc),
-                else_key: 4,
+                otherwise: Box::new(Terminator::Jump(4)),
             },
             0,
         );
@@ -1466,6 +1570,71 @@ mod tests {
             resume_it: ItState::NONE,
         };
         assert!(verify(&block(vec![], poll, 0)).is_err());
+        let poll_it = Terminator::Halt {
+            reason: HaltReason::Poll,
+            info: 0,
+            resume: 4,
+            resume_it: ItState(0x0C),
+        };
+        verify(&block(vec![], poll_it, 0)).unwrap();
+    }
+
+    /// `ldrne pc, [r0]`: the key is defined in the guarded list before the `If`, under the same condition.
+    #[test]
+    fn if_sees_its_guarded_list() {
+        let body = |cond, extra: Option<Inst>| {
+            let mut insts = vec![
+                inst(&[0], Op::GetReg(Reg::from_bits(0))),
+                inst(
+                    &[1],
+                    Op::Load {
+                        size: MemSize::B32,
+                        signed: false,
+                        addr: Value(0),
+                    },
+                ),
+            ];
+            insts.extend(extra);
+            vec![Stmt::Guarded { cond, body: insts }]
+        };
+        let term = |cond| Terminator::If {
+            cond,
+            then: Box::new(Terminator::IndirectJump {
+                key: Value(1),
+                kind: JumpKind::Other,
+            }),
+            otherwise: Box::new(Terminator::Jump(4)),
+        };
+        verify(&block(body(Cond::Ne, None), term(Cond::Ne), 2)).unwrap();
+        assert!(verify(&block(body(Cond::Eq, None), term(Cond::Ne), 2)).is_err());
+        let flags = inst(
+            &[],
+            Op::SetNzcv {
+                mask: FlagMask::ALL,
+                value: Value(2),
+            },
+        );
+        let mut with_flags = body(Cond::Ne, None);
+        if let Stmt::Guarded { body, .. } = &mut with_flags[0] {
+            body.insert(2, inst(&[2], Op::GetNzcv));
+            body.push(flags);
+        }
+        assert!(verify(&block(with_flags, term(Cond::Ne), 3)).is_err());
+    }
+
+    #[test]
+    fn test_jump_takes_a_bit() {
+        let body = vec![
+            Stmt::Inst(inst(&[0], Op::GetReg(Reg::from_bits(1)))),
+            Stmt::Inst(inst(&[1], Op::IsZero(Value(0)))),
+        ];
+        let jump = |test| Terminator::TestJump {
+            test,
+            taken: 0x40,
+            fallthrough: 4,
+        };
+        verify(&block(body.clone(), jump(Value(1)), 2)).unwrap();
+        assert!(verify(&block(body, jump(Value(0)), 2)).is_err());
     }
 
     #[test]

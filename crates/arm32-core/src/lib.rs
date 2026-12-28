@@ -12,6 +12,7 @@
 pub mod decode;
 pub mod ir;
 pub mod isa;
+pub mod lower;
 pub mod state;
 
 pub use decode::{DecodedInsn, Op, decode_a32, decode_t32};
