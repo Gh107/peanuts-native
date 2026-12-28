@@ -138,7 +138,7 @@ set_source_files_properties(${PN_NET_C} ${PN_MBEDTLS_C} PROPERTIES INCLUDE_DIREC
 list(APPEND HOST_C ${PN_NET_C} ${PN_MBEDTLS_C})   # see above
 add_subdirectory(${ROOT}/engine/peanuts/rt ${CMAKE_CURRENT_BINARY_DIR}/peanuts_rt)   # the companion runtime (C++), linked into every host below
 # Mod libraries: each folder engine/mods/<name> is libpn_mod_<name>.so of its own (its .c files; its tests/ stay out), beside the host in the APK. The host links
-# none of them: it opens one only for an observation gate that the loaded modules name and nothing serves (engine/host/hle_mod.c, dm_mod.h), from the names given
+# none of them: it opens one only for an observation gate that the loaded modules name and nothing serves (crates/rt-horizon/src/mods.rs, dm_mod.h), from the names given
 # here (DM_MOD_LIBS). A library reaches the host only through dm_mod.h's table, so it links against libc and libm alone
 file(GLOB NX_MOD_DIRS LIST_DIRECTORIES true CONFIGURE_DEPENDS ${ROOT}/engine/mods/*)
 set(NX_MOD_LIBS)
@@ -156,7 +156,7 @@ foreach(d ${NX_MOD_DIRS})
   endif()
 endforeach()
 string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
-set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
+set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
 # Both host variants use -O2 for Vulkan replay, guest memory reads and SVC dispatch, and NVN texture transfers.

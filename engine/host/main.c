@@ -1,18 +1,17 @@
 // Bootstrap: after loading the modules, initialize the SDK runtime in the real order of nn::init::Start (sdk+0x2b0470) in the SDK, then enter nnMain.
 #include "dm.h"
 #include "front.h"
-#include "../include/pn_horizon.h"
 #include "../include/pn_memory.h"
 #include "game_args.h"
-#include "../include/pn_rt_env.h"
 #include "../gfx/nvn/dmsh_chain.h"
 #include <stdatomic.h>
 #include <sys/resource.h>
-#include <unistd.h>
+#ifndef DM_MOD_LIBS
+#define DM_MOD_LIBS ""
+#endif
 void probe_install(void); void hid_keys_init(void); void stubs_report(void); void crash_install(void); void guest_thread_init(void); void guest_gate_stack(int own_stack); uint32_t svc_thread_main_init(void);
 typedef void (*fn0)(void); typedef void (*fn2)(uint64_t, uint64_t); typedef void (*fnp)(void *);
 static void *req(const char *n){ void *p=guest_sym(n); if(!p) die("missing symbol %s", n); return p; }
-
 // Game arguments: argv[0] is fixed to "game", and whatever follows "--" is appended as is (else the profile's game_args), then DM_GAME_ARGS_ADD's words (on a real device nn::init takes them from the process argument area and hands them to the SDK through SetHostArgc/Argv)
 static char *g_argv[64] = {"game"}; static int g_argc = 1;
 static void guest_main(void) {
@@ -150,7 +149,8 @@ static void host_preload(int argc, char **argv) {
     if (g_flag.bootprof) LOG("① breakdown (after loading): probes / keys %.1f ms, stub report %.1f ms", (tb - ta) / 1e6, (now_ns() - tb) / 1e6);
     { void loader_hash_log(void); loader_hash_log(); }   // DM_LOADHASH=1: address-independent hash of the load result (loader.c)
     { void dm_ue_malloc_install(void); dm_ue_malloc_install(); }   // Unreal's allocator on a host malloc zone, for the builds whose constructor call is cut (hle_uemalloc.c)
-    dm_mod_load();   // a mod library only for a gate the loaded modules name and nothing serves (hle_mod.c); none in the usual run
+    int nxhost_env_str(const char *, char *, size_t) __attribute__((weak));
+    dm_mod_load(DM_MOD_LIBS, nxhost_env_str);   // a mod library only for a gate the loaded modules name and nothing serves (mods.rs); none in the usual run
 }
 static struct { int argc; char **argv; pthread_t th; _Atomic int started; } g_pre;
 static void *preload_thread(void *a) { (void)a; host_preload(g_pre.argc, g_pre.argv); return NULL; }

@@ -48,7 +48,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_touch_hist
 	$(B)/t_gesture
 	$(B)/t_fps_pace   # t_fps_pace (#887)
-	DM_MOD_LIBS="$(abspath $(B))/libpn_mod_ctgp.so:$(abspath $(B))/libpn_mod_dbfz.so" TMPDIR="$(abspath $(B))" $(B)/t_mod $(QUIET)   # mod libraries (hle_mod.c)
+	DM_MOD_LIBS="$(abspath $(B))/libpn_mod_ctgp.so:$(abspath $(B))/libpn_mod_dbfz.so" TMPDIR="$(abspath $(B))" $(B)/t_mod $(QUIET)   # mod libraries (mods.rs)
 	$(MAKE) -C ../../mods/ctgp/tests B="$(abspath $(B))/mod_ctgp" SAN="$(SAN)" run   # the CTGP mod library's own tests (they moved with it)
 	$(MAKE) -C ../../mods/dbfz/tests B="$(abspath $(B))/mod_dbfz" SAN="$(SAN)" run   # the DRAGON BALL FighterZ mod library's own tests
 	$(B)/t_sa_align
@@ -286,11 +286,19 @@ $(B)/t_fps_pace: t_fps_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)   # 
 run: $(B)/t_uecvar
 $(B)/t_uecvar: t_uecvar.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -o $@ t_uecvar.c $(call RT_LINK,horizon)
-# Mod libraries (hle_mod.c, dm_mod.h): the host against the CTGP and DRAGON BALL FighterZ mod libraries (engine/mods/ctgp, engine/mods/dbfz) built for this machine.
+# Mod libraries (mods.rs, dm_mod.h): the host against the CTGP and DRAGON BALL FighterZ mod libraries (engine/mods/ctgp, engine/mods/dbfz) built for this machine.
 # No Apple or Android header: it builds on Linux too
 run: $(B)/t_mod $(B)/libpn_mod_ctgp.so $(B)/libpn_mod_dbfz.so
-$(B)/t_mod: t_mod.c ../hle_mod.c ../dm_mod.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -I.. -o $@ t_mod.c   # (it includes hle_mod.c: it reads the host's table)
+# With LTO, linking even one other host function would require all of t_mod's callbacks.
+# Keep this variant of rt-host separate from the archive used by the other tests.
+.PHONY: rt-mod-cargo
+rt-mod-cargo:
+	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/mods -p rt-host --features rt-horizon/mod-host
+$(B)/t_mod: t_mod.c ../hle_mod.c ../dm_mod.h rt-mod-cargo | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -I.. -o $@ t_mod.c ../hle_mod.c -DPN_HAS_RT_CONFIG=1 $(RT_TARGET)/mods/release/librt_host.a -lpthread -ldl -lm
+# dyld keeps images with native thread-local storage mapped after dlclose. Use
+# emulated TLS in this test library so RTLD_NOLOAD can observe its release.
+$(B)/libpn_mod_ctgp.so: CLANG += $(if $(filter Darwin,$(shell uname -s)),-femulated-tls)
 $(B)/libpn_mod_ctgp.so: $(wildcard ../../mods/ctgp/*.c ../../mods/ctgp/*.h) ../dm_mod.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -shared -fPIC -fvisibility=hidden -I.. -o $@ $(wildcard ../../mods/ctgp/*.c)
 $(B)/libpn_mod_dbfz.so: $(wildcard ../../mods/dbfz/*.c ../../mods/dbfz/*.h) ../dm_mod.h | $(B)

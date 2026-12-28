@@ -133,7 +133,7 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
        OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (packer/ue_region.py, hle_svc.c)
        OBS_SEAD_RATE = 27,                                             // sead's frame-rate controller's sdiv of 60 by its interval: dividend, divisor and controller registers in its upper bits (packer/nso_code.py sead_find, hle_fpslock.c)
        // 28-34 were retired Switch 2 gates (numbers reserved, no callback).
-       // 35, 36 and 37 are mod libraries' (engine/mods/ctgp, engine/mods/dbfz; release/obs-gates.tsv): each registers its callbacks by name and number when the host opens it (hle_mod.c, dm_mod.h)
+       // 35, 36 and 37 are mod libraries' (engine/mods/ctgp, engine/mods/dbfz; release/obs-gates.tsv): each registers its callbacks by name and number when the host opens it (mods.rs, dm_mod.h)
        OBS_GUEST_LOCK = 38,                                            // a lock the game's own code lacks, around a function two of its threads run at once (hle_thread.c guest_lock): bit 8 = leave (0 = enter), bits 9-12 the lock
        OBS_PNK_TUNE = 39,                                              // generic build-ID-guarded tuning gate (crates/rt-horizon/src/pnk_tune.rs)
        OBS_MAX = 40 };
@@ -141,9 +141,8 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
 // effect when the gate returns (entry.S restores them from the frame), which OBS_STDALLOC_INIT and OBS_UE_REGION do
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));
 int gate_obs_present(int id);
-// Mod libraries (hle_mod.c, dm_mod.h): opened after the modules are loaded only for a gate they name that nothing serves; their hooks, each the host's own answer
-// when no library is open (NULL: the path as asked; nothing added; 0: not hidden)
-void dm_mod_load(void);
+// Mod libraries (mods.rs, dm_mod.h). Live control is optional.
+const struct dm_mod_host *dm_mod_load(const char *libs, int (*live)(const char *, char *, size_t));
 const char *dm_mod_rom_redirect(const char *rest);
 void dm_mod_save_commit_extra(const char *name, const char *work_dir);
 int dm_mod_save_hidden(const char *file);

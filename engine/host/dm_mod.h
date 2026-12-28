@@ -1,4 +1,4 @@
-// A mod library's interface with the host (hle_mod.c). A mod library is a shared library of its own beside libnxhost (engine/mods/<name>/*.c, built as
+// A mod library's interface with the host (mods.rs). A mod library is a shared library of its own beside libnxhost (engine/mods/<name>/*.c, built as
 // libpn_mod_<name>.so) that serves observation gates no part of the host serves, and may take part in a few host decisions (the hooks below). The host
 // opens one only when the loaded modules name a gate that no part of the host serves and the library lists that gate (dm_mod_gates); in every other run no
 // mod library is opened and every hook gives the host's own answer. The library reaches the host only through the table it is given: it links against

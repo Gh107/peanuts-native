@@ -19,3 +19,5 @@ libc = "0.2"
 [features]
 # host_os.rs, which calls back into the C host, off Android too: for its comparison with the old C
 c-host = []
+# Only t_mod supplies the host and renderer callbacks on desktop.
+mod-host = []

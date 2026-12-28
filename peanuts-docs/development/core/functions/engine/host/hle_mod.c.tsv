@@ -1,0 +1,13 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_mod_load			moved	crates/rt-horizon/src/mods.rs::dm_mod_load	engine/host/tests/t_mod.c::main	
+function	dm_mod_rom_redirect			moved	crates/rt-horizon/src/mods.rs::dm_mod_rom_redirect	engine/host/tests/t_mod.c::main	
+function	dm_mod_save_commit_extra			moved	crates/rt-horizon/src/mods.rs::dm_mod_save_commit_extra	engine/host/tests/t_mod.c::main	
+function	dm_mod_save_hidden			moved	crates/rt-horizon/src/mods.rs::dm_mod_save_hidden	engine/host/tests/t_mod.c::main	
+function	host_env_get			moved	crates/rt-config/src/env_store.rs::pn_rt_env_get	engine/host/tests/t_mod.c::main	
+function	host_gate			moved	crates/rt-horizon/src/mods.rs::host_gate	engine/host/tests/t_mod.c::main	
+function	host_hooks			moved	crates/rt-horizon/src/mods.rs::host_hooks	engine/host/tests/t_mod.c::main	
+function	host_log			gone			replaced by dm_mod_log in the same file
+function	host_vertex_hook			moved	crates/rt-horizon/src/mods.rs::host_vertex_hook	engine/host/tests/t_mod.c::main	
+function	unserved			moved	crates/rt-horizon/src/mods.rs::unserved	engine/host/tests/t_mod.c::main	
+branch	#ifndef DM_MOD_LIBS			gone			replaced by the default passed by engine/host/main.c
+branch	if (pn_env_get("DM_MOD_LIBS"))	dm_mod_load		moved	crates/rt-horizon/src/mods.rs::dm_mod_load	engine/host/tests/t_mod.c::main	

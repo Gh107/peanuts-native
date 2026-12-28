@@ -113,6 +113,9 @@ pub mod keys;
 pub mod language;
 pub mod local_room;
 pub mod mii;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
+mod mods;
 pub mod motion;
 pub mod movie_aac;
 /// cbindgen:ignore
