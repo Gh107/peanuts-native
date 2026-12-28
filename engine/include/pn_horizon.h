@@ -2045,6 +2045,16 @@ typedef struct PnAacCodec {
     bool (*get_int32)(void *format, const char *key, int32_t *value);
 } PnAacCodec;
 
+typedef struct PnAv1Policy {
+    bool hardware;
+    bool parallel;
+} PnAv1Policy;
+
+typedef struct PnAv1Workers {
+    int32_t threads;
+    int32_t delay;
+} PnAv1Workers;
+
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
  */
@@ -4655,6 +4665,27 @@ int32_t pn_hz_aac_decode(struct PnAac *aac,
                          int64_t time_us,
                          int16_t *out,
                          int32_t most);
+
+/**
+ * Hardware availability is negative before the first probe. Only zero rules out a probe.
+ *
+ * # Safety
+ * `setting` is null or a valid C string for the duration of this call.
+ */
+struct PnAv1Policy pn_hz_av1_policy(const char *setting, int32_t available);
+
+/**
+ * Software MediaCodec implementations for which the host uses dav1d instead.
+ *
+ * # Safety
+ * `name` is the terminated codec name copied by the host.
+ */
+bool pn_hz_av1_software(const char *name);
+
+/**
+ * Zero means no override. The default frame delay follows the resolved thread count.
+ */
+struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`

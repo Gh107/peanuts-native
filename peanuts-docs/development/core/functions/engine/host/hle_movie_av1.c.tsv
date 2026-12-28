@@ -4,3 +4,8 @@ function	leb128			moved	crates/rt-horizon/src/movie_stream.rs::leb128	crates/rt-
 function	mav1_av1c			moved	crates/rt-horizon/src/movie_stream.rs::av1c	crates/rt-horizon/src/movie_stream.rs::the_av1_record_says_what_the_sequence_header_does	
 function	rb			moved	crates/rt-horizon/src/movie_stream.rs::read	crates/rt-horizon/src/movie_stream.rs::vp9_key_frames_of_every_profile	
 function	uvlc			moved	crates/rt-horizon/src/movie_stream.rs::skip_uvlc	crates/rt-horizon/src/movie_stream.rs::an_av1_sequence_header_with_timing_and_a_still_one	
+function	av1_env			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_policy	crates/rt-horizon/src/movie_av1.rs::hardware_probe_and_dav1d_overrides
+function	fp_dav1d			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_policy	crates/rt-horizon/src/movie_av1.rs::hardware_probe_and_dav1d_overrides
+function	hw_av1			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_policy	crates/rt-horizon/src/movie_av1.rs::hardware_probe_and_dav1d_overrides
+function	mc_soft_name			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_software	crates/rt-horizon/src/movie_av1.rs::software_names_preserve_prefix_and_substring_rules
+function	fp_threads			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_workers	crates/rt-horizon/src/movie_av1.rs::workers_follow_cpu_count_and_overrides
