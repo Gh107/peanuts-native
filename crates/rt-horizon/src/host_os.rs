@@ -98,3 +98,15 @@ pub unsafe extern "C" fn pn_hz_host_os_init(profile_env: *const c_char) {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+// pn_net.c consults this separate table only when online. The ordinary swforce entry
+// must remain available for every other service and for offline play.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = "pnforce")]
+/// cbindgen:ignore
+static pn_npns_force: ForceEntry = ForceEntry {
+    name: crate::npns::CONNECT.as_ptr(),
+    function: crate::npns::connect as *const c_void,
+    why: c"online: npns:u, push notifications that never arrive".as_ptr(),
+};

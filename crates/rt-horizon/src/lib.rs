@@ -121,6 +121,9 @@ mod movie_avc;
 pub mod movie_colour;
 pub mod movie_picture;
 pub mod movie_stream;
+#[cfg(any(target_os = "android", all(test, unix)))]
+/// cbindgen:ignore
+mod npns;
 // The host links the importer section reader on Android. Standalone tests
 // include the same module from engine/host/tests/nsp_host.rs.
 /// cbindgen:ignore

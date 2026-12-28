@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	PN_FORCE(_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc)			moved	crates/rt-horizon/src/npns.rs::connect	crates/rt-horizon/src/npns.rs::only_the_exact_service_matches	
+function	npns_serve			moved	crates/rt-horizon/src/npns.rs::serve	crates/rt-horizon/src/npns.rs::only_event_requests_create_handles	
