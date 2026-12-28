@@ -196,6 +196,8 @@ both are made from your game's files.
 
 ### Can I play online?
 
-Not in 0.2.0: Nextendo has shut down its servers, so the Nextendo provider is switched off for now. See [Multiplayer](multiplayer.md#can-i-play-over-the-internet).
+Yes, for games that support an active Peanuts Online provider. Peanuts Online connects a game's own online mode to
+independent community services such as Rustendo and OpenPak (Nextendo is parked while its servers remain offline). See
+[Multiplayer](multiplayer.md#can-i-play-over-the-internet) and [Peanuts Online](../../multiplayer/online/README.md).
 Peanuts Local plays a game's local wireless mode between devices on the same Wi-Fi: a game that has it shows a
 **Peanuts Local** tile on its page. See [Multiplayer](multiplayer.md).

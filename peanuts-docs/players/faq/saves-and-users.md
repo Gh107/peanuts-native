@@ -51,6 +51,13 @@ app is uninstalled.
 Beside each save the app keeps working files that a sync app should leave out: `*.lock`, `*.work`, `*.new`, `*.re`, `*.restore`,
 `*.restore-set`, `*.old`, `*.pend1`, `*.pend2` and `.*.copying` (in Syncthing, the folder's Ignore Patterns).
 
+### Can I sync my saves across devices with Cloud saves?
+
+Yes: Settings › Library › **Cloud saves** sets up save syncing with Rustendo (when signed in with the `saves` scope),
+**WebDAV / Nextcloud**, or a **Synced folder** (for Syncthing, FolderSync, DriveSync, an SD card, or a NAS). Automatic
+upload (**Upload saves after playing**) is off by default, conflicts ask which save to keep before overwriting anything,
+and downloading backs up the current local save first. See [Cloud saves](../cloud-saves.md).
+
 ### Where do backups go, and do they stay when I uninstall the app?
 
 **Back up saves** says where under its name. When the app can write to its shared folder, the backups go there, a folder for each game, and

@@ -63,6 +63,11 @@ row marked **This device**. The host can **Remove** a player, who can join again
 
 ### Can I play over the internet?
 
-Not in 0.2.0. Peanuts Online played a game's own online mode on [Nextendo Network](https://nextendo.network), an independent
-community service, but Nextendo has shut down its servers, so the Nextendo provider is switched off for now. Rooms with other
-Peanuts players across the internet are not in the app yet. See [Peanuts Online](../../multiplayer/online/README.md).
+Yes, for games whose profile enables an active Peanuts Online provider. Peanuts Online supports multiple community services
+side by side, with [Rustendo](https://rustendo.network) and [OpenPak](https://openpak.org) enabled and Nextendo parked while
+its servers remain offline. Connect your account under Settings › Users › **Online**, pick the service under **Online
+service** on a game's **Peanuts Online** tile when more than one provider supports it, and turn mods and cheats off.
+
+Mario Kart 8 Deluxe 4.0.1 is verified on real hardware with both Rustendo and OpenPak. Games that are not marked tested yet
+offer **Report online test** so players can submit a secret-free report with their run log. See
+[Peanuts Online](../../multiplayer/online/README.md).

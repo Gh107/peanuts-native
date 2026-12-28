@@ -54,4 +54,5 @@ Using Peanuts Native: setting it up, playing, the settings, and what to do when 
 | [THEMES.md](THEMES.md) | The app's themes |
 | [LAUNCHERS.md](LAUNCHERS.md) | Starting a game from a home screen shortcut or an emulator frontend |
 | [Peanuts Local](../multiplayer/local/README.md) | Playing a game's local wireless mode with other devices on the same Wi-Fi |
-| [Peanuts Online](../multiplayer/online/README.md) | Playing a game's own online mode on Nextendo Network |
+| [Peanuts Online](../multiplayer/online/README.md) | Playing a game's own online mode through community services such as Rustendo and OpenPak |
+| [Cloud saves](cloud-saves.md) | Syncing saves with Rustendo, WebDAV / Nextcloud, or a synced folder |
