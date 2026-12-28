@@ -40,4 +40,4 @@ shader_note	Mario Party Superstars shaders
 # the NVN depth mode the game sets (nvnDeviceSetDepthMode near = 0): the prebuilt pipeline bases take the main0_z vertex entries
 depth_mode	zero
 
-online_play	openpak@1.1.1
+online_play	openpak@latest

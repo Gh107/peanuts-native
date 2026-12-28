@@ -45,4 +45,4 @@ pad_layout	full
 shader_groups	/Content/=content
 shader_note	Stardew Valley shaders
 
-online_play	openpak@1.6.15.13
+online_play	openpak@latest

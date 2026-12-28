@@ -44,3 +44,5 @@ shader_note	Super Mario Party Jamboree shaders
 # ---- Mode ----
 # the NVN depth mode the game sets (nvnDeviceSetDepthMode near = 0): the prebuilt pipeline bases take the main0_z vertex entries
 depth_mode	zero
+
+online_play	rustendo
