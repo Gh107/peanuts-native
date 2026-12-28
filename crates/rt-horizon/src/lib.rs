@@ -168,6 +168,7 @@ mod save_sync;
 #[cfg(all(test, unix, not(target_os = "android")))]
 #[path = "host_os/sdkinit.rs"]
 mod sdkinit;
+pub mod sensor_handles;
 pub mod sf;
 pub mod single_joy;
 pub mod ssl_refs;
