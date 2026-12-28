@@ -774,6 +774,8 @@ mod hw {
         )
     }
 
+    /// Runs the program natively twice, as discovered and after `optimize_built` (dead-flag elimination), and
+    /// compares each run with the interpreter. Returns the optimized run's state and data.
     fn compare_with_interp_seeded(
         code_bytes: &[u8],
         start_key: u32,
@@ -782,11 +784,30 @@ mod hw {
         data_init: &[u8],
         hles: &[(u32, u32)],
     ) -> (GuestState, Vec<u8>) {
-        let d = discover(
+        compare_once(code_bytes, start_key, seeds, &init, data_init, hles, false);
+        compare_once(code_bytes, start_key, seeds, &init, data_init, hles, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compare_once(
+        code_bytes: &[u8],
+        start_key: u32,
+        seeds: &[Seed],
+        init: &impl Fn(&mut GuestState),
+        data_init: &[u8],
+        hles: &[(u32, u32)],
+        optimized: bool,
+    ) -> (GuestState, Vec<u8>) {
+        let mut d = discover(
             &[image(BASE, code_bytes)],
             seeds,
             &DiscoverOptions::default(),
         );
+        if optimized {
+            for built in d.blocks.values_mut() {
+                optimize_built(built);
+            }
+        }
         let compiled = translate_blocks(&d.blocks, hles).unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
@@ -859,6 +880,10 @@ mod hw {
         assert_eq!(s_jit.fpscr, s_int.fpscr, "FPSCR mismatch");
         assert_eq!(s_jit.v, s_int.v, "VFP/NEON register mismatch");
         assert_eq!(s_jit.thumb, s_int.thumb, "thumb mismatch");
+        assert_eq!(
+            s_jit.it_state, s_int.it_state,
+            "ITSTATE mismatch (optimized: {optimized})"
+        );
         let mut int_data = vec![0u8; data_init.len()];
         if !data_init.is_empty() {
             mem.read(0x8000, &mut int_data).unwrap();
@@ -2083,6 +2108,202 @@ mod hw {
                 &[],
                 &[],
             );
+        }
+    }
+
+    /// CO-04: a dedicated index register (d20, which nothing overwrites) at every length boundary
+    /// (7/8, 15/16, 23/24, 31/32) and 255, TBX destinations with distinct old bytes, and expected bytes computed
+    /// here from the ARM rule rather than taken from the interpreter.
+    #[test]
+    fn a32_neon_vtbl_vtbx_boundaries_co04() {
+        let code = words(&[
+            0xF3B2_A824, // vtbl.8 d10, {d2}, d20
+            0xF3B2_B924, // vtbl.8 d11, {d2, d3}, d20
+            0xF3B2_CA24, // vtbl.8 d12, {d2, d3, d4}, d20
+            0xF3B2_DB24, // vtbl.8 d13, {d2, d3, d4, d5}, d20
+            0xF3B2_E864, // vtbx.8 d14, {d2}, d20
+            0xF3B2_F964, // vtbx.8 d15, {d2, d3}, d20
+            0xF3F2_0A64, // vtbx.8 d16, {d2, d3, d4}, d20
+            0xF3F2_1B64, // vtbx.8 d17, {d2, d3, d4, d5}, d20
+            0xEF00_0035, // svc #0x35
+        ]);
+        // table byte i is 0xA0 + i, so a hit shows which byte was read
+        let table: Vec<u8> = (0..32u8).map(|i| 0xA0u8.wrapping_add(i)).collect();
+        let d = |i: usize| u64::from_le_bytes(table[i * 8..i * 8 + 8].try_into().unwrap());
+        for idx in [
+            [0u8, 7, 8, 15, 16, 23, 24, 31],
+            [32, 255, 1, 9, 17, 25, 30, 200],
+        ] {
+            let index = u64::from_le_bytes(idx);
+            let old = |r: u64| 0x0101_0101_0101_0101u64.wrapping_mul(r);
+            let (s, _) = compare_with_interp(
+                &code,
+                BASE,
+                |st| {
+                    for t in 0..4 {
+                        st.set_d(2 + t, d(t));
+                    }
+                    st.set_d(20, index);
+                    for r in 10..18 {
+                        st.set_d(r, old(r as u64));
+                    }
+                },
+                &[],
+                &[],
+            );
+            for len in 1..=4usize {
+                let pick = |dst: Option<u64>| {
+                    let mut out = [0u8; 8];
+                    for (lane, &ix) in idx.iter().enumerate() {
+                        out[lane] = if usize::from(ix) < 8 * len {
+                            table[usize::from(ix)]
+                        } else {
+                            dst.map_or(0, |o| o.to_le_bytes()[lane])
+                        };
+                    }
+                    u64::from_le_bytes(out)
+                };
+                assert_eq!(s.d(9 + len), pick(None), "vtbl len {len} {idx:?}");
+                let r = 13 + len;
+                assert_eq!(s.d(r), pick(Some(old(r as u64))), "vtbx len {len} {idx:?}");
+            }
+            assert_eq!(s.d(20), index, "index register");
+        }
+    }
+
+    /// `VCVT` between f32 and fixed point, `Sd = Sd`. The formula matches LLVM's encoding of all 588 forms
+    /// (both directions, s16/u16/s32/u32, every fraction, s0/s3/s7).
+    fn vcvt_fixed(to_fixed: bool, signed: bool, bits: u32, frac: u32, reg: u32) -> u32 {
+        let imm = bits - frac;
+        0xEEBA_0A40
+            | (u32::from(to_fixed) << 18)
+            | (u32::from(!signed) << 16)
+            | ((reg >> 1) << 12)
+            | ((reg & 1) << 22)
+            | (u32::from(bits == 32) << 7)
+            | ((imm & 1) << 5)
+            | (imm >> 1)
+    }
+
+    /// Every fraction of every fixed-point `VCVT` (16-bit 0..=16, 32-bit 1..=32), with inputs at
+    /// and just past both bounds, rounding inputs, NaN and a denormal; FZ off and on, every rounding mode, and the
+    /// cumulative flags already set.
+    #[test]
+    fn a32_vfp_cvt_fixed_fraction_sweep() {
+        let below = |x: f32| f32::from_bits(x.to_bits() - 1);
+        for to_fixed in [true, false] {
+            for signed in [true, false] {
+                for bits in [16u32, 32] {
+                    for frac in (if bits == 16 { 0 } else { 1 })..=bits {
+                        let mut ws: Vec<u32> = (0..8)
+                            .map(|r| vcvt_fixed(to_fixed, signed, bits, frac, r))
+                            .collect();
+                        ws.push(0xEF00_0036);
+                        let code = words(&ws);
+                        let inputs: [u32; 8] = if to_fixed {
+                            // the largest magnitude in range is just below 2^(bits - signed - frac)
+                            let top = (bits - u32::from(signed)) as i32 - frac as i32;
+                            let bound = 2f32.powi(top);
+                            let unit = 2f32.powi(-(frac as i32));
+                            [
+                                bound.to_bits(),
+                                below(bound).to_bits(),
+                                (-bound).to_bits(),
+                                (-bound).to_bits() + 1,
+                                (1.5 * unit).to_bits(),
+                                (-1.75 * unit).to_bits(),
+                                0x7FC0_0001,
+                                0x0000_0001,
+                            ]
+                        } else {
+                            [
+                                0x7FFF_FFFF,
+                                0x8000_0000,
+                                0x0000_FFFF,
+                                0x0000_8000,
+                                0x0000_7FFF,
+                                1,
+                                0x1234_5679,
+                                0xFFFF_FFFF,
+                            ]
+                        };
+                        let modes: &[u32] = if to_fixed {
+                            &[0, 1 << 24, 0x0000_009F]
+                        } else {
+                            &[0, 1 << 22, 2 << 22, (3 << 22) | (1 << 24), 0x0800_009F]
+                        };
+                        for &fpscr in modes {
+                            compare_with_interp(
+                                &code,
+                                BASE,
+                                |st| {
+                                    st.fpscr = fpscr;
+                                    for (r, &v) in inputs.iter().enumerate() {
+                                        st.set_s(r, v);
+                                    }
+                                },
+                                &[],
+                                &[],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A stop asked for after entry, by another thread, ends a direct back-edge loop, an
+    /// indirect self-jump through the dispatcher and a call/return loop that hits the ring every time.
+    #[test]
+    fn stops_after_entry_end_endless_loops() {
+        use arm32_core::trampoline::enter_raw;
+        use std::sync::atomic::AtomicU32;
+        let programs: [(&str, &[u32]); 3] = [
+            ("b .", &[0xEAFF_FFFE]),
+            ("bx r0 (r0 = here)", &[0xE12F_FF10]),
+            // bl 0x1008; b 0x1000; bx lr
+            ("bl/bx lr", &[0xEB00_0000, 0xEAFF_FFFD, 0xE12F_FF1E]),
+        ];
+        for (name, ws) in programs {
+            let b = words(ws);
+            let d = discover(
+                &[image(BASE, &b)],
+                &[entry(BASE)],
+                &DiscoverOptions::default(),
+            );
+            let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+            let exec = ExecBuf::new(&compiled.code);
+            let (table, shift) =
+                build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
+            let mut ring = RingBuf::new();
+            let ctx: *mut GuestState = Box::into_raw(Box::new(GuestState::new()));
+            // SAFETY: freshly allocated and not yet shared.
+            unsafe {
+                (*ctx).r[0] = BASE;
+                (*ctx).r[15] = BASE;
+                (*ctx).hash_table = table.as_ptr() as u64;
+                (*ctx).hash_shift = shift;
+                (*ctx).ring = ring.slots.as_mut_ptr() as u64;
+            }
+            let req = unsafe { &raw mut (*ctx).halt_req } as usize;
+            let stopper = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                // SAFETY: `halt_req` is aligned and lives until the entering thread frees it after this join.
+                unsafe { AtomicU32::from_ptr(req as *mut u32) }.store(1, Ordering::SeqCst);
+            });
+            // SAFETY: no reference to `*ctx` exists during the call, and the other thread only stores `halt_req`
+            // atomically; the code, table and ring are live and the loops touch no guest memory.
+            let reason = unsafe { enter_raw(ctx) };
+            stopper.join().unwrap();
+            // SAFETY: the call returned and the other thread is joined.
+            let st = unsafe { Box::from_raw(ctx) };
+            assert_eq!(reason, HaltReason::Poll, "{name}");
+            assert!(
+                (BASE..BASE + 4 * ws.len() as u32).contains(&st.r[15]),
+                "{name}: resume pc {:#x}",
+                st.r[15]
+            );
+            assert_eq!(st.it_state, 0);
         }
     }
 

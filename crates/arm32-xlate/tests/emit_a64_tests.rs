@@ -1435,7 +1435,7 @@ fn unbound_label_and_out_of_range_error() {
     ));
 }
 
-/// Decodes the branch or address form at word `i` (B, B.cond, CBZ/CBNZ, ADR, or ADRP followed by ADD) and returns
+/// Decodes the branch or address form at word `i` (B, B.cond, CBZ/CBNZ, TBZ/TBNZ, ADR, or ADRP followed by ADD) and returns
 /// the byte offset it reaches, assuming the buffer starts on a 4 KiB boundary.
 fn reach(w: &[u32], i: usize) -> usize {
     let sx = |v: u32, bits: u32| ((v << (32 - bits)) as i32 >> (32 - bits)) as i64;
@@ -1445,6 +1445,8 @@ fn reach(w: &[u32], i: usize) -> usize {
         here + sx(x & 0x03FF_FFFF, 26) * 4
     } else if x & 0xFF00_0010 == 0x5400_0000 || x & 0x7E00_0000 == 0x3400_0000 {
         here + sx((x >> 5) & 0x7_FFFF, 19) * 4
+    } else if x & 0x7E00_0000 == 0x3600_0000 {
+        here + sx((x >> 5) & 0x3FFF, 14) * 4
     } else if x & 0x9F00_0000 == 0x1000_0000 {
         here + sx(((x >> 5) & 0x7_FFFF) << 2 | (x >> 29) & 3, 21)
     } else if x & 0x9F00_0000 == 0x9000_0000 {
@@ -1580,4 +1582,96 @@ fn e_hops(w: &[u32]) -> usize {
         hops += 1;
     }
     hops
+}
+
+type Site = fn(&mut Emitter, Label);
+
+/// Emits `site` aiming at a label `gap` words ahead (bound later) or behind (bound first, `gap < 0`), and finishes.
+fn at_gap(site: Site, gap: i64) -> (Result<Vec<u8>, EmitError>, usize) {
+    let mut e = Emitter::new();
+    let l = e.new_label();
+    if gap < 0 {
+        e.bind(l);
+        for _ in 0..(-gap) {
+            e.nop();
+        }
+        let at = e.word_len();
+        site(&mut e, l);
+        (e.finish(), at)
+    } else {
+        site(&mut e, l);
+        for _ in 1..gap {
+            e.nop();
+        }
+        e.bind(l);
+        e.emit(MARK);
+        (e.finish(), 0)
+    }
+}
+
+/// Each fixup form at both signed endpoints and at the first value past each. Forward past the
+/// end is an error at `finish`; backward past the end relaxes (B.cond, CBZ, CBNZ, ADR) or is an error (TBZ, B).
+#[test]
+fn fixup_endpoints() {
+    let cases: [(&str, Site, i64, bool); 6] = [
+        ("b.cond", |e, l| e.b_cond(Cond::Ne, l), 1 << 18, true),
+        ("cbz", |e, l| e.cbz(false, W15, l), 1 << 18, true),
+        ("cbnz", |e, l| e.cbnz(true, X15, l), 1 << 18, true),
+        ("adr", |e, l| e.adr(X25, l), 1 << 18, true),
+        ("tbz", |e, l| e.tbz(X15, 3, l), 1 << 13, false),
+        ("tbnz", |e, l| e.tbnz(W15, 3, l), 1 << 13, false),
+    ];
+    for (name, site, words_reach, relaxes) in cases {
+        // forward: the last word in reach, then the first word out of reach
+        let (ok, _) = at_gap(site, words_reach - 1);
+        let w = words_of(&ok.unwrap_or_else(|e| panic!("{name} +max: {e:?}")));
+        assert_eq!(
+            reach(&w, 0),
+            ((words_reach - 1) * 4) as usize,
+            "{name} +max"
+        );
+        let (err, _) = at_gap(site, words_reach);
+        assert!(
+            matches!(err, Err(EmitError::OutOfRange { .. })),
+            "{name} +max+4 must fail"
+        );
+        // backward: exactly the reach, then one word further
+        let (ok, at) = at_gap(site, -words_reach);
+        let w = words_of(&ok.unwrap());
+        if name.starts_with("tb") {
+            let imm = ((w[at] >> 5) & 0x3FFF) as i64 - (1 << 14);
+            assert_eq!(imm, -words_reach, "{name} -max");
+        } else {
+            assert_eq!(reach(&w, at), 0, "{name} -max");
+            assert_eq!(w.len(), at + 1, "{name} -max is one word");
+        }
+        let (far, at) = at_gap(site, -words_reach - 1);
+        if relaxes {
+            let w = words_of(&far.unwrap());
+            let last = if name == "adr" { at } else { at + 1 };
+            assert_eq!(reach(&w, last), 0, "{name} relaxed");
+            assert_eq!(w.len(), at + 2, "{name} relaxed is two words");
+        } else {
+            assert!(matches!(far, Err(EmitError::OutOfRange { .. })), "{name}");
+        }
+    }
+}
+
+/// B's endpoints: +128 MiB - 4 resolves, +128 MiB fails, -128 MiB resolves, and one word further back fails.
+#[test]
+fn b26_endpoints() {
+    let site: Site = |e, l| e.b(l);
+    let r = 1i64 << 25;
+    let (ok, _) = at_gap(site, r - 1);
+    assert_eq!(reach(&words_of(&ok.unwrap()), 0), ((r - 1) * 4) as usize);
+    assert!(matches!(
+        at_gap(site, r).0,
+        Err(EmitError::OutOfRange { .. })
+    ));
+    let (ok, at) = at_gap(site, -r);
+    assert_eq!(reach(&words_of(&ok.unwrap()), at), 0);
+    assert!(matches!(
+        at_gap(site, -r - 1).0,
+        Err(EmitError::OutOfRange { .. })
+    ));
 }

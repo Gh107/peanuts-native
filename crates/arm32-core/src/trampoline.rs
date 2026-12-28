@@ -27,18 +27,37 @@ use crate::state::{GuestState, HaltReason};
 /// ```
 #[cfg(target_arch = "aarch64")]
 pub unsafe fn enter(ctx: &mut GuestState) -> HaltReason {
-    assert_eq!(
-        ctx.it_state, 0,
-        "cannot enter translated code inside an IT block (spec §3.2)"
-    );
-    if ctx.dispatcher == 0 {
-        ctx.dispatcher = dispatcher_addr();
+    // SAFETY: the reference is valid, aligned and unique for the call; the caller guarantees the rest.
+    unsafe { enter_raw(ctx) }
+}
+
+/// [`enter`] through a raw pointer, so that another thread can ask for a stop while translated code runs: it may
+/// write `halt_req` during the call, and only with an atomic store (`AtomicU32::from_ptr` on
+/// `&raw mut (*ctx).halt_req`); translated code polls it (spec §3.5).
+///
+/// # Safety
+///
+/// `ctx` is valid for reads and writes and aligned, and no Rust reference to `*ctx` or any part of it is used
+/// until the call returns. Apart from `halt_req`, nothing else accesses `*ctx` during the call. Everything
+/// [`enter`] requires of the runtime resources holds.
+#[cfg(target_arch = "aarch64")]
+pub unsafe fn enter_raw(ctx: *mut GuestState) -> HaltReason {
+    // SAFETY: the caller makes `ctx` valid; these fields are not written concurrently.
+    unsafe {
+        assert_eq!(
+            (*ctx).it_state,
+            0,
+            "cannot enter translated code inside an IT block (spec §3.2)"
+        );
+        if (*ctx).dispatcher == 0 {
+            (*ctx).dispatcher = dispatcher_addr();
+        }
+        if (*ctx).exit_stub == 0 {
+            (*ctx).exit_stub = exit_stub_addr();
+        }
     }
-    if ctx.exit_stub == 0 {
-        ctx.exit_stub = exit_stub_addr();
-    }
-    // SAFETY: the reference supplies valid aligned storage, the caller guarantees runtime resources.
-    let raw = unsafe { pn_arm32_trampoline_enter(ctx as *mut GuestState) };
+    // SAFETY: valid aligned storage, the caller guarantees runtime resources.
+    let raw = unsafe { pn_arm32_trampoline_enter(ctx) };
     HaltReason::from_u32(raw).expect("trampoline returned invalid HaltReason")
 }
 

@@ -492,3 +492,39 @@ fn hash_table_builder_rejects_duplicate_keys() {
         Err(HashTableError::DuplicateKey(0x1000))
     );
 }
+
+/// Nine distinct keys that share a home slot at the initial 1024 slots overflow the 8-probe
+/// window, so the table must grow, and every key is still found inside its probe window.
+#[test]
+fn hash_table_grows_for_a_ninth_colliding_key() {
+    let shift0 = 32 - 10;
+    let home = |k: u32| (k.wrapping_mul(HASH_MUL) >> shift0) as usize;
+    let keys: Vec<u32> = (0..u32::MAX / 4)
+        .map(|i| i * 4)
+        .filter(|&k| home(k) == 0)
+        .take(9)
+        .collect();
+    assert_eq!(keys.len(), 9);
+    let entries: Vec<EntryRecord> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, &key)| EntryRecord {
+            key,
+            code_off: 16 * i as u32,
+        })
+        .collect();
+    let (table, shift) = build_hash_table(&entries, 0x9000).expect("hash table");
+    assert!(shift < shift0, "the table grew");
+    assert!(table.len() > 1024 + HASH_PROBES);
+    // Eight of them alone still fit at 1024 slots.
+    let (small, s8) = build_hash_table(&entries[..8], 0).expect("hash table");
+    assert_eq!((small.len(), s8), (1024 + HASH_PROBES, shift0));
+    for e in &entries {
+        let h = (e.key.wrapping_mul(HASH_MUL) >> shift) as usize;
+        let hit = table[h..h + HASH_PROBES]
+            .iter()
+            .find(|s| s.key == u64::from(e.key))
+            .expect("in its probe window");
+        assert_eq!(hit.host, 0x9000 + u64::from(e.code_off));
+    }
+}
