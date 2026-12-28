@@ -392,8 +392,7 @@ static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
     d->ogg_gran += ns;
     size_t vals = (size_t)ns * ch;
     if (d->hold_cap < d->hold_n + vals) { int16_t *h = realloc(d->hold, (d->hold_n + vals) * sizeof *h); if (!h) return 0; d->hold = h; d->hold_cap = d->hold_n + vals; }
-    int16_t *o = d->hold + d->hold_n;
-    for (int i = 0; i < ns; i++) for (int c = 0; c < ch; c++) { float v = pcm[c][i] * 32767.0f; o[i * ch + c] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v); }
+    pn_hz_movie_vorbis_pcm(d->hold + d->hold_n, (const float *const *)pcm, (size_t)ns, (size_t)ch);
     d->hold_n += vals;
     return md_vorbis_emit(d, slot, (size_t)((prev + cur) / 4) * ch);
 }
