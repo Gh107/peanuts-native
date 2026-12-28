@@ -302,9 +302,11 @@ public final class Ondevice {
             }
         }
 
-        /** Every second while shown: job.json when the service is not telling us */
+        /** Every second while shown: job.json when the service is not telling us, and re-bind if PackService started later */
         void tick() {
             if (!resumed) return;
+            if (service == null && !bound && job != null && ("running".equals(job.state()) || "paused".equals(job.state())))
+                bound = a.bindService(new Intent(a, PackService.class), this, 0);
             look(service == null || !jobAlive);
             show();
             h.postDelayed(this::tick, 1000);
@@ -420,8 +422,19 @@ public final class Ondevice {
             return true;
         }
 
-        /** Whether the service's worker is running the job now (or may be: just resumed, the binding not yet answered) */
-        boolean alive() { return jobAlive || (service == null && SystemClock.elapsedRealtime() - resumedAt < 2500 && job != null && "running".equals(job.state())); }
+        /** Whether the service's worker is running the job now (or BuildPipeline owns it, or just resumed before binding answered) */
+        boolean alive() {
+            if (jobAlive) return true;
+            if (job != null && "running".equals(job.state())) {
+                if (dev.peanuts.build.BuildPipeline.running() != 0) {
+                    dev.peanuts.build.BuildQueue q = dev.peanuts.build.BuildPipeline.queueNow();
+                    dev.peanuts.build.BuildQueue.Item r = q == null ? null : q.running();
+                    if (r != null && r.titleId().equalsIgnoreCase(job.titleId())) return true;
+                }
+                if (service == null && SystemClock.elapsedRealtime() - resumedAt < 2500) return true;
+            }
+            return false;
+        }
 
         public void show() {
             boolean alive = job != null && alive();

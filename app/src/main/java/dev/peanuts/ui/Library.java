@@ -1452,7 +1452,7 @@ public final class Library {
         if (rows.isEmpty()) BottomScreen.idle(false);   // bottom screen: logo
 
         Build b = build;
-        if (b != null && b.failed && b.step.equals("prepare")) pc = null;   // a build that stopped in Prepare: one card, this build's (its Retry builds again), not upstream's failed card beside it
+        if (b != null) pc = null;   // BuildPipeline owns this build: never show the legacy Ondevice card alongside or in its place
         boolean buildCard = b != null && !(b.step.equals("prepare") && pc != null && !b.failed);   // during Prepare upstream's own card is the card
         List<BuildQueue.Item> waiting = queueWaiting(), stoppedQ = queueStopped();   // the build queue's other games (issue #348): Up next, and the ones it stopped
         int building = (pc != null ? 1 : 0) + (buildCard ? 1 : 0) + waiting.size() + stoppedQ.size(), stopped = stoppedQ.size() + (buildCard && b.failed ? 1 : 0);
@@ -1953,7 +1953,14 @@ public final class Library {
     private void chip(LinearLayout row, CharSequence label, int which) {
         LinearLayout tab = tab(label, which);
         tab.setFocusable(true);
-        tab.setOnClickListener(v -> { if (filter == which) return; Haptics.play(v, Haptics.Word.CLICK); filter = which; animateNext = true; render(); });
+        tab.setOnClickListener(v -> {
+            if (which == BUILDING) { Haptics.play(v, Haptics.Word.CLICK); BuildsPage.open(a, null); return; }
+            if (filter == which) return;
+            Haptics.play(v, Haptics.Word.CLICK);
+            filter = which;
+            animateNext = true;
+            render();
+        });
         tab.setOnKeyListener(shoulders);
         focusRing(tab, Color.TRANSPARENT);
         track(tab, "chip:" + which, null);
@@ -2044,7 +2051,7 @@ public final class Library {
     /** L/R: the previous/next chip there is; with no other chip nothing happens, not even the click */
     private void stepFilter(View v, int d) {
         Build b = build;
-        boolean pcShows = ondeviceCard != null && !(b != null && b.failed && b.step.equals("prepare"));   // as render(): a build stopped in Prepare shows its own card only
+        boolean pcShows = ondeviceCard != null && b == null;   // as render(): BuildPipeline owns its card whenever b != null
         boolean buildCard = b != null && !(b.step.equals("prepare") && pcShows && !b.failed);
         boolean hasBuilding = pcShows || buildCard || !queueWaiting().isEmpty() || !queueStopped().isEmpty();
         int next = HomeFilters.step(filter, HomeFilters.chips(hasBuilding ? 1 : 0, stateCounts[0], stateCounts[1], stateCounts[2]), d);
