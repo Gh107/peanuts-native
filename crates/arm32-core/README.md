@@ -23,8 +23,12 @@ Handled so far:
   `SDIV`/`UDIV`, `CLZ`, `REV`/`REV16`/`REVSH`/`RBIT`, extends, bitfields, branches, single, halfword, dual and block
   loads and stores, exclusives, load-acquire and store-release, barriers, hints, `MRS`/`MSR APSR`, CP15 transfers,
   `SVC`, `BKPT`, `UDF`.
-- **T32:** instruction width, `IT` and the ITSTATE rules, every branch (`B`, `BL`, `BLX`, `BX`, `CBZ`/`CBNZ`), barriers,
-  hints, `SVC`, `BKPT`, `UDF`.
+- **T32:** the same integer set in its 16- and 32-bit forms, with the 16-bit rule that flags are set only outside an `IT`
+  block; `IT` and the ITSTATE rules; every branch (`B`, `BL`, `BLX`, `BX`, `CBZ`/`CBNZ`, `TBB`/`TBH`); `PUSH`/`POP`;
+  and CP15 transfers, whose T32 words are the A32 words with condition AL and share the A32 decoder.
+
+Not yet, in both: VFP and Advanced SIMD, the saturating, parallel, halfword and dual multiplies, `PKH`, `SEL`, the
+unprivileged loads and stores, and the system-level forms (`SRS`, `RFE`, `CPS`, banked registers).
 
 ## Tests
 

@@ -55,6 +55,11 @@ impl DecodedInsn {
             ExecState::T32 => self.addr.wrapping_add(4),
         }
     }
+
+    /// `Align(PC, 4)`: the base of a literal load and of `ADR`. In A32 it equals [`Self::pc_read`].
+    pub const fn literal_base(&self) -> u32 {
+        self.pc_read() & !3
+    }
 }
 
 /// Data-processing operations.
@@ -115,7 +120,8 @@ pub enum Operand2 {
     ImmA32 { imm12: u16 },
     /// A T32 modified immediate, value and carry by `ThumbExpandImm_C`.
     ImmT32 { imm12: u16 },
-    /// A plain constant whose carry-out is never used (T32 `ADDW`, 16-bit immediates).
+    /// A plain constant. Its shifter carry-out is the current C, so a flag-setting logical op keeps C (16-bit
+    /// `MOVS Rd, #imm8`); arithmetic ops ignore it (`ADDW`, `ADR`, the 16-bit immediates).
     Imm(u32),
     /// A register shifted by an encoded immediate (`DecodeImmShift`: `LSR #0` means 32, `ROR #0` means `RRX`).
     ShiftImm { rm: Reg, kind: ShiftKind, imm5: u8 },
@@ -223,7 +229,8 @@ pub enum MsrSrc {
 /// What the instruction does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
-    /// `AND` … `MVN`, `ORN`. `s` = set flags.
+    /// `AND` … `MVN`, `ORN`. `s` = set flags. `rd` and `rn` are the encoding's fields even where the operation does
+    /// not use them (a compare's `rd`, `MOV`'s and `MVN`'s `rn`), and r0 where the encoding has no such field.
     DataProc {
         op: DpOp,
         s: bool,
@@ -319,6 +326,12 @@ pub enum Op {
         rm: Reg,
         link: bool,
     },
+    /// T32 `TBB` (`half` = false) and `TBH`: branch forward by twice the byte or halfword at `rn + rm` (`rn + 2 * rm`).
+    TableBranch {
+        rn: Reg,
+        rm: Reg,
+        half: bool,
+    },
     /// `CBZ` (`nonzero` = false) and `CBNZ`.
     CompareBranch {
         rn: Reg,
@@ -348,7 +361,8 @@ pub enum Op {
         mode: BlockMode,
         wback: bool,
     },
-    /// `LDREX*` and `LDAEX*` (`acquire`). `rt2` only for the doubleword form.
+    /// `LDREX*` and `LDAEX*` (`acquire`). `rt2` only for the doubleword form. T32 `LDREX`/`STREX` with a nonzero
+    /// offset decode as [`Op::Unknown`] for now.
     LoadExcl {
         size: MemSize,
         rt: Reg,

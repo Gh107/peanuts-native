@@ -621,6 +621,12 @@ fn coprocessor_and_svc(w: u32) -> Op {
             imm: w & 0x00FF_FFFF,
         };
     }
+    coprocessor(w)
+}
+
+/// The coprocessor space (bits 27:25 = 110 or bits 27:24 = 1110). T32 uses it too: there, `hw0 << 16 | hw1` of an
+/// instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL.
+pub(super) fn coprocessor(w: u32) -> Op {
     let coproc = bits(w, 11, 8);
     match coproc {
         10 | 11 => return Op::Unknown, // VFP and Advanced SIMD

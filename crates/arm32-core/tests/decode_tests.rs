@@ -561,8 +561,16 @@ fn t32_system() {
     assert_eq!(t32(0x3A, 0xF3BF, 0x8F2F, none).0, Op::ClearExcl); // clrex
     assert_eq!(t32(0x3E, 0xF3AF, 0x8000, none).0, Op::Hint(Hint::Nop)); // nop.w
     assert_eq!(t32(0x42, 0xF7FA, 0xABCD, none).0, Op::Udf { imm: 0xABCD }); // udf.w #0xabcd
-    // 16-bit data processing is not handled yet, but its width is known
-    assert_eq!(t32(0x46, 0x1888, 0, none), (Op::Unknown, Cond::Al, 2)); // adds r0, r1, r2
+    assert_eq!(t32(0x12C, 0xF3EF, 0x8000, none).0, Op::Mrs { rd: r(0) }); // mrs r0, apsr
+    let msr = |nzcvq, g, rn| Op::Msr {
+        mask: MsrMask { nzcvq, g },
+        src: MsrSrc::Reg(r(rn)),
+    };
+    assert_eq!(t32(0x130, 0xF381, 0x8800, none).0, msr(true, false, 1)); // msr apsr_nzcvq, r1
+    assert_eq!(t32(0x134, 0xF382, 0x8400, none).0, msr(false, true, 2)); // msr apsr_g, r2
+    // A coprocessor instruction is the A32 word with condition AL
+    assert_eq!(t32(0x138, 0xEE1D, 0x0F70, none).0, a32(0, 0xEE1D_0F70)); // mrc p15, 0, r0, c13, c0, 3
+    assert_eq!(t32(0x13C, 0xEE30, 0x0A81, none).0, Op::Unknown); // vadd.f32 s0, s1, s2
 }
 
 #[test]
@@ -639,4 +647,406 @@ fn pc_reads() {
         decode_t32(0xF3AF, 0x8000, 0x1002, ItState::NONE).next_addr(),
         0x1006
     );
+}
+
+fn t16(addr: u32, hw: u16) -> Op {
+    t32(addr, hw, 0, ItState::NONE).0
+}
+
+fn t32w(addr: u32, hw0: u16, hw1: u16) -> Op {
+    t32(addr, hw0, hw1, ItState::NONE).0
+}
+
+fn lsl(rm: u32) -> Operand2 {
+    sh(rm, ShiftKind::Lsl, 0)
+}
+
+fn reg_off(rm: u32, imm5: u8) -> MemOffset {
+    MemOffset::Reg {
+        rm: r(rm),
+        kind: ShiftKind::Lsl,
+        imm5,
+    }
+}
+
+fn multi(load: bool, rn: u32, regs: u16, mode: BlockMode, wback: bool) -> Op {
+    Op::MemMulti {
+        load,
+        rn: r(rn),
+        regs,
+        mode,
+        wback,
+    }
+}
+
+#[test]
+fn t32_16bit_data_processing() {
+    use DpOp::*;
+    use Operand2::Imm;
+    use ShiftKind::*;
+    // outside an IT block the 16-bit forms set flags
+    assert_eq!(t16(0x00, 0x00D1), dp(Mov, true, 1, 0, sh(2, Lsl, 3))); // lsls r1, r2, #3
+    assert_eq!(t16(0x02, 0x0811), dp(Mov, true, 1, 0, sh(2, Lsr, 0))); // lsrs r1, r2, #32
+    assert_eq!(t16(0x04, 0x1078), dp(Mov, true, 0, 0, sh(7, Asr, 1))); // asrs r0, r7, #1
+    assert_eq!(t16(0x06, 0x1888), dp(Add, true, 0, 1, lsl(2))); // adds r0, r1, r2
+    assert_eq!(t16(0x08, 0x1F63), dp(Sub, true, 3, 4, Imm(5))); // subs r3, r4, #5
+    assert_eq!(t16(0x0A, 0x25C8), dp(Mov, true, 5, 0, Imm(200))); // movs r5, #200
+    assert_eq!(t16(0x0C, 0x2E11), dp(Cmp, true, 0, 6, Imm(17))); // cmp r6, #17
+    assert_eq!(t16(0x0E, 0x37FF), dp(Add, true, 7, 7, Imm(255))); // adds r7, #255
+    assert_eq!(t16(0x10, 0x3A01), dp(Sub, true, 2, 2, Imm(1))); // subs r2, #1
+    assert_eq!(t16(0x12, 0x4008), dp(And, true, 0, 0, lsl(1))); // ands r0, r1
+    let by_reg = Operand2::ShiftReg {
+        rm: r(2),
+        kind: Lsl,
+        rs: r(3),
+    };
+    assert_eq!(t16(0x14, 0x409A), dp(Mov, true, 2, 0, by_reg)); // lsls r2, r3
+    assert_eq!(t16(0x16, 0x426C), dp(Rsb, true, 4, 5, Imm(0))); // rsbs r4, r5, #0
+    let muls = Op::Mul {
+        rd: r(1),
+        rn: r(2),
+        rm: r(1),
+        ra: None,
+        sub: false,
+        s: true,
+    };
+    assert_eq!(t16(0x18, 0x4351), muls); // muls r1, r2, r1
+    assert_eq!(t16(0x1A, 0x43FE), dp(Mvn, true, 6, 0, lsl(7))); // mvns r6, r7
+    assert_eq!(t16(0x1C, 0x4208), dp(Tst, true, 0, 0, lsl(1))); // tst r0, r1
+    // high registers: no flags
+    assert_eq!(t16(0x1E, 0x44E8), dp(Add, false, 8, 8, lsl(13))); // add r8, sp
+    assert_eq!(t16(0x20, 0x4589), dp(Cmp, true, 0, 9, lsl(1))); // cmp r9, r1
+    assert_eq!(t16(0x22, 0x46F4), dp(Mov, false, 12, 0, lsl(14))); // mov r12, lr
+    assert_eq!(t16(0x24, 0x46F7), dp(Mov, false, 15, 0, lsl(14))); // mov pc, lr
+    assert_eq!(t16(0x34, 0xA006), dp(Add, false, 0, 15, Imm(24))); // adr r0, lit
+    assert_eq!(t16(0x36, 0xA902), dp(Add, false, 1, 13, Imm(8))); // add r1, sp, #8
+    assert_eq!(t16(0x38, 0xB004), dp(Add, false, 13, 13, Imm(16))); // add sp, #16
+    assert_eq!(t16(0x3A, 0xB082), dp(Sub, false, 13, 13, Imm(8))); // sub sp, #8
+    let ext = |rd, rm, signed, size| Op::Extend {
+        rd: r(rd),
+        rn: None,
+        rm: r(rm),
+        rotate: 0,
+        signed,
+        size,
+        dual: false,
+    };
+    assert_eq!(t16(0x3C, 0xB208), ext(0, 1, true, MemSize::B16)); // sxth r0, r1
+    assert_eq!(t16(0x3E, 0xB2DA), ext(2, 3, false, MemSize::B8)); // uxtb r2, r3
+    assert_eq!(t16(0x44, 0xBA08), Op::Rev { rd: r(0), rm: r(1) }); // rev r0, r1
+    assert_eq!(t16(0x46, 0xBADA), Op::Revsh { rd: r(2), rm: r(3) }); // revsh r2, r3
+}
+
+#[test]
+fn t32_16bit_loads_and_stores() {
+    use MemSize::*;
+    let imm = |rn, off| at(rn, MemOffset::Imm(off), true, true, false);
+    let regs = |rn, rm| at(rn, reg_off(rm, 0), true, true, false);
+    assert_eq!(t16(0x26, 0x4803), mem(true, B32, false, 0, imm(15, 12))); // ldr r0, [pc, #12]
+    assert_eq!(t16(0x28, 0x50D1), mem(false, B32, false, 1, regs(2, 3))); // str r1, [r2, r3]
+    assert_eq!(t16(0x2A, 0x5FAC), mem(true, B16, true, 4, regs(5, 6))); // ldrsh r4, [r5, r6]
+    assert_eq!(t16(0x2C, 0x6FD1), mem(true, B32, false, 1, imm(2, 124))); // ldr r1, [r2, #124]
+    assert_eq!(t16(0x2E, 0x77E3), mem(false, B8, false, 3, imm(4, 31))); // strb r3, [r4, #31]
+    assert_eq!(t16(0x30, 0x8FF5), mem(true, B16, false, 5, imm(6, 62))); // ldrh r5, [r6, #62]
+    assert_eq!(t16(0x32, 0x97FF), mem(false, B32, false, 7, imm(13, 1020))); // str r7, [sp, #1020]
+    use BlockMode::*;
+    assert_eq!(t16(0x40, 0xB530), multi(false, 13, 0x4030, Db, true)); // push {r4, r5, lr}
+    assert_eq!(t16(0x42, 0xBD30), multi(true, 13, 0x8030, Ia, true)); // pop {r4, r5, pc}
+    assert_eq!(t16(0x48, 0xC006), multi(false, 0, 0b110, Ia, true)); // stmia r0!, {r1, r2}
+    // LDM writes back only when Rn is not in the list
+    assert_eq!(t16(0x4A, 0xC903), multi(true, 1, 0b11, Ia, false)); // ldmia r1, {r0, r1}
+    assert_eq!(t16(0x4C, 0xCA03), multi(true, 2, 0b11, Ia, true)); // ldmia r2!, {r0, r1}
+}
+
+#[test]
+fn t32_16bit_in_it_and_edge_cases() {
+    use DpOp::*;
+    // ITSTATE 0x08 is `it eq` before its only instruction, 0x04 is `itt eq` before its first
+    let (last, first) = (ItState(0x08), ItState(0x04));
+    // inside an IT block a 16-bit data-processing instruction does not set flags
+    assert_eq!(
+        t32(0x06, 0x1888, 0, last),
+        (dp(Add, false, 0, 1, lsl(2)), Cond::Eq, 2)
+    ); // addeq r0, r1, r2
+    // edited rows, each from the word above it
+    assert_eq!(t32(0x00, 0x0011, 0, last).0, Op::Unpredictable); // lsls r1, r2, #0 (MOVS T2) in IT
+    assert_eq!(t16(0x20, 0x4509), Op::Unpredictable); // cmp r1, r1 in the high-register form
+    assert_eq!(t16(0x40, 0xB400), Op::Unpredictable); // push {} (empty list)
+    assert_eq!(t32(0x24, 0x46F7, 0, first).0, Op::Unpredictable); // mov pc, lr, not last in IT
+    assert_eq!(t32(0x24, 0x46F7, 0, last).0, dp(Mov, false, 15, 0, lsl(14))); // mov pc, lr, last in IT
+    assert_eq!(t16(0x50, 0xB650), Op::Undefined); // setend le (spec §4.3)
+}
+
+#[test]
+fn t32_32bit_data_processing() {
+    use DpOp::*;
+    use ShiftKind::*;
+    let mi = |imm12| Operand2::ImmT32 { imm12 };
+    assert_eq!(t32w(0x54, 0xF001, 0x20FF), dp(And, false, 0, 1, mi(0x2FF))); // and r0, r1, #0xFF00FF00
+    assert_eq!(
+        arm32_core::decode::t32::thumb_expand_imm(0x2FF),
+        0xFF00_FF00
+    );
+    assert_eq!(
+        t32w(0x58, 0xEA53, 0x1204),
+        dp(Orr, true, 2, 3, sh(4, Lsl, 4))
+    ); // orrs.w r2, r3, r4, lsl #4
+    // MOV and MVN are ORR and ORN with Rn = PC; the field is kept
+    assert_eq!(t32w(0x5C, 0xF04F, 0x3555), dp(Mov, false, 5, 15, mi(0x355))); // mov.w r5, #0x55555555
+    assert_eq!(
+        arm32_core::decode::t32::thumb_expand_imm(0x355),
+        0x5555_5555
+    );
+    assert_eq!(t32w(0x60, 0xEA6F, 0x0607), dp(Mvn, false, 6, 15, lsl(7))); // mvn r6, r7
+    // a compare is the operation with Rd = PC and S
+    assert_eq!(t32w(0x64, 0xF018, 0x0F01), dp(Tst, true, 15, 8, mi(1))); // tst.w r8, #1
+    assert_eq!(t32w(0x68, 0xF5B9, 0x7F80), dp(Cmp, true, 15, 9, mi(0xF80))); // cmp.w r9, #0x100
+    assert_eq!(arm32_core::decode::t32::thumb_expand_imm(0xF80), 0x100);
+    assert_eq!(t32w(0x6C, 0xF10D, 0x0A04), dp(Add, false, 10, 13, mi(4))); // add.w r10, sp, #4
+    assert_eq!(t32w(0x70, 0xF1AD, 0x0D08), dp(Sub, false, 13, 13, mi(8))); // sub.w sp, sp, #8
+    assert_eq!(
+        t32w(0x74, 0xEB11, 0x70E2),
+        dp(Add, true, 0, 1, sh(2, Asr, 31))
+    ); // adds.w r0, r1, r2, asr #31
+    assert_eq!(
+        t32w(0x78, 0xEA64, 0x2335),
+        dp(Orn, false, 3, 4, sh(5, Ror, 8))
+    ); // orn r3, r4, r5, ror #8
+    assert_eq!(t32w(0x7C, 0xF1C7, 0x0600), dp(Rsb, false, 6, 7, mi(0))); // rsb r6, r7, #0
+    let imm = Operand2::Imm;
+    assert_eq!(t32w(0x80, 0xF601, 0x20BC), dp(Add, false, 0, 1, imm(0xABC))); // addw r0, r1, #0xabc
+    assert_eq!(t32w(0x84, 0xF2AF, 0x0204), dp(Sub, false, 2, 15, imm(4))); // subw r2, pc, #4 (adr.w)
+    let mov16 = |rd, imm16, top| Op::MovImm16 {
+        rd: r(rd),
+        imm16,
+        top,
+    };
+    assert_eq!(t32w(0x88, 0xF241, 0x2334), mov16(3, 0x1234, false)); // movw r3, #0x1234
+    assert_eq!(t32w(0x8C, 0xF6CB, 0x64EF), mov16(4, 0xBEEF, true)); // movt r4, #0xbeef
+    let bfx = |rd, rn, lsb, width, signed| Op::Bfx {
+        rd: r(rd),
+        rn: r(rn),
+        lsb,
+        width,
+        signed,
+    };
+    assert_eq!(t32w(0x90, 0xF346, 0x05C6), bfx(5, 6, 3, 7, true)); // sbfx r5, r6, #3, #7
+    assert_eq!(t32w(0x94, 0xF3C8, 0x071F), bfx(7, 8, 0, 32, false)); // ubfx r7, r8, #0, #32
+    let bfi = |rd, rn, lsb, msb| Op::Bfi {
+        rd: r(rd),
+        rn,
+        lsb,
+        msb,
+    };
+    assert_eq!(t32w(0x98, 0xF36A, 0x290B), bfi(9, Some(r(10)), 8, 11)); // bfi r9, r10, #8, #4
+    assert_eq!(t32w(0x9C, 0xF36F, 0x1B0B), bfi(11, None, 4, 11)); // bfc r11, #4, #8
+    let by_reg = |rm, kind, rs| Operand2::ShiftReg {
+        rm: r(rm),
+        kind,
+        rs: r(rs),
+    };
+    assert_eq!(
+        t32w(0xF4, 0xFA01, 0xF002),
+        dp(Mov, false, 0, 0, by_reg(1, Lsl, 2))
+    ); // lsl.w r0, r1, r2
+    assert_eq!(
+        t32w(0xF8, 0xFA74, 0xF305),
+        dp(Mov, true, 3, 0, by_reg(4, Ror, 5))
+    ); // rors.w r3, r4, r5
+    // edited rows
+    assert_eq!(t32w(0x54, 0xF0A1, 0x20FF), Op::Undefined); // opcode 0101 is unallocated
+    assert_eq!(t32w(0x54, 0xF001, 0x2FFF), Op::Unpredictable); // and pc, r1, #… (Rd = PC without S)
+}
+
+#[test]
+fn t32_32bit_loads_and_stores() {
+    use MemSize::*;
+    let imm = |rn, off, add, index, wback| at(rn, MemOffset::Imm(off), add, index, wback);
+    assert_eq!(
+        t32w(0xA0, 0xF8D1, 0x0FFF),
+        mem(true, B32, false, 0, imm(1, 4095, true, true, false))
+    ); // ldr.w r0, [r1, #4095]
+    assert_eq!(
+        t32w(0xA4, 0xF813, 0x2C08),
+        mem(true, B8, false, 2, imm(3, 8, false, true, false))
+    ); // ldrb r2, [r3, #-8]
+    assert_eq!(
+        t32w(0xA8, 0xF855, 0x4F04),
+        mem(true, B32, false, 4, imm(5, 4, true, true, true))
+    ); // ldr r4, [r5, #4]!
+    assert_eq!(
+        t32w(0xAC, 0xF847, 0x690C),
+        mem(false, B32, false, 6, imm(7, 12, false, false, true))
+    ); // str r6, [r7], #-12
+    assert_eq!(
+        t32w(0xB0, 0xF939, 0x802A),
+        mem(true, B16, true, 8, at(9, reg_off(10, 2), true, true, false))
+    ); // ldrsh.w r8, [r9, r10, lsl #2]
+    assert_eq!(
+        t32w(0xB4, 0xF85F, 0xB010),
+        mem(true, B32, false, 11, imm(15, 16, false, true, false))
+    ); // ldr.w r11, [pc, #-16]
+    assert_eq!(
+        t32w(0xB8, 0xF85D, 0xFB04),
+        mem(true, B32, false, 15, imm(13, 4, true, false, true))
+    ); // ldr pc, [sp], #4
+    assert_eq!(t32w(0xBC, 0xF890, 0xF040), Op::Hint(Hint::Preload)); // pld [r0, #64]
+    let dual = |load, rt, rt2, addr| Op::MemDual {
+        load,
+        rt: r(rt),
+        rt2: r(rt2),
+        addr,
+    };
+    assert_eq!(
+        t32w(0xC0, 0xE962, 0x0102),
+        dual(false, 0, 1, imm(2, 8, false, true, true))
+    ); // strd r0, r1, [r2, #-8]!
+    assert_eq!(
+        t32w(0xC4, 0xE9D4, 0x2300),
+        dual(true, 2, 3, imm(4, 0, true, true, false))
+    ); // ldrd r2, r3, [r4]
+    use BlockMode::*;
+    assert_eq!(
+        t32w(0xE8, 0xE92D, 0x4FF0),
+        multi(false, 13, 0x4FF0, Db, true)
+    ); // push.w {r4-r11, lr}
+    assert_eq!(
+        t32w(0xEC, 0xE8BD, 0x8FF0),
+        multi(true, 13, 0x8FF0, Ia, true)
+    ); // pop.w {r4-r11, pc}
+    assert_eq!(t32w(0xF0, 0xE910, 0x0006), multi(true, 0, 0b110, Db, false)); // ldmdb r0, {r1, r2}
+    // edited row: LDM may not load both LR and PC
+    assert_eq!(t32w(0xEC, 0xE8BD, 0xC000), Op::Unpredictable); // pop.w {lr, pc}
+}
+
+#[test]
+fn t32_exclusives_and_table_branches() {
+    use MemSize::*;
+    let ldrex = |size, rt, rt2: Option<u32>, rn, acquire| Op::LoadExcl {
+        size,
+        rt: r(rt),
+        rt2: rt2.map(r),
+        rn: r(rn),
+        acquire,
+    };
+    let strex = |size, rd, rt, rt2: Option<u32>, rn, release| Op::StoreExcl {
+        size,
+        rd: r(rd),
+        rt: r(rt),
+        rt2: rt2.map(r),
+        rn: r(rn),
+        release,
+    };
+    assert_eq!(t32w(0xC8, 0xE851, 0x0F00), ldrex(B32, 0, None, 1, false)); // ldrex r0, [r1]
+    assert_eq!(t32w(0xCC, 0xE844, 0x3200), strex(B32, 2, 3, None, 4, false)); // strex r2, r3, [r4]
+    assert_eq!(t32w(0xD0, 0xE8D6, 0x5F4F), ldrex(B8, 5, None, 6, false)); // ldrexb r5, [r6]
+    assert_eq!(
+        t32w(0xD4, 0xE8CA, 0x8977),
+        strex(B64, 7, 8, Some(9), 10, false)
+    ); // strexd r7, r8, r9, [r10]
+    let lda = Op::LoadAcq {
+        size: B32,
+        rt: r(0),
+        rn: r(1),
+    };
+    assert_eq!(t32w(0xD8, 0xE8D1, 0x0FAF), lda); // lda r0, [r1]
+    assert_eq!(t32w(0xDC, 0xE8C4, 0x3FE2), strex(B32, 2, 3, None, 4, true)); // stlex r2, r3, [r4]
+    let tb = |rn, rm, half| Op::TableBranch {
+        rn: r(rn),
+        rm: r(rm),
+        half,
+    };
+    assert_eq!(t32w(0xE0, 0xE8D0, 0xF001), tb(0, 1, false)); // tbb [r0, r1]
+    assert_eq!(t32w(0xE4, 0xE8DF, 0xF012), tb(15, 2, true)); // tbh [pc, r2, lsl #1]
+    // edited rows
+    assert_eq!(t32w(0xC8, 0xE851, 0x0F01), Op::Unknown); // ldrex r0, [r1, #4] (offsets not yet handled)
+    assert_eq!(t32w(0xC8, 0xE85F, 0x0F00), Op::Unpredictable); // ldrex r0, [pc]
+}
+
+#[test]
+fn t32_32bit_multiply_divide_and_bits() {
+    let ext = Op::Extend {
+        rd: r(6),
+        rn: Some(r(7)),
+        rm: r(8),
+        rotate: 8,
+        signed: true,
+        size: MemSize::B16,
+        dual: false,
+    };
+    assert_eq!(t32w(0xFC, 0xFA07, 0xF698), ext); // sxtah r6, r7, r8, ror #8
+    let uxtb = Op::Extend {
+        rd: r(9),
+        rn: None,
+        rm: r(10),
+        rotate: 0,
+        signed: false,
+        size: MemSize::B8,
+        dual: false,
+    };
+    assert_eq!(t32w(0x100, 0xFA5F, 0xF98A), uxtb); // uxtb.w r9, r10
+    assert_eq!(t32w(0x104, 0xFA91, 0xF081), Op::Rev { rd: r(0), rm: r(1) }); // rev.w r0, r1
+    assert_eq!(t32w(0x108, 0xFA93, 0xF2A3), Op::Rbit { rd: r(2), rm: r(3) }); // rbit r2, r3
+    assert_eq!(t32w(0x10C, 0xFAB5, 0xF485), Op::Clz { rd: r(4), rm: r(5) }); // clz r4, r5
+    let mul = |rd, rn, rm, ra: Option<u32>, sub| Op::Mul {
+        rd: r(rd),
+        rn: r(rn),
+        rm: r(rm),
+        ra: ra.map(r),
+        sub,
+        s: false,
+    };
+    assert_eq!(t32w(0x110, 0xFB07, 0xF608), mul(6, 7, 8, None, false)); // mul r6, r7, r8
+    assert_eq!(t32w(0x114, 0xFB01, 0x3002), mul(0, 1, 2, Some(3), false)); // mla r0, r1, r2, r3
+    assert_eq!(t32w(0x118, 0xFB05, 0x7416), mul(4, 5, 6, Some(7), true)); // mls r4, r5, r6, r7
+    let long = |rdlo, rdhi, rn, rm, signed, accumulate| Op::MulLong {
+        rdlo: r(rdlo),
+        rdhi: r(rdhi),
+        rn: r(rn),
+        rm: r(rm),
+        signed,
+        accumulate,
+        s: false,
+    };
+    assert_eq!(t32w(0x11C, 0xFB82, 0x0103), long(0, 1, 2, 3, true, false)); // smull r0, r1, r2, r3
+    assert_eq!(t32w(0x120, 0xFBE6, 0x4507), long(4, 5, 6, 7, false, true)); // umlal r4, r5, r6, r7
+    let div = |rd, rn, rm, signed| Op::Div {
+        rd: r(rd),
+        rn: r(rn),
+        rm: r(rm),
+        signed,
+    };
+    assert_eq!(t32w(0x124, 0xFB99, 0xF8FA), div(8, 9, 10, true)); // sdiv r8, r9, r10
+    assert_eq!(t32w(0x128, 0xFBBC, 0xFBFE), div(11, 12, 14, false)); // udiv r11, r12, lr
+    // edited row: REV encodes Rm twice, and the two must agree
+    assert_eq!(t32w(0x104, 0xFA92, 0xF081), Op::Unpredictable); // rev.w r0, r1 with the first Rm = r2
+}
+
+#[test]
+fn literal_base_is_word_aligned_in_t32() {
+    let at_0x36 = decode_t32(0xA006, 0, 0x36, ItState::NONE); // adr r0, … at 0x36
+    assert_eq!((at_0x36.pc_read(), at_0x36.literal_base()), (0x3A, 0x38));
+    let a32 = decode_a32(0xE59F_0000, 0x104); // ldr r0, [pc] (edited from ldr r0, [r0], rn = PC)
+    assert_eq!(a32.literal_base(), a32.pc_read());
+}
+
+#[test]
+fn t32_decodes_every_first_halfword_without_panicking() {
+    // every 16-bit encoding, and every 32-bit first halfword against a spread of second halfwords
+    let hw1s: Vec<u16> = (0..=0xFFFFu32)
+        .step_by(0x0FED)
+        .map(|v| v as u16)
+        .chain([0, 0xFFFF, 0x8000, 0xF000])
+        .collect();
+    for it in [ItState::NONE, ItState(0x04), ItState(0x08)] {
+        for hw0 in 0..=0xFFFFu16 {
+            if is_32bit(hw0) {
+                for &hw1 in &hw1s {
+                    assert_eq!(decode_t32(hw0, hw1, 0x1000, it).width(), 4);
+                }
+            } else {
+                assert_eq!(decode_t32(hw0, 0, 0x1000, it).width(), 2);
+            }
+        }
+    }
 }
