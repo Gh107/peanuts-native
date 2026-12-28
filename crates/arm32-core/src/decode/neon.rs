@@ -681,7 +681,32 @@ fn misc(w: u32) -> Op {
     if !elem_ok {
         return Op::Undefined;
     }
+    // VTRN, VUZP and VZIP with one register for both operands are UNPREDICTABLE. A Cortex-A710 gives a different
+    // result from the pseudocode run in order (found on device by the slice 1 Gate).
+    if matches!(op, Trn | Uzp | Zip) && d == m {
+        return Op::Unpredictable;
+    }
     Op::VMisc { op, elem, q, d, m }
+}
+
+/// The Advanced SIMD instructions that ARMv8 added: `VMAXNM`, `VMINNM`, `VCVT{A,N,P,M}`, `VRINT*`, `VMULL.P64` and
+/// the cryptography extension. In T32 they are UNPREDICTABLE inside an IT block, whatever the condition: on device a
+/// Cortex-A710 raises UNDEFINED there and a Cortex-A510 runs them.
+pub(super) fn armv8_addition(op: &Op) -> bool {
+    use VOp::*;
+    match op {
+        Op::VThree { op, .. } => matches!(
+            op,
+            MaxNm | MinNm | Sha1c | Sha1p | Sha1m | Sha1su0 | Sha256h | Sha256h2 | Sha256su1
+        ),
+        Op::VThreeDiff { op: Mull, elem, .. } => elem.kind == VKind::Poly && elem.size == 64,
+        Op::VMisc { op, .. } => match op {
+            Rint { .. } | Aese | Aesd | Aesmc | Aesimc | Sha1h | Sha1su1 | Sha256su0 => true,
+            FloatToInt { rounding, .. } => *rounding != FpRounding::Zero,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// The cryptography extension's two-register forms, which work on Q registers without a Q bit.

@@ -1438,3 +1438,71 @@ fn a32_decodes_a_spread_of_words_without_panicking() {
         }
     }
 }
+
+/// Found on device by the slice 1 Gate (an AYN Thor: Cortex-A510 and Cortex-A710 run AArch32). VTRN, VUZP and VZIP
+/// with one register for both operands are UNPREDICTABLE; the A710 gave a different result from qemu-arm.
+#[test]
+fn neon_permutes_of_one_register_are_unpredictable() {
+    let none = ItState::NONE;
+    for word in [
+        0xF3FA_A16A, // vuzp.32 q13, q13
+        0xF3B2_3183, // vzip.8 d3, d3
+        0xF3B6_1081, // vtrn.16 d1, d1
+    ] {
+        assert_eq!(a32(0x1000, word), Op::Unpredictable, "{word:#010x}");
+    }
+    // vuzp.32 q13, q13 in T32
+    assert_eq!(t32(0x1000, 0xFFFA, 0xA16A, none).0, Op::Unpredictable);
+    for word in [
+        0xF3BA_0142, // vuzp.32 q0, q1
+        0xF3B6_1082, // vtrn.16 d1, d2
+    ] {
+        assert!(
+            matches!(a32(0x1000, word), Op::VMisc { .. }),
+            "{word:#010x}"
+        );
+    }
+}
+
+/// The Advanced SIMD instructions ARMv8 added are UNPREDICTABLE inside a T32 IT block, whatever the condition. On
+/// device a Cortex-A710 raised UNDEFINED for them there (true and false conditions) and a Cortex-A510 ran them; both
+/// ran them outside an IT block, and both ran `vadd.f32` inside one.
+#[test]
+fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
+    // after `it eq`
+    let in_it = next_it_state(&decode_t32(0xBF08, 0, 0x0A, ItState::NONE), ItState::NONE);
+    let added: [(u16, u16); 8] = [
+        (0xFF01, 0x0F12), // vmaxnm.f32 d0, d1, d2
+        (0xFF22, 0x0F54), // vminnm.f32 q0, q1, q2
+        (0xFFBB, 0x70AE), // vcvta.u32.f32 d7, d30
+        (0xFFBA, 0x05C2), // vrintz.f32 q0, q1
+        (0xEFEA, 0x4E0A), // vmull.p64 q10, d10, d10
+        (0xFFB0, 0x0302), // aese.8 q0, q1
+        (0xEF02, 0x0C44), // sha1c.32 q0, q1, q2
+        (0xFFFA, 0xA16A), // vuzp.32 q13, q13 is UNPREDICTABLE anyway
+    ];
+    for (hw0, hw1) in added {
+        assert_eq!(
+            t32(0x0C, hw0, hw1, in_it).0,
+            Op::Unpredictable,
+            "{hw0:#06x} {hw1:#06x}"
+        );
+    }
+    for (hw0, hw1) in &added[..7] {
+        assert_ne!(
+            t32(0x0C, *hw0, *hw1, ItState::NONE).0,
+            Op::Unpredictable,
+            "{hw0:#06x} {hw1:#06x}"
+        );
+    }
+    // ARMv7 forms stay conditional inside the block
+    for (hw0, hw1) in [
+        (0xEF01, 0x0D02), // vadd.f32 d0, d1, d2
+        (0xFFBB, 0x0701), // vcvt.s32.f32 d0, d1 (toward zero)
+        (0xEFCA, 0x4E0B), // vmull.p8 q10, d10, d11
+    ] {
+        let (op, cond, _) = t32(0x0C, hw0, hw1, in_it);
+        assert_ne!(op, Op::Unpredictable, "{hw0:#06x} {hw1:#06x}");
+        assert_eq!(cond, Cond::Eq);
+    }
+}

@@ -519,10 +519,11 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
     let op2 = bits(hw0, 10, 4);
     // Advanced SIMD data processing (`111U 1111 …`)
     if hw0 & 0xEF00 == 0xEF00 {
-        return (
-            neon::data_processing(neon::from_t32_data((hw0 << 16) | hw1)),
-            None,
-        );
+        let op = neon::data_processing(neon::from_t32_data((hw0 << 16) | hw1));
+        if it.in_it() && neon::armv8_addition(&op) {
+            return (Op::Unpredictable, None);
+        }
+        return (op, None);
     }
     let op = match bits(hw0, 12, 11) {
         0b01 if op2 & 0b110_0100 == 0b000_0000 => load_store_multiple_32(hw0, hw1, it),
