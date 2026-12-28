@@ -110,6 +110,9 @@ pub fn diff(a: &Arch, b: &Arch) -> String {
             let _ = writeln!(out, "  d{i}: {:#018x} vs {:#018x}", a.d[i], b.d[i]);
         }
     }
+    if a.page.len() != b.page.len() {
+        let _ = writeln!(out, "  page length {} vs {}", a.page.len(), b.page.len());
+    }
     for (i, (x, y)) in a.page.iter().zip(&b.page).enumerate() {
         if x != y {
             let _ = writeln!(out, "  page[{i:#x}]: {x:#04x} vs {y:#04x}");
@@ -199,7 +202,7 @@ pub struct Case<'a> {
     pub state: StateIn,
     pub code: Code<'a>,
     pub page: &'a [u8],
-    /// Keys to seed discovery with besides `layout::CODE | thumb` (function pointers, vtable entries).
+    /// The only dispatcher miss allowed to resume through the interpreter.
     #[cfg_attr(
         not(all(
             any(target_os = "linux", target_os = "android"),
@@ -207,6 +210,8 @@ pub struct Case<'a> {
         )),
         allow(dead_code)
     )]
+    pub expected_miss: Option<u32>,
+    /// Keys to seed discovery with besides the initial instruction.
     pub seeds: &'a [u32],
 }
 
@@ -230,9 +235,7 @@ pub struct NativeStats {
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub text: String,
-    /// The address where qemu raised SIGILL before the closing `UDF` while the interpreter ran on: qemu treats a
-    /// word there as UNDEFINED. For a word the decoder accepts, that is a CONSTRAINED UNPREDICTABLE choice
-    /// (should-be-zero or should-be-one bits set otherwise, register restrictions) the two may make differently.
+    /// Diagnostic only. Early SIGILL never suppresses failures.
     pub oracle_undefined_at: Option<u32>,
 }
 
@@ -309,8 +312,19 @@ fn native(
                 continue;
             }
         };
-        stats.translated = t.entries.iter().copied().collect();
-        match a64_runner::run(&t, code, &guest_state(&case.state), case.page, 100_000) {
+        let entries: Vec<_> = t.entries.iter().copied().collect();
+        if i == 1 && entries != stats.translated {
+            let _ = writeln!(failures, "optimization changed entry set");
+        }
+        stats.translated = entries;
+        match a64_runner::run(
+            &t,
+            code,
+            &guest_state(&case.state),
+            case.page,
+            100_000,
+            case.expected_miss,
+        ) {
             Ok(n) => {
                 let reason = HaltReason::from_u32(n.state.halt_reason).expect("halt reason");
                 let arch = Arch::from_guest(&n.state, reason, n.page.clone());
@@ -324,6 +338,13 @@ fn native(
                 }
                 if !d.is_empty() {
                     let _ = write!(failures, "interp vs native (optimized: {optimized}):\n{d}");
+                }
+                if n.handbacks != u32::from(case.expected_miss.is_some()) {
+                    let _ = writeln!(
+                        failures,
+                        "unexpected handback count {} (optimized: {optimized})",
+                        n.handbacks
+                    );
                 }
                 stats.handbacks[i] = n.handbacks;
                 stats.dispatches[i] = n.dispatches;
@@ -370,8 +391,8 @@ pub fn reproducer(case: &Case<'_>) -> String {
         ),
     };
     format!(
-        "{code} r={:x?} apsr={:#x} fpscr={:#x} d={:x?}",
-        s.r, s.apsr, s.fpscr, s.d
+        "{code} r={:x?} apsr={:#x} fpscr={:#x} d={:x?} page={:x?} seeds={:x?} expected_miss={:?}",
+        s.r, s.apsr, s.fpscr, s.d, case.page, case.seeds, case.expected_miss
     )
 }
 

@@ -110,7 +110,10 @@ fn qemu_oracle_times_out_on_infinite_loop() {
 /// A fresh directory this test owns: `create_dir` fails on any existing path, so a collision moves to the next
 /// serial and nothing that was already there is touched.
 fn owned_temp_dir(stem: &str) -> std::path::PathBuf {
-    let base = std::env::temp_dir();
+    owned_temp_dir_in(&std::env::temp_dir(), stem)
+}
+
+fn owned_temp_dir_in(base: &std::path::Path, stem: &str) -> std::path::PathBuf {
     for serial in 0u32.. {
         let dir = base.join(format!("{stem}-{}-{serial}", std::process::id()));
         match std::fs::create_dir(&dir) {
@@ -141,15 +144,17 @@ fn keep_files_are_never_overwritten() {
 /// A directory already at the first candidate name, with a file in it, survives.
 #[test]
 fn owned_temp_dir_leaves_existing_paths_alone() {
-    let first = std::env::temp_dir().join(format!("arm32-owned-test-{}-0", std::process::id()));
-    std::fs::create_dir_all(&first).unwrap();
+    let parent = owned_temp_dir("arm32-owned-parent");
+    let first = parent.join(format!("arm32-owned-test-{}-0", std::process::id()));
+    std::fs::create_dir(&first).unwrap();
     std::fs::write(first.join("old"), b"keep").unwrap();
-    let dir = owned_temp_dir("arm32-owned-test");
+    let dir = owned_temp_dir_in(&parent, "arm32-owned-test");
     assert_ne!(dir, first);
     assert_eq!(std::fs::read(first.join("old")).unwrap(), b"keep");
     std::fs::remove_dir(&dir).unwrap();
     std::fs::remove_file(first.join("old")).unwrap();
     std::fs::remove_dir(&first).unwrap();
+    std::fs::remove_dir(parent).unwrap();
 }
 
 /// The Slice 1 Gate fuzz run, A32: zero disagreements over `ARM32_FUZZ_CASES` blocks (5,000 by default).

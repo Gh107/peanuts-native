@@ -46,7 +46,24 @@ fn run(test: &str, state: StateIn, code: Code<'_>, page: &[u8]) -> Arch {
             state,
             code,
             page,
+            expected_miss: None,
             seeds: &[],
+        },
+    )
+    .0
+}
+
+// Indirect targets are seeded explicitly when the test is about their native execution.
+fn run_seeded(test: &str, state: StateIn, code: Code<'_>, key: u32) -> Arch {
+    run_case(
+        test,
+        &Case {
+            name: test,
+            state,
+            code,
+            page: &[],
+            seeds: &[key],
+            expected_miss: None,
         },
     )
     .0
@@ -58,6 +75,7 @@ fn every_exit(test: &str, state: StateIn, code: Code<'_>, page: &[u8]) {
         state,
         code,
         page,
+        expected_miss: None,
         seeds: &[],
     };
     three_way::check_every_exit(&case, qemu(test).as_deref()).unwrap_or_else(|e| panic!("{e}"));
@@ -247,9 +265,13 @@ fn co02_single_lane_loads_from_read_only_memory() {
     target_arch = "aarch64"
 ))]
 const CO02_LOOP: &[u32] = &[
+    0xF4A0_000F, // vld1.8 {d0[0]}, [r0]
+    0xE183_FC94, // stl r4, [r3] (release the writer after the first load)
     0xF4A0_000F, // loop: vld1.8 {d0[0]}, [r0]
     0xE251_1001, // subs r1, r1, #1
     0x1AFF_FFFC, // bne loop
+    0xE1F2_5C9F, // ldah r5, [r2] (sample writer progress)
+    0xF4A0_000F, // vld1.8 {d0[0]}, [r0]
 ];
 
 /// A host thread adds to the upper bytes of a word while the guest loads byte 0 of it in a loop: no store may be
@@ -263,37 +285,47 @@ fn co02_single_lane_load_races_a_store_native() {
     use super::a64_runner::{Window, enter_plain, translate};
     use super::elf32_builder::code_bytes;
     use super::three_way::guest_state;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
     let code = code_bytes(Code::A32(CO02_LOOP));
     let t = translate(&code, &[layout::CODE], true).unwrap();
     let window = Window::new(&code, &[0x5A]);
     let word = layout::PAGE;
-    // SAFETY: the page is mapped, aligned and only accessed atomically by the host and by single-byte loads.
-    let cell = unsafe { AtomicU32::from_ptr(window.page_ptr(word) as *mut u32) };
-    let done = AtomicBool::new(false);
-    let s = state(false, &[(0, word), (1, 2_000_000)]);
-    let init = guest_state(&s);
-    let adds = std::thread::scope(|scope| {
-        let adder = scope.spawn(|| {
-            let mut n = 0u32;
-            while !done.load(Ordering::Relaxed) || n < 1000 {
-                cell.fetch_add(0x100, Ordering::Relaxed);
-                n += 1;
-            }
-            n
-        });
-        // SAFETY: the program only reads the test page.
-        let st = unsafe { enter_plain(&t, &window, &init) };
-        done.store(true, Ordering::Relaxed);
-        assert_eq!(st.halt_reason, arm32_core::HaltReason::Undefined as u32);
-        assert_eq!(st.d(0) & 0xFF, 0x5A);
-        adder.join().unwrap()
-    });
-    assert_eq!(
-        cell.load(Ordering::Relaxed),
-        0x5Au32.wrapping_add(adds.wrapping_mul(0x100)),
-        "a store was lost"
+    // SAFETY: naturally aligned disjoint atomics, accessed by matching guest LDAH/STL.
+    // The plain VLD1 reads only byte zero. A spurious word write could lose additions at +2.
+    let cell = unsafe { AtomicU16::from_ptr(window.page_ptr(word + 2).cast()) };
+    let ready = unsafe { AtomicU32::from_ptr(window.page_ptr(word + 4).cast()) };
+    let s = state(
+        false,
+        &[
+            (0, word),
+            (1, 2_000_000),
+            (2, word + 2),
+            (3, word + 4),
+            (4, 1),
+        ],
     );
+    let init = guest_state(&s);
+    let barrier = std::sync::Barrier::new(2);
+    let st = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            barrier.wait();
+            let start = std::time::Instant::now();
+            while ready.load(Ordering::Acquire) == 0 {
+                assert!(start.elapsed().as_secs() < 5, "guest never released writer");
+                std::thread::yield_now();
+            }
+            for _ in 0..u16::MAX {
+                cell.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        barrier.wait();
+        // SAFETY: all guest accesses stay within the test page, as described above.
+        unsafe { enter_plain(&t, &window, &init) }
+    });
+    assert_eq!(st.halt_reason, arm32_core::HaltReason::Undefined as u32);
+    assert_eq!(st.d(0) & 0xFF, 0x5A);
+    assert_ne!(st.r[5], 0, "no concurrent writer progress");
+    assert_eq!(cell.load(Ordering::Relaxed), u16::MAX, "a store was lost");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -417,6 +449,7 @@ fn co05_fallback_words_halt_at_the_word() {
             state: s,
             code: Code::A32(code),
             page: &[],
+            expected_miss: None,
             seeds: &[],
         };
         // interpreter and translated code only
@@ -437,7 +470,22 @@ fn co05_fallback_words_halt_at_the_word() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // CO-06: Q flag and rounding. carry-over: #3624. The T32
-// SVC resume PC is checked in codegen_tests.rs: under qemu-user an SVC is a real system call.
+// Do not issue a real system call to either oracle.
+#[test]
+fn co06_thumb_svc_resumes_after_two_bytes() {
+    let case = Case {
+        name: "co06_thumb_svc",
+        state: state(true, &[]),
+        code: Code::T32(&[0xDF17]),
+        page: &[],
+        expected_miss: None,
+        seeds: &[],
+    };
+    let (a, _) = three_way::check(&case, None).unwrap();
+    assert_eq!(a.end, "Svc");
+    assert!(a.thumb);
+    assert_eq!(a.r[15], layout::CODE + 2);
+}
 
 const CO06: &[u32] = &[
     0xE6A7_0011, // ssat r0, #0x8, r1
@@ -460,6 +508,11 @@ fn co06_q_flag_and_vrintr() {
         s.fpscr = 0; // round to nearest even
         s
     };
+    // Each writer must set Q from clear, even if an earlier writer normally masks a defect.
+    for word in &CO06[..4] {
+        let a = run(test, mk(), Code::A32(std::slice::from_ref(word)), &[]);
+        assert_eq!(a.qge & Q, Q, "{word:#x}");
+    }
     every_exit(test, mk(), Code::A32(CO06), &[]);
     let first = run(test, mk(), Code::A32(&CO06[..1]), &[]);
     assert_eq!(
@@ -532,6 +585,14 @@ fn co07_state(thumb: bool, fpscr: u32, vmsr: u32) -> StateIn {
 
 #[test]
 fn co07_full_fpscr_at_every_exit() {
+    // vadd.f32; vmsreq fpscr,r0; vmul.f32; vmrs r1,fpscr
+    let mixed = [CO07_A32[1], 0x0EE1_0A10, CO07_A32[4], CO07_A32[7]];
+    for z in [0, 1 << 30] {
+        let mut s = co07_state(false, 0, 0x00C0_0000);
+        s.apsr = z;
+        let a = run("co07_guarded_vmsr", s, Code::A32(&mixed), &[]);
+        assert_eq!(a.r[1] & 0x00C0_0000, if z == 0 { 0 } else { 0x00C0_0000 });
+    }
     for (fpscr, vmsr) in [
         (0x0040_0000, 0x0340_0000),
         (0x0300_0000, 0x00C0_0000),
@@ -598,6 +659,7 @@ fn co08_thumb_reached_only_through_a_pointer() {
                 state: s.clone(),
                 code: Code::A32(code),
                 page: &[],
+                expected_miss: (!seeded && code == CO08_ADR).then_some(fn_key),
                 seeds: if seeded { &seeds } else { &[] },
             };
             let (a, stats) = run_case(test, &case);
@@ -717,6 +779,7 @@ fn co09_ring_hits_do_not_dispatch() {
             state: s,
             code,
             page: &[],
+            expected_miss: None,
             seeds: &[],
         };
         let (a, stats) = run_case(test, &case);
@@ -735,9 +798,19 @@ fn co09_ring_hits_do_not_dispatch() {
 #[test]
 fn co09_blx_lr_mismatch_and_interworking() {
     let test = "co09_blx_lr_mismatch_and_interworking";
-    let a = run(test, state(false, &[]), Code::A32(CO09_BLX_LR), &[]);
+    let a = run_seeded(
+        test,
+        state(false, &[]),
+        Code::A32(CO09_BLX_LR),
+        layout::CODE + 16,
+    );
     assert_eq!((a.r[1], a.r[2]), (3, 1), "BLX LR branches to the old LR");
-    let a = run(test, state(false, &[]), Code::A32(CO09_LONGJMP), &[]);
+    let a = run_seeded(
+        test,
+        state(false, &[]),
+        Code::A32(CO09_LONGJMP),
+        layout::CODE + 24,
+    );
     assert_eq!(
         (a.r[1], a.r[2], a.r[3]),
         (1, 0, 7),
@@ -843,10 +916,7 @@ const CO17: &[u32] = &[
 ];
 
 /// qemu-arm -cpu max (8.2.2) reads back 0xFFFF009F: it also keeps FPSCR bits 21:16 (Len, FZ16 and Stride),
-/// which the Cortex-A57 the spec targets does not implement (§4.6, `FPSCR_MASK`). So the interpreter and translated
-/// code are held to `FPSCR_MASK`, and qemu's own value is pinned so a change in it shows up here. A Cortex-A510 or
-/// A710 (ARMv9, with `ARM32_ORACLE=cpu`) reads back 0xFFC8009F, which is printed, not pinned: the core may vary. What a
-/// real A57 reads back is not checked.
+/// beyond the target mask. The CPU oracle may expose additional fields.
 #[test]
 fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
     let test = "co17_vmsr_all_ones_reads_back_fpscr_mask";
@@ -855,6 +925,7 @@ fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
         state: state(false, &[]),
         code: Code::A32(CO17),
         page: &[],
+        expected_miss: None,
         seeds: &[],
     };
     let (a, _) = three_way::check(&case, None).unwrap_or_else(|e| panic!("{e}"));
@@ -862,6 +933,11 @@ fn co17_vmsr_all_ones_reads_back_fpscr_mask() {
     assert_eq!(a.r[3], 0);
     if let Some(q) = qemu(test) {
         let snap = qemu_runner::run(&q, &case.state, case.code, &[]).unwrap();
+        assert_eq!(
+            (snap.signo, snap.r[15]),
+            (4, layout::CODE + CO17.len() as u32 * 4)
+        );
+        assert_eq!((snap.r[1] & FPSCR_MASK, snap.r[3]), (FPSCR_MASK, 0));
         if qemu_runner::is_cpu(&q) {
             eprintln!("{test}: the CPU reads back {:#010x}", snap.r[1]);
             return;
@@ -1021,11 +1097,21 @@ const BX_T32: &[u16] = &[
 fn t32_table_branches_cbz_and_bx() {
     let test = "t32_table_branches_cbz_and_bx";
     for i in 0..4u32 {
-        let a = run(test, state(true, &[(0, i)]), Code::T32(TBB_T32), &[]);
+        let a = run_seeded(
+            test,
+            state(true, &[(0, i)]),
+            Code::T32(TBB_T32),
+            layout::CODE + 9 + 2 * i,
+        );
         assert_eq!(a.r[1], (0xF << i) & 0xF, "tbb {i}");
     }
     for i in 0..3u32 {
-        let a = run(test, state(true, &[(0, i)]), Code::T32(TBH_T32), &[]);
+        let a = run_seeded(
+            test,
+            state(true, &[(0, i)]),
+            Code::T32(TBH_T32),
+            layout::CODE + 11 + 2 * i,
+        );
         assert_eq!(a.r[1], (7 << i) & 7, "tbh {i}");
     }
     for (r0, r3) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
@@ -1037,8 +1123,46 @@ fn t32_table_branches_cbz_and_bx() {
         );
         assert_eq!((a.r[1], a.r[4]), (u32::from(r0 != 0), u32::from(r3 == 0)));
     }
-    let a = run(test, state(true, &[]), Code::T32(BX_T32), &[]);
+    let a = run_seeded(test, state(true, &[]), Code::T32(BX_T32), layout::CODE + 9);
     assert_eq!((a.r[1], a.thumb), (2, true));
+}
+
+/// Only the overlapping destination is UNKNOWN. Compare everything else to the oracle,
+/// including the independent MOVS/MOV after the permute and arrival at the closing UDF.
+#[test]
+fn overlapping_permutes_retire() {
+    let oracle = qemu("overlapping_permutes_retire");
+    for (code, first, count) in [
+        (Code::T32(&[0xFFFA, 0xA16A, 0x2301]), 26, 2), // vuzp.32 q13,q13; movs r3,#1
+        (Code::A32(&[0xF3B2_3183, 0xE3A0_3001]), 3, 1), // vzip.8 d3,d3; mov r3,#1
+        (Code::A32(&[0xF3B6_1081, 0xE3A0_3001]), 1, 1), // vtrn.16 d1,d1; mov r3,#1
+        (Code::A32(&[0xF3B2_1001, 0xE3A0_3001]), 1, 1), // vswp d1,d1; mov r3,#1
+    ] {
+        let thumb = matches!(code, Code::T32(_));
+        let mut s = state(thumb, &[]);
+        for (i, v) in s.d.iter_mut().enumerate() {
+            *v = 0x1234_5678_9abc_def0 ^ i as u64;
+        }
+        let case = Case {
+            name: "overlapping_permutes_retire",
+            state: s,
+            code,
+            page: &[],
+            seeds: &[],
+            expected_miss: None,
+        };
+        let (a, _) = three_way::check(&case, None).unwrap();
+        assert_eq!(
+            (a.r[3], a.r[15]),
+            (1, layout::CODE + if thumb { 6 } else { 8 })
+        );
+        assert_eq!(a.end, "Undefined");
+        if let Some(q) = &oracle {
+            let mut actual = Arch::from_qemu(&qemu_runner::run(q, &case.state, code, &[]).unwrap());
+            actual.d[first..first + count].copy_from_slice(&a.d[first..first + count]);
+            assert_eq!(three_way::diff(&a, &actual), "");
+        }
+    }
 }
 
 const VCVT_FROM_FIXED_A32: &[u32] = &[

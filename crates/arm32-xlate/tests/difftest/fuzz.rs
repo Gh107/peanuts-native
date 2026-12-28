@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arm32_core::decode::{MemOffset, VPost};
+use arm32_core::decode::{MemOffset, VKind, VOp, VPost};
 use arm32_core::{DecodedInsn, ItState, Op, decode::next_it_state, decode_a32, decode_t32};
 
 use super::elf32_builder::{Code, StateIn, a32, layout};
@@ -125,11 +125,47 @@ fn small_imm(offset: MemOffset) -> bool {
     matches!(offset, MemOffset::Imm(x) if x <= MEM_OFFSET_MAX)
 }
 
+/// Select encoding fields before execution. The oracle never decides which attempts count.
+/// The decoder deliberately tolerates some noncanonical (0)/(1) fields (Arm DDI 0597).
+fn canonical(insn: &DecodedInsn) -> bool {
+    use Op::*;
+    let thumb = insn.state == arm32_core::ExecState::T32;
+    let w = if thumb {
+        insn.raw.rotate_left(16)
+    } else {
+        insn.raw
+    };
+    match insn.op {
+        Vmrs { .. } => w & 0xef == 0,
+        FpMovCore { .. } => w & 0x6f == 0,
+        MovLane { .. } | VDupCore { .. } => w & 15 == 0,
+        Sat { .. } | Sat16 { .. } | Bfx { .. } | Bfi { .. } if thumb => w & 0x0400_0020 == 0,
+        LoadAcq { .. } | StoreRel { .. } if thumb => w & 0xf0f == 0xf0f,
+        _ if thumb => true,
+        DataProc { op, rd, rn, .. } => {
+            (op.uses_rn() || rn.index() == 0) && (!op.is_compare() || rd.index() == 0)
+        }
+        QArith { .. } => w & 0xf00 == 0,
+        Mul { ra: None, .. } | MulHalf { ra: None, .. } | MulWord { ra: None, .. } => {
+            w & 0xf000 == 0
+        }
+        Clz { .. } | Rev { .. } | Rev16 { .. } | Revsh { .. } | Rbit { .. } => {
+            w & 0xf0f00 == 0xf0f00
+        }
+        Parallel { .. } | Sel { .. } | Sat16 { .. } => w & 0xf00 == 0xf00,
+        Extend { .. } => w & 0x300 == 0,
+        Msr { .. } => w & 0xf000 == 0xf000 && (w & (1 << 25) != 0 || w & 0xf00 == 0),
+        LoadAcq { .. } => w & 0xc0f == 0xc0f,
+        StoreRel { .. } => w & 0xfc00 == 0xfc00,
+        _ => true,
+    }
+}
+
 /// Whether a decoded candidate is in the fuzzed subset. `mem` says the candidate came from the load/store class
 /// (its base is r12).
 fn keep(insn: &DecodedInsn, mem: bool) -> bool {
     let op = &insn.op;
-    if uses_pc(op) {
+    if !canonical(insn) || uses_pc(op) {
         return false;
     }
     let base_ok = |rn: arm32_core::Reg| mem && rn.index() == 12;
@@ -150,6 +186,39 @@ fn keep(insn: &DecodedInsn, mem: bool) -> bool {
         Op::Hint(_) => false,
         // decoded, but executed by nothing in Slice 1 (spec §6.5 reason 3)
         Op::Crc32 { .. } => false,
+        Op::VThree { op, .. } | Op::VMisc { op, .. }
+            if matches!(
+                op,
+                VOp::Aese
+                    | VOp::Aesd
+                    | VOp::Aesmc
+                    | VOp::Aesimc
+                    | VOp::Sha1c
+                    | VOp::Sha1p
+                    | VOp::Sha1m
+                    | VOp::Sha1su0
+                    | VOp::Sha1h
+                    | VOp::Sha1su1
+                    | VOp::Sha256h
+                    | VOp::Sha256h2
+                    | VOp::Sha256su0
+                    | VOp::Sha256su1
+            ) =>
+        {
+            false
+        }
+        Op::VThreeDiff {
+            op: VOp::Mull,
+            elem,
+            ..
+        } if elem.kind == VKind::Poly && elem.size == 64 => false,
+        // Unknown destinations are exercised separately without dependent reads.
+        Op::VMisc {
+            op: VOp::Swp | VOp::Trn | VOp::Zip | VOp::Uzp,
+            d,
+            m,
+            ..
+        } if d == m => false,
         Op::Branch { .. }
         | Op::BranchReg { .. }
         | Op::TableBranch { .. }
@@ -426,11 +495,7 @@ fn insns(code: Code<'_>) -> Vec<(u32, u32, String)> {
 #[derive(Default)]
 struct Tally {
     run: usize,
-    /// Cases regenerated because the interpreter stopped at a word nothing executes in Slice 1 (an Advanced SIMD
-    /// form without a lowering), where the oracle runs on.
-    skipped_fallback: usize,
-    /// Cases regenerated because qemu took a word the decoder accepts as UNDEFINED (`Failure::oracle_undefined_at`),
-    /// by kind, and the words themselves.
+    /// Early SIGILLs are recorded for diagnosis and fail the case.
     oracle_undefined: BTreeMap<String, usize>,
     undefined_words: BTreeSet<u32>,
     kinds: BTreeMap<String, usize>,
@@ -463,8 +528,7 @@ const T32_ISA: Isa<u16> = Isa {
     code: t32_code,
 };
 
-/// Generates case `index` and runs it, regenerating while it reaches a fallback word or a word qemu takes as
-/// UNDEFINED; returns the shrunk failure, if any.
+/// Run exactly one block per index. Preserve the original failure alongside the reduction.
 fn fuzz_case<T: Copy>(
     isa: &Isa<T>,
     seed: u64,
@@ -474,56 +538,59 @@ fn fuzz_case<T: Copy>(
 ) -> Option<String> {
     let mut rng = case_rng(seed, u64::from(isa.name == "T32"), index as u64);
     let name = format!("fuzz {} seed {seed:#x} case {index}", isa.name);
-    for _ in 0..1000 {
-        let (state, units) = (isa.generate)(&mut rng);
-        let code = units.concat();
-        let bytes = super::elf32_builder::code_bytes((isa.code)(&code));
-        if three_way::run_interp(&state, &bytes, &[]).0.end == "Fallback" {
-            tally.lock().unwrap().skipped_fallback += 1;
-            continue;
+    let (state, units) = (isa.generate)(&mut rng);
+    let code = units.concat();
+    let check = |c: &[T]| {
+        let case = Case {
+            name: &name,
+            state: state.clone(),
+            code: (isa.code)(c),
+            page: &[],
+            expected_miss: None,
+            seeds: &[],
+        };
+        let result = three_way::check(&case, qemu)?;
+        let closing = layout::CODE + std::mem::size_of_val(c) as u32;
+        // Alignment faults can be expected, but an early Undefined or Fallback never is.
+        if result.0.end != "Fault" && (result.0.end != "Undefined" || result.0.r[15] != closing) {
+            return Err(three_way::Failure {
+                text: format!(
+                    "{name}: stopped early ({} at {:#x}, expected UDF at {closing:#x})\n{}",
+                    result.0.end,
+                    result.0.r[15],
+                    three_way::reproducer(&case)
+                ),
+                oracle_undefined_at: None,
+            });
         }
-        let check = |c: &[T]| {
-            let case = Case {
-                name: &name,
-                state: state.clone(),
-                code: (isa.code)(c),
-                page: &[],
-                seeds: &[],
-            };
-            three_way::check(&case, qemu)
-        };
-        let failure = match check(&code) {
-            Ok(_) => None,
-            Err(f) => match f.oracle_undefined_at {
-                Some(pc) => {
-                    let mut t = tally.lock().unwrap();
-                    for (at, word, kind) in insns((isa.code)(&code)) {
-                        if at == pc {
-                            *t.oracle_undefined.entry(kind).or_default() += 1;
-                            t.undefined_words.insert(word);
-                        }
-                    }
-                    continue;
-                }
-                None => Some(f.text),
-            },
-        };
-        {
-            let mut t = tally.lock().unwrap();
-            t.run += 1;
-            for (_, _, k) in insns((isa.code)(&code)) {
-                *t.kinds.entry(k).or_default() += 1;
+        Ok(result)
+    };
+    let failure = check(&code).err();
+    if let Some(pc) = failure.as_ref().and_then(|f| f.oracle_undefined_at) {
+        let mut t = tally.lock().unwrap();
+        for (at, word, kind) in insns((isa.code)(&code)) {
+            if at == pc {
+                *t.oracle_undefined.entry(kind).or_default() += 1;
+                t.undefined_words.insert(word);
             }
         }
-        let fails = |c: &[T]| {
-            check(c)
-                .err()
-                .filter(|f| f.oracle_undefined_at.is_none())
-                .map(|f| f.text)
-        };
-        return failure.map(|f| shrink(&units, f, &fails));
     }
-    Some(format!("{name}: no usable case in 1000 attempts"))
+    {
+        let mut t = tally.lock().unwrap();
+        t.run += 1;
+        for (_, _, k) in insns((isa.code)(&code)) {
+            *t.kinds.entry(k).or_default() += 1;
+        }
+    }
+    failure.map(|f| {
+        let fails = |c: &[T]| check(c).err().map(|e| e.text);
+        let reduced = shrink(&units, f.text.clone(), &fails);
+        if f.text == reduced {
+            reduced
+        } else {
+            format!("{}\nreduced failure:\n{reduced}", f.text)
+        }
+    })
 }
 
 /// Runs the fuzzer for one instruction set and returns every failure, shrunk.
@@ -539,6 +606,10 @@ fn run_isa<T: Copy + Sync>(isa: &Isa<T>, qemu: Option<&Path>) -> Vec<String> {
     let seed = seed();
     let cases = env_u64("ARM32_FUZZ_CASES").unwrap_or(5_000) as usize;
     let only = env_u64("ARM32_FUZZ_CASE");
+    assert!(
+        cases > 0 && only.is_none_or(|i| i < cases as u64),
+        "invalid fuzz selection: index {only:?}, cases {cases}"
+    );
     eprintln!("fuzz {}: seed {seed:#x}, {cases} cases", isa.name);
     let failures = Mutex::new(Vec::new());
     let tally = Mutex::new(Tally::default());
@@ -565,6 +636,7 @@ fn run_isa<T: Copy + Sync>(isa: &Isa<T>, qemu: Option<&Path>) -> Vec<String> {
         }
     });
     let t = tally.into_inner().unwrap();
+    assert_eq!(t.run, if only.is_some() { 1 } else { cases });
     let list = |m: &BTreeMap<String, usize>| {
         let mut v: Vec<_> = m.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1));
@@ -574,11 +646,10 @@ fn run_isa<T: Copy + Sync>(isa: &Isa<T>, qemu: Option<&Path>) -> Vec<String> {
             .join(", ")
     };
     eprintln!(
-        "fuzz {}: {} cases run; regenerated: {} after a fallback word, {} after a word qemu takes as UNDEFINED \
+        "fuzz {}: {} cases run; {} early oracle SIGILLs \
          ({} distinct words: {}); {} operation kinds: {}",
         isa.name,
         t.run,
-        t.skipped_fallback,
         t.oracle_undefined.values().sum::<usize>(),
         t.undefined_words.len(),
         list(&t.oracle_undefined),

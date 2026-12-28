@@ -338,6 +338,7 @@ pub const X18_SENTINEL: u64 = 0x1818_5EED_0018_0018;
 pub const X24_SENTINEL: u64 = 0x2424_5EED_0024_0024;
 static X18_SENT: AtomicU64 = AtomicU64::new(X18_SENTINEL);
 static X24_SENT: AtomicU64 = AtomicU64::new(X24_SENTINEL);
+static EXIT_SEEN: AtomicU64 = AtomicU64::new(0);
 static X18_EXIT: AtomicU64 = AtomicU64::new(0);
 static X24_EXIT: AtomicU64 = AtomicU64::new(0);
 /// Nonzero once a dispatch saw x18 or x24 changed (the XOR with the sentinel).
@@ -346,25 +347,35 @@ static DISPATCHES: AtomicU64 = AtomicU64::new(0);
 /// The probes use one set of statics, so probed runs take turns.
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
-// `pn_difftest_enter(ctx)` is an AAPCS64 function: it saves the caller's x18 and x24, loads the sentinels and calls
+// Android reserves x18 for ShadowCallStack. Sample it without writing it before calling
 // the shared trampoline. The exit and dispatch probes run inside CODE's register state and touch only registers
 // that are scratch there (x15 at exit; x17 and x26 in the dispatcher) and no flags.
 core::arch::global_asm!(
     ".globl pn_difftest_enter",
     ".p2align 4",
     "pn_difftest_enter:",
-    "stp  x18, x24, [sp, #-32]!",
+    "str  x24, [sp, #-32]!",
     "str  x30, [sp, #16]",
     "adrp x9, {s18}",
+    ".if {android}",
+    "str  x18, [x9, :lo12:{s18}]",
+    ".else",
+    "str  x18, [sp, #8]",
     "ldr  x18, [x9, :lo12:{s18}]",
+    ".endif",
     "adrp x9, {s24}",
     "ldr  x24, [x9, :lo12:{s24}]",
     "bl   pn_arm32_trampoline_enter",
     "ldr  x30, [sp, #16]",
-    "ldp  x18, x24, [sp], #32",
+    ".if !{android}",
+    "ldr  x18, [sp, #8]",
+    ".endif",
+    "ldr  x24, [sp], #32",
     "ret",
     ".p2align 4",
     "pn_difftest_exit:",
+    "adrp x15, {seen}",
+    "str x19, [x15, :lo12:{seen}]", // non-null context pointer
     "adrp x15, {e18}",
     "str  x18, [x15, :lo12:{e18}]",
     "adrp x15, {e24}",
@@ -389,6 +400,8 @@ core::arch::global_asm!(
     "str  x26, [x17, :lo12:{bad}]",
     "2:",
     "b    pn_arm32_trampoline_dispatch",
+    android = const cfg!(target_os="android") as usize,
+    seen = sym EXIT_SEEN,
     s18 = sym X18_SENT,
     s24 = sym X24_SENT,
     e18 = sym X18_EXIT,
@@ -403,11 +416,31 @@ unsafe extern "C" {
     fn pn_difftest_dispatch();
 }
 
+#[test]
+fn unexpected_handbacks_fail_before_interpretation() {
+    use super::elf32_builder::{Code, StateIn, code_bytes};
+    let code = code_bytes(Code::A32(&[0xE12F_FF10, 0xE280_1001])); // bx r0; add r1,r0,#1
+    let mut t = translate(&code, &[layout::CODE], false).unwrap();
+    let mut init = super::three_way::guest_state(&StateIn::default());
+    init.r[0] = layout::CODE + 4;
+    let failure = |t: &Translated, init: &GuestState| {
+        run(t, &code, init, &[], 2, None)
+            .err()
+            .expect("native error")
+    };
+    assert!(failure(&t, &init).contains("unexpected miss"));
+    init.halt_req = 1;
+    assert!(failure(&t, &init).contains("unexpected native Poll"));
+    init.halt_req = 0;
+    t.entries.clear();
+    assert!(failure(&t, &init).contains("missing native entry"));
+}
+
 /// How a native run ended.
 pub struct Native {
     pub state: GuestState,
     pub page: Vec<u8>,
-    /// `Fallback` and `IndirectMiss` halts the interpreter took over.
+    /// Expected `IndirectMiss` halts the interpreter took over.
     pub handbacks: u32,
     /// Dispatcher entries over the whole run (hash lookups: return-ring misses and other indirect branches).
     pub dispatches: u64,
@@ -421,6 +454,7 @@ pub fn run(
     init: &GuestState,
     page: &[u8],
     max_entries: u32,
+    expected_miss: Option<u32>,
 ) -> Result<Native, String> {
     let window = Window::new(code, page);
     let mut code_src = FlatMemory::new(layout::CODE, window.code_len);
@@ -445,20 +479,18 @@ pub fn run(
     DISPATCHES.store(0, Ordering::SeqCst);
     BAD.store(0, Ordering::SeqCst);
     let (mut entries_run, mut handbacks) = (0u32, 0u32);
-    // The interpreter starts when the first instruction is not translated.
     let key = st.r[15] | u32::from(st.thumb);
     if !t.entries.contains(&key) || st.it_state != 0 {
-        handbacks += 1;
-        let r = interp::run(&mut st, &mut WindowMem(&window), &src, 1_000_000);
-        if r != HaltReason::None {
-            return finish(st, &window, handbacks);
-        }
+        return Err(format!(
+            "missing native entry {key:#x} or nonzero initial ITSTATE"
+        ));
     }
     loop {
         if entries_run >= max_entries {
             return Err(format!("still running after {max_entries} entries"));
         }
         entries_run += 1;
+        EXIT_SEEN.store(0, Ordering::SeqCst);
         X18_EXIT.store(0, Ordering::SeqCst);
         X24_EXIT.store(0, Ordering::SeqCst);
         let dispatches_before = DISPATCHES.load(Ordering::SeqCst);
@@ -474,11 +506,13 @@ pub fn run(
         // The dispatcher's miss and poll paths branch to the trampoline's exit directly, not through
         // `ctx.exit_stub` (spec §5.3), so the exit probe does not run there; the dispatch probe checked x18 and x24
         // on the way in.
-        let via_dispatcher = x18 == 0
-            && x24 == 0
+        let seen = EXIT_SEEN.load(Ordering::SeqCst) != 0;
+        let via_dispatcher = !seen
             && matches!(reason, HaltReason::IndirectMiss | HaltReason::Poll)
             && DISPATCHES.load(Ordering::SeqCst) > dispatches_before;
-        if !via_dispatcher && (x18 != X18_SENTINEL || x24 != X24_SENTINEL) {
+        if !via_dispatcher
+            && (!seen || x18 != X18_SENT.load(Ordering::SeqCst) || x24 != X24_SENTINEL)
+        {
             return Err(format!(
                 "CO-13: x18 = {x18:#x}, x24 = {x24:#x} at exit ({reason:?})"
             ));
@@ -489,16 +523,34 @@ pub fn run(
                 "CO-13: x18 or x24 changed before a dispatch ({bad:#x})"
             ));
         }
-        // The runtime finishes each of these in the interpreter: a fallback word, a key with no translation, and a
-        // block that ended inside an IT block (`Poll` with the next ITSTATE, arm32-core `block.rs`; nothing sets
-        // `halt_req` here, so no other `Poll` is raised).
+        // Compare terminal halts (especially Fallback) before anything can overwrite
+        // halt_info. Only explicitly expected misses may resume in the interpreter.
         match reason {
-            HaltReason::Fallback | HaltReason::IndirectMiss | HaltReason::Poll => {
+            HaltReason::IndirectMiss => {
+                let resume = st.r[15] | u32::from(st.thumb);
+                if handbacks != 0
+                    || expected_miss != Some(resume)
+                    || st.halt_info != resume
+                    || st.it_state != 0
+                    || t.entries.contains(&resume)
+                    || !via_dispatcher
+                {
+                    return Err(format!(
+                        "unexpected miss at {resume:#x}, info {:#x}",
+                        st.halt_info
+                    ));
+                }
                 handbacks += 1;
                 let r = interp::run(&mut st, &mut WindowMem(&window), &src, 1_000_000);
                 if r != HaltReason::None {
                     return finish(st, &window, handbacks);
                 }
+            }
+            HaltReason::Poll => {
+                return Err(format!(
+                    "unexpected native Poll at {:#x}, IT {:#x}",
+                    st.r[15], st.it_state
+                ));
             }
             _ => return finish(st, &window, handbacks),
         }
