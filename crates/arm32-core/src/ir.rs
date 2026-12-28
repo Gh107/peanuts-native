@@ -162,9 +162,9 @@ pub enum Op {
     ConstBit(bool),
 
     // ---- guest registers (§2.1) ----
-    /// → i32. r0–r14 only: lowering turns PC reads into constants (§4.3).
+    /// → i32. r0-r14 only: lowering turns PC reads into constants (§4.3).
     GetReg(Reg),
-    /// (i32). r0–r14 only: PC writes are terminators.
+    /// (i32). r0-r14 only: PC writes are terminators.
     SetReg(Reg, Value),
     /// → i32, in `qge` layout (bit 27 = Q, bits 19:16 = GE).
     GetQge,
@@ -240,7 +240,7 @@ pub enum Op {
     /// C); `RSB` = (NOT x, y, 1); `RSC` = (NOT x, y, C).
     AddWithCarry(Value, Value, Value),
 
-    /// (i32) → i32: a shift by a constant 1–31, with no carry (packing, extension rotates).
+    /// (i32) → i32: a shift by a constant 1-31, with no carry (packing, extension rotates).
     ShiftConst {
         kind: ShiftKind,
         amount: u8,
@@ -269,13 +269,13 @@ pub enum Op {
     ExpandImmT32 { imm12: u16, carry: Value },
 
     // ---- saturating and DSP ----
-    /// (i32) → (i32, i1 saturated): `SSAT` to `bits` (1–32).
+    /// (i32) → (i32, i1 saturated): `SSAT` to `bits` (1-32).
     SSat { bits: u8, value: Value },
-    /// (i32) → (i32, i1): `USAT` to `bits` (0–31).
+    /// (i32) → (i32, i1): `USAT` to `bits` (0-31).
     USat { bits: u8, value: Value },
-    /// (i32) → (i32, i1): `SSAT16` to `bits` (1–16).
+    /// (i32) → (i32, i1): `SSAT16` to `bits` (1-16).
     SSat16 { bits: u8, value: Value },
-    /// (i32) → (i32, i1): `USAT16` to `bits` (0–15).
+    /// (i32) → (i32, i1): `USAT16` to `bits` (0-15).
     USat16 { bits: u8, value: Value },
     /// (i32 rm, i32 rn) → (i32, i1 q): `QADD Rd, Rm, Rn` and the rest; the `D` forms double `rn`.
     QArith { op: QOp, rm: Value, rn: Value },
@@ -408,11 +408,11 @@ pub enum Op {
     ReadCounter { virt: bool },
 
     // ---- VFP (§4.6) ----
-    /// → f32: S register n (0–31).
+    /// → f32: S register n (0-31).
     GetS(u8),
     /// (f32)
     SetS(u8, Value),
-    /// → f64: D register n (0–31).
+    /// → f64: D register n (0-31).
     GetD(u8),
     /// (f64)
     SetD(u8, Value),
@@ -1408,7 +1408,7 @@ fn check_field(lsb: u8, width: u8) -> Result<(), String> {
 
 fn saturate_bits(bits: u8, min: u8, max: u8) -> Result<(), String> {
     if bits < min || bits > max {
-        Err(format!("saturation to {bits} bits (allowed {min}–{max})"))
+        Err(format!("saturation to {bits} bits (allowed {min}-{max})"))
     } else {
         Ok(())
     }

@@ -1060,7 +1060,7 @@ pub fn shift_imm(kind: ShiftKind, imm5: u8, x: u32, c: bool) -> (u32, bool) {
     }
 }
 
-/// ARM `SignedSatQ` to `n` bits (1–32).
+/// ARM `SignedSatQ` to `n` bits (1-32).
 fn sat_s(x: i64, n: u8) -> (i64, bool) {
     let max = (1i64 << (n - 1)) - 1;
     let min = -(1i64 << (n - 1));
@@ -1073,7 +1073,7 @@ fn sat_s(x: i64, n: u8) -> (i64, bool) {
     }
 }
 
-/// ARM `UnsignedSatQ` to `n` bits (0–31).
+/// ARM `UnsignedSatQ` to `n` bits (0-31).
 fn sat_u(x: i64, n: u8) -> (i64, bool) {
     let max = (1i64 << n) - 1;
     if x > max {

@@ -1880,7 +1880,7 @@ impl Lower<'_> {
         self.bin(BinOp::Add, base, k)
     }
 
-    /// `VLDn`/`VSTn` (ARM `VLD1`–`VLD4`, `VST1`–`VST4`): every access, then the registers, then the base (spec
+    /// `VLDn`/`VSTn` (ARM `VLD1`-`VLD4`, `VST1`-`VST4`): every access, then the registers, then the base (spec
     /// §3.6). The alignment the encoding names is checked first; without one the elements may be unaligned.
     #[allow(clippy::too_many_arguments)]
     fn neon_mem(
