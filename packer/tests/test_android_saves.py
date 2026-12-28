@@ -151,6 +151,11 @@ class LauncherJvm(unittest.TestCase):
     def java(self, *args, **kw):
         return subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.app.LauncherJvmTest', *map(str, args)], capture_output=True, text=True, **kw)
 
+    def test_unreadable_save_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.java('unreadable', d)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_saves_and_profiles(self):
         with tempfile.TemporaryDirectory() as d:
             r = self.java(d)

@@ -483,7 +483,11 @@ public final class SaveStore {
                         + "restored. A backup made by this app holds both");
             Restored r = new Restored();
             boolean any = false;
-            for (File p : parts(save).values()) { String[] c = p.list(); if (c != null && c.length > 0) any = true; }
+            for (File p : parts(save).values()) {
+                String[] c = p.list();
+                if (c == null && p.isDirectory()) throw new IOException("cannot list " + p);
+                if (c != null && c.length > 0) any = true;
+            }
             if (any) r.before = backupLocked(save, backups, stamp + BEFORE_RESTORE);
             Map<File, File> pairs = new LinkedHashMap<>();   // target → its copy
             try {
@@ -610,7 +614,7 @@ public final class SaveStore {
     /** Whether a folder holds a file anywhere below it (folders alone do not count: stage 2 leaves a as empty folders) */
     static boolean hasFiles(File d) {
         String[] l = d.list();
-        if (l == null) return false;
+        if (l == null) return d.isDirectory();   // An inaccessible folder may still hold a save.
         for (String n : l) {
             File f = new File(d, n);
             if (!Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS) || hasFiles(f)) return true;
@@ -668,8 +672,12 @@ public final class SaveStore {
     }
 
     private static void stage1(File a, File b, java.util.Set<String> keep, String rel) throws IOException {   // remove from b what a does not have
+        if (a.isDirectory() && a.list() == null) throw new IOException("cannot list " + a);
         String[] names = b.list();
-        if (names == null) return;
+        if (names == null) {
+            if (Files.isDirectory(b.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("cannot list " + b);
+            return;
+        }
         for (String n : names) {
             File pa = new File(a, n), pb = new File(b, n);
             String rr = rel.isEmpty() ? n : rel + "/" + n;
@@ -686,7 +694,10 @@ public final class SaveStore {
 
     private static void stage2(File a, File b, boolean top) throws IOException {   // move a's files over b's
         String[] names = a.list();
-        if (names == null) return;
+        if (names == null) {
+            if (Files.isDirectory(a.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("cannot list " + a);
+            return;
+        }
         for (String n : names) {
             if (top && n.equals(KEEP)) continue;
             File pa = new File(a, n), pb = new File(b, n);
