@@ -81,6 +81,16 @@ class Wiring(unittest.TestCase):
         self.assertLess(say.index('if (turnedOff)'), say.index('if (reason != null'))
         self.assertLess(say.index('if (reason != null'), say.index('if (mods > 0)'))
 
+    def test_provider_picker_uses_sheet_body_with_icons(self):
+        a = src('online/OnlineArea.java')
+        picker = a[a.index('    private static void pickProvider('):]
+        picker = picker[:picker.index('\n    }\n')]
+        self.assertIn('Sheet.Body', picker)
+        self.assertIn('PUi.sheet(', picker)
+        self.assertIn('p.iconName()', picker)
+        self.assertNotIn('.setItems(', picker)
+        self.assertFalse('.setMessage(' in picker and '.setItems(' in picker)
+
 
 if __name__ == '__main__':
     unittest.main()

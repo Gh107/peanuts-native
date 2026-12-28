@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,6 +12,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -26,6 +28,7 @@ import java.util.function.Consumer;
 
 import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
+import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
 import dev.peanuts.users.UserFace;
@@ -144,9 +147,9 @@ public final class OnlineArea {
         card.addView(sw.view);
 
         if (choices.size() > 1) {
-            PUi.Setting pick = new PUi.Setting(a, "", OnlineText.ONLINE_SERVICE, Feel.row(v -> pickProvider(a, name, titleId, choices, provider, again)))
+            PUi.Setting pick = new PUi.Setting(a, "", OnlineText.ONLINE_SERVICE, Feel.row(v -> pickProvider(a, uid, name, titleId, choices, provider, again)))
                     .value(pName).chevron(a);
-            UserFace.rowIcon(a, pick.view, "peanuts_online");
+            UserFace.rowIcon(a, pick.view, provider.iconName());
             card.addView(pick.view);
         }
 
@@ -173,19 +176,39 @@ public final class OnlineArea {
         friendsNow(a, provider, body, uid, titleId, again);
     }
 
-    private static void pickProvider(Activity a, String gameName, String titleId, List<OnlineProvider> choices, OnlineProvider current, Runnable again) {
-        String[] labels = new String[choices.size()];
-        for (int i = 0; i < choices.size(); i++) labels[i] = choices.get(i).displayName();
-        AlertDialog d = new Sheet(a).setTitle(OnlineText.ONLINE_SERVICE)
-                .setMessage(OnlineText.chooseService(gameName))
-                .setItems(labels, (x, w) -> {
-                    Feel.picked(x);
-                    OnlineProviders.selectForTitle(a, titleId, choices.get(w).id());
-                    if (!choices.get(w).id().equals(current.id()) && again != null) again.run();
-                })
-                .setNegativeButton(OnlineText.CANCEL, null).create();
-        Feel.dialog(d);
-        d.show();
+    private static void pickProvider(Activity a, String uid, String gameName, String titleId, List<OnlineProvider> choices, OnlineProvider current, Runnable again) {
+        Sheet.Body box = new Sheet.Body(a);
+        box.text(OnlineText.chooseService(gameName));
+        AlertDialog[] d = new AlertDialog[1];
+        for (OnlineProvider p : choices) {
+            boolean selected = p.id().equals(current.id());
+            OnlineAccount.State st = OnlineAccount.state(a, p, uid);
+            String sub = st.line;
+            PUi.Setting row = new PUi.Setting(a, "", p.displayName(), Feel.row(v -> {
+                if (d[0] != null) d[0].dismiss();
+                OnlineProviders.selectForTitle(a, titleId, p.id());
+                if (!selected && again != null) again.run();
+            })).value(sub);
+            UserFace.rowIcon(a, row.view, p.iconName());
+            if (selected) {
+                ImageView check = new ImageView(a);
+                Drawable icon = Icons.get(a, "check", Icons.Ink.NORMAL);
+                if (icon != null) {
+                    icon.mutate().setTint(PUi.col(a, R.color.pn_primary));
+                    check.setImageDrawable(icon);
+                }
+                check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20));
+                lp.setMarginStart(PUi.dp(a, 8));
+                row.view.addView(check, lp);
+                row.view.setContentDescription(p.displayName() + ". " + sub + ". Selected");
+            }
+            box.row(row.view);
+        }
+        d[0] = PUi.sheet(a, OnlineText.ONLINE_SERVICE, box).icon("peanuts_online").setNegativeButton(OnlineText.CANCEL, null).create();
+        Feel.dialog(d[0]);
+        d[0].show();
+        if (d[0].getWindow() != null) dev.peanuts.app.PadFocus.watch(d[0].getWindow());
     }
 
     // ---- Friends playing this game now ----
