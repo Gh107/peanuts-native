@@ -356,7 +356,7 @@ public class LibrarySettings {
 import android.app.Activity;
 class KitFile {
     static void pick(Activity a, boolean any, String title, Runnable then) { throw new IllegalStateException(); }
-    static void take(Activity a, android.net.Uri u, Runnable then) { throw new IllegalStateException(); }
+    static void take(Activity a, android.net.Uri u, Runnable then, Runnable end) { throw new IllegalStateException(); }
 }""",
     'dev/peanuts/ui/KitsUi.java': 'package dev.peanuts.ui;\nclass KitsUi { static final String UNSIGNED_WARNING = ""; }',
     'dev/peanuts/ui/Library.java': 'package dev.peanuts.ui;\nclass Library { static void kitsChanged() {} }',
@@ -364,6 +364,15 @@ class KitFile {
     'dev/peanuts/ui/ModCatalogUi.java': 'package dev.peanuts.ui;\npublic class ModCatalogUi { public static void recordShared(android.app.Activity a, String titleId, java.io.File mod) {} }',
     'dev/peanuts/build/KitsAhead.java': 'package dev.peanuts.build;\npublic class KitsAhead { public static void schedule(android.content.Context c) {} }',
     'dev/peanuts/build/ModdedBuild.java': 'package dev.peanuts.build;\npublic class ModdedBuild { public static java.util.Map<String, String> buildIds(java.io.File pack) { return new java.util.HashMap<>(); } }',
+    'dev/peanuts/app/Ui.java': """package dev.peanuts.app;
+public class Ui { public static boolean gone(android.app.Activity a) { return a.isFinishing(); } }""",
+    'dev/peanuts/app/PathUtil.java': """package dev.peanuts.app;
+import android.net.Uri;
+public class PathUtil {
+    public static String refused(Uri u) { throw new AssertionError(); }
+    public static String treeToPath(Uri u) { throw new AssertionError(); }
+    public static String documentToPath(Uri u) { return null; }   // another app's content provider
+}""",
     'dev/peanuts/app/GamePagePort.java': """package dev.peanuts.app;
 import java.util.*;
 public class GamePagePort {

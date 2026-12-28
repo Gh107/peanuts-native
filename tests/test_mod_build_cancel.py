@@ -100,6 +100,7 @@ public final class Phone {
 }''',
     'android/app/Service': '''
 public abstract class Service extends android.content.Context {
+    public void onTimeout(int startId, int type) {}
     public static final int START_NOT_STICKY = 2, START_STICKY = 1, STOP_FOREGROUND_REMOVE = 1;
     public void onCreate() {}
     public void onDestroy() {}
@@ -131,7 +132,7 @@ public class Notification {
 }''',
     'android/app/NotificationChannel': 'public class NotificationChannel { public NotificationChannel(String id, CharSequence name, int importance) {} }',
     'android/app/NotificationManager': '''public class NotificationManager { public static final int IMPORTANCE_LOW = 2;
-    public void createNotificationChannel(NotificationChannel c) {} public void notify(int id, Notification n) {} }''',
+    public void createNotificationChannel(NotificationChannel c) {} public void cancel(int id) {} public void notify(int id, Notification n) {} }''',
     'android/app/PendingIntent': '''public class PendingIntent { public static final int FLAG_IMMUTABLE = 1, FLAG_UPDATE_CURRENT = 2;
     public static PendingIntent getService(android.content.Context c, int r, android.content.Intent i, int f) { return null; }
     public static PendingIntent getActivity(android.content.Context c, int r, android.content.Intent i, int f) { return null; } }''',
@@ -249,14 +250,59 @@ public class JSONObject {
 }''',
     'dev/peanuts/app/BuildConfig': 'public final class BuildConfig { public static final String VERSION_NAME = "0.1.10"; public static final int VERSION_CODE = 1;\n'
         + '\n'.join(f'    public static final {t} {n} = {CONFIG.get(n, "false" if t == "boolean" else chr(34) * 2)};' for t, n in GRADLE) + ' }',
-    'dev/peanuts/app/Profile': 'final class Profile { String name; int shaderTotal; static Profile of(String id) { return null; } static String versionName(long v) { return String.valueOf(v); } }',
-    'dev/peanuts/app/Prefs': '''import android.content.*; final class Prefs { static SharedPreferences open(Context c, String n) { throw new IllegalStateException("a build with mods is never remembered"); }
-    static String buildTag(Context c) { return "test"; } }''',
-    'dev/peanuts/app/Pack': 'import java.io.File; final class Pack { static boolean guestVulkan(String id) { return false; } static String titleIdOf(File game) { return "0100000000010000"; } }',
+    'dev/peanuts/app/Profile': 'public final class Profile { public String name, titleId; public int shaderTotal; public static Profile[] otherPrograms(String id) { return new Profile[0]; } public static Profile of(String id) { return null; } public static String versionName(long v) { return String.valueOf(v); } }',
+    'dev/peanuts/app/Prefs': '''import android.content.*; public final class Prefs { public static SharedPreferences open(Context c, String n) { throw new IllegalStateException("a build with mods is never remembered"); }
+    public static String gameEnv(Context c, String id) { throw new AssertionError(); }
+    public static void gameEnv(Context c, String id, String text) { throw new AssertionError(); }
+    public static String buildTag(Context c) { return "test"; } }''',
+    'dev/peanuts/app/Pack': '''import java.io.File; public final class Pack { public String name, titleId; public boolean simulated;
+    public static Pack read(File dir) throws java.io.IOException { return null; }
+    public static java.util.List<String> nupMembers(File f) { return java.util.List.of(); }
+    public static boolean guestVulkan(String id) { return false; } public static String titleIdOf(File game) throws java.io.IOException { return "0100000000010000"; } }''',
     'dev/peanuts/app/DumpCheck': '''import java.io.File;
-final class DumpCheck {
-    static final class Result { File dump, work; String titleId, error; long version; int program; boolean untested; }
-    static Result check(File dump, boolean needFree, boolean anyBuild) { Result r = new Result(); r.dump = dump; r.work = new File("normal-work"); r.titleId = Pack.titleIdOf(dump); return r; }
+public final class DumpCheck {
+    public static final class Result { File dump, work; String titleId, error; long version; int program; boolean untested; }
+    public static File workOf(File dump, String id) { return new File("normal-work"); }
+    public static Result checkProgram(File dump, int n, boolean free) { throw new AssertionError(); }
+    public static Result check(File dump, boolean needFree, boolean anyBuild) { Result r = new Result(); r.dump = dump; r.work = new File("normal-work"); r.titleId = "0100000000010000"; return r; }
+}''',
+
+    'dev/peanuts/app/CpuCores': 'public class CpuCores { public static int shaderWorkers() { return 4; } }',
+    'dev/peanuts/app/Updater': 'public class Updater { public static boolean available(android.content.Context c) { return false; } }',
+    'dev/peanuts/app/GameList': 'public class GameList { public static boolean samePath(String a, String b) { return a.equals(b); } }',
+    'dev/peanuts/app/Game': '''import android.content.Context;
+public class Game {
+    public String titleId, name, gameDir, packDir;
+    public Game(String id, String n, String dump, String pack) { throw new AssertionError(); }
+    public static Game[] load(Context c) { return new Game[0]; }
+    public static void put(Context c, Game g) { throw new AssertionError(); }
+}''',
+    'dev/peanuts/app/AppStorage': '''public class AppStorage {
+    public static java.io.File pack(android.content.Context c, String id) { throw new AssertionError(); }
+}''',
+    'dev/peanuts/app/Folders': '''import android.content.Context;
+import java.io.File;
+public class Folders {
+    public static File packFor(Context c, File game, String id) { throw new AssertionError(); }
+    public static String pickedPack(Context c, String id) { throw new AssertionError(); }
+    public static void pickedPack(Context c, String id, String path) { throw new AssertionError(); }
+}''',
+    'dev/peanuts/app/Nup': '''public class Nup {
+    public static class Pkg { public int kind; public long titleId, version; }
+    public Pkg[] packages;
+    public static Nup open(java.io.File file) throws java.io.IOException { throw new AssertionError(); }
+}''',
+    'dev/peanuts/app/Ondevice': '''public class Ondevice {
+    public static class Panel {
+        public static Job programDue(DumpCheck.Result r, android.content.Context c) { throw new AssertionError(); }
+    }
+}''',
+    'dev/peanuts/app/PackCheck': '''import android.content.Context;
+import java.io.File;
+public class PackCheck {
+    public static String blocking(Context c, Pack p, File dump) { throw new AssertionError(); }
+    public static boolean code(Context c, Pack p, File dump) { throw new AssertionError(); }
+    public static String shaders(File dir, String id) { throw new AssertionError(); }
 }''',
     'dev/peanuts/build/BuildPipeline': '''final class BuildPipeline { static void told() {} static void heatPaused(String t) {} static void prepareStage(int si, long d, long t) {}
     static void recordMods(int id, String t, String n, long at, boolean ok, String m, String code) {} static String endChannel(android.app.NotificationManager nm, String c, boolean byUser) { return c; } }''',
