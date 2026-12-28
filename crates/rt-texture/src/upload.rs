@@ -156,6 +156,47 @@ impl Bands {
         (at, len.saturating_sub(at).min(self.bytes))
     }
 
+    /// Scan only bands touching the dirty byte bounds, testing each whole band
+    /// once. Keep the same staging limit as run(), without a state vector.
+    pub fn dirty_runs(
+        &self,
+        len: u64,
+        bounds: std::ops::Range<u64>,
+        mut dirty: impl FnMut(u64, u64) -> bool,
+    ) -> impl Iterator<Item = (u32, u32)> {
+        let bytes = if self.bytes == 0 {
+            len.max(1)
+        } else {
+            self.bytes
+        };
+        let end = bounds.end.min(len).div_ceil(bytes).min(u64::from(self.n)) as u32;
+        let mut next = if bounds.is_empty() || bounds.start >= len {
+            end
+        } else {
+            (bounds.start / bytes).min(u64::from(end)) as u32
+        };
+        let band = self.rows as usize * self.pitch;
+        std::iter::from_fn(move || {
+            let mut first = None;
+            while next < end {
+                let k = next;
+                if let Some(start) = first
+                    && (k + 1 - start) as usize * band > RUN.max(band)
+                {
+                    return Some((start, k));
+                }
+                next += 1;
+                let (at, n) = self.range(k, len);
+                if dirty(at, n) {
+                    first.get_or_insert(k);
+                } else if let Some(start) = first {
+                    return Some((start, k));
+                }
+            }
+            first.map(|start| (start, end))
+        })
+    }
+
     /// The end of the run of bands in one state that starts at `k`: at most 16 MiB of blocks.
     pub fn run(&self, states: &[u8], k: u32) -> u32 {
         let band = self.rows as usize * self.pitch;
@@ -577,6 +618,47 @@ mod tests {
         assert_eq!(rows(row - 1, 3 * row), Some((0, 3)));
         // past the last row: all of them
         assert_eq!(rows(5000 * row, 5001 * row), Some((0, 4096)));
+    }
+
+    #[test]
+    fn dirty_runs_match_the_full_band_scan() {
+        for bytes in [0, 512, 2 << 20, 32 << 20] {
+            let bands = Bands {
+                rows: 1,
+                bytes,
+                n: if bytes == 0 { 1 } else { 32 },
+                down: 32,
+                pitch: bytes as usize,
+            };
+            let len = if bytes == 0 { 4096 } else { 32 * bytes - 1 };
+            for lo in [0, 1, len / 3, len - 1, len] {
+                for hi in [lo, lo + 1, len, len + 1] {
+                    for mask in [0, 1, 0x55555555, 0xf1c00fff, u32::MAX] {
+                        let mut states = [0u8; 32];
+                        for k in 0..bands.n {
+                            let (at, n) = bands.range(k, len);
+                            states[k as usize] = u8::from(
+                                lo < hi && at < hi && at + n > lo && mask & (1u32 << k) != 0,
+                            );
+                        }
+                        let mut expected = Vec::new();
+                        let mut k = 0;
+                        while k < bands.n {
+                            let end = bands.run(&states, k);
+                            if states[k as usize] != 0 {
+                                expected.push((k, end));
+                            }
+                            k = end;
+                        }
+                        let runs = bands.dirty_runs(len, lo..hi, |at, n| {
+                            assert!(n > 0 && at < hi && at + n > lo);
+                            mask & (1u32 << (at / bytes.max(1))) != 0
+                        });
+                        assert_eq!(runs.collect::<Vec<_>>(), expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

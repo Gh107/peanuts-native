@@ -164,7 +164,6 @@ impl Tex {
     ) -> Option<u64> {
         let (d, l) = (&t.d, &im.L);
         let mut bytes = 0;
-        let mut states = Vec::new();
         for level in 0..im.levels {
             let shape = LevelShape::new(im, d, level);
             // image level 0 is texture level `base`, a soft texture's
@@ -175,25 +174,13 @@ impl Tex {
                 if len == 0 || start + len <= lo || start >= hi {
                     continue;
                 }
-                states.clear();
-                states.extend((0..bands.n).map(|k| {
-                    let (at, n) = bands.range(k, len);
-                    let at = start + at;
-                    if n == 0 || at + n <= lo || at >= hi {
-                        return 0;
-                    }
-                    let page = t.mem.wrapping_add(at as usize).cast();
+                let bounds = lo.saturating_sub(start)..hi - start;
+                let runs = bands.dirty_runs(len, bounds, |at, n| {
+                    let page = t.mem.wrapping_add((start + at) as usize).cast();
                     // SAFETY: the span the image keeps.
-                    let new = unsafe { pn_mem_dirty_since_span(im.span, page, n as usize, stamp) };
-                    u8::from(new != 0)
-                }));
-                let mut next = 0;
-                while next < bands.n {
-                    let (k, end) = (next, bands.run(&states, next));
-                    next = end;
-                    if states[k as usize] == 0 {
-                        continue;
-                    }
+                    unsafe { pn_mem_dirty_since_span(im.span, page, n as usize, stamp) != 0 }
+                });
+                for (k, end) in runs {
                     let (y0, y1) = bands.block_rows(k, end);
                     let size = (y1 - y0) as usize * shape.image.pitch;
                     let s = self.scratch(size, 16)?;
