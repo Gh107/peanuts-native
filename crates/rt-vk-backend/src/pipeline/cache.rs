@@ -48,6 +48,8 @@ const FEW: u64 = 32;
 /// all the time, and at most [`LONGEST_GAP`] seconds.
 const GAP: u32 = 4;
 const LONGEST_GAP: u64 = 600;
+/// Seconds from one save to the next while memory is tight: see [`paced_wait`].
+const PRESSURE_GAP: u64 = 60;
 const INCOMPLETE: c_int = 5;
 const OUT_OF_HOST_MEMORY: c_int = -1;
 const UNKNOWN: c_int = -13;
@@ -131,8 +133,8 @@ struct Cache {
     gap: AtomicU64,
     /// A slow pipeline waits for its save: one refused for now is made as soon as it may be, by whoever asks next.
     slow: AtomicBool,
-    /// Tracks whether a non-forced save was deferred while memory pressure was elevated.
-    deferred_pressure: AtomicBool,
+    /// The saves are [`PRESSURE_GAP`] apart for now (only for the log).
+    under_pressure: AtomicBool,
     saved_made: AtomicU64,
     saved_at: AtomicU64,
     spent: AtomicU64,
@@ -231,7 +233,7 @@ impl Cache {
             hurry: AtomicU32::new(0),
             gap: AtomicU64::new(0),
             slow: AtomicBool::new(false),
-            deferred_pressure: AtomicBool::new(false),
+            under_pressure: AtomicBool::new(false),
             saved_made: AtomicU64::new(0),
             saved_at: AtomicU64::new(0),
             spent: AtomicU64::new(0),
@@ -631,19 +633,14 @@ impl Cache {
             programs::reclaim(t);
         }
         if how != 1 {
-            // Defer mid-gameplay cache saves while memory pressure is elevated (psi/avail Tight or Critical).
-            // Forced saves (how == 1: pause/idle/exit) always flush immediately.
             let trim = rt_gpu_hal::pn_hal_live_cache_trim();
-            if should_defer_save(how, trim) {
-                if !self.deferred_pressure.swap(true, Relaxed) {
-                    log(&format!(
-                        "pipeline cache: deferring mid-gameplay save while memory pressure is elevated (trim={trim})"
-                    ));
-                }
-                return;
-            }
-            if self.deferred_pressure.swap(false, Relaxed) {
-                log("pipeline cache: memory pressure eased; resuming deferred save");
+            if self.under_pressure.swap(trim >= 1, Relaxed) != (trim >= 1) {
+                log(&match trim {
+                    0 => "pipeline cache: memory is no longer tight, saves as usual".to_string(),
+                    _ => format!(
+                        "pipeline cache: memory is tight (trim={trim}), saves at least {PRESSURE_GAP} s apart"
+                    ),
+                });
             }
             let (made, saved) = (self.made(), self.saved_made.load(Relaxed));
             if made == saved && !programs::due() && !pn_prewarm_due() {
@@ -661,7 +658,7 @@ impl Cache {
             if !slow && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
                 wait = wait.max(every_big);
             }
-            let wait = (wait as u64).max(self.gap.load(Relaxed));
+            let wait = paced_wait(wait as u64, self.gap.load(Relaxed), trim);
             if t - self.saved_at.load(Relaxed) < wait * 1_000_000_000 {
                 return;
             }
@@ -704,10 +701,16 @@ impl Cache {
     }
 }
 
-/// Whether a pipeline cache save should be deferred under memory pressure.
-/// Forced saves (`how == 1`, e.g. pause/idle/exit) are never deferred.
-fn should_defer_save(how: i32, mem_pressure_trim: u8) -> bool {
-    how != 1 && mem_pressure_trim >= 1
+/// Seconds between two saves in play: what was asked for, no less than the gap after a long write, and [`PRESSURE_GAP`]
+/// while memory is tight. Never "not at all": on a phone with 8 GB it can stay tight for as long as a game runs, and a
+/// crash, a lost GPU or Android's low-memory killer then costs every pipeline made since.
+fn paced_wait(asked: u64, gap: u64, trim: u8) -> u64 {
+    let wait = asked.max(gap);
+    if trim >= 1 {
+        wait.max(PRESSURE_GAP)
+    } else {
+        wait
+    }
 }
 
 /// The driver's cache, 0: pipelines are built without.
@@ -927,16 +930,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defer_save_skips_mid_gameplay_under_pressure_but_flushes_forced() {
-        assert!(!should_defer_save(0, 0));
-        assert!(!should_defer_save(2, 0));
-        assert!(should_defer_save(0, 1));
-        assert!(should_defer_save(0, 2));
-        assert!(should_defer_save(2, 1));
-        assert!(should_defer_save(2, 2));
-        assert!(!should_defer_save(1, 0));
-        assert!(!should_defer_save(1, 1));
-        assert!(!should_defer_save(1, 2));
+    fn tight_memory_spaces_the_saves_and_never_stops_them() {
+        assert_eq!(paced_wait(20, 0, 0), 20);
+        assert_eq!(paced_wait(3, 45, 0), 45);
+        for trim in 1..=2 {
+            assert_eq!(paced_wait(3, 0, trim), PRESSURE_GAP);
+            assert_eq!(paced_wait(20, 45, trim), PRESSURE_GAP);
+            assert_eq!(paced_wait(PRESSURE_GAP + 30, 0, trim), PRESSURE_GAP + 30);
+        }
     }
 
     #[test]
