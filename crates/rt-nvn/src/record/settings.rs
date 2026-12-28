@@ -278,6 +278,28 @@ unsafe extern "C" fn set_conservative_raster_enable(_: &mut PnNvnCommandBuffer, 
     }
 }
 
+unsafe extern "C" fn set_conservative_raster_dilate(_: &mut PnNvnCommandBuffer, dilate: f32) {
+    if dilate != 0.0 {
+        log_first!(
+            1,
+            "[nvn] SetConservativeRasterDilate {dilate}: ignored by the host for now"
+        );
+    }
+}
+
+unsafe extern "C" fn set_subpixel_precision_bias(
+    _: &mut PnNvnCommandBuffer,
+    x_bits: c_int,
+    y_bits: c_int,
+) {
+    if x_bits != 0 || y_bits != 0 {
+        log_first!(
+            1,
+            "[nvn] SetSubpixelPrecisionBias {x_bits},{y_bits}: ignored by the host for now"
+        );
+    }
+}
+
 /// On the Switch the bound depth target is decompressed in place so that it can be sampled (no public NVN text; from the name and
 /// from Ys X: Nordics, which calls it about 2.6 times a second from the title on). The host keeps no compressed depth: a draw
 /// that samples a depth target comes after the pass that wrote it by the replay's barriers. Before, a red "unimplemented" line
@@ -324,7 +346,59 @@ pub(super) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnCommandBufferSetPointSize" => set_point_size,
     c"nvnCommandBufferSetSampleMask" => set_sample_mask,
     c"nvnCommandBufferSetConservativeRasterEnable" => set_conservative_raster_enable,
+    c"nvnCommandBufferSetConservativeRasterDilate" => set_conservative_raster_dilate,
+    c"nvnCommandBufferSetSubpixelPrecisionBias" => set_subpixel_precision_bias,
     c"nvnCommandBufferResolveDepthBuffer" => resolve_depth_buffer,
     c"nvnCommandBufferSaveZCullData" => zcull_data,
     c"nvnCommandBufferRestoreZCullData" => zcull_data,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conservative_raster_dilate_and_subpixel_bias_are_registered_noops() {
+        let mut buf = [0u8; 256];
+        let mut cmd = PnNvnCommandBuffer {
+            magic: 0,
+            recording: 1,
+            cur: buf.as_mut_ptr(),
+            nvn_flag10: 0,
+            end: buf.as_mut_ptr().wrapping_add(buf.len()),
+            begin: buf.as_mut_ptr(),
+            cb: ptr::null_mut(),
+            cb_data: ptr::null_mut(),
+            dev: ptr::null_mut(),
+            used: 0,
+            tex_base: 0,
+            samp_base: 0,
+            ctl_size: 0,
+            copy_row: 0,
+            copy_img: 0,
+            mem_size: 0,
+            cb_disabled: 0,
+        };
+        let find = |want: &std::ffi::CStr| {
+            TABLE
+                .iter()
+                // SAFETY: TABLE names are static NUL-terminated C strings.
+                .find(|e| unsafe { std::ffi::CStr::from_ptr(e.name) } == want)
+                .unwrap_or_else(|| panic!("{want:?} registered"))
+        };
+        let dilate = find(c"nvnCommandBufferSetConservativeRasterDilate");
+        let bias = find(c"nvnCommandBufferSetSubpixelPrecisionBias");
+        // SAFETY: exact function pointer signatures in TABLE match nvn_protos.h.
+        unsafe {
+            let f_dilate: unsafe extern "C" fn(&mut PnNvnCommandBuffer, f32) =
+                std::mem::transmute(dilate.call);
+            let f_bias: unsafe extern "C" fn(&mut PnNvnCommandBuffer, c_int, c_int) =
+                std::mem::transmute(bias.call);
+            f_dilate(&mut cmd, 0.0);
+            f_dilate(&mut cmd, 0.5);
+            f_bias(&mut cmd, 0, 0);
+            f_bias(&mut cmd, 2, 1);
+        }
+        assert_eq!(cmd.cur, cmd.begin);
+    }
+}

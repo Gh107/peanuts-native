@@ -133,7 +133,13 @@ def capture(read, new: bool) -> str:
 
 
 def device_info(read, new: bool) -> str:
-    return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', whole(read(f'{NVN}/nvn_device.c')))
+    text = whole(read(f'{NVN}/nvn_device.c'))
+    if not new:
+        # Match nvn.rs ITEMS[0x60..0x62] (DEBUG_GROUPS_MAX_DOMAIN_ID = 65535, EVENTS_SUPPORT_REDUCTION_OPERATIONS = 1)
+        was = '    [0x5D] = 4096, [0x5E] = 128, [0x5F] = 4096,'
+        assert text.count(was) == 1, was
+        text = text.replace(was, '    [0x5D] = 4096, [0x5E] = 128, [0x5F] = 4096, [0x60] = 65535, [0x61] = 1,')
+    return re.sub(r'(?m)^__attribute__\(\(weak\)\) int dm_.*\n', '', text)
 
 
 # the C, and the arguments of each run

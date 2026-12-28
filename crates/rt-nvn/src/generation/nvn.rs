@@ -7,8 +7,10 @@ use crate::device_info::{PnNvnDeviceFrom, PnNvnVersion};
 
 /// Measured on Tegra X1 (nnheaders `nvn_DeviceConstantsNX.h`, obtained by calling `nvnDeviceGetInteger` item by item on
 /// SMO). 0x5F, the separate sampler bindings, is not in that table: 4096 as the sampler pool limit, unverified.
+/// 0x60 (`DEBUG_GROUPS_MAX_DOMAIN_ID`) and 0x61 (`EVENTS_SUPPORT_REDUCTION_OPERATIONS`) match `nvn2.rs` (and `syncs.rs`
+/// supports `NVN_EVENT_SIGNAL_MODE_ADD`).
 #[rustfmt::skip]
-const ITEMS: [i32; 0x60] = [
+const ITEMS: [i32; 0x62] = [
     /* 0x00 */ 55, 15, 14, 65536, 256, 8, 16, 4,
     /* 0x08 */ 16, 32, 16, 4, 4, 4, 16, 32,
     /* 0x10 */ 32, 256, 256, 4, 8, 512, 256, 2,
@@ -21,6 +23,7 @@ const ITEMS: [i32; 0x60] = [
     /* 0x48 */ 1, 1, 1, 1, 1, 16, 1024, 32,
     /* 0x50 */ 4096, 65536, 65536, 256, 16384, 262144, 4096, 1,
     /* 0x58 */ 4, 2, 0, 4096, 16384, 4096, 128, 4096,
+    /* 0x60 */ 65535, 1,
 ];
 
 pub(super) static NVN: Generation = Generation {

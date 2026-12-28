@@ -158,8 +158,12 @@ mod tests {
             pn_nvn_device_info(0xAA, true).from,
             PnNvnDeviceFrom::Unknown
         );
+        let d60 = pn_nvn_device_info(0x60, false);
+        assert_eq!((d60.from, d60.value), (PnNvnDeviceFrom::Table, 65535));
+        let d61 = pn_nvn_device_info(0x61, false);
+        assert_eq!((d61.from, d61.value), (PnNvnDeviceFrom::Table, 1));
         assert_eq!(
-            pn_nvn_device_info(0x60, false).from,
+            pn_nvn_device_info(0x62, false).from,
             PnNvnDeviceFrom::Unknown
         );
     }
