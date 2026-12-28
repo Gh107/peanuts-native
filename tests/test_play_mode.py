@@ -79,8 +79,8 @@ class Wiring(unittest.TestCase):
         resume = m[m.index('    @Override protected void onResume() {'):]
         self.assertIn('dev.peanuts.play.PlayMode.renew(this);', resume[:resume.index('\n    }\n')])
         p = src(PLAY)
-        self.assertIn('p.prepare(', method(p, '    public static void renew(Context c) {') + p[p.index('    private static void renew(Context c, OnlineProvider p, List<String> uids, int i)'):])
-        self.assertIn('renew(a);', method(p, '    public static void launching(Activity a, String titleId) {'))
+        self.assertIn('p.prepare(', method(p, '    public static void renew(Context c) {') + p[p.index('    private static void renew(Context c, OnlineProvider p, List<String> uids, int i, String titleId)'):])
+        self.assertIn('renew(a, titleId);', method(p, '    public static void launching(Activity a, String titleId) {'))
         self.assertNotIn('prepare(', method(p, '    public static boolean hold(Activity a, String titleId, TextView note, Runnable again) {'), "the game's process only reads")
 
 
