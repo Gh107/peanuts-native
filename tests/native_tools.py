@@ -50,12 +50,13 @@ def host_hal_lib() -> Path:
     return ROOT / "crates" / target / "debug/librt_host.a"
 
 
-def c_host_lib(crate: str) -> Path:
-    """One runtime crate as a static library with the parts that call back into the C host (its feature c-host), which librt_host.a has on Android only"""
+def c_host_lib(crate: str, feature: str = "c-host") -> Path:
+    """One runtime crate as a static library with the parts that call back into the C host (the feature), which librt_host.a has on Android only"""
     if not HOST_CC or not shutil.which("cargo") or os.name == "nt":
         raise unittest.SkipTest("this comparison needs a C compiler, cargo and fork")
-    subprocess.run(["cargo", "rustc", "-p", crate, "--locked", "--features", "c-host", "--crate-type", "staticlib"], cwd=ROOT / "crates", check=True)
-    target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+    # Parallel comparisons of different features otherwise overwrite the same archive.
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / feature
+    subprocess.run(["cargo", "rustc", "--target-dir", str(target), "-p", crate, "--locked", "--features", feature, "--crate-type", "staticlib"], cwd=ROOT / "crates", check=True)
     return ROOT / "crates" / target / f"debug/lib{crate.replace('-', '_')}.a"
 
 

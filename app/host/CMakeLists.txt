@@ -88,6 +88,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_fontll_force,-u,pn_fontll_init) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input

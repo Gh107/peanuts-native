@@ -1,0 +1,47 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn5codec19HardwareOpusDecoder8FinalizeEv)			moved	crates/rt-horizon/src/host_os/opus.rs::class_finalize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec19HardwareOpusDecoderC1Ei)			moved	crates/rt-horizon/src/host_os/opus.rs::construct	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::finalize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec29InitializeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEiiNS_8TimeSpanEPNS0_30HardwareOpusDecoderManagerTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::initialize_decoder	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec30HardwareOpusMultiStreamDecoderC1Ei)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_construct	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec34FinalizeHardwareOpusDecoderManagerEPNS0_30HardwareOpusDecoderManagerTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::finalize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec35ResetHardwareOpusMultiStreamDecoderEPNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_reset	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEii)			moved	crates/rt-horizon/src/host_os/opus.rs::work_size_sdk11	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii)			moved	crates/rt-horizon/src/host_os/opus.rs::work_size	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec36InitializeHardwareOpusDecoderManagerEPNS0_30HardwareOpusDecoderManagerTypeEPNS_2os15SystemEventTypeEiiNS_8TimeSpanEiiPvm)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::initialize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec38FinalizeHardwareOpusMultiStreamDecoderEPNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_finalize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec40InitializeHardwareOpusMultiStreamDecoderEPNS0_34HardwareOpusMultiStreamDecoderTypeEiiiiPKhPvmi)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_initialize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec43GetHardwareOpusDecoderManagerWorkBufferSizeEiiNS_8TimeSpanEii)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::work_size	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec43GetHardwareOpusMultiStreamDecoderSampleRateEPKNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_sample_rate	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec44DecodeOpusMultiStreamInterleavedWithHardwareEPNS0_34HardwareOpusMultiStreamDecoderTypeEPmPiPsmPKvm)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_decode	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec45GetHardwareOpusMultiStreamDecoderChannelCountEPKNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_channel_count	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec46GetHardwareOpusDecoderManagerFreeIoBufferCountEPKNS0_30HardwareOpusDecoderManagerTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::free_buffers	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec47GetHardwareOpusDecoderWaitingDecodeRequestCountEPKNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::waiting	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec47GetHardwareOpusMultiStreamDecoderProcessingTimeEPKNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_processing_time	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec47GetHardwareOpusMultiStreamDecoderWorkBufferSizeEiiii)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_work_size	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec47GetHardwareOpusMultiStreamDecoderWorkBufferSizeEiiiii)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_work_size_sdk12	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec49GetHardwareOpusDecoderCompletedDecodeRequestCountEPKNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::completed	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec49GetHardwareOpusDecoderExecutingDecodeRequestCountEPKNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::executing	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec49GetHardwareOpusMultiStreamDecoderTotalStreamCountEPKNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_stream_count	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE(_ZN2nn5codec50GetHardwareOpusMultiStreamDecoderStereoStreamCountEPKNS0_34HardwareOpusMultiStreamDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::multi_stereo_count	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec24ResetHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::reset	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec29InitializeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEiiPvmi)			moved	crates/rt-horizon/src/host_os/opus.rs::initialize	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::sample_rate	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec33DecodeOpusInterleavedWithHardwareEPNS0_23HardwareOpusDecoderTypeEPmPiPsmPKvm)			moved	crates/rt-horizon/src/host_os/opus.rs::decode	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec34ExecuteHardwareOpusDecoderDecodingEPNS0_30HardwareOpusDecoderManagerTypeE)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::execute	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec34GetHardwareOpusDecoderChannelCountEPKNS0_23HardwareOpusDecoderTypeE)			moved	crates/rt-horizon/src/host_os/opus.rs::channel_count	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec36EnqueueOpusDataToHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEPmPKvm)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::enqueue	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	HLE_FORCE_BIG(_ZN2nn5codec48DequeuePcmInterleavedDataFromHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEPiPsm)			moved	crates/rt-horizon/src/host_os/opus/manager.rs::dequeue	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_count			moved	crates/rt-horizon/src/host_os/opus/manager.rs::requests	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_dec_clear			moved	crates/rt-horizon/src/host_os/opus/manager.rs::clear	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_dec_of			moved	crates/rt-horizon/src/host_os/opus/manager.rs::managed	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_fn			gone			replaced by the macro sdk! of host_os/opus.rs, which looks a function up once
+function	opus_free_list			gone			replaced by the VecDeque of a decoder's requests
+function	opus_mdec_find			moved	crates/rt-horizon/src/host_os/opus/manager.rs::managed	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_mgr_dec_fini			moved	crates/rt-horizon/src/host_os/opus/manager.rs::finalize_decoder	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_mgr_dec_reset			moved	crates/rt-horizon/src/host_os/opus/manager.rs::reset_decoder	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_mgr_of			moved	crates/rt-horizon/src/host_os/opus/manager.rs::manager	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	opus_soft			moved	crates/rt-horizon/src/host_os/opus.rs::with_sdk	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	popus_game			moved	crates/rt-horizon/src/host_os/opus.rs::find_game_opus	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	popus_of			moved	crates/rt-horizon/src/host_os/opus.rs::decoder	tests/test_opus_old_c.py::test_same_as_the_old_c	
+function	popus_on			moved	crates/rt-horizon/src/host_os/opus.rs::game_opus	tests/test_opus_old_c.py::test_same_as_the_old_c	

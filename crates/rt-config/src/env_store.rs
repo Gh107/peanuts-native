@@ -396,6 +396,17 @@ pub fn game_env() -> Option<&'static CStr> {
     pn_env_get("DM_GAME_ENV")
 }
 
+/// `DM_OPUS_SDK`: the hardware Opus decoder's packets go to the SDK's decoder, not to the game's libopus (`rt-horizon`
+/// `host_os/opus.rs`).
+pub fn opus_from_sdk() -> bool {
+    switch("DM_OPUS_SDK") == Some(true)
+}
+
+/// `DM_OPUS_DUMP`: the file that gets each decode of the hardware Opus decoder's C interface.
+pub fn opus_dump() -> Option<String> {
+    get_var("DM_OPUS_DUMP")
+}
+
 /// `DM_ALLOC_BIG_ALIGN` (`rt-memory` `sa_align`).
 pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")

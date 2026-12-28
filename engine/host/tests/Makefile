@@ -128,7 +128,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 # Android (PN_ASIF) with the real platform layer beside them (PLAT_LIB) and runs them in `run`, each even when one before it failed; any other computer leaves them out
 # and says so. A test's own definitions are taken before PLAT_LIB's (muldefs). CI's arm64 runner is where they run (rust-core.yml "C host tests").
 ARM64 = $(filter aarch64,$(shell uname -m))
-ARM64_T = t_account t_bigstack t_condvar t_condvar_old t_diag_dedup t_fpslock t_fs_commit_list t_fs_directory t_heap_size t_language t_net_bigstack t_nfc t_notify_sched t_nro t_oe t_opus_hw t_pctl t_pollwait t_preempt t_resolution t_shared_font t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_swkbd t_symbols t_system_event t_thread_leak t_time t_ue_heap_alignment
+ARM64_T = t_account t_bigstack t_condvar t_condvar_old t_diag_dedup t_fpslock t_fs_commit_list t_fs_directory t_heap_size t_language t_net_bigstack t_nfc t_notify_sched t_nro t_oe t_pctl t_pollwait t_preempt t_resolution t_shared_font t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_swkbd t_symbols t_system_event t_thread_leak t_time t_ue_heap_alignment
 # Built, but not run: t_pollwait counts a back-off too early on Linux (the test or the host, not known yet), t_preempt was not done after a minute, t_svc_memory_dirty wants
 # a computer with 16 KiB pages
 ARM64_OPEN = t_pollwait t_preempt t_svc_memory_dirty
@@ -332,9 +332,6 @@ $(B)/t_diag_dedup: t_diag_dedup.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/
 .PHONY: nfc
 nfc: $(B)/t_nfc
 	$(B)/t_nfc
-$(B)/t_opus_hw: t_opus_hw.c ../hle_codec.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(GINC) -o $@ t_opus_hw.c $(call RT_LINK,scheduler) $(PLAT_LIB)
-
 $(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -fsanitize=address,undefined -I.. $(GINC) -o $@ t_language.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)

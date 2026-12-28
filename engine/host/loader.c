@@ -396,7 +396,7 @@ static unsigned relr_apply(module_t *m, uint64_t relr, uint64_t relrsz, uint64_t
 // the one exception to Horizon's binding in bind_sym. The sdk's private libopus (functions renamed nncodecLibopus_*) keeps its constant tables under libopus's
 // plain names (eMeans, tf_select_table, silk_*). A game that links its own libopus defines the same names, and by load order the sdk's decoder would read the game's
 // tables, another build's layout (Minecraft Dungeons' main is floating point: a 100-byte eMeans against the sdk's 25): decoded 10-20 dB low, small and muffled. On the
-// console that decoder never runs (the hwopus service decodes); hle_codec.c decodes with it in place of the service, so these tables bind to the sdk's own copy.
+// console that decoder never runs (the hwopus service decodes); rt-horizon host_os/opus.rs decodes with it in place of the service, so these tables bind to the sdk's own copy.
 // Only data objects in the sdk's read-only segment, so no other binding changes (docs/reference/audio.md#the-sdks-opus-decoder-read-the-games-libopus-tables)
 static int sdk_libopus_table(module_t *m, const Elf64_Sym *s, uint64_t self) {
     static int has_libopus = -1;

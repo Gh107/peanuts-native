@@ -1,0 +1,23 @@
+kind	name	function	commit	fate	where	test	why
+function	guest_sym			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	hle_bind_system_event			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	hle_signal_system_event_binding			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	hle_system_event_binding			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	main			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	module_of			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	objmap_del			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	objmap_get			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	objmap_put			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	p_ctl			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	p_dec			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	p_init			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	p_size			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	plain_case			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	plain_sym			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_ch			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_decode			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_fini			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_init			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_rate			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_reset			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C
+function	s_wsize			gone			replaced by tests/test_opus_old_c.py, which has its cases against the old C

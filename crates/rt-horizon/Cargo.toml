@@ -20,3 +20,5 @@ libc = "0.2"
 c-host = []
 # Only t_mod supplies the host and renderer callbacks on desktop.
 mod-host = []
+# and host_os/opus.rs, whose comparison brings the C it calls
+c-opus = []

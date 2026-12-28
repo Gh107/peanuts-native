@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the host gives every module of the game beside the services: the guest object table ([`objmap`]), the clocks and the
-//! suspended application ([`guest_clock`]), the entropy ([`entropy`]) and the environment ([`game_env`]).
+//! suspended application ([`guest_clock`]), the entropy ([`entropy`]), the environment ([`game_env`]) and the
+//! hardware Opus decoders ([`opus`]).
 //!
 //! It calls back into the C host, and C calls it by the names `dm.h` declares. Only the Android host holds it: the host
 //! tests bring clocks and tables of their own under the same names. The feature `c-host` links it for the comparison with
@@ -11,6 +12,7 @@ mod game_env;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod glslc;
+#[cfg(any(target_os = "android", feature = "c-host"))]
 mod guest_clock;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
@@ -20,12 +22,22 @@ mod mii;
 mod nvdrv;
 mod objmap;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-opus"))]
+mod opus;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
 
-use std::ffi::{c_char, c_int, c_void};
+#[cfg(any(target_os = "android", feature = "c-host"))]
+use std::ffi::c_int;
+use std::ffi::{c_char, c_void};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+unsafe extern "C" {
+    fn guest_sym(name: *const c_char) -> *mut c_void;
+}
+
+#[cfg(any(target_os = "android", feature = "c-host"))]
 unsafe extern "C" {
     /// `plat.h`: the monotonic clock in its own unit.
     safe fn plat_abs_time() -> u64;
@@ -34,7 +46,6 @@ unsafe extern "C" {
     safe fn crash_watch_frame();
     /// `loader.c`: whether the SDK was built for the Switch 2.
     safe fn dm_sdk_ounce() -> c_int;
-    fn guest_sym(name: *const c_char) -> *mut c_void;
     // hle_thread.c
     safe fn dm_guest_clock_advanced();
     safe fn pn_in_host_work() -> c_int;
