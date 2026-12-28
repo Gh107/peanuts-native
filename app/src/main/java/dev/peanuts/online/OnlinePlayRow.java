@@ -10,12 +10,14 @@ import java.util.Map;
 /**
  * Parsed view of a game's {@code online_play} row in {@code game.tsv} / {@code .pnk} ({@code Profile.onlinePlay}).
  * Syntax: {@code online_play [tested] <provider>[:<slug>][@<ver1>[,<ver2>...]] [<provider>[:<slug>][@<ver1>[,<ver2>...]]...]}
- * (for example {@code online_play rustendo:mk8dx@4.0.1 openpak@4.0.1}, {@code online_play rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3}).
+ * (for example {@code online_play rustendo:mk8dx@4.0.1 openpak@latest}, {@code online_play rustendo:acnh@3.0.3 openpak@latest}).
+ * The special version token {@code latest} resolves to the highest display version declared by the game's profile builds.
  * Legacy rows without an explicit provider token (for example {@code online_play tested}) map to {@code nextendo}.
  * Plain Java.
  */
 public final class OnlinePlayRow {
     public static final String LEGACY_DEFAULT_PROVIDER = "nextendo";
+    public static final String LATEST = "latest";
     public static final OnlinePlayRow NONE = new OnlinePlayRow(false, false, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap());
 
     public final boolean offered;
@@ -61,7 +63,7 @@ public final class OnlinePlayRow {
                     List<String> vlist = new ArrayList<>();
                     for (String vraw : versPart.split(",")) {
                         String v = vraw.trim();
-                        if (v.matches("[0-9]+(?:\\.[0-9]+){1,4}") && !vlist.contains(v)) vlist.add(v);
+                        if ((LATEST.equals(v) || v.matches("[0-9]+(?:\\.[0-9]+){1,4}")) && !vlist.contains(v)) vlist.add(v);
                     }
                     if (!vlist.isEmpty()) versions.put(id, Collections.unmodifiableList(vlist));
                 }
@@ -89,9 +91,59 @@ public final class OnlinePlayRow {
         return list == null ? Collections.emptyList() : list;
     }
 
+    public boolean legacyNextendoOnly() {
+        return offered && providers.size() == 1 && LEGACY_DEFAULT_PROVIDER.equals(providers.get(0));
+    }
+
     /** Synthetic {@link OnlineStatus.Game} built from the row's pinned versions for {@code providerId}, or null. */
     public OnlineStatus.Game pinnedGame(String providerId) {
+        return pinnedGame(providerId, null);
+    }
+
+    /**
+     * Synthetic {@link OnlineStatus.Game} built from the row's pinned versions for {@code providerId}, resolving any
+     * {@code @latest} token to {@code latestProfileVersion} (the highest display version in the game's profile builds).
+     */
+    public OnlineStatus.Game pinnedGame(String providerId, String latestProfileVersion) {
         List<String> vers = versionsFor(providerId);
-        return vers.isEmpty() ? null : new OnlineStatus.Game(true, vers, vers.get(0));
+        if (vers.isEmpty()) return null;
+        String latest = latestProfileVersion == null ? "" : latestProfileVersion.trim();
+        List<String> resolved = new ArrayList<>(vers.size());
+        for (String v : vers) {
+            String eff = LATEST.equals(v) ? latest : v;
+            if (!eff.isEmpty() && !resolved.contains(eff)) resolved.add(eff);
+        }
+        return resolved.isEmpty() ? null : new OnlineStatus.Game(true, resolved, resolved.get(0));
+    }
+
+    /**
+     * Extracts the display version ({@code @<display>}) of the highest-numbered build in {@code Profile.builds}
+     * (semicolon-separated entries formatted as {@code "<version> [@<display>] <module>=<id> ..."}), or null.
+     */
+    public static String latestBuildVersion(String profileBuilds) {
+        if (profileBuilds == null || profileBuilds.trim().isEmpty()) return null;
+        long bestVer = Long.MIN_VALUE;
+        String bestDisplay = null;
+        for (String entry : profileBuilds.split(";")) {
+            String trimmed = entry.trim();
+            if (trimmed.isEmpty()) continue;
+            String[] parts = trimmed.split("\\s+");
+            if (parts.length < 2) continue;
+            String numStr = parts[0].startsWith("v") || parts[0].startsWith("V") ? parts[0].substring(1) : parts[0];
+            long ver;
+            try { ver = Long.parseLong(numStr); } catch (NumberFormatException e) { continue; }
+            String display = null;
+            for (int i = 1; i < parts.length; i++) {
+                if (parts[i].startsWith("@") && parts[i].length() > 1) {
+                    display = parts[i].substring(1).trim();
+                    break;
+                }
+            }
+            if (display != null && !display.isEmpty() && ver >= bestVer) {
+                bestVer = ver;
+                bestDisplay = display;
+            }
+        }
+        return bestDisplay;
     }
 }

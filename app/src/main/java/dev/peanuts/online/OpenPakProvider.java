@@ -171,7 +171,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
         boolean hasAccount = OpenPakAccount.bearer(r) != null;
         long left = OpenPakAccount.nexToken(r) != null ? 24 * 3600_000L : 0;
         return OnlineStatus.decideForProvider(ID, enabled(), hasAccount, Nextendo.onlinePlay(titleId),
-                false, false, null, OnlineStore.installed(c, titleId), left, null);
+                false, false, null, OnlineStore.installed(c, titleId), left, null, Nextendo.latestVersion(titleId));
     }
 
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {

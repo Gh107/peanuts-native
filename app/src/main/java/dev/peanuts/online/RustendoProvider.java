@@ -245,7 +245,7 @@ public final class RustendoProvider implements OnlineProvider {
         long left = g == null ? 0 : Math.max(0, NextendoJson.num(g, RustendoAccount.UNTIL, 0) - now);
         return OnlineStatus.decideForProvider(ID, configured(c), RustendoAccount.refreshToken(r) != null,
                 Nextendo.onlinePlay(titleId), false, false, null,
-                OnlineStore.installed(c, titleId), left, RustendoAccount.refusal(r, now));
+                OnlineStore.installed(c, titleId), left, RustendoAccount.refusal(r, now), Nextendo.latestVersion(titleId));
     }
 
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {

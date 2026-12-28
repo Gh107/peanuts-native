@@ -201,6 +201,15 @@ public final class Nextendo {
         } catch (Throwable t) { return ""; }
     }
 
+    /** Highest display version declared in the game's profile builds (for {@code @latest} online_play pins), or null. */
+    static String latestVersion(String titleId) {
+        if (titleId == null) return null;
+        try {
+            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(titleId.toUpperCase(java.util.Locale.ROOT));
+            return p == null ? null : OnlinePlayRow.latestBuildVersion(p.builds);
+        } catch (Throwable t) { return null; }
+    }
+
     // ---- For other parts of Peanuts that call Nextendo themselves (the Mod browser adds its scopes in its own commits) ----
 
     /** Whether the user's sign-in allows a scope */

@@ -95,15 +95,25 @@ public final class OnlineStatus {
 
     /**
      * Provider-aware decision supporting per-provider version pins declared in {@code online_play}
-     * (for example {@code online_play rustendo:acnh@3.0.3 openpak@2.0.6,3.0.3}).
+     * (for example {@code online_play rustendo:acnh@3.0.3 openpak@latest}).
      * A live catalog entry ({@code catalogGame}) overrides the pinned list when present.
      */
     public static OnlineStatus decideForProvider(String providerId, boolean app, boolean signedIn, String onlinePlay,
             boolean requiresCatalog, boolean catalogRead, Game catalogGame, String installed, long tokenMsLeft, Reason refused) {
+        return decideForProvider(providerId, app, signedIn, onlinePlay, requiresCatalog, catalogRead, catalogGame, installed, tokenMsLeft, refused, null);
+    }
+
+    /**
+     * Provider-aware decision resolving {@code @latest} pins against {@code latestProfileVersion} (the highest display
+     * version declared in the game's profile builds).
+     */
+    public static OnlineStatus decideForProvider(String providerId, boolean app, boolean signedIn, String onlinePlay,
+            boolean requiresCatalog, boolean catalogRead, Game catalogGame, String installed, long tokenMsLeft, Reason refused,
+            String latestProfileVersion) {
         OnlinePlayRow row = OnlinePlayRow.parse(onlinePlay);
         boolean offered = row.supports(providerId);
         boolean tested = offered && row.tested;
-        Game effectiveGame = catalogGame != null ? catalogGame : row.pinnedGame(providerId);
+        Game effectiveGame = catalogGame != null ? catalogGame : row.pinnedGame(providerId, latestProfileVersion);
         String version = effectiveGame == null ? null : effectiveGame.recommended != null && !effectiveGame.recommended.isEmpty()
                 ? effectiveGame.recommended : effectiveGame.accepted.isEmpty() ? null : effectiveGame.accepted.get(0);
         Reason r;

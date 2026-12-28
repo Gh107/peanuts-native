@@ -62,6 +62,41 @@ public final class OnlineStatusJvmTest {
         check("FR".equals(OnlineStatus.country("", "fr", "US")), "then the mobile network's");
         check("US".equals(OnlineStatus.country(null, "", "US")), "then the region's");
         check(OnlineStatus.country(null, "", "419") == null, "no flag");
+
+        // @latest resolution from Profile.builds and per-provider decideForProvider
+        check("4.0.1".equals(OnlinePlayRow.latestBuildVersion("1441792 @4.0.0 main=aaa;1507328 @4.0.1 main=bbb")), "latest build picks highest version");
+        check("2.4.0".equals(OnlinePlayRow.latestBuildVersion("524288 @2.4.0 main=bbb;458752 @2.3.0 main=aaa")), "latest build ignores order");
+        check("1.0.0".equals(OnlinePlayRow.latestBuildVersion("0 @1.0.0 main=aaa")), "base v0 display version");
+        check(OnlinePlayRow.latestBuildVersion("1441792 main=aaa") == null, "no @display returns null");
+        check(OnlinePlayRow.latestBuildVersion("") == null && OnlinePlayRow.latestBuildVersion(null) == null, "empty builds");
+
+        OnlinePlayRow latestRow = OnlinePlayRow.parse("rustendo:mk8dx@4.0.1 openpak@latest");
+        check(latestRow.supports("rustendo") && latestRow.supports("openpak"), "both providers supported");
+        check("mk8dx".equals(latestRow.slugFor("rustendo")) && latestRow.slugFor("openpak") == null, "slug preserved");
+        check(latestRow.versionsFor("openpak").equals(Arrays.asList("latest")), "latest token parsed");
+        check(latestRow.pinnedGame("openpak", "4.0.1").recommended.equals("4.0.1"), "latest resolves to profile version");
+        check(latestRow.pinnedGame("openpak", null) == null, "latest without profile version falls back cleanly");
+        check(!latestRow.legacyNextendoOnly(), "multi-provider row is not legacy nextendo");
+        check(OnlinePlayRow.parse("nextendo").legacyNextendoOnly(), "nextendo is legacy");
+        check(OnlinePlayRow.parse("tested").legacyNextendoOnly(), "tested without provider is legacy nextendo");
+        check(OnlinePlayRow.parse("tested nextendo").legacyNextendoOnly(), "tested nextendo is legacy");
+        check(!OnlinePlayRow.parse("0").legacyNextendoOnly(), "0 is not legacy nextendo");
+        check(!OnlinePlayRow.parse("openpak@latest").legacyNextendoOnly(), "openpak is not legacy nextendo");
+
+        OnlineStatus opOk = OnlineStatus.decideForProvider("openpak", true, true, "rustendo:mk8dx@4.0.1 openpak@latest",
+                false, false, null, "4.0.1", 20 * H, null, "4.0.1");
+        is(opOk, Reason.AVAILABLE, "openpak@latest matches latest");
+        check("4.0.1".equals(opOk.requiredVersion), "openpak@latest requiredVersion");
+        OnlineStatus opOld = OnlineStatus.decideForProvider("openpak", true, true, "rustendo:mk8dx@4.0.1 openpak@latest",
+                false, false, null, "4.0.0", 20 * H, null, "4.0.1");
+        is(opOld, Reason.NEEDS_UPDATE, "openpak@latest rejects older build");
+        check("4.0.1".equals(opOld.requiredVersion), "openpak@latest names latest version needed");
+        OnlineStatus opUnknownLatest = OnlineStatus.decideForProvider("openpak", true, true, "openpak@latest",
+                false, false, null, "1.0.0", 20 * H, null, null);
+        is(opUnknownLatest, Reason.AVAILABLE, "openpak@latest does not falsely block when profile has no display version");
+        OnlineStatus rustNoPin = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo",
+                false, false, null, "2.3.0", 20 * H, null, "2.4.0");
+        is(rustNoPin, Reason.AVAILABLE, "unpinned provider accepts any build");
         System.out.println("ok");
     }
 }
