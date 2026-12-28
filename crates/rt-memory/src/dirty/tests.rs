@@ -616,6 +616,58 @@ fn a_fault_site_counts_its_faults_and_pages() {
 }
 
 #[test]
+fn repeated_page_queries_follow_gaps_shared_pages_and_reused_slots() {
+    let m = Memory::new(3);
+    let a = m.page(0);
+    let b = m.page(1);
+    let check = |at: usize, len: usize, expected: usize| {
+        for _ in 0..5 {
+            let mut count = 0;
+            index::over(at, at + len, |_| count += 1);
+            assert_eq!(count, expected);
+        }
+    };
+    check(a.addr(), 8, 0);
+    pn_mem_dirty_add(a, page());
+    check(a.addr() + 7, 8, 1);
+    let stamp = m.protect(0, 1);
+    pn_mem_dirty_before_write(a, 8);
+    assert!(m.since(0, 1, stamp));
+    let second = b.wrapping_byte_sub(8);
+    pn_mem_dirty_add(second, page());
+    check(a.addr(), 8, 2);
+    check(b.addr(), 8, 1);
+    check(second.addr(), 16, 2);
+    pn_mem_dirty_remove(a, page());
+    check(a.addr(), 8, 1);
+    pn_mem_dirty_remove(second, page());
+    pn_mem_dirty_add(b, page());
+    check(a.addr(), 8, 0);
+    check(b.addr(), 8, 1);
+    pn_mem_dirty_remove(b, page());
+}
+
+#[test]
+fn colliding_page_queries_never_exchange_a_hit_and_a_gap() {
+    start();
+    let base = 0x40_0000_0000usize;
+    let pool = ptr::without_provenance(base);
+    pn_mem_dirty_add(pool, page());
+    thread::scope(|scope| {
+        for (at, expected) in [(base, true), (base + 129 * page(), false)] {
+            scope.spawn(move || {
+                for _ in 0..50_000 {
+                    let mut found = false;
+                    index::over(at, at + 8, |_| found = true);
+                    assert_eq!(found, expected);
+                }
+            });
+        }
+    });
+    pn_mem_dirty_remove(pool, page());
+}
+
+#[test]
 fn the_index_finds_the_ranges_a_look_at_each_finds() {
     start();
     const PAGE: usize = 0x1000;
