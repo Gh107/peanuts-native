@@ -59,8 +59,8 @@ impl Completion {
                     if prev.kind != 2 || prev.v != 0 || prev.is_timestamp() {
                         break;
                     }
-                    if prev.addr == e.addr && prev.r#type == e.r#type {
-                        return true;
+                    if prev.addr == e.addr {
+                        return prev.r#type == e.r#type;
                     }
                 }
             }
@@ -493,19 +493,22 @@ mod tests {
         c.post(rep(0x1000, 1)); // duplicate
         c.post(rep(0x2000, 1)); // different addr
         c.post(rep(0x1000, 1)); // duplicate within same constant run
-        c.post(rep(0x1000, 2)); // different type
+        c.post(rep(0x1000, 2)); // different type shadows earlier type 1 at 0x1000
+        c.post(rep(0x1000, 1)); // must be kept so final value is type 1, not type 2
         c.post(ev); // breaks run
         c.post(rep(0x1000, 1)); // must be kept after event
         let (all, _) = c.commit(10, 10);
         let all = all.expect("room");
-        assert_eq!(all.len(), 5);
+        assert_eq!(all.len(), 6);
         assert_eq!(all[0].addr, 0x1000);
         assert_eq!(all[0].r#type, 1);
         assert_eq!(all[1].addr, 0x2000);
         assert_eq!(all[2].addr, 0x1000);
         assert_eq!(all[2].r#type, 2);
-        assert_eq!(all[3].kind, 1);
-        assert_eq!(all[4].addr, 0x1000);
-        assert_eq!(all[4].r#type, 1);
+        assert_eq!(all[3].addr, 0x1000);
+        assert_eq!(all[3].r#type, 1);
+        assert_eq!(all[4].kind, 1);
+        assert_eq!(all[5].addr, 0x1000);
+        assert_eq!(all[5].r#type, 1);
     }
 }

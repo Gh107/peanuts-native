@@ -2213,7 +2213,7 @@ mod tests {
             base_instance: 1,
             ..d0
         };
-        let end = OpHdr { op: OP_END, size: 8 };
+        let end = OpHdr { op: 0, size: 8 };
         push_rec(&mut buf, OP_DRAW_IDX, &d0);
         push_rec(&mut buf, OP_DRAW_IDX, &d1);
         // SAFETY: plain integer header.
