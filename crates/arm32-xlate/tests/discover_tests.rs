@@ -172,7 +172,7 @@ fn targets_and_values_outside_text() {
 
 #[test]
 fn fallbacks_are_listed() {
-    let b = bytes(&[NOP, 0xEE30_0A01, SVC0]); // vadd.f32 s0, s0, s2
+    let b = bytes(&[NOP, 0xEE80_1B10, SVC0]); // vdup.32 d0, r1 (Advanced SIMD)
     let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
     assert_eq!(d.fallbacks(), [(0x1004, 1)]);
 }

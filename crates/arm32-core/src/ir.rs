@@ -10,8 +10,9 @@
 //!   inside a guarded list is used only inside that list. Guest state crosses blocks only through the state ops.
 //! - [`verify`] checks all of that and every operand's type.
 //!
-//! This stage holds the integer, flag, saturating, multiply, memory and system ops. The FP scalar and NEON ops of
-//! §4.2 join with their lowering.
+//! This stage holds the integer, flag, saturating, multiply, memory, system and VFP ops. The NEON ops of §4.2 join
+//! with their lowering. FP values are `f32`/`f64` in S and D registers; every FP op names its size, rounds by the
+//! FPSCR unless it says otherwise, and raises the FPSCR's cumulative flags, so it counts as an effect.
 //!
 //! Two additions to §4.2's terminators:
 //! - [`Terminator::If`], for a conditional instruction that ends the block other than a direct branch: `BL`, `BX`,
@@ -25,7 +26,7 @@
 
 use core::fmt;
 
-use crate::decode::{Barrier, MemSize, ParKind, ParOp, QOp};
+use crate::decode::{Barrier, FpRounding, FpSize, MemSize, ParKind, ParOp, QOp};
 use crate::isa::{Cond, ItState, Reg, ShiftKind};
 use crate::state::HaltReason;
 
@@ -401,6 +402,112 @@ pub enum Op {
     SetTpidrurw(Value),
     /// → i64: the virtual or physical counter, scaled (§4.7).
     ReadCounter { virt: bool },
+
+    // ---- VFP (§4.6) ----
+    /// → f32: S register n (0–31).
+    GetS(u8),
+    /// (f32)
+    SetS(u8, Value),
+    /// → f64: D register n (0–31).
+    GetD(u8),
+    /// (f64)
+    SetD(u8, Value),
+    /// (i32) → f32, (f32) → i32, (i64) → f64, (f64) → i64: the same bits.
+    Bitcast(Value),
+    /// (F, F) → F, F the type of `size`: `FPAdd`, `FPSub`, `FPMul`, `FPDiv`, `FPMaxNum`, `FPMinNum`.
+    FBin {
+        op: FBinOp,
+        size: FpSize,
+        a: Value,
+        b: Value,
+    },
+    /// (F) → F: `FPAbs` and `FPNeg` (sign bit only, no flags), `FPSqrt`.
+    FUn {
+        op: FUnOp,
+        size: FpSize,
+        value: Value,
+    },
+    /// (F addend, F a, F b) → F: `FPMulAdd`, `addend + a × b` rounded once.
+    FMulAdd {
+        size: FpSize,
+        addend: Value,
+        a: Value,
+        b: Value,
+    },
+    /// (F, F) → nzcv: `FPCompare`; `signalling` (`VCMPE`) raises Invalid for a quiet NaN too.
+    FCmp {
+        size: FpSize,
+        signalling: bool,
+        a: Value,
+        b: Value,
+    },
+    /// (f32) → f64 or (f64) → f32: `FPConvert` to `to`.
+    FCvt { to: FpSize, value: Value },
+    /// (F) → F: `FPRoundInt`; `exact` raises Inexact.
+    FRint {
+        size: FpSize,
+        rounding: FpRounding,
+        exact: bool,
+        value: Value,
+    },
+    /// (F) → i32: `FPToFixed` to a `bits`-wide (16 or 32) integer with `frac` fraction bits, saturating, then sign-
+    /// or zero-extended to 32 bits.
+    FToFixed {
+        from: FpSize,
+        signed: bool,
+        bits: u8,
+        frac: u8,
+        rounding: FpRounding,
+        value: Value,
+    },
+    /// (i32) → F: `FixedToFP` of the low `bits` (16 or 32) with `frac` fraction bits, rounded by the FPSCR.
+    FixedToF {
+        to: FpSize,
+        signed: bool,
+        bits: u8,
+        frac: u8,
+        value: Value,
+    },
+    /// (F) → i32, a half-precision value in bits 15:0 (FPSCR.AHP picks the format): `FPConvert`.
+    FToHalf { from: FpSize, value: Value },
+    /// (i32) → F, from the half-precision value in bits 15:0: `FPConvert`.
+    HalfToF { to: FpSize, value: Value },
+    /// → i32: the FPSCR.
+    GetFpscr,
+    /// (i32): writes the FPSCR, masked by `FPSCR_MASK` (`VMSR`).
+    SetFpscr(Value),
+    /// (nzcv): writes FPSCR\[31:28\] (`VCMP`).
+    SetFpscrNzcv(Value),
+    /// (i32 addr): an alignment fault unless `addr` is a multiple of 4 (the word-aligned `MemA` of `VLDR`, `VSTR`,
+    /// `VLDM` and `VSTM`).
+    CheckAlign4(Value),
+}
+
+/// The two-operand FP ops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    MaxNm,
+    MinNm,
+}
+
+/// The one-operand FP ops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FUnOp {
+    Abs,
+    Neg,
+    Sqrt,
+}
+
+/// The value type of an FP size.
+pub const fn fp_type(size: FpSize) -> Type {
+    match size {
+        FpSize::F32 => Type::F32,
+        FpSize::F64 => Type::F64,
+    }
 }
 
 impl Op {
@@ -418,7 +525,10 @@ impl Op {
             | ClearExcl
             | Barrier { .. }
             | GetTpidr { .. }
-            | ReadCounter { .. } => vec![],
+            | ReadCounter { .. }
+            | GetS(_)
+            | GetD(_)
+            | GetFpscr => vec![],
             SetReg(_, v)
             | SetQge(v)
             | SetQ(v)
@@ -445,7 +555,20 @@ impl Op {
             | LoadPair64(v)
             | LoadAcq { addr: v, .. }
             | LoadExcl { addr: v, .. }
-            | SetTpidrurw(v) => vec![v],
+            | SetTpidrurw(v)
+            | SetS(_, v)
+            | SetD(_, v)
+            | Bitcast(v)
+            | FUn { value: v, .. }
+            | FCvt { value: v, .. }
+            | FRint { value: v, .. }
+            | FToFixed { value: v, .. }
+            | FixedToF { value: v, .. }
+            | FToHalf { value: v, .. }
+            | HalfToF { value: v, .. }
+            | SetFpscr(v)
+            | SetFpscrNzcv(v)
+            | CheckAlign4(v) => vec![v],
             Binary(_, a, b)
             | UMull(a, b)
             | SMull(a, b)
@@ -470,7 +593,9 @@ impl Op {
             }
             | StoreExcl {
                 addr: a, value: b, ..
-            } => vec![a, b],
+            }
+            | FBin { a, b, .. }
+            | FCmp { a, b, .. } => vec![a, b],
             Select(a, b, c)
             | AddWithCarry(a, b, c)
             | ShiftReg {
@@ -494,6 +619,12 @@ impl Op {
                 rn: a,
                 rm: b,
                 acc: c,
+                ..
+            }
+            | FMulAdd {
+                addend: a,
+                a: b,
+                b: c,
                 ..
             } => vec![a, b, c],
             MakeNzcv(a, b, c, d)
@@ -535,6 +666,22 @@ impl Op {
                 | Load { .. }
                 | LoadPair64(_)
                 | LoadAcq { .. }
+                | SetS(..)
+                | SetD(..)
+                | SetFpscr(_)
+                | SetFpscrNzcv(_)
+                | CheckAlign4(_)
+                // FP ops raise the cumulative flags
+                | FBin { .. }
+                | FUn { op: FUnOp::Sqrt, .. }
+                | FMulAdd { .. }
+                | FCmp { .. }
+                | FCvt { .. }
+                | FRint { .. }
+                | FToFixed { .. }
+                | FixedToF { .. }
+                | FToHalf { .. }
+                | HalfToF { .. }
         )
     }
 
@@ -853,7 +1000,102 @@ impl Op {
                 vec![]
             }
             ReadCounter { .. } => vec![I64],
+            GetS(n) | GetD(n) if n > 31 => return Err(format!("FP register {n}")),
+            SetS(n, _) | SetD(n, _) if n > 31 => return Err(format!("FP register {n}")),
+            GetS(_) => vec![F32],
+            GetD(_) => vec![F64],
+            SetS(_, v) => {
+                want(v, F32)?;
+                vec![]
+            }
+            SetD(_, v) => {
+                want(v, F64)?;
+                vec![]
+            }
+            Bitcast(v) => match ty(v) {
+                Some(I32) => vec![F32],
+                Some(F32) => vec![I32],
+                Some(I64) => vec![F64],
+                Some(F64) => vec![I64],
+                Some(t) => return Err(format!("{v} is {t:?}: no bitcast")),
+                None => return Err(format!("{v} is not defined here")),
+            },
+            FBin { size, a, b, .. } => {
+                want(a, fp_type(size))?;
+                want(b, fp_type(size))?;
+                vec![fp_type(size)]
+            }
+            FUn { size, value, .. } | FRint { size, value, .. } => {
+                want(value, fp_type(size))?;
+                vec![fp_type(size)]
+            }
+            FMulAdd { size, addend, a, b } => {
+                for v in [addend, a, b] {
+                    want(v, fp_type(size))?;
+                }
+                vec![fp_type(size)]
+            }
+            FCmp { size, a, b, .. } => {
+                want(a, fp_type(size))?;
+                want(b, fp_type(size))?;
+                vec![Nzcv]
+            }
+            FCvt { to, value } => {
+                let from = match to {
+                    FpSize::F32 => F64,
+                    FpSize::F64 => F32,
+                };
+                want(value, from)?;
+                vec![fp_type(to)]
+            }
+            FToFixed {
+                from,
+                bits,
+                frac,
+                value,
+                ..
+            } => {
+                fixed(bits, frac)?;
+                want(value, fp_type(from))?;
+                vec![I32]
+            }
+            FixedToF {
+                to,
+                bits,
+                frac,
+                value,
+                ..
+            } => {
+                fixed(bits, frac)?;
+                want(value, I32)?;
+                vec![fp_type(to)]
+            }
+            FToHalf { from, value } => {
+                want(value, fp_type(from))?;
+                vec![I32]
+            }
+            HalfToF { to, value } => {
+                want(value, I32)?;
+                vec![fp_type(to)]
+            }
+            GetFpscr => vec![I32],
+            SetFpscr(v) | CheckAlign4(v) => {
+                want(v, I32)?;
+                vec![]
+            }
+            SetFpscrNzcv(v) => {
+                want(v, Nzcv)?;
+                vec![]
+            }
         })
+    }
+}
+
+fn fixed(bits: u8, frac: u8) -> Result<(), String> {
+    if (bits == 16 || bits == 32) && frac <= bits {
+        Ok(())
+    } else {
+        Err(format!("fixed point of {bits} bits, {frac} fraction bits"))
     }
 }
 

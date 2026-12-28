@@ -13,14 +13,18 @@
 //!   and then its base after every access.
 //! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
 //!
-//! This stage lowers the integer instructions, the exclusives and barriers, CP15 and the counter. VFP, Advanced SIMD,
-//! CRC32 and crypto end the block with `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
+//! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter and VFP (spec §4.6:
+//! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR). Advanced SIMD, CRC32 and
+//! crypto end the block with `Halt Fallback` (spec §6.5 reasons 1 and 3) until their lowering lands.
 
 use crate::decode::{
-    Addressing, BlockMode, DecodedInsn, DpOp, MemOffset, MemSize, MsrSrc, Op as D, Operand2,
-    ParKind, VOp, a32::arm_expand_imm, t32::thumb_expand_imm,
+    Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
+    MsrSrc, Op as D, Operand2, ParKind, VOp, a32::arm_expand_imm, t32::thumb_expand_imm,
+    vfp::vfp_expand_imm,
 };
-use crate::ir::{BinOp, Builder, Flag, FlagMask, JumpKind, Key, Op, Terminator, UnOp, Value};
+use crate::ir::{
+    BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, UnOp, Value,
+};
 use crate::isa::{Cond, ExecState, ItState, Reg, ShiftKind};
 use crate::state::HaltReason;
 
@@ -931,11 +935,190 @@ impl Lower<'_> {
                 resume: self.next_key(),
                 resume_it: self.next_it(),
             }),
+            D::FpArith { op, size, d, n, m } => self.fp_arith(op, size, d, n, m),
+            D::FpUnary { op, size, d, m } => {
+                let x = self.fget(size, m);
+                let r = match op {
+                    FpOp2::Mov => x,
+                    FpOp2::Abs => self.fun(FUnOp::Abs, size, x),
+                    FpOp2::Neg => self.fun(FUnOp::Neg, size, x),
+                    FpOp2::Sqrt => self.fun(FUnOp::Sqrt, size, x),
+                };
+                self.fset(size, d, r);
+                End::None
+            }
+            D::FpMovImm { size, d, imm8 } => {
+                let c = self.fconst(size, vfp_expand_imm(imm8, size));
+                self.fset(size, d, c);
+                End::None
+            }
+            D::FpCmp {
+                size,
+                d,
+                m,
+                signalling,
+            } => {
+                let a = self.fget(size, d);
+                let b = match m {
+                    Some(m) => self.fget(size, m),
+                    None => self.fconst(size, 0),
+                };
+                let flags = self.b.value(Op::FCmp {
+                    size,
+                    signalling,
+                    a,
+                    b,
+                });
+                self.b.effect(Op::SetFpscrNzcv(flags));
+                End::None
+            }
+            D::FpSel {
+                cond,
+                size,
+                d,
+                n,
+                m,
+            } => {
+                let c = self.b.value(Op::CondHolds(cond));
+                let (x, y) = (self.fget(size, n), self.fget(size, m));
+                let r = self.b.value(Op::Select(c, x, y));
+                self.fset(size, d, r);
+                End::None
+            }
+            D::FpRound {
+                size,
+                d,
+                m,
+                rounding,
+                exact,
+            } => {
+                let x = self.fget(size, m);
+                let r = self.b.value(Op::FRint {
+                    size,
+                    rounding,
+                    exact,
+                    value: x,
+                });
+                self.fset(size, d, r);
+                End::None
+            }
+            D::FpCvt { to, d, m } => {
+                let x = self.fget(other(to), m);
+                let r = self.b.value(Op::FCvt { to, value: x });
+                self.fset(to, d, r);
+                End::None
+            }
+            D::FpToInt {
+                from,
+                signed,
+                rounding,
+                d,
+                m,
+            } => {
+                let x = self.fget(from, m);
+                let r = self.b.value(Op::FToFixed {
+                    from,
+                    signed,
+                    bits: 32,
+                    frac: 0,
+                    rounding,
+                    value: x,
+                });
+                self.set_s_bits(d, r);
+                End::None
+            }
+            D::IntToFp { to, signed, d, m } => {
+                let x = self.get_s_bits(m);
+                let r = self.b.value(Op::FixedToF {
+                    to,
+                    signed,
+                    bits: 32,
+                    frac: 0,
+                    value: x,
+                });
+                self.fset(to, d, r);
+                End::None
+            }
+            D::FpFixed {
+                size,
+                to_fixed,
+                signed,
+                bits,
+                frac,
+                d,
+            } => self.fp_fixed(size, to_fixed, signed, bits, frac, d),
+            D::FpHalf {
+                to_half,
+                top,
+                other,
+                d,
+                m,
+            } => self.fp_half(to_half, top, other, d, m),
+            D::FpMovCore { to_core, rt, sn } => {
+                if to_core {
+                    let x = self.get_s_bits(sn);
+                    self.write(rt, x)
+                } else {
+                    let x = self.reg(rt);
+                    self.set_s_bits(sn, x);
+                    End::None
+                }
+            }
+            D::FpMovCore2 {
+                to_core,
+                rt,
+                rt2,
+                m,
+                double,
+            } => self.fp_mov_core2(to_core, rt, rt2, m, double),
+            D::MovLane {
+                to_core,
+                rt,
+                dn,
+                size,
+                lane,
+                signed,
+            } => self.mov_lane(to_core, rt, dn, size, lane, signed),
+            D::Vmrs { rt } => {
+                let x = self.b.value(Op::GetFpscr);
+                match rt {
+                    Some(rt) => self.write(rt, x),
+                    None => {
+                        let f = self.b.value(Op::I32ToNzcv(x));
+                        self.set_all(f);
+                        End::None
+                    }
+                }
+            }
+            D::Vmsr { rt } => {
+                let x = self.reg(rt);
+                self.b.effect(Op::SetFpscr(x));
+                End::None
+            }
+            D::FpMem {
+                load,
+                size,
+                d,
+                addr,
+            } => {
+                let (a, _) = self.address(&addr);
+                self.fp_access(load, size, d, a);
+                End::None
+            }
+            D::FpMemMulti {
+                load,
+                size,
+                d,
+                count,
+                rn,
+                mode,
+                wback,
+            } => self.fp_mem_multi(load, size, d, count, rn, mode, wback),
             D::Crc32 { .. } => self.fallback(fallback::CRYPTO_CRC),
             D::VThree { op, .. } | D::VMisc { op, .. } if is_crypto(op) => {
                 self.fallback(fallback::CRYPTO_CRC)
             }
-            // VFP and Advanced SIMD, until their lowering; and what the decoder does not handle
+            // Advanced SIMD, until its lowering; and what the decoder does not handle
             _ => self.fallback(fallback::NO_LOWERING),
         }
     }
@@ -1322,6 +1505,407 @@ impl Lower<'_> {
             let o = self.c32(u32::from(offset));
             self.bin(BinOp::Add, base, o)
         }
+    }
+}
+
+// ---- VFP (spec §4.6) ----
+
+const fn other(size: FpSize) -> FpSize {
+    match size {
+        FpSize::F32 => FpSize::F64,
+        FpSize::F64 => FpSize::F32,
+    }
+}
+
+impl Lower<'_> {
+    fn fget(&mut self, size: FpSize, n: u8) -> Value {
+        self.b.value(match size {
+            FpSize::F32 => Op::GetS(n),
+            FpSize::F64 => Op::GetD(n),
+        })
+    }
+
+    fn fset(&mut self, size: FpSize, n: u8, v: Value) {
+        self.b.effect(match size {
+            FpSize::F32 => Op::SetS(n, v),
+            FpSize::F64 => Op::SetD(n, v),
+        });
+    }
+
+    /// An FP constant from its bits.
+    fn fconst(&mut self, size: FpSize, bits: u64) -> Value {
+        let c = match size {
+            FpSize::F32 => self.c32(bits as u32),
+            FpSize::F64 => self.b.value(Op::Const64(bits)),
+        };
+        self.b.value(Op::Bitcast(c))
+    }
+
+    /// S register `n` as an i32.
+    fn get_s_bits(&mut self, n: u8) -> Value {
+        let x = self.b.value(Op::GetS(n));
+        self.b.value(Op::Bitcast(x))
+    }
+
+    fn set_s_bits(&mut self, n: u8, v: Value) {
+        let x = self.b.value(Op::Bitcast(v));
+        self.b.effect(Op::SetS(n, x));
+    }
+
+    /// D register `n` as an i64.
+    fn get_d_bits(&mut self, n: u8) -> Value {
+        let x = self.b.value(Op::GetD(n));
+        self.b.value(Op::Bitcast(x))
+    }
+
+    fn set_d_bits(&mut self, n: u8, v: Value) {
+        let x = self.b.value(Op::Bitcast(v));
+        self.b.effect(Op::SetD(n, x));
+    }
+
+    fn fbin(&mut self, op: FBinOp, size: FpSize, a: Value, b: Value) -> Value {
+        self.b.value(Op::FBin { op, size, a, b })
+    }
+
+    fn fun(&mut self, op: FUnOp, size: FpSize, value: Value) -> Value {
+        self.b.value(Op::FUn { op, size, value })
+    }
+
+    /// The ARM pseudocode of each, in its operand order (NaN propagation depends on it): the multiply-accumulates
+    /// round the product and then the sum; the `VF*` forms are one `FPMulAdd`.
+    fn fp_arith(&mut self, op: FpOp3, size: FpSize, d: u8, n: u8, m: u8) -> End {
+        use FpOp3::*;
+        let (x, y) = (self.fget(size, n), self.fget(size, m));
+        let r = match op {
+            Add => self.fbin(FBinOp::Add, size, x, y),
+            Sub => self.fbin(FBinOp::Sub, size, x, y),
+            Mul => self.fbin(FBinOp::Mul, size, x, y),
+            Div => self.fbin(FBinOp::Div, size, x, y),
+            MaxNm => self.fbin(FBinOp::MaxNm, size, x, y),
+            MinNm => self.fbin(FBinOp::MinNm, size, x, y),
+            Nmul => {
+                let p = self.fbin(FBinOp::Mul, size, x, y);
+                self.fun(FUnOp::Neg, size, p)
+            }
+            Mla | Mls | Nmla | Nmls => {
+                let acc = self.fget(size, d);
+                let p = self.fbin(FBinOp::Mul, size, x, y);
+                // VMLA: d + p; VMLS: d + (-p); VNMLA: (-d) + (-p); VNMLS: (-d) + p
+                let p = if matches!(op, Mls | Nmla) {
+                    self.fun(FUnOp::Neg, size, p)
+                } else {
+                    p
+                };
+                let acc = if matches!(op, Nmla | Nmls) {
+                    self.fun(FUnOp::Neg, size, acc)
+                } else {
+                    acc
+                };
+                self.fbin(FBinOp::Add, size, acc, p)
+            }
+            Fma | Fms | Fnma | Fnms => {
+                let acc = self.fget(size, d);
+                // VFMS and VFNMA negate n; VFNMA and VFNMS negate d
+                let a = if matches!(op, Fms | Fnma) {
+                    self.fun(FUnOp::Neg, size, x)
+                } else {
+                    x
+                };
+                let addend = if matches!(op, Fnma | Fnms) {
+                    self.fun(FUnOp::Neg, size, acc)
+                } else {
+                    acc
+                };
+                self.b.value(Op::FMulAdd {
+                    size,
+                    addend,
+                    a,
+                    b: y,
+                })
+            }
+        };
+        self.fset(size, d, r);
+        End::None
+    }
+
+    /// `VCVT` between FP and fixed point, in register `d`. Float to fixed rounds toward zero; a D register gets the
+    /// result extended to 64 bits.
+    fn fp_fixed(
+        &mut self,
+        size: FpSize,
+        to_fixed: bool,
+        signed: bool,
+        bits: u8,
+        frac: u8,
+        d: u8,
+    ) -> End {
+        if to_fixed {
+            let x = self.fget(size, d);
+            let r = self.b.value(Op::FToFixed {
+                from: size,
+                signed,
+                bits,
+                frac,
+                rounding: FpRounding::Zero,
+                value: x,
+            });
+            match size {
+                FpSize::F32 => self.set_s_bits(d, r),
+                FpSize::F64 => {
+                    let hi = if signed {
+                        self.b.value(Op::ShiftConst {
+                            kind: ShiftKind::Asr,
+                            amount: 31,
+                            value: r,
+                        })
+                    } else {
+                        self.c32(0)
+                    };
+                    let w = self.b.value(Op::Pair64(r, hi));
+                    self.set_d_bits(d, w);
+                }
+            }
+        } else {
+            let x = match size {
+                FpSize::F32 => self.get_s_bits(d),
+                FpSize::F64 => {
+                    let w = self.get_d_bits(d);
+                    self.b.value(Op::Lo32(w))
+                }
+            };
+            let r = self.b.value(Op::FixedToF {
+                to: size,
+                signed,
+                bits,
+                frac,
+                value: x,
+            });
+            self.fset(size, d, r);
+        }
+        End::None
+    }
+
+    /// `VCVTB`/`VCVTT`: the half is the bottom or top 16 bits of S register `d` (to half) or `m` (from half); the
+    /// other half of a target S register is kept.
+    fn fp_half(&mut self, to_half: bool, top: bool, other: FpSize, d: u8, m: u8) -> End {
+        if to_half {
+            let x = self.fget(other, m);
+            let h = self.b.value(Op::FToHalf {
+                from: other,
+                value: x,
+            });
+            let old = self.get_s_bits(d);
+            let r = self.b.value(Op::Bfi {
+                lsb: if top { 16 } else { 0 },
+                width: 16,
+                dst: old,
+                src: h,
+            });
+            self.set_s_bits(d, r);
+        } else {
+            let x = self.get_s_bits(m);
+            let x = if top {
+                self.b.value(Op::ShiftConst {
+                    kind: ShiftKind::Lsr,
+                    amount: 16,
+                    value: x,
+                })
+            } else {
+                x
+            };
+            let r = self.b.value(Op::HalfToF {
+                to: other,
+                value: x,
+            });
+            self.fset(other, d, r);
+        }
+        End::None
+    }
+
+    /// `VMOV` between two core registers and a D register, or two consecutive S registers.
+    fn fp_mov_core2(&mut self, to_core: bool, rt: Reg, rt2: Reg, m: u8, double: bool) -> End {
+        if to_core {
+            let (lo, hi) = if double {
+                let w = self.get_d_bits(m);
+                (self.b.value(Op::Lo32(w)), self.b.value(Op::Hi32(w)))
+            } else {
+                (self.get_s_bits(m), self.get_s_bits(m + 1))
+            };
+            self.set(rt, lo);
+            self.set(rt2, hi);
+        } else {
+            let (lo, hi) = (self.reg(rt), self.reg(rt2));
+            if double {
+                let w = self.b.value(Op::Pair64(lo, hi));
+                self.set_d_bits(m, w);
+            } else {
+                self.set_s_bits(m, lo);
+                self.set_s_bits(m + 1, hi);
+            }
+        }
+        End::None
+    }
+
+    /// `VMOV` between a core register and an 8-, 16- or 32-bit lane of D register `dn`.
+    fn mov_lane(
+        &mut self,
+        to_core: bool,
+        rt: Reg,
+        dn: u8,
+        size: u8,
+        lane: u8,
+        signed: bool,
+    ) -> End {
+        let w = self.get_d_bits(dn);
+        let bit = u32::from(lane) * u32::from(size);
+        let word = if bit >= 32 {
+            self.b.value(Op::Hi32(w))
+        } else {
+            self.b.value(Op::Lo32(w))
+        };
+        let lsb = (bit % 32) as u8;
+        if to_core {
+            let x = if size == 32 {
+                word
+            } else {
+                self.b.value(Op::Bfx {
+                    lsb,
+                    width: size,
+                    signed,
+                    value: word,
+                })
+            };
+            return self.write(rt, x);
+        }
+        let x = self.reg(rt);
+        let word = if size == 32 {
+            x
+        } else {
+            self.b.value(Op::Bfi {
+                lsb,
+                width: size,
+                dst: word,
+                src: x,
+            })
+        };
+        let (lo, hi) = if bit >= 32 {
+            (self.b.value(Op::Lo32(w)), word)
+        } else {
+            (word, self.b.value(Op::Hi32(w)))
+        };
+        let w = self.b.value(Op::Pair64(lo, hi));
+        self.set_d_bits(dn, w);
+        End::None
+    }
+
+    /// One `VLDR`/`VSTR` access of S or D register `d` at `addr`; D registers move as one 64-bit access. The address
+    /// must be word aligned (`MemA`).
+    fn fp_access(&mut self, load: bool, size: FpSize, d: u8, addr: Value) {
+        self.b.effect(Op::CheckAlign4(addr));
+        match (load, size) {
+            (true, FpSize::F32) => {
+                let x = self.b.value(Op::Load {
+                    size: MemSize::B32,
+                    signed: false,
+                    addr,
+                });
+                self.set_s_bits(d, x);
+            }
+            (true, FpSize::F64) => {
+                let x = self.b.value(Op::LoadPair64(addr));
+                self.set_d_bits(d, x);
+            }
+            (false, FpSize::F32) => {
+                let x = self.get_s_bits(d);
+                self.b.effect(Op::Store {
+                    size: MemSize::B32,
+                    addr,
+                    value: x,
+                });
+            }
+            (false, FpSize::F64) => {
+                let x = self.get_d_bits(d);
+                self.b.effect(Op::StorePair64 { addr, value: x });
+            }
+        }
+    }
+
+    /// `VLDM`/`VSTM`: every access, then the registers, then the base (spec §3.6).
+    #[allow(clippy::too_many_arguments)]
+    fn fp_mem_multi(
+        &mut self,
+        load: bool,
+        size: FpSize,
+        d: u8,
+        count: u8,
+        rn: Reg,
+        mode: BlockMode,
+        wback: bool,
+    ) -> End {
+        let step = match size {
+            FpSize::F32 => 4,
+            FpSize::F64 => 8,
+        };
+        let bytes = step * u32::from(count);
+        let base = self.reg(rn);
+        let start = if mode == BlockMode::Db {
+            let b = self.c32(bytes);
+            self.bin(BinOp::Sub, base, b)
+        } else {
+            base
+        };
+        self.b.effect(Op::CheckAlign4(start));
+        let mut loaded = Vec::new();
+        for k in 0..count {
+            let off = step * u32::from(k);
+            let addr = if off == 0 {
+                start
+            } else {
+                let o = self.c32(off);
+                self.bin(BinOp::Add, start, o)
+            };
+            let r = d + k;
+            match (load, size) {
+                (true, FpSize::F32) => loaded.push(self.b.value(Op::Load {
+                    size: MemSize::B32,
+                    signed: false,
+                    addr,
+                })),
+                (true, FpSize::F64) => loaded.push(self.b.value(Op::LoadPair64(addr))),
+                (false, _) => {
+                    let (x, op) = match size {
+                        FpSize::F32 => (self.get_s_bits(r), MemSize::B32),
+                        FpSize::F64 => (self.get_d_bits(r), MemSize::B64),
+                    };
+                    self.b.effect(if op == MemSize::B64 {
+                        Op::StorePair64 { addr, value: x }
+                    } else {
+                        Op::Store {
+                            size: op,
+                            addr,
+                            value: x,
+                        }
+                    });
+                }
+            }
+        }
+        for (k, x) in loaded.into_iter().enumerate() {
+            match size {
+                FpSize::F32 => self.set_s_bits(d + k as u8, x),
+                FpSize::F64 => self.set_d_bits(d + k as u8, x),
+            }
+        }
+        if wback {
+            let b = self.c32(bytes);
+            let op = if mode == BlockMode::Db {
+                BinOp::Sub
+            } else {
+                BinOp::Add
+            };
+            let w = self.bin(op, base, b);
+            self.set(rn, w);
+        }
+        End::None
     }
 }
 

@@ -11,6 +11,7 @@
 
 pub mod block;
 pub mod decode;
+pub mod fp;
 pub mod interp;
 pub mod ir;
 pub mod isa;

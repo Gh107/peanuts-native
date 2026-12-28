@@ -330,10 +330,10 @@ fn halts() {
             ..
         }
     ));
-    // a conditional VFP op falls back only when its condition holds (spec §4.8)
-    let vadd = a32(0x0E30_0A01); // vaddeq.f32 s0, s0, s2
-    let Terminator::If { then, .. } = &vadd.term else {
-        panic!("{:?}", vadd.term)
+    // a conditional Advanced SIMD op falls back only when its condition holds (spec §4.8)
+    let vdup = a32(0x0E80_1B10); // vdupeq.32 d0, r1
+    let Terminator::If { then, .. } = &vdup.term else {
+        panic!("{:?}", vdup.term)
     };
     assert!(matches!(
         **then,

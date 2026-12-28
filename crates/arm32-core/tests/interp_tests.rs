@@ -684,3 +684,174 @@ fn fixed_programs_run_the_same_in_blocks() {
         }
     }
 }
+
+// ---- VFP moves, memory and system registers (words from clang, `-mfpu=neon-fp-armv8`) ----
+
+#[test]
+fn vfp_core_and_lane_moves() {
+    let r = a32(
+        &[
+            0xEE00_1A10, // vmov s0, r1
+            0xEE10_2A10, // vmov r2, s0
+            0xEC44_3B11, // vmov d1, r3, r4
+            0xEC56_5B11, // vmov r5, r6, d1
+            0xEC44_3A12, // vmov s4, s5, r3, r4
+            0xEC58_7A12, // vmov r7, r8, s4, s5
+            0xEE23_1B10, // vmov.32 d3[1], r1
+            0xEE33_9B10, // vmov.32 r9, d3[1]
+            0xEEF1_AB30, // vmov.u8 r10, d1[5]
+            0xEE31_BB70, // vmov.s16 r11, d1[3]
+            0xEE41_1B50, // vmov.8 d1[2], r1
+        ],
+        |s, _| {
+            s.r[1] = 0x1122_3344;
+            s.r[3] = 0xAAAA_0001;
+            s.r[4] = 0xBBCC_8002;
+        },
+    );
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!((s.s(0), s.r[2]), (0x1122_3344, 0x1122_3344));
+    assert_eq!((s.r[5], s.r[6]), (0xAAAA_0001, 0xBBCC_8002));
+    assert_eq!(
+        (s.s(4), s.s(5), s.r[7], s.r[8]),
+        (0xAAAA_0001, 0xBBCC_8002, 0xAAAA_0001, 0xBBCC_8002)
+    );
+    assert_eq!((s.d(3), s.r[9]), (0x1122_3344_0000_0000, 0x1122_3344));
+    // d1 = BBCC8002_AAAA0001 when read: byte 5 = 0x80, halfword 3 = 0xBBCC; then byte 2 = 0x44
+    assert_eq!((s.r[10], s.r[11]), (0x80, 0xFFFF_BBCC));
+    assert_eq!(s.d(1), 0xBBCC_8002_AA44_0001);
+}
+
+#[test]
+fn vfp_immediates_and_fpscr() {
+    let r = a32(
+        &[
+            0xEEB7_3A08, // vmov.f32 s6, #1.5
+            0xEEB8_4B00, // vmov.f64 d4, #-2.0
+            0xEEF0_3A43, // vmov.f32 s7, s6
+            0xEEF1_0A10, // vmrs r0, fpscr
+            0xEEE1_1A10, // vmsr fpscr, r1
+            0xEEF1_FA10, // vmrs APSR_nzcv, fpscr
+        ],
+        |s, _| {
+            s.fpscr = 0x2300_0010;
+            s.r[1] = 0xFFFF_FFFF;
+        },
+    );
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!(
+        (s.s(6), s.s(7), s.d(4)),
+        (0x3FC0_0000, 0x3FC0_0000, 0xC000_0000_0000_0000)
+    );
+    assert_eq!(s.r[0], 0x2300_0010);
+    // VMSR keeps only FPSCR_MASK (spec §4.6); VMRS APSR_nzcv copies FPSCR[31:28]
+    assert_eq!(s.fpscr, arm32_core::state::FPSCR_MASK);
+    assert_eq!(s.nzcv, 0xF000_0000);
+}
+
+#[test]
+fn vfp_loads_and_stores() {
+    let r = a32(
+        &[
+            0xEEB8_4B00, // 0x00 vmov.f64 d4, #-2.0
+            0xED90_6A01, // 0x04 vldr s12, [r0, #4] (s8 would be half of d4)
+            0xED00_4B02, // 0x08 vstr d4, [r0, #-8]
+            0xED9F_5B02, // 0x0C vldr d5, [pc, #8]: 0x0C + 8 + 8 = 0x1C
+        ],
+        |s, m| {
+            s.r[0] = DATA;
+            m.put_words(DATA + 4, &[0x4049_0FDB]);
+            m.put_words(CODE + 0x1C, &[0x5555_6666, 0x7777_8888]);
+        },
+    );
+    svc(&r, 0);
+    assert_eq!(r.s.s(12), 0x4049_0FDB);
+    assert_eq!((r.m.word(DATA - 8), r.m.word(DATA - 4)), (0, 0xC000_0000));
+    assert_eq!(r.s.d(5), 0x7777_8888_5555_6666);
+}
+
+#[test]
+fn vfp_multiple_loads_and_stores() {
+    let r = a32(
+        &[
+            0xED2D_8B04, // vpush {d8, d9}
+            0xECBD_AB04, // vpop {d10, d11}
+            0xECB0_0A03, // vldmia r0!, {s0, s1, s2}
+            0xED20_0B04, // vstmdb r0!, {d0, d1}
+        ],
+        |s, m| {
+            s.set_d(8, 0x1111_2222_3333_4444);
+            s.set_d(9, 0x5555_6666_7777_8888);
+            s.r[0] = DATA;
+            m.put_words(DATA, &[0xA, 0xB, 0xC]);
+        },
+    );
+    svc(&r, 0);
+    let s = &r.s;
+    assert_eq!(r.m.word(STACK - 16), 0x3333_4444);
+    assert_eq!(r.m.word(STACK - 4), 0x5555_6666);
+    assert_eq!(
+        (s.d(10), s.d(11), s.r[13]),
+        (0x1111_2222_3333_4444, 0x5555_6666_7777_8888, STACK)
+    );
+    assert_eq!((s.s(0), s.s(1), s.s(2)), (0xA, 0xB, 0xC));
+    // r0 = DATA + 12 - 16; d0 = s1:s0, d1 = s3:s2 with s3 = 0
+    assert_eq!(s.r[0], DATA - 4);
+    let words: Vec<u32> = (0..4).map(|i| r.m.word(DATA - 4 + 4 * i)).collect();
+    assert_eq!(words, [0xA, 0xB, 0xC, 0]);
+}
+
+/// `VLDR` needs a word-aligned address (`MemA`): an unaligned one faults before anything is written.
+#[test]
+fn vfp_unaligned_access_faults() {
+    let r = a32(&[0xED90_4A01], |s, _| s.r[0] = DATA + 1); // vldr s8, [r0, #4]
+    assert_eq!(r.halt, HaltReason::Fault);
+    assert_eq!((r.s.halt_info, r.s.r[15], r.s.s(8)), (DATA + 5, CODE, 0));
+}
+
+#[test]
+fn vfp_conditions_and_compare() {
+    let setup = |z: bool| {
+        move |s: &mut GuestState, _: &mut FlatMemory| {
+            s.set_s(1, 0x3FC0_0000); // 1.5
+            s.set_s(2, 0x4000_0000); // 2.0
+            s.nzcv = if z { Z } else { 0 };
+        }
+    };
+    let vaddeq = 0x0E30_0A81; // vaddeq.f32 s0, s1, s2
+    assert_eq!(a32(&[vaddeq], setup(false)).s.s(0), 0);
+    assert_eq!(a32(&[vaddeq], setup(true)).s.s(0), 0x4060_0000); // 3.5
+    let vselgt = 0xFE30_0A81; // vselgt.f32 s0, s1, s2
+    assert_eq!(a32(&[vselgt], setup(false)).s.s(0), 0x3FC0_0000);
+    assert_eq!(a32(&[vselgt], setup(true)).s.s(0), 0x4000_0000);
+    // vcmp.f32 s1, s2 writes FPSCR, not APSR; vmrs APSR_nzcv, fpscr then copies it
+    let vcmp = 0xEEF4_0A41; // vcmp.f32 s1, s2
+    let r = a32(&[vcmp], setup(true));
+    assert_eq!((r.s.fpscr >> 28, r.s.nzcv), (0b1000, Z));
+    let r = a32(&[vcmp, 0xEEF1_FA10], setup(true));
+    assert_eq!(r.s.nzcv, N);
+}
+
+/// T32: `VPUSH`, a literal `VLDR`, a VFP move in an IT block, `VPOP`.
+#[test]
+fn vfp_t32_program() {
+    let prog: &[u16] = &[
+        0xED2D, 0x8B02, // 0x00 vpush {d8}
+        0xED9F, 0x0A03, // 0x04 vldr s0, [pc, #12]: Align(0x08, 4) + 12 = 0x14
+        0xBF08, // 0x08 it eq
+        0xEEF0, 0x0A40, // 0x0A vmoveq.f32 s1, s0
+        0xECBD, 0x8B02, // 0x0E vpop {d8}
+        0xDF00, // 0x12 svc #0
+        0x0000, 0x3F80, // 0x14 .word 0x3F800000
+    ];
+    let r = t32(&[], |s, m| {
+        m.put_halfwords(CODE, prog);
+        s.set_d(8, 0xDEAD_BEEF_0BAD_F00D);
+        s.nzcv = Z;
+    });
+    svc(&r, 0);
+    assert_eq!((r.s.s(0), r.s.s(1)), (0x3F80_0000, 0x3F80_0000));
+    assert_eq!((r.s.d(8), r.s.r[13]), (0xDEAD_BEEF_0BAD_F00D, STACK));
+}

@@ -12,11 +12,14 @@
 //! The ops follow the ARM pseudocode of the ARM ARM; the comments name the function where the name helps.
 
 use crate::decode::t32::thumb_expand_imm;
-use crate::decode::{ParKind, ParOp, QOp, a32::arm_expand_imm, next_it_state};
-use crate::ir::{BinOp, Block, Builder, Inst, Key, Op, Stmt, Terminator, UnOp, Value};
+use crate::decode::{FpRounding, FpSize, ParKind, ParOp, QOp, a32::arm_expand_imm, next_it_state};
+use crate::fp::{Format, Fp, Rounding};
+use crate::ir::{
+    BinOp, Block, Builder, FBinOp, FUnOp, Inst, Key, Op, Stmt, Terminator, UnOp, Value,
+};
 use crate::isa::{ItState, ShiftKind};
 use crate::lower::{Step, fallback, key, lower_insn};
-use crate::state::{GuestState, HaltReason};
+use crate::state::{FPSCR_MASK, GuestState, HaltReason};
 
 /// A guest access that the memory refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -665,6 +668,61 @@ fn exec(
             state.tpidrurw = w(x);
             (0, 0)
         }
+        Op::GetS(n) => one(u64::from(state.s(usize::from(n)))),
+        Op::SetS(n, x) => {
+            state.set_s(usize::from(n), w(x));
+            (0, 0)
+        }
+        Op::GetD(n) => one(state.d(usize::from(n))),
+        Op::SetD(n, x) => {
+            state.set_d(usize::from(n), v(x));
+            (0, 0)
+        }
+        // an f32 is held in the low 32 bits, as an i32 is
+        Op::Bitcast(x) => one(v(x)),
+        Op::GetFpscr => one(u64::from(state.fpscr)),
+        Op::SetFpscr(x) => {
+            state.fpscr = w(x) & FPSCR_MASK;
+            (0, 0)
+        }
+        Op::SetFpscrNzcv(x) => {
+            state.fpscr = (state.fpscr & 0x0FFF_FFFF) | (w(x) & 0xF000_0000);
+            (0, 0)
+        }
+        Op::CheckAlign4(x) => {
+            aligned(w(x), 4)?;
+            (0, 0)
+        }
+        Op::FUn {
+            op: op @ (FUnOp::Abs | FUnOp::Neg),
+            size,
+            value,
+        } => {
+            let sign = match size {
+                FpSize::F32 => 1u64 << 31,
+                FpSize::F64 => 1 << 63,
+            };
+            one(if op == FUnOp::Abs {
+                v(value) & !sign
+            } else {
+                v(value) ^ sign
+            })
+        }
+        Op::FBin { .. }
+        | Op::FUn { .. }
+        | Op::FMulAdd { .. }
+        | Op::FCmp { .. }
+        | Op::FCvt { .. }
+        | Op::FRint { .. }
+        | Op::FToFixed { .. }
+        | Op::FixedToF { .. }
+        | Op::FToHalf { .. }
+        | Op::HalfToF { .. } => {
+            let mut fp = Fp::new(state.fpscr);
+            let r = fp_op(&mut fp, inst.op, &v);
+            state.fpscr |= fp.flags;
+            one(r)
+        }
         Op::ReadCounter { .. } => {
             // (host × scale) >> 32, then minus the offset (spec §4.7)
             let host = mem.host_ticks();
@@ -679,6 +737,101 @@ fn exec(
         vals[x.0 as usize] = r1;
     }
     Ok(())
+}
+
+const fn format(size: FpSize) -> Format {
+    match size {
+        FpSize::F32 => Format::F32,
+        FpSize::F64 => Format::F64,
+    }
+}
+
+const fn rounding(fp: &Fp, r: FpRounding) -> Rounding {
+    match r {
+        FpRounding::Fpscr => fp.mode(),
+        FpRounding::Zero => Rounding::Zero,
+        FpRounding::TiesAway => Rounding::TiesAway,
+        FpRounding::TiesEven => Rounding::TiesEven,
+        FpRounding::PlusInf => Rounding::PlusInf,
+        FpRounding::MinusInf => Rounding::MinusInf,
+    }
+}
+
+/// The FP ops that round or raise flags, through [`crate::fp`].
+fn fp_op(fp: &mut Fp, op: Op, v: &dyn Fn(Value) -> u64) -> u64 {
+    let other = |s| match s {
+        FpSize::F32 => FpSize::F64,
+        FpSize::F64 => FpSize::F32,
+    };
+    match op {
+        Op::FBin { op, size, a, b } => {
+            let (f, a, b) = (format(size), v(a), v(b));
+            match op {
+                FBinOp::Add => fp.add(f, a, b, false),
+                FBinOp::Sub => fp.add(f, a, b, true),
+                FBinOp::Mul => fp.mul(f, a, b),
+                FBinOp::Div => fp.div(f, a, b),
+                FBinOp::MaxNm => fp.max_min_num(f, a, b, true),
+                FBinOp::MinNm => fp.max_min_num(f, a, b, false),
+            }
+        }
+        Op::FUn { size, value, .. } => fp.sqrt(format(size), v(value)),
+        Op::FMulAdd { size, addend, a, b } => fp.mul_add(format(size), v(addend), v(a), v(b)),
+        Op::FCmp {
+            size,
+            signalling,
+            a,
+            b,
+        } => u64::from(fp.compare(format(size), v(a), v(b), signalling)),
+        Op::FCvt { to, value } => fp.convert(format(other(to)), format(to), v(value)),
+        Op::FRint {
+            size,
+            rounding: r,
+            exact,
+            value,
+        } => {
+            let r = rounding(fp, r);
+            fp.round_int(format(size), v(value), r, exact)
+        }
+        Op::FToFixed {
+            from,
+            signed,
+            bits,
+            frac,
+            rounding: r,
+            value,
+        } => {
+            let r = rounding(fp, r);
+            u64::from(fp.to_fixed(
+                format(from),
+                v(value),
+                signed,
+                u32::from(bits),
+                u32::from(frac),
+                r,
+            ))
+        }
+        Op::FixedToF {
+            to,
+            signed,
+            bits,
+            frac,
+            value,
+        } => {
+            let r = fp.mode();
+            fp.from_fixed(
+                format(to),
+                v(value) as u32,
+                signed,
+                u32::from(bits),
+                u32::from(frac),
+                r,
+            )
+        }
+        Op::FToHalf { from, value } => fp.convert(format(from), Format::F16, v(value)),
+        Op::HalfToF { to, value } => fp.convert(Format::F16, format(to), v(value) & 0xFFFF),
+        _ => unreachable!("not an FP op: {op:?}"),
+    }
 }
 
 const fn mask(width: u32) -> u32 {
