@@ -150,8 +150,8 @@ fn wait_for(host: &Host, e: &Entry) {
     WAITED_NS.fetch_add(host.now() - since, Relaxed);
 }
 
-/// Into the prewarm's list, unless the pipeline is one of a shader the library does not have.
-fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[u8]) {
+/// Into the prewarm's list, unless the pipeline is one of a shader the library does not have. `ns`: what the build took.
+fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[u8], ns: u64) {
     let mut layout = PnTfLayout::default();
     let mut keys = slots.map(key_of);
     let capture = match (kind, slots[0], host.c.capture) {
@@ -168,11 +168,12 @@ fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[
     if capture > 0 {
         keys[0] = slots[0].map_or(0, |s| s.entry().key);
     }
-    prewarm::made(kind, keys, key, (capture > 0).then_some(&layout));
+    prewarm::made(kind, keys, key, (capture > 0).then_some(&layout), ns);
 }
 
 /// A pipeline a draw needed, missing since `since`: into the prewarm's list, and why it was not there.
-pub fn note_draw(host: &Host, d: &Draw, since: u64, linked: bool, place: &str) {
+/// `ns`: the build alone, without the wait for a thread.
+pub fn note_draw(host: &Host, d: &Draw, since: u64, ns: u64, linked: bool, place: &str) {
     let s = &d.shaders;
     let (kind, slots) = if s[MESH].is_some() {
         (PN_PREWARM_MESH, [s[MESH], s[PIXEL], s[TASK], None, None])
@@ -180,7 +181,7 @@ pub fn note_draw(host: &Host, d: &Draw, since: u64, linked: bool, place: &str) {
         (PN_PREWARM_GRAPHICS, [s[0], s[1], s[2], s[3], s[4]])
     };
     let key = GraphicsKey::state_bytes(&d.key);
-    note(host, kind, slots, key);
+    note(host, kind, slots, key, ns);
     let ms = (host.now() - since) as f64 / 1e6;
     let most = host.cfg().map_or(64, |c| c.pso.prewarm_why);
     prewarm::explain(kind, &slots.map(key_of), key, ms, linked, place, most);
@@ -189,7 +190,7 @@ pub fn note_draw(host: &Host, d: &Draw, since: u64, linked: bool, place: &str) {
 /// A record without masks, with the integer ones (16 bytes) or with all five (an older host skips such a one). Without
 /// the masks in the list no start made these variants ahead: 7 of Age of Calamity's, 0.8-3.9 s each, froze its first
 /// battle for 15 s.
-fn note_dispatch(host: &Host, d: &Dispatch) {
+fn note_dispatch(host: &Host, d: &Dispatch, ns: u64) {
     let bytes: Vec<u8> = d.retyped.iter().flat_map(|m| m.to_ne_bytes()).collect();
     let n = match d.retyped {
         [0, 0, 0, ..] => 0,
@@ -197,7 +198,7 @@ fn note_dispatch(host: &Host, d: &Dispatch) {
         _ => 40,
     };
     let slots = [Some(d.shader), None, None, None, None];
-    note(host, PN_PREWARM_COMPUTE, slots, &bytes[..n]);
+    note(host, PN_PREWARM_COMPUTE, slots, &bytes[..n], ns);
 }
 
 /// A linked one's optimized twin is queued.
@@ -214,8 +215,8 @@ pub fn publish(host: &'static Host, job: Claim, d: Box<Draw>, made: &Made) {
     }
 }
 
-/// Makes the pipeline of a new entry, by any means.
-pub fn build(host: &'static Host, job: Claim, d: Box<Draw>, ask: Ask, since: u64) {
+/// Makes the pipeline of a new entry, by any means. `record`: the one it is made ahead from, 0: none.
+pub fn build(host: &'static Host, job: Claim, d: Box<Draw>, ask: Ask, since: u64, record: u64) {
     let made = make::graphics(host, ask, d.shaders, &d.layout, &d.key);
     if made.left_out {
         job.publish(State::LeftOut, 0);
@@ -225,9 +226,12 @@ pub fn build(host: &'static Host, job: Claim, d: Box<Draw>, ask: Ask, since: u64
         cache::slow_one();
     }
     match ask {
+        Ask::Prewarm if made.pipeline != 0 => prewarm::built(record, made.ns),
         Ask::Prewarm => {}
-        Ask::Background => note_draw(host, &d, since, made.linked, " in the background"),
-        _ => note_draw(host, &d, since, made.linked, " on the frame path"),
+        Ask::Background => {
+            note_draw(host, &d, since, made.ns, made.linked, " in the background");
+        }
+        _ => note_draw(host, &d, since, made.ns, made.linked, " on the frame path"),
     }
     publish(host, job, d, &made);
 }
@@ -260,7 +264,7 @@ fn draw(
         } else {
             Ask::Frame
         };
-        build(host, job, d, ask, since);
+        build(host, job, d, ask, since, ahead.unwrap_or(0));
         return (e, true);
     }
     let made = make::graphics(host, Ask::FrameTry, d.shaders, &d.layout, &d.key);
@@ -268,7 +272,7 @@ fn draw(
         programs::missing(&d.shaders, &d.key);
     }
     if made.pipeline != 0 {
-        note_draw(host, &d, since, made.linked, " on the frame path");
+        note_draw(host, &d, since, made.ns, made.linked, " on the frame path");
         publish(host, job, d, &made);
     } else {
         workers::queue_draw(job, d, since);
@@ -291,8 +295,8 @@ fn used(e: &Entry) -> u64 {
     pipeline
 }
 
-/// Makes the pipeline of a new entry.
-pub fn build_dispatch(host: &Host, job: Claim, d: &Dispatch, module: u64, ask: Ask) {
+/// Makes the pipeline of a new entry. `record`: the one it is made ahead from, 0: none.
+pub fn build_dispatch(host: &Host, job: Claim, d: &Dispatch, module: u64, ask: Ask, record: u64) {
     let made = make::dispatch(host, ask, d.shader, d.layout.layout, module, &d.retyped);
     if made.left_out {
         job.publish(State::LeftOut, 0);
@@ -306,7 +310,9 @@ pub fn build_dispatch(host: &Host, job: Claim, d: &Dispatch, module: u64, ask: A
     // refused one with retyped images)
     let kept = !made.too_large && (made.pipeline != 0 || !d.is_retyped());
     if ask != Ask::Prewarm && kept {
-        note_dispatch(host, d);
+        note_dispatch(host, d, made.ns);
+    } else if ask == Ask::Prewarm && made.pipeline != 0 {
+        prewarm::built(record, made.ns);
     }
     if made.slow {
         cache::slow_one();
@@ -410,7 +416,7 @@ fn dispatch(
         } else {
             Ask::Frame
         };
-        build_dispatch(host, job, &d, module, ask);
+        build_dispatch(host, job, &d, module, ask, ahead.unwrap_or(0));
         if ahead.is_none()
             && !e.making()
             && let Some((k, found)) = DISPATCHES.find(&key, |k| *k == key)
@@ -426,7 +432,7 @@ fn dispatch(
         PENDING.set(LEFT_OUT);
     } else if made.pipeline != 0 {
         publish_dispatch(job, &made);
-        note_dispatch(host, &d);
+        note_dispatch(host, &d, made.ns);
     } else {
         workers::queue_dispatch(host, job, d);
         PENDING.set(BEING_MADE);
@@ -558,7 +564,7 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline_now(
     let mut waited = false;
     if let Some((job, d, missing)) = workers::take_back(e) {
         _ = catch_unwind(AssertUnwindSafe(|| {
-            build(host, job, d, Ask::Frame, missing)
+            build(host, job, d, Ask::Frame, missing, 0)
         }));
     } else if budget {
         SKIPPED.fetch_add(1, Relaxed);

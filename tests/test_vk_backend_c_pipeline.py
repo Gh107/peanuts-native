@@ -2,6 +2,7 @@
 # Copyright (C) 2026 davdxpx
 """Today's vka_pso.c and vka_shader.c, linked with the Rust they call, ask the driver for the layouts and pipelines the C asked for before its parts
 moved to Rust (crates/rt-vk-backend/tests/c_pipeline): all they are made from, every answer, log line and file, in order."""
+import os
 import subprocess
 import sys
 import unittest
@@ -15,7 +16,10 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 class CPipeline(unittest.TestCase):
     def test_todays_c_makes_the_old_sums(self):
         generate = ROOT / 'crates/rt-vk-backend/tests/c_pipeline/generate.py'
-        r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())], capture_output=True, text=True)
+        # The historical trace predates cost ordering. priority.rs tests the new order.
+        env = dict(os.environ, DM_VK_PREWARM_PICK='0')
+        r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())],
+                           capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
 
     def test_no_pipeline_is_left_with_every_thread_at_once(self):

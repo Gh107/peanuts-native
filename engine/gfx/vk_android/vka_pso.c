@@ -157,7 +157,7 @@ static void pc_open_once(void) {
     sw_on();
     PnPrewarmHost ph = {
         .list = g_pw_path, .driver = vka_driver_tag(), .seed = dm_vk_prewarm_seed, .seed_len = dm_vk_prewarm_seed_len, .use_seed = PSO_CFG_GET(prewarm_seed, true),
-        .library = pn_vkb_cache_library(), .static_input = !V.vin_dyn, .mesh_compute = V.memu != 0, .repeat = (uint32_t)vka_red_repeat(),
+        .library = pn_vkb_cache_library(), .cache = pn_vkb_cache_identity(), .warm = n != 0, .pick = true, .static_input = !V.vin_dyn, .mesh_compute = V.memu != 0, .repeat = (uint32_t)vka_red_repeat(),
     };
     pn_prewarm_open(&ph);
     pn_vkb_cache_start();

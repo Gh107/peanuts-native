@@ -481,6 +481,8 @@ pub enum Ask {
 /// What came of it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Made {
+    /// Time spent building the pipeline, in nanoseconds.
+    pub ns: u64,
     /// 0: none.
     pub pipeline: u64,
     /// Linked from parts: its optimized twin is still to be made.
@@ -1009,7 +1011,12 @@ pub fn graphics(host: &Host, ask: Ask, sh: Shaders, layout: &PnVkbLayout, key: &
         }
         _ => made(host, sh, layout, key, ask),
     };
-    catch_unwind(AssertUnwindSafe(make)).unwrap_or_default()
+    let since = std::time::Instant::now();
+    let made = catch_unwind(AssertUnwindSafe(make)).unwrap_or_default();
+    Made {
+        ns: since.elapsed().as_nanos() as u64,
+        ..made
+    }
 }
 
 /// Makes a compute pipeline from `module`, the shader's own or the one with its images at `retyped` retyped.
@@ -1022,7 +1029,12 @@ pub fn dispatch(
     retyped: &[u64; 5],
 ) -> Made {
     let make = || compute(host, cs, layout, module, retyped, ask);
-    catch_unwind(AssertUnwindSafe(make)).unwrap_or_default()
+    let since = std::time::Instant::now();
+    let made = catch_unwind(AssertUnwindSafe(make)).unwrap_or_default();
+    Made {
+        ns: since.elapsed().as_nanos() as u64,
+        ..made
+    }
 }
 
 /// Compiles the shader parts of the pipeline of these shaders with that layout and key into the driver's cache; false: not

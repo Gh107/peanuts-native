@@ -452,11 +452,31 @@ pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const 
     let ovr = if val.is_null() {
         None
     } else {
-        Some(unsafe { CStr::from_ptr(val) }.to_string_lossy().into_owned())
+        Some(
+            unsafe { CStr::from_ptr(val) }
+                .to_string_lossy()
+                .into_owned(),
+        )
     };
     if let Ok(mut guard) = global_store().write() {
         guard.set_override(k, ovr.as_deref());
     }
+}
+
+/// Read the prewarm policy once when opening the list or planning a run.
+pub fn prewarm_policy() -> (bool, u32, u32) {
+    use crate::parse::{parse_c_bool, parse_c_i32};
+    let enabled = get_var("DM_VK_PREWARM_PICK")
+        .as_deref()
+        .and_then(parse_c_bool)
+        .unwrap_or(true);
+    let number = |key| get_var(key).as_deref().and_then(parse_c_i32);
+    let percent = number("DM_VK_RAM_SAVER_PREWARM_PCT")
+        .filter(|&v| v >= 0)
+        .unwrap_or(12)
+        .min(100);
+    let ms = number("DM_VK_RAM_SAVER_PREWARM_MS").unwrap_or(50).max(0);
+    (enabled, percent as u32, ms as u32)
 }
 
 #[cfg(test)]
