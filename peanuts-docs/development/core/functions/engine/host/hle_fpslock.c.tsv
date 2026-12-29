@@ -5,3 +5,5 @@ function	ms_want			moved	crates/rt-horizon/src/fps_lock.rs::value	crates/rt-hori
 function	vsync_kind			moved	crates/rt-horizon/src/fps_lock.rs::vsyncs	crates/rt-horizon/src/fps_lock.rs::whole_refreshes_hold_only_rates_that_divide_60	
 function	follows_game			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_lock_follows_game	crates/rt-horizon/src/fps_lock.rs::some_fields_leave_the_interval_to_the_game	
 function	target_ok			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_cap_ok	crates/rt-horizon/src/fps_lock.rs::the_caps_are_the_ones_offered	
+function	limit_step			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_limit_step	crates/rt-horizon/src/fps_lock.rs::whole_step_caps_ignore_inactive_limits
+function	steps_cap			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_steps_cap	crates/rt-horizon/src/fps_lock.rs::whole_step_caps_ignore_inactive_limits

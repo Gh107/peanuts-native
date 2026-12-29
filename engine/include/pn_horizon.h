@@ -3393,6 +3393,18 @@ struct PnFpsStepPlan pn_hz_fps_steps(struct PnFpsSteps *state,
                                      bool hold);
 
 /**
+ * Highest whole-vsync frame step allowed by the limit. Below 20 fps the
+ * host has no matching step and leaves control to the game.
+ */
+int pn_hz_fps_limit_step(int limit);
+
+/**
+ * A STEPS_I32 row follows the lower of the two active caps. An elapsed
+ * time hook can use arbitrary rates and does not call this.
+ */
+int pn_hz_fps_steps_cap(int target, int limit);
+
+/**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
  */
 bool pn_hz_fpw_rate_ok(const struct PnFpwRows *rows, int fps);

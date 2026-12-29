@@ -198,9 +198,53 @@ pub extern "C" fn pn_hz_fps_steps(
     plan
 }
 
+/// Highest whole-vsync frame step allowed by the limit. Below 20 fps the
+/// host has no matching step and leaves control to the game.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_fps_limit_step(limit: c_int) -> c_int {
+    match limit {
+        60.. => 60,
+        30.. => 30,
+        20.. => 20,
+        _ => 0,
+    }
+}
+
+/// A STEPS_I32 row follows the lower of the two active caps. An elapsed
+/// time hook can use arbitrary rates and does not call this.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_fps_steps_cap(target: c_int, limit: c_int) -> c_int {
+    match (pn_hz_fps_limit_step(target), pn_hz_fps_limit_step(limit)) {
+        (0, cap) | (cap, 0) => cap,
+        (a, b) => a.min(b),
+    }
+}
+
 #[cfg(test)]
 mod steps_tests {
     use super::*;
+
+    #[test]
+    fn whole_step_caps_ignore_inactive_limits() {
+        for (limit, step) in [
+            (i32::MIN, 0),
+            (19, 0),
+            (20, 20),
+            (29, 20),
+            (30, 30),
+            (59, 30),
+            (60, 60),
+            (i32::MAX, 60),
+        ] {
+            assert_eq!(pn_hz_fps_limit_step(limit), step);
+            assert_eq!(pn_hz_fps_steps_cap(0, limit), step);
+            assert_eq!(pn_hz_fps_steps_cap(limit, 0), step);
+        }
+        assert_eq!(pn_hz_fps_steps_cap(50, 25), 20);
+        assert_eq!(pn_hz_fps_steps_cap(31, 120), 30);
+        assert_eq!(pn_hz_fps_steps_cap(59, 31), 30);
+    }
+
     #[test]
     fn keep_the_count_and_restore_the_original_mode() {
         let mut s = PnFpsSteps::default();
