@@ -1583,6 +1583,23 @@ void h_nvnWindowSetAcquireTimeout(PnNvnWindow *w, int64_t timeout);
  */
 int64_t h_nvnWindowGetAcquireTimeout(const PnNvnWindow *w);
 
+/**
+ * Store exactly the requested crop. The host logs changes, including a reset.
+ *
+ * # Safety
+ * A non-null window must be valid for exclusive access.
+ */
+bool pn_nvn_window_set_crop(PnNvnWindow *w, int32_t x, int32_t y, int32_t width, int32_t height);
+
+/**
+ * Read the crop, leaving the output untouched if either pointer is null.
+ *
+ * # Safety
+ * A non-null window and its active texture must be readable. A non-null
+ * output must be writable for one rectangle.
+ */
+void pn_nvn_window_get_crop(const PnNvnWindow *w, int32_t (*out)[4]);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

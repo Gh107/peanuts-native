@@ -40,7 +40,8 @@ static int newer_nvn2(const char *name) {
 static int elsewhere(const char *name) {
     static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue"};
     for (int i = 0; i < 5; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
-    return newer_nvn2(name);
+    // Window crop belongs to presentation and is exercised by window.rs.
+    return !strcmp(name, "nvnWindowGetCrop") || newer_nvn2(name);
 }
 static void *find(const char *name) {
     for (int i = 0; i < count; i++) if (!strcmp(all[i].name, name)) { all[i].used = 1; return all[i].fn; }

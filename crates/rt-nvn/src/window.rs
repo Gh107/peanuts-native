@@ -146,7 +146,57 @@ pub unsafe extern "C" fn h_nvnWindowGetAcquireTimeout(w: *const PnNvnWindow) -> 
     unsafe { (*w).acquire_timeout }
 }
 
+/// Store exactly the requested crop. The host logs changes, including a reset.
+///
+/// # Safety
+/// A non-null window must be valid for exclusive access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_window_set_crop(
+    w: *mut PnNvnWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> bool {
+    // SAFETY: the caller guarantees exclusive access for a non-null window.
+    let Some(w) = (unsafe { w.as_mut() }) else {
+        return false;
+    };
+    let crop = [x, y, width, height];
+    let changed = w.crop != crop;
+    w.crop = crop;
+    changed
+}
+
+// Bayonetta 3 reads the crop back. Before SetCrop, or after a reset,
+// it sees the first swap-chain texture's extent, independent of the VI layer.
+/// Read the crop, leaving the output untouched if either pointer is null.
+///
+/// # Safety
+/// A non-null window and its active texture must be readable. A non-null
+/// output must be writable for one rectangle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_window_get_crop(w: *const PnNvnWindow, out: *mut [i32; 4]) {
+    if w.is_null() || out.is_null() {
+        return;
+    }
+    // SAFETY: the caller guarantees the non-null window is readable.
+    let w = unsafe { &*w };
+    let crop = if w.crop[2] > 0 && w.crop[3] > 0 {
+        w.crop
+    } else if w.ntex != 0 && !w.tex[0].is_null() {
+        // SAFETY: an active swap-chain texture lives as long as its window.
+        let d = unsafe { &(*w.tex[0]).d };
+        [0, 0, d.width as i32, d.height as i32]
+    } else {
+        [0; 4]
+    };
+    // SAFETY: the caller guarantees writable storage for the non-null output.
+    unsafe { out.write(crop) };
+}
+
 pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
+    c"nvnWindowGetCrop" => pn_nvn_window_get_crop,
     c"nvnWindowBuilderSetAcquireTimeout" => h_nvnWindowBuilderSetAcquireTimeout,
     c"nvnWindowBuilderGetAcquireTimeout" => h_nvnWindowBuilderGetAcquireTimeout,
     c"nvnWindowSetAcquireTimeout" => h_nvnWindowSetAcquireTimeout,
@@ -158,6 +208,48 @@ mod tests {
     use super::*;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
+
+    #[test]
+    fn crop_ignores_null_pointers() {
+        let mut out = [-1; 4];
+        // SAFETY: null arguments are allowed and the window is plain C data.
+        unsafe {
+            let w: PnNvnWindow = std::mem::zeroed();
+            assert!(!pn_nvn_window_set_crop(null_mut(), 1, 2, 3, 4));
+            pn_nvn_window_get_crop(null(), &mut out);
+            assert_eq!(out, [-1; 4]);
+            pn_nvn_window_get_crop(&w, null_mut());
+        }
+    }
+
+    #[test]
+    fn crop_readback_uses_first_image_until_a_positive_crop() {
+        // SAFETY: the window and texture contain only pointers and numbers.
+        let (mut w, mut tex): (PnNvnWindow, rt_ir::objects::PnNvnTexture) =
+            unsafe { std::mem::zeroed() };
+        let mut out = [-1; 4];
+        w.ntex = 1;
+        // SAFETY: out is writable, and the texture lives through each call.
+        unsafe {
+            pn_nvn_window_get_crop(&w, &mut out);
+            assert_eq!(out, [0; 4]);
+            tex.d.width = 1920;
+            tex.d.height = 1080;
+            w.tex[0] = &mut tex;
+            pn_nvn_window_get_crop(&w, &mut out);
+            assert_eq!(out, [0, 0, 1920, 1080]);
+            assert!(pn_nvn_window_set_crop(&mut w, 1, 2, 1280, 720));
+            assert!(!pn_nvn_window_set_crop(&mut w, 1, 2, 1280, 720));
+            pn_nvn_window_get_crop(&w, &mut out);
+            assert_eq!(out, [1, 2, 1280, 720]);
+            assert!(pn_nvn_window_set_crop(&mut w, 1, 2, 0, 720));
+            pn_nvn_window_get_crop(&w, &mut out);
+            assert_eq!(out, [0, 0, 1920, 1080]);
+            w.ntex = 0;
+            pn_nvn_window_get_crop(&w, &mut out);
+            assert_eq!(out, [0; 4]);
+        }
+    }
 
     #[test]
     fn window_snapshots_chain_and_resets_reused_slots() {
