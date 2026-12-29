@@ -6,6 +6,7 @@ pub mod format;
 mod index;
 mod native;
 pub mod store;
+mod write;
 
 use archives::nx::read_at::ReadAt;
 
