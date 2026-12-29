@@ -1542,17 +1542,6 @@ static const uint8_t LB_KEY[4] = {0xa6, 0x01, 0x85, 0x02};
 static uint32_t lb_be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint16_t lb_be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static void lb_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static uint32_t lb_sum(const uint8_t *p, size_t n) {   // an OpenType checksum: big-endian words, the tail padded with zeros
-    uint32_t s = 0; for (size_t i = 0; i < n; i += 4) { uint8_t w[4] = {0}; memcpy(w, p + i, n - i < 4 ? n - i : 4); s += lb_be32(w); } return s;
-}
-static int lb_table(const uint8_t *f, size_t n, const char *tag, uint32_t *off, uint32_t *len, size_t *rec) {
-    uint16_t nt = lb_be16(f + 4);
-    for (uint16_t i = 0; i < nt && 12 + 16u * (i + 1u) <= n; i++) {
-        const uint8_t *r = f + 12 + 16 * i;
-        if (!memcmp(r, tag, 4)) { *off = lb_be32(r + 8); *len = lb_be32(r + 12); if (rec) *rec = (size_t)(r - f); return *off <= n && *len <= n - *off; }
-    }
-    return 0;
-}
 static int lb_index(const uint8_t *p, const uint8_t *end, uint16_t *count, uint8_t *osz, const uint8_t **offs, const uint8_t **data, const uint8_t **after) {   // a CFF INDEX
     if (p + 2 > end) return 0;
     *count = lb_be16(p);
@@ -1586,14 +1575,14 @@ static int lb_charstrings(const uint8_t *cff, size_t n, uint32_t *at) {   // the
 static int lb_swap_font(uint8_t *f, size_t n, int pairs) {   // 1 when this is the button font and its pairs were swapped (pairs: 1 A/B, 2 X/Y)
     if (n < 12 || memcmp(f, "OTTO", 4)) return 0;
     uint32_t map, len, g[4];
-    if (!lb_table(f, n, "cmap", &map, &len, NULL)) return 0;
+    if (!pn_hz_font_table(f, n, "cmap", &map, &len, NULL)) return 0;
     for (uint32_t i = 0; i < 4; i++) {
         g[i] = pn_hz_font_glyph(f + map, len, 0xE0E0 + i);
         if (!g[i]) return 0;
     }
     uint32_t co, cl, ho, hl, eo, el, ao, al; size_t crec, hrec, arec;
-    if (!lb_table(f, n, "CFF ", &co, &cl, &crec) || !lb_table(f, n, "hmtx", &ho, &hl, &hrec) || !lb_table(f, n, "hhea", &eo, &el, NULL) || el < 36
-        || !lb_table(f, n, "head", &ao, &al, &arec) || al < 12) return 0;
+    if (!pn_hz_font_table(f, n, "CFF ", &co, &cl, &crec) || !pn_hz_font_table(f, n, "hmtx", &ho, &hl, &hrec) || !pn_hz_font_table(f, n, "hhea", &eo, &el, NULL) || el < 36
+        || !pn_hz_font_table(f, n, "head", &ao, &al, &arec) || al < 12) return 0;
     uint16_t nhm = lb_be16(f + eo + 34); for (int i = 0; i < 4; i++) if ((uint32_t)g[i] >= nhm || 4u * (uint32_t)g[i] + 4 > hl) return 0;
     uint8_t *cff = f + co; uint32_t csat; if (!lb_charstrings(cff, cl, &csat)) return 0;
     const uint8_t *offs, *data, *after; uint16_t cnt; uint8_t osz;
@@ -1614,8 +1603,8 @@ static int lb_swap_font(uint8_t *f, size_t n, int pairs) {   // 1 when this is t
     uint8_t *hm = f + ho, t[4];
     for (int i = 0; i < 4; i += 2) if (pairs >> (i / 2) & 1) { memcpy(t, hm + 4 * g[i], 4); memcpy(hm + 4 * g[i], hm + 4 * g[i + 1], 4); memcpy(hm + 4 * g[i + 1], t, 4); }
     lb_put32(f + ao + 8, 0);
-    lb_put32(f + crec + 4, lb_sum(f + co, cl)); lb_put32(f + hrec + 4, lb_sum(f + ho, hl)); lb_put32(f + arec + 4, lb_sum(f + ao, al));
-    lb_put32(f + ao + 8, 0xB1B0AFBAu - lb_sum(f, n));
+    lb_put32(f + crec + 4, pn_hz_font_checksum(f + co, cl)); lb_put32(f + hrec + 4, pn_hz_font_checksum(f + ho, hl)); lb_put32(f + arec + 4, pn_hz_font_checksum(f + ao, al));
+    lb_put32(f + ao + 8, 0xB1B0AFBAu - pn_hz_font_checksum(f, n));
     return 1;
 }
 static int lb_patch_archive(uint8_t *a, size_t n, int pairs) {   // the button fonts patched in place: their number

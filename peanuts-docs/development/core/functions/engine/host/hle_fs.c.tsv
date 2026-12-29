@@ -5,3 +5,5 @@ function	romfs_buckets			moved	crates/rt-horizon/src/fs_paths.rs::buckets	crates
 function	rm_entry			moved	crates/rt-horizon/src/fs_paths.rs::empty	crates/rt-horizon/src/fs_paths.rs::a_folder_is_emptied_and_stays_and_no_link_is_followed	
 function	rm_guest_tree			gone			replaced by pn_hz_fs_delete_dir, which refuses the root of a mount; h_fs_DeleteCache, its other caller, empties a mounted storage itself
 function	lb_gid			moved	crates/rt-horizon/src/font_file.rs::glyph	crates/rt-horizon/src/font_file.rs::button_glyph_uses_delta_or_range_offset
+function	lb_sum			moved	crates/rt-horizon/src/font_file.rs::checksum	crates/rt-horizon/src/font_file.rs::checksum_pads_the_tail_and_wraps
+function	lb_table			moved	crates/rt-horizon/src/font_file.rs::table	crates/rt-horizon/src/font_file.rs::table_range_and_record_offset_are_checked

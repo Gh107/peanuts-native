@@ -29,6 +29,72 @@ fn tables(font: &[u8]) -> usize {
     usize::from(u16::from_be_bytes([font[4], font[5]]))
 }
 
+/// The button-label patcher also needs the record's location so it can
+/// update its checksum after changing a table. Accept the first matching
+/// record and check its range before C builds any pointers into the font.
+fn table(font: &[u8], tag: &[u8; 4]) -> Option<(u32, u32, usize)> {
+    let directory = font.get(HEADER..)?;
+    let mut records = directory
+        .chunks_exact(RECORD)
+        .take(tables(font))
+        .enumerate();
+    let (i, record) = records.find(|(_, record)| &record[..4] == tag)?;
+    let (offset, length) = (word(record, 8), word(record, 12));
+    (u64::from(offset) + u64::from(length) <= font.len() as u64).then_some((
+        offset,
+        length,
+        HEADER + i * RECORD,
+    ))
+}
+
+/// # Safety
+/// `font` covers `size` readable bytes and `tag` covers four. On success the
+/// two u32 outputs and the optional record position must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_table(
+    font: *const u8,
+    size: usize,
+    tag: *const c_char,
+    offset: *mut u32,
+    length: *mut u32,
+    record: *mut usize,
+) -> bool {
+    // SAFETY: the caller supplies a complete font buffer and four tag bytes.
+    let found = unsafe { table(bytes(font, size), &*tag.cast::<[u8; 4]>()) };
+    let Some((off, len, pos)) = found else {
+        return false;
+    };
+    // SAFETY: all non-null outputs are writable and the font borrow has ended.
+    unsafe {
+        offset.write(off);
+        length.write(len);
+        if !record.is_null() {
+            record.write(pos);
+        }
+    }
+    true
+}
+
+/// OpenType adds big-endian words modulo 2^32 with zero padding at the tail.
+fn checksum(data: &[u8]) -> u32 {
+    let mut words = data.chunks_exact(4);
+    let sum = words
+        .by_ref()
+        .fold(0u32, |sum, bytes| sum.wrapping_add(word(bytes, 0)));
+    let mut tail = [0; 4];
+    let rest = words.remainder();
+    tail[..rest.len()].copy_from_slice(rest);
+    sum.wrapping_add(u32::from_be_bytes(tail))
+}
+
+/// # Safety
+/// `data` covers `size` readable bytes for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_checksum(data: *const u8, size: usize) -> u32 {
+    // SAFETY: the caller supplies the table or whole font.
+    checksum(unsafe { bytes(data, size) })
+}
+
 /// Why the font engine cannot be handed `font`, `None` for a plain single TrueType font.
 ///
 /// A collection is not unpacked: Android's CJK one holds CFF faces, which would not do either, and no CJK collection with
@@ -198,6 +264,35 @@ pub unsafe extern "C" fn pn_hz_font_header(out: *mut u8, size: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn table_range_and_record_offset_are_checked() {
+        let mut font = [0u8; 48];
+        font[5] = 2;
+        font[28..32].copy_from_slice(b"CFF ");
+        font[39] = 44;
+        font[43] = 4;
+        assert_eq!(table(&font, b"CFF "), Some((44, 4, 28)));
+        assert_eq!(table(&font, b"hhea"), None);
+        for end in 0..font.len() {
+            assert_eq!(table(&font[..end], b"CFF "), None);
+        }
+        font[5] = 1;
+        assert_eq!(table(&font, b"CFF "), None);
+        font[5] = 2;
+        font[40..44].fill(0xff);
+        assert_eq!(table(&font, b"CFF "), None);
+    }
+
+    #[test]
+    fn checksum_pads_the_tail_and_wraps() {
+        assert_eq!(checksum(&[]), 0);
+        assert_eq!(checksum(&[1]), 0x0100_0000);
+        assert_eq!(checksum(&[1, 2]), 0x0102_0000);
+        assert_eq!(checksum(&[1, 2, 3]), 0x0102_0300);
+        assert_eq!(checksum(&[255, 255, 255, 255, 0, 0, 0, 1]), 0);
+        assert_eq!(checksum(&[255, 255, 255, 255, 1]), 0x00ff_ffff);
+    }
+
     use super::*;
 
     /// A font with these tables, each of 4 bytes after the directory.

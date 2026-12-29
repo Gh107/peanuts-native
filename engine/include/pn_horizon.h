@@ -3357,6 +3357,24 @@ bool pn_hz_select_answer(struct PnFdSets sets,
                          size_t n);
 
 /**
+ * # Safety
+ * `font` covers `size` readable bytes and `tag` covers four. On success the
+ * two u32 outputs and the optional record position must be writable.
+ */
+bool pn_hz_font_table(const uint8_t *font,
+                      size_t size,
+                      const char *tag,
+                      uint32_t *offset,
+                      uint32_t *length,
+                      size_t *record);
+
+/**
+ * # Safety
+ * `data` covers `size` readable bytes for this call.
+ */
+uint32_t pn_hz_font_checksum(const uint8_t *data, size_t size);
+
+/**
  * Find a button glyph in an OpenType cmap, or zero when absent.
  *
  * # Safety
