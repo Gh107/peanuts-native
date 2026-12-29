@@ -145,7 +145,7 @@ public final class HudSettings {
     }
 
     public static final String[] GRAPH_NAMES = {"Line", "Bars"};
-    public static boolean bars(Context c) { return prefs(c).getBoolean("overlay_graph_bars", false); }
+    public static boolean bars(Context c) { return prefs(c).getBoolean("overlay_graph_bars", true); }
     public static void bars(Context c, boolean bars) { prefs(c).edit().putBoolean("overlay_graph_bars", bars).apply(); }
 
     public static final String[] STYLES = {"pill", "table", "classic"}, STYLE_NAMES = {"Pill", "Table", "Classic"};
