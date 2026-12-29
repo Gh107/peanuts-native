@@ -175,8 +175,8 @@ fn rewrites_ballot() {
 }
 
 #[test]
-fn inverse_ballot_and_counts_only_see_lane_zero() {
-    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 16, 0];
+fn inverse_ballot_counts_and_searches_only_see_lane_zero() {
+    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 17, 0];
     for op in [
         ins(17, &[1]),
         ins(17, &[61]),
@@ -198,6 +198,8 @@ fn inverse_ballot_and_counts_only_see_lane_zero() {
         ins(342, &[4, 12, 6, 0, 10]), // reduce
         ins(342, &[4, 13, 6, 1, 10]), // inclusive
         ins(342, &[4, 14, 6, 2, 10]), // exclusive
+        ins(343, &[4, 15, 6, 10]),    // first set lane
+        ins(344, &[4, 16, 6, 10]),    // last set lane
         ins(253, &[]),
         ins(56, &[]),
     ] {
@@ -219,6 +221,18 @@ fn inverse_ballot_and_counts_only_see_lane_zero() {
             .any(|w| w == [(4 << 16) | 43, 4, exclusive[3], 0]),
         "exclusive scan is zero"
     );
+
+    for (op, id) in [(343, 15), (344, 16)] {
+        assert_eq!(count_op(&out, op), 0);
+        assert!(
+            out.windows(4)
+                .any(|w| w == [(4 << 16) | 83, 4, id, exclusive[3]])
+        );
+        let mut bad = m.clone();
+        let find = bad.iter().position(|&word| word == (5 << 16) | op).unwrap();
+        bad[find + 1] = 3; // bool result
+        assert!(subgroup_single(&bad).is_err());
+    }
 
     let count = m.iter().position(|&op| op == (6 << 16) | 342).unwrap();
     m[count + 4] = 3;
