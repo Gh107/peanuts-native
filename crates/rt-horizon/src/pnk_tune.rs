@@ -46,9 +46,10 @@ pub enum RuleKind {
     /// `splits_ptr = *(u64*)(base + b)`, cache original splits in a bounded table keyed by `base`,
     /// cap `splits[n] <= range`, and linearly pull down inner splits exceeding their share.
     ClampCascadeSplitsF32,
-    /// Like [`Self::ClampCascadeSplitsF32`], but also reads an optional `<key>_count` override
-    /// (`1..=orig_count`; unset/0 or `>= orig_count` keeps `orig_count`). Writes the clamped count
-    /// `m` back to `[base + off]`, remaps `splits[m] = orig[orig_count]`, and clamps
+    /// Like [`Self::ClampCascadeSplitsF32`], but also accepts an optional default cascade count in
+    /// column `c` (`1..=4`, or `0` to keep `orig_count`) and an optional `<key>_count` override
+    /// (`1..=orig_count`; explicit `0` or out-of-range keeps/restores `orig_count`). Writes the
+    /// clamped count `m` back to `[base + off]`, remaps `splits[m] = orig[orig_count]`, and clamps
     /// `splits[m] <= range`. Restores both count and splits when raised or unset.
     ClampCascadeCountSplitsF32,
     /// Clamp `u32` at `[r[reg] + off]` to `[min_v, upper]`, optionally remembering the original
@@ -105,7 +106,8 @@ pub struct TuneRule {
     pub default_v: i32,
     /// Precomputed effective parameter (`override` or `default_v`) when in valid range.
     effective: Option<i32>,
-    /// Optional `<key>_count` override for [`RuleKind::ClampCascadeCountSplitsF32`] (`1..=4`).
+    /// Optional default (column `c`) or `<key>_count` override for
+    /// [`RuleKind::ClampCascadeCountSplitsF32`] (`1..=4`).
     effective_count: Option<i32>,
 }
 
@@ -139,7 +141,11 @@ impl TuneRule {
             return None;
         }
         let count_key = format!("{}_count", self.key);
-        let raw = overrides.get(&count_key).copied()?;
+        let raw = if let Some(&v) = overrides.get(&count_key) {
+            v
+        } else {
+            self.c
+        };
         (1..=MAX_CASCADE_COUNT as i32).contains(&raw).then_some(raw)
     }
 }
@@ -355,6 +361,8 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
                 || b < 0
                 || (b as u32) % 8 != 0
                 || (b as u32) > MAX_FIELD_OFF
+                || (kind == RuleKind::ClampCascadeCountSplitsF32
+                    && (c < 0 || c > MAX_CASCADE_COUNT as i32))
             {
                 return None;
             }
@@ -2108,6 +2116,55 @@ mod tests {
             let mut r = [(&raw mut *v) as u64, 0, 0, 0];
             unsafe { engine.apply(40, &mut r) };
             assert_eq!(*v, 100.0);
+        }
+    }
+
+    #[test]
+    fn cascade_count_default_in_column_c_and_overrides() {
+        let tsv = format!(
+            "7\t{BUILD_A}\tclamp_cascade_count_splits_f32\tshadow_range\t0\t0\t4\t8\t2\t10\t20000\t100\n"
+        );
+        let mut splits = [2.0f32, 32.0, 64.0, 128.0, 3000.0];
+        #[repr(C)]
+        struct Mgr {
+            count: i32,
+            max_count: i32,
+            splits_ptr: u64,
+        }
+        let mut mgr = Mgr {
+            count: 4,
+            max_count: 4,
+            splits_ptr: splits.as_mut_ptr() as u64,
+        };
+
+        // Default column c = 2 clamps to 2 cascades with no env override.
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+        let mut regs = [(&raw mut mgr) as u64, 0, 0, 0];
+        unsafe { engine.apply(7, &mut regs) };
+        assert_eq!(mgr.count, 2);
+        assert_eq!(splits[2], 100.0);
+
+        // Explicit shadow_range_count=3 overrides default c=2.
+        engine.set_overrides(&parse_overrides("shadow_range_count=3"));
+        unsafe { engine.apply(7, &mut regs) };
+        assert_eq!(mgr.count, 3);
+        assert_eq!(splits[3], 100.0);
+
+        // Explicit shadow_range_count=0 restores original count (4).
+        engine.set_overrides(&parse_overrides("shadow_range_count=0"));
+        unsafe { engine.apply(7, &mut regs) };
+        assert_eq!(mgr.count, 4);
+        assert_eq!(splits[4], 100.0);
+
+        // Invalid c values (< 0 or > 4) are rejected at parse time.
+        for bad_c in [-1, 5, 99] {
+            let bad = format!(
+                "7\t{BUILD_A}\tclamp_cascade_count_splits_f32\tshadow_range\t0\t0\t4\t8\t{bad_c}\t10\t20000\t100"
+            );
+            assert!(
+                parse_rule_line(&bad).is_none(),
+                "expected reject for c={bad_c}"
+            );
         }
     }
 }
