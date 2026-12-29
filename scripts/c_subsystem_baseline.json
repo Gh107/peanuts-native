@@ -286,7 +286,7 @@
     "engine/host/hle_ro.c": 158,
     "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_sf.c": 191,
-    "engine/host/hle_svc.c": 1038,
+    "engine/host/hle_svc.c": 1047,
     "engine/host/hle_swkbd.c": 277,
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 1939,
