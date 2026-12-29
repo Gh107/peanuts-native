@@ -4,6 +4,8 @@
 
 use rt_pso::fout_comps;
 
+mod modules;
+
 /// A pixel module with one vec4 Output at Location 0 (%8); `stores` (chain index constant ids 6 = 2, 7 = 3) become
 /// OpAccessChain + OpStore, `whole` adds an OpStore of the whole variable, `component` a Component 2 decoration.
 fn module(stores: &[u32], whole: bool, component: bool) -> Vec<u32> {
@@ -157,4 +159,64 @@ fn dual_source_outputs_keep_the_width_of_each_variable() {
     assert_eq!(fout_comps(&m).unwrap()[0], 0b1001);
     m[var..var + 8].rotate_left(4);
     assert_eq!(fout_comps(&m).unwrap()[0], 0b1001);
+}
+
+#[test]
+fn narrow_colours_keep_their_components() {
+    let mut m = module(&[6], false, false);
+    let float = m.iter().position(|&op| op == (3 << 16) | 22).unwrap();
+    m[float + 2] = 16;
+    let one = m.iter().position(|&word| word == 0x3f80_0000).unwrap();
+    m[one] = 0x3c00; // 1.0h
+    m[1] = 0x0001_0300;
+    m.splice(
+        5..5,
+        [
+            (2 << 16) | 17,
+            1, // Shader
+            (2 << 16) | 17,
+            9, // Float16
+            (2 << 16) | 17,
+            4436, // StorageInputOutput16
+            (3 << 16) | 14,
+            0,
+            1,
+            (6 << 16) | 15,
+            4,
+            14,
+            0x6e69_616d,
+            0,
+            8,
+            (3 << 16) | 16,
+            14,
+            7,
+        ],
+    );
+    modules::validate(&m, "vulkan1.1");
+    assert_eq!(fout_comps(&m).unwrap()[0], 4);
+}
+
+#[test]
+fn arrays_and_blocks_can_cover_multiple_locations() {
+    let mut m = module(&[6], false, false);
+    let var = m.iter().position(|&op| op == (4 << 16) | 59).unwrap();
+    // An array of three vec4s. Store to the final component of element 2.
+    let chain = m.iter().position(|&op| op == (5 << 16) | 65).unwrap();
+    m[chain] = (6 << 16) | 65;
+    m.insert(chain + 5, 7);
+    m[var + 1] = 17;
+    m.splice(
+        var..var,
+        [(4 << 16) | 28, 16, 2, 7, (4 << 16) | 32, 17, 3, 16],
+    );
+    assert!(fout_comps(&m).is_none());
+
+    let mut block = module(&[], false, false);
+    block[var + 1] = 17;
+    block.splice(var..var, [(3 << 16) | 30, 16, 2, (4 << 16) | 32, 17, 3, 16]);
+    block.splice(5..9, [(3 << 16) | 71, 16, 2, (5 << 16) | 72, 16, 0, 30, 0]);
+    assert!(fout_comps(&block).is_none());
+    let mut input = module(&[7], false, false);
+    input.splice(5..5, [(5 << 16) | 72, 16, 0, 30, 0]);
+    assert_eq!(fout_comps(&input).unwrap()[0], 8);
 }
