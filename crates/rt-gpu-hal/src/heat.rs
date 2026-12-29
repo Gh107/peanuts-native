@@ -235,6 +235,10 @@ mod tests {
 
     #[test]
     fn cores_held_atomic_and_ffi_reflect_state_and_reset() {
+        // The live-step tests also set and reset CORES_HELD.
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         reset();
         assert!(!cores_held());
         assert!(!pn_hal_cores_held());
