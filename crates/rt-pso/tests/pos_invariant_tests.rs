@@ -98,3 +98,19 @@ mod hook {
         assert_eq!(rt_pso::pos_invariant_if_on(&w), None, "switch off");
     }
 }
+
+#[test]
+fn invariant_from_a_group_covers_only_its_listed_targets() {
+    let var = [4 << 16 | 71, 7, 11, 0];
+    let mem = [5 << 16 | 72, 9, 1, 11, 0];
+    let other = [5 << 16 | 72, 10, 1, 11, 0];
+    let group = [2 << 16 | 73, 15];
+    let inv = [3 << 16 | 71, 15, 18];
+    let vars = [4 << 16 | 74, 15, 6, 7];
+    let members = [6 << 16 | 75, 15, 10, 0, 9, 1];
+    let w = module(&[&var, &mem, &group, &inv, &vars, &members, &other]);
+    let mut want = w.clone();
+    want.extend([4 << 16 | 72, 10, 1, 18]);
+    assert_eq!(pos_invariant(&w), Some(want.clone()));
+    assert_eq!(pos_invariant(&want), None);
+}

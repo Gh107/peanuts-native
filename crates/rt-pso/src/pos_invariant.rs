@@ -41,7 +41,10 @@ pub fn pos_invariant(w: &[u32]) -> Option<Vec<u32>> {
         return None;
     }
     let mut at: Vec<(usize, Vec<u32>)> = Vec::new(); // after the instruction ending at word .0, the instruction .1
-    let mut have: Vec<Vec<u32>> = Vec::new(); // the targets already invariant: [id] or [struct, member]
+    // Invariant may decorate the target directly or arrive through a decoration
+    // group. Keep borrowed applications until the full annotation section is known.
+    let mut have = Vec::new();
+    let mut groups = Vec::new();
     let mut i = 5;
     while i < w.len() {
         let (op, len) = (w[i] & 0xffff, (w[i] >> 16) as usize);
@@ -54,13 +57,20 @@ pub fn pos_invariant(w: &[u32]) -> Option<Vec<u32>> {
             (OP_MEMBER_DECORATE, [st, m, DEC_BUILTIN, BI_POSITION, ..]) => {
                 at.push((i + len, vec![4 << 16 | OP_MEMBER_DECORATE, *st, *m, DEC_INVARIANT]))
             }
-            (OP_DECORATE, [id, DEC_INVARIANT, ..]) => have.push(vec![*id]),
-            (OP_MEMBER_DECORATE, [st, m, DEC_INVARIANT, ..]) => have.push(vec![*st, *m]),
+            (OP_DECORATE, [id, DEC_INVARIANT, ..]) => have.push(std::slice::from_ref(id)),
+            (OP_MEMBER_DECORATE, [_, _, DEC_INVARIANT, ..]) => have.push(&a[..2]),
+            (OP_GROUP_DECORATE, [group, ids @ ..]) => groups.push((group, ids, 1)),
+            (OP_GROUP_MEMBER_DECORATE, [group, pairs @ ..]) => groups.push((group, pairs, 2)),
             _ => {}
         }
         i += len;
     }
-    at.retain(|(_, ins)| !have.iter().any(|h| ins[1..ins.len() - 1] == h[..]));
+    for (group, targets, width) in groups {
+        if have.contains(&std::slice::from_ref(group)) {
+            have.extend(targets.chunks_exact(width));
+        }
+    }
+    at.retain(|(_, ins)| !have.contains(&&ins[1..ins.len() - 1]));
     if at.is_empty() {
         return None;
     }
