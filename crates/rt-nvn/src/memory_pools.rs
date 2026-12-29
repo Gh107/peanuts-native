@@ -369,9 +369,56 @@ pub unsafe extern "C" fn pn_nvn_census_log(
     }
 }
 
+/// Bytes of a buffer backed by this pool for the replay's bounds table. Virtual storage
+/// can move, and an oversized buffer still names the part that fits.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_nvn_buffer_span(flags: u32, capacity: u64, offset: i64, size: u64) -> u64 {
+    if flags & VIRTUAL != 0 || offset < 0 {
+        return 0;
+    }
+    size.min(capacity.saturating_sub(offset as u64))
+}
+
+/// Both a pool and its buffers hide the storage when the game cannot map it on the CPU.
+/// This does not change their GPU addresses.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_nvn_pool_map(flags: u32, storage: *mut u8, offset: i64) -> *mut u8 {
+    const CPU_NO_ACCESS: u32 = 1;
+    if flags & CPU_NO_ACCESS != 0 {
+        std::ptr::null_mut()
+    } else {
+        storage.wrapping_offset(offset as isize)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_backed_bytes_of_physical_buffers_enter_the_bounds_table() {
+        assert_eq!(pn_nvn_buffer_span(0, 144 << 10, 0, 256 << 10), 144 << 10);
+        assert_eq!(pn_nvn_buffer_span(0, 128, 32, 16), 16);
+        assert_eq!(pn_nvn_buffer_span(1, 128, 64, u64::MAX), 64);
+        for off in [-1, 128, 129] {
+            assert_eq!(pn_nvn_buffer_span(0, 128, off, 32), 0);
+        }
+        assert_eq!(pn_nvn_buffer_span(VIRTUAL | 1, 128, 32, 32), 0);
+        assert_eq!(pn_nvn_buffer_span(0, 128, 32, 0), 0);
+    }
+
+    #[test]
+    fn no_cpu_access_hides_the_pool_and_every_buffer() {
+        let mut bytes = [0u8; 64];
+        let base = bytes.as_mut_ptr();
+        for offset in [0, 17] {
+            assert_eq!(
+                pn_nvn_pool_map(2, base, offset),
+                base.wrapping_add(offset as usize)
+            );
+            assert!(pn_nvn_pool_map(1, base, offset).is_null());
+        }
+    }
 
     #[test]
     fn the_blocks_something_covered_are_counted_once() {

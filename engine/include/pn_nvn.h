@@ -994,6 +994,18 @@ void pn_nvn_pool_used(const PnNvnMemoryPool *pool, enum PnNvnPoolUse kind, int64
 void pn_nvn_census_log(uint64_t present, int (*unmapped)(size_t at, uint64_t n));
 
 /**
+ * Bytes of a buffer backed by this pool for the replay's bounds table. Virtual storage
+ * can move, and an oversized buffer still names the part that fits.
+ */
+uint64_t pn_nvn_buffer_span(uint32_t flags, uint64_t capacity, int64_t offset, uint64_t size);
+
+/**
+ * Both a pool and its buffers hide the storage when the game cannot map it on the CPU.
+ * This does not change their GPU addresses.
+ */
+uint8_t *pn_nvn_pool_map(uint32_t flags, uint8_t *storage, int64_t offset);
+
+/**
  * Initializes an NVN2 program builder to all zeros, including any trailing padding.
  *
  * # Safety
