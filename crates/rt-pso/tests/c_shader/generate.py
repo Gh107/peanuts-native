@@ -28,7 +28,9 @@ BASE = '8f0bce3c80'
 VKA = 'engine/gfx/vk_android'
 CONFIGURATIONS = 210 + 72   # inputs.c: devices and switches, then pack folders
 # What BASE's vka_shader.c does otherwise by intent since: quad_deriv in every pixel shader that runs as one lane, not only without subgroups
-CHANGED = (('!forced && !(V.subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) && SHADER_CFG_GET(quad_deriv', '!forced && SHADER_CFG_GET(quad_deriv'),)
+CHANGED = (('!forced && !(V.subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) && SHADER_CFG_GET(quad_deriv', '!forced && SHADER_CFG_GET(quad_deriv'),
+           # A stale prewarm key is a miss, with no attempt to make a missing shader or report it as a broken draw.
+           ('if (ok) lib_find(key, &L);', 'if (ok && !lib_find(key, &L)) return NULL;'))
 CHAIN, VK_CHAIN, GAME, ABI = 'chain', 'vk-chain', 'HARNESS', 'harness-abi1'   # a new version of the chains changes no sum
 DEFINES = ('__ANDROID__=1', '_GNU_SOURCE', 'DM_NUP_ZSTD', 'PN_HAS_RT_CONFIG=1', 'PN_HAS_RT_GPU_HAL=1', 'PN_HAS_RT_MEMORY=1', 'PN_HAS_RT_SCHEDULER=1')
 INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/include', 'engine/gfx/nvn/include', 'third_party/vulkan-headers/include',
