@@ -1,18 +1,23 @@
-// Peanuts Local's room lines and kick (engine/peanuts/peanuts_local.c, dev.peanuts.Bridge.localRoom / localKick) against the real co-op module: a host node
-// and a station node in one process, on 127.0.0.1 only (DM_COOP=host:<port> listens on loopback). Plain C, no host headers, so it builds off Android too
-#include "../../peanuts/peanuts_local.c"
+// Peanuts Local's room lines and kick (crates/rt-multiplayer/src/local/room.rs, dev.peanuts.Bridge.localRoom / localKick) against the real co-op module:
+// a host node and a station node in one process, on 127.0.0.1 only (DM_COOP=host:<port> listens on loopback). Plain C, no host headers, off Android too
+#include "../../peanuts/peanuts_local.h"
+#include "coop_int.h"
+#include "../../include/pn_multiplayer.h"
 #include <assert.h>
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
-coop_node *dm_coop_node_made(void) { return NULL; }   // hle_coop.c's: the entry points' own node, never made by them; the checks below pass theirs
-static int checks, failures;
+static coop_node *dm_coop_node_made(void) { return NULL; }
+static size_t local_room(coop_node *n, char *out, size_t cap) { if (!cap) return 0; out[0] = 0; if (!n) return 0; PnLocalRoomSnap s = {0}; coop_room_snap(n, &s); return pn_mp_local_format_room(&s, out, cap); }
+static int local_kick(coop_node *n, int node) { if (!n) return (int)COOP_LDN_DEVICE_DISABLED; if (node < 1 || node >= LDN_NODES) return (int)COOP_LDN_INVALID_ARGUMENT; PnLocalRoomSnap s = {0}; coop_room_snap(n, &s); uint32_t ip = 0; int rc = pn_mp_local_kick_target(&s, node, &ip); return rc ? rc : (int)coop_ldn_reject(n, ip); }
+static int local_hosts(coop_node *n, const char *spec) { if (!n) return -1; PnLocalHostList l = {0}; const char *nm[PN_LOCAL_HOSTS_MAX]; int k = pn_mp_local_parse_hosts(spec, &l); for (int i = 0; i < k; i++) nm[i] = l.names[i]; return coop_disc_set(n, nm, l.ips, l.ports, k); }
+size_t nxhost_peanuts_local_room(char *out, size_t cap) { return local_room(dm_coop_node_made(), out, cap); } int nxhost_peanuts_local_kick(int node) { return local_kick(dm_coop_node_made(), node); } int nxhost_peanuts_local_hosts(const char *spec) { return local_hosts(dm_coop_node_made(), spec); }
+static int checks, failures; static char room[1024];
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", what); } } while (0)
 static void quiet(void *u, const char *l) { (void)u; (void)l; }
-static char room[1024];
 static const char *R(coop_node *n) { local_room(n, room, sizeof room); return room; }
 static int has(const char *line) { char want[128]; snprintf(want, sizeof want, "%s\n", line); return strstr(room, want) != NULL; }
-static const char *name_of(const char *in, size_t n) { static char out[33]; pn_hz_local_clean_name(out, (const uint8_t *)in, n); return out; }
+static const char *name_of(const char *in, size_t n) { static char out[33]; pn_mp_local_clean_name(out, (const uint8_t *)in, n); return out; }
 
 int main(void) {
     // names: one field of a line, at most 32 bytes, never cut inside a UTF-8 sequence
@@ -104,17 +109,15 @@ int main(void) {
 
     CHECK(local_room(H, room, 10) == 4 && !strcmp(room, "v=1\n"), "a short buffer gets whole lines only");
     CHECK(local_kick(S, 1) == (int)COOP_LDN_INVALID_STATE, "a station cannot kick");
-    CHECK(local_kick(H, 0) == (int)COOP_LDN_INVALID_ARGUMENT && local_kick(H, 8) == (int)COOP_LDN_INVALID_ARGUMENT && local_kick(H, -1) == (int)COOP_LDN_INVALID_ARGUMENT,
-          "node 0 and nodes out of range are refused");
+    CHECK(local_kick(H, 0) == (int)COOP_LDN_INVALID_ARGUMENT && local_kick(H, 8) == (int)COOP_LDN_INVALID_ARGUMENT && local_kick(H, -1) == (int)COOP_LDN_INVALID_ARGUMENT, "node 0 and nodes out of range are refused");
     CHECK(local_kick(H, 3) == (int)COOP_LDN_INVALID_ARGUMENT, "a node that is not connected is refused");
-    uint8_t smac[6]; memcpy(smac, H->info + 0x50 + 0x18 + 0x40 + 4, 6);   // node 1's MacAddress in the host's NetworkInfo (Ldn at 0x50, its nodes at 0x18)
+    uint8_t smac[6]; memcpy(smac, H->info + 0x50 + 0x18 + 0x40 + 4, 6);
     CHECK(local_kick(H, 1) == 0, "the host removes node 1");
     for (int i = 0; i < 50 && coop_ldn_state(S) == COOP_LS_STATION_CONNECTED; i++) usleep(100000);
     R(S); CHECK(!strcmp(room, "v=1\nrole=station\nphase=left\nreason=5\nport=0\nmax=0\ncount=0\nself=-1\n"), "the station left, rejected (reason 5)");
     R(H); CHECK(has("count=1") && !strstr(room, "node=1"), "the host's room without it");
-
-    // A private network (a session the station knows in advance) and the accept filter
-    uint8_t sp[32]; for (int i = 0; i < 32; i++) sp[i] = (uint8_t)(0xA0 + i);   // SecurityParameter: 16 bytes data, 16 bytes session id
+    // Private network (known session) and accept filter
+    uint8_t sp[32]; for (int i = 0; i < 32; i++) sp[i] = (uint8_t)(0xA0 + i);
     assert(coop_ldn_destroy_network(H) == 0 && coop_ldn_create_network_private(H, netcfg, sec, sp, uh, 0, NULL) == 0);
     uint8_t got[32]; coop_ldn_security_parameter(H, got);
     CHECK(!memcmp(got, sp, 32), "CreateNetworkPrivate keeps the session and data it was given");
@@ -196,14 +199,11 @@ int main(void) {
     uint8_t unspec[16] = {16, 0};
     CHECK(coop_vnet_connect(S, ss, unspec, 16) == 0 && coop_vnet_sendto(S, ss, "x", 1, 0, NULL, 0) == -39, "AF_UNSPEC: no destination any more");
     coop_vnet_close(H, hs); coop_vnet_close(H, hs2); coop_vnet_close(S, ss);
-
     coop_ldn_disconnect(S);
     for (int i = 0; i < 30 && strstr(R(H), "count=2"); i++) usleep(100000);
-    assert(coop_ldn_set_accept_policy(H, 2) == 0);   // BlackList: the station's device is in the filter already
+    assert(coop_ldn_set_accept_policy(H, 2) == 0);
     CHECK(coop_ldn_connect_private(S, netcfg, sec, sp, us, 1, 0) == COOP_LDN_CONNECT_REJECTED, "BlackList with the station: refused");
-
-    coop_ldn_finalize(S); coop_ldn_finalize(H);
-    coop_destroy(S); coop_destroy(H);
+    coop_ldn_finalize(S); coop_ldn_finalize(H); coop_destroy(S); coop_destroy(H);
 
     // an auto node (a ready start): "looking=1" from the game's first OpenStation, between its scans too, until it hosts or finalizes
     coop_cfg a;

@@ -41,7 +41,7 @@ static inline size_t pn_local_ipv4_at(const char *line, const char *p) {
 
 // The room's text as UTF-16 for the JNI's NewString (peanuts_jni.c): its names are UTF-8 of any plane, which NewStringUTF's modified UTF-8 does not take as it is.
 // Writes at most cap units (a pair is never split) and returns how many; a byte that does not start or continue a sequence, or a sequence that is cut off, too
-// large or a surrogate, is U+FFFD (the host sends none: clean_name in peanuts_local.c)
+// large or a surrogate, is U+FFFD (the host sends none: clean_name in crates/rt-multiplayer/src/local/room.rs)
 #include <stdint.h>
 static inline size_t pn_local_utf16(const char *s, uint16_t *u, size_t cap) {
     size_t k = 0;

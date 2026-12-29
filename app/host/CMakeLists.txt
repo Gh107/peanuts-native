@@ -88,6 +88,7 @@ function(pn_rt_link tgt)
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym pn_voice_force nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+      nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
@@ -126,7 +127,7 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader 
 set_property(SOURCE ${HOST}/hle_fs.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_local.c)   # Peanuts Local, the room up to the app and the host's kick (Bridge.localRoom / localKick; peanuts_local.h)
+# Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch inline helpers)
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
 # the file of the importer that reads them (keys, containers, NCA sections; engine/peanuts/import); its AES, SHA-256, LZ4 and section maps come from librt_host.a. -O2 as the
 # importer's own build

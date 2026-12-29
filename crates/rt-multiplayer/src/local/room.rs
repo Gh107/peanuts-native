@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Peanuts Local room state formatting, RFC 3629 UTF-8 name sanitization, host kick validation,
-//! and `<name>\t<a.b.c.d>\t<port>` host-list parsing (`engine/peanuts/peanuts_local.c`).
+//! `<name>\t<a.b.c.d>\t<port>` host-list parsing, and Android `nxhost_peanuts_local_*` entry points.
 //!
-//! Locking the co-op node (`snap`), invoking `coop_ldn_reject` and `coop_disc_set`, and the
-//! `NX_COOP_VENDOR` wiring stay in C.
+//! Locking the co-op node (`coop_room_snap`), invoking `coop_ldn_reject` and `coop_disc_set`, and
+//! `NX_COOP_VENDOR` wiring live in `coop_ldn.c` and `hle_coop.c`.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt::Write as _;
@@ -27,7 +27,7 @@ pub const PN_LOCAL_LDN_DEVICE_DISABLED: c_int = 0x2CCB;
 /// `COOP_LDN_INVALID_ARGUMENT`: node 0, out of range, or not connected.
 pub const PN_LOCAL_LDN_INVALID_ARGUMENT: c_int = 0xC0CB;
 
-// Values from engine/peanuts/coop/coop.h and coop_int.h (checked with _Static_assert in peanuts_local.c).
+// Values from engine/peanuts/coop/coop.h and coop_int.h (checked with _Static_assert in coop_ldn.c).
 const COOP_ROLE_JOIN: c_int = 2;
 const COOP_LS_AP: c_int = 2;
 const COOP_LS_AP_CREATED: c_int = 3;
@@ -63,6 +63,22 @@ pub struct PnLocalRoomSnap {
     pub port: u16,
     /// Raw `0x480`-byte `NetworkInfo` (valid only when `have != 0`).
     pub info: [u8; PN_LOCAL_NETINFO_LEN],
+}
+
+#[cfg(any(target_os = "android", test))]
+impl PnLocalRoomSnap {
+    const fn zeroed() -> Self {
+        Self {
+            ls: 0,
+            reason: 0,
+            self_node: 0,
+            have: 0,
+            browse: 0,
+            role: 0,
+            port: 0,
+            info: [0; PN_LOCAL_NETINFO_LEN],
+        }
+    }
 }
 
 /// Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
@@ -386,7 +402,7 @@ fn parse_hosts(spec: &[u8]) -> Vec<(&[u8], u32, u16)> {
 /// `out` must be writable for at least `n + 1` bytes (or `1` byte when `input` is null).
 /// `input` must be readable up to `n` bytes or the first NUL byte, whichever comes first.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_local_clean_name(
+pub unsafe extern "C" fn pn_mp_local_clean_name(
     out: *mut c_char,
     input: *const u8,
     n: usize,
@@ -436,7 +452,7 @@ pub unsafe extern "C" fn pn_hz_local_clean_name(
 /// `out` must be writable for `cap` bytes when `cap > 0`. `snap` may be null (writes `""`).
 /// When `snap` is non-null, `snap->info` is read only if `snap->have != 0`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_local_format_room(
+pub unsafe extern "C" fn pn_mp_local_format_room(
     snap: *const PnLocalRoomSnap,
     out: *mut c_char,
     cap: usize,
@@ -489,7 +505,7 @@ pub unsafe extern "C" fn pn_hz_local_format_room(
 /// `snap` may be null (returns `PN_LOCAL_LDN_DEVICE_DISABLED`). When non-null, `snap->info` is
 /// read only if `snap->have != 0`. `out_ip` must be writable when non-null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_local_kick_target(
+pub unsafe extern "C" fn pn_mp_local_kick_target(
     snap: *const PnLocalRoomSnap,
     node: c_int,
     out_ip: *mut u32,
@@ -530,7 +546,7 @@ pub unsafe extern "C" fn pn_hz_local_kick_target(
 /// `spec` may be null (treated as empty); otherwise it must be a NUL-terminated C string.
 /// `out` must be non-null and writable for a `PnLocalHostList`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_local_parse_hosts(
+pub unsafe extern "C" fn pn_mp_local_parse_hosts(
     spec: *const c_char,
     out: *mut PnLocalHostList,
 ) -> c_int {
@@ -563,22 +579,127 @@ pub unsafe extern "C" fn pn_hz_local_parse_hosts(
     .unwrap_or(0)
 }
 
+#[cfg(any(target_os = "android", test))]
+fn local_room_with(
+    snap_fn: impl FnOnce(&mut PnLocalRoomSnap) -> bool,
+    out: *mut c_char,
+    cap: usize,
+) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    // SAFETY: `out` is non-null and writable for at least `cap >= 1` bytes.
+    unsafe { out.write(0) };
+    let mut snap = PnLocalRoomSnap::zeroed();
+    if !snap_fn(&mut snap) {
+        return 0;
+    }
+    // SAFETY: `snap` is initialized and `out` is writable for `cap` bytes.
+    unsafe { pn_mp_local_format_room(&snap, out, cap) }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn local_kick_with(
+    snap_fn: impl FnOnce(&mut PnLocalRoomSnap) -> bool,
+    reject_fn: impl FnOnce(u32) -> u32,
+    node: c_int,
+) -> c_int {
+    let mut snap = PnLocalRoomSnap::zeroed();
+    if !snap_fn(&mut snap) {
+        return PN_LOCAL_LDN_DEVICE_DISABLED;
+    }
+    if !(1..PN_LOCAL_NODES as c_int).contains(&node) {
+        return PN_LOCAL_LDN_INVALID_ARGUMENT;
+    }
+    let mut ip = 0u32;
+    // SAFETY: `snap` and `ip` are valid local variables.
+    let rc = unsafe { pn_mp_local_kick_target(&snap, node, &mut ip) };
+    if rc != 0 { rc } else { reject_fn(ip) as c_int }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn local_hosts_with(
+    disc_set_fn: impl FnOnce(&[*const c_char], &[u32], &[u16]) -> c_int,
+    spec: *const c_char,
+) -> c_int {
+    let mut list = PnLocalHostList {
+        count: 0,
+        names: [[0; PN_LOCAL_HOST_NAME_CAP]; PN_LOCAL_HOSTS_MAX],
+        ips: [0; PN_LOCAL_HOSTS_MAX],
+        ports: [0; PN_LOCAL_HOSTS_MAX],
+    };
+    // SAFETY: `list` is initialized and writable; `spec` is null or NUL-terminated.
+    let k = unsafe { pn_mp_local_parse_hosts(spec, &mut list) }.clamp(0, PN_LOCAL_HOSTS_MAX as c_int)
+        as usize;
+    let mut names = [std::ptr::null::<c_char>(); PN_LOCAL_HOSTS_MAX];
+    for (slot, name) in names.iter_mut().zip(list.names.iter()).take(k) {
+        *slot = name.as_ptr();
+    }
+    disc_set_fn(&names[..k], &list.ips[..k], &list.ports[..k])
+}
+
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod android_exports {
+    use super::*;
+
+    unsafe extern "C" {
+        fn dm_coop_room_snap(s: *mut PnLocalRoomSnap) -> c_int;
+        fn dm_coop_room_reject(ip: u32) -> u32;
+        fn dm_coop_room_disc_set(
+            names: *const *const c_char,
+            ips: *const u32,
+            ports: *const u16,
+            count: c_int,
+        ) -> c_int;
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn nxhost_peanuts_local_room(out: *mut c_char, cap: usize) -> usize {
+        catch_unwind(AssertUnwindSafe(|| {
+            local_room_with(|s| unsafe { dm_coop_room_snap(s) != 0 }, out, cap)
+        }))
+        .unwrap_or(0)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn nxhost_peanuts_local_kick(node: c_int) -> c_int {
+        catch_unwind(|| {
+            local_kick_with(
+                |s| unsafe { dm_coop_room_snap(s) != 0 },
+                |ip| unsafe { dm_coop_room_reject(ip) },
+                node,
+            )
+        })
+        .unwrap_or(PN_LOCAL_LDN_DEVICE_DISABLED)
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn nxhost_peanuts_local_hosts(spec: *const c_char) -> c_int {
+        catch_unwind(AssertUnwindSafe(|| {
+            local_hosts_with(
+                |names, ips, ports| unsafe {
+                    dm_coop_room_disc_set(
+                        names.as_ptr(),
+                        ips.as_ptr(),
+                        ports.as_ptr(),
+                        names.len() as c_int,
+                    )
+                },
+                spec,
+            )
+        }))
+        .unwrap_or(-1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::CString;
 
     fn make_snap() -> PnLocalRoomSnap {
-        PnLocalRoomSnap {
-            ls: 0,
-            reason: 0,
-            self_node: 0,
-            have: 0,
-            browse: 0,
-            role: 0,
-            port: 0,
-            info: [0; PN_LOCAL_NETINFO_LEN],
-        }
+        PnLocalRoomSnap::zeroed()
     }
 
     fn set_node(snap: &mut PnLocalRoomSnap, idx: usize, ip: u32, connected: bool, name: &[u8]) {
@@ -593,7 +714,7 @@ mod tests {
     fn format_snap(snap: &PnLocalRoomSnap, cap: usize) -> (usize, String) {
         let mut buf = vec![0x7Fi8 as c_char; cap.max(1)];
         // SAFETY: `buf` has at least `cap` writable bytes.
-        let n = unsafe { pn_hz_local_format_room(snap, buf.as_mut_ptr(), cap) };
+        let n = unsafe { pn_mp_local_format_room(snap, buf.as_mut_ptr(), cap) };
         if cap == 0 {
             return (n, String::new());
         }
@@ -654,19 +775,19 @@ mod tests {
         let short = b"Mario\0";
         let mut out = [0x55 as c_char; 33];
         // SAFETY: `short` is NUL-terminated and `out` has 33 bytes.
-        let n = unsafe { pn_hz_local_clean_name(out.as_mut_ptr(), short.as_ptr(), 32) };
+        let n = unsafe { pn_mp_local_clean_name(out.as_mut_ptr(), short.as_ptr(), 32) };
         assert_eq!(n, 5);
         assert_eq!(
             unsafe { CStr::from_ptr(out.as_ptr()) }.to_str().unwrap(),
             "Mario"
         );
         // Null input produces empty string.
-        let n0 = unsafe { pn_hz_local_clean_name(out.as_mut_ptr(), std::ptr::null(), 32) };
+        let n0 = unsafe { pn_mp_local_clean_name(out.as_mut_ptr(), std::ptr::null(), 32) };
         assert_eq!(n0, 0);
         assert_eq!(out[0], 0);
         // Null output is a safe no-op.
         assert_eq!(
-            unsafe { pn_hz_local_clean_name(std::ptr::null_mut(), short.as_ptr(), 32) },
+            unsafe { pn_mp_local_clean_name(std::ptr::null_mut(), short.as_ptr(), 32) },
             0
         );
     }
@@ -759,7 +880,7 @@ mod tests {
         // Null snap writes empty string into an uninitialized output buffer.
         let mut uninit = [std::mem::MaybeUninit::<c_char>::uninit(); 16];
         let n = unsafe {
-            pn_hz_local_format_room(std::ptr::null(), uninit.as_mut_ptr().cast(), uninit.len())
+            pn_mp_local_format_room(std::ptr::null(), uninit.as_mut_ptr().cast(), uninit.len())
         };
         assert_eq!(n, 0);
         assert_eq!(unsafe { uninit[0].assume_init() }, 0);
@@ -767,7 +888,7 @@ mod tests {
         // Non-null snap writes formatted bytes + trailing NUL into an uninitialized buffer.
         let mut uninit_room = [std::mem::MaybeUninit::<c_char>::uninit(); 16];
         let n = unsafe {
-            pn_hz_local_format_room(&snap, uninit_room.as_mut_ptr().cast(), uninit_room.len())
+            pn_mp_local_format_room(&snap, uninit_room.as_mut_ptr().cast(), uninit_room.len())
         };
         assert_eq!(n, 14);
         let text = unsafe { CStr::from_ptr(uninit_room.as_ptr().cast()) }
@@ -777,7 +898,7 @@ mod tests {
 
         // Null output pointer is a safe no-op.
         assert_eq!(
-            unsafe { pn_hz_local_format_room(&snap, std::ptr::null_mut(), 16) },
+            unsafe { pn_mp_local_format_room(&snap, std::ptr::null_mut(), 16) },
             0
         );
     }
@@ -789,7 +910,7 @@ mod tests {
 
         // Null snap -> DEVICE_DISABLED.
         assert_eq!(
-            unsafe { pn_hz_local_kick_target(std::ptr::null(), 1, &mut ip) },
+            unsafe { pn_mp_local_kick_target(std::ptr::null(), 1, &mut ip) },
             PN_LOCAL_LDN_DEVICE_DISABLED
         );
 
@@ -798,14 +919,14 @@ mod tests {
         snap.have = 1;
         for bad in [-1, 0, 8, 99] {
             assert_eq!(
-                unsafe { pn_hz_local_kick_target(&snap, bad, &mut ip) },
+                unsafe { pn_mp_local_kick_target(&snap, bad, &mut ip) },
                 PN_LOCAL_LDN_INVALID_ARGUMENT
             );
         }
 
         // Station cannot kick.
         assert_eq!(
-            unsafe { pn_hz_local_kick_target(&snap, 1, &mut ip) },
+            unsafe { pn_mp_local_kick_target(&snap, 1, &mut ip) },
             PN_LOCAL_LDN_INVALID_STATE
         );
 
@@ -813,7 +934,7 @@ mod tests {
         snap.ls = COOP_LS_AP_CREATED;
         snap.have = 0;
         assert_eq!(
-            unsafe { pn_hz_local_kick_target(&snap, 1, &mut ip) },
+            unsafe { pn_mp_local_kick_target(&snap, 1, &mut ip) },
             PN_LOCAL_LDN_INVALID_STATE
         );
 
@@ -821,10 +942,10 @@ mod tests {
         snap.have = 1;
         set_node(&mut snap, 1, 0xA9FE_3D02, true, b"P2");
         assert_eq!(
-            unsafe { pn_hz_local_kick_target(&snap, 3, &mut ip) },
+            unsafe { pn_mp_local_kick_target(&snap, 3, &mut ip) },
             PN_LOCAL_LDN_INVALID_ARGUMENT
         );
-        assert_eq!(unsafe { pn_hz_local_kick_target(&snap, 1, &mut ip) }, 0);
+        assert_eq!(unsafe { pn_mp_local_kick_target(&snap, 1, &mut ip) }, 0);
         assert_eq!(ip, 0xA9FE_3D02);
     }
 
@@ -863,7 +984,7 @@ mod tests {
             ips: [0; PN_LOCAL_HOSTS_MAX],
             ports: [0; PN_LOCAL_HOSTS_MAX],
         };
-        let n = unsafe { pn_hz_local_parse_hosts(c_spec.as_ptr(), &mut list) };
+        let n = unsafe { pn_mp_local_parse_hosts(c_spec.as_ptr(), &mut list) };
         assert_eq!(n, 4);
         assert_eq!(list.count, 4);
 
@@ -910,8 +1031,108 @@ mod tests {
         assert_eq!(parsed[15].0, b"host-15");
 
         // Null spec clears list.
-        let n_null = unsafe { pn_hz_local_parse_hosts(std::ptr::null(), &mut list) };
+        let n_null = unsafe { pn_mp_local_parse_hosts(std::ptr::null(), &mut list) };
         assert_eq!(n_null, 0);
         assert_eq!(list.count, 0);
+    }
+
+    #[test]
+    fn orchestration_helpers_preserve_no_node_kick_and_host_semantics() {
+        let mut buf = [0x44 as c_char; 128];
+        assert_eq!(local_room_with(|_| false, buf.as_mut_ptr(), buf.len()), 0);
+        assert_eq!(buf[0], 0);
+        assert_eq!(local_room_with(|_| true, buf.as_mut_ptr(), 0), 0);
+
+        let n = local_room_with(
+            |s| {
+                s.role = 1;
+                s.ls = COOP_LS_AP_CREATED;
+                s.have = 1;
+                s.port = 47697;
+                s.info[NETINFO_NODE_COUNT_MAX_OFF] = 8;
+                set_node(s, 0, 0xA9FE_0101, true, b"Host");
+                set_node(s, 1, 0xA9FE_0102, true, b"Guest");
+                true
+            },
+            buf.as_mut_ptr(),
+            buf.len(),
+        );
+        let text = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(n, text.len());
+        assert!(text.contains("phase=open\n") && text.contains("node=1\t169.254.1.2\tGuest\n"));
+
+        // No node takes precedence over invalid node index.
+        let mut rejected = Vec::new();
+        assert_eq!(
+            local_kick_with(
+                |_| false,
+                |ip| {
+                    rejected.push(ip);
+                    0
+                },
+                0
+            ),
+            PN_LOCAL_LDN_DEVICE_DISABLED
+        );
+        assert!(rejected.is_empty());
+
+        // Out-of-range node when node exists returns INVALID_ARGUMENT without rejecting.
+        assert_eq!(
+            local_kick_with(
+                |s| {
+                    s.ls = COOP_LS_AP_CREATED;
+                    s.have = 1;
+                    true
+                },
+                |ip| {
+                    rejected.push(ip);
+                    0
+                },
+                8
+            ),
+            PN_LOCAL_LDN_INVALID_ARGUMENT
+        );
+        assert!(rejected.is_empty());
+
+        // Valid kick forwards the target IPv4 to reject_fn and returns its status.
+        assert_eq!(
+            local_kick_with(
+                |s| {
+                    s.ls = COOP_LS_AP_CREATED;
+                    s.have = 1;
+                    set_node(s, 1, 0xA9FE_3D02, true, b"P2");
+                    true
+                },
+                |ip| {
+                    rejected.push(ip);
+                    0
+                },
+                1
+            ),
+            0
+        );
+        assert_eq!(rejected, vec![0xA9FE_3D02]);
+
+        // Host list orchestration passes parsed names/ips/ports slices to disc_set_fn.
+        let spec = CString::new("Peanuts-a\t192.0.2.10\t47600\nbad\nPeanuts-b\t198.51.100.7\t47601").unwrap();
+        let mut seen = Vec::new();
+        let rc = local_hosts_with(
+            |names, ips, ports| {
+                for i in 0..names.len() {
+                    let s = unsafe { CStr::from_ptr(names[i]) }.to_str().unwrap().to_owned();
+                    seen.push((s, ips[i], ports[i]));
+                }
+                names.len() as c_int
+            },
+            spec.as_ptr(),
+        );
+        assert_eq!(rc, 2);
+        assert_eq!(
+            seen,
+            vec![
+                ("Peanuts-a".into(), 0xC000_020A, 47600),
+                ("Peanuts-b".into(), 0xC633_6407, 47601),
+            ]
+        );
     }
 }

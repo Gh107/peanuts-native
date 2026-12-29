@@ -1,6 +1,5 @@
-// Peanuts Co-op, ldn: the nn::ldn state machine (None 0, Initialized 1, AccessPoint 2, AccessPointCreated 3, Station 4,
-// StationConnected 5), the 0x480 NetworkInfo the host builds, scan and connect over the transport, configuration and address classes. Layouts and
-// result codes follow switchbrew. The host is node 0 at 169.254.S.1; a station with node id k is 169.254.S.(k+1).
+// Peanuts Co-op, ldn: nn::ldn state machine (0..5), 0x480 NetworkInfo, scan/connect, config and addresses (switchbrew layout).
+// Host is node 0 (169.254.S.1); station k is 169.254.S.(k+1).
 #include "coop_int.h"
 #include "../../include/pn_rt_env.h"
 #include <stdio.h>
@@ -32,8 +31,7 @@ void cldn_wait(coop_node *n, int64_t ns) {
     if (n->cfg.hooks.sleep_ns) n->cfg.hooks.sleep_ns(n->cfg.hooks.user, ns); else cplat_sleep_ns(ns);
     cplat_lock(&n->lk);
 }
-// SecurityConfig hashing (pn_coop_ldn_sec_config_hash), node MACs, name sanitization, address classification, config parsing, NetworkInfo
-// build/check and ScanFilter matching live in crates/rt-multiplayer/src/local/ldn.rs.
+// SecurityConfig hash, MACs, names, address classes, config parsing, NetworkInfo and ScanFilter live in crates/rt-multiplayer/src/local/ldn.rs.
 void cldn_name(char *out, const uint8_t *p, size_t n) { pn_coop_ldn_name(out, p, n); }
 void cldn_ident(coop_node *n) {   // what peers compare: main's build (16 hex digits, lower case) and the mods fingerprint
     const char *b = n->cfg.hooks.build ? n->cfg.hooks.build(n->cfg.hooks.user) : NULL;
@@ -79,7 +77,6 @@ coop_node *coop_env_node(const coop_hooks *hooks) {
         coop_cfg c; char err[320] = "", jm[96], msg[360];
         const char *mode = pn_env_get("DM_COOP"), *inet = pn_env_get("DM_COOP_INTERNET"), *room = pn_env_get("DM_COOP_ROOM"), *relay = pn_env_get("DM_COOP_RELAY");
 #ifndef COOP_INTERNET_PLAY
-        // LAN only unless built with COOP_INTERNET_PLAY: neither the app, the environment nor a game pack turns on unencrypted internet play or the relay.
         if (inet && *inet && strcmp(inet, "0") && hooks && hooks->log) hooks->log(hooks->user, "DM_COOP_INTERNET ignored: this build plays on the LAN only");
         inet = NULL; relay = NULL;
 #endif
@@ -145,8 +142,17 @@ void coop_destroy(coop_node *n) {
 }
 uint16_t coop_port(coop_node *n) { cnode_lock(n); uint16_t p = n->hosting ? n->bound_port : 0; cnode_unlock(n); return p; }
 int coop_role(coop_node *n) { return n->cfg.role; }
-
-// ---------- the host's NetworkInfo ----------
+_Static_assert(LDN_NETINFO == PN_LOCAL_NETINFO_LEN && LDN_NODES == PN_LOCAL_NODES && COOP_ROLE_JOIN == 2 && COOP_LS_AP == 2 && COOP_LS_AP_CREATED == 3 && COOP_LS_STATION == 4 && COOP_LS_STATION_CONNECTED == 5 && COOP_DR_NONE == 0 && COOP_LDN_INVALID_STATE == PN_LOCAL_LDN_INVALID_STATE && COOP_LDN_DEVICE_DISABLED == PN_LOCAL_LDN_DEVICE_DISABLED && COOP_LDN_INVALID_ARGUMENT == PN_LOCAL_LDN_INVALID_ARGUMENT, "LDN layout matches rt-multiplayer");
+// Reads state and NetworkInfo under n->lk without marking info_seen (avoids releasing a held ACCEPT on poll).
+void coop_room_snap(coop_node *n, PnLocalRoomSnap *s) {
+    if (!n || !s) return;
+    cnode_lock(n);
+    s->ls = n->ls; s->reason = n->reason; s->self_node = n->self; s->browse = n->browse;
+    s->have = (n->ls == COOP_LS_AP_CREATED || n->ls == COOP_LS_STATION_CONNECTED) && n->have_info;
+    if (s->have) memcpy(s->info, n->info, LDN_NETINFO);
+    s->port = n->hosting ? n->bound_port : 0; cnode_unlock(n);
+    s->role = n->cfg.role;
+}
 void cldn_host_rebuild(coop_node *n) {
     PnCoopLdnNode nodes[LDN_NODES];
     size_t ncnt = 0;
@@ -168,13 +174,11 @@ void cldn_host_rebuild(coop_node *n) {
     pn_coop_ldn_host_rebuild(&in, n->info);
     n->have_info = 1; n->info_gen++;
 }
-// A NetworkInfo a host sent: the game parses it as the system's own, so only one inside nn::ldn's limits is handed on. Node slots that are not
-// connected and advertise bytes past the size are zeroed
+// A NetworkInfo from a host is validated before the game reads it; unused slots and trailing advertise bytes are zeroed.
 int cldn_info_sane(uint8_t *p, char *why, size_t wn) { return pn_coop_ldn_info_sane(p, why, wn); }
-static void host_teardown(coop_node *n, int reason) {   // the network ends: every station is told, nothing listens any more, the address plan goes
+static void host_teardown(coop_node *n, int reason) {
     for (int i = 0; i < HOST_CONNS; i++) if (n->hc[i].state == CONN_READY && n->hc[i].node > 0) cmp_host_kick(n, &n->hc[i], reason);
-    cmp_host_close(n);
-    n->have_info = 0; n->subnet = 0;
+    cmp_host_close(n); n->have_info = 0; n->subnet = 0;
 }
 uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8_t *user, uint16_t lcv, uint64_t sec_hash, const char *build, uint64_t mods) {
     if (n->ls != COOP_LS_AP_CREATED || memcmp(netid, n->info, 0x20)) return COOP_LDN_CONNECT_NOT_FOUND;
@@ -201,8 +205,7 @@ uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8
     int id = 1; while (taken[id]) id++;
     c->node = id; c->lcv = lcv; memcpy(c->user, user, 0x30); c->user[0x20] = 0;
     cplat_random(&c->token, sizeof c->token);
-    cldn_host_rebuild(n); cldn_notify(n);
-    return 0;
+    cldn_host_rebuild(n); cldn_notify(n); return 0;
 }
 void cldn_station_lost(coop_node *n, int reason) {
     if (n->ls != COOP_LS_STATION_CONNECTED) return;
@@ -210,8 +213,6 @@ void cldn_station_lost(coop_node *n, int reason) {
     n->reason = reason; n->have_info = 0; n->subnet = 0; n->token = 0; n->udp_ok = 0; n->self = 0; n->upi = -1;
     cldn_set_state(n, COOP_LS_STATION);
 }
-
-// ---------- nn::ldn ----------
 static uint32_t move(coop_node *n, int from_mask, int to) {
     if (!(from_mask >> n->ls & 1)) { cnode_unlock(n); return COOP_LDN_INVALID_STATE; }
     cldn_set_state(n, to); cnode_unlock(n); return 0;
@@ -230,8 +231,7 @@ uint32_t coop_ldn_initialize(coop_node *n) {
         if (cmp_start(n)) { coop_logf(n, "ldn: Initialize: the transport did not start"); r = COOP_LDN_DEVICE_DISABLED; }
         else { n->reason = COOP_DR_NONE; cldn_set_state(n, COOP_LS_INITIALIZED); }
     }
-    cnode_unlock(n); cplat_unlock(&n->life);
-    return r;
+    cnode_unlock(n); cplat_unlock(&n->life); return r;
 }
 void coop_ldn_finalize(coop_node *n) {
     cplat_lock(&n->life); cnode_lock(n);

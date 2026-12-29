@@ -1,11 +1,6 @@
-// Peanuts Co-op (engine/peanuts/coop, README.md): a game's local wireless (nn::ldn) over IP between devices, each running its own copy of the game.
-// One portable C11 module every port's HLE layer calls: `ldn` (the nn::ldn state machine and the 0x480 NetworkInfo), `vnet` (the game's UDP
-// sockets on a virtual 169.254.S.0/24), `mpnet` (the real transport: a star of TCP control links around the host plus UDP for game datagrams)
-// and `disc` (DNS-SD on the LAN: Apple dns_sd, Windows DnsService*, nothing elsewhere).
-// BSD sockets (macOS, iOS, Android, Linux) or Winsock (Windows). Every entry point is thread-safe; each node has one lock and one I/O thread.
-// Peers are loopback or LAN addresses, configured by DM_COOP / DM_COOP_TCP / DM_UID; internet play is an
-// explicit opt-in (DM_COOP_INTERNET=1): every link proves the host's room code and every frame and datagram carries a tag (crates/rt-multiplayer local/auth.rs), but
-// nothing is encrypted. DM_COOP_RELAY names a relay players host themselves (tools/coop-relay).
+// Peanuts Co-op (engine/peanuts/coop, README.md): a game's local wireless (nn::ldn) over IP, one portable C11 module: `ldn`, `vnet`, `mpnet`, `disc`.
+// BSD sockets or Winsock. Thread-safe (one lock and one I/O thread per node). Peers are loopback/LAN (DM_COOP / DM_COOP_TCP / DM_UID); internet play
+// is opt-in (DM_COOP_INTERNET=1, crates/rt-multiplayer local/auth.rs, unencrypted). DM_COOP_RELAY names a relay players host themselves.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -79,8 +74,11 @@ int coop_disc_set(coop_node *n, const char *const *names, const uint32_t *ips, c
 
 coop_node *coop_create(const coop_cfg *c);
 void coop_destroy(coop_node *n);
+// The host calls coop_role/coop_port/coop_room_snap without coop_ldn_network_info's read side effect.
+struct PnLocalRoomSnap;
 uint16_t coop_port(coop_node *n);   // host / auto: the port bound while the game hosts (0 otherwise)
 int coop_role(coop_node *n);
+void coop_room_snap(coop_node *n, struct PnLocalRoomSnap *s);
 typedef struct coop_stats {
     int links;              // host: station links up; station: links to hosts up
     int udp_links;          // links whose game datagrams travel over UDP

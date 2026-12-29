@@ -23,13 +23,20 @@ class Wiring(unittest.TestCase):
 
     def test_reading_the_room_never_makes_the_node(self):
         # the app may ask before the start's environment holds DM_COOP; dm_coop_node()'s pthread_once would then leave the run without a node
-        c = (REPO / 'engine/peanuts/peanuts_local.c').read_text(encoding='utf-8')
-        self.assertIn('local_room(dm_coop_node_made(), out, cap)', c)
-        self.assertIn('local_kick(dm_coop_node_made(), node)', c)
-        self.assertNotRegex(c, r'dm_coop_node\(\)')
         h = (REPO / 'engine/host/hle_coop.c').read_text(encoding='utf-8')
         self.assertIn('atomic_store(&g_node_made, g_node);', h)
         self.assertIn('coop_node *dm_coop_node_made(void) { return atomic_load(&g_node_made); }', h)
+        self.assertIn('int dm_coop_room_snap(PnLocalRoomSnap *s) { coop_node *n = dm_coop_node_made();', h)
+        self.assertIn('uint32_t dm_coop_room_reject(uint32_t ip) { coop_node *n = dm_coop_node_made();', h)
+        self.assertIn('int dm_coop_room_disc_set(const char *const *names, const uint32_t *ips, const uint16_t *ports, int count) { coop_node *n = dm_coop_node_made();', h)
+        for line in h.splitlines():
+            if 'dm_coop_room_' in line:
+                self.assertNotIn('dm_coop_node()', line)
+        rs = (REPO / 'crates/rt-multiplayer/src/local/room.rs').read_text(encoding='utf-8')
+        self.assertIn('dm_coop_room_snap(s)', rs)
+        self.assertIn('dm_coop_room_reject(ip)', rs)
+        self.assertIn('dm_coop_room_disc_set(', rs)
+        self.assertNotIn('dm_coop_node', rs)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

@@ -984,7 +984,7 @@ void pn_coop_mp_peer_tag(uint32_t ip,
  * `out` must be writable for at least `n + 1` bytes (or `1` byte when `input` is null).
  * `input` must be readable up to `n` bytes or the first NUL byte, whichever comes first.
  */
-size_t pn_hz_local_clean_name(char *out, const uint8_t *input, size_t n);
+size_t pn_mp_local_clean_name(char *out, const uint8_t *input, size_t n);
 
 /**
  * Formats a captured room snapshot as `"key=value\n"` lines into `out` (always NUL-terminated
@@ -995,7 +995,7 @@ size_t pn_hz_local_clean_name(char *out, const uint8_t *input, size_t n);
  * `out` must be writable for `cap` bytes when `cap > 0`. `snap` may be null (writes `""`).
  * When `snap` is non-null, `snap->info` is read only if `snap->have != 0`.
  */
-size_t pn_hz_local_format_room(const struct PnLocalRoomSnap *snap, char *out, size_t cap);
+size_t pn_mp_local_format_room(const struct PnLocalRoomSnap *snap, char *out, size_t cap);
 
 /**
  * Validates a host kick request for station `node` (`1..7`) against a room snapshot.
@@ -1006,7 +1006,7 @@ size_t pn_hz_local_format_room(const struct PnLocalRoomSnap *snap, char *out, si
  * `snap` may be null (returns `PN_LOCAL_LDN_DEVICE_DISABLED`). When non-null, `snap->info` is
  * read only if `snap->have != 0`. `out_ip` must be writable when non-null.
  */
-int pn_hz_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32_t *out_ip);
+int pn_mp_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32_t *out_ip);
 
 /**
  * Parses `<name>\t<a.b.c.d>\t<port>` lines from `spec` into `out` (at most `PN_LOCAL_HOSTS_MAX`).
@@ -1016,7 +1016,7 @@ int pn_hz_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32
  * `spec` may be null (treated as empty); otherwise it must be a NUL-terminated C string.
  * `out` must be non-null and writable for a `PnLocalHostList`.
  */
-int pn_hz_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
+int pn_mp_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
 
 /**
  * Returns `1` when an online session is currently open, or `0` otherwise.
