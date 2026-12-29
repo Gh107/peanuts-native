@@ -437,6 +437,9 @@ mod tests {
         // SAFETY: a null timeval denotes an indefinite wait.
         assert_eq!(unsafe { pn_hz_select_timeout(ptr::null()) }, -1);
         for (tv, expected) in [
+            ([i64::MIN, i64::MIN], -1),
+            ([-1, 999_999], -1),
+            ([0, -1], -1),
             ([0, 0], 0),
             ([0, 1], 1),
             ([0, 999], 1),
@@ -444,6 +447,8 @@ mod tests {
             ([0, 1001], 2),
             ([3, 999_999], 4000),
             ([2_147_483, 646_000], i32::MAX - 1),
+            ([2_147_483, 646_001], i32::MAX),
+            ([2_147_483, 647_000], i32::MAX),
             ([2_147_483, 647_001], i32::MAX),
             ([i64::MAX, i64::MAX], i32::MAX),
         ] {
