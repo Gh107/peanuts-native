@@ -21,8 +21,8 @@ use crate::diag::{
     PnVkbEffect, pn_vkb_overlap_mark, pn_vkb_rc_last, pn_vkb_rc_report,
 };
 use crate::effects::{
-    PN_VKB_RC_CONSTANT, PN_VKB_RC_COUNTED, PN_VKB_RC_TIMESTAMP, PnVkbRcEntry, pn_vkb_rc_done,
-    pn_vkb_rc_find,
+    PN_VKB_RC_CONSTANT, PN_VKB_RC_COUNTED, PN_VKB_RC_TIMESTAMP, PnVkbOqReport, PnVkbRcEntry,
+    find_rc_pair, pn_vkb_rc_done, pn_vkb_rc_find,
 };
 use rt_ir::objects::PnNvnTexture;
 use rt_ir::*;
@@ -252,6 +252,13 @@ fn reported(addr: u64) -> Option<PnVkbRcEntry> {
     unsafe { pn_vkb_rc_find(addr, &mut e) }.then_some(e)
 }
 
+#[derive(Clone, Copy)]
+struct SubSnapshot {
+    sub: u64,
+    recording: Option<bool>,
+    done: Option<u64>,
+}
+
 // The callbacks take what they are given here, on the replay thread.
 impl PnVkbConditionHost {
     fn number(&self) -> u64 {
@@ -259,11 +266,34 @@ impl PnVkbConditionHost {
         unsafe { (self.submission)() }
     }
 
+    fn snapshot(&self) -> SubSnapshot {
+        SubSnapshot {
+            sub: self.number(),
+            recording: None,
+            done: None,
+        }
+    }
+
     /// Submission `sub` has completed: its reports are in memory.
     fn completed(&self, sub: u64) -> bool {
-        // SAFETY: plain queries.
-        let recorded = unsafe { (self.recording)() != 0 && sub == self.number() };
-        !recorded && pn_vkb_rc_done(sub, unsafe { (self.done)() })
+        let mut snap = self.snapshot();
+        self.completed_with(&mut snap, sub)
+    }
+
+    /// Submission `sub` has completed: its reports are in memory (shares one snapshot per condition).
+    fn completed_with(&self, snap: &mut SubSnapshot, sub: u64) -> bool {
+        let recording = *snap.recording.get_or_insert_with(|| {
+            // SAFETY: plain query.
+            unsafe { (self.recording)() != 0 }
+        });
+        if recording && sub == snap.sub {
+            return false;
+        }
+        let done = *snap.done.get_or_insert_with(|| {
+            // SAFETY: plain query.
+            unsafe { (self.done)() }
+        });
+        pn_vkb_rc_done(sub, done)
     }
 
     /// The counter in memory, and its device address.
@@ -276,21 +306,26 @@ impl PnVkbConditionHost {
         }
     }
 
-    fn counter(&self, h: &PnVkbExecHost, addr: u64) -> Counter {
-        let report = reported(addr);
-        // `DM_VK_RC_QUERY_MEM=1`: only timestamps are followed, other reports are read from memory (to compare)
-        let by_memory = h.live().is_some_and(|l| l.rc_query_mem.load(Relaxed));
+    fn counter_with(
+        &self,
+        snap: &mut SubSnapshot,
+        by_memory: bool,
+        rc_gpu_cfg: bool,
+        addr: u64,
+        report: Option<PnVkbRcEntry>,
+        oq: Option<PnVkbOqReport>,
+    ) -> Counter {
         if let Some(e) = report.filter(|e| e.kind == PN_VKB_RC_TIMESTAMP || !by_memory) {
             if e.kind == PN_VKB_RC_CONSTANT {
                 return Counter::Unknown;
             }
-            if !self.completed(e.sub) {
+            if !self.completed_with(snap, e.sub) {
                 if e.kind == PN_VKB_RC_TIMESTAMP {
                     return Counter::Known(0);
                 }
                 if e.kind == PN_VKB_RC_COUNTED
-                    && h.cfg().is_some_and(|c| c.dev.rc_gpu)
-                    && let Some(oq) = crate::effects::find_oq_report(addr)
+                    && rc_gpu_cfg
+                    && let Some(oq) = oq
                     && oq.sub == e.sub
                 {
                     return Counter::Query {
@@ -393,8 +428,16 @@ pub unsafe extern "C" fn pn_vkb_rc_decide(c: *mut PnVkbCondition, record: *const
         return;
     };
     let gpu = host.on_gpu(h) && !cmd().is_null();
-    let counters = [r.addr, r.addr.wrapping_add(16)].map(|a| host.counter(h, a));
-    *c = decided_at(r.mode != 0, counters, gpu, host.number());
+    let by_memory = h.live().is_some_and(|l| l.rc_query_mem.load(Relaxed));
+    let rc_gpu_cfg = h.cfg().is_some_and(|c| c.dev.rc_gpu);
+    let addr_b = r.addr.wrapping_add(16);
+    let (reports, oqs) = find_rc_pair(r.addr, addr_b, rc_gpu_cfg);
+    let mut snap = host.snapshot();
+    let counters = [
+        host.counter_with(&mut snap, by_memory, rc_gpu_cfg, r.addr, reports[0], oqs[0]),
+        host.counter_with(&mut snap, by_memory, rc_gpu_cfg, addr_b, reports[1], oqs[1]),
+    ];
+    *c = decided_at(r.mode != 0, counters, gpu, snap.sub);
 }
 
 /// Has the predicate of a condition the GPU decides made in this submission: before the first draw under it, and before a
@@ -816,5 +859,106 @@ mod tests {
         assert!(!decided_at(false, [q(17, 0, 2, true, false), Known(2)], true, 5).skip);
         assert!(!decided_at(true, [q(17, 0, 2, true, false), Known(3)], true, 5).skip);
         assert!(decided_at(false, [q(17, 0, 2, true, false), Known(3)], true, 5).skip);
+    }
+
+    #[test]
+    fn condition_snapshot_fuses_callbacks_across_both_counters() {
+        use std::sync::atomic::AtomicUsize;
+
+        static SUB_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static REC_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static DONE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static REC_VAL: AtomicBool = AtomicBool::new(true);
+
+        unsafe extern "C" fn stub_sub() -> u64 {
+            SUB_CALLS.fetch_add(1, Relaxed);
+            77
+        }
+        unsafe extern "C" fn stub_rec() -> c_int {
+            REC_CALLS.fetch_add(1, Relaxed);
+            c_int::from(REC_VAL.load(Relaxed))
+        }
+        unsafe extern "C" fn stub_done() -> u64 {
+            DONE_CALLS.fetch_add(1, Relaxed);
+            50
+        }
+        unsafe extern "C" fn stub_counter(_addr: u64, _device: *mut u64) -> c_int {
+            0
+        }
+        unsafe extern "C" fn stub_ready() -> c_int {
+            0
+        }
+        unsafe extern "C" fn stub_most() -> u32 {
+            0
+        }
+        unsafe extern "C" fn stub_slot() -> u32 {
+            0
+        }
+        unsafe extern "C" fn stub_pred(
+            _cmd: *mut c_void,
+            _slot: u32,
+            _index: u32,
+            _flags: u32,
+            _a: u64,
+            _b: u64,
+            _ka: u64,
+            _kb: u64,
+            _word: *mut u32,
+        ) -> c_int {
+            0
+        }
+        unsafe extern "C" fn stub_cond(_cmd: *mut c_void, _word: u32, _end: c_int) {}
+        unsafe extern "C" fn stub_settle(_cmd: *mut c_void) {}
+        unsafe extern "C" fn stub_key(_program: *const c_void) -> u64 {
+            0
+        }
+
+        let host = PnVkbConditionHost {
+            submission: stub_sub,
+            recording: stub_rec,
+            done: stub_done,
+            counter: stub_counter,
+            ready: stub_ready,
+            most: stub_most,
+            slot: stub_slot,
+            predicate: stub_pred,
+            conditional: stub_cond,
+            settle_dispatches: stub_settle,
+            key: stub_key,
+        };
+
+        // Two in-flight timestamp reports in the current submission:
+        // submission=1, recording=1, done=0.
+        SUB_CALLS.store(0, Relaxed);
+        REC_CALLS.store(0, Relaxed);
+        DONE_CALLS.store(0, Relaxed);
+        REC_VAL.store(true, Relaxed);
+        let ts = Some(PnVkbRcEntry {
+            sub: 77,
+            kind: PN_VKB_RC_TIMESTAMP,
+        });
+        let mut snap = host.snapshot();
+        let a = host.counter_with(&mut snap, false, false, 0x1000, ts, None);
+        let b = host.counter_with(&mut snap, false, false, 0x1010, ts, None);
+        assert_eq!((a, b), (Known(0), Known(0)));
+        assert_eq!(SUB_CALLS.load(Relaxed), 1);
+        assert_eq!(REC_CALLS.load(Relaxed), 1);
+        assert_eq!(DONE_CALLS.load(Relaxed), 0);
+
+        // Two reports from earlier submissions: submission=1, recording=1, done=1.
+        SUB_CALLS.store(0, Relaxed);
+        REC_CALLS.store(0, Relaxed);
+        DONE_CALLS.store(0, Relaxed);
+        REC_VAL.store(false, Relaxed);
+        let old = Some(PnVkbRcEntry {
+            sub: 12,
+            kind: PN_VKB_RC_TIMESTAMP,
+        });
+        let mut snap = host.snapshot();
+        let _ = host.counter_with(&mut snap, false, false, 0x1000, old, None);
+        let _ = host.counter_with(&mut snap, false, false, 0x1010, old, None);
+        assert_eq!(SUB_CALLS.load(Relaxed), 1);
+        assert_eq!(REC_CALLS.load(Relaxed), 1);
+        assert_eq!(DONE_CALLS.load(Relaxed), 1);
     }
 }

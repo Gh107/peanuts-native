@@ -45,8 +45,8 @@ typedef struct { uint64_t serial, used; p_set_rt rt; int has_rt; p_scissor sc; i
 enum { NQS = 8 };
 static qstate g_qs[NQS];
 static qstate *g_sp = &g_qs[0];
-static uint64_t g_q_use;
-static int g_sub_rg_rules = -1;
+static uint64_t g_q_use, g_gate_next;
+static int g_sub_rg_rules = -1, g_sub_cp = -1, g_sub_inst_coal, g_sub_oq_split, g_sub_cont;
 #define S (*g_sp)
 enum { NSLOT = 16 };
 enum { NCHUNK = 32 };
@@ -55,7 +55,7 @@ static unsigned g_slot_i;
 static const VkCommandBufferBeginInfo g_once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 void vka_enc_reset_ahead(VkCommandBuffer cb, const VkCommandBuffer *more, int n);   // vka_enc.c
 static PnVkbChunks g_chunks;
-static int g_nx, g_profile_split; static uint64_t g_chunk_d0;   // part index and draw count at its start
+static int g_nx, g_profile_split; static uint64_t g_chunk_d0, g_chunk_next;   // part index and draw count at its start
 static VkCommandPool g_pool, g_pool2;   // g_pool2: every second part of a submission, which another encoder thread may record at the same time (vka_enc.c)
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
@@ -65,7 +65,7 @@ static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
 _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (gpb_wait)
 #define g_synclog vka_synclog_n
 static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
-static uint64_t g_n_sub;   // (the submission count, below)
+static uint8_t g_oq_counting; static uint32_t g_work_tick;
 static int g_rc_rec;       // a submission (number g_n_sub) is being recorded: gpb_sub_begin to its commit
 static int g_rcl = -1;   // DM_VK_RC_LOG lines left (rcl_op)
 int vka_origin_ll(void) { return __atomic_load_n(&g_origin_ll, __ATOMIC_RELAXED); }
@@ -107,7 +107,6 @@ static void warm_frame(uint64_t f) {
     atomic_store_explicit(&g_warm_n, pn_vkb_warm_notice(&g_warm, f, vka_draw_warm_skips(), vka_pso_waiting()), memory_order_release);
 }
 __attribute__((visibility("default"))) int nxhost_warm_status(void) { return atomic_load_explicit(&g_warm_n, memory_order_acquire); }
-// PEANUTS end
 static PnReplayStats g_replay_stats;
 void gpb_set_frame(uint64_t f) {
     g_frame = f; vka_ctl_frame(f);
@@ -304,7 +303,6 @@ static void replay_nice(void) {   // (the rules: crates/rt-scheduler/src/thread_
     if (setpriority(PRIO_PROCESS, 0, nice)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 2) VRED("replay thread priority %d (DM_VK_REPLAY_NICE): errno %d", nice, errno); }
     else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("replay thread %d: priority %d (was %d; DM_VK_REPLAY_NICE=%d)", t, nice, s.own, s.want); }
 }
-static int g_sub_cont;
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 static void aux_sub_reset(unsigned k);
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
@@ -363,14 +361,18 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     { void vka_pso_pause(int on); vka_pso_pause(0); }   // the game submits: resumed (gpb_drain paused the pipeline threads)
     const PnBackendDefaults *defaults = vka_hal_defaults();
     g_sub_rg_rules = SUB_LIVE(rg_rules, -1);
+    g_sub_inst_coal = SUB_LIVE(instance_coalesce, false);
+    g_sub_oq_split = SUB_LIVE(oq_split_pass, 0);
+    g_oq_counting = pn_vkb_oq_counting() != 0;
     g_chunks = pn_vkb_chunks(SUB_LIVE(chunk_draws, -1), SUB_LIVE(chunk_first_draws, -1), defaults->chunk_draws_default,
                              defaults->chunk_first_default, defaults->chunk_pass_default, vka_hal_no_midpass_split());
+    g_sub_cp = pn_vkb_chunk_pass(SUB_LIVE(chunk_pass_draws, -1), g_chunks.pass_default);
     g_nx = 0; g_chunk_d0 = g_stat_draws;
+    g_chunk_next = pn_vkb_chunk_next(g_profile_split > 0 || (g_diag & PN_VKB_DIAG_TAIL), g_cb != VK_NULL_HANDLE, g_nx >= NCHUNK, g_chunks.draws, g_chunks.limit, g_sub_cp, g_chunk_d0);
     g_t_begin += now_ns() - tb0;
 }
 typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate, cut; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next; cut: see g_cut_due
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
-static uint64_t g_gate_next;
 static int g_cut_due;   // DM_NVN_TAIL_RELEASE: the part that ends is the last in front of the frame's tail, and the GPU signals that it is done (rt-vk-backend tail.rs)
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
 static void part_submit(const void *a) {   // the part ends and goes to the queue (on the encoder thread when it is on)
@@ -426,6 +428,7 @@ static void chunk(void) {
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
     g_chunks.limit = pn_rg_part_draws(g_chunks.draws, g_chunks.first, (uint32_t)g_nx);
+    g_chunk_next = pn_vkb_chunk_next(g_profile_split > 0 || (g_diag & PN_VKB_DIAG_TAIL), g_cb != VK_NULL_HANDLE, g_nx >= NCHUNK, g_chunks.draws, g_chunks.limit, g_sub_cp, g_chunk_d0);
     pn_vkb_work_ends(PN_VKB_WORK_PARTS, t_work);
 }
 static VkFence g_sync_fence;
@@ -507,13 +510,7 @@ static inline void chunk_check(void) {
     if (!g_cb || g_nx >= NCHUNK || pn_vkb_arm_res_swapped()) return;   // no part left, or Arm res-scale-down atomic submission
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunks.draws && in >= g_chunks.limit && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end_why(PN_RG_END_SPLIT_BETWEEN); chunk(); return; }
-    int cp_set = SUB_LIVE(chunk_pass_draws, -1), cp = chunk_pass_eff(cp_set);
-    static int cp_logged = -2, cp_set_logged = -2;   // the value in effect, once and at each change: rt-config's "chunk=a/b" shows the config value, while this reads the live control (-1: the GPU decides)
-    if (cp != cp_logged || (cp_set < 0) != (cp_set_logged < 0)) {
-        cp_logged = cp; cp_set_logged = cp_set;
-        VLOG("chunk pass in effect: %d draws (%s)", cp, cp_set < 0 ? (cp ? "the engine default" : "off: no split inside a pass on this GPU") : (cp ? "set" : "off: set"));
-    }
-    if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
+    if (g_sub_cp > 0 && in >= (uint64_t)g_sub_cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking
         if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)) VLOG("part split inside a pass of %ux%u%s", w, h, dep ? " with depth" : "");
@@ -901,9 +898,9 @@ static void hint_count(uint32_t op, const void *a) {
 }
 static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_PASSED): 1 = counted, 0 = the constant 1
     // On Qualcomm 891.14, closing the depth pass after a counted query keeps Ocarina of Time's cave geometry stable. Store and reload the attachments through vka_rp_end. The reported count and its completion fence still use the regular query path.
-    int split = pn_vkb_oq_open() && vka_rp_depth(NULL, NULL) &&
-                EXEC_LIVE_BOOL(oq_split_pass, 0);   // off unless DM_VK_OQ_SPLIT_PASS=1
+    int split = g_sub_oq_split && pn_vkb_oq_open() && vka_rp_depth(NULL, NULL);   // off unless DM_VK_OQ_SPLIT_PASS=1
     if (!pn_vkb_oq_report(g_cb, ad, t)) return 0;
+    g_oq_counting = 1;
     if (split) vka_rp_end_why(PN_RG_END_QUERY);
     return 1;
 }
@@ -917,7 +914,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
         const void *a = p + 8;
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
-        uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 ? pn_vkb_work_begins() : 0;   // work is timed, state is not
+        uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 && !(++g_work_tick & 15) ? pn_vkb_work_begins_raw() : 0;   // work is timed, state is not
         if (vka_tf_q.ended && !pn_rg_tf_keeps(&vka_tf_q, h.op, a, S.d.tf_on && S.d.rast_discard)) vka_rp_end_why(PN_RG_END_TF);   // DM_VK_TF_PASS: captures wait for the pass's end
         if (g_memu_cover && pn_rg_mesh_stop(h.op) >= 0 && !(h.op == OP_BARRIER && pn_vkb_mesh_crosses())
             && h.op != OP_RENDER_COND && !(h.op == OP_SET_RT && h.size >= 8 + sizeof(p_set_rt) && msh_same_rt(a)))
@@ -927,7 +924,6 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         switch (h.op) {   // GPU work other than a dispatch: after the barrier the dispatches before it left pending (vka_draw.c "Dispatch order"), and before a part ends at a draw
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF: case OP_COPY_B2B: case OP_COPY_B2T:
         case OP_COPY_T2B: case OP_COPY_T2T: case OP_REPORT_COUNTER: vka_disp_settle(g_cb); break;   // OP_UPDATE_UB settles only on fallback / flush
-        default: break;
         }
         switch (h.op) {
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_TEX: case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX: case OP_CLEAR_BUF:
@@ -935,7 +931,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_WAIT_EVENT: case OP_WAIT_SYNC: case OP_TF_STATE:
             if (!vka_rp_is_open()) vka_ub_flush_before(h.op, a);
         }
-        if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) chunk_check();   // before a draw that opens a new pass
+        if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && g_stat_draws >= g_chunk_next) chunk_check();   // before a draw that opens a new pass
         switch (h.op) {   // a render pass a draw opened stays open across draws and state; anything else closes it first
         case OP_END: case OP_BEGIN: case OP_JUMP: case OP_CALL: case OP_SIGNAL_EVENT: case OP_REPORT_COUNTER: case OP_FENCE_SYNC: case OP_RENDER_COND: case OP_RESET_COUNTER: case OP_WAIT_EVENT: case OP_WAIT_SYNC:
         case OP_SCISSOR: case OP_COPY_STRIDE: case OP_UPDATE_UB: case OP_DRAW: case OP_DRAW_IDX: break;
@@ -992,7 +988,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (rc->mode >= 2) { S.rc = (PnVkbCondition){.skip = rc->mode == 3}; break; }
             pn_vkb_rc_decide(&S.rc, a);
             if (vka_rg_n) vka_rg_cond((uint32_t)!draw_skip() | (uint32_t)!S.rc.skip << 1 | (uint32_t)S.rc.gpu << 2); break; }
-        case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) pn_vkb_oq_reset(g_cb); break; }
+        case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8);
+            if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) { pn_vkb_oq_reset(g_cb); g_oq_counting = pn_vkb_oq_counting() != 0; }
+            break; }
         case OP_CLEAR_BUF: pn_vkb_mesh_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); pn_vkb_buffer_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
         case OP_COPY_B2B: pn_vkb_mesh_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); pn_vkb_buffer_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
         case OP_UPDATE_UB: pn_vkb_mesh_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_why(PN_RG_END_UB); if (!g_cb) break; vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); pn_vkb_buffer_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
@@ -1017,7 +1015,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             p_draw t; p_draw_idx ti; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &t) : NULL;
             const p_draw_idx *di = h.op == OP_DRAW_IDX ? draw_idx_rec(a, h.size, &ti) : NULL;
             uint32_t merged = 1; size_t adv = 0;
-            if (SUB_LIVE(instance_coalesce, false) && h.size >= 8) {
+            if (g_sub_inst_coal && h.size >= 8) {
                 const uint8_t *nx = p + h.size; op_hdr nh;
                 if (!vka_cmd_bad(nx) && (memcpy(&nh, nx, sizeof nh), nh.op == h.op)) {
                     uint64_t ps[5];
@@ -1026,11 +1024,12 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                     if (merged > 1) { if (d) d = &t; else di = &ti; }
                 }
             }
-            g_stat_draws += merged; mesh_before_draw(p, d);
-            int counting = pn_vkb_oq_counting(); uint64_t before = 0, after = 0;
-            if (counting) vka_draw_stats(NULL, &before, NULL, NULL);
+            g_stat_draws += merged;
+            if (d) mesh_before_draw(p, d);
+            uint64_t before = 0, after = 0;
+            if (g_oq_counting) vka_draw_stats(NULL, &before, NULL, NULL);
             rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, di); rc_draw_end();
-            if (counting) { vka_draw_stats(NULL, &after, NULL, NULL); if (after > before) pn_vkb_oq_lost(merged, true); }
+            if (g_oq_counting) { vka_draw_stats(NULL, &after, NULL, NULL); if (after > before) pn_vkb_oq_lost(merged, true); }
             if (merged > 1 && vka_rg_n) vka_rg_at = (*vka_rg_n += merged - 1) - 1;
             p += adv;
             break;

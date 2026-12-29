@@ -441,7 +441,7 @@ impl Counter {
         }
         self.close(d, cmd);
         let seg = self.segment(kind, addr);
-        if addr != 0 {
+        if addr != 0 && h.cfg().is_some_and(|c| c.dev.rc_gpu) {
             let nq = (seg.q1 - seg.q0).min(u64::from(u32::MAX)) as u32;
             crate::effects::stage_oq_report(addr, seg.q0, nq, seg.v, seg.mode != 0);
         }

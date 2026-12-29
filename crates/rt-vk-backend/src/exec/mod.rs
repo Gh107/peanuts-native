@@ -121,6 +121,88 @@ pub extern "C" fn pn_vkb_chunks(
     }
 }
 
+/// Resolves the effective mid-pass chunk threshold and logs once when it changes.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_chunk_pass(cp_set: i32, pass_default: i32) -> i32 {
+    static LAST_CP: AtomicI32 = AtomicI32::new(-2);
+    static LAST_SET_NEG: AtomicI32 = AtomicI32::new(-1);
+    let cp = if cp_set >= 0 { cp_set } else { pass_default };
+    let set_neg = i32::from(cp_set < 0);
+    let prev_cp = LAST_CP.swap(cp, Relaxed);
+    let prev_neg = LAST_SET_NEG.swap(set_neg, Relaxed);
+    if (prev_cp != cp || prev_neg != set_neg)
+        && let Some(h) = host()
+    {
+        let why = if cp_set < 0 {
+            if cp != 0 {
+                "the engine default"
+            } else {
+                "off: no split inside a pass on this GPU"
+            }
+        } else if cp != 0 {
+            "set"
+        } else {
+            "off: set"
+        };
+        h.log(format!("chunk pass in effect: {cp} draws ({why})"));
+    }
+    cp
+}
+
+/// Returns the `g_stat_draws` threshold where `chunk_check()` must next run (`0` = always enter,
+/// `u64::MAX` = disabled for this part).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_chunk_next(
+    always: bool,
+    has_cb: bool,
+    parts_full: bool,
+    chunk_draws: u32,
+    chunk_limit: u32,
+    pass_draws: i32,
+    chunk_d0: u64,
+) -> u64 {
+    if always {
+        return 0;
+    }
+    if !has_cb || parts_full {
+        return u64::MAX;
+    }
+    let mut delta = if chunk_draws != 0 {
+        u64::from(chunk_limit)
+    } else {
+        u64::MAX
+    };
+    if pass_draws > 0 {
+        delta = delta.min(pass_draws as u64);
+    }
+    if delta == u64::MAX {
+        u64::MAX
+    } else {
+        chunk_d0.saturating_add(delta)
+    }
+}
+
+#[test]
+fn chunk_next_computes_exact_threshold() {
+    assert_eq!(pn_vkb_chunk_next(true, true, false, 150, 24, 0, 100), 0);
+    assert_eq!(
+        pn_vkb_chunk_next(false, false, false, 150, 24, 0, 100),
+        u64::MAX
+    );
+    assert_eq!(
+        pn_vkb_chunk_next(false, true, true, 150, 24, 0, 100),
+        u64::MAX
+    );
+    assert_eq!(
+        pn_vkb_chunk_next(false, true, false, 0, 24, 0, 100),
+        u64::MAX
+    );
+    assert_eq!(pn_vkb_chunk_next(false, true, false, 150, 24, 0, 100), 124);
+    assert_eq!(pn_vkb_chunk_next(false, true, false, 0, 24, 40, 100), 140);
+    assert_eq!(pn_vkb_chunk_next(false, true, false, 150, 80, 40, 100), 140);
+    assert_eq!(pn_vkb_chunk_next(false, true, false, 150, 24, 40, 100), 124);
+}
+
 #[test]
 fn arm_res_swapped_sets_on_arm_and_holds_for_eight_next_submissions() {
     let live = PnLiveControls::new();
@@ -303,7 +385,7 @@ pub(crate) fn proc_addr() -> Option<(*mut c_void, PnVkbFn)> {
 }
 
 impl PnVkbExecHost {
-    fn cfg(&self) -> Option<&PnEngineConfig> {
+    pub(crate) fn cfg(&self) -> Option<&PnEngineConfig> {
         // SAFETY: null or the process's configuration.
         unsafe { (self.cfg)().as_ref() }
     }

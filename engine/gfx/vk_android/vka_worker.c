@@ -102,18 +102,18 @@ static void qs_timeout_cb(void *c, const PnQueueSub *s) {
 static void qs_publish(void) { atomic_store(&g_park_min, qs_park_min(&g_qs)); }
 // ---------- The GPU-wait trace ---------- Mario Kart World 1.8.0 on Turnip V39 lost the device at random, 7 to 70 s into play, with GPU waits on (2026-11-10): each time a queue-6 compute submission cut at a wait and its queue-1 producer were the work in flight, and the logs held no more than that. DM_VK_QS_TRACE=n (restart; default 512, 0 = off) keeps the last n events of the queue scheduler and the submissions in a ring: each submission as the worker takes it, each park, each wait that held at once and whose value it saw (a signal still queued on the replay, from which frame, or memory), each release and valve, each replayed event signal and the value it leaves, each commit with its timeline signal (or none), the GPU's progress and the last value handed to the queue, each part handed over inside a submission, each event value the completion thread wrote, presents, CPU threads' fence waits and failed submits. Nothing is logged while all goes well; when a GPU hang is declared (a lost device, or no progress) the ring is printed oldest first (vka_qtrace_dump, from vka_exec_hang_report). The cost: a mutex and 64 bytes per event, about 40 events a frame
 typedef struct { uint64_t t, q, f, x; uint32_t a, b, c, d; const volatile void *w; uint8_t kind; } qt_t;
-static qt_t *g_qt; static uint32_t g_qtn; static _Atomic uint64_t g_qti; static _Atomic int g_qt_state; static pthread_mutex_t g_qtmu = PTHREAD_MUTEX_INITIALIZER; static pthread_once_t g_qt_once = PTHREAD_ONCE_INIT;
+static qt_t *g_qt; static uint32_t g_qtn; static _Atomic uint64_t g_qti; static _Atomic int g_qtrace_on; static pthread_mutex_t g_qtmu = PTHREAD_MUTEX_INITIALIZER; static pthread_once_t g_qt_once = PTHREAD_ONCE_INIT;
 static void qt_init(void) {
     uint32_t n = WRK_CFG(dev.qs_trace, 512u);
     if (n > 65536u) n = 65536u;
     if (n > 0u && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = n;
-    atomic_store_explicit(&g_qt_state, g_qtn > 0 ? 1 : -1, memory_order_release);
+    atomic_store_explicit(&g_qtrace_on, g_qtn > 0 ? 1 : -1, memory_order_release);
 }
-static int vka_qtrace_on(void) {
-    int st = atomic_load_explicit(&g_qt_state, memory_order_acquire);
-    if (st) return st > 0;
+static inline int vka_qtrace_on(void) {
+    int st = atomic_load_explicit(&g_qtrace_on, memory_order_acquire);
+    if (__builtin_expect(st != 0, 1)) return st > 0;
     pthread_once(&g_qt_once, qt_init);
-    return atomic_load_explicit(&g_qt_state, memory_order_acquire) > 0;
+    return atomic_load_explicit(&g_qtrace_on, memory_order_acquire) > 0;
 }
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w) {
     if (!vka_qtrace_on()) return;

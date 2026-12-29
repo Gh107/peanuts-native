@@ -7103,6 +7103,11 @@ void pn_vkb_diag_watch_done(uint64_t fence);
 uint64_t pn_vkb_work_begins(void);
 
 /**
+ * A piece of work begins for a caller that already applies the 1-in-16 [`SAMPLE_STRIDE`] gate.
+ */
+uint64_t pn_vkb_work_begins_raw(void);
+
+/**
  * The work `what` (an `OP_*` of [`PN_VKB_WORK_OPS`], or `PN_VKB_WORK_*`) that began at `began` is done.
  */
 void pn_vkb_work_ends(uint32_t what,
@@ -7306,6 +7311,23 @@ struct PnVkbChunks pn_vkb_chunks(int32_t draws,
                                  uint32_t default_first,
                                  uint32_t default_pass,
                                  bool no_midpass);
+
+/**
+ * Resolves the effective mid-pass chunk threshold and logs once when it changes.
+ */
+int32_t pn_vkb_chunk_pass(int32_t cp_set, int32_t pass_default);
+
+/**
+ * Returns the `g_stat_draws` threshold where `chunk_check()` must next run (`0` = always enter,
+ * `u64::MAX` = disabled for this part).
+ */
+uint64_t pn_vkb_chunk_next(bool always,
+                           bool has_cb,
+                           bool parts_full,
+                           uint32_t chunk_draws,
+                           uint32_t chunk_limit,
+                           int32_t pass_draws,
+                           uint64_t chunk_d0);
 
 /**
  * Hands over the replay's callbacks. The first call counts.

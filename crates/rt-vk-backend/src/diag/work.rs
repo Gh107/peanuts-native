@@ -140,6 +140,12 @@ pub extern "C" fn pn_vkb_work_begins() -> u64 {
     clock::ticks().max(1)
 }
 
+/// A piece of work begins for a caller that already applies the 1-in-16 [`SAMPLE_STRIDE`] gate.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_work_begins_raw() -> u64 {
+    clock::ticks().max(1)
+}
+
 /// The work `what` (an `OP_*` of [`PN_VKB_WORK_OPS`], or `PN_VKB_WORK_*`) that began at `began` is done.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_work_ends(what: u32, began: u64) {
