@@ -94,6 +94,76 @@ unsafe fn bytes<'a>(font: *const u8, size: usize) -> &'a [u8] {
     unsafe { std::slice::from_raw_parts(font, size) }
 }
 
+fn short(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?))
+}
+
+/// A format 4 range offset is relative to its own word. A missing glyph
+/// stays missing even when the segment has a nonzero delta.
+fn segmented(table: &[u8], cp: u32) -> Option<u32> {
+    let cp = u16::try_from(cp).ok()?;
+    let n = usize::from(short(table, 6)? / 2);
+    table.get(..16 + 8 * n)?;
+    for i in 0..n {
+        let end = short(table, 14 + 2 * i)?;
+        let start = short(table, 16 + 2 * (n + i))?;
+        if !(start..=end).contains(&cp) {
+            continue;
+        }
+        let delta = short(table, 16 + 2 * (2 * n + i))?;
+        let at = 16 + 2 * (3 * n + i);
+        let offset = usize::from(short(table, at)?);
+        let glyph = if offset == 0 {
+            cp
+        } else {
+            let index = at + offset + 2 * usize::from(cp - start);
+            match short(table, index) {
+                Some(id) if id != 0 => id,
+                _ => return Some(0),
+            }
+        };
+        return Some(u32::from(glyph.wrapping_add(delta)));
+    }
+    None
+}
+
+fn glyph(cmap: &[u8], cp: u32) -> Option<u32> {
+    let records = usize::from(short(cmap, 2)?);
+    for record in cmap[4..].chunks_exact(8).take(records) {
+        let Some(table) = cmap.get(word(record, 4) as usize..) else {
+            continue;
+        };
+        match short(table, 0) {
+            Some(4) => {
+                if let Some(id) = segmented(table, cp) {
+                    return Some(id);
+                }
+            }
+            Some(12) if table.len() >= 16 => {
+                let groups = word(table, 12) as usize;
+                for group in table[16..].chunks_exact(12).take(groups) {
+                    let start = word(group, 0);
+                    if (start..=word(group, 4)).contains(&cp) {
+                        return word(group, 8).checked_add(cp - start);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Find a button glyph in an OpenType cmap, or zero when absent.
+///
+/// # Safety
+/// The caller supplies a cmap table of size readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_glyph(cmap: *const u8, size: usize, cp: u32) -> u32 {
+    // SAFETY: the host checked the table span against the font file.
+    glyph(unsafe { bytes(cmap, size) }, cp).unwrap_or(0)
+}
+
 /// Why the SDK's font engine cannot be handed this font file, for the log; NULL when it can: a single font, not a
 /// collection, with TrueType outlines, whose tables lie inside the file.
 ///
@@ -144,6 +214,39 @@ mod tests {
         }
         f.extend([0; 4]);
         f
+    }
+
+    fn cmap(table: &[u8]) -> Vec<u8> {
+        let mut map = vec![0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12];
+        map.extend(table);
+        map
+    }
+
+    #[test]
+    fn button_glyph_uses_delta_or_range_offset() {
+        let mut map = cmap(&[
+            0, 4, 0, 28, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0xe0, 0xe1, 0, 0, 0xe0, 0xe0, 0xff, 0xfe, 0,
+            2, 0, 0, 0, 5,
+        ]);
+        assert_eq!(glyph(&map, 0xe0e0), Some(0));
+        assert_eq!(glyph(&map, 0xe0e1), Some(3));
+        assert_eq!(glyph(&map, 0xe0e2), None);
+        map[12 + 23] = 0;
+        assert_eq!(glyph(&map, 0xe0e0), Some(0xe0de));
+    }
+
+    #[test]
+    fn groups_and_truncated_tables() {
+        let mut map = cmap(&[
+            0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0xe0, 0xe0, 0, 0, 0xe0, 0xe3,
+            0, 0, 0, 9,
+        ]);
+        assert_eq!(glyph(&map, 0xe0e3), Some(12));
+        for len in 0..map.len() {
+            assert_eq!(glyph(&map[..len], 0xe0e3), None);
+        }
+        map[8..12].fill(255);
+        assert_eq!(glyph(&map, 0xe0e3), None);
     }
 
     fn why(f: &[u8]) -> &str {

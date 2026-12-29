@@ -1553,32 +1553,6 @@ static int lb_table(const uint8_t *f, size_t n, const char *tag, uint32_t *off, 
     }
     return 0;
 }
-static int lb_gid(const uint8_t *f, size_t n, uint32_t cp) {   // the glyph of a character (cmap format 4 or 12), 0 when none
-    uint32_t co, cl; if (!lb_table(f, n, "cmap", &co, &cl, NULL) || cl < 4) return 0;
-    const uint8_t *c = f + co; uint16_t ns = lb_be16(c + 2);
-    for (uint16_t i = 0; i < ns && 4 + 8u * (i + 1u) <= cl; i++) {
-        uint32_t so = lb_be32(c + 4 + 8 * i + 4); if (so + 8 > cl) continue;
-        const uint8_t *t = c + so; uint16_t fmt = lb_be16(t);
-        if (fmt == 12 && so + 16 <= cl) {
-            uint32_t ng = lb_be32(t + 12);
-            for (uint32_t g = 0; g < ng && so + 16 + 12 * (g + 1) <= cl; g++) {
-                const uint8_t *e = t + 16 + 12 * g; uint32_t a = lb_be32(e), b = lb_be32(e + 4);
-                if (cp >= a && cp <= b) return (int)(lb_be32(e + 8) + cp - a);
-            }
-        } else if (fmt == 4) {
-            uint16_t sx = lb_be16(t + 6) / 2; const uint8_t *ends = t + 14, *starts = ends + 2 * sx + 2, *deltas = starts + 2 * sx, *ranges = deltas + 2 * sx;
-            if (so + 16 + 8u * sx > cl) continue;
-            for (uint16_t k = 0; k < sx; k++) {
-                uint16_t e = lb_be16(ends + 2 * k), st = lb_be16(starts + 2 * k); if (cp < st || cp > e) continue;
-                uint16_t d = lb_be16(deltas + 2 * k), ro = lb_be16(ranges + 2 * k);
-                if (!ro) return (uint16_t)(cp + d);
-                const uint8_t *gp = ranges + 2 * k + ro + 2 * (cp - st); if (gp + 2 > c + cl) return 0;
-                uint16_t g = lb_be16(gp); return g ? (uint16_t)(g + d) : 0;
-            }
-        }
-    }
-    return 0;
-}
 static int lb_index(const uint8_t *p, const uint8_t *end, uint16_t *count, uint8_t *osz, const uint8_t **offs, const uint8_t **data, const uint8_t **after) {   // a CFF INDEX
     if (p + 2 > end) return 0;
     *count = lb_be16(p);
@@ -1611,7 +1585,12 @@ static int lb_charstrings(const uint8_t *cff, size_t n, uint32_t *at) {   // the
 }
 static int lb_swap_font(uint8_t *f, size_t n, int pairs) {   // 1 when this is the button font and its pairs were swapped (pairs: 1 A/B, 2 X/Y)
     if (n < 12 || memcmp(f, "OTTO", 4)) return 0;
-    int g[4]; for (int i = 0; i < 4; i++) if (!(g[i] = lb_gid(f, n, 0xE0E0 + (uint32_t)i))) return 0;
+    uint32_t map, len, g[4];
+    if (!lb_table(f, n, "cmap", &map, &len, NULL)) return 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        g[i] = pn_hz_font_glyph(f + map, len, 0xE0E0 + i);
+        if (!g[i]) return 0;
+    }
     uint32_t co, cl, ho, hl, eo, el, ao, al; size_t crec, hrec, arec;
     if (!lb_table(f, n, "CFF ", &co, &cl, &crec) || !lb_table(f, n, "hmtx", &ho, &hl, &hrec) || !lb_table(f, n, "hhea", &eo, &el, NULL) || el < 36
         || !lb_table(f, n, "head", &ao, &al, &arec) || al < 12) return 0;
