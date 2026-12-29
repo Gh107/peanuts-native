@@ -8,18 +8,14 @@ use crate::spv::*;
 
 /// True when one of the module's leading `OpCapability` instructions names `cap`.
 pub fn has_cap(w: &[u32], cap: u32) -> bool {
-    let mut i = 5;
-    while i < w.len() {
-        let len = (w[i] >> 16) as usize;
-        if len == 0 || len > w.len() - i || w[i] & 0xffff != OP_CAPABILITY {
-            return false;
-        }
-        if len == 2 && w[i + 1] == cap {
-            return true;
-        }
-        i += len;
-    }
-    false
+    let Some(body) = w.get(5..) else {
+        return false;
+    };
+    // OpCapability has one literal operand. A different word count ends the
+    // prefix even if the next instruction happens to look like a capability.
+    body.chunks_exact(2)
+        .take_while(|ins| ins[0] == (2 << 16) | OP_CAPABILITY)
+        .any(|ins| ins[1] == cap)
 }
 
 /// C ABI of [`has_cap`]: 1 or 0 (also for a null `w` or a panic).

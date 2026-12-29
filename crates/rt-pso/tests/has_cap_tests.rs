@@ -37,3 +37,19 @@ fn has_cap_reads_the_leading_capabilities_only() {
     );
     assert!(!has_cap(&[], 1));
 }
+
+#[test]
+fn malformed_capability_ends_the_prefix_for_rust_and_c() {
+    for malformed in [&[1 << 16 | 17][..], &[3 << 16 | 17, 57, 0]] {
+        let mut w = module(&[CAP, 1]);
+        w.extend_from_slice(malformed);
+        w.extend([CAP, 57]);
+        assert!(has_cap(&w, 1));
+        assert!(!has_cap(&w, 57));
+        // SAFETY: the slice is readable for the duration of the call.
+        assert_eq!(
+            unsafe { rt_pso::pn_pso_has_cap(w.as_ptr(), w.len(), 57) },
+            0
+        );
+    }
+}
