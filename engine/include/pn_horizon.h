@@ -2837,6 +2837,20 @@ int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
 
 /**
+ * Width of a compiled cheat's eight-byte metadata field, also used by the live editor.
+ *
+ * # Safety
+ * The type must be a NUL-terminated string in the host cheat record.
+ */
+uint32_t pn_hz_cheat_width(const char *value_type);
+
+/**
+ * A never-decrease cheat writes its previous maximum back only on a strict
+ * decrease. In particular neither a new nor a remembered NaN triggers a write.
+ */
+bool pn_hz_cheat_less(uint8_t kind, uint32_t width, uint64_t current, uint64_t previous);
+
+/**
  * Reads a cheat file of `n` bytes, called `path` in the log, and its meta file of `meta_n` bytes (NULL: it has none) for `build`,
  * main's first 16 hex digits. The result goes back to [`pn_hz_cheat_file_close`].
  *

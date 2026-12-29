@@ -250,6 +250,33 @@ fn type_width(value_type: &[u8]) -> usize {
     }
 }
 
+/// Width of a compiled cheat's eight-byte metadata field, also used by the live editor.
+///
+/// # Safety
+/// The type must be a NUL-terminated string in the host cheat record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_cheat_width(value_type: *const c_char) -> u32 {
+    // SAFETY: the host copies the field with snprintf into its cheat record.
+    let name = unsafe { std::ffi::CStr::from_ptr(value_type) };
+    type_width(name.to_bytes()) as u32
+}
+
+/// A never-decrease cheat writes its previous maximum back only on a strict
+/// decrease. In particular neither a new nor a remembered NaN triggers a write.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_cheat_less(kind: u8, width: u32, current: u64, previous: u64) -> bool {
+    match (kind, width) {
+        (b'f', 4) => f32::from_bits(current as u32) < f32::from_bits(previous as u32),
+        (b'f', 8) => f64::from_bits(current) < f64::from_bits(previous),
+        (b's', 1 | 2 | 4 | 8) => {
+            let shift = 64 - 8 * width;
+            let signed = |n: u64| ((n << shift) as i64) >> shift;
+            signed(current) < signed(previous)
+        }
+        _ => current < previous,
+    }
+}
+
 #[derive(Default)]
 struct Cheat {
     name: Vec<u8>,
@@ -1039,6 +1066,44 @@ mod tests {
         );
         assert_eq!((f.cheats[0].pair, f.cheats[1].pair), (Some(1), Some(0)));
         assert!(f.cheats[1].pair_off);
+    }
+
+    #[test]
+    fn live_editor_uses_the_compiler_width() {
+        for (name, expected) in [
+            ("s8", 1),
+            ("u16", 2),
+            ("f32", 4),
+            ("f64", 8),
+            ("u24", 0),
+            ("", 0),
+        ] {
+            let mut field = [0u8; 8];
+            field[..name.len()].copy_from_slice(name.as_bytes());
+            // SAFETY: every test name leaves room for the trailing NUL.
+            let width = unsafe { pn_hz_cheat_width(field.as_ptr().cast()) };
+            assert_eq!(width, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn never_decrease_compares_typed_values() {
+        for width in [1, 2, 4, 8] {
+            let sign = 1 << (8 * width - 1);
+            assert!(pn_hz_cheat_less(b's', width, sign, 0));
+            assert!(!pn_hz_cheat_less(b'u', width, sign, 0));
+            assert!(!pn_hz_cheat_less(b's', width, sign, sign));
+        }
+        assert!(pn_hz_cheat_less(b'f', 4, (-1f32).to_bits().into(), 0));
+        assert!(!pn_hz_cheat_less(b'f', 4, 0, f32::NAN.to_bits().into()));
+        assert!(pn_hz_cheat_less(
+            b'f',
+            8,
+            (-2f64).to_bits(),
+            (-1f64).to_bits()
+        ));
+        assert!(!pn_hz_cheat_less(b'f', 8, f64::NAN.to_bits(), 0));
+        assert!(!pn_hz_cheat_less(b'f', 8, (-0f64).to_bits(), 0));
     }
 
     #[test]
