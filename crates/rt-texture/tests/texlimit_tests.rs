@@ -1541,3 +1541,30 @@ fn reuse_keeps_busy_or_shared_images() {
         assert!(!overwritten_upload(&old, &new, 8));
     }
 }
+
+#[test]
+fn in_place_sweeps_preserve_discovery_order_for_equal_ages() {
+    // Many ties across both ownership classes, with gaps where candidates are held.
+    let images: Vec<_> = (0..2048)
+        .map(|i| PnEvictCand {
+            last_frame: 1 + i * 17 % 13,
+            gpu_owned: i % 3 == 0,
+            gpu_allow: true,
+            holds: i % 11 == 0,
+            ..Default::default()
+        })
+        .collect();
+    let mut expected: Vec<_> = (0..images.len() as u32)
+        .filter(|&i| !images[i as usize].holds)
+        .collect();
+    expected.sort_by_key(|&i| {
+        let e = &images[i as usize];
+        (e.gpu_owned, e.last_frame)
+    });
+    let mut out = Vec::new();
+    evict_order(&images, 1000, 0, &fix(), false, &mut out);
+    assert_eq!(out, expected);
+    expected.retain(|&i| !images[i as usize].gpu_owned);
+    cold_plan(&images, 1000, 600, &mut out);
+    assert_eq!(out, expected);
+}

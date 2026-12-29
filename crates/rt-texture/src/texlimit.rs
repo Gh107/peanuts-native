@@ -803,9 +803,11 @@ pub fn prune_plan_with_keep(
             }
         }
     }
-    out.sort_by(|&a, &b| {
+    // The input index breaks ties in discovery order, so both sweeps can sort
+    // in place without allocating merge buffers while the cache is under pressure.
+    out.sort_unstable_by(|&a, &b| {
         let (x, y) = (&cands[a as usize], &cands[b as usize]);
-        order(x.gpu_owned, x.last_frame, y.gpu_owned, y.last_frame)
+        order(x.gpu_owned, x.last_frame, y.gpu_owned, y.last_frame).then(a.cmp(&b))
     });
     kept
 }
@@ -840,7 +842,7 @@ pub fn cold_plan(cands: &[PnEvictCand], cur_frame: u64, cold_frames: u64, out: &
     };
     out.clear();
     out.extend((0u32..).zip(cands).filter(|(_, e)| cold(e)).map(|(i, _)| i));
-    out.sort_by_key(|&i| cands[i as usize].last_frame);
+    out.sort_unstable_by_key(|&i| (cands[i as usize].last_frame, i));
 }
 
 /// Guest bytes occupied by a single-layer compressed upload. A decoded BCn image
