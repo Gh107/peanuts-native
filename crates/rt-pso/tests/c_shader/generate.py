@@ -27,8 +27,15 @@ ROOT = HERE.parents[3]
 BASE = '8f0bce3c80'
 VKA = 'engine/gfx/vk_android'
 CONFIGURATIONS = 210 + 72   # inputs.c: devices and switches, then pack folders
-# What BASE's vka_shader.c does otherwise by intent since: quad_deriv in every pixel shader that runs as one lane, not only without subgroups
-CHANGED = (('!forced && !(V.subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) && SHADER_CFG_GET(quad_deriv', '!forced && SHADER_CFG_GET(quad_deriv'),)
+# What BASE's vka_shader.c does otherwise by intent since:
+# - quad_deriv in every pixel shader that runs as one lane, not only without subgroups
+# - vka_shader_by_key returns NULL when lib_find finds no entry, avoiding missing-key [RED] spam
+#   that previously burned REFUSED.within(64) slots and silenced genuine refusal logs
+CHANGED = (
+    ('!forced && !(V.subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) && SHADER_CFG_GET(quad_deriv', '!forced && SHADER_CFG_GET(quad_deriv'),
+    ("const vka_shlib *L = &g_lib; if (ok) lib_find(key, &L);   // or a mod's library (lib_find)\n    return ok ? vka_shader_make(L, key) : NULL;   // L",
+     "const vka_shlib *L = &g_lib; const dmsh_vk_entry *found = ok ? lib_find(key, &L) : NULL;\n    return found ? vka_shader_make(L, key) : NULL;"),
+)
 CHAIN, VK_CHAIN, GAME, ABI = 'chain', 'vk-chain', 'HARNESS', 'harness-abi1'   # a new version of the chains changes no sum
 DEFINES = ('__ANDROID__=1', '_GNU_SOURCE', 'DM_NUP_ZSTD', 'PN_HAS_RT_CONFIG=1', 'PN_HAS_RT_GPU_HAL=1', 'PN_HAS_RT_MEMORY=1', 'PN_HAS_RT_SCHEDULER=1')
 INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/include', 'engine/gfx/nvn/include', 'third_party/vulkan-headers/include',
