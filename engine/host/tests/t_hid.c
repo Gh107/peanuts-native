@@ -1,5 +1,4 @@
-// Players and controllers (GitHub issue #74): the Mac front end's slot assignment (pad_slots.rs) and the npads hle_hid.c reports for each player, docked and handheld, with the
-// game's supported npad ids; no controller, window or guest exists in this test (the hid take-overs are called directly, events are recorded by the stubs)
+// Controller slots and npad reads (#74), with direct HID calls and stub events in docked and handheld modes.
 #include <time.h>
 #include <unistd.h>
 #include <sched.h>
@@ -100,10 +99,8 @@ static void t_npads(void) {
     h_hid_SetHomeProtection(&first, false);
     CHECK(!h_hid_GetHomeProtection(&first) && h_hid_GetHomeProtection(&handheld), "clearing No1 preserves Handheld");
     h_hid_SetHomeProtection(&handheld, false);
-    // One player (the keyboard, or one controller): as before, everything is player 1 on No1 docked
     g_mode = 1; dm_pad_players(0);
-    // no style before the game has set its supported styles; the style events bound before are signalled when it does (No1 docked, Handheld in handheld mode),
-    // an empty set lifts nothing, a state read without any set lifts it, and a change of operation mode signals No1 and Handheld
+    // Style events bound before SetSupportedNpadStyleSet fire when a style becomes available, including on the first state read.
     static char ev0[1], evh[1];
     g_signals = 0; h_hid_BindStyleEv(&(uint32_t){0}, ev0, 0); h_hid_BindStyleEv(&(uint32_t){NPAD_HANDHELD}, evh, 0);
     CHECK(h_hid_GetStyle(&(uint32_t){0}) == 0 && g_signals == 0, "no controller style before SetSupportedNpadStyleSet");
@@ -126,7 +123,6 @@ static void t_npads(void) {
     CHECK(buttons_of(0, STYLE_FULLKEY) == (DM_BTN_X | DM_BTN_A) && lx_of(0) == -200, "keyboard and player 1's controller are ORed, the stick deflected more wins");
     dm_input_set(0, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); buttons_of(0, STYLE_FULLKEY);
 
-    // Two controllers: player 2 on No2 with its own input, the style event of No2 signalled
     static uint8_t ev1[0x40];
     h_hid_BindStyleEv(&(uint32_t){1}, ev1, 0);
     CHECK(g_signals == 0, "no signal on binding an npad with no controller");
@@ -151,7 +147,6 @@ static void t_npads(void) {
     arg[0] = 1;
     CHECK(six_connected(0x0100 | 0) && !six_connected(0x0200 | 0), "player 2 has a six-axis sensor, No3 none");
 
-    // A one-player game ({No1, Handheld}): player 2's controller plays as player 1, No2 reads as not connected
     g_signals = 0; ids((const uint32_t[]){0, NPAD_HANDHELD}, 2);
     CHECK(g_signals == 1 && g_signalled == ev1, "No2's style event signalled when the game stops supporting it");
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && buttons_of(1, STYLE_FULLKEY) == 0, "No2 not reported");
@@ -159,14 +154,12 @@ static void t_npads(void) {
     h_hid_ShowCtrl(info, NULL);
     CHECK(info[0] == 1, "the applet reports one player");
 
-    // A four-player game: a fifth controller is not used, nor merged into player 1
     ids((const uint32_t[]){0, 1, 2, 3, NPAD_HANDHELD}, 5);
     dm_pad_players(0x1f); dm_pad_set_player(4, DM_BTN_ZR, 0, 0, 0, 0);
     CHECK(h_hid_GetStyle(&(uint32_t){3}) == STYLE_FULLKEY && h_hid_GetStyle(&(uint32_t){4}) == 0, "players 1..4 reported, player 5 not");
     CHECK(!(buttons_of(0, STYLE_FULLKEY) & DM_BTN_ZR), "player 5 does not feed player 1 in a game for four");
     h_hid_ShowCtrl(info, NULL);
     CHECK(info[0] == 4, "the applet reports four players");
-
     dm_pad_set_player(4, 0, 0, 0, 0, 0);
     dm_pad_set_player(3, DM_BTN_A, 0, 0, 0, 0);
     dm_pad_set_player(3, 0, 0, 0, 0, 0);
@@ -178,12 +171,9 @@ static void t_npads(void) {
     ids((const uint32_t[]){0, NPAD_HANDHELD}, 2);
     CHECK(!(buttons_of(0, STYLE_FULLKEY) & DM_BTN_ZR), "player 1 does not inherit player 5's earlier tap");
     ids((const uint32_t[]){0, 1, 2, 3, NPAD_HANDHELD}, 5);
-
-    // Player 2 goes away: No2 disconnected, its input released
     dm_pad_players(0x1);
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && atomic_load(&g_pad_btn[1]) == 0, "a disconnected player's npad and input are cleared");
 
-    // DM_CTL p2 lines: a scripted player 2 with no controller behind it
     { char on[] = "on", a[] = "A~0.2", off[] = "off";
       players_script(1, on);
       CHECK(h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "p2 on: player 2 connected");
@@ -194,7 +184,6 @@ static void t_npads(void) {
       players_script(1, off);
       CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0, "p2 off: player 2 disconnected"); }
 
-    // Handheld mode: player 1 on Handheld, player 2 on No2 (No1 stays empty)
     g_mode = 0; dm_pad_players(0x3); dm_pad_set_player(1, DM_BTN_L, 0, 0, 0, 0);
     CHECK(dm_player_npad(0) == NPAD_HANDHELD && dm_player_npad(1) == 1, "handheld: player 1 on Handheld, player 2 on No2");
     CHECK(h_hid_GetStyle(&(uint32_t){NPAD_HANDHELD}) == STYLE_HANDHELD && h_hid_GetStyle(&(uint32_t){0}) == 0 && h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "handheld styles");
@@ -203,9 +192,8 @@ static void t_npads(void) {
     CHECK(info[0] == 2 && info[1] == NPAD_HANDHELD, "handheld: the applet selects the handheld controller");
 }
 
-// Controllers on players the game does not read move to free ones it reads (pn_hz_slot_fill, dm_pad_usable and its callback; the Android front end's fill), in the order they press
-// a button, as a Switch's controller applet takes them. Orbitals (two players, {No1, No2}): an Xbox controller paired during play was device 12 on player 2, came back as device
-// 13 on player 3 before device 12 went, and the controller applet then counted one player for ever (2202-3101 at every co-op start)
+// Orbitals (No1, No2) lost player 2 when device 12 reconnected as 13 on player 3 before 12 disconnected (2202-3101).
+// As in the Android front end, pn_hz_slot_fill reassigns controllers in button-press order to slots the game reads.
 static PnPadSlots fs; static int fill_calls;
 static void test_fill(void) {   // the front end's callback, as input_android.c fill(NULL)
     fill_calls++;
