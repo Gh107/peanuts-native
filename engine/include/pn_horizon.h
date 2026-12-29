@@ -1373,6 +1373,23 @@ typedef struct PnClockReading {
     int64_t steady;
 } PnClockReading;
 
+/**
+ * The context is kept under the host clock lock. The SDK sees only the first 32 bytes.
+ */
+typedef struct PnClockContext {
+    uint8_t bytes[32];
+    int64_t drift;
+    bool made;
+} PnClockContext;
+
+/**
+ * A steady point's seconds and its full source ID as a terminated lowercase hex string.
+ */
+typedef struct PnClockPointLog {
+    int64_t seconds;
+    char source[33];
+} PnClockPointLog;
+
 typedef struct PnClockChange {
     int64_t seconds;
     int64_t nanoseconds;
@@ -3123,6 +3140,20 @@ bool pn_hz_cheat_value_word(const uint32_t *ins,
  * nor a custom user clock changes the steady point in a snapshot.
  */
 struct PnClockReading pn_clock_reading(int64_t now_ns, int64_t offset, int64_t fixed);
+
+/**
+ * Keep a stable context until the user clock moves by more than a second against
+ * guest ticks. They stop during sleep or suspension. Re-anchor Unity's clock on
+ * wake without changing the user offset that a game compares across saves.
+ * Returns the signed drift change for the host log, zero on first use or no change.
+ */
+int64_t pn_clock_context(struct PnClockContext *ctx,
+                         int64_t user,
+                         const uint8_t (*point)[24],
+                         uint64_t guest_ns,
+                         bool fixed);
+
+struct PnClockPointLog pn_clock_point_log(const uint8_t (*point)[24]);
 
 /**
  * Compare steady points first. Across sources both network times must be present.

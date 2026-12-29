@@ -120,19 +120,12 @@ HLE_FORCE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", "C li
 // the host clock here is the anchored one (host_rt_ns), which a set of the device's clock does not move within a run; a sleep, which the guest ticks do not count, still renews it
 HLE_FORCE("_ZN2nn4time23StandardUserSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE", "user clock context from the time service; the host's user clock over its steady clock, renewed when the host clock is set",
           Result, h_time_GetContext, uint8_t *out) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static uint8_t ctx[0x20]; static int64_t drift; static int made;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static PnClockContext ctx;
     pthread_mutex_lock(&mu);   // read under the lock, so a context of an older reading never replaces a newer one (issue #329)
     uint8_t tp[0x18]; int64_t now; host_now(&now, NULL, tp);   // one reading, so the offset is the custom time's own (0 on the phone's clock), issue #329
-    int64_t d = now - (int64_t)(guest_ns() / 1000000000ull);
-    // the guest-tick rule renews the context after a sleep, whose offset is the same: the guest ticks stop in deep sleep (CLOCK_MONOTONIC) and while the guest
-    // clock is frozen, and Unity's clock, its last GetCurrentTime plus the ticks since, re-reads the time only when the context changes; a renewal with the same offset is
-    // no user clock change (CalculateStandardUserSystemClockDifferenceByUser compares offsets)
-    if (!made || (fixed_time() < 0 && llabs(d - drift) > 1)) {
-        int64_t off = now - *(const int64_t *)tp; memcpy(ctx, &off, 8); memcpy(ctx + 8, tp, 0x18);
-        if (made) LOG("time: host clock moved %+lld s against the guest ticks, new user clock context", (long long)(d - drift));
-        drift = d; made = 1;
-    }
-    memcpy(out, ctx, 0x20);
+    int64_t delta = pn_clock_context(&ctx, now, &tp, guest_ns(), fixed_time() >= 0);
+    if (delta) LOG("time: host clock moved %+lld s against the guest ticks, new user clock context", (long long)delta);
+    memcpy(out, ctx.bytes, sizeof ctx.bytes);
     pthread_mutex_unlock(&mu);
     return RES_OK;
 }
@@ -183,15 +176,14 @@ HLE_FORCE("_ZN2nn4time13ClockSnapshot31CreateWithAdjustableSystemClockEPS1_", "a
 // Tears of the Kingdom imports both); the host computes what the service does (as Ryujinx's time service). TimeSpan is nanoseconds. CalculateSpanBetween returns bool, not a Result:
 // true when the span was stored (SDK 12 to 20 end it with `cset w0, eq` on the service's result, Metroid Dread's sdk+0x3ab540, Tears of the Kingdom's sdk+0x440f60); a Result 0 read as false
 // (Super Smash Bros. Ultimate's Spirit Board refilled at every visit, found by MacNativeGames)
-static int64_t snap64(const uint8_t *s, int off) { int64_t v; memcpy(&v, s + off, 8); return v; }
 // a line for the first few snapshot comparisons a game cannot take at face value (issue #329): two steady clocks, or a user clock change. A save from
 // another console or emulator, or from a host before issue #329's fix, has another source ID; the game decides what a change means (Tomodachi Life warns and holds its shops)
 static void time_note(const char *what, const uint8_t *a, const uint8_t *b, int tp) {
     static _Atomic int n;
     if (atomic_fetch_add(&n, 1) >= 8) return;
-    char ha[33], hb[33];
-    for (int i = 0; i < 16; i++) { snprintf(ha + 2 * i, 3, "%02x", a[tp + 8 + i]); snprintf(hb + 2 * i, 3, "%02x", b[tp + 8 + i]); }
-    LOG("time: %s (steady time points %lld of source %s, %lld of source %s)", what, (long long)snap64(a, tp), ha, (long long)snap64(b, tp), hb);
+    PnClockPointLog pa = pn_clock_point_log((const uint8_t (*)[24])(a + tp));
+    PnClockPointLog pb = pn_clock_point_log((const uint8_t (*)[24])(b + tp));
+    LOG("time: %s (steady time points %lld of source %s, %lld of source %s)", what, (long long)pa.seconds, pa.source, (long long)pb.seconds, pb.source);
 }
 HLE_FORCE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_", "span between two snapshots (time service): their steady time points, else their network times",
           unsigned, h_time_SpanBetween, int64_t *out, const uint8_t *a, const uint8_t *b) {
