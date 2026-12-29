@@ -369,9 +369,9 @@ mod tests {
         assert!(parse_manifest(&d).is_err());
         fs::write(d.join(MANIFEST), "format\t1\n").unwrap();
         assert!(parse_manifest(&d).is_err(), "no base row");
-        let pick = format!("0100AAAA0000B000/0/{}/-", "ab".repeat(16));
-        let dlc = format!("0100AAAA0000B000/0/0100AAAA0000C001/{}", "cd".repeat(16));
-        fs::write(d.join(MANIFEST), format!("format\t2\ntitle_id\t0100AAAA0000B000\nversion\t0\nbase\t/x/game.xci\npick\t{pick}\naoc\t1\t0100AAAA0000C001\t/x/d.nsp\t{dlc}\n")).unwrap();
+        let pick = format!("0200000000001000/0/{}/-", "ab".repeat(16));
+        let dlc = format!("0200000000001000/0/0200000000002001/{}", "cd".repeat(16));
+        fs::write(d.join(MANIFEST), format!("format\t2\ntitle_id\t0200000000001000\nversion\t0\nbase\t/x/game.xci\npick\t{pick}\naoc\t1\t0200000000002001\t/x/d.nsp\t{dlc}\n")).unwrap();
         let m = parse_manifest(&d).unwrap();
         assert_eq!(m.romfs_spec(), format!("nsp:/x/game.xci|pick/{pick}"));
         assert_eq!(m.aoc[0].2, dlc);

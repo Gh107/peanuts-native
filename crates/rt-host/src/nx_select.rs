@@ -80,6 +80,25 @@ pub unsafe extern "C" fn nx_direct_choose(
     true
 }
 
+/// Copy the path list, leaving any content selection borrowed from the spec.
+/// A missing token is distinct from an empty token, which must fail validation.
+///
+/// # Safety
+/// The caller has checked that the NUL-terminated spec fits in the disjoint,
+/// writable paths buffer. The spec remains live until the selection is read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nx_direct_paths(spec: *const c_char, paths: *mut c_char) -> *const c_char {
+    const PICK: &[u8] = b"|pick/";
+    let bytes = unsafe { CStr::from_ptr(spec) }.to_bytes();
+    let split = bytes.windows(PICK.len()).position(|w| w == PICK);
+    let len = split.unwrap_or(bytes.len());
+    unsafe {
+        ptr::copy_nonoverlapping(spec, paths, len);
+        paths.add(len).write(0);
+        split.map_or(ptr::null(), |at| spec.add(at + PICK.len()))
+    }
+}
+
 /// # Safety
 /// The argument is a C string or null. Zero is never a valid application ID.
 #[unsafe(no_mangle)]

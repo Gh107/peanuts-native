@@ -32,6 +32,7 @@ static const char *leaf_of(const char *p) {
 }
 
 uint64_t nx_dump_app(const char *s);
+const char *nx_direct_paths(const char *spec, char *paths);
 
 static int has_ncz(const NxContainer *c, char *out_name, size_t n) {
     for (int i = 0; i < c->n; i++) {
@@ -405,12 +406,14 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
             }
         }
     }
-    if (!base) NX_FAIL("the base dump must be among the files for title %s", base_title_id);
+    if (!base && !upd) NX_FAIL("no base or update of title %s found in the inputs", base_title_id);
 
     int brom = -1, urom = -1;
-    if (open_direct_nca(&base_prog, base, base->program, "base program")) goto fail;
-    has_base_prog = 1;
-    brom = nx_nca_find_section(&base_prog, NX_FS_ROMFS);
+    if (base) {
+        if (open_direct_nca(&base_prog, base, base->program, "base program")) goto fail;
+        has_base_prog = 1;
+        brom = nx_nca_find_section(&base_prog, NX_FS_ROMFS);
+    }
     if (upd) {
         if (open_direct_nca(&upd_prog, upd, upd->program, "update program")) goto fail;
         has_upd_prog = 1;
@@ -424,6 +427,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     if (urom >= 0) {
         rom_nca = &upd_prog; rom_sec = urom; role = "update";
         if (upd_prog.sec[urom].crypt_type == 4) {
+            if (!has_base_prog) NX_FAIL("the update v%u patches the base game's RomFS: the base dump must be among the files", upd->version);
             if (brom >= 0 && !crypt_supported(&base_prog, brom, 0, "base")) goto fail;
             if (nx_nca_set_update_base(&upd_prog, urom, &base_prog, brom, upd->version)) goto fail;   // (a base with no RomFS section: the update must carry every byte itself)
         }
@@ -433,6 +437,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     } else {
         NX_FAIL("the game %s has no RomFS section", base_title_id);
     }
+    if (!base) NX_FAIL("the base dump must be among the files for title %s", base_title_id);
     if (!crypt_supported(rom_nca, rom_sec, 1, role)) goto fail;
     if (nx_sec_prepare(rom_nca, rom_sec)) goto fail;
     {
@@ -658,12 +663,7 @@ NxRomfs *nximport_romfs_open(const char *spec) {
     if (!(r = calloc(1, sizeof *r))) { nx_err("out of memory"); goto fail; }
     for (int i = 0; i < DIRECT_MAX_FILES; i++) r->c[i].fd = -1;
 
-    strcpy(parts, spec + 4);
-    char *pick = strstr(parts, "|pick/");
-    if (pick) {
-        *pick = 0;
-        pick += 6;
-    }
+    const char *pick = nx_direct_paths(spec + 4, parts);
     for (char *p = parts, *next; p; p = next) {
         if ((next = strchr(p, '|'))) *next++ = 0;
         if (!strncmp(p, "aoc/", 4) && p[4] && strspn(p + 4, "0123456789") == strlen(p + 4) && !next) {
