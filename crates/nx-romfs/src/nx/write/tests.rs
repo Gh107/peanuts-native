@@ -111,6 +111,10 @@ unsafe extern "C" fn read(job: Handle, node: Handle, off: u64, buf: *mut u8, n: 
     if n == 0 {
         return if job.cancel_on_poll { -1 } else { 0 };
     }
+    if node.is_null() {
+        job.read.set(job.read.get() + n as i64);
+        return 0;
+    }
     // Reject gaps, backward seeks and even a second header probe.
     let mut offsets = job.offsets.borrow_mut();
     let next = offsets.entry(node).or_default();
@@ -135,6 +139,22 @@ impl Drop for Scratch {
 }
 
 fn import(job: &Job, tag: &str) -> (Scratch, PathBuf, String) {
+    import_with(job, tag, None)
+}
+
+unsafe extern "C" fn reader(node: Handle, off: u64, dst: *mut u8, len: usize) -> i32 {
+    if dst.is_null() {
+        return 0;
+    }
+    let node = unsafe { &*node.cast::<Node>() };
+    let Some(bytes) = node.1.get(off as usize..off as usize + len) else {
+        return -1;
+    };
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), dst, len) };
+    0
+}
+
+fn import_with(job: &Job, tag: &str, worker: Option<Worker>) -> (Scratch, PathBuf, String) {
     let root = std::env::temp_dir().join(format!("pn-nx-import-{tag}-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let path = root.join("game.nx");
@@ -150,13 +170,24 @@ fn import(job: &Job, tag: &str) -> (Scratch, PathBuf, String) {
     let mut why = [0; 512];
     let mut total = -1;
     let status = unsafe {
-        pn_nx_write_native(
-            &source,
-            dest.as_ptr(),
-            why.as_mut_ptr(),
-            why.len(),
-            &mut total,
-        )
+        if worker.is_some() {
+            pn_nx_write_native_v2(
+                &source,
+                dest.as_ptr(),
+                why.as_mut_ptr(),
+                why.len(),
+                &mut total,
+                worker,
+            )
+        } else {
+            pn_nx_write_native(
+                &source,
+                dest.as_ptr(),
+                why.as_mut_ptr(),
+                why.len(),
+                &mut total,
+            )
+        }
     };
     let error = unsafe { CStr::from_ptr(why.as_ptr()) }
         .to_string_lossy()
@@ -456,4 +487,88 @@ fn torn_header_uses_the_other_generation_and_damaged_index_fails() {
     file.seek(SeekFrom::Start(4096)).unwrap();
     file.write_all(b"bad!").unwrap();
     assert!(Archive::read(&file).is_err());
+}
+
+#[test]
+fn parallel_romfs_matches_serial_ncas_and_logical_digests() {
+    let data = noise((2 << 20) + 765);
+    let job = || {
+        let mut root = tree(APP, 9);
+        root.2[0].2.extend([
+            Node(c"a", data.clone(), vec![]),
+            Node(c"b", noise(1_155_555), vec![]),
+            Node(c"c", data.clone(), vec![]),
+            Node(c"d", vec![42; 1_500_099], vec![]),
+            Node(c"tail", vec![1; 13], vec![]),
+        ]);
+        Job {
+            packages: vec![(APP, 0, root)],
+            ..Default::default()
+        }
+    };
+    let (_s, serial, e) = import(&job(), "serial");
+    assert!(e.is_empty(), "{e}");
+    let (_p, parallel, e) = import_with(&job(), "parallel", Some(reader));
+    assert!(e.is_empty(), "{e}");
+    let a = inspect(&serial);
+    let b = inspect(&parallel);
+    assert!(a.snapshots[0].hashes.is_empty());
+    assert_eq!(b.snapshots[0].hashes.len(), 6);
+    assert_eq!(a.snapshots[0].content_id(), b.snapshots[0].content_id());
+    let view = |path| crate::nx::ffi::open_file(fs::File::open(path).unwrap()).unwrap();
+    let a = view(&serial);
+    let b = view(&parallel);
+    assert!(a.prefix == b.prefix);
+    for (_, f) in &b.files {
+        let mut content = vec![0; f.size as usize];
+        f.source.read_at(f.offset, &mut content).unwrap();
+        assert_eq!(f.digest, crate::nx::sha256::Sha256::digest(&content));
+    }
+    assert!(payload(&parallel, "base", NupSubtree::Romfs, "c") == data);
+    let mut j = job();
+    j.cancel = Some(1_100_000);
+    let (_scratch, _, error) = import_with(&j, "parallel-cancel", Some(reader));
+    assert!(error.contains("stopped"), "{error}");
+}
+
+#[test]
+fn file_hash_table_rejects_wrong_owner_and_overlapping_extents() {
+    use crate::nx::format::u64_at;
+    let mut root = tree(APP, 3);
+    root.2[0].2.push(Node(c"second", vec![4; 1 << 20], vec![]));
+    let job = Job {
+        packages: vec![(APP, 0, root)],
+        ..Default::default()
+    };
+    let (_s, path, e) = import_with(&job, "hash-owner", Some(reader));
+    assert!(e.is_empty(), "{e}");
+    let good = fs::read(&path).unwrap();
+    let catalog = u64_at(&good, 24) as usize;
+    let end = catalog + u64_at(&good, 32) as usize;
+    let at = catalog
+        + good[catalog..end]
+            .windows(4)
+            .position(|v| v == b"PNFH")
+            .unwrap();
+    for bad in [at + 16, at + 24, at + 40 + 48] {
+        let mut bytes = good.clone();
+        if bad == at + 40 + 48 {
+            bytes[bad..bad + 8].fill(0);
+        } else {
+            bytes[bad] ^= 1;
+        }
+        // Rebuild the outer checks to reach the extension parser.
+        let hash = crate::nx::sha256::Sha256::digest(&bytes[catalog..end]);
+        for pos in [0, 4096] {
+            let h = &mut bytes[pos..pos + 256];
+            h[120..152].copy_from_slice(&hash);
+            let crc = crate::nx::checksum::crc32c(&h[..252]);
+            h[252..].copy_from_slice(&crc.to_le_bytes());
+        }
+        fs::write(&path, bytes).unwrap();
+        let err = Archive::read(&fs::File::open(&path).unwrap())
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("hash"), "{err}");
+    }
 }
