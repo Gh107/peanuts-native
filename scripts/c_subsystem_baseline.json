@@ -257,7 +257,7 @@
     "engine/host/hle_codec_video.c": 821,
     "engine/host/hle_coop.c": 97,
     "engine/host/hle_coop.h": 77,
-    "engine/host/hle_fpslock.c": 858,
+    "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
     "engine/host/hle_fs.c": 1938,
     "engine/host/hle_haptics.h": 13,
