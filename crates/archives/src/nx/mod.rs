@@ -16,6 +16,7 @@ pub mod read_at;
 #[cfg(test)]
 pub(crate) mod testdump;
 pub mod titles;
+mod selection_raw;
 
 use std::fmt;
 

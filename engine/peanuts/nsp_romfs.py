@@ -14,6 +14,7 @@ import ctypes
 import errno
 import io
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -117,7 +118,9 @@ def _last_error(lib):
 
 
 class Manifest:
-    def __init__(self, path, title_id, version, base, update, aoc):
+    def __init__(self, path, title_id, version, base, update, aoc, pick, addon_picks):
+        self.pick = pick
+        self.addon_picks = addon_picks
         self.path = path
         self.title_id = title_id
         self.version = version
@@ -133,13 +136,14 @@ class Manifest:
             files.append(self.update)
         if not files:
             raise Error(f'{self.path}: no base or update path')
-        return 'nsp:' + '|'.join(files)
+        return 'nsp:' + '|'.join(files) + ('|pick/' + self.pick if self.pick else '')
 
     def aoc_spec(self, index):
         entry = self.aoc.get(index)
         if not entry:
             raise FileNotFoundError(f'{self.path}: no add-on content {index}')
-        return f'nsp:{entry[1]}|aoc/{index}'
+        pick = self.addon_picks.get(index)
+        return f'nsp:{entry[1]}|aoc/{index}' + ('|pick/' + pick if pick else '')
 
 
 def parse_manifest(path):
@@ -152,6 +156,8 @@ def parse_manifest(path):
     base = None
     update = None
     aoc = {}
+    pick = None
+    addon_picks = {}
     with open(p, 'r', encoding='utf-8') as f:
         for raw in f:
             line = raw.rstrip('\r\n')
@@ -169,13 +175,25 @@ def parse_manifest(path):
                 base = cols[1]
             elif k == 'update' and len(cols) >= 2:
                 update = cols[1]
+            elif k == 'pick' and len(cols) >= 2:
+                pick = cols[1]
             elif k == 'aoc' and len(cols) >= 4:
                 idx = int(cols[1].strip())
                 tid = int(cols[2].strip(), 16)
                 aoc[idx] = (tid, cols[3])
-    if fmt != '1':
+                if len(cols) >= 5:
+                    addon_picks[idx] = cols[4]
+    if fmt == '2':
+        expected = '[0-9a-f]{32}' if update else '-'
+        if (not re.fullmatch('[0-9A-F]{16}', title_id) or not base or
+                not re.fullmatch(f'{title_id}/{version}/[0-9a-f]{{32}}/{expected}', pick or '')):
+            raise Error(f'{p}: invalid program selection')
+        for idx, (tid, _) in aoc.items():
+            if not re.fullmatch(f'{title_id}/[0-9]+/{tid:016X}/[0-9a-f]{{32}}', addon_picks.get(idx, '')):
+                raise Error(f'{p}: invalid add-on selection')
+    elif fmt != '1':
         raise Error(f'{p}: unsupported nsp-direct format {fmt!r}')
-    return Manifest(p, title_id, version, base, update, aoc)
+    return Manifest(p, title_id, version, base, update, aoc, pick, addon_picks)
 
 
 def split(path):

@@ -247,10 +247,16 @@ fn open_nca(c: &Container, keys: &Keys, id: &str, role: &str) -> Result<Nca> {
 
 impl DirectRomfs {
     pub fn open(spec: &str, keys: &Keys) -> Result<Self> {
+        use super::selection_raw::{self, Error as SelectionError, Kind as ContentKind, Record};
         let parts = spec
             .strip_prefix("nsp:")
             .filter(|p| p.len() < 2048)
             .ok_or_else(|| NxError("not a dump spec (expected nsp:<file>[|<file>...])".into()))?;
+        let (parts, pick) = parts
+            .split_once("|pick/")
+            .map_or((parts, None), |(files, pick)| {
+                (files, Some(pick.as_bytes()))
+            });
         let mut aoc: Option<u32> = None;
         let mut cs: Vec<(Container, Vec<Title>)> = Vec::new();
         let list: Vec<&str> = parts.split('|').collect();
@@ -287,12 +293,47 @@ impl DirectRomfs {
         if cs.is_empty() {
             return Err(NxError("no file in dump spec".into()));
         }
-        let (nca, sec) = if let Some(a) = aoc {
-            let (c, t) = cs
-                .iter()
-                .flat_map(|(c, ts)| ts.iter().map(move |t| (c, t)))
-                .find(|(_, t)| t.kind == TitleKind::AddOn && (t.title_id & 0xfff) as u32 == a)
-                .ok_or_else(|| NxError(format!("no add-on content {a} in the dump")))?;
+        let records = cs.iter().flat_map(|(c, ts)| {
+            ts.iter().map(move |t| {
+                let kind = match t.kind {
+                    TitleKind::Base => ContentKind::Base,
+                    TitleKind::Update => ContentKind::Update,
+                    TitleKind::AddOn => ContentKind::Addon,
+                };
+                let id = if t.kind == TitleKind::AddOn {
+                    &t.data
+                } else {
+                    &t.program
+                };
+                Record {
+                    item: (c, t),
+                    kind,
+                    app: if t.kind == TitleKind::Base {
+                        t.title_id
+                    } else {
+                        t.app_id
+                    },
+                    title: t.title_id,
+                    version: t.version,
+                    content: id.as_bytes(),
+                }
+            })
+        });
+        let choice = selection_raw::choose(records, 0, false, aoc, pick).map_err(|e| {
+            NxError(match e {
+                SelectionError::Invalid => "invalid direct selection".into(),
+                SelectionError::WrongApp(_, app) => {
+                    format!("ambiguous dump for {app:016X}, rebuild direct")
+                }
+                SelectionError::Ambiguous => "ambiguous dump, rebuild direct".into(),
+                SelectionError::Missing => match aoc {
+                    Some(a) => format!("no add-on content {a} in the dump"),
+                    None => "no base or update of a game in the dump".into(),
+                },
+                SelectionError::Changed => "direct game content changed, rebuild the game".into(),
+            })
+        })?;
+        let (nca, sec) = if let Some((c, t)) = choice.addon {
             let n = open_nca(c, keys, &t.data, "add-on data")?;
             let s = n
                 .find_section(FS_ROMFS)
@@ -302,18 +343,7 @@ impl DirectRomfs {
             n.prepare(s)?;
             (n, s)
         } else {
-            let all = || cs.iter().flat_map(|(c, ts)| ts.iter().map(move |t| (c, t)));
-            let base = all().find(|(_, t)| t.kind == TitleKind::Base);
-            let app = base.map_or(0, |(_, t)| t.title_id);
-            let upd = all()
-                .filter(|(_, t)| t.kind == TitleKind::Update && (app == 0 || t.app_id == app))
-                .fold(None, |best: Option<(&Container, &Title)>, x| match best {
-                    Some(b) if b.1.version >= x.1.version => Some(b),
-                    _ => Some(x),
-                });
-            if base.is_none() && upd.is_none() {
-                return Err(NxError("no base or update of a game in the dump".into()));
-            }
+            let (base, upd) = (choice.base, choice.update);
             let b = base
                 .map(|(c, t)| open_nca(c, keys, &t.program, "base program"))
                 .transpose()?;

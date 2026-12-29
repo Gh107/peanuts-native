@@ -159,8 +159,8 @@ int main(int argc, char **argv) {
     CHECK(!dir_exists(p), "no romfs folder extracted on disk (zero RomFS copy)");
     snprintf(p, sizeof p, "%s/nsp-direct.tsv", out1);
     char *man = read_text(p);
-    CHECK(man && strstr(man, "format\t1\n") && strstr(man, "title_id\t0100AAAA0000B000\n") && strstr(man, "version\t131072\n")
-          && strstr(man, "base\t") && strstr(man, "update\t") && strstr(man, "aoc\t1\t0100AAAA0000C001\t"),
+    CHECK(man && strstr(man, "format\t2\n") && strstr(man, "title_id\t0100AAAA0000B000\n") && strstr(man, "version\t131072\n")
+          && strstr(man, "pick\t0100AAAA0000B000/131072/") && strstr(man, "source\t") && strstr(man, "base\t") && strstr(man, "update\t") && strstr(man, "aoc\t1\t0100AAAA0000C001\t"),
           "nsp-direct.tsv has expected format, title_id, version, base, update, and aoc rows");
     free(man);
 

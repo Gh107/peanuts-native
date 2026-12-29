@@ -24,8 +24,9 @@ pub struct Manifest {
     pub version: u32,
     pub base: PathBuf,
     pub update: Option<PathBuf>,
-    /// (index, file), by index
-    pub aoc: Vec<(u32, PathBuf)>,
+    pub pick: String,
+    /// (index, file, selection), by index
+    pub aoc: Vec<(u32, PathBuf, String)>,
 }
 
 pub fn is_direct(dir: &Path) -> bool {
@@ -37,6 +38,7 @@ pub fn parse_manifest(dir: &Path) -> Result<Manifest, PnkError> {
     let text = fs::read_to_string(&path).map_err(|e| PnkError::new("io", format!("read {}: {e}", path.display())))?;
     let bad = |what: &str| PnkError::new("nsp_direct", format!("{}: {what}", path.display()));
     let (mut fmt, mut version, mut base, mut update) = (None, 0u32, None, None);
+    let (mut app, mut pick) = (String::new(), String::new());
     let mut aoc = std::collections::BTreeMap::new();   // by index; a later row of an index replaces an earlier one, as in NspDirect.read
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') {
@@ -45,30 +47,52 @@ pub fn parse_manifest(dir: &Path) -> Result<Manifest, PnkError> {
         let c: Vec<&str> = line.split('\t').collect();
         match (c[0], c.len()) {
             ("format", n) if n >= 2 => fmt = Some(c[1].trim().to_string()),
+            ("title_id", n) if n >= 2 => app = c[1].trim().to_ascii_uppercase(),
+            ("pick", n) if n >= 2 => pick = c[1].to_owned(),
             ("version", n) if n >= 2 => version = c[1].trim().parse().map_err(|_| bad("bad version"))?,
             ("base", n) if n >= 2 => base = Some(PathBuf::from(c[1])),
             ("update", n) if n >= 2 => update = Some(PathBuf::from(c[1])),
             ("aoc", n) if n >= 4 => {
-                aoc.insert(c[1].trim().parse::<u32>().map_err(|_| bad("bad aoc index"))?, PathBuf::from(c[3]));
+                aoc.insert(c[1].trim().parse::<u32>().map_err(|_| bad("bad aoc index"))?,
+                    (PathBuf::from(c[3]), c[2].to_ascii_uppercase(), c.get(4).unwrap_or(&"").to_string()));
             }
             _ => {}
         }
     }
-    if fmt.as_deref() != Some("1") {
+    if fmt.as_deref() == Some("2") {
+        let hex = |s: &str, width| s.len() == width && s.bytes().all(|c| c.is_ascii_hexdigit());
+        let fields: Vec<_> = pick.split('/').collect();
+        if !hex(&app, 16) || fields.len() != 4 || fields[0] != app || fields[1] != version.to_string()
+            || !hex(fields[2], 32) || (if update.is_some() { !hex(fields[3], 32) } else { fields[3] != "-" }) {
+            return Err(bad("invalid program selection"));
+        }
+        for (_, id, token) in aoc.values() {
+            let fields: Vec<_> = token.split('/').collect();
+            if fields.len() != 4 || fields[0] != app || fields[1].parse::<u32>().is_err()
+                || !hex(id, 16) || fields[2] != id || !hex(fields[3], 32) {
+                return Err(bad("invalid add-on selection"));
+            }
+        }
+    } else if fmt.as_deref() != Some("1") {
         return Err(bad("unsupported format"));
     }
-    let aoc = aoc.into_iter().collect();
-    Ok(Manifest { dir: dir.to_path_buf(), version, base: base.ok_or_else(|| bad("missing base row"))?, update, aoc })
+    let aoc = aoc.into_iter().map(|(idx, (file, _, token))| (idx, file, token)).collect();
+    Ok(Manifest { dir: dir.to_path_buf(), version, pick, base: base.ok_or_else(|| bad("missing base row"))?, update, aoc })
+}
+
+fn with_pick(spec: String, pick: &str) -> String {
+    if pick.is_empty() { spec } else { format!("{spec}|pick/{pick}") }
 }
 
 impl Manifest {
     /// `nsp:<base>[|<update>]`, as `NspDirect.Manifest.romfsSpec`
     pub fn romfs_spec(&self) -> String {
         let b = self.base.to_string_lossy();
-        match &self.update {
+        let paths = match &self.update {
             Some(u) if *u != self.base => format!("nsp:{b}|{}", u.to_string_lossy()),
             _ => format!("nsp:{b}"),
-        }
+        };
+        with_pick(paths, &self.pick)
     }
 
     /// The extracted ExeFS of the manifest's version: `updates/<version>/exefs`, or `base/exefs` for version 0
@@ -316,9 +340,9 @@ pub fn scan(dir: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError>
         scan_file_path_with_label(&abs, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES).map_err(|e| PnkError::new("split", e.to_string()))?;
     }
     scan_romfs(&lib, &m.romfs_spec(), "", collector)?;
-    for (idx, file) in &m.aoc {
+    for (idx, file, pick) in &m.aoc {
         if file.is_file() {   // as NspDirect.pythonAocPaths: an add-on whose file went is left out
-            scan_romfs(&lib, &format!("nsp:{}|aoc/{idx}", file.to_string_lossy()), &format!("/aoc/{idx}"), collector)?;
+            scan_romfs(&lib, &with_pick(format!("nsp:{}|aoc/{idx}", file.to_string_lossy()), pick), &format!("/aoc/{idx}"), collector)?;
         }
     }
     Ok(())
@@ -345,6 +369,12 @@ mod tests {
         assert!(parse_manifest(&d).is_err());
         fs::write(d.join(MANIFEST), "format\t1\n").unwrap();
         assert!(parse_manifest(&d).is_err(), "no base row");
+        let pick = format!("0100AAAA0000B000/0/{}/-", "ab".repeat(16));
+        let dlc = format!("0100AAAA0000B000/0/0100AAAA0000C001/{}", "cd".repeat(16));
+        fs::write(d.join(MANIFEST), format!("format\t2\ntitle_id\t0100AAAA0000B000\nversion\t0\nbase\t/x/game.xci\npick\t{pick}\naoc\t1\t0100AAAA0000C001\t/x/d.nsp\t{dlc}\n")).unwrap();
+        let m = parse_manifest(&d).unwrap();
+        assert_eq!(m.romfs_spec(), format!("nsp:/x/game.xci|pick/{pick}"));
+        assert_eq!(m.aoc[0].2, dlc);
         let _ = fs::remove_dir_all(&d);
     }
 }

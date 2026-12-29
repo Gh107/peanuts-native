@@ -71,12 +71,6 @@
    "code": "c55c11bf352d3240",
    "commit": "0763cf623f",
    "why": "1 more statement(s) or condition(s) than the line it was (3 -> 4); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/peanuts/import/nx_direct.c",
-   "code": "90ca42d05f4b2026",
-   "commit": "fc5edb0f37",
-   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2); upstream's own line, intake cd676cc6d6"
   }
  ]
 }

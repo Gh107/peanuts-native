@@ -39,6 +39,8 @@ mod nx_nca;
 mod nx_ncz;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_resume;
+#[cfg(test)]
+mod nx_select;
 mod nx_sha256;
 #[cfg(test)] // the importer's alone (importer.rs)
 mod nx_verify;

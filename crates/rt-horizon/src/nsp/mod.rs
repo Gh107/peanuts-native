@@ -10,6 +10,9 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull, null_mut};
 use std::sync::{Arc, Mutex, Weak};
 
+#[path = "../../../archives/src/nx/selection_raw.rs"]
+mod selection_raw;
+
 // Linux and Android errno values used by hle_fs.c.
 const ENOENT: i32 = 2;
 const EBADF: i32 = 9;
@@ -241,71 +244,23 @@ struct Source {
     description: Vec<u8>,
 }
 impl Source {
-    fn addon(files: &[File], app: u64, index: u64) -> Result<Self> {
-        let mut other = None;
-        for t in files.iter().flat_map(File::titles) {
-            if t.kind != 2 || t.id & 0xfff != index {
-                continue;
-            }
-            if app != 0 && t.app != 0 && t.app != app {
-                other = Some(t.app);
-                continue;
-            }
-            let base = t.open("add-on data")?;
-            let section = base.romfs();
-            if section < 0 {
-                return Err(invalid(format!("add-on {:016x} has no RomFS", t.id)));
-            }
-            base.check(section, false, "add-on")?;
-            let mut description = format!("add-on {:016x} v{} of ", t.id, t.version).into_bytes();
-            description.extend_from_slice(&t.file()[..t.file().len().min(160)]);
-            return Ok(Self {
-                top: base,
-                _base: None,
-                section,
-                description,
-            });
+    fn addon(t: &Title) -> Result<Self> {
+        let base = t.open("add-on data")?;
+        let section = base.romfs();
+        if section < 0 {
+            return Err(invalid(format!("add-on {:016x} has no RomFS", t.id)));
         }
-        if let Some(other) = other {
-            return Err(invalid(format!(
-                "add-on content {index} in the dump is of application {other:016x}, the running game is {app:016x}"
-            )));
-        }
-        Err(invalid(format!("no add-on content {index} in the dump")))
+        base.check(section, false, "add-on")?;
+        let mut description = format!("add-on {:016x} v{} of ", t.id, t.version).into_bytes();
+        description.extend_from_slice(&t.file()[..t.file().len().min(160)]);
+        Ok(Self {
+            top: base,
+            _base: None,
+            section,
+            description,
+        })
     }
-    fn game(files: &[File], title: u64, build: &[u8]) -> Result<Self> {
-        let mut base = None;
-        let mut update: Option<&Title> = None;
-        let mut odd = None;
-        for t in files.iter().flat_map(File::titles).filter(|t| t.kind == 0) {
-            if title != 0 && t.id != title {
-                odd = Some((t, "base", t.id))
-            } else if base.is_none() {
-                base = Some(t)
-            }
-        }
-        let app = base.map_or(title, |t| t.id);
-        for t in files.iter().flat_map(File::titles).filter(|t| t.kind == 1) {
-            if app != 0 && t.app != app {
-                odd = Some((t, "update", t.app))
-            } else if update.is_none_or(|u| t.version > u.version) {
-                update = Some(t)
-            }
-        }
-        if let Some((t, kind, id)) = odd {
-            let target = if title != 0 { "running game" } else { "base" };
-            return Err(invalid(format!(
-                "{} holds the {kind} of title {id:016x}, the {target} is {app:016x}",
-                text(t.file())
-            )));
-        }
-        if base.is_none() && update.is_none() {
-            return Err(invalid(if files.len() > 1 {
-                "no base or update of a game in the dumps"
-            } else {
-                "no base or update of a game in the dump"
-            }));
-        }
+    fn game(base: Option<&Title>, update: Option<&Title>, build: &[u8]) -> Result<Self> {
         let mut description = Vec::new();
         if let Some(t) = base {
             description.extend_from_slice(b"base ");
@@ -473,7 +428,14 @@ unsafe impl Sync for Mount {}
 impl Mount {
     fn open(spec: &[u8], keys: &[u8], title: u64, build: &[u8]) -> Result<Self> {
         let mut files = Vec::with_capacity(MAX_FILES);
-        let mut parts = spec[4..].split(|&b| b == b'|').peekable();
+        use selection_raw::{Error as SelectError, Kind, Record};
+        let mut segments = spec[4..].rsplitn(2, |&b| b == b'|');
+        let suffix = segments.next().unwrap_or_default();
+        let (paths, pick) = match (segments.next(), suffix.strip_prefix(b"pick/")) {
+            (Some(paths), Some(token)) => (paths, Some(token)),
+            _ => (&spec[4..], None),
+        };
+        let mut parts = paths.split(|&b| b == b'|').peekable();
         let mut addon = None;
         while let Some(path) = parts.next() {
             if let Some(id) = path.strip_prefix(b"aoc/").filter(|id| {
@@ -485,7 +447,7 @@ impl Mount {
                         text(id)
                     )));
                 }
-                addon = Some(id.iter().fold(0u64, |n, b| n * 10 + u64::from(b - b'0')));
+                addon = Some(id.iter().fold(0u32, |n, b| n * 10 + u32::from(b - b'0')));
                 break;
             }
             if path.is_empty() {
@@ -501,9 +463,50 @@ impl Mount {
         if files.is_empty() {
             return Err(invalid("no file in the dump spec"));
         }
-        let mut source = match addon {
-            Some(index) => Source::addon(&files, title, index)?,
-            None => Source::game(&files, title, build)?,
+        let rows = files.iter().flat_map(File::titles).filter_map(|t| {
+            let kind = match t.kind {
+                0 => Kind::Base,
+                1 => Kind::Update,
+                2 => Kind::Addon,
+                _ => return None,
+            };
+            Some(Record {
+                item: t,
+                kind,
+                title: t.id,
+                app: if kind == Kind::Base { t.id } else { t.app },
+                version: t.version,
+                content: bytes(if kind == Kind::Addon {
+                    &t.data
+                } else {
+                    &t.program
+                }),
+            })
+        });
+        let choice =
+            selection_raw::choose(rows, title, true, addon, pick).map_err(|err| match err {
+                SelectError::WrongApp(t, app) => {
+                    let target = if title != 0 { "running game" } else { "base" };
+                    let (kind, id) = if t.kind == 0 {
+                        ("base", t.id)
+                    } else {
+                        ("update", t.app)
+                    };
+                    invalid(format!(
+                        "{} holds the {kind} of title {id:016x}, the {target} is {app:016x}",
+                        text(t.file())
+                    ))
+                }
+                SelectError::Missing => match addon {
+                    Some(index) => invalid(format!("no add-on content {index} in the dump")),
+                    None if files.len() > 1 => invalid("no base or update of a game in the dumps"),
+                    None => invalid("no base or update of a game in the dump"),
+                },
+                _ => invalid("direct selection does not match the game or dump, rebuild the game"),
+            })?;
+        let mut source = match choice.addon {
+            Some(t) => Source::addon(t)?,
+            None => Source::game(choice.base, choice.update, build)?,
         };
         let sec = source.section;
         let top = source.top.0.as_ptr();
