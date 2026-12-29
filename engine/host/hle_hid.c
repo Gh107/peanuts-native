@@ -393,7 +393,8 @@ static char *g_rec_buf; static size_t g_rec_len, g_rec_cap;   // text not writte
 static FILE *g_rec_file;
 extern void (*_Atomic dm_touch_observer)(const dm_touch *t, int n);   // hle_touch.c: called by dm_touch_set (the front ends), not by dm_touch_script
 static void rec_step(const rec_state *s, uint64_t from, uint64_t to) {   // appends one step to the text buffer (g_rec_mu held)
-    char keys[160] = {0}, line[200]; if (!pn_hz_rec_keys(s, keys, sizeof keys)) return;
+    char keys[160] = {0}, line[200];
+    if (!pn_hz_rec_keys(s, keys, sizeof keys)) return;
     int n = snprintf(line, sizeof line, "f%llu:%s~f%llu,\n", (unsigned long long)from, keys, (unsigned long long)(to - from));
     if (n <= 0 || (size_t)n >= sizeof line) return;
     if (g_rec_len + (size_t)n > g_rec_cap) { size_t cap = g_rec_cap ? g_rec_cap * 2 : 4096; while (cap < g_rec_len + (size_t)n) cap *= 2; char *b = realloc(g_rec_buf, cap); if (!b) return; g_rec_buf = b; g_rec_cap = cap; }
