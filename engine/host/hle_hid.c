@@ -278,8 +278,7 @@ static void ctl_start(void) {
     const char *e = pn_env_get("DM_CTL"); if (!e || !*e) return;
     pthread_t th; if (!pthread_create(&th, NULL, ctl_main, strdup(e))) { pthread_detach(th); LOG("DM_CTL: reading key presses and screenshot requests from %s", e); }
 }
-// The players with a controller (bit p = player p + 1, from the front end's dm_pad_players; player 1 always) and the npads the game supports (bit id for No1..No8, bit 8
-// Handheld, bit 9 Other: all of them until SetSupportedNpadIdType, as the hid service starts)
+// g_players includes player 1. All npad IDs (No1..No8, Handheld and Other) start supported until SetSupportedNpadIdType.
 static _Atomic uint32_t g_players = 1, g_ids_supported = 0x3ff;
 static _Atomic uint32_t g_styles_supported = 0xffffffffu, g_hold_type;   // the game's own: SetSupportedNpadStyleSet, SetNpadJoyHoldType
 static bool handheld_mode(uint32_t styles) { return dm_opmode() == 0 && !pn_hz_single_joy_style(styles); }   // a single Joy-Con is off the console: on No1
@@ -311,17 +310,13 @@ static PnPad pad_on(uint32_t id) {   // the reported player on npad id, its styl
     return pn_hz_pad_on(s, id);
 }
 static uint32_t style_of(uint32_t id) { return pad_on(id).style; }
-// Style update events bound per npad (BindNpadStyleSetUpdateEvent, No1..No8 by id): signalled when a player's controller comes or goes, as the hid
-// service does. The front end reports from its own thread, where an event cannot be bound, so only a bound one is signalled (one the game destroyed is not bound any more)
-// the Handheld npad's event is kept too (slot DM_PLAYERS): it was signalled only at its binding, which with no style before the supported styles are set
-// (styles_set) is too early for a game that binds first, and it has to fire at a change of operation mode
+// Signal already-bound events on the front-end thread. Binding there is unsafe, and a destroyed event is no longer bound.
+// Include Handheld (slot DM_PLAYERS) so binding before styles are known still receives the first style and later mode changes.
 static void *_Atomic g_style_ev[DM_PLAYERS + 1];
 static int style_ev_slot(uint32_t id) { return id < DM_PLAYERS ? (int)id : id == NPAD_HANDHELD ? DM_PLAYERS : -1; }
 static void style_changed(uint32_t id) { int k = style_ev_slot(id); void *ev = k >= 0 ? atomic_load(&g_style_ev[k]) : NULL; if (ev) hle_signal_bound_system_event(ev); }
-// the operation mode changed while the game runs (hle_oe.c oe_state_set: the in-game panel's Console mode): player 1 is on the Handheld npad in handheld mode and on
-// No1 docked (connected_id), so the styles of No1 and Handheld change (players 2 to 8 keep their npads); a game that waits for the style event (Link's Awakening) would
-// otherwise keep reading the npad that went away
-// when the mode changed, for the controller applet a game opens because of it (ctrl_support)
+// Mode changes move player 1 between Handheld and No1. Link's Awakening waits on style events and otherwise keeps reading the old npad.
+// Remember the time for the controller applet a game may open in response (ctrl_support).
 static _Atomic uint64_t g_mode_change_ns; static _Atomic int g_mode_changed;
 #define MODE_APPLET_NS 5000000000ull
 void dm_hid_opmode_changed(void) {
@@ -556,8 +551,7 @@ static int states(NpadState *out, int n, uint32_t id, uint32_t style) {
     return n;
 }
 HLE_FORCE("_ZN2nn3hid14InitializeNpadEv", "connect to the hid service; the host takes input from the front-end state", void, h_hid_InitNpad, void) {}
-// Supported npad ids: players 2..8 are reported only on supported npads; a one-player game ({No1, Handheld}) gets every controller as player 1 (pads.rs); a four-player
-// game ({No1..No4, Handheld}) gets players 1..4, and a fifth controller is not used
+// pads.rs routes secondary controllers to their own supported npad, to player 1 in a one-player game, or to no reader.
 HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; the host records them and reports further players only on supported ids", void, h_hid_SetIds, const uint32_t *ids, uint64_t n) {
     uint32_t m = pn_hz_pad_ids(ids, n), was = reported(), one = connected_id();
     uint32_t old = atomic_exchange(&g_ids_supported, m);
