@@ -55,7 +55,7 @@ static void node_make(void) {
 coop_node *dm_coop_node(void) { pthread_once(&g_node_once, node_make); return g_node; }
 // Returns the node if already created, else NULL; never creates it (app-side readers must not trigger pthread_once).
 coop_node *dm_coop_node_made(void) { return atomic_load(&g_node_made); }
-int dm_coop_room_snap(PnLocalRoomSnap *s) { coop_node *n = dm_coop_node_made(); if (!n) return 0; coop_room_snap(n, s); return 1; }
+int dm_coop_room_snap(PnLocalRoomSnap *s) { coop_node *n = dm_coop_node_made(); if (!n) return 0; if (s) coop_room_snap(n, s); return 1; }
 uint32_t dm_coop_room_reject(uint32_t ip) { coop_node *n = dm_coop_node_made(); return n ? coop_ldn_reject(n, ip) : COOP_LDN_DEVICE_DISABLED; }
 int dm_coop_room_disc_set(const char *const *names, const uint32_t *ips, const uint16_t *ports, int count) { coop_node *n = dm_coop_node_made(); return n ? coop_disc_set(n, names, ips, ports, count) : -1; }
 int dm_coop_has_node(void) { return dm_coop_node() != NULL; }

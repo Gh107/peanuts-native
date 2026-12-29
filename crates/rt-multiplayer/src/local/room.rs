@@ -619,9 +619,13 @@ fn local_kick_with(
 
 #[cfg(any(target_os = "android", test))]
 fn local_hosts_with(
+    has_node_fn: impl FnOnce() -> bool,
     disc_set_fn: impl FnOnce(&[*const c_char], &[u32], &[u16]) -> c_int,
     spec: *const c_char,
 ) -> c_int {
+    if !has_node_fn() {
+        return -1;
+    }
     let mut list = PnLocalHostList {
         count: 0,
         names: [[0; PN_LOCAL_HOST_NAME_CAP]; PN_LOCAL_HOSTS_MAX],
@@ -678,6 +682,7 @@ mod android_exports {
     pub unsafe extern "C" fn nxhost_peanuts_local_hosts(spec: *const c_char) -> c_int {
         catch_unwind(AssertUnwindSafe(|| {
             local_hosts_with(
+                || unsafe { dm_coop_room_snap(std::ptr::null_mut()) != 0 },
                 |names, ips, ports| unsafe {
                     dm_coop_room_disc_set(
                         names.as_ptr(),
@@ -1113,12 +1118,28 @@ mod tests {
         );
         assert_eq!(rejected, vec![0xA9FE_3D02]);
 
-        // Host list orchestration passes parsed names/ips/ports slices to disc_set_fn.
+        // No co-op node short-circuits before parsing or calling disc_set_fn.
         let spec =
             CString::new("Peanuts-a\t192.0.2.10\t47600\nbad\nPeanuts-b\t198.51.100.7\t47601")
                 .unwrap();
+        let mut called = false;
+        assert_eq!(
+            local_hosts_with(
+                || false,
+                |_, _, _| {
+                    called = true;
+                    0
+                },
+                spec.as_ptr(),
+            ),
+            -1
+        );
+        assert!(!called);
+
+        // Host list orchestration passes parsed names/ips/ports slices to disc_set_fn.
         let mut seen = Vec::new();
         let rc = local_hosts_with(
+            || true,
             |names, ips, ports| {
                 for i in 0..names.len() {
                     let s = unsafe { CStr::from_ptr(names[i]) }
