@@ -938,28 +938,6 @@ static int scan_dirs(char out[3][1024]) {
     return 3;
 }
 
-// Does the file name hold exactly this build ID (any case), as the atmosphere loader names its cheat files?
-static int name_is_build(const char *name, const char *build) {
-    for (int k = 0; k < 16; k++) {
-        char a = name[k], b = build[k];
-        if (!a) return 0;
-        a = (char)tolower((unsigned char)a); b = (char)tolower((unsigned char)b);
-        if (a != b) return 0;
-    }
-    return (int)strlen(name) >= 16 && (name[16] == '.' || !name[16]);
-}
-
-// The first 16 characters as a hex build ID (for the other-build list)? "another version of the game" needs a real
-// build ID name, so hunks like "readme.txt" do not show up as builds
-static int name_hex16(const char *name) {
-    if (strlen(name) < 16) return 0;
-    for (int k = 0; k < 16; k++) {
-        char a = (char)tolower((unsigned char)name[k]);
-        if (!((a >= '0' && a <= '9') || (a >= 'a' && a <= 'f'))) return 0;
-    }
-    return 1;
-}
-
 static char g_cand[CAND_MAX][2048]; static int g_ncand;
 
 // Collect the .txt files of one folder (case-insensitive suffix, .enabled ignored), deduped by path
@@ -1125,10 +1103,10 @@ static void load_all(void) {
                                 // single such file, never a readme.txt that collect_dir listed beside it
     for (int i = 0; i < g_ncand; i++) {   // the whole list is walked: the build's file may lie after an "another version" one
         const char *nm = strrchr(g_cand[i], '/') + 1;
-        int hex = name_hex16(nm);
-        if (!hex) continue;
+        PnCheatBuild build = pn_hz_cheat_build(nm, g_build);
+        if (build == PnCheatBuild_Invalid) continue;
         nbuild++; lone = i;
-        if (name_is_build(nm, g_build)) {
+        if (build == PnCheatBuild_Current) {
             if (pick < 0) pick = i;   // the first matching candidate wins (the flat folder, then the Atmosphere tree)
             continue;   // keep walking: the other builds get collected below either way
         }
@@ -1208,7 +1186,7 @@ void dm_cheats_init(void) {
     else { e = pn_env_get("DM_ROOT"); if (e && *e) snprintf(g_dir, sizeof g_dir, "%s/cheats", e); }
     snprintf(g_tid, sizeof g_tid, "%016llX", (unsigned long long)DM_GAME_PROGRAM_ID);
     // g_build: the main NSO's first 16 hex digits, upper case like the menu and the brief state them; the candidate
-    // match itself is case-insensitive (name_is_build lower-cases both sides)
+    // match itself is case-insensitive (pn_hz_cheat_build compares ASCII digits without case)
     const char *bid = dm_main_build();
     if (strlen(bid) >= 16) {
         for (int k = 0; k < 16; k++) g_build[k] = (char)toupper((unsigned char)bid[k]);

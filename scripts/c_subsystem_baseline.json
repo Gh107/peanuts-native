@@ -249,7 +249,7 @@
     "engine/host/hle_account.c": 237,
     "engine/host/hle_audio.c": 838,
     "engine/host/hle_audren.c": 576,
-    "engine/host/hle_cheats.c": 1483,
+    "engine/host/hle_cheats.c": 1461,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
