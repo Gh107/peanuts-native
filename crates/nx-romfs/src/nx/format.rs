@@ -12,6 +12,7 @@ use std::{
 mod catalog;
 pub use catalog::{Display, Snapshot, SnapshotType};
 
+pub(crate) const FILE_HASHES: u32 = 0x504e0001;
 pub const SLICE: usize = 16384;
 const NONE: u32 = u32::MAX;
 pub struct Archive {

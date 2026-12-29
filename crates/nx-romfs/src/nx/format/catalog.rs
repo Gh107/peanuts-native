@@ -29,6 +29,7 @@ pub struct Snapshot {
     pub base: Option<[u8; 32]>,
     pub display: Display,
     pub files: Vec<Entry>,
+    pub(crate) hashes: Vec<(u64, u64, [u8; 32])>,
     pub(super) content: [u8; 16],
     pub(super) root: u32,
     pub(super) size: u64,
@@ -162,6 +163,7 @@ pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snap
             addon_title_id: (s[5] & 2 != 0).then(|| u64_at(s, 32)),
             build_id: (s[5] & 1 != 0).then(|| s[88..120].try_into().unwrap()),
             display: Display::default(),
+            hashes: Vec::new(),
             files: vec![],
         });
     }
@@ -209,6 +211,7 @@ pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snap
     if u32_at(app, 68) != NONE {
         attach(u32_at(app, 68), media.display(&app[28..], 28)?)?
     }
+    let mut hints = None;
     for ext in rows(cat, 88, 40, 32)?.chunks_exact(32) {
         let data = span(cat, u64_at(ext, 16), u64_at(ext, 24))?;
         match u32_at(ext, 0) {
@@ -220,10 +223,54 @@ pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snap
                     attach(u32_at(r, 0), media.display(&r[4..], 20)?)?;
                 }
             }
+            super::FILE_HASHES => {
+                if u32_at(ext, 4) != 0
+                    || u32_at(ext, 8) != 1
+                    || u32_at(ext, 12) != 0
+                    || hints.replace(data).is_some()
+                {
+                    return Err(invalid("invalid NX file hash owner"));
+                }
+            }
             // Execution metadata and optional reconstruction data do not alter a mounted file.
             0x10005..=0x10009 => {}
             _ if u32_at(ext, 4) != 0 => return Err(invalid("unknown required NX extension")),
             _ => {}
+        }
+    }
+    // Optional SHA-256 hints for logical files in self-contained native
+    // snapshots. Reject malformed records and never apply to a different NCA.
+    if let Some(data) = hints {
+        if !(16..=8 << 20).contains(&data.len()) || &data[..8] != b"PNFH\x01\0\x10\0" {
+            return Err(invalid("invalid NX file hash extension"));
+        }
+        let mut data = &data[16..];
+        while !data.is_empty() {
+            if data.len() < 24 {
+                return Err(invalid("short NX file hash table"));
+            }
+            let snap = snapshots
+                .get_mut(u32_at(data, 0) as usize)
+                .ok_or_else(|| invalid("invalid NX hash owner"))?;
+            let n = u32_at(data, 4) as usize;
+            if n == 0
+                || n > (data.len() - 24) / 48
+                || snap.content != data[8..24]
+                || !snap.hashes.is_empty()
+            {
+                return Err(invalid("invalid NX file hash table"));
+            }
+            let mut end = 0;
+            for row in data[24..24 + n * 48].chunks_exact(48) {
+                let (start, size) = (u64_at(row, 0), u64_at(row, 8));
+                end = start
+                    .checked_add(size)
+                    .filter(|_| size > 0 && start >= end)
+                    .ok_or_else(|| invalid("invalid NX file hash extent"))?;
+                snap.hashes
+                    .push((start, size, row[16..].try_into().unwrap()));
+            }
+            data = &data[24 + n * 48..];
         }
     }
     Ok((app_id, snapshots))
