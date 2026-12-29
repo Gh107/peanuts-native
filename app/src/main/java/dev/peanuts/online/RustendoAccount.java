@@ -596,13 +596,36 @@ final class RustendoAccount {
     }
 
     NextendoAccount.Answer presence(String uid, long status, String titleId) {
+        return presence(uid, status, titleId, null, null);
+    }
+
+    NextendoAccount.Answer presence(String uid, long status, String titleId, String description, String appFieldB64) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("status", status);
         if (titleId != null && titleId.matches("[0-9A-Fa-f]{16}")) b.put("app_id", titleId.toUpperCase(Locale.ROOT));
+        String cleanDesc = cleanPresenceDesc(description);
+        if (cleanDesc != null) b.put("description", cleanDesc);
+        String validField = appFieldB64 == null || appFieldB64.isEmpty() ? null : NextendoFriends.validAppFieldB64(appFieldB64);
+        if (validField != null) b.put("app_field", validField);
         return authed(uid, "POST", PRESENCE_PATH, null, NextendoJson.write(b));
     }
 
+    private static String cleanPresenceDesc(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String bounded = raw;
+        if (bounded.length() > 256) {
+            int end = Character.isHighSurrogate(bounded.charAt(255)) ? 255 : 256;
+            bounded = bounded.substring(0, end);
+        }
+        return NextendoJson.text(java.util.Collections.singletonMap("d", bounded), "d", 64);
+    }
+
     synchronized OnlineProvider.BeatResult beat(String uid, String titleId, String givenToken, String givenIdToken, boolean showPlaying) {
+        return beat(uid, titleId, givenToken, givenIdToken, showPlaying, null, null);
+    }
+
+    synchronized OnlineProvider.BeatResult beat(String uid, String titleId, String givenToken, String givenIdToken, boolean showPlaying,
+                                                String presenceDesc, String presenceAppFieldB64) {
         if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) {
             return new OnlineProvider.BeatResult(NextendoAccount.Outcome.REFUSED, null, null);
         }
@@ -625,7 +648,7 @@ final class RustendoAccount {
         String renewedId = idTok != null && !idTok.equals(givenIdToken) ? idTok : null;
         NextendoAccount.Outcome out = NextendoAccount.Outcome.OK;
         if (showPlaying) {
-            NextendoAccount.Answer p = presence(uid, NextendoSession.PLAYING, titleId);
+            NextendoAccount.Answer p = presence(uid, NextendoSession.PLAYING, titleId, presenceDesc, presenceAppFieldB64);
             out = p.outcome;
         }
         return new OnlineProvider.BeatResult(out, renewedTok, renewedId);

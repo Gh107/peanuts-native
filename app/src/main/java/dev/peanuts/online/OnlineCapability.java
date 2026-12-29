@@ -17,5 +17,6 @@ public enum OnlineCapability {
     LIVE_COUNTS,
     CLOUD_SAVES,
     CUSTOM_SERVER,
-    SIGNED_CATALOG
+    SIGNED_CATALOG,
+    IN_GAME_FRIENDS
 }

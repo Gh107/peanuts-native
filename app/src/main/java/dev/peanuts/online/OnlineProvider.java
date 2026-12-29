@@ -75,18 +75,27 @@ public interface OnlineProvider {
     NextendoAccount.Answer playHistory(Context c, String uid);
     NextendoAccount.Answer profileCountry(Context c, String uid, String cc, Confirmed confirm);
 
-    /** A session heartbeat result with optional renewed tokens to pass into the running host. */
+    /** A session heartbeat result with optional renewed tokens and friends snapshot to pass into the running host. */
     final class BeatResult {
         final NextendoAccount.Outcome outcome;
         final String renewedToken;
         final String renewedIdToken;
+        final String friendsSpec;
         BeatResult(NextendoAccount.Outcome outcome, String renewedToken, String renewedIdToken) {
+            this(outcome, renewedToken, renewedIdToken, null);
+        }
+        BeatResult(NextendoAccount.Outcome outcome, String renewedToken, String renewedIdToken, String friendsSpec) {
             this.outcome = outcome;
             this.renewedToken = renewedToken;
             this.renewedIdToken = renewedIdToken;
+            this.friendsSpec = friendsSpec;
         }
     }
 
     BeatResult beat(Context c, String uid, String titleId, String givenToken, String givenIdToken);
+    default BeatResult beat(Context c, String uid, String titleId, String givenToken, String givenIdToken,
+                            String presenceDesc, String presenceAppFieldB64) {
+        return beat(c, uid, titleId, givenToken, givenIdToken);
+    }
     NextendoAccount.Outcome endSession(Context c, String uid);
 }

@@ -48,6 +48,8 @@ public final class RustendoProvider implements OnlineProvider {
     private static final int BROWSER_MS = 5 * 60_000;
     private static final long FRONT_MS = 60_000L;
     private static final long NETWORK_RETRY_MS = 10_000L;
+    private static final long FRIENDS_POLL_MS = 60_000L;
+    private static final Map<String, Long> LAST_FRIENDS_SYNC = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final Set<OnlineCapability> CAPS = Collections.unmodifiableSet(EnumSet.of(
             OnlineCapability.OAUTH_SIGN_IN,
@@ -59,7 +61,8 @@ public final class RustendoProvider implements OnlineProvider {
             OnlineCapability.DYNAMIC_NET_CONFIG,
             OnlineCapability.LIVE_COUNTS,
             OnlineCapability.CLOUD_SAVES,
-            OnlineCapability.CUSTOM_SERVER
+            OnlineCapability.CUSTOM_SERVER,
+            OnlineCapability.IN_GAME_FRIENDS
     ));
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -499,7 +502,29 @@ public final class RustendoProvider implements OnlineProvider {
     @Override public NextendoAccount.Answer profileCountry(Context c, String uid, String cc, Confirmed confirm) { return core(c).setCountry(uid, cc, confirm); }
 
     @Override public BeatResult beat(Context c, String uid, String titleId, String givenToken, String givenIdToken) {
-        return core(c).beat(uid, titleId, givenToken, givenIdToken, showPlaying(c, uid));
+        return beat(c, uid, titleId, givenToken, givenIdToken, null, null);
+    }
+
+    @Override public BeatResult beat(Context c, String uid, String titleId, String givenToken, String givenIdToken,
+                                     String presenceDesc, String presenceAppFieldB64) {
+        BeatResult r = core(c).beat(uid, titleId, givenToken, givenIdToken, showPlaying(c, uid), presenceDesc, presenceAppFieldB64);
+        String friendsSpec = null;
+        long now = System.currentTimeMillis();
+        Long prevSync = LAST_FRIENDS_SYNC.get(uid);
+        boolean friendsDue = prevSync == null || now - prevSync >= FRIENDS_POLL_MS;
+        if (r.outcome == NextendoAccount.Outcome.OK && friendsDue && granted(c, uid, RustendoAccount.SCOPE_FRIENDS)) {
+            LAST_FRIENDS_SYNC.put(uid, now);
+            try {
+                NextendoAccount.Answer ans = friendsLists(c, uid);
+                if (ans != null && ans.ok() && ans.reply != null && ans.reply.json != null) {
+                    NextendoFriends.Lists lists = NextendoFriends.lists(ans.reply.json);
+                    friendsSpec = NextendoFriends.toHostSpec(lists.friends);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "rustendo friends sync: " + e.getClass().getSimpleName());
+            }
+        }
+        return friendsSpec == null ? r : new BeatResult(r.outcome, r.renewedToken, r.renewedIdToken, friendsSpec);
     }
 
     @Override public NextendoAccount.Outcome endSession(Context c, String uid) {

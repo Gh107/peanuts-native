@@ -7,16 +7,15 @@
 #include "pn_gpu_hal.h"
 #include "pn_horizon.h"
 #include "pn_memory.h"
+#include "pn_multiplayer.h"
 #include "pn_nvn.h"
 #include "pn_pso.h"
 #include "pn_rendergraph.h"
 #include "pn_scheduler.h"
 #include "pn_texture.h"
 #include "pn_vk_backend.h"
-
 static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
-
 int main(void) {
     pn_rt_env_init();
     pn_rt_env_set_override("PN_TEST_RT_LINK", "7");
@@ -30,7 +29,8 @@ int main(void) {
     CHECK(!pn_pso_has_cap(NULL, 0, 1) && pn_hz_audren_effects((const uint8_t[64]){0}) == -1);
     CHECK(pn_tex_srgb_twin(37) == 43 && pn_bcn_is_nvn_format(0x41) && !pn_bcn_is_nvn_format(0));   // 37: R8G8B8A8_UNORM, 43 its sRGB view
     CHECK(pn_vkb_diag_begin() == 0 && pn_nvn_prog_owns(&(PnNvnProgram){.serial = 1}));
+    CHECK(pn_mp_online_session() == 0 && !pn_mp_trust_is_legacy_provider("rustendo"));
     if (fails) return 1;
-    printf("t_rt_link: ok (librt_host.a: all twelve parts linked and answering)\n");
+    printf("t_rt_link: ok (librt_host.a: all thirteen parts linked and answering)\n");
     return 0;
 }

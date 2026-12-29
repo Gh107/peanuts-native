@@ -444,21 +444,6 @@
 #define PN_SWKBD_TEXT 2004
 
 /**
- * Maximum number of host-to-SPKI-pin entries kept in one [`PnTrustPins`] table.
- */
-#define PN_TRUST_PIN_MAX 16
-
-/**
- * Buffer capacity (including trailing NUL) for each pinned host name.
- */
-#define PN_TRUST_HOST_MAX 128
-
-/**
- * Length in bytes of a decoded SHA-256 SPKI digest.
- */
-#define PN_TRUST_SHA256_LEN 32
-
-/**
  * How many there are. Their descriptors follow the eventfds', below Select's 1024.
  */
 #define PN_UDP_MAX 64
@@ -2547,22 +2532,6 @@ typedef struct PnGestureState {
     int32_t point_count;
     int32_t points[4][2];
 } PnGestureState;
-
-/**
- * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
- */
-typedef struct PnTrustPin {
-    char host[PN_TRUST_HOST_MAX];
-    uint8_t key[PN_TRUST_SHA256_LEN];
-} PnTrustPin;
-
-/**
- * Fixed-capacity table of server TLS SPKI pins. Zero-initialized at start.
- */
-typedef struct PnTrustPins {
-    uint32_t count;
-    struct PnTrustPin pins[PN_TRUST_PIN_MAX];
-} PnTrustPins;
 
 /**
  * A receive that waits: zeroed at first, then the same one again until the answer is not [`PN_UDP_WAIT`].
@@ -5660,90 +5629,6 @@ int32_t pn_hz_touch_history(void *out,
                             int32_t max,
                             int32_t n,
                             void (*read)(void*, int32_t));
-
-/**
- * Decodes a pin string (`s`, length `n`) into 32 bytes at `out`.
- *
- * # Safety
- * `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
- */
-bool pn_hz_trust_decode_pin(const char *s,
-                            size_t n,
-                            uint8_t *out);
-
-/**
- * Adds one `host` / `pin` entry to `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
- */
-bool pn_hz_trust_add_pin(struct PnTrustPins *pins,
-                         const char *host,
-                         size_t hn,
-                         const char *pin,
-                         size_t n);
-
-/**
- * Parses a comma-separated `host=pin` environment string into `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
- */
-void pn_hz_trust_add_pins_env(struct PnTrustPins *pins,
-                              const char *env);
-
-/**
- * Adds the legacy Nextendo default SPKI pins to `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`].
- */
-void pn_hz_trust_add_legacy_defaults(struct PnTrustPins *pins);
-
-/**
- * Returns true if `(host, sha256)` matches an entry in `pins`.
- *
- * # Safety
- * `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
- */
-bool pn_hz_trust_pins_match(const struct PnTrustPins *pins,
-                            const char *host,
-                            const uint8_t *sha256);
-
-/**
- * Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
- */
-bool pn_hz_trust_can_forgive(int depth, bool has_next, uint32_t flags, uint32_t forgive_mask);
-
-/**
- * Applies redirected-certificate pin-forgiveness policy.
- *
- * If eligible per [`pn_hz_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
- * to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
- *
- * # Safety
- * `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
- */
-bool pn_hz_trust_verify_redirected(const struct PnTrustPins *pins,
-                                   const char *host,
-                                   const uint8_t *sha256,
-                                   int depth,
-                                   bool has_next,
-                                   uint32_t *flags,
-                                   uint32_t forgive_mask);
-
-/**
- * True when `provider` selects legacy Nextendo defaults (NULL, empty, or `"nextendo"` case-insensitively).
- *
- * # Safety
- * When non-null, `provider` must be a NUL-terminated C string.
- */
-bool pn_hz_trust_is_legacy_provider(const char *provider);
-
-/**
- * Static NUL-terminated log label describing what a server certificate was verified against.
- */
-const char *pn_hz_trust_how(bool pinned, bool redirected, bool has_provider_ca);
 
 /**
  * Whether a local socket was made in this run.

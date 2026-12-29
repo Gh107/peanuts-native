@@ -69,6 +69,14 @@ public final class Bridge {
     public static native String onlinePlayers();
     /** onlinePlayers(), or "" when the host does not have it or is not loaded */
     public static String onlinePlayersSafe() { try { return onlinePlayers(); } catch (UnsatisfiedLinkError e) { return ""; } }
+    /** Updates the running host's in-game friends snapshot from TSV lines (returns count kept, or 0). */
+    public static native int onlineFriendsSet(String spec, long titleId);
+    /** onlineFriendsSet(), or 0 when the host does not have it or is not loaded */
+    public static int onlineFriendsSetSafe(String spec, long titleId) { try { return onlineFriendsSet(spec, titleId); } catch (UnsatisfiedLinkError e) { return 0; } }
+    /** Latest in-game presence snapshot as "<seq>\t<desc>\t<app_field_b64>", or "" when none or unsupported. */
+    public static native String onlinePresence();
+    /** onlinePresence(), or "" when the host does not have it or is not loaded */
+    public static String onlinePresenceSafe() { try { return onlinePresence(); } catch (UnsatisfiedLinkError e) { return ""; } }
 
     /** amiiboStatus(), or "" when the host does not have it or is not loaded */
     public static String amiiboStatusSafe() { try { return amiiboStatus(); } catch (UnsatisfiedLinkError e) { return ""; } }

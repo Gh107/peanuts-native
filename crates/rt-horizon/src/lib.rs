@@ -67,7 +67,6 @@
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
-//! - [`trust`]: server TLS SPKI pin decoding, host pin table, and redirected-certificate pin-forgiveness policy (`engine/peanuts/net/pn_trust.c`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
@@ -173,7 +172,6 @@ pub mod single_joy;
 pub mod ssl_refs;
 pub mod swkbd;
 pub mod touch;
-pub mod trust;
 pub mod udp_local;
 pub mod ue_cvar;
 pub mod ue_malloc;

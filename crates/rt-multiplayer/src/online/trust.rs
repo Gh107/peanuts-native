@@ -231,7 +231,7 @@ pub fn trust_how_cstr(pinned: bool, redirected: bool, has_provider_ca: bool) -> 
 /// # Safety
 /// `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_decode_pin(s: *const c_char, n: usize, out: *mut u8) -> bool {
+pub unsafe extern "C" fn pn_mp_trust_decode_pin(s: *const c_char, n: usize, out: *mut u8) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         if s.is_null() || out.is_null() || n == 0 {
             return false;
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn pn_hz_trust_decode_pin(s: *const c_char, n: usize, out:
 /// # Safety
 /// `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_add_pin(
+pub unsafe extern "C" fn pn_mp_trust_add_pin(
     pins: *mut PnTrustPins,
     host: *const c_char,
     hn: usize,
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn pn_hz_trust_add_pin(
 /// # Safety
 /// `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_add_pins_env(pins: *mut PnTrustPins, env: *const c_char) {
+pub unsafe extern "C" fn pn_mp_trust_add_pins_env(pins: *mut PnTrustPins, env: *const c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if pins.is_null() || env.is_null() {
             return;
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn pn_hz_trust_add_pins_env(pins: *mut PnTrustPins, env: *
 /// # Safety
 /// `pins` must be a valid writable pointer to [`PnTrustPins`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_add_legacy_defaults(pins: *mut PnTrustPins) {
+pub unsafe extern "C" fn pn_mp_trust_add_legacy_defaults(pins: *mut PnTrustPins) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if pins.is_null() {
             return;
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn pn_hz_trust_add_legacy_defaults(pins: *mut PnTrustPins)
 /// # Safety
 /// `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_pins_match(
+pub unsafe extern "C" fn pn_mp_trust_pins_match(
     pins: *const PnTrustPins,
     host: *const c_char,
     sha256: *const u8,
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn pn_hz_trust_pins_match(
 
 /// Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_trust_can_forgive(
+pub extern "C" fn pn_mp_trust_can_forgive(
     depth: c_int,
     has_next: bool,
     flags: u32,
@@ -351,13 +351,13 @@ pub extern "C" fn pn_hz_trust_can_forgive(
 
 /// Applies redirected-certificate pin-forgiveness policy.
 ///
-/// If eligible per [`pn_hz_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
+/// If eligible per [`pn_mp_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
 /// to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
 ///
 /// # Safety
 /// `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_verify_redirected(
+pub unsafe extern "C" fn pn_mp_trust_verify_redirected(
     pins: *const PnTrustPins,
     host: *const c_char,
     sha256: *const u8,
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn pn_hz_trust_verify_redirected(
 /// # Safety
 /// When non-null, `provider` must be a NUL-terminated C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_trust_is_legacy_provider(provider: *const c_char) -> bool {
+pub unsafe extern "C" fn pn_mp_trust_is_legacy_provider(provider: *const c_char) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         if provider.is_null() {
             return true;
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn pn_hz_trust_is_legacy_provider(provider: *const c_char)
 
 /// Static NUL-terminated log label describing what a server certificate was verified against.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_trust_how(
+pub extern "C" fn pn_mp_trust_how(
     pinned: bool,
     redirected: bool,
     has_provider_ca: bool,
@@ -572,7 +572,7 @@ mod tests {
         // Eligible leaf with forgivable flags -> cleared and pinned.
         let mut flags = NOT_TRUSTED | CN_MISMATCH;
         let ok = unsafe {
-            pn_hz_trust_verify_redirected(
+            pn_mp_trust_verify_redirected(
                 &pins,
                 c"GAME.EXAMPLE".as_ptr(),
                 SAMPLE_BYTES.as_ptr(),
@@ -589,7 +589,7 @@ mod tests {
         for bad_flags in [EXPIRED, FUTURE, NOT_TRUSTED | EXPIRED, CN_MISMATCH | FUTURE] {
             let mut f = bad_flags;
             let forgiven = unsafe {
-                pn_hz_trust_verify_redirected(
+                pn_mp_trust_verify_redirected(
                     &pins,
                     c"game.example".as_ptr(),
                     SAMPLE_BYTES.as_ptr(),
@@ -611,7 +611,7 @@ mod tests {
         ] {
             let mut f = start_flags;
             let forgiven = unsafe {
-                pn_hz_trust_verify_redirected(
+                pn_mp_trust_verify_redirected(
                     &pins,
                     c"game.example".as_ptr(),
                     SAMPLE_BYTES.as_ptr(),
@@ -628,7 +628,7 @@ mod tests {
         // Unmatched host leaves flags unchanged.
         let mut f = NOT_TRUSTED;
         let forgiven = unsafe {
-            pn_hz_trust_verify_redirected(
+            pn_mp_trust_verify_redirected(
                 &pins,
                 c"other.example".as_ptr(),
                 SAMPLE_BYTES.as_ptr(),
@@ -652,25 +652,25 @@ mod tests {
         assert!(!is_legacy_provider(Some(b"rustendo")));
 
         unsafe {
-            assert!(pn_hz_trust_is_legacy_provider(std::ptr::null()));
-            assert!(pn_hz_trust_is_legacy_provider(c"".as_ptr()));
-            assert!(pn_hz_trust_is_legacy_provider(c"Nextendo".as_ptr()));
-            assert!(!pn_hz_trust_is_legacy_provider(c"rustendo".as_ptr()));
+            assert!(pn_mp_trust_is_legacy_provider(std::ptr::null()));
+            assert!(pn_mp_trust_is_legacy_provider(c"".as_ptr()));
+            assert!(pn_mp_trust_is_legacy_provider(c"Nextendo".as_ptr()));
+            assert!(!pn_mp_trust_is_legacy_provider(c"rustendo".as_ptr()));
 
             assert_eq!(
-                CStr::from_ptr(pn_hz_trust_how(true, true, true)),
+                CStr::from_ptr(pn_mp_trust_how(true, true, true)),
                 c"its pinned key"
             );
             assert_eq!(
-                CStr::from_ptr(pn_hz_trust_how(false, true, true)),
+                CStr::from_ptr(pn_mp_trust_how(false, true, true)),
                 c"the provider's CA"
             );
             assert_eq!(
-                CStr::from_ptr(pn_hz_trust_how(false, true, false)),
+                CStr::from_ptr(pn_mp_trust_how(false, true, false)),
                 c"the system's CAs"
             );
             assert_eq!(
-                CStr::from_ptr(pn_hz_trust_how(false, false, true)),
+                CStr::from_ptr(pn_mp_trust_how(false, false, true)),
                 c"the system's CAs"
             );
         }
@@ -680,17 +680,17 @@ mod tests {
     fn ffi_null_and_roundtrip_safety() {
         let mut out = [0u8; 32];
         unsafe {
-            assert!(!pn_hz_trust_decode_pin(
+            assert!(!pn_mp_trust_decode_pin(
                 std::ptr::null(),
                 64,
                 out.as_mut_ptr()
             ));
-            assert!(!pn_hz_trust_decode_pin(
+            assert!(!pn_mp_trust_decode_pin(
                 c"00".as_ptr(),
                 2,
                 std::ptr::null_mut()
             ));
-            assert!(pn_hz_trust_decode_pin(
+            assert!(pn_mp_trust_decode_pin(
                 SAMPLE_HEX.as_ptr().cast(),
                 SAMPLE_HEX.len(),
                 out.as_mut_ptr()
@@ -698,26 +698,26 @@ mod tests {
             assert_eq!(out, SAMPLE_BYTES);
 
             let mut pins = PnTrustPins::EMPTY;
-            pn_hz_trust_add_pins_env(std::ptr::null_mut(), c"a=b".as_ptr());
-            pn_hz_trust_add_pins_env(&mut pins, std::ptr::null());
-            pn_hz_trust_add_legacy_defaults(std::ptr::null_mut());
-            assert!(!pn_hz_trust_pins_match(
+            pn_mp_trust_add_pins_env(std::ptr::null_mut(), c"a=b".as_ptr());
+            pn_mp_trust_add_pins_env(&mut pins, std::ptr::null());
+            pn_mp_trust_add_legacy_defaults(std::ptr::null_mut());
+            assert!(!pn_mp_trust_pins_match(
                 std::ptr::null(),
                 c"a".as_ptr(),
                 out.as_ptr()
             ));
-            assert!(!pn_hz_trust_pins_match(
+            assert!(!pn_mp_trust_pins_match(
                 &pins,
                 std::ptr::null(),
                 out.as_ptr()
             ));
-            assert!(!pn_hz_trust_pins_match(
+            assert!(!pn_mp_trust_pins_match(
                 &pins,
                 c"a".as_ptr(),
                 std::ptr::null()
             ));
             let mut flags = 1u32;
-            assert!(!pn_hz_trust_verify_redirected(
+            assert!(!pn_mp_trust_verify_redirected(
                 &pins,
                 c"a".as_ptr(),
                 out.as_ptr(),
@@ -726,7 +726,7 @@ mod tests {
                 std::ptr::null_mut(),
                 1
             ));
-            assert!(!pn_hz_trust_verify_redirected(
+            assert!(!pn_mp_trust_verify_redirected(
                 std::ptr::null(),
                 c"a".as_ptr(),
                 out.as_ptr(),

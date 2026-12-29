@@ -17,7 +17,8 @@ import android.os.Process;
  */
 public final class NextendoProvider extends ContentProvider {
     static final String BEAT = "beat", END = "end", TOKEN = "token", UID = "uid", PROVIDER = "provider",
-            OUTCOME = "outcome", NX2 = "nx2", ID_TOKEN = "id_token", REJECTED = "rejected", GIVEN = "given", GIVEN_ID = "given_id";
+            OUTCOME = "outcome", NX2 = "nx2", ID_TOKEN = "id_token", REJECTED = "rejected", GIVEN = "given", GIVEN_ID = "given_id",
+            PRESENCE_DESC = "presence_desc", PRESENCE_APP_FIELD = "presence_app_field", FRIENDS_SPEC = "friends_spec";
 
     /** Its address for this app */
     static Uri uri(android.content.Context c) { return Uri.parse("content://" + c.getPackageName() + ".nextendo"); }
@@ -58,10 +59,12 @@ public final class NextendoProvider extends ContentProvider {
     private Bundle answerProvider(OnlineProvider provider, String method, String arg, String uid, Bundle extras) {
         Bundle b = new Bundle();
         if (BEAT.equals(method)) {
-            OnlineProvider.BeatResult beat = provider.beat(getContext(), uid, arg, extras.getString(GIVEN), extras.getString(GIVEN_ID));
+            OnlineProvider.BeatResult beat = provider.beat(getContext(), uid, arg, extras.getString(GIVEN), extras.getString(GIVEN_ID),
+                    extras.getString(PRESENCE_DESC), extras.getString(PRESENCE_APP_FIELD));
             b.putString(OUTCOME, beat.outcome.name());
             if (beat.renewedToken != null) b.putString(NX2, beat.renewedToken);
             if (beat.renewedIdToken != null) b.putString(ID_TOKEN, beat.renewedIdToken);
+            if (beat.friendsSpec != null) b.putString(FRIENDS_SPEC, beat.friendsSpec);
         } else if (END.equals(method)) {
             new Thread(() -> {
                 NextendoAccount.Outcome o = provider.endSession(getContext(), uid);

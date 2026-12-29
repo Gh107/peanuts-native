@@ -22,13 +22,13 @@ ASIF = $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE)
 # static library, librt_host.a (crates/rt-host: all runtime crates, one std), and turns on the C bridges it uses. $(call RT_LINK,<names>) gives the flags that link
 # it and turn on those bridges as the Android host does (PN_HAS_RT_<NAME>=1, headers in engine/include); a test lists $(RT_LIB) among its prerequisites, and cargo
 # builds it for this computer (the first time, then when its sources change) in RT_TARGET, apart from crates/target, which Windows and Android builds use.
-# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn horizon. Example: t_rt_link (make rt-link).
+# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn horizon multiplayer. Example: t_rt_link (make rt-link).
 CARGO ?= cargo
 RT_CRATES = $(abspath ../../../crates)
 RT_TARGET ?= $(RT_CRATES)/target/host-tests
 RT_LIB = $(RT_TARGET)/release/librt_host.a
 RT_LINK = -I../../include $(patsubst %,-DPN_HAS_RT_%=1,$(shell echo $(1) | tr a-z A-Z)) $(RT_LIB) -lpthread -ldl -lm
-RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn horizon
+RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn horizon multiplayer
 $(RT_LIB): rt-cargo ;
 .PHONY: rt-cargo
 rt-cargo:
@@ -748,8 +748,8 @@ net-coop: $(B)/t_net_coop
 
 # online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
 PN_NET = ../../peanuts/net
-$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_friends.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_friends.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_friends.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_friends.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon multiplayer) $(PLAT_LIB)
 # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers
 MBED = ../../../third_party/mbedtls
 MBED_FLAGS = -I$(MBED)/include -I$(PN_NET) -DMBEDTLS_USER_CONFIG_FILE='"pn_mbedtls_config.h"'
@@ -757,8 +757,8 @@ MBED_OBJ = $(patsubst $(MBED)/library/%.c,$(B)/mbedtls/%.o,$(wildcard $(MBED)/li
 $(B)/mbedtls/%.o: $(MBED)/library/%.c | $(B)
 	@mkdir -p $(B)/mbedtls
 	$(CLANG) -O1 -w $(MBED_FLAGS) -c $< -o $@
-$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(MBED_OBJ) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) $(call RT_LINK,horizon)
+$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) $(call RT_LINK,horizon multiplayer)
 .PHONY: pn-ssl-destroy
 pn-ssl-destroy: $(B)/t_pn_ssl_destroy
 	$(B)/t_pn_ssl_destroy

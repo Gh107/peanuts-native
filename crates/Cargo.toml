@@ -23,6 +23,7 @@ members = [
     "rt-vk-backend",
     "rt-nvn",
     "rt-horizon",
+    "rt-multiplayer",
     "rt-host",
     "desktop-host",
     "nx-romfs",

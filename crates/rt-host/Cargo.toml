@@ -14,6 +14,7 @@ rt-config = { path = "../rt-config" }
 rt-gpu-hal = { path = "../rt-gpu-hal" }
 rt-nvn = { path = "../rt-nvn" }
 rt-horizon = { path = "../rt-horizon" }
+rt-multiplayer = { path = "../rt-multiplayer" }
 rt-memory = { path = "../rt-memory" }
 rt-rendergraph = { path = "../rt-rendergraph" }
 rt-scheduler = { path = "../rt-scheduler" }

@@ -685,6 +685,7 @@ dependencies = [
  "rt-gpu-hal",
  "rt-horizon",
  "rt-memory",
+ "rt-multiplayer",
  "rt-nvn",
  "rt-pso",
  "rt-rendergraph",
@@ -704,6 +705,16 @@ dependencies = [
  "libc",
  "rt-config",
  "rt-ir",
+]
+
+[[package]]
+name = "rt-multiplayer"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "base64",
+ "jni-sys",
+ "rt-config",
+ "sha2",
 ]
 
 [[package]]
