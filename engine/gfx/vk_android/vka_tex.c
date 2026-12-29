@@ -157,7 +157,7 @@ void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
 typedef PnTexView view_ent;
 #define g_tc pn_vkb_tex_cache   // the images and all lists that name them (rt-texture cache.rs), under g_tmu but for the atomics
 typedef const PnTexMapEnt smap_ent;
-// live_images.rs indexes images by slot and storage. At a Mario Kart World race start, 750-1,100 new textures over 2,600 live images
+// Live images (2026-11-10): live_images.rs indexes images by slot and storage. At a Mario Kart World race start, 750-1,100 new textures over 2,600 live images
 // meant 2-6 million reads per frame. The replay took 160-217 ms of CPU on a heat-capped Adreno 840 phone at 2.2 GHz (walks not timed separately).
 #define g_live g_tc.live.v      // (under g_tmu)
 #define g_nlive g_tc.live.n
