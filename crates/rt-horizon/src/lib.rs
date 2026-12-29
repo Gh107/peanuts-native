@@ -74,6 +74,7 @@ pub mod audren;
 pub mod audren_mix;
 pub mod audren_service;
 pub mod audren_svc;
+pub mod chat_camera;
 pub mod cheat_file;
 pub mod cheat_vm;
 pub mod clock;

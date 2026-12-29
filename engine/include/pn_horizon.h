@@ -1166,6 +1166,12 @@ typedef struct PnAudrenSvc {
     struct PnAudrenSvcVoice voice[PN_AUDREN_SVC_VOICES];
 } PnAudrenSvc;
 
+typedef struct PnChatCameraLayout {
+    uint32_t stride;
+    uint32_t picture;
+    uint64_t total;
+} PnChatCameraLayout;
+
 /**
  * What a file holds beside its entries.
  */
@@ -3022,6 +3028,12 @@ struct PnAudrenSvcUpdate pn_hz_audren_svc_update(struct PnAudrenSvc *mixer,
  */
 int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
                                 int16_t *out);
+
+/**
+ * All fields are zero for a request outside the SDK's limits.
+ * Rows start on 256-byte boundaries and each picture occupies whole pages.
+ */
+struct PnChatCameraLayout pn_hz_chat_camera_layout(int32_t w, int32_t h, int32_t n);
 
 /**
  * Reads a cheat file of `n` bytes, called `path` in the log, and its meta file of `meta_n` bytes (NULL: it has none) for `build`,

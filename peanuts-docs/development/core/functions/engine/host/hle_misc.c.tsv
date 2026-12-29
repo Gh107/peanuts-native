@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	aoc_int_cmp			moved	crates/rt-horizon/src/add_on.rs::add	crates/rt-horizon/src/add_on.rs::a_folder_and_its_image_are_one_add_on	
+function	cam_stride			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_layout	crates/rt-horizon/src/chat_camera.rs::rows_and_pictures_are_padded_independently
+function	cam_picture			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_layout	crates/rt-horizon/src/chat_camera.rs::rows_and_pictures_are_padded_independently
