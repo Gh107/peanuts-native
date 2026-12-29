@@ -17,7 +17,7 @@ function	decode_bc7_block			moved	crates/rt-texture/src/bcn.rs::decode_bc7_block
 function	f16_to_f32			gone			dead: never called, only named in a (void) cast in vka_bcn_fallback_decode
 function	f32_to_f16			gone			dead: never called, only named in a (void) cast in vka_bcn_fallback_decode
 function	rd16			moved	crates/rt-texture/src/bcn.rs::rd16	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
-function	rd32			moved	crates/rt-texture/src/bcn.rs::rd32	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
+function	rd32			moved	crates/rt-texture/src/bcn.rs::bc1_rows	crates/rt-texture/tests/bcn_tests.rs::bc1_rows_keep_pitch_edges_slices_and_both_palettes	The decoder now reads one selector byte per row.
 function	rd64			moved	crates/rt-texture/src/bcn.rs::rd64	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
 function	rgb565_to_rgba8			moved	crates/rt-texture/src/bcn.rs::rgb565_to_rgba8	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
 function	write_block_rgba8			moved	crates/rt-texture/src/bcn.rs::decode_surface	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_surface_honours_row_padding_and_cuts_edge_blocks	
