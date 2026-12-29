@@ -101,37 +101,35 @@ static void qs_timeout_cb(void *c, const PnQueueSub *s) {
               (wns() - s->t_park) / 1e6, (unsigned long long)s->wfence, (unsigned long long)s->fence, (unsigned long long)k);
 }
 static void qs_publish(void) { atomic_store(&g_park_min, qs_park_min(&g_qs)); }
-// ---------- The GPU-wait trace ----------
-// Mario Kart World 1.8.0 on Turnip V39 lost the device at random, 7 to 70 s into play, with GPU waits on (2026-11-10): each time a queue-6 compute submission cut at a
-// wait and its queue-1 producer were the work in flight, and the logs held no more than that. DM_VK_QS_TRACE=n (restart; default 512, 0 = off) keeps the last n events of
-// the queue scheduler and the submissions in a ring: each submission as the worker takes it, each park, each wait that held at once and whose value it saw (a signal
-// still queued on the replay, from which frame, or memory), each release and valve, each replayed event signal and the value it leaves, each commit with its timeline
-// signal (or none), the GPU's progress and the last value handed to the queue, each part handed over inside a submission, each event value the completion thread wrote,
-// presents, CPU threads' fence waits and failed submits. Nothing is logged while all goes well; when a GPU hang is declared (a lost device, or no progress) the ring is
-// printed oldest first (vka_qtrace_dump, from vka_exec_hang_report). The cost: a mutex and 64 bytes per event, about 40 events a frame
+// ---------- The GPU-wait trace (DM_VK_QS_TRACE=n, default 512, 0 = off) ----------
+// Printed oldest first on GPU hang (vka_qtrace_dump).
 typedef struct { uint64_t t, q, f, x; uint32_t a, b, c, d; const volatile void *w; uint8_t kind; } qt_t;
-static qt_t *g_qt; static uint32_t g_qtn; static uint64_t g_qti; static pthread_mutex_t g_qtmu = PTHREAD_MUTEX_INITIALIZER; static pthread_once_t g_qt_once = PTHREAD_ONCE_INIT;
-static void qt_init(void) {
-    uint32_t n = WRK_CFG(dev.qs_trace, 512u);
-    if (n > 65536u) n = 65536u;
-    if (n > 0u && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = n;
+static qt_t *g_qt; static uint32_t g_qtn; static _Atomic uint64_t g_qti; static _Atomic int g_qt_state; static pthread_mutex_t g_qtmu = PTHREAD_MUTEX_INITIALIZER;
+static int vka_qtrace_on(void) {
+    int st = atomic_load_explicit(&g_qt_state, memory_order_acquire);
+    if (st) return st > 0;
+    pthread_mutex_lock(&g_qtmu);
+    if (!atomic_load_explicit(&g_qt_state, memory_order_relaxed)) {
+        uint32_t n = WRK_CFG(dev.qs_trace, 512u);
+        if (n > 65536u) n = 65536u;
+        if (n > 0u && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = n;
+        atomic_store_explicit(&g_qt_state, g_qtn > 0 ? 1 : -1, memory_order_release);
+    }
+    pthread_mutex_unlock(&g_qtmu);
+    return atomic_load_explicit(&g_qt_state, memory_order_relaxed) > 0;
 }
-static int vka_qtrace_on(void) { pthread_once(&g_qt_once, qt_init); return g_qtn > 0; }
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w) {
     if (!vka_qtrace_on()) return;
-    uint64_t t = wns();
-    pthread_mutex_lock(&g_qtmu);
-    g_qt[g_qti++ % g_qtn] = (qt_t){t, q, fence, x, a, b, c, d, w, (uint8_t)kind};
-    pthread_mutex_unlock(&g_qtmu);
+    uint64_t t = wns(), idx = atomic_fetch_add_explicit(&g_qti, 1, memory_order_relaxed);
+    g_qt[idx % g_qtn] = (qt_t){t, q, fence, x, a, b, c, d, w, (uint8_t)kind};
 }
 static const char *qt_op(uint32_t mode) { return mode ? ">=" : "=="; }
 void vka_qtrace_dump(void) {
     if (!vka_qtrace_on()) return;
-    pthread_mutex_lock(&g_qtmu);
-    uint64_t n = g_qti < g_qtn ? g_qti : g_qtn, i0 = g_qti - n, now = wns();
+    uint64_t cur = atomic_load_explicit(&g_qti, memory_order_relaxed);
+    uint64_t n = cur < g_qtn ? cur : g_qtn, i0 = cur - n, now = wns();
     qt_t *c = malloc((size_t)(n ? n : 1) * sizeof *c);
     if (c) for (uint64_t i = 0; i < n; i++) c[i] = g_qt[(i0 + i) % g_qtn];
-    pthread_mutex_unlock(&g_qtmu);
     if (!c) return;
     VRED("GPU hang: the last %llu events of the GPU-wait trace (DM_VK_QS_TRACE), oldest first; times are before this line", (unsigned long long)n);
     static const char *const src[] = {"?", "a signal queued this frame", "a signal queued in an earlier frame", "memory"};
