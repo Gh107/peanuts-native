@@ -10,6 +10,7 @@ use super::centroid::centroid_input;
 use super::fadd::fadd_reduce;
 use super::host::{Few, s};
 use super::library::*;
+use super::rawload::cache_wide_raw_loads;
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
 use super::{Maker, PnModuleRecipe, hex, step};
 use crate::msaa_to_1x::meaning;
@@ -69,6 +70,7 @@ pub(super) struct Said {
     half_bcasts_refused: Few,
     half_bcasts: Few,
     fadd: Few,
+    rawload: Few,
     memu_sinks_refused: Few,
     memu_sinks: Few,
     log2: Few,
@@ -357,6 +359,17 @@ impl Maker {
             if self.said.fadd.within(8) {
                 h.log(&format!(
                     "compute shader {:016x}: reduced uniform-address float atomic add CAS loop(s) across subgroup (DM_VK_FADD_REDUCE=0: off)",
+                    sh.key
+                ));
+            }
+        }
+        if h.rawload == 1
+            && let Ok(Some((o, calls))) = step(|| Ok(cache_wide_raw_loads(&w)))
+        {
+            w = o;
+            if self.said.rawload.within(8) {
+                h.log(&format!(
+                    "shader {:016x}: cached wide raw global load helper across {calls} call(s) (DM_VK_RAWLOAD=0: off)",
                     sh.key
                 ));
             }

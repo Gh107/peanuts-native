@@ -1734,6 +1734,15 @@ pub fn pn_rt_config_fadd_reduce_env() -> bool {
     parse_fadd_reduce(env_nonempty("DM_VK_FADD_REDUCE").as_deref())
 }
 
+/// Reads `DM_VK_RAWLOAD` (default `0`, opt-in): `1` caches the last matched `gmem_map` pool-table
+/// entry in six `Private` words around wide 16-byte raw global load helpers in `rt-pso`.
+pub fn pn_rt_config_rawload_env() -> u32 {
+    match env_nonempty("DM_VK_RAWLOAD").as_deref().and_then(parse_c_u32) {
+        Some(1) => 1,
+        _ => 0,
+    }
+}
+
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
 /// sampled pool registration.
 pub fn pn_rt_config_light_atlas_prefetch_env() -> bool {

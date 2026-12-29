@@ -13,6 +13,7 @@ pub mod kept;
 mod layers;
 /// cbindgen:ignore
 pub mod library;
+mod rawload;
 mod subgroups;
 mod tables;
 #[cfg(test)]

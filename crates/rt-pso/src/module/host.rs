@@ -81,6 +81,8 @@ pub struct Host {
     pub centroid: Vec<u64>,
     /// `DM_VK_FADD_REDUCE` (pure Rust, zero ABI churn on `PnModuleHost` / `PnEngineConfig`).
     pub fadd_reduce: bool,
+    /// `DM_VK_RAWLOAD` (pure Rust, zero ABI churn on `PnModuleHost` / `PnEngineConfig`).
+    pub rawload: u32,
 }
 
 // SAFETY: the pointers of `c` are read in `new` and never again; its functions may be called from any thread.
@@ -109,6 +111,7 @@ impl Host {
             one_lane: list(c.one_lane, c.one_lane_count),
             centroid: list(c.centroid, c.centroid_count),
             fadd_reduce: rt_config::pn_rt_config_fadd_reduce_env(),
+            rawload: rt_config::pn_rt_config_rawload_env(),
         }
     }
 

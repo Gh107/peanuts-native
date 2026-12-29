@@ -41,7 +41,7 @@ pub use parse::{
     pn_rt_config_force_no_null_desc_env, pn_rt_config_force_no_vstores_env,
     pn_rt_config_hal_force_flags_env, pn_rt_config_img_park_frames_env,
     pn_rt_config_light_atlas_prefetch_env, pn_rt_config_lsfg_env, pn_rt_config_pool_handles_env,
-    pn_rt_config_pool_swap_late_live_env, pn_rt_config_red_repeat_env,
+    pn_rt_config_pool_swap_late_live_env, pn_rt_config_rawload_env, pn_rt_config_red_repeat_env,
     pn_rt_config_selftest_frames_env, pn_rt_config_thermal_cap_env, PnConfigParseError,
 };
 pub use policy::{
