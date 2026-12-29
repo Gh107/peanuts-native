@@ -926,3 +926,15 @@ fn astc_dispatch_checks_the_last_shader_access() {
         None
     );
 }
+
+#[test]
+fn view_size_index_keeps_packed_extensions_separate_from_core_formats() {
+    for format in [vk::A4B4G4R4_UNORM_PACK16, vk::A1B5G5R5_UNORM_PACK16] {
+        assert_eq!(texel_bytes(format), 2);
+        assert_eq!(texel_bytes(format - 1), 0);
+        assert_eq!(texel_bytes(format + 1), 0);
+    }
+    for format in [i32::MIN, -1, vk::ASTC_12X12_SRGB_BLOCK + 1, i32::MAX] {
+        assert_eq!(texel_bytes(format), 0);
+    }
+}
