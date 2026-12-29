@@ -46,6 +46,27 @@ fn sdk_16_glslc_uses_the_full_compute_section() {
     }
 }
 
+#[test]
+fn emz_unwraps_bnsh_and_checks_the_header() {
+    let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[21; 16]);
+    let ctl = build_nvn_ctl(code.len() as u32, None, 0, 1);
+    let plain = build_bnsh(&[&[(ShaderStage::Vs, &ctl, &code)]]);
+    let mut emz = b"#EMZ".to_vec();
+    emz.extend(crc32fast::hash(&plain).to_le_bytes());
+    emz.extend(w(plain.len()));
+    emz.extend(w(16));
+    emz.extend(compress_to_vec(&plain, 6));
+    let mut out = ShaderCollector::new(Default::default());
+    scan_blob(&emz, "/data/test.emz", &mut out).unwrap();
+    assert_eq!(out.seen_count(), 1);
+    assert!(scan_blob(&emz[..12], "short.emz", &mut out).is_err());
+    for field in [4, 8, 12] {
+        let mut bad = emz.clone();
+        bad[field] ^= 1;
+        assert!(scan_blob(&bad, "bad.emz", &mut out).is_err());
+    }
+}
+
 fn build_gzip(plain: &[u8]) -> Vec<u8> {
     let deflated = compress_to_vec(plain, 6);
     let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
