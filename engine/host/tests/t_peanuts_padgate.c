@@ -67,7 +67,7 @@ int main(void) {
       g_mode = 1; dm_hid_opmode_changed(); dm_pad_players(1); }
 
     // the six-axis history: each entry is the sample that was current at its time, not the newest one. Samples 10 ms apart, turning at 1, 2, 3, 4 rad/s about x
-    { uint32_t h = 0; SixAxisState st[8]; float flat[3] = {0, 0, -1};   // the full key style's sensor of No1
+    { uint32_t h = 3; SixAxisState st[8]; float flat[3] = {0, 0, -1};   // the full key style's sensor of No1
       motion_now += 10000000000ull;   // every earlier sample is stale
       for (int k = 1; k <= 4; k++) { motion_now += 10000000ull; dm_motion_set_switch(0, flat, (float[]){(float)k, 0, 0}); }
       float one;
