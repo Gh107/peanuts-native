@@ -126,7 +126,7 @@ def classify(inputs):
         if not p.exists(): die(f'{p} does not exist')
     if len(paths) == 1:
         p = paths[0]
-        if p.is_file() and p.suffix.lower() == '.nup': return 'nup', p, []
+        if p.is_file() and p.suffix.lower() in ('.nup', '.nx'): return 'nup', p, []
         if p.is_dir() and is_dump(p): return 'dump', p, []
     files = []
     for p in paths:
@@ -135,7 +135,7 @@ def classify(inputs):
             found = sorted(f for f in p.iterdir() if f.is_file() and visible(f) and f.suffix.lower() in GAME_EXTS)
             if not found: die(f'{p} has no .nsp, .xci, .nsz or .xcz files (top level only), and is no dump folder (base/exefs)')
             files += found
-        elif p.suffix.lower() == '.nup':
+        elif p.suffix.lower() in ('.nup', '.nx'):
             die(f'{p}: a .nup is given alone')
         elif visible(p) and p.suffix.lower() in GAME_EXTS:
             files.append(p)
@@ -149,7 +149,7 @@ def classify(inputs):
 
 def importer_sources_newer(exe):
     srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt',
-            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_maps.rs', 'nx_nca.rs', 'nx_ncz.rs', 'nx_resume.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
+            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_maps.rs', 'nx_nca.rs', 'nx_ncz.rs', 'nx_resume.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_writer.rs', 'nx_zip.rs')),
             REPO / 'crates/archives/src/aes_raw.rs', REPO / 'crates/archives/src/lz4_raw.rs', REPO / 'crates/archives/src/sha256_raw.rs', REPO / 'crates/archives/src/nx/flat_raw.rs', REPO / 'crates/archives/src/nx/maps_raw.rs', REPO / 'crates/rust-toolchain.toml']
     t = exe.stat().st_mtime
     return any(s.is_file() and s.stat().st_mtime > t for s in srcs)

@@ -15,12 +15,12 @@ use flat_raw::{Bad, Kid, RomfsEnt};
 /// The start of NxNode (nx_internal.h); nx_direct.c checks the same offsets
 #[repr(C)]
 pub struct Node {
-    name: *const c_char,
-    is_dir: c_int,
-    kids: *const *const Node,
-    nkids: c_int,
+    pub(crate) name: *const c_char,
+    pub(crate) is_dir: c_int,
+    pub(crate) kids: *const *const Node,
+    pub(crate) nkids: c_int,
     cap: c_int,
-    size: u64,
+    pub(crate) size: u64,
     nca: *const c_void,
     sec: c_int,
     off: u64,

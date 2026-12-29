@@ -613,6 +613,9 @@ static int taken(const NxTake *k, const NxTitle *t) {
     return 1;
 }
 
+_Static_assert(sizeof(Pkg) == 112 && offsetof(Pkg, root) == 24 && offsetof(Pkg, meta) == 80, "nx_writer.rs Package");
+int nx_write_packages(const char *, Pkg *, int, int (*)(Pkg *, int), void (*)(void *, const char *, long long, long long), void *);
+
 int nximport_write_nup(const char *out_nup, const char **inputs, int n_inputs, const char *base_title_id,
                        void (*progress)(void *user, const char *step, long long done, long long total), void *user) {
     return nximport_write_nup_take(out_nup, inputs, n_inputs, base_title_id, NULL, progress, user);
@@ -758,12 +761,8 @@ int nximport_write_nup_take(const char *out_nup, const char **inputs, int n_inpu
             for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 1 && (int)(j->pk[p].tid & 0xF) == q) j->pk[p].flags = 1;
         }
     }
-    { int app = -1;   // the base carries the application's records, else the newest update (where dev.peanuts.ui.NupIcon looks next), else the first package
-      for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 0 && !(j->pk[p].tid & 0xF)) { app = p; break; }   // program 0's
-      if (app < 0) for (int p = 0; p < j->npk; p++) if (j->pk[p].kind == 1 && !(j->pk[p].tid & 0xF) && (app < 0 || j->pk[p].ver > j->pk[app].ver)) app = p;
-      if (app < 0) app = 0;
-      for (int p = 0; p < j->npk; p++) if (pkg_meta(&j->pk[p], p == app)) goto out; }
-    rc = write_nup(j, out_nup);
+    rc = nx_write_packages(out_nup, j->pk, j->npk, pkg_meta, progress, user);
+    if (rc == 1) rc = write_nup(j, out_nup);
     if (getenv("NX_DEBUG"))   // how much of each checked section the writer read (a base an update replaces whole is read only where the update maps it)
         for (int i = 0; i < j->nncas; i++) for (int s = 0; s < 4; s++) {
             uint64_t done, all; nx_sec_check_count(&j->ncas[i], s, &done, &all);
