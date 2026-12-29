@@ -295,11 +295,10 @@ HLE_FORCE("_ZN2nn4chat34GetVirtualCameraNativeWindowHandleEPKNS0_17VirtualCamera
 typedef struct { const void *type; uint8_t *mem; uint64_t size; uint32_t w, h, n; } chat_cam;
 static chat_cam g_cam[CAM_SLOTS];
 static pthread_mutex_t g_cam_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint32_t cam_stride(uint32_t w) { return (w * 4 + 255) & ~255u; }
-static uint64_t cam_picture(uint32_t w, uint32_t h) { return ((uint64_t)cam_stride(w) * h + 0xfff) & ~(uint64_t)0xfff; }
 static uint64_t cam_size(int w, int h, int n) {
-    if (w < 32 || w > 1920 || h < 32 || h > 1080 || n < 1 || n > 4) { LOG("[RED] GameChat camera video %dx%d x%d: outside the SDK's range (32..1920 x 32..1080, 1..4 pictures)", w, h, n); return 0; }
-    return (uint64_t)n * cam_picture((uint32_t)w, (uint32_t)h);
+    uint64_t need = pn_hz_chat_camera_layout(w, h, n).total;
+    if (!need) LOG("[RED] GameChat camera video %dx%d x%d: outside the SDK's range (32..1920 x 32..1080, 1..4 pictures)", w, h, n);
+    return need;
 }
 static uint32_t cam_init(const void *type, int w, int h, int n, void *mem, uint64_t size) {
     uint64_t need = cam_size(w, h, n);
@@ -331,8 +330,9 @@ int dm_chat_camera_image(uint32_t handle, uint8_t **mem, uint64_t *size, uint32_
     uint32_t k = handle >> 8 & 0xff, i = handle & 0xff; int ok = 0;
     pthread_mutex_lock(&g_cam_mu);
     if (k < CAM_SLOTS && g_cam[k].type && i < g_cam[k].n) {
-        uint64_t pic = cam_picture(g_cam[k].w, g_cam[k].h);
-        *mem = g_cam[k].mem + i * pic; *size = pic; *w = g_cam[k].w; *h = g_cam[k].h; *stride = cam_stride(g_cam[k].w); ok = 1;
+        PnChatCameraLayout layout = pn_hz_chat_camera_layout(g_cam[k].w, g_cam[k].h, g_cam[k].n);
+        *mem = g_cam[k].mem + i * layout.picture; *size = layout.picture;
+        *w = g_cam[k].w; *h = g_cam[k].h; *stride = layout.stride; ok = 1;
     }
     pthread_mutex_unlock(&g_cam_mu);
     return ok;
