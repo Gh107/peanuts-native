@@ -4,6 +4,8 @@
 
 use rt_pso::vin_retype;
 
+mod modules;
+
 fn ins(op: u32, a: &[u32]) -> Vec<u32> {
     let mut v = vec![((a.len() as u32 + 1) << 16) | op];
     v.extend_from_slice(a);
@@ -142,4 +144,29 @@ fn switch_literal_high_word_is_not_an_input_id() {
     );
     let out = vin_retype(&w, 1, 2).unwrap();
     assert!(out.windows(switch.len()).any(|x| x == switch));
+}
+
+#[test]
+fn pointer_copies_preserve_vector_and_component_conversions() {
+    let mut m = module(Some(&[11]), false);
+    let entry = ins(15, &[0, 2, 0x6e69_616d, 0, 20, 21]); // Vertex main
+    let at = m.iter().position(|&op| op == (4 << 16) | 71).unwrap();
+    m.splice(at..at, entry);
+    let load = m.iter().position(|&op| op == (4 << 16) | 61).unwrap();
+    m[load + 3] = 27;
+    m.splice(load..load, ins(83, &[7, 27, 20])); // copy a pointer to the vec4
+    let chain = m.iter().position(|&op| op == (5 << 16) | 65).unwrap();
+    m[chain + 3] = 27;
+    m[chain + 8] = 29;
+    m.splice(chain + 5..chain + 5, ins(83, &[8, 28, 24])); // copy the component pointer
+    m.splice(chain + 9..chain + 9, ins(65, &[8, 29, 28])); // keep the scalar through an empty chain
+    modules::validate(&m, "vulkan1.1");
+    let out = vin_retype(&m, 0, 1 | 1 << 16).unwrap();
+    modules::validate(&out, "vulkan1.1");
+    assert_eq!(
+        count(&out, 111),
+        2,
+        "both loads convert signed inputs to float"
+    );
+    assert_eq!(count(&out, 83), 2);
 }
