@@ -350,7 +350,7 @@ static void use(tex_t *x) {   // the first use
     if (!im) for (vka_img *o = x->mem ? live_first(x->mem, &k) : NULL; o && !im; o = live_next(o, x->mem, &k)) if (!o->par && !memcmp(&o->d, &x->d, sizeof o->d) && below(4)) im = o, o->refs++;   // shared
     if (!im) {
         im = make_image(x);
-        pn_tex_live_add(&g_tc.live, im, im->mem);
+        live_add(im);
         made(im);
     }
     pn_tex_map_put(&g_tc.images, x->serial, im);
@@ -572,7 +572,7 @@ static void whole_writes(void) {
         if (i == 1) continue;
         vka_img *im = make_image(&t[i]);
         im->m.z = 0, im->f.kind = 0, im->inited = 1, im->is_video = im->rsc = 0, im->base = 0, im->tf = 0;
-        pn_tex_live_add(&g_tc.live, im, im->mem), pn_tex_map_put(&g_tc.images, t[i].serial, im);
+        live_add(im), pn_tex_map_put(&g_tc.images, t[i].serial, im);
     }
     vka_img *im = image_of(&t[0]);
     if (!still_the_gpus(&t[0], &t[0], part, 0) || im->rw_pend) abort();
