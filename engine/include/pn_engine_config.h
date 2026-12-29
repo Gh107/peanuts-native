@@ -1817,10 +1817,6 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) vpool_spill;
     /**
-     * DM_VK_UB_SLOT_MEMO remembers the last uniform buffer ranges per stage and register (default off).
-     */
-    PN_ATOMIC(bool) ub_slot_memo;
-    /**
      * `DM_VK_MEMU_ARG_ALIGN`: use the 16-byte aligned copy of indirect mesh dispatch arguments (default `true`).
      */
     PN_ATOMIC(bool) memu_arg_align;
