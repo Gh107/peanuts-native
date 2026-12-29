@@ -753,6 +753,17 @@ void pn_nvn_dp_put(const void *pool,
                    int32_t samp_base);
 
 /**
+ * Allocate the next live object serial.
+ */
+uint64_t nvn_new_serial(void);
+
+/**
+ * Replayed objects retain their captured serials. A lower or concurrent floor
+ * must never roll the sequence back across a live allocation.
+ */
+void nvn_serial_floor(uint64_t serial);
+
+/**
  * The answer to `nvnDeviceGetInteger`; `second`: the sdk was built for the Switch 2.
  */
 struct PnNvnDeviceAnswer pn_nvn_device_info(uint32_t item, bool second);

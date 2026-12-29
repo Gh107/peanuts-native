@@ -5,6 +5,23 @@
 
 use crate::generation::{Device, Generation, RUN_TIME};
 use rt_config::log::log;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+// All NVN objects share this sequence, including queues, programs and textures.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// Allocate the next live object serial.
+#[unsafe(no_mangle)]
+pub extern "C" fn nvn_new_serial() -> u64 {
+    SERIAL.fetch_add(1, SeqCst).wrapping_add(1)
+}
+
+/// Replayed objects retain their captured serials. A lower or concurrent floor
+/// must never roll the sequence back across a live allocation.
+#[unsafe(no_mangle)]
+pub extern "C" fn nvn_serial_floor(serial: u64) {
+    SERIAL.fetch_max(serial, SeqCst);
+}
 
 /// The newest GPU code the shader translation takes. The items describe the code the host can translate, not the linked
 /// SDK's driver: precompiled shaders can come from a newer compiler. ASTRAL CHAIN links SDK 6.4 but its `hwfillcolor.vso`
@@ -123,6 +140,28 @@ pub extern "C" fn pn_nvn_gpu_code(own: PnNvnVersion) -> PnNvnVersion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captured_serials_and_parallel_allocations_share_one_sequence() {
+        assert_eq!(nvn_new_serial(), 1);
+        nvn_serial_floor(1 << 40);
+        nvn_serial_floor(7);
+        let mut serials = std::thread::scope(|scope| {
+            let workers = [(); 4]
+                .map(|()| scope.spawn(|| (0..64).map(|_| nvn_new_serial()).collect::<Vec<_>>()));
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        serials.sort_unstable();
+        assert_eq!(
+            serials,
+            (1..=256).map(|i| (1 << 40) + i).collect::<Vec<_>>()
+        );
+        nvn_serial_floor(1 << 40);
+        assert_eq!(nvn_new_serial(), (1 << 40) + 257);
+    }
 
     fn value(item: u32, second: bool) -> i32 {
         pn_nvn_device_info(item, second).value

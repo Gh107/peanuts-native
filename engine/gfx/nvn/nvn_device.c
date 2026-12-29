@@ -1,8 +1,5 @@
 // NVN device: initialization, the API version and device info, handles, window origin and depth mode, timestamps, object serials
 #include "nvn_internal.h"
-static _Atomic uint64_t g_serial;
-uint64_t nvn_new_serial(void) { return ++g_serial; }
-void nvn_serial_floor(uint64_t s) { uint64_t c = atomic_load(&g_serial); while (c < s && !atomic_compare_exchange_weak(&g_serial, &c, s)) {} }
 
 // ---------- Device ----------
 NVN(nvnDeviceBuilderSetDefaults, void, NVNdeviceBuilder *b) { memset(b, 0, sizeof(dev_builder_t)); }
