@@ -615,9 +615,120 @@ pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnTextureViewCompare" => view::compare,
 };
 
+/// View origin and destination strides for ReadTexels and ReadTexelsStrided.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnNvnTexelRead {
+    pub level: u32,
+    pub layer: u32,
+    pub row: usize,
+    pub image: usize,
+}
+
+/// A zero stride requests tightly packed storage. A supplied row stride also sets the
+/// default image stride, counting whole block rows even for a partial edge.
+///
+/// # Safety
+/// A non-null view must have readable flags and any fields selected by them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_texel_read(
+    format: c_int,
+    view: *const PnNvnTextureView,
+    width: i32,
+    height: i32,
+    row: usize,
+    image: usize,
+) -> PnNvnTexelRead {
+    let (bytes, bw, bh) = rt_texture::format::nvn_block(format);
+    let row = if row == 0 {
+        let bw = i32::from(bw.max(1));
+        let blocks = (width.wrapping_add(bw - 1) / bw) as u32;
+        blocks.wrapping_mul(u32::from(bytes)) as usize
+    } else {
+        row
+    };
+    let image = if image == 0 {
+        let bh = u32::from(bh.max(1));
+        let rows = (height as u32).wrapping_add(bh - 1) / bh;
+        row.wrapping_mul(rows as usize)
+    } else {
+        image
+    };
+    let mut read = PnNvnTexelRead {
+        level: 0,
+        layer: 0,
+        row,
+        image,
+    };
+    if !view.is_null() {
+        // SAFETY: only the fields requested by the view are read.
+        unsafe {
+            if (*view).set & View::LEVELS != 0 {
+                read.level = u32::from((*view).base_level);
+            }
+            if (*view).set & View::LAYERS != 0 {
+                read.layer = u32::from((*view).min_layer);
+            }
+        }
+    }
+    read
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texel_reads_use_block_rows_and_only_the_requested_view_fields() {
+        let mut view = View {
+            base_level: 5,
+            min_layer: 300,
+            set: View::LEVELS,
+            ..View::default()
+        };
+        // SAFETY: all calls name this local view or no view.
+        unsafe {
+            assert_eq!(
+                pn_nvn_texel_read(0x25, std::ptr::null(), 7, 3, 0, 0),
+                PnNvnTexelRead {
+                    level: 0,
+                    layer: 0,
+                    row: 28,
+                    image: 84
+                }
+            );
+            // ASTC 5x4: 11x5 covers three blocks in each of two rows.
+            assert_eq!(
+                pn_nvn_texel_read(0x7a, &view, 11, 5, 0, 0),
+                PnNvnTexelRead {
+                    level: 5,
+                    layer: 0,
+                    row: 48,
+                    image: 96
+                }
+            );
+            view.set = View::LAYERS;
+            assert_eq!(
+                pn_nvn_texel_read(0x7a, &view, 11, 5, 64, 0),
+                PnNvnTexelRead {
+                    level: 0,
+                    layer: 300,
+                    row: 64,
+                    image: 128
+                }
+            );
+            view.set |= View::LEVELS;
+            assert_eq!(
+                pn_nvn_texel_read(0x7a, &view, 11, 5, 0, 512),
+                PnNvnTexelRead {
+                    level: 5,
+                    layer: 300,
+                    row: 48,
+                    image: 512
+                }
+            );
+        }
+    }
 
     #[test]
     fn a_compressible_targets_padding_is_the_games_alone() {

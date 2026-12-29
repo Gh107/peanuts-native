@@ -85,12 +85,9 @@ NVN(nvnTextureGetTextureAddress, NVNtextureAddress, const NVNtexture *t) {
 }
 // CPU texture read (NVN ReadTexels): for packaged textures the pool memory is the ground truth (de-layout and read directly); GPU-written textures are read back from the Vulkan image (vka_tex_sync.c gpb_read_texels)
 static void read_texels(const tex_t *o, const view_t *v, const NVNcopyRegion *r, uint8_t *dst, ptrdiff_t row, ptrdiff_t img) {
-    int bw, bh, bpb = nvn_fmt_bpb(o->d.format, &bw, &bh);
-    uint32_t wb = (uint32_t)((r->width + bw - 1) / bw) * bpb, hb = (uint32_t)(r->height + bh - 1) / bh;
-    if (!row) row = wb;
-    if (!img) img = row * hb;
-    unsigned level = v && v->set_levels ? (unsigned)v->base_level : 0, layer0 = v && v->set_layers ? (unsigned)v->min_layer : 0;
-    gpb_read_texels(o, level, layer0, r, dst, (size_t)row, (size_t)img);
+    PnNvnTexelRead read = pn_nvn_texel_read(o->d.format, (const PnNvnTextureView *)v,
+                                            r->width, r->height, (size_t)row, (size_t)img);
+    gpb_read_texels(o, read.level, read.layer, r, dst, read.row, read.image);
 }
 NVN(nvnTextureReadTexels, void, const NVNtexture *t, const NVNtextureView *v, const NVNcopyRegion *r, void *dst) {
     read_texels(CTX(t), (const view_t *)v, r, dst, 0, 0);
