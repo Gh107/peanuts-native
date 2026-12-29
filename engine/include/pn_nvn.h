@@ -341,10 +341,6 @@ typedef struct PnNvnFrameHost {
  */
 typedef struct PnNvnPoolPlacement {
     /**
-     * A virtual pool needs its own address range until its first mapping.
-     */
-    bool reserve;
-    /**
      * Only non-virtual shader pools participate in deferred placement.
      */
     bool track_shader;
