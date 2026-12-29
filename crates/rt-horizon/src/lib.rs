@@ -89,6 +89,10 @@ pub mod fps_memory;
 pub mod fps_rows;
 pub mod fs_paths;
 pub mod gamepad;
+/// cbindgen:ignore
+#[cfg(all(test, unix, not(target_os = "android")))]
+#[path = "host_os/glslc.rs"]
+mod glslc;
 pub mod haptics;
 pub mod hipc;
 #[cfg(unix)]

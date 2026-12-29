@@ -376,6 +376,11 @@ pub fn det_clock_step() -> u64 {
     })
 }
 
+/// `DM_GLSLC_CAPTURE`: the folder for the shaders a game compiles at run time (`rt-horizon` `host_os/glslc.rs`).
+pub fn glslc_capture() -> Option<&'static CStr> {
+    pn_env_get("DM_GLSLC_CAPTURE")
+}
+
 /// `DM_GAME_ENV`: what the game's own `getenv` answers, in place of the profile's `game_env` (`rt-horizon` `host_os`).
 pub fn game_env() -> Option<&'static CStr> {
     pn_env_get("DM_GAME_ENV")

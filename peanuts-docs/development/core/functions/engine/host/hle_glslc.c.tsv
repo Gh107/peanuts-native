@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(glslcCompile)			moved	crates/rt-horizon/src/host_os/glslc.rs::compile	crates/rt-horizon/src/host_os/glslc.rs::capture_output	Runtime GLSLC
+function	capture			moved	crates/rt-horizon/src/host_os/glslc.rs::capture	crates/rt-horizon/src/host_os/glslc.rs::capture_output	Runtime GLSLC
+function	dm_glslc_gpu_code			moved	crates/rt-horizon/src/host_os/glslc.rs::dm_glslc_gpu_code	crates/rt-horizon/src/host_os/glslc.rs::gpu_version	Runtime GLSLC
