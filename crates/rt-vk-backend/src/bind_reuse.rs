@@ -1924,7 +1924,7 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
                 }
                 p.layout = layout;
                 p.count = n;
-                for i in 0..n {
+                for (i, slot) in p.words.iter_mut().enumerate().take(n) {
                     let w = &*w_arr.add(i);
                     if w.descriptor_count != 1 {
                         c.invalidate_push(i32::from(compute));
@@ -1933,7 +1933,7 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
                     }
                     let e = pack_one_vk(w, *dim_arr.add(i));
                     let [w1, w2, w3] = e.payload_words();
-                    p.words[i] = [e.meta_word(), w1, w2, w3];
+                    *slot = [e.meta_word(), w1, w2, w3];
                 }
                 c.stats.push_push_all += 1;
                 c.stats.push_push_win += 1;
@@ -1943,7 +1943,7 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
             let max_delta = if delta_enabled { n } else { 0 };
             let mut same_meta = true;
             let mut changed = 0usize;
-            for i in 0..n {
+            for (i, prev) in p.words.iter_mut().enumerate().take(n) {
                 let w = &*w_arr.add(i);
                 if w.descriptor_count != 1 {
                     c.invalidate_push(i32::from(compute));
@@ -1953,7 +1953,6 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
                 let e = pack_one_vk(w, *dim_arr.add(i));
                 let [w1, w2, w3] = e.payload_words();
                 let cur = [e.meta_word(), w1, w2, w3];
-                let prev = &mut p.words[i];
                 if *prev == cur {
                     continue;
                 }

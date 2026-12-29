@@ -2817,10 +2817,7 @@ mod tests {
                         seen_begin = true;
                         return true;
                     }
-                    if ev.starts_with("state:") && phase == 0 {
-                        return false;
-                    }
-                    true
+                    !(ev.starts_with("state:") && phase == 0)
                 })
                 .collect()
         };
