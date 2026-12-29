@@ -126,7 +126,6 @@ static int draws_on(void) {
 int vka_draw_texture_on(void) {
     return g_force_draws || (DRAW_LIVE_BOOL(draw_texture, 0) && draws_on());
 }
-// ---------- State ----------
 // What the state records do to it, and its defaults: crates/rt-vk-backend (state.rs), which reads and writes a vka_dstate in place up to its program bindings
 #define STATE_AT(f) (offsetof(PnVkbState, f) == offsetof(vka_dstate, f))
 _Static_assert(STATE_AT(blend) && STATE_AT(color) && STATE_AT(chmask) && STATE_AT(ms) && STATE_AT(poly) && STATE_AT(ds) && STATE_AT(attr) && STATE_AT(nattr) && STATE_AT(stream)
@@ -392,6 +391,7 @@ void vka_ub_flush(void) {
 // Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their
 // compute path run (their look-ahead reads memory before the draw's own test)
 void vka_ub_flush_before(uint32_t op, const void *a) {
+    if (!UB.q.n) return;
     int draw = op == OP_DRAW_IDX || (op == OP_DRAW && ((const p_draw *)a)->prim != NVN_PRIM_MESH);
     if (draw && !V.mesh && !V.memu && pn_rg_rule_on(g_rg_rules, PN_RG_RULE_B2_UB_KEEP))
         return;
@@ -1432,13 +1432,14 @@ static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBuffer
 }
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
 enum { DM_WAYS = 8 };   // per-submission memo for c0/c2/push/gmem (DM_VK_DRV_MEMO, default 1; indirect bypasses)
-static struct { int valid; uint64_t use; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3][DM_WAYS];   // k: what the bytes were filled from (drv_key)
+static struct { int valid; uint64_t use; vka_span s; uint64_t k[3]; } g_dm_h[VKA_NSTAGE][3][DM_WAYS];   // k: what the bytes were filled from (drv_key)
+static uint8_t g_dm_b[VKA_NSTAGE][3][DM_WAYS][DMSH_DRV_SIZE];
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp, g_dm_use;
 static void drv_memo_reset(void) {
-    for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) for (int w = 0; w < DM_WAYS; w++) g_dm[st][b][w].valid = 0;
+    for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) for (int w = 0; w < DM_WAYS; w++) g_dm_h[st][b][w].valid = 0;
     g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0;
     g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1);
     pn_vkb_bind_reuse_reset();
@@ -1456,7 +1457,7 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     int bi_ = bank == 0 ? 0 : bank == 2 ? 1 : bank == DMSH_PUSH_BANK ? 2 : -1;
     if (g_drv_memo && bi_ >= 0 && !(bank == 0 && c0) && sz <= DMSH_DRV_SIZE) {
         static uint8_t tmp[DMSH_DRV_SIZE];
-        typeof(g_dm[0][0][0]) *ms = g_dm[st][bi_], *vic = &ms[0];
+        typeof(g_dm_h[0][0][0]) *ms = g_dm_h[st][bi_], *vic = &ms[0];
         uint64_t key[3]; drv_key(d, st, bi_, pool, key);
         if (g_drv_stamp && (st != 5 || bi_ == 1)) for (int w = 0; w < DM_WAYS; w++) if (ms[w].valid && !memcmp(ms[w].k, key, sizeof key)) {
             ms[w].use = ++g_dm_use; g_dm_hit++; g_dm_stamp++;
@@ -1464,14 +1465,14 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
         }
         vka_drv_fill(&d->b, st, bank, pool, tmp);
         for (int w = 0; w < DM_WAYS; w++) {
-            if (ms[w].valid && !memcmp(ms[w].b, tmp, sz)) {
+            if (ms[w].valid && !memcmp(g_dm_b[st][bi_][w], tmp, sz)) {
                 memcpy(ms[w].k, key, sizeof key); ms[w].use = ++g_dm_use; g_dm_hit++;
                 *bi = (VkDescriptorBufferInfo){ms[w].s.buf, ms[w].s.off, sz}; return 1;
             }
             if (!ms[w].valid || (vic->valid && ms[w].use < vic->use)) vic = &ms[w];
         }
         if (!vka_scratch(sz, V.ub_align, &s)) return 0;
-        memcpy(s.ptr, tmp, sz); memcpy(vic->b, tmp, sz); memcpy(vic->k, key, sizeof key);
+        memcpy(s.ptr, tmp, sz); memcpy(g_dm_b[st][bi_][vic - ms], tmp, sz); memcpy(vic->k, key, sizeof key);
         vic->s = s; vic->use = ++g_dm_use; vic->valid = 1; g_dm_miss++;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz};
         return 1;
@@ -1881,7 +1882,7 @@ static int csa_find(uint16_t binding, uint16_t elem, VkImageView *v, VkFormat *f
 }
 // PEANUTS end
 static int tbuf_ssbo_desc(const vka_shader *sh, const vka_res *r, VkDescriptorBufferInfo *bi) {
-    int tm = DRAW_LIVE_I32(tbuf_mode, 1);
+    int tm = g_tbuf_mode;
     if (!tm || tm == 2 || !r->tid) return 0;
     uint64_t addr = 0, bytes = 0; VkFormat f; uint32_t texel;
     int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
@@ -2040,7 +2041,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             // PEANUTS: a buffer texture bound to a texel buffer slot is a view of its elements in guest memory, this fork's first (tbuf_view: the CPU's copy of a small read-only
             // buffer, a copy the GPU makes of one it wrote, an offset the device cannot view in place); upstream's view in place (vka_tbuf_view) where that has none to give
             // and for a texture record. No texture or no view reads as a null texel buffer (zeros)
-            int tm = DRAW_LIVE_I32(tbuf_mode, 1), tb = tm && !(storage && tm == 2);   // PEANUTS: upstream's switch holds for this fork's view too (0: none bound, 2: none written)
+            int tm = g_tbuf_mode, tb = tm && !(storage && tm == 2);   // PEANUTS: upstream's switch holds for this fork's view too (0: none bound, 2: none written)
             VkBufferView bv = tb && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_IMG) && r[i].tid ? tbuf_view(sh, r[i].tid, &r[i], storage) : VK_NULL_HANDLE;   // PEANUTS
             if (!bv && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid) bv = vka_tbuf_view(r[i].tid, storage);
             if (!bv && !g_has_null) { VRED_ONCE("an unbound texel buffer and no null descriptors: the draw is skipped"); g_skip_dev[PN_VKB_SKIP_FEATURE]++; return 0; }
@@ -2278,9 +2279,8 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
             else all_cached = 0;
         } else {
             all_cached = 0;
-            uint64_t pf_seq = vka_tex_gw_other() ^ (((g_ub_flush_epoch << 16) | (uint64_t)(uint16_t)UB.q.n) * 0x9e3779b97f4a7c15ull);
             if (st == 5 && bp == VK_PIPELINE_BIND_POINT_COMPUTE && (g_wk.pool[5] & VKA_POOL_READS))
-                pn_vkb_pool_prefetch_compute(g_cb, (const PnVkbRes *)g_wk.r[5], (uint32_t)n, vka_retire_fence(), pf_seq, d->b.push[1], DMSH_PUSH_SIZE, vka_tex_gw_read, cs_make_view_cb);
+                pn_vkb_pool_prefetch_compute(g_cb, (const PnVkbRes *)g_wk.r[5], (uint32_t)n, vka_retire_fence(), vka_tex_gw_other(), d->b.push[1], DMSH_PUSH_SIZE, vka_tex_gw_read, cs_make_view_cb);
             if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
         }
     }
@@ -3164,7 +3164,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (PC.bar && rt_same(rt, has_rt, &PC.rt, 1) && pc_read(rt, sh, d)) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); if (!g_cb) { g_skipped++; return; } }   // clears a game barrier came after wait for this draw's pass, and it reads a target: they are made first, so the pass begins once, with its targets loaded
     if (same_targets && ((R.bar_pending && bar_hazard(sh, d)) || (R.clr_bar && att_read(sh, d, 0)))) { g_bar_late++; vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     if (DRAW_LIVE_I32(ub_stats_ms, 0) > 0) pn_vkb_ub_stats(&g_ubs, &g_ubs_ov_calls, &g_ubs_ov_scan);   // PEANUTS: DM_VK_UB_STATS
-    int ub_keep = UB.q.n && (pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP) || tail_holds());   // B2: updates deferred past a pass end meet a draw of another pass too
+    int ub_keep = UB.q.n && (pn_rg_rule_on(g_rg_rules, PN_RG_RULE_B2_UB_KEEP) || tail_holds());   // B2: updates deferred past a pass end meet a draw of another pass too
     if ((same_targets || ub_keep) && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) {   // PEANUTS: bounded draw ranges
         if (R.on) vka_rp_end_why(same_targets ? PN_RG_END_UB_HAZARD : PN_RG_END_TARGETS);
         same_targets = 0;

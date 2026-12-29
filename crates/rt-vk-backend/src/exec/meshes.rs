@@ -126,6 +126,8 @@ const TEX1_NOBASE: i32 = 0x100;
 
 /// Last submission seen by `PnVkbMeshHost::before`, shared with the fast-exit check in `pn_vkb_mesh_before_draw`.
 static MESH_SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Last submission seen by `Copies::before`, shared with the fast-exit check in `pn_vkb_mesh_before_draw`.
+static COPIES_SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// What the look needs of the replay beside the clears' and the copies' callbacks.
 #[repr(C)]
@@ -449,6 +451,7 @@ impl Copies {
     fn before(&mut self, x: &Copying<'_>, host: &PnVkbMeshHost, d: &PnVkbMeshDraw) {
         if self.submission != d.submission {
             self.submission = d.submission;
+            COPIES_SUBMISSION.store(d.submission, Relaxed);
             COPIES_HOLD.store(false, Relaxed);
         }
         // SAFETY: null or the draw.
@@ -561,12 +564,15 @@ struct DrawRec {
 struct BatchLog {
     states: Vec<StateRec>,
     draws: Vec<DrawRec>,
+    /// True when any recorded state op can affect both task and mesh phases (other than `OP_BIND_PROGRAM`).
+    shared_dirty: bool,
 }
 
 impl BatchLog {
     fn clear(&mut self) {
         self.states.clear();
         self.draws.clear();
+        self.shared_dirty = false;
     }
 }
 
@@ -577,6 +583,7 @@ thread_local! {
         RefCell::new(BatchLog {
             states: Vec::new(),
             draws: Vec::new(),
+            shared_dirty: false,
         })
     };
 }
@@ -611,19 +618,22 @@ impl PnVkbMeshHost {
     }
 
     /// Replays `BATCH_TASK` or `BATCH_RUN` from the exact state ops and accepted draws recorded during `BATCH_ADD`.
-    fn replay_phase(&self, phase: c_int, log: &BatchLog) {
+    /// When `reset_state` is false, `g_memu_st` already holds the initial queue state (untouched by prior phases for this stage).
+    fn replay_phase(&self, phase: c_int, log: &BatchLog, reset_state: bool) {
         let want: u8 = match phase {
             BATCH_TASK => STAGE_MASK_TASK,
             BATCH_RUN => STAGE_MASK_MESH,
             _ => STAGE_MASK_BOTH,
         };
         let mut state_at = 0usize;
-        // SAFETY: on the replay thread.
-        unsafe { (self.state_begins)() };
+        if reset_state {
+            // SAFETY: on the replay thread.
+            unsafe { (self.state_begins)() };
+        }
         for dr in &log.draws {
             let end = dr.state_end as usize;
             for st in &log.states[state_at..end] {
-                if st.stage_mask & want != 0 {
+                if st.op != OP_BIND_PROGRAM && st.stage_mask & want != 0 {
                     // SAFETY: immutable command-list payload met during `BATCH_ADD`.
                     unsafe { (self.state_takes)(st.op, st.payload) };
                 }
@@ -670,8 +680,6 @@ impl PnVkbMeshHost {
             Walk::Phase(BATCH_RUN) => STAGE_MASK_MESH,
             _ => STAGE_MASK_BOTH,
         };
-        #[cfg(not(test))]
-        let want: u8 = STAGE_MASK_BOTH;
         let mut look = Look::from(self, d);
         while let Some(r) = look.record() {
             if r.op == OP_BARRIER && crosses && r.size >= 8 {
@@ -737,8 +745,10 @@ impl PnVkbMeshHost {
                                     unsafe { (self.state_begins)() };
                                     if let Some(l) = log.as_deref() {
                                         for st in &l.states {
-                                            // SAFETY: immutable command-list payload met earlier in this walk.
-                                            unsafe { (self.state_takes)(st.op, st.payload) };
+                                            if st.op == OP_BIND_PROGRAM {
+                                                // SAFETY: immutable command-list payload met earlier in this walk.
+                                                unsafe { (self.state_takes)(st.op, st.payload) };
+                                            }
                                         }
                                     }
                                     started = true;
@@ -778,11 +788,21 @@ impl PnVkbMeshHost {
                 && !is_any
                 && let Some(stage_mask) = memu_state_stage_mask(&r)
             {
-                if started && (stage_mask & want) != 0 {
+                let forward = match how {
+                    Walk::AddLazy => r.op == OP_BIND_PROGRAM,
+                    #[cfg(test)]
+                    Walk::Any => false,
+                    #[cfg(test)]
+                    Walk::Phase(_) => (stage_mask & want) != 0,
+                };
+                if started && forward {
                     // SAFETY: a state record's payload.
                     unsafe { (self.state_takes)(r.op, r.payload()) };
                 }
                 if let Some(l) = log.as_deref_mut() {
+                    if stage_mask == STAGE_MASK_BOTH && r.op != OP_BIND_PROGRAM {
+                        l.shared_dirty = true;
+                    }
                     l.states.push(StateRec {
                         op: r.op,
                         stage_mask,
@@ -821,10 +841,12 @@ impl PnVkbMeshHost {
         }
         let has_task = self.all(BATCH_SETUP) != 0;
         if has_task {
-            self.replay_phase(BATCH_TASK, &guard.0);
+            // `AddLazy` already initialized `g_memu_st` and only mutated program bindings (`bst`/`cprog`/`pown`).
+            self.replay_phase(BATCH_TASK, &guard.0, false);
             self.all(BATCH_DISTRIBUTE);
         }
-        self.replay_phase(BATCH_RUN, &guard.0);
+        // Only reset `g_memu_st` if `BATCH_TASK` actually ran and mutated shared pool/push/short-record state.
+        self.replay_phase(BATCH_RUN, &guard.0, has_task && guard.0.shared_dirty);
         self.all(BATCH_END);
         pn_vkb_work_ends(PN_VKB_WORK_MEMU, began);
     }
@@ -873,19 +895,21 @@ impl PnVkbMeshHost {
 pub unsafe extern "C" fn pn_vkb_mesh_before_draw(d: *const PnVkbMeshDraw) {
     // SAFETY: as documented.
     let d = unsafe { &*d };
-    if d.compute {
-        // Fast-exit hot non-mesh covered draws before acquiring `copying()` host OnceLocks.
-        // SAFETY: on the replay thread, `d.covered` is valid and `d.draw` is null or a `PDraw`.
-        unsafe {
-            if MESH_SUBMISSION.load(Relaxed) == d.submission && *d.covered {
-                let is_mesh = d
-                    .draw
-                    .cast::<PDraw>()
-                    .as_ref()
-                    .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH);
-                if !is_mesh {
+    // Fast-exit hot non-mesh draws before acquiring `copying()` host OnceLocks or `COPIES`.
+    // SAFETY: on the replay thread, `d.covered` is valid and `d.draw` is null or a `PDraw`.
+    unsafe {
+        let is_mesh = d
+            .draw
+            .cast::<PDraw>()
+            .as_ref()
+            .is_some_and(|dw| dw.prim == PN_VKB_PRIM_MESH);
+        if !is_mesh {
+            if d.compute {
+                if MESH_SUBMISSION.load(Relaxed) == d.submission && *d.covered {
                     return;
                 }
+            } else if COPIES_SUBMISSION.load(Relaxed) == d.submission && COPIES_HOLD.load(Relaxed) {
+                return;
             }
         }
     }
@@ -2151,7 +2175,7 @@ mod tests {
                 BATCH_END,
             ]
         );
-        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 3);
+        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 1);
         let walks_with_any = WALK_SAME_RT.with(|s| s.borrow().len());
         assert_eq!(walks_with_any, 1);
 
@@ -2182,7 +2206,7 @@ mod tests {
                 BATCH_END,
             ]
         );
-        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 3);
+        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 1);
         let walks_on_mesh = WALK_SAME_RT.with(|s| s.borrow().len());
         assert_eq!(walks_on_mesh, 1);
 
@@ -2211,7 +2235,7 @@ mod tests {
             LOOK_PHASES.with(|p| p.borrow().clone()),
             vec![BATCH_BEGIN, BATCH_ADD, BATCH_SETUP, BATCH_RUN, BATCH_END]
         );
-        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 2);
+        assert_eq!(LOOK_STATE_BEGINS.with(|n| *n.borrow()), 1);
         assert_eq!(WALK_SAME_RT.with(|s| s.borrow().len()), 1);
 
         // Synthetic/corrupt direct mesh draw with record size < 8 does NOT skip Walk::Any,
@@ -2752,10 +2776,19 @@ mod tests {
         };
 
         // Compare `look()` against explicit multi-walk `walk(..., limit)`.
+        // `AddLazy` initializes `g_memu_st` once, forwards only `OP_BIND_PROGRAM`, and omits redundant
+        // `state_begins` resets before `BATCH_TASK` and clean `BATCH_RUN`.
         reset(None);
         host.look(&d_hit);
         let look_events = EVENTS.with(|e| e.borrow().clone());
         assert_eq!(RT_CALLS.with(|c| c.get()), 1);
+        assert_eq!(
+            look_events
+                .iter()
+                .filter(|s| s.as_str() == "state_begins")
+                .count(),
+            1
+        );
 
         reset(None);
         host.all(BATCH_BEGIN);
@@ -2767,9 +2800,33 @@ mod tests {
         host.walk(&d_hit, Walk::Phase(BATCH_RUN), Some(added));
         host.all(BATCH_END);
         let walk_events = EVENTS.with(|e| e.borrow().clone());
-        assert_eq!(look_events, walk_events);
+        let expected_from_walk: Vec<String> = {
+            let mut phase = -1;
+            let mut seen_begin = false;
+            walk_events
+                .into_iter()
+                .filter(|ev| {
+                    if let Some(p) = ev.strip_prefix("all:") {
+                        phase = p.parse().unwrap_or(-1);
+                        return true;
+                    }
+                    if ev == "state_begins" {
+                        if seen_begin {
+                            return false;
+                        }
+                        seen_begin = true;
+                        return true;
+                    }
+                    if ev.starts_with("state:") && phase == -1 {
+                        return false;
+                    }
+                    true
+                })
+                .collect()
+        };
+        assert_eq!(look_events, expected_from_walk);
 
-        // 3. Refusing draw 0 in BATCH_ADD runs state_begins + leading states once, records no stop, skips rest.
+        // 3. Refusing draw 0 in BATCH_ADD runs state_begins once, skips non-program states, records no stop, skips rest.
         stops = [0u64; 10];
         reset(Some((BATCH_ADD, 0)));
         host.look(&PnVkbMeshDraw {
@@ -2782,13 +2839,11 @@ mod tests {
             vec![
                 "all:0".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:{t10}"),
-                format!("state:{OP_BIND_TEX}:{t20}"),
-                "batch:1:0:1:1:st=2:p=true".to_string(),
+                "batch:1:0:1:1:st=0:p=true".to_string(),
             ]
         );
 
-        // 4. Refusing draw 1 in BATCH_ADD records STOP_REFUSED and replays only draw 0 in TASK/RUN (stage-filtered).
+        // 4. Refusing draw 1 in BATCH_ADD records STOP_REFUSED and replays only draw 0 in TASK/RUN (stage-filtered, 1 state_begins).
         stops = [0u64; 10];
         reset(Some((BATCH_ADD, 1)));
         host.look(&PnVkbMeshDraw {
@@ -2801,17 +2856,12 @@ mod tests {
             vec![
                 "all:0".to_string(),
                 "state_begins".to_string(),
-                format!("state:{OP_BIND_UBO}:{t10}"),
-                format!("state:{OP_BIND_TEX}:{t20}"),
-                "batch:1:0:1:1:st=2:p=true".to_string(),
-                format!("state:{OP_BIND_SSBO}:{t30}"),
-                "batch:1:1:1:1:st=3:p=true".to_string(),
+                "batch:1:0:1:1:st=0:p=true".to_string(),
+                "batch:1:1:1:1:st=0:p=true".to_string(),
                 "all:2".to_string(),
-                "state_begins".to_string(),
                 format!("state:{OP_BIND_UBO}:{t10}"),
                 "batch:3:0:1:1:st=1:p=true".to_string(),
                 "all:4".to_string(),
-                "state_begins".to_string(),
                 format!("state:{OP_BIND_TEX}:{t20}"),
                 "batch:5:0:1:1:st=1:p=true".to_string(),
                 "all:6".to_string(),
@@ -3110,15 +3160,132 @@ mod tests {
                 rc: 0,
                 state_end: 4,
             }],
+            shared_dirty: true,
         };
 
         PHASE_TAGS.with(|v| v.borrow_mut().clear());
-        host.replay_phase(BATCH_TASK, &log);
+        host.replay_phase(BATCH_TASK, &log, false);
         assert_eq!(PHASE_TAGS.with(|v| v.borrow().clone()), vec![101, 103, 104]);
 
         PHASE_TAGS.with(|v| v.borrow_mut().clear());
-        host.replay_phase(BATCH_RUN, &log);
+        host.replay_phase(BATCH_RUN, &log, true);
         assert_eq!(PHASE_TAGS.with(|v| v.borrow().clone()), vec![102, 103, 104]);
+    }
+
+    #[test]
+    fn shared_dirty_resets_state_only_when_task_runs_and_skips_bind_program() {
+        thread_local! {
+            static SEQ: RefCell<Vec<(c_int, u32)>> = const { RefCell::new(Vec::new()) };
+            static CUR_PHASE: std::cell::Cell<c_int> = const { std::cell::Cell::new(BATCH_ADD) };
+            static SETUP_HAS_TASK: std::cell::Cell<c_int> = const { std::cell::Cell::new(1) };
+        }
+        unsafe extern "C" fn s_begin() {
+            SEQ.with(|v| v.borrow_mut().push((CUR_PHASE.get(), 0)));
+        }
+        unsafe extern "C" fn s_take(op: u32, _: *const c_void) {
+            SEQ.with(|v| v.borrow_mut().push((CUR_PHASE.get(), op)));
+        }
+        unsafe extern "C" fn s_batch(
+            phase: c_int,
+            _: *const c_void,
+            _: *const u8,
+            _: c_int,
+            _: c_int,
+            _: c_int,
+        ) -> c_int {
+            CUR_PHASE.set(phase);
+            if phase == BATCH_SETUP {
+                SETUP_HAS_TASK.get()
+            } else {
+                1
+            }
+        }
+        let host = PnVkbMeshHost {
+            no_record: stub_no_rec,
+            read: stub_read,
+            state_begins: s_begin,
+            state_takes: s_take,
+            batch: s_batch,
+            has: stub_has,
+            reached: stub_reached,
+            split: stub_noop,
+            targets_same: None,
+        };
+        let mut stream = Vec::new();
+        push_rec(&mut stream, OP_BIND_PROGRAM, &[0u64, 0u64]);
+        push_rec(&mut stream, OP_SET_TEX_POOL, &0u64);
+        push_rec(&mut stream, OP_DRAW, &mesh_draw_rec(1));
+        stream.extend_from_slice(&OP_END.to_ne_bytes());
+        stream.extend_from_slice(&8u32.to_ne_bytes());
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let d = PnVkbMeshDraw {
+            record: stream.as_ptr(),
+            draw: std::ptr::null(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 7,
+            skip: false,
+            compute: true,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+
+        // With task draws and shared OP_SET_TEX_POOL: AddLazy calls state_begins + OP_BIND_PROGRAM,
+        // BATCH_TASK skips state_begins and OP_BIND_PROGRAM, BATCH_RUN resets state_begins and skips OP_BIND_PROGRAM.
+        SEQ.with(|v| v.borrow_mut().clear());
+        CUR_PHASE.set(BATCH_ADD);
+        SETUP_HAS_TASK.set(1);
+        host.look(&d);
+        let evs = SEQ.with(|v| v.borrow().clone());
+        assert_eq!(evs.iter().filter(|e| e.1 == 0).count(), 2);
+        assert_eq!(evs.iter().filter(|e| e.1 == OP_BIND_PROGRAM).count(), 1);
+        assert_eq!(evs.iter().filter(|e| e.1 == OP_SET_TEX_POOL).count(), 2);
+
+        // Without task draws (BATCH_SETUP == 0): BATCH_RUN skips state_begins even with shared_dirty.
+        SEQ.with(|v| v.borrow_mut().clear());
+        CUR_PHASE.set(BATCH_ADD);
+        SETUP_HAS_TASK.set(0);
+        host.look(&d);
+        let evs_no_task = SEQ.with(|v| v.borrow().clone());
+        assert_eq!(evs_no_task.iter().filter(|e| e.1 == 0).count(), 1);
+        assert_eq!(
+            evs_no_task
+                .iter()
+                .filter(|e| e.1 == OP_SET_TEX_POOL)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn non_mesh_before_draw_fast_exits_when_copies_hold_same_submission() {
+        let _guard = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+        let prev_sub = COPIES_SUBMISSION.swap(42, Relaxed);
+        let prev_hold = COPIES_HOLD.swap(true, Relaxed);
+        let mut covered = false;
+        let mut stops = [0u64; 10];
+        let draw = PDraw {
+            prim: 4, // triangles, non-mesh
+            ..mesh_draw_rec(1)
+        };
+        let d = PnVkbMeshDraw {
+            record: std::ptr::null(),
+            draw: (&raw const draw).cast(),
+            returns: std::ptr::null(),
+            depth: 0,
+            submission: 42,
+            skip: false,
+            compute: false,
+            covered: &mut covered,
+            stops: &mut stops,
+        };
+        // Fast-exit returns before consulting MESHES or locking COPIES.
+        // SAFETY: valid `d` and `draw` pointers; fast-exit does not dereference `record`.
+        unsafe { pn_vkb_mesh_before_draw(&d) };
+        assert!(!covered);
+        COPIES_SUBMISSION.store(prev_sub, Relaxed);
+        COPIES_HOLD.store(prev_hold, Relaxed);
     }
 
     #[test]
