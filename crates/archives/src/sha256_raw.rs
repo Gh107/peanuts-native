@@ -142,16 +142,22 @@ mod hw {
                 let mut m: [uint32x4_t; 4] = core::array::from_fn(|r| {
                     vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(16 * r))))
                 });
-                for r in 0..16 {
-                    let t = vaddq_u32(m[r & 3], vld1q_u32(K.as_ptr().add(4 * r)));
-                    if r < 12 {
-                        let s = vsha256su0q_u32(m[r & 3], m[(r + 1) & 3]);
-                        m[r & 3] = vsha256su1q_u32(s, m[(r + 2) & 3], m[(r + 3) & 3]);
-                    }
-                    let old = abcd;
-                    abcd = vsha256hq_u32(abcd, efgh, t);
-                    efgh = vsha256h2q_u32(efgh, old, t);
+                // Constant indices keep the message schedule in SIMD registers.
+                // LLVM otherwise spills it to the stack inside the round loop.
+                macro_rules! rounds {
+                    ($($r:literal),*) => {$({
+                        let r: usize = $r;
+                        let t = vaddq_u32(m[r & 3], vld1q_u32(K.as_ptr().add(4 * r)));
+                        if r < 12 {
+                            let s = vsha256su0q_u32(m[r & 3], m[(r + 1) & 3]);
+                            m[r & 3] = vsha256su1q_u32(s, m[(r + 2) & 3], m[(r + 3) & 3]);
+                        }
+                        let old = abcd;
+                        abcd = vsha256hq_u32(abcd, efgh, t);
+                        efgh = vsha256h2q_u32(efgh, old, t);
+                    })*};
                 }
+                rounds!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
                 abcd = vaddq_u32(abcd, save0);
                 efgh = vaddq_u32(efgh, save1);
             }

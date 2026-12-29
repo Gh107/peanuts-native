@@ -716,6 +716,18 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
 /// Append each payload at the next 16-byte boundary, including empty files.
 /// The caller validates paths and bounds the file count, sizes and total name length.
 pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
+    let (prefix, offsets) = romfs_layout_aligned(files, 0, |_| 16);
+    (prefix, offsets.into_iter().map(|(index, _)| index).collect())
+}
+
+/// Return (input index, byte offset from the RomFS header) for each payload.
+/// The enclosing image may require alignment relative to its own block origin.
+/// The caller supplies a 16-byte aligned origin and power-of-two alignments >= 16.
+pub fn romfs_layout_aligned(
+    files: &[(&str, u64)],
+    origin: u64,
+    alignment: impl Fn(u64) -> u64,
+) -> (Vec<u8>, Vec<(usize, u64)>) {
     #[derive(Default)]
     struct TreeDir<'a> {
         dirs: BTreeMap<&'a str, TreeDir<'a>>,
@@ -760,7 +772,6 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
         file_offsets: Vec<u32>,
         dir_table_size: u32,
         file_table_size: u32,
-        data_len: u64,
     }
 
     let mut state = BuildState {
@@ -770,7 +781,6 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
         file_offsets: Vec::new(),
         dir_table_size: 0,
         file_table_size: 0,
-        data_len: 0,
     };
 
     fn alloc_dir(
@@ -815,13 +825,11 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
             let foff = state.file_table_size;
             let padded = (fname.len() + 3) & !3;
             state.file_table_size += 0x20 + padded as u32;
-            let aligned_data = (state.data_len + 0xf) & !0xf;
-            state.data_len = aligned_data + size;
             state.file_offsets.push(foff);
             state.raw_files.push(RawFile {
                 parent: parent_off,
                 next_sibling: ROMFS_NONE,
-                data_offset: aligned_data,
+                data_offset: 0,
                 index,
                 size,
                 hash_next: ROMFS_NONE,
@@ -856,7 +864,6 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
         file_offsets,
         dir_table_size,
         file_table_size,
-        ..
     } = state;
 
     let dir_buckets = hash_table_len(dirs.len());
@@ -917,7 +924,11 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
         let p = file_hash_off as usize + i * 4;
         out[p..p + 4].copy_from_slice(&v.to_le_bytes());
     }
-    for (idx, f) in raw_files.iter().enumerate() {
+    let mut end = origin + data_off;
+    for (idx, f) in raw_files.iter_mut().enumerate() {
+        let at = end.next_multiple_of(alignment(f.size));
+        f.data_offset = at - origin - data_off;
+        end = at + f.size;
         let p = file_meta_off as usize + file_offsets[idx] as usize;
         out[p..p + 4].copy_from_slice(&f.parent.to_le_bytes());
         out[p + 4..p + 8].copy_from_slice(&f.next_sibling.to_le_bytes());
@@ -927,5 +938,6 @@ pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
         out[p + 28..p + 32].copy_from_slice(&(f.name.len() as u32).to_le_bytes());
         out[p + 32..p + 32 + f.name.len()].copy_from_slice(f.name.as_bytes());
     }
-    (out, raw_files.into_iter().map(|f| f.index).collect())
+    let offsets = raw_files.into_iter().map(|f| (f.index, data_off + f.data_offset)).collect();
+    (out, offsets)
 }
