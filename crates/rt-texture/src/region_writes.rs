@@ -389,8 +389,18 @@ impl RwInner {
     }
 
     fn overlaps(&self, idx: usize) -> bool {
+        // Bound rectangle comparisons during long WriteTexels bursts (Asterwake 91f97728).
+        // Tiny writes already have a constant-time texel set. Keep them barrier-free even
+        // in a large burst, unless the list of large rectangles itself needs draining.
+        const SCAN_LIMIT: usize = 256;
         let w = &self.queue[idx];
-        if is_small_extent(w.w, w.h) {
+        let small = is_small_extent(w.w, w.h);
+        if self.large_indices.len() >= SCAN_LIMIT
+            || (!small && idx - self.since_barrier >= SCAN_LIMIT)
+        {
+            return true;
+        }
+        if small {
             for dy in 0..w.h {
                 for dx in 0..w.w {
                     let Some(x) = w.x.checked_add(dx as i32) else {
