@@ -605,10 +605,7 @@ mod tests {
         assert_eq!(plan(0x22, true), (false, 2));
         for excluded in [PHYSICAL, VIRTUAL, COMPRESSIBLE] {
             assert_eq!(plan(excluded | 0x22, true), (false, 0));
-            assert_eq!(
-                plan(excluded | SHADER_CODE, true),
-                (excluded != VIRTUAL, 1)
-            );
+            assert_eq!(plan(excluded | SHADER_CODE, true), (excluded != VIRTUAL, 1));
         }
     }
 }
