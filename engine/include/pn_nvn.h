@@ -468,6 +468,16 @@ typedef struct PnNvnSyncHost {
 } PnNvnSyncHost;
 
 /**
+ * View origin and destination strides for ReadTexels and ReadTexelsStrided.
+ */
+typedef struct PnNvnTexelRead {
+    uint32_t level;
+    uint32_t layer;
+    size_t row;
+    size_t image;
+} PnNvnTexelRead;
+
+/**
  * A C string that stays.
  */
 typedef const char *PnNvnName;
@@ -1535,6 +1545,20 @@ uint64_t pn_nvn_sync_known(const PnNvnSync *s);
  * `s` must be null or point to memory of a sync's size.
  */
 int nvn_host_signal_sync(void *s);
+
+/**
+ * A zero stride requests tightly packed storage. A supplied row stride also sets the
+ * default image stride, counting whole block rows even for a partial edge.
+ *
+ * # Safety
+ * A non-null view must have readable flags and any fields selected by them.
+ */
+struct PnNvnTexelRead pn_nvn_texel_read(int format,
+                                        const PnNvnTextureView *view,
+                                        int32_t width,
+                                        int32_t height,
+                                        size_t row,
+                                        size_t image);
 
 /**
  * Resets `b` to NVN defaults while preserving `b.dev`.
