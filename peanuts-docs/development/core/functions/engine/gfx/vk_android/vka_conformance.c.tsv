@@ -3,3 +3,7 @@ function	conf_platform_arch			moved	crates/rt-vk-backend/src/diag/conformance.rs
 function	json_extract_int			moved	crates/rt-vk-backend/src/diag/conformance.rs::number	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	json_extract_str			moved	crates/rt-vk-backend/src/diag/conformance.rs::text	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	rgba8_max_diff			moved	crates/rt-gpu-hal/src/clear_readback.rs::rgba8_max_diff	crates/rt-gpu-hal/tests/clear_readback_tests.rs::rgba8_max_diff_compares_each_channel	
+function	conf_rss_breakdown_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_breakdown	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak
+function	conf_proc_kb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::kb	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
+function	conf_meminfo_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_meminfo	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
+function	conf_rss_hwm_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_peak	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak

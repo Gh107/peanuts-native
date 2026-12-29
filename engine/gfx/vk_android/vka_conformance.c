@@ -147,36 +147,7 @@ static uint64_t conf_mono_ns(void) {
 }
 
 static double conf_rss_mb(void) {
-    FILE *f = fopen("/proc/self/statm", "r");
-    if (!f) return 0.0;
-    unsigned long size_p = 0, res_p = 0;
-    int ok = fscanf(f, "%lu %lu", &size_p, &res_p) == 2;
-    fclose(f);
-    if (!ok) return 0.0;
-    long pg = sysconf(_SC_PAGESIZE);
-    return (double)res_p * (double)(pg > 0 ? pg : 4096) / 1048576.0;
-}
-
-static void conf_rss_breakdown_mb(double *anon_mb, double *file_mb, double *shmem_mb) {
-    double anon = 0.0, file = 0.0, shmem = 0.0;
-    FILE *f = fopen("/proc/self/status", "r");
-    if (f) {
-        char line[128];
-        while (fgets(line, sizeof line, f)) {
-            long val = 0;
-            if (!strncmp(line, "RssAnon:", 8) && sscanf(line + 8, "%ld", &val) == 1) {
-                anon = (double)val / 1024.0;
-            } else if (!strncmp(line, "RssFile:", 8) && sscanf(line + 8, "%ld", &val) == 1) {
-                file = (double)val / 1024.0;
-            } else if (!strncmp(line, "RssShmem:", 9) && sscanf(line + 9, "%ld", &val) == 1) {
-                shmem = (double)val / 1024.0;
-            }
-        }
-        fclose(f);
-    }
-    if (anon_mb) *anon_mb = anon;
-    if (file_mb) *file_mb = file;
-    if (shmem_mb) *shmem_mb = shmem;
+    return pn_vkb_conf_resident(sysconf(_SC_PAGESIZE));
 }
 
 static double conf_temp_c(void) {
@@ -645,12 +616,17 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     for (int i = 0; i < 200; i++) leak_cycle(mem, sz, i & 63 ? NULL : "mem.leak_10k warmup");
     gpb_finish();
     // The warmup's last finish can leave the driver paging its code in (Mali-G615: 11.7 MiB of libGLES_mali.so, racing the snapshot below): wait for file RSS to hold within 64 KiB for 200 ms, at most 1.5 s
-    for (int i = 0, calm = 0; i < 60 && calm < 8; i++) { double f0 = 0.0, f1 = 0.0; conf_rss_breakdown_mb(NULL, &f0, NULL); struct timespec ts = {0, 25000000L}; nanosleep(&ts, NULL); conf_rss_breakdown_mb(NULL, &f1, NULL); calm = (f1 - f0 < 0.0625 && f0 - f1 < 0.0625) ? calm + 1 : 0; }
+    for (int i = 0, calm = 0; i < 60 && calm < 8; i++) {
+        double f0 = pn_vkb_conf_rss_breakdown().file;
+        struct timespec ts = {0, 25000000L};
+        nanosleep(&ts, NULL);
+        double f1 = pn_vkb_conf_rss_breakdown().file;
+        calm = (f1 - f0 < 0.0625 && f0 - f1 < 0.0625) ? calm + 1 : 0;
+    }
 
     uint64_t placed0 = vka_mem_placed_bytes(NULL);
     double rss0 = conf_rss_mb();
-    double anon0 = 0.0, file0 = 0.0, shmem0 = 0.0;
-    conf_rss_breakdown_mb(&anon0, &file0, &shmem0);
+    PnVkbConfRss components0 = pn_vkb_conf_rss_breakdown();
     uint64_t um_n0 = 0, um_kept0 = 0;
     vka_mem_unmap_stats(&um_n0, &um_kept0);
 
@@ -664,12 +640,13 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     conf_unmap(mem, sz);
 
     double rss1 = conf_rss_mb();
-    double anon1 = 0.0, file1 = 0.0, shmem1 = 0.0;
-    conf_rss_breakdown_mb(&anon1, &file1, &shmem1);
+    PnVkbConfRss components1 = pn_vkb_conf_rss_breakdown();
     uint64_t um_n1 = 0, um_kept1 = 0;
     vka_mem_unmap_stats(&um_n1, &um_kept1);
     double drift = rss1 - rss0;
-    double d_anon = anon1 - anon0, d_file = file1 - file0, d_shmem = shmem1 - shmem0;
+    double d_anon = components1.anon - components0.anon;
+    double d_file = components1.file - components0.file;
+    double d_shmem = components1.shmem - components0.shmem;
     uint64_t d_um_n = um_n1 >= um_n0 ? um_n1 - um_n0 : 0;
     uint64_t d_um_kept = um_kept1 >= um_kept0 ? um_kept1 - um_kept0 : 0;
     out->rss_delta_mb = drift;
@@ -1967,33 +1944,6 @@ static conf_status_t run_tex_lone_rt(ANativeWindow *w, conf_res_t *out) { (void)
 static conf_status_t run_gfx_depth_equal(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_EQUAL); }
 static conf_status_t run_pipe_bake_once(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_BAKE); }
 
-static long conf_proc_kb(const char *path, const char *key) {
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char line[128];
-    size_t klen = strlen(key);
-    long kb = -1;
-    while (fgets(line, sizeof line, f)) {
-        if (!strncmp(line, key, klen)) {
-            long val = 0;
-            if (sscanf(line + klen, "%ld", &val) == 1) kb = val;
-            break;
-        }
-    }
-    fclose(f);
-    return kb;
-}
-
-static long conf_meminfo_mb(const char *key) {
-    long kb = conf_proc_kb("/proc/meminfo", key);
-    return kb >= 0 ? kb / 1024L : -1;
-}
-
-static double conf_rss_hwm_mb(void) {
-    long kb = conf_proc_kb("/proc/self/status", "VmHWM:");
-    return kb >= 0 ? (double)kb / 1024.0 : conf_rss_mb();
-}
-
 static void conf_read_soc(char *out, size_t cap) {
     if (!out || !cap) return;
     out[0] = 0;
@@ -2219,9 +2169,10 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     // Always capture HAL probe first (before any vka_init()) so Vulkan 1.1/1.2 and non-placed devices still emit driver_profile
     g_hal_rc = nxhost_vk_hal_probe(g_hal_json, sizeof g_hal_json);
 
-    long ram_total_mb = conf_meminfo_mb("MemTotal:");
-    long ram_available_start_mb = conf_meminfo_mb("MemAvailable:");
-    long swap_total_mb = conf_meminfo_mb("SwapTotal:");
+    PnVkbConfMemInfo meminfo = pn_vkb_conf_meminfo();
+    long ram_total_mb = meminfo.total;
+    long ram_available_start_mb = meminfo.available;
+    long swap_total_mb = meminfo.swap;
     long memory_class_mb = conf_env_long("NX_CONF_MEMORY_CLASS_MB", -1);
     long large_memory_class_mb = conf_env_long("NX_CONF_LARGE_MEMORY_CLASS_MB", -1);
     int low_ram_device = (int)conf_env_long("NX_CONF_LOW_RAM_DEVICE", 0);
@@ -2255,9 +2206,9 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
         conf_status_t raw_st = k_scenarios[i].run(w, &results[i]);
         durations[i] = (double)(conf_mono_ns() - t0) / 1e6;
         double rss_after = conf_rss_mb();
-        double rss_hwm = conf_rss_hwm_mb();
+        double rss_hwm = pn_vkb_conf_rss_peak(sysconf(_SC_PAGESIZE));
         results[i].rss_peak_mb = fmax(rss_hwm, fmax(rss_before, rss_after));
-        results[i].mem_available_end_mb = conf_meminfo_mb("MemAvailable:");
+        results[i].mem_available_end_mb = pn_vkb_conf_meminfo().available;
 
         if (!results[i].path[0]) {
             if (!strcmp(k_scenarios[i].id, "hal.probe")) {
