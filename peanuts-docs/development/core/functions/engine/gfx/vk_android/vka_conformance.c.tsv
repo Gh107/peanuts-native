@@ -7,3 +7,8 @@ function	conf_rss_breakdown_mb			moved	crates/rt-vk-backend/src/diag/conf_memory
 function	conf_proc_kb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::kb	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
 function	conf_meminfo_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_meminfo	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
 function	conf_rss_hwm_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_peak	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak
+function	conf_temp_c			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_temp_c	crates/rt-vk-backend/src/diag/conf_power.rs::first_readable_positive_zone_wins
+function	conf_read_long			moved	crates/rt-vk-backend/src/diag/conf_power.rs::read_number	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
+function	conf_power_w			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_power_w	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
+function	conf_battery_pct			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_battery_pct	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid
+function	conf_battery_charging			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_charging	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid

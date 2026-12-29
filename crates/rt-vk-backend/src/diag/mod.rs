@@ -17,6 +17,7 @@ pub(crate) mod cfmt;
 mod conf_draw;
 mod conf_fill;
 mod conf_memory;
+mod conf_power;
 mod conf_submit;
 mod conformance;
 mod dispatch;

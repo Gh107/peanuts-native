@@ -150,52 +150,6 @@ static double conf_rss_mb(void) {
     return pn_vkb_conf_resident(sysconf(_SC_PAGESIZE));
 }
 
-static double conf_temp_c(void) {
-    for (int z = 0; z < 16; z++) {
-        char path[64], type[48] = "";
-        snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/type", z);
-        FILE *ft = fopen(path, "r");
-        if (!ft) continue;
-        if (!fgets(type, sizeof type, ft)) type[0] = 0;
-        fclose(ft);
-        if (!strstr(type, "gpu") && !strstr(type, "GPU") && !strstr(type, "soc") && !strstr(type, "cpu")) continue;
-        snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/temp", z);
-        FILE *f = fopen(path, "r");
-        if (!f) continue;
-        long mv = 0;
-        int ok = fscanf(f, "%ld", &mv) == 1;
-        fclose(f);
-        if (ok && mv > 0) return mv > 1000 ? (double)mv / 1000.0 : (double)mv;
-    }
-    return 0.0;
-}
-
-static int conf_read_long(const char *path, long long *out) {
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    long long v = 0;
-    int ok = fscanf(f, "%lld", &v) == 1;
-    fclose(f);
-    if (ok) *out = v;
-    return ok;
-}
-
-static double conf_power_w(void) {
-    long long p = 0, cur = 0, volt = 0;
-    if (conf_read_long("/sys/class/power_supply/battery/current_now", &cur) && cur != 0 &&
-        conf_read_long("/sys/class/power_supply/battery/voltage_now", &volt) && volt > 0) {
-        double ca = fabs((double)cur);
-        double va = (double)volt;
-        double amps = ca / 1e6;
-        double volts = va < 20000.0 ? va / 1e3 : va / 1e6;
-        return amps * volts;
-    }
-    if (conf_read_long("/sys/class/power_supply/battery/power_now", &p) && p != 0) {
-        return fabs((double)p) / 1e6;
-    }
-    return 0.0;
-}
-
 static uint8_t *conf_rec(uint8_t *p, const uint8_t *end, uint32_t op, const void *a, uint32_t n) {
     if (!p || !end || p > end) return NULL;
     if (n > UINT32_MAX - 15u) return NULL;
@@ -1545,7 +1499,7 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     const uint64_t WARMUP_MIN_NS = 1500000000ull;
     uint64_t t_warmup0 = conf_mono_ns();
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
-    double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
+    double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = pn_vkb_conf_temp_c(), pw_sum = 0.0;
     int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
     for (;;) {
         gpb_set_frame((uint64_t)(frames + 1));
@@ -1560,14 +1514,14 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
                 warmup_frames = frames;
                 vka_exec_counts(&ops0, &subs0, &rec0);
                 rss0 = conf_rss_mb();
-                double pw = conf_power_w();
+                double pw = pn_vkb_conf_power_w();
                 if (pw > 0.0) { pw_sum += pw; pw_n++; }
                 t_pw = t_start;
             }
             continue;
         }
         if (now - t_pw >= 200000000ull) {
-            double pw = conf_power_w();
+            double pw = pn_vkb_conf_power_w();
             if (pw > 0.0) { pw_sum += pw; pw_n++; }
             t_pw = now;
         }
@@ -1580,14 +1534,14 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     }
     gpb_finish();
     if (t_start) {
-        double pw = conf_power_w();
+        double pw = pn_vkb_conf_power_w();
         if (pw > 0.0) { pw_sum += pw; pw_n++; }
     }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
     int measured_frames = t_start ? (frames - warmup_frames) : frames;
-    double rss1 = conf_rss_mb(), temp1 = conf_temp_c();
+    double rss1 = conf_rss_mb(), temp1 = pn_vkb_conf_temp_c();
     double base_rss = rss0 > 0.0 ? rss0 : rss_pre;
     if (!mid_taken) rss_mid = base_rss;
     double warmup_rss = rss0 > 0.0 ? (rss0 - rss_pre) : 0.0;
@@ -1985,27 +1939,6 @@ static void conf_env_str(const char *k, const char *def, char *out, size_t cap) 
     snprintf(out, cap, "%s", (v && *v) ? v : def);
 }
 
-static int conf_battery_pct(void) {
-    long env_pct = conf_env_long("NX_CONF_BATTERY_PCT", -999);
-    if (env_pct >= 0 && env_pct <= 100) return (int)env_pct;
-    long long v = -1;
-    if (conf_read_long("/sys/class/power_supply/battery/capacity", &v) && v >= 0 && v <= 100) {
-        return (int)v;
-    }
-    return -1;
-}
-
-static int conf_battery_charging(void) {
-    long env_ch = conf_env_long("NX_CONF_CHARGING", -1);
-    if (env_ch == 0 || env_ch == 1) return (int)env_ch;
-    FILE *f = fopen("/sys/class/power_supply/battery/status", "r");
-    if (!f) return 0;
-    char st[32] = "";
-    if (!fgets(st, sizeof st, f)) st[0] = 0;
-    fclose(f);
-    return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
-}
-
 // queue.waits: a game's waits between its queues, through the replay worker (conf_submit.rs); buf.fill: its buffer clears (conf_fill.rs)
 static conf_status_t conf_in_pool(conf_res_t *out, size_t bytes, bool (*check)(const PnVkbConfHost *, uint8_t *, char *, size_t)) {
     conf_pool_t pool;
@@ -2178,8 +2111,8 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     int low_ram_device = (int)conf_env_long("NX_CONF_LOW_RAM_DEVICE", 0);
     char thermal_status_start[32] = "";
     conf_env_str("NX_CONF_THERMAL_STATUS", "unknown", thermal_status_start, sizeof thermal_status_start);
-    int battery_pct = conf_battery_pct();
-    int battery_charging = conf_battery_charging();
+    int battery_pct = pn_vkb_conf_battery_pct(conf_env_long("NX_CONF_BATTERY_PCT", -999));
+    int battery_charging = pn_vkb_conf_charging(conf_env_long("NX_CONF_CHARGING", -1));
     double refresh_hz = conf_env_double("NX_CONF_REFRESH_HZ", 0.0);
     char soc_model[64] = "";
     conf_read_soc(soc_model, sizeof soc_model);
