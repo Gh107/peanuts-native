@@ -2093,19 +2093,17 @@ void vka_gpu_floor(void) {
     int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f);
     if (again) sent_f = f;
     floor_set_(s, 0, again);
-    {
-        if (g_kg_host && !V.perf_hint) {
+    if (g_kg_host && !V.perf_hint) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-            struct PnLiveControls *live = vka_rt_live();
-            int beat_raw = live ? atomic_load_explicit(&live->gpu_floor_beat, memory_order_acquire) : -1;
-            int beat_on = beat_raw >= 0 ? beat_raw : vka_rt_config_gpu_floor_beat_default();
-            uint32_t beat_ms = live ? atomic_load_explicit(&live->gpu_floor_beat_ms, memory_order_acquire) : 8;
+        struct PnLiveControls *live = vka_rt_live();
+        int beat_raw = live ? atomic_load_explicit(&live->gpu_floor_beat, memory_order_acquire) : -1;
+        int beat_on = beat_raw >= 0 ? beat_raw : vka_rt_config_gpu_floor_beat_default();
+        uint32_t beat_ms = live ? atomic_load_explicit(&live->gpu_floor_beat_ms, memory_order_acquire) : 8;
 #else
-            int beat_raw = -1;
-            int beat_on = vka_rt_config_gpu_floor_beat_default();
-            uint32_t beat_ms = 8;
+        int beat_raw = -1;
+        int beat_on = vka_rt_config_gpu_floor_beat_default();
+        uint32_t beat_ms = 8;
 #endif
-            if (beat_on) pn_sched_gpu_floor_beat(s, beat_ms, beat_raw > 0);   // PEANUTS: the floor reaches the clock on "highest only" kernels (rt-scheduler gpu_floor/beat.rs)
-        }
+        if (beat_on) pn_sched_gpu_floor_beat(s, beat_ms, beat_raw > 0);   // PEANUTS: the floor reaches the clock on "highest only" kernels (rt-scheduler gpu_floor/beat.rs)
     }
 }
