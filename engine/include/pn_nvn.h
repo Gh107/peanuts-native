@@ -362,6 +362,15 @@ typedef struct PnNvnProgramBuilder {
 } PnNvnProgramBuilder;
 
 /**
+ * One extended NVN 55 stage. The extension changes the array stride, not the shader key.
+ */
+typedef struct PnNvnShaderDataExt {
+    uint64_t data;
+    const void *control;
+    uint64_t ext;
+} PnNvnShaderDataExt;
+
+/**
  * What recording needs of the host, all of it out of the common way.
  */
 typedef struct PnNvnRecHost {
@@ -1235,6 +1244,18 @@ void pn_nvn_stage_key(const PnNvnShaderData *sd,
                       size_t skip_off,
                       size_t skip_len,
                       uint8_t *key);
+
+/**
+ * Convert the extended stages to the plain stage array that SetShaders consumes.
+ *
+ * # Safety
+ * For 1 to 6 stages, `stages` must point to that many readable entries. `set` must accept
+ * `program` and consume the plain array synchronously without retaining its address.
+ */
+bool pn_nvn_prog_set_extended(PnNvnProgram *program,
+                              int32_t n,
+                              const struct PnNvnShaderDataExt *stages,
+                              bool (*set)(PnNvnProgram*, int32_t, const PnNvnShaderData*));
 
 /**
  * Before the game's first command.

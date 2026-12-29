@@ -633,9 +633,94 @@ pub unsafe extern "C" fn pn_nvn_stage_key(
     unsafe { ptr::copy_nonoverlapping(hash.finalize().as_ptr(), key, 8) };
 }
 
+/// One extended NVN 55 stage. The extension changes the array stride, not the shader key.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnNvnShaderDataExt {
+    pub data: u64,
+    pub control: *const c_void,
+    pub ext: u64,
+}
+
+/// Convert the extended stages to the plain stage array that SetShaders consumes.
+///
+/// # Safety
+/// For 1 to 6 stages, `stages` must point to that many readable entries. `set` must accept
+/// `program` and consume the plain array synchronously without retaining its address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_prog_set_extended(
+    program: *mut PnNvnProgram,
+    n: i32,
+    stages: *const PnNvnShaderDataExt,
+    set: unsafe extern "C" fn(*mut PnNvnProgram, i32, *const PnNvnShaderData) -> bool,
+) -> bool {
+    if !(0..=6).contains(&n) {
+        rt_config::log::log(format_args!("[RED] ProgramSetShadersExt stage count {n}"));
+        return false;
+    }
+    let mut plain = [PnNvnShaderData {
+        data: 0,
+        control: ptr::null(),
+    }; 6];
+    for (i, target) in plain[..n as usize].iter_mut().enumerate() {
+        // SAFETY: i is within the caller's n entries. For zero stages the pointer is never used.
+        let stage = unsafe { stages.add(i).read() };
+        *target = PnNvnShaderData {
+            data: stage.data,
+            control: stage.control,
+        };
+        if stage.ext != 0 {
+            crate::record::log_first!(
+                1,
+                "[nvn] ProgramSetShadersExt extension field nonzero ({:#x}): unused by the host",
+                stage.ext
+            );
+        }
+    }
+    // SAFETY: the array lives until the callback returns.
+    unsafe { set(program, n, plain.as_ptr()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_stages_keep_their_order_and_control_sections() {
+        assert_eq!(size_of::<PnNvnShaderDataExt>(), 0x18);
+        unsafe extern "C" fn set(
+            p: *mut PnNvnProgram,
+            n: i32,
+            plain: *const PnNvnShaderData,
+        ) -> bool {
+            // SAFETY: the test gives us a program and the adapter supplies n plain stages.
+            unsafe {
+                (*p).nstage = n as u32;
+                ptr::copy_nonoverlapping(plain, (&raw mut (*p).sd).cast(), n as usize);
+            }
+            n != 0
+        }
+        let mut p = program(1, 3);
+        let stages: [_; 6] = std::array::from_fn(|i| PnNvnShaderDataExt {
+            data: 0x1000 + i as u64,
+            control: if i % 2 == 0 { SECTION } else { OTHER_SECTION },
+            ext: i as u64,
+        });
+        // SAFETY: invalid counts and zero must not access the input. The last call supplies six stages.
+        unsafe {
+            for n in [-1, 7] {
+                assert!(!pn_nvn_prog_set_extended(&mut p, n, ptr::null(), set));
+                assert_eq!(p.nstage, 3);
+            }
+            assert!(!pn_nvn_prog_set_extended(&mut p, 0, ptr::null(), set));
+            assert_eq!(p.nstage, 0);
+            assert!(pn_nvn_prog_set_extended(&mut p, 6, stages.as_ptr(), set));
+        }
+        assert_eq!(p.nstage, 6);
+        for (stage, plain) in stages.iter().zip(p.sd) {
+            assert_eq!((plain.data, plain.control), (stage.data, stage.control));
+        }
+    }
 
     const SECTION: *const c_void = ptr::without_provenance(0x1000);
     const OTHER_SECTION: *const c_void = ptr::without_provenance(0x2000);

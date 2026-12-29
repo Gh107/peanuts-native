@@ -58,17 +58,14 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
 
 // nvnProgramSetShadersExt (NVN 55): each stage is 0x18 bytes = NVNshaderData{data, control} + one 8-byte extension field (filled from SMBW main 0x1074ff0).
 // The host identifies stages by the control section and does not use the extension field: convert to plain NVNshaderData and hand it to SetShaders.
-typedef struct { NVNbufferAddress data; const void *control; uint64_t ext; } shader_data_ext;
+static bool prog_builder_set_cb(PnNvnProgram *p, int n, const PnNvnShaderData *sd) { return h_nvnProgramSetShaders((NVNprogram *)p, n, (const NVNshaderData *)sd); }
+typedef PnNvnShaderDataExt shader_data_ext;
 NVN_NOPROTO(nvnProgramSetShadersExt, NVNboolean, NVNprogram *p, int n, const shader_data_ext *sd) {
-    if (n < 0 || n > 6) { LOG("[RED] ProgramSetShadersExt stage count %d", n); return 0; }
-    NVNshaderData plain[6];
-    for (int i = 0; i < n; i++) { plain[i].data = sd[i].data; plain[i].control = sd[i].control; if (sd[i].ext) ONCE_LOG("ProgramSetShadersExt extension field nonzero (%#llx): unused by the host", (unsigned long long)sd[i].ext); }
-    return h_nvnProgramSetShaders(p, n, plain);
+    return pn_nvn_prog_set_extended((prog_t *)p, n, sd, prog_builder_set_cb);
 }
 
 // NVN2 (Switch 2) creates programs from a builder (Donkey Kong Bananza): state, validation, and initialization live in crates/rt-nvn/src/programs.rs (exact prog_builder_t ABI).
 typedef PnNvnProgramBuilder prog_builder_t;
-static bool prog_builder_set_cb(PnNvnProgram *p, int n, const PnNvnShaderData *sd) { return h_nvnProgramSetShaders((NVNprogram *)p, n, (const NVNshaderData *)sd); }
 NVN_NOPROTO(nvnProgramBuilderSetDefaults, void, void *b) { pn_nvn_prog_builder_defaults((prog_builder_t *)b); }
 NVN_NOPROTO(nvnProgramBuilderSetDevice, void, void *b, NVNdevice *d) { pn_nvn_prog_builder_set_device((prog_builder_t *)b, d); }
 NVN_NOPROTO(nvnProgramBuilderSetShaders, void, void *b, int n, const NVNshaderData *sd) { pn_nvn_prog_builder_set_shaders((prog_builder_t *)b, n, (const PnNvnShaderData *)sd); }
