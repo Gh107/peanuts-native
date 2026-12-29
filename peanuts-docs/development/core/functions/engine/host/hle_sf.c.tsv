@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	bluetooth_answer			moved	crates/rt-horizon/src/sf.rs::bluetooth	crates/rt-horizon/src/sf.rs::get_core_distinguishes_sessions_and_domain_objects

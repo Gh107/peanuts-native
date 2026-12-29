@@ -45,35 +45,6 @@ uint32_t sf_new_session(const char *name, sf_serve serve) { uint32_t h = sf_new(
 unsigned sf_new_object(int slot) { pthread_mutex_lock(&g_sf_mu); unsigned o = g_sf[slot].next_obj++; pthread_mutex_unlock(&g_sf_mu); return o; }
 int sf_session_slot(uint32_t h) { return sf_slot(h); }
 
-// Scarlet and Violet 4.0.0 initialize BLE during boot. Model a console with no nearby or connected devices.
-// Command and reply layouts checked against nx2android v0.4.0's hle_sf.c and its Scarlet bring-up.
-static Result bluetooth_answer(const char *name, int domain, unsigned object, unsigned cmd,
-                               uint32_t *copy, uint32_t *move, uint32_t *child, uint32_t *value) {
-    if (!strcmp(name, "bt")) {
-        if (cmd != 9) return RES_FAIL;
-        *copy = hle_new_event(NULL);
-        return RES_OK;
-    }
-    if (!strcmp(name, "btm:u") && (!domain || object == 1)) {
-        if (cmd != 0) return RES_FAIL;   // IBtmUser::GetCore
-        if (domain) *child = 2;
-        else *move = sf_new("btm:core", 0, NULL);
-        return RES_OK;
-    }
-    if (strcmp(name, "btm:core") && (strcmp(name, "btm:u") || object != 2)) return RES_FAIL;
-    switch (cmd) {
-    case 0: case 17: case 21: case 26: case 33:
-        *copy = hle_new_event(NULL);
-        *value = 1;   // the SDK checks that it acquired the event
-        return RES_OK;
-    case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8: case 9: case 10:
-    case 20: case 25: case 27: case 28: case 29: case 30: case 31: case 32: case 36: case 37:
-        return RES_OK;   // scans and registrations succeed, enumeration is empty
-    default:
-        return RES_FAIL;   // connection, pairing or configuration of an absent device
-    }
-}
-
 // A host session the host hands out itself, not through sm: answered like the served services
 uint32_t dm_sf_host_session(const char *name) { uint32_t h = sf_new(name, 0, NULL); LOG("sf: %s → host session %#x (every request succeeds with zeroed output)", name, h); return h; }
 
@@ -180,8 +151,28 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     } else
 
     if (g_sf[i].answer) res = g_sf[i].answer(cmd & 0xffff, &copy);
-    else if (!strcmp(name, "bt") || !strcmp(name, "btm:u") || !strcmp(name, "btm:core"))
-        res = bluetooth_answer(name, dom, obj, cmd, &copy, &move, &child, &value);
+    else {
+        PnBluetoothReply reply = pn_hz_sf_bluetooth(name, dom, obj, cmd);
+        switch (reply) {
+        case PnBluetoothReply_Event:
+            copy = hle_new_event(NULL);
+            break;
+        case PnBluetoothReply_CoreEvent:
+            copy = hle_new_event(NULL);
+            value = 1;
+            break;
+        case PnBluetoothReply_CoreSession:
+            move = sf_new("btm:core", 0, NULL);
+            break;
+        case PnBluetoothReply_CoreObject:
+            child = 2;
+            break;
+        case PnBluetoothReply_Refused:
+            res = RES_FAIL;
+            break;
+        case PnBluetoothReply_Empty: break;
+        }
+    }
     if (first || trace) LOG("sf: %s object %u command %u (%u data words in): result %#x", name, obj, cmd, q.words, res);
     PnHipcAnswer a = {.result = res, .copied = copy, .moved = move, .object = child, .value = value};
     if (g_sf[i].serve) { a.output = rq.out; a.output_size = rq.nout < sizeof rq.out ? rq.nout : sizeof rq.out; }
