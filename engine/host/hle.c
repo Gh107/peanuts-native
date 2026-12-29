@@ -91,9 +91,7 @@ int hle_implements(const char *name) {
 
 void stubs_report(void) { LOG("stubs=%u", g_nstub); }
 
-// ---------- Host gate dispatch ----------
-// The rewriter replaces every svc #n / mrs cntpct with a call to dm_gate; here we remember, by gate block return point (absolute address), what it originally was.
-// Lookup: open-addressing hash, one hit (it used to do module_of + a linear compare over 110 entries on every gate call, keyed by in-module offset, which would collide across modules).
+// Gate dispatch uses the absolute return address, since module offsets collide.
 enum { G_SVC, G_CNTPCT, G_CNTVCT, G_OBS, G_SPIN };
 // Observation gates (inserted offline from the rewriter's OBS table): number → read-only callback; with no callback attached the gate returns after one pass in and out
 static void (*g_obs_fn[OBS_MAX])(uint64_t *regs, int param); static int g_obs_have[OBS_MAX];
@@ -130,13 +128,15 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr);   // hle_svc
 // The suspend gate is host_os.rs's (dm_guest_suspend); units linked without it (host unit tests) take this one, which never suspends
 __attribute__((weak)) void dm_guest_suspend_wait(void) {}
 
+extern void pn_clock_poll(uint64_t, uint64_t *, int, uint64_t) __attribute__((weak));
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs) {
     for (unsigned i = gate_h(ret_addr);; i = (i + 1) & ((1u << GATE_BITS) - 1)) {
         const gate_t *g = &g_gate[i];
         if (g->ret == ret_addr) switch (g->kind) {
             case G_CNTPCT: case G_CNTVCT: {
                 guest_clock_read_wait();
-                uint64_t t = guest_ticks();    // the system counter (19.2 / 31.25 MHz); original instruction mrs xN, cntpct_el0, arg = N
+                if (pn_clock_poll) pn_clock_poll(ret_addr, regs, 0, g->orig);
+                uint64_t t = guest_ticks_given();    // the system counter (19.2 / 31.25 MHz); original instruction mrs xN, cntpct_el0, arg = N
                 regs[g->arg] = t;
                 return t;
             }

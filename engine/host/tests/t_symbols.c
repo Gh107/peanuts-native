@@ -25,7 +25,7 @@ struct dm_flags g_flag;
 uint64_t unimpl_stubs[MAX_STUB];
 uint64_t now_ns(void) { return 0; }
 uint64_t guest_ns(void) { return 0; }
-uint64_t guest_ticks(void) { return 0; }
+uint64_t guest_ticks_given(void) { return 0; }
 void guest_clock_read_wait(void) {}
 uint64_t g_t0_ns;
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory mappings in this fixture

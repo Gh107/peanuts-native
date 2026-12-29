@@ -762,6 +762,7 @@ DM_WATCH_STALL	developer	Diagnostics			text			both
 DM_WINDOW	developer	Diagnostics			text			both						
 DM_WINDOW_SIZE	developer	Graphics			text			both						
 DM_XBOX_LABELS	developer	Input			text			both						
+DM_YIELD_CLOCK	developer	Performance			choice	Off=0;Back off=1;Pace steady waits=2	Off	both						Opt-in pending gameplay validation
 DM_ZBIC_LIB	developer	Diagnostics			text			both						
 NXHOST_VK_SELFTEST	developer	Diagnostics			text			both						
 NXIMPORT_THREADS	developer	Performance			text			both						

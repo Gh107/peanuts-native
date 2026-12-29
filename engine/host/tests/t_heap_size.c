@@ -32,7 +32,7 @@ const char *dm_main_dir(void) { return ""; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
 void guest_clock_read_wait(void) {}
 uint64_t guest_ns(void) { return 0; }
-uint64_t guest_ticks(void) { return 0; }
+uint64_t guest_ticks_given(void) { return 0; }
 int dm_sdk_ounce(void) { return 0; }
 uint64_t dm_entropy64(void) { return 0; }
 int thr_limit_used(void) { return 0; }

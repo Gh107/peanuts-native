@@ -1474,6 +1474,41 @@ typedef struct PnSpinRules {
 } PnSpinRules;
 
 /**
+ * A run of pure counter reads at one gate, as in nxnative dm_clock_poll.
+ * These loops have no SleepThread to drive the usual yielding back-off.
+ */
+typedef struct PnClockPoll {
+    uint64_t site;
+    uint64_t svc;
+    uint64_t sig;
+    uint64_t start;
+    /**
+     * Time of the last return to the guest. Update again after sleeping.
+     */
+    uint64_t ret;
+    uint32_t count;
+    bool is_svc;
+} PnClockPoll;
+
+/**
+ * What a thread has read of the guest's system counter, and what `DM_YIELD_CLOCK` makes of it.
+ */
+typedef struct PnYieldClock {
+    /**
+     * The thread's reads so far.
+     */
+    uint64_t reads;
+    /**
+     * The last four values it was given; 0: none.
+     */
+    uint64_t ticks[4];
+    /**
+     * 0: clock waits are yields as any other; 1: they back off from their start; 2: they also sleep to a learned end.
+     */
+    uint32_t mode;
+} PnYieldClock;
+
+/**
  * What a yield or a spin wait's pass does.
  */
 typedef struct PnYieldStep {
@@ -1586,6 +1621,19 @@ typedef struct PnYieldWait {
     uint64_t paced_t0;
     uint32_t periods;
     struct PnYieldKind seen;
+    /**
+     * Clock waits: the clock reads and the SVC count at the last yield, and the run's yields with the ticks left out.
+     */
+    uint64_t clock_reads;
+    uint64_t yield_svc;
+    struct PnYieldSites tick_sites;
+    /**
+     * This run has slept to a predicted end; when that sleep returned (0: no yield since), and how much earlier than
+     * learned the next one ends, after one that may have been late.
+     */
+    bool predicted;
+    uint64_t woke;
+    uint64_t early;
 } PnYieldWait;
 
 #ifdef __cplusplus
@@ -2777,6 +2825,22 @@ int32_t pn_sched_window_rate(struct PnWindowRate *rate,
 struct PnSpinRules pn_sched_spin_rules(const char *spec);
 
 /**
+ * Sleep duration in ns, zero for an ordinary read. Only a GetSystemTick
+ * gate increments the SVC count as part of the read.
+ *
+ * # Safety
+ * x0 points to the guest's saved x0 through x30.
+ */
+uint64_t pn_sched_clock_poll(struct PnClockPoll *poll,
+                             const struct PnSpinRules *rules,
+                             const struct PnYieldClock *clock,
+                             const uint64_t *x0,
+                             uint64_t site,
+                             uint64_t svc,
+                             bool is_svc,
+                             uint64_t now);
+
+/**
  * A yield SVC at `now`, the thread's `svc`th; `x19`: the caller's x19-x28.
  *
  * # Safety
@@ -2787,7 +2851,8 @@ struct PnYieldStep pn_sched_yield_begin(struct PnYieldWait *w,
                                         const struct PnSpinRules *rules,
                                         const uint64_t *x19,
                                         uint64_t svc,
-                                        uint64_t now);
+                                        uint64_t now,
+                                        const struct PnYieldClock *clock);
 
 /**
  * The same yield's step when no other guest thread is busy (`ask_idle`): it backs off before the back-off's start.
