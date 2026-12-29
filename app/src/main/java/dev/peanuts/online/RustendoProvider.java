@@ -252,6 +252,8 @@ public final class RustendoProvider implements OnlineProvider {
                 OnlineStore.installed(c, titleId), left, MIN_TOKEN_MS, RustendoAccount.refusal(r, now), Nextendo.latestVersion(titleId));
     }
 
+    @Override public boolean busy() { return BUSY.get(); }
+
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {
         Context app = c.getApplicationContext();
         long now = System.currentTimeMillis();

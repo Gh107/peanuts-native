@@ -175,6 +175,8 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
                 false, false, null, OnlineStore.installed(c, titleId), left, null, Nextendo.latestVersion(titleId));
     }
 
+    @Override public boolean busy() { return BUSY.get(); }
+
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {
         Context app = c.getApplicationContext();
         long now = System.currentTimeMillis();

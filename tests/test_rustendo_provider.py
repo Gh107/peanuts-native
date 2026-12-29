@@ -57,6 +57,25 @@ public interface OnlineProvider {
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(r.stdout.strip(), 'ok')
 
+    def test_a_start_waits_for_its_online_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            srcs = [ONLINE / 'RenewWait.java', TEST_DIR / 'RenewWaitJvmTest.java']
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.online.RenewWaitJvmTest'], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stderr)
+
+
+class EveryStartRenews(unittest.TestCase):
+    def test_the_game_process_asks_before_it_decides(self):
+        """A front end or a shortcut never passes Home's Play, the only place that renewed the pass, so its games stayed offline once the pass ran out."""
+        p = (ONLINE.parent / 'play/PlayMode.java').read_text(encoding='utf-8')
+        hold = p[p.index('public static boolean hold('):p.index('public static List<String> lines(')]
+        self.assertLess(hold.index('new Thread(() -> {\n            if (p != null)'), hold.index('OnlineBeat.renew('))
+        self.assertLess(hold.index('OnlineBeat.renew('), hold.index('OnlineRun.decide(p.status(a, uid, titleId), false)'))
+        for name in ('RustendoProvider', 'OpenPakProvider'):
+            self.assertIn('public boolean busy() { return BUSY.get(); }', (ONLINE / (name + '.java')).read_text(encoding='utf-8'))
+
 
 if __name__ == '__main__':
     unittest.main()
