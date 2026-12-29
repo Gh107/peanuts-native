@@ -269,7 +269,10 @@ def walk(top, topdown=True, onerror=None, followlinks=False):
                 continue
             yield from visit(_os.path.join(path, name), c, sub)
         if not topdown: yield str(path), dirs, files
-    yield from visit(top, top_node, relative)
+    try:
+        yield from visit(top, top_node, relative)
+    finally:
+        del visit   # release the recursive closure's reference to the mounted image
     # PEANUTS end
 
 

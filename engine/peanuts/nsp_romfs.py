@@ -350,6 +350,7 @@ class _NspFile(io.RawIOBase):
                 self._tmp = None
                 self._tmp_fd = None
         super().close()
+        self._handle = None
 
 
 class _NspView:
@@ -385,25 +386,27 @@ _MAX_CACHE = 8
 
 def _open_cached(spec, stat_obj):
     keys_env = os.environ.get('DM_NX_KEYS', '')
-    key = (spec, keys_env, stat_obj.st_mtime_ns, stat_obj.st_size)
+    key = (spec, keys_env, stat_obj.st_dev, stat_obj.st_ino, stat_obj.st_mtime_ns, stat_obj.st_size)
     with _cache_lock:
         h = _handle_cache.get(key)
         if h is not None:
             return h
     h = _NspHandle(spec, stat_obj)
     with _cache_lock:
+        # A concurrent opener may have published the same view while we opened.
+        hit = _handle_cache.get(key)
+        if hit is not None:
+            return hit
+        # Views and open files retain their handle. Only its last owner may
+        # release the native entry table, including while ctypes drops the GIL.
         if len(_handle_cache) >= _MAX_CACHE:
-            old_key = next(iter(_handle_cache))
-            old = _handle_cache.pop(old_key)
-            old.close()
+            del _handle_cache[next(iter(_handle_cache))]
         _handle_cache[key] = h
     return h
 
 
 def clear_cache():
     with _cache_lock:
-        for h in _handle_cache.values():
-            h.close()
         _handle_cache.clear()
 
 
