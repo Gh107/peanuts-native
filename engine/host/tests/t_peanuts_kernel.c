@@ -1,11 +1,5 @@
 // Horizon rules of single thread SVCs in hle_thread.c, on the Linux PC lane (make GAME=<id> peanuts-kernel), through t_peanuts_lockspin_host.c's setup and stubs:
-//   1. SignalToAddress types 1 (increment if equal) and 2 (modify by waiter count if equal): the word and the threads woken, for 0-3 waiters and counts -1 to 3,
-//      against mesosphere's KAddressArbiter (SignalAndIncrementIfEqual, SignalAndModifyByWaitingCountIfEqual); a word that is not equal is InvalidState and wakes none;
-//   2. a thread created and closed without StartThread goes away (its pthread, its record, its count in the thread limit);
-//   3. SetThreadActivity and GetThreadContext3 refuse a thread that has not started or has exited (InvalidState); a thread paused as it calls ExitThread waits for the resume;
-//   4. CreateThread and SetThreadCoreMask refuse bad cores and masks (InvalidCoreId, InvalidCombination) and take -1, -2 and -3 as Horizon does;
-//   5. a lock word whose owner is no thread (KConditionVariable): ArbitrateLock answers InvalidHandle and does not wait, a signalled condition waiter gets InvalidState; an owner that
-//      is a thread, by handle or by ID, exited or not, is waited for.
+// Covers address signals, thread lifetime, pause/resume, core masks, lock ownership and condition-to-mutex requeue.
 // The guest threads are real CreateThread / StartThread SVCs whose entries are C functions run by dm_thread_enter below.
 #define DM_TEST_OUNCE_STUB 1
 #include "t_peanuts_lockspin_host.c"
@@ -35,6 +29,7 @@ static int wait_for(int (*cond)(uint64_t), uint64_t a) {   // up to 2 s
 // ---- 1. SignalToAddress ----
 static _Atomic int32_t g_word;
 static _Atomic int g_woken;
+static int woken(uint64_t n) { return atomic_load(&g_woken) == (int)n; }
 static void waiter(uint64_t a) { (void)a; if (!svc(0x34, P(&g_word), 2, 10, 5000000000ull, NULL)) atomic_fetch_add(&g_woken, 1); }   // WaitIfEqual(10), 5 s
 static int parked(uint64_t n) {
     int k = 0; pthread_mutex_lock(&G);
@@ -57,9 +52,9 @@ static void signal_cases(int type) {
         uint64_t res = svc(0x35, P(&g_word), (uint64_t)type, equal ? 10 : 11, (uint64_t)(int64_t)cnt, NULL);
         int want_woken = !equal ? 0 : cnt <= 0 || cnt > nw ? nw : cnt;
         int32_t want = !equal ? 10 : type == 1 ? 11 : meso_modify(10, nw, cnt);
-        // the woken have left the queue; those not woken are still in it
+        // Leaving the queue and running on a host core are separate events.
         int ok = wait_for(parked, (uint64_t)(nw - want_woken)) && res == (equal ? 0 : R_BAD_STATE) && atomic_load(&g_word) == want;
-        usleep(2000); ok = ok && atomic_load(&g_woken) == want_woken;
+        ok = ok && wait_for(woken, (uint64_t)want_woken);
         if (!ok) { bad++; printf("     type %d, %d waiters, count %d, %s: result %#llx, word %d (want %d), woken %d (want %d)\n", type, nw, cnt, equal ? "equal" : "not equal",
                                  (unsigned long long)res, atomic_load(&g_word), want, atomic_load(&g_woken), want_woken); }
         svc(0x35, P(&g_word), 0, 0, (uint64_t)-1, NULL);   // the rest
@@ -87,8 +82,13 @@ static _Atomic uint32_t g_owner;
 static void arbitrate(uint64_t a) { (void)a; atomic_store(&g_got, svc(0x1A, atomic_load(&g_owner), P(&g_lock), 0x1234, 0, NULL)); }
 static void cond_wait(uint64_t a) { (void)a; atomic_store(&g_got, svc(0x1C, P(&g_lock), P(&g_key), 0x1234, (uint64_t)-1, NULL)); }
 static int waits_as(uint64_t kind) {
-    pthread_mutex_lock(&G); int k = 0; for (thr_t *w = g_wait; w; w = w->next) k += w->wkind == (int)kind && w->waddr == P(&g_lock);
-    pthread_mutex_unlock(&G); return k == 1;
+    // The sole waiter moves from the condition key to the mutex on signal.
+    pthread_mutex_lock(&G);
+    thr_t *mutex = pick(1, P(&g_lock)), *cond = pick(2, P(&g_key));
+    int ok = g_wait && !g_wait->next && g_wait->wkind == (int)kind && g_wait->waddr == P(&g_lock)
+             && (kind == 1 ? mutex == g_wait && !cond : cond == g_wait && !mutex);
+    pthread_mutex_unlock(&G);
+    return ok;
 }
 static uint32_t run_waiter(void (*fn)(uint64_t)) { atomic_store(&g_got, ~0ull); uint32_t h = create(fn, 0, 1, NULL); svc(0x09, h, 0, 0, 0, NULL); return h; }
 static void lock_owner_cases(void) {
