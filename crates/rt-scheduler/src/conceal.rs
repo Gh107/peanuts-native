@@ -77,8 +77,9 @@ impl PnAudioConceal {
 
 /// C entry: `buf` holds `(data + gap) * ch` samples, those of the gap zeroed.
 /// # Safety
-/// `c` is null or points to a valid state; `buf` is null or valid for reads and writes of `(data + gap) * ch` samples and does not
-/// overlap `*c`.
+/// `c` is null or points to a valid state. For supported channels and a byte count
+/// that fits in `isize`, `buf` is null or valid for reads and writes of
+/// `(data + gap) * ch` samples and does not overlap `*c`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_audio_conceal_fill(
     c: *mut PnAudioConceal,
@@ -90,7 +91,7 @@ pub unsafe extern "C" fn pn_sched_audio_conceal_fill(
     let Some(c) = (unsafe { c.as_mut() }) else {
         return;
     };
-    if buf.is_null() || ch == 0 {
+    if buf.is_null() || ch == 0 || ch as usize > PN_AUDIO_CONCEAL_MAX_CHANNELS {
         return;
     }
     // a trust boundary: sizes that overflow (or do not fit this platform) fill nothing
@@ -103,6 +104,11 @@ pub unsafe extern "C" fn pn_sched_audio_conceal_fill(
     else {
         return;
     };
+    // The sample count can fit usize even when the PCM byte range cannot
+    // be represented by a Rust slice.
+    if n > isize::MAX as usize / size_of::<i16>() {
+        return;
+    }
     let buf = unsafe { std::slice::from_raw_parts_mut(buf, n) };
     let (data, ch) = (data, ch as usize);
     c.fill(buf, data, gap, ch);
