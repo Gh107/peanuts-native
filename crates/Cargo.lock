@@ -464,6 +464,7 @@ name = "nx-romfs"
 version = "0.3.0-alpha.1"
 dependencies = [
  "archives",
+ "sha2",
 ]
 
 [[package]]
