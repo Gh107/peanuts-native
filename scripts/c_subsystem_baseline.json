@@ -37,10 +37,7 @@
       "ceiling": 132,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
     },
-    "engine/gfx/nvn/nvn_present.c": {
-      "ceiling": 405,
-      "exception": "upstream/dev intake ba5eb6f58a; PR 45 unpacking and safety checks"
-    },
+    "engine/gfx/nvn/nvn_present.c": 400,
     "engine/gfx/nvn/nvn_program.c": 83,
     "engine/gfx/nvn/nvn_protos.h": 745,
     "engine/gfx/nvn/nvn_record.c": 52,
@@ -103,18 +100,18 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 803,
+    "engine/gfx/vk_android/vka.h": 802,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 42,
-    "engine/gfx/vk_android/vka_bind.c": 261,
+    "engine/gfx/vk_android/vka_bind.c": 249,
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_capture.c": 350,
     "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2479,
-    "engine/gfx/vk_android/vka_ctl.c": 578,
+    "engine/gfx/vk_android/vka_conformance.c": 2363,
+    "engine/gfx/vk_android/vka_ctl.c": 575,
     "engine/gfx/vk_android/vka_ctlenv.h": {
       "ceiling": 68,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -136,7 +133,7 @@
       "platform_lines": 9,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 1108,
+    "engine/gfx/vk_android/vka_exec.c": 1107,
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
@@ -252,7 +249,7 @@
     "engine/host/hle_account.c": 237,
     "engine/host/hle_audio.c": 838,
     "engine/host/hle_audren.c": 576,
-    "engine/host/hle_cheats.c": 1495,
+    "engine/host/hle_cheats.c": 1483,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
@@ -260,21 +257,15 @@
     "engine/host/hle_codec_video.c": 821,
     "engine/host/hle_coop.c": 97,
     "engine/host/hle_coop.h": 77,
-    "engine/host/hle_fontll.c": 142,
     "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_fs.c": {
-      "ceiling": 1959,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/hle_glslc.c": 47,
+    "engine/host/hle_fs.c": 1938,
     "engine/host/hle_haptics.h": 13,
-    "engine/host/hle_hid.c": 1139,
+    "engine/host/hle_hid.c": 1095,
     "engine/host/hle_lifecycle.c": 25,
-    "engine/host/hle_mii.c": 123,
     "engine/host/hle_misc.c": 359,
     "engine/host/hle_mod.c": 10,
-    "engine/host/hle_movie.c": 981,
+    "engine/host/hle_movie.c": 980,
     "engine/host/hle_movie_av1.c": 427,
     "engine/host/hle_movie_av1.h": 25,
     "engine/host/hle_movie_avc.c": 214,
@@ -286,11 +277,11 @@
     "engine/host/hle_ro.c": 158,
     "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_sf.c": 191,
-    "engine/host/hle_svc.c": 1047,
-    "engine/host/hle_swkbd.c": 277,
+    "engine/host/hle_svc.c": 1038,
+    "engine/host/hle_swkbd.c": 273,
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 1939,
-    "engine/host/hle_time.c": 251,
+    "engine/host/hle_time.c": 246,
     "engine/host/hle_touch.c": 52,
     "engine/host/loader.c": 1129,
     "engine/host/main.c": 182,
@@ -463,7 +454,7 @@
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/tests/t_movie_vui.c": 51,
-    "engine/host/tests/t_net_coop.c": 156,
+    "engine/host/tests/t_net_coop.c": 155,
     "engine/host/tests/t_net_eventfd.c": 97,
     "engine/host/tests/t_nfc.c": 86,
     "engine/host/tests/t_notify_sched.c": 100,
@@ -484,7 +475,7 @@
     "engine/host/tests/t_peanuts_audren_svc.c": 60,
     "engine/host/tests/t_peanuts_cheats_plat.c": 57,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
-    "engine/host/tests/t_peanuts_fontll.c": 251,
+    "engine/host/tests/t_peanuts_fontll.c": 249,
     "engine/host/tests/t_peanuts_frametime.c": 64,
     "engine/host/tests/t_peanuts_hid_stubs.c": 5,
     "engine/host/tests/t_peanuts_host.c": {
