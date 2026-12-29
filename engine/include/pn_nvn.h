@@ -1511,12 +1511,29 @@ int nvn_host_signal_sync(void *s);
 void pn_nvn_window_builder_defaults(PnNvnWindowBuilder *b);
 
 /**
- * Copies `nactive` and `acquire_timeout` from builder `s` into initialized window `o`.
+ * Set the swap chain. Return false if the game requested more or fewer slots
+ * than the builder holds, so the host can log the original count.
  *
  * # Safety
- * `o` and `s` must be null or valid pointers to their respective structs.
+ * The builder is writable and the texture array holds the requested pointers
+ * up to the four entries the builder accepts. A zero count needs no array.
  */
-void pn_nvn_window_init_meta(PnNvnWindow *o, const PnNvnWindowBuilder *s);
+bool pn_nvn_window_textures(PnNvnWindowBuilder *builder,
+                            int32_t count,
+                            PnNvnTexture *const *textures);
+
+/**
+ * Start a window with the builder's swap chain, active count, timeout and
+ * native handle. The device origin is sampled only once, at initialization.
+ *
+ * # Safety
+ * Non-null arguments point to writable window storage and a readable builder.
+ * The builder and window must not overlap.
+ */
+void pn_nvn_window_init(PnNvnWindow *window,
+                        const PnNvnWindowBuilder *builder,
+                        bool lower_left,
+                        bool force_interval_one);
 
 /**
  * Sets `acquire_timeout` on a window builder. Null-safe.

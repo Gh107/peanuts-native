@@ -4,6 +4,7 @@
 //! defaults/init helpers for `engine/gfx/nvn/nvn_present.c`.
 
 use crate::record::{PnNvnImpl, implementations};
+use rt_ir::objects::PnNvnTexture;
 pub use rt_ir::objects::{PnNvnWindow, PnNvnWindowBuilder};
 
 /// Default acquire timeout: wait indefinitely (`NVN_WAIT_TIMEOUT_MAXIMUM` / `-1`).
@@ -28,22 +29,57 @@ pub unsafe extern "C" fn pn_nvn_window_builder_defaults(b: *mut PnNvnWindowBuild
     }
 }
 
-/// Copies `nactive` and `acquire_timeout` from builder `s` into initialized window `o`.
+/// Set the swap chain. Return false if the game requested more or fewer slots
+/// than the builder holds, so the host can log the original count.
 ///
 /// # Safety
-/// `o` and `s` must be null or valid pointers to their respective structs.
+/// The builder is writable and the texture array holds the requested pointers
+/// up to the four entries the builder accepts. A zero count needs no array.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_window_init_meta(
-    o: *mut PnNvnWindow,
-    s: *const PnNvnWindowBuilder,
+pub unsafe extern "C" fn pn_nvn_window_textures(
+    builder: &mut PnNvnWindowBuilder,
+    count: i32,
+    textures: *const *mut PnNvnTexture,
+) -> bool {
+    let n = count.clamp(0, builder.tex.len() as i32);
+    builder.ntex = n as i16;
+    for (i, slot) in builder.tex[..n as usize].iter_mut().enumerate() {
+        // SAFETY: i is one of the caller's slots.
+        *slot = unsafe { textures.add(i).read() };
+    }
+    n == count
+}
+
+/// Start a window with the builder's swap chain, active count, timeout and
+/// native handle. The device origin is sampled only once, at initialization.
+///
+/// # Safety
+/// Non-null arguments point to writable window storage and a readable builder.
+/// The builder and window must not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_window_init(
+    window: *mut PnNvnWindow,
+    builder: *const PnNvnWindowBuilder,
+    lower_left: bool,
+    force_interval_one: bool,
 ) {
-    if o.is_null() || s.is_null() {
+    if window.is_null() || builder.is_null() {
         return;
     }
-    // SAFETY: caller guarantees both pointers are valid when non-null.
+    // SAFETY: the caller supplies disjoint objects. Zero the padding and
+    // all pacing, fence and acquisition state even on a reused window.
     unsafe {
-        (*o).nactive = i32::from((*s).nactive);
-        (*o).acquire_timeout = (*s).acquire_timeout;
+        window.write_bytes(0, 1);
+        let w = &mut *window;
+        let b = &*builder;
+        w.magic = u32::from_le_bytes(*b"WIND");
+        w.native = b.native;
+        w.ntex = i32::from(b.ntex);
+        w.tex = b.tex;
+        w.interval = if force_interval_one { 1 } else { b.interval };
+        w.origin_ll = i32::from(lower_left);
+        w.nactive = i32::from(b.nactive);
+        w.acquire_timeout = b.acquire_timeout;
     }
 }
 
@@ -124,6 +160,38 @@ mod tests {
     use std::ptr::{null, null_mut};
 
     #[test]
+    fn window_snapshots_chain_and_resets_reused_slots() {
+        // SAFETY: all-zero pointer and integer fields are valid.
+        let mut b: PnNvnWindowBuilder = unsafe { std::mem::zeroed() };
+        // SAFETY: same for the window.
+        let mut w: PnNvnWindow = unsafe { std::mem::zeroed() };
+        let chain = [null_mut(), std::ptr::dangling_mut(), null_mut(), null_mut()];
+        w.ticket = [8; 4];
+        w.crop = [3; 4];
+        w.presents = 51;
+        b.native = std::ptr::dangling_mut::<u8>().cast();
+        b.interval = 3;
+        // SAFETY: four entries, including a missing first image. The
+        // texture pointers are copied and never dereferenced.
+        unsafe {
+            assert!(!pn_nvn_window_textures(&mut b, 5, chain.as_ptr()));
+            assert_eq!(b.ntex, 4);
+            assert!(pn_nvn_window_textures(&mut b, 2, chain.as_ptr()));
+            pn_nvn_window_init(&mut w, &b, true, false);
+            assert_eq!(w.magic.to_le_bytes(), *b"WIND");
+            assert_eq!((w.ntex, w.interval, w.origin_ll), (2, 3, 1));
+            assert_eq!(w.native, b.native);
+            assert_eq!(w.tex, chain);
+            assert_eq!((w.ticket, w.crop, w.presents), ([0; 4], [0; 4], 0));
+            assert!(!pn_nvn_window_textures(&mut b, -1, null()));
+            assert_eq!(b.ntex, 0);
+            assert_eq!(w.ntex, 2);
+            pn_nvn_window_init(&mut w, &b, false, true);
+            assert_eq!((w.ntex, w.interval, w.origin_ll), (0, 1, 0));
+        }
+    }
+
+    #[test]
     fn builder_defaults_and_preserves_device() {
         // SAFETY: plain C structs are valid when zeroed.
         let mut b: PnNvnWindowBuilder = unsafe { std::mem::zeroed() };
@@ -156,7 +224,7 @@ mod tests {
             h_nvnWindowBuilderSetAcquireTimeout(&mut b, 16_666_667);
             assert_eq!(h_nvnWindowBuilderGetAcquireTimeout(&b), 16_666_667);
 
-            pn_nvn_window_init_meta(&mut w, &b);
+            pn_nvn_window_init(&mut w, &b, true, false);
             assert_eq!(w.nactive, 3);
             assert_eq!(h_nvnWindowGetAcquireTimeout(&w), 16_666_667);
 
@@ -174,7 +242,7 @@ mod tests {
         // SAFETY: explicitly exercising null guards.
         unsafe {
             pn_nvn_window_builder_defaults(null_mut());
-            pn_nvn_window_init_meta(null_mut(), null());
+            pn_nvn_window_init(null_mut(), null(), true, false);
             h_nvnWindowBuilderSetAcquireTimeout(null_mut(), 123);
             assert_eq!(h_nvnWindowBuilderGetAcquireTimeout(null()), 0);
             h_nvnWindowSetAcquireTimeout(null_mut(), 456);
@@ -183,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn null_partial_init_meta() {
+    fn null_partial_init() {
         // SAFETY: plain C structs are valid when zeroed.
         let mut b: PnNvnWindowBuilder = unsafe { std::mem::zeroed() };
         let mut w: PnNvnWindow = unsafe { std::mem::zeroed() };
@@ -193,8 +261,8 @@ mod tests {
         w.acquire_timeout = 99;
         // SAFETY: explicitly exercising partial null guards.
         unsafe {
-            pn_nvn_window_init_meta(&mut w, null());
-            pn_nvn_window_init_meta(null_mut(), &b);
+            pn_nvn_window_init(&mut w, null(), true, false);
+            pn_nvn_window_init(null_mut(), &b, true, false);
         }
         assert_eq!(w.nactive, 7);
         assert_eq!(w.acquire_timeout, 99);
