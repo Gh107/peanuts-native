@@ -23,6 +23,17 @@ use std::sync::OnceLock;
 const MOST: u32 = 4096;
 /// `VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT`, `_STORAGE_BUFFER_BIT`, `_SHADER_DEVICE_ADDRESS_BIT`.
 const USAGE: u32 = 0x200 | 0x20 | 0x2_0000;
+/// Tagged `word` encoding for direct occlusion-query predicates (`DM_VK_RC_GPU=1`).
+pub(super) const OQ_WORD_FLAG: u32 = 1 << 31;
+pub(super) const OQ_WORD_INV: u32 = 1 << 30;
+const OQ_WORD_OFFSET_MASK: u32 = 0x3fff_ffff;
+/// `VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT`.
+const USAGE_OQ_PRED: u32 = 0x200 | 0x80;
+const STAGE_TRANSFER: u32 = 0x1000;
+const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
+const STAGE_CONDITIONAL: u32 = 0x4_0000;
+const ACCESS_CONDITIONAL_READ: u32 = 0x10_0000;
+const QUERY_RESULT_WAIT: u32 = 2;
 const MEMORY_DEVICE_LOCAL: u32 = 1;
 const SHADER_COMPUTE: u32 = 0x20;
 const BIND_COMPUTE: i32 = 1;
@@ -94,6 +105,7 @@ unsafe impl Sync for PnVkbPredicateHost {}
 type Alloc = *const c_void;
 type Begin = unsafe extern "C" fn(Handle, *const ConditionInfo);
 type End = unsafe extern "C" fn(Handle);
+type CopyQuery = unsafe extern "C" fn(Handle, u64, u32, u32, u64, u64, u64, u32);
 
 macro_rules! entries {
     ($($name:ident($($arg:ident: $type:ty),*) $(-> $ret:ty)?;)*) => {
@@ -129,6 +141,206 @@ entries! {
 static HOST: OnceLock<PnVkbPredicateHost> = OnceLock::new();
 /// Set at the first [`vka_rcg_ready`]: None = the GPU cannot decide.
 static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+/// Direct 32-bit query-result predicate buffer for in-flight occlusion queries.
+static OQ_PRED: OnceLock<Option<OqPredBuf>> = OnceLock::new();
+
+struct OqPredBuf {
+    buffer: u64,
+    _memory: u64,
+    copy: CopyQuery,
+}
+
+impl OqPredBuf {
+    fn new(h: &'static PnVkbPredicateHost, ring_len: u32) -> Result<Self, String> {
+        // SAFETY: the replay's own device handle, set before any flush runs.
+        let d = unsafe { *h.device };
+        if d.is_null() || ring_len == 0 {
+            return Err("no device for occlusion query predicate buffer".into());
+        }
+        // SAFETY: device proc lookup for `vkCmdCopyQueryPoolResults`.
+        let copy = unsafe {
+            let p = h.proc_addr(d, c"vkCmdCopyQueryPoolResults".as_ptr());
+            transmute::<*const c_void, Option<CopyQuery>>(p)
+        }
+        .ok_or_else(|| "no vkCmdCopyQueryPoolResults".to_string())?;
+        let info = BufferInfo {
+            size: u64::from(ring_len) * 4,
+            usage: USAGE_OQ_PRED,
+            ..Default::default()
+        };
+        let mut buffer = 0;
+        let mut memory = 0;
+        // SAFETY: complete create/allocate/bind calls on the replay device.
+        let res = unsafe {
+            buffer = made(|out| h.create_buffer(d, &info, null(), out))
+                .map_err(|r| format!("no OQ predicate buffer ({r})"))?;
+            let mut needs = Requirements::default();
+            h.buffer_requirements(d, buffer, &mut needs);
+            let mut memory_type = (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0);
+            if memory_type == u32::MAX {
+                memory_type = (h.memory_type)(needs.types, 0, 0);
+            }
+            if memory_type == u32::MAX {
+                Err("no OQ predicate memory type".to_string())
+            } else {
+                let alloc = AllocateInfo {
+                    size: needs.size,
+                    memory_type,
+                    ..Default::default()
+                };
+                match made(|out| h.allocate_memory(d, &alloc, null(), out)) {
+                    Ok(m) => {
+                        memory = m;
+                        let r = h.bind_buffer_memory(d, buffer, memory, 0);
+                        if r == 0 {
+                            Ok(())
+                        } else {
+                            Err(format!("OQ predicate bind failed ({r})"))
+                        }
+                    }
+                    Err(r) => Err(format!("no OQ predicate memory ({r})")),
+                }
+            }
+        };
+        if let Err(why) = res {
+            // SAFETY: objects created here and never submitted.
+            unsafe {
+                if buffer != 0 {
+                    h.destroy_buffer(d, buffer, null());
+                }
+                if memory != 0 {
+                    h.free_memory(d, memory, null());
+                }
+            }
+            return Err(why);
+        }
+        Ok(Self {
+            buffer,
+            _memory: memory,
+            copy,
+        })
+    }
+}
+
+/// Ensures the direct occlusion-query predicate buffer is initialized.
+pub(super) fn oq_pred_ready(ring_len: u32) -> bool {
+    let Some(p) = pass() else {
+        return false;
+    };
+    OQ_PRED
+        .get_or_init(|| match OqPredBuf::new(p.host, ring_len) {
+            Ok(buf) => {
+                if let Some(replay) = super::host() {
+                    replay.log(format!(
+                        "render conditions on the GPU: direct occlusion-query predicate buffer ready ({ring_len} slots)"
+                    ));
+                }
+                Some(buf)
+            }
+            Err(why) => {
+                if let Some(replay) = super::host() {
+                    replay.red(format!("render conditions on the GPU: {why}"));
+                }
+                None
+            }
+        })
+        .is_some()
+}
+
+#[repr(C)]
+struct CopyCmd {
+    cmd: Handle,
+    pool: u64,
+    first: u32,
+    count: u32,
+}
+
+/// # Safety
+///
+/// `c` points to a [`CopyCmd`].
+unsafe extern "C" fn record_copy(c: *const c_void) {
+    // SAFETY: as documented.
+    let c = unsafe { &*c.cast::<CopyCmd>() };
+    let Some(oq) = OQ_PRED.get().and_then(Option::as_ref) else {
+        return;
+    };
+    // SAFETY: valid device pool, OQ predicate buffer, and command buffer being recorded outside a pass.
+    unsafe {
+        (oq.copy)(
+            c.cmd,
+            c.pool,
+            c.first,
+            c.count,
+            oq.buffer,
+            u64::from(c.first) * 4,
+            4,
+            QUERY_RESULT_WAIT,
+        );
+    }
+}
+
+/// Copies ended occlusion queries into the direct predicate buffer in order with the encoder.
+pub(super) fn copy_oq_queries(
+    cmd: Handle,
+    pool: u64,
+    runs: impl Iterator<Item = (u32, u32)>,
+) -> bool {
+    let (Some(p), Some(_oq)) = (pass(), OQ_PRED.get().and_then(Option::as_ref)) else {
+        return false;
+    };
+    if cmd.is_null() || pool == 0 {
+        return false;
+    }
+    let mut any = false;
+    for (first, count) in runs {
+        if count == 0 {
+            continue;
+        }
+        if !any {
+            // SAFETY: command buffer is being recorded outside a pass.
+            unsafe {
+                (p.host.barrier_stages)(
+                    cmd,
+                    STAGE_CONDITIONAL,
+                    ACCESS_CONDITIONAL_READ,
+                    STAGE_TRANSFER,
+                    ACCESS_TRANSFER_WRITE,
+                    HERE.as_ptr(),
+                    line!() as c_int,
+                );
+            }
+            any = true;
+        }
+        let c = CopyCmd {
+            cmd,
+            pool,
+            first,
+            count,
+        };
+        let arg = from_ref(&c).cast();
+        // SAFETY: the encoder copies `CopyCmd` by value.
+        unsafe {
+            if (p.host.encode)(Some(record_copy), arg, size_of::<CopyCmd>()) == 0 {
+                record_copy(arg);
+            }
+        }
+    }
+    if any {
+        // SAFETY: command buffer is being recorded outside a pass.
+        unsafe {
+            (p.host.barrier_stages)(
+                cmd,
+                STAGE_TRANSFER,
+                ACCESS_TRANSFER_WRITE,
+                STAGE_CONDITIONAL,
+                ACCESS_CONDITIONAL_READ,
+                HERE.as_ptr(),
+                line!() as c_int,
+            );
+        }
+    }
+    any
+}
 
 /// Hands over what the pass needs of the replay. The first call counts.
 ///
@@ -402,6 +614,19 @@ unsafe extern "C" fn record(c: *const c_void) {
     unsafe {
         if c.end != 0 {
             (p.end)(c.cmd);
+        } else if (c.word as u32) & OQ_WORD_FLAG != 0 {
+            let Some(oq) = OQ_PRED.get().and_then(Option::as_ref) else {
+                return;
+            };
+            (p.begin)(
+                c.cmd,
+                &ConditionInfo {
+                    buffer: oq.buffer,
+                    offset: c.word & u64::from(OQ_WORD_OFFSET_MASK),
+                    flags: u32::from((c.word as u32) & OQ_WORD_INV != 0),
+                    ..Default::default()
+                },
+            );
         } else {
             (p.begin)(
                 c.cmd,

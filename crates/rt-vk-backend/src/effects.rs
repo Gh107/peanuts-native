@@ -45,6 +45,17 @@ impl Hasher for FxHasher {
 }
 
 type ReportMap = HashMap<u64, PnVkbRcEntry, BuildHasherDefault<FxHasher>>;
+type OqReportMap = HashMap<u64, PnVkbOqReport, BuildHasherDefault<FxHasher>>;
+
+/// Occlusion query metadata captured when a counted `SAMPLES_PASSED` report is recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PnVkbOqReport {
+    pub sub: u64,
+    pub q0: u64,
+    pub nq: u32,
+    pub lost: u32,
+    pub fresh: bool,
+}
 
 /// Commits that may wait for a signal; the queue scheduler keeps it to fewer (`vka_qsched.h` `QS_DEFER_MAX`).
 const COMMITS: usize = 64;
@@ -141,6 +152,8 @@ fn rc_cache_slot(addr: u64) -> usize {
 struct ReportState {
     map: ReportMap,
     cache: [RcCacheSlot; RC_CACHE_SIZE],
+    staged_oq: Option<(u64, u64, u32, u32, bool)>,
+    oq_map: OqReportMap,
 }
 
 impl Default for ReportState {
@@ -148,6 +161,8 @@ impl Default for ReportState {
         Self {
             map: ReportMap::default(),
             cache: [RcCacheSlot::default(); RC_CACHE_SIZE],
+            staged_oq: None,
+            oq_map: OqReportMap::default(),
         }
     }
 }
@@ -157,6 +172,61 @@ impl ReportState {
     fn clear(&mut self) {
         self.map.clear();
         self.cache.fill(RcCacheSlot::default());
+        self.staged_oq = None;
+        self.oq_map.clear();
+    }
+}
+
+/// Stages occlusion query metadata from `Counter::report` for the immediately following
+/// `pn_vkb_rc_note` call on the same address.
+pub(crate) fn stage_oq_report(addr: u64, q0: u64, nq: u32, lost: u32, fresh: bool) {
+    if addr == 0 {
+        return;
+    }
+    reported(|state| {
+        state.staged_oq = Some((addr, q0, nq, lost, fresh));
+    });
+}
+
+/// Looks up occlusion query metadata recorded for the latest report at `addr`.
+pub(crate) fn find_oq_report(addr: u64) -> Option<PnVkbOqReport> {
+    if addr == 0 {
+        return None;
+    }
+    reported(|state| state.oq_map.get(&addr).copied())
+}
+
+fn update_oq_map(
+    oq_map: &mut OqReportMap,
+    addr: u64,
+    sub: u64,
+    staged: Option<(u64, u64, u32, u32, bool)>,
+) {
+    if let Some((q0, nq, lost, fresh)) = staged {
+        let full = oq_map.len() >= REPORTS;
+        match oq_map.entry(addr) {
+            Entry::Occupied(mut e) => {
+                e.insert(PnVkbOqReport {
+                    sub,
+                    q0,
+                    nq,
+                    lost,
+                    fresh,
+                });
+            }
+            Entry::Vacant(e) if !full => {
+                e.insert(PnVkbOqReport {
+                    sub,
+                    q0,
+                    nq,
+                    lost,
+                    fresh,
+                });
+            }
+            Entry::Vacant(_) => {}
+        }
+    } else {
+        oq_map.remove(&addr);
     }
 }
 
@@ -196,8 +266,16 @@ pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
     }
     let entry = PnVkbRcEntry { sub, kind };
     reported(|state| {
+        let staged = state.staged_oq.take();
+        let oq_update = (kind == PN_VKB_RC_COUNTED)
+            .then_some(staged)
+            .flatten()
+            .and_then(|(s_addr, q0, nq, lost, fresh)| {
+                (s_addr == addr).then_some((s_addr, q0, nq, lost, fresh))
+            });
         let slot = &mut state.cache[rc_cache_slot(addr)];
         if slot.addr == addr && slot.entry == entry {
+            update_oq_map(&mut state.oq_map, addr, sub, oq_update);
             return true;
         }
         let full = state.map.len() >= REPORTS;
@@ -214,6 +292,7 @@ pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
         };
         if ok {
             *slot = RcCacheSlot { addr, entry };
+            update_oq_map(&mut state.oq_map, addr, sub, oq_update);
         }
         ok
     })
@@ -411,5 +490,41 @@ mod tests {
         state.clear();
         assert!(state.map.is_empty());
         assert_eq!(state.cache[slot].addr, 0);
+        assert!(state.staged_oq.is_none());
+        assert!(state.oq_map.is_empty());
+    }
+
+    #[test]
+    fn oq_report_staging_and_same_sub_invalidation() {
+        let addr = 0xfeed_face_2000u64;
+        stage_oq_report(addr, 42, 1, 0, true);
+        assert!(pn_vkb_rc_note(addr, 9, PN_VKB_RC_COUNTED));
+        assert_eq!(
+            find_oq_report(addr),
+            Some(PnVkbOqReport {
+                sub: 9,
+                q0: 42,
+                nq: 1,
+                lost: 0,
+                fresh: true,
+            })
+        );
+        // Same-sub overwrite with a newer staged counted report updates despite cache hit.
+        stage_oq_report(addr, 43, 1, 0, true);
+        assert!(pn_vkb_rc_note(addr, 9, PN_VKB_RC_COUNTED));
+        assert_eq!(find_oq_report(addr).map(|r| r.q0), Some(43));
+        // Same-sub unstaged counted note invalidates even on cache hit.
+        assert!(pn_vkb_rc_note(addr, 9, PN_VKB_RC_COUNTED));
+        assert_eq!(find_oq_report(addr), None);
+        // Mismatched staged address is ignored and consumed.
+        stage_oq_report(addr + 16, 44, 1, 0, true);
+        assert!(pn_vkb_rc_note(addr, 10, PN_VKB_RC_COUNTED));
+        assert_eq!(find_oq_report(addr), None);
+        // Non-counted report clears any previous entry.
+        stage_oq_report(addr, 45, 1, 0, true);
+        assert!(pn_vkb_rc_note(addr, 11, PN_VKB_RC_COUNTED));
+        assert!(find_oq_report(addr).is_some());
+        assert!(pn_vkb_rc_note(addr, 12, PN_VKB_RC_TIMESTAMP));
+        assert_eq!(find_oq_report(addr), None);
     }
 }
