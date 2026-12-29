@@ -133,8 +133,7 @@ int main(void) {
     dm_focus_set(1); dm_set_opmode(0); dm_focus_set(3); dm_set_opmode(1);
     CHECK(pop_is(15) && pop_is(30) && pop_is(31) && empty(), "after wrapping across 32 slots still deduplicated by 15,30,31 in first-seen order");
     CHECK(child_burst(3), "new change after the consumer pops and before it queries: the new resume is not missed, final focus 1 / mode 0");
-    // The notification event follows the queue, as the am service's does: signalled while a message is queued, cleared when the last one is popped. Monster Hunter Rise's
-    // MessageSuperviseThread (main+0x6bc8fc4) waits on it with WaitAny, which does not clear it, then pops until the queue is empty: a signal left behind made it spin on a core
+    // WaitAny does not reset the event. Leaving it set after the last pop made Monster Hunter Rise's MessageSuperviseThread (main+0x6bc8fc4) spin.
     reset(); g_ntf_opmode = g_ntf_perfmode = 1;
     h_oe_GetMsgEv();
     CHECK(ev_bound && !ev_sig, "notification event: bound on first use, not signalled while the queue is empty");
@@ -181,25 +180,21 @@ int main(void) {
     h_oe_SetFocusMode(3); dm_applet_enter("test");
     CHECK(empty() && h_oe_GetFocus() == 2, "focus mode 3: an applet changes the state without a notification");
     dm_applet_leave(); CHECK(empty() && h_oe_GetFocus() == 1, "focus mode 3: back to 1 without a notification");
-    // Graphics scale: without DM_GRAPHICS_SCALE it follows the operation mode (0 handheld, 1 docked) and the scaling parameters agree (10 / 20); with it, that scale in every mode
     {
         unsetenv("DM_GRAPHICS_SCALE"); reset(); g_gfx_scale = -1;
         int width = 0, height = 0;
-        g_opmode = 1; h_oe_DefRes(&width, &height);
-        CHECK(width == 1920 && height == 1080, "docked display size");
-        g_opmode = 0; h_oe_DefRes(NULL, &height); h_oe_DefRes(&width, NULL);
-        CHECK(width == 1280 && height == 720, "handheld display with one output at a time");
         g_opmode = 1; int d = h_oe_GfxScale(); unsigned dp = h_oe_GfxScaleParams();
+        h_oe_DefRes(&width, &height);
+        CHECK(width == 1920 && height == 1080 && d == 1 && dp == 20, "docked size, scale and scaling parameters");
         g_opmode = 0; int h = h_oe_GfxScale(); unsigned hp = h_oe_GfxScaleParams();
-        CHECK(d == 1 && dp == 20 && h == 0 && hp == 10, "graphics scale follows the operation mode: docked 1 / 20, handheld 0 / 10");
+        h_oe_DefRes(NULL, &height); h_oe_DefRes(&width, NULL);
+        CHECK(width == 1280 && height == 720 && h == 0 && hp == 10, "handheld size with one output at a time, scale and scaling parameters");
         fflush(stdout); pid_t p = fork();
         if (!p) { setenv("DM_GRAPHICS_SCALE", "2", 1); g_gfx_scale = -1; g_opmode = 0; int a = h_oe_GfxScale() == 2 && h_oe_GfxScaleParams() == 30; g_opmode = 1; a = a && h_oe_GfxScale() == 2 && h_oe_GfxScaleParams() == 30; _exit(a ? 0 : 1); }
         int st = 0; waitpid(p, &st, 0);
         CHECK(p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0, "DM_GRAPHICS_SCALE=2: scale 2 / parameters 30 in both modes");
-        g_opmode = 1;
     }
-    // Live graphics scale (the launcher's in-game panel, nxhost_graphics_mode_set): the state changes first, then 30 / 31 for a mode change and 300 for a scale change, each
-    // only when the game turned it on. Mario Kart World, Ocarina of Time and Splatoon Raiders turn 300 on and take it to GetCurrentGraphicsScale (main+0x29957b8 in MKW 1.8.0)
+    // A live change publishes both values before 30/31 and 300. MKW 1.8.0 (main+0x29957b8), Ocarina of Time and Splatoon Raiders use 300 to query the scale.
     reset(); g_opmode = 0; g_gfx_scale = 0;
     nxhost_graphics_mode_set(2, 0);
     CHECK(empty() && h_oe_GfxScale() == 2 && h_oe_GfxScaleParams() == 30, "scale change with the notification off: the new scale is queried, nothing queued");
