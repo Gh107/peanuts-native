@@ -95,6 +95,26 @@
 #define PN_FRIEND_MAX 300
 
 /**
+ * Maximum number of redirected address-to-host entries cached in [`PnOnetRedirectCache`].
+ */
+#define PN_ONET_REDIRECT_MAX 32
+
+/**
+ * Buffer capacity (including trailing NUL) for each cached redirected host name.
+ */
+#define PN_ONET_HOST_MAX 128
+
+/**
+ * Maximum descriptor count represented by a 1024-bit `fd_set`.
+ */
+#define PN_ONET_FD_SETSIZE 1024
+
+/**
+ * Guest `AF_INET` address family number.
+ */
+#define PN_ONET_AF_INET 2
+
+/**
  * Maximum number of host-to-SPKI-pin entries kept in one [`PnTrustPins`] table.
  */
 #define PN_TRUST_PIN_MAX 16
@@ -113,6 +133,42 @@
  * Per-node virtual UDP socket table owned behind an opaque pointer by `coop_node`.
  */
 typedef struct PnCoopVnet PnCoopVnet;
+
+/**
+ * Which configured redirect target a host name resolves to.
+ */
+typedef enum PnOnetRedirect {
+    /**
+     * Do not redirect; resolve the original host name directly.
+     */
+    PnOnetRedirect_None = 0,
+    /**
+     * Redirect to the configured `PN_ONLINE_SERVER` address.
+     */
+    PnOnetRedirect_Server = 1,
+    /**
+     * Redirect to the configured `PN_ONLINE_NAT` address (`nncs2-*.n.n.srv.nintendo.net`).
+     */
+    PnOnetRedirect_Nat = 2,
+} PnOnetRedirect;
+
+/**
+ * Outcome of validating and decoding a guest `sockaddr_in` buffer.
+ */
+typedef enum PnOnetSaStatus {
+    /**
+     * Valid `AF_INET` address decoded into `(port, addr)`.
+     */
+    PnOnetSaStatus_Ok = 0,
+    /**
+     * Null pointer or buffer length below 8 bytes (`EINVAL`).
+     */
+    PnOnetSaStatus_InvalidLen = 1,
+    /**
+     * Address family is not guest `AF_INET` (`EAFNOSUPPORT`).
+     */
+    PnOnetSaStatus_UnsupportedFamily = 2,
+} PnOnetSaStatus;
 
 /**
  * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
@@ -317,6 +373,41 @@ typedef struct PnCoopPollFd {
  * Upstream `GetPlayHistoryRegistrationKey` callback signature.
  */
 typedef uint32_t (*PnPlayHistoryKeyFn)(void*, const void*, int);
+
+/**
+ * One cached IPv4 (network byte order) to redirected host name entry.
+ */
+typedef struct PnOnetRedirectEntry {
+    uint32_t addr;
+    char host[PN_ONET_HOST_MAX];
+} PnOnetRedirectEntry;
+
+/**
+ * Fixed-capacity table of redirected IPv4 addresses to their most recent host names.
+ * Zero-initialized at start; the caller holds its mutex around mutations and lookups.
+ */
+typedef struct PnOnetRedirectCache {
+    uint32_t count;
+    struct PnOnetRedirectEntry entries[PN_ONET_REDIRECT_MAX];
+} PnOnetRedirectCache;
+
+/**
+ * Result of evaluating a guest `fcntl` command on an online socket.
+ */
+typedef struct PnOnetFcntlResult {
+    /**
+     * Non-negative return value on success, or `-1` when the command is unsupported (`EINVAL`).
+     */
+    int ret;
+    /**
+     * Updated guest non-blocking state (meaningful when `set_nonblock` is true).
+     */
+    bool nonblock;
+    /**
+     * True when the caller must store `nonblock` back into the socket's state (`G_F_SETFL`).
+     */
+    bool set_nonblock;
+} PnOnetFcntlResult;
 
 /**
  * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
@@ -1372,6 +1463,193 @@ int pn_mp_online_friends_update_info(uint8_t *out_friends,
                                      const uint8_t *uid_16,
                                      const uint64_t *nsa_ids,
                                      int count);
+
+/**
+ * FNV-1a 32-bit hash of a NUL-terminated C string (`pn_hash`).
+ *
+ * # Safety
+ * When non-null, `s` must be a valid NUL-terminated C string.
+ */
+uint32_t pn_mp_onet_hash(const char *s);
+
+/**
+ * Decides whether `host` should be redirected to `server`, `nat`, or resolved directly.
+ *
+ * # Safety
+ * Every non-null pointer must be a valid NUL-terminated C string.
+ */
+enum PnOnetRedirect pn_mp_onet_redirect(const char *host,
+                                        const char *server,
+                                        const char *nat,
+                                        const char *redir_sfx,
+                                        const char *redir_exact);
+
+/**
+ * Records `addr -> host` in `cache` (last lookup for `addr` wins).
+ *
+ * # Safety
+ * `cache` must be null or writable for [`PnOnetRedirectCache`]; `host` must be null or a valid
+ * NUL-terminated C string.
+ */
+void pn_mp_onet_redirect_remember(struct PnOnetRedirectCache *cache,
+                                  uint32_t addr,
+                                  const char *host);
+
+/**
+ * Looks up `addr` in `cache` and writes its NUL-terminated host name into `out[..cap]`.
+ * Returns `true` when found and written.
+ *
+ * # Safety
+ * `cache` must be null or readable; `out` must be null or writable for `cap` bytes.
+ */
+bool pn_mp_onet_redirect_lookup(const struct PnOnetRedirectCache *cache,
+                                uint32_t addr,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Formats `addr_nbo` (network byte order) into `out[..cap]` as full dotted-quad if it matches
+ * `server` or `nat`, or redacted `<octet0>.*.*.*` otherwise. Returns `out` (or `""` if `out` is
+ * null or `cap == 0`).
+ *
+ * # Safety
+ * Non-null `server`/`nat` must be NUL-terminated C strings; `out` must be writable for `cap` bytes.
+ */
+const char *pn_mp_onet_log_ip(uint32_t addr_nbo,
+                              const char *server,
+                              const char *nat,
+                              char *out,
+                              size_t cap);
+
+/**
+ * Validates a guest FreeBSD/Horizon `sockaddr_in` (`g`, length `glen`) and extracts network-order
+ * `port` and `addr`.
+ *
+ * # Safety
+ * When non-null, `g` must be readable for `glen` bytes, and `out_port`/`out_addr` writable.
+ */
+enum PnOnetSaStatus pn_mp_onet_sa_in(const void *g,
+                                     uint32_t glen,
+                                     uint16_t *out_port,
+                                     uint32_t *out_addr);
+
+/**
+ * Writes a 16-byte FreeBSD/Horizon `sockaddr_in` into `g` (up to `*glen` bytes) and sets
+ * `*glen = 16`.
+ *
+ * # Safety
+ * When both are non-null, `glen` must be readable/writable and `g` writable for `min(*glen, 16)` bytes.
+ */
+void pn_mp_onet_sa_out(bool is_af_inet,
+                       uint16_t port,
+                       uint32_t addr,
+                       void *g,
+                       uint32_t *glen);
+
+/**
+ * Maps a FreeBSD/Horizon socket option `(lvl, opt)` to Linux `(out_lvl, out_opt)`.
+ * Returns `true` when mapped; leaves outputs untouched and returns `false` when unsupported.
+ *
+ * # Safety
+ * Non-null `out_lvl` and `out_opt` must be writable.
+ */
+bool pn_mp_onet_opt_linux(int lvl, int opt, int *out_lvl, int *out_opt);
+
+/**
+ * Parses a 16-byte `SO_SNDTIMEO`/`SO_RCVTIMEO` `timeval { i64 sec, i64 usec }` into ceiling
+ * milliseconds clamped `>= 0`.
+ *
+ * # Safety
+ * When non-null, `val` must be readable for `len` bytes and `out_ms` must be writable.
+ */
+bool pn_mp_onet_sockopt_timeout_ms(const void *val, uint32_t len, int64_t *out_ms);
+
+/**
+ * Evaluates guest `fcntl` (`G_F_GETFL`/`G_F_SETFL`/`G_F_GETFD`/`G_F_SETFD`) on an online socket.
+ */
+struct PnOnetFcntlResult pn_mp_onet_fcntl(int cmd,
+                                          int64_t arg,
+                                          int host_acc_mode,
+                                          bool cur_nonblock);
+
+/**
+ * True when a guest `socket()` `type` argument requests non-blocking mode (FreeBSD `0x20000000`
+ * or Linux `0x800`).
+ */
+bool pn_mp_onet_sock_is_nonblock(int sock_type);
+
+/**
+ * Translates guest `MSG_*` flags (Linux musl + FreeBSD `MSG_DONTWAIT = 0x80`) to Linux flags.
+ */
+int pn_mp_onet_msg_flags_linux(int flags);
+
+/**
+ * True when `flags` carries either Linux (`0x40`) or FreeBSD (`0x80`) `MSG_DONTWAIT`.
+ */
+bool pn_mp_onet_msg_is_dontwait(int flags);
+
+/**
+ * Converts a `select` `timeval { i64 sec, i64 usec }` pointer to truncated milliseconds, or `-1`
+ * when `tv` is null.
+ *
+ * # Safety
+ * When non-null, `tv` must be readable for two `i64` values (16 bytes).
+ */
+int64_t pn_mp_onet_select_timeout_ms(const int64_t *tv);
+
+/**
+ * Returns the `POLLIN`/`POLLOUT`/`POLLPRI` bitmask for descriptor `fd` across 1024-bit `fd_set`
+ * arrays `(r, w, e)`.
+ *
+ * # Safety
+ * Each non-null set pointer must be readable through word `fd >> 6` when `0 <= fd < 1024`.
+ */
+int16_t pn_mp_onet_fdset_events(const uint64_t *r, const uint64_t *w, const uint64_t *e, int fd);
+
+/**
+ * Sets descriptor `fd`'s bit in `(r, w, e)` according to `POLLIN`/`POLLOUT`/`POLLPRI` in `events`.
+ *
+ * # Safety
+ * Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
+ */
+void pn_mp_onet_fdset_set_events(int fd, int16_t events, uint64_t *r, uint64_t *w, uint64_t *e);
+
+/**
+ * Zeroes the `(clamp(nfds, 0..=1024) + 63) / 64` words of each non-null `fd_set` in `(r, w, e)`.
+ *
+ * # Safety
+ * Each non-null set pointer must be writable for `(clamp(nfds, 0..=1024) + 63) / 64` `u64` words.
+ */
+void pn_mp_onet_fdset_clear(int nfds, uint64_t *r, uint64_t *w, uint64_t *e);
+
+/**
+ * Applies one polled descriptor's `(events, revents)` into `(r, w, e)` and returns the number of
+ * bits set (`0..=3`).
+ *
+ * # Safety
+ * Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
+ */
+int pn_mp_onet_fdset_apply_revents(int fd,
+                                   int16_t events,
+                                   int16_t revents,
+                                   uint64_t *r,
+                                   uint64_t *w,
+                                   uint64_t *e);
+
+/**
+ * ORs upstream `select` results `(or_set, ow_set, oe_set)` into `(r, w, e)` across
+ * `(clamp(nfds, 0..=1024) + 63) / 64` words and returns the total popcount of the merged `o*` bits.
+ *
+ * # Safety
+ * Each non-null pointer pair must be readable/writable for `words` `u64` elements.
+ */
+int pn_mp_onet_fdset_merge(int nfds,
+                           uint64_t *r,
+                           uint64_t *w,
+                           uint64_t *e,
+                           const uint64_t *or_set,
+                           const uint64_t *ow_set,
+                           const uint64_t *oe_set);
 
 /**
  * Initializes a `0xE0`-byte `UserPresenceImpl` buffer with `uid_16` and clears the pending description.

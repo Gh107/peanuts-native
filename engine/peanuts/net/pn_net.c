@@ -2,6 +2,7 @@
 // Guest descriptors are 3..511 (below eventfds 512..575); hosts come from PN_ONLINE_SERVER / PN_ONLINE_NAT.
 #include "pn_net.h"
 #include "../../host/hle_coop.h"   // Peanuts Co-op (local wireless over IP) beside online play
+#include "../../include/pn_multiplayer.h"
 #include "../../include/pn_rt_env.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -9,7 +10,6 @@
 #include <ifaddrs.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -51,7 +51,6 @@ int pn_online(void) {
 
 extern const hle_force_ent __start_pnforce[] __attribute__((weak, visibility("hidden"))), __stop_pnforce[] __attribute__((weak, visibility("hidden")));
 static const hle_force_ent *pn_table(unsigned *n) { *n = __start_pnforce ? (unsigned)(__stop_pnforce - __start_pnforce) : 0; return __start_pnforce; }
-static uint32_t pn_hash(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
 static const hle_force_ent *g_tab; static unsigned g_ntab, g_mask, *g_idx; static _Atomic uint8_t *g_hit;
 static pthread_once_t g_tab_once = PTHREAD_ONCE_INIT;
 static void pn_table_init(void) {
@@ -59,7 +58,7 @@ static void pn_table_init(void) {
     unsigned cap = 16; while (cap < g_ntab * 2) cap <<= 1;
     g_idx = calloc(cap, sizeof *g_idx); g_hit = calloc(g_ntab + 1, 1); g_mask = cap - 1;
     for (unsigned i = 0; i < g_ntab; i++)
-        for (unsigned j = pn_hash(g_tab[i].name) & g_mask;; j = (j + 1) & g_mask) {
+        for (unsigned j = pn_mp_onet_hash(g_tab[i].name) & g_mask;; j = (j + 1) & g_mask) {
             if (!g_idx[j]) { g_idx[j] = i + 1; break; }
             if (!strcmp(g_tab[g_idx[j] - 1].name, g_tab[i].name)) { LOG("[RED] online: %s is in the pnforce table twice", g_tab[i].name); abort(); }
         }
@@ -69,7 +68,7 @@ void *pn_force_lookup(const char *name) {
     if (!pn_online()) return NULL;
     pthread_once(&g_tab_once, pn_table_init);
     if (!g_ntab) return NULL;
-    for (unsigned j = pn_hash(name) & g_mask; g_idx[j]; j = (j + 1) & g_mask) {
+    for (unsigned j = pn_mp_onet_hash(name) & g_mask; g_idx[j]; j = (j + 1) & g_mask) {
         unsigned i = g_idx[j] - 1;
         if (strcmp(g_tab[i].name, name)) continue;
         if (!atomic_exchange(&g_hit[i], 1)) LOG("online: force %s  (%s)", name, g_tab[i].why);
@@ -198,26 +197,17 @@ int pn_wait_fd(int h, short events, int64_t ms) { struct pollfd p = {h, events, 
 
 // ---------- sockaddr ----------
 typedef struct { uint8_t len, family; uint16_t port; uint32_t addr; uint8_t zero[8]; } g_sockaddr_in;   // FreeBSD's sockaddr_in, 16 bytes
-enum { G_AF_INET = 2 };
+enum { G_AF_INET = PN_ONET_AF_INET };
 static int sa_in(const void *g, unsigned glen, struct sockaddr_in *h) {
-    if (!g || glen < 8) return fail_with(EINVAL);
-    const g_sockaddr_in *s = g;
-    if (s->family != G_AF_INET) return fail_with(EAFNOSUPPORT);
-    memset(h, 0, sizeof *h); h->sin_family = AF_INET; h->sin_port = s->port; h->sin_addr.s_addr = s->addr;
+    uint16_t port = 0; uint32_t addr = 0;
+    PnOnetSaStatus st = pn_mp_onet_sa_in(g, glen, &port, &addr);
+    if (st != PnOnetSaStatus_Ok) return fail_with(st == PnOnetSaStatus_InvalidLen ? EINVAL : EAFNOSUPPORT);
+    memset(h, 0, sizeof *h); h->sin_family = AF_INET; h->sin_port = port; h->sin_addr.s_addr = addr;
     return 0;
 }
 static void sa_out(const struct sockaddr_storage *h, void *g, unsigned *glen) {
-    if (!g || !glen) return;
-    g_sockaddr_in s = {.len = sizeof s};
-    if (h->ss_family == AF_INET) { const struct sockaddr_in *i = (const struct sockaddr_in *)h; s.family = G_AF_INET; s.port = i->sin_port; s.addr = i->sin_addr.s_addr; }
-    memcpy(g, &s, *glen < sizeof s ? *glen : sizeof s); *glen = sizeof s;
-}
-static const char *ip_text(uint32_t a, char *b) { inet_ntop(AF_INET, &a, b, INET_ADDRSTRLEN); return b; }
-// An address as the log shows it (Play together's contract 8): configured server addresses in full, others as "203.*.*.*".
-static int nextendo_addr(uint32_t a);
-static const char *log_ip(uint32_t a, char *b) {
-    if (nextendo_addr(a)) return ip_text(a, b);
-    snprintf(b, INET_ADDRSTRLEN, "%u.*.*.*", (unsigned)(ntohl(a) >> 24)); return b;
+    const struct sockaddr_in *i = h->ss_family == AF_INET ? (const struct sockaddr_in *)h : NULL;
+    pn_mp_onet_sa_out(i != NULL, i ? i->sin_port : 0, i ? i->sin_addr.s_addr : 0, g, glen);
 }
 
 // ---------- the DNS redirect ----------
@@ -237,49 +227,30 @@ static void cfg_init(void) {
         LOG("online: redirect server=%s nat=%s", g_server, g_nat[0] ? g_nat : g_server);
     else LOG("online: no redirect server configured");
 }
-static int nextendo_addr(uint32_t a) {
+// An address as the log shows it (Play together's contract 8): configured server addresses in full, others as "203.*.*.*".
+static const char *log_ip(uint32_t a, char *b) {
     pthread_once(&g_cfg_once, cfg_init);
-    struct in_addr x;
-    return (g_server[0] && inet_pton(AF_INET, g_server, &x) == 1 && x.s_addr == a) || (g_nat[0] && inet_pton(AF_INET, g_nat, &x) == 1 && x.s_addr == a);
-}
-static int host_is(const char *host, const char *dom) {
-    size_t h = strlen(host), d = strlen(dom);
-    return h == d ? !strcasecmp(host, dom) : h > d && host[h - d - 1] == '.' && !strcasecmp(host + h - d, dom);
+    return pn_mp_onet_log_ip(a, g_server, g_nat, b, INET_ADDRSTRLEN);
 }
 static const char *redirect_of(const char *host) {
-    if (!host || !*host) return NULL;
     pthread_once(&g_cfg_once, cfg_init);
-    if (!g_server[0]) return NULL;
-    size_t n = strlen(host), sfx = strlen(".n.n.srv.nintendo.net");
-    if (g_nat[0] && !strncasecmp(host, "nncs2-", 6) && n > sfx && !strcasecmp(host + n - sfx, ".n.n.srv.nintendo.net")) return g_nat;
-    static const char *const doms[] = {"nintendo.net", "nintendo.com", "nintendowifi.net", "nintendo.co.jp", "demonware.net"};
-    for (unsigned i = 0; i < sizeof doms / sizeof *doms; i++) if (host_is(host, doms[i])) return g_server;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    if (pn_rt_online_host_matches_redirect(host, g_redir_sfx, g_redir_exact)) return g_server;
-#endif
-    return NULL;
+    PnOnetRedirect r = pn_mp_onet_redirect(host, g_server, g_nat, g_redir_sfx, g_redir_exact);
+    return r == PnOnetRedirect_Nat ? g_nat : r == PnOnetRedirect_Server ? g_server : NULL;
 }
-static struct { uint32_t addr; char host[128]; } g_red[32]; static unsigned g_nred; static pthread_mutex_t g_red_mu = PTHREAD_MUTEX_INITIALIZER;
-static void remember(uint32_t addr, const char *host) {   // every redirected host shares one address, so the last name looked up wins (as in Lemon)
-    pthread_mutex_lock(&g_red_mu);
-    unsigned i = 0; while (i < g_nred && g_red[i].addr != addr) i++;
-    if (i == g_nred && g_nred < sizeof g_red / sizeof *g_red) g_nred++;
-    if (i < g_nred) { g_red[i].addr = addr; snprintf(g_red[i].host, sizeof g_red[i].host, "%s", host); }
-    pthread_mutex_unlock(&g_red_mu);
-}
+static PnOnetRedirectCache g_red; static pthread_mutex_t g_red_mu = PTHREAD_MUTEX_INITIALIZER;
 const char *pn_redirected_host(uint32_t addr) {
-    static __thread char out[128]; const char *r = NULL;
+    static __thread char out[PN_ONET_HOST_MAX];
     pthread_mutex_lock(&g_red_mu);
-    for (unsigned i = 0; i < g_nred; i++) if (g_red[i].addr == addr) { snprintf(out, sizeof out, "%s", g_red[i].host); r = out; break; }
+    bool hit = pn_mp_onet_redirect_lookup(&g_red, addr, out, sizeof out);
     pthread_mutex_unlock(&g_red_mu);
-    return r;
+    return hit ? out : NULL;
 }
 
 // ---------- socket calls ----------
 static int sk_socket(int dom, int type, int proto) {
     int v; if (coop_socket(dom, type, proto, &v)) return v;
     if (dom != G_AF_INET) { LOG("online: socket of family %d refused (only IPv4)", dom); return fail_with(EAFNOSUPPORT); }
-    int nb = (type & (0x20000000 | 0x800)) != 0;   // the game asks for non-blocking: FreeBSD's SOCK_NONBLOCK bit, or Linux's (0x800, as O_NONBLOCK)
+    int nb = pn_mp_onet_sock_is_nonblock(type);   // the game asks for non-blocking: FreeBSD's SOCK_NONBLOCK bit, or Linux's (0x800, as O_NONBLOCK)
     int h = socket(AF_INET, (type & 0xff) | SOCK_CLOEXEC | SOCK_NONBLOCK, proto);
     if (h < 0) return fail();
     int g = fd_new(h, nb, (type & 0xf) == SOCK_STREAM);
@@ -356,42 +327,15 @@ static int sk_name(int g, void *a, unsigned *n, int peer) {
     sa_out(&s, a, n); return 0;
 }
 
-// Socket options: FreeBSD's levels and names to Linux's. 0 when the host has no such option
-static int opt_host(int lvl, int opt, int *hl, int *ho) {
-    switch (lvl) {
-    case 0xffff: *hl = SOL_SOCKET;
-        switch (opt) {
-        case 0x0004: *ho = SO_REUSEADDR; return 1; case 0x0008: *ho = SO_KEEPALIVE; return 1; case 0x0020: *ho = SO_BROADCAST; return 1;
-        case 0x0080: *ho = SO_LINGER; return 1;    case 0x0100: *ho = SO_OOBINLINE; return 1; case 0x0200: *ho = SO_REUSEPORT; return 1;
-        case 0x1001: *ho = SO_SNDBUF; return 1;    case 0x1002: *ho = SO_RCVBUF; return 1;    case 0x1003: *ho = SO_SNDLOWAT; return 1;
-        case 0x1004: *ho = SO_RCVLOWAT; return 1;  case 0x1005: *ho = SO_SNDTIMEO; return 1;  case 0x1006: *ho = SO_RCVTIMEO; return 1;
-        case 0x1007: *ho = SO_ERROR; return 1;     case 0x1008: *ho = SO_TYPE; return 1;
-        }
-        return 0;
-    case IPPROTO_IP: *hl = IPPROTO_IP;
-        switch (opt) {
-        case 2: *ho = IP_HDRINCL; return 1;         case 3: *ho = IP_TOS; return 1;              case 4: *ho = IP_TTL; return 1;
-        case 9: *ho = IP_MULTICAST_IF; return 1;    case 10: *ho = IP_MULTICAST_TTL; return 1;  case 11: *ho = IP_MULTICAST_LOOP; return 1;
-        case 12: *ho = IP_ADD_MEMBERSHIP; return 1; case 13: *ho = IP_DROP_MEMBERSHIP; return 1;
-        }
-        return 0;
-    case IPPROTO_TCP: *hl = IPPROTO_TCP;
-        switch (opt) {
-        case 1: *ho = TCP_NODELAY; return 1; case 2: *ho = TCP_MAXSEG; return 1;
-        case 0x100: *ho = TCP_KEEPIDLE; return 1; case 0x200: *ho = TCP_KEEPINTVL; return 1; case 0x400: *ho = TCP_KEEPCNT; return 1;
-        }
-        return 0;
-    }
-    return 0;
-}
+// Socket options: FreeBSD's levels and names to Linux's (pn_mp_onet_opt_linux). 0 when the host has no such option
 static int sk_setsockopt_(int g, int lvl, int opt, const void *v, unsigned n) {
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_setsockopt(dm_coop_node(), g, lvl, opt, v, n));
     HOST_FD(g, h); int hl, ho;
-    if (lvl == 0xffff && (opt == 0x1005 || opt == 0x1006) && v && n >= 16) {   // SO_SNDTIMEO / SO_RCVTIMEO: a timeval {i64 seconds, i64 microseconds}, kept for the waits here
-        const int64_t *tv = v; int64_t ms = tv[0] * 1000 + (tv[1] + 999) / 1000;
-        atomic_store(opt == 0x1005 ? &g_sto[g] : &g_rto[g], ms > 0 ? ms : 0);
+    int64_t ms = 0;
+    if (lvl == 0xffff && (opt == 0x1005 || opt == 0x1006) && pn_mp_onet_sockopt_timeout_ms(v, n, &ms)) {   // SO_SNDTIMEO / SO_RCVTIMEO: a timeval {i64 seconds, i64 microseconds}, kept for the waits here
+        atomic_store(opt == 0x1005 ? &g_sto[g] : &g_rto[g], ms);
     }
-    if (!opt_host(lvl, opt, &hl, &ho)) {   // an option the phone has no counterpart for: taken as set, as an unknown one would hurt more than a missing tweak (logged)
+    if (!pn_mp_onet_opt_linux(lvl, opt, &hl, &ho)) {   // an option the phone has no counterpart for: taken as set, as an unknown one would hurt more than a missing tweak (logged)
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) LOG("online: SetSockOpt level %#x option %#x on %d: no Android counterpart, taken as set", lvl, opt, g);
         return 0;
     }
@@ -400,7 +344,7 @@ static int sk_setsockopt_(int g, int lvl, int opt, const void *v, unsigned n) {
 static int sk_getsockopt_(int g, int lvl, int opt, void *v, unsigned *n) {
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_getsockopt(dm_coop_node(), g, lvl, opt, v, n));
     HOST_FD(g, h); int hl, ho;
-    if (!opt_host(lvl, opt, &hl, &ho)) { LOG("online: GetSockOpt level %#x option %#x on %d: no Android counterpart", lvl, opt, g); return fail_with(ENOPROTOOPT); }
+    if (!pn_mp_onet_opt_linux(lvl, opt, &hl, &ho)) { LOG("online: GetSockOpt level %#x option %#x on %d: no Android counterpart", lvl, opt, g); return fail_with(ENOPROTOOPT); }
     socklen_t l = n ? *n : 0;
     if (getsockopt(h, hl, ho, v, &l)) return fail();
     if (n) *n = l;
@@ -410,22 +354,20 @@ static int sk_fcntl_(int g, int cmd, long arg, const char *name) {
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_fcntl(dm_coop_node(), g, cmd, (int)arg));
     int h = fd_host(g);
     if (h < 0) { int (*up)(int, int, long) = (int (*)(int, int, long))pn_upstream(name); return up ? up(g, cmd, arg) : fail_with(EBADF); }   // upstream's eventfds
-    enum { G_F_GETFD = 1, G_F_SETFD = 2, G_F_GETFL = 3, G_F_SETFL = 4, G_O_NONBLOCK = 0x800, G_O_NONBLOCK_BSD = 4 };   // 0x800 as yuzu / Lemon; FreeBSD's 4 taken too
     int f = fcntl(h, F_GETFL);
     if (f < 0) return fail();
-    switch (cmd) {
-    case G_F_GETFL: return (f & O_ACCMODE) | (atomic_load(&g_nb[g]) ? G_O_NONBLOCK : 0);
-    case G_F_SETFL: atomic_store(&g_nb[g], (arg & (G_O_NONBLOCK | G_O_NONBLOCK_BSD)) != 0); return 0;   // Android's socket stays non-blocking (the waits above)
-    case G_F_GETFD: case G_F_SETFD: return 0;   // close-on-exec: nothing is executed
-    }
-    return fail_with(EINVAL);
+    PnOnetFcntlResult r = pn_mp_onet_fcntl(cmd, arg, f & O_ACCMODE, atomic_load(&g_nb[g]) != 0);
+    if (r.ret < 0)
+        return fail_with(EINVAL);
+    if (r.set_nonblock)
+        atomic_store(&g_nb[g], r.nonblock ? 1 : 0);   // Android's socket stays non-blocking (the waits above)
+    return r.ret;
 }
-static int msg_host(int f) { return (f & ~0x80) | (f & 0x80 ? MSG_DONTWAIT : 0); }   // Linux's numbers (musl); FreeBSD's MSG_DONTWAIT bit (0x80) taken too
 static long count(_Atomic uint64_t *c, int g, long r) { if (r > 0) atomic_fetch_add(&c[g], (uint64_t)r); return r; }
 // Receive and send: tried without blocking; on a blocking socket, while the call would block, the thread waits for the socket (pn_wait_fd) up to its timeout, as
 // Horizon's blocking call would (a timeout is EAGAIN). A blocking send on a TCP socket sends all of it, and MSG_WAITALL (Linux's 0x100) receives all of it, as the kernel does
 static int would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
-static int blocks(int g, int f) { return !atomic_load(&g_nb[g]) && !(f & (MSG_DONTWAIT | 0x80)); }
+static int blocks(int g, int f) { return !atomic_load(&g_nb[g]) && !pn_mp_onet_msg_is_dontwait(f); }
 static int io_wait(int h, short ev, int64_t end) {   // 1 ready, 0 the timeout passed (EAGAIN), -1 failed; end < 0: no timeout
     int r = pn_wait_fd(h, ev, left_ms(end));
     if (!r) errno = EAGAIN;
@@ -437,7 +379,7 @@ static long sk_recvfrom_(int g, void *b, unsigned long n, int f, void *a, unsign
     int wait = blocks(g, f), all = wait && f & 0x100 && atomic_load(&g_stream[g]);
     int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1; unsigned long got = 0;
     for (;;) {
-        long r = recvfrom(h, (char *)b + got, n - got, (msg_host(f) & ~0x100) | MSG_DONTWAIT, (struct sockaddr *)&s, &l);
+        long r = recvfrom(h, (char *)b + got, n - got, (pn_mp_onet_msg_flags_linux(f) & ~0x100) | MSG_DONTWAIT, (struct sockaddr *)&s, &l);
         if (r > 0 && all && got + (unsigned long)r < n) { got += (unsigned long)r; continue; }
         if (r >= 0) { sa_out(&s, a, al); return count(g_rx, g, (long)got + r); }
         if (!wait || !would_block()) break;
@@ -456,8 +398,8 @@ static long sk_sendto_(int g, const void *b, unsigned long n, int f, const void 
     int wait = blocks(g, f), all = wait && atomic_load(&g_stream[g]);
     int64_t to = atomic_load(&g_sto[g]), end = to ? mono_ms() + to : -1; unsigned long sent = 0;
     for (;;) {
-        long r = a ? sendto(h, (const char *)b + sent, n - sent, msg_host(f) | MSG_NOSIGNAL | MSG_DONTWAIT, (struct sockaddr *)&s, sizeof s)
-                   : send(h, (const char *)b + sent, n - sent, msg_host(f) | MSG_NOSIGNAL | MSG_DONTWAIT);
+        long r = a ? sendto(h, (const char *)b + sent, n - sent, pn_mp_onet_msg_flags_linux(f) | MSG_NOSIGNAL | MSG_DONTWAIT, (struct sockaddr *)&s, sizeof s)
+                   : send(h, (const char *)b + sent, n - sent, pn_mp_onet_msg_flags_linux(f) | MSG_NOSIGNAL | MSG_DONTWAIT);
         if (r >= 0) { sent += (unsigned long)r; if (!all || sent >= n) return count(g_tx, g, (long)sent); continue; }
         if (!wait || !would_block()) break;
         if (io_wait(h, POLLOUT, end) <= 0 || gone(g, h)) break;
@@ -514,21 +456,26 @@ static int sk_poll_(void *fds, uint64_t n, int ms) {
     return r;
 }
 static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
-    if (nfds > 1024) nfds = 1024;
-    uint64_t *sets[3] = {r, w, e}; int ours = 0, other = 0;
-    for (int k = 0; k < 3; k++) for (int fd = 0; sets[k] && fd < nfds; fd++) if (sets[k][fd >> 6] >> (fd & 63) & 1) { if (fd_host(fd) >= 0) ours = 1; else other = 1; }
+    if (nfds > PN_ONET_FD_SETSIZE) nfds = PN_ONET_FD_SETSIZE;
+    int ours = 0, other = 0;
+    for (int fd = 0; fd < nfds; fd++) if (fd_host(fd) >= 0 && pn_mp_onet_fdset_events(r, w, e, fd)) { ours = 1; break; }
     if (!ours) return dm_sk_select(nfds, r, w, e, tv);
-    struct pollfd *hp = calloc(1024, sizeof *hp); int *gfd = calloc(1024, sizeof *gfd), np = 0;
+    struct pollfd *hp = calloc(PN_ONET_FD_SETSIZE, sizeof *hp); int *gfd = calloc(PN_ONET_FD_SETSIZE, sizeof *gfd), np = 0;
     uint64_t (*os)[16] = calloc(3, sizeof *os);   // upstream's descriptors of the three sets, looked at between slices (also one closed after the count above)
     if (!hp || !gfd || !os) { free(hp); free(gfd); free(os); return fail_with(ENOBUFS); }
-    other = 0;
     for (int fd = 0; fd < nfds; fd++) {
-        short ev = 0; int mine = fd_host(fd) >= 0;
-        for (int k = 0; k < 3; k++) if (sets[k] && sets[k][fd >> 6] >> (fd & 63) & 1) { if (mine) ev |= k == 0 ? POLLIN : k == 1 ? POLLOUT : POLLPRI; else { os[k][fd >> 6] |= 1ull << (fd & 63); other = 1; } }
-        int h = ev ? fd_get(fd) : -1;   // held for the call, as in Poll
-        if (h >= 0) { hp[np] = (struct pollfd){h, ev, 0}; gfd[np++] = fd; }
+        short ev = pn_mp_onet_fdset_events(r, w, e, fd);
+        if (!ev) continue;
+        int h = fd_get(fd);   // held for the call, as in Poll
+        if (h >= 0) {
+            hp[np] = (struct pollfd){h, ev, 0};
+            gfd[np++] = fd;
+        } else {
+            pn_mp_onet_fdset_set_events(fd, ev, os[0], os[1], os[2]);
+            other = 1;
+        }
     }
-    int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1, end = ms < 0 ? -1 : mono_ms() + ms; int bits = 0, got = 0;
+    int64_t ms = pn_mp_onet_select_timeout_ms(tv), end = ms < 0 ? -1 : mono_ms() + ms; int bits = 0, got = 0;
     uint64_t oo[3][16] = {{0}}; static const int64_t zero[2] = {0, 0};
     for (;;) {
         int64_t left = end < 0 ? 100 : end - mono_ms();
@@ -539,14 +486,10 @@ static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int
         if (other) { memcpy(oo, os, sizeof oo); og = dm_sk_select(nfds, r ? oo[0] : NULL, w ? oo[1] : NULL, e ? oo[2] : NULL, zero); if (og <= 0) memset(oo, 0, sizeof oo); }
         if (got > 0 || og > 0 || (end >= 0 && mono_ms() >= end)) break;
     }
-    for (int k = 0; k < 3; k++) if (sets[k]) memset(sets[k], 0, (size_t)((nfds + 63) / 64) * 8);
-    for (int i = 0; i < np && got > 0; i++) {
-        short v = hp[i].revents; int fd = gfd[i];   // a socket closed during the call reports its shutdown (POLLHUP: readable), and the game's next call on it fails
-        if (r && hp[i].events & POLLIN && v & (POLLIN | POLLHUP | POLLERR)) { r[fd >> 6] |= 1ull << (fd & 63); bits++; }
-        if (w && hp[i].events & POLLOUT && v & (POLLOUT | POLLERR)) { w[fd >> 6] |= 1ull << (fd & 63); bits++; }
-        if (e && hp[i].events & POLLPRI && v & POLLPRI) { e[fd >> 6] |= 1ull << (fd & 63); bits++; }
-    }
-    if (other) for (int k = 0; k < 3; k++) if (sets[k]) for (int x = 0; x < (nfds + 63) / 64; x++) { sets[k][x] |= oo[k][x]; bits += __builtin_popcountll(oo[k][x]); }
+    pn_mp_onet_fdset_clear(nfds, r, w, e);
+    for (int i = 0; i < np && got > 0; i++)
+        bits += pn_mp_onet_fdset_apply_revents(gfd[i], hp[i].events, hp[i].revents, r, w, e);   // a socket closed during the call reports its shutdown (POLLHUP: readable), and the game's next call on it fails
+    if (other) bits += pn_mp_onet_fdset_merge(nfds, r, w, e, oo[0], oo[1], oo[2]);
     for (int i = 0; i < np; i++) fd_put(&gfd[i]);
     free(hp); free(gfd); free(os);
     return bits;
@@ -589,7 +532,7 @@ static int sk_select(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int6
     uint64_t r0 = r ? r[0] : 0, w0 = w ? w[0] : 0;
     int x = sk_select_(nfds, r, w, e, tv);
     TRACE("Select(%d, read %#llx, write %#llx, %lld ms) = %d, read %#llx, write %#llx", TID, nfds, (unsigned long long)r0, (unsigned long long)w0,
-          tv ? (long long)(tv[0] * 1000 + tv[1] / 1000) : -1LL, x, (unsigned long long)(r ? r[0] : 0), (unsigned long long)(w ? w[0] : 0));
+          (long long)pn_mp_onet_select_timeout_ms(tv), x, (unsigned long long)(r ? r[0] : 0), (unsigned long long)(w ? w[0] : 0));
     return x;
 }
 
@@ -644,7 +587,11 @@ static int sk_getaddrinfo_(const char *node, const char *serv, const void *hints
         o->ai_addrlen = sizeof *sa; o->ai_addr = (struct sockaddr *)sa;
         if (cl) { o->ai_canonname = (char *)(sa + 1); memcpy(o->ai_canonname, canon, cl); }
         if (typed) { void *ad = o->ai_addr; o->ai_addr = (struct sockaddr *)o->ai_canonname; o->ai_canonname = ad; }   // nn::socket::AddrInfo: addr at +0x18, canonname at +0x20
-        if (red) remember(in->sin_addr.s_addr, node);
+        if (red) {   // every redirected host shares one address, so the last name looked up wins (as in Lemon)
+            pthread_mutex_lock(&g_red_mu);
+            pn_mp_onet_redirect_remember(&g_red, in->sin_addr.s_addr, node);
+            pthread_mutex_unlock(&g_red_mu);
+        }
         if (!head) log_ip(in->sin_addr.s_addr, b);
         *tail = o; tail = &o->ai_next;
     }

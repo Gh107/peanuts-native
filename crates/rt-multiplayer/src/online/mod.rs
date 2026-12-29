@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Peanuts Online: TLS SPKI pin trust policy, friends list, presence state, and Android JNI bridge.
+//! Peanuts Online: network service account, friends list, online networking helpers, presence state,
+//! TLS SPKI pin trust policy, and Android JNI bridge.
 
 pub mod account;
 /// cbindgen:ignore
@@ -9,6 +10,7 @@ pub(crate) mod force;
 pub mod friends;
 /// cbindgen:ignore
 mod jni;
+pub mod net;
 pub mod presence;
 pub mod trust;
 

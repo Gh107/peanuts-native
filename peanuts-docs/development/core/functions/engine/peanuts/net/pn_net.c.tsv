@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	host_is			moved	crates/rt-multiplayer/src/online/net.rs::host_is	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	ip_text			moved	crates/rt-multiplayer/src/online/net.rs::format_log_ip	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	msg_host			moved	crates/rt-multiplayer/src/online/net.rs::pn_mp_onet_msg_flags_linux	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	nextendo_addr			moved	crates/rt-multiplayer/src/online/net.rs::is_configured_addr	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	opt_host			moved	crates/rt-multiplayer/src/online/net.rs::pn_mp_onet_opt_linux	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	pn_hash			moved	crates/rt-multiplayer/src/online/net.rs::pn_mp_onet_hash	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
+function	remember			moved	crates/rt-multiplayer/src/online/net.rs::pn_mp_onet_redirect_remember	tests/test_online_net_old_c.py::TestOnlineNetOldC.test_same_results_as_the_old_c	
