@@ -186,14 +186,13 @@ static void md_defer_body(void *arg) {
     for (;;) {
         uint64_t now = now_ns();
         PnMovieEvent item = pn_hz_movie_next(&g_dfq, now);
-        uint64_t next = item.due;
         if (item.decoder) {
             mdec_t *d = item.decoder; int e = item.event;
             if (d->started) md_event(d, e);   // not after Stop: the game takes its events apart right after Stop (a Stop within 2 ms of a Flush let the deferred signal hit events being torn down)
             continue;
         }
-        if (!next) pthread_cond_wait(&g_dfcv, &g_dfmu);
-        else { uint64_t w = next - now; struct timespec ts = { (time_t)(w / 1000000000u), (long)(w % 1000000000u) }; plat_cond_timedwait_rel(&g_dfcv, &g_dfmu, &ts); }
+        if (!item.due) pthread_cond_wait(&g_dfcv, &g_dfmu);
+        else { uint64_t w = item.due - now; struct timespec ts = { (time_t)(w / 1000000000u), (long)(w % 1000000000u) }; plat_cond_timedwait_rel(&g_dfcv, &g_dfmu, &ts); }
     }
 }
 // log the first 12 calls one by one, then every 2^k-th (DM_MOVIE_TRACE=1: every call, with the calling thread and the decoder: Unity drives a movie's audio and video decoders from one thread)
