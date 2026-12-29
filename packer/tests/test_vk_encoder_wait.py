@@ -42,6 +42,11 @@ void vka_perf_thread(int nice) { (void)nice; }
 uint64_t vka_fp_host(const char *thread) { (void)thread; return 0; }
 void nx_log(const char *f, ...) { (void)f; }
 void pn_vkb_enc_pace(const char *const *names, const PnVkbEncKind *a, const PnVkbEncKind *b, size_t kinds, double frames, char *to, size_t size) { (void)names; (void)a; (void)b; (void)kinds; (void)frames; (void)to; (void)size; }
+// This harness never enables bind filtering. Catch any attempt to filter while it is off.
+_Atomic bool vka_enc_binds;
+bool pn_vkb_enc_pipeline(PnVkbEncBinds *b, uint32_t point, uint64_t pipeline) { abort(); }
+bool pn_vkb_enc_sets(PnVkbEncBinds *b, uint32_t point, uint64_t layout, uint32_t first, uint32_t count, const void *sets, uint32_t dynamic) { abort(); }
+void pn_vkb_enc_write(PnVkbEncBinds *b, uint32_t point, uint64_t layout, uint32_t first) { abort(); }
 static PnVkbEncStats told;
 size_t pn_vkb_writes_size(const void *w, uint32_t n) { (void)w; (void)n; return SIZE_MAX; }
 void pn_vkb_writes_copy(void *to, const void *w, uint32_t n) { (void)to; (void)w; (void)n; }

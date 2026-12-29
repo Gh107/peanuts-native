@@ -1441,7 +1441,6 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_MESH_EMU_BAR", "0"),
         ("DM_VK_MEMU_ARG_ALIGN", "0"),
         ("DM_VK_ENC", "0"),
-        ("DM_VK_ENC_BINDS", "1"),
         ("DM_VK_ENC_BATCH", "8192"),
         ("DM_VK_ENC_SPIN", "50"),
         ("DM_VK_ENC_TAIL", "4096"),
@@ -1603,7 +1602,6 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.mesh_emu_bar.load(Ordering::Acquire));
     assert!(!live.memu_arg_align.load(Ordering::Acquire));
     assert!(!live.enc_enabled.load(Ordering::Acquire));
-    assert!(live.enc_binds.load(Ordering::Acquire));
     assert_eq!(live.enc_batch.load(Ordering::Acquire), 8192);
     assert_eq!(live.enc_spin_us.load(Ordering::Acquire), 50);
     assert_eq!(live.enc_tail_every.load(Ordering::Acquire), 4096);

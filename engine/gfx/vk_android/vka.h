@@ -75,7 +75,7 @@ static inline int vka_red_repeat(void) { return 1; }
 #define VKA_DECL(f) PFN_##f f;
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
-
+extern _Atomic bool vka_enc_binds;
 // VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in vka_ctl.c.
 typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc;
 extern _Atomic uint32_t vka_env_gen;
