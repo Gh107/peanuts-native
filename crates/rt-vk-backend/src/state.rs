@@ -694,6 +694,7 @@ pub unsafe extern "C" fn pn_vkb_state_run(
         if d.inited == 0 {
             return p;
         }
+        let mut taken_n = 0u32;
         loop {
             let [op, size] = p.cast::<[u32; 2]>().read_unaligned();
             let a = p.add(8).cast::<c_void>();
@@ -702,12 +703,13 @@ pub unsafe extern "C" fn pn_vkb_state_run(
                 || size < 8
                 || op == OP_BIND_TEX && (*a.cast::<PBindHandles>()).defer != 0
             {
+                *n += taken_n;
                 return p;
             }
             let taken = d.take(op, a, whole_attributes);
             debug_assert!(taken);
             p = p.add(size as usize);
-            *n += 1;
+            taken_n += 1;
         }
     }
 }

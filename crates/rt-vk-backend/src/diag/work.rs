@@ -116,19 +116,38 @@ pub(super) mod clock {
     }
 }
 
-/// A piece of work begins: the time for [`pn_vkb_work_ends`], never 0.
+/// Production sampling stride for `pn_vkb_work_begins`/`ends` (returns 0 on skipped calls so
+/// `vka_exec.c` skips the matching `pn_vkb_work_ends` FFI call and second counter read).
+#[cfg(not(test))]
+const SAMPLE_STRIDE: u64 = 16;
+#[cfg(test)]
+const SAMPLE_STRIDE: u64 = 1;
+
+static SAMPLE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A piece of work begins: the time for [`pn_vkb_work_ends`], or 0 when skipped by sampling.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_work_begins() -> u64 {
+    if SAMPLE_STRIDE > 1 {
+        let s = SAMPLE_SEQ.load(Relaxed).wrapping_add(1);
+        SAMPLE_SEQ.store(s, Relaxed);
+        if s & (SAMPLE_STRIDE - 1) != 0 {
+            return 0;
+        }
+    }
     clock::ticks().max(1)
 }
 
 /// The work `what` (an `OP_*` of [`PN_VKB_WORK_OPS`], or `PN_VKB_WORK_*`) that began at `began` is done.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_work_ends(what: u32, began: u64) {
+    if began == 0 {
+        return;
+    }
     if let Some(sum) = kind(what).map(|k| &SUMS[k]) {
-        let ticks = clock::ticks().saturating_sub(began);
+        let ticks = clock::ticks().saturating_sub(began).saturating_mul(SAMPLE_STRIDE);
         sum.ticks.store(sum.ticks.load(Relaxed) + ticks, Relaxed);
-        sum.n.store(sum.n.load(Relaxed) + 1, Relaxed);
+        sum.n.store(sum.n.load(Relaxed) + SAMPLE_STRIDE, Relaxed);
     }
 }
 

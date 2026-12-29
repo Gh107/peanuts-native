@@ -160,8 +160,29 @@ impl ReportState {
     }
 }
 
+#[cfg(not(test))]
+struct GlobalReport(std::cell::UnsafeCell<Option<Box<ReportState>>>);
+
+// SAFETY: `pn_vkb_rc_note` and `pn_vkb_rc_find` are called only on the replay thread
+// (`vka_exec.c` and `exec/conditions.rs`), matching `bind_reuse.rs`.
+#[cfg(not(test))]
+unsafe impl Sync for GlobalReport {}
+
+#[cfg(not(test))]
+static REPORTED: GlobalReport = GlobalReport(std::cell::UnsafeCell::new(None));
+
+#[cfg(not(test))]
+#[inline]
+fn reported<T>(f: impl FnOnce(&mut ReportState) -> T) -> T {
+    // SAFETY: replay-thread-only access (no re-entrant call inside `f`).
+    let state = unsafe { &mut *REPORTED.0.get() };
+    f(state.get_or_insert_default())
+}
+
+#[cfg(test)]
 static REPORTED: Mutex<Option<Box<ReportState>>> = Mutex::new(None);
 
+#[cfg(test)]
 fn reported<T>(f: impl FnOnce(&mut ReportState) -> T) -> T {
     let mut state = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
     f(state.get_or_insert_default())
