@@ -10,8 +10,6 @@
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
 #include "vka_hal.h"
-#include "../../include/pn_texture.h"
-#include "../../include/pn_vk_backend.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG

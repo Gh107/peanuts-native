@@ -8,10 +8,11 @@ use super::meshes::{MESHES, PN_VKB_QUAD_BATCH, PnVkbMeshDraw, pn_vkb_quad_record
 use crate::texture::{compute::QuadKernel, vk::BufferPart};
 use rt_ir::PDraw;
 use rt_rendergraph::PN_RG_END_MESH;
+use std::cell::RefCell;
 use std::ffi::c_int;
 use std::ptr::{null_mut, with_exposed_provenance};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock, PoisonError};
 
 const LIMIT: u32 = 65536;
 const INDEX_BYTES: u64 = LIMIT as u64 * 6 * 4;
@@ -45,12 +46,18 @@ struct Records {
 }
 
 static PIPELINE: OnceLock<Option<Pipeline>> = OnceLock::new();
-static RECORDS: Mutex<Records> = Mutex::new(Records {
-    submission: None,
-    scanned: false,
-    made: Vec::new(),
-    over: 0,
-});
+thread_local! {
+    // The replay thread prepares records and reads them back in vka_draw
+    // and pn_vkb_draw_call before handing commands to the encoder.
+    static RECORDS: RefCell<Records> = const {
+        RefCell::new(Records {
+            submission: None,
+            scanned: false,
+            made: Vec::new(),
+            over: 0,
+        })
+    };
+}
 static WRITTEN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn written() {
@@ -135,6 +142,10 @@ impl Records {
         let Some(s) = x.scratch(bytes, 256) else {
             return;
         };
+        // Rule B2 can retain uniform updates until the draw hazard check.
+        // This transfer reads guest memory first, even during look-ahead.
+        // SAFETY: replay owns the command buffer and the pass is closed.
+        unsafe { (x.p.flush_updates)() };
         let cmd = x.cmd();
         let note = with_exposed_provenance::<u32>(pipe.note.2);
         // SAFETY: the GPU's two diagnostic words in the mapped static span.
@@ -207,27 +218,35 @@ pub unsafe extern "C" fn pn_vkb_quad_before_draw(
     // SAFETY: the caller supplies the current command and its optional draw.
     let (d, current) = unsafe { (&*draw, (*draw).draw.cast::<PDraw>().as_ref()) };
     let mine = current.filter(|r| r.prim == 7 && r.ind != 0 && r.mdi_cnt == 0);
-    if mine.is_none() && PIPELINE.get().is_none() {
+    if mine.is_none() && !matches!(PIPELINE.get(), Some(Some(_))) {
         return;
     }
-    copying(Scale::default(), |x| {
-        let Some(pipe) = PIPELINE.get_or_init(|| Pipeline::new(x, allocate)) else {
+    RECORDS.with_borrow_mut(|records| {
+        if mine.is_none()
+            && records.scanned
+            && records.submission == Some(d.submission)
+            && !WRITTEN.load(Relaxed)
+        {
             return;
-        };
-        let mut records = RECORDS.lock().unwrap_or_else(PoisonError::into_inner);
-        records.invalidate(d.submission, WRITTEN.swap(false, Relaxed));
-        let need = mine.is_some_and(|r| records.get(r.ind).is_none());
-        // SAFETY: the replay thread owns the pass and command buffer.
-        if unsafe { (x.p.pass_open)() } != 0 {
-            if !need {
+        }
+        copying(Scale::default(), |x| {
+            let Some(pipe) = PIPELINE.get_or_init(|| Pipeline::new(x, allocate)) else {
                 return;
+            };
+            records.invalidate(d.submission, WRITTEN.swap(false, Relaxed));
+            let need = mine.is_some_and(|r| records.get(r.ind).is_none());
+            // SAFETY: the replay thread owns the pass and command buffer.
+            if unsafe { (x.p.pass_open)() } != 0 {
+                if !need {
+                    return;
+                }
+                // SAFETY: compute and transfer commands belong outside the pass.
+                unsafe { (x.c.end_pass)(PN_RG_END_MESH) };
             }
-            // SAFETY: compute and transfer commands belong outside the pass.
-            unsafe { (x.c.end_pass)(PN_RG_END_MESH) };
-        }
-        if !x.cmd().is_null() && (need || !records.scanned) {
-            records.prepare(x, pipe, d);
-        }
+            if !x.cmd().is_null() && (need || !records.scanned) {
+                records.prepare(x, pipe, d);
+            }
+        });
     });
 }
 
@@ -235,10 +254,7 @@ pub(crate) fn arguments(ind: u64) -> Option<Arguments> {
     if WRITTEN.load(Relaxed) {
         return None;
     }
-    RECORDS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(ind)
+    RECORDS.with_borrow(|records| records.get(ind))
 }
 
 /// A prepared array quad uses its GPU record. Other expansions still need the CPU.
@@ -256,6 +272,29 @@ mod tests {
         let mut words = [0; 12];
         fill_indices(&mut words);
         assert_eq!(words, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    }
+
+    #[test]
+    fn prepared_records_belong_to_the_replay_thread() {
+        RECORDS.with_borrow_mut(|records| {
+            records.made.push((
+                42,
+                Arguments {
+                    indices: 1,
+                    first: 0,
+                    size: INDEX_BYTES,
+                    buffer: 2,
+                    offset: OUT,
+                },
+            ));
+        });
+        assert!(RECORDS.with_borrow(|records| records.get(42).is_some()));
+        std::thread::spawn(|| {
+            assert!(RECORDS.with_borrow(|records| records.get(42).is_none()));
+        })
+        .join()
+        .unwrap();
+        RECORDS.with_borrow_mut(|records| records.made.clear());
     }
 
     #[test]
