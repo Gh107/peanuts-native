@@ -2519,6 +2519,24 @@ uint64_t pn_mem_radix_sink(const struct PnGmemRadix *r);
 void pn_mem_radix_set_sink(struct PnGmemRadix *r, uint64_t sink_addr);
 
 /**
+ * Returns whether identity guest memory (`DM_VK_GIDENT`) is currently active.
+ */
+bool pn_mem_gident_active(void);
+
+/**
+ * Sets the identity guest memory latch and returns its previous value.
+ */
+bool pn_mem_gident_set_active(bool active);
+
+/**
+ * Evaluates whether identity guest memory import should be enabled for the device.
+ */
+bool pn_mem_gident_should_enable(int32_t env_mode,
+                                 bool has_ext,
+                                 bool meta_supports_import,
+                                 bool has_bda);
+
+/**
  * Maps page-aligned `[guest_lo, guest_hi)` linearly starting at `bda_base`.
  * Returns `false` on null handle or malformed/out-of-range arguments.
  *

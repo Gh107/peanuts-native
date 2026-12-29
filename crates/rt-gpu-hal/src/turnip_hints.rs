@@ -13,7 +13,7 @@ pub const FEATURES: &CStr = c"FD_DEV_FEATURES";
 
 /// Whether a driver library is Turnip, Mesa's Adreno driver, by its file name.
 pub fn is_turnip(library: &[u8]) -> bool {
-    library.starts_with(b"vulkan.ad0")
+    library.starts_with(b"vulkan.ad0") || library == b"libvulkan_freedreno.so"
 }
 
 /// Whether the GPU, by the kernel's `gpu_model`, is the one that needs the hint.
@@ -76,8 +76,9 @@ mod tests {
     fn turnip_and_the_gpu_are_told_by_their_names() {
         assert!(
             is_turnip(b"vulkan.ad07xx.so")
+                && is_turnip(b"libvulkan_freedreno.so")
                 && !is_turnip(b"vulkan.adreno.so")
-                && !is_turnip(b"libvulkan_freedreno.so")
+                && !is_turnip(b"libvulkan_freedreno_other.so")
         );
         assert!(
             needs_ubwc_hint(b"Adreno740v2\n")

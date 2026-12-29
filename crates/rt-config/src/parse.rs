@@ -1734,13 +1734,45 @@ pub fn pn_rt_config_fadd_reduce_env() -> bool {
     parse_fadd_reduce(env_nonempty("DM_VK_FADD_REDUCE").as_deref())
 }
 
-/// Reads `DM_VK_RAWLOAD` (default `0`, opt-in): `1` caches the last matched `gmem_map` pool-table
-/// entry in six `Private` words around wide 16-byte raw global load helpers in `rt-pso`.
+/// Reads `DM_VK_RAWLOAD` (default `0`, opt-in):
+/// - `0`: disabled
+/// - `1`: caches the last matched `gmem_map` pool-table entry in six `Private` words around wide
+///   16-byte raw global load helpers in `rt-pso`
+/// - `2`: direct address loads without `gmem_map` lookup when `DM_VK_GIDENT` is active (falling
+///   back to mode `1` when identity guest memory is inactive)
 pub fn pn_rt_config_rawload_env() -> u32 {
     match env_nonempty("DM_VK_RAWLOAD").as_deref().and_then(parse_c_u32) {
         Some(1) => 1,
+        Some(2) => 2,
         _ => 0,
     }
+}
+
+/// Process-global latch indicating whether identity guest memory (`DM_VK_GIDENT`) is active.
+static GIDENT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Reads `DM_VK_GIDENT` (`-1` auto/default, `0` off, `1` force on when extension is present).
+pub fn pn_rt_config_gident_env() -> i32 {
+    match env_nonempty("DM_VK_GIDENT").as_deref().and_then(parse_c_bool) {
+        Some(true) => 1,
+        Some(false) => 0,
+        None => -1,
+    }
+}
+
+/// Returns whether identity guest memory (`VK_EXT_external_memory_host`) is currently active.
+pub fn pn_rt_config_gident_active() -> bool {
+    GIDENT_ACTIVE.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Sets the process-global identity guest memory latch and returns its previous value.
+pub fn pn_rt_config_set_gident_active(active: bool) -> bool {
+    GIDENT_ACTIVE.swap(active, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// Returns whether `TU_OQ_WFI=2` is set in the process environment.
+pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
+    env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
 }
 
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on

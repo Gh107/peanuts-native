@@ -74,6 +74,7 @@ pub mod fd_log;
 pub mod ffi;
 pub mod file_pieces;
 pub mod flushed;
+pub mod gident;
 pub mod gmem_log;
 pub mod gmem_radix;
 pub mod gmem_table;

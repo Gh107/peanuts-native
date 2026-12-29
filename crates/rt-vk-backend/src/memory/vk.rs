@@ -22,9 +22,11 @@ pub(super) const MEMORY_DEVICE_LOCAL: u32 = 1;
 pub(super) const MEMORY_HOST_VISIBLE: u32 = 2;
 pub(super) const MEMORY_HOST_COHERENT: u32 = 4;
 pub(super) const MEMORY_HOST_CACHED: u32 = 8;
-/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT`, `_ANDROID_HARDWARE_BUFFER_BIT_ANDROID`.
+/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT`, `_ANDROID_HARDWARE_BUFFER_BIT_ANDROID`,
+/// `_HOST_ALLOCATION_BIT_EXT`.
 pub(super) const HANDLE_OPAQUE_FD: u32 = 1;
 pub(super) const HANDLE_HARDWARE_BUFFER: u32 = 0x400;
+pub(super) const HANDLE_HOST_ALLOCATION: u32 = 0x80;
 /// `VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT`, `_IMPORTABLE_BIT`.
 pub(super) const FEATURE_DEDICATED_ONLY: u32 = 1;
 pub(super) const FEATURE_IMPORTABLE: u32 = 4;
@@ -153,6 +155,12 @@ info! {
     ImportHardwareBuffer = 1_000_129_003 { buffer: *mut c_void, }
     /// `VkAndroidHardwareBufferPropertiesANDROID`
     HardwareBufferProperties = 1_000_129_001 { size: u64, types: u32, }
+    /// `VkImportMemoryHostPointerInfoEXT`
+    ImportHostPointer = 1_000_178_000 { handle_type: u32, host_pointer: *mut c_void, }
+    /// `VkMemoryHostPointerPropertiesEXT`
+    HostPointerProperties = 1_000_178_001 { memory_type_bits: u32, }
+    /// `VkPhysicalDeviceExternalMemoryHostPropertiesEXT`
+    ExternalHostProperties = 1_000_178_002 { min_align: u64, }
     /// `VkCommandPoolCreateInfo`
     CommandPool = 39 { flags: u32, family: u32, }
     /// `VkCommandBufferAllocateInfo`
@@ -227,6 +235,9 @@ const _: () = {
     assert!(size_of::<MapInfo>() == 48);
     assert!(size_of::<UnmapInfo>() == 32);
     assert!(size_of::<HardwareBufferProperties>() == 32);
+    assert!(size_of::<ImportHostPointer>() == 32);
+    assert!(size_of::<HostPointerProperties>() == 24);
+    assert!(size_of::<ExternalHostProperties>() == 24);
     assert!(size_of::<CommandBuffers>() == 32);
     assert!(size_of::<SubmitInfo>() == 72);
     assert!(size_of::<HardwareBufferDesc>() == 40);
@@ -256,6 +267,9 @@ type ProcAddress = unsafe extern "C" fn(Handle, *const c_char) -> PnVkbFn;
 /// `vkGetAndroidHardwareBufferPropertiesANDROID`
 pub type HardwareBufferPropertiesOf =
     unsafe extern "C" fn(Handle, *const c_void, *mut HardwareBufferProperties) -> i32;
+/// `vkGetMemoryHostPointerPropertiesEXT`
+pub type HostPointerPropertiesOf =
+    unsafe extern "C" fn(Handle, u32, *const c_void, *mut HostPointerProperties) -> i32;
 
 /// Functions with their types, from a table without them, called as they are in C: nothing here checks a handle. `load` is None
 /// when one of `needed` is missing.

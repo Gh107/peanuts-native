@@ -182,7 +182,7 @@ int vka_swap_rb(void) {
 static int sgsr_wanted(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_sgsr, memory_order_acquire) ? 1 : 0;
+    return pn_vkb_present_sgsr_ok(g_vkp, live && atomic_load_explicit(&live->present_sgsr, memory_order_acquire));
 #else
     return 0;
 #endif

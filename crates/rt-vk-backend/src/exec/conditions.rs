@@ -112,6 +112,17 @@ pub unsafe extern "C" fn pn_vkb_condition_host(c: *const PnVkbConditionHost) {
 static CURRENT: AtomicI64 = AtomicI64::new(-1);
 /// Conditional rendering has begun in the command buffer.
 static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the current draw is already inside an active GPU render condition.
+pub(super) fn rc_active() -> bool {
+    CURRENT.load(Relaxed) >= 0 || OPEN.load(Relaxed)
+}
+
+#[cfg(test)]
+pub(super) fn set_rc_active_for_test(active: bool) {
+    CURRENT.store(if active { 1 } else { -1 }, Relaxed);
+    OPEN.store(active, Relaxed);
+}
 /// The predicates made in a submission, and its number.
 static MADE: AtomicU32 = AtomicU32::new(0);
 static MADE_IN: AtomicU64 = AtomicU64::new(0);

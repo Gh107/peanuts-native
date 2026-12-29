@@ -5,6 +5,20 @@
 
 use core::ffi::{CStr, c_char};
 use core::slice;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static QUERY_WAIT_SKIP: AtomicBool = AtomicBool::new(false);
+static HOST_PTR_IMPORT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the loaded custom driver's `meta.json` advertised `"supportsQueryWaitSkip": true`.
+pub fn query_wait_skip() -> bool {
+    QUERY_WAIT_SKIP.load(Relaxed)
+}
+
+/// Whether the loaded custom driver's `meta.json` advertised `"supportsHostPtrImport": true`.
+pub fn host_ptr_import() -> bool {
+    HOST_PTR_IMPORT.load(Relaxed)
+}
 
 /// What `DM_VK_DRIVER` names.
 ///
@@ -33,6 +47,10 @@ pub struct PnVkbDriver {
     pub shared: bool,
     /// It is Turnip, Mesa's Adreno driver.
     pub turnip: bool,
+    /// `meta.json` advertised `"supportsQueryWaitSkip": true` (`TU_OQ_WFI=2`).
+    pub supports_query_wait_skip: bool,
+    /// `meta.json` advertised `"supportsHostPtrImport": true` (`VK_EXT_external_memory_host`).
+    pub supports_host_ptr_import: bool,
 }
 
 /// Writes as much of the parts as fits before a 0 at the end.
@@ -113,6 +131,32 @@ fn library_name(meta: &[u8]) -> Option<&[u8]> {
     Some(name)
 }
 
+/// Reads a JSON boolean property matching `key` (`true` -> `true`, else `false`).
+fn bool_field(meta: &[u8], key: &[u8]) -> bool {
+    let meta = meta.split(|b| *b == 0).next().unwrap_or(&[]);
+    let Some(pos) = meta.windows(key.len()).position(|w| w == key) else {
+        return false;
+    };
+    let after = &meta[pos + key.len()..];
+    let Some(colon) = after.iter().position(|b| *b == b':') else {
+        return false;
+    };
+    let value = after[colon + 1..].iter().copied().skip_while(|b| b.is_ascii_whitespace());
+    let mut head = [0u8; 5];
+    let mut n = 0usize;
+    for b in value {
+        if n == head.len() {
+            break;
+        }
+        head[n] = b;
+        n += 1;
+    }
+    if n < 4 || &head[..4] != b"true" {
+        return false;
+    }
+    n == 4 || !(head[4].is_ascii_alphanumeric() || head[4] == b'_')
+}
+
 /// Takes the library's name from the text of the folder's `meta.json`; false when it has none, or one that is not a file name.
 ///
 /// # Safety
@@ -125,6 +169,12 @@ pub unsafe extern "C" fn pn_vkb_driver_library(
 ) -> bool {
     // SAFETY: the bytes and a driver per contract.
     let (meta, driver) = unsafe { (slice::from_raw_parts(meta.cast::<u8>(), len), &mut *driver) };
+    let qws = bool_field(meta, b"\"supportsQueryWaitSkip\"");
+    let hpi = bool_field(meta, b"\"supportsHostPtrImport\"");
+    driver.supports_query_wait_skip = qws;
+    driver.supports_host_ptr_import = hpi;
+    QUERY_WAIT_SKIP.store(qws, Relaxed);
+    HOST_PTR_IMPORT.store(hpi, Relaxed);
     match library_name(meta) {
         Some(name)
             if !name.is_empty() && name.len() < driver.name.len() && !name.contains(&b'/') =>
@@ -183,6 +233,8 @@ mod tests {
             name: [0; 256],
             shared: false,
             turnip: false,
+            supports_query_wait_skip: false,
+            supports_host_ptr_import: false,
         }
     }
 
@@ -299,5 +351,28 @@ mod tests {
             tag(&place(&format!("/data/{}", "a".repeat(120))).1),
             "a".repeat(95)
         );
+    }
+
+    #[test]
+    fn meta_json_parses_turnip_capability_flags() {
+        let meta = br#"{"schemaVersion": 1, "libraryName": "libvulkan_freedreno.so", "supportsQueryWaitSkip": true, "supportsHostPtrImport" : true}"#;
+        let mut d = driver();
+        // SAFETY: valid bytes and driver struct.
+        assert!(unsafe { pn_vkb_driver_library(meta.as_ptr().cast(), meta.len(), &mut d) });
+        assert!(d.turnip);
+        assert!(d.supports_query_wait_skip);
+        assert!(d.supports_host_ptr_import);
+
+        let false_meta = br#"{"libraryName": "vulkan.ad07xx.so", "supportsQueryWaitSkip": false, "supportsHostPtrImport": trueish}"#;
+        let mut d2 = driver();
+        // SAFETY: valid bytes and driver struct.
+        assert!(unsafe {
+            pn_vkb_driver_library(false_meta.as_ptr().cast(), false_meta.len(), &mut d2)
+        });
+        assert!(d2.turnip);
+        assert!(!d2.supports_query_wait_skip);
+        assert!(!d2.supports_host_ptr_import);
+        assert!(!query_wait_skip());
+        assert!(!host_ptr_import());
     }
 }

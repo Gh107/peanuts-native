@@ -36,8 +36,33 @@ static PANVK: [PnVkbEnv; COUNT + 1] = {
     list
 };
 
-/// The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
-/// (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
+static TURNIP_OQ_WFI: [PnVkbEnv; 2] = [
+    PnVkbEnv {
+        key: c"TU_OQ_WFI".as_ptr(),
+        value: c"2".as_ptr(),
+    },
+    PnVkbEnv {
+        key: null(),
+        value: null(),
+    },
+];
+
+fn driver_env_for(library: &str, hints: bool, wfi_skip: bool) -> (*const PnVkbEnv, Option<String>) {
+    if wfi_skip && turnip_hints::is_turnip(library.as_bytes()) {
+        return (
+            TURNIP_OQ_WFI.as_ptr(),
+            Some("Turnip: TU_OQ_WFI=2 (supportsQueryWaitSkip)".into()),
+        );
+    }
+    if hints && is_panvk(library) {
+        return (PANVK.as_ptr(), Some(panvk_note()));
+    }
+    (PANVK[COUNT..].as_ptr(), None)
+}
+
+/// The variables for the driver `library` (its file name), as a list: `TU_OQ_WFI=2` for Turnip when
+/// `meta.json` advertised `"supportsQueryWaitSkip": true`, or PanVK hints when `hints`
+/// (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) gets or appends a line about them for the log.
 ///
 /// # Safety
 /// `library` must be a NUL-terminated string and `note` writable for `cap` bytes.
@@ -49,12 +74,41 @@ pub unsafe extern "C" fn pn_vkb_driver_env(
     cap: usize,
 ) -> *const PnVkbEnv {
     // SAFETY: a string per contract.
-    if !hints || !is_panvk(&unsafe { CStr::from_ptr(library) }.to_string_lossy()) {
-        return PANVK[COUNT..].as_ptr();
+    let lib = unsafe { CStr::from_ptr(library) }.to_string_lossy();
+    let (list, line) = driver_env_for(&lib, hints, crate::custom_driver::query_wait_skip());
+    if let Some(line) = line {
+        // SAFETY: `cap` bytes per contract.
+        unsafe { append_note(&line, note, cap) };
+    }
+    list
+}
+
+/// # Safety
+/// `note` must be writable for `cap` bytes.
+unsafe fn append_note(line: &str, note: *mut c_char, cap: usize) {
+    if cap == 0 || note.is_null() {
+        return;
     }
     // SAFETY: `cap` bytes per contract.
-    unsafe { write_note(&panvk_note(), note, cap) };
-    PANVK.as_ptr()
+    let bytes = unsafe { core::slice::from_raw_parts(note.cast::<u8>(), cap) };
+    let used = bytes.iter().position(|&b| b == 0).unwrap_or(0);
+    if used == 0 {
+        // SAFETY: `cap` bytes per contract.
+        unsafe { write_note(line, note, cap) };
+        return;
+    }
+    let sep = b"; ";
+    let avail = (cap - 1).saturating_sub(used);
+    if avail <= sep.len() {
+        return;
+    }
+    let n = line.len().min(avail - sep.len());
+    // SAFETY: `cap` bytes per contract and `used + sep.len() + n < cap`.
+    unsafe {
+        note.add(used).cast::<u8>().copy_from_nonoverlapping(sep.as_ptr(), sep.len());
+        note.add(used + sep.len()).cast::<u8>().copy_from_nonoverlapping(line.as_ptr(), n);
+        note.add(used + sep.len() + n).write(0);
+    }
 }
 
 /// # Safety
@@ -133,4 +187,45 @@ pub unsafe extern "C" fn pn_vkb_ubwc_hint(
     // SAFETY: `cap` bytes per contract.
     unsafe { write_note(&line, note, cap) };
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turnip_gets_tu_oq_wfi_2_when_meta_advertises_wait_skip() {
+        for lib in ["vulkan.ad07xx.so", "libvulkan_freedreno.so"] {
+            let (list, note) = driver_env_for(lib, false, true);
+            // SAFETY: static null-terminated `PnVkbEnv` array.
+            unsafe {
+                assert!(!(*list).key.is_null());
+                assert_eq!(CStr::from_ptr((*list).key), c"TU_OQ_WFI");
+                assert_eq!(CStr::from_ptr((*list).value), c"2");
+                assert!((*list.add(1)).key.is_null());
+            }
+            assert!(note.unwrap().contains("TU_OQ_WFI=2"));
+        }
+        // Non-Turnip or without meta flag stays empty.
+        let (list, note) = driver_env_for("vulkan.adreno.so", false, true);
+        // SAFETY: static empty sentinel.
+        assert!(unsafe { (*list).key.is_null() } && note.is_none());
+        let (list, note) = driver_env_for("libvulkan_freedreno.so", false, false);
+        // SAFETY: static empty sentinel.
+        assert!(unsafe { (*list).key.is_null() } && note.is_none());
+    }
+
+    #[test]
+    fn append_note_preserves_existing_ubwc_note() {
+        let mut buf = [0 as c_char; 96];
+        // SAFETY: buffer is writable for 96 bytes.
+        unsafe {
+            write_note("Turnip UBWC", buf.as_mut_ptr(), buf.len());
+            append_note("Turnip: TU_OQ_WFI=2", buf.as_mut_ptr(), buf.len());
+            assert_eq!(
+                CStr::from_ptr(buf.as_ptr()).to_str().unwrap(),
+                "Turnip UBWC; Turnip: TU_OQ_WFI=2"
+            );
+        }
+    }
 }

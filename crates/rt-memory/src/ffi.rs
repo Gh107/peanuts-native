@@ -1297,6 +1297,31 @@ pub unsafe extern "C" fn pn_mem_radix_set_sink(r: *mut PnGmemRadix, sink_addr: u
     radix_write(r, (), |t| t.set_sink_addr(sink_addr))
 }
 
+// ---------- Identity guest memory policy (gident.rs) ----------
+
+/// Returns whether identity guest memory (`DM_VK_GIDENT`) is currently active.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gident_active() -> bool {
+    crate::gident::gident_active()
+}
+
+/// Sets the identity guest memory latch and returns its previous value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gident_set_active(active: bool) -> bool {
+    crate::gident::set_gident_active(active)
+}
+
+/// Evaluates whether identity guest memory import should be enabled for the device.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gident_should_enable(
+    env_mode: i32,
+    has_ext: bool,
+    meta_supports_import: bool,
+    has_bda: bool,
+) -> bool {
+    crate::gident::should_enable_gident(env_mode, has_ext, meta_supports_import, has_bda)
+}
+
 /// Maps page-aligned `[guest_lo, guest_hi)` linearly starting at `bda_base`.
 /// Returns `false` on null handle or malformed/out-of-range arguments.
 ///

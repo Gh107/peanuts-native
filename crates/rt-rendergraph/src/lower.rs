@@ -1994,7 +1994,10 @@ fn lower_one(
                         }
                         // set by an earlier submission: its outcome was reported there
                         None => match q.cond_outcome {
-                            Some(o) if o & COND_GPU != 0 => out.doubt(UNCERTAIN_RENDER_COND),
+                            Some(o) if o & COND_GPU != 0 => {
+                                out.l8_breaks.push(out.count);
+                                out.doubt(UNCERTAIN_RENDER_COND);
+                            }
                             Some(o) if o & runs == 0 => {
                                 out.run = false;
                                 return PlanOp::State;

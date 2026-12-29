@@ -383,16 +383,16 @@ static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
-    if (vka_shadow_on()) {
-        if (!vka_shadow_alloc(lo, hi, &s.buf, &s.mem, &s.bda, &s.shadow)) return 0;
-        pthread_rwlock_wrlock(&g_rw);
-        sg_insert(&s);
-        g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n;
-        pthread_rwlock_unlock(&g_rw);
-        vka_mem_grew(n);
-        return 1;
-    }
     const PnVkbSegDevice d = seg_dev(); PnVkbAlias exported = {.fd = -1};
+    PnVkbSeg gseg;
+    int gmode = vka_shadow_on() ? 1 : pn_mem_gident_active() ? 2 : 0;
+    if (gmode == 1 && !vka_shadow_alloc(lo, hi, &s.buf, &s.mem, &s.bda, &s.shadow)) return 0;
+    if (gmode == 2 && !pn_vkb_gident_import(&d, lo, n, &gseg)) gmode = 0;
+    if (gmode) {
+        if (gmode == 2) s = (seg_t){lo, hi, (VkDeviceMemory)gseg.memory, (VkBuffer)gseg.buffer, lo, 1, 3};
+        pthread_rwlock_wrlock(&g_rw); sg_insert(&s); g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n; pthread_rwlock_unlock(&g_rw);
+        vka_mem_grew(n); return 1;
+    }
     if (g_nsg == g_sgcap) {   // the table's room first: the insert below comes after the range is replaced. Segments are added only under g_pl, which the caller holds, so the room stays
         pthread_rwlock_wrlock(&g_rw); int room = sg_room(); pthread_rwlock_unlock(&g_rw);
         if (!room) { VRED_FEW("pool memory %#lx+%#llx: no memory for the segment table: not placed", (unsigned long)lo, (unsigned long long)n); return 0; }
@@ -623,9 +623,9 @@ static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
     const PnVkbSegDevice dev = seg_dev();
     uint64_t fence = vka_fence_last();
-    if (s.shadow) {
+    if (s.shadow || s.fd_alias == 3) {
         int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
-        if (waited) vka_shadow_sync_post(fence);
+        if (waited && s.shadow) vka_shadow_sync_post(fence);
         seg_free(&s, waited, fence);
         return;
     }
@@ -1252,7 +1252,7 @@ static uint64_t part_gran(void) {
     if (v < 0) { v = (int64_t)16 << 20; uintptr_t al = pg_align(); v = (v + (int64_t)al - 1) & ~(int64_t)(al - 1); }
     return (uint64_t)v;
 }
-static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias || vka_shadow_on()); }
+static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias || vka_shadow_on() || pn_mem_gident_active()); }
 // Deferred pool materialization policy helpers (crates/rt-memory pool_policy.rs).
 static uint64_t mem_total_mb_cached(void) { return pn_mem_total_mb_cached(); }
 static enum PnRamTier mem_ram_tier(void) {
@@ -1838,7 +1838,7 @@ void vka_mem_join_due(void) {
                 int own = hi - lo <= cap && (!V.max_alloc || hi - lo <= V.max_alloc);
                 int sh0 = g_sg[k0].shadow != NULL;
                 for (int k = k0; own && k <= b; k++) {
-                    own = g_sg[k].fd_alias == g_sg[k0].fd_alias
+                    own = g_sg[k].fd_alias < 3 && g_sg[k].fd_alias == g_sg[k0].fd_alias
                         && (g_sg[k].shadow != NULL) == sh0
                         && g_sg[k].refs == 1
                         && sl_has(&pe.segs, g_sg[k].lo);

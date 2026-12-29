@@ -281,11 +281,33 @@ unsafe extern "C" fn record_copy(c: *const c_void) {
     }
 }
 
+/// Coalesces adjacent `(first, count)` query runs into single contiguous blocks for batched
+/// `vkCmdCopyQueryPoolResults` when `TU_OQ_WFI=2` is active.
+pub(super) fn coalesce_runs(runs: impl Iterator<Item = (u32, u32)>) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (first, count) in runs {
+        if count == 0 {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && last.0.checked_add(last.1) == Some(first)
+        {
+            last.1 = last.1.saturating_add(count);
+        } else {
+            out.push((first, count));
+        }
+    }
+    out
+}
+
 /// Copies ended occlusion queries into the direct predicate buffer in order with the encoder.
+/// When `batch` is true (`TU_OQ_WFI=2`), adjacent runs are merged into single-block 32-bit
+/// `vkCmdCopyQueryPoolResults` calls with exact stride 4 and `VK_QUERY_RESULT_WAIT_BIT`.
 pub(super) fn copy_oq_queries(
     cmd: Handle,
     pool: u64,
     runs: impl Iterator<Item = (u32, u32)>,
+    batch: bool,
 ) -> bool {
     let (Some(p), Some(_oq)) = (pass(), OQ_PRED.get().and_then(Option::as_ref)) else {
         return false;
@@ -293,26 +315,27 @@ pub(super) fn copy_oq_queries(
     if cmd.is_null() || pool == 0 {
         return false;
     }
-    let mut any = false;
-    for (first, count) in runs {
-        if count == 0 {
-            continue;
-        }
-        if !any {
-            // SAFETY: command buffer is being recorded outside a pass.
-            unsafe {
-                (p.host.barrier_stages)(
-                    cmd,
-                    STAGE_CONDITIONAL,
-                    ACCESS_CONDITIONAL_READ,
-                    STAGE_TRANSFER,
-                    ACCESS_TRANSFER_WRITE,
-                    HERE.as_ptr(),
-                    line!() as c_int,
-                );
-            }
-            any = true;
-        }
+    let blocks: Vec<(u32, u32)> = if batch {
+        coalesce_runs(runs)
+    } else {
+        runs.filter(|&(_, n)| n != 0).collect()
+    };
+    if blocks.is_empty() {
+        return false;
+    }
+    // SAFETY: command buffer is being recorded outside a pass.
+    unsafe {
+        (p.host.barrier_stages)(
+            cmd,
+            STAGE_CONDITIONAL,
+            ACCESS_CONDITIONAL_READ,
+            STAGE_TRANSFER,
+            ACCESS_TRANSFER_WRITE,
+            HERE.as_ptr(),
+            line!() as c_int,
+        );
+    }
+    for (first, count) in blocks {
         let c = CopyCmd {
             cmd,
             pool,
@@ -327,21 +350,36 @@ pub(super) fn copy_oq_queries(
             }
         }
     }
-    if any {
-        // SAFETY: command buffer is being recorded outside a pass.
-        unsafe {
-            (p.host.barrier_stages)(
-                cmd,
-                STAGE_TRANSFER,
-                ACCESS_TRANSFER_WRITE,
-                STAGE_CONDITIONAL,
-                ACCESS_CONDITIONAL_READ,
-                HERE.as_ptr(),
-                line!() as c_int,
-            );
-        }
+    // SAFETY: command buffer is being recorded outside a pass.
+    unsafe {
+        (p.host.barrier_stages)(
+            cmd,
+            STAGE_TRANSFER,
+            ACCESS_TRANSFER_WRITE,
+            STAGE_CONDITIONAL,
+            ACCESS_CONDITIONAL_READ,
+            HERE.as_ptr(),
+            line!() as c_int,
+        );
     }
-    any
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesce_runs_merges_adjacent_and_splits_wraparound() {
+        let merged = coalesce_runs([(4, 2), (6, 3), (9, 1)].into_iter());
+        assert_eq!(merged, vec![(4, 6)]);
+
+        let wrapped = coalesce_runs([(16380, 4), (0, 5), (5, 2)].into_iter());
+        assert_eq!(wrapped, vec![(16380, 4), (0, 7)]);
+
+        let filtered = coalesce_runs([(2, 0), (2, 3), (10, 0), (5, 4)].into_iter());
+        assert_eq!(filtered, vec![(2, 7)]);
+    }
 }
 
 /// Hands over what the pass needs of the replay. The first call counts.

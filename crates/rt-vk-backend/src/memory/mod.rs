@@ -44,6 +44,7 @@ mod alias {
         }
     }
 }
+mod gident;
 mod segment;
 #[cfg(unix)]
 mod shadow;
@@ -54,6 +55,7 @@ mod windows;
 
 #[cfg(unix)]
 pub use alias::*;
+pub use gident::*;
 pub use segment::*;
 #[cfg(unix)]
 pub use shadow::*;

@@ -115,6 +115,11 @@ impl Host {
         }
     }
 
+    /// Whether identity guest memory (`DM_VK_GIDENT`) is currently active.
+    pub fn gident_active(&self) -> bool {
+        rt_config::pn_rt_config_gident_active()
+    }
+
     pub fn log(&self, line: &str) {
         say(self.c.log, line);
     }

@@ -241,11 +241,20 @@ fn size(caps: &Capabilities, turn: u32, window: [i32; 2]) -> [u32; 2] {
 }
 
 /// Whether any GPU screen-scaling pass overrides `DM_VK_PRESENT_SCALE=device`.
-fn gpu_scaler_active(live: Option<&PnLiveControls>, fsr: bool, framegen: bool) -> bool {
+///
+/// When `DM_VK_PRESENT_SCALE=device` is explicitly set (`scale_device == true`), the default
+/// SGSR 1 upscaler (`present_sgsr`) must NOT force a panel-sized swapchain or GPU upscale pass;
+/// FSR, CRT, and frame generation continue to take precedence when explicitly enabled.
+fn gpu_scaler_active(
+    live: Option<&PnLiveControls>,
+    fsr: bool,
+    framegen: bool,
+    scale_device: bool,
+) -> bool {
     let (sgsr, fsr_live, crt) = live.map_or((false, false, false), |l| {
         let crt_mode = l.crt_mode.load(Ordering::Acquire);
         (
-            l.present_sgsr.load(Ordering::Acquire),
+            !scale_device && l.present_sgsr.load(Ordering::Acquire),
             l.fsr_enabled.load(Ordering::Acquire),
             (1..=5).contains(&crt_mode),
         )
@@ -673,7 +682,7 @@ impl PnVkbPresent {
         if panel.contains(&0) {
             return false;
         }
-        let gpu_override = gpu_scaler_active(gpu.live(), fsr, framegen);
+        let gpu_override = gpu_scaler_active(gpu.live(), fsr, framegen, at.host.scale_device);
         let device_active = at.host.scale_device && !gpu_override;
         let (size, scaled_reduced) =
             select_extent(panel, &caps, turn, [sc.scale_w, sc.scale_h], device_active);
@@ -938,6 +947,21 @@ pub unsafe extern "C" fn pn_vkb_swapchain_destroy(
     }
 }
 
+/// Whether SGSR 1 present scaling is permitted (suppressed when `DM_VK_PRESENT_SCALE=device` is
+/// explicitly enabled so the hardware display scaler is used instead).
+///
+/// # Safety
+/// `present` may be null or a valid pointer from [`pn_vkb_present_new`](super::pn_vkb_present_new).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_present_sgsr_ok(
+    present: *const PnVkbPresent,
+    live_sgsr: bool,
+) -> std::ffi::c_int {
+    // SAFETY: null or live `PnVkbPresent` per contract.
+    let scale_device = unsafe { present.as_ref() }.is_some_and(|p| p.host.scale_device);
+    std::ffi::c_int::from(live_sgsr && !scale_device)
+}
+
 /// Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags
 /// `swapchain->renew` when the game resolution or GPU-scaler override state changes.
 ///
@@ -961,7 +985,7 @@ pub unsafe extern "C" fn pn_vkb_swapchain_note_source(
         return false;
     }
     let live = p.gpu.as_ref().and_then(|g| g.live());
-    let gpu_override = gpu_scaler_active(live, fsr, framegen);
+    let gpu_override = gpu_scaler_active(live, fsr, framegen, true);
     note_source_state(sc, src_w, src_h, true, gpu_override)
 }
 
@@ -1299,26 +1323,27 @@ mod tests {
     #[test]
     fn gpu_scalers_and_framegen_override_device_scaling() {
         let live = PnLiveControls::default();
-        assert!(!gpu_scaler_active(None, false, false));
-        assert!(!gpu_scaler_active(Some(&live), false, false));
+        assert!(!gpu_scaler_active(None, false, false, false));
+        assert!(!gpu_scaler_active(Some(&live), false, false, false));
         // fsr parameter & framegen parameter
-        assert!(gpu_scaler_active(Some(&live), true, false));
-        assert!(gpu_scaler_active(Some(&live), false, true));
-        // SGSR 1 live toggle
+        assert!(gpu_scaler_active(Some(&live), true, false, false));
+        assert!(gpu_scaler_active(Some(&live), false, true, false));
+        // SGSR 1 overrides when device scaling is off, NOT when DM_VK_PRESENT_SCALE=device is explicit.
         live.present_sgsr.store(true, Ordering::Release);
-        assert!(gpu_scaler_active(Some(&live), false, false));
+        assert!(gpu_scaler_active(Some(&live), false, false, false));
+        assert!(!gpu_scaler_active(Some(&live), false, false, true));
         live.present_sgsr.store(false, Ordering::Release);
         // FSR 1 live toggle
         live.fsr_enabled.store(true, Ordering::Release);
-        assert!(gpu_scaler_active(Some(&live), false, false));
+        assert!(gpu_scaler_active(Some(&live), false, false, true));
         live.fsr_enabled.store(false, Ordering::Release);
         // CRT modes 1..=5 active; 0 and out-of-range 6 inactive
         for m in 1..=5 {
             live.crt_mode.store(m, Ordering::Release);
-            assert!(gpu_scaler_active(Some(&live), false, false));
+            assert!(gpu_scaler_active(Some(&live), false, false, true));
         }
         live.crt_mode.store(6, Ordering::Release);
-        assert!(!gpu_scaler_active(Some(&live), false, false));
+        assert!(!gpu_scaler_active(Some(&live), false, false, true));
     }
 
     #[test]

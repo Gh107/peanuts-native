@@ -1365,6 +1365,14 @@ typedef struct PnVkbDriver {
      * It is Turnip, Mesa's Adreno driver.
      */
     bool turnip;
+    /**
+     * `meta.json` advertised `"supportsQueryWaitSkip": true` (`TU_OQ_WFI=2`).
+     */
+    bool supports_query_wait_skip;
+    /**
+     * `meta.json` advertised `"supportsHostPtrImport": true` (`VK_EXT_external_memory_host`).
+     */
+    bool supports_host_ptr_import;
 } PnVkbDriver;
 
 /**
@@ -6192,13 +6200,18 @@ void pn_vkb_driver_tag(const struct PnVkbDriver *driver,
  * device is made with, and their features in front of the chain `next`. The chain's new head.
  *
  * # Safety
- * `props` holds `n` `VkExtensionProperties`; `names` has room for two more names after the `count` in it.
+ * `props` holds `n` `VkExtensionProperties`; `names` has room for three more names after the `count` in it.
  */
 void *pn_vkb_dev_extensions(const void *props,
                             uint32_t n,
                             const char **names,
                             uint32_t *count,
                             void *next);
+
+/**
+ * Whether `VK_EXT_external_memory_host` was enabled at device creation for `DM_VK_GIDENT`.
+ */
+bool pn_vkb_ext_mem_host_on(void);
 
 /**
  * Whether the device restarts triangle lists (`primitiveTopologyListRestart`).
@@ -7131,16 +7144,14 @@ void pn_vkb_draw_arena(const struct PnVkbCallHost *host,
                        uint64_t at);
 
 /**
- * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
- * (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
+ * The variables for the driver `library` (its file name), as a list: `TU_OQ_WFI=2` for Turnip when
+ * `meta.json` advertised `"supportsQueryWaitSkip": true`, or PanVK hints when `hints`
+ * (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) gets or appends a line about them for the log.
  *
  * # Safety
  * `library` must be a NUL-terminated string and `note` writable for `cap` bytes.
  */
-const struct PnVkbEnv *pn_vkb_driver_env(const char *library,
-                                         bool hints,
-                                         char *note,
-                                         size_t cap);
+const struct PnVkbEnv *pn_vkb_driver_env(const char *library, bool hints, char *note, size_t cap);
 
 /**
  * Whether Turnip needs `FD_DEV_FEATURES` on the GPU of this name (the kernel's `gpu_model`), so that the system driver's version is
@@ -8381,6 +8392,45 @@ int pn_vkb_alias_gpu_works(const struct PnVkbSegDevice *dev,
                            bool pieces);
 
 /**
+ * Evaluates whether `VK_EXT_external_memory_host` should be enabled at `vkCreateDevice` time.
+ */
+bool pn_vkb_gident_want_ext(bool has_ext);
+
+/**
+ * Queries `VkPhysicalDeviceExternalMemoryHostPropertiesEXT` and initializes `DM_VK_GIDENT`
+ * when `VK_EXT_external_memory_host` was enabled by [`crate::dev_ext::pn_vkb_dev_extensions`].
+ *
+ * # Safety
+ * `get_props2` must be `vkGetPhysicalDeviceProperties2` (or null), `pd` the physical device, and
+ * `d` valid (with `addresses` reflecting `bufferDeviceAddress`).
+ */
+bool pn_vkb_gident_setup(PnVkbFn get_props2, void *pd, const struct PnVkbSegDevice *d);
+
+/**
+ * Evaluates `DM_VK_GIDENT` against driver capabilities and updates `rt_memory::gident`.
+ *
+ * # Safety
+ * `d` may be null or point to a valid [`PnVkbSegDevice`].
+ */
+bool pn_vkb_gident_init(const struct PnVkbSegDevice *d, bool has_ext, uint64_t min_align);
+
+/**
+ * Imports `[host_ptr, host_ptr + size)` via `VK_EXT_external_memory_host`.
+ *
+ * Verifies that `vkGetBufferDeviceAddress` equals `host_ptr` (identity VA). On any failure or
+ * non-identity address, destroys any temporary Vulkan objects and returns `false` so the caller
+ * can fall back cleanly to `PlacedMap`.
+ *
+ * # Safety
+ * `d` and `out` must be valid; `host_ptr` must be mapped and aligned to
+ * `minImportedHostPointerAlignment` for `size` bytes, and stay mapped until freed.
+ */
+bool pn_vkb_gident_import(const struct PnVkbSegDevice *d,
+                          uint64_t host_ptr,
+                          uint64_t size,
+                          struct PnVkbSeg *out);
+
+/**
  * Makes a buffer of `len` bytes over its own memory of the guest's type. `fits`: the memory will be mapped over exactly those
  * bytes. `out` holds what was made, or why it was not.
  *
@@ -9518,6 +9568,15 @@ bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
 void pn_vkb_swapchain_destroy(struct PnVkbPresent *present,
                               struct PnVkbSwapchain *swapchain,
                               bool surface_too);
+
+/**
+ * Whether SGSR 1 present scaling is permitted (suppressed when `DM_VK_PRESENT_SCALE=device` is
+ * explicitly enabled so the hardware display scaler is used instead).
+ *
+ * # Safety
+ * `present` may be null or a valid pointer from [`pn_vkb_present_new`](super::pn_vkb_present_new).
+ */
+int pn_vkb_present_sgsr_ok(const struct PnVkbPresent *present, bool live_sgsr);
 
 /**
  * Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags

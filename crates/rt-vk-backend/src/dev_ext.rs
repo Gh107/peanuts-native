@@ -5,7 +5,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::Relaxed};
 
 /// `sizeof(VkExtensionProperties)`: the name (256 chars), then specVersion.
 const PROPERTIES: usize = 260;
@@ -51,11 +51,20 @@ static LIST_RESTART: Extension =
 /// `VkPhysicalDeviceQueuePerfHintFeaturesQCOM`: `queuePerfHint`. The NDK's headers do not have it yet.
 static PERF_HINT: Extension = Extension::new(c"VK_QCOM_queue_perf_hint", 1_000_302_001);
 
+static EXT_MEM_HOST_ON: AtomicBool = AtomicBool::new(false);
+
+const EXT_MEM_HOST_BYTES: &[u8] = b"VK_EXT_external_memory_host\0";
+
+fn ext_mem_host_name() -> &'static CStr {
+    // SAFETY: NUL-terminated ASCII literal with no interior NULs.
+    unsafe { CStr::from_bytes_with_nul_unchecked(EXT_MEM_HOST_BYTES) }
+}
+
 /// Asks for the extensions above that are among the `n` in `props` (`VkExtensionProperties`): adds their names to the `count` the
 /// device is made with, and their features in front of the chain `next`. The chain's new head.
 ///
 /// # Safety
-/// `props` holds `n` `VkExtensionProperties`; `names` has room for two more names after the `count` in it.
+/// `props` holds `n` `VkExtensionProperties`; `names` has room for three more names after the `count` in it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_dev_extensions(
     props: *const c_void,
@@ -79,7 +88,29 @@ pub unsafe extern "C" fn pn_vkb_dev_extensions(
             chain = (&raw const ext.features).cast_mut().cast();
         }
     }
+    let ext_mem_host = ext_mem_host_name();
+    let has_emh = (0..n as usize).any(|i| {
+        // SAFETY: as documented; Vulkan ends each name with a zero.
+        let p = unsafe { props.byte_add(i * PROPERTIES).cast() };
+        let cur = unsafe { CStr::from_ptr(p) };
+        cur == ext_mem_host
+    });
+    let want_emh = crate::memory::pn_vkb_gident_want_ext(has_emh);
+    EXT_MEM_HOST_ON.store(want_emh, Relaxed);
+    if want_emh {
+        // SAFETY: as documented.
+        unsafe {
+            names.add(*count as usize).write(ext_mem_host.as_ptr());
+            *count += 1;
+        }
+    }
     chain
+}
+
+/// Whether `VK_EXT_external_memory_host` was enabled at device creation for `DM_VK_GIDENT`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ext_mem_host_on() -> bool {
+    EXT_MEM_HOST_ON.load(Relaxed)
 }
 
 /// Whether the device restarts triangle lists (`primitiveTopologyListRestart`).

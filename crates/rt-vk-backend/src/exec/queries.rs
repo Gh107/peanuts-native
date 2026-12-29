@@ -103,6 +103,8 @@ pub(super) struct Counter {
     /// Direct OQ predicate buffer range (`lo..copied`) copied at submission flush.
     oq_pred_lo: AtomicU64,
     oq_pred_copied: AtomicU64,
+    /// `TU_OQ_WFI=2` active: batch contiguous 32-bit query copies in `vkCmdCopyQueryPoolResults`.
+    tu_oq_wfi2: AtomicBool,
     /// Shared: the count so far. Another thread may run a submission's effects (`vka_fence_cpu`).
     total: Mutex<u64>,
     /// Shared: L6 proof bindings piggybacked onto active `RING` occlusion queries (lock after `total`).
@@ -179,6 +181,7 @@ impl Counter {
             ready: AtomicU64::new(0),
             oq_pred_lo: AtomicU64::new(0),
             oq_pred_copied: AtomicU64::new(0),
+            tu_oq_wfi2: AtomicBool::new(false),
             total: Mutex::new(0),
             shared_proofs: Mutex::new(VecDeque::new()),
             proof_head: AtomicU64::new(0),
@@ -265,6 +268,12 @@ impl Counter {
                 "occlusion queries: DM_VK_OQ_SYSMEM={forced}: {effect}"
             ));
         }
+        let wfi2 = crate::custom_driver::query_wait_skip()
+            || rt_config::pn_rt_config_tu_oq_wfi2_env();
+        self.tu_oq_wfi2.store(wfi2, Relaxed);
+        if wfi2 {
+            h.log("occlusion queries: TU_OQ_WFI=2 active (batched contiguous 32-bit query copy)".into());
+        }
         true
     }
 
@@ -309,6 +318,7 @@ impl Counter {
             && self.counting.load(Relaxed)
             && !self.open.load(Relaxed)
             && !cmd.is_null()
+            && !super::conditions::rc_active()
             && self.head.load(Relaxed) < self.ready.load(Acquire)
     }
 
@@ -319,6 +329,9 @@ impl Counter {
         }
         if self.open.load(Relaxed) {
             self.fresh_oq.store(0, Relaxed);
+            return;
+        }
+        if super::conditions::rc_active() {
             return;
         }
         let (head, ready) = (self.head.load(Relaxed), self.ready.load(Acquire));
@@ -464,6 +477,7 @@ impl Counter {
                     cmd,
                     self.pool.load(Relaxed),
                     runs(start, head, RING),
+                    self.tu_oq_wfi2.load(Relaxed),
                 )
             {
                 self.oq_pred_copied.store(head, Relaxed);
@@ -1145,5 +1159,28 @@ mod tests {
         );
         assert_eq!(c.proof_ready.load(Acquire), 1 + u64::from(PROOFS));
         assert_eq!(*EVENTS.lock().unwrap(), vec![(0, 7, 1280 * 720)]);
+    }
+
+    #[test]
+    fn skips_redundant_occlusion_query_inside_active_render_condition() {
+        let c = Counter::new(Proofs::RULE_L6);
+        c.state.store(1, Relaxed);
+        c.ready.store(RING.into(), Release);
+        c.counting.store(true, Relaxed);
+        let fake_cmd = std::ptr::dangling_mut::<c_void>();
+
+        super::super::conditions::set_rc_active_for_test(true);
+        assert!(!c.begins(fake_cmd));
+        c.draw(None, fake_cmd);
+        assert_eq!(c.head.load(Relaxed), 0);
+        assert_eq!(c.stats.queries.load(Relaxed), 0);
+        assert!(!c.open.load(Relaxed));
+
+        super::super::conditions::set_rc_active_for_test(false);
+        assert!(c.begins(fake_cmd));
+        c.draw(None, fake_cmd);
+        assert_eq!(c.head.load(Relaxed), 1);
+        assert_eq!(c.stats.queries.load(Relaxed), 1);
+        assert!(c.open.load(Relaxed));
     }
 }

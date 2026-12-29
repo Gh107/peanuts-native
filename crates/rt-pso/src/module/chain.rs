@@ -10,7 +10,7 @@ use super::centroid::centroid_input;
 use super::fadd::fadd_reduce;
 use super::host::{Few, s};
 use super::library::*;
-use super::rawload::cache_wide_raw_loads;
+use super::rawload::{cache_wide_raw_loads, direct_raw_loads};
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
 use super::{Maker, PnModuleRecipe, hex, step};
 use crate::msaa_to_1x::meaning;
@@ -375,14 +375,33 @@ impl Maker {
                 ));
             }
         }
-        if h.rawload == 1
+        if h.rawload == 2 && h.gident_active() {
+            if let Ok(Some((o, calls, dropped))) = step(|| Ok(direct_raw_loads(&w))) {
+                w = o;
+                if self.said.rawload.within(8) {
+                    h.log(&format!(
+                        "shader {:016x}: direct raw global load across {calls} call(s){} (DM_VK_RAWLOAD=2, DM_VK_GIDENT active)",
+                        sh.key,
+                        if dropped { ", helper dropped" } else { "" }
+                    ));
+                }
+            } else if let Ok(Some((o, calls))) = step(|| Ok(cache_wide_raw_loads(&w))) {
+                w = o;
+                if self.said.rawload.within(8) {
+                    h.log(&format!(
+                        "shader {:016x}: cached wide raw global load helper across {calls} call(s) (DM_VK_RAWLOAD=2 fallback to 1)",
+                        sh.key
+                    ));
+                }
+            }
+        } else if h.rawload >= 1
             && let Ok(Some((o, calls))) = step(|| Ok(cache_wide_raw_loads(&w)))
         {
             w = o;
             if self.said.rawload.within(8) {
                 h.log(&format!(
-                    "shader {:016x}: cached wide raw global load helper across {calls} call(s) (DM_VK_RAWLOAD=0: off)",
-                    sh.key
+                    "shader {:016x}: cached wide raw global load helper across {calls} call(s) (DM_VK_RAWLOAD={})",
+                    sh.key, h.rawload
                 ));
             }
         }

@@ -768,7 +768,8 @@ static int init_once(void) {
     };
     vka_hal_init_caps(&hal_caps);
     vka_shadow_init();
-    if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
+    pn_vkb_gident_setup((PnVkbFn)vk.vkGetPhysicalDeviceProperties2, V.pd, &(PnVkbSegDevice){.device = V.dev, .addresses = V.bda});
+    if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias && !pn_mem_gident_active()) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_present_init();
     return 1;

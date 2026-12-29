@@ -221,6 +221,10 @@ struct Pending {
     ops: u32,
     /// Why the comparison is uncertain (`UNCERTAIN_*` bits); 0 = compared.
     uncertain: u32,
+    /// A GPU-predicated render condition (`DM_VK_RC_GPU`) occurred in this submission: skips shadow
+    /// comparison and reports `UNCERTAIN_RENDER_COND` at `done()`, while preserving L8 dead-store
+    /// marks whose backward pass already breaks at every `OP_RENDER_COND` (`mode < 2`).
+    gpu_cond: bool,
     /// Lowered with render conditions from memory: planned at done, with the replay's outcomes.
     deferred: Option<Box<(Lowered, SkeletonConfig)>>,
     /// Lowered with inline updates in passes: planned again at done with the replay's pass ends
@@ -850,6 +854,7 @@ impl ShadowState {
                     plan,
                     ops,
                     uncertain,
+                    gpu_cond: false,
                     deferred,
                     replan,
                     early,
@@ -888,7 +893,7 @@ impl ShadowState {
     fn cond(&mut self, sub: u64, outcome: u8) {
         if let Some(Current::Planned(p)) = self.open.get_mut(&sub) {
             if outcome & COND_GPU != 0 {
-                p.uncertain |= UNCERTAIN_RENDER_COND;
+                p.gpu_cond = true;
             }
             if p.outcomes.len() < MAX_OBSERVED {
                 p.outcomes.push(outcome);
@@ -967,6 +972,9 @@ impl ShadowState {
                         .collect();
                     flushes.sort_by_key(|f| f.0);
                     p.plan = l.plan_flushed(cfg, &flushes);
+                }
+                if p.gpu_cond {
+                    p.uncertain |= UNCERTAIN_RENDER_COND;
                 }
                 if p.uncertain != 0 {
                     self.stats.uncertain += 1;
@@ -1049,7 +1057,7 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return Err(0);
         };
-        if p.uncertain != 0 {
+        if p.uncertain != 0 || p.gpu_cond {
             return Err(1);
         }
         if p.deferred.is_some() && !p.early {
@@ -1059,7 +1067,8 @@ impl ShadowState {
     }
 
     /// Rule L8 (`SkeletonPlan::l8_dc_at`) for a pass begun at op `at` of `sub`, including in
-    /// `MARKS_ONLY` mode and early conditional plans.
+    /// `MARKS_ONLY` mode and early conditional plans (and submissions using `DM_VK_RC_GPU`,
+    /// because `l8_marks()` already breaks at every `OP_RENDER_COND` with `mode < 2`).
     pub(crate) fn l8_dc_at(&self, sub: u64, at: u32) -> Option<(u32, u32)> {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
@@ -1077,7 +1086,7 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain != 0 || (p.deferred.is_some() && !p.early) {
+        if p.uncertain != 0 || p.gpu_cond || (p.deferred.is_some() && !p.early) {
             return None;
         }
         p.plan.l6_at(at)
@@ -1091,7 +1100,7 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return false;
         };
-        if p.uncertain != 0 || (p.deferred.is_some() && !(early && p.early)) {
+        if p.uncertain != 0 || p.gpu_cond || (p.deferred.is_some() && !(early && p.early)) {
             return false;
         }
         let quiet = if targets {
@@ -1108,7 +1117,7 @@ impl ShadowState {
     pub(crate) fn plan_of(&self, sub: u64) -> Option<&SkeletonPlan> {
         match self.open.get(&sub) {
             Some(Current::Planned(p))
-                if !p.marks_only && p.uncertain == 0 && p.deferred.is_none() =>
+                if !p.marks_only && p.uncertain == 0 && !p.gpu_cond && p.deferred.is_none() =>
             {
                 Some(&p.plan)
             }
@@ -1747,6 +1756,162 @@ mod tests {
     }
 
     const SUB: u32 = PN_RG_END_SUBMISSION;
+
+    #[test]
+    fn gpu_render_condition_preserves_l8_depth_dont_care_outside_block() {
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: crate::PN_RG_RULES_DEFAULT,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        assert!(!rg.is_null());
+        unsafe extern "C" fn ds_targets_cb(
+            _ctx: *mut c_void,
+            rec: *const c_void,
+            out: *mut PnRgTargets,
+        ) {
+            let p = unsafe { &*rec.cast::<PSetRt>() };
+            let mut t = PnRgTargets {
+                n_colors: p.n.max(0) as u8,
+                depth_aspect: p.depth != 0,
+                ..Default::default()
+            };
+            for i in 0..t.n_colors as usize {
+                t.colors[i] = PnRgAttachment {
+                    serial: p.color[i],
+                    view: 0,
+                    width: 64,
+                    height: 64,
+                    layers: 1,
+                    channels: 0xf,
+                    present: p.color[i] != 0,
+                };
+            }
+            if p.depth != 0 {
+                t.depth = PnRgAttachment {
+                    serial: p.depth,
+                    view: 0,
+                    width: 64,
+                    height: 64,
+                    layers: 1,
+                    channels: 1,
+                    present: true,
+                };
+            }
+            unsafe { *out = t };
+        }
+        unsafe extern "C" fn safe_bind_cb(
+            _ctx: *mut c_void,
+            prog: u64,
+            stages: u32,
+            out: *mut PnRgProgramFacts,
+        ) -> u32 {
+            unsafe {
+                *out = PnRgProgramFacts {
+                    key: prog,
+                    bound: prog != 0,
+                    known: true,
+                    facts_known: true,
+                    img_read_free: true,
+                    ..Default::default()
+                };
+            }
+            stages
+        }
+        let set_rt_ds = |color: u64, depth: u64| -> Vec<u8> {
+            let mut p: PSetRt = unsafe { std::mem::zeroed() };
+            p.n = 1;
+            p.color[0] = color;
+            p.depth = depth;
+            let b = unsafe {
+                std::slice::from_raw_parts((&p as *const PSetRt).cast::<u8>(), size_of::<PSetRt>())
+            };
+            rec(OP_SET_RT, b)
+        };
+        let bind_prog = |prog: u64| -> Vec<u8> {
+            let mut p: PBindProgram = unsafe { std::mem::zeroed() };
+            p.prog = prog;
+            p.stages = 0x3;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PBindProgram).cast::<u8>(),
+                    size_of::<PBindProgram>(),
+                )
+            };
+            rec(OP_BIND_PROGRAM, b)
+        };
+        let clear_depth = || -> Vec<u8> {
+            let mut p: PClearDs = unsafe { std::mem::zeroed() };
+            p.depth_mask = 1;
+            p.depth = 1.0;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PClearDs).cast::<u8>(),
+                    size_of::<PClearDs>(),
+                )
+            };
+            rec(OP_CLEAR_DS, b)
+        };
+        // 0 set_rt(1, d=2), 1 bind_prog(1), 2 draw (before GPU cond),
+        // 3 set_rt(3, d=2), 4 clear_depth (separate pass, unconditional, full area -> kills draw 2's depth store),
+        // 5 render_cond (GPU-predicated), 6 draw (under GPU cond).
+        let w = world(&[
+            set_rt_ds(1, 2),
+            bind_prog(1),
+            draw(),
+            set_rt_ds(3, 2),
+            clear_depth(),
+            render_cond(),
+            draw(),
+        ]);
+        let h = PnRgShadowHooks {
+            ctx: (&w as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(ds_targets_cb),
+            bind: Some(safe_bind_cb),
+            program: None,
+            captures: None,
+        };
+        let s = switches();
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S1, [0x1000u64].as_ptr(), 1, &h, &s) },
+            0
+        );
+        // Report GPU-predicated condition (bit 2 = COND_GPU).
+        unsafe { pn_rg_shadow_cond(rg, S1, 0b111) };
+        let mut ops = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(rg, S1, 2, PN_RG_DS_DEPTH, 0, 64, 64, 1, 0, false, &mut ops);
+        }
+        assert_eq!(
+            ops.l8_ds_dc & PN_RG_DS_DEPTH,
+            PN_RG_DS_DEPTH,
+            "DM_VK_RC_GPU must not kill L8 depth store_dont_care outside the conditional block"
+        );
+        // Draw inside the GPU-predicated block must NOT receive a dead-store mark.
+        let mut cond_ops = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(
+                rg,
+                S1,
+                6,
+                PN_RG_DS_DEPTH,
+                0,
+                64,
+                64,
+                1,
+                0,
+                false,
+                &mut cond_ops,
+            );
+        }
+        assert_eq!(cond_ops.l8_ds_dc, 0);
+        // Shadow comparison still marks the submission uncertain for reporting.
+        done(rg);
+        assert_eq!(stats(rg).uncertain, 1);
+        unsafe { pn_rg_destroy(rg) };
+    }
 
     #[test]
     fn render_conditions_are_planned_with_the_replays_outcomes() {
