@@ -294,3 +294,41 @@ fn invalid_scratch_geometry_never_reaches_the_deswizzler() {
         assert!(plan(&input, |_| panic!("queried invalid input {input:?}")).is_none());
     }
 }
+
+#[test]
+fn worker_batches_stop_at_the_last_fully_backed_piece() {
+    let plain = rgba(513, 511, 4, 3);
+    let decoded = UploadIn {
+        bcn: true,
+        bcn_mt: true,
+        bcn_bpb: 16,
+        ..plain
+    };
+    for input in [plain, decoded] {
+        let p = plan(&input, rows_of(input)).unwrap();
+        assert_eq!(p.pieces.len(), 12);
+        assert!(p.parts.len() > p.pieces.len());
+        for spans in 0..=p.pieces.len() {
+            let batch = p.backed_parts(spans);
+            assert!(batch.iter().all(|part| (part.piece as usize) < spans));
+            assert!(
+                p.parts[batch.len()..]
+                    .iter()
+                    .all(|part| part.piece as usize >= spans)
+            );
+            if spans > 0 {
+                let piece = p.pieces[spans - 1];
+                let last = batch.last().unwrap();
+                assert_eq!(last.piece as usize, spans - 1);
+                assert_eq!(
+                    last.y1,
+                    if input.bcn {
+                        piece.h.div_ceil(4)
+                    } else {
+                        piece.by
+                    }
+                );
+            }
+        }
+    }
+}

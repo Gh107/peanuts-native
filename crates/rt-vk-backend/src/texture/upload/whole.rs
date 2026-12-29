@@ -239,9 +239,8 @@ impl Tex {
             self.starved(t.serial);
         }
         let parts = plan
-            .parts
+            .backed_parts(spans.len())
             .iter()
-            .take_while(|p| (p.piece as usize) < spans.len())
             .map(|p| {
                 let piece = &plan.pieces[p.piece as usize];
                 Part {
