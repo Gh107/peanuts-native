@@ -1051,6 +1051,7 @@ uint64_t pn_nvn_buffer_span(uint32_t flags, uint64_t capacity, int64_t offset, u
  */
 uint8_t *pn_nvn_pool_map(uint32_t flags, uint8_t *storage, int64_t offset);
 
+/**
  * Account for the physical ranges requested, even on a failed mapping. Finish
  * the census before asking the host to place data in shader-code pools.
  *

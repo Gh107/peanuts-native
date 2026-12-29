@@ -171,7 +171,6 @@ mod tests {
     use super::*;
 
     #[test]
-<<<<<<< HEAD
     fn handles_use_the_descriptor_words_at_their_original_widths() {
         let d = std::ptr::null();
         for texture in [0, 1, 0xfffff] {
@@ -187,7 +186,9 @@ mod tests {
         assert_eq!(texture_handle(d, 0, -1), 0xffff_ffff << 20);
         assert_eq!(image_handle(d, -1), u64::MAX);
         assert_eq!(sampler_handle(d, -1), u64::MAX << 20);
-=======
+    }
+
+    #[test]
     fn captured_serials_and_parallel_allocations_share_one_sequence() {
         assert_eq!(nvn_new_serial(), 1);
         nvn_serial_floor(1 << 40);
@@ -207,7 +208,6 @@ mod tests {
         );
         nvn_serial_floor(1 << 40);
         assert_eq!(nvn_new_serial(), (1 << 40) + 257);
->>>>>>> 1e14ae0bc4 (rt-nvn (all games): allocate NVN object serials and advance capture floors in Rust)
     }
 
     fn value(item: u32, second: bool) -> i32 {
