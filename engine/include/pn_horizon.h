@@ -1760,6 +1760,11 @@ typedef struct PnHapticLevel {
     float sharpness;
 } PnHapticLevel;
 
+typedef struct PnVibrationBatch {
+    int32_t count;
+    int32_t unrouted;
+} PnVibrationBatch;
+
 /**
  * A buffer of the game's: its address and size.
  */
@@ -3859,6 +3864,20 @@ struct PnVibration dm_haptics_actual(int32_t player, int32_t motor);
 struct PnHapticLevel dm_haptics_level(const struct PnVibration *values,
                                       int32_t count,
                                       float gain);
+
+/**
+ * Resolve each handle once, then emit the last value for each player and
+ * motor in slot order. Count missing routes before collapsing duplicates.
+ *
+ * # Safety
+ * The input arrays have `n` readable entries. The host's target lookup
+ * keeps them valid. `updates` is separate storage for two motors per player.
+ */
+struct PnVibrationBatch pn_hz_vibration_batch(const uint32_t *handles,
+                                              const struct PnVibration *values,
+                                              int32_t n,
+                                              uint32_t (*targets)(uint32_t),
+                                              struct PnVibrationUpdate *updates);
 
 /**
  * Reads the `size` bytes of a session's message at `m` into `out`. A message that is no [`PnHipcMessage::Command`] has its

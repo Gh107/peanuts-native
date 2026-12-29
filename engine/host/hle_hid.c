@@ -856,28 +856,18 @@ static uint32_t vib_targets(uint32_t h) {
 static void vib_send(const uint32_t *handles, const dm_vibration *values, int n) {
     if (!handles || !values || n <= 0) return;
     dm_vibration_update updates[DM_PLAYERS * 2];
-    uint32_t used = 0; int unrouted = 0;
-    for (int i = 0; i < n; i++) {
-        uint32_t targets = vib_targets(handles[i]);
-        if (!targets) unrouted++;
-        for (int p = 0; p < DM_PLAYERS; p++) if (targets >> p & 1) {
-            int m = handles[i] >> 16 & 1, k = p * 2 + m;
-            updates[k] = (dm_vibration_update){p, m, values[i]}; used |= 1u << k;
-        }
-    }
-    int count = 0;
-    for (int k = 0; k < DM_PLAYERS * 2; k++) if (used >> k & 1) updates[count++] = updates[k];
+    PnVibrationBatch batch = pn_hz_vibration_batch(handles, values, n, vib_targets, updates);
     if (pn_env_get("DM_RUMBLE_LOG")) {   // Count input values before deduplicating motors, including partially routed batches.
         static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
         static uint64_t sends, dropped, t0; static float peak; struct timespec ts;
         pthread_mutex_lock(&log_lock);   // SDK sends can arrive from several game threads.
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t now = ts.tv_sec; sends += n; dropped += unrouted;
+        uint64_t now = ts.tv_sec; sends += n; dropped += batch.unrouted;
         for (int i = 0; i < n; i++) peak = fmaxf(peak, fmaxf(values[i].amplitude_low, values[i].amplitude_high));
         if (now != t0) { LOG("rumble: %llu values sent, %llu with no output, peak amplitude %.2f, handle %#x", sends, dropped, peak, handles[0]); sends = dropped = 0; peak = 0; t0 = now; }
         pthread_mutex_unlock(&log_lock);
     }
-    dm_haptics_send(updates, count);
+    dm_haptics_send(updates, batch.count);
 }
 HLE_FORCE("_ZN2nn3hid20IsVibrationPermittedEv", "vibration permission: enabled and an output available", unsigned, h_hid_VibPermit, void) { return dm_haptics_available() != 0; }
 // Games can cache handles once at startup, before GameController routes the pad's haptics (Unicorn Overlord kept an empty answer and sent every value to handle 0).
