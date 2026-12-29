@@ -98,24 +98,38 @@ pub(super) struct Counter {
     /// The next query by its number, and the segment's first.
     head: AtomicU64,
     first: AtomicU64,
-    /// Shared: queries below it are reset and may begin.
-    ready: AtomicU64,
+    /// Shared: monotonic high-water mark cached on the replay thread to avoid `Acquire` loads on the hot path.
+    ready_cached: AtomicU64,
+    /// Shared: monotonic proof high-water mark cached on the replay thread.
+    proof_ready_cached: AtomicU64,
     /// Direct OQ predicate buffer range (`lo..copied`) copied at submission flush.
     oq_pred_lo: AtomicU64,
     oq_pred_copied: AtomicU64,
     /// `TU_OQ_WFI=2` active: batch contiguous 32-bit query copies in `vkCmdCopyQueryPoolResults`.
     tu_oq_wfi2: AtomicBool,
+    /// The same for the queries of rule L6, and the generation of the one that is active.
+    proof_head: AtomicU64,
+    proof: AtomicU64,
+    generation: AtomicU32,
+    rules: Proofs,
+    stats: Stats,
+    /// Completion-thread-written state on its own cache line to avoid false sharing with replay-thread updates.
+    shared: SharedLine,
+}
+
+#[repr(align(64))]
+#[derive(Debug)]
+struct SharedLine {
+    /// Shared: queries below it are reset and may begin (written by completion thread).
+    ready: AtomicU64,
+    /// Shared: proof queries below it are reset and may begin (written by completion thread).
+    proof_ready: AtomicU64,
     /// Shared: the count so far. Another thread may run a submission's effects (`vka_fence_cpu`).
     total: Mutex<u64>,
     /// Shared: L6 proof bindings piggybacked onto active `RING` occlusion queries (lock after `total`).
     shared_proofs: Mutex<VecDeque<SharedProof>>,
-    /// The same for the queries of rule L6, and the generation of the one that is active.
-    proof_head: AtomicU64,
-    proof: AtomicU64,
-    proof_ready: AtomicU64,
-    generation: AtomicU32,
-    rules: Proofs,
-    stats: Stats,
+    unavailable: AtomicU64,
+    zero: AtomicU64,
 }
 
 /// An L6 proof piggybacked on a game `RING` occlusion query (FIFO ordered by `q_seq`).
@@ -145,7 +159,7 @@ impl Proofs {
     };
 }
 
-/// Counts for the statistics line; the two of the completion thread are shared.
+/// Counts for the statistics line (replay-thread-owned; completion-thread counts live in [`SharedLine`]).
 #[derive(Debug)]
 struct Stats {
     resets: AtomicU64,
@@ -154,8 +168,6 @@ struct Stats {
     queries: AtomicU64,
     full: AtomicU64,
     skipped: AtomicU64,
-    unavailable: AtomicU64,
-    zero: AtomicU64,
     system_memory: AtomicU64,
     /// The most queries in flight since the last line.
     flying: AtomicU64,
@@ -178,15 +190,13 @@ impl Counter {
             lost: AtomicU32::new(0),
             head: AtomicU64::new(0),
             first: AtomicU64::new(0),
-            ready: AtomicU64::new(0),
+            ready_cached: AtomicU64::new(0),
+            proof_ready_cached: AtomicU64::new(0),
             oq_pred_lo: AtomicU64::new(0),
             oq_pred_copied: AtomicU64::new(0),
             tu_oq_wfi2: AtomicBool::new(false),
-            total: Mutex::new(0),
-            shared_proofs: Mutex::new(VecDeque::new()),
             proof_head: AtomicU64::new(0),
             proof: AtomicU64::new(0),
-            proof_ready: AtomicU64::new(0),
             generation: AtomicU32::new(0),
             rules,
             stats: Stats {
@@ -196,12 +206,43 @@ impl Counter {
                 queries: AtomicU64::new(0),
                 full: AtomicU64::new(0),
                 skipped: AtomicU64::new(0),
-                unavailable: AtomicU64::new(0),
-                zero: AtomicU64::new(0),
                 system_memory: AtomicU64::new(0),
                 flying: AtomicU64::new(0),
             },
+            shared: SharedLine {
+                ready: AtomicU64::new(0),
+                proof_ready: AtomicU64::new(0),
+                total: Mutex::new(0),
+                shared_proofs: Mutex::new(VecDeque::new()),
+                unavailable: AtomicU64::new(0),
+                zero: AtomicU64::new(0),
+            },
         }
+    }
+
+    /// Returns a monotonic lower bound on `shared.ready` that is strictly greater than `seq` if
+    /// available, reloading with `Acquire` only when `ready_cached` is exhausted.
+    #[inline]
+    fn ready_for(&self, seq: u64) -> u64 {
+        let cached = self.ready_cached.load(Relaxed);
+        if seq < cached {
+            return cached;
+        }
+        let fresh = self.shared.ready.load(Acquire);
+        self.ready_cached.store(fresh, Relaxed);
+        fresh
+    }
+
+    /// Same monotonic cache for `shared.proof_ready`.
+    #[inline]
+    fn proof_ready_for(&self, seq: u64) -> u64 {
+        let cached = self.proof_ready_cached.load(Relaxed);
+        if seq < cached {
+            return cached;
+        }
+        let fresh = self.shared.proof_ready.load(Acquire);
+        self.proof_ready_cached.store(fresh, Relaxed);
+        fresh
     }
 
     /// Whether samples are counted, decided at the first question.
@@ -247,8 +288,8 @@ impl Counter {
         };
         d.reset(pool, 0, RING + PROOFS);
         self.pool.store(pool, Relaxed);
-        self.ready.store(RING.into(), Release);
-        self.proof_ready.store(PROOFS.into(), Release);
+        self.shared.ready.store(RING.into(), Release);
+        self.shared.proof_ready.store(PROOFS.into(), Release);
         let precise = if d.d.precise {
             "precise counts"
         } else {
@@ -306,8 +347,8 @@ impl Counter {
 
     /// Ends the active query.
     pub fn close(&self, d: Option<&Device>, cmd: Handle) {
-        self.fresh_oq.store(0, Relaxed);
         if self.open.load(Relaxed) {
+            self.fresh_oq.store(0, Relaxed);
             self.open.store(false, Relaxed);
             if let Some(d) = d {
                 self.end(d, cmd, place(self.head.load(Relaxed) - 1));
@@ -317,12 +358,13 @@ impl Counter {
 
     /// Whether the next draw begins a query.
     pub fn begins(&self, cmd: Handle) -> bool {
+        let head = self.head.load(Relaxed);
         self.counted()
             && self.counting.load(Relaxed)
             && !self.open.load(Relaxed)
             && !cmd.is_null()
             && !super::conditions::rc_active()
-            && self.head.load(Relaxed) < self.ready.load(Acquire)
+            && head < self.ready_for(head)
     }
 
     /// A draw is about to be recorded in the open pass.
@@ -331,21 +373,26 @@ impl Counter {
             return;
         }
         if self.open.load(Relaxed) {
-            self.fresh_oq.store(0, Relaxed);
+            if self.fresh_oq.load(Relaxed) != 0 {
+                self.fresh_oq.store(0, Relaxed);
+            }
             return;
         }
         if super::conditions::rc_active() {
             return;
         }
-        let (head, ready) = (self.head.load(Relaxed), self.ready.load(Acquire));
+        let head = self.head.load(Relaxed);
+        let ready = self.ready_for(head);
         if head >= ready {
-            self.fresh_oq.store(0, Relaxed);
+            if self.fresh_oq.load(Relaxed) != 0 {
+                self.fresh_oq.store(0, Relaxed);
+            }
             self.lose(1);
             add(&self.stats.full, 1);
             return;
         }
         // (`ready` is the ring's length ahead of the oldest query in flight)
-        let flying = head + 1 - (ready - u64::from(RING));
+        let flying = head + 1 - (self.shared.ready.load(Relaxed) - u64::from(RING));
         if flying > self.stats.flying.load(Relaxed) {
             self.stats.flying.store(flying, Relaxed);
         }
@@ -506,11 +553,13 @@ impl Counter {
         if !self.can_prove(d) || self.open.load(Relaxed) || cmd.is_null() {
             return false;
         }
-        if self.proof_head.load(Relaxed) >= self.proof_ready.load(Acquire) {
+        let proof_head = self.proof_head.load(Relaxed);
+        if proof_head >= self.proof_ready_for(proof_head) {
             return false;
         }
         if self.counting.load(Relaxed) {
-            return self.head.load(Relaxed) < self.ready.load(Acquire);
+            let head = self.head.load(Relaxed);
+            return head < self.ready_for(head);
         }
         true
     }
@@ -529,7 +578,7 @@ impl Counter {
                 return -1;
             }
             let proof_seq = self.proof_head.load(Relaxed);
-            if proof_seq >= self.proof_ready.load(Acquire) {
+            if proof_seq >= self.proof_ready_for(proof_seq) {
                 return -1;
             }
             let slot = (proof_seq % u64::from(PROOFS)) as u32;
@@ -538,6 +587,7 @@ impl Counter {
                 return -1;
             }
             let mut shared = self
+                .shared
                 .shared_proofs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -606,12 +656,17 @@ impl Counter {
 
     fn complete_shared(&self, sp: SharedProof, samples: u64) {
         (self.rules.complete)(sp.slot, sp.generation, samples);
-        self.proof_ready
+        self.shared
+            .proof_ready
             .fetch_max(sp.proof_seq + 1 + u64::from(PROOFS), Release);
     }
 
     fn add_up(&self, h: &PnVkbExecHost, d: &Device, e: &PnVkbEffect, ticks: u64) {
-        let mut total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut total = self
+            .shared
+            .total
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let pool = self.pool.load(Relaxed);
         if e.kind == 8 {
             let mut r = [[0; 2]];
@@ -623,7 +678,8 @@ impl Counter {
             };
             (self.rules.complete)(e.v, e.mode, samples);
             d.reset(pool, RING + e.v, 1);
-            self.proof_ready
+            self.shared
+                .proof_ready
                 .fetch_max(e.q1 + u64::from(PROOFS), Release);
             return;
         }
@@ -632,6 +688,7 @@ impl Counter {
             let mut sum = u64::from(e.v);
             let mut cur_q = e.q0;
             let mut shared = self
+                .shared
                 .shared_proofs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -651,7 +708,7 @@ impl Counter {
                 for &[samples, available] in &*r {
                     let s = if failed || available == 0 {
                         sum = sum.wrapping_add(1);
-                        self.stats.unavailable.fetch_add(1, Relaxed);
+                        self.shared.unavailable.fetch_add(1, Relaxed);
                         u64::MAX
                     } else {
                         sum = sum.wrapping_add(samples);
@@ -675,12 +732,13 @@ impl Counter {
             // (no address: the end of a submission, not a report)
             if e.addr != 0 {
                 if *total == 0 {
-                    self.stats.zero.fetch_add(1, Relaxed);
+                    self.shared.zero.fetch_add(1, Relaxed);
                 }
                 h.store(e.addr, &[*total, ticks]);
             }
         } else if e.kind == 6 && e.q1 > e.q0 {
             let mut shared = self
+                .shared
                 .shared_proofs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -708,7 +766,7 @@ impl Counter {
             for (at, n) in runs(e.q0, e.q1, RING) {
                 d.reset(pool, at, n);
             }
-            self.ready.store(e.q1 + u64::from(RING), Release);
+            self.shared.ready.store(e.q1 + u64::from(RING), Release);
         }
     }
 
@@ -729,8 +787,8 @@ impl Counter {
             &s.queries,
             &s.full,
             &s.skipped,
-            &s.unavailable,
-            &s.zero,
+            &self.shared.unavailable,
+            &self.shared.zero,
             &s.system_memory,
         ]
         .map(|c| c.load(Relaxed));
@@ -799,7 +857,9 @@ pub extern "C" fn pn_vkb_oq_draw(cmd: *mut c_void) {
         return;
     }
     if EXEC.counter.open.load(Relaxed) {
-        EXEC.counter.fresh_oq.store(0, Relaxed);
+        if EXEC.counter.fresh_oq.load(Relaxed) != 0 {
+            EXEC.counter.fresh_oq.store(0, Relaxed);
+        }
         return;
     }
     EXEC.counter.draw(super::device(), cmd);
@@ -1114,8 +1174,8 @@ mod tests {
             complete: test_complete,
         });
         c.state.store(1, Relaxed);
-        c.ready.store(RING.into(), Release);
-        c.proof_ready.store(PROOFS.into(), Release);
+        c.shared.ready.store(RING.into(), Release);
+        c.shared.proof_ready.store(PROOFS.into(), Release);
         c.counting.store(true, Relaxed);
 
         let fake_cmd = std::ptr::dangling_mut::<c_void>();
@@ -1143,12 +1203,16 @@ mod tests {
         assert!(test_bind(0, &mut generation));
         let proof_seq = c.proof_head.load(Relaxed);
         let slot = (proof_seq % u64::from(PROOFS)) as u32;
-        c.shared_proofs.lock().unwrap().push_back(SharedProof {
-            q_seq: 1,
-            slot,
-            generation,
-            proof_seq,
-        });
+        c.shared
+            .shared_proofs
+            .lock()
+            .unwrap()
+            .push_back(SharedProof {
+                q_seq: 1,
+                slot,
+                generation,
+                proof_seq,
+            });
         c.proof_head.store(proof_seq + 1, Relaxed);
         let mut posted = Vec::new();
         c.proven(None, fake_cmd, PROOFS + slot, |e| posted.push(e));
@@ -1157,10 +1221,10 @@ mod tests {
 
         // Completing the shared proof advances proof_ready monotonically.
         c.complete_shared(
-            c.shared_proofs.lock().unwrap().pop_front().unwrap(),
+            c.shared.shared_proofs.lock().unwrap().pop_front().unwrap(),
             1280 * 720,
         );
-        assert_eq!(c.proof_ready.load(Acquire), 1 + u64::from(PROOFS));
+        assert_eq!(c.shared.proof_ready.load(Acquire), 1 + u64::from(PROOFS));
         assert_eq!(*EVENTS.lock().unwrap(), vec![(0, 7, 1280 * 720)]);
     }
 
@@ -1168,7 +1232,7 @@ mod tests {
     fn skips_redundant_occlusion_query_inside_active_render_condition() {
         let c = Counter::new(Proofs::RULE_L6);
         c.state.store(1, Relaxed);
-        c.ready.store(RING.into(), Release);
+        c.shared.ready.store(RING.into(), Release);
         c.counting.store(true, Relaxed);
         let fake_cmd = std::ptr::dangling_mut::<c_void>();
 
@@ -1185,5 +1249,26 @@ mod tests {
         assert_eq!(c.head.load(Relaxed), 1);
         assert_eq!(c.stats.queries.load(Relaxed), 1);
         assert!(c.open.load(Relaxed));
+    }
+
+    #[test]
+    fn ready_for_caches_monotonically_and_reloads_when_exhausted() {
+        let c = Counter::new(Proofs::RULE_L6);
+        c.shared.ready.store(2, Release);
+        assert_eq!(c.ready_for(0), 2);
+        assert_eq!(c.ready_cached.load(Relaxed), 2);
+        // Below cached mark returns cached bound even if shared value advances.
+        c.shared.ready.store(5, Release);
+        assert_eq!(c.ready_for(1), 2);
+        // Reaching cached mark reloads with Acquire.
+        assert_eq!(c.ready_for(2), 5);
+        assert_eq!(c.ready_cached.load(Relaxed), 5);
+
+        c.shared.proof_ready.store(3, Release);
+        assert_eq!(c.proof_ready_for(0), 3);
+        c.shared.proof_ready.store(7, Release);
+        assert_eq!(c.proof_ready_for(2), 3);
+        assert_eq!(c.proof_ready_for(3), 7);
+        assert_eq!(c.proof_ready_cached.load(Relaxed), 7);
     }
 }

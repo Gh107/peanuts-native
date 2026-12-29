@@ -351,6 +351,64 @@ impl PnVkbConditionHost {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn decide_with(
+        &self,
+        unequal: bool,
+        addr_a: u64,
+        addr_b: u64,
+        by_memory: bool,
+        rc_gpu_cfg: bool,
+        reports: [Option<PnVkbRcEntry>; 2],
+        oqs: [Option<PnVkbOqReport>; 2],
+        gpu_avail: bool,
+    ) -> PnVkbCondition {
+        // A constant counter is unconditionally `Unknown` unless `by_memory` overrides it, so
+        // checking both reports before reading guest memory skips both `vka_addr` calls.
+        if !by_memory
+            && reports
+                .iter()
+                .any(|r| r.is_some_and(|e| e.kind == PN_VKB_RC_CONSTANT))
+        {
+            return PnVkbCondition::default();
+        }
+        let mut snap = self.snapshot();
+        let a = self.counter_with(&mut snap, by_memory, rc_gpu_cfg, addr_a, reports[0], oqs[0]);
+        if a == Counter::Unknown {
+            return PnVkbCondition::default();
+        }
+        let b = self.counter_with(&mut snap, by_memory, rc_gpu_cfg, addr_b, reports[1], oqs[1]);
+        let may_gpu = match (a, b) {
+            (
+                Counter::Query {
+                    nq: 1,
+                    fresh: true,
+                    ready: true,
+                    lost,
+                    ..
+                },
+                Counter::Known(k) | Counter::Memory(k, _),
+            )
+            | (
+                Counter::Known(k) | Counter::Memory(k, _),
+                Counter::Query {
+                    nq: 1,
+                    fresh: true,
+                    ready: true,
+                    lost,
+                    ..
+                },
+            ) => u64::from(lost) == k,
+            (Counter::Memory(_, da), Counter::Memory(_, db)) => da != 0 && db != 0,
+            (Counter::Memory(_, da), Counter::Known(_))
+            | (Counter::Known(_), Counter::Memory(_, da)) => da != 0,
+            _ => false,
+        };
+        let gpu = gpu_avail && may_gpu;
+        let sub = if gpu { self.sub_of(&mut snap) } else { 0 };
+        decided_at(unequal, [a, b], gpu, sub)
+    }
+
     /// The GPU decides where it can: `DM_VK_RC_GPU`, asked once.
     fn on_gpu(&self, h: &PnVkbExecHost) -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
@@ -432,18 +490,21 @@ pub unsafe extern "C" fn pn_vkb_rc_decide(c: *mut PnVkbCondition, record: *const
     let (Some(h), Some(host)) = (super::host(), CONDITIONS.get()) else {
         return;
     };
-    let gpu = host.on_gpu(h) && !cmd().is_null();
     let by_memory = h.live().is_some_and(|l| l.rc_query_mem.load(Relaxed));
     let rc_gpu_cfg = crate::effects::rc_gpu_enabled();
     let addr_b = r.addr.wrapping_add(16);
     let (reports, oqs) = find_rc_pair(r.addr, addr_b, rc_gpu_cfg);
-    let mut snap = host.snapshot();
-    let counters = [
-        host.counter_with(&mut snap, by_memory, rc_gpu_cfg, r.addr, reports[0], oqs[0]),
-        host.counter_with(&mut snap, by_memory, rc_gpu_cfg, addr_b, reports[1], oqs[1]),
-    ];
-    let sub = if gpu { host.sub_of(&mut snap) } else { 0 };
-    *c = decided_at(r.mode != 0, counters, gpu, sub);
+    let gpu_avail = host.on_gpu(h) && !cmd().is_null();
+    *c = host.decide_with(
+        r.mode != 0,
+        r.addr,
+        addr_b,
+        by_memory,
+        rc_gpu_cfg,
+        reports,
+        oqs,
+        gpu_avail,
+    );
 }
 
 /// Has the predicate of a condition the GPU decides made in this submission: before the first draw under it, and before a
@@ -966,5 +1027,125 @@ mod tests {
         assert_eq!(SUB_CALLS.load(Relaxed), 0);
         assert_eq!(REC_CALLS.load(Relaxed), 1);
         assert_eq!(DONE_CALLS.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn decide_with_skips_second_counter_when_undecidable() {
+        use std::sync::atomic::AtomicUsize;
+
+        static ADDR_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static REC_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C" fn stub_sub() -> u64 {
+            10
+        }
+        unsafe extern "C" fn stub_rec() -> c_int {
+            REC_CALLS.fetch_add(1, Relaxed);
+            1
+        }
+        unsafe extern "C" fn stub_done() -> u64 {
+            5
+        }
+        unsafe extern "C" fn stub_counter(_addr: u64, device: *mut u64) -> c_int {
+            ADDR_CALLS.fetch_add(1, Relaxed);
+            // SAFETY: caller provides valid pointer.
+            unsafe { *device = 0x2000 };
+            0
+        }
+        unsafe extern "C" fn stub_ready() -> c_int {
+            0
+        }
+        unsafe extern "C" fn stub_most() -> u32 {
+            0
+        }
+        unsafe extern "C" fn stub_slot() -> u32 {
+            0
+        }
+        unsafe extern "C" fn stub_pred(
+            _cmd: *mut c_void,
+            _slot: u32,
+            _index: u32,
+            _flags: u32,
+            _a: u64,
+            _b: u64,
+            _ka: u64,
+            _kb: u64,
+            _word: *mut u32,
+        ) -> c_int {
+            0
+        }
+        unsafe extern "C" fn stub_cond(_cmd: *mut c_void, _word: u32, _end: c_int) {}
+        unsafe extern "C" fn stub_settle(_cmd: *mut c_void) {}
+        unsafe extern "C" fn stub_key(_program: *const c_void) -> u64 {
+            0
+        }
+
+        let host = PnVkbConditionHost {
+            submission: stub_sub,
+            recording: stub_rec,
+            done: stub_done,
+            counter: stub_counter,
+            ready: stub_ready,
+            most: stub_most,
+            slot: stub_slot,
+            predicate: stub_pred,
+            conditional: stub_cond,
+            settle_dispatches: stub_settle,
+            key: stub_key,
+        };
+
+        // Constant counter on either side skips both reads and completion checks.
+        ADDR_CALLS.store(0, Relaxed);
+        REC_CALLS.store(0, Relaxed);
+        let constant = Some(PnVkbRcEntry {
+            sub: 10,
+            kind: PN_VKB_RC_CONSTANT,
+        });
+        let c = host.decide_with(
+            true,
+            0x1000,
+            0x1010,
+            false,
+            true,
+            [None, constant],
+            [None, None],
+            true,
+        );
+        assert_eq!(c, PnVkbCondition::default());
+        assert_eq!(ADDR_CALLS.load(Relaxed), 0);
+        assert_eq!(REC_CALLS.load(Relaxed), 0);
+
+        // Unmapped counter A (returns Unknown) skips counter B.
+        let c = host.decide_with(
+            true,
+            0x1000,
+            0x1010,
+            false,
+            true,
+            [None, None],
+            [None, None],
+            true,
+        );
+        assert_eq!(c, PnVkbCondition::default());
+        assert_eq!(ADDR_CALLS.load(Relaxed), 1);
+
+        // Two in-flight timestamp reports resolve as Known(0) vs Known(0).
+        let ts = Some(PnVkbRcEntry {
+            sub: 10,
+            kind: PN_VKB_RC_TIMESTAMP,
+        });
+        ADDR_CALLS.store(0, Relaxed);
+        let c = host.decide_with(
+            true,
+            0x1000,
+            0x1010,
+            false,
+            true,
+            [ts, ts],
+            [None, None],
+            true,
+        );
+        assert!(c.skip && !c.gpu);
+        assert_eq!(ADDR_CALLS.load(Relaxed), 0);
     }
 }

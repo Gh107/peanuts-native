@@ -468,15 +468,22 @@ impl Times {
         }
     }
 
-    /// A query for a timestamp report of the submission being recorded.
-    pub fn report_query(&self) -> Option<u32> {
+    /// A query for a timestamp report of the submission being recorded, plus its slot's use number.
+    /// Runs only on the replay thread, which alone advances `s.number`.
+    pub fn report_query_and_use(&self) -> Option<(u32, u32)> {
         let k = self.slot.load(Relaxed);
         let s = self.slot(k);
         let n = s.reports.load(Relaxed);
         (self.reports.load(Relaxed) != 0 && n < REPORTS).then(|| {
             s.reports.store(n + 1, Relaxed);
-            k * REPORTS + n
+            (k * REPORTS + n, s.number.load(Relaxed))
         })
+    }
+
+    /// A query for a timestamp report of the submission being recorded.
+    #[cfg(test)]
+    pub fn report_query(&self) -> Option<u32> {
+        self.report_query_and_use().map(|(q, _)| q)
     }
 
     /// Nanoseconds a tick of the reports' times, 0 before there are any, and whether there are.
@@ -578,6 +585,7 @@ impl Times {
     }
 
     /// The use of its slot the report with this query belongs to.
+    #[cfg(test)]
     pub fn slot_use(&self, query: u32) -> u32 {
         self.slot(query / REPORTS).number.load(SeqCst)
     }
@@ -741,12 +749,13 @@ pub extern "C" fn pn_vkb_times_end(cmd: *mut c_void, slot: u32) {
 /// `number` is valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_times_report(number: *mut u64) -> u32 {
-    let query = EXEC.times.report_query();
-    if let Some(q) = query {
+    if let Some((q, use_num)) = EXEC.times.report_query_and_use() {
         // SAFETY: as documented.
-        unsafe { *number = EXEC.times.slot_use(q).into() };
+        unsafe { *number = use_num.into() };
+        q + 1
+    } else {
+        0
     }
-    query.map_or(0, |q| q + 1)
 }
 
 /// Writes that report's time into `cmd`, `top`: when the commands before it have begun, not ended.

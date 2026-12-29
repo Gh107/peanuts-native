@@ -17,6 +17,7 @@ use crate::tail::{
     PN_VKB_EFFECT_DONE, PN_VKB_EFFECT_TAIL, PnVkbGuest, pn_vkb_tail_end, pn_vkb_tail_release,
 };
 use rt_scheduler::pn_sched_gpu_ticks_from_ns;
+#[cfg(test)]
 use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
@@ -24,9 +25,34 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 /// The effect that lets the shadow pool copy back.
 const SHADOW: i32 = 7;
 
+#[cfg(test)]
 thread_local! {
     /// The effects of the submission being recorded. Only the replay thread posts, begins, and commits.
     static RECORDED: RefCell<Vec<PnVkbEffect>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(not(test))]
+struct GlobalRecorded(std::cell::UnsafeCell<Vec<PnVkbEffect>>);
+
+// SAFETY: `pn_vkb_effects_begin`, `pn_vkb_effect_post`, and `pn_vkb_effects_commit` are called
+// only on the replay thread (matching `effects.rs`'s `GlobalReport`).
+#[cfg(not(test))]
+unsafe impl Sync for GlobalRecorded {}
+
+#[cfg(not(test))]
+static RECORDED: GlobalRecorded = GlobalRecorded(std::cell::UnsafeCell::new(Vec::new()));
+
+#[inline]
+fn with_recorded<T>(f: impl FnOnce(&mut Vec<PnVkbEffect>) -> T) -> T {
+    #[cfg(test)]
+    {
+        RECORDED.with(|r| f(&mut r.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        // SAFETY: replay-thread-only access (no re-entrant call inside `f`).
+        unsafe { f(&mut *RECORDED.0.get()) }
+    }
 }
 
 #[derive(Debug)]
@@ -43,12 +69,12 @@ impl Completion {
     }
 
     pub fn begin(&self) {
-        RECORDED.with(|r| r.borrow_mut().clear());
+        with_recorded(Vec::clear);
     }
 
     /// Records an effect of the submission being recorded.
     pub fn post(&self, e: PnVkbEffect) {
-        RECORDED.with(|r| r.borrow_mut().push(e));
+        with_recorded(|recorded| recorded.push(e));
         if crate::diag::on(PN_VKB_DIAG_ACCESS) {
             // SAFETY: a valid effect.
             unsafe { pn_vkb_overlap_effect(&e) }
@@ -61,8 +87,7 @@ impl Completion {
 
     /// The effects a commit hands over, and whether they are not just the submission's own; None: they had no room to wait.
     pub fn commit(&self, fence: u64, signal: u64) -> (Option<Vec<PnVkbEffect>>, bool) {
-        let own = RECORDED.with(|r| {
-            let mut recorded = r.borrow_mut();
+        let own = with_recorded(|recorded| {
             let len = recorded.len();
             if len == 0 {
                 return Vec::new();
@@ -70,7 +95,7 @@ impl Completion {
             // Copy into an exact-sized Vec so `recorded` retains its warm backing buffer
             // and `into_boxed_slice()` in `pn_vkb_effects_ship` avoids a realloc.
             let mut own = Vec::with_capacity(len);
-            own.extend_from_slice(&recorded);
+            own.extend_from_slice(recorded);
             recorded.clear();
             own
         });

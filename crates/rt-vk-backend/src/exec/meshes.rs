@@ -18,6 +18,7 @@ use crate::diag::{PN_VKB_WORK_MEMU, pn_vkb_work_begins, pn_vkb_work_ends};
 use rt_ir::*;
 use rt_rendergraph::PN_RG_END_MESH;
 use rt_rendergraph::replay::pn_rg_mesh_stop;
+#[cfg(test)]
 use std::cell::RefCell;
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr::null;
@@ -566,6 +567,9 @@ struct DrawRec {
 
 #[derive(Default)]
 struct BatchLog {
+    /// `OP_BIND_PROGRAM` payloads met before the first mesh draw during `AddLazy`.
+    pre_progs: Vec<*const c_void>,
+    /// Non-`OP_BIND_PROGRAM` task/mesh/shared state ops met during `AddLazy`.
     states: Vec<StateRec>,
     draws: Vec<DrawRec>,
     /// True when any recorded state op can affect both task and mesh phases (other than `OP_BIND_PROGRAM`).
@@ -574,17 +578,25 @@ struct BatchLog {
 
 impl BatchLog {
     fn clear(&mut self) {
+        self.pre_progs.clear();
         self.states.clear();
         self.draws.clear();
         self.shared_dirty = false;
     }
+
+    #[inline]
+    fn push_pre_prog(&mut self, r: &Record) {
+        self.pre_progs.push(r.payload());
+    }
 }
 
+#[cfg(test)]
 thread_local! {
     /// Replay-thread-local cache of `BATCH_ADD` state ops and accepted mesh draws for replaying
     /// `BATCH_TASK` and `BATCH_RUN` without re-decoding the command stream.
     static BATCH_LOG: RefCell<BatchLog> = const {
         RefCell::new(BatchLog {
+            pre_progs: Vec::new(),
             states: Vec::new(),
             draws: Vec::new(),
             shared_dirty: false,
@@ -592,12 +604,31 @@ thread_local! {
     };
 }
 
-/// Takes [`BatchLog`] out of TLS so callbacks can never trigger a `RefCell` borrow conflict or leak state on panic.
+#[cfg(not(test))]
+struct GlobalBatchLog(std::cell::UnsafeCell<BatchLog>);
+
+// SAFETY: `look` runs strictly on the replay thread and never re-enters itself.
+#[cfg(not(test))]
+unsafe impl Sync for GlobalBatchLog {}
+
+#[cfg(not(test))]
+static BATCH_LOG: GlobalBatchLog = GlobalBatchLog(std::cell::UnsafeCell::new(BatchLog {
+    pre_progs: Vec::new(),
+    states: Vec::new(),
+    draws: Vec::new(),
+    shared_dirty: false,
+}));
+
+/// Takes [`BatchLog`] out of replay-thread storage so callbacks can never trigger a borrow conflict or leak state on panic.
 struct BatchLogGuard(BatchLog);
 
 impl BatchLogGuard {
     fn take() -> Self {
+        #[cfg(test)]
         let mut log = BATCH_LOG.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+        #[cfg(not(test))]
+        // SAFETY: replay-thread-only non-re-entrant access.
+        let mut log = unsafe { std::mem::take(&mut *BATCH_LOG.0.get()) };
         log.clear();
         Self(log)
     }
@@ -610,7 +641,16 @@ impl Drop for BatchLogGuard {
         if log.states.capacity() > 4096 {
             log.states.shrink_to(1024);
         }
+        if log.pre_progs.capacity() > 4096 {
+            log.pre_progs.shrink_to(1024);
+        }
+        #[cfg(test)]
         BATCH_LOG.with(|cell| *cell.borrow_mut() = log);
+        #[cfg(not(test))]
+        // SAFETY: replay-thread-only non-re-entrant access.
+        unsafe {
+            *BATCH_LOG.0.get() = log;
+        }
     }
 }
 
@@ -637,7 +677,7 @@ impl PnVkbMeshHost {
         for dr in &log.draws {
             let end = dr.state_end as usize;
             for st in &log.states[state_at..end] {
-                if st.op != OP_BIND_PROGRAM && st.stage_mask & want != 0 {
+                if st.stage_mask & want != 0 {
                     // SAFETY: immutable command-list payload met during `BATCH_ADD`.
                     unsafe { (self.state_takes)(st.op, st.payload) };
                 }
@@ -752,11 +792,9 @@ impl PnVkbMeshHost {
                                     // SAFETY: on the replay thread.
                                     unsafe { (self.state_begins)() };
                                     if let Some(l) = log.as_deref() {
-                                        for st in &l.states {
-                                            if st.op == OP_BIND_PROGRAM {
-                                                // SAFETY: immutable command-list payload met earlier in this walk.
-                                                unsafe { (self.state_takes)(st.op, st.payload) };
-                                            }
+                                        for &payload in &l.pre_progs {
+                                            // SAFETY: immutable command-list payload met earlier in this walk.
+                                            unsafe { (self.state_takes)(OP_BIND_PROGRAM, payload) };
                                         }
                                     }
                                     started = true;
@@ -796,26 +834,35 @@ impl PnVkbMeshHost {
                 && !is_any
                 && let Some(stage_mask) = memu_state_stage_mask(&r)
             {
-                let forward = match how {
-                    Walk::AddLazy => r.op == OP_BIND_PROGRAM,
-                    #[cfg(test)]
-                    Walk::Any => false,
-                    #[cfg(test)]
-                    Walk::Phase(_) => (stage_mask & want) != 0,
-                };
-                if started && forward {
-                    // SAFETY: a state record's payload.
-                    unsafe { (self.state_takes)(r.op, r.payload()) };
-                }
-                if let Some(l) = log.as_deref_mut() {
-                    if stage_mask == STAGE_MASK_BOTH && r.op != OP_BIND_PROGRAM {
-                        l.shared_dirty = true;
+                if r.op == OP_BIND_PROGRAM && how == Walk::AddLazy {
+                    if started {
+                        // SAFETY: a state record's payload.
+                        unsafe { (self.state_takes)(OP_BIND_PROGRAM, r.payload()) };
+                    } else if let Some(l) = log.as_deref_mut() {
+                        l.push_pre_prog(&r);
                     }
-                    l.states.push(StateRec {
-                        op: r.op,
-                        stage_mask,
-                        payload: r.payload(),
-                    });
+                } else {
+                    let forward = match how {
+                        Walk::AddLazy => false,
+                        #[cfg(test)]
+                        Walk::Any => false,
+                        #[cfg(test)]
+                        Walk::Phase(_) => (stage_mask & want) != 0,
+                    };
+                    if started && forward {
+                        // SAFETY: a state record's payload.
+                        unsafe { (self.state_takes)(r.op, r.payload()) };
+                    }
+                    if let Some(l) = log.as_deref_mut() {
+                        if stage_mask == STAGE_MASK_BOTH {
+                            l.shared_dirty = true;
+                        }
+                        l.states.push(StateRec {
+                            op: r.op,
+                            stage_mask,
+                            payload: r.payload(),
+                        });
+                    }
                 }
             }
             look.pass(&r);
@@ -3191,6 +3238,7 @@ mod tests {
                 state_end: 4,
             }],
             shared_dirty: true,
+            ..BatchLog::default()
         };
 
         PHASE_TAGS.with(|v| v.borrow_mut().clear());
@@ -3325,5 +3373,45 @@ mod tests {
             let got = (MESH_NON_STOP_OPS >> op) & 1 != 0;
             assert_eq!(got, expected, "op {op} mismatch");
         }
+    }
+
+    #[test]
+    fn batch_log_separates_pre_progs_from_states() {
+        let mut log = BatchLog::default();
+        let make_bp = |prog: u64, stages: i32| {
+            let len = 8 + size_of::<PBindProgram>();
+            let mut buf = vec![0u8; len];
+            buf[0..4].copy_from_slice(&OP_BIND_PROGRAM.to_le_bytes());
+            buf[4..8].copy_from_slice(&(len as u32).to_le_bytes());
+            buf[8..16].copy_from_slice(&prog.to_le_bytes());
+            buf[16..20].copy_from_slice(&stages.to_le_bytes());
+            buf
+        };
+        let b1 = make_bp(0x1000, 0x1);
+        let b2 = make_bp(0x2000, 0x2);
+        let r1 = Record {
+            op: OP_BIND_PROGRAM,
+            size: b1.len() as u32,
+            at: b1.as_ptr(),
+        };
+        let r2 = Record {
+            op: OP_BIND_PROGRAM,
+            size: b2.len() as u32,
+            at: b2.as_ptr(),
+        };
+        log.push_pre_prog(&r1);
+        log.push_pre_prog(&r1);
+        log.push_pre_prog(&r2);
+        log.push_pre_prog(&r1);
+        assert_eq!(
+            log.pre_progs,
+            vec![r1.payload(), r1.payload(), r2.payload(), r1.payload()]
+        );
+        assert!(log.states.is_empty());
+
+        log.shared_dirty = true;
+        log.clear();
+        assert!(log.pre_progs.is_empty());
+        assert!(!log.shared_dirty);
     }
 }
