@@ -69,6 +69,18 @@ class Resume(unittest.TestCase):
         self.assertEqual(scanned, 0); self.assertEqual([r[0] for r in got], [j[1] for j in self.jobs[10:]])
         self.assertIn('progress: 100/100', out)
 
+    def test_latest_checkpoint_wins_after_a_partial_rescan(self):
+        c = self.cache('D')
+        c.seq = 9
+        first, second, newer = map(fake_scan, self.jobs[:3])
+        c.add(0, [first, second])
+        c.flush()
+        c.add(1, [newer])
+        c.flush()
+        resumed = self.cache('D')
+        self.assertEqual(resumed.cached(0, 2), [first, newer])
+        self.assertEqual(resumed.seq, 11)
+
     def test_a_cut_file_is_not_taken(self):
         c = ss.ScanCache(self.d, 'D'); self.run_pooled(c)
         files = sorted(f for f in os.listdir(self.d) if f.endswith('.pkl'))

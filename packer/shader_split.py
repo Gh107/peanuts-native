@@ -5159,15 +5159,20 @@ class ScanCache:
             for f in os.listdir(d): _remove(os.path.join(d, f))
             with self._write('digest') as f: f.write(digest.encode())
             return
-        for f in sorted(os.listdir(d)):
+        # A later flush can replace some of a previous batch after a rescan.
+        # Restore in sequence order so 10.pkl takes precedence over 9.pkl.
+        parts = []
+        for f in os.listdir(d):
             stem, ext = os.path.splitext(f)
-            if ext != '.pkl' or not stem.isdigit():
-                if f != 'digest': _remove(os.path.join(d, f))   # a temporary file a stop left
-                continue
+            if ext == '.pkl' and stem.isascii() and stem.isdecimal():
+                parts.append((int(stem), f))
+            elif f != 'digest':
+                _remove(os.path.join(d, f))   # a temporary file a stop left
+        for seq, f in sorted(parts):
             full = os.path.join(d, f)
             # A previous normal build may have cached hundreds of MiB in one pickle.
             if SHADER_STORE is not None and os.path.getsize(full) > CACHE_BYTES * 2:
-                self.seq = max(self.seq, int(stem) + 1)
+                self.seq = seq + 1
                 continue
             try:
                 with open(full, 'rb') as fh: part = ResultUnpickler(fh).load()
@@ -5179,7 +5184,7 @@ class ScanCache:
                 _remove(full); continue
             for k in part: self.have[k] = None; self.on_disk[k] = full
             del part
-            self.seq = max(self.seq, int(stem) + 1)
+            self.seq = seq + 1
 
     def _off(self, e):
         print(f'[RED] the split cannot keep its results in {self.d} ({e}): it goes on, but a stop will start it over', flush=True)
