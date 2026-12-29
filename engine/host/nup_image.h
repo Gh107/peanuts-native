@@ -1,5 +1,4 @@
-// A package of a .nup file or a plaintext NSP as a RomFS image (peanuts-docs/development/android/NUP.md). crates/rt-horizon/src/nup_image.rs opens it and keeps
-// its decompressed files; the host supplies SHA-256, zstd and the settings.
+// NUP, NX and plaintext NSP image ABI for crates/rt-horizon/src/nup_image.rs (peanuts-docs/development/android/NUP.md).
 #ifndef PN_NUP_IMAGE_H   // no #pragma once: nup_test compiles this file by itself
 #define PN_NUP_IMAGE_H
 #include <stdint.h>
@@ -9,7 +8,9 @@
 #include "plat/plat.h"
 
 #define IMG_ENT_ZSTD 4   // in memory only (a NUP image): a = the compressed file's number, for nup_z_get
+#define IMG_ENT_NX 64   // a is the logical offset in the mounted NX view
 #define NUP_NONE 0xFFFFFFFFu
+int nup_nx_read(const romfs_img *image, uint64_t off, void *dst, size_t len);
 
 struct ZSTD_DCtx_s; struct ZSTD_outBuffer_s; struct ZSTD_inBuffer_s;
 typedef struct {
@@ -26,8 +27,7 @@ typedef struct {
     uint64_t budget, disk_min;   // bytes the cache may hold; files of disk_min and more go to a temporary file (0: none)
     const char *temp;            // its folder, or NULL
 } nup_platform;
-// Android and tests link zstddeclib.c
-#ifdef DM_NUP_ZSTD
+#ifdef DM_NUP_ZSTD   // Android and tests link zstddeclib.c
 size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
 unsigned ZSTD_isError(size_t code);
 const char *ZSTD_getErrorName(size_t code);
@@ -40,8 +40,7 @@ static const nup_zstd nup_zstd_fns = {ZSTD_decompress, ZSTD_isError, ZSTD_getErr
 #define NUP_ZSTD NULL
 #endif
 
-// What aux of a NUP image begins with: its compressed files, the cache's budget and the bytes in it, the decompressions so far, "<file> package <selector>"
-typedef struct { uint64_t nz, budget, held, ndec; char what[160]; } nup_aux;
+typedef struct { uint64_t nz, budget, held, ndec; char what[160]; } nup_aux;   // NUP cache counters and package name
 
 int nup_split(const char *spec, char *file, size_t fn, char *sel, size_t sn);   // 1 for a .nup or .nsp spec, its selector without a trailing /romfs
 int nup_is_spec(const char *spec);
@@ -74,7 +73,8 @@ const struct pn_nup_ops {
     __typeof__(&pn_nsp_open) dump_open;
     __typeof__(&pn_nsp_describe) describe;
     __typeof__(&pn_nsp_read) dump_read;
+    __typeof__(&nup_nx_read) nx_read;
 } pn_nup_images = {nup_split, nup_image_open, romfs_image_close, romfs_image_read, nup_z_get, nup_z_put,
-                   pn_nsp_is_spec, pn_nsp_open, pn_nsp_describe, pn_nsp_read};
+                   pn_nsp_is_spec, pn_nsp_open, pn_nsp_describe, pn_nsp_read, nup_nx_read};
 #endif
 #endif

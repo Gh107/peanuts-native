@@ -1322,6 +1322,8 @@ static int64_t img_serve(romfs_img *img, int64_t k, const char *path) {
             }
         } else if (ent->flags & IMG_ENT_NSP) {   // a file of a dump image has no bytes at the image's descriptor (peanuts_nsp.h)
             got_header = pn_nsp_read(img, ent, 0, h, 4);
+        } else if (ent->flags & IMG_ENT_NX) {
+            got_header = nup_nx_read(img, ent->a, h, 4);
         } else {
             got_header = romfs_image_read(img->fd, h, 4, (off_t)ent->a);
         }
@@ -1410,10 +1412,12 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         // a file of a dump image (peanuts_nsp.h): its bytes come from the NCA section reader (decrypted, patched and decompressed as read), by any
         // number of threads at once. A read that fails (the dump gone, a damaged block) is a red line, the first eight times, and a failed read to the game.
         // A destination the graphics layer write-protected again during the read (EFAULT, as in the pread loop below) is prepared and read again
-        if (x->flags & IMG_ENT_NSP) {
+        if (x->flags & (IMG_ENT_NSP | IMG_ENT_NX)) {
             uint64_t f0 = now_ns(); int again = 0;
             dm_guest_write_prepare(buf, sz);
-            while (!pn_nsp_read(m, x, (uint64_t)off, buf, sz)) {
+            const int nx = x->flags & IMG_ENT_NX;
+            while (!(nx ? nup_nx_read(m, x->a + off, buf, sz) : pn_nsp_read(m, x, (uint64_t)off, buf, sz))) {
+                if (nx) { LOG("[RED] fs ReadFile: NX block read failed at %lld", (long long)off); return RES_FAIL; }
                 if (errno == EFAULT && again++ < 8) { dm_guest_write_prepare(buf, sz); continue; }
                 static _Atomic int said; if (said++ < 8) LOG("[RED] fs ReadFile: cannot read %zu bytes at %lld of a file of the dumps (%s): %s", sz, (long long)off, pn_nsp_describe(m), pn_nsp_last_error());
                 return RES_FAIL;

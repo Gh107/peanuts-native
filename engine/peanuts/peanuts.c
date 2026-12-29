@@ -790,7 +790,7 @@ static int rt_find_package(char *dir, size_t n, uint64_t *title) {
     }
     const char *romfs = pn_env_get("DM_ROMFS");
     if (romfs && want) {
-        const char *nup = strstr(romfs, ".nup:"); const char *slash = NULL;
+        const char *nup = strstr(romfs, ".nup:") ?: strstr(romfs, ".nx:"), *slash = NULL;
         if (!strncmp(romfs, "nsp:", 4)) { romfs += 4; nup = strchr(romfs, '|'); }   // a dump spec (peanuts_nsp.h): beside its first dump
         for (const char *q = romfs; q < (nup ? nup : romfs + strlen(romfs)); q++) if (*q == '/') slash = q;
         if (slash) snprintf(roots[nroots++], sizeof roots[0], "%.*s/%016" PRIX64 "-work/peanuts", (int)(slash - romfs), romfs, want);
