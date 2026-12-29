@@ -337,6 +337,24 @@ typedef struct PnNvnFrameHost {
 } PnNvnFrameHost;
 
 /**
+ * The work the host has to do after registering a new NVN memory pool.
+ */
+typedef struct PnNvnPoolPlacement {
+    /**
+     * A virtual pool needs its own address range until its first mapping.
+     */
+    bool reserve;
+    /**
+     * Only non-virtual shader pools participate in deferred placement.
+     */
+    bool track_shader;
+    /**
+     * DM_MEM_FILEBACK kinds: 1 for shaders, 2 for possible texture storage.
+     */
+    int fileback;
+} PnNvnPoolPlacement;
+
+/**
  * Builder state for NVN2 programs (`nvnProgramBuilder*` and `nvnProgramInitializeFromBuilder`).
  *
  * Matches the C `prog_builder_t` ABI (`{ dev, sd, n }`, 24 bytes with 4 bytes of trailing padding on 64-bit targets).
@@ -982,6 +1000,11 @@ uint32_t pn_nvn_fs_shown(uint64_t frame,
 void pn_nvn_fs_submits(uint64_t frame,
                        uint64_t cpu,
                        uint64_t draws);
+
+/**
+ * Shader code takes precedence over the flags that rule out texture storage.
+ */
+struct PnNvnPoolPlacement pn_nvn_pool_placement(uint32_t flags, bool storage);
 
 /**
  * `DM_NVN_POOLS`: whether the census is kept. Before the first pool.
