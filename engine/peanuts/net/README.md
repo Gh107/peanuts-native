@@ -199,8 +199,13 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
   ended with the game's communication error and no socket error on this side: the game closed its UDP socket itself.
 - 2026-12-28, Mario Kart 8 Deluxe 4.0.1 on the AYN Thor (Android 13) with Rustendo: direct 759-byte server-signed
   `id_token`, `server=188.40.72.254`, `nat=188.40.72.239`, CA-verified auth (`:443`), secure (`:60011`) and `znc` (`200 OK`)
-  servers, NAT check passed (`320` sent / `176` recv), online room opened, and Peanuts Local (`DM_COOP` LDN) worked in the
-  same session with zero `[RED]` errors.
+  servers, NAT check passed (`320` sent / `176` recv), online room opened, Peanuts Local (`DM_COOP` LDN) worked in the same
+  session, and a 17-minute live online session moved `21,029,780` sent / `21,211,464` received bytes at 59.3 fps average
+  with zero online `[RED]` errors.
+- 2026-12-29, Super Smash Bros. Ultimate 13.0.5 on the AYN Thor (Android 13) with Rustendo: direct 759-byte server-signed
+  `id_token`, `g23380901-lp1.s.n.srv.nintendo.net` CA-verified auth (`:443`) and secure (`:60021`), both NAT checks passed
+  (`320` sent / `176` recv), and a 6-minute live online match moved `1,368,852` sent / `1,255,760` received bytes at
+  59.3 fps average with zero `[RED]` errors (SSBU on SDK 8.2.1 does not import `DeclareOpenOnlinePlaySession`).
 - 2026-12-28, Mario Kart 8 Deluxe 4.0.1 on the AYN Thor (Android 13) and a second device with OpenPak: Ed25519 signed redirect
   profile reading nested `redirect.overrides` (`server=145.241.199.19`, `nat=145.241.228.207`), CA-verified auth (`:443`),
   secure (`:22151`) and `znc` servers, NAT check passed (`320` sent / `160` recv), and a full two-device peer-to-peer race

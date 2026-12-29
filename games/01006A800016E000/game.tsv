@@ -41,4 +41,4 @@ address_space	39
 shader_groups	/data.arc/SHDR=shdr /data.arc/EFFN=effect /data.arc/SARC=ui
 shader_note	Super Smash Bros. Ultimate shaders
 
-online_play	rustendo:ssbu@13.0.5 openpak@latest
+online_play	rustendo:ssbu@13.0.5/tested openpak@latest

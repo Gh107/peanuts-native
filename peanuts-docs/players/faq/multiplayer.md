@@ -68,6 +68,6 @@ side by side, with [Rustendo](https://rustendo.network) and [OpenPak](https://op
 its servers remain offline. Connect your account under Settings › Users › **Online**, pick the service under **Online
 service** on a game's **Peanuts Online** tile when more than one provider supports it, and turn mods and cheats off.
 
-Mario Kart 8 Deluxe 4.0.1 is verified on real hardware with both Rustendo and OpenPak. Games that are not marked tested yet
-offer **Report online test** so players can submit a secret-free report with their run log. See
-[Peanuts Online](../../multiplayer/online/README.md).
+Mario Kart 8 Deluxe 4.0.1 is verified on real hardware with both Rustendo and OpenPak, and Super Smash Bros. Ultimate
+13.0.5 is verified with Rustendo. Games that are not marked tested yet offer **Report online test** so players can submit
+a secret-free report with their run log. See [Peanuts Online](../../multiplayer/online/README.md).
