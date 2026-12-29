@@ -93,6 +93,15 @@ public final class ReadinessJvmTest {
         List<Readiness.Check> ahbOff = Readiness.evaluate(Readiness.merge(ahb + "memory.ahbAliasDefault=0\n", 14.66, 36), rows);
         check(Readiness.of(ahbOff, Readiness.Status.WARNING).stream().filter(c -> c.message.contains("memory.shadowPool=1")).count() == 1
                 && ahbOff.stream().noneMatch(c -> c.message.contains("memory.ahbAlias=1")), "not the default: the shadow pool's warning, as before: " + ahbOff);
+        // No Vulkan device at all (nothing is drawn, for certain): exactly the host's rows that vka_dev.c's init_once stops on (#3203, #486), and an error line
+        List<String> none = new java.util.ArrayList<>();
+        for (Readiness.Req r : Readiness.HOST) {
+            Map<String, String> without = Readiness.merge(all, 14.66, 36);
+            without.remove(r.fact);
+            if (Readiness.noDevice(without, Readiness.of(Readiness.evaluate(without, rows), Readiness.Status.FAIL))) none.add(r.fact);
+        }
+        check(none.equals(List.of("vk.instance", "vk.api", "queue.graphicsCompute", "feature.timelineSemaphore", "feature.dynamicRendering")), "noDevice: " + none);
+        check(Readiness.noDevice(Map.of("error", "no Vulkan physical device"), List.of()) && !Readiness.noDevice(Map.of("unchecked", "no answer"), List.of()), "noDevice: the driver's error, not a check without an answer");
         // Below Vulkan 1.2 (Infinix X6833B: 1.1.177) a game cannot start: the notice says why and offers no Try anyway (GameActivity.readinessDecide)
         // what Automatic did, from the host's lines (crates/rt-scheduler rate_auto.rs status); no reason is made up
         String both = "fps=30 heat\nres=0.75 gpu";

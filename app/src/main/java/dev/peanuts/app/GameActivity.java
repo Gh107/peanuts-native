@@ -925,28 +925,23 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 fail(dev.peanuts.build.ShaderCapture.notReady("Missing: " + String.join(", ", failTitles), otherDriver, readinessLine));
                 return;
             }
-            // Without placed memory maps the GPU sees none of the game's memory: draws are off (vka_draw.c), so the result is certain, not "may"
             boolean placed = false;
             for (Readiness.Check c : fails) placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
             GpuDriver.Info drv = GpuDriver.selected(this, id, driverFallbackId());
             String driverLabel = drv == null ? null : drv.label();
-            boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
-            // Android 12 (API 31/32): the app runs there, games need Android 13 (Readiness's android.sdk row fails only below 33): said plainly, in place of the rest
+            boolean custom = Readiness.customDriversFit(f);   // custom drivers are Adreno only
             boolean android12 = Build.VERSION.SDK_INT < 33 && Readiness.failed(fails, "android.sdk");
-            String maliAdvice = !android12 && placed && dev.peanuts.ui.MaliDriver.arm(f) ? dev.peanuts.ui.MaliDriver.advice(driverLabel, f) : null;   // PEANUTS: on Mali a PanVK build with placed maps, never System (#262)
-            String tooOld = GameLaunchPolicy.vulkanTooOld(f.get("vk.api"));   // PEANUTS: below Vulkan 1.2 no start at all, so no Try anyway
-            String msg = GameLaunchPolicy.readinessFailureMessage(failTitles, android12, placed, custom, driverLabel, maliAdvice, tooOld);
-            readinessDialog("Not ready for this game", msg, details(fails, warns, gpu), report, tooOld != null ? null : placed ? "Start anyway (black screen)" : "Try anyway", true);
+            boolean noDevice = !Pack.guestVulkan(id) && Readiness.noDevice(f, fails);
+            String maliAdvice = !android12 && placed && dev.peanuts.ui.MaliDriver.arm(f) ? dev.peanuts.ui.MaliDriver.advice(driverLabel, f) : null;
+            String tooOld = GameLaunchPolicy.vulkanTooOld(f.get("vk.api"));
+            String msg = GameLaunchPolicy.readinessFailureMessage(failTitles, android12, placed, custom, driverLabel, maliAdvice, tooOld, noDevice ? Readiness.noDeviceNote(f, ownPick ? picked.label() : null, custom || dev.peanuts.ui.MaliDriver.arm(f)) : null);
+            readinessDialog("Not ready for this game", msg, details(fails, warns, gpu), report, tooOld != null ? null : placed || noDevice ? "Start anyway (black screen)" : "Try anyway", true);
         } else {   // warnings only ("Ready, with limits"): no notice at the start, it stopped every start; the log has the line (readinessLine) and Settings › Readiness check the details
             start();
         }
     }
 
-    // PEANUTS begin: Android 12's start-up notice (readinessDecide), after the "Missing: ..." list
-    static String android12Note(boolean adreno) { return GameLaunchPolicy.android12Note(adreno); }
-    // PEANUTS end
-
-    /** The Details of the start-up notice: each failure and warning with its sentence, then the GPU and memory */
+    static String android12Note(boolean adreno) { return GameLaunchPolicy.android12Note(adreno); }   // Android 12 start-up notice
     private static String details(List<Readiness.Check> fails, List<Readiness.Check> warns, String gpu) {
         StringBuilder m = new StringBuilder();
         for (Readiness.Check c : fails) GameLaunchPolicy.appendCheckEntry(m, "\u2715", c.title, c.message);
@@ -1314,8 +1309,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (rumble == null && on) startRumble();
         if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
     }
-    /** The only place that makes the Rumble, for the game's start and the panel: the motors of a controller read over USB (UsbPad) are no Android vibrator, so it must be told of them */
-    private void startRumble() {
+    private void startRumble() {   // sole Rumble factory (start and panel): wires UsbPad motors
         Rumble r = new Rumble(this);
         r.own(d -> usbPads == null ? null : usbPads.motor(d));
         if (!r.start()) return;

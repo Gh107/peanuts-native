@@ -106,6 +106,18 @@ final class GameLaunchPolicy {
             String driverLabel,
             String maliAdvice,
             String vulkanTooOld) {
+        return readinessFailureMessage(failTitles, android12, placed, customDriversFit, driverLabel, maliAdvice, vulkanTooOld, null);
+    }
+
+    static String readinessFailureMessage(
+            List<String> failTitles,
+            boolean android12,
+            boolean placed,
+            boolean customDriversFit,
+            String driverLabel,
+            String maliAdvice,
+            String vulkanTooOld,
+            String noDeviceNote) {
         StringBuilder m = new StringBuilder("Missing: ");
         for (int i = 0; i < failTitles.size(); i++) {
             if (i > 0) m.append(", ");
@@ -117,6 +129,8 @@ final class GameLaunchPolicy {
                             : "This phone needs a GPU driver with Vulkan 1.3: on a Mali GPU a PanVK build may have it (Settings › GPU driver).");
         } else if (android12) {
             m.append(android12Note(customDriversFit));
+        } else if (noDeviceNote != null && !placed) {
+            m.append(noDeviceNote);
         } else if (placed && maliAdvice != null) {
             m.append(maliAdvice);
         } else if (placed && driverLabel == null && !customDriversFit) {

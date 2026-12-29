@@ -292,6 +292,29 @@ final class Readiness {
         try { return Long.decode(v.trim()) == VENDOR_QUALCOMM; } catch (NumberFormatException e) { return true; }
     }
 
+    /** The {@link #HOST} rows without which the host gets no Vulkan device at all (vka_dev.c init_once returns 0); with any other row missing it has one, and plays what it can */
+    private static final java.util.Set<String> DEVICE = java.util.Set.of("vk.instance", "vk.api", "queue.graphicsCompute", "feature.timelineSemaphore", "feature.dynamicRendering");
+
+    /** Whether the game would run without a Vulkan device, so that nothing is drawn for certain: one of those rows failed, or the driver answered with an error (evaluate) */
+    static boolean noDevice(Map<String, String> f, List<Check> fails) {
+        for (Check c : fails) if (c.fact != null && DEVICE.contains(c.fact)) return true;
+        return f.containsKey("error");
+    }
+
+    /**
+     * The start-up notice's words after "Missing: ..." then (GitHub #3203, #486). picked: the picked driver's name, null when the check was not made on it (System, or a
+     * user's line); other: whether a custom driver can fit this GPU. An empty driver.custom beside a GPU's name means that the picked one did not load
+     */
+    static String noDeviceNote(Map<String, String> f, String picked, boolean other) {
+        String ran = f.getOrDefault("driver.custom", "");
+        boolean lost = picked != null && ran.isEmpty() && f.containsKey("gpu.name");
+        return (lost ? ".\n\nThe picked GPU driver (" + picked + ") did not load, and this game cannot be played with the phone's own driver"
+                        : ".\n\nThis game cannot be played with this GPU driver (" + (picked != null ? picked : ran.isEmpty() ? "System" : ran) + ")")
+                + ": nothing is drawn, so the screen stays black while the game runs. "
+                + (other ? "In Settings › GPU driver, or in this game's Game settings, pick another driver that has what is missing."
+                        : "The custom drivers the app can install are for other GPUs, so this phone cannot play it yet.");
+    }
+
     /**
      * The system driver in a few words for a page's state chip (Game settings), from the facts the launcher keeps (driver.id, driver.version): Qualcomm's own driver with
      * the version it shows in its build string (driverVersion 512.842.44 reads 842.44), Mesa Turnip with its Mesa version; null for another driver (the caller says "System driver")
