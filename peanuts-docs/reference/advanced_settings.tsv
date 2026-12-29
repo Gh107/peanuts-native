@@ -556,6 +556,7 @@ DM_VK_PCACHE_SAVE_S	developer	Memory			text			both
 DM_VK_PEEK_DUMP	developer	Diagnostics			text			both						
 DM_VK_PICTURE_ASPECT	developer	Graphics			text			both						
 DM_VK_PICTURE_SIZE	developer	Graphics			text			both						
+DM_VK_PIPE_FAST	developer	Performance			choice	Off=0;On=1;Verify hits=2	Off	both						Opt-in pending gameplay validation
 DM_VK_PLACED	developer	Diagnostics			text			both						
 DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both						

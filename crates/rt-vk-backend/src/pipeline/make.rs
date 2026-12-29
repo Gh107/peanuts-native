@@ -989,11 +989,12 @@ fn compute_with_cache(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_pipelines_open(host: *const PnVkbPipelineHost) {
     // SAFETY: per contract.
-    HOST.get_or_init(|| Host {
+    let host = HOST.get_or_init(|| Host {
         c: unsafe { *host },
         #[cfg(test)]
         make_part: None,
     });
+    super::table::open(host);
 }
 
 /// # Safety
