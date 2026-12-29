@@ -19,8 +19,9 @@ find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin"
 get_filename_component(NX_CRATES ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates ABSOLUTE)
 set(NX_RS_ROOT ${NX_CRATES}/rt-host/src/importer.rs)
 set(NX_RS_SOURCES ${NX_RS_ROOT} ${NX_CRATES}/rt-host/src/nx_aes.rs ${NX_CRATES}/rt-host/src/nx_lz4.rs ${NX_CRATES}/rt-host/src/nx_sha256.rs
-    ${NX_CRATES}/archives/src/aes_raw.rs ${NX_CRATES}/archives/src/lz4_raw.rs ${NX_CRATES}/archives/src/sha256_raw.rs
+    ${NX_CRATES}/archives/src/aes_raw.rs ${NX_CRATES}/archives/src/lz4_raw.rs
     ${NX_CRATES}/rt-host/src/nx_verify.rs ${NX_CRATES}/rt-host/src/nx_zip.rs ${NX_CRATES}/rt-host/src/nx_flat.rs
+    ${NX_CRATES}/archives/src/sha256_raw.rs
     ${NX_CRATES}/rt-host/src/nx_maps.rs ${NX_CRATES}/rt-host/src/nx_nca.rs ${NX_CRATES}/rt-host/src/nx_ncz.rs ${NX_CRATES}/rt-host/src/nx_resume.rs ${NX_CRATES}/archives/src/nx/flat_raw.rs
     ${NX_CRATES}/archives/src/nx/maps_raw.rs)   # a new module: here, in importer.rs and in rt-host's lib.rs
 set(NX_RS_OBJ ${CMAKE_CURRENT_BINARY_DIR}/nx_importer_rs.o)
