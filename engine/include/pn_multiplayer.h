@@ -130,11 +130,6 @@
 #define PN_TRUST_SHA256_LEN 32
 
 /**
- * Per-node virtual UDP socket table owned behind an opaque pointer by `coop_node`.
- */
-typedef struct PnCoopVnet PnCoopVnet;
-
-/**
  * Which configured redirect target a host name resolves to.
  */
 typedef enum PnOnetRedirect {
@@ -169,6 +164,11 @@ typedef enum PnOnetSaStatus {
      */
     PnOnetSaStatus_UnsupportedFamily = 2,
 } PnOnetSaStatus;
+
+/**
+ * Per-node virtual UDP socket table owned behind an opaque pointer by `coop_node`.
+ */
+typedef struct PnCoopVnet PnCoopVnet;
 
 /**
  * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
