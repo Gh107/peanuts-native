@@ -724,6 +724,7 @@ DM_VK_UB_INC	developer	Graphics			text			both
 DM_VK_UB_PEEK	developer	Diagnostics			text			both						
 DM_VK_UB_PREBAR_ELIDE	developer	Performance			text			both						
 DM_VK_UB_ROUND	developer	Graphics			text			both						Opt-in until Vulkan device validation
+DM_VK_UB_SLOT_MEMO	developer	Performance			toggle	Off=0;On=1	Off	both						Opt-in pending gameplay validation
 DM_VK_UB_STATS	developer	Diagnostics			text			both						
 DM_VK_UNPLACE_ASYNC	developer	Graphics			text			both						
 DM_VK_UNPLACE_REMAP	developer	Diagnostics			text			both						

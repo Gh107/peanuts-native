@@ -3,7 +3,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-
 _Static_assert(DMSH_C2_TEX + DMSH_C2_ROW * DMSH_C2_TEX_SLOTS == DMSH_C2_SEPTEX && DMSH_C2_SEPTEX + DMSH_C2_ROW * DMSH_C2_SEP_SLOTS == DMSH_C2_SAMP
                && DMSH_C2_SAMP + DMSH_C2_ROW * DMSH_C2_SEP_SLOTS <= DMSH_DRV_SIZE, "NVN driver handle tables");
 
@@ -74,7 +73,8 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
             int noslot = (b->flags & DMSH_VK_BF_NOSLOT) || reg < 0;
             switch (b->kind) {
             case DMSH_VK_KIND_CBUF:
-                if (!noslot && reg < 16 && s->ubo[st][reg].addr) { r.what = VKA_R_BUF; r.addr = s->ubo[st][reg].addr; r.size = s->ubo[st][reg].size; }
+                if (!noslot && reg < 16 && s->ubo[st][reg].addr)
+                    r = (vka_res){VKA_R_BUF, b->desc, b->flags, b->dim, b->binding, (uint16_t)k, .bank = (int16_t)(reg + 1), .addr = s->ubo[st][reg].addr, .size = s->ubo[st][reg].size};
                 break;
             case DMSH_VK_KIND_C1: r.what = VKA_R_C1; break;
             case DMSH_VK_KIND_SUPPORT: r.what = VKA_R_SUPPORT; break;

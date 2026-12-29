@@ -6073,6 +6073,9 @@ uint64_t pn_vkb_bind_reuse_store_vk(uint32_t stage,
 /**
  * Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.
  *
+ * When `!prepacked`, packing, diffing, and delta output copying run in a single pass without
+ * writing or re-reading `entries_buf` and `idx_buf`.
+ *
  * # Safety
  * Called on the recording thread only; buffers must be valid for `count` descriptors.
  */
@@ -8493,6 +8496,49 @@ const uint8_t *pn_vkb_shadow_page(size_t at, size_t len);
  * Before a captured frame is replayed again: every copy is made anew. No submission is under way.
  */
 void pn_vkb_shadow_reset(void);
+
+/**
+ * Where the uniforms `[addr, addr + len)` of a stage's register are, if a range remembered for it holds them all.
+ *
+ * # Safety
+ * On the replay's thread; `buffer` and `offset` are writable.
+ */
+bool pn_vkb_ubo_slot_find(uint32_t stage,
+                          uint32_t register_,
+                          uint64_t addr,
+                          uint64_t len,
+                          uint64_t segments,
+                          uint64_t pools,
+                          uint64_t *buffer,
+                          uint64_t *offset);
+
+/**
+ * Record a successful lookup under its original segment and virtual map generations.
+ * A change to either generation makes the entry ineligible for reuse.
+ *
+ * # Safety
+ * Only the replay thread may call this. The callback must take the segment
+ * read lock, initialize the answer and return the result of pn_mem_gs_lookup.
+ * The sparse callback follows the nvn_sparse_run contract.
+ */
+void pn_vkb_ubo_remember(uint32_t stage,
+                         uint32_t register_,
+                         uint64_t addr,
+                         uint64_t len,
+                         uint64_t buffer,
+                         uint64_t offset,
+                         uint64_t segments,
+                         uint64_t pools,
+                         uint32_t (*lookup)(uint64_t, PnMemGsAnswer*),
+                         uint64_t (*sparse)(uint64_t, uint64_t, uint64_t*));
+
+/**
+ * Forgets all: the replay begins a submission.
+ *
+ * # Safety
+ * On the replay's thread.
+ */
+void pn_vkb_ubo_slots_reset(void);
 
 /**
  * Whether a mirror holds writes of the GPU's that the memory has not.
