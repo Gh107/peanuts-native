@@ -11,6 +11,10 @@
 #[cfg(any(target_os = "android", test))]
 mod front_android;
 
+#[cfg(target_os = "android")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub use rt_companion;
 pub use rt_config;
 pub use rt_framegen;

@@ -267,7 +267,8 @@ def build_device_cli(
             "AR_aarch64_linux_android": str(ar),
             "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS": (
                 "-C link-arg=-Wl,-z,max-page-size=16384 "
-                "-C link-arg=-Wl,-z,common-page-size=16384"
+                "-C link-arg=-Wl,-z,common-page-size=16384 "
+                "-C target-feature=+outline-atomics"
             ),   # the flags app/build.gradle builds with (nxRustAndroid): other flags make cargo build the shared target folder again
         }
     )
@@ -278,7 +279,8 @@ def build_device_cli(
             "build",
             "--manifest-path",
             "crates/Cargo.toml",
-            "--release",
+            "--profile",
+            "release-host",
             "--target",
             "aarch64-linux-android",
             "-p",
@@ -292,7 +294,7 @@ def build_device_cli(
     )
     if proc.returncode != 0:
         return False, None, None, "rust static lib build failed"
-    release = repo / "crates" / "target" / "aarch64-linux-android" / "release"
+    release = repo / "crates" / "target" / "aarch64-linux-android" / "release-host"
     libs = {"rt_host": release / "librt_host.a"}   # the Rust core in one static library (app/host/CMakeLists.txt PN_RT_HOST_LIB)
     missing = [name for name, path in libs.items() if not path.is_file()]
     if missing:

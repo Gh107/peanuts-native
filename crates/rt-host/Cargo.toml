@@ -23,3 +23,6 @@ rt-companion = { path = "../rt-companion" }
 rt-pso = { path = "../rt-pso" }
 rt-texture = { path = "../rt-texture" }
 rt-vk-backend = { path = "../rt-vk-backend" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+mimalloc = { workspace = true }

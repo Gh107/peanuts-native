@@ -678,6 +678,7 @@ dependencies = [
 name = "rt-host"
 version = "0.3.0-alpha.1"
 dependencies = [
+ "mimalloc",
  "rt-companion",
  "rt-config",
  "rt-framegen",
