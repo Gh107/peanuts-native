@@ -11,7 +11,7 @@ use std::{
 };
 pub struct Stored {
     store: Arc<Store>,
-    entry: Entry,
+    pub(crate) entry: Entry,
 }
 
 impl Stored {

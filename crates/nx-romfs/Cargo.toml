@@ -13,3 +13,4 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 archives = { path = "../archives" }
 sha2.workspace = true
+jni-sys.workspace = true
