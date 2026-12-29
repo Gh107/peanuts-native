@@ -1203,23 +1203,14 @@ pub unsafe extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u6
             from_raw_parts(at, bytes as usize / 4)
         };
         let look = look.swap(false, Relaxed);
-        let slots = slots.min(reads.submitted_ids(k));
-        for (i, word) in words.iter().enumerate() {
-            let mut left = *word;
-            while left != 0 {
-                let id = i as u32 * 32 + left.trailing_zeros();
-                left &= left - 1;
-                if id == 0 || id >= slots {
-                    continue;
-                }
-                if look {
-                    unmarked.push(id);
-                }
-                // SAFETY: the caller's contract.
-                let image = unsafe { t.pool_read(id as i32, frame, fence) };
-                if image.is_some_and(|there| reads.note(id, there)) {
-                    again_add(&mut lock(&AGAIN), id);
-                }
+        for id in reads.reported_ids(k, slots, words) {
+            if look {
+                unmarked.push(id);
+            }
+            // SAFETY: the caller's contract.
+            let image = unsafe { t.pool_read(id as i32, frame, fence) };
+            if image.is_some_and(|there| reads.note(id, there)) {
+                again_add(&mut lock(&AGAIN), id);
             }
         }
         reads.free(k);
