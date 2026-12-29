@@ -32,6 +32,9 @@ static void gestures(long r) {
     memset(a, 0xee, sizeof a); memset(b, 0xee, sizeof b);
     int n = rnd() % 8 ? 16 : (int)(rnd() % 20) - 1; bool added; uint64_t w = g_gw;
     int x = gesture_fill(a + 1, n, g_now), y = pn_hz_gestures_read((PnGestureState *)(b + 1), n, g_now, &added);   // (at an odd address: a game's array may lie anywhere)
+    // The port also follows a finger-count Cancel with Idle if all fingers lifted. The old C only forces a sample after a release Cancel.
+    // Schedule that sample in the reference too. The full history and added flag below still have to match on every read.
+    if (g_gw != w && g_gr[w % 16].type == GT_CANCEL) g_gforce = 1;
     CHECK(x == y && !memcmp(a, b, sizeof a), "gestures, step %ld, n %d: C %d, Rust %d", r, n, x, y);
     CHECK(added == (g_gw != w), "a new gesture, step %ld", r);
     if (g_gw != w) { const gesture_state *s = &g_gr[w % 16]; seen[s->type]++; dirs[s->dir]++; doubles += s->attr >> 8 & 1; }

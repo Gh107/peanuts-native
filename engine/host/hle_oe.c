@@ -312,9 +312,8 @@ static void oe_state_set(int m, int scale) {
     }
     if (t.scale_changed && g_ntf_gfxscale) mq_push(MSG_GFXSCALE);
 }
-// The launcher's in-game panel (Game resolution while the game runs, Native.graphicsModeSet): the graphics scale and operation mode of the choice's graphics_scale row
-// (Profile.resolutionLive), set together with one round of notifications. scale -1 follows the mode and m -1 is the profile's op_mode: both -1 is what a start without the lines
-// gives (Original without a row)
+// Native.graphicsModeSet applies the profile's scale and mode together. Scale -1 follows the mode and m -1 takes the profile's op_mode.
+// Original without a matching graphics_scale row passes -1 for both.
 __attribute__((visibility("default"))) void nxhost_graphics_mode_set(int scale, int m) {
     LOG("main: Game resolution from the launcher's in-game panel: graphics scale %d, operation mode %d (-1: the game's own)", scale, m);
     oe_state_set(m < 0 ? DM_GAME_OPMODE : m, scale < 0 ? 3 : scale);
