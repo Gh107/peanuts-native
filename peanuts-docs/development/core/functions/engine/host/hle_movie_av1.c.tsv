@@ -9,3 +9,4 @@ function	fp_dav1d			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_policy	c
 function	hw_av1			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_policy	crates/rt-horizon/src/movie_av1.rs::hardware_probe_and_dav1d_overrides
 function	mc_soft_name			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_software	crates/rt-horizon/src/movie_av1.rs::software_names_preserve_prefix_and_substring_rules
 function	fp_threads			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_workers	crates/rt-horizon/src/movie_av1.rs::workers_follow_cpu_count_and_overrides
+function	mc_rows			moved	crates/rt-horizon/src/movie_av1.rs::pn_hz_av1_rows	crates/rt-horizon/src/movie_av1.rs::chroma_probe_needs_eight_complete_rows

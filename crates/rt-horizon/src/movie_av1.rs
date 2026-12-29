@@ -74,9 +74,80 @@ pub extern "C" fn pn_hz_av1_workers(cores: c_long, threads: i32, delay: i32) -> 
     PnAv1Workers { threads, delay }
 }
 
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+pub struct PnAv1Rows {
+    pub mean: f64,
+    pub spread: f64,
+}
+
+/// Probe eight full rows at a candidate chroma plane boundary.
+/// Missing rows retain the diagnostic sentinel for both measurements.
+///
+/// # Safety
+/// The decoder keeps the first `n` bytes of `p` readable throughout the probe.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_av1_rows(
+    p: *const u8,
+    n: usize,
+    row: usize,
+    stride: usize,
+) -> PnAv1Rows {
+    if p.is_null() || stride == 0 || n > isize::MAX as usize || row.saturating_add(8) > n / stride {
+        return PnAv1Rows {
+            mean: -1.0,
+            spread: -1.0,
+        };
+    }
+    // SAFETY: the complete eight-row window fits in the supplied decoder buffer.
+    let rows = unsafe { std::slice::from_raw_parts(p.add(row * stride), 8 * stride) };
+    let (sum, squares) = rows.iter().fold((0.0, 0.0), |(sum, squares), &byte| {
+        let v = f64::from(byte);
+        (sum + v, squares + v * v)
+    });
+    let mean = sum / rows.len() as f64;
+    let variance = squares / rows.len() as f64 - mean * mean;
+    PnAv1Rows {
+        mean,
+        spread: variance.max(0.0).sqrt(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chroma_probe_needs_eight_complete_rows() {
+        let mut bytes = [0; 18];
+        bytes[2..].fill(126);
+        for pair in bytes[2..].chunks_exact_mut(2) {
+            pair[1] = 130;
+        }
+        // SAFETY: bytes stays live and n is at most its length.
+        let probe = |n, row, stride| unsafe { pn_hz_av1_rows(bytes.as_ptr(), n, row, stride) };
+        assert_eq!(
+            probe(18, 1, 2),
+            PnAv1Rows {
+                mean: 128.0,
+                spread: 2.0
+            }
+        );
+        for (n, row, stride) in [
+            (17, 1, 2),
+            (18, 1, 0),
+            (18, usize::MAX, 2),
+            (18, 0, usize::MAX),
+        ] {
+            assert_eq!(
+                probe(n, row, stride),
+                PnAv1Rows {
+                    mean: -1.0,
+                    spread: -1.0
+                }
+            );
+        }
+    }
 
     #[test]
     fn hardware_probe_and_dav1d_overrides() {

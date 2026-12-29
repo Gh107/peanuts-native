@@ -2127,6 +2127,11 @@ typedef struct PnAv1Workers {
     int32_t delay;
 } PnAv1Workers;
 
+typedef struct PnAv1Rows {
+    double mean;
+    double spread;
+} PnAv1Rows;
+
 typedef struct PnMovieEvent {
     void *decoder;
     int32_t event;
@@ -4367,6 +4372,15 @@ bool pn_hz_av1_software(const char *name);
  * Zero means no override. The default frame delay follows the resolved thread count.
  */
 struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay);
+
+/**
+ * Probe eight full rows at a candidate chroma plane boundary.
+ * Missing rows retain the diagnostic sentinel for both measurements.
+ *
+ * # Safety
+ * The decoder keeps the first `n` bytes of `p` readable throughout the probe.
+ */
+struct PnAv1Rows pn_hz_av1_rows(const uint8_t *p, size_t n, size_t row, size_t stride);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
