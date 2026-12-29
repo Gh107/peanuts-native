@@ -15,8 +15,8 @@
 //! stencil export, no other memory write; or one discard under the `alpha_spec` constant, the alpha test's, which the
 //! pipeline turns off). Vertex-pipeline stages take the code only with [`PN_PSO_PFB_VTX_STORES`].
 //!
-//! The words are walked as the C function walks them, so any input, malformed included, gives the same words, the
-//! same counts and the same refusal text.
+//! Like a direct read, an access through an OpCopyObject of the pool pointer reports the ID.
+//! Both the feedback and the vertex relay walk the same aliases.
 
 use crate::spv::*;
 
@@ -69,6 +69,20 @@ fn fresh(nb: &mut u32) -> u32 {
     let id = *nb;
     *nb = nb.wrapping_add(1);
     id
+}
+
+// A pointer copy changes only the ID. Keep recognising the pool through chains of
+// such copies without admitting pointer arithmetic, selects or whole-array loads.
+fn copy_pool_pointer(pool: &mut [bool], x: &[u32]) -> bool {
+    if let [op, _, id, source] = *x
+        && op & 0xffff == OP_COPY_OBJECT
+        && pool.get(source as usize) == Some(&true)
+        && let Some(alias) = pool.get_mut(id as usize)
+    {
+        *alias = true;
+        return true;
+    }
+    false
 }
 
 fn mem_write(op: u32) -> bool {
@@ -266,6 +280,7 @@ fn pass(
             if !no_result(op) && len >= 3 && x[2] < bound32 {
                 rt[x[2] as usize] = x[1];
             }
+            let copied = copy_pool_pointer(&mut pool, x);
             let site = (op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN)
                 && len >= 4
                 && x[3] < bound32
@@ -291,7 +306,7 @@ fn pass(
                     .is_some_and(|t| t & 0xff == 64);
             if ids
                 .uses(x, wide, |k, id| {
-                    id < bound32 && pool[id as usize] && !(site && k == 3)
+                    id < bound32 && pool[id as usize] && !((site || copied) && k == 3)
                 })
                 .is_some()
             {
@@ -1040,6 +1055,7 @@ pub fn relay_vertex(
         }
         if first_fn < nw && !no_result(op) && l >= 3 && x[2] < bound32 {
             rt[x[2] as usize] = x[1];
+            copy_pool_pointer(&mut pool, x);
         }
         i += l;
     }

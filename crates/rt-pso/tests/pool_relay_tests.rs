@@ -785,3 +785,18 @@ fn a_specialized_array_cannot_lend_its_second_location_to_the_relay() {
     );
     assert_eq!(relay_plan(&vs, &SPV_PFB_FRAG, 1, 0, 16), None);
 }
+
+#[test]
+fn vertex_relay_tracks_a_pool_pointer_copy() {
+    let mut vs = vertex(0x10300, 0, false, &[&[0]]);
+    let at = vs.iter().position(|&w| w == (5 << 16) | 65).unwrap();
+    let alias = vs[3];
+    vs[3] += 1;
+    vs[at + 3] = alias;
+    vs.splice(at..at, ins(83, &[9, alias, 10]));
+    let plan = relay_plan(&vs, &SPV_PFB_FRAG, 1, 0, 16).unwrap();
+    assert_eq!(plan.sites, 1);
+    let out = relay_vertex(&vs, 1, 0, &plan).unwrap();
+    check(&out);
+    assert_eq!(count_op(&out, 62), 2, "initial zero and the reported ID");
+}

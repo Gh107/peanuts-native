@@ -365,3 +365,20 @@ fn pool_id_in_a_literal_is_not_an_access() {
     w.splice(at..at, ins(61, &[7, 33, 16, 0x12, 8, 10]));
     assert!(run(&w, 0).err().unwrap().contains("opcode 61"));
 }
+
+#[test]
+fn copied_pool_pointers_report_the_same_indices() {
+    let mut first = ins(83, &[9, 24, 10]);
+    first.extend(ins(83, &[9, 25, 24]));
+    first.extend(ins(66, &[11, 16, 25, 12]));
+    let w = module(0x10300, Some(first), None);
+    let x = rewritten(&w, PN_PSO_PFB_EARLY);
+    assert_eq!((x.sites, x.early), (2, 1));
+    assert_eq!(count_op(&x.words, 241), 2);
+    assert!(has(&x.words, &ins(66, &[11, 16, 25, 12])));
+
+    let mut whole = ins(83, &[9, 24, 10]);
+    whole.extend(ins(61, &[8, 16, 24]));
+    let err = run(&module(0x10300, Some(whole), None), 0).unwrap_err();
+    assert!(err.contains("opcode 61"));
+}
