@@ -999,11 +999,12 @@ void pn_nvn_census_log(uint64_t present, int (*unmapped)(size_t at, uint64_t n))
  *
  * # Safety
  * For a positive count, `requests` describes that many live mapping requests.
- * Each non-null physical pool stays readable during the calls to `bind`.
+ * Each non-null physical pool stays readable during the calls to `used` and `bind`.
  */
 void pn_nvn_mapping_uses(const PnNvnMappingRequest *requests,
                          int count,
                          int kind,
+                         void (*used)(const PnNvnMemoryPool*, enum PnNvnPoolUse, int64_t, uint64_t),
                          void (*bind)(int, uint64_t, uint64_t));
 
 /**

@@ -4,7 +4,7 @@
 NVN(nvnMemoryPoolMapVirtual, NVNboolean, NVNmemoryPool *p, int n, const NVNmappingRequest *rq) {
     pool_t *o = (pool_t *)p; const PnNvnMappingRequest *r = (const PnNvnMappingRequest *)rq;
     PnMemVpMapped mapped = pn_mem_vp_map(o, r, n);
-    pn_nvn_mapping_uses(r, n, SHK_MAP, shp_bind);
+    pn_nvn_mapping_uses(r, n, SHK_MAP, pn_nvn_pool_used, shp_bind);
     return mapped == PnMemVpMapped_NotSparse ? pn_mem_vp_alias(o, r, n) : mapped == PnMemVpMapped_Mapped;
 }
 // Whether the host can read n bytes in place at a guest address (frame capture hashes and copies them there, vka_capture.c cap_enc_addr)

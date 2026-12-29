@@ -374,12 +374,13 @@ pub unsafe extern "C" fn pn_nvn_census_log(
 ///
 /// # Safety
 /// For a positive count, `requests` describes that many live mapping requests.
-/// Each non-null physical pool stays readable during the calls to `bind`.
+/// Each non-null physical pool stays readable during the calls to `used` and `bind`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_mapping_uses(
     requests: *const PnNvnMappingRequest,
     count: c_int,
     kind: c_int,
+    used: unsafe extern "C" fn(*const PnNvnMemoryPool, PnNvnPoolUse, i64, u64),
     bind: extern "C" fn(c_int, u64, u64),
 ) {
     if count <= 0 {
@@ -388,8 +389,10 @@ pub unsafe extern "C" fn pn_nvn_mapping_uses(
     // SAFETY: the caller provides the complete array and the pools it names.
     let requests = unsafe { std::slice::from_raw_parts(requests, count as usize) };
     for r in requests {
-        // SAFETY: null denotes an unmap and is ignored by the census.
-        unsafe { pn_nvn_pool_used(r.phys, PnNvnPoolUse::Mapping, r.poff, r.size) };
+        if !r.phys.is_null() {
+            // SAFETY: the caller keeps each physical pool live for the census.
+            unsafe { used(r.phys, PnNvnPoolUse::Mapping, r.poff, r.size) };
+        }
     }
     for r in requests {
         // SAFETY: physical pools are live. Read only the storage pointer.
@@ -413,6 +416,9 @@ mod tests {
     #[test]
     fn mapping_uses_physical_offsets_and_ignores_unmaps_and_empty_storage() {
         static SEEN: Mutex<Vec<(i32, u64, u64)>> = Mutex::new(Vec::new());
+        extern "C" fn census(_: *const PnNvnMemoryPool, kind: PnNvnPoolUse, off: i64, n: u64) {
+            SEEN.lock().unwrap().push((kind as i32, off as u64, n));
+        }
         extern "C" fn note(kind: i32, address: u64, bytes: u64) {
             SEEN.lock().unwrap().push((kind, address, bytes));
         }
@@ -454,12 +460,18 @@ mod tests {
         ];
         // SAFETY: all objects live across these calls. The callback records addresses only.
         unsafe {
-            pn_nvn_mapping_uses(std::ptr::null(), 0, 3, note);
-            pn_nvn_mapping_uses(requests.as_ptr(), requests.len() as i32, 3, note);
+            pn_nvn_mapping_uses(std::ptr::null(), 0, 3, census, note);
+            pn_nvn_mapping_uses(requests.as_ptr(), requests.len() as i32, 3, census, note);
         }
         assert_eq!(
             &*SEEN.lock().unwrap(),
-            &[(3, 0x10040, 1024), (3, 0xffe0, 8)]
+            &[
+                (PnNvnPoolUse::Mapping as i32, 64, 1024),
+                (PnNvnPoolUse::Mapping as i32, 64, 1024),
+                (PnNvnPoolUse::Mapping as i32, (-32i64) as u64, 8),
+                (3, 0x10040, 1024),
+                (3, 0xffe0, 8),
+            ]
         );
     }
 
