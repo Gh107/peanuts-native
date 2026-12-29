@@ -270,7 +270,6 @@ public final class Rail {
             ((ViewGroup) ((ViewGroup) content).getChildAt(0)).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         gameRows.setVisibility(View.VISIBLE);
         gameFoot.setVisibility(View.VISIBLE);
-        buttons();
         gameRows.scrollTo(0, 0);
         head.setVisibility(View.GONE);   // Game's own header (the cover, the name) is the top, as in the game menu: its first row goes back to the game
         title.setText("Game");
@@ -286,7 +285,6 @@ public final class Rail {
         onGame = false;
         gameRows.setVisibility(View.GONE);
         gameFoot.setVisibility(View.GONE);
-        buttons();
         head.setVisibility(View.VISIBLE);
         if (content instanceof ViewGroup && ((ViewGroup) content).getChildCount() > 0)
             ((ViewGroup) ((ViewGroup) content).getChildAt(0)).setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
