@@ -51,6 +51,7 @@ mod samplers;
 pub mod shader_pools;
 pub mod slots;
 mod state_objects;
+mod suspend;
 pub mod syncs;
 mod textures;
 pub mod window;

@@ -1413,6 +1413,22 @@ uint64_t nvn_unimpl_c(const struct PnNvnSlot *slot,
                       uint64_t x2);
 
 /**
+ * Admit a submit or present once graphics are running.
+ */
+void pn_nvn_gfx_enter(void);
+
+/**
+ * Release one admission after a submit or present.
+ */
+void pn_nvn_gfx_leave(void);
+
+/**
+ * Close admission and wait for admitted callers to leave, or reopen admission.
+ * The lifecycle thread serializes suspend and resume.
+ */
+void pn_nvn_gfx_suspend(bool on);
+
+/**
  * Before the game's first call.
  *
  * # Safety
