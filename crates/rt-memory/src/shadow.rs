@@ -207,7 +207,9 @@ impl UseNotes {
     /// Takes a note out: which view, and its newest use.
     fn take(&self, [noted, newest]: &Note) -> (u64, Fence) {
         let out = (noted.swap(0, SeqCst), newest.swap(0, SeqCst));
-        self.epoch.fetch_add(1, Release);
+        if out.0 != 0 {
+            self.epoch.fetch_add(1, Release);
+        }
         out
     }
 

@@ -8,7 +8,6 @@
 //! Render conditions the CPU decides look up the last report to an address here ([`pn_vkb_rc_find`]).
 
 use crate::diag::PnVkbEffect;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -161,16 +160,11 @@ impl ReportState {
     }
 }
 
-thread_local! {
-    /// Replay-thread-local report tracking state (avoids locking a global mutex per counter report).
-    static REPORTED: RefCell<Option<Box<ReportState>>> = const { RefCell::new(None) };
-}
+static REPORTED: Mutex<Option<Box<ReportState>>> = Mutex::new(None);
 
 fn reported<T>(f: impl FnOnce(&mut ReportState) -> T) -> T {
-    REPORTED.with(|cell| {
-        let mut state = cell.borrow_mut();
-        f(state.get_or_insert_default())
-    })
+    let mut state = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+    f(state.get_or_insert_default())
 }
 
 /// A report to `addr` is recorded in submission `sub`. False: too many addresses, it is not followed.

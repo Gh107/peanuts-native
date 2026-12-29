@@ -2520,33 +2520,35 @@ mod tests {
         let mut ws = [
             PnVkbVkWrite {
                 s_type: 35,
-                next: std::ptr::null(),
+                _pad: 0,
+                p_next: 0,
                 dst_set: 0,
                 dst_binding: 0,
                 dst_array_element: 0,
                 descriptor_count: 1,
                 descriptor_type: 6,
-                image_info: std::ptr::null(),
-                buffer_info: &bi0,
-                texel_buffer_view: std::ptr::null(),
+                p_image_info: std::ptr::null(),
+                p_buffer_info: &bi0,
+                p_texel_buffer_view: std::ptr::null(),
             },
             PnVkbVkWrite {
                 s_type: 35,
-                next: std::ptr::null(),
+                _pad: 0,
+                p_next: 0,
                 dst_set: 0,
                 dst_binding: 1,
                 dst_array_element: 0,
                 descriptor_count: 1,
                 descriptor_type: 6,
-                image_info: std::ptr::null(),
-                buffer_info: &bi0,
-                texel_buffer_view: std::ptr::null(),
+                p_image_info: std::ptr::null(),
+                p_buffer_info: &bi0,
+                p_texel_buffer_view: std::ptr::null(),
             },
         ];
         let dims = [0u8; 2];
         let mut ents = [PnVkbDescEntry::default(); 2];
         let mut idxs = [0u32; 2];
-        let mut out_dw = [PnVkbVkWrite::default(); 2];
+        let mut out_dw = ws;
         let mut out_dwn = 99u32;
         // SAFETY: local buffers cover `count = 2`.
         unsafe {
@@ -2584,7 +2586,7 @@ mod tests {
                 1
             );
             assert_eq!(out_dwn, 0);
-            ws[1].buffer_info = &bi1;
+            ws[1].p_buffer_info = &bi1;
             assert_eq!(
                 pn_vkb_push_diff_vk(
                     false,

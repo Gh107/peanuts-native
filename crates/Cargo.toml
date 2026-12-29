@@ -66,4 +66,3 @@ strip = true
 [profile.release-host]
 inherits = "release"
 codegen-units = 1
-panic = "abort"

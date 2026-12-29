@@ -60,7 +60,6 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g
 static int g_on = -1, g_frames = 1, g_up;
 // The submission being gathered on the game's thread (the host submits under its own lock: one at a time)
 static job_t g_cur; static int g_cur_cap, g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
-
 int vka_worker_on(void) {
     if (g_on < 0) { g_on = WRK_CFG(dev.worker_enabled, 1); int wf = (int)WRK_CFG(dev.worker_frames, 1u); g_frames = wf > 0 ? wf : 1; }
     return g_on;
@@ -118,16 +117,21 @@ static int vka_qtrace_on(void) {
 }
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w) {
     if (!vka_qtrace_on()) return;
-    uint64_t t = wns(), idx = atomic_fetch_add_explicit(&g_qti, 1, memory_order_relaxed);
+    uint64_t t = wns();
+    pthread_mutex_lock(&g_qtmu);
+    uint64_t idx = atomic_fetch_add_explicit(&g_qti, 1, memory_order_relaxed);
     g_qt[idx % g_qtn] = (qt_t){t, q, fence, x, a, b, c, d, w, (uint8_t)kind};
+    pthread_mutex_unlock(&g_qtmu);
 }
 static const char *qt_op(uint32_t mode) { return mode ? ">=" : "=="; }
 void vka_qtrace_dump(void) {
     if (!vka_qtrace_on()) return;
+    pthread_mutex_lock(&g_qtmu);
     uint64_t cur = atomic_load_explicit(&g_qti, memory_order_relaxed);
     uint64_t n = cur < g_qtn ? cur : g_qtn, i0 = cur - n, now = wns();
     qt_t *c = malloc((size_t)(n ? n : 1) * sizeof *c);
     if (c) for (uint64_t i = 0; i < n; i++) c[i] = g_qt[(i0 + i) % g_qtn];
+    pthread_mutex_unlock(&g_qtmu);
     if (!c) return;
     VRED("GPU hang: the last %llu events of the GPU-wait trace (DM_VK_QS_TRACE), oldest first; times are before this line", (unsigned long long)n);
     static const char *const src[] = {"?", "a signal queued this frame", "a signal queued in an earlier frame", "memory"};

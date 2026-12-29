@@ -1019,12 +1019,7 @@ mod tests {
     #[test]
     fn prog_bind_tls_cache_invalidates_on_set_made_forget() {
         let serial = 0xfeed_0001u64;
-        let mut p = PnNvnProgram {
-            magic: PN_NVN_PROG_MAGIC,
-            nstage: 1,
-            serial,
-            ..PnNvnProgram::default()
-        };
+        let mut p = program(serial, 1);
         let mut k0 = [[0u8; 8]; 6];
         k0[0] = [1; 8];
         programs().set(serial, 0x100, k0, 1);

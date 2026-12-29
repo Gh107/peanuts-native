@@ -41,8 +41,8 @@ pub fn common(bytes: u64) -> u64 {
 /// Whether the head submission scratch block stays open across submits instead of being moved
 /// to the busy list immediately (linear bump offsets guarantee earlier submits are never overwritten,
 /// and the block's fence advances to the newest submit before it can ever be reused or freed).
-pub const fn keep_open(size: u64, used: u64, _trim_level: u8) -> bool {
-    size == BLOCK && used < BLOCK.saturating_sub(KEEP_OPEN_MARGIN)
+pub const fn keep_open(size: u64, used: u64, trim_level: u8) -> bool {
+    trim_level < 2 && size == BLOCK && used < BLOCK.saturating_sub(KEEP_OPEN_MARGIN)
 }
 
 /// The recent need for scratch.
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn head_common_block_stays_open_with_room() {
         assert!(keep_open(BLOCK, 0, 0));
-        assert!(keep_open(BLOCK, 4 * MIB, 2));
+        assert!(!keep_open(BLOCK, 4 * MIB, 2));
         assert!(keep_open(BLOCK, BLOCK - KEEP_OPEN_MARGIN - 1, 1));
         assert!(!keep_open(BLOCK, BLOCK - KEEP_OPEN_MARGIN, 0));
         assert!(!keep_open(BLOCK, BLOCK, 0));

@@ -1384,7 +1384,7 @@ fn collect_addr_leaves(
     loop_blocks: &HashSet<u32>,
     roots: &[u32],
 ) -> Option<Vec<u32>> {
-    let mut visited = HashSet::new();
+    let mut visited = HashSet::default();
     let mut leaves = Vec::new();
     let mut stack: Vec<(u32, usize)> = roots.iter().map(|&r| (r, 0)).collect();
     let mut steps = 0usize;

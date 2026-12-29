@@ -271,7 +271,7 @@ impl Times {
         let s = self.slot(k);
         s.frame.store(frame, Relaxed);
         s.parts.store(1, Relaxed);
-        s.begin_ns.store(unsafe { (h.now)() }, Relaxed);
+        s.begin_ns.store((h.now)(), Relaxed);
         s.ran.begin();
         s.timed.store(true, Release);
         self.seen.store(0, Relaxed);
@@ -335,18 +335,15 @@ impl Times {
                 ));
             }
             f.busy.fetch_add((p.busy as f64 * tick) as u64, SeqCst);
-            let ns = |t: u64| (t as f64 * tick) as u64;
-            let span_ns = ns(last).saturating_sub(ns(first));
+            let span_ns = (last.saturating_sub(first) as f64 * tick) as u64;
             f.span.fetch_add(span_ns, SeqCst);
             let begin_ns = s.begin_ns.load(Relaxed);
             let wall_ns = if begin_ns != 0 {
-                // SAFETY: plain monotonic clock callback.
-                unsafe { (h.now)() }.saturating_sub(begin_ns)
+                (h.now)().saturating_sub(begin_ns)
             } else {
                 0
             };
-            if timestamp_period_suspect(span_ns, wall_ns)
-                && !self.period_warned.swap(true, Relaxed)
+            if timestamp_period_suspect(span_ns, wall_ns) && !self.period_warned.swap(true, Relaxed)
             {
                 h.red(format!(
                     "GPU time: timestampPeriod {:.2} ns looks too high (GPU span {:.1} ms vs wall {:.1} ms)",

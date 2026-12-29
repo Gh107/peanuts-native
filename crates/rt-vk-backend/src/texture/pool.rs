@@ -285,7 +285,6 @@ struct HandleCacheEntry {
     addr: u64,
     bytes: u64,
     fence: u64,
-    gw_seq: u64,
     hash: u64,
 }
 
@@ -294,17 +293,6 @@ struct PushCacheEntry {
     fence: u64,
     bytes: usize,
     hash: u64,
-}
-
-#[inline]
-fn handle_cache_hit(
-    entry: &HandleCacheEntry,
-    addr: u64,
-    bytes: u64,
-    fence: u64,
-    gw_seq: u64,
-) -> bool {
-    entry.addr == addr && entry.bytes == bytes && entry.fence == fence && entry.gw_seq == gw_seq
 }
 
 #[inline]
@@ -1288,7 +1276,7 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
     res: *const PnVkbRes,
     n: u32,
     fence: u64,
-    gw_seq: u64,
+    _gw_seq: u64,
     push_compute: *const u8,
     push_size: usize,
     read_ubo: Option<unsafe extern "C" fn(addr: u64, size: u64, out: *mut c_void) -> c_int>,
@@ -1330,22 +1318,28 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
             if x.desc != VK_DESC_UNIFORM_BUFFER {
                 continue;
             }
+            let mut push_slot: Option<(usize, PushCacheEntry)> = None;
+            let mut ubo_slot: Option<(usize, HandleCacheEntry)> = None;
             let scan_bytes: &[u8] = if x.what == VKA_R_DRV && x.bank == DMSH_PUSH_BANK {
                 if !push_compute.is_null() && push_size >= 4 {
                     // SAFETY: caller guarantees `push_compute` is readable for `push_size` bytes.
-                    let push_bytes =
-                        unsafe { from_raw_parts(push_compute, push_size.min(HANDLE_UBO_MAX_BYTES)) };
+                    let push_bytes = unsafe {
+                        from_raw_parts(push_compute, push_size.min(HANDLE_UBO_MAX_BYTES))
+                    };
                     let hash = fnv1a64(push_bytes);
                     let slot = (hash as usize) & (PUSH_CACHE_SIZE - 1);
-                    let pe = &mut push_cache[slot];
+                    let pe = &push_cache[slot];
                     if pe.fence == fence && pe.bytes == push_bytes.len() && pe.hash == hash {
                         continue;
                     }
-                    *pe = PushCacheEntry {
-                        fence,
-                        bytes: push_bytes.len(),
-                        hash,
-                    };
+                    push_slot = Some((
+                        slot,
+                        PushCacheEntry {
+                            fence,
+                            bytes: push_bytes.len(),
+                            hash,
+                        },
+                    ));
                     push_bytes
                 } else {
                     continue;
@@ -1356,10 +1350,6 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
                 && x.size <= HANDLE_UBO_MAX_BYTES as u64
                 && let Some(read_fn) = read_ubo
             {
-                let slot = handle_cache_slot(x.addr, x.size);
-                if handle_cache_hit(&cache[slot], x.addr, x.size, fence, gw_seq) {
-                    continue;
-                }
                 let nbytes = x.size as usize;
                 buf.resize(nbytes, 0);
                 // SAFETY: `buf` is writable for `nbytes` bytes; `read_ubo` safely resolves
@@ -1367,27 +1357,36 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
                 let clean = unsafe { read_fn(x.addr, x.size, buf.as_mut_ptr().cast()) != 0 };
                 if clean {
                     let hash = fnv1a64(buf);
-                    let entry = &mut cache[slot];
-                    let same_bytes = entry.addr == x.addr
+                    let slot = handle_cache_slot(x.addr, x.size);
+                    let entry = &cache[slot];
+                    if entry.addr == x.addr
                         && entry.bytes == x.size
                         && entry.fence == fence
-                        && entry.hash == hash;
-                    *entry = HandleCacheEntry {
-                        addr: x.addr,
-                        bytes: x.size,
-                        fence,
-                        gw_seq,
-                        hash,
-                    };
-                    if same_bytes {
+                        && entry.hash == hash
+                    {
                         continue;
                     }
+                    ubo_slot = Some((
+                        slot,
+                        HandleCacheEntry {
+                            addr: x.addr,
+                            bytes: x.size,
+                            fence,
+                            hash,
+                        },
+                    ));
                 }
                 buf.as_slice()
             } else {
                 continue;
             };
             if !has_any_pool_handle(scan_bytes, tex_slots, samp_slots) {
+                if let Some((slot, pe)) = push_slot {
+                    push_cache[slot] = pe;
+                }
+                if let Some((slot, e)) = ubo_slot {
+                    cache[slot] = e;
+                }
                 continue;
             }
             candidates.clear();
@@ -1439,6 +1438,14 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
                 // SAFETY: `cmd` is valid and caller does not hold `g_tmu`.
                 if unsafe { make_view(id as c_int, cmd, dim, 0, std::ptr::null_mut()) } != 0 {
                     made += 1;
+                }
+            }
+            if made < HANDLE_PREFETCH_CAP {
+                if let Some((slot, pe)) = push_slot {
+                    push_cache[slot] = pe;
+                }
+                if let Some((slot, e)) = ubo_slot {
+                    cache[slot] = e;
                 }
             }
         }
@@ -1637,18 +1644,12 @@ mod tests {
         assert_ne!(fnv1a64(b"123456789abcdef"), fnv1a64(b"123456789abcdeg"));
         assert!(handle_cache_slot(0x1000, 64) < HANDLE_CACHE_SIZE);
         assert!(handle_cache_slot(u64::MAX, 65536) < HANDLE_CACHE_SIZE);
-        let e = HandleCacheEntry {
-            addr: 0x2000,
-            bytes: 256,
-            fence: 7,
-            gw_seq: 11,
-            hash: 99,
-        };
-        assert!(handle_cache_hit(&e, 0x2000, 256, 7, 11));
-        assert!(!handle_cache_hit(&e, 0x2000, 256, 8, 11));
-        assert!(!handle_cache_hit(&e, 0x2000, 256, 7, 12));
         assert!(!has_any_pool_handle(&0u32.to_le_bytes(), 1024, 64));
-        assert!(has_any_pool_handle(&((1u32 << 20) | 5).to_le_bytes(), 1024, 64));
+        assert!(has_any_pool_handle(
+            &((1u32 << 20) | 5).to_le_bytes(),
+            1024,
+            64
+        ));
     }
 
     #[test]

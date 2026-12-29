@@ -162,7 +162,7 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
-# Both host variants use -O2 for Vulkan replay, guest memory reads and SVC dispatch, and NVN texture transfers.
+# Hot Vulkan replay, NVN and SVC/thread/audio/time/sf TUs use -O3 with ThinLTO.
 # Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
 file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
 file(GLOB NVN_C CONFIGURE_DEPENDS ${GFX}/nvn/*.c)

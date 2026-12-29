@@ -41,10 +41,11 @@ static struct PnLiveControls *g_sub_live;
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-typedef struct { uint64_t serial; p_set_rt rt; int has_rt; p_scissor sc; int has_sc; int64_t copy_stride, copy_img_stride; PnVkbCondition rc; vka_dstate d; } qstate;   // what a queue keeps between submissions (d: the draw state, vka_draw.c)
+typedef struct { uint64_t serial, used; p_set_rt rt; int has_rt; p_scissor sc; int has_sc; int64_t copy_stride, copy_img_stride; PnVkbCondition rc; vka_dstate d; } qstate;   // what a queue keeps between submissions (d: the draw state, vka_draw.c)
 enum { NQS = 8 };
 static qstate g_qs[NQS];
 static qstate *g_sp = &g_qs[0];
+static uint64_t g_q_use;
 static int g_sub_rg_rules = -1;
 #define S (*g_sp)
 enum { NSLOT = 16 };
@@ -149,19 +150,17 @@ void gpb_prepare(void) { vka_init(); }
 void gpb_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
 void gpb_exec_rest(const uint64_t *handles, int n) { (void)handles; (void)n; }
 void vka_rp_queue_activate(uint64_t serial) {
-    if (S.serial == serial) return;
-    for (int i = 0; i < NQS; i++) if (g_qs[i].serial == serial) { g_sp = &g_qs[i]; return; }
-    if (!S.serial) { S.serial = serial; return; }
-    int slot = 0;
-    for (int i = 0; i < NQS; i++) {
-        if (!g_qs[i].serial) {
-            slot = i;
-            break;
-        }
-    }
+    if (S.serial == serial) goto hit;
+    for (int i = 0; i < NQS; i++) if (g_qs[i].serial == serial) { g_sp = &g_qs[i]; goto hit; }
+    if (!S.serial) { S.serial = serial; goto hit; }
+    int slot = -1;
+    for (int i = 0; i < NQS; i++)
+        if (&g_qs[i] != g_sp && (slot < 0 || (g_qs[slot].serial && (!g_qs[i].serial || g_qs[i].used < g_qs[slot].used)))) slot = i;
     g_sp = &g_qs[slot];
     memset(g_sp, 0, sizeof *g_sp);
     g_sp->serial = serial;
+hit:
+    S.used = ++g_q_use;
 }
 void vka_rp_queue_forget(uint64_t serial) {
     for (int i = 0; i < NQS; i++) {

@@ -27,6 +27,7 @@ impl Hasher for FxHasher {
 
     #[inline]
     fn write(&mut self, mut bytes: &[u8]) {
+        self.add_word(bytes.len() as u64);
         while bytes.len() >= 8 {
             let w = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
             self.add_word(w);
@@ -60,3 +61,21 @@ impl Hasher for FxHasher {
 
 pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 pub type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
+
+#[cfg(test)]
+mod tests {
+    use super::FxHasher;
+    use std::hash::Hasher;
+
+    #[test]
+    fn write_includes_byte_length_prefix() {
+        let hash_bytes = |b: &[u8]| {
+            let mut h = FxHasher::default();
+            h.write(b);
+            h.finish()
+        };
+        assert_ne!(hash_bytes(&[]), hash_bytes(&[0]));
+        assert_ne!(hash_bytes(&[0]), hash_bytes(&[0, 0]));
+        assert_ne!(hash_bytes(&[1, 2, 3, 4]), hash_bytes(&[1, 2, 3, 4, 0]));
+    }
+}

@@ -524,7 +524,7 @@ mod tests {
         assert!(gen2 > gen1);
         assert!(cache.get(&gfx_set, false, gen2).is_none());
         assert!(cache.get(&cs_set, true, gen2).is_none());
-        assert!(cache.last_gfx.get().is_none());
+        assert!(cache.gfx_recent.iter().all(|s| s.get().is_none()));
         assert!(cache.last_compute.get().is_none());
         assert!(cache.compute_recent.iter().all(|s| s.get().is_none()));
     }
