@@ -102,7 +102,7 @@ impl File {
             }
         }
         if unsafe {
-            nx_container_titles(file.container.as_ptr(), &mut file.titles, &mut file.count)
+            nx_dump_titles(file.container.as_ptr(), &mut file.titles, &mut file.count)
         } != 0
         {
             return Err(invalid(format!("{}: {}", text(leaf(path)), last())));
@@ -110,7 +110,7 @@ impl File {
         Ok(file)
     }
     fn titles(&self) -> &[Title] {
-        // Successful nx_container_titles always returns at least one title.
+        // Successful nx_dump_titles always returns at least one title.
         unsafe { std::slice::from_raw_parts(self.titles, self.count as usize) }
     }
 }

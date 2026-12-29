@@ -394,7 +394,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         char ncz[256] = "";
         if (has_ncz(&src[i].c, ncz, sizeof ncz))
             NX_FAIL("%s is a compressed dump (NSZ / XCZ: it holds %s), which cannot be read directly: import it to a .nup", leaf_of(inputs[i]), ncz);
-        if (nx_container_titles(&src[i].c, &src[i].ts, &src[i].n)) goto fail;
+        if (nx_dump_titles(&src[i].c, &src[i].ts, &src[i].n)) goto fail;
     }
 
     const NxTitle *base = NULL, *upd = NULL;
@@ -671,7 +671,7 @@ NxRomfs *nximport_romfs_open(const char *spec) {
         char ncz[256] = "";
         if (has_ncz(c, ncz, sizeof ncz))
             NX_FAIL("%s is a compressed dump (NSZ / XCZ: %s), which cannot be read directly", leaf_of(p), ncz);
-        if (nx_container_titles(c, &r->ts[r->nc - 1], &r->nts[r->nc - 1])) goto fail;
+        if (nx_dump_titles(c, &r->ts[r->nc - 1], &r->nts[r->nc - 1])) goto fail;
     }
     if (!r->nc) NX_FAIL("no file in dump spec");
 

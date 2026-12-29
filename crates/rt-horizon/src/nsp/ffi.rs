@@ -102,7 +102,7 @@ unsafe extern "C" {
     pub fn nximport_last_error() -> *const c_char;
     pub fn nx_container_open_rt(c: *mut Container, path: *const c_char, fd: i32) -> i32;
     pub fn nx_container_close(c: *mut Container);
-    pub fn nx_container_titles(c: *mut Container, out: *mut *mut Title, count: *mut i32) -> i32;
+    pub fn nx_dump_titles(c: *mut Container, out: *mut *mut Title, count: *mut i32) -> i32;
     pub fn nx_container_find(c: *const Container, name: *const c_char) -> *const Entry;
     pub fn nx_nca_open(n: *mut Nca, c: *const Container, e: *const Entry) -> i32;
     pub fn nx_nca_close(n: *mut Nca);

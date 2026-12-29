@@ -459,6 +459,13 @@
 - **Check:** `packer/tests/test_nup.py` (`test_magic_read_decodes_a_prefix`: a 4-byte read and a read at offset 100 load nothing whole, a read to the end loads once, chunked reads across `PEEK` give the same bytes); `packer/tests/test_split_targeted.py` (`test_the_full_zip_probe_prints_progress`). Not timed on the phone or on a real `.nup`.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md#found-on-this-game); applies to every game prepared from a `.nup`.
 
+### Direct loading cannot find program zero after a package import
+
+- **Symptom:** Opening a direct NSP or XCI can report a missing program NCA when another import has selected a different program.
+- **Cause:** Direct opens shared the package scanner, including its process-wide program selection and its reads of display names and publishers.
+- **Fix:** Use the Rust CNMT parser with program zero and no maximum-index output for direct opens. Skip the display labels. Extraction still reads the selected control file separately.
+- **Found on:** Synthetic direct fixtures after selecting program 3 for the package importer.
+
 ### A direct-mode split copied a whole archive for each of its range jobs (Android)
 
 - **Symptom:** (Android, a game built straight from its NSP or XCI, direct mode) Prepare stops at "Finding the shaders" with "The storage is full" (`build-storage-full`) though the phone had 29 GB free: Super Smash Bros. Ultimate 13.0.5 from an XCI. The split log has `[RED] data.arc: OSError: [Errno 28] No space left on device (its shaders are left out)` for each job and stops at `progress: 44/128`. Its traceback runs from `smash_arc_shaders` into `nsp_romfs.py` `fileno`.
