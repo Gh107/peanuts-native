@@ -38,11 +38,10 @@ HLE_FORCE("_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileERKNS
           Result, h_fr_GetProfileList, void *ctx, void *out, const void *uid, const void *ids, int n) { (void)ctx; (void)out; (void)uid; (void)ids; (void)n; return RES_FAIL; }
 HLE_FORCE("_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3_23NetworkServiceAccountIdEi", "friend info update fails (cut)",
           Result, h_fr_UpdateFriendInfo, void *f, const void *uid, const void *ids, int n) { (void)f; (void)uid; (void)ids; (void)n; return RES_FAIL; }
-// local play's play history. Pia's CreateMeshJob (Mario Kart 8 Deluxe 4.0.1, main+0x989cb0) takes each local player's
-// PlayHistoryRegistrationKey, and the peers register it with AddPlayHistory; a key that cannot be had ended the session (0x6c65, "data transmission error") right after the
-// LDN network came up. On a console the key is made by the friends service from local data, with no network, so the host always makes one: Umamusume: Pretty Derby - Party Dash
-// 1.0.5 asks for it right after account::GetUserId at start and leaves nnMain with an error applet on a failure (main+0x32364). AddPlayHistory succeeds only while a co-op node
-// exists (DM_COOP; it keeps nothing). The key, 0x40 bytes (Ryujinx's FriendService, command 10700): u16 type 0x101, u8 key index,
+// The friends service makes a local play history key even offline. Party Dash asks at startup (main+0x32364).
+// Mario Kart 8 Deluxe also needs one for each player in CreateMeshJob (main+0x989cb0). AddPlayHistory only
+// succeeds with a co-op node and stores nothing. See the play history entry in reference/services.md.
+// Key layout (Ryujinx FriendService, command 10700, 0x40 bytes): u16 type 0x101, u8 key index,
 // u8 (unknown, 0), u8 the bool argument, 11 reserved, the user's 16-byte UUID at 0x10 (a random one per user on a console, kept in the friends save), then an HMAC-SHA256
 // of the first 0x20 bytes with a system key chosen by the index, which nothing here checks and which stays zero. The UUID is FNV-1a over the Uid and the player ID
 // (DM_UID, coop_env_uid): stable for one user on one device, and different between devices whose first users share the same Uid
