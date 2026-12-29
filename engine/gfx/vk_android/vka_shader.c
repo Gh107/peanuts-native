@@ -203,12 +203,12 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
 unsigned vka_shader_imgdecl_count(void) { return pn_vkb_shaders_declaring(); }   // PEANUTS: for the ctl stats line (vka_ctl.c)
 vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) { return (vka_shader *)pn_vkb_shader_make(L, key); }
 
-// A shader of the game's library by key, the library loaded if it is not yet (the prewarm threads, vka_pso.c); NULL = no library, not in it, or refused
 vka_shader *vka_shader_by_key(uint64_t key) {
     const vka_shlib *L = lib_load();
     if (!L) return NULL;
     if (V.memu && !vka_shlib_find(L, key)) { vka_shader *d = vka_memu_by_key(key); if (d) return d; }   // a task / mesh shader's compute or vertex form (the prewarm list's)
-    lib_find(key, &L);
+    const dmsh_vk_entry *found = lib_find(key, &L);
+    if (!found) return NULL;
     return vka_shader_make(L, key);
 }
 // the keys of the library's entries of one stage (DMSH_VK_STAGE_*), at most max of them in out, in key order: how many the library has (more than max: only

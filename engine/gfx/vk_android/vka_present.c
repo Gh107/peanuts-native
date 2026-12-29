@@ -211,7 +211,7 @@ int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) { ret
 int nxhost_overlay_state(void) { return ovl_wanted() ? pn_vkb_present_overlay_state() : -1; }
 
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
-static bool pq_wanted(void) { return g_sc.own_queue_ok && nxhost_framegen_enabled() && PRES_LIVE_BOOL(present_queue, 1); }
+static bool pq_wanted(void) { return g_sc.own_queue_ok && (V.pqf == V.qf || nxhost_framegen_enabled()) && PRES_LIVE_BOOL(present_queue, 1); }
 static void swap_destroy(bool surface_too) {
     pn_vkb_swapchain_destroy(g_vkp, &g_sc, surface_too);   // (waits until the queue is idle)
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
@@ -321,7 +321,7 @@ static double present_gate_wait_ms(void) {
 static int present_one(const pq_item *it) {
     if (!g_sc.surface || vka_hung()) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
-    if (g_fg_on && !g_sc.own_queue && pq_wanted()) g_sc.renew = true;   // frame generation switched on in game
+    if (!g_sc.own_queue && pq_wanted()) g_sc.renew = true;   // DM_VK_PRESENT_QUEUE switched on or now available
     if (!g_sc.handle || g_sc.renew) { if (g_sc.handle) { swap_destroy(false); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
@@ -537,7 +537,7 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
-    int own = g_fg_on && g_sc.own_queue && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: vkQueuePresentKHR waits in Android for the generated image before this one; on a queue of its own the replay's is free
+    int own = g_sc.own_queue && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: keep V.qmu free while vkQueuePresentKHR waits in Android
     if (own) pthread_mutex_unlock(&V.qmu);
     VkResult pr = r;
     if (!r) {

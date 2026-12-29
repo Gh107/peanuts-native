@@ -1237,7 +1237,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // Developer view off: the log only
                 }
                 if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
-                Native.note("frame generation: " + (Lsfg.on(this, id) ? "on, " + Lsfg.backendOf(this, id) : "off") + "; " + Lsfg.note);
+                boolean fgOn = Lsfg.on(this, id);
+                String fgBack = Lsfg.backendOf(this, id);
+                for (String kv : launchEnv) {
+                    if (kv.startsWith("DM_LSFG=")) fgOn = envOn(kv.substring("DM_LSFG=".length()));
+                    else if (kv.startsWith("DM_FG_BACKEND=")) { String v = kv.substring("DM_FG_BACKEND=".length()).trim(); if (!v.isEmpty()) fgBack = v; }
+                }
+                Native.note("frame generation: " + (fgOn ? "on, " + fgBack : "off") + "; " + Lsfg.note);
                 Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
                 Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
                 if (resNote != null) Native.note(resNote);
@@ -1731,7 +1737,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             @Override public String frameGen() {   // the stats page's frame generation pill and pop-up, the in-game panel's settings (Lsfg)
                 if (!BuildConfig.NX_LSFG) return null;
                 if (!BuildConfig.NX_ZEROFG && !Lsfg.privateCopy(act).isFile()) return null;   // a build with LSFG alone and no Lossless.dll: nothing can run
-                boolean on = Lsfg.on(act, titleId());
+                int fgLive = started ? Native.frameGenEnabled() : -1;
+                boolean on = fgLive >= 0 ? fgLive > 0 : Lsfg.on(act, titleId());
                 return FrameGenChoice.pill(on, on ? Native.frameGenBackend() : null, Lsfg.target(act), Lsfg.multiplier(act));   // "ZeroFG 2\u00D7": the generator the host runs
             }
             @Override public float frameGenShown() { float[] r = new float[6]; return Native.fps(r) && r[3] == 1 ? r[1] : Float.NaN; }
