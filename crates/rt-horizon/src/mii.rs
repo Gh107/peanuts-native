@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_mii.c.
-//! The Miis a game sees (`hle_mii.c`): the player's own, then the six default ones every console has, and the stand-in for the
-//! MiiModel system data a game builds their heads from. The SDK's entry points, the player's file and the log stay in C.
+//! The Miis a game sees: the player's own, then the six default ones every console has, and the stand-in for the
+//! MiiModel system data a game builds their heads from. The Android entry points live in host_os/mii.rs.
 //!
 //! "Mii database answered by the host" and "System data stand-in for the MiiModel archive" in
 //! `peanuts-docs/reference/services.md` have the story.
@@ -346,6 +346,34 @@ pub unsafe extern "C" fn pn_hz_mii_shape_file(out: *mut u8) {
     file[MESH..].copy_from_slice(&MESH_DATA);
 }
 
+/// MiiStore writes a count followed by CharInfo records. Only valid records count toward the console limit.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn database_records(mut file: impl std::io::Read) -> Option<Vec<PnMiiInfo>> {
+    let mut header = [0; 12];
+    file.read_exact(&mut header).ok()?;
+    if &header[..8] != b"PNMII1\0\0" {
+        return None;
+    }
+    let mut records = Vec::new();
+    for i in 0..u32::from_le_bytes(header[8..].try_into().unwrap()) {
+        let mut info = PnMiiInfo { bytes: [0; 0x58] };
+        if file.read_exact(&mut info.bytes).is_err() {
+            break;
+        }
+        if unsafe { pn_hz_mii_valid(&info) } {
+            records.push(info);
+            if records.len() == 100 {
+                break;
+            }
+        } else {
+            rt_config::log::log(format_args!(
+                "[RED] mii: Mii {i} of DM_MII_DB is out of range, skipped"
+            ));
+        }
+    }
+    Some(records)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +532,19 @@ mod tests {
         // a stored block: its length, the complement, the data, the checksum of 32 zeros
         assert_eq!(file[MESH..][..7], [0x78, 1, 1, 0x20, 0, 0xdf, 0xff]);
         assert_eq!(file[MESH + 0x27..], [0, 0x20, 0, 1]);
+    }
+
+    #[test]
+    fn database_limits() {
+        assert!(database_records(&[0; 12][..]).is_none());
+        let mut data = b"PNMII1\0\0".to_vec();
+        data.extend(104u32.to_le_bytes());
+        data.extend([255; 0x58]);
+        data.extend(default(1).bytes);
+        assert_eq!(database_records(&data[..data.len() - 1]).unwrap().len(), 0);
+        data.extend(default(2).bytes.repeat(102));
+        let records = database_records(&data[..]).unwrap();
+        assert_eq!(records.len(), 100);
+        assert_eq!(records[0].bytes, default(1).bytes);
     }
 }
