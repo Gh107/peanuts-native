@@ -1203,6 +1203,7 @@ pub unsafe extern "C" fn pn_vkb_pool_reads_take(done: u64, frame: u64, fence: u6
             from_raw_parts(at, bytes as usize / 4)
         };
         let look = look.swap(false, Relaxed);
+        let slots = slots.min(reads.submitted_ids(k));
         for (i, word) in words.iter().enumerate() {
             let mut left = *word;
             while left != 0 {
