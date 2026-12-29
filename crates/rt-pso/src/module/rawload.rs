@@ -26,6 +26,8 @@ const MAX_PRIV_STORES: usize = 4;
 const MAX_PRIV_WORDS: usize = 32;
 const MAX_EXTRACTS: usize = 16;
 const MAX_CAST_HOPS: usize = 8;
+#[cfg(test)]
+const SPIRV_VERSION_1_3: u32 = 0x0001_0300;
 const SPIRV_VERSION_1_4: u32 = 0x0001_0400;
 const CONST_VALS: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xffff_ffff];
 const CONST_ONES: usize = 9;
@@ -97,7 +99,6 @@ fn has_result(op: u32) -> bool {
 struct ModView<'a> {
     w: &'a [u32],
     first_fn: usize,
-    bound: u32,
     def_at: Vec<usize>,
 }
 
@@ -210,14 +211,14 @@ fn fn_params(m: &ModView<'_>, start: usize, end: usize) -> (usize, [u32; 2], usi
 }
 
 fn count_uses(ids: &mut Ids, ins: &[u32], target: u32) -> usize {
-    let mut count = 0usize;
-    let _ = ids.uses(ins, false, |_, id| {
-        if id == target {
-            count += 1;
-        }
-        false
-    });
-    count
+    if !ins[1..].contains(&target) {
+        return 0;
+    }
+    ids.read(ins);
+    ids.positions
+        .iter()
+        .filter(|&&pos| ins[pos as usize] == target)
+        .count()
 }
 
 fn analyse_helper(m: &ModView<'_>, ids: &mut Ids, start: usize, end: usize) -> Option<WideHelper> {
@@ -438,9 +439,7 @@ fn analyse_helper(m: &ModView<'_>, ids: &mut Ids, start: usize, end: usize) -> O
             }
             let p = ins[1];
             let val = ins[2];
-            let Some(&(_, comp)) = ex[..n_ex].iter().find(|&&(id, _)| id == val) else {
-                return None;
-            };
+            let &(_, comp) = ex[..n_ex].iter().find(|&&(id, _)| id == val)?;
             let base = m.word(p, 3);
             if m.op(p) != OP_ACCESS_CHAIN
                 || (m.word(p, 0) >> 16) != 5
@@ -467,9 +466,7 @@ fn analyse_helper(m: &ModView<'_>, ids: &mut Ids, start: usize, end: usize) -> O
                     break;
                 }
             }
-            let Some(&(_, comp)) = ex[..n_ex].iter().find(|&&(id, _)| id == x) else {
-                return None;
-            };
+            let &(_, comp) = ex[..n_ex].iter().find(|&&(id, _)| id == x)?;
             h.ret_comp = comp;
             n_ret += 1;
         }
@@ -662,7 +659,6 @@ pub(crate) fn cache_wide_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize)> {
     let mut m = ModView {
         w: words,
         first_fn: words.len(),
-        bound,
         def_at: crate::words::table::<usize>(bound as usize)?,
     };
 
@@ -962,8 +958,10 @@ mod tests {
             hdr(6, OP_ACCESS_CHAIN), 11, 39, 20, 16, 16,
             hdr(6, OP_ACCESS_CHAIN), 11, 40, 20, 16, 16,
             hdr(3, OP_STORE), 21, 34, // write last_idx
+            hdr(2, OP_BRANCH), 47,
+            hdr(2, OP_LABEL), 47,
             hdr(4, OP_CONVERT_U_TO_PTR), 10, 41, 24,
-            hdr(5, OP_LOAD), 7, 42, 41, 2, // Aligned
+            hdr(6, OP_LOAD), 7, 42, 41, 2, 16, // Aligned 16
             hdr(5, OP_COMPOSITE_EXTRACT), 4, 43, 42, 0,
             hdr(5, OP_COMPOSITE_EXTRACT), 4, 44, 42, 1,
             hdr(5, OP_ACCESS_CHAIN), 12, 45, 22, 16,
@@ -978,12 +976,14 @@ mod tests {
     fn verify_stream(words: &[u32]) {
         assert_eq!(words[0], SPV_MAGIC);
         let bound = words[3];
+        let mut ids = Ids::default();
         let mut i = 5usize;
         while i < words.len() {
             let len = (words[i] >> 16) as usize;
             assert!(len > 0 && i + len <= words.len());
-            if has_result(words[i] & 0xffff) && len >= 3 {
-                assert!(words[i + 2] < bound, "result id >= bound");
+            let ins = &words[i..i + len];
+            if ids.read(ins) && ids.result != 0 {
+                assert!(ins[ids.result] < bound, "result id >= bound");
             }
             i += len;
         }

@@ -168,12 +168,14 @@ impl OqPredBuf {
             usage: USAGE_OQ_PRED,
             ..Default::default()
         };
-        let mut buffer = 0;
         let mut memory = 0;
         // SAFETY: complete create/allocate/bind calls on the replay device.
+        let buffer = unsafe {
+            made(|out| h.create_buffer(d, &info, null(), out))
+                .map_err(|r| format!("no OQ predicate buffer ({r})"))?
+        };
+        // SAFETY: complete allocate/bind calls on the replay device.
         let res = unsafe {
-            buffer = made(|out| h.create_buffer(d, &info, null(), out))
-                .map_err(|r| format!("no OQ predicate buffer ({r})"))?;
             let mut needs = Requirements::default();
             h.buffer_requirements(d, buffer, &mut needs);
             let mut memory_type = (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0);

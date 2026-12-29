@@ -200,7 +200,7 @@ fn update_oq_map(
     oq_map: &mut OqReportMap,
     addr: u64,
     sub: u64,
-    staged: Option<(u64, u64, u32, u32, bool)>,
+    staged: Option<(u64, u32, u32, bool)>,
 ) {
     if let Some((q0, nq, lost, fresh)) = staged {
         let full = oq_map.len() >= REPORTS;
@@ -271,7 +271,7 @@ pub extern "C" fn pn_vkb_rc_note(addr: u64, sub: u64, kind: u32) -> bool {
             .then_some(staged)
             .flatten()
             .and_then(|(s_addr, q0, nq, lost, fresh)| {
-                (s_addr == addr).then_some((s_addr, q0, nq, lost, fresh))
+                (s_addr == addr).then_some((q0, nq, lost, fresh))
             });
         let slot = &mut state.cache[rc_cache_slot(addr)];
         if slot.addr == addr && slot.entry == entry {

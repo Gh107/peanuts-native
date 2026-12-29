@@ -191,7 +191,11 @@ fn decided_at(unequal: bool, [a, b]: [Counter; 2], gpu: bool, sub: u64) -> PnVkb
             c.sub = sub;
             c.memory = [q_seq, 0];
             c.word = super::predicate::OQ_WORD_FLAG
-                | if inv { super::predicate::OQ_WORD_INV } else { 0 }
+                | if inv {
+                    super::predicate::OQ_WORD_INV
+                } else {
+                    0
+                }
                 | (slot * 4);
             return c;
         }
@@ -764,19 +768,21 @@ mod tests {
             fresh,
             ready,
         };
-        let slot_off = |q_seq: u64| ((q_seq % u64::from(super::queries::RING)) as u32) * 4;
+        let slot_off = |q_seq: u64| ((q_seq % u64::from(crate::exec::queries::RING)) as u32) * 4;
 
         // Draw if not equal against Memory(0, bda): non-inverted GPU predicate.
         let c = decided_at(true, [q(17, 1, 0, true, true), Memory(0, 0x100)], true, 5);
         assert!(c.gpu && !c.skip && c.sub == 5 && c.memory == [17, 0]);
-        assert_eq!(c.word, super::predicate::OQ_WORD_FLAG | slot_off(17));
+        assert_eq!(c.word, crate::exec::predicate::OQ_WORD_FLAG | slot_off(17));
 
         // Draw if equal (symmetric order): inverted GPU predicate.
         let c = decided_at(false, [Known(0), q(18, 1, 0, true, true)], true, 6);
         assert!(c.gpu && !c.skip && c.sub == 6 && c.memory == [18, 0]);
         assert_eq!(
             c.word,
-            super::predicate::OQ_WORD_FLAG | super::predicate::OQ_WORD_INV | slot_off(18)
+            crate::exec::predicate::OQ_WORD_FLAG
+                | crate::exec::predicate::OQ_WORD_INV
+                | slot_off(18)
         );
 
         // Not ready yet, multi-query, non-fresh, and Query vs Query stay Unknown (draw).

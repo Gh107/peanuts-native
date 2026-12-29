@@ -1928,7 +1928,14 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        cache().store_precollected_checked(stage as usize, &k, rslice, eslice, &raw_buf[..ni], false)
+        cache().store_precollected_checked(
+            stage as usize,
+            &k,
+            rslice,
+            eslice,
+            &raw_buf[..ni],
+            false,
+        )
     }
 }
 
@@ -4036,7 +4043,10 @@ mod tests {
         c.shader_stats[idx].hits = 256;
         c.shader_stats[idx].misses = 768;
         c.reset();
-        assert_eq!((c.shader_stats[idx].hits, c.shader_stats[idx].misses), (128, 384));
+        assert_eq!(
+            (c.shader_stats[idx].hits, c.shader_stats[idx].misses),
+            (128, 384)
+        );
         assert!(c.store(0, &k_low, &r, &e) > 0);
     }
 
@@ -4063,7 +4073,10 @@ mod tests {
             dim: 0,
         }];
         assert!(c.store(0, &k, &r, &e) > 0);
-        assert!(c.wide_bufs.slots.is_empty(), "declared 4 KiB SSBO must stay in page bucket");
+        assert!(
+            c.wide_bufs.slots.is_empty(),
+            "declared 4 KiB SSBO must stay in page bucket"
+        );
         // Unrelated single-page UB update leaves the SSBO cached.
         let mut out = [PnVkbDescEntry::default(); 4];
         c.invalidate_ub(0x205_0000, 0x100, 65536);

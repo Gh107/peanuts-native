@@ -123,12 +123,14 @@ const SAMPLE_STRIDE: u64 = 16;
 #[cfg(test)]
 const SAMPLE_STRIDE: u64 = 1;
 
+#[cfg(not(test))]
 static SAMPLE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// A piece of work begins: the time for [`pn_vkb_work_ends`], or 0 when skipped by sampling.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_work_begins() -> u64 {
-    if SAMPLE_STRIDE > 1 {
+    #[cfg(not(test))]
+    {
         let s = SAMPLE_SEQ.load(Relaxed).wrapping_add(1);
         SAMPLE_SEQ.store(s, Relaxed);
         if s & (SAMPLE_STRIDE - 1) != 0 {
@@ -145,7 +147,9 @@ pub extern "C" fn pn_vkb_work_ends(what: u32, began: u64) {
         return;
     }
     if let Some(sum) = kind(what).map(|k| &SUMS[k]) {
-        let ticks = clock::ticks().saturating_sub(began).saturating_mul(SAMPLE_STRIDE);
+        let ticks = clock::ticks()
+            .saturating_sub(began)
+            .saturating_mul(SAMPLE_STRIDE);
         sum.ticks.store(sum.ticks.load(Relaxed) + ticks, Relaxed);
         sum.n.store(sum.n.load(Relaxed) + SAMPLE_STRIDE, Relaxed);
     }
