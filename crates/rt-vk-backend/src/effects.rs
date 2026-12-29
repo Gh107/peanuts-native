@@ -607,7 +607,13 @@ mod tests {
         let collide = addr + ((RC_CACHE_SIZE as u64) << 16);
         assert_eq!(rc_cache_slot(addr), rc_cache_slot(collide));
         stage_oq_report_inner(&mut state, collide, 99, 1, 0, true, true);
-        assert!(rc_note_inner(&mut state, collide, 9, PN_VKB_RC_COUNTED, true));
+        assert!(rc_note_inner(
+            &mut state,
+            collide,
+            9,
+            PN_VKB_RC_COUNTED,
+            true
+        ));
         assert_eq!(state.find_oq(addr).map(|r| r.q0), Some(43));
         assert_eq!(state.find_oq(collide).map(|r| r.q0), Some(99));
         // Same-sub unstaged counted note invalidates even on cache hit.
@@ -622,7 +628,13 @@ mod tests {
         stage_oq_report_inner(&mut state, addr, 45, 1, 0, true, true);
         assert!(rc_note_inner(&mut state, addr, 11, PN_VKB_RC_COUNTED, true));
         assert!(state.find_oq(addr).is_some());
-        assert!(rc_note_inner(&mut state, addr, 12, PN_VKB_RC_TIMESTAMP, true));
+        assert!(rc_note_inner(
+            &mut state,
+            addr,
+            12,
+            PN_VKB_RC_TIMESTAMP,
+            true
+        ));
         assert_eq!(state.find_oq(addr), None);
         assert!(state.oq_map.len() == 1);
         assert!(state.find_rc(addr).is_some());

@@ -141,7 +141,10 @@ fn bool_field(meta: &[u8], key: &[u8]) -> bool {
     let Some(colon) = after.iter().position(|b| *b == b':') else {
         return false;
     };
-    let value = after[colon + 1..].iter().copied().skip_while(|b| b.is_ascii_whitespace());
+    let value = after[colon + 1..]
+        .iter()
+        .copied()
+        .skip_while(|b| b.is_ascii_whitespace());
     let mut head = [0u8; 5];
     let mut n = 0usize;
     for b in value {

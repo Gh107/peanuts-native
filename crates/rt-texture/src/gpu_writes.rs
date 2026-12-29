@@ -1378,8 +1378,14 @@ impl PnTexGw {
     pub unsafe fn drain_done_locked(&self, done: u64) -> Vec<PnGwEntryView> {
         let inner = unsafe { &mut *self.inner.get() };
         inner.done_snap = done;
-        let has_retired = inner.retired.iter().any(|e| e.fence != 0 && e.fence <= done);
-        let has_active = inner.entries.iter().any(|e| e.fence != 0 && e.fence <= done);
+        let has_retired = inner
+            .retired
+            .iter()
+            .any(|e| e.fence != 0 && e.fence <= done);
+        let has_active = inner
+            .entries
+            .iter()
+            .any(|e| e.fence != 0 && e.fence <= done);
         if !has_retired && !has_active {
             return Vec::new();
         }
@@ -1590,7 +1596,11 @@ mod tests {
             ix.insert(i, hot + u64::from(i) * 16, hot + u64::from(i) * 16 + 8);
         }
         for i in 12..16u32 {
-            ix.insert(i, 0x2000_0000 + u64::from(i) * 0x2000, 0x2000_0000 + u64::from(i) * 0x2000 + 8);
+            ix.insert(
+                i,
+                0x2000_0000 + u64::from(i) * 0x2000,
+                0x2000_0000 + u64::from(i) * 0x2000 + 8,
+            );
         }
         let n = 16usize;
         // Small (<= 8 byte) lookup in the hot cell must NOT set unrelated bits 12..16.
@@ -1608,18 +1618,33 @@ mod tests {
         let val = [0xabu8; 4];
         unsafe {
             for i in 0..200u64 {
-                gw.add_locked(GwKind::Update, 0x4000_0000 + i * 0x1000, 4, 0, 0, Some(&val));
+                gw.add_locked(
+                    GwKind::Update,
+                    0x4000_0000 + i * 0x1000,
+                    4,
+                    0,
+                    0,
+                    Some(&val),
+                );
             }
             gw.commit_locked(10);
             for i in 200..300u64 {
-                gw.add_locked(GwKind::Update, 0x4000_0000 + i * 0x1000, 4, 0, 0, Some(&val));
+                gw.add_locked(
+                    GwKind::Update,
+                    0x4000_0000 + i * 0x1000,
+                    4,
+                    0,
+                    0,
+                    Some(&val),
+                );
             }
             gw.commit_locked(20);
             assert_eq!(gw.len_locked(), 300);
 
             // Overlay with done=10 (>256 entries) compacts fence<=10 out of active entries.
             let mut out = [0u8; 4];
-            let (ok, scanned) = gw.overlay_locked(0x4000_0000, 4, 10, Some(&mut out), |_, _, _| true);
+            let (ok, scanned) =
+                gw.overlay_locked(0x4000_0000, 4, 10, Some(&mut out), |_, _, _| true);
             assert!(ok);
             assert_eq!(scanned, 100);
             assert_eq!(gw.len_locked(), 100);

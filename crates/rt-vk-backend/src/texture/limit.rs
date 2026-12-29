@@ -1781,7 +1781,16 @@ impl Tex {
             cold_plan(images, frame, COLD_FRAMES, order);
             PnPruneKept::default()
         } else {
-            prune_plan_with_keep(images, frame, done, &cfg, pinned, shrink, keep_frames, order)
+            prune_plan_with_keep(
+                images,
+                frame,
+                done,
+                &cfg,
+                pinned,
+                shrink,
+                keep_frames,
+                order,
+            )
         };
         // SAFETY: indices into the live images, whose list an eviction changes.
         let picks: Vec<_> = order
@@ -2062,7 +2071,11 @@ pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
             for (fence, im) in deferred {
                 // SAFETY: `im` was unlinked from the cache and has zero remaining references.
                 unsafe {
-                    (t.host.after)(fence, Some(super::lifetime::pn_vkb_tex_image_destroy), im.cast());
+                    (t.host.after)(
+                        fence,
+                        Some(super::lifetime::pn_vkb_tex_image_destroy),
+                        im.cast(),
+                    );
                 }
             }
             super::park::park_destroy_list(t, expired_park);

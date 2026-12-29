@@ -97,7 +97,10 @@ mod tests {
     #[test]
     fn align_range_handles_valid_and_overflow_inputs() {
         assert_eq!(align_range(0x1200, 0x2100, 4096), Some((0x1000, 0x3000)));
-        assert_eq!(align_range(0x10000, 0x20000, 65536), Some((0x10000, 0x20000)));
+        assert_eq!(
+            align_range(0x10000, 0x20000, 65536),
+            Some((0x10000, 0x20000))
+        );
         assert_eq!(align_range(0x1000, 0x1000, 4096), None);
         assert_eq!(align_range(0x2000, 0x1000, 4096), None);
         assert_eq!(align_range(0x1000, 0x2000, 2048), None);

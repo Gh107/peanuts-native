@@ -105,8 +105,12 @@ unsafe fn append_note(line: &str, note: *mut c_char, cap: usize) {
     let n = line.len().min(avail - sep.len());
     // SAFETY: `cap` bytes per contract and `used + sep.len() + n < cap`.
     unsafe {
-        note.add(used).cast::<u8>().copy_from_nonoverlapping(sep.as_ptr(), sep.len());
-        note.add(used + sep.len()).cast::<u8>().copy_from_nonoverlapping(line.as_ptr(), n);
+        note.add(used)
+            .cast::<u8>()
+            .copy_from_nonoverlapping(sep.as_ptr(), sep.len());
+        note.add(used + sep.len())
+            .cast::<u8>()
+            .copy_from_nonoverlapping(line.as_ptr(), n);
         note.add(used + sep.len() + n).write(0);
     }
 }

@@ -268,11 +268,14 @@ impl Counter {
                 "occlusion queries: DM_VK_OQ_SYSMEM={forced}: {effect}"
             ));
         }
-        let wfi2 = crate::custom_driver::query_wait_skip()
-            || rt_config::pn_rt_config_tu_oq_wfi2_env();
+        let wfi2 =
+            crate::custom_driver::query_wait_skip() || rt_config::pn_rt_config_tu_oq_wfi2_env();
         self.tu_oq_wfi2.store(wfi2, Relaxed);
         if wfi2 {
-            h.log("occlusion queries: TU_OQ_WFI=2 active (batched contiguous 32-bit query copy)".into());
+            h.log(
+                "occlusion queries: TU_OQ_WFI=2 active (batched contiguous 32-bit query copy)"
+                    .into(),
+            );
         }
         true
     }

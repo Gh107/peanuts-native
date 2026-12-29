@@ -1082,15 +1082,6 @@ pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)>
         return None;
     }
     let (h, m) = (a.h, a.m);
-    // Reject helper bodies that contain loop merges (keep conservative).
-    let mut hi_scan = a.helper_span.0;
-    while hi_scan < a.helper_span.1 {
-        let ins = m.insn(hi_scan);
-        if (ins[0] & 0xffff) == OP_LOOP_MERGE {
-            return None;
-        }
-        hi_scan += ins.len();
-    }
     let drop_helper = a.entry_model == MODEL_VERTEX && a.fn_count == 2;
     let helper_end_after = a.helper_span.1 + (words[a.helper_span.1] >> 16) as usize;
 
@@ -1390,16 +1381,22 @@ mod tests {
         bad_model[6] = 3;
         assert!(direct_raw_loads(&bad_model).is_none());
 
-        // Loop merge inside helper body.
-        let mut with_loop = build_synthetic_module(SPIRV_VERSION_1_3);
-        let br_pos = with_loop.iter().position(|&w| w == hdr(2, OP_BRANCH)).unwrap();
-        with_loop.splice(br_pos..br_pos, [hdr(4, OP_LOOP_MERGE), 47, 47, 0]);
-        assert!(direct_raw_loads(&with_loop).is_none());
-
         // Pool table write outside helper.
         let mut table_write = build_synthetic_module(SPIRV_VERSION_1_3);
         let ret_pos = table_write.iter().position(|&w| w == hdr(1, OP_RETURN)).unwrap();
         table_write.splice(ret_pos..ret_pos, [hdr(3, OP_STORE), 20, 16]);
         assert!(direct_raw_loads(&table_write).is_none());
+    }
+
+    #[test]
+    fn direct_raw_loads_accepts_looping_gmem_map_helper() {
+        let mut with_loop = build_synthetic_module(SPIRV_VERSION_1_3);
+        let br_pos = with_loop.iter().position(|&w| w == hdr(2, OP_BRANCH)).unwrap();
+        with_loop.splice(br_pos..br_pos, [hdr(4, OP_LOOP_MERGE), 47, 47, 0]);
+        let (out, calls, dropped) =
+            direct_raw_loads(&with_loop).expect("loop in replaced gmem_map helper is safe");
+        verify_functions_and_calls(&out);
+        assert_eq!(calls, 1);
+        assert!(dropped);
     }
 }

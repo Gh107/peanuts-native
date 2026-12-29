@@ -31,7 +31,10 @@ fn load_host_ptr_props(d: &PnVkbSegDevice) -> Option<HostPointerPropertiesOf> {
     let get = d.fns.proc_address?;
     // SAFETY: `d.fns.proc_address` holds `vkGetDeviceProcAddr`.
     let get_fn = unsafe {
-        transmute::<PnVkbFn, Option<unsafe extern "C" fn(*mut c_void, *const std::ffi::c_char) -> PnVkbFn>>(Some(get))?
+        transmute::<
+            PnVkbFn,
+            Option<unsafe extern "C" fn(*mut c_void, *const std::ffi::c_char) -> PnVkbFn>,
+        >(Some(get))?
     };
     // SAFETY: valid device handle and NUL-terminated Vulkan entry-point name.
     let fp = unsafe { get_fn(d.device, c"vkGetMemoryHostPointerPropertiesEXT".as_ptr()) }?;
