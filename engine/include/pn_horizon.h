@@ -3124,6 +3124,14 @@ bool pn_hz_select_answer(struct PnFdSets sets,
                          size_t n);
 
 /**
+ * Find a button glyph in an OpenType cmap, or zero when absent.
+ *
+ * # Safety
+ * The caller supplies a cmap table of size readable bytes.
+ */
+uint32_t pn_hz_font_glyph(const uint8_t *cmap, size_t size, uint32_t cp);
+
+/**
  * Why the SDK's font engine cannot be handed this font file, for the log; NULL when it can: a single font, not a
  * collection, with TrueType outlines, whose tables lie inside the file.
  *

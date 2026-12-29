@@ -264,7 +264,7 @@
     "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
     "engine/host/hle_fs.c": {
-      "ceiling": 1959,
+      "ceiling": 1938,
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_glslc.c": 47,
