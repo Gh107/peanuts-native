@@ -38,8 +38,9 @@ static int newer_nvn2(const char *name) {
     return 0;
 }
 static int elsewhere(const char *name) {
-    static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue"};
-    for (int i = 0; i < 5; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
+    // Device handles come from nvn_device.c, outside the record fixture. See device_info.rs.
+    static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue", "nvnDevice"};
+    for (size_t i = 0; i < sizeof sets / sizeof sets[0]; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
     return newer_nvn2(name);
 }
 static void *find(const char *name) {
