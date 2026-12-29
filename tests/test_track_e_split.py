@@ -43,6 +43,9 @@ import java.util.List;
 
 public final class TrackESplitJvmTest {
     public static void main(String[] args) throws Exception {
+        String[] fg = {"DM_LSFG=0", "DM_FG_BACKEND= ZeroFG ", "DM_LSFG=1"};
+        if (!GameLaunchPolicy.frameGenNote(fg, false, "LSFG", "test").equals("frame generation: on, ZeroFG; test"))
+            throw new AssertionError("launch overrides");
         String noteAdreno = GameLaunchPolicy.android12Note(true);
         String noteMali = GameLaunchPolicy.android12Note(false);
         if (!noteAdreno.contains("Snapdragon GPU driver") || !noteMali.contains("Snapdragon (Adreno) GPUs only")) {

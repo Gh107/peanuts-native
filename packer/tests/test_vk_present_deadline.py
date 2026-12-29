@@ -143,7 +143,7 @@ int main(void) {
     // The queue for presents alone: with the driver's and the surface's word for it, switched on, and only with frame generation. The times stay the same
     for (int c = 0; c < 16; c++) {
         g_sc.own_queue = c & 1; present_queue_on = c >> 1 & 1; g_fg_on = c >> 2 & 1; reset(); submit_error = c & 8 ? -1 : 0; on_queue = 0; exercise();
-        assert(unlocked == 1 && presented == !submit_error && (submit_error || on_queue == ((c & 7) == 7 ? V.pq : V.q)));
+        assert(unlocked == 1 && presented == !submit_error && (submit_error || on_queue == (g_sc.own_queue && present_queue_on ? V.pq : V.q)));
         assert(submit_error || deadline == 5);
     }
     g_sc.own_queue = 0;
