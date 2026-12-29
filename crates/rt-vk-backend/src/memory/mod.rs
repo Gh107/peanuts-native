@@ -4,6 +4,22 @@
 //! back: a placed segment's buffer, memory and maps ([`segment`], [`alias`]), the copies of guest memory for a GPU that cannot have it
 //! placed ([`shadow`]) and the windows over virtual pools ([`windows`]). When
 //! a segment comes and goes, and what its pages hold meanwhile, is still in `vka_mem.c`.
+//!
+//! # Placement and lookup
+//!
+//! A guest pool stays anonymous until the GPU needs it. Placing the entire heap at once can commit
+//! gigabytes of driver memory. Instead, gpb_pool_need shares overlapping segments by reference and
+//! splits large pools at maxMemoryAllocationSize. Each lookup ends at the first hole or segment end.
+//! A cached uniform range must fit inside this same boundary and one virtual mapping.
+//! Each segment has one VkDeviceMemory, a VkBuffer and its device address. On Adreno 840
+//! the placed pool uses coherent, cached, host-visible device-local memory. A placement
+//! uses VK_EXT_map_memory_placed to preserve the guest address and the bytes at that address.
+//!
+//! To place a segment, protect the source against writes, copy its bytes into the driver's mapping,
+//! then replace the guest range in one placed map. To give it back, copy nonzero pages to a fresh
+//! anonymous mapping and move it into place with mremap. Writers wait in the fault or pre-write hook.
+//! g_pl serializes placement and removal. Take g_rw only for table edits and reads, never for the
+//! allocation, copy or prefault. A reader cannot use a pool before gpb_pool_need returns.
 
 #[cfg(unix)]
 mod alias;
@@ -31,6 +47,7 @@ mod alias {
 mod segment;
 #[cfg(unix)]
 mod shadow;
+mod ubo_slots;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod vk;
 mod windows;

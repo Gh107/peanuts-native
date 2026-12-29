@@ -45,7 +45,7 @@ enum {
 typedef struct {
     uint8_t what, desc, flags, dim;    // VKA_R_*, VkDescriptorType, DMSH_VK_BF_*, DMSH_VK_DIM_*
     uint16_t binding, elem;            // set 0 binding and array element
-    int16_t bank;                      // VKA_R_DRV
+    int16_t bank;                      // VKA_R_DRV, or CBUF register + 1 (0 if unknown)
     int32_t tid, sid;
     uint64_t addr, size;
 } vka_res;

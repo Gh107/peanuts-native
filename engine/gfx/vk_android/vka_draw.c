@@ -1345,8 +1345,7 @@ static int ub_inc_on(void) {
     return 1;
 #endif
 }
-// Descriptors and inline-update hazards must cover the same Maxwell constant buffer range.
-static uint64_t ub_bind_size(uint64_t size) {
+static uint64_t ub_bind_size(uint64_t size) {   // Keep descriptor and inline-update ranges identical.
     return pn_rg_ub_bind_size(size, V.ub_range, DRAW_LIVE_BOOL(ub_round, 0));
 }
 // DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): in the frame's tail a small range is bound as a copy, so that the game may write over it while the GPU still runs the tail
@@ -1357,11 +1356,11 @@ static int tail_bind(uint32_t cls, uint64_t addr, uint64_t *len, uint64_t declar
     *len = s.size;
     return 1;
 }
-static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
+static int ubo_desc(int st, int reg, uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     uint64_t asked = size;
     size = ub_bind_size(size);
     VkBuffer b; VkDeviceSize o;
-    uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
+    uint64_t run = vka_ubo_addr_run(st, reg, addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
     if (UB.q.n && ub_overlaps(addr, run ? run : size)) {   // PEANUTS
         uint64_t sz = run && run < size ? run : size;
         // PEANUTS: a shadow made earlier in this pass is reused while no update since touched its range and no other write was recorded (vka_ub_defer.h memo)
@@ -1443,6 +1442,7 @@ static void drv_memo_reset(void) {
     g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0;
     g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1);
     pn_vkb_bind_reuse_reset();
+    pn_vkb_ubo_slots_reset();
 }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission, default 1; 0: filled and compared every draw, as before). A c2 fill and compare is ~0.3 us a stage on the Mac (its 2.5 KB, 300 handle words)
 static void drv_key(const vka_dstate *d, int st, int bi_, int pool, uint64_t k[3]) {
@@ -1921,7 +1921,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
             int storage = desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             switch (r[i].what) {
-            case VKA_R_BUF: ok = storage ? ssbo_desc(r[i].addr, r[i].size, (r[i].flags & DMSH_VK_BF_RW) != 0, bi) : ubo_desc(r[i].addr, r[i].size, bi);
+            case VKA_R_BUF: ok = storage ? ssbo_desc(r[i].addr, r[i].size, (r[i].flags & DMSH_VK_BF_RW) != 0, bi) : ubo_desc(st, r[i].bank - 1, r[i].addr, r[i].size, bi);
                 // A storage buffer bound shorter than the game bound it (a range of a virtual pool cut at the first run of physical memory, ssbo_desc): the shader's reads past what is bound are undefined
                 if (ok && storage && r[i].size && bi->range < r[i].size) {
                     static struct { uint64_t key, addr, size; unsigned binding; } seen[64]; static int ns; int dup = 0;   // (render thread only) each distinct shader, binding and buffer once

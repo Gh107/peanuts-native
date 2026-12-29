@@ -1,20 +1,4 @@
-// NVN memory pools as placed Vulkan memory (peanuts-docs/development/android/PORTING.md "NVN → Vulkan replay", Guest memory).
-// Guest RAM stays anonymous memory, committed when touched. Only what the GPU can reach becomes Vulkan memory: when the GPU is first given an address in a memory pool (gpb_pool_need; see Pools
-// below), its pages are swapped for one VkDeviceMemory of the guest type (DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT | HOST_CACHED on the Adreno 840) mapped with VK_EXT_map_memory_placed at the pool's
-// own address, with the bytes the pages held; finalizing the pool (gpb_pool_del) swaps anonymous memory back in, with the bytes and the protection. Driver memory is committed
-// when it is allocated, so placing the whole 9 GiB heap of Donkey Kong Bananza (the earlier design: 1 GiB chunks of every opened region) made the low-memory killer end the game.
-// Each placed range is a segment: one VkDeviceMemory, one VkBuffer over it, its device address. A pool is normally one segment; parts of a pool another pool's segment already covers
-// are shared (counted), and a pool the driver cannot allocate in one piece is split at maxMemoryAllocationSize. Lookups (vka_addr, vka_addr_run) answer for one segment.
-// The swap. A pool's pages may hold data (the game fills storage before it makes the pool) and other threads may touch them meanwhile, so neither copy may lose a write or show a reader zeros: placing, the
-// range is made read-only, the new memory is mapped where the driver likes and filled from the range, unmapped, then mapped placed over the range in one mmap (readers see the old pages or the new ones, both
-// with the bytes); giving back, the bytes go to fresh anonymous pages elsewhere (zero pages skipped, so they stay uncommitted) and those are moved over the range with mremap. A thread that writes during a
-// swap faults, waits in the fault hook (or, for the host's own writes, in the pre-write hook) and retries
-// Locks. g_pl (a mutex) is held by whoever changes the segment table: placing (gpb_pool_need), dropping references (gpb_pool_del, vka_mem_release); one placement at a time.
-// g_rw (a reader-writer lock) guards the table against the lookups (vka_addr, vka_addr_run, vka_mem_chunks: the replay thread and the game's NVN calls); its write side is taken only for the table's own edits
-// (an insert, a reference count, a removal), never across the work of a placement. A placement's Vulkan allocation, copy, placed map and prefault take about 0.7 ms a MiB on the Adreno 840, and they ran under
-// the write lock: every lookup that missed its cache meanwhile waited (DKB's level load places pools of 100-500 MiB; the replay thread stood 300-500 ms in one submission, the game waited that long on its GPU
-// fences with 3-4 ms of GPU work, and its render thread that long in its own NVN calls). A lookup misses no segment by this: a pool's range is not in the table until its placement ends, and no command can
-// use the pool before gpb_pool_need returns.
+// NVN pools use placed memory. See rt-vk-backend/src/memory/mod.rs for the swap and locking rules.
 #include "vka.h"
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_dirty.h"
@@ -1050,7 +1034,6 @@ uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *
     if (g) { n = g->hi - addr; if (n > len) n = len; *buf = g->buf; *off = addr - g->lo + g->boff; if (g->shadow) vka_shadow_note_read(addr, n); }   // PEANUTS: boff
     return n;
 }
-
 // GPU bindings resolve NVN virtual pools, queue targeted cross-pool segment joins, and support CPU reads through virtual-pool mappings
 static void rjoin_queue(uintptr_t a, uintptr_t e, const char *why);
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
@@ -1107,6 +1090,26 @@ uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSi
     if (e->addr == addr && e->len == len && e->sg == sg && e->vp == vp) { *buf = e->buf; *off = e->off; return e->run; }
     uint64_t run = gpu_addr_run(addr, len, buf, off);
     if (run) *e = (struct gar_ent){addr, len, sg, vp, run, *buf, *off};
+    return run;
+}
+static uint32_t ub_segment(uint64_t addr, PnMemGsAnswer *answer) {
+    pthread_rwlock_rdlock(&g_rw);
+    uint32_t kind = pn_mem_gs_lookup(atomic_load_explicit(&g_nhole, memory_order_relaxed) ? g_hole : NULL, addr, answer);
+    pthread_rwlock_unlock(&g_rw);
+    return kind;
+}
+uint64_t vka_ubo_addr_run(int st, int reg, uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    if (reg < 0 || !len || !MEM_LIVE_BOOL(ub_slot_memo, 0) || !MEM_LIVE_BOOL(gar_memo, 1) || !on_replay_thread() || vka_shadow_on()) return vka_gpu_addr_run(addr, len, buf, off);
+    vka_gmem_gen_t gen = vka_gmem_gen();
+    uint64_t b;
+    if (pn_vkb_ubo_slot_find(st, reg, addr, len, gen.seg, gen.sparse, &b, off)) {
+        MEM_LOOKED(addr, len);
+        *buf = (VkBuffer)(uintptr_t)b;
+        return len;
+    }
+    uint64_t run = vka_gpu_addr_run(addr, len, buf, off);
+    if (run == len && vka_gmem_gen_eq(gen, vka_gmem_gen()))
+        pn_vkb_ubo_remember(st, reg, addr, len, (uintptr_t)*buf, *off, gen.seg, gen.sparse, ub_segment, nvn_sparse_run);
     return run;
 }
 static void win_generations(uint64_t *segments, uint64_t *pools) {
