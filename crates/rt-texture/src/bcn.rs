@@ -59,11 +59,6 @@ fn rd16(src: &[u8]) -> u16 {
 }
 
 #[inline]
-fn rd32(src: &[u8]) -> u32 {
-    u32::from_le_bytes([src[0], src[1], src[2], src[3]])
-}
-
-#[inline]
 fn rd64(src: &[u8]) -> u64 {
     u64::from_le_bytes([
         src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7],
@@ -144,9 +139,24 @@ fn rgb565_to_rgba8(c: u16) -> [u8; 4] {
 /// `four`: always four colours (the colours of BC2 and BC3). Else a block whose first end is not the larger one has three,
 /// and transparent black.
 pub fn decode_bc1_block(src: &[u8; 8], four: bool) -> [u8; 64] {
+    let mut out = [0; 64];
+    bc1_rows(src, four, 0, &mut out, 16, 4, 4);
+    out
+}
+
+/// Write the visible part of a BC1 block straight into its destination rows. Selector 3
+/// in the three-colour palette is opaque black in RGB and transparent black in RGBA.
+fn bc1_rows(
+    src: &[u8; 8],
+    four: bool,
+    black_alpha: u8,
+    dst: &mut [u8],
+    pitch: usize,
+    width: usize,
+    height: usize,
+) {
     let c0 = rd16(&src[0..2]);
     let c1 = rd16(&src[2..4]);
-    let idx = rd32(&src[4..8]);
     let mut p = [[0u8; 4]; 4];
     p[0] = rgb565_to_rgba8(c0);
     p[1] = rgb565_to_rgba8(c1);
@@ -173,14 +183,15 @@ pub fn decode_bc1_block(src: &[u8; 8], four: bool) -> [u8; 64] {
             *c3 = 0;
         }
         p[2][3] = 255;
-        p[3][3] = 0;
+        p[3][3] = black_alpha;
     }
-    let mut out = [0u8; 64];
-    for k in 0..16 {
-        let sel = ((idx >> (k * 2)) & 3) as usize;
-        out[k * 4..k * 4 + 4].copy_from_slice(&p[sel]);
+    for (y, &selectors) in src[4..4 + height].iter().enumerate() {
+        let start = y * pitch;
+        let row = &mut dst[start..start + width * 4];
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&p[((selectors >> (2 * x)) & 3) as usize]);
+        }
     }
-    out
 }
 
 pub fn decode_bc4_unorm_block(src: &[u8; 8]) -> [u8; 16] {
@@ -1178,15 +1189,25 @@ fn decode_layout(
                             }
                         }
                     }
+                    0x41 | 0x42 | 0x45 | 0x46 => {
+                        let black_alpha = if matches!(nvn_format, 0x41 | 0x45) {
+                            255
+                        } else {
+                            0
+                        };
+                        let at = by * 4 * dst_stride + bx * 16;
+                        bc1_rows(
+                            b.try_into().unwrap(),
+                            false,
+                            black_alpha,
+                            &mut slice_dst[at..],
+                            dst_stride,
+                            pw,
+                            ph,
+                        );
+                    }
                     _ => {
                         let blk = match nvn_format {
-                            0x41 | 0x45 => {
-                                // without an alpha its black is not transparent
-                                let mut blk = decode_bc1_block(b.try_into().unwrap(), false);
-                                blk.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
-                                blk
-                            }
-                            0x42 | 0x46 => decode_bc1_block(b.try_into().unwrap(), false),
                             0x43 | 0x47 => decode_bc2_block(b.try_into().unwrap()),
                             0x44 | 0x48 => decode_bc3_block(b.try_into().unwrap()),
                             _ => decode_bc7_block(b.try_into().unwrap()),
