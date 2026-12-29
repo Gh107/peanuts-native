@@ -671,12 +671,18 @@ bool pn_nvn_cmd_add(PnNvnCommandBuffer *o,
                     bool log_calls);
 
 /**
- * The game's callback is about to be asked for `need` bytes.
+ * True when the current segment can fit the record, after asking the game at most twice.
+ * False tells the host to lend a segment. A callback that branched to null gets no second
+ * call, but may have supplied usable memory before the fault.
  *
  * # Safety
- * `o` must point to a command buffer.
+ * The caller provides a live command buffer and a synchronous callback adapter. The
+ * adapter can change that buffer, including replacing or disabling its callback.
  */
-void pn_nvn_cmd_asks(const PnNvnCommandBuffer *o, uint32_t need, bool log_calls);
+bool pn_nvn_cmd_ask_for_room(PnNvnCommandBuffer *o,
+                             uint32_t need,
+                             bool log_calls,
+                             int32_t (*ask)(PnNvnCommandBuffer*, uint32_t));
 
 /**
  * The game added too little for a record of `need` bytes (a newer SDK's game hands out small chunks sized for the console's

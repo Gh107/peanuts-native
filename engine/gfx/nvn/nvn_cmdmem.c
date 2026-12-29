@@ -57,11 +57,8 @@ static int cmd_cb_call(cmd_t *o, uint32_t need) {   // 1: the callback called a 
 }
 // Room for a record of need bytes with what is kept after it: the game is asked per the NVN convention to add command memory, and the host lends some when that is not enough
 void cmd_room(cmd_t *o, uint32_t need) {
-    for (int tries = 0, declined = 0; !o->cur || o->cur + need > o->end; tries++) {
-        if (!o->cb || o->cb_disabled || tries == 2 || declined) { lent(pn_nvn_cmd_lend(o, need, dm_nvn_frame_count(), dm_ue_malloc_ue4_20())); return; }
-        pn_nvn_cmd_asks(o, need, g_cblog);
-        declined = cmd_cb_call(o, need);
-    }
+    if (!pn_nvn_cmd_ask_for_room(o, need, g_cblog, cmd_cb_call))
+        lent(pn_nvn_cmd_lend(o, need, dm_nvn_frame_count(), dm_ue_malloc_ue4_20()));
 }
 // Command buffer memory usage: record bytes written in this recording (accumulated across segments; the host does not use control memory, always 0); the memory callback switch is ignored.
 // It used to be cur - begin: once a recording overflowed into a host segment, cur is in host memory (an address below the guest begin) and it returned 0. SMBW asks for this value after recording each material setup handle,
