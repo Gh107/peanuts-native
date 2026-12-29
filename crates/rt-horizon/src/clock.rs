@@ -29,6 +29,64 @@ pub extern "C" fn pn_clock_reading(now_ns: i64, offset: i64, fixed: i64) -> PnCl
     }
 }
 
+/// The context is kept under the host clock lock. The SDK sees only the first 32 bytes.
+#[repr(C)]
+#[derive(Default)]
+pub struct PnClockContext {
+    pub bytes: [u8; 32],
+    drift: i64,
+    made: bool,
+}
+
+/// Keep a stable context until the user clock moves by more than a second against
+/// guest ticks. They stop during sleep or suspension. Re-anchor Unity's clock on
+/// wake without changing the user offset that a game compares across saves.
+/// Returns the signed drift change for the host log, zero on first use or no change.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_clock_context(
+    ctx: &mut PnClockContext,
+    user: i64,
+    point: &[u8; 24],
+    guest_ns: u64,
+    fixed: bool,
+) -> i64 {
+    let drift = user.wrapping_sub((guest_ns / 1_000_000_000) as i64);
+    let delta = drift.wrapping_sub(ctx.drift);
+    if ctx.made && (fixed || delta.unsigned_abs() <= 1) {
+        return 0;
+    }
+    let steady = i64::from_le_bytes(point[..8].try_into().unwrap());
+    ctx.bytes[..8].copy_from_slice(&user.wrapping_sub(steady).to_le_bytes());
+    ctx.bytes[8..].copy_from_slice(point);
+    ctx.drift = drift;
+    if std::mem::replace(&mut ctx.made, true) {
+        delta
+    } else {
+        0
+    }
+}
+
+/// A steady point's seconds and its full source ID as a terminated lowercase hex string.
+#[repr(C)]
+pub struct PnClockPointLog {
+    pub seconds: i64,
+    pub source: [std::ffi::c_char; 33],
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_clock_point_log(point: &[u8; 24]) -> PnClockPointLog {
+    let mut source = [0; 33];
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for (pair, &b) in source.chunks_exact_mut(2).zip(&point[8..]) {
+        pair[0] = HEX[usize::from(b >> 4)] as _;
+        pair[1] = HEX[usize::from(b & 15)] as _;
+    }
+    PnClockPointLog {
+        seconds: i64::from_le_bytes(point[..8].try_into().unwrap()),
+        source,
+    }
+}
+
 type Snapshot = [u8; 0xd0];
 const USER_POINT: usize = 0x08;
 const NETWORK: usize = 0x48;
@@ -100,6 +158,46 @@ pub unsafe extern "C" fn pn_clock_user_change(a: *const u8, b: *const u8) -> PnC
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sleep_renews_the_point_without_changing_the_offset() {
+        let mut ctx = PnClockContext::default();
+        let mut point = [0x9a; 24];
+        point[..8].copy_from_slice(&100i64.to_le_bytes());
+        assert_eq!(pn_clock_context(&mut ctx, 90, &point, 0, false), 0);
+        assert_eq!(&ctx.bytes[..8], &(-10i64).to_le_bytes());
+        let first = ctx.bytes;
+        point[..8].copy_from_slice(&110i64.to_le_bytes());
+        for ticks in [9, 11] {
+            assert_eq!(
+                pn_clock_context(&mut ctx, 100, &point, ticks * 1_000_000_000, false),
+                0
+            );
+            assert_eq!(ctx.bytes, first);
+        }
+        assert_eq!(pn_clock_context(&mut ctx, 100, &point, 0, true), 0);
+        assert_eq!(ctx.bytes, first);
+        assert_eq!(pn_clock_context(&mut ctx, 100, &point, 0, false), 10);
+        assert_eq!(&ctx.bytes[..8], &first[..8]);
+        assert_eq!(&ctx.bytes[8..], &point);
+        assert_eq!(
+            pn_clock_context(&mut ctx, 100, &point, 2_000_000_000, false),
+            -2
+        );
+    }
+
+    #[test]
+    fn point_log_includes_all_sixteen_source_bytes() {
+        let mut point = [0x0f; 24];
+        point[..8].copy_from_slice(&(-10i64).to_le_bytes());
+        point[23] = 0xab;
+        let log = pn_clock_point_log(&point);
+        assert_eq!(log.seconds, -10);
+        assert_eq!(
+            &log.source.map(|c| c as u8),
+            b"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0fab\0"
+        );
+    }
+
     use super::*;
 
     #[test]
