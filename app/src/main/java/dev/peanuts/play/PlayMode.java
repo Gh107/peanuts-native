@@ -112,10 +112,10 @@ public final class PlayMode {
         Handler ui = new Handler(Looper.getMainLooper());
         OnlineProvider p = activeProvider;
         dev.peanuts.online.OnlineStatus.Reason why = online.status.reason;
-        boolean renew = p != null && (online.on() || why == dev.peanuts.online.OnlineStatus.Reason.NO_GAME_TOKEN || why == dev.peanuts.online.OnlineStatus.Reason.BUILD_UNKNOWN);   // any other reason stays with a fresh pass
-        long wait = online.on() ? 3_000 : 8_000;   // a pass that is still good: only what is due soon, not worth a long wait
+        // No pass, or not known yet: worth a wait. Else only what is due soon, and an account the service turned away is asked about again
+        long wait = why == dev.peanuts.online.OnlineStatus.Reason.NO_GAME_TOKEN || why == dev.peanuts.online.OnlineStatus.Reason.BUILD_UNKNOWN ? 8_000 : 3_000;
         new Thread(() -> {
-            if (renew) dev.peanuts.online.OnlineBeat.renew(a.getApplicationContext(), titleId, uid, p.id(), wait);
+            if (p != null) dev.peanuts.online.OnlineBeat.renew(a.getApplicationContext(), titleId, uid, p.id(), wait);
             try { Nextendo.installed(a, titleId, dev.peanuts.local.RoomBrowser.local(a, titleId, false).display); }
             catch (RuntimeException e) { Log.w(TAG, "the installed version could not be read: " + e); }
             List<String> l = null;

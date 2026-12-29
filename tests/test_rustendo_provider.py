@@ -71,7 +71,7 @@ class EveryStartRenews(unittest.TestCase):
         """A front end or a shortcut never passes Home's Play, the only place that renewed the pass, so its games stayed offline once the pass ran out."""
         p = (ONLINE.parent / 'play/PlayMode.java').read_text(encoding='utf-8')
         hold = p[p.index('public static boolean hold('):p.index('public static List<String> lines(')]
-        self.assertLess(hold.index('new Thread(() -> {\n            if (renew)'), hold.index('OnlineBeat.renew('))
+        self.assertLess(hold.index('new Thread(() -> {\n            if (p != null)'), hold.index('OnlineBeat.renew('))
         self.assertLess(hold.index('OnlineBeat.renew('), hold.index('OnlineRun.decide(p.status(a, uid, titleId), false)'))
         b = (ONLINE / 'OnlineBeat.java').read_text(encoding='utf-8')
         self.assertIn('NextendoProvider.RENEW, titleId, extras)', b)
