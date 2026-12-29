@@ -80,6 +80,7 @@ pub mod texel_buffers;
 pub mod texfollow;
 pub mod texlimit;
 pub mod texown;
+pub mod transfer;
 pub mod upload;
 pub mod upload_rows;
 pub mod view_formats;
