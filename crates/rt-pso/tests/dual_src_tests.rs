@@ -78,10 +78,6 @@ fn refuses_with_the_c_texts() {
         dual_src(&module(&[1], Some(1))).unwrap_err(),
         "already has Index 1 output"
     );
-    assert_eq!(
-        dual_src(&module(&[1], Some(0))).unwrap_err(),
-        "Location 1 output already has Index decoration"
-    );
     let mut m = module(&[1], None);
     let i = m
         .windows(4)
@@ -125,4 +121,37 @@ fn preserves_an_explicit_primary_index() {
 
     m[at + 3] = 1;
     assert_eq!(dual_src(&m).unwrap_err(), "already has Index 1 output");
+}
+
+#[test]
+fn promotes_the_secondary_index_zero_in_place_in_either_order() {
+    let mut m = module(&[1], Some(0));
+    let at = m
+        .iter()
+        .position(|&op| op == (4 << 16) | OP_DECORATE)
+        .unwrap();
+    m.splice(
+        at..at,
+        [ins(15, &[4, 1, 0x6e69_616d, 0, 20, 21]), ins(16, &[1, 7])].concat(),
+    );
+    let loc = m
+        .windows(4)
+        .position(|x| x == [(4 << 16) | OP_DECORATE, 21, 30, 1])
+        .unwrap();
+    for _ in 0..2 {
+        modules::validate(&m, "vulkan1.1");
+        let o = dual_src(&m).unwrap();
+        modules::validate(&o, "vulkan1.1");
+        assert_eq!(o.len(), m.len());
+        assert!(
+            o.windows(4)
+                .any(|x| x == [(4 << 16) | OP_DECORATE, 21, 30, 0])
+        );
+        assert!(
+            o.windows(4)
+                .any(|x| x == [(4 << 16) | OP_DECORATE, 21, 32, 1])
+        );
+        assert!(dual_src(&o).is_err());
+        m[loc..loc + 8].rotate_left(4);
+    }
 }
