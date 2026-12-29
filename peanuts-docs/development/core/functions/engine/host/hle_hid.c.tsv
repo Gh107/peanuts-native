@@ -10,3 +10,4 @@ function	style_for_player			moved	crates/rt-horizon/src/pads.rs::on	crates/rt-ho
 function	unsupported_players			moved	crates/rt-horizon/src/pads.rs::unsupported	crates/rt-horizon/src/pads.rs::a_fifth_controller_is_not_used_in_a_four_player_game	
 branch	if (p < 0 || p >= DM_PLAYERS || n <= 0)	motion_live_hist		gone			replaced by motion_source (p, for motion_live too) and motion_live_hist (n)
 branch	if (!motion_map_parse(&g_motion_map, pn_env_get("DM_MOTION_AXES")))	motion_env		moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_map	crates/rt-horizon/src/motion.rs::a_malformed_map_is_the_identity	
+function	six_sample_live		f2835eca77	moved	crates/rt-horizon/src/motion_sample.rs::state	crates/rt-horizon/src/motion_sample.rs::a_live_motion_is_reported_and_a_shake_adds_to_it
