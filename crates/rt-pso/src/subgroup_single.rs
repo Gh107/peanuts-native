@@ -123,25 +123,21 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     }
     // A built-in that stays keeps the capabilities its decoration needs.
     keep_sg |= bi_keep.contains(&true);
-    if t_u32 == 0 {
-        return Err("no 32-bit unsigned type".into());
-    }
-
-    let mut fresh = || -> Result<u32, String> {
-        let id = nb;
-        nb = nb.checked_add(1).ok_or("out of memory")?;
+    // Reserve each constant on first use. Copy-only rewrites need no
+    // declarations, even when the scope is a signed integer.
+    fn fresh(nb: &mut u32) -> Result<u32, String> {
+        let id = *nb;
+        *nb = nb.checked_add(1).ok_or("out of memory")?;
         Ok(id)
-    };
-    let mk_v4 = if t_v4u != 0 { 0 } else { fresh()? };
-    let mk_bool = if t_bool != 0 { 0 } else { fresh()? };
-    if t_v4u == 0 {
-        t_v4u = mk_v4;
     }
-    if t_bool == 0 {
-        t_bool = mk_bool;
+    fn constant(id: &mut u32, nb: &mut u32) -> Result<u32, String> {
+        if *id == 0 {
+            *id = fresh(nb)?;
+        }
+        Ok(*id)
     }
-    // uint 0, uint 1, uvec4(0), uvec4(1, 0, 0, 0), true
-    let (c0, c1, cv0, cv1, ctrue) = (fresh()?, fresh()?, fresh()?, fresh()?, fresh()?);
+    let (mut c0, mut c1, mut cv0, mut cv1, mut ctrue) = (0, 0, 0, 0, 0);
+    let mut declarations = 0;
 
     let mut o = Vec::new();
     o.try_reserve_exact(nw + 32).map_err(|_| "out of memory")?;
@@ -212,39 +208,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
         }
 
         if i == first_fn {
-            if mk_bool != 0 {
-                o.extend_from_slice(&[(2 << 16) | OP_TYPE_BOOL, mk_bool]);
-            }
-            if mk_v4 != 0 {
-                o.extend_from_slice(&[(4 << 16) | OP_TYPE_VECTOR, mk_v4, t_u32, 4]);
-            }
-            o.extend_from_slice(&[
-                (4 << 16) | OP_CONSTANT,
-                t_u32,
-                c0,
-                0,
-                (4 << 16) | OP_CONSTANT,
-                t_u32,
-                c1,
-                1,
-                (7 << 16) | OP_CONSTANT_COMPOSITE,
-                t_v4u,
-                cv0,
-                c0,
-                c0,
-                c0,
-                c0,
-                (7 << 16) | OP_CONSTANT_COMPOSITE,
-                t_v4u,
-                cv1,
-                c1,
-                c0,
-                c0,
-                c0,
-                (3 << 16) | OP_CONSTANT_TRUE,
-                t_bool,
-                ctrue,
-            ]);
+            declarations = o.len();
         }
 
         if i >= first_fn {
@@ -280,15 +244,15 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                 && (bi[ins[3] as usize] != 0 || chain[ins[3] as usize] != 0)
             {
                 let src = ins[3] as usize;
-                let v = if chain[src] != 0 {
-                    if chain[src] == 2 { c1 } else { c0 }
-                } else if bi[src] & 4 != 0 {
-                    if bi[src] & 3 == 2 { cv1 } else { cv0 }
-                } else if bi[src] & 3 == 2 {
-                    c1
-                } else {
-                    c0
+                let kind = if chain[src] != 0 { chain[src] } else { bi[src] };
+                let slot = match kind {
+                    1 => &mut c0,
+                    2 => &mut c1,
+                    5 => &mut cv0,
+                    6 => &mut cv1,
+                    _ => unreachable!(),
                 };
+                let v = constant(slot, &mut nb)?;
                 o.extend_from_slice(&[(4 << 16) | OP_COPY_OBJECT, ins[1], ins[2], v]);
                 changed = true;
                 i += len;
@@ -306,7 +270,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                 }
                 let (rt, r) = (ins[1], ins[2]);
                 let v = match op {
-                    OP_GNU_ELECT | OP_GNU_ALL_EQUAL => ctrue,
+                    OP_GNU_ELECT | OP_GNU_ALL_EQUAL => constant(&mut ctrue, &mut nb)?,
                     OP_GNU_ALL
                     | OP_GNU_ANY
                     | OP_GNU_BROADCAST
@@ -324,7 +288,9 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                         if len < 5 || rt != t_v4u {
                             return Err("a ballot of an unexpected type".into());
                         }
-                        let tmp = fresh()?;
+                        let tmp = fresh(&mut nb)?;
+                        let c0 = constant(&mut c0, &mut nb)?;
+                        let c1 = constant(&mut c1, &mut nb)?;
                         o.extend_from_slice(&[
                             (6 << 16) | OP_SELECT,
                             t_u32,
@@ -354,10 +320,10 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                         // Only lane zero participates. An exclusive scan has no
                         // previous lanes. Reduce and inclusive scan count bit 0.
                         if !inverse && ins[4] == 2 {
-                            c0
+                            constant(&mut c0, &mut nb)?
                         } else {
-                            let word = fresh()?;
-                            let bit = if inverse { fresh()? } else { r };
+                            let word = fresh(&mut nb)?;
+                            let bit = if inverse { fresh(&mut nb)? } else { r };
                             o.extend_from_slice(&[
                                 (5 << 16) | OP_COMPOSITE_EXTRACT,
                                 t_u32,
@@ -368,7 +334,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                                 t_u32,
                                 bit,
                                 word,
-                                c1,
+                                constant(&mut c1, &mut nb)?,
                             ]);
                             if inverse {
                                 o.extend_from_slice(&[
@@ -376,7 +342,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                                     t_bool,
                                     r,
                                     bit,
-                                    c0,
+                                    constant(&mut c0, &mut nb)?,
                                 ]);
                             }
                             changed = true;
@@ -397,6 +363,48 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
         i += len;
     }
 
+    if cv0 != 0 || cv1 != 0 {
+        constant(&mut c0, &mut nb)?;
+        if cv1 != 0 {
+            constant(&mut c1, &mut nb)?;
+        }
+    }
+    if c0 != 0 || c1 != 0 || ctrue != 0 {
+        if (c0 != 0 || c1 != 0) && t_u32 == 0 {
+            return Err("no 32-bit unsigned type".into());
+        }
+        let mut defs = Vec::with_capacity(32);
+        if ctrue != 0 {
+            if t_bool == 0 {
+                t_bool = fresh(&mut nb)?;
+                defs.extend([(2 << 16) | OP_TYPE_BOOL, t_bool]);
+            }
+            defs.extend([(3 << 16) | OP_CONSTANT_TRUE, t_bool, ctrue]);
+        }
+        if (cv0 != 0 || cv1 != 0) && t_v4u == 0 {
+            t_v4u = fresh(&mut nb)?;
+            defs.extend([(4 << 16) | OP_TYPE_VECTOR, t_v4u, t_u32, 4]);
+        }
+        for (id, value) in [(c0, 0), (c1, 1)] {
+            if id != 0 {
+                defs.extend([(4 << 16) | OP_CONSTANT, t_u32, id, value]);
+            }
+        }
+        for (id, first) in [(cv0, c0), (cv1, c1)] {
+            if id != 0 {
+                defs.extend([
+                    (7 << 16) | OP_CONSTANT_COMPOSITE,
+                    t_v4u,
+                    id,
+                    first,
+                    c0,
+                    c0,
+                    c0,
+                ]);
+            }
+        }
+        o.splice(declarations..declarations, defs);
+    }
     o[3] = nb;
     Ok((o, changed))
 }
