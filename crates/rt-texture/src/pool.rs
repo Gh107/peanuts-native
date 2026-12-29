@@ -364,6 +364,38 @@ impl Reads {
         self.ring[k].ids
     }
 
+    /// Walk a completed bitmap only up to the smaller of the submitted and
+    /// current tables. Tail submissions may copy the whole bitmap even for a
+    /// small pool. ID zero is reserved and padding is never a texture ID.
+    pub fn reported_ids<'a>(
+        &self,
+        k: usize,
+        slots: u32,
+        words: &'a [u32],
+    ) -> impl Iterator<Item = u32> + use<'a> {
+        let limit = slots.min(self.submitted_ids(k));
+        words
+            .iter()
+            .take(limit.div_ceil(32) as usize)
+            .enumerate()
+            .flat_map(move |(i, &word)| {
+                let base = i as u32 * 32;
+                let bits = (limit - base).min(32);
+                let mut left = word & (u32::MAX >> (32 - bits));
+                if base == 0 {
+                    left &= !1;
+                }
+                std::iter::from_fn(move || {
+                    if left == 0 {
+                        return None;
+                    }
+                    let id = base + left.trailing_zeros();
+                    left &= left - 1;
+                    Some(id)
+                })
+            })
+    }
+
     /// Place `k` was looked through.
     pub fn free(&mut self, k: usize) {
         self.ring[k].ids = 0;

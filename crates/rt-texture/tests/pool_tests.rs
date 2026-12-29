@@ -161,3 +161,25 @@ fn feedback_remembers_the_exact_id_bound_across_ring_reuse() {
     assert_eq!(reads.submitted_ids(a), READS_BYTES * 8);
     assert_eq!(reads.submitted_ids(b), 64);
 }
+
+#[test]
+fn reported_ids_respect_submission_and_current_slots_across_word_edges() {
+    let mut reads = Reads::new();
+    let words = [u32::MAX, 0x8000_0003, 0x8000_0001];
+    for submitted in [1, 31, 32, 33, 63, 64, 65, u32::MAX] {
+        let (k, _) = reads.place(42, submitted).unwrap();
+        for current in [0, 1, 31, 32, 33, 63, 64, 65, 96, 128] {
+            let expected: Vec<u32> = (1..96)
+                .filter(|&id| {
+                    id < current.min(submitted) && words[id as usize / 32] & (1 << (id % 32)) != 0
+                })
+                .collect();
+            assert_eq!(
+                reads.reported_ids(k, current, &words).collect::<Vec<_>>(),
+                expected
+            );
+        }
+        reads.free(k);
+        assert_eq!(reads.reported_ids(k, 96, &words).next(), None);
+    }
+}
