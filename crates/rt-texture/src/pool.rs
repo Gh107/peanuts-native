@@ -298,8 +298,8 @@ const MADE: u8 = 4;
 #[derive(Clone, Copy, Debug, Default)]
 struct Copied {
     fence: u64,
-    /// 0: this place is free.
-    bytes: u32,
+    /// Exclusive ID bound at submission time. Zero marks a free place.
+    ids: u32,
 }
 
 /// The IDs shaders read through the pool.
@@ -322,7 +322,7 @@ impl Reads {
     pub const fn new() -> Self {
         Reads {
             marks: Vec::new(),
-            ring: [Copied { fence: 0, bytes: 0 }; READS_RING],
+            ring: [Copied { fence: 0, ids: 0 }; READS_RING],
             taken: 0,
             put_off: 0,
             read: 0,
@@ -342,25 +342,31 @@ impl Reads {
     /// The submission `fence` read the pool, which has `ids` texture IDs: the place of the ring its bitmap goes to, and how
     /// many bytes of it. None: every place waits for the host, the bits stay for the next submission's copy.
     pub fn place(&mut self, fence: u64, ids: u32) -> Option<(usize, u32)> {
-        let bytes = (ids.div_ceil(32) * 4).min(READS_BYTES);
-        let free = self.ring.iter().position(|c| c.bytes == 0);
-        let Some(k) = free.filter(|_| bytes != 0) else {
+        let ids = ids.min(POOL_IDS);
+        let free = self.ring.iter().position(|c| c.ids == 0);
+        let Some(k) = free.filter(|_| ids != 0) else {
             self.put_off += 1;
             return None;
         };
-        self.ring[k] = Copied { fence, bytes };
-        Some((k, bytes))
+        self.ring[k] = Copied { fence, ids };
+        Some((k, ids.div_ceil(32) * 4))
     }
 
     /// The bytes that place `k` holds of a submission the GPU is done with, if it does.
     pub fn arrived(&self, k: usize, done: u64) -> Option<u32> {
         let c = self.ring[k];
-        (c.bytes != 0 && c.fence <= done).then_some(c.bytes)
+        (c.ids != 0 && c.fence <= done).then_some(c.ids.div_ceil(32) * 4)
+    }
+
+    /// Bits above the last registered ID in the final word do not belong to this submission.
+    /// The registry can grow before the copy arrives, even past the end of that word.
+    pub fn submitted_ids(&self, k: usize) -> u32 {
+        self.ring[k].ids
     }
 
     /// Place `k` was looked through.
     pub fn free(&mut self, k: usize) {
-        self.ring[k].bytes = 0;
+        self.ring[k].ids = 0;
         self.taken += 1;
     }
 

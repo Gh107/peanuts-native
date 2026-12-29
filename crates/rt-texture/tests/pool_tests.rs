@@ -144,3 +144,20 @@ fn a_bitmap_waits_for_a_free_place_and_for_its_fence() {
     assert!(line.contains(" 1 readbacks (2 put off"), "{line}");
     assert_eq!(r.report(), None);
 }
+
+#[test]
+fn feedback_remembers_the_exact_id_bound_across_ring_reuse() {
+    let mut reads = Reads::new();
+    let (a, bytes) = reads.place(10, 33).unwrap();
+    let (b, other) = reads.place(11, 64).unwrap();
+    assert_eq!((bytes, other), (8, 8));
+    assert_eq!(reads.arrived(a, 10), Some(8));
+    assert_eq!(reads.arrived(b, 10), None);
+    assert_eq!(reads.submitted_ids(a), 33);
+    assert_eq!(reads.submitted_ids(b), 64);
+    reads.free(a);
+    assert_eq!(reads.submitted_ids(a), 0);
+    assert_eq!(reads.place(12, u32::MAX), Some((a, READS_BYTES)));
+    assert_eq!(reads.submitted_ids(a), READS_BYTES * 8);
+    assert_eq!(reads.submitted_ids(b), 64);
+}
