@@ -4,8 +4,9 @@
 mod blocks;
 mod dnca;
 mod manifest;
+mod pipeline;
 mod replay;
-mod sha256;
+type Worker = unsafe extern "C" fn(Handle, u64, *mut u8, usize) -> i32;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ struct SnapshotInput {
     display_version: Option<String>,
     metadata: Display,
     npdm: Option<Vec<u8>>,
+    digests: Vec<u8>,
 }
 use std::{
     collections::HashSet,
@@ -238,6 +240,7 @@ impl Source {
             let (cid, build_id) = dnca::snapshot(out, app_id, &pkg, trees, control)?;
             snapshots.push(SnapshotInput {
                 npdm,
+                digests: std::mem::take(&mut out.digests),
                 program_id,
                 snapshot_type: kind,
                 numeric_version: pkg.version,
@@ -264,9 +267,23 @@ unsafe extern "C" fn pn_nx_write_native(
     len: usize,
     total: *mut i64,
 ) -> i32 {
+    // Older importers provide a single-threaded callback only.
+    unsafe { pn_nx_write_native_v2(source, path, why, len, total, None) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pn_nx_write_native_v2(
+    source: *const Source,
+    path: *const c_char,
+    why: *mut c_char,
+    len: usize,
+    total: *mut i64,
+    worker: Option<Worker>,
+) -> i32 {
     let result = ffi::guard(|| {
         let path = Path::new(unsafe { CStr::from_ptr(path) }.to_str().map_err(invalid)?);
         let mut out = blocks::Output::new(path)?;
+        out.worker = worker;
         // Set the importer's byte counter before any payload reads.
         let input =
             unsafe { &*source }.stream_snapshots(&mut out, |n| unsafe { total.write(n) })?;

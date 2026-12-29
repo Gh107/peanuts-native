@@ -2,9 +2,9 @@
 //! Encoded payload blocks use a bounded cache shared by the sections of one NCA.
 //! No encrypted headers, original signatures or BKTR dependencies are copied.
 use super::blocks::{BLOCK, Id, Member, Output, put32, put64};
-use super::sha256::Sha256;
 use super::{Package, Stream, Trees, invalid};
-use archives::{pfs0::pfs0_header, romfs::romfs_layout};
+use crate::nx::sha256::Sha256;
+use archives::{pfs0::pfs0_header, romfs::romfs_layout_aligned};
 use std::io::{self, Read};
 
 const SECTOR: u64 = 512;
@@ -20,7 +20,7 @@ pub(super) enum Part {
 }
 
 impl Part {
-    fn len(&self) -> u64 {
+    pub(super) fn len(&self) -> u64 {
         match self {
             Self::Source(n, _) | Self::Zero(n) => *n,
             Self::Bytes(b) => b.len() as u64,
@@ -88,7 +88,12 @@ impl Image {
         let mut ids = Vec::with_capacity(((self.len - head as u64) / BLOCK as u64) as usize);
         let mut nso = [0; 96];
         let mut pos = 0u64;
-        let table = self.hashes(padded, |mut chunk| {
+        let parallel = out.worker.zip(out.probe).filter(|_| {
+            padded
+                && self.len >= 1 << 20
+                && self.parts.iter().any(|p| matches!(p, Part::Source(..)))
+        });
+        let visit = |mut chunk: &[u8]| -> io::Result<()> {
             if let Some(at) = main {
                 let lo = pos.max(at);
                 let hi = (pos + chunk.len() as u64).min(at + 96);
@@ -111,7 +116,14 @@ impl Image {
                 }
             }
             Ok(())
-        })?;
+        };
+        let table = if let Some((worker, probe)) = parallel {
+            let (hashes, digests) = super::pipeline::stream(&self.parts, worker, probe, visit)?;
+            out.digests = digests;
+            hashes
+        } else {
+            self.hashes(padded, visit)?
+        };
         if &nso[..4] == b"NSO0" {
             *build = Some(nso[64..].try_into().unwrap());
         }
@@ -212,13 +224,31 @@ fn pfs(files: Files, out: &mut Output, build: &mut Option<Digest32>) -> io::Resu
 }
 
 fn romfs(mut files: Files, start: u64, out: &mut Output) -> io::Result<Section> {
-    let (prefix, order) = romfs_layout(&layout(&files)?);
+    // Only equal-size files can be duplicates. Align large candidates to
+    // the NCA block grid so identical interiors can share physical blocks.
+    // The block store still compares the entire payload before sharing.
+    let sizes = layout(&files)?;
+    let mut counts = std::collections::HashMap::new();
+    for &(_, size) in &sizes {
+        if size >= (2 * BLOCK) as u64 {
+            *counts.entry(size).or_insert(0usize) += 1;
+        }
+    }
+    let (prefix, order) = romfs_layout_aligned(&sizes, start, |size| {
+        if counts.get(&size).is_some_and(|&n| n > 1) {
+            BLOCK as u64
+        } else {
+            16
+        }
+    });
     if order.len() != files.len() {
         return Err(invalid("duplicate NX RomFS entry"));
     }
     let mut data = Image::bytes(prefix);
-    for i in order {
-        data.align(16);
+    for (i, at) in order {
+        if data.len < at {
+            data.push(Part::Zero(at - data.len));
+        }
         data.push(std::mem::replace(&mut files[i].1, Part::Zero(0)));
     }
     // Every IVFC hash level takes a whole number of NX blocks, so
@@ -296,13 +326,8 @@ fn content(out: &mut Output, kind: u8, id: u64, sections: Vec<Section>) -> io::R
             if !ids.is_empty() && used != 0 {
                 return Err(invalid("misaligned native NX blocks"));
             }
-            for (i, block) in ids.into_iter().enumerate() {
-                if i % 128 == 0 {
-                    out.poll()?;
-                }
-                out.with_block(block, &mut buf, false, |bytes| hash.update(bytes))?;
-                refs.push(block);
-            }
+            out.hash_blocks(&ids, &mut hash)?;
+            refs.extend(ids);
         } else {
             let mut offset = 0;
             while offset < part.len() {
