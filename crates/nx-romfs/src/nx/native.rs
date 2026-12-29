@@ -3,12 +3,12 @@
 //! exact RequiredBase dependency determine which sections to mount.
 use super::{Entry, LogicalFile, ReadAt, Store, Stored, invalid};
 use crate::nx::format::{Snapshot, SnapshotType as Kind};
+use crate::nx::sha256::Sha256;
 use archives::nx::{
     direct::romfs_files,
     nca::{FS_PFS0, FS_ROMFS, Nca},
     titles::{TitleKind, parse_cnmt},
 };
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io, sync::Arc};
 
 type Identity = [u8; 32];
@@ -245,21 +245,40 @@ impl Catalog {
                     .checked_add(size)
                     .filter(|&end| end <= source.len)
                     .ok_or_else(|| invalid("native NX file exceeds section"))?;
-                // NX hashes whole NCAs. The existing package ABI requires a
-                // SHA-256 per logical file, including files spanning BKTR runs.
-                let mut hash = Sha256::new();
-                let mut pos = offset;
-                while pos < end {
-                    let k = (end - pos).min(scratch.len() as u64) as usize;
-                    source.read_at(pos, &mut scratch[..k])?;
-                    hash.update(&scratch[..k]);
-                    pos += k as u64;
-                }
+                // The catalog is covered by the archive's SHA-256. Only
+                // consume a hint matching both the file extent and snapshot.
+                // Normal slice CRCs are still verified on every data read.
+                let cached = if tree == "romfs" && s.base.is_none() {
+                    // RomFS file offsets include the preceding IVFC levels.
+                    // The writer records offsets relative to the RomFS header.
+                    let origin = n.sections[sec].as_ref().unwrap().data_off;
+                    offset.checked_sub(origin).and_then(|start| {
+                        s.hashes
+                            .binary_search_by_key(&(start, size), |&(at, len, _)| (at, len))
+                            .ok()
+                            .map(|i| s.hashes[i].2)
+                    })
+                } else {
+                    None
+                };
+                let digest = if let Some(digest) = cached {
+                    digest
+                } else {
+                    let mut hash = Sha256::new();
+                    let mut pos = offset;
+                    while pos < end {
+                        let k = (end - pos).min(scratch.len() as u64) as usize;
+                        source.read_at(pos, &mut scratch[..k])?;
+                        hash.update(&scratch[..k]);
+                        pos += k as u64;
+                    }
+                    hash.finalize()
+                };
                 out.push(LogicalFile {
                     path: format!("{tree}/{path}"),
                     size,
                     offset,
-                    digest: hash.finalize().into(),
+                    digest,
                     source: source.clone(),
                 });
             }
