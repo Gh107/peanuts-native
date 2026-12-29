@@ -364,6 +364,16 @@ fn pn_env_get(key: &str) -> Option<&'static CStr> {
     (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) })
 }
 
+/// Clock-poll backoff is opt-in and fixed for the lifetime of the game.
+pub fn yield_clock_mode() -> u32 {
+    static MODE: OnceLock<u32> = OnceLock::new();
+    *MODE.get_or_init(|| match pn_env_get("DM_YIELD_CLOCK").map(CStr::to_bytes) {
+        Some(b"1") => 1,
+        Some(b"2") => 2,
+        _ => 0,
+    })
+}
+
 /// `DM_DETCLOCK`, read once: the guest clock's step per present in ns, 0 without it (`rt-horizon` `host_os`).
 pub fn det_clock_step() -> u64 {
     unsafe extern "C" {

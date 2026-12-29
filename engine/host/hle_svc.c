@@ -953,7 +953,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     // GetSystemTick: the tick in x0, as Horizon and libnx's svcGetSystemTick have it (no Result). x0 used to be 0 (the SDK reads cntpct_el0 instead, a gate):
     // a hook module's libnx seeds its random from this svc, so every pick of free address space was the same one, and its retry loop never ended (exlaunch)
     // gated by g_hook_pack: every other run keeps x0 = 0 (Result) and the tick in x1, as before
-    case 0x1E: guest_clock_read_wait(); regs[1] = guest_ticks(); regs[0] = g_hook_pack ? regs[1] : 0; return 0;
+    case 0x1E: guest_clock_read_wait(); regs[1] = guest_ticks_given(); regs[0] = g_hook_pack ? regs[1] : 0; return 0;
     case 0x27: {  // OutputDebugString(str, len)
         if (g_flag.dbg) fprintf(stderr, "[guest] %.*s\n", (int)regs[1], (char *)regs[0]);
         regs[0] = 0; return 0;

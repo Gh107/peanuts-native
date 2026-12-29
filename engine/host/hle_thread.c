@@ -1,13 +1,5 @@
 // Thread and synchronization SVCs of the Horizon kernel, implemented natively: each guest thread = one host pthread, running on the guest stack given by the SDK.
-// The SDK's nn::os runs as is; only the "kernel" underneath it is replaced by the host:
-//   Threads    0x08 CreateThread 0x09 StartThread 0x0A ExitThread 0x0B SleepThread 0x0C/0x0D priority 0x0E/0x0F core mask
-//              0x10 GetCurrentProcessorNumber 0x25 GetThreadId 0x19 CancelSynchronization
-//   Locks      0x1A ArbitrateLock 0x1B ArbitrateUnlock (tag word = owner handle | 0x40000000 has waiters)
-//   Condition  0x1C WaitProcessWideKeyAtomic 0x1D SignalProcessWideKey
-//   Address    0x34 WaitForAddress 0x35 SignalToAddress
-//   Events     0x45 CreateEvent 0x11 SignalEvent 0x12 ClearEvent 0x17 ResetSignal 0x18 WaitSynchronization 0x16 CloseHandle
-// Semantics follow the public Horizon kernel behavior (KConditionVariable / KAddressArbiter / KSynchronization of Atmosphère mesosphère).
-// All waits hang on one global lock G, with one condition variable per thread; correctness first, performance to be measured later.
+// G protects wait registration and wakeup, with one condition variable per thread.
 #include "dm.h"
 #include "../include/pn_rt_env.h"
 #include "../include/pn_scheduler.h"
@@ -87,6 +79,7 @@ typedef struct thr {
     uint64_t nsvc;             // SVC count (for the state dump)
     uint64_t nyield, nyield_seen, nbackoff, nbackoff_seen;   // Yields (SleepThread 0/-1/-2) and those the back-off turned into short sleeps, with both counts at the last power report (dm_yield_top)
     uint64_t nspin, nspin_seen, spin_site; const char *spin_mod;   // Spin wait passes (dm_spin_wait; those that yield count in nyield too) and where the last one was
+    PnClockPoll clock_poll;
     PnYieldWait ywait;         // this thread's run of yields and short timed waits, its spin wait and the period of its long waits (crates/rt-scheduler yield_wait.rs)
     uint64_t ychk_ns; int ychk_idle;   // when yield_others_idle last looked and what it found
     _Atomic uint64_t ypoll_until;   // this thread waits in a run of yields (or a spin gate) until about then: yield_others_idle does not count it as busy
@@ -120,12 +113,9 @@ static thr_t *g_all;
 int pn_in_host_work(void) { return dm_host_work; }   // the calling thread is inside host work (dm.h; the count is defined in nvn_present.c): rt-horizon/src/host_os/guest_clock.rs asks
 static _Atomic uint64_t g_preempt_n, g_preempt_ns;   // same-core handoffs: count and total wait (svc_thread)
 static int g_core_preempt;   // also check already-runnable peers after every thread SVC (profile / DM_CORE_PREEMPT=1)
-// DM_CORE_PREEMPT=lock (restart; experiment): the threads of one core take turns as on Horizon, where two threads of a core never run at the same moment and a running
-// thread gives its core up only where it blocks. A guest thread whose affinity is one core holds that core's lock while it runs guest code: taken when it enters guest code and
-// when an SVC returns, given up when an SVC is entered (the gate: where a thread blocks, sleeps or yields). Threads whose mask allows several cores run free. A native HLE wait
-// gives it up too; the lock is taken again at the thread's next SVC exit (taking it at the wait's end would order it after the HLE's own mutex)
-// A ticket lock (first come, first served): a thread that gives its core up at an SVC and takes it again on the way out queues behind the threads already waiting, as a
-// yield hands the core to the others on Horizon. A plain mutex let the giver take it straight back: Xenoblade's resource_creater ran 100 ms on core 0 while the main thread waited
+// DM_CORE_PREEMPT=lock gives each pinned core a FIFO ticket lock. A thread drops it on entry to an SVC
+// or a native HLE wait, and reacquires it at SVC exit, outside HLE mutexes. A plain mutex allowed the
+// yielder to take the core straight back for 100 ms in Xenoblade. Multi-core threads run free.
 static int g_core_lock = -1;
 // A thread of higher priority (a lower number) that waits for its core preempts the holder, as on Horizon: it signals the holder (SIGURG), whose handler, when the holder is
 // in guest code, gives the core up and queues for it again. In host code (an HLE function, which may hold host locks) the holder is not stopped; the waiter signals again
@@ -181,10 +171,8 @@ void dm_core_excl_set(int held) { dm_core_excl_held = held; }
 void (*dm_core_excl_release)(void);
 uint64_t dm_thread_id_self(void) { thr_t *t = pthread_getspecific(g_keythr); return t ? t->id : 0; }
 
-// Horizon's per-core priority ordering: a woken higher-priority thread pinned to
-// the caller's core runs until it blocks before the signalling thread continues.
-// See peanuts-docs/reference/threads.md, "Same-core wake handoffs", for the movie lifetime failure this prevents.
-// svc_thread calls it after waking such a thread. Wait for guest blocking, not a host dispatch snapshot or a wall-clock deadline: neither establishes that the work has finished.
+// Wait for a higher-priority peer on this core to block, regardless of host scheduling or elapsed time.
+// See peanuts-docs/reference/threads.md, "Same-core wake handoffs".
 void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t) { t->host_owned = 1; core_lock_give(t); } }   // core lock
 // Holding G. wake() clears wkind before the pthread resumes; it must already count as runnable in that window, even if Mach still reports WAITING / STOPPED.
 // Explicit host GPU work and contended native codec locks do not occupy a guest core. Ordinary host dispatch delays and HLE calls do, until a guest wait / sleep / exit or a service request (dm_thread_service_request) says otherwise.
@@ -234,12 +222,9 @@ void dm_thread_service_connect(void) {
     }
     usleep(200);
 }
-// A file system call is a request to fsp-srv on Horizon: svcSendSyncRequest blocks the caller until the service replies, and a lower-priority thread of its core runs meanwhile (ported from nxnative 411223c6).
-// The host answers in the caller's own thread, so without this the caller never gives up its core and its waker stays held until it blocks or exits. Digimon Story Cyber Sleuth's
-// save manager (main+0x16cdf0 and its neighbours) sets its busy flag after StartThread returns, and its priority-38 worker clears it last thing: on Horizon the worker's first request lets
-// the priority-44 main thread set the flag long before the worker ends. Held until the worker exited, main set the flag afterwards, for good, and every later slot read was refused.
-// The first request of a started thread also waits until its starter is back in guest code, then for about a service round trip; only that time gives this order on Horizon
-// too. The wait is bounded: the starter may itself wait for a peer that needs this thread, and it is no error for this thread to go first
+// A synchronous file request yields the caller's core while fsp-srv replies (nxnative 411223c6).
+// On its first request, briefly let the starter return to guest code. Otherwise Digimon's worker can
+// clear the busy flag before main sets it. Bound the wait since the starter may need this thread.
 #define SERVICE_START_WAIT_NS 5000000
 #define SERVICE_ROUND_TRIP_NS 200000
 // native-wait pause context and enter/leave helpers.
@@ -398,15 +383,9 @@ static void guest_lock(uint64_t *regs, int param) {
 }
 __attribute__((constructor)) static void guest_lock_attach(void) { gate_obs_set(OBS_GUEST_LOCK, guest_lock); }
 
-// The peers a handoff waits for are the ones it made runnable, not every runnable higher-priority thread of the core. The host runs a
-// lower-priority thread beside busy higher-priority threads of its core all the time (it has no per-core scheduler; core_preempt aside),
-// and waiting for those threads at a wake had no bound: Tears of the Kingdom's BootupBackgroundWorkThread (priority 58) waited at each
-// wake for its core's busy loaders and workers (issue #247: black screen, no texture loaded), and Donkey Kong Country: Tropical Freeze's
-// priority-58 job thread for threads that poll with short sleeps (issue #259). all = 1 (core_preempt): every runnable higher-priority peer
-// A caller whose affinity mask allows another core does not wait: Horizon's scheduler moves a preempted thread to another core of its mask that runs nothing of higher
-// priority (Mesosphere's KScheduler migrates suggested threads), and the host never counts peers the wake did not make runnable as busy. Batman: Arkham Knight's job workers
-// (priority 43, mask 0x5) finish a job and signal the main thread (priority 29, core 0), which then spin-waits for the next two jobs it hands them; waiting for it to block
-// left both workers in this loop for good, and the game stopped presenting as New Story loaded
+// Wait only for peers this call made runnable unless core_preempt asks for all. Unrelated busy loaders
+// and polling threads can keep the waker blocked forever (#247, #259). A migratable caller does not wait:
+// Batman's two workers (mask 0x5) must continue while the core-0 main thread waits for their next jobs.
 int dm_yield_to_core_peers(int all) {
     thr_t *self = pthread_getspecific(g_keythr); if (!self) return 0;
     uint64_t bit = 1ull << (self->core & 63); int waited = 0;
@@ -591,12 +570,9 @@ static void lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
     { thr_t *self = pthread_getspecific(g_keythr); if (self) self->nmade++; }   // a waiter moved to the mutex's queue counts for the signaller's SVC history too
 }
 
-// ArbitrateLock's short spin (PN_LOCK_SPIN=<µs>, off by default, at most 200; GitHub issue #392). On Horizon an unlock hands the lock to a waiter and
-// the kernel switches to it at once; here the waiter sleeps on its condition variable, and every handoff costs a host wake-up. Threads that pass one lock back and
-// forth queue up behind that: EA SPORTS FC 27's Job threads make 1,500-2,500 ArbitrateLock calls a second in a match, about 90 % of them sleep, with stalls of
-// 200-340 ms. While the owner is on a core (in guest code or in a host call such as NVN), the caller watches the lock word; when it changes, the SVC returns 0
-// without the lock and the SDK's lock loop reads the word again and retries (checked by disassembly in FC 27's and Kirby and the Forgotten Land's sdk). The owner
-// word holds the owner's thread ID from SDK 22 on (thread.c guest_thread_set_id) and its handle before. Returns 1 when the word changed during the spin
+// PN_LOCK_SPIN (off by default, at most 200 us) avoids repeated host sleeps while the owner runs (#392).
+// If the lock word changes, return success without ownership so the SDK retries (FC 27, Kirby).
+// The owner is a handle before SDK 22 and a thread ID thereafter.
 __attribute__((weak)) uint64_t peanuts_lock_spin_ns(void) {   // (t_lockspin overrides it)
     static _Atomic int us = -1;
     int v = atomic_load_explicit(&us, memory_order_relaxed);
@@ -1369,7 +1345,11 @@ static int svc_thread_impl(int num, uint64_t *regs);
 // DM_SPIN is a comma list: 0 (the spin gate returns at once), poll=<µs>, backoff=0 (off)|<cap µs>[:<start µs>] (its cap and the run length after which it starts, default 250:2000), pace=0 (no yield pacing), sites=<0-4> (the yields one wait may loop over, default 4; 0: the last two only)
 // tests/test_yield_wait_old_c.py: begin
 static PnSpinRules g_spin_rules;
+static uint32_t g_yield_clock;
+extern uint32_t pn_guest_clock_mode(void) __attribute__((weak));
+extern void pn_guest_clock_reads(uint64_t *, uint64_t *) __attribute__((weak));
 static void spin_rules_read(void) {
+    if (pn_guest_clock_reads && pn_guest_clock_mode) g_yield_clock = pn_guest_clock_mode();
     PnSpinRules r = pn_sched_spin_rules(pn_env_get("DM_SPIN"));
     if (!r.cap_ns) LOG("DM_SPIN backoff=0: no back-off on repeated yields (plain sched_yield spin)");
     else if (r.backoff_set) LOG("DM_SPIN backoff: back off after %lld µs of repeated yields, sleeping at most %lld µs at a time", (long long)(r.start_ns / 1000), (long long)(r.cap_ns / 1000));
@@ -1384,7 +1364,6 @@ static const PnSpinRules *spin_rules(void) {
     return &g_spin_rules;
 }
 static _Atomic uint64_t g_y_n, g_y_bo, g_y_early, g_y_paced, g_y_per, g_y_rep;   // yields, back-off sleeps, those taken before the start (no other guest thread busy), paced waits, the last learned period, the last report (yield_report)
-// sched_yield, or a short sleep (bo ns)
 static void yield_sleep(thr_t *me, uint64_t bo) {
     if (bo) { me->nbackoff++; atomic_fetch_add_explicit(&g_y_bo, 1, memory_order_relaxed); me->sleeping = 1; handoff_notify_unlocked(me); struct timespec ts = {0, (long)bo}; nanosleep(&ts, 0); me->sleeping = 0; }
     else sched_yield();
@@ -1420,7 +1399,10 @@ static void yield_report(thr_t *me, uint64_t now) {
 static void thr_yield(thr_t *me, const uint64_t *regs) {
     if (!me) { sched_yield(); return; }
     uint64_t y0 = now_ns();
-    PnYieldStep s = pn_sched_yield_begin(&me->ywait, spin_rules(), regs + 19, me->nsvc, y0);
+    const PnSpinRules *rules = spin_rules();
+    PnYieldClock clk = {.mode = g_yield_clock > 1 && dm_detclock_enabled() ? 1 : g_yield_clock};   // (a clock that moves by presents has no end to sleep to)
+    if (clk.mode) pn_guest_clock_reads(&clk.reads, clk.ticks);
+    PnYieldStep s = pn_sched_yield_begin(&me->ywait, rules, regs + 19, me->nsvc, y0, &clk);
     me->nyield++; atomic_fetch_add_explicit(&g_y_n, 1, memory_order_relaxed);
     if (s.ask_idle && yield_others_idle(me, y0)) {
         s = pn_sched_yield_idle(&me->ywait, spin_rules(), y0);
@@ -1461,6 +1443,23 @@ static void poll_wait_end(int64_t ns, int64_t r) {
     if (r == R_TIMEOUT) pn_sched_poll_timed_out(&me->ywait, now_ns()); else pn_sched_poll_woken(&me->ywait);
 }
 // tests/test_yield_wait_old_c.py: end
+void pn_clock_poll(uint64_t site, uint64_t *regs, int is_svc, uint64_t pc) {
+    const PnSpinRules *rules = spin_rules();
+    if (!g_yield_clock || !rules->cap_ns || dm_detclock_enabled()) return;
+    thr_t *me = pthread_getspecific(g_keythr);
+    if (!me) return;
+    PnYieldClock clock = { .mode = g_yield_clock };
+    pn_guest_clock_reads(&clock.reads, clock.ticks);
+    uint64_t ns = pn_sched_clock_poll(&me->clock_poll, rules, &clock, regs, site, me->nsvc, is_svc, now_ns());
+    if (ns) {
+        // A raw counter read needs a gate frame only when sleeping. GetSystemTick already has one.
+        if (!is_svc) thr_svc_enter(regs, pc);
+        me->nyield++;
+        yield_sleep(me, ns);
+        if (!is_svc) thr_svc_leave();
+        me->clock_poll.ret = now_ns();
+    }
+}
 // The threads that yielded or passed through spin waits most since the last call (the power line every 300 frames, nvn_present.c): "handle name N (back-off sleeps M)", at most two,
 // N the yields (spin wait passes that yielded among them), with the spin wait passes and the last one's site ("; spin passes K, last at main+0x…")
 void dm_yield_top(char *out, size_t n) {
@@ -1546,6 +1545,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     { thr_t *me = pthread_getspecific(g_keythr); if (me) { me->last_svc = num; me->last_lr = regs[30]; me->nsvc++; me->svcs[me->nsvcs++ & 7] = (uint8_t)num; } }
     if (g_flag.thr && num != 0x0B) { thr_t *me = pthread_getspecific(g_keythr); LOG("[%#x] svc %#x x0=%#llx x1=%#llx x2=%#llx x3=%#llx", me ? me->handle : 0, num, regs[0], regs[1], regs[2], regs[3]); }
     switch (num) {
+    case 0x1E: pn_clock_poll(regs[30], regs, 1, 0); return 0;   // hle_svc.c reads the tick after the wait
     case 0x08: {  // CreateThread(→w1 handle; x1 entry, x2 argument, x3 stack top, w4 priority, w5 core)
         int core = (int)regs[5] == -2 ? 0 : (int)regs[5];
         if (core < 0 || core > (dm_sdk_ounce() ? 5 : 3) || !((dm_sdk_ounce() ? PROC_CORES_OZ : PROC_CORES) >> core & 1)) { regs[0] = R_BAD_CORE; return 1; }   // Horizon: -1 and -3 too

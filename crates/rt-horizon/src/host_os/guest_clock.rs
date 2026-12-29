@@ -15,6 +15,7 @@ use super::{
 };
 use rt_config::env_store::det_clock_step;
 use rt_config::log::log;
+use std::cell::Cell;
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -81,6 +82,43 @@ pub extern "C" fn guest_ticks() -> u64 {
         guest_ns() / 32
     } else {
         guest_ns().wrapping_mul(12) / 625
+    }
+}
+
+// Only reads given to the guest count toward DM_YIELD_CLOCK. Host timestamps
+// must not turn an ordinary yield into a clock-poll backoff.
+thread_local! {
+    static READS: Cell<u64> = const { Cell::new(0) };
+    static TICKS: [Cell<u64>; 4] = const { [const { Cell::new(0) }; 4] };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_guest_clock_mode() -> u32 {
+    rt_config::env_store::yield_clock_mode()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn guest_ticks_given() -> u64 {
+    let value = guest_ticks();
+    if pn_guest_clock_mode() == 0 {
+        return value;
+    }
+    let i = READS.get();
+    TICKS.with(|ticks| ticks[i as usize & 3].set(value));
+    READS.set(i.wrapping_add(1));
+    value
+}
+
+/// # Safety
+/// The two outputs hold a count and four tick values, respectively.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_guest_clock_reads(reads: *mut u64, ticks: *mut u64) {
+    // SAFETY: the caller supplies both output areas.
+    unsafe {
+        reads.write(READS.get());
+        ticks
+            .cast::<[u64; 4]>()
+            .write(TICKS.with(|t| std::array::from_fn(|i| t[i].get())));
     }
 }
 

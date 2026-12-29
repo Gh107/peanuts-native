@@ -149,7 +149,8 @@ pub use watchdog::{
 pub use window_rate::{PnWindowRate, pn_sched_window_rate};
 pub use yield_sites::{PN_YIELD_SITES, PnYieldSites};
 pub use yield_wait::{
-    PnSpinRules, PnYieldStep, PnYieldWait, pn_sched_poll_begin, pn_sched_poll_timed_out,
-    pn_sched_poll_woken, pn_sched_spin_begin, pn_sched_spin_end, pn_sched_spin_rules,
-    pn_sched_yield_begin, pn_sched_yield_end, pn_sched_yield_idle,
+    PnClockPoll, PnSpinRules, PnYieldClock, PnYieldStep, PnYieldWait, pn_sched_clock_poll,
+    pn_sched_poll_begin, pn_sched_poll_timed_out, pn_sched_poll_woken, pn_sched_spin_begin,
+    pn_sched_spin_end, pn_sched_spin_rules, pn_sched_yield_begin, pn_sched_yield_end,
+    pn_sched_yield_idle,
 };

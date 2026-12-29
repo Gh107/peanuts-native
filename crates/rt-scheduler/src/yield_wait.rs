@@ -101,6 +101,17 @@
 //! for the short waits: at most 3 µs of guest work between two steps, and the yields' register test, with the return
 //! address and what is asked about.
 
+//!
+//! # Clock waits
+//!
+//! `DM_YIELD_CLOCK`, after nxnative's `thr_yield` and `clock_wait` (`dm/host/hle_thread.c`). A yield that follows another
+//! one with a guest read of the system counter in between waits for a time, not for another thread's handoff: from mode 1
+//! on such a wait has no 2 ms start and backs off at once. A loop that keeps the ticks it read in x19-x28 (Unreal's
+//! profiler: t0 = tick; yield; sum += tick - t0) looks like progress at every pass. The registers are therefore compared a
+//! second time with the last four ticks the guest was given left out: where nothing else moved the loop is a poll. It
+//! backs off as well, but no end is predicted for it, and a counter that moves beside the ticks is progress as before.
+//! Mode 2 also sleeps once to 150 µs before the learned end of a wait whose last three periods agree within 250 µs.
+
 use crate::yield_sites::{PN_YIELD_SITES, PnYieldSites};
 use std::ffi::{CStr, c_char};
 use std::fmt::Write;
@@ -118,6 +129,11 @@ const LEARN_NS: u64 = 1_000_000;
 const PERIOD_NS: std::ops::RangeInclusive<u64> = 2_000_000..=100_000_000;
 /// The sleeps keep this far from a learned deadline, on both sides.
 const PACE_GUARD_NS: u64 = 150_000;
+/// Periods this close together are the same to a clock wait.
+const CLOCK_SAME_NS: u64 = 250_000;
+/// What a tick the guest read counts as in a yield's registers.
+const TICK_MARK: u64 = 0x5449_434b_5449_434b;
+
 /// On Linux/Android, plain `sched_yield()` can park runnable worker threads for tens of milliseconds;
 /// after a short unmoved run, switch to a 10 us timed wait until normal back-off takes over.
 const SHORT_YIELD_AFTER_NS: u64 = 20_000;
@@ -257,6 +273,78 @@ pub unsafe extern "C" fn pn_sched_spin_rules(spec: *const c_char) -> PnSpinRules
     PnSpinRules::parse(unsafe { CStr::from_ptr(spec) }.to_bytes())
 }
 
+/// What a thread has read of the guest's system counter, and what `DM_YIELD_CLOCK` makes of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnYieldClock {
+    /// The thread's reads so far.
+    pub reads: u64,
+    /// The last four values it was given; 0: none.
+    pub ticks: [u64; 4],
+    /// 0: clock waits are yields as any other; 1: they back off from their start; 2: they also sleep to a learned end.
+    pub mode: u32,
+}
+
+/// A run of pure counter reads at one gate, as in nxnative dm_clock_poll.
+/// These loops have no SleepThread to drive the usual yielding back-off.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnClockPoll {
+    site: u64,
+    svc: u64,
+    sig: u64,
+    start: u64,
+    /// Time of the last return to the guest. Update again after sleeping.
+    pub ret: u64,
+    count: u32,
+    is_svc: bool,
+}
+
+/// Sleep duration in ns, zero for an ordinary read. Only a GetSystemTick
+/// gate increments the SVC count as part of the read.
+///
+/// # Safety
+/// x0 points to the guest's saved x0 through x30.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_sched_clock_poll(
+    poll: &mut PnClockPoll,
+    rules: &PnSpinRules,
+    clock: &PnYieldClock,
+    x0: *const u64,
+    site: u64,
+    svc: u64,
+    is_svc: bool,
+    now: u64,
+) -> u64 {
+    let follows = poll.site == site
+        && poll.is_svc == is_svc
+        && poll.svc.wrapping_add(is_svc as u64) == svc
+        && now.wrapping_sub(poll.ret) <= 10_000;
+    (poll.site, poll.is_svc, poll.svc, poll.ret) = (site, is_svc, svc, now);
+    if !follows || clock.mode == 0 || rules.cap_ns == 0 {
+        poll.count = 0;
+        return 0;
+    }
+    // Keep the frame pointer. Ignore only recent tick values in x19..x28.
+    let mut regs = unsafe { *x0.add(19).cast::<[u64; 11]>() };
+    for reg in &mut regs[..10] {
+        if *reg != 0 && clock.ticks.contains(reg) {
+            *reg = TICK_MARK;
+        }
+    }
+    let sig = signature(&regs);
+    if poll.count == 0 || poll.sig != sig {
+        (poll.sig, poll.start, poll.count) = (sig, now, 1);
+    } else {
+        poll.count = (poll.count + 1).min(16);
+    }
+    if poll.count < 16 {
+        0
+    } else {
+        rules.sleep(now.wrapping_sub(poll.start))
+    }
+}
+
 /// What a yield or a spin wait's pass does.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,6 +459,25 @@ pub struct PnYieldWait {
     paced_t0: u64,
     periods: u32,
     seen: PnYieldKind,
+    /// Clock waits: the clock reads and the SVC count at the last yield, and the run's yields with the ticks left out.
+    clock_reads: u64,
+    yield_svc: u64,
+    tick_sites: PnYieldSites,
+    /// This run has slept to a predicted end; when that sleep returned (0: no yield since), and how much earlier than
+    /// learned the next one ends, after one that may have been late.
+    predicted: bool,
+    woke: u64,
+    early: u64,
+}
+
+/// What the clock says of a yield.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClockYield {
+    No,
+    /// The wait's registers stay.
+    Stable,
+    /// Only ticks moved in them.
+    Ticks,
 }
 
 /// The registers a loop keeps while it waits, as one number.
@@ -395,6 +502,7 @@ impl PnYieldWait {
         regs: &[u64; 10],
         svc: u64,
         now: u64,
+        clock: &PnYieldClock,
     ) -> PnYieldStep {
         self.after_ask(now);
         let sig = signature(regs);
@@ -405,8 +513,12 @@ impl PnYieldWait {
         let new = rules.sites == 0 || self.sites.moved(same_run, sig, rules.sites);
         let further = same_run && self.sig != sig && self.sig2 != sig;
         let moved = further && (new || self.worked);
+        let kind = self.clock_yield(clock, regs, sig, svc, same_run, moved);
+        let ticks = kind == ClockYield::Ticks;
+        let (further, moved) = (further && !ticks, moved && !ticks);
         self.seen.note(regs, same_run, moved, work, now);
         if !same_run || further {
+            self.prediction_ends();
             // the last run ended at the last yield's return; pacing learns from waits that a yield began
             if self.t0_two == self.t0_yield && self.ret >= self.t0_two.wrapping_add(LEARN_NS) {
                 self.learn();
@@ -427,6 +539,9 @@ impl PnYieldWait {
             return PnYieldStep::default();
         }
         let run = now.wrapping_sub(self.t0);
+        if kind != ClockYield::No && rules.cap_ns != 0 {
+            return self.clock_step(rules, kind, clock.mode, run, now);
+        }
         let base_sleep = rules.backoff(run);
         let sleep = short_yield_sleep_ns(
             cfg!(target_os = "android"),
@@ -438,6 +553,115 @@ impl PnYieldWait {
         let mut step = self.paced(rules, sleep, now);
         step.ask_idle = rules.cap_ns != 0 && rules.pace && base_sleep == 0 && run >= YIELD_IDLE_NS;
         step
+    }
+
+    /// Whether this yield is a clock wait's: the thread's last step was a yield as well and it read the clock since.
+    fn clock_yield(
+        &mut self,
+        clock: &PnYieldClock,
+        regs: &[u64; 10],
+        sig: u64,
+        svc: u64,
+        same_run: bool,
+        moved: bool,
+    ) -> ClockYield {
+        if clock.mode == 0 {
+            return ClockYield::No;
+        }
+        let read = std::mem::replace(&mut self.clock_reads, clock.reads) != clock.reads;
+        let follows = std::mem::replace(&mut self.yield_svc, svc).wrapping_add(1) == svc;
+        let mut masked = *regs;
+        for r in masked.iter_mut().filter(|r| read && **r != 0) {
+            if clock.ticks.contains(r) {
+                *r = TICK_MARK;
+            }
+        }
+        let has_ticks = masked != *regs;
+        let without = if has_ticks { signature(&masked) } else { sig };
+        // as the registers themselves: a loop that works between its yields is compared with the last two only
+        let recent = self.tick_sites.sig[..(self.tick_sites.n as usize).min(2)].contains(&without);
+        let new = self
+            .tick_sites
+            .moved(same_run, without, PN_YIELD_SITES as u32);
+        if !(same_run && follows && read) {
+            ClockYield::No
+        } else if !moved {
+            ClockYield::Stable
+        } else if has_ticks && !new && (recent || !self.worked) {
+            ClockYield::Ticks
+        } else {
+            ClockYield::No
+        }
+    }
+
+    /// A clock wait's step: it backs off from its start, and with mode 2 sleeps once to just before its learned end.
+    fn clock_step(
+        &mut self,
+        rules: &PnSpinRules,
+        kind: ClockYield,
+        mode: u32,
+        run: u64,
+        now: u64,
+    ) -> PnYieldStep {
+        let step = |sleep_ns, period_ns| PnYieldStep {
+            sleep_ns,
+            period_ns,
+            wait: true,
+            ask_idle: false,
+        };
+        if kind == ClockYield::Ticks {
+            return step(rules.sleep(run), 0);
+        }
+        if self.predicted {
+            if self.woke == 0 {
+                self.woke = self.ret;
+            }
+            // plain yields around the end, then the back-off from there
+            let past = now.wrapping_sub(self.woke);
+            let late = past.checked_sub(2 * PACE_GUARD_NS);
+            return step(late.map_or(0, |late| rules.sleep(late)), 0);
+        }
+        if mode >= 2
+            && rules.pace
+            && let Some(period) = self.steady_period()
+        {
+            let end = self
+                .long_end
+                .wrapping_add(period.saturating_sub(self.early));
+            if end > now.wrapping_add(2 * PACE_GUARD_NS) {
+                (self.predicted, self.woke, self.paced_t0) = (true, 0, self.t0);
+                return step(end - PACE_GUARD_NS - now, period);
+            }
+        }
+        self.paced(rules, rules.sleep(run), now)
+    }
+
+    /// The shorter of the last two periods of the wait with these registers, when the last three agree.
+    fn steady_period(&self) -> Option<u64> {
+        if self.periods < 3 || self.sig != self.long_sig {
+            return None;
+        }
+        let last =
+            [1, 2, 3].map(|back| self.period[(self.periods.wrapping_sub(back)) as usize & 3]);
+        let (least, most) = (last.iter().min()?, last.iter().max()?);
+        (most - least <= CLOCK_SAME_NS).then(|| last[0].min(last[1]))
+    }
+
+    /// The run is over. A wait that ended at the first look after its predicted sleep may have ended late: the next sleep
+    /// is shorter by twice the guard, as periods learned from waits the back-off ended carry their lateness. Twice in a
+    /// row the period has changed, and is learned again.
+    fn prediction_ends(&mut self) {
+        if !std::mem::take(&mut self.predicted) {
+            return;
+        }
+        if self.woke != 0 {
+            self.early = 0;
+        } else if self.early == 0 {
+            self.early = 2 * PACE_GUARD_NS;
+        } else {
+            self.early = 0;
+            self.periods = 0;
+        }
     }
 
     /// A short timed wait → the timeout to wait with.
@@ -552,9 +776,10 @@ pub unsafe extern "C" fn pn_sched_yield_begin(
     x19: *const u64,
     svc: u64,
     now: u64,
+    clock: &PnYieldClock,
 ) -> PnYieldStep {
     // SAFETY: the caller's contract above.
-    w.yield_begin(rules, unsafe { &*x19.cast() }, svc, now)
+    w.yield_begin(rules, unsafe { &*x19.cast() }, svc, now, clock)
 }
 
 /// The same yield's step when no other guest thread is busy (`ask_idle`): it backs off before the back-off's start.
@@ -693,6 +918,7 @@ mod tests {
         idle: bool,
         sleeps: Vec<u64>,
         paced: Vec<u64>,
+        clock: PnYieldClock,
     }
 
     impl Thread {
@@ -705,6 +931,27 @@ mod tests {
                 idle,
                 sleeps: Vec::new(),
                 paced: Vec::new(),
+                clock: PnYieldClock::default(),
+            }
+        }
+
+        /// The guest reads the counter → its value.
+        fn reads(&mut self) -> u64 {
+            let tick = self.now * 12 / 625;
+            self.clock.ticks[self.clock.reads as usize & 3] = tick;
+            self.clock.reads += 1;
+            tick
+        }
+
+        /// A wait that reads the clock and yields until `end`; how late it ended.
+        fn clock_wait(&mut self, end: u64) -> u64 {
+            self.svc += 1;
+            loop {
+                self.reads();
+                if self.now >= end {
+                    return self.now - end;
+                }
+                self.yields(1);
             }
         }
 
@@ -724,7 +971,12 @@ mod tests {
         fn yields(&mut self, x19: u64) -> (bool, u64) {
             self.svc += 1;
             let regs = [x19, 0, 0, 0, 0, 0, 0, 0, 0, 7];
-            let mut step = self.w.yield_begin(&self.rules, &regs, self.svc, self.now);
+            self.yields_with(regs)
+        }
+
+        fn yields_with(&mut self, regs: [u64; 10]) -> (bool, u64) {
+            let mut step =
+                (self.w).yield_begin(&self.rules, &regs, self.svc, self.now, &self.clock);
             if step.ask_idle && self.idle {
                 step = pn_sched_yield_idle(&mut self.w, &self.rules, self.now);
             }
@@ -1092,6 +1344,179 @@ mod tests {
             assert!(t.paced.iter().all(|p| (16_680_000..17_000_000).contains(p)));
             assert!(!t.sleeps.is_empty());
         }
+    }
+
+    #[test]
+    fn clock_polls_ignore_changing_ticks_but_require_one_tight_loop() {
+        for is_svc in [false, true] {
+            let mut poll = PnClockPoll::default();
+            let mut clock = PnYieldClock {
+                mode: 1,
+                ..Default::default()
+            };
+            let mut regs = [0u64; 31];
+            let rules = clocked(1).rules;
+            let mut now = 100_000;
+            let mut svc = 42;
+            for i in 0..32 {
+                clock.ticks[0] = 9_000_000 + i;
+                regs[19] = clock.ticks[0];
+                svc += is_svc as u64;
+                let sleep = unsafe {
+                    pn_sched_clock_poll(
+                        &mut poll,
+                        &rules,
+                        &clock,
+                        regs.as_ptr(),
+                        3,
+                        svc,
+                        is_svc,
+                        now,
+                    )
+                };
+                assert_eq!(sleep != 0, i >= 16);
+                assert!(sleep <= rules.cap_ns as u64);
+                poll.ret = now + sleep;
+                now = poll.ret + 2_000;
+            }
+            for change in 0..6 {
+                let (mut p, mut r, mut c) = (poll, regs, clock);
+                let (mut site, mut n, mut t) = (3, svc + is_svc as u64, now);
+                match change {
+                    0 => site += 1,
+                    1 => n += 1,
+                    2 => t += 10_001,
+                    3 => r[22] += 1,
+                    4 => r[29] += 1,
+                    _ => c.mode = 0,
+                }
+                assert_eq!(
+                    unsafe {
+                        pn_sched_clock_poll(&mut p, &rules, &c, r.as_ptr(), site, n, is_svc, t)
+                    },
+                    0
+                );
+            }
+        }
+    }
+
+    fn clocked(mode: u32) -> Thread {
+        let mut t = Thread::new(RULES, false);
+        t.clock.mode = mode;
+        t
+    }
+
+    #[test]
+    fn a_wait_that_reads_the_clock_backs_off_from_its_start() {
+        for (mode, waits) in [(0, false), (1, true), (2, true)] {
+            let mut t = clocked(mode);
+            let end = t.now + 1_000_000;
+            t.clock_wait(end);
+            let early = cfg!(not(target_os = "android"));
+            assert_eq!(!t.sleeps.is_empty(), waits || !early, "mode {mode}");
+        }
+        let mut t = clocked(2);
+        t.rules.cap_ns = 0;
+        let end = t.now + 5_000_000;
+        t.clock_wait(end);
+        assert!(t.sleeps.is_empty(), "the back-off is off");
+        // no read between two yields: a handoff as before
+        let mut t = clocked(2);
+        assert_eq!(
+            t.first_sleep().is_some_and(|run| run < 1_900_000),
+            cfg!(target_os = "android")
+        );
+    }
+
+    /// Yields that keep the last tick in a register, and `work` in another.
+    fn tick_loop(t: &mut Thread, passes: u64, work: impl Fn(u64) -> u64) -> usize {
+        t.svc += 1;
+        (0..passes)
+            .filter(|&i| {
+                let tick = t.reads();
+                t.svc += 1;
+                t.now += 200;
+                t.yields_with([1, tick, work(i), 0, 0, 0, 0, 0, 0, 7]).0
+            })
+            .count()
+    }
+
+    #[test]
+    fn ticks_kept_in_registers_are_no_progress_but_a_counter_beside_them_is() {
+        let mut t = clocked(1);
+        assert_eq!(tick_loop(&mut t, 500, |_| 5), 500);
+        assert!(t.sleeps.len() > 400);
+        let mut t = clocked(0);
+        assert_eq!(tick_loop(&mut t, 500, |_| 5), 1, "off: progress at each");
+        for mode in [1, 2] {
+            let mut t = clocked(mode);
+            assert_eq!(tick_loop(&mut t, 500, |i| i + 9), 1, "work");
+            assert!(t.sleeps.is_empty() && t.paced.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_real_handoff_between_two_waits_starts_another_run() {
+        let mut t = clocked(1);
+        for _ in 0..50 {
+            t.svc += 5; // other calls came between
+            t.reads();
+            t.yields(1);
+        }
+        assert!(t.sleeps.is_empty());
+        // short waits between the yields: not two yields in a row
+        t.svc += 5;
+        for _ in 0..20 {
+            t.reads();
+            t.yields(1);
+            t.poll();
+        }
+        assert!(t.sleeps.is_empty());
+    }
+
+    #[test]
+    fn a_steady_clock_wait_sleeps_once_to_just_before_its_end() {
+        const FRAME: u64 = 16_683_000;
+        let mut t = clocked(2);
+        let mut end = t.now + FRAME;
+        for frame in 0..40 {
+            let (paced, sleeps) = (t.paced.len(), t.sleeps.len());
+            let late = t.clock_wait(end);
+            if frame >= 10 {
+                assert!(late <= 10_000, "frame {frame}: {late} ns late");
+                assert_eq!(t.paced.len(), paced + 1);
+                let slept: Vec<u64> = t.sleeps[sleeps..].to_vec();
+                assert!(
+                    slept.iter().filter(|&&s| s > 250_000).count() == 1,
+                    "{slept:?}"
+                );
+            }
+            t.now += 3_000_000; // the frame's work
+            end += FRAME;
+        }
+        // From 30 to 60 frames a second: at most a few late waits, then on time again.
+        let mut late = 0;
+        for frame in 0..30 {
+            end = end - FRAME + FRAME / 2;
+            let l = t.clock_wait(end);
+            late += u32::from(l > 1_000_000);
+            assert!(frame < 12 || l <= 260_000, "frame {frame}: {l} ns late");
+            t.now += 1_000_000;
+            end += FRAME;
+        }
+        assert!(late <= 4, "{late} late waits");
+    }
+
+    #[test]
+    fn mode_1_predicts_nothing() {
+        let mut t = clocked(1);
+        let mut end = t.now + 16_683_000;
+        for _ in 0..20 {
+            t.clock_wait(end);
+            t.now += 3_000_000;
+            end += 16_683_000;
+        }
+        assert!(t.sleeps.iter().all(|&s| s <= 250_000));
     }
 
     #[test]

@@ -2,3 +2,4 @@ kind	name	function	commit	fate	where	test	why
 function	dm_ue_heap_owns			gone			replaced by crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_heap_owns, which refuses without a zone as the stub did
 function	dm_ue_heap_why			gone			replaced by crates/rt-horizon/src/ue_malloc/heap.rs::dm_ue_heap_why, which refuses without a zone as the stub did
 function	hlecount_svc			gone			replaced by pn_hz_count_svc, which the test links from librt_host.a
+function	guest_ticks			gone			replaced by the guest_ticks_given stub with the same fixed return value for the guest counter read

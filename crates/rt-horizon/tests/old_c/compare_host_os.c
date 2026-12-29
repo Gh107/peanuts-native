@@ -57,6 +57,8 @@ static const void *plat_table(const char *name, unsigned long *size) {
 
 // ---------- The new side, by the names of dm.h ----------
 uint64_t now_ns(void), guest_ns(void), guest_ticks(void), dm_guest_frame(void), dm_entropy64(void);
+uint64_t guest_ticks_given(void);
+void pn_guest_clock_reads(uint64_t *count, uint64_t *history);
 void *objmap_get(const void *), objmap_put(const void *, void *), *objmap_del(const void *);
 void guest_clock_read_wait(void), guest_clock_freeze_for(int, int), guest_clock_freeze(int), dm_guest_frame_tick(void), dm_guest_suspend(int), dm_guest_suspend_wait(void);
 int dm_detclock_enabled(void), dm_guest_suspended(void);
@@ -116,7 +118,9 @@ static void table(int rust, const void *arg) {
     for (int i = 0; i < KEYS; i++) TRACE("\n%p", a.get(key[i]));
 }
 static void clocks(int rust, const void *arg) {
+    setenv("DM_YIELD_CLOCK", "1", 1);
     api a = begin(rust, arg); int background = 0;
+    uint64_t expected = 0, history[4] = {0};
     TRACE("%d %d ", a.det(), a.suspended());
     for (int i = 0; i < 6000; i++) {
         atomic_fetch_add(&ticks, rnd() % 5000);
@@ -128,7 +132,16 @@ static void clocks(int rust, const void *arg) {
         else if (what == 6) TRACE("d%d", a.det());
         else if (what == 7) TRACE("e%llu", (unsigned long long)a.entropy());
         else if (what == 8) { dm_host_work = background != 0; a.read_wait(); dm_host_work = 0; TRACE("r"); }   // host work reads the frozen clock
-        else if (what < 12) TRACE("c%llu", (unsigned long long)a.ticks());
+        else if (what < 12) {
+            uint64_t value = rust && (i & 1) ? guest_ticks_given() : a.ticks();
+            if (rust) {
+                uint64_t reads, actual[4];
+                if (i & 1) history[expected++ & 3] = value;
+                pn_guest_clock_reads(&reads, actual);
+                if (reads != expected || memcmp(history, actual, sizeof history)) abort();
+            }
+            TRACE("c%llu", (unsigned long long)value);
+        }
         else TRACE("g%llu", (unsigned long long)a.ns());
         TRACE(" ");
     }
