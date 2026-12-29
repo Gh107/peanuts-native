@@ -963,7 +963,6 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     pn_mem_bounds_remove_range((uint64_t)lo, (uint64_t)hi);   // strict leaf lock: all host locks released
     return taken;
 }
-
 enum { NLC = 1024 };   // direct-mapped by 64 KiB block of the address: the level's ~8,000 draws read buffers in ~1,000 segments
 typedef struct { uint64_t gen; unsigned last; seg_t s[NLC]; uintptr_t ng[NLC][2]; } lcache;
 _Static_assert(NLC == 1 << (64 - 54), "lookup hashes into the top 10 bits");
@@ -1018,7 +1017,6 @@ int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDe
     if (bda) *bda = g->bda ? g->bda + (addr - g->lo) : 0;
     return 1;
 }
-
 // Diagnostics (DM_VK_NANSCAN): the segment holding addr and its neighbours
 void vka_mem_describe(uint64_t addr, char *out, size_t n) {
     pthread_rwlock_rdlock(&g_rw);
@@ -1099,7 +1097,7 @@ static uint32_t ub_segment(uint64_t addr, PnMemGsAnswer *answer) {
     return kind;
 }
 uint64_t vka_ubo_addr_run(int st, int reg, uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    if (reg < 0 || !len || !atomic_load_explicit(&vka_ub_slot_memo, memory_order_relaxed) || !MEM_LIVE_BOOL(gar_memo, 1) || !on_replay_thread() || vka_shadow_on()) return vka_gpu_addr_run(addr, len, buf, off);
+    if (reg < 0 || !len || !MEM_LIVE_BOOL(ub_slot_memo, 0) || !MEM_LIVE_BOOL(gar_memo, 1) || !on_replay_thread() || vka_shadow_on()) return vka_gpu_addr_run(addr, len, buf, off);
     vka_gmem_gen_t gen = vka_gmem_gen();
     uint64_t b;
     if (pn_vkb_ubo_slot_find(st, reg, addr, len, gen.seg, gen.sparse, &b, off)) {
@@ -1172,7 +1170,6 @@ int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out) {
     }
     return 1;
 }
-
 
 // Raw global memory's sink (dmsh_abi.h DMSH_GMEM_MAP_*, entry 0's words 6 and 7; vk_android_spv.py gmem_sink): the device address of a buffer of its own that the library's
 // branchless helpers load from and store to when an address lies in no pool, so such an access touches no guest memory (the translator's helpers skipped it in a branch).

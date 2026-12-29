@@ -1,6 +1,5 @@
-// Only the active replay buffer is deferred. Pool users and direct fallbacks drain its ring first.
-// Objects must remain live until the submission fence. With two lanes each part has a
-// separate ring and command pool. E_SUBMIT maintains order across the two lanes.
+// Only the active replay buffer is deferred; pool users and direct fallbacks drain its ring first.
+// Objects stay live until the submission fence; two lanes use separate rings/pools ordered by E_SUBMIT.
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_engine_config.h"
@@ -365,6 +364,7 @@ static void VKAPI_CALL e_vkCmdSetVertexInputEXT(VkCommandBuffer cb, uint32_t nb,
 }
 static void VKAPI_CALL e_vkCmdPushConstants(VkCommandBuffer cb, VkPipelineLayout l, VkShaderStageFlags st, uint32_t o, uint32_t n, const void *p) {
     DIRECT(vkCmdPushConstants, cb, l, st, o, n, p);
+    if (g_filter_binds) { pn_vkb_enc_write(&g_binds, 0, 0, 1); pn_vkb_enc_write(&g_binds, 1, 0, 1); }
     BEGIN(r_pc, E_vkCmdPushConstants, A8(n)); r->l = l; r->st = st; r->o = o; r->n = n; r->p = cpy(&at, p, n); END();
 }
 static void VKAPI_CALL e_vkCmdBeginQuery(VkCommandBuffer cb, VkQueryPool qp, uint32_t q, VkQueryControlFlags f) {   // query opcodes (#263)
@@ -535,7 +535,7 @@ void vka_enc_start(VkCommandBuffer cb) {
     { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_cnt, (uint64_t)(us > 100000u ? 100000u : us) * enc_hz() / 1000000u, memory_order_relaxed); }   // live: from this submission
     { uint32_t tb = ENC_LIVE_U32(enc_tail_every, 16384u); atomic_store_explicit(&g_tail_every, tb > (1u << 20) ? (1u << 20) : tb, memory_order_relaxed); }   // live: from this submission
     int filter = (int32_t)ENC_LIVE_U32(dyn_filter, -1);
-    g_filter_binds = atomic_load_explicit(&vka_enc_binds, memory_order_relaxed) && (filter < 0 ? vka_hal_defaults()->dyn_filter : filter) == 1;
+    g_filter_binds = ENC_LIVE_BOOL(enc_binds, 0) && (filter < 0 ? vka_hal_defaults()->dyn_filter : filter) == 1;
     atomic_store(&g_ecb, cb);
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made

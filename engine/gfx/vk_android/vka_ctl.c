@@ -31,8 +31,6 @@ static double gate_default(const char *key, double def) {   // legacy default (r
 #include <zlib.h>
 #include <math.h>
 #include <sys/stat.h>
-_Atomic bool vka_ub_slot_memo;
-_Atomic bool vka_enc_binds;
 _Atomic uint32_t vka_env_gen = 1;   // 1: call sites' zeroed caches read their switch on the first call
 static void ctl_sync_live_all(void);
 // The launcher's environment set (nxlaunch.c, after its setenv lines): a switch read before it (the present thread starts with the window, before the game's environment:
@@ -129,11 +127,7 @@ static uint32_t ctl_parse_f32_bits(const char *val, float def) {
 }
 static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, const char *val) {
     if (!live || !key) return;
-    if (!strcmp(key, "DM_VK_UB_SLOT_MEMO")) {
-        atomic_store_explicit(&vka_ub_slot_memo, ctl_parse_bool(val, false), memory_order_release);
-    } else if (!strcmp(key, "DM_VK_ENC_BINDS")) {
-        atomic_store_explicit(&vka_enc_binds, ctl_parse_bool(val, false), memory_order_release);
-    } else if (!strcmp(key, "DM_LSFG")) {
+    if (!strcmp(key, "DM_LSFG")) {
         atomic_store_explicit(&live->lsfg_enabled, ctl_parse_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG_MULT")) {
         uint32_t m = ctl_parse_u32(val, 2u);
@@ -284,7 +278,7 @@ static void ctl_sync_live_all(void) {
     struct PnLiveControls *live = vka_rt_live();
     if (!live) return;
     static const char *const k_live_keys[] = {
-        "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_LSFG_MIN_FPS", "DM_VK_UB_SLOT_MEMO", "DM_VK_ENC_BINDS",
+        "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_LSFG_MIN_FPS",
         "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_FSR3_SHARP", "DM_VK_NDSR", "DM_VK_NDSR_SHARP",
         "DM_VK_NDSR_INPUT", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS", "DM_VK_DLSS_SHARP",
         "DM_VK_PRESENT_NEAREST", "DM_VK_PRESENT_SGSR", "DM_VK_CRT", "DM_VK_CRT_LINES",
