@@ -88,6 +88,19 @@ fn deaths_holds_and_clean_runs_through_the_c_abi() {
         "no mark after the leave"
     );
     assert!(std::fs::read_to_string(&file).unwrap().contains("clean=1"));
+    let prior = std::fs::read(&file).unwrap();
+    for enabled in [false, true] {
+        // Disabled with a directory, then enabled without a usable directory.
+        let null = std::ptr::null();
+        let temp = if enabled { null } else { dir.as_ptr() };
+        // SAFETY: all strings are null or NUL-terminated.
+        assert!(!unsafe { pn_guard_open(temp, null, 1, 2, 3, null, enabled) });
+        assert_eq!(pn_guard_prewarm_threads(4), 4);
+        pn_guard_enter(PW);
+        assert_eq!(std::fs::read(&file).unwrap(), prior);
+        assert_eq!(open(&dir), None);
+        assert_eq!(pn_guard_prewarm_threads(4), 1);
+    }
     std::fs::write(&file, [255]).unwrap();
     open(&dir);
     assert_eq!(std::fs::read(file.with_extension("bad")).unwrap(), [255]);
