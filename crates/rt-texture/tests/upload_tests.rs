@@ -264,3 +264,33 @@ fn a_later_level_the_deswizzler_sees_otherwise_and_bad_blocks_refuse() {
         "BCn decoded into a compressed format"
     );
 }
+
+#[test]
+fn invalid_scratch_geometry_never_reaches_the_deswizzler() {
+    let full = u32::MAX;
+    for input in [
+        rgba(0, 512, 1, 1),
+        rgba(512, 0, 1, 1),
+        rgba(512, 512, full, 0),
+        UploadIn {
+            depth: 0,
+            is3d: true,
+            ..rgba(512, 512, 1, 1)
+        },
+        UploadIn {
+            base: full,
+            ..rgba(512, 512, 2, 1)
+        },
+        rgba(full, full, 1, 1),
+        UploadIn {
+            depth: full,
+            is3d: true,
+            ..rgba(full, 4, 1, 1)
+        },
+        rgba(full, 1 << 29, 1, 3),
+        // Each mip fits by itself, but the first two together do not.
+        rgba(full, 1 << 30, 2, 1),
+    ] {
+        assert!(plan(&input, |_| panic!("queried invalid input {input:?}")).is_none());
+    }
+}
