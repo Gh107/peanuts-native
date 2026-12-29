@@ -845,27 +845,33 @@ fn used_locations(w: &[u32], sc: u32) -> Option<Vec<(u64, u64)>> {
     }
     // Locations a type takes: a 64-bit three- or four-component vector two, arrays and matrices their elements', a
     // struct its members'
-    fn locs(ty: &HashMap<u32, &[u32]>, konst: &HashMap<u32, u32>, id: u32, depth: u32) -> u64 {
-        let Some(x) = ty.get(&id).filter(|_| depth < 16) else {
-            return 1;
-        };
+    fn locs(
+        ty: &HashMap<u32, &[u32]>,
+        konst: &HashMap<u32, u32>,
+        id: u32,
+        depth: u32,
+    ) -> Option<u64> {
+        let x = ty.get(&id).filter(|_| depth < 16)?;
         let n = match (x[0] & 0xffff, x.len()) {
             (OP_TYPE_VECTOR, 4..) => {
                 let wide = ty.get(&x[2]).is_some_and(|c| c.len() >= 3 && c[2] == 64);
                 if wide && x[3] > 2 { 2 } else { 1 }
             }
             (OP_TYPE_MATRIX, 4..) => {
-                u64::from(x[3]).saturating_mul(locs(ty, konst, x[2], depth + 1))
+                u64::from(x[3]).saturating_mul(locs(ty, konst, x[2], depth + 1)?)
             }
-            (OP_TYPE_ARRAY, 4..) => u64::from(*konst.get(&x[3]).unwrap_or(&1))
-                .saturating_mul(locs(ty, konst, x[2], depth + 1)),
-            (OP_TYPE_STRUCT, _) => x[2..]
-                .iter()
-                .map(|&m| locs(ty, konst, m, depth + 1))
-                .fold(0u64, u64::saturating_add),
-            _ => 1,
+            // A specialization constant can change at pipeline creation. Guessing
+            // one element can put the relay inside a live array.
+            (OP_TYPE_ARRAY, 4..) => {
+                u64::from(*konst.get(&x[3])?).saturating_mul(locs(ty, konst, x[2], depth + 1)?)
+            }
+            (OP_TYPE_STRUCT, _) => x[2..].iter().try_fold(0u64, |n, &m| {
+                Some(n.saturating_add(locs(ty, konst, m, depth + 1)?))
+            })?,
+            (OP_TYPE_INT | OP_TYPE_FLOAT, _) => 1,
+            _ => return None,
         };
-        n.min(1 << 33)
+        Some(n.min(1 << 33))
     }
     let mut used = Vec::new();
     for (v, p) in vars {
@@ -874,7 +880,7 @@ fn used_locations(w: &[u32], sc: u32) -> Option<Vec<(u64, u64)>> {
         }
         let mut t = ptr.get(&p).copied().unwrap_or(0);
         if let Some(&l) = loc.get(&v) {
-            used.push((u64::from(l), u64::from(l) + locs(&ty, &konst, t, 0)));
+            used.push((u64::from(l), u64::from(l) + locs(&ty, &konst, t, 0)?));
             continue;
         }
         // a Block without a Location of its own: its members' (an arrayed block's element)
@@ -896,7 +902,7 @@ fn used_locations(w: &[u32], sc: u32) -> Option<Vec<(u64, u64)>> {
                 cur = Some(u64::from(l));
             }
             if let Some(c) = cur {
-                let n = locs(&ty, &konst, mt, 0);
+                let n = locs(&ty, &konst, mt, 0)?;
                 used.push((c, c + n));
                 cur = Some(c + n);
             }
@@ -917,7 +923,7 @@ fn relay_args(set: u32, tex_binding: u32) -> PoolFbArgs {
 /// The relay for vertex module `vs` and pixel module `fs`: `slots` uvec4s for the vertex module's pool reads (one per
 /// four, at most two), at the lowest Location `L` where `L..L+slots` is free in both the vertex module's outputs and
 /// the pixel module's inputs and `L + slots <= max_locations`. None when the vertex module reads no pool (or
-/// [`pool_fb`] refuses it), either module is not SPIR-V, or no Location is free.
+/// [`pool_fb`] refuses it), a Location span is unknown, either module is not SPIR-V, or no Location is free.
 pub fn relay_plan(
     vs: &[u32],
     fs: &[u32],
