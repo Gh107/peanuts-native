@@ -18,6 +18,37 @@ struct Sampler {
     p: PnTexSampler,
 }
 
+/// SDKs through 10 (NVN 53) reserve 0x60 bytes. agl hashes the entire
+/// 0x08..0x60 span, including the tail after the parameters (#521).
+/// Newer SDKs, unknown SDKs and NVN2 have only 0x30 bytes to write.
+///
+/// # Safety
+/// `out` must provide the SDK's writable sampler storage and `builder` a
+/// readable sampler builder, with initialized parameters and no overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_sampler_init(
+    out: *mut c_void,
+    builder: *const c_void,
+    sdk: c_int,
+    ounce: c_int,
+) {
+    const { assert!(size_of::<Sampler>() == 0x30 && std::mem::offset_of!(Sampler, p) == 8) };
+    let bytes = if (1..=10).contains(&sdk) && ounce == 0 {
+        0x60
+    } else {
+        0x30
+    };
+    // SAFETY: byte copies also preserve integer border colours and any NaN
+    // payloads. Only the parameters, never the builder's device, are copied.
+    unsafe {
+        let dst = out.cast::<u8>();
+        dst.write_bytes(0, bytes);
+        dst.copy_from_nonoverlapping(b"SMP\0".as_ptr(), 4);
+        dst.add(8)
+            .copy_from_nonoverlapping(builder.cast::<u8>().add(8), size_of::<PnTexSampler>());
+    }
+}
+
 const NEAREST_MIPMAP_LINEAR: u8 = 4;
 const LINEAR: u8 = 1;
 const REPEAT: u8 = 1;
@@ -212,3 +243,25 @@ pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
     c"nvnSamplerGetReductionFilter" => reduction,
     c"nvnSamplerCompare" => same,
 };
+
+#[test]
+fn sampler_clears_exactly_the_sdk_hash_span() {
+    let builder = std::array::from_fn::<_, 48, _>(|i| i as u8 + 1);
+    for (sdk, ounce, end) in [
+        (0, 0, 48),
+        (1, 0, 96),
+        (10, 0, 96),
+        (11, 0, 48),
+        (10, 1, 48),
+    ] {
+        let mut out = [0xaa_u8; 104];
+        // SAFETY: independent arrays, with space for either SDK and a canary.
+        unsafe {
+            pn_nvn_sampler_init(out.as_mut_ptr().cast(), builder.as_ptr().cast(), sdk, ounce)
+        };
+        assert_eq!(&out[..8], b"SMP\0\0\0\0\0");
+        assert_eq!(&out[8..48], &builder[8..]);
+        assert!(out[48..end].iter().all(|&b| b == 0));
+        assert!(out[end..].iter().all(|&b| b == 0xaa));
+    }
+}

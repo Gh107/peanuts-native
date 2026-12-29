@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-231	#521	NVNsampler layout for agl, #521 (0.1.8)	open		intake	NVN(nvnSamplerInitialize)
+-	#521	NVNsampler layout for agl, #521 (0.1.8)	test	crates/rt-nvn/src/samplers.rs::sampler_clears_exactly_the_sdk_hash_span	intake	NVN(nvnSamplerInitialize)
 -	#164	tapionallanaire, PR #164	test	tests/test_nvn_old_c.py::NvnOldC.test_textures	intake	
 -	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	test	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	intake	write_region_bl
 -	#403	bounded WriteTexels dirty prep, #403 (0.1.8)	test	tests/test_nvn_old_c.py::NvnOldC.test_write_texels	intake	nvn_tex_mirror_b2t
