@@ -50,6 +50,65 @@ struct LoadedTables {
 static TABLES: OnceLock<LoadedTables> = OnceLock::new();
 static APPLIED_COUNT: AtomicU64 = AtomicU64::new(0);
 static FAILED_COUNT: AtomicU64 = AtomicU64::new(0);
+static REJECTED_SUBGROUP_COUNT: AtomicU64 = AtomicU64::new(0);
+
+const OP_CAPABILITY: u32 = 17;
+const OP_FUNCTION: u32 = 54;
+
+/// `VkSubgroupFeatureFlagBits` for `OpCapability GroupNonUniform*` (`61..=68`).
+fn group_non_uniform_bit(cap: u32) -> u32 {
+    match cap {
+        61 => 0x01, // Basic
+        62 => 0x02, // Vote
+        63 => 0x04, // Arithmetic
+        64 => 0x08, // Ballot
+        65 => 0x10, // Shuffle
+        66 => 0x20, // ShuffleRelative
+        67 => 0x40, // Clustered
+        68 => 0x80, // Quad
+        _ => 0,
+    }
+}
+
+/// Scans `OpCapability` declarations before the first `OpFunction` and returns the bitmask of
+/// `GroupNonUniform*` subgroup features required by `words`.
+pub fn subgroup_caps_mask(words: &[u32]) -> u32 {
+    if words.len() < 5 || words[0] != SPIRV_MAGIC {
+        return 0;
+    }
+    let mut mask = 0u32;
+    let mut i = 5usize;
+    while i < words.len() {
+        let head = words[i];
+        let len = (head >> 16) as usize;
+        let op = head & 0xffff;
+        if len == 0 || i + len > words.len() || op == OP_FUNCTION {
+            break;
+        }
+        if op == OP_CAPABILITY && len >= 2 {
+            mask |= group_non_uniform_bit(words[i + 1]);
+        }
+        i += len;
+    }
+    mask
+}
+
+/// Returns `GroupNonUniform*` subgroup bits introduced by `after` relative to `before`.
+pub fn introduced_subgroup_ops(before: &[u32], after: &[u32]) -> u32 {
+    subgroup_caps_mask(after) & !subgroup_caps_mask(before)
+}
+
+/// Returns `true` when an edited module introduces no unsupported or one-lane subgroup capability.
+pub fn edit_allowed(before: &[u32], after: &[u32], subgroup_ops: u32, one_lane: bool) -> bool {
+    let added = introduced_subgroup_ops(before, after);
+    if added == 0 {
+        return true;
+    }
+    if one_lane {
+        return false;
+    }
+    subgroup_ops == 0 || (added & !subgroup_ops) == 0
+}
 
 fn log_line(msg: &str) {
     if let Some(m) = crate::module::maker() {
@@ -411,11 +470,15 @@ fn loaded_tables() -> &'static LoadedTables {
     TABLES.get_or_init(|| load_from_config(rt_config::vulkan::profile_edits_config()))
 }
 
-/// Applies the first matching loaded `SED1` profile shader edit to decoded SPIR-V bytes.
-///
-/// Returns `Some(new_words)` when an edit matched and passed all SHA-256 and structural checks,
-/// or `None` when disabled, no table is loaded, no entry matches, or validation fails.
-pub fn apply_bytes(before_bytes: &[u8]) -> Option<Vec<u32>> {
+/// Applies the first matching loaded `SED1` profile shader edit to decoded SPIR-V bytes,
+/// rejecting edits that introduce `GroupNonUniform*` capabilities unsupported by `subgroup_ops`
+/// (when non-zero) or any new `GroupNonUniform*` capability on a `one_lane` stage.
+pub fn apply_bytes_for(
+    before_bytes: &[u8],
+    subgroup_ops: u32,
+    one_lane: bool,
+    shader_key: u64,
+) -> Option<Vec<u32>> {
     let tables = loaded_tables();
     if tables.required.is_none() && tables.optional.is_none() {
         return None;
@@ -425,6 +488,18 @@ pub fn apply_bytes(before_bytes: &[u8]) -> Option<Vec<u32>> {
         .as_ref()
         .and_then(|t| t.apply(before_bytes))
         .or_else(|| tables.optional.as_ref().and_then(|t| t.apply(before_bytes)))?;
+    if let Some(before_words) = bytes_to_words(before_bytes)
+        && !edit_allowed(&before_words, &out, subgroup_ops, one_lane)
+    {
+        let added = introduced_subgroup_ops(&before_words, &out);
+        let n = REJECTED_SUBGROUP_COUNT.fetch_add(1, Relaxed) + 1;
+        if n <= 8 {
+            log_line(&format!(
+                "profile shader edits: skipped edit on {shader_key:016x} (adds subgroup ops {added:#x}, device supports {subgroup_ops:#x}, one_lane={one_lane}); keeping original module"
+            ));
+        }
+        return None;
+    }
     let k = APPLIED_COUNT.fetch_add(1, Relaxed) + 1;
     if k.is_power_of_two() {
         log_line(&format!(
@@ -434,6 +509,14 @@ pub fn apply_bytes(before_bytes: &[u8]) -> Option<Vec<u32>> {
         ));
     }
     Some(out)
+}
+
+/// Applies the first matching loaded `SED1` profile shader edit to decoded SPIR-V bytes.
+///
+/// Returns `Some(new_words)` when an edit matched and passed all SHA-256 and structural checks,
+/// or `None` when disabled, no table is loaded, no entry matches, or validation fails.
+pub fn apply_bytes(before_bytes: &[u8]) -> Option<Vec<u32>> {
+    apply_bytes_for(before_bytes, 0, false, 0)
 }
 
 #[cfg(test)]
@@ -727,5 +810,30 @@ mod tests {
         assert_eq!(words_to_le_bytes(&got2), after2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subgroup_edit_guard_rejects_unsupported_and_one_lane_caps() {
+        let op_cap = |c: u32| [(2u32 << 16) | OP_CAPABILITY, c];
+        let op_fn = [(5u32 << 16) | OP_FUNCTION, 1, 2, 0, 3];
+        let mut before = vec![SPIRV_MAGIC, 0x0001_0300, 0, 16, 0];
+        before.extend_from_slice(&op_cap(61)); // GroupNonUniform
+        before.extend_from_slice(&op_fn);
+        let mut after = vec![SPIRV_MAGIC, 0x0001_0300, 0, 16, 0];
+        after.extend_from_slice(&op_cap(61));
+        after.extend_from_slice(&op_cap(67)); // GroupNonUniformClustered (0x40)
+        after.extend_from_slice(&op_fn);
+
+        assert_eq!(introduced_subgroup_ops(&before, &after), 0x40);
+        // Qualcomm 512.676.53 reports 0xbf (missing 0x40 Clustered).
+        assert!(!edit_allowed(&before, &after, 0xbf, false));
+        // Devices reporting 0xff accept Clustered when not running one-lane.
+        assert!(edit_allowed(&before, &after, 0xff, false));
+        // One-lane stages reject any newly introduced GroupNonUniform* capability.
+        assert!(!edit_allowed(&before, &after, 0xff, true));
+        // Edits adding no subgroup capability pass regardless of caps or one-lane mode.
+        assert!(edit_allowed(&before, &before, 0xbf, true));
+        // Zero mask means unknown (standalone caller without device info).
+        assert!(edit_allowed(&before, &after, 0, false));
     }
 }

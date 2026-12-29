@@ -46,9 +46,8 @@ fn host() -> Host {
         subgroup_max: 64,
         subgroup_stages: 0xff,
         subgroup_req_stages: 0,
+        subgroup_ops: 0xff,
         shared_memory: 32768,
-        subgroup_quad: true,
-        subgroup_ballot: true,
         geometry: true,
         tessellation: true,
         task: false,
@@ -732,7 +731,7 @@ fn half_bcast_checks_effective_subgroup_size_and_library_lanes() {
     // 3b. The same without ballot operations, which broadcasts need -> SKIPPED.
     let mut h = host();
     h.defaults.half_bcast = true;
-    h.c.subgroup_ballot = false;
+    h.c.subgroup_ops &= !0x08;
     let m = Maker::new(h);
     m.library(64);
     let out = run(&m);

@@ -221,7 +221,18 @@ impl Maker {
     /// The words of `variant` with what the entry's records call for; `None`: the library has no such module.
     fn load(&self, sh: &Shader, variant: i32) -> Option<Loaded> {
         let m = Shader::module(sh.lib, sh.entry, variant)?;
-        Some(decode(sh.lib, m, self.decoder).and_then(|w| self.adapted(sh, w)))
+        let one_lane = self.runs_one_lane(sh.key, sh.entry.stage);
+        Some(
+            decode_for(
+                sh.lib,
+                m,
+                self.decoder,
+                self.host.c.subgroup_ops,
+                one_lane,
+                sh.key,
+            )
+            .and_then(|w| self.adapted(sh, w)),
+        )
     }
 
     /// The base module's words.
@@ -502,7 +513,7 @@ impl Maker {
     fn quad_shuffles(&self, key: u64, stage: u8, w: Vec<u32>) -> Vec<u32> {
         let h = &self.host;
         if stage != FS
-            || !h.c.subgroup_quad
+            || (h.c.subgroup_ops & 0x80) == 0
             || self.runs_one_lane(key, stage)
             || !on(h.cfg.quad_shfl, h.defaults.quad_shfl)
         {
@@ -541,7 +552,7 @@ impl Maker {
         let pin = st.pin[usize::from(run_stage)];
         let runs_64 = pin == 64 || (pin == 0 && h.c.subgroup_min == 64 && h.c.subgroup_max == 64);
         if !stage_ok
-            || !h.c.subgroup_ballot
+            || (h.c.subgroup_ops & 0x08) == 0
             || st.lib_lanes != 64
             || !runs_64
             || self.runs_one_lane(key, run_stage)

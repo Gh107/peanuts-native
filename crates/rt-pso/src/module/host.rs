@@ -26,12 +26,10 @@ pub struct PnModuleHost {
     pub subgroup_max: u32,
     pub subgroup_stages: u32,
     pub subgroup_req_stages: u32,
+    /// `VkSubgroupFeatureFlags` reported in `VkPhysicalDeviceVulkan11Properties::subgroupSupportedOperations` (0: unknown).
+    pub subgroup_ops: u32,
     /// `maxComputeSharedMemorySize`
     pub shared_memory: u32,
-    /// Quad operations in subgroups.
-    pub subgroup_quad: bool,
-    /// Ballot operations (broadcasts) in subgroups.
-    pub subgroup_ballot: bool,
     pub geometry: bool,
     pub tessellation: bool,
     /// Task and mesh shaders, and whether mesh draws go through compute instead.

@@ -550,17 +550,13 @@ typedef struct PnModuleHost {
     uint32_t subgroup_stages;
     uint32_t subgroup_req_stages;
     /**
+     * `VkSubgroupFeatureFlags` reported in `VkPhysicalDeviceVulkan11Properties::subgroupSupportedOperations` (0: unknown).
+     */
+    uint32_t subgroup_ops;
+    /**
      * `maxComputeSharedMemorySize`
      */
     uint32_t shared_memory;
-    /**
-     * Quad operations in subgroups.
-     */
-    bool subgroup_quad;
-    /**
-     * Ballot operations (broadcasts) in subgroups.
-     */
-    bool subgroup_ballot;
     bool geometry;
     bool tessellation;
     /**
