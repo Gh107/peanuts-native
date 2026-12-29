@@ -117,14 +117,11 @@ static void spt_fire(cv_dec *d, uint32_t i) {   // buffer i of d filled: signal 
 }
 static void spt_unarm(void *e) { pthread_mutex_lock(&g_spt_mu); for (int k = 0; k < 64; k++) if (g_spt[k] == e) g_spt[k] = NULL; pthread_mutex_unlock(&g_spt_mu); SPT(e)->armed = 0; }
 
-// A native image: one picture's RGBA in the pool's memory, tight rows when 4 w is on the 64-byte stride NVN's linear textures take, and each picture on a 16 KB page, as a Metal buffer over it needs
-// Frame-parallel dav1d (DM_AV1_DAV1D=fp, mav1_async): its pictures are converted to RGBA on the decode thread (into user_priv), so the buffer release, which Fire Emblem
-// Fortune's Weave makes on its main thread, only copies them into the pool (Pad 3, 2560x1440: md_rgba 7-13 ms against a 2 ms copy).
-// Costs 4 w h bytes per picture waiting for a buffer (14.7 MB at 2560x1440)
+// video_layout.rs aligns each RGBA row for NVN and each picture for Metal. Frame-parallel dav1d converts on the decode thread into user_priv.
+// Fire Emblem Fortune's Weave releases on the main thread. At 2560x1440 on Pad 3 a 2 ms copy replaces a 7-13 ms conversion, using 14.7 MB per pending picture.
 static void cv_img_free(vpx_image_t *im) { if (!im) return; free(im->user_priv); im->user_priv = NULL; vpx_img_free(im); }
-// The pool's memory is the game's, under the GPU replay's write tracking (nvn_dirty.c, Android): its pages are read-only after each upload of the texture made over it, and a write
-// faults once per page. A 2560x1440 picture took about 2,500 faults and 16-17 ms a frame on the releasing thread (Fire Emblem Fortune's Weave, Pad 3: 8.3 million faults in one
-// 110 s movie). With hold (frame-parallel dav1d's pictures) the pages are released (and stamped written) in one go first, as a host read into guest memory does
+// Release and stamp tracked pages in one batch before writing. On Pad 3 a 2560x1440 frame otherwise took 2,500 faults and 16-17 ms on the releasing thread.
+// Fire Emblem Fortune's Weave hit 8.3 million faults in one 110 s movie (nvn_dirty.c).
 __attribute__((weak)) void pn_mem_dirty_hold(const void *addr, size_t len);
 __attribute__((weak)) void pn_mem_dirty_unhold(void);
 #define CV_HOLD_PAGES(a, n) do { if (&pn_mem_dirty_hold) pn_mem_dirty_hold((a), (n)); } while (0)
@@ -134,18 +131,17 @@ static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int
     PnVideoLayout layout = pn_hz_video_layout(p->w, p->h);
     if (!pn_hz_video_fits(layout.bytes, i, p->size)) return;
     uint8_t *dst = p->mem + i * layout.bytes;
-    uint32_t stride = layout.stride;
-    if (hold) CV_HOLD_PAGES(dst, (size_t)stride * p->h);
+    if (hold) CV_HOLD_PAGES(dst, (size_t)layout.stride * p->h);
     if (im->user_priv && im->d_w == p->w && im->d_h == p->h) {   // converted already (on the decode thread)
-        if (stride == (uint32_t)p->w * 4) memcpy(dst, im->user_priv, (size_t)p->w * p->h * 4);
-        else for (uint32_t y = 0; y < p->h; y++) memcpy(dst + (size_t)y * stride, (uint8_t *)im->user_priv + (size_t)y * p->w * 4, (size_t)p->w * 4);
+        if (layout.stride == (uint32_t)p->w * 4) memcpy(dst, im->user_priv, (size_t)p->w * p->h * 4);
+        else for (uint32_t y = 0; y < p->h; y++) memcpy(dst + (size_t)y * layout.stride, (uint8_t *)im->user_priv + (size_t)y * p->w * 4, (size_t)p->w * 4);
     }
-    else if (stride == (uint32_t)p->w * 4) { md_rgba(im, dst, p->w, p->h); }
+    else if (layout.stride == (uint32_t)p->w * 4) { md_rgba(im, dst, p->w, p->h); }
     else {
         uint8_t *tmp = malloc((size_t)p->w * p->h * 4);
         if (!tmp) return;
         md_rgba(im, tmp, p->w, p->h);
-        for (uint32_t y = 0; y < p->h; y++) memcpy(dst + (size_t)y * stride, tmp + (size_t)y * p->w * 4, (size_t)p->w * 4);
+        for (uint32_t y = 0; y < p->h; y++) memcpy(dst + (size_t)y * layout.stride, tmp + (size_t)y * p->w * 4, (size_t)p->w * 4);
         free(tmp);
     }
     if (hold) CV_UNHOLD_PAGES();
