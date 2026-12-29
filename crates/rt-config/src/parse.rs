@@ -1738,12 +1738,18 @@ pub fn pn_rt_config_fadd_reduce_env() -> bool {
 /// - `0`: disabled
 /// - `1`: caches the last matched `gmem_map` pool-table entry in six `Private` words around wide
 ///   16-byte raw global load helpers in `rt-pso`
-/// - `2`: direct address loads without `gmem_map` lookup when `DM_VK_GIDENT` is active (falling
-///   back to mode `1` when identity guest memory is inactive)
+/// - `2`: runs as `1` (see [`parse_rawload`])
 pub fn pn_rt_config_rawload_env() -> u32 {
-    match env_nonempty("DM_VK_RAWLOAD").as_deref().and_then(parse_c_u32) {
-        Some(1) => 1,
-        Some(2) => 2,
+    parse_rawload(env_nonempty("DM_VK_RAWLOAD").as_deref())
+}
+
+/// shortcut: `2` (loads straight from the guest address) runs as `1`, until a probe import at start
+/// confirms that the GPU has guest memory at the same address. `DM_VK_GIDENT` being active does not
+/// say that: a refused import falls back to a placed map per segment, and the Ocarina of Time remake
+/// then read its lights from the wrong address (far too bright, Link almost black).
+fn parse_rawload(raw: Option<&str>) -> u32 {
+    match raw.and_then(parse_c_u32) {
+        Some(1 | 2) => 1,
         _ => 0,
     }
 }
@@ -1827,6 +1833,15 @@ mod texture_switch_tests {
         assert!(parse_fadd_reduce(Some("true")));
         assert!(!parse_fadd_reduce(Some("invalid")));
         let _ = pn_rt_config_fadd_reduce_env();
+    }
+
+    #[test]
+    fn rawload_never_reads_guest_addresses_directly() {
+        assert_eq!(parse_rawload(None), 0);
+        assert_eq!(parse_rawload(Some("0")), 0);
+        assert_eq!(parse_rawload(Some("1")), 1);
+        assert_eq!(parse_rawload(Some("2")), 1);
+        assert_eq!(parse_rawload(Some("3")), 0);
     }
 
     #[test]
