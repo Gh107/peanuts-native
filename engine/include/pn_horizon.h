@@ -3456,6 +3456,18 @@ int pn_hz_drs_floor(const char *spec,
                     const char *build,
                     struct PnDrsFloor *out);
 
+uint32_t pn_hz_friend_add(bool has_node);
+
+/**
+ * # Safety
+ * A non-null uid supplies 16 bytes and out receives 64. The callback fills
+ * a 16-byte player ID when available, otherwise it leaves the zeros alone.
+ */
+uint32_t pn_hz_friend_key(uint8_t *out,
+                          const uint8_t *uid,
+                          int32_t local,
+                          int32_t (*read_id)(uint8_t*));
+
 /**
  * Horizon's file system accessor turns each backslash in a path into a slash before it normalizes the path
  * (`FileSystemAccessor::SetUpPath`, `InitializeWithReplaceBackslash`), on every mount but the PC host's: Metroid Prime 4

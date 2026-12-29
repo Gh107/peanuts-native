@@ -8,6 +8,9 @@
 //! the C it was ported from (`tests/test_host_os_old_c.py`).
 
 mod entropy;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod friends;
 mod game_env;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]

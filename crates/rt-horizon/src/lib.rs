@@ -88,6 +88,11 @@ pub mod font_file;
 pub mod fps_lock;
 pub mod fps_memory;
 pub mod fps_rows;
+pub mod friends;
+/// cbindgen:ignore
+#[cfg(all(test, unix, not(target_os = "android")))]
+#[path = "host_os/friends.rs"]
+mod friends_service;
 pub mod fs_paths;
 pub mod gamepad;
 /// cbindgen:ignore

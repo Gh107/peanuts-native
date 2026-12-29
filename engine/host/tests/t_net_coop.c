@@ -10,7 +10,7 @@
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret plain_##cname(__VA_ARGS__)
 #include "../hle_offline.c"
-#include "../hle_friends.c"   // local play history keys with and without a node
+#define history_key(k,u,l) pn_hz_friend_key(k,u,l,coop_env_uid)
 #pragma pop_macro("HLE_FORCE_BIG")
 #pragma pop_macro("HLE_FORCE")
 #include <assert.h>
@@ -55,9 +55,9 @@ int main(int argc, char **argv) {
                 !strcmp(mode, "zero") ? "0" : !strcmp(mode, "empty") ? "" : mode, 1);
     coop_node *n = dm_coop_node();
     uint8_t uid[16] = {0x11, 0x22, 0x33}, zero[16] = {0}, k1[0x40], nil[0x20] = {0};
-    CHECK(plain_h_fr_GetPHKey(k1, uid, 0x101) == RES_OK && k1[0] == 1 && k1[1] == 1 && k1[2] == 0 && k1[3] == 0 && k1[4] == 1 &&
+    CHECK(history_key(k1, uid, 0x101) == RES_OK && k1[0] == 1 && k1[1] == 1 && k1[2] == 0 && k1[3] == 0 && k1[4] == 1 &&
           !memcmp(k1 + 5, nil, 11) && memcmp(k1 + 0x10, zero, 16) && !memcmp(k1 + 0x20, nil, 0x20), "play history key: type 0x101, the bool's low bit, a UUID, zero HMAC");
-    CHECK(plain_h_fr_GetPHKey((uint8_t[0x40]){0}, zero, 0) == RES_FAIL, "the invalid Uid is refused");
+    CHECK(history_key((uint8_t[0x40]){0}, zero, 0) == RES_FAIL, "the invalid Uid is refused");
     if (!enabled) {
         CHECK(n == NULL, "unset/off/0/empty/invalid yields no node");
         CHECK(h_sk_Socket(2, 2, 17) == -1 && t_skerr == SK_ENETDOWN_OFF, "C++ socket stays offline (ENETDOWN 50, as before)");   // SK_ENETDOWN_OFF without a node
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
         CHECK(fd >= PN_EFD_BASE && dm_sk_poll(&p, 1, 0) == 1 && p.revents == PN_SK_POLLIN, "eventfd still works offline");
         h_sk_Close(fd);
         plain_h_nifm_LocalMode(1); CHECK(h_nifm_Available() == 0, "no node: no network, local network mode or not");
-        CHECK(plain_h_fr_AddPlayHistory(k1, NULL, NULL) == RES_FAIL &&
+        CHECK(pn_hz_friend_add(dm_coop_node() != NULL) == RES_FAIL &&
               plain_h_fr_PlayHist2(uid, k1, NULL, NULL) == RES_FAIL, "no node: AddPlayHistory fails as before");
     } else {
         CHECK(n != NULL, "valid opt-in creates node");
@@ -122,14 +122,14 @@ int main(int argc, char **argv) {
         CHECK(signals == 1, "closed/reused guest event cannot receive a stale callback");
         dm_coop_set_event(NULL); c_state(NULL, 0);
         CHECK(signals == 1, "cleared event binding is not signalled");
-        {   // the play history key (hle_friends.c): Ryujinx's layout, a UUID per user and player ID, zero HMAC
+        {   // the play history key: Ryujinx's layout, a UUID per user and player ID, zero HMAC
             uint8_t k2[0x40], k3[0x40];
             setenv("DM_UID", "33333333333333334444444444444444", 1);
-            CHECK(plain_h_fr_GetPHKey(k2, uid, 0) == RES_OK && k2[4] == 0 && memcmp(k1 + 0x10, k2 + 0x10, 16) &&
-                  plain_h_fr_GetPHKey(k3, uid, 0) == RES_OK && !memcmp(k2, k3, 0x40), "another player ID gives another UUID; the same one the same key");
+            CHECK(history_key(k2, uid, 0) == RES_OK && k2[4] == 0 && memcmp(k1 + 0x10, k2 + 0x10, 16) &&
+                  history_key(k3, uid, 0) == RES_OK && !memcmp(k2, k3, 0x40), "another player ID gives another UUID; the same one the same key");
             uid[0] ^= 1;
-            CHECK(plain_h_fr_GetPHKey(k3, uid, 0) == RES_OK && memcmp(k2 + 0x10, k3 + 0x10, 16), "another user gives another UUID");
-            CHECK(plain_h_fr_AddPlayHistory(k1, NULL, NULL) == RES_OK && plain_h_fr_PlayHist2(uid, k1, NULL, NULL) == RES_OK, "AddPlayHistory succeeds with a node");
+            CHECK(history_key(k3, uid, 0) == RES_OK && memcmp(k2 + 0x10, k3 + 0x10, 16), "another user gives another UUID");
+            CHECK(pn_hz_friend_add(dm_coop_node() != NULL) == RES_OK && plain_h_fr_PlayHist2(uid, k1, NULL, NULL) == RES_OK, "AddPlayHistory succeeds with a node");
             uint8_t blocked_avail = 1;
             CHECK(plain_h_fr_BlockedAvail(&blocked_avail, uid) == RES_OK && blocked_avail == 0 && plain_h_fr_BlockedAvail(NULL, uid) == RES_OK, "CheckBlockedUserListAvailability clears output and returns RES_OK");
             unsetenv("DM_UID");

@@ -745,7 +745,7 @@ net-coop: $(B)/t_net_coop
 
 # online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
 PN_NET = ../../peanuts/net
-$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_friends.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon multiplayer) $(PLAT_LIB)
 # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers
 MBED = ../../../third_party/mbedtls
