@@ -7082,7 +7082,7 @@ bool pn_vkb_diag_watch_commit(uint64_t fence);
 void pn_vkb_diag_watch_done(uint64_t fence);
 
 /**
- * A piece of work begins: the time for [`pn_vkb_work_ends`], never 0.
+ * A piece of work begins: the time for [`pn_vkb_work_ends`], or 0 when skipped by sampling.
  */
 uint64_t pn_vkb_work_begins(void);
 
