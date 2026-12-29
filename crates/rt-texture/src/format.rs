@@ -843,6 +843,10 @@ pub fn plan_astc_dispatch(input: &PnAstcDispatchIn) -> Option<PnAstcDispatchPlan
     if bpb == 0 || input.width == 0 || input.height == 0 || input.row_blocks == 0 {
         return None;
     }
+    // bcn_to_astc4x4.comp rounds dimensions and indexes its storage buffers in uint.
+    // Check the last word/block as well as the base passed in the push constants.
+    input.width.checked_add(3)?;
+    input.height.checked_add(3)?;
     let blocks_x = (input.width - 1) / 4 + 1;
     let blocks_y = (input.height - 1) / 4 + 1;
     if input.row_blocks < blocks_x || (input.src_off & 3) != 0 {
@@ -859,12 +863,16 @@ pub fn plan_astc_dispatch(input: &PnAstcDispatchIn) -> Option<PnAstcDispatchPlan
     };
     let src_base = (input.src_off / sb_align) * sb_align;
     let src_delta = input.src_off - src_base;
-    if (src_delta & 3) != 0 || (src_delta / 4) > u32::MAX as u64 {
+    let src_bytes = total_blocks * u64::from(bpb);
+    input.src_off.checked_add(src_bytes)?;
+    let src_end = src_delta.checked_add(src_bytes)?;
+    if (src_delta & 3) != 0 || (src_end - 1) / 4 > u64::from(u32::MAX) {
         return None;
     }
-    let src_range = if input.src_size == u64::MAX || input.src_size > u64::MAX - src_delta {
+    let src_range = if input.src_size == u64::MAX {
         u64::MAX
     } else {
+        input.src_off.checked_add(input.src_size)?;
         src_delta + input.src_size
     };
     let (dst_base, dst_range, dst_block_off) = if input.is_img {
@@ -877,13 +885,12 @@ pub fn plan_astc_dispatch(input: &PnAstcDispatchIn) -> Option<PnAstcDispatchPlan
         let dst_base = (input.dst_off / dst_align) * dst_align;
         let dst_delta = input.dst_off - dst_base;
         let dst_bytes = total_blocks * 16;
-        if (dst_delta & 15) != 0
-            || (dst_delta / 16) > u32::MAX as u64
-            || dst_delta > u64::MAX - dst_bytes
-        {
+        input.dst_off.checked_add(dst_bytes)?;
+        let dst_end = dst_delta + dst_bytes;
+        if (dst_delta & 15) != 0 || (dst_end - 1) / 16 > u64::from(u32::MAX) {
             return None;
         }
-        (dst_base, dst_delta + dst_bytes, (dst_delta / 16) as u32)
+        (dst_base, dst_end, (dst_delta / 16) as u32)
     };
     Some(PnAstcDispatchPlan {
         src_base,
