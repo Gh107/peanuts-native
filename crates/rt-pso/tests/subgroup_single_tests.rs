@@ -173,3 +173,57 @@ fn rewrites_ballot() {
     assert_eq!(count_op(&out, 80), 1, "one OpCompositeConstruct for ballot");
     assert_eq!(count_op(&out, 83), 2, "elect and all become OpCopyObject");
 }
+
+#[test]
+fn inverse_ballot_and_counts_only_see_lane_zero() {
+    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 16, 0];
+    for op in [
+        ins(17, &[1]),
+        ins(17, &[61]),
+        ins(17, &[64]), // Shader, GroupNonUniform, Ballot
+        ins(14, &[0, 1]),
+        ins(15, &[5, 8, 0x6e69_616d, 0]), // GLCompute main
+        ins(16, &[8, 17, 32, 1, 1]),
+        ins(19, &[1]),
+        ins(33, &[2, 1]),
+        ins(20, &[3]),
+        ins(21, &[4, 32, 0]),
+        ins(23, &[5, 4, 4]),
+        ins(43, &[4, 6, 3]),
+        ins(41, &[3, 7]),
+        ins(54, &[1, 8, 0, 2]),
+        ins(248, &[9]),
+        ins(339, &[5, 10, 6, 7]),     // ballot
+        ins(340, &[3, 11, 6, 10]),    // inverse
+        ins(342, &[4, 12, 6, 0, 10]), // reduce
+        ins(342, &[4, 13, 6, 1, 10]), // inclusive
+        ins(342, &[4, 14, 6, 2, 10]), // exclusive
+        ins(253, &[]),
+        ins(56, &[]),
+    ] {
+        m.extend(op);
+    }
+    validate(&m, "vulkan1.1");
+    let (out, changed) = subgroup_single(&m).unwrap();
+    assert!(changed);
+    validate(&out, "vulkan1.1");
+    assert_eq!(count_op(&out, 17), 1, "only Shader remains");
+    assert_eq!(count_op(&out, 199), 3, "mask the low bit");
+    assert_eq!(count_op(&out, 171), 1, "inverse tests the bit");
+    let exclusive = out
+        .windows(4)
+        .find(|w| w[..3] == [(4 << 16) | 83, 4, 14])
+        .unwrap();
+    assert!(
+        out.windows(4)
+            .any(|w| w == [(4 << 16) | 43, 4, exclusive[3], 0]),
+        "exclusive scan is zero"
+    );
+
+    let count = m.iter().position(|&op| op == (6 << 16) | 342).unwrap();
+    m[count + 4] = 3;
+    assert!(
+        subgroup_single(&m).is_err(),
+        "an unsupported operation must be refused"
+    );
+}
