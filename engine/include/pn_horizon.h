@@ -760,6 +760,19 @@ typedef enum PnOeScriptKind {
 } PnOeScriptKind;
 
 /**
+ * Offline Bluetooth, as used when Scarlet and Violet 4.0.0 initialize BLE.
+ * The host allocates the handles. Only IBtmCore event acquisition sets the success word.
+ */
+typedef enum PnBluetoothReply {
+    PnBluetoothReply_Empty,
+    PnBluetoothReply_Event,
+    PnBluetoothReply_CoreEvent,
+    PnBluetoothReply_CoreSession,
+    PnBluetoothReply_CoreObject,
+    PnBluetoothReply_Refused,
+} PnBluetoothReply;
+
+/**
  * The decoder of one AAC track.
  */
 typedef struct PnAac PnAac;
@@ -4911,6 +4924,15 @@ int32_t pn_hz_six_axis_handles(uint32_t *out,
  * The NpadStyleTag bits a handle is for, 0 for none.
  */
 uint32_t pn_hz_six_axis_styles(uint32_t handle);
+
+/**
+ * # Safety
+ * The session name must be a live NUL-terminated string for the duration of this call.
+ */
+enum PnBluetoothReply pn_hz_sf_bluetooth(const char *name,
+                                         int32_t domain,
+                                         uint32_t object,
+                                         uint32_t cmd);
 
 /**
  * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1
