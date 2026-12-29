@@ -176,6 +176,7 @@ mod tests {
             (".", false),
             ("..", false),
             ("a/b", false),
+            ("a\0b", false),
             ("...", true),
         ] {
             assert_eq!(name_ok(name.as_bytes()), ok, "{name}");

@@ -291,7 +291,7 @@ mod tests {
         };
         let mut entries = [RomfsEnt::default(); 5];
         let mut names = [0; 5];
-        for name in [b'd', b'a'] {
+        for &name in b"da" {
             dm[48] = name;
             let t = Tables {
                 dm: &dm,

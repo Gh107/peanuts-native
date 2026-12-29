@@ -3,7 +3,11 @@
 //! or name allocations. Only the table offsets of children need sorting.
 /// A name a path can hold, and no longer than a RomFS path may be. A loop: `contains` leaves a call into `core`, which the importer has not
 pub(crate) fn name_ok(n: &[u8]) -> bool {
-    !n.is_empty() && n.len() <= 0x300 && n.iter().all(|&b| b != b'/') && n != b"." && n != b".."
+    !n.is_empty()
+        && n.len() <= 0x300
+        && n.iter().all(|&b| !matches!(b, 0 | b'/'))
+        && n != b"."
+        && n != b".."
 }
 
 // Prepare keeps offsets separate. The host stores them in the first word
@@ -159,7 +163,7 @@ impl Tables<'_> {
                 }
                 let key = tag | pos;
                 let (child, name) = self.record(key)?;
-                if !name_ok(name) || name.iter().any(|&c| c == 0) {
+                if !name_ok(name) {
                     return Err(c"RomFS contains an invalid entry name");
                 }
                 plan.entries += 1;
