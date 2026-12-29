@@ -43,7 +43,11 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
     loc.try_reserve_exact(bound).map_err(|_| "out of memory")?;
     loc.resize(bound, u32::MAX);
     let (mut t_f32, mut t_u32, mut t_i32, mut t_u64, mut t_i64) = (0u32, 0u32, 0u32, 0u32, 0u32);
-    let (mut t_v4f, mut t_v4u, mut t_v4i, mut p_in_v4f) = (0u32, 0u32, 0u32, 0u32);
+    let (mut t_v4f, mut t_v4u, mut t_v4i) = (0u32, 0u32, 0u32);
+    // SPIR-V permits distinct pointer IDs with identical operands. Reuse the
+    // per-ID location table for types, which have no Location of their own.
+    const VEC4_INPUT_PTR: u32 = u32::MAX - 1;
+    let mut has_v4f_ptr = false;
     let mut p_in = [[0u32; 2]; 2]; // [uint/int][scalar/vec4] Input pointers that exist
     let mut first_fn = nw;
     let mut ids = crate::operands::Ids::default();
@@ -81,8 +85,9 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             }
         } else if op == OP_TYPE_POINTER && len >= 4 && w[i + 2] == SC_INPUT {
             let t = w[i + 3];
-            if t == t_v4f && t != 0 {
-                p_in_v4f = w[i + 1];
+            if t == t_v4f && t != 0 && (w[i + 1] as usize) < bound {
+                loc[w[i + 1] as usize] = VEC4_INPUT_PTR;
+                has_v4f_ptr = true;
             }
             for (c, (ts, tv)) in [(t_u32, t_v4u), (t_i32, t_v4i)].into_iter().enumerate() {
                 if t == ts && t != 0 {
@@ -97,7 +102,7 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
         }
         i += len;
     }
-    if t_f32 == 0 || t_v4f == 0 || p_in_v4f == 0 {
+    if t_f32 == 0 || t_v4f == 0 || !has_v4f_ptr {
         return Err("no vec4 float input type".into());
     }
     // New ids for the types the module lacks
@@ -138,7 +143,7 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             && len >= 4
             && w[i + 3] == SC_INPUT
             && (w[i + 2] as usize) < bound
-            && w[i + 1] == p_in_v4f
+            && loc.get(w[i + 1] as usize) == Some(&VEC4_INPUT_PTR)
         {
             let id = w[i + 2];
             let l = loc[id as usize];

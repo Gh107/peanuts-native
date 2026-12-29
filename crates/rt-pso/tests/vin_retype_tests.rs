@@ -170,3 +170,18 @@ fn pointer_copies_preserve_vector_and_component_conversions() {
     );
     assert_eq!(count(&out, 83), 2);
 }
+
+#[test]
+fn distinct_input_pointer_types_for_the_same_float_vector() {
+    let mut m = module(None, false);
+    let at = m.iter().position(|&op| op == (4 << 16) | 71).unwrap();
+    m.splice(at..at, ins(15, &[0, 2, 0x6e69_616d, 0, 20, 21]));
+    let var = m.iter().position(|&op| op == (4 << 16) | 59).unwrap();
+    m[var + 5] = 27;
+    m.splice(var..var, ins(32, &[27, 1, 6]));
+    modules::validate(&m, "vulkan1.1");
+    let out = vin_retype(&m, 1, 2 | (2 << 16)).unwrap();
+    modules::validate(&out, "vulkan1.1");
+    assert_eq!(count(&out, 124), 1, "bit-cast the first input");
+    assert_eq!(count(&out, 111), 1, "convert the second input");
+}
