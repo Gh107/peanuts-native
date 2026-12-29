@@ -6,6 +6,8 @@
 // nx_nca_open_store and ctr_read_at; with the layers above that: a sparse section's table (zeros where the update holds the bytes), a patch (BKTR)
 // section over its base game's RomFS, and a compressed section's LZ4 blocks (nx_nca.c sparse_load, nx_nca_set_base, comp_load and their reads).
 
+mod dnca;
+
 use super::container::{Container, Entry};
 use super::crypto::Aes128Key;
 use super::crypto::{ctr_apply, ctr_for, ecb_decrypt, xts_decrypt};
@@ -616,7 +618,8 @@ impl Nca {
 
     /// The section's bytes as its hash layer covers them: decrypted and relocated, not decompressed
     pub fn read_raw(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {
-        if self.sec(sec)?.crypt_type == CRYPT_BKTR {
+        let section = self.sec(sec)?;
+        if section.crypt_type == CRYPT_BKTR || section.bktr.is_some() {
             self.bktr_read(sec, off, buf)
         } else {
             self.plain_read(sec, off, buf)
@@ -740,6 +743,8 @@ impl Nca {
                 let base = self.base.as_ref().filter(|x| x.0 == sec);
                 let (_, base, base_sec) = base.ok_or_else(no_base)?;
                 base.read_raw(*base_sec, phys, part)?; // the base's raw bytes: its compression is the patched image's to undo
+            } else if s.crypt_type == CRYPT_NONE {
+                self.plain_read(sec, phys, part)?;
             } else {
                 let key = self.key()?;
                 let mut done = 0;

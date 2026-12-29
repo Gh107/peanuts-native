@@ -174,6 +174,30 @@ fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
     Ok(root)
 }
 
+/// List a prepared RomFS without copying file bodies. Offsets are relative
+/// to the section, as consumed by Nca::read.
+pub fn romfs_files(n: &Nca, sec: usize) -> Result<Vec<(String, u64, u64)>> {
+    fn visit(dir: Node, prefix: &str, files: &mut Vec<(String, u64, u64)>) -> Result<()> {
+        for (name, node) in dir.kids {
+            let name =
+                std::str::from_utf8(&name).map_err(|_| NxError("non-UTF8 RomFS path".into()))?;
+            if matches!(name, "" | "." | "..") || name.contains(['/', '\\']) {
+                return Err(NxError("invalid RomFS component".into()));
+            }
+            let path = format!("{prefix}{name}");
+            if node.dir {
+                visit(node, &format!("{path}/"), files)?;
+            } else {
+                files.push((path, node.off, node.size));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    visit(romfs_tree(n, sec)?, "", &mut files)?;
+    Ok(files)
+}
+
 fn kids(d: &Node) -> impl Iterator<Item = Kid<'_, &Node>> {
     d.kids.iter().map(|(name, k)| Kid {
         node: k,

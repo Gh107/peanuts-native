@@ -273,33 +273,40 @@ impl<R: Read + Seek> Pfs0Reader<R> {
 
 /// Builds a valid PFS0 archive buffer from `(name, bytes)` pairs (useful for tests & fixtures).
 pub fn build_pfs0(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let sizes: Vec<_> = files.iter().map(|&(name, bytes)| (name, bytes.len() as u64)).collect();
+    let mut out = pfs0_header(&sizes);
+    for (_, bytes) in files {
+        out.extend_from_slice(bytes);
+    }
+    out
+}
+
+/// Build a PartitionFS header for streaming the payloads in input order.
+/// The caller validates names, sizes and the total string table length.
+pub fn pfs0_header(files: &[(&str, u64)]) -> Vec<u8> {
     let mut string_table = Vec::new();
     let mut entry_table = Vec::with_capacity(files.len() * 24);
     let mut data_offset = 0u64;
 
-    for (name, bytes) in files {
+    for &(name, size) in files {
         let str_off = string_table.len() as u32;
         string_table.extend_from_slice(name.as_bytes());
         string_table.push(0);
 
         entry_table.extend_from_slice(&data_offset.to_le_bytes());
-        entry_table.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        entry_table.extend_from_slice(&size.to_le_bytes());
         entry_table.extend_from_slice(&str_off.to_le_bytes());
         entry_table.extend_from_slice(&0u32.to_le_bytes());
 
-        data_offset += bytes.len() as u64;
+        data_offset += size;
     }
 
-    let total_data: usize = files.iter().map(|(_, b)| b.len()).sum();
-    let mut out = Vec::with_capacity(16 + entry_table.len() + string_table.len() + total_data);
+    let mut out = Vec::with_capacity(16 + entry_table.len() + string_table.len());
     out.extend_from_slice(&PFS0_MAGIC);
     out.extend_from_slice(&(files.len() as u32).to_le_bytes());
     out.extend_from_slice(&(string_table.len() as u32).to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&entry_table);
     out.extend_from_slice(&string_table);
-    for (_, bytes) in files {
-        out.extend_from_slice(bytes);
-    }
     out
 }

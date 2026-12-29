@@ -703,14 +703,27 @@ fn hash_table_len(entries: usize) -> usize {
 
 /// Builds a valid Nintendo Switch RomFS image (with full hash tables & metadata) from `(path, data)`.
 pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let sizes: Vec<_> = files.iter().map(|&(path, bytes)| (path, bytes.len() as u64)).collect();
+    let (mut out, order) = romfs_layout(&sizes);
+    for index in order {
+        out.resize(out.len().next_multiple_of(16), 0);
+        out.extend_from_slice(files[index].1);
+    }
+    out
+}
+
+/// Return the header and metadata, then the input indices in data order.
+/// Append each payload at the next 16-byte boundary, including empty files.
+/// The caller validates paths and bounds the file count, sizes and total name length.
+pub fn romfs_layout(files: &[(&str, u64)]) -> (Vec<u8>, Vec<usize>) {
     #[derive(Default)]
     struct TreeDir<'a> {
         dirs: BTreeMap<&'a str, TreeDir<'a>>,
-        files: BTreeMap<&'a str, &'a [u8]>,
+        files: BTreeMap<&'a str, (usize, u64)>,
     }
 
     let mut root = TreeDir::default();
-    for &(path, bytes) in files {
+    for (index, &(path, size)) in files.iter().enumerate() {
         let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         let Some((&fname, dparts)) = parts.split_last() else {
             continue;
@@ -719,7 +732,7 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         for &d in dparts {
             cur = cur.dirs.entry(d).or_default();
         }
-        cur.files.insert(fname, bytes);
+        cur.files.insert(fname, (index, size));
     }
 
     struct RawDir {
@@ -730,19 +743,20 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         hash_next: u32,
         name: String,
     }
-    struct RawFile<'a> {
+    struct RawFile {
         parent: u32,
         next_sibling: u32,
         data_offset: u64,
-        bytes: &'a [u8],
+        index: usize,
+        size: u64,
         hash_next: u32,
         name: String,
     }
 
-    struct BuildState<'a> {
+    struct BuildState {
         dirs: Vec<RawDir>,
         dir_offsets: Vec<u32>,
-        raw_files: Vec<RawFile<'a>>,
+        raw_files: Vec<RawFile>,
         file_offsets: Vec<u32>,
         dir_table_size: u32,
         file_table_size: u32,
@@ -763,7 +777,7 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         node: &TreeDir<'_>,
         name: &str,
         parent_off: u32,
-        state: &mut BuildState<'_>,
+        state: &mut BuildState,
     ) -> usize {
         let idx = state.dirs.len();
         let off = state.dir_table_size;
@@ -793,22 +807,23 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         idx
     }
 
-    fn populate_files<'a>(node: &TreeDir<'a>, dir_idx: usize, state: &mut BuildState<'a>) {
+    fn populate_files(node: &TreeDir<'_>, dir_idx: usize, state: &mut BuildState) {
         let parent_off = state.dir_offsets[dir_idx];
         let mut prev_file: Option<usize> = None;
-        for (&fname, &bytes) in &node.files {
+        for (&fname, &(index, size)) in &node.files {
             let fidx = state.raw_files.len();
             let foff = state.file_table_size;
             let padded = (fname.len() + 3) & !3;
             state.file_table_size += 0x20 + padded as u32;
             let aligned_data = (state.data_len + 0xf) & !0xf;
-            state.data_len = aligned_data + bytes.len() as u64;
+            state.data_len = aligned_data + size;
             state.file_offsets.push(foff);
             state.raw_files.push(RawFile {
                 parent: parent_off,
                 next_sibling: ROMFS_NONE,
                 data_offset: aligned_data,
-                bytes,
+                index,
+                size,
                 hash_next: ROMFS_NONE,
                 name: fname.to_string(),
             });
@@ -823,8 +838,7 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         for child in node.dirs.values() {
             let cidx = state
                 .dir_offsets
-                .iter()
-                .position(|&o| o == child_off)
+                .binary_search(&child_off)
                 .unwrap();
             let next_sib = state.dirs[cidx].next_sibling;
             populate_files(child, cidx, state);
@@ -842,7 +856,7 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         file_offsets,
         dir_table_size,
         file_table_size,
-        data_len,
+        ..
     } = state;
 
     let dir_buckets = hash_table_len(dirs.len());
@@ -872,7 +886,7 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
     let file_meta_sz = file_table_size as u64;
     let data_off = (file_meta_off + file_meta_sz + 0x1ff) & !0x1ff;
 
-    let mut out = vec![0u8; (data_off + data_len) as usize];
+    let mut out = vec![0u8; data_off as usize];
     let mut write_u64 = |at: usize, val: u64| out[at..at + 8].copy_from_slice(&val.to_le_bytes());
     write_u64(0x00, ROMFS_HEADER_SIZE);
     write_u64(0x08, dir_hash_off);
@@ -908,14 +922,10 @@ pub fn build_romfs(files: &[(&str, &[u8])]) -> Vec<u8> {
         out[p..p + 4].copy_from_slice(&f.parent.to_le_bytes());
         out[p + 4..p + 8].copy_from_slice(&f.next_sibling.to_le_bytes());
         out[p + 8..p + 16].copy_from_slice(&f.data_offset.to_le_bytes());
-        out[p + 16..p + 24].copy_from_slice(&(f.bytes.len() as u64).to_le_bytes());
+        out[p + 16..p + 24].copy_from_slice(&f.size.to_le_bytes());
         out[p + 24..p + 28].copy_from_slice(&f.hash_next.to_le_bytes());
         out[p + 28..p + 32].copy_from_slice(&(f.name.len() as u32).to_le_bytes());
         out[p + 32..p + 32 + f.name.len()].copy_from_slice(f.name.as_bytes());
-
-        let dp = data_off as usize + f.data_offset as usize;
-        out[dp..dp + f.bytes.len()].copy_from_slice(f.bytes);
     }
-
-    out
+    (out, raw_files.into_iter().map(|f| f.index).collect())
 }
