@@ -14,3 +14,4 @@ function	rt_period_ns			moved	crates/rt-scheduler/src/frame_rate.rs::deadline	cr
 function	thermal_capped			moved	crates/rt-scheduler/src/frame_rate.rs::hot	crates/rt-scheduler/src/frame_rate.rs::heat_holds_30_until_30_calm_seconds	
 function	gfx_enter			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_enter	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again
 function	gfx_leave			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_leave	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again
+function	NVN(nvnWindowGetCrop)			moved	crates/rt-nvn/src/window.rs::pn_nvn_window_get_crop	crates/rt-nvn/src/window.rs::crop_readback_uses_first_image_until_a_positive_crop
