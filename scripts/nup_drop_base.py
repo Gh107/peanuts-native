@@ -247,6 +247,7 @@ def main():
     if not a.nup: ap.error('a .nup, or --adb')
     src_path = a.nup.resolve()
     n = N.open_nup(src_path)
+    if n.nx: sys.exit('[RED] NX archives are read-only')
     fd = os.open(src_path, os.O_RDONLY)
     try:
         r = layout_of(n, lambda o, s: os.pread(fd, s, o))

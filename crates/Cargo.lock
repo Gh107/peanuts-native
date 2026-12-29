@@ -38,6 +38,7 @@ dependencies = [
  "hex",
  "jni-sys",
  "mimalloc",
+ "nx-romfs",
  "pnk",
  "pnk-format",
  "pnk-profile",

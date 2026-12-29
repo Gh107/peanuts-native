@@ -121,7 +121,7 @@ def _nsp_resolve(path):
 
 def _resolve(path):
     p = _os.path.abspath(_os.fsdecode(path))
-    if '.nup:' in p or '.nsp:' in p:
+    if '.nup:' in p or '.nx:' in p or '.nsp:' in p:
         found = _nup.resolve(p)
         if found: return _NupView(*found), ''
     # PEANUTS begin: direct NSP/XCI RomFS manifest path

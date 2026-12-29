@@ -98,7 +98,7 @@ def main(argv=None):
     adb(serial, ['shell', shlex.join(['ls', f'{work}/android-pack/pack.tsv'])], a.dry_run)
     print(f'pushed: {work}/android-pack (the app reads it there)')
 
-    if a.game and Path(a.game).suffix.lower() == '.nup':   # a .nup: the file itself, beside the pack's <titleID>-work (PackFind looks in the .nup's folder)
+    if a.game and Path(a.game).suffix.lower() in ('.nup', '.nx'):   # a .nup: the file itself, beside the pack's <titleID>-work (PackFind looks in the .nup's folder)
         nup = Path(a.game).expanduser().resolve()
         if not nup.is_file(): die(f'{nup} is not a file')
         remote = device_path(f'{dest}/{nup.name}', 'the .nup on the device', 2)

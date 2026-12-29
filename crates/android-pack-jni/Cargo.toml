@@ -12,6 +12,7 @@ name = "peanuts_pack"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+nx-romfs = { path = "../nx-romfs" }
 archives = { path = "../archives" }
 hex.workspace = true
 jni-sys.workspace = true

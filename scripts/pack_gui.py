@@ -47,10 +47,10 @@ class App:
         self.game = tk.StringVar()
         ttk.Entry(f, textvariable=self.game, state='readonly').grid(row=0, column=1, sticky='ew', padx=6)
         b = ttk.Frame(f); b.grid(row=0, column=2, sticky='e')
-        ttk.Button(b, text='.nup file…', command=self.pick_nup).pack(side='left')
+        ttk.Button(b, text='.nup or .nx file…', command=self.pick_nup).pack(side='left')
         ttk.Button(b, text='Dump folder…', command=self.pick_dir).pack(side='left', padx=(4, 0))
 
-        self.about = ttk.Label(f, text='Pick a .nup file or a dump folder (base/, updates/<version>/, dlc/).', foreground='gray')
+        self.about = ttk.Label(f, text='Pick a .nup or .nx file or a dump folder (base/, updates/<version>/, dlc/).', foreground='gray')
         self.about.grid(row=1, column=0, columnspan=3, sticky='w', pady=(4, 8))
 
         o = ttk.LabelFrame(f, text='Options', padding=8); o.grid(row=2, column=0, columnspan=3, sticky='ew')
@@ -94,7 +94,7 @@ class App:
 
     # picking
     def pick_nup(self):
-        p = filedialog.askopenfilename(title='A .nup file', filetypes=[('NUP package', '*.nup'), ('All files', '*')])
+        p = filedialog.askopenfilename(title='A .nup or .nx file', filetypes=[('Game archive', '*.nup *.nx'), ('All files', '*')])
         if p: self.choose(Path(p))
 
     def pick_dir(self):

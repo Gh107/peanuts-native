@@ -48,7 +48,7 @@ def show(path):
             print(f'{p.selector}: ' + ('no meta block' if not msize else f'meta block {msize} bytes'))
             if not msize: continue
             f.seek(moff)
-            for t, d in records(f.read(msize)):
+            for t, d in records(n.nx.read(msize, moff) if n.nx else f.read(msize)):
                 what = NAMES.get(t, f'type {t}')
                 print(f'  {what}: ' + (d.decode('utf-8', 'replace') if t in (4, 5, 6, 8) else f'{len(d)} bytes' + (' (' + ('JPEG' if d[:2] == b"\xff\xd8" else 'PNG' if d[:2] == b"\x89P" else 'unknown image') + ')' if t == ICON else '')))
 
@@ -63,6 +63,8 @@ def cut_unfinished(path):
 
 
 def set_meta(path, sel, icon, title, version, publisher):
+    with open(path, 'rb') as fh:
+        if fh.read(4) == b'NXAR': raise nup.Error('NX archives are read-only')
     cut_unfinished(path)
     n = nup.open_nup(path)
     pkg = pick(n, sel)

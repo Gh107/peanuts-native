@@ -431,8 +431,8 @@ fn scan_input_base(input_path: &Path, targets: &BTreeSet<String>) -> Result<Scan
 
     let head = read_prefix(input_path, 0x110)?;
 
-    if head.starts_with(&NUP_MAGIC) {
-        let f = File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
+    if head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR") {
+        let f = nx_romfs::nx::Package::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
         let mut nup = NupReader::open(BufReader::new(f))
             .map_err(|e| format!("open NUP {}: {e}", input_path.display()))?;
         let pkg = nup
