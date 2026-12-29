@@ -51,6 +51,7 @@ pub mod rate_auto;
 pub mod tail;
 pub mod thread_name;
 pub mod thread_sched;
+pub mod wait_buckets;
 pub mod watchdog;
 pub mod window_rate;
 pub mod yield_sites;

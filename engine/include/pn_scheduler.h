@@ -1375,6 +1375,30 @@ typedef struct PnReplayNice {
 } PnReplayNice;
 
 /**
+ * One registration. The backlink names the slot pointing to this link,
+ * either the head or the previous link's next field.
+ */
+typedef struct PnWaitLink {
+    void *thread;
+    struct PnWaitLink *next;
+    struct PnWaitLink **back;
+    const int *priority;
+    uint64_t key;
+    int kind;
+} PnWaitLink;
+
+/**
+ * Zero-initialize once. The heads and linked nodes stay at fixed addresses.
+ */
+typedef struct PnWaitBuckets {
+    struct PnWaitLink *heads[64];
+    /**
+     * Object waits have handle sets instead of one address.
+     */
+    struct PnWaitLink *sync;
+} PnWaitBuckets;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -2721,6 +2745,35 @@ void pn_sched_replay_thread(struct PnReplayNice *s, int32_t tid, bool known, int
 bool pn_sched_replay_nice(struct PnReplayNice *s,
                           int32_t want,
                           int32_t *nice);
+
+/**
+ * Insert at the front. A condition waiter joining a mutex registers anew.
+ *
+ * # Safety
+ * Hold G. The heads, unlinked node, thread and priority must remain live and
+ * stationary until unlink. The key is the condition key or waited-on address.
+ */
+void pn_sched_wait_link(struct PnWaitBuckets *queues,
+                        struct PnWaitLink *link,
+                        void *thread,
+                        const int *priority,
+                        int kind,
+                        uint64_t key);
+
+/**
+ * # Safety
+ * Hold G and pass a registration still linked by pn_sched_wait_link.
+ */
+void pn_sched_wait_unlink(struct PnWaitLink *link);
+
+/**
+ * Select by current priority, then FIFO. Optionally count exact matches
+ * during the same scan for mutex handoff and SignalToAddress.
+ *
+ * # Safety
+ * Hold G. Pass live queues, kind 1 through 3 and a null or writable count.
+ */
+void *pn_sched_wait_pick(const struct PnWaitBuckets *queues, int kind, uint64_t key, int *count);
 
 /**
  * Whether this tick needs a snapshot of the blocking calls. The queue hang
