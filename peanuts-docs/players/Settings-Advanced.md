@@ -53,11 +53,12 @@ Turn on **Experimental** or search for **latency** in **Advanced**. Tap **Compar
 | Setting | When to try it | What to watch for |
 |---|---|---|
 | **Input prediction** | Jumps or dodges feel late at a steady frame rate. | Reading input later leaves less time to draw a busy scene. |
+| **Queue drain** | Controls still feel delayed several seconds after a stutter. | Waiting one extra display refresh helps clear the backlog but can cause a brief hitch. |
 | **Early frame handoff** | The game holds its frame rate cap but controls feel slow. | Sending finished frames early can make motion uneven when the frame rate varies. |
 | **GPU-side wait** | Controls feel late with frame generation off. | Moving the wait from the CPU to the GPU can cause stutter. Leave it off with frame generation to avoid black bands on some devices. |
 | **Limit queued frames** | The camera trails the stick even when motion looks smooth. | The game waits for the display thread to take the previous frame before starting the next one. This can lower FPS. |
 
-With frame generation or local play, only **GPU-side wait** can take effect. **Limit queued frames** controls when each frame starts. The separate developer switch [`DM_VK_PRESENT_DRAIN`](../development/android/TESTING.md#input-latency-during-play) holds one frame for a refresh if a backlog persists after a hitch.
+With frame generation or local play, only **GPU-side wait** can take effect. **Limit queued frames** controls when each frame starts. [Queue drain](../development/android/TESTING.md#input-latency-during-play) only intervenes after a backlog lasts four seconds, at most once every ten seconds.
 
 Rows that a launcher control sets (**Frame rate cap**, **Classic render passes**, **Background pipelines**, **RAM saver**, **Motion sensitivity**, **Full vegetation**, **Game language**, **GPU timing**, **GPU driver**, **Rumble**) are described on [Settings: Performance](Settings-Performance.md), [Settings: Game](Settings-Game.md) and [Settings: Controls](Settings-Controls.md).
 

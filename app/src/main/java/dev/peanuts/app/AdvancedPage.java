@@ -97,7 +97,7 @@ final class AdvancedPage {
             body.group(line);
         }
         body.text("If FPS drops or motion gets uneven, restore your previous setting.");
-        body.note("Leave GPU-side wait off with frame generation to avoid black bands. The other three settings have no effect with frame generation or local play.");
+        body.note("Leave GPU-side wait off with frame generation to avoid black bands. The other settings have no effect with frame generation or local play.");
         Ui.sheet(a, "Input lag", body).setPositiveButton("Done", null).show();
     }
 

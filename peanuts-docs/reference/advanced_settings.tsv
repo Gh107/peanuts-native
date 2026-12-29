@@ -574,7 +574,7 @@ DM_VK_PRECISE_POS	developer	Graphics			text		1 with Arm's driver, 0 with others	
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
 DM_VK_PRESENT_DEADLINE	developer	Performance			text			both						
-DM_VK_PRESENT_DRAIN	developer	Performance			text			both						
+DM_VK_PRESENT_DRAIN	advanced	Performance	Queue drain	controls still feel delayed several seconds after a stutter	toggle	Off=0;On=1	Off	both	To reduce the backlog, the game waits one extra display refresh before starting a frame. You may notice a brief hitch.				input lag;latency	
 DM_VK_PRESENT_EARLY	advanced	Performance	Early frame handoff	controls feel late while the game holds its FPS cap	toggle	Off=0;On=1	Off	both	Sending frames before the cap wait ends can make motion less smooth when FPS varies.				input lag;latency	
 DM_VK_PRESENT_GATE_WAIT	developer	Performance			text		30 ms with Turnip, 0 (off) with other drivers	both						
 DM_VK_PRESENT_GRID	developer	Performance			text			both						
