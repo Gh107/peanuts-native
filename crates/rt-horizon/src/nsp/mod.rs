@@ -101,9 +101,8 @@ impl File {
                 )));
             }
         }
-        if unsafe {
-            nx_dump_titles(file.container.as_ptr(), &mut file.titles, &mut file.count)
-        } != 0
+        if unsafe { nx_dump_titles(file.container.as_ptr(), &mut file.titles, &mut file.count) }
+            != 0
         {
             return Err(invalid(format!("{}: {}", text(leaf(path)), last())));
         }
