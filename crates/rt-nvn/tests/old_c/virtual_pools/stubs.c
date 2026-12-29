@@ -48,7 +48,11 @@ static void shp_bind(int k, uint64_t a, uint64_t n) { num(3); num((uint64_t)k); 
 static void used(const void *pool, int64_t off, uint64_t n) { num(6); at(pool); num((uint64_t)off); num(n); }
 
 #ifdef NEW
-#define pn_nvn_pool_used(p, kind, off, n) used(p, off, n)
+static void mapping_used(const PnNvnMemoryPool *p, enum PnNvnPoolUse kind, int64_t off, uint64_t n) {
+    if (kind != PnNvnPoolUse_Mapping) abort();
+    used(p, off, n);
+}
+#define pn_nvn_pool_used mapping_used
 #define RESERVE(o) pn_mem_vp_reserve(o, DM_GAME_APP_POOL)
 #define RELEASE(o) pn_mem_vp_release(o)
 #else

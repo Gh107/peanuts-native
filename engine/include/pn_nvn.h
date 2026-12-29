@@ -1037,11 +1037,12 @@ uint8_t *pn_nvn_pool_map(uint32_t flags, uint8_t *storage, int64_t offset);
  *
  * # Safety
  * For a positive count, `requests` describes that many live mapping requests.
- * Each non-null physical pool stays readable during the calls to `bind`.
+ * Each non-null physical pool stays readable during the calls to `used` and `bind`.
  */
 void pn_nvn_mapping_uses(const PnNvnMappingRequest *requests,
                          int count,
                          int kind,
+                         void (*used)(const PnNvnMemoryPool*, enum PnNvnPoolUse, int64_t, uint64_t),
                          void (*bind)(int, uint64_t, uint64_t));
 
 /**
