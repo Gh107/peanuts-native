@@ -129,6 +129,7 @@ fn an_implementation_takes_what_the_game_passes() {
         "samplers",
         "syncs",
         "queues",
+        "device_info",
         "window",
     ]
     .map(|file| here.join(format!("src/{file}.rs")))

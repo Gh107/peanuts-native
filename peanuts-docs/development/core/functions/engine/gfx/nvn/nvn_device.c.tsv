@@ -1,2 +1,7 @@
 kind	name	function	commit	fate	where	test	why
+function	NVN(nvnDeviceGetImageHandle)			moved	crates/rt-nvn/src/device_info.rs::image_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
+function	NVN(nvnDeviceGetSeparateSamplerHandle)			moved	crates/rt-nvn/src/device_info.rs::sampler_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
+function	NVN(nvnDeviceGetSeparateTextureHandle)			moved	crates/rt-nvn/src/device_info.rs::image_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
+function	NVN(nvnDeviceGetTexelFetchHandle)			moved	crates/rt-nvn/src/device_info.rs::fetch_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
+function	NVN(nvnDeviceGetTextureHandle)			moved	crates/rt-nvn/src/device_info.rs::texture_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
 function	nvn_api			moved	crates/rt-nvn/src/device_info.rs::pn_nvn_api	crates/rt-nvn/src/device_info.rs::the_api_version_follows_the_sdk	
